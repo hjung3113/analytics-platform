@@ -1,8 +1,11 @@
+import { Profiler } from 'react';
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { type AccessRequestSlot } from '@ap/kernel';
 import { PlatformPage } from '@ap/components';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@ap/ui';
+import { PaneQueryDraftProvider, PaneScreenProvider } from '@ap/kernel/host';
+import { GlobalContextBar } from '../GlobalContextBar';
 import { ScopeSelector } from '../ScopeSelector';
 import { advance, DelayedWorkspacePage, mountHwTime, openEditor, pointerDown, Workspace, WORKSPACE_DELAY_MS } from './test-support';
 
@@ -430,30 +433,205 @@ it.each([
   expect(list).toBeVisible();
 });
 
-it('keeps the reasons row, and so the buttons under it, in place until a press ends (#4611)', async () => {
+// jsdom has no PointerEvent.
+const pointer = (type: string, pointerId: number, buttons: number) => Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons }), { pointerId });
+const pressDown = (target: Element, pointerId: number) => fireEvent(target, pointer('pointerdown', pointerId, 1));
+const pressUp = (target: Element, pointerId: number, type = 'pointerup') => fireEvent(target, pointer(type, pointerId, 0));
+const viewButton = () => screen.getByRole('button', { name: /^저장된 뷰:/ });
+const lateWorkspace = async () => {
+  mountHwTime(<DelayedWorkspacePage delayMs={WORKSPACE_DELAY_MS} />, { tools: true });
+  await advance(0);
+};
+
+/** jsdom has no layout: a row of reasons is 40px high while it says something and 0px otherwise. */
+function measureReasons() {
+  const original = Element.prototype.getBoundingClientRect;
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (!this.matches('[data-query-reasons] > *')) return original.call(this);
+    return new DOMRect(0, 0, 100, this.querySelector('[role="status"]')?.textContent ? 40 : 0);
+  });
+  return () => {
+    const row = document.querySelector<HTMLElement>('[data-query-reasons]');
+    return row?.style.getPropertyValue('--query-reasons-height') || 'auto';
+  };
+}
+
+it('keeps the room of the reasons row, and so the buttons under it, until a press ends (#4611)', async () => {
   let finishCheck!: () => void;
+  const reservedHeight = measureReasons();
   mountHwTime(<DelayedWorkspacePage delayMs={WORKSPACE_DELAY_MS} />, { tools: true, scopeCheck: new Promise<void>(resolve => { finishCheck = resolve; }) });
   await advance(0);
   await openEditor();
   const checking = () => screen.queryByText('Scope 권한을 확인하고 있습니다.');
   expect(checking()).toBeVisible();
-  pointerDown(screen.getByRole('button', { name: /^저장된 뷰:/ }));
+  pointerDown(viewButton());
   finishCheck();
   await advance(1);
-  expect(checking()).toBeVisible();
+  expect(checking()).toBeNull();
+  expect(reservedHeight()).toBe('40px');
   fireEvent(document.body, new MouseEvent('pointerup', { bubbles: true, button: 0 }));
   await advance(1);
-  expect(checking()).toBeNull();
+  expect(reservedHeight()).toBe('auto');
 });
 
-it.each(['pointercancel', 'contextmenu', 'blur'])('lets the workspace layout in when %s ends a press without a release', async type => {
-  mountHwTime(<DelayedWorkspacePage delayMs={WORKSPACE_DELAY_MS} />, { tools: true });
+it('says the current reason during a press, and links it to Apply (#4611)', async () => {
+  let failCheck!: (error: Error) => void;
+  mountHwTime(<DelayedWorkspacePage delayMs={WORKSPACE_DELAY_MS} />, { tools: true, scopeCheck: new Promise<void>((_, reject) => { failCheck = reject; }) });
   await advance(0);
   await openEditor();
-  pointerDown(screen.getByRole('button', { name: /^저장된 뷰:/ }));
+  const apply = screen.getByRole('button', { name: '적용' });
+  expect(apply).toHaveAccessibleDescription('Scope 권한을 확인하고 있습니다.');
+  pointerDown(viewButton());
+  failCheck(new Error('down'));
+  await advance(1);
+  expect(screen.queryByText('Scope 권한을 확인하고 있습니다.')).toBeNull();
+  expect(apply.getAttribute('aria-describedby')).toBeTruthy();
+  expect(apply).toHaveAccessibleDescription(/Scope/);
+});
+
+it.each(['pointercancel', 'contextmenu', 'blur', 'visibilitychange'])('lets the workspace layout in when %s ends a press without a release', async type => {
+  await lateWorkspace();
+  await openEditor();
+  pointerDown(viewButton());
   await advance(WORKSPACE_DELAY_MS);
   expect(document.querySelector('[data-workspace-query-row]')).toBeNull();
-  fireEvent(window, new Event(type));
+  if (type === 'visibilitychange') vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  const target = type === 'blur' ? window : type === 'visibilitychange' ? document : viewButton();
+  fireEvent(target, new MouseEvent(type, { bubbles: true }));
   await advance(1);
   expect(document.querySelector('[data-context-editor-retained]')).not.toBeNull();
+});
+
+it('keeps the layout while Space is down when another key is released (#4611)', async () => {
+  await lateWorkspace();
+  await openEditor();
+  const button = viewButton();
+  const surface = button.closest('section');
+  fireEvent.keyDown(button, { key: ' ' });
+  await advance(WORKSPACE_DELAY_MS);
+  fireEvent.keyUp(button, { key: 'Shift' });
+  fireEvent.click(document.body);
+  await advance(1);
+  expect(button.closest('section')).toBe(surface);
+  fireEvent.keyUp(button, { key: ' ' });
+  await advance(1);
+  expect(button.closest('section')).not.toBe(surface);
+});
+
+it.each(['pointerup', 'pointercancel'])('keeps the layout while one pointer is down when another sends %s (#4611)', async type => {
+  await lateWorkspace();
+  await openEditor();
+  const button = viewButton();
+  const surface = button.closest('section');
+  pressDown(button, 1);
+  pressDown(document.body, 2);
+  await advance(WORKSPACE_DELAY_MS);
+  pressUp(document.body, 2, type);
+  await advance(1);
+  expect(button.closest('section')).toBe(surface);
+  pressUp(button, 1);
+  await advance(1);
+  expect(button.closest('section')).not.toBe(surface);
+});
+
+it.each([
+  { missed: 'pointer', press: (button: Element) => pressDown(button, 1), notice: (button: Element) => pressUp(button, 1, 'pointermove') },
+  { missed: 'key', press: (button: Element) => fireEvent.keyDown(button, { key: ' ' }), notice: (button: Element) => fireEvent.keyUp(button, { key: 'Meta' }) },
+])('ends a $missed press whose release never arrived (#4611)', async ({ press, notice }) => {
+  await lateWorkspace();
+  await openEditor();
+  const button = viewButton();
+  press(button);
+  await advance(WORKSPACE_DELAY_MS);
+  expect(document.querySelector('[data-workspace-query-row]')).toBeNull();
+  notice(button);
+  await advance(1);
+  expect(document.querySelector('[data-workspace-query-row]')).not.toBeNull();
+});
+
+it('finishes a press on an item of the open folded actions menu before the bar changes (#4611)', async () => {
+  await lateWorkspace();
+  const opener = screen.getByRole('button', { name: '조회 조건 동작' });
+  const line = opener.closest('section');
+  await act(async () => { fireEvent.keyDown(opener, { key: 'ArrowDown' }); });
+  const item = screen.getByRole('menuitem', { name: '최근 조건' });
+  pointerDown(item);
+  await advance(WORKSPACE_DELAY_MS);
+  expect(document.querySelector('[data-workspace-toolbar]')).not.toBeNull();
+  expect(opener.closest('section')).toBe(line);
+  expect(document.querySelector('[data-context-chip-lane]')).toBeNull();
+  fireEvent(item, new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+  fireEvent.click(item);
+  await advance(1);
+  expect(document.querySelector('[data-context-chip-lane]')).not.toBeNull();
+  expect(screen.getByRole('dialog', { name: '최근 조건' })).toBeVisible();
+});
+
+it('shows exactly one query row, with its running status, through a press on the folded bar (#4611)', async () => {
+  const page = (ready: boolean) => <PlatformPage layout="fill" queryResult={{ status: 'loading', completedAt: null }}>{ready && <Workspace />}</PlatformPage>;
+  const { setPage } = mountHwTime(page(false), { tools: true });
+  await advance(0);
+  const rows = () => document.querySelectorAll('[data-workspace-query-row]');
+  expect(rows()).toHaveLength(1);
+  const status = within(rows()[0] as HTMLElement).getByRole('status');
+  expect(status).not.toBeEmptyDOMElement();
+  const fold = screen.getByRole('button', { name: '조회 조건 펼치기' });
+  pointerDown(fold);
+  setPage(page(true));
+  await advance(1);
+  expect(document.querySelector('[data-workspace-toolbar]')).not.toBeNull();
+  expect(rows()).toHaveLength(1);
+  expect(rows()[0]).toContainElement(status);
+  fireEvent(fold, new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+  await advance(1);
+  expect(rows()).toHaveLength(1);
+  expect(document.querySelector('[data-context-chip-lane]')).not.toBeNull();
+});
+
+/** The capturing input listeners now on the document or window. React listens on its own root, so these belong to the press watch. */
+function countPressListeners() {
+  const watching = new Set<unknown>();
+  for (const target of [document, window]) {
+    const { addEventListener: add, removeEventListener: remove } = target;
+    vi.spyOn(target, 'addEventListener').mockImplementation(function (this: EventTarget, ...args: Parameters<typeof add>) {
+      if (/^(pointer|key|contextmenu)/.test(args[0]) && args[2] === true) watching.add(args[1]);
+      add.apply(this, args);
+    });
+    vi.spyOn(target, 'removeEventListener').mockImplementation(function (this: EventTarget, ...args: Parameters<typeof remove>) {
+      watching.delete(args[1]);
+      remove.apply(this, args);
+    });
+  }
+  return watching;
+}
+
+it.each([
+  { screenState: 'while the workspace can still come', wait: 0, watched: true },
+  { screenState: 'once the workspace is there', wait: WORKSPACE_DELAY_MS, watched: false },
+])('renders nothing for a press $screenState (watched: $watched) (#4611)', async ({ wait, watched }) => {
+  const watching = countPressListeners();
+  const rendered = vi.fn();
+  mountHwTime(<Profiler id="page" onRender={rendered}><DelayedWorkspacePage delayMs={WORKSPACE_DELAY_MS} /></Profiler>, { tools: true });
+  await advance(wait);
+  expect(document.querySelector('[data-context-chip-lane]') === null).toBe(watched);
+  rendered.mockClear();
+  const fold = screen.getByRole('button', { name: '조회 조건 펼치기' });
+  pointerDown(fold);
+  await advance(1);
+  expect(rendered).not.toHaveBeenCalled();
+  expect(watching.size > 0).toBe(watched);
+  fireEvent(fold, new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+  await advance(1);
+  expect(rendered).not.toHaveBeenCalled();
+});
+
+it('watches no press for the query bar of a Board pane, even while its Scope is checked (#4611)', async () => {
+  const watching = countPressListeners();
+  const screens = { p1: { menuId: 'hw-time', params: {}, query: '?scopeId=MEM' } };
+  mountHwTime(<PaneQueryDraftProvider screens={screens}><PaneScreenProvider paneId="p1" screen={screens.p1} onChange={() => {}} onLeave={() => {}}>
+    <GlobalContextBar />
+  </PaneScreenProvider></PaneQueryDraftProvider>, { scopeCheck: new Promise<void>(() => {}) });
+  await advance(0);
+  expect(screen.getByRole('region', { name: '조회 조건' })).toHaveTextContent('Scope 권한을 확인하고 있습니다.');
+  expect(watching.size).toBe(0);
 });

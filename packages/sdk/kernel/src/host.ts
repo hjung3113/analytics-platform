@@ -13,6 +13,7 @@ export { startMenuDownload, startMenuPreload } from './platform/link-preload';
 export { isTransientReadError, useAdapterRequest, useChartAnnotationList, useEndpointWatchSnapshot, useKeptAnswers, type KeptAnswers } from './query/query';
 export { type PageFocus, type PageNavigation } from './context/pageNavigation';
 export { useArrivalFocus, type ArrivalFocusOptions } from './platform/useArrivalFocus';
+export { useAfterPress } from './platform/useAfterPress';
 export { useScreenIdentity } from './platform/useScreenIdentity';
 export { useMainTab, useTabKey } from './platform/useMainTab';
 export { registerMainScrollReset } from './platform/main-scroll';
