@@ -1,0 +1,127 @@
+import type { PaneScreen } from '@ap/kernel/host';
+import { describe, expect, it } from 'vitest';
+import { layoutOf, moveSheet, renameSheet, setTree } from '../../board/boardModel';
+import { closeTab, MAX_CLOSED, MAX_LIVE_TABS, menuTarget, onTabs, screensOf, showTab, startTabs, type LiveTabs } from '../liveTabs';
+
+const screen = (menuId: string, query = ''): PaneScreen => ({ menuId, params: {}, query });
+const carried: PaneScreen = { ...screen('trend', '?from=a&to=b'), carried: { menuId: 'htm', before: { from: 'x', to: 'y' } } };
+/** Tabs `a`, `b`, … each showing the menu of that name, the last one shown. */
+const tabs = (...ids: string[]): LiveTabs => ids.slice(1).reduce((doc, tab) => showTab(doc, { tab, screens: [screen(tab)] }), startTabs(null, { tab: ids[0], screens: [screen(ids[0])] }));
+const idsOf = (doc: LiveTabs) => doc.board.sheets.map(sheet => sheet.id);
+const tabOf = (doc: LiveTabs, id: string) => doc.board.sheets.find(sheet => sheet.id === id)!;
+const closedOf = (doc: LiveTabs) => doc.closed.map(({ sheet }) => sheet.id);
+
+describe('the list follows the history entry (#4523)', () => {
+  it('starts with the shown tab under its own id, and puts a new one at the end', () => {
+    const doc = tabs('a', 'b', 'c');
+    expect([idsOf(doc), doc.board.activeSheetId, screensOf(tabOf(doc, 'a')), tabOf(doc, 'a').name]).toEqual([['a', 'b', 'c'], 'c', [screen('a')], '']);
+  });
+
+  it('takes what the entry shows into its tab and leaves the others alone', () => {
+    const before = tabs('a', 'b');
+    const doc = showTab(before, { tab: 'a', screens: [screen('a', '?v=1'), carried] });
+    expect([doc.board.activeSheetId, screensOf(tabOf(doc, 'a')), layoutOf(tabOf(doc, 'a'))]).toEqual(['a', [screen('a', '?v=1'), carried], '1x2']);
+    expect(tabOf(doc, 'b')).toBe(tabOf(before, 'b'));
+  });
+
+  it('is the same list when the entry says nothing new', () => {
+    const doc = showTab(tabs('a', 'b'), { tab: 'b', screens: [screen('b'), carried] });
+    expect(showTab(doc, { tab: 'b', screens: [screen('b'), { ...carried }] })).toBe(doc);
+  });
+
+  it('sees a change of the carried period alone', () => {
+    const doc = showTab(tabs('a'), { tab: 'a', screens: [screen('a'), carried] });
+    const { carried: _gone, ...plain } = carried;
+    expect(screensOf(tabOf(showTab(doc, { tab: 'a', screens: [screen('a'), plain] }), 'a'))).toEqual([screen('a'), plain]);
+  });
+
+  it('keeps the split width of a tab while its side screen is closed and opened again', () => {
+    let doc = showTab(tabs('a'), { tab: 'a', screens: [screen('a'), screen('x')] });
+    const { tree } = tabOf(doc, 'a');
+    if (tree.type !== 'branch') throw new Error('two screens are a branch');
+    doc = onTabs(doc, board => setTree(board, 'a', { ...tree, sizes: [30, 70] }));
+    doc = showTab(doc, { tab: 'a', screens: [screen('a')] });
+    expect(screensOf(tabOf(doc, 'a'))).toEqual([screen('a')]);
+    expect(tabOf(showTab(doc, { tab: 'a', screens: [screen('a'), screen('y')] }), 'a').tree).toMatchObject({ sizes: [30, 70] });
+  });
+
+  it('keeps what a tab showed while it is at an address of no menu, and adds no tab for one', () => {
+    const doc = tabs('a', 'b');
+    const away = showTab(doc, { tab: 'a', screens: [] });
+    expect([away.board.activeSheetId, screensOf(tabOf(away, 'a'))]).toEqual(['a', [screen('a')]]);
+    expect(showTab(doc, { tab: 'z', screens: [] })).toBe(doc);
+  });
+
+  it('reopens a closed tab at its place and with its name, when Back shows it', () => {
+    const named = onTabs(tabs('a', 'b', 'c'), board => renameSheet(board, 'b', '비교'));
+    const { tabs: doc } = closeTab(named, 'b')!;
+    const back = showTab(doc, { tab: 'b', screens: [screen('b', '?v=2')] });
+    expect([idsOf(back), back.board.activeSheetId, closedOf(back), tabOf(back, 'b').name, screensOf(tabOf(back, 'b'))]).toEqual([['a', 'b', 'c'], 'b', [], '비교', [screen('b', '?v=2')]]);
+  });
+
+  it('never loses the shown tab, also past the limit', () => {
+    const full = tabs(...Array.from({ length: MAX_LIVE_TABS }, (_, i) => `t${i}`));
+    const doc = showTab(full, { tab: 'pasted', screens: [screen('pasted')] });
+    expect([doc.board.sheets.length, doc.board.activeSheetId]).toEqual([MAX_LIVE_TABS + 1, 'pasted']);
+  });
+});
+
+describe('starting the list with the second tab', () => {
+  const shown = { tab: 'a', screens: [screen('a', '?now')] };
+  it('drops the tabs of a list that no longer counts, and keeps the closed ones and the name and width of the shown one', () => {
+    const { tabs: old } = closeTab(onTabs(tabs('a', 'b', 'c'), board => renameSheet(board, 'a', '내 탭')), 'c')!;
+    const doc = startTabs(old, shown);
+    expect([idsOf(doc), doc.board.activeSheetId, tabOf(doc, 'a').name, screensOf(tabOf(doc, 'a')), closedOf(doc)]).toEqual([['a'], 'a', '내 탭', shown.screens, ['c']]);
+  });
+  it('takes the shown tab out of the closed ones', () => {
+    const { tabs: old } = closeTab(tabs('b', 'a'), 'a')!;
+    expect([idsOf(startTabs(old, shown)), closedOf(startTabs(old, shown))]).toEqual([['a'], []]);
+  });
+});
+
+describe('closing a tab', () => {
+  it.each([['the shown one, in the middle', 'b', 'b', 'c'], ['the shown one, at the end', 'c', 'c', 'b'], ['another one', 'a', 'c', 'c']])('gives %s its neighbour', (_name, id, active, next) => {
+    const doc = showTab(tabs('a', 'b', 'c'), { tab: active, screens: [screen(active)] });
+    const closed = closeTab(doc, id)!;
+    expect([closed.next.id, closed.tabs.board.activeSheetId, idsOf(closed.tabs).includes(id), closedOf(closed.tabs)]).toEqual([next, next, false, [id]]);
+  });
+
+  it('comes to the same list whether the entry or the close is told first', () => {
+    const doc = showTab(tabs('a', 'b', 'c'), { tab: 'b', screens: [screen('b')] });
+    const neighbour = { tab: 'c', screens: [screen('c')] };
+    expect(closeTab(showTab(doc, neighbour), 'b')!.tabs.board).toEqual(showTab(closeTab(doc, 'b')!.tabs, neighbour).board);
+  });
+
+  it('refuses the last tab and one that is not there', () => {
+    expect([closeTab(tabs('a'), 'a'), closeTab(tabs('a', 'b'), 'z')]).toEqual([null, null]);
+  });
+
+  it('remembers the last ones closed, newest first, up to the limit', () => {
+    const names = Array.from({ length: MAX_CLOSED + 2 }, (_, i) => `t${i}`);
+    const doc = names.reduce((left, id) => closeTab(left, id)!.tabs, tabs(...names, 'last'));
+    expect(closedOf(doc)).toEqual(names.slice(2).reverse());
+  });
+});
+
+describe('where a click on a menu goes', () => {
+  const split = showTab(showTab(tabs('home', 'b', 'c'), { tab: 'b', screens: [screen('b'), screen('x')] }), { tab: 'c', screens: [screen('c'), screen('y')] });
+  it.each([
+    ['shown now', split, 'c', { kind: 'tab', tab: 'c', place: 'first' }],
+    ['shown beside now', split, 'y', { kind: 'tab', tab: 'c', place: 'side' }],
+    ['open in another tab', split, 'b', { kind: 'tab', tab: 'b', place: 'first' }],
+    ['open only beside in another tab', split, 'x', { kind: 'tab', tab: 'b', place: 'side' }],
+    ['open first in one tab and beside in the shown one', showTab(split, { tab: 'c', screens: [screen('c'), screen('b')] }), 'b', { kind: 'tab', tab: 'b', place: 'first' }],
+    ['open in two tabs, one of them shown', showTab(split, { tab: 'c', screens: [screen('b')] }), 'b', { kind: 'tab', tab: 'c', place: 'first' }],
+    ['not open', split, 'new', { kind: 'new' }],
+    ['not open, from a start screen', showTab(split, { tab: 'home', screens: [screen('home')] }), 'new', { kind: 'here' }],
+    ['not open, from a start screen reached from another menu', showTab(split, { tab: 'b', screens: [screen('home')] }), 'new', { kind: 'new' }],
+    ['not open, from a start screen with another beside it', showTab(split, { tab: 'home', screens: [screen('home'), screen('z')] }), 'new', { kind: 'new' }],
+    ['not open, at the limit', tabs(...Array.from({ length: MAX_LIVE_TABS }, (_, i) => `t${i}`)), 'new', { kind: 'full' }],
+  ] as const)('%s', (_name, doc, menuId, target) => {
+    expect(menuTarget(doc, menuId, 'home')).toEqual(target);
+  });
+
+  it('follows a tab that was moved', () => {
+    expect(menuTarget(onTabs(split, board => moveSheet(board, 'b', 0)), 'b', 'home')).toEqual({ kind: 'tab', tab: 'b', place: 'first' });
+  });
+});
