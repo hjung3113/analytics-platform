@@ -281,11 +281,18 @@ function git(args, cwd) {
 }
 const lines = (text) => text.split('\n').filter(Boolean);
 
-// Without `quotePath=false` Git escapes every non-ASCII letter, and a document with a Korean name no longer looks like one. A name with a control
-// character, a quote or a backslash stays quoted and escaped: one line each, which the rules treat as unknown and the job log shows safely.
-const changedNames = (range, cwd) => lines(git(['-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', ...range], cwd));
+// The one rule about unusual names, for this script and select-e2e.mjs: Git puts a name with a control character, a quote or a backslash in
+// quotes, and one such name makes the whole change undecidable, so everything runs. No path rule ever sees a quoted name.
+// `quotePath=false` leaves other letters as they are; otherwise a document with a Korean name would count as unusual.
+function changedNames(range, cwd) {
+  const names = lines(git(['-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', ...range], cwd));
+  const quoted = names.filter((name) => name.startsWith('"'));
+  if (quoted.length === 0) return names;
+  process.stderr.write(`classify-changes: file name that Git quotes: ${quoted.join(' ')}\n`);
+  return null;
+}
 
-/** Changed files for the event, or null when the base is unknown (new branch, force-push) or git fails. */
+/** Changed files for the event, or null when the base is unknown (new branch, force-push), git fails or a name is quoted (changedNames). */
 export function changedFiles({ event, base, head, before, sha }, cwd) {
   try {
     if (event === 'pull_request') {
@@ -585,10 +592,14 @@ function selfTest() {
     check('repo: a path with other letters or a space is read as it is', changedFiles({ event: 'pull_request', base: code, head: named }, dir).sort(), ['docs/두 단어.md', 'docs/사용법.md']);
     const namedRun = run({ EVENT: 'pull_request', BASE: code, HEAD: named }, dir);
     check('repo: localized documents only → code=false bundle=false', [namedRun.result.code, namedRun.bundle], [F, F]);
-    // Git still escapes a control character, so a name cannot start a line of its own in the job log.
-    const broken = commit('line break in a name', ['docs/a\n::warning::b.md']);
-    const log = execFileSync(process.execPath, [fileURLToPath(import.meta.url)], { cwd: dir, encoding: 'utf8', env: { ...process.env, EVENT: 'pull_request', BASE: named, HEAD: broken, GITHUB_OUTPUT: '' } });
-    check('repo: a name with a line break stays one line of the log', lines(log).slice(0, 2), ['changed files:', '"docs/a\\n::warning::b.md"']);
+    // One name that Git quotes makes the whole change undecidable: every gate runs, and no part of a name starts a line of the job log.
+    let before = named;
+    for (const name of ['docs/a "b".md', 'docs/a\\b.md', 'docs/a\n::warning::b.md', 'apps/platform-e2e/tests-kit/kit "smoke".spec.ts']) {
+      const head = commit(`quoted ${JSON.stringify(name)}`, [name]);
+      const log = execFileSync(process.execPath, [fileURLToPath(import.meta.url)], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, EVENT: 'pull_request', BASE: before, HEAD: head, GITHUB_OUTPUT: '' } });
+      check(`repo: ${JSON.stringify(name)} → every output true`, lines(log), ['code', 'site', 'full', 'sdk', 'server', 'arch', 'bundle'].map((key) => `${key}=true`));
+      before = head;
+    }
     const env = (extra) => ({ ...extra });
     check('git pr: docs-only range', run(env({ EVENT: 'pull_request', BASE: base, HEAD: docs }), dir).result, out(F, F, F));
     check('git pr: code range', run(env({ EVENT: 'pull_request', BASE: base, HEAD: code }), dir).result, out(T, T, F));

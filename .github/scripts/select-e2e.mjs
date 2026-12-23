@@ -105,18 +105,8 @@ const PERF_INPUTS = [
   /^apps\/platform-e2e\/scripts\/perf\/(?!.*\.md$)/,
   /^\.github\/(?:workflows\/ci\.yml|scripts\/(?:select-e2e\.mjs|e2e-verdict\.sh))$/,
 ];
-// Git can quote a path in `diff --name-only` output. The watched prefixes use ASCII, so dropping the outer quotes is enough.
-const unquote = (file) => file.startsWith('"') && file.endsWith('"') ? file.slice(1, -1) : file;
-
-const perfInput = (file) => {
-  const path = unquote(file);
-  return !path.endsWith('.md') && PERF_INPUTS.some(pattern => pattern.test(path));
-};
-
-const storybookInput = (file) => {
-  const path = unquote(file);
-  return !path.endsWith('.md') && STORYBOOK_INPUTS.some(pattern => pattern.test(path));
-};
+const perfInput = (file) => !file.endsWith('.md') && PERF_INPUTS.some(pattern => pattern.test(file));
+const storybookInput = (file) => !file.endsWith('.md') && STORYBOOK_INPUTS.some(pattern => pattern.test(file));
 // A static count of matching call sites in a spec's source: `test(` and its modifiers, never `test.describe(` or `test.step(`; two on one line
 // count two, and a literal `test.each(...)` counts none. Calibrated on the observed suite, not exact: a loop that registers many tests at one
 // call site counts once, and nothing bounds that
@@ -167,14 +157,11 @@ export function select({ event, files, fullInput, exists, estimate }) {
   const list = files.filter(Boolean);
   if (list.length === 0) return { ...ALL };
   const specs = new Set();
-  for (const f of list) {
-    // Git quotes paths with special characters. Recognize quoted spec paths for the fail-safe only.
-    const quoted = f.startsWith('"') && f.endsWith('"');
-    const path = quoted ? f.slice(1, -1) : f;
+  for (const path of list) {
     const spec = SPEC.exec(path);
     if (spec) {
       const [, name] = spec;
-      if (quoted || !SAFE_NAME.test(name)) return { ...ALL };
+      if (!SAFE_NAME.test(name)) return { ...ALL };
       if (!exists(name)) continue;
       specs.add(name);
       continue;
@@ -228,7 +215,7 @@ export function run(env, cwd, { stderr = process.stderr, exists = (name) => exis
   if (result.e2e === 'all' && env.FULL_INPUT !== 'true') {
     let why = 'unsafe spec filename or an E2E test file that cannot be named';
     if (event !== 'pull_request') why = `event "${event}"`;
-    else if (files === null) why = 'changed files unknown (base missing or git failed)';
+    else if (files === null) why = 'changed files unknown (base missing, git failed or a file name that Git quotes)';
     else if (files.length === 0) why = 'empty diff';
     else if (estimateWhy !== null) why = `the time estimate failed (${estimateWhy})`;
     stderr.write(`select-e2e: all because of ${why}\n`);
@@ -345,7 +332,7 @@ function selfTest() {
   const BASE_ONLY = out('base-path-only', 'true', '[1]', '1');
   for (const f of [
     'packages/sdk/shell/src/routing/RouteOutlet.tsx', 'packages/sdk/shell/src/frame/AppFrame.tsx', 'packages/host/app-host/src/start.tsx',
-    'apps/platform-web/src/a.tsx', 'apps/platform-web/vite.config.ts', 'apps/platform-web/index.html', '"apps/platform-web/src/a b.tsx"',
+    'apps/platform-web/src/a.tsx', 'apps/platform-web/vite.config.ts', 'apps/platform-web/index.html', 'apps/platform-web/src/a b.tsx',
   ]) check(`cold open: PR ${f} → base-path-only`, pr([f]), BASE_ONLY);
   for (const f of [
     'packages/sdk/shell/src/routing/__tests__/RouteOutlet.test.tsx', 'packages/sdk/shell/src/routing/__tests__/helpers.ts',
@@ -384,7 +371,6 @@ function selfTest() {
   for (const name of ['contract-(shell).spec.ts', 'my spec.spec.ts', 'a+b.spec.ts', 'a=b.spec.ts', 'a\nb.spec.ts', 'a\ne2e=none.spec.ts', '한글.spec.ts', '.hidden.spec.ts']) {
     check(`name: ${JSON.stringify(name)} → all`, unsafe(name), ALLV);
   }
-  check('name: quoted git output → all', pr([`"${T}a\\nb.spec.ts"`]), ALLV);
   check('name: one safe + one unsafe → all', select({ event: 'pull_request', files: [`${T}hw-time.spec.ts`, `${T}a+b.spec.ts`], exists: () => true }), ALLV);
   // Events and undecidable inputs → all.
   // Sizing (#3471): a selection's shard count comes from the estimated seconds of its specs, one SHARD_BUDGET_SECONDS per shard, at most FULL_SHARDS.
@@ -474,11 +460,18 @@ function selfTest() {
     check('git pr: missing BASE → all', r({ EVENT: 'pull_request', HEAD: code }), ALLV);
     check('git push: → all', r({ EVENT: 'push', BASELINE: base, SHA: code }), ALLV);
     const odd = commit('odd', [`${T}a\nb.spec.ts`]);
-    check('git pr: newline spec name (git quotes it) → all', r({ EVENT: 'pull_request', BASE: del, HEAD: odd }), ALLV);
-    const nested = commit('nested', [`${T}x\n::warning::y/c.spec.ts`]);
-    const nestedPr = { EVENT: 'pull_request', BASE: odd, HEAD: nested };
-    check('git pr: newline in the folder of a nested spec → all', r(nestedPr), ALLV);
-    check('git pr: a path with a newline stays one line of the log', cli(nestedPr).out.split('\n').slice(0, 2), ['changed files:', `"${T}x\\n::warning::y/c.spec.ts"`]);
+    check('git pr: newline spec name → all', r({ EVENT: 'pull_request', BASE: del, HEAD: odd }), ALLV);
+    // Whatever the file is, a name that Git quotes makes the change undecidable, and no part of it starts a line of the job log.
+    let nested = odd;
+    for (const name of ['docs/a "b".md', 'docs/a\\b.md', 'docs/a\n::warning::b.md', `${T}x\n::warning::y/c.spec.ts`]) {
+      const quotedPr = { EVENT: 'pull_request', BASE: nested, HEAD: commit(`quoted ${JSON.stringify(name)}`, [name]) };
+      check(`git pr: ${JSON.stringify(name)} → all`, r(quotedPr), ALLV);
+      check(`git pr: ${JSON.stringify(name)} is not printed`, cli(quotedPr).out.includes('changed files'), false);
+      nested = quotedPr.HEAD;
+    }
+    const localized = commit('localized documents', ['docs/사용법.md', 'docs/두 단어.md']);
+    check('git pr: localized and spaced document names → none', r({ EVENT: 'pull_request', BASE: nested, HEAD: localized }), NONEV);
+    nested = localized;
     // Sizing with the real estimate (#3471).
     // 250 test calls at the default weight of 3 s: 750 s, over the 600 s budget.
     const big = commit('big', [`${T}big.spec.ts`], [], { [`${T}big.spec.ts`]: `${'test(\'a\', async () => {});\n'.repeat(250)}` });
@@ -612,7 +605,6 @@ function selfTest() {
       ['apps/platform-e2e/scripts/perf/record.mjs', true],
       ['apps/platform-e2e/scripts/perf/launch-browser.sh', true],
       ['apps/platform-e2e/scripts/perf/BENCHMARK.md', false],
-      ['"apps/platform-e2e/scripts/perf/record.mjs"', true],
       ['"apps/platform-e2e/scripts/perf/BENCHMARK.md"', false],
       ['apps/platform-e2e/scripts/other.mjs', false],
       ['.github/scripts/e2e-verdict.sh', true],
