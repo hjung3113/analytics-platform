@@ -51,6 +51,10 @@ function forgetPress(chart: ECharts, view: Window) {
   }, on);
 }
 
+const cancellations = new WeakMap<ECharts, () => void>();
+/** Tells when a drag of this engine is cancelled here: no release of its pointer has to follow. */
+export const onDragCancelled = (chart: ECharts, listener: () => void) => { cancellations.set(chart, listener); };
+
 /** Drops the engine's drag without a `brushEnd` and leaves Brush ready for the next press. */
 function dropEngineDrag(chart: ECharts, brush: unknown, brushType: BrushType) {
   // Clearing areas or disabling the cursor leaves ECharts 6.1's old drag active.
@@ -113,6 +117,7 @@ export function useBrushDrag(chart: RefObject<ECharts | null>, setup: BrushSetup
       onCancel?.();
       forgetPress(held.chart, held.view);
       if (intact(held)) dropEngineDrag(held.chart, brush, brushType);
+      cancellations.get(held.chart)?.();
     };
     /** Cancels the held drag, if any. */
     const cancel = () => { if (gesture.current?.state === 'held') drop(); };

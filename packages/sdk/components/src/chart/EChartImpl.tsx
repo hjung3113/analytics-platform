@@ -21,7 +21,7 @@ import { HeatmapColumnAxisContext, HeatmapGridContext, chartGridRect, heatmapCol
 import { useChartFontGeneration } from './chartTextMeasure';
 import { hasFittedText } from './chartTextLayout';
 import { keepsMarks, setOptionMode } from './optionMerge';
-import { createEngine } from './engineClose';
+import { createEngine, inEnginePass } from './engineClose';
 import { readPersonState, textWidthsChanged, watchGesture, watchMedia, watchTooltip, writePersonState, type PersonState } from './environmentRedraw';
 import { gatePaint, redrawText, refreshReducedPaint, repaintText } from './chartMotion';
 import { onFirstHover, splitHover } from './hoverLayer';
@@ -34,8 +34,9 @@ export const loadSankeySeries = () => import('./sankeySeries');
 
 // The handoff is scoped to one setOption. Run after the model merge and before dataZoom calculates its windows.
 const pendingState = new WeakMap<HTMLElement, { zooms: ZoomState[]; zoomed: { current: boolean }; person?: PersonState }>();
-/** The Brush cursor that a replayed option arms in its own pass. The engine's cursor action would reach consumers and connected charts. */
+/** The Brush cursor that an option applied again arms in its own pass. The engine's cursor action would reach consumers and connected charts. */
 const pendingCursor = new WeakMap<HTMLElement, object>();
+const armInPass = (dom: HTMLElement, { silent: _silent, ...cursor }: BrushCursor) => { pendingCursor.set(dom, cursor); };
 echarts.registerProcessor(echarts.PRIORITY.PROCESSOR.FILTER - 1, {
   overallReset(model, api) {
     const dom = api.getDom();
@@ -208,17 +209,11 @@ type ModelAccess = {
   getModel?: () => ChartModel | null;
   _theme?: Record<string, unknown>;
   __pendingUpdate?: object | null;
-  __flagInMainProcess?: boolean;
 };
 
 function hasPendingOption(instance: ECharts): boolean {
   // In ECharts 6.1, zrender.flush() alone paints the current scene and leaves a lazy option for the next animation frame.
   return !!(instance as unknown as ModelAccess).__pendingUpdate;
-}
-
-/** Whether ECharts 6.1 is inside its own update, where it refuses `setOption` and `resize` without throwing. */
-function inEnginePass(instance: ECharts): boolean {
-  return !!(instance as unknown as ModelAccess).__flagInMainProcess;
 }
 
 /** ECharts 6.1 keeps the initial theme on the instance, then shares it with the model. Update that theme so even axes
@@ -361,8 +356,8 @@ export function applyOption(
   { zoomed, defaultHost, markContinuity, retained, resize, capture, eager, carry }: {
     zoomed: { current: boolean }; defaultHost: () => HTMLElement | null; markContinuity?: boolean;
     retained?: { current: boolean }; resize?: () => void; capture?: boolean; eager?: boolean;
-    /** Set for a new theme or font: the selection, the brushed areas and the consumer's own `media` branches come through too. */
-    carry?: { gesture: boolean; media?: EChartsCoreOption['media'] };
+    /** Set for a new theme or font: the selection, the brushed areas, the Brush cursor and the consumer's own `media` branches come through too. */
+    carry?: { gesture: boolean; media?: EChartsCoreOption['media']; cursor?: BrushCursor };
   },
 ): boolean {
   const wasZoomed = zoomed.current;
@@ -385,8 +380,9 @@ export function applyOption(
   // Consume the snapshot before setOption so a zoom from an updated listener is kept for the next apply.
   zoomed.current = false;
   if (previous) {
-    const dom = live.length > 0 || person ? instance.getDom() : null;
+    const dom = live.length > 0 || person || carry?.cursor ? instance.getDom() : null;
     if (dom) pendingState.set(dom, { zooms: live, zoomed, person });
+    if (dom && carry?.cursor) armInPass(dom, carry.cursor);
     try {
       // Let the same zrender frame apply the option and paint the reused marks.
       const lazyUpdate = !!resize || (keepMarks && !capture && !eager);
@@ -394,7 +390,10 @@ export function applyOption(
       // ECharts consumes its pending option in resize. Keep the handoff registered until that update runs.
       resize?.();
     } finally {
-      if (dom) pendingState.delete(dom);
+      if (dom) {
+        pendingState.delete(dom);
+        pendingCursor.delete(dom);
+      }
     }
   } else {
     // zrender acquires its canvas context during the first draw. Later render errors propagate.
@@ -415,10 +414,7 @@ export function applyOption(
  */
 function replayApplied(instance: ECharts, { resolved, brushCursor }: AppliedOption & { brushCursor: BrushCursor | undefined }) {
   const dom = instance.getDom();
-  if (brushCursor) {
-    const { silent: _silent, ...cursor } = brushCursor;
-    pendingCursor.set(dom, cursor);
-  }
+  if (brushCursor) armInPass(dom, brushCursor);
   try {
     instance.setOption(resolved, { notMerge: true });
   } finally {
@@ -477,10 +473,10 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   useEffect(() => { if (ready.current) lateText.current = true; }, [fontGeneration]);
   /** Set by the mount effect: releases everything a chart that failed its first draw still holds (observer, engine, zrender handler). */
   const releaseFailed = useRef<(() => void) | null>(null);
-  /** A new theme or font that waits for a pointer gesture to end, as the option it would draw. */
-  const held = useRef<{ resolved: EChartsCoreOption; themeRevision: number } | null>(null);
+  /** A new theme or font that waits for a pointer gesture to end, with the option it came with. */
+  const held = useRef<{ input: EChartsCoreOption; themeRevision: number } | null>(null);
   const gesture = useRef<ReturnType<typeof watchGesture> | null>(null);
-  const reopenTooltip = useRef<(() => void) | null>(null);
+  const closeTooltip = useRef<ReturnType<typeof watchTooltip> | null>(null);
   const addedMedia = useRef<ReturnType<typeof watchMedia> | null>(null);
   const events = useRef(onEvents);
   useLayoutEffect(() => { events.current = onEvents; }, [onEvents]);
@@ -547,6 +543,9 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     let changed = false;
     let refit = false;
     const retained = { current: false };
+    // A cursor that stays is armed inside the pass of a new theme or font. One that changes is told below, as ever.
+    const keptCursor = brushCursor?.brushType && sameDrawing(appliedBrushCursor.current, brushCursor) ? brushCursor : undefined;
+    let rearmed = false;
     const newTheme = previous !== null && themeRevision !== (held.current ?? previous).themeRevision;
     // Text the SDK fits is fitted again below without an option, and an option rebuilt for the font is applied like any other (#4577, #4604).
     const remeasure = previous !== null && visible && lateText.current && previous.input === option && !hasFittedText(instance) && textWidthsChanged(instance);
@@ -562,10 +561,11 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       });
       changed = previous?.envKey !== envKey || !sameDrawing(previous.resolved, next, { compareFunctions: true });
       // A chart component rebuilds its option in the same commit as a new theme, so an option that comes with one belongs to it.
-      const environment = previous !== null && (newTheme || remeasure || (held.current !== null && sameDrawing(held.current.resolved, next, { compareFunctions: true })));
+      // While one waits, only new data or settings end the wait: what a further theme or font makes of the same option does not.
+      const environment = previous !== null && (newTheme || remeasure || (held.current !== null && sameDrawing(held.current.input, option, { compareFunctions: true })));
       if (changed && environment && gesture.current?.running()) {
         // The engine keeps the start of a drag in pixels, and a full rebuild drops the drag. `onEnd` below draws it.
-        held.current = { resolved: next, themeRevision };
+        held.current = { input: option, themeRevision };
         changed = false;
       } else if (changed) {
         const plan = planOptionApplication(previous, next, {
@@ -597,9 +597,10 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
           takeLateText(redrawText, { newOption: true });
           // Ahead of the engine call, whose own events can already ask for a `restore`.
           applied.current = { resolved: next, envKey, input: option, themeRevision, brushCursor };
+          const reopenTooltip = environment ? closeTooltip.current?.() : undefined;
           let drawn = false;
           try {
-            drawn = applyOption(instance, previous, next, { zoomed, defaultHost: getTooltipHost, markContinuity, retained, resize, capture, eager: flush, carry: environment ? { gesture: !!gesture.current?.running(), media: addedMedia.current?.(previous.resolved) } : undefined });
+            drawn = applyOption(instance, previous, next, { zoomed, defaultHost: getTooltipHost, markContinuity, retained, resize, capture, eager: flush, carry: environment ? { gesture: !!gesture.current?.running(), media: addedMedia.current?.(previous.resolved, next), cursor: keptCursor } : undefined });
           } finally {
             if (!drawn) {
               applied.current = previous;
@@ -613,17 +614,20 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
             setUnavailable(true);
             return;
           }
-          if (environment) reopenTooltip.current?.();
+          reopenTooltip?.();
+          rearmed = !!(environment && keptCursor);
           if (!previous) {
             instance.on('datazoom', () => { zoomed.current = true; });
             gesture.current = watchGesture(instance, () => { if (held.current && !dockPanelRevealDeferred(element)) latest.current.draw({ flush: true }); });
-            reopenTooltip.current = watchTooltip(instance);
+            closeTooltip.current = watchTooltip(instance);
             // Ahead of the `onEvents` and `onReady` handlers (`syncEvents` below) and of connected charts, so all find the repaired chart. A
             // hidden or held chart is repaired too; only its paint waits (`gatePaint`).
             instance.on('restore', () => {
               if (!applied.current) return;
               zoomed.current = false;
               replayApplied(instance, applied.current);
+              // It took the drag with it, so its release may not come.
+              gesture.current?.end();
             });
           }
         }
@@ -653,7 +657,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
 
     if (applied.current) applied.current.brushCursor = brushCursor;
     const armed = appliedBrushCursor.current;
-    const rearm = changed && !retained.current && brushCursor?.brushType !== false;
+    const rearm = changed && !retained.current && !rearmed && brushCursor?.brushType !== false;
     if (brushCursor && (!sameDrawing(armed, brushCursor) || rearm) && (armed?.brushType || brushCursor.brushType)) {
       const { silent, ...brushOption } = brushCursor;
       const action = { type: 'takeGlobalCursor', key: 'brush', brushOption };
@@ -855,7 +859,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
         instance.dispose();
       }
       gesture.current?.drop();
-      gesture.current = null; reopenTooltip.current = null; addedMedia.current = null; held.current = null;
+      gesture.current = null; closeTooltip.current = null; addedMedia.current = null; held.current = null;
       chart.current = null; applied.current = null; zoomed.current = false; ready.current = false;
       fittingDock.current = false;
       pendingSize.current = null; pendingResizeNotify.current = false; pendingOption.current = false;
