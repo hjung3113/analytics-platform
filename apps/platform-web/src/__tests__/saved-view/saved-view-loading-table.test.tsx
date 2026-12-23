@@ -17,7 +17,8 @@ configure({ asyncUtilTimeout: 10_000 });
 const KEY = 'hw-time-table:columns:v1:L1';
 const LABEL = '저장된 묶음';
 const saved: Record<string, TableViewState> = { [KEY]: { groups: { basis: '[[],[]]', items: [{ id: 'u:saved', label: LABEL, members: ['equipmentId', 'judgement'] }] } } };
-const context = { from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00', roomNames: ['PHOTO'] };
+// A period the mock answers: it refuses PHOTO from 2026-09-19 (`time_domain_unverified`), and a refused table loses its header.
+const context = { from: '2026-09-25T09:00:00', to: '2026-09-26T09:00:00', roomNames: ['PHOTO'] };
 
 beforeAll(async () => { await Promise.all(preloadWorkspaceEngines()); }, 30_000);
 beforeEach(() => {
@@ -45,26 +46,29 @@ async function openWhilePreferencesLoad() {
     patchPreferences: (patch, signal) => { patches.push(patch); return preferences.patchPreferences(patch, signal); },
   };
   const adapter = new Proxy(assembled, { get: (target, key): unknown => Reflect.get(ports, key) ?? Reflect.get(target, key) });
-  window.history.replaceState(null, '', '/mars/hw-time?view=overview&v=1&scopeId=MEM&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00&roomNames=PHOTO');
+  window.history.replaceState(null, '', '/mars/hw-time?view=overview&v=1&scopeId=MEM&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00&roomNames=PHOTO');
   render(<I18nProvider><PlatformProvider serverPreferences registry={registry} adapter={adapter} equipmentAxes={EQUIPMENT_AXES} savedViews={store} slots={{ contextBar: <GlobalContextBar /> }}>
     <AppShell><RouteOutlet /></AppShell>
   </PlatformProvider></I18nProvider>);
   // A finished Scope check starts a new generation of the screen, which drops what an earlier pick still holds for the table.
   await screen.findByText(/서버 검증됨/);
-  /** The query bar folds itself when the page is used, so its controls are opened first, as a user does. */
-  const inBar = (name: string | RegExp) => waitFor(() => {
+  /** The query bar folds itself when the page is used, so its controls are opened first, as a user does, and used in the same step. */
+  const inBar = (name: string | RegExp, use?: (control: HTMLElement) => void) => waitFor(() => {
     const folded = screen.queryByRole('button', { name: '조회 조건 펼치기' });
     if (folded) fireEvent.click(folded);
-    return screen.getByRole('button', { name });
+    const control = screen.getByRole('button', { name });
+    use?.(control);
   });
-  fireEvent.click(await inBar(/^저장된 뷰:/));
+  await inBar(/^저장된 뷰:/, control => { fireEvent.click(control); });
   fireEvent.click(await waitFor(() => {
     const row = document.querySelector<HTMLElement>('[data-view-row]');
     expect(row).not.toBeNull();
     return row!;
   }));
   await inBar('저장된 뷰: A');
-  await screen.findByRole('columnheader', { name: /EquipmentID/ });
+  // The row count: the table has its answer, so its header stays.
+  await screen.findByText(/^\d+건 · /);
+  expect(screen.getByRole('columnheader', { name: /EquipmentID/ })).toBeInstanceOf(HTMLElement);
   expect(screen.queryByText(LABEL)).toBeNull();
   const tables = () => { const view = store.rows.get('A'); return view?.kind === 'menu-view' ? { version: view.version, tables: view.tables } : undefined; };
   /** The read completes and the table takes the opened view's groups. */
@@ -73,8 +77,11 @@ async function openWhilePreferencesLoad() {
     await waitFor(() => expect(JSON.stringify(patches)).toContain(LABEL));
   };
   const saveMenu = async (item: string) => {
-    fireEvent.keyDown(await inBar('저장'), { key: 'ArrowDown' });
-    fireEvent.click(await screen.findByRole('menuitem', { name: item }));
+    await inBar('저장', control => { fireEvent.keyDown(control, { key: 'ArrowDown' }); });
+    const entry = await screen.findByRole('menuitem', { name: item });
+    // A click on a disabled item does nothing: «현재 뷰에 저장» is offered once the view reads «수정됨».
+    await waitFor(() => expect(entry.matches('[aria-disabled="true"], [data-disabled]')).toBe(false));
+    fireEvent.click(entry);
   };
   return { tables, load, saveMenu };
 }
