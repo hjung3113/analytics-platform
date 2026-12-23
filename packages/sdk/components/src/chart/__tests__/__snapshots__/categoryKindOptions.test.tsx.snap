@@ -21,6 +21,7 @@ exports[`Pareto 1`] = `
         data: [ { name: '80%', yAxis: 80 } ],
         label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
         lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
+        precision: -1,
         silent: true,
         symbol: 'none'
       },
@@ -100,6 +101,7 @@ exports[`Pareto: selection, other, target and marks 1`] = `
         data: [ { name: '90%', yAxis: 90 }, { name: 'Half', yAxis: 50 } ],
         label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
         lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
+        precision: -1,
         silent: true,
         symbol: 'none'
       },
@@ -173,6 +175,7 @@ exports[`box plot 1`] = `
         data: undefined,
         label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
         lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
+        precision: -1,
         silent: true,
         symbol: 'none'
       },
@@ -288,6 +291,7 @@ exports[`box plot: selection and marks 1`] = `
         data: [ { name: 'Limit', yAxis: 21.337 } ],
         label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
         lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
+        precision: -1,
         silent: true,
         symbol: 'none'
       },
@@ -1951,6 +1955,7 @@ exports[`heatmap: selected cell, valueFormat, border status, row floor and marks
         data: [ { name: 'Change', xAxis: 1 } ],
         label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
         lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
+        precision: -1,
         silent: true,
         symbol: 'none'
       },
@@ -3501,6 +3506,7 @@ exports[`scatter 1`] = `
         data: undefined,
         label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
         lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
+        precision: -1,
         silent: true,
         symbol: 'none'
       },
@@ -3629,6 +3635,7 @@ exports[`scatter: selection, valueFormat, quiet and marks 1`] = `
         ],
         label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
         lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
+        precision: -1,
         silent: true,
         symbol: 'none'
       },
@@ -3813,6 +3820,7 @@ exports[`top N: selection, other and marks 1`] = `
         data: [ { name: 'Limit', xAxis: 400 } ],
         label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
         lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
+        precision: -1,
         silent: true,
         symbol: 'none'
       },

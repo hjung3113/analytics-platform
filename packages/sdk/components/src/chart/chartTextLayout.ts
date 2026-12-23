@@ -1,5 +1,6 @@
 import * as echarts from 'echarts/core';
 import type { ECharts } from 'echarts/core';
+import { ACTIVE_ROW_FONT_WEIGHT } from './chartMarks';
 import { chartTextLineHeight, getChartFontGeneration, measureChartText, type ChartTextFont } from './chartTextMeasure';
 import { fitAxisNames, nameGutter, nameStrip, placeValues, VALUE_DISTANCE, type ValueBar, type ValueObstacle, type WidthScan } from './chartTextFit';
 
@@ -15,9 +16,9 @@ export type FitNames = {
   room?: number;
   /** The grid already leaves the names the `width` of the label, for rows, or its `height`, for columns. */
   reserved?: boolean;
-  /** One row can be drawn bold: every name is fitted in bold, so moving that row changes no name. `row` is the key of the bold one. */
+  /** One row can be drawn bold; `row` is its key. Each name is fitted in both weights at once, so moving that row measures nothing. */
   bold?: { row: string | null };
-  /** Every name has room by declaration: none is thinned. */
+  /** The height of a row is declared: no name is thinned while a row holds a line. */
   all?: boolean;
   /** Names another chart has fitted; they are drawn as they are. */
   texts?: readonly string[];
@@ -37,7 +38,7 @@ export type FitValue = {
 type Rect = { x: number; y: number; width: number; height: number };
 type Axis = { getExtent: () => [number, number]; scale: { getExtent: () => [number, number] }; toGlobalCoord: (at: number) => number; dataToCoord: (value: number) => number; isHorizontal: () => boolean; inverse?: boolean };
 type Model = { get: (path: string | string[]) => unknown; getShallow: (key: string) => unknown; getModel: (path: string) => Model };
-type GridModel = { option: Record<string, unknown> };
+type GridModel = { option: Record<string, unknown>; coordinateSystem?: { update: (...args: unknown[]) => unknown } };
 type AxisModel = Model & { axis: Axis; componentIndex: number; option: { axisLabel?: Record<string, unknown> }; getCategories: () => readonly string[] | undefined; getCoordSysModel?: () => GridModel | undefined };
 type BarItem = { label?: Record<string, unknown> & { fitValue?: FitValue }; emphasis?: { label?: { show?: boolean } } };
 type ReferenceItem = { name?: string; xAxis?: number; yAxis?: number; label?: { position?: string; fontSize?: number } };
@@ -50,14 +51,14 @@ type SeriesModel = Model & {
 type GlobalModel = Model & { eachComponent: (type: string, visit: (model: AxisModel) => void) => void; eachSeries: (visit: (series: SeriesModel) => void) => void };
 type Api = { getZr: () => object; getWidth: () => number; getHeight: () => number };
 
-type Fit = { from: number; to: number; pitch: number; canvas: number; before: number; size: number; lineHeight: number; texts: readonly string[] };
+type Fit = { from: number; to: number; pitch: number; canvas: number; before: number; size: number; lineHeight: number; texts: readonly string[]; /** The same places in the weight of the bold row. */ bold: readonly string[] };
 type NameMemo = { key: string; names: readonly string[]; gutter: WidthScan; strip: WidthScan; fits: Fit[]; /** The one asked for last. */ drawn?: Fit };
 type ChartMemo = { names: Map<string, NameMemo>; widthKey: string; widths: Map<string, number> };
 /** Kept beside the engine: an applied option rebuilds its axis models. */
 const memos = new WeakMap<object, ChartMemo>();
 /** One pass fits an axis twice, before and after the names take their room; two sizes stay known. */
 const KEPT_FITS = 4;
-/** About the height of digits, as a part of the font size: what of a line of text must lie on its bar to be read there. */
+/** About the height of digits, as a part of the font size: what of a single line of text must lie on its bar to be read there. */
 const VALUE_INK = 0.7;
 
 function memoOf(owner: object): ChartMemo {
@@ -67,14 +68,14 @@ function memoOf(owner: object): ChartMemo {
 }
 const sameNames = (a: readonly string[], b: readonly string[]) => a === b || (a.length === b.length && a.every((name, i) => name === b[i]));
 
-function fontOf(label: Model, ecModel: Model, bold = false): ChartTextFont {
+function fontOf(label: Model, ecModel: Model): ChartTextFont {
   const base = ecModel.getModel('textStyle');
   const read = (key: string) => label.getShallow(key) ?? base.getShallow(key);
   const weight = read('fontWeight');
   const style = read('fontStyle');
   return {
     fontFamily: String(read('fontFamily') ?? 'sans-serif'), fontSize: Number(read('fontSize') ?? 12),
-    fontWeight: bold || weight === 'bold' ? 'bold' : Number(weight) || 400,
+    fontWeight: weight === 'bold' ? 'bold' : Number(weight) || 400,
     ...(style === 'italic' || style === 'oblique' ? { fontStyle: style } : {}),
   };
 }
@@ -94,9 +95,10 @@ function fitAxis(axisModel: AxisModel, column: boolean, ecModel: GlobalModel, ap
     written = index => texts[index] ?? '';
   } else {
     const names = settings.names ?? keys;
-    const font = fontOf(axisModel.getModel('axisLabel'), ecModel, !!settings.bold);
+    const font = fontOf(axisModel.getModel('axisLabel'), ecModel);
+    const boldFont: ChartTextFont | undefined = settings.bold && { ...font, fontWeight: ACTIVE_ROW_FONT_WEIGHT };
     const reserved = settings.reserved ? Number(label[column ? 'height' : 'width']) || 0 : undefined;
-    const key = JSON.stringify([fontKey(font), settings.room, reserved, settings.all]);
+    const key = JSON.stringify([fontKey(font), settings.room, reserved, settings.all, !!boldFont]);
     const known = memoOf(api.getZr()).names;
     const place = `${column ? 'x' : 'y'}${axisModel.componentIndex}`;
     let memo = known.get(place);
@@ -114,56 +116,64 @@ function fitAxis(axisModel: AxisModel, column: boolean, ecModel: GlobalModel, ap
       const before = column ? axisModel.axis.toGlobalCoord(Math.min(start, end)) : 0;
       let fit = fits.find(each => each.from === from && each.to === to && each.pitch === pitch && each.canvas === canvas && each.before === before);
       if (fit) return held.drawn = fit;
-      const size = reserved ?? (column ? nameStrip(strip, names, pitch, canvas / 4, font) : nameGutter(gutter, names, Math.min(settings.room ?? Infinity, canvas / 3), font));
+      const size = reserved ?? (column ? nameStrip(strip, names, pitch, canvas / 4, font) : nameGutter(gutter, names, Math.min(settings.room ?? Infinity, canvas / 3), boldFont ?? font));
       const shown = from === 0 && to === names.length - 1 ? names : names.slice(from, to + 1);
-      const texts = fitAxisNames(shown, column ? { axis: 'column', width: pitch, height: size } : { axis: 'row', width: size, height: pitch }, font, {
-        others: names, all: settings.all, ...(column ? { margin: [before, api.getWidth() - before - Math.abs(end - start)] as const } : {}),
+      const lineHeight = Math.max(chartTextLineHeight(font), boldFont ? chartTextLineHeight(boldFont) : 0);
+      const textsIn = (weight: ChartTextFont) => fitAxisNames(shown, column ? { axis: 'column', width: pitch, height: size } : { axis: 'row', width: size, height: pitch }, weight, {
+        others: names, all: settings.all, lineHeight, ...(column ? { margin: [before, api.getWidth() - before - Math.abs(end - start)] as const } : {}),
       });
-      fit = { from, to, pitch, canvas, before, size, lineHeight: chartTextLineHeight(font), texts };
+      const texts = textsIn(font);
+      fit = { from, to, pitch, canvas, before, size, lineHeight, texts, bold: boldFont ? textsIn(boldFont) : texts };
       fits.push(fit);
       if (fits.length > KEPT_FITS) fits.shift();
       return held.drawn = fit;
     };
     const active = settings.bold ? keys.indexOf(settings.bold.row ?? '') : -1;
     written = index => {
-      const { from, size, lineHeight, texts } = fitted();
+      const { from, size, lineHeight, texts, bold } = fitted();
       // The engine reads the box of a label after its text, so the room of an axis is the same whichever names it draws. Without a line
       // height of its own a label has no box, only its letters.
       if (reserved === undefined) Object.assign(label, { [column ? 'height' : 'width']: size, lineHeight });
-      const text = texts[index - from] ?? '';
+      const text = (index === active ? bold : texts)[index - from] ?? '';
       return text && index === active ? text.split('\n').map(line => `{active|${line}}`).join('\n') : text;
     };
   }
-  // The engine hides the outermost of two labels whose line boxes meet, and a dot has the box of a whole line. It asks no row that shows all.
-  label.interval = column ? (index: number) => written(index) !== '' : 0;
+  // The engine makes a label and a tick for each place this answers for, and nothing for the others.
+  label.interval = (index: number) => written(index) !== '';
   label.formatter = (_name: string, index: number) => written(first() + index);
 }
 
-/** The layout of each grid as declared, while the engine lays it out with the room of `lendRowEnds`. */
-const lent = new Map<GridModel, Record<string, unknown>>();
 /**
  * The engine shrinks a `containLabel` grid until its labels lie in it. Of rows from top to bottom lower than a line, it divides what the first
  * and the last name reach past the grid by nearly nothing, and leaves no plot. So half a line above and below the rows counts as room while it
- * lays the grid out; the labels of the value axis take the lower one away again, so the plot ends where it did.
+ * lays the grid out; the labels of the value axis take the lower one away again, so the plot ends where it did. It is lent inside the
+ * grid's own layout call alone, which belongs to this chart and this pass, so it is given back however that call ends.
  */
 function lendRowEnds(axisModel: AxisModel, ecModel: GlobalModel, api: Api) {
   if (!axisModel.option.axisLabel?.fitNames || !axisModel.get('inverse')) return;
   // Read from the font size, a little more than a line is high: this runs in every pass and measures nothing.
   const line = fontOf(axisModel.getModel('axisLabel'), ecModel).fontSize + 2;
   const grid = axisModel.getCoordSysModel?.();
-  if (!grid?.option.containLabel || lent.has(grid) || (axisModel.getCategories() ?? []).length * line < api.getHeight() / 2) return;
-  const { left, right, top, bottom } = grid.option;
+  const system = grid?.coordinateSystem;
+  if (!grid?.option.containLabel || !system || Object.hasOwn(system, 'update') || (axisModel.getCategories() ?? []).length * line < api.getHeight() / 2) return;
+  const { option } = grid;
+  const { left, right, top, bottom } = option;
   if (typeof top !== 'number' || typeof bottom !== 'number') return;
-  lent.set(grid, { ...grid.option });
-  Object.assign(grid.option, {
-    containLabel: false, bottom: bottom + line / 2, outerBoundsMode: 'auto', outerBounds: { left, right, top: Math.max(0, top - line / 2), bottom },
-    outerBoundsContain: 'axisLabel', outerBoundsClampWidth: 0, outerBoundsClampHeight: 0,
-  });
-}
-function returnRowEnds() {
-  // The engine's defaults hold each of these keys, so all of them were declared before.
-  for (const [grid, declared] of lent) Object.assign(grid.option, declared);
-  lent.clear();
+  const { update } = system;
+  system.update = (...args) => {
+    // The engine's defaults hold each of these keys, so all of them were declared before.
+    const declared = { ...option };
+    Object.assign(option, {
+      containLabel: false, bottom: bottom + line / 2, outerBoundsMode: 'auto', outerBounds: { left, right, top: Math.max(0, top - line / 2), bottom },
+      outerBoundsContain: 'axisLabel', outerBoundsClampWidth: 0, outerBoundsClampHeight: 0,
+    });
+    try {
+      return update.apply(system, args);
+    } finally {
+      Object.assign(option, declared);
+      Reflect.deleteProperty(system, 'update');
+    }
+  };
 }
 
 /** Whether the chart has names or values that were fitted to a font here. */
@@ -174,8 +184,10 @@ export function drawnColumnNames(chart: ECharts): readonly string[] | undefined 
   return memos.get(chart.getZr())?.names.get('x0')?.drawn?.texts;
 }
 
+/** The size of a text as the engine draws it: a block of its lines, as wide as the widest. */
+type Block = { width: number; height: number };
 /** The boxes of the reference labels of a series, where `referenceMarks.ts` puts them, and the place of the value each belongs to. */
-function referenceObstacles(series: SeriesModel, ecModel: GlobalModel, vertical: boolean, widthOf: (text: string, font: ChartTextFont) => number): ValueObstacle[] {
+function referenceObstacles(series: SeriesModel, ecModel: GlobalModel, vertical: boolean, blockOf: (text: string, font: ChartTextFont) => Block): ValueObstacle[] {
   const { markLine, markArea } = series.option;
   const grid = series.coordinateSystem;
   if (!grid || !(markLine?.data?.length || markArea?.data?.length)) return [];
@@ -189,7 +201,7 @@ function referenceObstacles(series: SeriesModel, ecModel: GlobalModel, vertical:
   const coord = (dimension: 'x' | 'y', value: number) => { const axis = grid.getAxis(dimension); return axis.toGlobalCoord(axis.dataToCoord(value)); };
   const sizeOf = (text: string, fontSize: number | undefined) => {
     const font = { ...fontOf(ecModel, ecModel), ...(fontSize === undefined ? {} : { fontSize }) };
-    return { width: widthOf(text, font), height: chartTextLineHeight(font) };
+    return blockOf(text, font);
   };
   for (const mark of markLine?.data ?? []) {
     if (!mark?.name) continue;
@@ -262,15 +274,19 @@ function fitBarValues(ecModel: GlobalModel, api: Api) {
     widths.set(id, width);
     return width;
   };
-  const height = widthOf('国', font);
-  const lineHeight = Math.max(font.fontSize, height);
+  const blockOf = (text: string, style: ChartTextFont): Block => {
+    const lines = text.split('\n');
+    return { width: Math.max(...lines.map(line => widthOf(line, style))), height: lines.length * chartTextLineHeight(style, widthOf) };
+  };
+  /** The free part of the first and of the last line of a text. */
+  const free = chartTextLineHeight(font, widthOf) - VALUE_INK * font.fontSize;
   for (const { fit, bar } of values) {
-    const width = widthOf(fit.text, font);
+    const { width, height } = blockOf(fit.text, font);
     const of = bars[bar];
-    if (of) of.text = { along: vertical ? lineHeight : width, across: vertical ? width : lineHeight, ink: vertical ? width : VALUE_INK * font.fontSize, first: fit.first ?? 'inside', outside: !!fit.outside, bleed: fit.bleed ?? 0 };
+    if (of) of.text = { along: vertical ? height : width, across: vertical ? width : height, ink: vertical ? width : height - free, first: fit.first ?? 'inside', outside: !!fit.outside, bleed: fit.bleed ?? 0 };
   }
   const obstacles = series.flatMap(each => {
-    const found = referenceObstacles(each, ecModel, vertical, widthOf);
+    const found = referenceObstacles(each, ecModel, vertical, blockOf);
     const { valueObstacle, symbolSize = 0, data } = each.option;
     if (valueObstacle && each.coordinateSystem) for (const point of data ?? []) {
       const [x, y] = each.coordinateSystem.dataToPoint(point as unknown[]);
@@ -317,7 +333,6 @@ if ('registerProcessor' in echarts && typeof echarts.registerProcessor === 'func
 if ('registerVisual' in echarts && typeof echarts.registerVisual === 'function' && echarts.PRIORITY?.VISUAL?.CHART_ITEM !== undefined) {
   echarts.registerVisual(echarts.PRIORITY.VISUAL.CHART_ITEM + 1, (model, engine) => {
     const ecModel = model as unknown as GlobalModel;
-    returnRowEnds();
     if (typeof ecModel.eachSeries === 'function') fitBarValues(ecModel, engine as unknown as Api);
   });
 }

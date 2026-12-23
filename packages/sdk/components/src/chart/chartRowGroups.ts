@@ -3,8 +3,9 @@ import { escapeHtml } from './chartText';
 type RenderItem = Exclude<CustomSeriesOption['renderItem'], undefined | string>;
 type RenderParams = Parameters<RenderItem>[0];
 type RenderApi = Parameters<RenderItem>[1];
-import { chartGroupFont, rowAxisFont } from './chartMarks';
-import { measureChartText, type ChartTextFont } from './chartTextMeasure';
+import { ACTIVE_ROW_FONT_WEIGHT, chartGroupFont, rowAxisFont } from './chartMarks';
+import { fitsLine } from './chartTextFit';
+import { measureChartText, type ChartTextFont, type TextWidthOf } from './chartTextMeasure';
 import { ROW_LABEL_ROOM, rowAxisLabelWidth, rowLabelWidths } from './analysisChartGeometry';
 import { labelDatum, labelTooltip } from './chartLabelData';
 import { helperSeriesId } from './helperSeriesId';
@@ -56,18 +57,16 @@ export function rowGroupRuns(groups: ChartRowGroups, categories: readonly string
  * `MIN_LABEL_TEXT` while the plot can still shrink to 0; when even the floors do not fit they share what is left. A row label that is cut
  * has its whole name on hover (`rowLabelSeries`). The gutter never exceeds `chartWidth - gridRight`.
  */
-export function rowGroupLayout(groups: ChartRowGroups, categories: readonly string[], space?: RowGroupSpace, rowStyle?: RowLabelStyle) {
+export function rowGroupLayout(groups: ChartRowGroups, categories: readonly string[], space?: RowGroupSpace, rowStyle?: RowLabelStyle, widthOf: TextWidthOf = measureChartText) {
   const { label, font, active } = rowStyle ?? { label: (category: string) => rowLabel(groups, category), font: rowAxisFont(), active: null };
   const runs = rowGroupRuns(groups, categories);
   const groupFont = chartGroupFont();
   let groupText = 0;
-  for (const { group } of runs) groupText = Math.max(groupText, measureChartText(group, groupFont));
+  for (const { group } of runs) groupText = Math.max(groupText, widthOf(group, groupFont));
   let rowText = 0;
-  let drawnRowText = 0;
   for (const category of categories) {
-    const { plain, bold } = rowLabelWidths(label(category), font);
+    const { plain, bold } = rowLabelWidths(label(category), font, widthOf);
     rowText = Math.max(rowText, plain, bold);
-    drawnRowText = Math.max(drawnRowText, category === active ? bold : plain);
   }
   let groupTextWidth = groupText;
   let rowTextWidth = rowText;
@@ -89,7 +88,8 @@ export function rowGroupLayout(groups: ChartRowGroups, categories: readonly stri
   const gutter = Math.min(rowTextWidth + GUTTER_ROOM + groupTextWidth, leftCap);
   const rowWidth = Math.max(0, gutter - groupWidth - LABEL_GAP);
   const axisWidth = rowAxisLabelWidth(rowWidth);
-  const rowCut = drawnRowText > axisWidth;
+  // The axis writes each name with the same test in the same weight, so a name has its hover exactly where it is not whole on its line.
+  const rowCut = categories.some(category => !fitsLine(label(category), axisWidth, category === active ? { ...font, fontWeight: ACTIVE_ROW_FONT_WEIGHT } : font, widthOf));
   return { gutter, groupWidth, groupTextWidth, groupFont, rowWidth, axisWidth, cut: groupTextWidth < groupText, rowCut, runs };
 }
 

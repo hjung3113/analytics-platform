@@ -68,6 +68,12 @@ describe('a grouped horizontal bar is laid out from its measured width (#3470)',
   });
 });
 
+/** The name the axis is given for a row. */
+function rowName(key: string) {
+  const { data, axisLabel } = plotProps!.option.yAxis as { data: string[]; axisLabel: { fitNames: { names: string[] } } };
+  return axisLabel.fitNames.names[data.indexOf(key)];
+}
+
 describe('a declared panel keeps up with what the group labels say (#3470)', () => {
   it('redraws the category tick when a row is renamed to an equally wide label', async () => {
     const withRowLabel = (label: string) => {
@@ -75,7 +81,7 @@ describe('a declared panel keeps up with what the group labels say (#3470)', () 
       groups.byCategory.set('R1', { group: EQUIPMENT, label });
       return groups;
     };
-    const tick = () => (plotProps!.option.yAxis as { axisLabel: { formatter: (key: string) => string } }).axisLabel.formatter('R1');
+    const tick = () => rowName('R1');
     const panel = await mountDeclared(withRowLabel('AA'));
     const before = option();
     const installedTooltip = (plotProps!.option.tooltip as { formatter: (points: { seriesId: string; dataIndex: number }[]) => string }).formatter;
@@ -168,8 +174,7 @@ it('remeasures rows when a new drawing uses a changed caption size on the same e
     await panel.rerenderWith(renamed);
 
     expect(plotProps!.option.yAxis).toMatchObject({ axisLabel: { fontSize: 16, width: 72 } });
-    const axis = plotProps!.option.yAxis as { axisLabel: { formatter: (key: string) => string } };
-    expect(axis.axisLabel.formatter('R1')).toBe('PM2');
+    expect(rowName('R1')).toBe('PM2');
   } finally {
     setChartTextMeasurer(undefined);
   }

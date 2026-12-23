@@ -1,6 +1,6 @@
 #### 히트맵 밀도 선택 옵션
 
-**히트맵 밀도 선택 옵션:** `HeatmapSpec.minRowHeight?: number`에 양의 유한 px 값을 주면 모든 y축 라벨을 표시하고 행마다 그 높이를 확보한다. `size="fill"`은 차트 내부에서 세로 스크롤하며 다른 크기는 내용 높이로 늘어난다. 생략·비유한·0 이하 값은 기존 자동 높이·라벨 간격을 유지한다. 최소 캔버스 높이는 `heatmapMinCanvasHeight(rows, minRowHeight)`(행 × 행 높이 + 축 공간)다. `statusDisplay?: 'marker' | 'border'`의 기본은 `marker`이며, `border`는 셀 내부 기호만 생략하고 상태 테두리·범례·툴팁·표·CSV·선택 요약은 유지한다.
+**히트맵 밀도 선택 옵션:** `HeatmapSpec.minRowHeight?: number`에 양의 유한 px 값을 주면 행마다 그 높이를 확보하고 모든 y축 라벨을 표시한다. 값이 글자 한 줄보다 낮으면 라벨을 [글자 자리](16-15-text-fitting.md) 규칙으로 솎는다. `size="fill"`은 차트 내부에서 세로 스크롤하며 다른 크기는 내용 높이로 늘어난다. 생략·비유한·0 이하 값은 기존 자동 높이·라벨 간격을 유지한다. 최소 캔버스 높이는 `heatmapMinCanvasHeight(rows, minRowHeight)`(행 × 행 높이 + 축 공간)다. `statusDisplay?: 'marker' | 'border'`의 기본은 `marker`이며, `border`는 셀 내부 기호만 생략하고 상태 테두리·범례·툴팁·표·CSV·선택 요약은 유지한다.
 
 히트맵 셀은 포인터를 올리거나 클릭해도 크기와 채움색을 유지한다. 클릭으로 고른 셀과 `markSelection`으로 주소에서 복원한 셀은 같은 선택 경로를 써서 같은 선택 테두리를 그리며, 테두리 모양과 `selectedCell` 제어 경로의 차이는 [마크·축·격자 기본값](16-02-mark-axis-grid-defaults.md#마크축격자-기본값-decided)을 따른다. 키보드로 탐색할 때는 표에서 초점을 받은 셀의 체크박스에 포커스 표시가 보인다.
 

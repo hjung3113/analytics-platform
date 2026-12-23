@@ -7,6 +7,9 @@ export type ChartTextFont = {
   fontStyle?: 'normal' | 'italic' | 'oblique';
 };
 
+/** Answers as `measureChartText` does. */
+export type TextWidthOf = (text: string, font: ChartTextFont) => number;
+
 type TextMeasurer = (text: string, font: string) => number;
 
 const GLYPH_WIDTH = 7;
@@ -107,8 +110,8 @@ export function measureChartTextLines(text: string, font: ChartTextFont): number
 }
 
 /** Height in CSS pixels of one drawn line: zrender uses the wide-character width for its default line height. */
-export function chartTextLineHeight(font: ChartTextFont): number {
-  return Math.max(font.fontSize, measureChartText('国', font));
+export function chartTextLineHeight(font: ChartTextFont, widthOf: TextWidthOf = measureChartText): number {
+  return Math.max(font.fontSize, widthOf('国', font));
 }
 
 /** Width in CSS pixels of the text in the font used by its drawing style. */
@@ -143,4 +146,27 @@ export function measureChartText(text: string, { fontFamily, fontSize, fontWeigh
     cache.set(key, width);
   }
   return width;
+}
+
+export type TextWidths = { pass: () => TextWidthOf };
+/**
+ * The widths one chart has measured, kept by that chart: however many names it has, and whatever other charts measure, a rebuild with equal
+ * texts measures none again. Each rebuild takes its own `pass`; what two in a row did not ask for is forgotten.
+ */
+export function createTextWidths(): TextWidths {
+  let held = new Map<string, number>();
+  let heldGeneration = generation;
+  return {
+    pass: () => {
+      const before = heldGeneration === generation ? held : undefined;
+      const widths = held = new Map();
+      heldGeneration = generation;
+      return (text, font) => {
+        const key = `${font.fontStyle ?? ''} ${font.fontWeight} ${font.fontSize} ${font.fontFamily}\u0000${text}`;
+        const width = widths.get(key) ?? before?.get(key) ?? measureChartText(text, font);
+        widths.set(key, width);
+        return width;
+      };
+    },
+  };
 }

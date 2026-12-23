@@ -11,6 +11,10 @@ let viewportHeight: number;
 let panelWidth: number;
 const observers = new Map<Element, ResizeObserverCallback>();
 const paintedText = new Map<HTMLCanvasElement, string[]>();
+/** The same, with the px across the canvas where each line was painted. */
+const paintedLines = new Map<HTMLCanvasElement, PaintedLine[]>();
+type PaintedLine = { text: string; x: number };
+let letter: number;
 
 function dimensions(element: HTMLElement) {
   const height = element.getAttribute('role') === 'img'
@@ -22,6 +26,7 @@ function dimensions(element: HTMLElement) {
 beforeEach(() => {
   viewportHeight = initialViewportHeight;
   panelWidth = 496;
+  letter = 7;
   vi.stubGlobal('ResizeObserver', class {
     constructor(private notify: ResizeObserverCallback) {}
     observe(element: Element) { observers.set(element, this.notify); }
@@ -38,14 +43,17 @@ beforeEach(() => {
   });
   // jsdom supplies the DOM. ECharts and ZRender still lay out and paint their real Canvas scenes.
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
+    let shift = 0;
     return new Proxy({
       canvas: this,
-      fillText: (label: string) => {
+      setTransform: (...matrix: number[]) => { shift = matrix[4] ?? 0; },
+      fillText: (label: string, x: number) => {
+        paintedLines.set(this, [...paintedLines.get(this) ?? [], { text: label, x: shift + x }]);
         const text = paintedText.get(this) ?? [];
         text.push(label);
         paintedText.set(this, text);
       },
-      measureText: (label: string) => ({ width: label.length * 7 }),
+      measureText: (label: string) => ({ width: label.length * letter }),
     }, {
       get: (target, prop) => Reflect.get(target, prop) ?? (() => undefined),
     }) as unknown as CanvasRenderingContext2D;
@@ -56,6 +64,7 @@ afterEach(() => {
   cleanup();
   observers.clear();
   paintedText.clear();
+  paintedLines.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -98,6 +107,14 @@ function labels(chart: ECharts, prefix: string) {
   });
 }
 
+/** Each line of every column name and dot, in the order it is painted, and where. */
+function columnLines(chart: ECharts): PaintedLine[] {
+  type Line = { type: string; ignore?: boolean; style: { text?: string; x?: number }; transform?: number[]; parent?: { anid?: string; style: { text?: string } } };
+  return (chart.getZr().storage.getDisplayList(true) as unknown as Line[]).flatMap(({ type, ignore, style, transform, parent }) =>
+    type === 'tspan' && !ignore && style.text && parent?.anid?.startsWith('label_') && !parent.style.text?.startsWith('Row')
+      ? [{ text: style.text, x: (transform?.[4] ?? 0) + (style.x ?? 0) }] : []);
+}
+
 async function axisOf(view: Awaited<ReturnType<typeof mount>>) {
   return waitFor(() => {
     const host = view.axis();
@@ -115,6 +132,8 @@ describe('overflowing heatmap column axis', () => {
     const axis = await axisOf(view);
     expect(labels(axis, 'Before')).not.toHaveLength(0);
     expect(labels(axis, 'Before')).toEqual(labels(view.main, 'Before'));
+    expect(columnLines(axis)).toEqual(columnLines(view.main));
+    expect(paintedLines.get(view.axis()!.querySelector('canvas')!)).toEqual(columnLines(view.main));
   });
 
   it('paints renamed columns by the first progressive rendered frame', async () => {
@@ -123,6 +142,8 @@ describe('overflowing heatmap column axis', () => {
     const canvas = view.axis()!.querySelector('canvas')!;
     expect(paintedText.get(canvas)).toEqual(expect.arrayContaining(labels(axis, 'Before').map(label => label.text)));
     paintedText.delete(canvas);
+    paintedLines.delete(canvas);
+    const firstPaint: { strip: PaintedLine[]; main: PaintedLine[] }[] = [];
     const finished = vi.fn();
     const snapshots: { strip: string[]; finished: number }[] = [];
     view.main.on('finished', finished);
@@ -130,11 +151,34 @@ describe('overflowing heatmap column axis', () => {
       if (!snapshots.length && labels(view.main, 'After').length) {
         // A name on two lines paints its number apart, and `labels` reads the first line.
         snapshots.push({ strip: (paintedText.get(canvas) ?? []).filter(text => text.startsWith('Af')), finished: finished.mock.calls.length });
+        firstPaint.push({ strip: [...paintedLines.get(canvas) ?? []], main: columnLines(view.main) });
       }
     });
     view.update(heatmap(130, { prefix: 'After' }));
     expect(snapshots).toEqual([{ strip: labels(view.main, 'After').map(label => label.text), finished: 0 }]);
     expect(snapshots[0]?.strip).not.toHaveLength(0);
+    expect(firstPaint[0]?.strip, 'every line and dot, at its place').toEqual(firstPaint[0]?.main);
+  });
+
+  it.each([true, false])('paints only the names fitted to the font that arrived, wider=%s', async wider => {
+    letter = wider ? 7 : 9;
+    const fonts = Object.assign(new EventTarget(), { status: 'loading', ready: new Promise(() => {}) });
+    Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
+    try {
+      const xLabels = Array.from({ length: 14 }, (_, i) => `Chamber inspection ${i + 101}`);
+      const yLabels = Array.from({ length: 28 }, (_, i) => `Row ${i + 1}`);
+      const view = await mount({ kind: 'heatmap', minRowHeight: 32, xLabels, yLabels, cells: yLabels.flatMap(y => xLabels.map(x => ({ x, y, value: 1 }))) });
+      await axisOf(view);
+      const canvas = view.axis()!.querySelector('canvas')!;
+      const before = columnLines(view.main);
+      paintedLines.delete(canvas);
+      letter = wider ? 9 : 7;
+      act(() => { fonts.status = 'loaded'; fonts.dispatchEvent(new Event('loadingdone')); });
+      await act(async () => { for (let i = 0; i < 3; i += 1) await new Promise(requestAnimationFrame); });
+      const after = columnLines(view.main);
+      expect(after.map(({ text }) => text)).not.toEqual(before.map(({ text }) => text));
+      expect(paintedLines.get(canvas)).toEqual(after);
+    } finally { cleanup(); Reflect.deleteProperty(document, 'fonts'); }
   });
 
   it('does no strip work when the viewport scrolls or the main plot hovers', async () => {
@@ -171,6 +215,7 @@ describe('overflowing heatmap column axis', () => {
     await waitFor(() => expect(axis.getWidth()).toBe(panelWidth));
     expect(labels(axis, 'Before')).toEqual(labels(view.main, 'Before'));
     expect(labels(axis, 'Before')).not.toEqual(before);
+    expect(columnLines(axis)).toEqual(columnLines(view.main));
   });
 
   it('updates the strip typography when the theme changes', async () => {
@@ -219,6 +264,8 @@ describe('overflowing heatmap column axis', () => {
     expect(expected).not.toHaveLength(0);
     expect(drawn.some(label => label.startsWith('Before'))).toBe(false);
     expect(drawn).toEqual(expected);
+    expect(drawn).toEqual(columnLines(view.main).map(({ text }) => text));
+    expect(columnLines(axis)).toEqual(columnLines(view.main));
     expect(labels(axis, 'Before')).toHaveLength(0);
     expect(labels(axis, 'Updated')).toEqual(labels(view.main, 'Updated'));
     expect(labels(axis, 'Updated')).not.toHaveLength(0);

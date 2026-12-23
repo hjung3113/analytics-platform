@@ -5,7 +5,7 @@ import main from '../__fixtures__/buildChartOption.main.json';
 
 // `buildChartOption.main.json` is the option origin/main's builder (before node 580d) produced for `baselineInput()`. Functions are pinned below.
 describe('main-derived option (#580d, F9)', () => {
-  const built = () => buildChartOption(baselineInput()) as unknown as { tooltip: { valueFormatter: (v: number | null) => string }; yAxis: { axisLabel: { formatter: (v: string) => string } } };
+  const built = () => buildChartOption(baselineInput()) as unknown as { tooltip: { valueFormatter: (v: number | null) => string }; yAxis: { data: string[]; axisLabel: { fitNames: object } } };
   it('equals what main built for an existing stacked chart while no value labels are asked for', () => {
     expect(legacyBaselineShape(built())).toEqual(legacyBaselineShape(main));
   });
@@ -13,8 +13,9 @@ describe('main-derived option (#580d, F9)', () => {
     const o = built();
     expect(o.tooltip.valueFormatter(5)).toBe('5 s');
     expect(o.tooltip.valueFormatter(null)).toBe('미확인');
-    expect(o.yAxis.axisLabel.formatter('R2')).toBe('{active|R2}');
-    expect(o.yAxis.axisLabel.formatter('R1')).toBe('R1');
+    // The axis writes its own keys, and R2 of them bold.
+    expect(o.yAxis.data).toEqual(['R1', 'R2', 'R3', 'R4']);
+    expect(o.yAxis.axisLabel.fitNames).toEqual({ reserved: true, all: true, bold: { row: 'R2' } });
   });
   it('differs only by the new fields when new props are given but valueLabels is unset', () => {
     expect(JSON.stringify(buildChartOption(baselineInput({ totals: new Map([['R1', { value: 9, partial: false, missing: [] }]]), totalText: new Map([['R1', '9']]) })))).toBe(JSON.stringify(built()));
@@ -48,8 +49,8 @@ describe('gentle emphasis preserves selection and Min/Max (#1141)', () => {
     expect(JSON.parse(JSON.stringify(buildChartOption(baselineInput())))).toEqual(JSON.parse(JSON.stringify(gentle)));
     expect(gentle.series.filter(s => s.emphasis?.focus).map(s => s.emphasis!.focus)).toEqual(['none', 'none']);
     expect(JSON.parse(JSON.stringify(gentle))).toEqual(JSON.parse(JSON.stringify({ ...normal, series: normal.series.map(s => s.emphasis?.focus ? { ...s, emphasis: { ...s.emphasis, focus: 'none' } } : s) })));
-    const axis = gentle as unknown as { yAxis: { axisLabel: { formatter: (v: string) => string } } };
-    expect(axis.yAxis.axisLabel.formatter('R2')).toBe('{active|R2}');
+    const axis = gentle as unknown as { yAxis: { axisLabel: { fitNames: object } } };
+    expect(axis.yAxis.axisLabel.fitNames).toMatchObject({ bold: { row: 'R2' } });
   });
 });
 

@@ -38,8 +38,6 @@ export type ChartReferenceOptions = {
 type Theme = ReturnType<typeof chartTheme>;
 type MarkLine = NonNullable<ScatterSeriesOption['markLine']>;
 type MarkArea = NonNullable<ScatterSeriesOption['markArea']>;
-// ECharts MarkLineModel defaults to two decimals before MarkLineView checks the axis extent.
-const MARK_LINE_PRECISION = 2;
 
 export function isFiniteReferenceMark(mark: ChartReferenceMark) {
   return mark.type === 'line' ? Number.isFinite(mark.value) : Number.isFinite(mark.from) && Number.isFinite(mark.to);
@@ -49,10 +47,7 @@ export function referenceValues(marks: readonly ChartReferenceMark[] | undefined
   const valid = (marks ?? []).filter(mark => mark.axis === axis && isFiniteReferenceMark(mark));
   const hasBandExtent = bandExtent !== undefined && valid.some(mark => mark.type === 'band');
   if (bandExtent === 'required' && !hasBandExtent) return [];
-  return valid.flatMap(mark => {
-    if (mark.type === 'band') return [mark.from, mark.to];
-    return hasBandExtent ? [mark.value, Number(mark.value.toFixed(MARK_LINE_PRECISION))] : [mark.value];
-  });
+  return valid.flatMap(mark => mark.type === 'band' ? [mark.from, mark.to] : [mark.value]);
 }
 
 type FrameMarkLine = { y: number; label: string; unit?: string; metricVersion?: string };
@@ -81,8 +76,9 @@ export function referenceLineOption(theme: Theme, marks: readonly ChartReference
   const ranked = histogram ? verticalLines(marks ?? []) : [];
   return {
     ...style,
-    // Two-decimal rounding can move a limit off an axis that ends on it, which drops the line.
-    ...(histogram ? { symbol: ['none', 'none'], precision: -1 } : {}),
+    // The engine would round a value to two decimals: a limit of milliseconds in seconds then stands beside its place, or off an axis that ends on it.
+    precision: -1,
+    ...(histogram ? { symbol: ['none', 'none'] } : {}),
     data: marks?.flatMap<NonNullable<MarkLine['data']>[number]>(mark => {
       if (mark.type !== 'line') return [];
       const color = mark.tone ? statusColor({ tone: mark.tone, label: mark.label }) : style.lineStyle.color;

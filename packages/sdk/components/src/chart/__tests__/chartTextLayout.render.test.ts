@@ -68,11 +68,12 @@ describe('Top N at the sizes of a small panel', () => {
     expect(outside.length).toBeGreaterThan(0);
     expect(new Set(outside.map(({ fill }) => fill))).toEqual(new Set([token('text-primary')]));
   });
-  it.each(SIZES)('keeps the row names apart, with a dot for each left out, at %ix%i', (width, height) => {
+  it.each(SIZES)('keeps the row names apart, and draws no dot without half a line around it, at %ix%i', (width, height) => {
     const drawing = draw(topN(), width, height);
     expectClearNames(drawing.rows, drawing);
-    expect(drawing.rows).toHaveLength(10);
-    expect(drawing.rows.some(({ text }) => text === '·')).toBe(height < 200);
+    // At 170px a row is about 12px high: every other name is written, and a dot between two would touch them.
+    expect(drawing.rows).toHaveLength(height < 200 ? 5 : 10);
+    expect(drawing.rows.some(({ text }) => text === '·')).toBe(false);
   });
   it('writes a value that is wider than the plot nowhere', () => {
     const drawing = draw(topN(['Etch', 'Polish'], [90, 4], { valueFormat: value => `${value}`.padStart(60, '9') }), 340, 320);

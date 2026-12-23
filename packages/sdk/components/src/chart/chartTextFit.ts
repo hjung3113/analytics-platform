@@ -1,4 +1,4 @@
-import { chartTextLineHeight, measureChartText, type ChartTextFont } from './chartTextMeasure';
+import { chartTextLineHeight, measureChartText, type ChartTextFont, type TextWidthOf } from './chartTextMeasure';
 
 /**
  * The one rule for chart text that has less room than it needs (chart contract §16 (15)). A value is whole or absent. In order: name, value
@@ -28,6 +28,8 @@ const NAME_GAP = 4;
 const SLACK = 0.01;
 
 const widthOf = measureChartText;
+/** Whether a text stands whole on one line of `width`. Whoever says that a name is cut asks this, as the fitting does. */
+export const fitsLine = (text: string, width: number, font: ChartTextFont, measure: TextWidthOf = widthOf) => measure(text, font) <= width;
 
 const namesNothing = (kept: string) => [...kept.replace(/\s/gu, '')].length < LEAST_LETTERS;
 
@@ -94,7 +96,7 @@ const endsOf = (letters: readonly string[], count: number) => [startOf(letters, 
  * fits another name too, or has no room. `keepEnd` keeps the end always, for names whose start says only what kind of thing they are.
  */
 export function fitName(name: string, width: number, others: OtherNames, font: ChartTextFont, { keepEnd = false } = {}): string {
-  if (widthOf(name, font) <= width) return name;
+  if (fitsLine(name, width, font)) return name;
   if (!keepEnd) {
     const start = fitStart(name, width, font);
     if (!start || !ambiguous(name, others, start.slice(0, -ELLIPSIS.length))) return start;
@@ -194,8 +196,10 @@ export type AxisCell = { axis: 'column' | 'row'; width: number; height: number }
 type AxisNameOptions = {
   /** The names a short one must not fit, where a zoomed axis draws only some of them. */
   others?: OtherNames;
-  /** Thins no name: the owner of the chart has declared the height of a row. */
+  /** Thins no name while each row holds a line: the owner of the chart has declared the height of a row. */
   all?: boolean;
+  /** Px of a line, where the names of one axis are drawn in two weights. */
+  lineHeight?: number;
   /** Free px before and after an axis of columns, up to the edges of the canvas. */
   margin?: readonly [number, number];
 };
@@ -212,38 +216,38 @@ function columnRoom(names: readonly string[], others: OtherNames, font: ChartTex
 
 /**
  * The names of an axis, one for each place. Which are shown is arithmetic: only those and the sample of `columnRoom` are measured, so the cost
- * follows the room and not the number of names. A dot stands only where it touches no name and no other dot. Neither is wider or taller than
- * the strip or the gutter.
+ * follows the room and not the number of names. A dot stands only where it touches no name and no other dot; between rows half a line is free
+ * to each name as well, or the dot reads as the full stop of the name above. Neither is wider or taller than the strip or the gutter.
  */
-export function fitAxisNames(names: readonly string[], { axis, width, height }: AxisCell, font: ChartTextFont, { others = names, all = false, margin = [Infinity, Infinity] }: AxisNameOptions = {}): string[] {
+export function fitAxisNames(names: readonly string[], { axis, width, height }: AxisCell, font: ChartTextFont, { others = names, all = false, margin = [Infinity, Infinity], lineHeight: declared }: AxisNameOptions = {}): string[] {
   const pitch = axis === 'column' ? width : height;
   if (!names.length || !(width > 0 && height > 0)) return names.map(() => '');
+  const lineHeight = declared ?? chartTextLineHeight(font);
   const dot = widthOf(HIDDEN_NAME, font);
   /** The height there is for a line: that of the strip, or of all rows together. */
   const tall = axis === 'row' ? height * names.length : height;
-  const lineHeight = chartTextLineHeight(font);
   const written = lineHeight <= tall;
   const least = axis === 'row' ? width : written ? columnRoom(names, others, font) : LEAST_PITCH.column - NAME_GAP;
-  const every = all ? 1 : Math.ceil((axis === 'row' ? LEAST_PITCH.row : least + NAME_GAP) / pitch);
+  const every = all && height >= lineHeight - SLACK ? 1 : Math.ceil((axis === 'row' ? Math.max(LEAST_PITCH.row, lineHeight) : least + NAME_GAP) / pitch);
   // Beside a hidden name, the room that leaves its dot free, where that is enough for a name.
   const room = axis === 'row' ? width : every === 1 ? width - NAME_GAP : Math.max(least, 2 * width - dot - 2 * NAME_GAP);
   const lines = axis === 'row' && every > 1 ? 1 : Math.min(MAX_LINES, Math.floor((axis === 'row' ? height - NAME_GAP : height) / lineHeight));
   /** A name under the first or the last columns stays on the canvas. */
   const roomAt = (index: number) => axis === 'row' ? room : Math.min(room, 2 * Math.min(margin[0] + (index + 0.5) * width, margin[1] + (names.length - index - 0.5) * width));
-  const fitted = (name: string, own: number) => widthOf(name, font) <= own ? name : (lines > 1 && wrapName(name, own, font)) || fitName(name, own, others, font);
+  const fitted = (name: string, own: number) => fitsLine(name, own, font) ? name : (lines > 1 && wrapName(name, own, font)) || fitName(name, own, others, font);
   const shown = names.flatMap((name, index) => index % every ? [] : (written && fitted(name, roomAt(index))) || '');
-  /** How far from the middle of a shown name a dot touches it no more. */
-  const covers = shown.map(name => axis === 'row' ? (lineHeight + DOT_HEIGHT) / 2 : (Math.max(dot, ...name.split('\n').map(line => widthOf(line, font))) + dot) / 2);
+  /** How far from the middle of a chosen place a dot stands clear of what is written there. */
+  const covers = shown.map(name => axis === 'row' ? (name ? lineHeight + DOT_HEIGHT / 2 : (lineHeight + DOT_HEIGHT) / 2) : (Math.max(dot, ...name.split('\n').map(line => widthOf(line, font))) + dot) / 2);
   const hidden = dot <= room && DOT_HEIGHT <= tall ? HIDDEN_NAME : '';
   /** Every how many places a dot has room beside the next one, counted from the middle between two names. */
   const apart = Math.ceil(((axis === 'row' ? DOT_HEIGHT : dot) + NAME_GAP) / pitch);
   const middle = Math.floor(every / 2);
+  const clears = (place: number, px: number) => px >= (covers[place] ?? 0) - SLACK;
   return names.map((_, index) => {
     const after = index % every;
     const before = (index - after) / every;
-    if (!after) return shown[before] || hidden;
-    const free = (after - middle) % apart === 0 && after * pitch >= (covers[before] ?? 0) - SLACK && (every - after) * pitch >= (covers[before + 1] ?? 0) - SLACK;
-    return free ? hidden : '';
+    if (!after) return shown[before] || (axis === 'column' || (clears(before - 1, every * pitch) && clears(before + 1, every * pitch)) ? hidden : '');
+    return (after - middle) % apart === 0 && clears(before, after * pitch) && clears(before + 1, (every - after) * pitch) ? hidden : '';
   });
 }
 

@@ -294,6 +294,14 @@ describe.each(PANELS)('time axis text at $width x $height (#4577)', size => {
     expect(dated[0]!.text).toBe('09-25 09:00');
     expect(dated.filter(tick => tick.text.startsWith('09-26 '))).toHaveLength(1);
     expect(dated.every(tick => tick.text.length <= 11)).toBe(true);
-    for (const plain of [draw({}), draw({ xType: 'category' })]) expect(plain.every(tick => xLabels.includes(tick.text))).toBe(true);
+    // Each line of a name holds the letters of its label: all of them, its start or its end (§16 (15)). None is rewritten as a date.
+    const isPartOf = (line: string) => {
+      const [head = '', tail = head] = line.split('…');
+      return xLabels.some(label => line.includes('…') ? label.startsWith(head) && label.endsWith(tail) : label.startsWith(line) || label.endsWith(line));
+    };
+    for (const plain of [draw({}), draw({ xType: 'category' })]) {
+      expect(plain.map(tick => tick.text).filter(text => !isPartOf(text))).toEqual([]);
+      expect(plain.length).toBeGreaterThan(0);
+    }
   });
 });

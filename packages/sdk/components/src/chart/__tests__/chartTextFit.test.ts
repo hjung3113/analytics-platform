@@ -108,10 +108,11 @@ describe('fitAxisNames', () => {
     setChartTextMeasurer(text => text === '·' ? 3 : [...text].length * 10);
     for (const pitch of [0.5, 1, 2, 3, 5, 8, 12, 15]) {
       const drawn = fitAxisNames(Array.from({ length: 600 }, (_, i) => `N${i}`), axis === 'column' ? { axis, width: pitch, height: 12 } : { axis, width: 60, height: pitch }, font);
-      // A row is 11px high here and its dot 3px; a name under a column is as wide as its letters.
-      const places = drawn.flatMap((text, i) => text ? [{ text, at: i * pitch, half: (text === '·' ? 3 : axis === 'row' ? 11 : [...text].length * 10) / 2 }] : []);
+      // A row is 11px high here and its dot 3px, with half a line free on each side; a name under a column is as wide as its letters.
+      const places = drawn.flatMap((text, i) => text ? [{ text, at: i * pitch, half: (text === '·' ? (axis === 'row' ? 3 + 11 : 3) : axis === 'row' ? 11 : [...text].length * 10) / 2 }] : []);
       places.slice(1).forEach((place, i) => { expect(place.at - places[i]!.at, `${pitch}px: ${places[i]!.text} ${place.text}`).toBeGreaterThanOrEqual(places[i]!.half + place.half); });
-      expect(places.some(({ text }) => text === '·'), `${pitch}px`).toBe(true);
+      // Between two names a row dot needs half a line clear on each side: at 15px every other name is 30px from the next.
+      expect(places.some(({ text }) => text === '·'), `${pitch}px`).toBe(axis === 'column' || pitch === 15);
     }
   });
   it('draws no dot wider than the gutter', () => {
@@ -131,7 +132,8 @@ describe('fitAxisNames', () => {
   });
   it('thins rows under 16px and keeps every row of 16px', () => {
     expect(fitAxisNames(ten, { axis: 'row', width: 200, height: 16 }, font)).toEqual(ten);
-    expect(fitAxisNames(ten, { axis: 'row', width: 200, height: 8 }, font)).toEqual(ten.map((name, i) => i % 2 ? '·' : name));
+    expect(fitAxisNames(ten, { axis: 'row', width: 200, height: 8 }, font)).toEqual(ten.map((name, i) => i % 2 ? '' : name));
+    expect(fitAxisNames(ten, { axis: 'row', width: 200, height: 15 }, font)).toEqual(ten.map((name, i) => i % 2 ? '·' : name));
   });
   it('measures only the names that will show', () => {
     fitAxisNames(Array.from({ length: 10_000 }, (_, i) => `N${i}`), { axis: 'column', width: 0.05, height: 24 }, font);

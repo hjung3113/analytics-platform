@@ -410,6 +410,11 @@ describe('I2 — mode-level rowPitch option pair merges and keeps brush/grid mod
     });
     const shape = (chart: ECharts) => stripFittedNames(stripEmptyMarkAreaDefaults(chart.getOption()));
     expect(shape(updated)).toEqual(shape(fresh));
+    // What those functions write: every text and where it stands.
+    const drawnTexts = (chart: ECharts) => (chart.getZr().storage.getDisplayList(true) as unknown as { type: string; style: { text?: string; x?: number; y?: number }; transform?: number[] }[])
+      .flatMap(({ type, style, transform }) => type === 'tspan' ? [{ text: style.text, x: (transform?.[4] ?? 0) + (style.x ?? 0), y: (transform?.[5] ?? 0) + (style.y ?? 0) }] : []);
+    expect(drawnTexts(updated)).toEqual(drawnTexts(fresh));
+    expect(drawnTexts(updated).filter(({ text }) => text === 'PM1')).toHaveLength(ROWS.length);
   });
 });
 

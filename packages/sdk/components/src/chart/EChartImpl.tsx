@@ -527,7 +527,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       if (!lateText.current || !visible) return;
       lateText.current = false;
       // A new option names the arrived font, so the pinned axis paints it in its own layout. A repaint before that would show the old labels.
-      if (!newOption) columnAxis.current?.repaintText();
+      if (!newOption) columnAxis.current?.takeLateFont();
       paintText(instance);
     };
     let changed = false;

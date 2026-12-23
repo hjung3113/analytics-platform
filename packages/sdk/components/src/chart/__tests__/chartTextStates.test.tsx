@@ -60,6 +60,8 @@ const texts = (instance: ECharts | undefined = engine()) => (instance?.getZr().s
   const { style, ignore } = mark as unknown as { style: { text?: string }; ignore?: boolean };
   return mark.type === 'tspan' && !ignore && style.text ? [style.text] : [];
 });
+/** How many steps are named: a name, whole or cut, starts as its step does. */
+const namesIn = (drawn: string[]) => STEPS.filter(step => drawn.some(text => text.startsWith(step.slice(0, 3)))).length;
 async function mount(width: number, height: number, wrap: (node: ReactNode) => ReactNode = node => node, labels?: string[]) {
   place(width, height);
   const view = (more: typeof wrap, next = labels) => <I18nProvider>{more(chart(next))}</I18nProvider>;
@@ -83,7 +85,7 @@ describe('when a Top N fits its text again', () => {
     expect(wide.filter(text => /[·…]/.test(text))).toEqual([]);
     await resize(340, 170);
     const low = texts();
-    expect(low).toContain('·');
+    expect([namesIn(wide), namesIn(low)]).toEqual([10, 5]);
     await resize(900, 420);
     expect(texts()).toEqual(wide);
     expect(low).toEqual(await fresh(340, 170));
@@ -95,7 +97,7 @@ describe('when a Top N fits its text again', () => {
     expect(measured).toBe(0);
     await rerender(inPanel(true));
     const shown = texts();
-    expect(shown).toContain('·');
+    expect(namesIn(shown)).toBe(5);
     measured = 0;
     await rerender(inPanel(false));
     await rerender(inPanel(true));

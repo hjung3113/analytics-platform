@@ -1,5 +1,5 @@
 import type { ChartSeries } from './AnalysisChartFrame';
-import { measureChartText, type ChartTextFont } from './chartTextMeasure';
+import { measureChartText, type ChartTextFont, type TextWidthOf } from './chartTextMeasure';
 import { ACTIVE_ROW_FONT_WEIGHT, CHART_MARKS, rowAxisFont } from './chartMarks';
 import { itemAt } from '../itemAt';
 
@@ -94,10 +94,10 @@ export function rowAxisLabelWidth(gutter: number): number {
   return Math.max(0, gutter - ROW_AXIS_INSET);
 }
 
-export function rowLabelWidths(label: string, font: ChartTextFont) {
+export function rowLabelWidths(label: string, font: ChartTextFont, widthOf: TextWidthOf = measureChartText) {
   return {
-    plain: measureChartText(label, font),
-    bold: measureChartText(label, { ...font, fontWeight: ACTIVE_ROW_FONT_WEIGHT }),
+    plain: widthOf(label, font),
+    bold: widthOf(label, { ...font, fontWeight: ACTIVE_ROW_FONT_WEIGHT }),
   };
 }
 const ROW_LABEL_MIN = 32;
@@ -107,13 +107,13 @@ const ROW_LABEL_MIN = 32;
  * 'auto' = the longest label's width as the browser draws it at the axis label font (#3638; the per-glyph estimate where nothing measures),
  * never wider than `ROW_LABEL_GUTTER`, so a label 'auto' cuts is one the default cuts too.
  */
-export function rowLabelGutter(width: 'auto' | number | undefined, labels: readonly string[], font?: ChartTextFont): number {
+export function rowLabelGutter(width: 'auto' | number | undefined, labels: readonly string[], font?: ChartTextFont, widthOf?: TextWidthOf): number {
   if (width === undefined) return ROW_LABEL_GUTTER;
   if (width !== 'auto') return Number.isFinite(width) ? Math.max(ROW_LABEL_MIN, width) : ROW_LABEL_GUTTER;
   const axisFont = font ?? rowAxisFont();
   let longest = 0;
   for (const label of labels) {
-    const { plain, bold } = rowLabelWidths(label, axisFont);
+    const { plain, bold } = rowLabelWidths(label, axisFont, widthOf);
     longest = Math.max(longest, plain, bold);
   }
   return Math.min(ROW_LABEL_GUTTER, Math.max(ROW_LABEL_MIN, longest + ROW_AXIS_INSET + ROW_LABEL_ROOM));
