@@ -117,6 +117,7 @@ Operator runbooks for this stack, with `P` as above (`$P exec backend node dist/
 - Failed background jobs: [failed-jobs-replay.md](failed-jobs-replay.md) (`jobs-inventory`, `jobs-replay`, `jobs-health`).
 - Attachment orphans: [attachment-orphans.md](attachment-orphans.md) (`attachments-orphans`).
 - Findings' linked Task against their links, read only: [entity linking contract](../../../../docs/architecture/platform-api/06-entity-linking-contract.md#comparing-the-field-with-the-links) (`finding-task-links`).
+- Saved views against the Core store, read only, counts only: `saved-views-compare` ([output and exit codes](../../../../docs/architecture/platform-api/api/saved-views.md#comparing-the-stored-rows-with-the-core-store)).
 - Backup, isolated restore and upgrade (RPO 24 h, RTO 4 h): [backup-restore-upgrade.md](backup-restore-upgrade.md).
 
 Email: the backend gets `NOTIFICATION_EMAIL_CHANNEL` (required: `mock` or `smtp`) and `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` from `.env.production`. The mock channel only logs; the dispatch job still stamps `email_sent_at`, so with `mock` notifications reach the inbox only.

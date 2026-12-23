@@ -59,13 +59,14 @@ Saving `inbox` or `triage` stores the same keys. The selected VOC (`focus` in th
 address) is not stored: a view is a list filter, not one opened VOC.
 
 An analytics area is an area id or `unset` (VOCs without an area). An inbox view stored
-with an area and no tab opens without a tab, and the inbox then lists every status
-(`useInboxState.ts`).
+with an area and no tab opens without a tab: the inbox then asks for no tab, not for its
+default `untriaged`, and keeps the other stored conditions (`useInboxState.ts`).
 
 Keys outside the sidebar's key table are kept in the row and dropped on apply:
 
 - The VOC list API uses `filter.trace_id`, `pin_voc_id` (`triage` only) and the paging
-  keys (`listVocsQuerySchema`, `modules/voc/read/list.ts`). The opened list is read without them.
+  keys (`listVocsQuerySchema`, `modules/voc/read/list.ts`). The opened list is read without the
+  stored values and pages from the start.
 - The API ignores an unknown key, so dropping it changes nothing.
 
 ### Differences from the Core store
@@ -91,3 +92,22 @@ on apply, and the precision of the times.
 | Another person's row | 404 | Denied for a private view |
 | Another workspace's row | 404 | Absent |
 | Times | `created_at`, `updated_at` with microseconds | `created_at` with microseconds, `updated_at_ms` in milliseconds |
+
+### Comparing the stored rows with the Core store
+
+`node dist/cli/saved-views-compare.js` (local: `pnpm --filter @ap/platform-api saved-views:compare`)
+converts every row in one read-only transaction, converts it back and compares.
+It changes nothing and prints counts per workspace, never an id, name, filter
+value or person; `workspace` is only the position in the output.
+
+- `rows`: per surface. `convertible`: rows Core can hold as a private menu view.
+- `notApplicable`: rows a move has to keep exactly, by reason: `filter-invalid`, `surface-without-screen`, `tab-not-in-view`, `key-not-mapped`, `key-not-in-menu`, `value-cleared` (an empty value or `all` systems, which the sidebar leaves out of the address), `name-changes` (Core would store the name trimmed), `core-refused`.
+- `roundTripDiffers`: rows that do not come back equal. It must be 0.
+- `nameCollisions`: convertible rows whose owner already has a Core view of that menu and name. Core allows this; the person sees two equal names.
+- `updatedAtRounded`: rows whose `updated_at` is finer than Core's milliseconds. For `updated_at` the comparison works in milliseconds, as the API does; `created_at` is compared exactly.
+
+Exit codes: 0 when `roundTripDiffers` is 0 everywhere, also with no rows; 1 on a
+difference or a failure (only the error name is printed); 2 on wrong usage.
+The converter is `apps/platform-api/src/modules/saved-views/core-view-converter.ts`;
+the key tables it shares with the sidebar are in
+`packages/feature/shared/src/vocs/saved-view-keys.ts`.

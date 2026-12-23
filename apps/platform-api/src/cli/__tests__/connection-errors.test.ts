@@ -123,15 +123,17 @@ describe('database commands on a failing connection', () => {
   });
 
   it.each([
-    ['rejected', 'error'],
-    ['lost', 'Error'],
-  ] as const)('finding-task-links prints only the error name when a query is %s', async (failure, name) => {
+    ['finding-task-links', 'rejected', 'error'],
+    ['finding-task-links', 'lost', 'Error'],
+    ['saved-views-compare', 'rejected', 'error'],
+    ['saved-views-compare', 'lost', 'Error'],
+  ] as const)('%s prints only the error name when a query is %s', async (cli, failure, name) => {
     const url = await standIn(failure);
-    const result = await run('finding-task-links', {
+    const result = await run(cli, {
       DATABASE_URL: url,
       WORKSPACE_ID: '00000000-0000-4000-8000-000000000000',
     });
-    expect(result).toEqual({ code: 1, stdout: '', stderr: `finding-task-links failed: ${name}\n` });
+    expect(result).toEqual({ code: 1, stdout: '', stderr: `${cli} failed: ${name}\n` });
   }, 20_000);
 
   const replay = ['--queue', 'notifications.dispatch', '--state', 'failed'];
