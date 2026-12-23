@@ -28,11 +28,13 @@ it.each([
 ])('uses integer 1/2/5 ticks for %i–%i', (from, to, width, expected) => {
   expect(orderTicks([from as number, to as number], width as number)).toEqual(expected);
 });
-it('writes axis texts from the left and leaves out the ones that would touch the one before (#4658)', () => {
+it('places axis texts in the given order and leaves out the ones that would touch the one before (#4658)', () => {
   const text = (id: string, left: number, width: number) => ({ id, left, width });
   const ids = (texts: ReturnType<typeof text>[], width: number) => placeAxisTexts(texts, width).map(({ item, left }) => [item.id, left]);
-  // Room for all: each stays where it was asked for, in the order of the axis.
-  expect(ids([text('c', 400, 60), text('a', 120, 60), text('b', 200, 60)], 600)).toEqual([['a', 120], ['b', 200], ['c', 400]]);
+  // Room for all: each stays where it was asked for.
+  expect(ids([text('a', 120, 60), text('b', 200, 60), text('c', 400, 60)], 600)).toEqual([['a', 120], ['b', 200], ['c', 400]]);
+  // The caller's order decides, not the left edge: a wide centred text may start before its narrow predecessor.
+  expect(ids([text('a', 102, 20), text('b', 84, 300), text('c', 346, 20)], 600)).toEqual([['a', ORDER_GUTTER], ['c', 346]]);
   // 12px stay free between two texts; one pixel less drops the later one, and the next is measured against the one that stayed.
   expect(ids([text('a', 120, 60), text('b', 191, 60), text('c', 192, 60)], 600)).toEqual([['a', 120], ['c', 192]]);
   // The right edge moves a text to the left first, and only then is it compared.

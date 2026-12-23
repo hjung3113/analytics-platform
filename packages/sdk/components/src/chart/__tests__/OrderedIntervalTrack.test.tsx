@@ -826,9 +826,9 @@ it.each([false, true])('keeps marker captions clear of the ticks and the density
   expect(Math.min(...captions) - 10).toBeGreaterThan(Math.max(...ticks) + 3);
 });
 it.each([
-  { timeLabels: false, ticks: [13], captions: [28, 44], strip: 48, gapCaption: 72, height: 76 },
-  { timeLabels: true, ticks: [13, 28], captions: [44, 60], strip: 64, gapCaption: 88, height: 92 },
-])('sets every row of the axis with a gap caption, time labels $timeLabels (#4656)', ({ timeLabels, ticks, captions, strip, gapCaption, height }) => {
+  { timeLabels: false, time: [], inversion: 28, boundary: 44, strip: 48, gapCaption: 72, height: 76 },
+  { timeLabels: true, time: [28], inversion: 44, boundary: 60, strip: 64, gapCaption: 88, height: 92 },
+])('sets every row of the axis with a gap caption, time labels $timeLabels (#4656)', ({ timeLabels, time, inversion, boundary, strip, gapCaption, height }) => {
   const { container } = mount({
     items: [...items, { id: 'point', kind: 'point', laneKey: 'a', orderStart: 41, state: 'ok', label: 'Point' }],
     markers: [
@@ -843,12 +843,32 @@ it.each([
     context.fillText.mockClear();
     fireEvent.click(screen.getByRole('button', { name: '시간 라벨' }));
   }
-  const baselines = (...texts: string[]) => [...new Set(context.fillText.mock.calls.filter(([text]) => texts.includes(String(text))).map(call => Number(call[2])))].sort((a, b) => a - b);
+  const baselines = (wanted: string) => [...new Set(context.fillText.mock.calls.filter(([text]) => text === wanted).map(call => Number(call[2])))];
   expect(container.querySelector('canvas')!.style.height).toBe(`${height}px`);
-  expect(baselines('50', '12:00')).toEqual(ticks);
-  expect(baselines('File B', '↶ Clock reversal')).toEqual(captions);
+  expect(baselines('50')).toEqual([13]);
+  expect(baselines('12:00')).toEqual(time);
+  expect(baselines('↶ Clock reversal')).toEqual([inversion]);
+  expect(baselines('File B')).toEqual([boundary]);
   expect(baselines('미수신')).toEqual([gapCaption]);
   expect(context.fillRect.mock.calls.some(([, y, , h]) => y === strip && h === 8)).toBe(true);
+});
+it('thins ticks of different widths in the order of the axis (#4658)', () => {
+  const widths: Record<string, number> = { '': 0, zero: 20, ten: 300, twenty: 20 };
+  const measure = context.measureText;
+  context.measureText = ((text: string) => ({ width: widths[text] ?? 30 })) as typeof measure;
+  try {
+    mount({ domain: [0, 40], items: [], formatTick: (order: number) => ({ 0: 'zero', 10: 'ten', 20: 'twenty' })[order] ?? String(order) });
+    const ticks = context.fillText.mock.calls.filter(call => call[2] === 13).map(call => [call[0], call[1]]);
+    expect(ticks).toEqual([['zero', 112], ['twenty', 346], ['30', 463], ['40', 570]]);
+  } finally { context.measureText = measure; }
+});
+it.each(['', '   '])('gives a marker without a name (%j) no room, so the name beside it stays (#4658)', (label) => {
+  mount({ markers: [{ kind: 'boundary', label, order: 40 }, { kind: 'boundary', label: 'File B', order: 41 }, { kind: 'inversion', label, order: 80 }] });
+  expect(context.fillText).toHaveBeenCalledWith('File B', expect.closeTo(112 + 0.41 * 488 + 3), 44, 488);
+  expect(context.fillText.mock.calls.some(([text]) => String(text).startsWith('↶'))).toBe(true);
+  expect(context.moveTo).toHaveBeenCalledWith(expect.closeTo(112 + 0.4 * 488), 0);
+  fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+  expect(within(screen.getByRole('table')).getByText('파일 경계 · 40').closest('caption')).toBeVisible();
 });
 it.each([false, true])('leaves out a marker caption that would touch its neighbour and keeps it in the table, time labels %s (#4658)', (timeLabels) => {
   mount({
@@ -860,16 +880,27 @@ it.each([false, true])('leaves out a marker caption that would touch its neighbo
     ],
     formatTime: () => '12:00',
   });
-  if (timeLabels) {
+  // The marker lines are painted one after another, each as one whole path: its top, its bottom, then its stroke.
+  const path: string[] = [];
+  context.beginPath.mockImplementation(() => { path.length = 0; });
+  context.moveTo.mockImplementation((x: number, y: number) => { path.push(`${Math.round(x)},${y}`); });
+  context.lineTo.mockImplementation((x: number, y: number) => { path.push(`${Math.round(x)},${y}`); });
+  const lines: string[] = [];
+  context.stroke.mockImplementation(() => { lines.push(path.join(' ')); });
+  context.fillText.mockClear();
+  fireEvent.click(screen.getByRole('button', { name: '시간 라벨' }));
+  if (!timeLabels) {
     context.fillText.mockClear();
-    context.moveTo.mockClear();
+    lines.length = 0;
     fireEvent.click(screen.getByRole('button', { name: '시간 라벨' }));
   }
+  for (const call of [context.beginPath, context.moveTo, context.lineTo, context.stroke]) call.mockReset();
   const drawn = context.fillText.mock.calls.map(call => String(call[0]));
   expect(drawn).toEqual(expect.arrayContaining(['File B', '↶ Clock reversal', 'File D']));
   expect(drawn).not.toContain('File C');
-  // Its line stays, and its name is read in the table.
-  expect(context.moveTo).toHaveBeenCalledWith(expect.closeTo(112 + 0.44 * 488), 0);
+  // Its line stays from the top to the bottom, and its name is read in the table.
+  const at = Math.round(112 + 0.44 * 488);
+  expect(lines).toContain(`${at},0 ${at},288`);
   fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
   expect(within(screen.getByRole('table')).getByText('파일 경계 · File C · 44').closest('caption')).toBeVisible();
 });

@@ -544,6 +544,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
     // also one whose caption has no room (#4658).
     const captions = (markers ?? [])
       .filter((marker) => marker.order >= view[0] && marker.order <= view[1])
+      .sort((a, b) => a.order - b.order)
       .map((marker) => {
         const nearBoundary =
           marker.kind === 'inversion' &&
@@ -553,7 +554,9 @@ export function OrderedIntervalPlot(props: PlotProps) {
         const text = marker.kind === 'inversion' ? `↶ ${marker.label}` : marker.label;
         const row: keyof typeof CAPTION_BASELINES = nearBoundary ? 'upper' : 'lower';
         return { text, row, left: x(marker.order) + 3, width: head.measureText(text).width };
-      });
+      })
+      // A name with nothing to draw takes no room from its neighbour.
+      .filter((caption) => caption.text.trim() !== '');
     head.fillStyle = color('--text-primary');
     for (const row of ['upper', 'lower'] as const)
       for (const { item, left } of placeAxisTexts(captions.filter((caption) => caption.row === row), width))
