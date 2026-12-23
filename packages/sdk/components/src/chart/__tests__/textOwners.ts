@@ -12,7 +12,7 @@ export type Owner = { role: Role; text: string; box: Box };
 type Rect = Box & { clone: () => Box & { applyTransform: (matrix: number[]) => void } };
 type Element = {
   type: string; anid?: string; id: number; ignore?: boolean; invisible?: boolean; parent?: Element; __hostTarget?: Element; __position?: string; __clipPaths?: Element[]; childrenRef?: () => Element[];
-  style: { text?: string; fill?: string; opacity?: number; fontSize?: number; stroke?: string }; shape?: Partial<Box> & { r?: unknown; symbolType?: string; x1?: number; y1?: number }; getTextContent?: () => Element | undefined; childOfName?: (name: string) => Element | undefined; transform?: number[] | null; getBoundingRect: () => Rect;
+  style: { text?: string; fill?: string; opacity?: number; fontSize?: number; stroke?: string; lineWidth?: number }; shape?: Partial<Box> & { r?: unknown; symbolType?: string; x1?: number; y1?: number }; getTextContent?: () => Element | undefined; strokeContainThreshold?: number; contain?: (x: number, y: number) => boolean; childOfName?: (name: string) => Element | undefined; transform?: number[] | null; getBoundingRect: () => Rect;
 };
 type Model = { type: string; subType: string; id: string; option: Record<string, unknown> };
 type View = { group: Element; __model: Model };
@@ -71,12 +71,16 @@ function componentRole({ type, option }: Model, owner: Element, text: string): R
   return undefined;
 }
 
-/** Every text that can be seen, one entry for each element that owns it, in the box that is drawn: all its lines, its chip and its swatch. */
-export function textOwners(chart: ECharts): Owner[] {
+const viewsOf = (chart: ECharts) => {
   const engine = chart as unknown as Engine;
-  const views = new Map<Element, readonly [View, boolean]>([
+  return new Map<Element, readonly [View, boolean]>([
     ...engine._componentsViews.map(view => [view.group, [view, false]] as const), ...engine._chartsViews.map(view => [view.group, [view, true]] as const),
   ]);
+};
+/** Every text that can be seen, one entry for each element that owns it, in the box that is drawn: all its lines, its chip and its swatch. */
+export const textOwners = (chart: ECharts): Owner[] => textElements(chart).map(({ role, text, box }) => ({ role, text, box }));
+function textElements(chart: ECharts): (Owner & { element: Element })[] {
+  const views = viewsOf(chart);
   const found = new Map<Element, { lines: string[]; box: Box }>();
   const add = (owner: Element, element: Element, line?: string) => {
     let box = boxOf(element);
@@ -106,7 +110,7 @@ export function textOwners(chart: ECharts): Owner[] {
     if (!role) throw new Error(`Unknown painter of the text ${text}: ${view.__model.type} ${view.__model.id}`);
     // The chip of a selected segment stands beside its text.
     const chip = role === 'C' ? owner.parent?.childrenRef?.().find(({ type, shape, style }) => type === 'rect' && shape?.r === 2 && style.fill === 'surface') : undefined;
-    return [{ role, text, box: (chip && boxOf(chip)) ?? box }];
+    return [{ role, text, box: (chip && boxOf(chip)) ?? box, element: owner }];
   });
 }
 
@@ -132,4 +136,42 @@ export function lineStarts(chart: ECharts): { x: number; y: number }[] {
     visit(group);
     return found;
   });
+}
+
+/** One painted leaf: a text with its owner, or a shape. `covers` answers for a point of the canvas. */
+export type Leaf = { name: string; owner?: Owner; covers: (x: number, y: number) => boolean; /** Whether it is painted by the thing that `text` is written on or is a part of. */ holds: (text: Leaf) => boolean; element: Element };
+const BACKGROUND = /^(grid|[xy]Axis.*|markArea|dataZoom.*|brush)$/;
+/**
+ * All that is painted, asked point by point from the engine's own hit test, and so without any box or list of the product. Background by the
+ * name of its painter: the axes and their grid, the areas of bands and notes, the wash of a range and what is nearly see-through.
+ */
+export function paintedLeaves(chart: ECharts): Leaf[] {
+  const views = viewsOf(chart);
+  const texts = textElements(chart).map(({ element, ...owner }): Leaf => {
+    const { x, y, width, height } = owner.box;
+    return { name: `${owner.role} ${owner.text}`, owner, element, holds: () => false, covers: (px, py) => px > x && px < x + width && py > y && py < y + height };
+  });
+  const shapes = (chart.getZr().storage.getDisplayList(true) as unknown as Element[]).flatMap((element): Leaf[] => {
+    const { fill, opacity = 1 } = element.style;
+    const stroke = element.style.stroke && element.style.lineWidth !== 0 ? element.style.stroke : undefined;
+    if (element.type === 'tspan' || element.parent?.type === 'text' || element.ignore || element.invisible || opacity < 0.5 || ![fill, stroke].some(paint => painted({ fill: paint, opacity }))) return [];
+    let root: Element | undefined = element;
+    while (root && !views.has(root)) root = root.parent;
+    const model = root && views.get(root)?.[0].__model;
+    if (!model || BACKGROUND.test(model.type) || model.id.startsWith('__selectionBand')) return [];
+    const clips = (element.__clipPaths ?? []).map(({ shape: { x = 0, y = 0, width = 0, height = 0 } = {} }) => ({ x, y, width, height }));
+    // The engine widens a line for the pointer; here only its paint counts.
+    element.strokeContainThreshold = 0;
+    return [{
+      name: `${model.type} ${model.id} ${element.type}`, element,
+      holds: text => {
+        const box = text.owner?.box;
+        // The value of a selected segment is drawn apart from its bar, and its chip is a group of shapes.
+        return text.element.__hostTarget === element || (text.owner?.role === 'C' && text.element.parent === element.parent)
+          || (text.owner?.role === 'I' && box !== undefined && model.subType === 'bar' && element.contain?.(box.x + box.width / 2, box.y + box.height / 2) === true);
+      },
+      covers: (px, py) => clips.every(({ x, y, width, height }) => px > x && px < x + width && py > y && py < y + height) && element.contain?.(px, py) === true,
+    }];
+  });
+  return [...texts, ...shapes];
 }

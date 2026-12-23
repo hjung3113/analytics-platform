@@ -52,7 +52,8 @@ type BarItem = { label?: { fitValue?: FitValue; fitText?: FitText } };
 /** What this file reads of an element of the engine. */
 type Element = {
   type: string; id: number; ignore?: boolean; invisible?: boolean; parent?: Element; __hostTarget?: Element; __position?: string; __clipPaths?: Element[]; transform?: number[] | null;
-  x: number; y: number; shape?: Partial<Rect> & { symbolType?: string; x1?: number; x2?: number; y1?: number; y2?: number }; style: { text?: string; fill?: unknown; opacity?: number; fontSize?: number }; extra?: { stackValue?: StackValue };
+  x: number; y: number; z?: number; path?: { data: ArrayLike<number>; len: () => number }; shape?: Partial<Rect> & { symbolType?: string; x1?: number; x2?: number; y1?: number; y2?: number };
+  style: { fill?: unknown; stroke?: unknown; lineWidth?: number; opacity?: number; fontSize?: number; width?: number }; extra?: { stackValue?: StackValue };
   textConfig?: { position?: unknown };
   getBoundingRect: () => Rect & { clone: () => Rect & { applyTransform: (matrix: number[]) => void } };
   getTextContent: () => Element | undefined; setTextConfig: (config: object) => void; setStyle: (style: object) => void; markRedraw: () => void;
@@ -60,13 +61,13 @@ type Element = {
 };
 type SeriesModel = Model & {
   subType: string;
-  option: { valueObstacle?: boolean; stackValues?: boolean; symbolSize?: number; data?: unknown[]; fitText?: FitText; markLine?: { fitText?: FitText }; markArea?: { fitText?: FitText } };
+  option: { stackValues?: boolean; fitText?: FitText; markLine?: { fitText?: FitText }; markArea?: { fitText?: FitText } };
   id: string;
-  coordinateSystem?: { type: string; getArea: () => Rect; getBaseAxis: () => Axis; dataToPoint: (value: unknown[]) => [number, number] };
+  coordinateSystem?: { type: string; getArea: () => Rect; getBaseAxis: () => Axis };
   getData: () => { each: (visit: (index: number) => void) => void; getRawDataItem: (index: number) => unknown; getItemLayout: (index: number) => Rect | undefined; getItemGraphicEl: (index: number) => Element | undefined };
 };
-type GlobalModel = Model & { eachComponent: (type: string, visit: (model: AxisModel) => void) => void; eachSeries: (visit: (series: SeriesModel) => void) => void };
-type Api = { getZr: () => object & { storage: { getDisplayList: (update: boolean) => unknown[] } }; getViewOfComponentModel: (model: object) => { markerGroupMap?: { get: (seriesId: string) => { group: Element } | undefined } } | undefined; getWidth: () => number; getHeight: () => number };
+type GlobalModel = Model & { eachComponent: ((type: string, visit: (model: AxisModel) => void) => void) & ((visit: (type: string, model: Model) => void) => void); eachSeries: (visit: (series: SeriesModel) => void) => void };
+type Api = { getZr: () => object & { storage: { getDisplayList: (update: boolean) => unknown[] } }; getViewOfSeriesModel: (model: object) => { group: Element } | undefined; getViewOfComponentModel: (model: object) => { group: Element; markerGroupMap?: { get: (seriesId: string) => { group: Element } | undefined } } | undefined; getWidth: () => number; getHeight: () => number };
 
 type Fit = { from: number; to: number; pitch: number; canvas: number; before: number; size: number; lineHeight: number; texts: readonly string[]; /** The same places in the weight of the bold row. */ bold: readonly string[] };
 type NameMemo = { key: string; names: readonly string[]; gutter: WidthScan; strip: WidthScan; fits: Fit[]; /** The one asked for last. */ drawn?: Fit };
@@ -212,56 +213,25 @@ function hasFittedNames(ecModel: GlobalModel) {
 
 /** The size of a text as the engine draws it: a block of its lines, as wide as the widest. */
 type Block = { width: number; height: number };
-const SHORTENED = { overflow: 'truncate', ellipsis: '…' };
 
 /** Px that a span has to move to lie in a room at least as long. */
 const intoRoom = (from: number, to: number, low: number, high: number) => from < low ? low - from : Math.min(0, high - to);
 
-/**
- * Keeps the label of a reference line or band beside the names of the axes: one longer than its line, or than the
- * plot for a band, is shortened, and one that hangs over an edge of the plot stands at that edge.
- */
-function containReferences(ecModel: GlobalModel, api: Api, area: Rect) {
-  const contain = (host: Element) => {
-    const text = host.getTextContent();
-    if (!text || text.ignore) return;
-    const { width } = text.getBoundingRect();
-    const line = host.childOfName?.('line')?.shape;
-    let room = area.width;
-    if (line) {
-      if (!text.__position?.startsWith('inside')) return;
-      const { x1 = 0, x2 = 0, y1 = 0, y2 = 0 } = line;
-      room = Math.hypot(x2 - x1, y2 - y1) - 2 * VALUE_DISTANCE;
-    } else {
-      const position = host.textConfig?.position;
-      if (position === 'insideTopLeft') room -= 2 * VALUE_DISTANCE;
-      else if (position === 'insideTop') {
-        const { x, width: across } = host.getBoundingRect();
-        const [center, half] = [x + across / 2, Math.min(width, room) / 2];
-        host.setTextConfig({ offset: [intoRoom(center - half, center + half, area.x, area.x + area.width), 0] });
-      } else return;
-    }
-    if (room <= 0) text.ignore = true;
-    else if (width > room) text.setStyle({ width: room, ...SHORTENED });
-  };
-  for (const type of ['markLine', 'markArea'] as const) ecModel.eachComponent(type, model => {
-    const drawn = api.getViewOfComponentModel(model)?.markerGroupMap;
-    ecModel.eachSeries(({ id, option }) => { if (option[type]?.fitText === 'reference') drawn?.get(id)?.group.traverse?.(contain); });
-  });
+/** The part of a box that no clip of its element takes away; undefined when nothing of it is seen. */
+function clipped({ __clipPaths: clips }: Element, { x, y, width, height }: Rect): Rect | undefined {
+  let [right, bottom] = [x + width, y + height];
+  for (const { shape } of clips ?? []) {
+    if (shape?.width === undefined || shape.height === undefined) continue;
+    const { x: left = 0, y: top = 0 } = shape;
+    [x, y, right, bottom] = [Math.max(x, left), Math.max(y, top), Math.min(right, left + shape.width), Math.min(bottom, top + shape.height)];
+  }
+  return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : undefined;
 }
-
-/** The box an element takes on the canvas, as far as it is not clipped; undefined when nothing of it is seen. */
+/** The box an element takes on the canvas, with its border. */
 function drawnBox(element: Element): Rect | undefined {
   const rect = element.getBoundingRect().clone();
   if (element.transform) rect.applyTransform(element.transform);
-  let { x, y } = rect;
-  let [right, bottom] = [x + rect.width, y + rect.height];
-  for (const { shape } of element.__clipPaths ?? []) {
-    if (shape?.width === undefined || shape.height === undefined) continue;
-    const { x: left = 0, y: top = 0, width, height } = shape;
-    [x, y, right, bottom] = [Math.max(x, left), Math.max(y, top), Math.min(right, left + width), Math.min(bottom, top + height)];
-  }
-  return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : undefined;
+  return clipped(element, rect);
 }
 const joined = (a: Rect | undefined, b: Rect): Rect => {
   if (!a) return b;
@@ -269,7 +239,7 @@ const joined = (a: Rect | undefined, b: Rect): Rect => {
   return { x, y, width: Math.max(a.x + a.width, b.x + b.width) - x, height: Math.max(a.y + a.height, b.y + b.height) - y };
 };
 const middle = ({ x, y, width, height }: Rect) => ({ x: x + width / 2, y: y + height / 2 });
-const seen = ({ fill, opacity }: Element['style']) => !!fill && fill !== 'none' && fill !== 'transparent' && opacity !== 0;
+const inked = (paint: unknown) => !!paint && paint !== 'none' && paint !== 'transparent';
 
 const isSymbol = ({ shape }: Element) => shape?.symbolType !== undefined;
 
@@ -297,18 +267,170 @@ function anchorOf(text: Element, box: Rect): { x: number; y: number } {
   return point;
 }
 
-/** Every text that is drawn on the canvas, whoever draws it, in one box with its chip. */
-function drawnTexts(api: Api): Map<Element, Rect> {
-  const found = new Map<Element, Rect>();
+/** The px of a slope that one box may cover. */
+const SLOPE_STEP = 2;
+/** The strokes of a path in boxes: one for a level or an upright line, and a row of small ones along a slope. */
+function strokeBoxes(element: Element): Rect[] {
+  // Builds the path as well, where nothing has painted it yet.
+  element.getBoundingRect();
+  const { path, transform, style: { lineWidth = 1 } } = element;
+  if (!path) return [];
+  const boxes: Rect[] = [];
+  const { data } = path;
+  const [a = 1, b = 0, c = 0, d = 1, e = 0, f = 0] = transform ?? [];
+  const read = (at: number) => data[at] ?? NaN;
+  let [fromX, fromY, startX, startY] = [NaN, NaN, NaN, NaN];
+  const move = (x: number, y: number) => { [fromX, fromY] = [x, y]; };
+  const line = (x: number, y: number) => {
+    const [x1, y1, x2, y2] = [a * fromX + c * fromY + e, b * fromX + d * fromY + f, a * x + c * y + e, b * x + d * y + f];
+    move(x, y);
+    const steps = Math.max(1, Math.ceil(Math.min(Math.abs(x2 - x1), Math.abs(y2 - y1)) / SLOPE_STEP));
+    if (!Number.isFinite(steps)) return;
+    const [width, height] = [(x2 - x1) / steps, (y2 - y1) / steps];
+    for (let i = 0; i < steps; i += 1) {
+      const box = clipped(element, { x: Math.min(x1 + i * width, x1 + (i + 1) * width) - lineWidth / 2, y: Math.min(y1 + i * height, y1 + (i + 1) * height) - lineWidth / 2, width: Math.abs(width) + lineWidth, height: Math.abs(height) + lineWidth });
+      if (box) boxes.push(box);
+    }
+  };
+  // The commands of a ZRender path, by number: move, line, cubic, quadratic, arc, close, rect. A curve counts as its chord.
+  for (let at = 0; at < path.len();) {
+    const command = read(at);
+    const next = at + ([0, 3, 3, 7, 5, 9, 1, 5][command] ?? Infinity);
+    if (command === 1) { move(read(at + 1), read(at + 2)); [startX, startY] = [fromX, fromY]; }
+    else if (command === 5) {
+      const point = (angle: number) => [read(at + 1) + read(at + 3) * Math.cos(angle), read(at + 2) + read(at + 4) * Math.sin(angle)] as const;
+      line(...point(read(at + 5)));
+      line(...point(read(at + 5) + read(at + 6)));
+    } else if (command === 6) line(startX, startY);
+    else if (command === 7) {
+      const [x, y, width, height] = [read(at + 1), read(at + 2), read(at + 3), read(at + 4)];
+      move(x, y);
+      line(x + width, y); line(x + width, y + height); line(x, y + height); line(x, y);
+    } else line(read(next - 2), read(next - 1));
+    at = next;
+  }
+  return boxes;
+}
+
+/** What one owner paints, in boxes: a text with its chip and border, a filled shape, or a stroke. */
+type Paint = { boxes: Rect[]; kind: 'text' | 'fill' | 'line' | 'ring' };
+/** The layer of the bars and points. */
+const MARK_LAYER = 2;
+/**
+ * Everything that is painted, by owner, read from the engine's own display list, so a new painter takes part without being named here. Left out
+ * is what is background: paint that is no text and lies under the marks (the grid, washes and bands), lets more than half through (the area
+ * under a line), or belongs to no part of the chart but to the pointer (a crosshair, a dragged Brush).
+ */
+function paintedOwners(ecModel: GlobalModel, api: Api): Map<Element, Paint> {
+  /** The engine gives the elements of a series their layer after this step. */
+  const layers = new Map<Element, number | undefined>();
+  ecModel.eachComponent((type, model) => {
+    const view = type === 'series' ? api.getViewOfSeriesModel(model) : api.getViewOfComponentModel(model);
+    if (view) layers.set(view.group, type === 'series' ? Number(model.get('z')) || 0 : undefined);
+  });
+  const layerOf = (element: Element) => {
+    let root: Element | undefined = element;
+    while (root && !layers.has(root)) root = root.parent;
+    return root ? layers.get(root) ?? element.z ?? 0 : -1;
+  };
+  const found = new Map<Element, Paint>();
   for (const element of api.getZr().storage.getDisplayList(true) as Element[]) {
+    const { fill, stroke, lineWidth = 1, opacity = 1 } = element.style;
+    const filled = inked(fill);
+    if (element.ignore || element.invisible || opacity === 0 || !(filled || (inked(stroke) && lineWidth > 0))) continue;
     const owner = element.parent?.type === 'text' ? element.parent : element;
-    if (element.type !== 'tspan' && owner === element) continue;
-    // A label that found no room in its segment is written in letters of 0px.
-    if (element.ignore || element.invisible || !seen(element.style) || owner.style.fontSize === 0) continue;
-    const box = drawnBox(element);
-    if (box) found.set(owner, joined(found.get(owner), box));
+    if (owner !== element || element.type === 'tspan') {
+      // A label that found no room in its segment is written in letters of 0px.
+      const box = owner.style.fontSize === 0 ? undefined : drawnBox(element);
+      if (box) found.set(owner, { boxes: [joined(found.get(owner)?.boxes[0], box)], kind: 'text' });
+    } else if (opacity >= 0.5 && layerOf(element) >= MARK_LAYER) {
+      const whole = filled || isSymbol(element);
+      const boxes = whole ? [drawnBox(element) ?? []].flat() : strokeBoxes(element);
+      if (boxes.length) found.set(element, { boxes, kind: whole ? 'fill' : element.type === 'rect' ? 'ring' : 'line' });
+    }
   }
   return found;
+}
+
+const shared = (a: Rect, b: Rect) => Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+/**
+ * The places of the texts that are moved. A move is allowed when the text then covers no other owner more than where the engine drew both, or,
+ * to a `clear` place, when it covers nothing at all.
+ */
+function movesOver(painted: Map<Element, Paint>, yields: ReadonlySet<Element>) {
+  const drawn = new Map(painted);
+  const cover = (box: Rect, boxes: readonly Rect[] = []) => boxes.reduce((sum, each) => sum + shared(box, each), 0);
+  return {
+    allows(text: Element, box: Rect, clear = false) {
+      const engine = drawn.get(text)?.boxes[0];
+      if (!engine) return false;
+      for (const [owner, { boxes }] of painted) {
+        if (owner === text || owner === text.__hostTarget || yields.has(owner)) continue;
+        const now = cover(box, boxes);
+        if (now > 0.01 && (clear || now > cover(engine, drawn.get(owner)?.boxes) + 0.01)) return false;
+      }
+      return true;
+    },
+    accept(text: Element, box: Rect) { painted.set(text, { boxes: [box], kind: 'text' }); },
+  };
+}
+type Moves = ReturnType<typeof movesOver>;
+
+/** The hosts of the labels of reference lines and bands, each label back where the engine puts it: one that is drawn again keeps what it was given. */
+function referenceHosts(ecModel: GlobalModel, api: Api): Element[] {
+  const hosts: Element[] = [];
+  const add = (host: Element) => {
+    const text = host.getTextContent();
+    if (!text || text.ignore) return;
+    const line = !!host.childOfName?.('line');
+    if (!(line ? text.__position?.startsWith('inside') : ['insideTop', 'insideTopLeft'].includes(String(host.textConfig?.position)))) return;
+    if (!line) host.setTextConfig({ offset: [0, 0] });
+    text.setStyle({ width: undefined });
+    hosts.push(host);
+  };
+  for (const type of ['markLine', 'markArea'] as const) ecModel.eachComponent(type, model => {
+    const drawn = api.getViewOfComponentModel(model)?.markerGroupMap;
+    ecModel.eachSeries(({ id, option }) => { if (option[type]?.fitText === 'reference') drawn?.get(id)?.group.traverse?.(add); });
+  });
+  return hosts;
+}
+
+/**
+ * Keeps the label of a reference line or band beside the names of the axes. That of a line is shortened to its line, in its place. That of a
+ * band that hangs over an edge of the plot moves in from that edge, up to as wide as the plot; where the move is not allowed, it keeps
+ * its place and ends at the edge.
+ */
+function containReferences(hosts: readonly Element[], painted: ReadonlyMap<Element, Paint>, moves: Moves, area: Rect) {
+  const shorten = (text: Element, room: number) => {
+    text.setStyle({ width: undefined });
+    if (text.getBoundingRect().width > room) text.setStyle({ width: Math.max(0, room), overflow: 'truncate', ellipsis: '…' });
+  };
+  for (const host of hosts) {
+    const text = host.getTextContent();
+    const drawn = text && painted.get(text)?.boxes[0];
+    if (!drawn) continue;
+    const line = host.childOfName?.('line')?.shape;
+    if (line) {
+      const { x1 = 0, x2 = 0, y1 = 0, y2 = 0 } = line;
+      shorten(text, Math.hypot(x2 - x1, y2 - y1) - 2 * VALUE_DISTANCE);
+      const box = drawnBox(text);
+      if (box) moves.accept(text, box);
+      continue;
+    }
+    const [low, high] = [area.x, area.x + area.width];
+    if (!intoRoom(drawn.x, drawn.x + drawn.width, low, high)) continue;
+    const anchor = drawn.x - text.getBoundingRect().x;
+    const placeIn = (from: number, to: number) => {
+      shorten(text, to - from);
+      const { x, width } = text.getBoundingRect();
+      const shift = intoRoom(anchor + x, anchor + x + width, from, to);
+      return { shift, box: { ...drawn, x: anchor + x + shift, width } };
+    };
+    let place = placeIn(low, high);
+    if (!moves.allows(text, place.box)) place = placeIn(Math.max(low, drawn.x), Math.min(high, drawn.x + drawn.width));
+    host.setTextConfig({ offset: [place.shift, 0] });
+    moves.accept(text, place.box);
+  }
 }
 
 type PlacedValue = { host: Element; text: Element; fit: FitValue; bar: number };
@@ -339,32 +461,46 @@ function measureValues(values: readonly PlacedValue[], bars: ValueBar[], font: C
 }
 
 /**
- * Moves the statuses that lean over an edge of the plot into it, one after another along the bars, each to the first place clear of all that is
- * `drawn`. One without such a place stays where the engine drew it, and the others keep off it, so no status covers more than it did there.
+ * How far along its row a status may go and still be read as that of its own bar: up to the next piece that has room for a status of its
+ * own.
  */
-function placeStatuses(leaning: readonly { text: Element; box: Rect; shift: number }[], drawn: readonly Rect[], area: Rect, vertical: boolean): Map<Element, Rect> {
-  const spotOf = ({ x, y, width, height }: Rect): ValueObstacle => ({ from: x, to: x + width, center: y + height / 2, thickness: height, at: x });
-  const queue = [...leaning].sort((a, b) => Math.sign(a.shift) * (a.box.x - b.box.x));
-  const boxes = new Map(queue.map(({ text, box }) => [text, box]));
-  const staying = new Set<Element>();
-  for (let waiting = queue; waiting.length;) {
-    const taken = [...drawn, ...queue.filter(({ text }) => staying.has(text)).map(({ box }) => box)].map(spotOf);
-    const without = waiting.filter(({ text, box, shift }) => {
-      const direction = Math.sign(shift);
-      const edge = direction > 0 ? area.x : -area.x - area.width;
-      // Farther along, the status of a column would stand on the next one.
-      const at = firstGap(box.width, { center: box.y + box.height / 2, thickness: box.height }, { start: edge, limit: edge + (vertical ? box.width : area.width), direction }, taken);
-      if (at === undefined) return true;
-      const moved = { ...box, x: direction > 0 ? at : -at - box.width };
-      boxes.set(text, moved);
-      taken.push(spotOf(moved));
+function rowEnd(text: Element, box: Rect, direction: number, bars: readonly ValueBar[], hosts: ReadonlyMap<Element, number>, area: Rect) {
+  const host = text.__hostTarget;
+  const own = host && bars[hosts.get(host) ?? -1];
+  let limit = direction > 0 ? area.x + area.width : -area.x;
+  if (own) for (const [element, index] of hosts) {
+    const { from, to, center, thickness } = bars[index] ?? own;
+    const [near, far] = [direction * from, direction * to].sort((a, b) => a - b) as [number, number];
+    if (element === host || Math.abs(center - own.center) >= thickness / 2 || far <= Math.max(direction * own.from, direction * own.to)) continue;
+    if (inked(element.style.fill) && far - near >= box.width) limit = Math.min(limit, near);
+  }
+  return limit;
+}
+
+/** A status that leans over an edge of the plot, which way it leans in, and how far along its row it may go. */
+type Leaning = { text: Element; box: Rect; direction: number; limit: number };
+/**
+ * Moves the statuses that lean over an edge of the plot into it, one after another along the bars, each to the first clear place; two that
+ * moved together would cover each other as before. One without such a place stays where the engine drew it. A place that a later move leaves is offered again.
+ */
+function placeStatuses(leaning: readonly Leaning[], painted: ReadonlyMap<Element, Paint>, moves: Moves, area: Rect) {
+  let waiting = [...leaning].sort((a, b) => a.direction * (a.box.x - b.box.x));
+  for (let before = Infinity; waiting.length < before;) {
+    before = waiting.length;
+    waiting = waiting.filter(({ text, box, direction, limit }) => {
+      const nearOf = ({ x, width }: Rect) => direction > 0 ? x : -x - width;
+      const starts = [nearOf(area)];
+      for (const [owner, { boxes }] of painted) if (owner !== text) for (const other of boxes) {
+        if (other.y < box.y + box.height && box.y < other.y + other.height) starts.push(nearOf(other) + other.width + VALUE_DISTANCE);
+      }
+      const place = starts.filter(at => at >= nearOf(area) && at + box.width <= limit).sort((a, b) => a - b)
+        .map(at => ({ ...box, x: direction > 0 ? at : -at - box.width })).find(each => moves.allows(text, each, true));
+      if (!place) return true;
+      text.__hostTarget?.setTextConfig({ offset: [place.x - box.x, 0] });
+      moves.accept(text, place);
       return false;
     });
-    if (!without.length) break;
-    for (const { text, box } of without) { staying.add(text); boxes.set(text, box); }
-    waiting = waiting.filter(({ text }) => !staying.has(text));
   }
-  return boxes;
 }
 
 /** Writes the value of a plain bar in its place, or hides it. The engine sets all of this again in its next pass. */
@@ -405,30 +541,31 @@ function placeStackValues(pieces: readonly Element[][], occupied: ValueObstacle[
       const across = { center: center - band / 2 + (slot + 0.5) * share, thickness: horizontal ? height : width };
       if (across.thickness > share - 2 * border || across.center - across.thickness / 2 < low || across.center + across.thickness / 2 > high) continue;
       const length = horizontal ? width : height;
-      const at = firstGap(length, across, { start, limit, direction }, occupied);
+      const at = firstGap(length, { ...across, thickness: across.thickness + border }, { start, limit, direction }, occupied);
       if (at === undefined) continue;
       const near = direction > 0 ? at : -at - length;
       const [x, y] = horizontal ? [near, across.center - height / 2] : [across.center - width / 2, -near - height];
       Object.assign(element, { x, y, ignore: false });
       element.markRedraw();
-      occupied.push(obstacleOf({ x, y, width, height }));
+      occupied.push(obstacleOf({ x: x - border / 2, y: y - border / 2, width: width + border, height: height + border }));
       break;
     }
   });
 }
 
 /**
- * Places each value where nothing is written, after all else is drawn. What is taken is read from the texts on the canvas, so whatever paints a
- * text takes part and no place is worked out twice. Names, units, references, notes, glyphs and ends keep their places; the values yield:
- * first those that are selected, then those of ordinary segments. Nothing of this outlives the draw but the widths of the values.
+ * Places the texts of the SDK after all else is drawn. What is taken is read once from what is painted, so whatever paints takes part and no
+ * place is worked out twice. First the labels of references and the statuses that hang over the plot's edge move in, where that covers nothing
+ * more; then the values take what is free: first those that are selected, then those of ordinary segments. Nothing of this outlives the draw but
+ * the widths of the values.
  */
 function placeTexts(ecModel: GlobalModel, api: Api) {
   const bars: ValueBar[] = [];
+  const hosts = new Map<Element, number>();
   const values: PlacedValue[] = [];
   const segments: Element[] = [];
   const glyphs: Element[] = [];
   const pieces: Element[][] = [];
-  const marks: SeriesModel[] = [];
   let grid: SeriesModel['coordinateSystem'];
   let vertical = false;
   let font: ChartTextFont | undefined;
@@ -437,7 +574,6 @@ function placeTexts(ecModel: GlobalModel, api: Api) {
     if (system?.type !== 'cartesian2d') return;
     grid ??= system;
     const data = series.getData();
-    if (series.option.valueObstacle) marks.push(series);
     if (series.option.stackValues) data.each(index => {
       const labels = data.getItemGraphicEl(index)?.childrenRef?.().filter(child => child.extra?.stackValue);
       if (labels?.length) pieces.push(labels);
@@ -450,6 +586,7 @@ function placeTexts(ecModel: GlobalModel, api: Api) {
       const host = data.getItemGraphicEl(index);
       const text = host?.getTextContent();
       const { fitValue: fit, fitText } = (data.getRawDataItem(index) as BarItem | null)?.label ?? {};
+      if (host) hosts.set(host, bars.length);
       if (host && text && fit) {
         font ??= fontOf(series.getModel('label'), ecModel);
         values.push({ host, text, fit, bar: bars.length });
@@ -465,43 +602,29 @@ function placeTexts(ecModel: GlobalModel, api: Api) {
   if (!grid) return;
   const area = grid.getArea();
   // Only names that are fitted here stand beside the plot; a time axis keeps its own rules.
-  if (hasFittedNames(ecModel)) containReferences(ecModel, api, area);
-  if (!values.length && !segments.length && !glyphs.length && !pieces.length) return;
+  const references = hasFittedNames(ecModel) ? referenceHosts(ecModel, api) : [];
+  if (!references.length && !values.length && !segments.length && !glyphs.length && !pieces.length) return;
 
   // A bar that is drawn again keeps the offset and distance it had.
   for (const text of glyphs) text.__hostTarget?.setTextConfig({ offset: [0, 0], distance: VALUE_DISTANCE });
-  const texts = drawnTexts(api);
+  const painted = paintedOwners(ecModel, api);
+  const yields = new Set<Element>([...values.map(({ text }) => text), ...segments, ...pieces.flat()]);
+  const moves = movesOver(painted, yields);
+  containReferences(references, painted, moves, area);
+  // The glyph of a tiny bar would lean over the names.
+  placeStatuses(glyphs.flatMap(text => {
+    const box = painted.get(text)?.boxes[0];
+    const direction = box ? Math.sign(intoRoom(box.x, box.x + box.width, area.x, area.x + area.width)) : 0;
+    return box && direction ? [{ text, box, direction, limit: vertical ? direction * (direction > 0 ? area.x : area.x + area.width) + box.width : rowEnd(text, box, direction, bars, hosts, area) }] : [];
+  }), painted, moves, area);
+
   const obstacleOf = (box: Rect, at = middle(box)): ValueObstacle => vertical
     ? { from: -(box.y + box.height), to: -box.y, center: box.x + box.width / 2, thickness: box.width, at: -at.y }
     : { from: box.x, to: box.x + box.width, center: box.y + box.height / 2, thickness: box.height, at: at.x };
-  // The glyph of a tiny bar would lean over the names.
-  const leaning = glyphs.flatMap(text => {
-    const box = texts.get(text);
-    const shift = box ? intoRoom(box.x, box.x + box.width, area.x, area.x + area.width) : 0;
-    return box && shift ? [{ text, box, shift }] : [];
-  });
-  const placed = new Set<Element>([...values.map(({ text }) => text), ...segments, ...pieces.flat()]);
-  if (leaning.length) {
-    const moving = new Set(leaning.map(({ text }) => text));
-    const drawn = [...texts].filter(([text]) => !placed.has(text) && !moving.has(text)).map(([, box]) => box);
-    for (const [text, box] of placeStatuses(leaning, drawn, area, vertical)) {
-      text.__hostTarget?.setTextConfig({ offset: [box.x - (texts.get(text)?.x ?? box.x), 0] });
-      texts.set(text, box);
-    }
-  }
   const occupied: ValueObstacle[] = [];
-  for (const [text, box] of texts) {
-    if (placed.has(text)) continue;
-    occupied.push(obstacleOf(box, anchorOf(text, box)));
-    const host = text.__hostTarget;
-    const symbol = host && isSymbol(host) ? drawnBox(host) : undefined;
-    if (symbol) occupied.push(obstacleOf(symbol));
-  }
-  for (const { option, coordinateSystem } of marks) for (const point of option.data ?? []) {
-    const [x, y] = coordinateSystem?.dataToPoint(point as unknown[]) ?? [NaN, NaN];
-    // With its border.
-    const size = (option.symbolSize ?? 0) + 2;
-    if (Number.isFinite(x) && Number.isFinite(y)) occupied.push(obstacleOf({ x: x - size / 2, y: y - size / 2, width: size, height: size }));
+  // The bars themselves are the business of `placeValues`, which knows whose value is whose.
+  for (const [owner, { boxes, kind }] of painted) if (!yields.has(owner) && !hosts.has(owner)) for (const box of boxes) {
+    occupied.push(kind === 'text' ? obstacleOf(box, anchorOf(owner, box)) : { ...obstacleOf(box), ...(kind === 'fill' ? {} : { stroke: kind }) });
   }
 
   if (values.length && font) {
@@ -517,7 +640,7 @@ function placeTexts(ecModel: GlobalModel, api: Api) {
   }
   placeStackValues(pieces, occupied, obstacleOf);
   for (const text of segments) {
-    const box = texts.get(text);
+    const box = painted.get(text)?.boxes[0];
     const piece = text.__hostTarget && drawnBox(text.__hostTarget);
     // The engine's own label layout asks the same of the segment, but not while a Brush is dragged.
     if (!box || (piece && labelFitsSegment(box, piece) && clears(obstacleOf(box), occupied))) continue;

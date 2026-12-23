@@ -510,7 +510,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     : emptyLabels;
   const categoryMarkSeries = categoryMarks?.byCategory.size ? {
     id: helperSeriesId('__categoryValueMark', takenSeriesIds), type: 'scatter', name: categoryMarks.label, silent: true, animation: false, z: 5,
-    symbol: 'diamond', symbolSize: CATEGORY_MARK_SIZE, valueObstacle: true, itemStyle: { color: palette.totalText, borderColor: palette.labelSurface, borderWidth: 1, opacity: 1 },
+    symbol: 'diamond', symbolSize: CATEGORY_MARK_SIZE, itemStyle: { color: palette.totalText, borderColor: palette.labelSurface, borderWidth: 1, opacity: 1 },
     data: [...categoryMarks.byCategory].map(([category, value]) => [value, category]),
   } : undefined;
   type TooltipPoint = { seriesId?: string; seriesIndex?: number; name?: string; dataIndex?: number; value?: unknown; marker?: string; axisValueLabel?: string };

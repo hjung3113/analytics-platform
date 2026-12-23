@@ -7,14 +7,15 @@ import type { ChartSeries } from '../AnalysisChartFrame';
 import { assignNoteLevels } from '../annotationLayout';
 import { boxPlotData } from '../boxPlotOption';
 import { buildChartOption } from '../buildChartOption';
+import { CHART_MARKS } from '../chartMarks';
 import { resolveRowTotals } from '../chartValueLabels';
 import { baselineInput, type BaselineOverrides } from '../__fixtures__/baselineInput';
 import { buildHeatmapOption, type HeatmapSpec } from '../heatmapOption';
 import { paretoData } from '../paretoOption';
 import type { ChartReferenceMark } from '../referenceMarks';
 import { topNData } from '../topNBar';
-import { engineFor, installTestMeasure, overlaps, rooted, type Box } from './drawnText';
-import { lineStarts, markBoxes, NOTE, textOwners, type Owner, type Role } from './textOwners';
+import { engineFor, installTestMeasure, overlaps, read, rooted, within, type Box } from './drawnText';
+import { lineStarts, markBoxes, NOTE, paintedLeaves, textOwners, type Leaf, type Owner, type Role } from './textOwners';
 
 installTestMeasure();
 echarts.use([BrushComponent]);
@@ -25,6 +26,11 @@ type More = BaselineOverrides & {
   /** Selected points and points with a status, as series and row. */
   picked?: readonly (readonly [number, number])[]; flagged?: readonly (readonly [number, number])[];
   notes?: number; ranged?: boolean; kinds?: readonly ChartSeries['kind'][]; sums?: boolean;
+};
+/** The bars as wide as the theme of the product draws them, so that each selection ring stands on its bar. */
+const themed = (option: EChartsCoreOption): EChartsCoreOption => {
+  const { barMaxWidth, barGap, barCategoryGap } = CHART_MARKS;
+  return { ...option, series: (option.series as { type?: string }[]).map(each => each.type === 'bar' ? { barMaxWidth, barGap, barCategoryGap, ...each } : each) };
 };
 /** Series of a Frame, stacked unless told otherwise, with row R0 noted and ranged. */
 function frame(series: readonly Values[], { picked = [], flagged = [], notes = 0, ranged, kinds = [], sums, ...more }: More = {}) {
@@ -103,7 +109,7 @@ const cases: Case[] = [
   ['a chip above a declared end on three lines', [340, 123], frame([[1, 10], [1, 1]], { ...segments, picked: [[0, 0]], ...ends('Tag\nlong\nline', 'R1'), ...marks(band(0, 100)) }), 'NTUSCDB'],
   ['a chip below a declared end on three lines', [340, 123], frame([[10, 1], [1, 1]], { ...segments, picked: [[0, 1]], ...ends('T\nlong\nlast', 'R0'), ...marks(band(200, 400)) }), 'NTUSCDB'],
   ['segments above an empty row on three lines', [340, 127], frame([[100, null], [100, null]], { ...segments, emptyCategoryLabel: 'Empty\nlong\nline', ...marks(band(0, 500)) }), 'NTUSEB'],
-  ['a chip above an empty row on three lines', [340, 123], frame([[1, null], [1, null]], { ...segments, picked: [[0, 0]], emptyCategoryLabel: 'Empty\nlong\nline', ...marks(band(0, 100)) }), 'NTUSCEB'],
+  ['a chip above an empty row on three lines', [340, 123], frame([[1, null], [1, null]], { ...segments, picked: [[0, 0]], emptyCategoryLabel: 'Empty\nlong\nline', ...marks(band(0, 100)) }), 'NTUCEB'],
   ['segments above the range', [340, 103], frame([[100, 100], [100, 100]], { ...segments, ranged: true }), 'NTUSQ'],
   ['a chip above the range', [340, 103], frame([[90, 90], [1, 1]], { ...segments, picked: [[1, 0]], ranged: true }), 'NTUSQC'],
   ['totals above the range', [340, 103], frame([[100, 100], [100, 100]], { ...totals, ranged: true, ...marks(band(0, 240)) }), 'NTUSOBQ'],
@@ -116,7 +122,7 @@ const cases: Case[] = [
   ['a chip under a line point', [340, 170], frame([[100], [100]], { ...upright, explicitStack: true, kinds: ['bar', 'line'], unit: '', picked: [[0, 0]], flagged: [[1, 0]], ...marks(band(0, 175, 'y')) }), 'NTIMB'],
   ['a line point on a limit', [340, 170], frame([[100], [100]], { ...plain, ...upright, kinds: ['bar', 'line'], picked: [[1, 0]], ...marks(line(100, 'y', 'Above annual average')) }), 'NTUMR'],
   ['statuses on tiny pieces', [340, 170], frame([[1], [1]], { flagged: [[0, 0], [1, 0]], ...marks(band(0, 100)) }), 'NTUKB'],
-  ['a long limit across grouped rows', [340, 84], frame([[100], [100]], { ...totals, ...inGroups(1), ...marks(line(0, 'y', 'A limit that is longer than the plot is')) }), 'NTUGSOR'],
+  ['a long limit across grouped rows', [340, 84], frame([[100], [100]], { ...totals, ...inGroups(1), ...marks(line(0, 'y', 'A limit that is longer than the plot is')) }), 'NTUGOR'],
   ['a band at the edge of grouped rows', [340, 84], frame([[100], [100]], { ...totals, ...inGroups(1), ...marks(band(0, 2, 'x', 'Average threshold')) }), 'NTUGSOB'],
   ['a pile of notes', [340, 120], frame([[100], [100]], { ...upright, notes: 6 }), 'NTUA'],
   ['lanes', [340, 170], frame([[10, 10], [100, 100]], { ...segments, startAlign: true, picked: [[1, 1]] }), 'NLSI'],
@@ -252,7 +258,7 @@ describe('every text clears every other text on its canvas', () => {
     const written = (width: number, height: number) => {
       const counts = new Map<string, number>();
       // A chip adds the name of its series to the value.
-      for (const { role, text } of ownersOf(option(width), [width, height])) if (VALUES.has(role)) { const value = role === 'C' ? text.replace(/^[A-C] /, '') : text; counts.set(value, (counts.get(value) ?? 0) + 1); }
+      for (const { role, text } of ownersOf(themed(option(width)), [width, height])) if (VALUES.has(role)) { const value = role === 'C' ? text.replace(/^[A-C] /, '') : text; counts.set(value, (counts.get(value) ?? 0) + 1); }
       return counts;
     };
     const [width, height] = [Math.min(size[0], 340), Math.min(size[1], 170)];
@@ -331,6 +337,152 @@ describe('every text clears every other text on its canvas', () => {
       return [owners.find(({ role }) => role === 'Q')?.box.height, owners.some(({ role }) => role === 'V')];
     };
     expect([99, 100, 102, 103].map(at)).toEqual([[12, true], [14, false], [14, false], [14, true]]);
+  });
+  const wide = band(0, 100);
+  const monthly = (...more: ChartReferenceMark[]) => marks(band(0, 2, 'x', 'Monthly rate'), ...more);
+  const mark = (value: number) => ({ categoryValueMarks: { label: 'Median', byCategory: new Map([['R0', value]]) } });
+  const flag = { flagged: [[0, 0]] } as const;
+  const pick = { picked: [[0, 0]] } as const;
+  const mixed = { ...plain, ...upright, kinds: ['bar', 'line'] } as const;
+  const everywhere = band(0, 0, 'x', 'Average for all items here');
+  /** Paint that a text once moved onto: marks, outlines, strokes, neighbours and other texts. */
+  const witnesses: [name: string, size: readonly [number, number], option: (width: number) => EChartsCoreOption][] = [
+    ['a status and the mark of a category', [340, 170], frame([[1]], { ...flag, ...marks(wide), ...mark(3) })],
+    ['two statuses and the mark of a category', [340, 170], frame([[1], [1]], { flagged: [[0, 0], [1, 0]], ...marks(wide), ...mark(10) })],
+    ['a status and the mark of a partial total', [340, 170], frame([[1], [null]], { ...totals, ...flag, ...marks(band(0, 40)) })],
+    ['a status and a line', [340, 170], frame([[1]], { ...flag, ...marks(wide, line(4, 'x', 'R')) })],
+    ['a selected bar and a line', [340, 170], frame([[1]], { ...plain, ...pick, ...marks(wide, line(10, 'x', 'R')) })],
+    ['a chip and a line', [340, 170], frame([[1]], { ...pick, ...marks(wide, line(12, 'x', 'R')) })],
+    ['Top N and a line', [340, 170], topN([1], ['A'], marks(wide, line(5, 'x', 'R')))],
+    ['a status and a long piece', [340, 170], frame([[1], [100]], flag)],
+    ['a status and the next lane', [340, 170], frame([[1], [100]], { ...flag, startAlign: true })],
+    ['a status and a selected neighbour', [340, 105], frame([[1], [100]], { ...plain, ...flag, picked: [[1, 0]] })],
+    ['a status and a highlighted row', [340, 170], frame([[1], [2]], { ...flag, highlightedValues: ['R0'], ...marks(wide) })],
+    ['a selected column and a point', [340, 170], frame([[46], [60]], { ...mixed, ...pick })],
+    ['a selected column and a point with a status', [340, 170], frame([[42], [60]], { ...mixed, ...pick, flagged: [[1, 0]] })],
+    ['a status and a selected point', [85, 170], frame([[100], [50]], { ...mixed, ...flag, picked: [[1, 0]] })],
+    ['a selected column and a line between points', [340, 170], frame([[47, 10], [60, 60]], { ...mixed, ...pick })],
+    ['a selected column and a slope', [340, 170], frame([[50, 10], [20, 100]], { ...mixed, ...pick })],
+    ['a chip and the range', [210, 140], frame([[1, 100]], { ...pick, ranged: true })],
+    ['a chip and an empty row', [340, 122], frame([[1, null]], { ...pick, emptyCategoryLabel: 'No data\nMissing', ...marks(wide) })],
+    ['a status in the range', [340, 170], frame([[1]], { ...flag, ranged: true, ...marks(wide) })],
+    ['a caption and a status', [340, 120], frame([[30, 100]], { ...flag, ...monthly() })],
+    ['a caption and a declared end', [340, 120], frame([[23, 100]], { ...ends('Tag', 'R0'), ...monthly() })],
+    ['a caption and totals', [340, 120], frame([[23, 100]], { ...totals, ...monthly() })],
+    ['a caption and the mark of a category', [340, 120], frame([[23, 100]], { ...mark(27), ...monthly() })],
+    ['a caption and an empty row', [340, 120], frame([[null, 100]], { emptyCategoryLabel: 'No reading', ...monthly() })],
+    ['a caption and a line', [340, 120], frame([[100]], monthly(line(24, 'x', 'Low')))],
+    ['two captions', [340, 120], frame([[100]], monthly(band(24, 26, 'x', 'Low')))],
+    ['a caption and a note', [340, 120], frame([[100]], { notes: 1, ...marks(band(0, 2, 'x', 'Average at release')) })],
+    ['a caption and a long unit', [240, 106], frame([[100]], { unit: 'milliseconds', ...marks(band(0, 2, 'x', 'Average at release')) })],
+    ['a caption and the label of the range', [340, 110], frame([[100]], { ranged: true, ...marks(band(98, 100, 'x', 'Monthly rate')) })],
+    ['a caption and a selected point', [310, 150], frame([[100], [65]], { ...mixed, picked: [[1, 0]], ...marks(everywhere) })],
+    ['a caption and a point with a status', [310, 150], frame([[100, 100], [60, 80]], { ...mixed, flagged: [[1, 0], [1, 1]], ...marks(everywhere) })],
+    ['a caption and a cumulative line', [310, 150], pareto([9, 9, 2], [band(0, 0, 'x', 'Average for all items')])],
+    ['a caption and cells', [240, 110], heatmap(['A', 'B'], ['Row'], [band(0, 0, 'x', 'Average for all items')])],
+    ['a caption and a box', [250, 130], boxPlot(1, [band(0, 0, 'x', 'Average for all items')])],
+    ['a caption and an unknown box', [250, 108], boxPlot(1, [band(1, 1, 'x', 'Average over 24h')])],
+    ['a caption nearly as wide as the plot', [340, 170], frame([[5, 10, 15]], { ...plain, ...upright, ...marks(band(0, 15, 'y', 'Average band label for the current run')) })],
+  ];
+  /** The px² of a box that a leaf covers, counted at the points of one grid over the canvas. */
+  const covers = (leaf: Leaf | undefined, { x, y, width, height }: Box) => {
+    let count = 0;
+    if (leaf) for (let px = Math.ceil(x * 2) / 2 + 0.25; px < x + width; px += 0.5) for (let py = Math.ceil(y * 2) / 2 + 0.25; py < y + height; py += 0.5) if (leaf.covers(px, py)) count += 1;
+    return count / 4;
+  };
+  const MOVED = new Set<Role>(['K', 'R', 'B']);
+  const PLACED = new Set<Role>(['P', 'V', 'S', 'I', 'C']);
+  const LETTERS = 0.7 * 11;
+  /** Every pair with a text that is moved or placed here, held against the drawing of the engine alone. */
+  function worse(option: EChartsCoreOption, [width, height]: readonly [number, number]) {
+    const [engine, chart] = [engineFor(width, height), engineFor(width, height)];
+    try {
+      engine.setOption(rooted(unplaced(option)));
+      chart.setOption(rooted(option));
+      const [before, after] = [paintedLeaves(engine), paintedLeaves(chart)];
+      // The two drawings hold the same leaves in the same order, but for the values, which yield.
+      const known = (leaves: Leaf[]) => { const counts = new Map<string, number>(); return new Map(leaves.filter(({ owner }) => !owner || !PLACED.has(owner.role)).map(leaf => {
+        const kind = leaf.owner?.role ?? leaf.name;
+        const n = counts.get(kind) ?? 0;
+        counts.set(kind, n + 1);
+        return [`${kind} ${n}`, leaf] as const;
+      })); };
+      const [was, is] = [known(before), known(after)];
+      const found: string[] = [];
+      let moved = '';
+      for (const [key, leaf] of is) {
+        const from = was.get(key)?.owner;
+        if (!leaf.owner || !MOVED.has(leaf.owner.role)) continue;
+        if (!from) { found.push(`${leaf.name} has no place in the engine`); continue; }
+        if ((['x', 'y', 'width', 'height'] as const).every(side => Math.abs(from.box[side] - (leaf.owner?.box[side] ?? NaN)) < 0.01)) continue;
+        if (Math.abs(from.box.x - leaf.owner.box.x) > 0.01) moved += leaf.owner.role;
+        for (const [other, each] of is) if (each !== leaf && !each.holds(leaf)) {
+          const [then, now] = [covers(was.get(other), from.box), covers(each, leaf.owner.box)];
+          if (now > then + 1) found.push(`${leaf.name} on ${each.name}: ${then} to ${now}`);
+        }
+      }
+      expect([...was.keys()].filter(key => !is.has(key)), 'what the engine draws and is no value').toEqual([]);
+      const level = (option.yAxis as { type?: string }).type === 'category';
+      for (const value of after) if (value.owner && PLACED.has(value.owner.role)) for (const other of after) if (other !== value && !other.holds(value)) {
+        const { x, y, width: wide, height: high } = value.owner.box;
+        // A line of text may lean over a thin bar or its outline with the part that holds no letters.
+        const free = level && !other.owner && value.owner.role !== 'C' ? (12 - LETTERS) / 2 : 0;
+        const now = covers(other, { x, y: y + free, width: wide, height: high - 2 * free });
+        if (now > 0.5) found.push(`${value.name} on ${other.name}: ${now}`);
+      }
+      return { found, moved, before, after };
+    } finally { chart.dispose(); engine.dispose(); }
+  }
+  it.each([...witnesses, ...cases.map(([name, size, option]) => [name, size, option] as const)])('covers no paint more than the engine did: %s', (_, own, option) => {
+    for (const size of [own, [210, 140], [340, 120], [340, 170], [340, 320], [550, 170], [1400, 900]] as const) {
+      expect(worse(themed(option(size[0])), size).found, size.join('x')).toEqual([]);
+    }
+  });
+  it('keeps off a symbol that nobody named, and moves a text where there is room', () => {
+    const free = worse(tiny([1])(340), [340, 170]);
+    expect([free.found, free.moved]).toEqual([[], 'K']);
+    const taken = itemAt(free.after.filter(({ owner }) => owner?.role === 'K'), 0).owner?.box ?? { x: NaN, y: NaN, width: 0, height: 0 };
+    const option = tiny([1])(340);
+    // The axis runs from 0 to 100 over the plot; the symbol stands where the status went.
+    const chart = engineFor(340, 170);
+    let value = NaN;
+    try { chart.setOption(rooted(option)); value = chart.convertFromPixel({ xAxisIndex: 0 }, taken.x + taken.width / 2); } finally { chart.dispose(); }
+    const point = { type: 'scatter', symbol: 'circle', symbolSize: 9, data: [[value, 'R0']], itemStyle: { color: 'black' } };
+    const held = worse({ ...option, series: [...(option.series as object[]), point] }, [340, 170]);
+    expect(held.after.filter(({ name }) => name.startsWith('series.scatter')), 'the symbol is painted').toHaveLength(1);
+    expect([held.found, held.moved]).toEqual([[], 'K']);
+  });
+  it('moves the caption of a band into the plot where that covers nothing more', () => {
+    expect(worse(themed(frame([[null, 100]], monthly())(340)), [340, 170]).moved).toBe('B');
+  });
+  it.each([['a piece with room for its own', {}], ['the start of the next lane', { startAlign: true }]] as const)('carries no status past %s, where it would be read as that of another bar', (_, more) => {
+    const option = frame([[1], [100]], { ...flag, ...more })(340);
+    const [kept, engine] = [option, unplaced(option)].map(each => ownersOf(each, [340, 170]).find(({ role }) => role === 'K')?.box.x);
+    expect(engine).toBeDefined();
+    expect(kept).toBe(engine);
+  });
+  it('places captions and statuses the same while a Brush is dragged', () => {
+    const chart = engineFor(340, 170);
+    try {
+      chart.setOption(rooted({ ...frame([[1, 100]], { ...flag, ...monthly(line(60, 'x', 'A limit that is longer than its line')) })(340), brush: { yAxisIndex: 0, brushMode: 'single' } }));
+      const before = textOwners(chart);
+      expect(before.map(({ role }) => role)).toEqual(expect.arrayContaining(['K', 'B', 'R']));
+      chart.dispatchAction({ type: 'brush', areas: [{ brushType: 'lineY', yAxisIndex: 0, coordRange: [0, 1] }] });
+      expect(textOwners(chart)).toEqual(before);
+    } finally { chart.dispose(); }
+  });
+  it('gives the caption of a band the whole width of the plot at both alignments', () => {
+    const text = 'Average band label for the current run';
+    for (const [option, room] of [[frame([[5, 10, 15]], { ...plain, ...upright, ...marks(band(0, 15, 'y', text)) }), 266], [frame([[5, 10, 15]], { ...plain, ...marks(band(0, 100, 'x', text)) }), 0]] as const) {
+      const chart = engineFor(340, 170);
+      try {
+        chart.setOption(rooted(option(340)));
+        const plot = read(chart).plot;
+        const caption = textOwners(chart).find(({ role }) => role === 'B');
+        if (room) expect([plot.width, caption?.text, caption?.box.width]).toEqual([268, text, room]);
+        expect(caption && within(caption.box, plot)).toBe(true);
+      } finally { chart.dispose(); }
+    }
   });
   it('lists each exception once, with its chart and reason', () => {
     expect(EXCEPTIONS.filter(([chart]) => !cases.some(([name]) => name === chart))).toEqual([]);

@@ -47,6 +47,9 @@ function missingParts(model: unknown, api: unknown): string[] {
   const spans = drawn.filter(each => at(each, 'type') === 'tspan');
   const [line] = hostsOf(markerGroup('markLine'));
   const [band] = hostsOf(markerGroup('markArea'));
+  // A square without a fill: its commands are those of a ZRender path, a move or a rect first.
+  const ring = drawn.find(each => at(each, 'type') === 'rect' && at(each, 'style', 'fill') === 'none');
+  ask(ring, 'getBoundingRect');
   const children = ask(ask(ask(custom, 'getData'), 'getItemGraphicEl', 0), 'childrenRef');
   const visited: number[] = [];
   ask(data, 'each', (index: number) => { visited.push(index); });
@@ -82,6 +85,11 @@ function missingParts(model: unknown, api: unknown): string[] {
     ['element.__hostTarget', label !== undefined && at(label, '__hostTarget') === barElement],
     ['element.setTextConfig, setStyle and markRedraw', ['setTextConfig', 'markRedraw'].every(key => typeof at(barElement, key) === 'function') && typeof at(label, 'setStyle') === 'function'],
     ['shape.symbolType', drawn.some(each => at(each, 'shape', 'symbolType') === 'diamond')],
+    ['api.getViewOfSeriesModel().group', typeof at(ask(api, 'getViewOfSeriesModel', bar), 'group', 'traverse') === 'function'],
+    ['api.getViewOfComponentModel().group', typeof at(ask(api, 'getViewOfComponentModel', names), 'group', 'traverse') === 'function'],
+    ['model.eachComponent of every type', (() => { const types = new Set<unknown>(); ask(model, 'eachComponent', (type: unknown) => { types.add(type); }); return ['series', 'xAxis', 'markLine'].every(type => types.has(type)); })()],
+    ['the layer of a component on its elements', at(ask(line, 'childOfName', 'line'), 'z') === 5],
+    ['path.len and path.data', isNumber(ask(at(ring, 'path'), 'len')) && [1, 7].includes(Number(at(ring, 'path', 'data', '0')))],
     ['view.markerGroupMap of a line', line !== undefined],
     ['view.markerGroupMap of a band', band !== undefined],
     ['childOfName(\'line\').shape', ['x1', 'x2', 'y1', 'y2'].every(key => isNumber(at(ask(line, 'childOfName', 'line'), 'shape', key)))],

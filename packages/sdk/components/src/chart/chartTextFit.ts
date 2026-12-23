@@ -297,7 +297,13 @@ export type ValueBar = {
   text?: { along: number; across: number; ink: number; first: 'inside' | 'outside'; outside: boolean; bleed: number };
 };
 /** What is drawn: its place, and `at`, the place along the value axis that it hangs on and moves with when the plot grows. */
-export type ValueObstacle = { from: number; to: number; center: number; thickness: number; at: number };
+export type ValueObstacle = {
+  from: number; to: number; center: number; thickness: number; at: number;
+  /** A stroke, which may touch the free part of a line of text; a `ring` is an outline. */
+  stroke?: 'line' | 'ring';
+  /** Of a text: the part of `thickness` that holds its letters. */
+  ink?: number;
+};
 export type ValuePlace = 'inside' | 'outside' | undefined;
 
 const meetAcross = (a: { center: number; thickness: number }, b: { center: number; thickness: number }) => Math.abs(a.center - b.center) < (a.thickness + b.thickness) / 2 - SLACK;
@@ -306,7 +312,7 @@ const meetAcross = (a: { center: number; thickness: number }, b: { center: numbe
  * the plot grows these move apart, so a text that is clear stays clear. Two that hang on one place move together, and either side will do.
  */
 export const clears = (text: ValueObstacle, drawn: readonly ValueObstacle[]) => drawn.every(other => {
-  if (!meetAcross(text, other)) return true;
+  if (!meetAcross(other.stroke && text.ink !== undefined ? { center: text.center, thickness: text.ink } : text, other)) return true;
   const [below, above] = [text.to <= other.from + SLACK, text.from >= other.to - SLACK];
   if (Math.abs(other.at - text.at) <= SLACK) return below || above;
   return other.at > text.at ? below : above;
@@ -336,11 +342,11 @@ export function placeValues(bars: readonly ValueBar[], obstacles: readonly Value
   const widest = bars.reduce((most, bar) => Math.max(most, bar.thickness, bar.text?.across ?? 0), 0);
   const signOf = (bar: ValueBar) => bar.to < bar.from ? -1 : 1;
   type Text = NonNullable<ValueBar['text']>;
-  const spotOf = (bar: ValueBar, { along, across, bleed }: Text, place: 'inside' | 'outside'): ValueObstacle => {
+  const spotOf = (bar: ValueBar, { along, across, ink, bleed }: Text, place: 'inside' | 'outside'): ValueObstacle => {
     const sign = signOf(bar);
     const near = bar.to + sign * (place === 'inside' ? -VALUE_DISTANCE : VALUE_DISTANCE + bleed);
     const far = near + (place === 'inside' ? -sign : sign) * along;
-    return { from: Math.min(near, far), to: Math.max(near, far), center: bar.center, thickness: across, at: bar.to };
+    return { from: Math.min(near, far), to: Math.max(near, far), center: bar.center, thickness: across, at: bar.to, ink };
   };
   bars.forEach((bar, index) => {
     const { text } = bar;
@@ -349,7 +355,8 @@ export function placeValues(bars: readonly ValueBar[], obstacles: readonly Value
     if (low < room.across[0] - SLACK || high > room.across[1] + SLACK) return;
     const sign = signOf(bar);
     const across = { center: bar.center, thickness: text.across };
-    const marks = obstacles.filter(mark => meetAcross(across, mark));
+    // The outline of a bar moves with its end.
+    const marks = obstacles.filter(mark => meetAcross(across, mark)).map(mark => mark.stroke === 'ring' && Math.abs(mark.at - bar.to) <= text.bleed ? { ...mark, at: bar.to } : mark);
     const besideFree = (spot: ValueObstacle, place: 'inside' | 'outside', step: 1 | -1) => {
       for (let i = (rank.get(index) ?? 0) + step; i >= 0 && i < order.length; i += step) {
         const other = order[i] ?? 0;
