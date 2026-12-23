@@ -1,14 +1,17 @@
 import { act, cleanup, render } from '@testing-library/react';
 import { House } from 'lucide-react';
-import { useLayoutEffect } from 'react';
-import { defineAction, defineEndpoint, groupId, spaceId, type ActionResponse, type ApiResponse, type ClientErrorReport, type PlatformAdapter } from '@ap/contracts';
+import { useLayoutEffect, useState } from 'react';
+import { defineAction, defineEndpoint, groupId, spaceId, type ActionResponse, type ApiResponse, type ClientErrorReport, type MenuView, type PlatformAdapter } from '@ap/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../../i18n';
 import { PlatformProvider } from '../../platform/platform';
+import { useHostPlatform } from '../../platform/platform';
 import { createRegistry } from '../../registry/registry';
-import { memoryStorage, noContext, settleQueries, testAdapter, testSession, testSpace } from '../../testing';
+import { SavedViewPreview } from '../../saved-view/SavedViewPreview';
+import { memoryStorage, noContext, settleQueries, testAdapter, testSavedView, testSession, testSpace } from '../../testing';
 import { useMenuAction, type MenuActionState } from '../action';
-import { useMenuFetch, type MenuFetch } from '../query';
+import { useProtectedPlatformQuery } from '../protected-query';
+import { useMenuFetch, useMenuQuery, usePlatformQuery, type MenuFetch } from '../query';
 
 const STALE = `declarations_stale: web sha256:${'a'.repeat(64)}, server sha256:${'b'.repeat(64)}`;
 const list = defineEndpoint<{ page: number }, unknown>({
@@ -108,5 +111,48 @@ describe('stale declarations report (#4459)', () => {
       expect(await probe.fetch.fetch({ page: 1 })).toMatchObject({ outcome: 'error', message: STALE, correlationId: 'srv-1' });
       expect(await probe.write.run({ text: 'a' })).toMatchObject({ outcome: 'error', message: STALE, correlationId: 'srv-2' });
     });
+  });
+
+  // A menu may read another menu's endpoint through the adapter, with no declaration of its own to go through `menuRequest`.
+  it.each([
+    ['usePlatformQuery', usePlatformQuery],
+    ['useProtectedPlatformQuery', useProtectedPlatformQuery],
+  ] as const)('reports a stale answer to a read the caller runs through %s', async (_name, useRead) => {
+    const reportClientError = reporter();
+    let shown: string | undefined;
+    function Screen() {
+      const { adapter } = useHostPlatform();
+      const query = useRead<unknown>(signal => adapter.menuQuery({ endpoint: 'other.menu', context: {}, params: {} }, signal), { identity: 'session' });
+      useLayoutEffect(() => { shown = query.response?.message; });
+      return null;
+    }
+    const adapter = testAdapter({ session: () => session, menuQuery: async () => answer(STALE), reportClientError });
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Screen /></PlatformProvider></I18nProvider>);
+    await settleQueries();
+    expect(shown).toBe(STALE);
+    expect(reportClientError.mock.calls).toEqual([[expect.objectContaining({ menuId: 'home', name: 'declarations_stale' })]]);
+  });
+
+  it('sends one report for the main screen and a read-only preview opened twice', async () => {
+    const reportClientError = reporter();
+    const menuQuery = vi.fn(async () => answer(STALE));
+    const view = testSavedView({ id: 'v', kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1, page: [], chartOptions: {}, layout: null, panels: null }) as MenuView;
+    let setOpen: (open: boolean) => void = () => {};
+    function Read({ page }: { page: number }) { useMenuQuery(list, { page }); return null; }
+    function Page() {
+      const [open, set] = useState(false);
+      useLayoutEffect(() => { setOpen = set; }, []);
+      return <><Read page={1} />{open && <SavedViewPreview view={view} href="/home?v=1" readOnly><Read page={2} /></SavedViewPreview>}</>;
+    }
+    const adapter = testAdapter({ session: () => session, menuQuery, reportClientError });
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Page /></PlatformProvider></I18nProvider>);
+    await settleQueries();
+    for (const open of [true, false, true]) {
+      const before = menuQuery.mock.calls.length;
+      act(() => setOpen(open));
+      await settleQueries();
+      if (open) expect(menuQuery.mock.calls.length).toBeGreaterThan(before);
+    }
+    expect(reportClientError).toHaveBeenCalledTimes(1);
   });
 });

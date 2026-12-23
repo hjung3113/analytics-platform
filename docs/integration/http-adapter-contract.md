@@ -166,7 +166,7 @@ GET /api/v1/platform/bootstrap
     - 응답은 메모리에만 두고 첫 요청 한 번에만 쓴다. 앱이 먼저 실행되면 앱이 평소대로 묻고 늦은 스크립트는 보내지 않는다. 앱의 첫 요청이 같은 주소의 부트스트랩 `GET`이 아니면 먼저 보낸 요청을 중단하고 평소대로 보낸다.
     - 먼저 보낸 요청이 응답 없이 네트워크에서 실패했을 때만 평소 요청을 한 번 더 보내고 그 결과로 화면을 정한다. 타임아웃과 취소는 먼저 보낸 요청까지 중단하며 다시 보내지 않는다. 타임아웃 30초는 앱이 응답을 넘겨받은 때부터 잰다. 앱이 같은 30초 안에 넘겨받지 않으면 스크립트가 요청을 중단하고 응답을 버리며, 그 뒤에 시작한 앱은 평소 요청을 보낸다.
     - mock 빌드, `dev:real`, 응답을 넘겨받는 코드가 없는 조립에는 스크립트와 태그가 없다. 저장소 밖 조립의 시작 키트도 자기 페이지와 빌드를 쓰므로 해당하지 않는다.
-  - **구현 상태(#154)**: `@ap/http-adapter`의 모든 포트 메서드·부트스트랩·`subscribe`·타임아웃·CSRF·Correlation ID와 비동기 조립·`real` 모드가 구현됐다. 서버에 없는 경로(분석 데이터 경로와 코어 서버에 핸들러가 없는 포트 메서드 일곱 — 지원 표는 [코어 서버 포트](../architecture/platform-api/api/platform-port.md) «Method support»)는 계약 경로로 호출해 404 변환(§2.1)이 동작한다. 실서버 대상 적합성 묶음 하네스는 플랫폼 API 통합 테스트에서 실어댑터와 `app.inject`로 구현돼 있다([체크리스트 §4](real-server-checklist.md#4-적합성-묶음으로-확인하기)). 미구현 포트·site grant가 필요한 검사는 skipped이며, 이를 통과로 세지 않는다. 세대 경로(#165), 선언 버전 헤더(#154), 세션 만료 배너 안 (b)(#150)는 구현하지 않았다.
+  - **구현 상태(#154)**: `@ap/http-adapter`의 모든 포트 메서드·부트스트랩·`subscribe`·타임아웃·CSRF·Correlation ID와 비동기 조립·`real` 모드가 구현됐다. 서버에 없는 경로(분석 데이터 경로와 코어 서버에 핸들러가 없는 포트 메서드 일곱 — 지원 표는 [코어 서버 포트](../architecture/platform-api/api/platform-port.md) «Method support»)는 계약 경로로 호출해 404 변환(§2.1)이 동작한다. 실서버 대상 적합성 묶음 하네스는 플랫폼 API 통합 테스트에서 실어댑터와 `app.inject`로 구현돼 있다([체크리스트 §4](real-server-checklist.md#4-적합성-묶음으로-확인하기)). 미구현 포트·site grant가 필요한 검사는 skipped이며, 이를 통과로 세지 않는다. 세대 경로(#165), 세션 만료 배너 안 (b)(#150)는 구현하지 않았다.
 - **identity 규칙 [제안] — 둘로 나눈다**:
   1. **세션 스냅샷 객체**(`session()` identity): 어댑터는 스냅샷 하나를 들고 `session()`마다 **같은 객체**를 돌려준다. 새 부트스트랩 결과의 `sessionVersion`이 다를 때만 새 객체로 바꾸고, 같으면 스냅샷은 그대로 둔다(Kernel이 identity로 Scope 재검증 여부를 정한다 — 체크리스트 §2).
   2. **전송 자격(`csrfToken`)**: 같은 사용자의 부트스트랩을 받을 때마다 `sessionVersion`과 무관하게 **항상 새 값으로 바꾼다**. 다른 사용자의 답이면 세션이 끝나므로 바꾸지 않는다(§4). 토큰은 세션 내용이 아니라 세션(쿠키) 자체에 묶여 있어서, 만료 뒤 같은 사용자가 재로그인하면 `sessionVersion`은 같아도 토큰은 바뀐다. 스냅샷과 함께 버리면 이후 상태 변경 호출이 전부 403이 되고 새로고침 전까지 복구되지 않는다.
@@ -242,9 +242,11 @@ GET /api/v1/platform/bootstrap
 - 경로 버전 `/api/v1` [제안]. 호환이 깨지는 변경만 `/api/v2`(필드 추가는 v1 안에서 — 단, 서버가 모르는 키를 거부하므로 **요청** 필드 추가는 서버 먼저 배포).
 - 클라이언트 번들과 서버의 엔드포인트 선언 사본이 다를 때: 모르는 엔드포인트 id는 200 + `error`(체크리스트 §3 1단계), 선언과 다른 kind는 Kernel `contract_violation`. 이것만으로도 화면에 드러나지만 원인이 버전 차이인지 알 수 없다.
 - 선언 버전 헤더: `POST /api/v1/menu-query`와 `POST /api/v1/menu-action`에만 `X-Platform-Declarations: sha256:<소문자 16진수 64자>`를 싣는다. 값은 이 웹을 빌드할 때 낸 메뉴 선언 스냅샷의 `digest`다([ADR-0156](../adr/0156-core-server-checks-the-bundle-against-a-built-menu-snapshot.md)).
-  - 빌드 플러그인(`menuDeclarationSnapshotPlugin`)이 같은 값을 페이지의 `<meta name="ap-declarations">`에 적고 어댑터가 부트스트랩 때 읽는다. 조립이 `declarationsDigest`를 넘기면 그 값을 쓴다. 값이 없거나 형식이 다르면(dev 서버, 이전 빌드) 헤더를 보내지 않는다.
+  - 빌드 플러그인(`menuDeclarationSnapshotPlugin`)이 같은 값을 페이지의 `<meta name="ap-declarations">`에 적고 어댑터가 부트스트랩 때 읽는다. 조립이 `declarationsDigest`를 넘기면 그 값을 쓴다. 값이 없거나 형식이 다르면(dev 서버, 이전 빌드) 헤더를 보내지 않는다. 같은 이름의 `meta`가 이미 있는 페이지는 빌드가 실패한다.
+  - `base`가 다른 출처인 조립은 서버의 CORS 허용 헤더(`Access-Control-Allow-Headers`)에 `X-Platform-Declarations`를 넣는다. 빠지면 브라우저가 메뉴 조회와 동작 요청을 보내지 않는다.
   - 답: 200 + `error`, `message`는 `declarations_stale: web sha256:…, server sha256:…`. 서버가 언제 이렇게 답하는지는 [ADR-0156](../adr/0156-core-server-checks-the-bundle-against-a-built-menu-snapshot.md)이 정한다. 클라이언트는 digest를 비교하지 않는다.
   - 화면은 버전이 다르다고 알리고 새로고침을 안내한다. Kernel은 `reportClientError`로 `name: 'declarations_stale'` 보고를 페이지를 불러온 뒤 한 번만 보낸다. 보고에 digest는 싣지 않는다.
+  - 저장 실패를 직접 그리는 메뉴는 이 안내의 원인과 조치 문구를 Kernel `errorGuidance`에서 가져오고 응답의 추적 번호를 함께 보인다.
 
 대안(한 줄): 헤더 버전(`Accept: application/vnd...v1+json`) — 프록시·로그에서 보이지 않아 기각.
 

@@ -5,7 +5,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { collectDeclarations, menuDeclarationSnapshotPlugin, type SnapshotEmitContext, type SnapshotOutputBundle } from '@ap/contracts/build';
+import { collectDeclarations, menuDeclarationSnapshotPlugin } from '@ap/contracts/build';
 import { runnerImport } from 'vite';
 
 const APP_ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -28,28 +28,28 @@ async function loadModule<T extends Record<string, unknown>>(path: string): Prom
 
 export function menuDeclarationSnapshot() {
   const registry = `${APP_ROOT}src/menus.ts`;
+  let current: Promise<typeof import('../src/menus')> | undefined;
+  const registryModule = () => (current ??= loadModule<typeof import('../src/menus')>(registry));
+  const plugin = menuDeclarationSnapshotPlugin({
+    registry,
+    registryExport: 'realDeclarations',
+    // Listed again for each build, so a watch build sees a menu added since.
+    get declarationModules() { return declarationModules(); },
+    sdkVersion: sdkVersion(),
+    load: async (path) => {
+      const { mockOnlyMenuIds } = await registryModule();
+      if (path === registry) return registryModule();
+      const { endpoints, actions } = collectDeclarations([await loadModule(path)]);
+      const real = [...endpoints, ...actions].filter(spec => !mockOnlyMenuIds.has(spec.menuId));
+      // Index keys preserve distinct declarations that share an id so the emitter still rejects duplicates.
+      return Object.fromEntries(real.entries());
+    },
+  });
   return {
-    name: 'ap-menu-declaration-snapshot',
-    apply: 'build' as const,
-    // The SDK plugin's own order: after Vite has added the pages it names the digest in.
-    enforce: 'post' as const,
-    async generateBundle(this: SnapshotEmitContext, options?: unknown, bundle?: SnapshotOutputBundle) {
-      const registryModule = await loadModule<typeof import('../src/menus')>(registry);
-      const { mockOnlyMenuIds } = registryModule;
-      const plugin = menuDeclarationSnapshotPlugin({
-        registry,
-        registryExport: 'realDeclarations',
-        declarationModules: declarationModules(),
-        sdkVersion: sdkVersion(),
-        load: async (path) => {
-          if (path === registry) return registryModule;
-          const { endpoints, actions } = collectDeclarations([await loadModule(path)]);
-          const real = [...endpoints, ...actions].filter(spec => !mockOnlyMenuIds.has(spec.menuId));
-          // Index keys preserve distinct declarations that share an id so the emitter still rejects duplicates.
-          return Object.fromEntries(real.entries());
-        },
-      });
-      await plugin.generateBundle.call(this, options, bundle);
+    ...plugin,
+    buildStart() {
+      current = undefined;
+      plugin.buildStart();
     },
   };
 }

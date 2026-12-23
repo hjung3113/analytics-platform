@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useId, useState } from 'react';
+import { useEffect, useEffectEvent, useId, useState, type ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { useMenuAction, usePlatform, useUnsavedGuard } from '@ap/kernel';
 import { Button, Callout, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FormField, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, Textarea } from '@ap/ui';
@@ -8,8 +8,9 @@ import { originContextTooLarge, originSubjectKeys, suggestedTargets } from '../o
 import { OriginSummary } from './OriginSummary';
 import { useCopy } from '../messages';
 import { QuestPicker, type PickedQuest } from './QuestReference';
+import { useKnownSaveFailure } from './save-failure';
 export function CreateDrawer({ origin: initialOrigin, onClose }: { origin: Origin | null; onClose: () => void }) {
-  const c = useCopy(), uid = useId();
+  const c = useCopy(), uid = useId(), knownFailure = useKnownSaveFailure();
   const { navigate, linkTo, toast, registry } = usePlatform();
   const create = useMenuAction(itemCreate);
   const [origin, setOrigin] = useState(() => initialOrigin ? structuredClone(initialOrigin) : null);
@@ -19,7 +20,7 @@ export function CreateDrawer({ origin: initialOrigin, onClose }: { origin: Origi
   const [targetOpen, setTargetOpen] = useState(!origin);
   const [problem, setProblem] = useState(''), [action, setAction] = useState('');
   const [targets, setTargets] = useState<Target[]>(initialTargets), [kind, setKind] = useState<Target['kind']>('equipment'), [key, setKey] = useState(''), [name, setName] = useState('');
-  const [quest, setQuest] = useState<PickedQuest | null>(null), [error, setError] = useState(''), [targetError, setTargetError] = useState(false), [discard, setDiscard] = useState(false);
+  const [quest, setQuest] = useState<PickedQuest | null>(null), [error, setError] = useState<ReactNode>(''), [targetError, setTargetError] = useState(false), [discard, setDiscard] = useState(false);
   const [serverOriginTooLarge, setServerOriginTooLarge] = useState(false);
   const originTooLarge = originContextTooLarge(origin) || serverOriginTooLarge;
   const [fields, setFields] = useState<string[]>([]);
@@ -45,7 +46,7 @@ export function CreateDrawer({ origin: initialOrigin, onClose }: { origin: Origi
   function settle(result: Awaited<ReturnType<typeof create.run>>) {
     if (result.outcome === 'ok' && result.data) { toast(c.created); setCreatedId(result.data.itemId); return; }
     if (result.fieldErrors.some(field => field.code === 'too_long' && field.path.length === 2 && field.path[0] === 'origin' && field.path[1] === 'context')) { setServerOriginTooLarge(true); setError(''); setRetry(null); return; }
-    setError(result.outcome === 'unknown' ? c.unknown : result.outcome === 'forbidden' ? c.denied : c.failed);
+    setError(result.outcome === 'unknown' ? c.unknown : result.outcome === 'forbidden' ? c.denied : knownFailure(result) ?? c.failed);
     const retry = result.retry;
     setRetry(retry ? () => () => { void retry().then(settle).catch(() => setError(c.failed)); } : null);
   }
