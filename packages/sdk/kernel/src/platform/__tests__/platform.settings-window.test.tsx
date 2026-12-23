@@ -499,6 +499,37 @@ describe.each(everyHost)('only the running document proves which entry is behind
   });
 });
 
+describe.each(both)('a refused rewrite of a reached entry says which one it was, %s', (_, host) => {
+  const reported = vi.fn(async (_report: { name?: string }) => ({ accepted: true }));
+  const names = () => reported.mock.calls.map(([{ name }]) => name);
+  const reporting = () => ({ ...host, adapter: testAdapter({ session: () => session, reportClientError: reported }) });
+  beforeEach(() => { reported.mockClear(); });
+
+  it('an arrival whose address names a hidden key, where no window was ever open', async () => {
+    window.history.replaceState(null, '', '/mars/hiding?v=1&q=x&t=kept');
+    window.history.pushState(null, '', '/mars/third?v=1');
+    load(reporting());
+    const refused = refuseNextReplace();
+    await go(-1);
+    expect(refused).toHaveBeenCalled();
+    expect([left().route?.menu.id, left().pageParam('q'), left().pageParam('t')]).toEqual(['hiding', 'x', 'kept']);
+    act(() => { left().setPage({ q: 'new' }, { replace: true }); });
+    expect([here(), left().pageParam('t'), window.history.state]).toEqual(['/mars/hiding?v=1&q=new', 'kept', expect.objectContaining({ apHidden: { v: 1, pairs: [['t', 'kept']] } })]);
+    expect(names()).toEqual(['ArrivalRewriteError']);
+  });
+
+  it('the live screen written into the entry behind the window', async () => {
+    start('/mars/first?v=1&q=before', reporting());
+    openWindow();
+    act(() => { left().setPage({ q: 'edited' }, { replace: true }); });
+    const refused = refuseNextReplace();
+    await go(-1);
+    expect(refused).toHaveBeenCalled();
+    expect([isOpen(), left().pageParam('q')]).toEqual([false, 'edited']);
+    expect(names()).toEqual(['SettingsWindowHistoryError']);
+  });
+});
+
 describe.each(everyHost)('a refused opening leaves the last selection undoable, %s', (_, host) => {
   const undo = () => settle(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, cancelable: true })); });
   const named = !('mainTabs' in host);

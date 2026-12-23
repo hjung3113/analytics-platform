@@ -228,10 +228,13 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     return written;
   }
 
-  /** Brings the entry that a traversal reached to what is shown of it. The browser is there already, so a refused write is only reported, and the next one of that entry says it. */
-  function correct(location: PlatformLocation, call: HistoryWrite): unknown {
+  /**
+   * Brings the entry that a traversal reached to what is shown of it. The browser is there already, so a refused write is only reported as `refusal`.
+   * The next write of the main screen in that entry says it; one of the side screen only, or a push that leaves the entry, does not (ADR-0191).
+   */
+  function correct(location: PlatformLocation, call: HistoryWrite, refusal: 'SettingsWindowHistoryError' | 'ArrivalRewriteError'): unknown {
     try { return executeHistory(location, call).state; } catch {
-      report('SettingsWindowHistoryError');
+      report(refusal);
       const state = withOver(call.state, call.over, false);
       holdStamp(state, call.window, call.paired);
       return state;
@@ -366,7 +369,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         const reached = { idx, seg: idx === null ? null : readHistorySeg(state), stamp, window, over: readOver(state) };
         if (isWindowMove(from, reached)) {
           const call = planWindowMove(from, reached, arrived, state);
-          if (call) correct(location, call); else holdStamp(state, window, true);
+          if (call) correct(location, call, 'SettingsWindowHistoryError'); else holdStamp(state, window, true);
           countMove('another');
           accept({ entry: { ...entry, idx, seg: reached.seg }, memos: [], move: { kind: 'stamp' } }, env);
           return false;
@@ -375,7 +378,8 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         const { over } = reached;
         let shown = state;
         if (arrived.rewrite || saysBack(state)) {
-          shown = correct(location, { kind: 'replace', url: arrived.url, keepFragment: true, state: withTabStamp(withHiddenState(state, arrived.hidden), stamp), window, over });
+          shown = correct(location, { kind: 'replace', url: arrived.url, keepFragment: true, state: withTabStamp(withHiddenState(state, arrived.hidden), stamp), window, over },
+            window && !arrived.rewrite ? 'SettingsWindowHistoryError' : 'ArrivalRewriteError');
         } else holdStamp(state, window);
         const seg = idx === null ? null : readHistorySeg(shown);
         const step = stepOf({ seg, idx, stamp, over });
