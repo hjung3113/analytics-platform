@@ -1,5 +1,5 @@
 import { z } from 'zod/v4';
-import { PREVIEW_MAX_CELL_CHARS, PREVIEW_MAX_COLUMNS, PREVIEW_MAX_ROWS } from './round-log-preview-policy.ts';
+import { PREVIEW_MAX_CELL_CHARS, PREVIEW_MAX_COLUMNS, PREVIEW_MAX_ROWS } from './canonical-policy.ts';
 import { sha256Schema } from './values.ts';
 
 /** The longest sheet name a preview names or takes; a row citation of a sheet (#3807 d) takes the same bound. */

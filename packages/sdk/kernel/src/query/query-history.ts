@@ -1,6 +1,6 @@
 import { useLayoutEffect } from 'react';
 import { buildQuery, compareHistoryText, compareQueryHistory, emptyGlobal, parseQuery, RETURN_TO_KEY, withoutReturnTo, type GlobalContext, type Pair, type QueryHistoryEntry, type QueryHistoryKey, type QueryHistoryStore, type Session } from '@ap/contracts';
-import { useHostPlatform } from '../platform/platform';
+import { useHostPlatform } from '../platform/hooks';
 import { firstDrillProblem, hasDrillBasis } from '../context/drillReset';
 import type { Derive } from '../stable-derivation';
 import type { DraftStore, DraftInputs, DraftValues } from './draft-state';

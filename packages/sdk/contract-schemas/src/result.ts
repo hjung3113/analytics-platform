@@ -1,6 +1,5 @@
 import { z } from 'zod/v4';
-// eslint-disable-next-line ap/no-relative-package-escape -- The private compiler emits this leaf beside the schemas, keeping the SDK out of the server runtime.
-import { RESULT_FAILURE_REASONS } from '../../contracts/src/links/result.ts';
+import { RESULT_FAILURE_REASONS } from './canonical-policy.ts';
 
 /** Wire shape of the SDK's Result<T>. */
 export const resultSchema = <T extends z.ZodType>(value: T) =>
