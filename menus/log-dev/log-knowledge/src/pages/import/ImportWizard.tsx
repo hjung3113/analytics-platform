@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { Info, X } from 'lucide-react';
 import { type ActionResult, type ActionSpec, type ApiResponse, type Text } from '@ap/contracts';
 import { useI18n, useMenuAction, useMenuFetch, usePlatform } from '@ap/kernel';
-import { PastedRowsInput, type PastedRowsInputHandle } from '@ap/components';
+import { OutcomeView, PastedRowsInput, type PastedRowsInputHandle } from '@ap/components';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
   Button, Callout, ProgressMeter, StatusBadge, Stepper, copyText,
@@ -14,6 +14,7 @@ import {
   type ImportApplyCounts, type ImportApplyResult, type ImportCancelInput, type ImportDetail, type ImportDetailParams, type ImportPasteInput, type ImportPasteResult, type ImportResolveInput,
   type ImportRowView, type ImportStepResult, type ImportValidateInput,
 } from '../../endpoints';
+import { isLostRead } from '../lostRead';
 import { ImportRowsTable } from './ImportTables';
 import { clearDraft, clearStaleDraft, readDraft, writeDraft, type ImportDraftOwner, type ImportFile, type ImportRows } from './importDraft';
 import {
@@ -95,9 +96,11 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
   const [rows, setRows] = useState(saved?.rows ?? EMPTY_ROWS);
   const [file, setFile] = useState<ImportFile | null>(saved?.file ?? null);
   const [emptyCheck, setEmptyCheck] = useState(false);
-  /** A staged job saved by an earlier visit and not loaded yet; `failed` once cancelling it was refused. */
+  /** A staged job that is not loaded: saved by an earlier visit, or its plan was dropped by a lost read. `failed` once cancelling it was refused. */
   const [resume, setResume] = useState<{ jobId: string; failed?: boolean } | null>(saved?.jobId ? { jobId: saved.jobId } : null);
   const [plan, setPlan] = useState<Plan | null>(null);
+  /** The last answer of the job read while it is not a usable one; the screen shows that answer's own state. */
+  const [readFailure, setReadFailure] = useState<{ jobId: string; response: ApiResponse<ImportDetail> } | null>(null);
   const [error, setError] = useState<{ text: Text; busy?: boolean } | null>(null);
   const [working, setWorking] = useState<Text | null>(null);
   const [leaving, setLeaving] = useState<{ error?: Text } | null>(null);
@@ -124,8 +127,11 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
   const parents = useMemo(() => countNewParents(planRows), [planRows]);
   const busy = working !== null || paste.pending || validate.pending || resolve.pending || cancel.pending;
 
-  // Focus moves to the step heading on every step change (and on the first render).
-  useEffect(() => { heading.current?.focus(); }, [step]);
+  /** Past step 1 without a plan: a lost read dropped it, and only a new readable answer brings it back. */
+  const withdrawn = step > 1 && plan === null;
+
+  // Focus moves to the step heading on every step change (and on the first render), and when the step's content is dropped or comes back.
+  useEffect(() => { heading.current?.focus(); }, [step, withdrawn]);
   useLayoutEffect(() => {
     clearStaleDraft(owner);
     mounted.current = true;
@@ -155,11 +161,20 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
     target?.focus();
   });
 
-  const read = useCallback(async (jobId: string): Promise<Plan | null> => {
-    const all = await fetchAllRows(page => fetchDetail({ jobId, ...page, sorting: [{ id: 'rowNo', desc: false }] }));
-    if (!all.ok) { setError({ text: importMessages.jobReadFailed }); return null; }
-    setPlan(all);
-    return all;
+  /** Reads the whole job. A failed read keeps its answer to show; a lost one also drops what earlier answers gave, but never the job id. */
+  const read = useCallback(async (jobId: string): Promise<Plan | { ok: false; lost: boolean }> => {
+    const answers: ApiResponse<ImportDetail>[] = [];
+    const all = await fetchAllRows(async page => {
+      const answer = await fetchDetail({ jobId, ...page, sorting: [{ id: 'rowNo', desc: false }] });
+      answers.push(answer);
+      return answer;
+    });
+    if (all.ok) { setReadFailure(null); setPlan(all); return all; }
+    const response = answers.at(-1) ?? null;
+    const lost = isLostRead(response);
+    if (response) setReadFailure({ jobId, response });
+    if (lost) { setPlan(null); setProgress(null); setSnapshot({ kind: 'unconfirmed' }); setResume({ jobId }); }
+    return { ok: false, lost };
   }, [fetchDetail]);
 
   /** Re-checks the staged job (same rows, current catalog) and shows the result. */
@@ -171,8 +186,8 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
       return false;
     }
     const next = await read(current.detail.job.id);
-    if (!next) return false;
-    setError(null); setStep(next.detail.job.status === 'validated' ? 4 : 2); setRevision(n => n + 1);
+    if (!next.ok) return false;
+    setError(null); setPhase('ready'); setStep(next.detail.job.status === 'validated' ? 4 : 2); setRevision(n => n + 1);
     return true;
   }, [read, validate]);
 
@@ -202,7 +217,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
       writeDraft(owner, { rows, file, jobId: res.data.jobId });
       setResume({ jobId: res.data.jobId });
       const staged = await read(res.data.jobId);
-      if (staged) { setResume(null); await check(staged); }
+      if (staged.ok) { setResume(null); await check(staged); }
     } catch {
       // The SDK rejects with AbortError when the screen goes away or the session changes mid-check; the saved draft keeps the job id.
       if (mounted.current) setError({ text: importMessages.checkIncomplete });
@@ -211,13 +226,13 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
 
   const recheck = async () => {
     if (!plan) return;
-    setError(null); setWorking(importMessages.rechecking);
+    setError(null); setReadFailure(null); setWorking(importMessages.rechecking);
     try { await check(plan); } finally { setWorking(null); }
   };
 
   const skipRows = async (rowNos: number[], focusAfter = Number.POSITIVE_INFINITY) => {
     if (!plan || rowNos.length === 0) return;
-    setError(null); setWorking(importMessages.resolving); refocus.current = focusAfter;
+    setError(null); setReadFailure(null); setWorking(importMessages.resolving); refocus.current = focusAfter;
     try {
       const out = await resolveInBatches(resolve.run, plan.detail.job.id, rowNos, String(plan.detail.job.rowVersion));
       await read(plan.detail.job.id);
@@ -236,15 +251,15 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
     const before = { phase, end, progress, snapshot };
     let lastObserved: ObservedApply | null = null;
     let preflightDone = false;
-    setError(null); setEnd(null); setPhase('running'); setProgress(null);
+    setError(null); setReadFailure(null); setEnd(null); setPhase('running'); setProgress(null);
     try {
       const fresh = await read(plan.detail.job.id);
       if (!mounted.current) return;
-      if (!fresh) {
+      if (!fresh.ok) {
         // Preserve the previous outcome, counts, and status; never fall back to initial Apply / "nothing saved" after rows were applied.
+        // A lost read has already dropped the counts and the status, which came from the server: only the outcome of the apply stays.
         setEnd(before.end);
-        setProgress(before.progress);
-        setSnapshot(before.snapshot);
+        if (!fresh.lost) { setProgress(before.progress); setSnapshot(before.snapshot); }
         setPhase(before.phase);
         return;
       }
@@ -323,26 +338,35 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
     }
   }
 
-  /** 이어서 하기: reloads the saved job; only one that has not started applying can be picked up. */
-  const resumeJob = async () => {
-    if (!resume) return;
+  /**
+   * Reads the job again and goes to the step its status calls for. Retry and 이어서 하기 past step 1 only read (`checkUnchecked` false);
+   * 이어서 하기 on step 1 also checks a job that was never checked.
+   */
+  const continueJob = async (jobId: string, checkUnchecked: boolean) => {
+    if (busy || running.current) return;
     setError(null); setWorking(kernelText('loading'));
     try {
-      const loaded = await read(resume.jobId);
-      if (!loaded) return;
-      const status = loaded.detail.job.status;
+      const loaded = await read(jobId);
+      if (!loaded.ok) return;
+      const { status } = loaded.detail.job;
+      const observed = observedFromDetail(loaded.detail);
+      setResume(null);
       if (status === 'applying') {
         // Rows may be applied already and the server accepts further apply calls: keep the job and offer 다시 적용 (or an informed exit).
-        const currentSnapshot = observedFromDetail(loaded.detail);
-        setResume(null);
-        setEnd({ kind: 'failed' });
-        setSnapshot(currentSnapshot ? { kind: 'current', ...currentSnapshot } : { kind: 'unconfirmed' });
+        setEnd(phase === 'stopped' && end ? end : { kind: 'failed' });
+        setSnapshot(observed ? { kind: 'current', ...observed } : { kind: 'unconfirmed' });
         setPhase('stopped'); setStep(4); setRevision(n => n + 1);
-        return;
-      }
-      if (!BEFORE_APPLY.includes(status)) { setResume(null); setPlan(null); resetInput(); setError({ text: importMessages.cannotResume }); return; }
-      setResume(null);
-      if (status === 'mapped') await check(loaded); else { setStep(status === 'validated' ? 4 : 2); setRevision(n => n + 1); }
+      } else if (phase !== 'ready' && observed && (status === 'completed' || status === 'partial_failure')) {
+        // This wizard applied the job: its result is what the person was looking at.
+        setEnd({ kind: 'done', status, planVersion: loaded.detail.job.planVersion, counts: observed.counts });
+        setSnapshot({ kind: 'current', ...observed });
+        setPhase('finished'); setRevision(n => n + 1);
+      } else if (!BEFORE_APPLY.includes(status)) {
+        setPlan(null); setEnd(null); setPhase('ready'); setStep(1); resetInput(); setError({ text: importMessages.cannotResume });
+      } else if (status === 'mapped' && checkUnchecked) await check(loaded);
+      else { setEnd(null); setPhase('ready'); setStep(status === 'validated' ? 4 : 2); setRevision(n => n + 1); }
+      // The button that was pressed may be gone while the step stayed the same.
+      heading.current?.focus();
     } finally { setWorking(null); }
   };
   /** 새로 시작: cancels the saved job, then drops the saved text. `force` starts over even though the job could not be cancelled. */
@@ -358,7 +382,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
           return;
         }
       }
-      setResume(null); resetInput();
+      setResume(null); setReadFailure(null); resetInput();
     } finally { setWorking(null); }
   };
 
@@ -378,6 +402,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
   const unresolved = conflicts.filter(r => r.resolution !== 'skip');
   const headingText = `${step}. ${tx(STEP_LABEL[step])}`;
 
+  const unchecked = job?.status === 'mapped';
   let body: ReactNode;
   if (step === 1) {
     const dataRows = importDataRows(rows).length;
@@ -385,7 +410,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
     body = <div className="grid gap-4">
       {resume && <Notice tone="blue" title={tx(importMessages.canResume)}
         action={<div className="flex flex-wrap gap-2">
-          <Button type="button" size="sm" disabled={busy} onClick={() => { void resumeJob(); }}>{tx(importMessages.resume)}</Button>
+          <Button type="button" size="sm" disabled={busy} onClick={() => { void continueJob(resume.jobId, true); }}>{tx(importMessages.resume)}</Button>
           <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => { void startFresh(); }}>{tx(importMessages.freshStart)}</Button>
           {resume.failed && <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => { void startFresh(true); }}>{tx(importMessages.freshAnyway)}</Button>}
         </div>}>{tx(importMessages.resumeHelp)}</Notice>}
@@ -421,7 +446,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
     </div>;
   } else if (step === 2 && job && plan) {
     body = <div className="grid gap-3">
-      <Notice tone="blue" title={tx(importMessages.nothingSaved)}>{tx(importMessages.checkOnly)}</Notice>
+      <Notice tone="blue" title={tx(importMessages.nothingSaved)}>{tx(unchecked ? importMessages.checkBeforeNext : importMessages.checkOnly)}</Notice>
       <Counts items={[[tx(importMessages.new), counts.new, 'success'], [tx(importMessages.updated), counts.update, 'info'], [tx(importMessages.unchanged), counts.unchanged, 'neutral'], [tx(importMessages.reviewNeeded), counts.conflict, 'warning'], [tx(importMessages.error), counts.error, 'danger']]} />
       {(parents.vendors > 0 || parents.processes > 0) && <p className="text-sm text-text-secondary">{tx(importMessages.makersToCreate(parents.vendors))} · {tx(importMessages.processesToCreate(parents.processes))}</p>}
       <ImportRowsTable key={`plan:${revision}`} mode="plan" title={tx(importMessages.planRows)} jobId={job.id} mapping={job.mapping} fetchDetail={fetchDetail} onDetail={() => undefined} />
@@ -473,7 +498,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
         <p className="t-caption text-text-muted tabular">{progress ? tx(importMessages.applyRowProgress(doneRows, progress.remaining)) : tx(importMessages.starting)}</p>
       </div>}
       {ended && end && end.kind !== 'done' && end.kind !== 'aborted' && <Notice tone={end.kind === 'conflict' ? 'amber' : 'red'} title={tx(importMessages.applyIncomplete)}
-        action={end.kind === 'conflict' ? <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => { setPhase('ready'); void recheck(); }}>{tx(importMessages.recheck)}</Button> : undefined}>{applyEndText(end, lang)}</Notice>}
+        action={end.kind === 'conflict' ? <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => { void recheck(); }}>{tx(importMessages.recheck)}</Button> : undefined}>{applyEndText(end, lang)}</Notice>}
       {finished && end?.kind === 'done' && <Notice tone={end.status === 'completed' ? 'emerald' : 'amber'} title={end.status === 'completed' ? tx(importMessages.didApply) : tx(importMessages.someFailed)}>
         {end.status === 'completed' ? tx(importMessages.catalogUpdated) : tx(importMessages.retryOnlyFailures)}</Notice>}
       {ended && snapshot.kind === 'last_confirmed' && <p className="t-caption text-text-muted">{tx(importMessages.countsLastConfirmed(JOB_STATUS_COPY[snapshot.status]))}</p>}
@@ -484,23 +509,32 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
       {ended && snapshot.kind === 'current' && <p className="t-caption text-text-muted">{tx(importMessages.jobStatus)} {tx(JOB_STATUS_COPY[snapshot.status])}</p>}
       {ended && <ImportRowsTable key={`result:${revision}`} mode="result" title={tx(importMessages.resultRows)} jobId={job.id} mapping={job.mapping} fetchDetail={fetchDetail} onDetail={() => undefined} />}
     </div>;
-  } else body = <p className="text-sm text-text-muted">{t('loading')}</p>;
+  } else if (ended && end) {
+    // The counts and the rows were dropped with the plan; what the apply itself reported, and that rows may be applied, still holds.
+    body = <div className="grid gap-3">
+      <Notice tone={end.kind === 'done' || end.kind === 'conflict' ? 'amber' : 'red'} title={tx(end.kind === 'done' ? importMessages.someFailed : importMessages.applyIncomplete)}>
+        {end.kind !== 'done' && end.kind !== 'aborted' && <p>{applyEndText(end, lang)}</p>}
+        <p>{tx(importMessages.rowsMayBeApplied)}</p></Notice>
+      <p className="t-caption text-text-muted">{tx(importMessages.countsUnconfirmed)}</p>
+    </div>;
+  } else body = readFailure ? null : <p className="text-sm text-text-muted">{t('loading')}</p>;
 
   // The loop's own terminal status stands in when re-reading the job failed, so the retry button is never lost.
-  const partial = finished && end?.kind !== 'forbidden' && end?.kind !== 'not_found' && snapshot.kind === 'current' && snapshot.status === 'partial_failure';
+  const partial = finished && plan !== null && end?.kind !== 'forbidden' && end?.kind !== 'not_found' && snapshot.kind === 'current' && snapshot.status === 'partial_failure';
   const footer = <footer className="@container flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface-card elevation-panel px-4 py-2.5">
     <div className="flex gap-2">
-      {step === 2 && <Button type="button" variant="secondary" disabled={busy} onClick={() => { setStep(1); }}>{tx(importMessages.pasteAgain)}</Button>}
-      {(step === 3 || (step === 4 && phase === 'ready')) && <Button type="button" variant="secondary" disabled={busy} onClick={() => setStep(previousStep(step, conflicts.length))}>{tx(importMessages.previous)}</Button>}
+      {(step === 2 || (withdrawn && phase === 'ready')) && <Button type="button" variant="secondary" disabled={busy} onClick={() => { setStep(1); }}>{tx(importMessages.pasteAgain)}</Button>}
+      {!withdrawn && (step === 3 || (step === 4 && phase === 'ready')) && <Button type="button" variant="secondary" disabled={busy} onClick={() => setStep(previousStep(step, conflicts.length))}>{tx(importMessages.previous)}</Button>}
     </div>
     <div className="button-reason-end flex items-center gap-2">
       {working && <span role="status" className="t-caption text-text-muted">{tx(working)}</span>}
       {step === 1 && <Button type="button" disabled={busy || resume !== null} {...(resume !== null && !busy ? { disabledReason: tx(importMessages.resumeBeforeCheck) } : {})} onClick={() => { void submit(); }}>{tx(importMessages.check)}</Button>}
-      {step === 2 && <><Button type="button" variant="secondary" disabled={busy} onClick={() => { void recheck(); }}>{tx(importMessages.recheck)}</Button>
-        <Button type="button" disabled={busy} onClick={() => setStep(nextStep(2, counts.conflict))}>{tx(importMessages.next)}</Button></>}
-      {step === 3 && <Button type="button" data-next-step disabled={busy || unresolved.length > 0} onClick={() => setStep(nextStep(3, conflicts.length))}>{tx(importMessages.next)}</Button>}
-      {step === 4 && phase === 'ready' && <Button type="button" disabled={busy} onClick={() => { void runApply(); }}>{t('apply')}</Button>}
-      {step === 4 && phase === 'stopped' && end?.kind !== 'conflict' && <Button type="button" disabled={busy} onClick={() => { void runApply(); }}>{tx(importMessages.applyAgain)}</Button>}
+      {withdrawn && phase !== 'running' && resume && <Button type="button" data-next-step disabled={busy} onClick={() => { void continueJob(resume.jobId, false); }}>{tx(importMessages.resume)}</Button>}
+      {step === 2 && plan && <><Button type="button" variant="secondary" disabled={busy} onClick={() => { void recheck(); }}>{tx(importMessages.recheck)}</Button>
+        <Button type="button" disabled={busy || unchecked} {...(unchecked && !busy ? { disabledReason: tx(importMessages.checkBeforeNext) } : {})} onClick={() => setStep(nextStep(2, counts.conflict))}>{tx(importMessages.next)}</Button></>}
+      {step === 3 && plan && <Button type="button" data-next-step disabled={busy || unresolved.length > 0} onClick={() => setStep(nextStep(3, conflicts.length))}>{tx(importMessages.next)}</Button>}
+      {step === 4 && plan && phase === 'ready' && <Button type="button" disabled={busy} onClick={() => { void runApply(); }}>{t('apply')}</Button>}
+      {step === 4 && plan && phase === 'stopped' && end?.kind !== 'conflict' && <Button type="button" disabled={busy} onClick={() => { void runApply(); }}>{tx(importMessages.applyAgain)}</Button>}
       {partial && <Button type="button" variant="secondary" disabled={busy} onClick={() => { void runApply(); }}>{tx(importMessages.retryFailed)}</Button>}
       {finished && <Button type="button" onClick={() => onExit(true)}>{tx(importMessages.backToCatalog)}</Button>}
     </div>
@@ -508,7 +542,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
 
   const lastAppliedCount = snapshot.kind !== 'unconfirmed' ? snapshot.counts.applied : (plan?.detail.applyCounts?.applied ?? 0);
   const lastStatus = snapshot.kind !== 'unconfirmed' ? snapshot.status : job?.status;
-  const mayHaveApplied = phase === 'stopped' && ((progress?.counts.applied ?? lastAppliedCount) > 0 || lastStatus === 'applying' || lastStatus === 'partial_failure');
+  const mayHaveApplied = phase === 'stopped' && (withdrawn || (progress?.counts.applied ?? lastAppliedCount) > 0 || lastStatus === 'applying' || lastStatus === 'partial_failure');
 
   return <div ref={rootRef} className="grid min-w-0 gap-3">
     <div className="flex items-center justify-between rounded-lg border border-border-subtle bg-surface-card elevation-panel px-4 py-3">
@@ -520,6 +554,8 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
     <section aria-labelledby={`${uid}-heading`} className="rounded-lg border border-border-subtle bg-surface-card elevation-panel p-4">
       <h3 id={`${uid}-heading`} ref={heading} tabIndex={-1} className="mb-3 text-sm font-semibold text-text-primary outline-none">{headingText}</h3>
       {error && <div className="mb-3"><Notice tone={error.busy ? 'amber' : 'red'} title={error.busy ? tx(importMessages.checkUnavailable) : tx(importMessages.couldNotContinue)}>{tx(error.text)}</Notice></div>}
+      {readFailure && phase !== 'running' && <div className="mb-3"><Notice tone="red" title={tx(importMessages.jobReadFailed)}>
+        <OutcomeView response={readFailure.response} onRetry={() => { void continueJob(readFailure.jobId, false); }} compact>{() => null}</OutcomeView></Notice></div>}
       {body}
     </section>
     {footer}

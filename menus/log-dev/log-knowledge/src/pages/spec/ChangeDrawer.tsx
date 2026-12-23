@@ -1,13 +1,14 @@
 import { useEffect, useId, useState } from 'react';
-import type { ActionResult, FieldError, Text } from '@ap/contracts';
+import type { ActionResult, ApiResponse, FieldError, Text } from '@ap/contracts';
 import { useI18n, useMenuAction, useMenuFetch } from '@ap/kernel';
-import { DetailDrawer } from '@ap/components';
+import { DetailDrawer, OutcomeView } from '@ap/components';
 import { Button, Callout, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, useImeEnterGuard, useValidatedSubmit } from '@ap/ui';
 import { modelSpecEndpoint, specChangeAdd, specChangeConfirm, specChangeRetire, specChangesEndpoint, SPEC_CHANGE_LIMITS, type SoftwareRow, type SpecChangeAddInput, type SpecChangeKind, type SpecChangeRow, type SpecTargetKind } from '../../endpoints';
 import { commonMessages, modelsMessages, specMessages } from '../../messages';
 import { ChangeComparison } from './ChangeComparison';
 import { targetOf } from './specModel';
 import { SpecField, SpecSelect, specFieldErrors, type FieldRoute } from './SpecControls';
+import { failedRead, isLostRead } from '../lostRead';
 /** Change wire errors (a replacement repeats the same shape under `replacement`) land on the editor that owns them. */
 const CHANGE_ROUTE: FieldRoute = raw => {
   const path = raw[0] === 'replacement' ? raw.slice(1) : raw, head = path[0] ?? '';
@@ -30,23 +31,36 @@ const CHANGE_VALIDATION = {
 } satisfies Record<string, Text>;
 type ChangeValidationCode = keyof typeof CHANGE_VALIDATION;
 type ChangeInput = { softwareId: string; end: string; targetKind: SpecTargetKind; changeKind: SpecChangeKind; target: string; before: string; after: string; note: string; evidenceRef: string };
+type ChangeField = keyof ChangeInput;
+/** The input as the row's current content gives it. */
+const inputOf = (row: SpecChangeRow): ChangeInput => ({ softwareId: row.softwareId, end: row.endsBeforeSoftwareId ?? 'none', targetKind: row.targetKind, changeKind: row.changeKind,
+  target: JSON.stringify(targetOf(row), null, 2), before: JSON.stringify(row.change.before ?? {}, null, 2), after: JSON.stringify(row.change.after ?? {}, null, 2), note: row.note ?? '', evidenceRef: row.evidenceRef ?? '' });
+/** What a withheld field holds: never shown, and nothing is sent while a field is withheld. */
+const EMPTY_INPUT: ChangeInput = { softwareId: '', end: 'none', targetKind: 'event', changeKind: 'behavior', target: '', before: '', after: '', note: '', evidenceRef: '' };
+const pickFields = (from: ChangeInput, fields: readonly ChangeField[]): Partial<ChangeInput> => Object.fromEntries(fields.map(field => [field, from[field]]));
 export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, onClose, onDirtyChange }: { modelId: string; software: SoftwareRow[]; row?: SpecChangeRow; mode: 'add' | 'retire' | 'confirm'; selectedSoftware: string | null; onClose: () => void; onDirtyChange?: (dirty: boolean) => void }) {
   const { t, tx, lang } = useI18n(), uid = useId(), ime = useImeEnterGuard();
   const add = useMenuAction(specChangeAdd), retire = useMenuAction(specChangeRetire), confirm = useMenuAction(specChangeConfirm);
   const latest = useMenuFetch(modelSpecEndpoint), changes = useMenuFetch(specChangesEndpoint);
-  const initial: ChangeInput = { softwareId: row?.softwareId ?? selectedSoftware ?? software[0]?.id ?? '', end: row?.endsBeforeSoftwareId ?? 'none', targetKind: row?.targetKind ?? 'event' as SpecTargetKind, changeKind: row?.changeKind ?? 'behavior' as SpecChangeKind,
-    target: JSON.stringify(row ? targetOf(row) : { module: '', event: '' }, null, 2), before: JSON.stringify(row?.change.before ?? {}, null, 2), after: JSON.stringify(row?.change.after ?? {}, null, 2), note: row?.note ?? '', evidenceRef: row?.evidenceRef ?? '' };
+  const initial: ChangeInput = row ? inputOf(row) : { ...EMPTY_INPUT, softwareId: selectedSoftware ?? software[0]?.id ?? '', target: JSON.stringify({ module: '', event: '' }, null, 2), before: '{}', after: '{}' };
   const [currentRow, setCurrentRow] = useState(row);
-  const shownRow = currentRow ?? row;
+  // The failed answer of the last re-check, and the fields that held what a refused one had answered (#3930): emptied and not shown, with the
+  // comparison, until the change can be read again. `null` = nothing is withheld.
+  const [recheckFailure, setRecheckFailure] = useState<ApiResponse<unknown> | null>(null), [withheld, setWithheld] = useState<readonly ChangeField[] | null>(null);
+  const shownRow = withheld ? undefined : currentRow ?? row;
   const [input, setInput] = useState(initial), [replace, setReplace] = useState(false), [version, setVersion] = useState(String(row?.version ?? ''));
   const [problem, setProblem] = useState<Text | 'invalid' | null>(null), [conflict, setConflict] = useState(false), [recovering, setRecovering] = useState(false), [discard, setDiscard] = useState(false);
   const [rejectedFields, setRejectedFields] = useState<readonly FieldError[]>([]);
-  const dirty = JSON.stringify(input) !== JSON.stringify(initial) || replace;
+  const [edited, setEdited] = useState<readonly ChangeField[]>([]);
+  const dirty = replace || edited.some(field => input[field] !== initial[field]);
   useEffect(() => { onDirtyChange?.(dirty); return () => onDirtyChange?.(false); }, [dirty, onDirtyChange]);
   const pending = add.pending || retire.pending || confirm.pending || recovering;
-  const disabled = pending || conflict || !!shownRow?.retiredAt;
+  const disabled = pending || conflict || withheld !== null || !!shownRow?.retiredAt;
   const noSoftware = mode === 'add' && !input.softwareId;
-  const change = <K extends keyof ChangeInput>(key: K, value: ChangeInput[K]) => { setInput({ ...input, [key]: value }); check.clearError(key); };
+  const change = <K extends keyof ChangeInput>(key: K, value: ChangeInput[K]) => { setInput({ ...input, [key]: value }); if (!edited.includes(key)) setEdited([...edited, key]); check.clearError(key); };
+  const isShown = (field: ChangeField) => !withheld?.includes(field);
+  // Which value editors the change kind needs; while the kind itself is withheld, the ones the user wrote in.
+  const showsValue = (field: 'before' | 'after') => withheld ? isShown(field) && edited.includes(field) : (field === 'before' ? ['removed', 'changed'] : ['added', 'changed']).includes(input.changeKind);
   function settle(result: ActionResult<unknown>) {
     if (result.outcome === 'ok' && result.data) { onClose(); return; }
     if (result.outcome === 'conflict') setConflict(true);
@@ -116,22 +130,33 @@ export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, o
     else if (row) void retire.run({ changeId: row.id, ...(replace ? { replacement: body } : {}) }, { expectedVersion: version }).then(settle).catch(() => undefined);
   }
   async function recover() {
-    setRecovering(true);
+    const showFailure = (response: ApiResponse<unknown>) => {
+      setProblem(specMessages.changeWriteConflict); setRecheckFailure(response);
+      if (!isLostRead(response) || withheld) return;
+      const fields = row ? (Object.keys(EMPTY_INPUT) as ChangeField[]).filter(field => !edited.includes(field)) : [];
+      setWithheld(fields); setInput({ ...input, ...pickFields(EMPTY_INPUT, fields) }); setCurrentRow(undefined); setVersion('');
+    };
+    setRecovering(true); setRecheckFailure(null);
     try {
       const basis = await latest.fetch({ modelId });
-      if (basis.outcome !== 'ok' || !basis.data) { setProblem(specMessages.couldNotCheckTheLatestSpecification); return; }
+      const unread = failedRead([basis]);
+      if (unread) { showFailure(unread); return; }
+      if (!basis.data) { setProblem(specMessages.recoveryReleaseMissing); return; }
       if (row) {
         let page = 0, found: SpecChangeRow | undefined;
         do { const result = await changes.fetch({ modelId, status: 'all', page, pageSize: 200 });
-          if (result.outcome !== 'ok' || !result.data) { setProblem(specMessages.couldNotCheckTheLatestChange); return; }
-          found = result.data.rows.find(c => c.id === row.id);
-          if (found || (page + 1) * 200 >= result.data.total) break; page++;
+          const failed = failedRead([result]);
+          if (failed) { showFailure(failed); return; }
+          found = result.data?.rows.find(c => c.id === row.id);
+          if (found || (page + 1) * 200 >= (result.data?.total ?? 0)) break; page++;
         } while (page < 100);
         if (!found || found.retiredAt) { setProblem(specMessages.retiredDuringEdit); return; }
         setVersion(String(found.version));
         setCurrentRow(found);
+        // Withheld fields were never the user's input: they follow the row that can be read now.
+        if (withheld) setInput({ ...input, ...pickFields(inputOf(found), withheld) });
       }
-      setConflict(false); setProblem(specMessages.changeRecovered);
+      setWithheld(null); setConflict(false); setProblem(specMessages.changeRecovered);
     } catch { setProblem(specMessages.couldNotCheckTheLatestChange); } finally { setRecovering(false); }
   }
   const example = (side: 'target' | 'before' | 'after') => `${tx(specMessages.example)}: ${JSON.stringify(JSON_EXAMPLES[input.targetKind][side])}`;
@@ -146,25 +171,26 @@ export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, o
         check.handleSubmit(input)(event);
       }}>
         {problemText && <Callout tone="amber" title={tx(specMessages.reviewRequired)}><p role="alert" className="whitespace-pre-wrap text-sm">{problemText}</p></Callout>}
+        {recheckFailure && <OutcomeView response={recheckFailure} onRetry={() => { void recover().catch(() => setRecovering(false)); }} compact>{() => null}</OutcomeView>}
         {conflict && <Button type="button" disabled={pending} variant="secondary" onClick={() => { void recover().catch(() => setRecovering(false)); }}>{tx(specMessages.recoverChange)}</Button>}
         {shownRow && <><p className="text-sm">{shownRow.softwareLabel}{tx(specMessages.onward)} · r{shownRow.basedOnRevNo} · {shownRow.needsRevalidation ? tx(specMessages.needsRevalidation) : tx(specMessages.reviewed)}</p><ChangeComparison row={shownRow} /></>}
         {mode === 'confirm' ? <p className="text-sm">{tx(specMessages.revalidationExplanation)}</p> : <>
           {mode === 'retire' && <label className="flex items-center gap-2 text-sm"><Checkbox checked={replace} onCheckedChange={value => setReplace(value === true)} disabled={disabled} />{tx(specMessages.replaceWithNewChange)}</label>}
           {(mode === 'add' || replace) && <>
-            <SpecSelect label={tx(modelsMessages.startSw)} value={input.softwareId} options={software.map(s => ({ value: s.id, label: s.versionLabel }))} onChange={value => change('softwareId', value)} disabled={disabled} />
-            <SpecSelect label={tx(specMessages.endsBeforeSoftware)} value={input.end} options={[{ value: 'none', label: tx(specMessages.noEnd) }, ...software.map(s => ({ value: s.id, label: s.versionLabel }))]} onChange={value => change('end', value)} disabled={disabled} />
-            <SpecSelect label={tx(specMessages.targetKind)} value={input.targetKind} options={['module', 'event', 'field', 'relation'].map(value => ({ value, label: value }))} onChange={value => change('targetKind', value as SpecTargetKind)} disabled={disabled || mode === 'retire'} />
-            <SpecField id={`${uid}-target`} label={tx(specMessages.targetJson)} value={input.target} onChange={value => change('target', value)} multiline disabled={disabled || mode === 'retire'} error={fieldError('target')} hint={example('target')} />
-            <SpecSelect label={tx(specMessages.changeKind)} value={input.changeKind} options={[
+            {isShown('softwareId') && <SpecSelect label={tx(modelsMessages.startSw)} value={input.softwareId} options={software.map(s => ({ value: s.id, label: s.versionLabel }))} onChange={value => change('softwareId', value)} disabled={disabled} />}
+            {isShown('end') && <SpecSelect label={tx(specMessages.endsBeforeSoftware)} value={input.end} options={[{ value: 'none', label: tx(specMessages.noEnd) }, ...software.map(s => ({ value: s.id, label: s.versionLabel }))]} onChange={value => change('end', value)} disabled={disabled} />}
+            {isShown('targetKind') && <SpecSelect label={tx(specMessages.targetKind)} value={input.targetKind} options={['module', 'event', 'field', 'relation'].map(value => ({ value, label: value }))} onChange={value => change('targetKind', value as SpecTargetKind)} disabled={disabled || mode === 'retire'} />}
+            {isShown('target') && <SpecField id={`${uid}-target`} label={tx(specMessages.targetJson)} value={input.target} onChange={value => change('target', value)} multiline disabled={disabled || mode === 'retire'} error={fieldError('target')} hint={example('target')} />}
+            {isShown('changeKind') && <SpecSelect label={tx(specMessages.changeKind)} value={input.changeKind} options={[
               { value: 'added', label: tx(specMessages.added) },
               { value: 'changed', label: tx(specMessages.changed) },
               { value: 'removed', label: tx(specMessages.removed) },
               { value: 'behavior', label: tx(specMessages.behaviorNote) },
-            ]} onChange={value => change('changeKind', value as SpecChangeKind)} disabled={disabled} />
-            {['removed', 'changed'].includes(input.changeKind) && <SpecField id={`${uid}-before`} label={tx(specMessages.beforeJson)} value={input.before} onChange={value => change('before', value)} multiline disabled={disabled} error={fieldError('before')} hint={example('before')} />}
-            {['added', 'changed'].includes(input.changeKind) && <SpecField id={`${uid}-after`} label={tx(specMessages.afterJson)} value={input.after} onChange={value => change('after', value)} multiline disabled={disabled} error={fieldError('after')} hint={example('after')} />}
-            <SpecField id={`${uid}-note`} label={tx(commonMessages.note)} value={input.note} onChange={value => change('note', value)} multiline disabled={disabled} error={fieldError('note')} />
-            <SpecField id={`${uid}-evidence`} label={tx(specMessages.evidenceReference)} value={input.evidenceRef} onChange={value => change('evidenceRef', value)} disabled={disabled} error={fieldError('evidenceRef')} />
+            ]} onChange={value => change('changeKind', value as SpecChangeKind)} disabled={disabled} />}
+            {showsValue('before') && <SpecField id={`${uid}-before`} label={tx(specMessages.beforeJson)} value={input.before} onChange={value => change('before', value)} multiline disabled={disabled} error={fieldError('before')} hint={isShown('targetKind') ? example('before') : undefined} />}
+            {showsValue('after') && <SpecField id={`${uid}-after`} label={tx(specMessages.afterJson)} value={input.after} onChange={value => change('after', value)} multiline disabled={disabled} error={fieldError('after')} hint={isShown('targetKind') ? example('after') : undefined} />}
+            {isShown('note') && <SpecField id={`${uid}-note`} label={tx(commonMessages.note)} value={input.note} onChange={value => change('note', value)} multiline disabled={disabled} error={fieldError('note')} />}
+            {isShown('evidenceRef') && <SpecField id={`${uid}-evidence`} label={tx(specMessages.evidenceReference)} value={input.evidenceRef} onChange={value => change('evidenceRef', value)} disabled={disabled} error={fieldError('evidenceRef')} />}
           </>}
         </>}
       </form> }]} />
