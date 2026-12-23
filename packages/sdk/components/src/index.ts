@@ -95,6 +95,7 @@ export { PanelWorkspace, type PanelWorkspaceLayout, type PanelWorkspacePanel, ty
 export { workspace } from './workspace/declaration/compile';
 export { DeclaredWorkspace, declaredWorkspace, type DeclaredWorkspaceProps } from './workspace/panels/DeclaredWorkspace';
 export { column, conditional, named, preset, split, tabs, type WorkspaceAddedRole, type WorkspaceConditionalRole, type WorkspaceMenuItem, type WorkspacePlacement, type WorkspaceRole, type WorkspaceTree } from './workspace/declaration/schema';
+export { MadeChartFrame, type MadeChartPanel } from './workspace/panels/MadeChartFrame';
 export { panelSlots, type OpenPanel } from './workspace/panels/model';
 export { useWorkspacePanels } from './workspace/panels/useWorkspacePanels';
 export { PANEL_RECIPE_ITEM, panelRecipe, type PanelRecipe, type PanelRecipeCode, type PanelRecipeFeature, type PanelRecipeFeatureState, type PanelRecipeHost, type PanelRecipeInput, type PanelRecipeKey } from './panel-recipe/panelRecipe';
@@ -153,7 +154,7 @@ export { FacetedSetDialog, type FacetedSetDialogProps } from './filters/FacetedS
 export type { FacetedSetFacet, FacetedSetItem, FacetedSetValue } from './filters/facetedSet';
 export { ApprovalReviewPanel, type ApprovalReviewPanelProps } from './saved-view/ApprovalReviewPanel';
 
-export { OUTCOME_OPEN_CONDITIONS } from './messages';
+export { CHART_PANEL_CANNOT_DRAW, OUTCOME_OPEN_CONDITIONS } from './messages';
 
 export { KernelFormSurfaceHost } from './forms/FormSurface';
 export { BatchActionBar, type BatchAction, type BatchActionBarProps, type BatchRowOutcome } from './table/BatchActionBar';

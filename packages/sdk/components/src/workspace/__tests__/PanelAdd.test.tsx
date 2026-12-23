@@ -311,6 +311,27 @@ describe('PanelAddMenu categorized picker (#2744)', () => {
     expect(screen.getByRole('complementary')).toHaveTextContent(/원본 기록.*전체 행/);
   });
 
+  it.each([false, true])('draws no empty box for a row with neither a preview nor a kind (live: %s), and still says why', async live => {
+    const disabledReason = { ko: '지금은 더할 수 없음', en: 'Unavailable' };
+    const items: PanelAddItem[] = [
+      { id: 'plain', title: { ko: '이름만', en: 'Plain' }, disabledReason, category: { id: 'raw', title: { ko: '원본', en: 'Raw' } } },
+      { id: 'bars', title: { ko: '막대', en: 'Bars' }, disabledReason, kind: 'bar' },
+      // The picker is wide only while some row can be previewed.
+      ...(live ? [{ id: 'open', title: { ko: '열 수 있음', en: 'Open' } }] : []),
+    ];
+    render(<I18nProvider><PanelAddMenu items={items} onAdd={vi.fn()} preview={live ? () => <span>그림</span> : undefined} reasonAction={() => ({ label: { ko: '고치기', en: 'Fix' }, onSelect: vi.fn() })} /></I18nProvider>);
+    await userEvent.click(screen.getByRole('button', { name: '패널 추가' }));
+    const aside = screen.getByRole('complementary');
+    const empty = () => [...aside.querySelectorAll('div')].filter(box => box.childNodes.length === 0);
+    await userEvent.hover(screen.getByRole('option', { name: '이름만' }));
+    expect(aside.classList.contains('flex-1')).toBe(live);
+    expect(aside).toHaveTextContent(/이름만.*지금은 더할 수 없음.*고치기/);
+    expect(empty()).toEqual([]);
+    await userEvent.hover(screen.getByRole('option', { name: '막대' }));
+    expect(aside).toHaveTextContent(/막대.*지금은 더할 수 없음.*고치기/);
+    expect(aside.querySelector('svg[viewBox="0 0 40 24"]')).not.toBeNull();
+  });
+
   it('previews the title and description on hover and keyboard highlight', async () => {
     const { user } = await open();
     const preview = screen.getByRole('complementary');

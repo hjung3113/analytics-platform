@@ -28,5 +28,7 @@
 |  | 12.8 PanelWorkspace — 높이 방식 | [12-08-height-mode.md](layout/12-08-height-mode.md) |
 |  | 12.8 PanelWorkspace — 높이 방식: 모드 전환과 저장 | [12-08-height-mode-switch.md](layout/12-08-height-mode-switch.md) |
 |  | 12.8 PanelWorkspace — 작업 영역 선언 API | [12-08-declaration.md](layout/12-08-declaration.md) |
+|  | 12.8 PanelWorkspace — 패널 선언과 훅 | [12-08-panel-slots.md](layout/12-08-panel-slots.md) |
+|  | 12.8 PanelWorkspace — 작업 영역 선언 예 | [12-08-declaration-examples.md](layout/12-08-declaration-examples.md) |
 | §12.9 | 12.9 입력 폼 배치 | [12-09-form-placement.md](layout/12-09-form-placement.md) |
 | §25 | 25. Responsive Strategy | [25-responsive-strategy.md](layout/25-responsive-strategy.md) |

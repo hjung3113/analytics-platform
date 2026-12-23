@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from 'react';
-import { PANEL_INSTANCE_INPUTS_MAX, PANEL_INSTANCES_MAX, type AnalysisSelection, type PanelInstance, type Text } from '@ap/contracts';
+import { PANEL_INSTANCE_INPUTS_MAX, PANEL_INSTANCES_MAX, type AnalysisSelection, type MenuViewPanels, type PanelInstance, type Text } from '@ap/contracts';
 import { formatText, useI18n, usePlatform, useQueryContext, useSavedViewPanels } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../../messages';
 import type { AnalysisPanelDraft } from '../PanelAdd';
 import type { PanelWorkspaceProps } from '../PanelWorkspace';
-import { apply, project, settle, type OpenPanel, type PanelEvent, type PanelNow, type PanelSlotRules, type PanelState } from './model';
+import { apply, project, settle, type OpenPanel, type PanelEvent, type PanelNow, type PanelRefusal, type PanelSlotRules, type PanelState } from './model';
 
 export type PanelStatus = 'ready' | 'pending' | 'denied';
 export interface WorkspacePanelsOptions<F> {
@@ -18,12 +18,18 @@ export interface WorkspacePanelsOptions<F> {
   useFacts?: (item: (panel: string) => string | null) => { facts: F; status: Readonly<Record<string, PanelStatus | undefined>> };
   /** Moves focus after a panel closed in its own place. A selection this focus makes is not taken as the user's. */
   focusReturn?: () => void;
+  /** Why the panels on screen cannot be saved now, such as a settings draft that was refused. */
+  saveBlocked?: Text;
 }
 /** `useWorkspacePanelRemove().remove`: clears the panel's place in the stored layout, then runs the callback. */
 type Purge = (onRemove: () => void) => void;
 export interface WorkspacePanels<F> {
   /** The open panels, in the order they are drawn. */
   open: readonly OpenPanel[];
+  /** What a save would write, with the records no panel draws. `null`: nothing. */
+  graph: MenuViewPanels | null;
+  /** Why a panel, by declared key, or a made chart cannot be added now. */
+  refused: { chart: Text | undefined; panels: Readonly<Record<string, Text | undefined>> };
   facts: F;
   /** Say this above the workspace: the opened view's panels could not be read, and no save has replaced them yet. */
   notice: Text | null;
@@ -31,7 +37,9 @@ export interface WorkspacePanels<F> {
   openItem(panel: string, item: string, options?: { linked?: boolean }): void;
   /** The selection moved: an open panel follows it, replacing the address. `linked: false` is an item the panel cannot show. */
   pick(panel: string, item: string, linked: boolean): void;
-  add(panel: string, held?: Readonly<Record<string, AnalysisSelection>>): void;
+  add(panel: string, held?: Readonly<Record<string, AnalysisSelection>>, options?: { pin?: boolean }): void;
+  /** Adds a chart made from settings. A pinned one stays through drill and query. */
+  addChart(instance: PanelInstance, options?: { pin?: boolean }): void;
   close(slot: string, purge?: Purge): void;
   hold(slot: string, held: Readonly<Record<string, AnalysisSelection>>): void;
   follow(slot: string): void;
@@ -48,6 +56,9 @@ export interface WorkspacePanels<F> {
 const limitReason = (message: Text, max: number): Text => ({ ko: formatText(message, 'ko', { max }), en: formatText(message, 'en', { max }) });
 const LIMIT_REASON = limitReason(COMPONENTS_MESSAGES.workspacePanelsFull, PANEL_INSTANCES_MAX);
 const INPUTS_REASON = limitReason(COMPONENTS_MESSAGES.workspacePanelInputsFull, PANEL_INSTANCE_INPUTS_MAX);
+const reasonOf = (refusal: PanelRefusal | null | undefined): Text | undefined => !refusal ? undefined
+  : refusal === 'instances' ? LIMIT_REASON : refusal === 'inputs' ? INPUTS_REASON
+    : refusal === 'notReady' ? COMPONENTS_MESSAGES.panelMissingSource : COMPONENTS_MESSAGES.panelConnectionInvalid;
 const noFacts = () => ({ facts: undefined, status: {} });
 
 interface Held {
@@ -68,7 +79,7 @@ interface Live { state: Held & { panels: PanelState }; now: PanelNow; alive: boo
 export function useWorkspacePanels(rules: PanelSlotRules, options?: WorkspacePanelsOptions<undefined> & { useFacts?: undefined }): WorkspacePanels<undefined>;
 export function useWorkspacePanels<F>(rules: PanelSlotRules, options: WorkspacePanelsOptions<F> & { useFacts: NonNullable<WorkspacePanelsOptions<F>['useFacts']> }): WorkspacePanels<F>;
 export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePanelsOptions<unknown> = {}): WorkspacePanels<unknown> {
-  const { depth, hold, titles = {}, useFacts = noFacts, focusReturn } = options;
+  const { depth, hold, titles = {}, useFacts = noFacts, focusReturn, saveBlocked } = options;
   const { session, revision, global, pageParams, setPage, toast } = usePlatform();
   const { tx } = useI18n();
   const context = useQueryContext();
@@ -151,7 +162,7 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
     value: graph,
     lifetime: panels.lifetime,
     // An address or a drill can list one panel more without a gesture. Nothing closes for it; the graph just cannot be saved yet.
-    saveBlocked: (graph?.instances.length ?? 0) > PANEL_INSTANCES_MAX ? LIMIT_REASON : undefined,
+    saveBlocked: (graph?.instances.length ?? 0) > PANEL_INSTANCES_MAX ? LIMIT_REASON : saveBlocked,
     onOpen: (outcome, viewId) => {
       if (live.current) live.current.now = { ...live.current.now, arriving: true };
       receive({ kind: 'open', outcome, viewId: viewId ?? null }, { focus: null });
@@ -186,14 +197,16 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
   const heldNow = Object.fromEntries(Object.entries(hold ?? {}).flatMap(([key, value]) => value ? [[key, value]] : []));
 
   return {
-    open, facts, item,
+    open, graph, facts, item,
+    refused: { chart: reasonOf(offers.chart), panels: Object.fromEntries(Object.entries(offers.panels).map(([key, { add }]) => [key, reasonOf(add)])) },
     notice: panels.notice && rules.declaration.unreadable !== 'panel' ? COMPONENTS_MESSAGES.workspacePanelsUnreadable : null,
     openItem: (panel, id, { linked = true } = {}) => { run({ kind: 'openItem', panel, item: id, linked }); },
     pick: (panel, id, linked) => {
       if (live.current?.returning || live.current?.state.focus !== null) return;
       run({ kind: 'select', panel, item: id, linked });
     },
-    add: (panel, value) => { run(value ? { kind: 'add', panel, mode: 'hold', held: value } : { kind: 'add', panel }); },
+    add: (panel, value, { pin } = {}) => { run(value ? { kind: 'add', panel, mode: 'hold', held: value } : { kind: 'add', panel, ...(pin && { pin }) }); },
+    addChart: (instance, { pin } = {}) => { run({ kind: 'chart', instance, ...(pin && { pinned: true }) }); },
     close: (slot, purge) => { run({ kind: 'close', slot }, purge); },
     hold: (slot, value) => { run({ kind: 'hold', slot, held: value }); },
     follow: slot => { run({ kind: 'follow', slot }); },

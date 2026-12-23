@@ -124,6 +124,10 @@ export type PanelAddMenuProps = {
   chartFields?: MenuChartFields;
   /** Existing instance ids outside `shown`, including hidden or collapsed panels. Reserved for new chart ids. */
   existingIds?: readonly string[];
+  /** Why no more charts can be made now: every kind is disabled with it. */
+  chartDisabledReason?: Text;
+  /** Offers «추가하면 고정». Default true. Without it `onAdd` always gets `false`. */
+  pinnable?: boolean;
   /** Initial state of «추가하면 고정». Default true. The choice is kept while the menu stays mounted, not stored. */
   pinByDefault?: boolean;
   /** @deprecated Categorized rows always show the full disabled reason. */
@@ -138,10 +142,11 @@ export type PanelAddMenuProps = {
 /**
  * «+ 패널 추가» (#2398, #2761): declared panels and, when opted in, a chart picker with the same pin choice.
  */
-export function PanelAddMenu({ items, shown = [], onAdd, chartFields, existingIds = [], pinByDefault = true, reasonAction, preview, className }: PanelAddMenuProps) {
+export function PanelAddMenu({ items, shown = [], onAdd, chartFields, existingIds = [], chartDisabledReason, pinnable = true, pinByDefault = true, reasonAction, preview, className }: PanelAddMenuProps) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const { lang } = useI18n();
-  const [pinOnAdd, setPinOnAdd] = useState(pinByDefault);
+  const [pinChoice, setPinOnAdd] = useState(pinByDefault);
+  const pinOnAdd = pinnable && pinChoice;
   const categorized = hasCategorizedPanels(items);
   const popover = categorized || !!chartFields || (!!preview && items.length > 0);
   const rows = items.map(item => {
@@ -156,15 +161,15 @@ export function PanelAddMenu({ items, shown = [], onAdd, chartFields, existingId
       note: !categorized && reason === undefined ? description?.[lang] : undefined, onSelect: () => onAdd(id, pinOnAdd) };
   });
   const trigger = <Button type="button" variant="ghost" size="toolbar" className={className} data-panel-add><Plus className="size-3.5" aria-hidden />{m('panelAdd')}</Button>;
-  if (popover) return <PanelAddPopover rows={rows} trigger={trigger} chartFields={chartFields} categorized={categorized}
-    pinOnAdd={pinOnAdd} setPinOnAdd={setPinOnAdd} existingIds={[...existingIds, ...shown, ...items.map(item => item.id)]}
+  if (popover) return <PanelAddPopover rows={rows} trigger={trigger} chartFields={chartFields} chartDisabledReason={chartDisabledReason} categorized={categorized}
+    pinnable={pinnable} pinOnAdd={pinOnAdd} setPinOnAdd={setPinOnAdd} existingIds={[...existingIds, ...shown, ...items.map(item => item.id)]}
     onAdd={instance => onAdd(instance.id, pinOnAdd, instance)} />;
-  return items.length > 0 ? <PanelAddDropdown rows={rows} trigger={trigger} pinOnAdd={pinOnAdd} setPinOnAdd={setPinOnAdd} /> : null;
+  return items.length > 0 ? <PanelAddDropdown rows={rows} trigger={trigger} pinnable={pinnable} pinOnAdd={pinOnAdd} setPinOnAdd={setPinOnAdd} /> : null;
 }
 
 type PickerProps = {
   trigger: React.ReactElement; rows: readonly PanelPickerRow[];
-  pinOnAdd: boolean; setPinOnAdd: (pin: boolean) => void;
+  pinnable: boolean; pinOnAdd: boolean; setPinOnAdd: (pin: boolean) => void;
 };
 
 function guardDragSelection(event: SyntheticEvent<HTMLElement>) {
@@ -195,23 +200,23 @@ function usePanelAddSurface(rows: PickerProps['rows']) {
   } };
 }
 
-function PanelAddDropdown({ trigger, rows, pinOnAdd, setPinOnAdd }: PickerProps) {
+function PanelAddDropdown({ trigger, rows, pinnable, pinOnAdd, setPinOnAdd }: PickerProps) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const { open, setOpen, rows: offered, contentProps } = usePanelAddSurface(rows);
   return <DropdownMenu modal={false} open={open} onOpenChange={setOpen}>
     <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
     <DropdownMenuContent align="end" {...contentProps}>
       <PanelListRows rows={offered} />
-      <DropdownMenuSeparator />
+      {pinnable && <><DropdownMenuSeparator />
       <DropdownMenuCheckboxItem checked={pinOnAdd} onSelect={event => { event.preventDefault(); }} onCheckedChange={checked => { setPinOnAdd(checked === true); }}>
         {m('panelAddPins')}
-      </DropdownMenuCheckboxItem>
+      </DropdownMenuCheckboxItem></>}
     </DropdownMenuContent>
   </DropdownMenu>;
 }
 
-function PanelAddPopover({ trigger, chartFields, rows, categorized, pinOnAdd, setPinOnAdd, existingIds, onAdd }: PickerProps & {
-  chartFields?: MenuChartFields; categorized: boolean; existingIds: readonly string[]; onAdd: (instance: PanelInstance) => void;
+function PanelAddPopover({ trigger, chartFields, chartDisabledReason, rows, categorized, pinnable, pinOnAdd, setPinOnAdd, existingIds, onAdd }: PickerProps & {
+  chartFields?: MenuChartFields; chartDisabledReason?: Text; categorized: boolean; existingIds: readonly string[]; onAdd: (instance: PanelInstance) => void;
 }) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const platform = usePlatformOptional();
@@ -233,8 +238,8 @@ function PanelAddPopover({ trigger, chartFields, rows, categorized, pinOnAdd, se
         if (activeElement && activeElement !== body && !(event.target instanceof Node && event.target.contains(activeElement))) return;
         programmaticFocus(() => { trigger.focus({ preventScroll: true }); });
       }}
-      pinning={{ checked: pinOnAdd, onChange: setPinOnAdd }} close={() => setOpen(false)} contentProps={contentProps}>
-      {chartFields && <ChartPanelPicker heading={false} fields={chartFields} granted={permission => platform?.can(permission) === true} existingIds={existingIds}
+      pinning={pinnable ? { checked: pinOnAdd, onChange: setPinOnAdd } : undefined} close={() => setOpen(false)} contentProps={contentProps}>
+      {chartFields && <ChartPanelPicker heading={false} disabledReason={chartDisabledReason} fields={chartFields} granted={permission => platform?.can(permission) === true} existingIds={existingIds}
         onAdd={instance => { onAdd(instance); setOpen(false); }} />}
     </PanelPickerContent>
   </Popover>;

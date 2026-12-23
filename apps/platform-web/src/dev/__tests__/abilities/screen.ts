@@ -72,7 +72,7 @@ export function drawnBy({ xAxis, yAxis, series = [], legend = [] }: Drawing): Dr
     const value = numberOf(point);
     if (Array.isArray(value) && x && y) return [name, `${y[Number(value[1])]} · ${x[Number(value[0])]}`, Number(value[2])];
     // A time axis has no list of labels: each point holds its own time.
-    if (Array.isArray(value) && xAxis?.type === 'time') return [name, new Date(Number(value[0])).toISOString().slice(0, 10), Number(value[1])];
+    if (Array.isArray(value) && xAxis?.type === 'time') return [name, new Date(Number(value[0])).toISOString().slice(0, 10), value[1] === null ? null : Number(value[1])];
     // Points spread around a category: the axis names the nearest one.
     if (Array.isArray(value)) return [name, typeof label === 'function' ? String(label(Math.round(Number(value[0])))) : '', Number(value[1])];
     return [name, (x ?? y)?.[index] ?? '', typeof value === 'number' ? value : null];

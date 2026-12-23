@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import { CHART_PANEL_KINDS, chartPanelProblem, chartPanelTitle, createChartPanel, nextChartPanelId,
-  type ChartPanelDraft, type ChartPanelProblem, type ChartPermissionCheck, type MenuChartFields, type PanelInstance } from '@ap/contracts';
+  type ChartPanelDraft, type ChartPanelProblem, type ChartPermissionCheck, type MenuChartFields, type PanelInstance, type Text } from '@ap/contracts';
 import { Button, ToggleGroup, ToggleGroupItem } from '@ap/ui';
 import { useI18n, useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
@@ -41,7 +41,9 @@ function ChipGroup({ label, choices, value, onPick }: {
 const kindMessage = { line: 'chartPanelKindLine', bar: 'chartPanelKindBar' } as const;
 const chipProblem = (problem: ChartPanelProblem | null) => problem?.code === 'incomplete' ? null : problem;
 
-export function ChartPanelPicker({ fields, granted, existingIds, onAdd, heading = true }: {
+export function ChartPanelPicker({ fields, granted, existingIds, onAdd, heading = true, disabledReason }: {
+  /** No chart can be made now, whatever is chosen. */
+  disabledReason?: Text;
   heading?: boolean; fields: MenuChartFields; granted: ChartPermissionCheck; existingIds: readonly string[]; onAdd: (instance: PanelInstance) => void;
 }) {
   const m = useMessages(COMPONENTS_MESSAGES);
@@ -61,7 +63,7 @@ export function ChartPanelPicker({ fields, granted, existingIds, onAdd, heading 
   return <section className={heading ? "border-t border-border-subtle pt-3" : "pt-2"}>
     {heading && <div className="mb-3 font-semibold">{m('chartPanelCreate')}</div>}
     <div className="grid grid-cols-[minmax(0,1fr)_repeat(2,minmax(0,2.1fr))] gap-3">
-      <ChipGroup label={m('chartPanelKind')} value={draft?.kind ?? ''} choices={kinds.map(kind => ({ id: kind, label: m(kindMessage[kind]) }))}
+      <ChipGroup label={m('chartPanelKind')} value={draft?.kind ?? ''} choices={kinds.map(kind => ({ id: kind, label: m(kindMessage[kind]), reason: disabledReason && tx(disabledReason) }))}
         onPick={id => { const kind = kinds.find(choice => choice === id); if (kind) setDraft({ ...draft, kind }); }} />
       {draft && <>
         <ChipGroup label={m('chartPanelMeasure')} value={draft.measure ?? ''} onPick={id => { setDraft({ ...draft, measure: id }); }}
@@ -72,7 +74,7 @@ export function ChartPanelPicker({ fields, granted, existingIds, onAdd, heading 
     </div>
     {draft && <div className="mt-3 flex items-center justify-end gap-3">
       <span aria-live="polite" className="break-keep text-text-secondary">{title}</span>
-      <Button type="button" size="toolbar" disabled={problem !== null} onClick={() => {
+      <Button type="button" size="toolbar" disabled={problem !== null || disabledReason !== undefined} onClick={() => {
         const created = createChartPanel(fields, draft, nextChartPanelId(existingIds), granted);
         if (created.status === 'ok') onAdd(created.instance);
       }}>{m('chartPanelAdd')}</Button>

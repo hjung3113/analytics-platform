@@ -23,6 +23,12 @@ export const sharedResourceMock: readonly AnyMockEndpoint[] = [
   defineMockEndpoint(sharedResource.objects, { handle: () => ({ options: [...new Set(links.map(link => link.objectKey))].sort().map(value => ({ value, label: { ko: value, en: value } })) }), isEmpty: data => data.options.length === 0, responseMetadata }),
   defineMockEndpoint(sharedResource.byResource, { handle: ({ context, params }) => counts(select(context, params), row => row.resourceKey), isEmpty, responseMetadata }),
   defineMockEndpoint(sharedResource.byDay, { handle: ({ context, params }) => counts(select(context, params), row => row.startAt.slice(0, 10)), isEmpty, responseMetadata }),
+  defineMockEndpoint(sharedResource.parts, { handle: ({ context, params }) => {
+    const rows = select(context, params);
+    const days = [...new Set(rows.map(row => row.startAt.slice(0, 10)))].sort();
+    return { rows: counts(rows, row => row.resourceKey).rows.flatMap(({ key, events }) => params.perDay
+      ? days.map(day => ({ key, day: `${day}T00:00:00`, events: rows.filter(row => row.resourceKey === key && row.startAt.startsWith(day)).length })) : [{ key, events }]) };
+  }, isEmpty, responseMetadata }),
   defineMockEndpoint(sharedResource.exportRows, { handle: ({ context, params }) => select(context, params), isEmpty: data => data.length === 0, responseMetadata }),
   defineMockEndpoint(sharedResource.events, { handle: ({ context, params }) => { const rows = select(context, params); return { rows, total: rows.length }; }, isEmpty, responseMetadata }),
 ];

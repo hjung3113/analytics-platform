@@ -35,7 +35,8 @@ export interface PanelRule {
   readonly again?: false;
 }
 type Keep = 'all' | 'held' | 'pinned';
-export interface PanelSlotDeclaration {
+export type PanelRules = Readonly<Record<string, PanelRule>>;
+export interface PanelSlotDeclaration<P extends PanelRules = PanelRules> {
   /** What held inputs name: a fixed role that is always saved first, or a reserved record of a panel. */
   readonly source: { readonly role: string; readonly saved: 'always' }
     | { readonly panel: string; readonly role?: { readonly id: string; readonly depth: number }; readonly reserved: string };
@@ -49,7 +50,7 @@ export interface PanelSlotDeclaration {
   readonly closePinned?: false;
   /** `false`: a panel a hold names can be neither closed nor hidden, and `reason` says why. */
   readonly closeSource?: false;
-  readonly panels: Readonly<Record<string, PanelRule>>;
+  readonly panels: P;
 }
 /** One declared panel, with what its rule leaves out filled in. */
 interface Declared extends PanelRule {
@@ -59,8 +60,8 @@ interface Declared extends PanelRule {
   /** How many open at once: a pair with `beside`, else one. */
   readonly room: number;
 }
-export interface PanelSlotRules {
-  readonly declaration: PanelSlotDeclaration;
+export interface PanelSlotRules<P extends PanelRules = PanelRules> {
+  readonly declaration: PanelSlotDeclaration<P>;
   readonly panels: readonly Declared[];
   /** The record held inputs name: its id, its panel, and the role that publishes instead of it at one depth. */
   readonly record: { readonly id: string; readonly panel: string; readonly role?: { readonly id: string; readonly depth: number }; readonly always: boolean };
@@ -104,7 +105,8 @@ export interface PanelState {
   readonly dropped: { readonly ids: readonly string[]; readonly seq: number };
 }
 export type PanelEvent =
-  | { readonly kind: 'add'; readonly panel: string; readonly mode?: 'follow' }
+  /** `pin` also writes the panel's pin, in the same address change. */
+  | { readonly kind: 'add'; readonly panel: string; readonly mode?: 'follow'; readonly pin?: boolean }
   | { readonly kind: 'add'; readonly panel: string; readonly mode: 'hold'; readonly held: Held }
   | { readonly kind: 'hold'; readonly slot: string; readonly held: Held }
   | { readonly kind: 'follow' | 'close' | 'pin' | 'unpin' | 'retain'; readonly slot: string }
@@ -152,11 +154,11 @@ export interface PanelProjection {
 type Entries = readonly PanelEntry[];
 interface Opener { readonly panel: Declared; readonly kind: 'pin' | 'item' | 'mark'; readonly slot?: (slot: string) => boolean }
 
-export function panelSlots(declaration: PanelSlotDeclaration): PanelSlotRules {
+export function panelSlots<const P extends PanelRules>(declaration: PanelSlotDeclaration<P>): PanelSlotRules<P> {
   const { source } = declaration;
   const panels = Object.entries(declaration.panels).map(([key, rule]): Declared => ({ source: key, inputs: {}, ...rule, key, room: rule.beside === undefined ? 1 : 2 }));
   const record = 'saved' in source ? { id: source.role, panel: source.role, always: true } : { id: source.reserved, panel: source.panel, role: source.role, always: false };
-  const rules: PanelSlotRules = { declaration, panels, record };
+  const rules: PanelSlotRules<P> = { declaration, panels, record };
   const declared = (id: string) => panels.some(({ key }) => key === id);
   const check = (valid: boolean, id: string, reason: string) => { if (!valid) throw new Error(`panelSlots: "${id}" ${reason}`); };
   for (const { key, beside, address, inputs } of panels) {
@@ -608,7 +610,7 @@ export function apply(rules: PanelSlotRules, given: PanelState | null, now: Pane
     }
     const here = event.mode === undefined ? pair[0] : pair.find(entry => mode(entry) === 'follow');
     if (here) return done(entries, { reveal: show(slot(here)) });
-    if (!full) return done(beside, { reveal: both });
+    if (!full) return done(beside, { ...(event.pin && pins !== undefined && { patch: { [pins]: [...new Set([...pinsOf(rules, page), panel.key])] } }), reveal: both });
     const changed = last('hold');
     return changed ? done(followIn(rules, entries, changed), { reveal: show(slot(changed)) }) : { refused: 'pair' };
   }

@@ -1,6 +1,8 @@
 import type { Text } from '@ap/contracts';
 import { CUSTOM_GROUP_LABELS } from '@ap/kernel';
 
+/** A made chart whose rows do not fit it. */
+export const CHART_PANEL_CANNOT_DRAW = { ko: '받은 데이터로 이 차트를 그릴 수 없습니다: {field}', en: 'This chart cannot be drawn from the data received: {field}' } as const satisfies Text;
 export const OUTCOME_OPEN_CONDITIONS = { ko: '조건 열기', en: 'Open conditions' } as const satisfies Text;
 
 /** Component SDK UI copy (docs/06 §23): domain values and identifiers stay untranslated. */
@@ -986,6 +988,7 @@ export const COMPONENTS_MESSAGES = {
   chartPanelMeasure: { ko: '지표', en: 'Measure' },
   chartPanelBreakdown: { ko: '기준', en: 'Breakdown' },
   chartPanelAdd: { ko: '더하기', en: 'Add' },
+  chartPanelCannotDraw: CHART_PANEL_CANNOT_DRAW,
   panelPinnedKey: { ko: '고정 패널', en: 'Pinned panels' },
   panelPin: { ko: '{title} 고정', en: 'Pin {title}' },
   panelPinned: { ko: '{title} 고정됨', en: '{title} pinned' },
@@ -1274,5 +1277,7 @@ export const COMPONENTS_MESSAGES = {
   svShareGroupsSelected: { ko: '그룹 {count}개 선택', en: '{count} groups selected' },
   workspacePanelsFull: { ko: '저장 한도 {max}개. 패널 ⋯에서 삭제하세요.', en: 'Limit: {max} saved panels. Choose Delete from a panel’s ⋯ menu.' },
   workspacePanelInputsFull: { ko: '패널 입력은 최대 {max}개까지 저장할 수 있습니다.', en: 'You can save up to {max} inputs per panel.' },
+  workspacePanelHeldSource: { ko: '이 차트에서 붙잡은 패널이 있습니다', en: 'A panel holds this chart’s selection' },
+  workspacePanelFollow: { ko: '따라가기로 바꾸기', en: 'Switch to follow' },
   workspacePanelsUnreadable: { ko: '저장된 패널 구성을 읽을 수 없어 기본 패널로 열었습니다.', en: 'The saved panel configuration could not be read, so the default panels were opened.' },
 } satisfies Record<string, Text>;
