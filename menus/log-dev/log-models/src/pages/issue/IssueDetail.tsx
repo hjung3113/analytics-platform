@@ -122,7 +122,7 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
   const { fetch } = useMenuFetch(issueAttachmentPreviewEndpoint);
   const preview = useFileAttachmentPreview({
     files: showFileRows ? files : [], canCite: !!citations && canContribute && !commentLocked,
-    archivedAttachmentIds, citationCheckPending: loadingFiles,
+    archivedAttachmentIds, citationCheckPending: loadingFiles, fileListRefused: fileListLost,
     draft: citations?.draft ?? null, updateDraft: update => citations?.updateDraft(update),
     fetchPreview: (request, signal) => {
       if (!livePreview.current) return Promise.reject(new DOMException('Issue preview retired', 'AbortError'));
@@ -222,7 +222,9 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
           {!pages.cursor && count > 0 ? <FieldRow layout="property" label={tx(issueText.recurrence)}>{tx(issueText.recurrenceCount(count))}</FieldRow> : null}
         </FieldList>
       </section>,
-      activity: <IssueActivity api={api} issue={readable} roundLabels={labels} epoch={epoch} filter={filter} setFilter={setFilter} preview={{ openFile, readChip }}
+      activity: <IssueActivity api={api} issue={readable} roundLabels={labels} epoch={epoch} filter={filter} setFilter={setFilter}
+        // A refused list opens no file, so the activity offers no opener and no quoted name meanwhile.
+        {...(!fileListLost && { preview: { openFile, readChip } })}
         composer={canContribute ? <IssueComposer key={issueId} issueId={issueId} comments={comments} withheld={outerReading} canDispatch={canDispatch}
           references={preview.references} referenceChips={preview.composer(commentLocked)} submitBlockedReason={preview.submitBlockedReason} />
           // Without the comment right the composer's place says why, instead of leaving a silent gap.

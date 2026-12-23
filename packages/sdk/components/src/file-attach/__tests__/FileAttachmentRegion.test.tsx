@@ -717,3 +717,138 @@ it('keeps a confirmed archived draft citation removable after the confirming pag
     type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Saved body' }] }],
   }));
 });
+
+describe('a refused file list', () => {
+  const reference = { attachmentId: existing.id, sha256: 'a'.repeat(64), delimiter: null, sheet: '요약', rowFrom: 3, rowTo: 7 } as const;
+  const chip = /existing\.csv.*요약.*3.*7/;
+  type ListState = Pick<FileAttachmentsOptions, 'archivedAttachmentIds' | 'citationCheckPending' | 'fileListRefused'>;
+
+  function mountDraft(initial: ListState = {}) {
+    const signals: AbortSignal[] = [];
+    const answers: ((response: Awaited<ReturnType<FileAttachmentsOptions['fetchPreview']>>) => void)[] = [];
+    const fetchPreview: FileAttachmentsOptions['fetchPreview'] = (_, signal) => {
+      signals.push(signal);
+      return new Promise(resolve => { answers.push(resolve); });
+    };
+    const frames: string[] = [];
+    const seen: { references: unknown } = { references: null };
+    function Draft(options: ListState) {
+      const [draft, updateDraft] = useState<FileCitationDraft | null>({
+        citations: [{ reference, file: { id: existing.id, name: existing.fileName, sizeBytes: existing.sizeBytes } }], overLimit: false,
+      });
+      const files = useFileAttachments({
+        ...options, files: options.fileListRefused ? [] : [existing], canCite: true, draft, updateDraft,
+        linkFile: async () => ok, linkPending: false, fetchPreview,
+      });
+      useLayoutEffect(() => {
+        seen.references = files.references;
+        frames.push(document.querySelector('[role="dialog"]') ? 'open' : 'closed');
+      });
+      return <>
+        <button type="button" onClick={() => files.openFile({ id: existing.id, name: existing.fileName, sizeBytes: existing.sizeBytes })}>Open file</button>
+        <div data-testid="posted">{files.readChip({ ...reference, fileName: existing.fileName, deleted: false }, 0)}</div>
+        <div data-testid="draft">{files.composer(false)}</div>
+        <output aria-label="Blocked">{files.submitBlockedReason}</output>
+        {files.dialog}
+      </>;
+    }
+    const view = (options: ListState) => <StrictMode><I18nProvider><Draft {...options} /></I18nProvider></StrictMode>;
+    const { rerender } = render(view(initial));
+    return { signals, answers, frames, seen, show: (options: ListState) => rerender(view(options)) };
+  }
+  const draft = () => within(screen.getByTestId('draft'));
+  const blocked = () => screen.getByLabelText('Blocked');
+  function expectNamelessChip() {
+    const name = draft().getByText('이름 없는 파일');
+    expect(name.parentElement).toHaveTextContent(/^이름 없는 파일 · 3–7행$/);
+    expect(name.closest('[aria-hidden="true"]')).toBeNull();
+    // The only control left is the one that removes the citation.
+    expect(draft().getAllByRole('button')).toEqual([draft().getByRole('button', { name: '인용 제거' })]);
+    expect(screen.getByTestId('draft')).not.toHaveTextContent(/existing\.csv|요약/);
+  }
+  const openers = {
+    file: () => screen.getByRole('button', { name: 'Open file' }),
+    'posted citation': () => within(screen.getByTestId('posted')).getByRole('button', { name: chip }),
+    'draft citation': () => draft().getByRole('button', { name: chip }),
+  };
+
+  it.each(['file', 'posted citation', 'draft citation'] as const)('closes a preview opened from a %s and drops its request for good', async opener => {
+    const { signals, answers, frames, show } = mountDraft();
+    fireEvent.click(openers[opener]());
+    await screen.findByRole('dialog', { name: existing.fileName });
+    await waitFor(() => expect(signals.some(signal => !signal.aborted)).toBe(true));
+    const reads = signals.length;
+
+    frames.length = 0;
+    show({ fileListRefused: true });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(frames).not.toContain('open');
+    expect(signals.every(signal => signal.aborted)).toBe(true);
+    await act(async () => {
+      for (const answer of answers) answer({ outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'fixture' });
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    show({ citationCheckPending: true });
+    show({});
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(signals).toHaveLength(reads);
+    fireEvent.click(openers[opener]());
+    expect(await screen.findByRole('dialog', { name: existing.fileName })).toBeVisible();
+  });
+
+  it('does not open a preview while the list is refused, nor show one later', () => {
+    const { signals, show } = mountDraft({ fileListRefused: true });
+    fireEvent.click(openers.file());
+    fireEvent.click(openers['posted citation']());
+    expect(screen.queryByRole('dialog')).toBeNull();
+    show({});
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(signals).toHaveLength(0);
+  });
+
+  // Refusal is the later fact, so a check still marked pending cannot soften it.
+  it.each([false, true])('hides draft file names, keeps the references and blocks the send (check pending: %s)', citationCheckPending => {
+    const { seen, show } = mountDraft();
+    expect(blocked()).toBeEmptyDOMElement();
+
+    show({ fileListRefused: true, citationCheckPending });
+    expectNamelessChip();
+    expect(blocked()).toHaveTextContent('인용한 파일을 열 수 없습니다.');
+    expect(seen.references).toEqual([reference]);
+
+    show({});
+    expect(draft().getByRole('button', { name: chip })).toBeEnabled();
+    expect(blocked()).toBeEmptyDOMElement();
+    expect(seen.references).toEqual([reference]);
+  });
+
+  it('unblocks the send once the last nameless citation is removed', () => {
+    const { seen, show } = mountDraft();
+    show({ fileListRefused: true });
+    expectNamelessChip();
+    fireEvent.click(draft().getByRole('button', { name: '인용 제거' }));
+    expect(screen.getByTestId('draft')).toBeEmptyDOMElement();
+    expect(blocked()).toBeEmptyDOMElement();
+    expect(seen.references).toEqual([]);
+  });
+
+  it('keeps a confirmed archived citation removable while the list is refused', () => {
+    const { show } = mountDraft({ archivedAttachmentIds: new Set([existing.id]) });
+    show({ fileListRefused: true });
+    expect(draft().getByText('삭제된 파일')).toBeInTheDocument();
+    expect(blocked()).toHaveTextContent('삭제된 파일의 인용을 빼거나 다른 파일의 행을 인용해 주세요.');
+    fireEvent.click(draft().getByRole('button', { name: '인용 제거' }));
+    expect(blocked()).toBeEmptyDOMElement();
+  });
+
+  it.each([['re-reading', { citationCheckPending: true }], ['omitted', {}]] as const)('keeps an open preview while the list state is %s', async (_, options) => {
+    const { show } = mountDraft();
+    fireEvent.click(openers.file());
+    const dialog = await screen.findByRole('dialog', { name: existing.fileName });
+    show(options);
+    expect(screen.getByRole('dialog', { name: existing.fileName })).toBe(dialog);
+    if ('citationCheckPending' in options) expect(blocked()).toHaveTextContent('인용한 파일을 확인하고 있습니다.');
+    else expect(blocked()).toBeEmptyDOMElement();
+  });
+});

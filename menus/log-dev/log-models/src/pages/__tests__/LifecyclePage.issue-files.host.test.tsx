@@ -1503,3 +1503,159 @@ it.each(surfaces)('waits for first-page reproof before sending an explicitly sav
   expect(firstAttachmentReads(host)).toHaveLength(before + 1);
   expect(host.uploads).toHaveBeenCalledOnce();
 });
+
+const refusedLists = {
+  forbidden: { ...ok(null), outcome: 'forbidden' },
+  too_large: { ...ok(null), outcome: 'too_large' },
+} as const;
+const seedChip = /synthetic-sample-01\.log.*3.*7/;
+const seedPreview = `${SEED_NAME} 미리보기`;
+
+function holdPreviews(host: FilesHost) {
+  const answered = deferred<void>();
+  const signals: AbortSignal[] = [];
+  const next = host.queries.getMockImplementation()!;
+  host.queries.mockImplementation(async (request, signal) => {
+    if (request.endpoint === 'logLifecycle.issueAttachmentPreview') {
+      if (signal) signals.push(signal);
+      await answered.promise;
+    }
+    return next(request, signal);
+  });
+  return { signals, answer: () => answered.resolve() };
+}
+
+async function openHeldPreview(region: HTMLElement, signals: AbortSignal[]) {
+  fireEvent.click(within(region).getByRole('button', { name: seedPreview }));
+  await screen.findByRole('dialog', { name: SEED_NAME }, wait);
+  await waitFor(() => expect(signals.some(signal => !signal.aborted)).toBe(true), wait);
+}
+
+async function expectFilesWithdrawn(host: FilesHost, signals: AbortSignal[], draft: string) {
+  expect(screen.queryByRole('dialog', { name: SEED_NAME })).toBeNull();
+  expect(signals.every(signal => signal.aborted)).toBe(true);
+  const region = await attachmentRegion();
+  expectPickerLocked(region, unavailableFiles);
+  expect(within(region).queryByRole('button', { name: '다시 시도' })).toBeNull();
+  const activity = within(activityRegion());
+  expect(activity.queryByRole('button', { name: seedChip })).toBeNull();
+  expect(activity.queryByRole('button', { name: seedPreview })).toBeNull();
+  expect(activity.getByText('이름 없는 파일').parentElement).toHaveTextContent(/^이름 없는 파일 · 3–7행$/);
+  expect(activity.getByRole('button', { name: '인용 제거' })).toBeEnabled();
+  const editor = activity.getByRole('textbox', { name: '댓글 작성' });
+  expect(editor).toHaveTextContent(draft);
+  const send = activity.getByRole('button', { name: '댓글 남기기' });
+  expect(send).toBeDisabled();
+  expect(send).toHaveAccessibleDescription(/^인용한 파일을 열 수 없습니다\./);
+  fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true });
+  expect(host.actions.mock.calls.some(([request]) => request.action === 'logLifecycle.validationIssueComment')).toBe(false);
+}
+
+async function expectFilesRestored(host: FilesHost, draft: string) {
+  host.queries.mockImplementation(host.query);
+  await act(async () => host.refreshActivity());
+  await within(await attachmentRegion()).findByRole('button', { name: seedPreview }, wait);
+  expect(screen.queryByRole('dialog', { name: SEED_NAME })).toBeNull();
+  const activity = within(activityRegion());
+  expect(await activity.findByRole('button', { name: seedChip }, wait)).toBeEnabled();
+  expect(activity.getByRole('textbox', { name: '댓글 작성' })).toHaveTextContent(draft);
+  fireEvent.click(activity.getByRole('button', { name: '댓글 남기기' }));
+  await waitFor(() => expect(host.actions.mock.calls.find(([request]) => request.action === 'logLifecycle.validationIssueComment')?.[0].input)
+    .toMatchObject({ issueId: ITEM, references: [{ attachmentId: SEED_ID, rowFrom: 3, rowTo: 7 }] }), wait);
+}
+
+it.each(surfaces.flatMap(surface => (['forbidden', 'too_large'] as const).map(loss => [surface, loss] as const)))(
+  'withdraws the open preview and the cited name when the attachment list is refused (%s, %s)', async (surface, loss) => {
+    const host = mount('admin', ITEM, undefined, surface);
+    const draft = 'Keep this text through the refusal';
+    await citeFile(SEED_NAME);
+    await pasteComment(draft);
+    expect(within(activityRegion()).getByRole('button', { name: seedChip })).toBeEnabled();
+
+    const list = deferred<ApiResponse<never>>();
+    host.queries.mockImplementation((request, signal) => attachmentRoute(request) ? list.promise : host.query(request, signal));
+    const previews = holdPreviews(host);
+    const region = await attachmentRegion();
+    await openHeldPreview(region, previews.signals);
+    await act(async () => host.refreshActivity());
+    // Re-reading alone leaves the preview open.
+    expect(screen.getByRole('dialog', { name: SEED_NAME })).toBeVisible();
+
+    await act(async () => list.resolve(refusedLists[loss]));
+    await expectFilesWithdrawn(host, previews.signals, draft);
+    await act(async () => previews.answer());
+    expect(screen.queryByRole('dialog', { name: SEED_NAME })).toBeNull();
+    await expectFilesRestored(host, draft);
+  },
+);
+
+it.each(['forbidden', 'too_large'] as const)('withdraws the open preview and the cited name when a later attachment page is refused (%s)', async loss => {
+  const host = mount('admin');
+  const later = deferred<ApiResponse<never>>();
+  host.queries.mockImplementation(async (request, signal) => {
+    const route = attachmentRoute(request);
+    if (route?.cursor) return later.promise;
+    const result = await host.query(request, signal);
+    return route ? ok({ ...(result.data as object), olderCursor: earlierCursor }) : result;
+  });
+  const draft = 'Keep this text through the later refusal';
+  await citeFile(SEED_NAME);
+  await pasteComment(draft);
+  const previews = holdPreviews(host);
+  fireEvent.click(await screen.findByRole('button', { name: '이전 첨부 보기' }, wait));
+  await openHeldPreview(await attachmentRegion(), previews.signals);
+
+  await act(async () => later.resolve(refusedLists[loss]));
+  await expectFilesWithdrawn(host, previews.signals, draft);
+  await act(async () => previews.answer());
+  await expectFilesRestored(host, draft);
+});
+
+it('sends the comment without references once its citation is removed under a refused list', async () => {
+  const host = mount('admin');
+  const draft = 'Send this without the cited rows';
+  await citeFile(SEED_NAME);
+  await pasteComment(draft);
+  host.queries.mockImplementation((request, signal) => attachmentRoute(request)
+    ? Promise.resolve(refusedLists.too_large) : host.query(request, signal));
+  await act(async () => host.refreshActivity());
+  await expectFilesWithdrawn(host, [], draft);
+
+  const activity = within(activityRegion());
+  fireEvent.click(activity.getByRole('button', { name: '인용 제거' }));
+  expect(activity.queryByText('이름 없는 파일')).toBeNull();
+  const send = activity.getByRole('button', { name: '댓글 남기기' });
+  expect(send).toBeEnabled();
+  fireEvent.click(send);
+  await waitFor(() => expect(within(activityRegion()).getByText(draft).closest('li')).not.toBeNull(), wait);
+  const sent = host.actions.mock.calls.filter(([request]) => request.action === 'logLifecycle.validationIssueComment');
+  expect(sent).toHaveLength(1);
+  expect((sent[0]![0].input as { references?: unknown[] }).references ?? []).toEqual([]);
+  expectPickerLocked(await attachmentRegion(), unavailableFiles);
+});
+
+it('hides posted citations and their openers while the attachment list is refused', async () => {
+  const host = mount('admin');
+  await citeFile(SEED_NAME);
+  await pasteComment('Posted with cited rows');
+  fireEvent.click(within(activityRegion()).getByRole('button', { name: '댓글 남기기' }));
+  const posted = () => waitFor(() => {
+    const entry = within(activityRegion()).getByText('Posted with cited rows').closest('li');
+    expect(entry).not.toBeNull();
+    return within(entry!);
+  }, wait);
+  // The fixture names every posted reference after the uploaded file.
+  const chip = /rows-0412\.csv.*3.*7/;
+  await (await posted()).findByRole('button', { name: chip }, wait);
+
+  host.queries.mockImplementation((request, signal) => attachmentRoute(request)
+    ? Promise.resolve(refusedLists.forbidden) : host.query(request, signal));
+  await act(async () => host.refreshActivity());
+  expectPickerLocked(await attachmentRegion(), unavailableFiles);
+  expect((await posted()).queryByRole('button', { name: chip })).toBeNull();
+  expect(within(activityRegion()).queryByRole('button', { name: seedPreview })).toBeNull();
+
+  host.queries.mockImplementation(host.query);
+  await act(async () => host.refreshActivity());
+  expect(await (await posted()).findByRole('button', { name: chip }, wait)).toBeEnabled();
+});
