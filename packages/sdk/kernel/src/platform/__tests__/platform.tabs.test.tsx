@@ -613,6 +613,7 @@ describe('the main screen tab in the address (#4523)', () => {
     act(() => { tabs.activate('b', '/mars/editor?v=1', side); });
     act(() => { tabs.activate('c', '/mars/editor?v=1', side); });
     first.unmount();
+    const start = sessionStorage.getItem(`platform:tab:${session.user.id}`);
     load(undefined, { provider: { location: movedLocation } });
     act(() => setDirty(true));
     for (const step of [-1, -1, 2]) {
@@ -620,7 +621,7 @@ describe('the main screen tab in the address (#4523)', () => {
       expect([leave, tabs.screenKey]).toEqual([null, '']);
     }
     act(() => { platform.setPage({ q: 'y' }, { replace: true }); });
-    expect(stamp()).toMatchObject({ owner: owner(session.user.id, elsewhere + '/'), tab: 'a', side: [] });
+    expect(stamp()).toMatchObject({ owner: owner(session.user.id, elsewhere + '/'), tab: start, side: [] });
   });
 
   it('leaves the browser entry to the earlier person until the next write', async () => {

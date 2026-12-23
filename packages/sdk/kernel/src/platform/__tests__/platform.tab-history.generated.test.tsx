@@ -90,6 +90,7 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
   };
   const pick = <T,>(from: readonly T[]): T => from[below(from.length)]!;
   const { base, host } = modes[mode]!;
+  for (const [id, tab] of Object.entries(homes)) sessionStorage.setItem(`platform:tab:${id}`, tab);
   const start: Content = { menu: 'select', pairs: [] }, old = below(3) === 0;
   const browser = historyStack(base + hrefOf(start), old ? { apIdx: 0, apSeg: 'old' } : null);
   const model: TabHistoryModel = tabHistoryModel({ start, person: 'user', homes, tabs: mainTabs, hides: mode !== 'short addresses', old });
@@ -160,7 +161,20 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
       const { activate } = tabs!, session = model.session(), href = content ? hrefOf(content) : left().url, here = model.shown().first;
       return { name: `activate ${tab} ${href} beside ${side?.menu ?? 'nothing'}`,
         attempt: { owns: () => model.session() === session, guarded: true, next: () => ({ first: content ?? here, linkedFrom: content ? here : undefined, tab, side, how: 'push' }) },
-        call: () => activate(tab, href, side ? [screenOf(side)] : []) };
+        call: onWritten => activate(tab, href, side ? [screenOf(side)] : [], { onWritten }) };
+    },
+    /** Closing the shown tab gives its entry to another one. */
+    close(tab: string, content: Content, side: Side | null): Late {
+      const { activate } = tabs!, session = model.session();
+      return { name: `activate in place ${tab} ${hrefOf(content)} beside ${side?.menu ?? 'nothing'}`,
+        attempt: { owns: () => model.session() === session, guarded: true, closes: true, next: () => ({ first: content, tab, side, how: 'replace' }) },
+        call: onWritten => activate(tab, hrefOf(content), side ? [screenOf(side)] : [], { replace: true, onWritten }) };
+    },
+    open(tab: string, content: Content): Late {
+      const { open } = tabs!, session = model.session(), linkedFrom = model.shown().first;
+      return { name: `activate anew ${tab} ${hrefOf(content)}`,
+        attempt: { owns: () => model.session() === session, guarded: true, next: () => ({ first: content, linkedFrom, tab, side: null, arrives: true, how: 'push' }) },
+        call: onWritten => open(tab, hrefOf(content), { onWritten }) };
     },
   };
   /** Does the write in both. The model answers first, because the call may show the next screen. */
@@ -223,6 +237,8 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
     [2, () => tabbed() && !board() && !model.drafts().left && !model.drafts().right, () => moveOf(writes.leftPage('q', value(), pick(['push', 'replace']), { check: callbackOf() }))],
     [2, () => beside() && !model.drafts().left && !model.drafts().right, () => moveOf(writes.sidePage('q', value(), pick(['push', 'replace']), callbackOf()))],
     [3, tabbed, () => moveOf(activation())],
+    [2, tabbed, () => moveOf(writes.close(pick(['a', 'b', 'c']), contentOf(pick(['select', 'second', 'hiding', 'timed', 'board'])), below(2) ? null : sideFor(pick(menusSide))))],
+    [3, tabbed, () => moveOf(writes.open(`n${++counter}`, leftTarget()))],
     [9, () => model.size() > 1, () => {
       const delta = pick([-1, -1, -1, 1, 1, -2, 2, -3, 3].filter(by => model.cursor() + by >= 0 && model.cursor() + by < model.size()));
       return { name: `go ${delta}`, run: () => { const expected = model.pop(delta); browser.pop(delta); return { expected, made: undefined }; } };
@@ -374,7 +390,6 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
 beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage());
   vi.stubGlobal('sessionStorage', memoryStorage());
-  for (const [id, tab] of Object.entries(homes)) sessionStorage.setItem(`platform:tab:${id}`, tab);
 });
 afterEach(() => { cleanup(); tabs = null; leave = null; arrived = null; vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 

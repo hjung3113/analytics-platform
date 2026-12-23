@@ -12,7 +12,7 @@ import {
 } from './main-address-plan';
 import { readHistoryIdx, readHistorySeg, type AddressChange } from './navigationGuard';
 import type { OriginRecord } from './return-origin';
-import { windowTabId } from './tab-id';
+import { hasSeveralTabs, keepWindowTab, openingTab } from './tab-id';
 import type { PaneScreen } from './PaneProviders';
 import { besideChange, besideOf, readTabStamp, sameSide, stepOf, withTabStamp, type TabStamp } from './tab-stamp';
 import type { HostPlatform } from './types';
@@ -90,8 +90,20 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   const earlyRefusals: Error[] = [];
   const listeners = new Set<() => void>();
   const get = () => entry;
-  /** The tab that entries of `owner` without a stamp of theirs belong to: the one this document opened on. */
-  const homeTab = ({ id, userId }: TabOwner) => (opening?.owner === id ? opening.tab : windowTabId(userId));
+  const homes = new Map<string, string>();
+  /** The tab that entries of `owner` without a stamp of theirs belong to: the one this document opened on, or first showed them. */
+  const homeTab = ({ id, userId }: TabOwner) => {
+    const home = opening?.owner === id ? opening.tab : homes.get(id) ?? openingTab(userId, entry.arrival.url, entry.arrival.rewrite);
+    homes.set(id, home);
+    return home;
+  };
+  /** Whether the person has several tabs, as the owner of the tab list said last. */
+  const several = new Map<string, boolean>();
+  const hasSeveral = ({ id, userId }: TabOwner) => {
+    const held = several.get(id) ?? hasSeveralTabs(userId);
+    several.set(id, held);
+    return held;
+  };
   /**
    * Whose tab entries count now: the person of the committed session. Nobody while the adapter already reports another session, and
    * nobody in a host without tabs. Ask at each use; never keep the answer.
@@ -104,9 +116,17 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     if (stamp?.owner === owner.id) return stamp;
     return { owner: owner.id, tab: homeTab(owner), side: [] };
   };
+  /** Where the next document of this window starts. */
+  function keepTab() {
+    const owner = ownerNow();
+    const stamp = seenTab(entry.stamp);
+    if (owner && stamp) keepWindowTab(owner.userId, stamp.tab, hasSeveral(owner) ? entry.arrival.url : null);
+  }
   const seen = (): MainAddressEntry => ({ ...entry, stamp: seenTab(entry.stamp) });
   /** What keys the screen drawn for `owner`: the tab id of an entry of theirs, empty on their home tab and for any other entry. */
   const screenKey = (owner: TabOwner, { stamp }: Pick<MainAddressEntry, 'stamp'> = entry) => (stamp?.owner === owner.id && stamp.tab !== homeTab(owner) ? stamp.tab : '');
+  /** The live tab drawn for `owner`. */
+  const shownTab = (owner: TabOwner) => (entry.stamp?.owner === owner.id ? entry.stamp.tab : homeTab(owner));
   /** The screen drawn beside the first one for `owner`; another person's entry has none. */
   const side = (owner: TabOwner): PaneScreen | null => (entry.stamp?.owner === owner.id ? besideOf(entry.stamp) : null);
 
@@ -163,6 +183,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         break;
       case 'stamp': break;
     }
+    keepTab();
     announce();
     if (scroll && plan.move.kind === 'write') scrollMain();
   }
@@ -215,9 +236,9 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     if (addressState && !addressState.allowsWrite(addressPolicy, raw)) return refused();
     const from = seen();
     const asked = prepareWrite(from, request, raw, env);
-    const { url, changes, guarded } = asked;
+    const { url, tabChanged, guarded } = asked;
     const beside = besideChange(from.stamp, asked.stamp);
-    const change: AddressChange = { from: sideOnly ? url : location.read() ?? '', to: url, ...(changes === 'tab' && { tabChanged: true }), side: beside && options.opens ? { ...beside, opens: true } : beside };
+    const change: AddressChange = { from: sideOnly ? url : location.read() ?? '', to: url, ...(tabChanged && { tabChanged }), side: beside && options.opens ? { ...beside, opens: true } : beside };
     if (isSameWrite(from, request, asked, change.from)) return refused(options.kind !== 'materialize');
     if (guarded && guard.shouldBlock(change)) return { kind: 'held', change, raw };
 
@@ -456,6 +477,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         memos.invalidate({ owner: environment.originProofs });
       }
       environment = env;
+      keepTab();
     },
     reportWith(next: (error: unknown) => string) {
       reporter = next;
@@ -463,6 +485,14 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     },
     publishVia,
     screenKey,
+    shownTab,
+    hasSeveral,
+    setSeveral(owner: TabOwner, next: boolean) {
+      if (hasSeveral(owner) === next) return;
+      several.set(owner.id, next);
+      keepTab();
+      announce();
+    },
     side,
     forgetSelection() {
       memos.invalidate('selection');
