@@ -1078,7 +1078,7 @@ describe('runServer production runner (#4466 slice 1)', () => {
     expect(action.json(), action.body).toMatchObject({ outcome: 'error', message });
   });
 
-  it('records a differing web digest once in the server log (#4459, proposal)', async () => {
+  it('records a differing web digest once in the server log (#4459)', async () => {
     const { config, snapshot } = await writeMenuFiles([]);
     const harness = createHarness({ config });
     const running = defined(await runWithCleanup(harness), 'running server');

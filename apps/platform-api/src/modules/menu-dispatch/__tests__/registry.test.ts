@@ -155,7 +155,7 @@ describe('snapshot endpoints nobody serves (#4459, ADR-0156 decision 4)', () => 
   });
 });
 
-describe('deliberately absent endpoints: unimplementedEndpoints (#4459, proposal)', () => {
+describe('deliberately absent endpoints: unimplementedEndpoints (#4459)', () => {
   it('accepts an id a contribution lists as unimplemented and names the list as the second way out for the others', () => {
     const listed = { unimplementedEndpoints: ['sample.demo.absent'] };
     expect(createMenuDispatchRegistry([listed, fromSnapshot(['sample.demo.absent'])]).isUnimplementedEndpoint?.('sample.demo.absent')).toBe(true);

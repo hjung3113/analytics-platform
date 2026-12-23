@@ -510,7 +510,7 @@ describe.skipIf(!runIntegration)('menu dispatch: menu-query + menu-action (#1193
     });
   });
 
-  describe('a web built with other menu declarations (#4459, proposal)', () => {
+  describe('a web built with other menu declarations (#4459)', () => {
     const digest = `sha256:${'a'.repeat(64)}`;
     const web = `sha256:${'b'.repeat(64)}`;
     const stale = `declarations_stale: web ${web}, server ${digest}`;

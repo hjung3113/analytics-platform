@@ -246,7 +246,7 @@ describe('programmatic assembly takes the snapshot too', () => {
   });
 });
 
-describe('unimplementedEndpoints of a bundle (#4459, proposal)', () => {
+describe('unimplementedEndpoints of a bundle (#4459)', () => {
   const checkService = {} as CheckService;
   it.each([
     ['an id the snapshot lacks', ['sample.demo.gone'], /unimplementedEndpoints sample\.demo\.gone: not in the menu declarations/],

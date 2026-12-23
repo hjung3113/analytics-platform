@@ -180,7 +180,7 @@ deployment settings intact. Keep each release's bundle beside its snapshot, for 
 `/menu-assembly/<new-tag>/menu-declarations.json`, and select it in `MENU_DECLARATIONS_FILE`; never edit the previous
 bundle in place. Before the service is stopped, the target snapshot, the target bundle and the target backend image must
 match: every endpoint in the snapshot is served by that image or has an `endpoints` row and an `endpointOwners` row in the
-bundle, otherwise the new backend refuses to start (**proposal, not yet confirmed by the owner:** or its id is listed in
+bundle, otherwise the new backend refuses to start (or its id is listed in
 the bundle's `unimplementedEndpoints`). `upgrade.sh` does not check this. Use `python3` on the host for the snapshot preflight. Select
 the target path in `MENU_DECLARATIONS_SNAPSHOT_FILE` in the deployment env file before running `upgrade.sh`. Clear any exported
 override when using the env file to select the release. The script checks the

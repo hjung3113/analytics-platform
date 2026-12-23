@@ -130,8 +130,8 @@ describe('declarations_stale', () => {
   });
 });
 
-// Narrows the answer to bodies of the shared request shape that this declaration refuses first; remove this block to go back to «any differing digest».
-describe('declarations_stale only where the declaration decides (#4459, proposal)', () => {
+// With differing digests, only a body of the shared request shape that this declaration refuses first gets the stale answer; every other request keeps its own.
+describe('declarations_stale only where the declaration decides (#4459)', () => {
   it.each([
     ['malformed body', { ...query, extra: 1 }, 'Malformed menu query'],
     ['endpoint that is not a string', { ...query, endpoint: 7 }, 'Unknown endpoint'],
