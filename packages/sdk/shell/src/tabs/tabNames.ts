@@ -38,16 +38,18 @@ export function tabNames(registry: Registry, sheets: readonly Sheet[], copies: M
   const names = new Map<string, TabName>();
   for (const { sheet, parts, title, period } of read) {
     const twins = read.filter(other => other.title === title);
-    const alike = twins.filter(other => other.period?.short === period?.short);
-    const key = `${sheet.id} ${title} ${period?.short ?? ''}`;
+    const alike = twins.filter(other => other.period?.full === period?.full);
+    const key = `${sheet.id} ${title} ${period?.full ?? ''}`;
     let copy = copies.get(key) ?? 1;
     if (alike.length > 1 && !copies.has(key)) {
-      const taken = new Set(alike.flatMap(other => copies.get(`${other.sheet.id} ${title} ${period?.short ?? ''}`) ?? []));
+      const taken = new Set(alike.flatMap(other => copies.get(`${other.sheet.id} ${title} ${period?.full ?? ''}`) ?? []));
       while (taken.has(copy)) copy += 1;
       copies.set(key, copy);
     }
     const number = copy > 1 ? `(${copy})` : null;
-    names.set(sheet.id, { parts, copy: number, period: twins.length > alike.length && period ? period.short : null, full: `${title}${number ? ` ${number}` : ''}${period ? ` · ${period.full}` : ''}` });
+    // Two years can hold the same days.
+    const shown = twins.some(other => other.period?.short === period?.short && other.period?.full !== period?.full) ? period?.full : period?.short;
+    names.set(sheet.id, { parts, copy: number, period: twins.length > alike.length ? shown ?? null : null, full: `${title}${number ? ` ${number}` : ''}${period ? ` · ${period.full}` : ''}` });
   }
   return names;
 }

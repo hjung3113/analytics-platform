@@ -1,5 +1,5 @@
 import { CornerDownLeft, Search, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type MenuEntry, useI18n, useMessages, useRecentVisits } from '@ap/kernel';
 import { isImplementedMenu, useHostPlatform, useLeaveRequest, useOverlayState } from '@ap/kernel/host';
 import type { Text } from '@ap/contracts';
@@ -46,6 +46,8 @@ export function CommandPalette() {
     return () => window.removeEventListener('keydown', onKey);
   }, [paletteOpen, setPaletteOpen, leaveRequest]);
   useEffect(() => { if (paletteOpen) { setQ(''); setActive(0); } }, [paletteOpen]);
+  const openSession = useRef<typeof paletteSession>(null);
+  useLayoutEffect(() => { openSession.current = paletteOpen ? paletteSession : null; }, [paletteOpen, paletteSession]);
   // «새 탭» opens the palette for one pick.
   useEffect(() => { if (!paletteOpen) setNextInNewTab?.(false); }, [paletteOpen, setNextInNewTab]);
 
@@ -105,6 +107,8 @@ export function CommandPalette() {
     const m = items[index];
     if (!m) return;
     pick({ menuId: m.id, href: linkTo(m.id), via: 'palette' }, outcome => {
+      // The answer can come after this search closed, and is not for a later one.
+      if (openSession.current !== paletteSession) return;
       // A held move keeps the search and active option mounted beneath the confirmation.
       if (outcome === 'refused') { setFailedSelection(true); return; }
       if (outcome === 'arrives') paletteSession?.select();

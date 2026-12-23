@@ -24,7 +24,7 @@ export type MainCommitOptions = Omit<CommitOptions, 'kind'> & {
   via?: MainUsageVia | null;
   /** The tab and side screens asked for; absent keeps the current entry's (ADR-0190). */
   tab?: TabStamp;
-  /** With another `tab`: the person arrives there, as by a link. Absent, that tab is only brought forward. */
+  /** With `tab`: the person arrives there, as by a link. Absent, that tab is only brought forward. */
   arrives?: boolean;
   side?: readonly PaneScreen[];
   /** `side` opens a screen or replaces the one there; an edit made in it does not. */
@@ -63,7 +63,7 @@ export type Acceptance = {
   move: { kind: 'write'; pick?: MyMenuPick; keepsPick: boolean; via?: MainUsageVia | null } | { kind: 'traversal'; focus: Focus } | { kind: 'stamp' };
 };
 /**
- * `changes`: what a write that is no arrival changes (ADR-0190) — it brings another tab forward, or changes only the side screens.
+ * `changes`: what a write that is no arrival changes (ADR-0190) — it brings a tab forward, or changes only the side screens.
  * `tabChanged`: another tab is shown, whether the person arrives there or not: another screen, whatever its address.
  */
 export type WriteTarget = { url: string; hidden: Pair[]; declaresHidden: boolean; focus: Focus; guarded: boolean; stamp?: TabStamp; tabChanged: boolean; changes?: 'tab' | 'side' };
@@ -97,9 +97,13 @@ export function writeHref({ next, options }: WriteRequest, liveUrl: string) {
   return pathname(next) + withPagePreset(q === -1 ? '' : liveUrl.slice(q), options.redirectPage);
 }
 
-/** Another tab is brought forward, opened or arrived at. The shown one has `navigate` for its address and `setSide` for what is beside it, so a tab command that names it is no write. */
-export function namesShownTab({ stamp }: MainAddressEntry, { options }: WriteRequest) {
-  return options.tab !== undefined && options.kind !== 'failed-pop' && options.tab.tab === stamp?.tab;
+/**
+ * Another tab is brought forward, opened or arrived at. The shown one has `navigate` for its address and `setSide` for what is beside it, so a
+ * tab command that names it is no write. At an address without a menu, such as the board, its screens are away: they are brought forward too.
+ */
+export function namesShownTab({ stamp, arrival }: MainAddressEntry, { options }: WriteRequest, { menuFor }: Pick<WriteEnvironment, 'menuFor'>) {
+  if (!options.tab || options.kind === 'failed-pop' || options.tab.tab !== stamp?.tab) return false;
+  return options.arrives === true || menuFor(arrival.url) !== undefined;
 }
 
 export function prepareWrite(entry: MainAddressEntry, request: WriteRequest, raw: string, env: WriteEnvironment): WriteTarget {
@@ -116,7 +120,7 @@ export function prepareWrite(entry: MainAddressEntry, request: WriteRequest, raw
   const tabChanged = entry.stamp !== undefined && stamp !== undefined && stamp.tab !== entry.stamp.tab;
   let changes: WriteTarget['changes'];
   if (options.side) changes = 'side';
-  else if (tabChanged && !options.arrives && options.kind !== 'failed-pop') changes = 'tab';
+  else if (options.tab && entry.stamp && !options.arrives && options.kind !== 'failed-pop') changes = 'tab';
   let focus: Focus = { kind: 'advance', url, focus: options.focus };
   if (changes === 'tab') focus = { kind: 'activate', url };
   else if (options.kind === 'redirect') focus = { kind: 'redirect', url };

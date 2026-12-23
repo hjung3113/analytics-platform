@@ -182,8 +182,10 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const [workingTab, setWorkingTab] = useState(tab);
   if (tab !== workingTab) { setWorkingTab(tab); setWorking('main'); }
   if (!side && working === 'side') setWorking('main');
+  // Null at an address without a menu, such as the board: a tab that comes back from there opens nothing either.
+  const drawn = route !== null && platformScreen === null ? tab : null;
   const drawnTab = useRef(tab);
-  useLayoutEffect(() => { drawnTab.current = tab; }, [tab]);
+  useLayoutEffect(() => { drawnTab.current = drawn; }, [drawn]);
   const focusSide = useCallback(() => { document.querySelector<HTMLElement>('[data-side-screen]')?.focus({ preventScroll: true }); }, []);
   const menuTabs = useMenuTabs({ hidden: review !== null, onSide: focusSide });
   const stored = useCollapsePreference(COLLAPSE_KEY, '', { defaultCollapsed: typeof window !== 'undefined' && window.innerWidth < SIDEBAR_OPEN_MIN_WIDTH });

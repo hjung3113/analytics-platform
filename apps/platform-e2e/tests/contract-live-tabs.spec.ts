@@ -12,6 +12,11 @@ const tabs = (page: Page) => strip(page).getByRole('tab');
 const tab = (page: Page, name: string) => strip(page).getByRole('tab', { name: new RegExp(`^${name}`) });
 const menu = (page: Page, name: string) => page.getByRole('navigation', { name: '주 메뉴' }).getByRole('link', { name, exact: true });
 const side = (page: Page) => page.locator('[data-side-screen]');
+const search = async (page: Page, name: string) => {
+  await page.getByRole('navigation', { name: '시스템 레일' }).getByRole('button', { name: '메뉴 검색…', exact: true }).click();
+  await page.getByRole('combobox', { name: '메뉴 검색', exact: true }).fill(name);
+  await page.getByRole('option', { name: new RegExp(name) }).first().click();
+};
 const width = async (page: Page, selector: string) => (await page.locator(selector).boundingBox())?.width ?? 0;
 const expectShown = async (page: Page, name: string, count: number) => {
   await expect(mainHeading(page)).toHaveText(name);
@@ -61,9 +66,7 @@ test('나란히 본 폭은 탭마다 따로이고 새로 고침 뒤에도 남는
   const narrow = await width(page, '#platform-main');
   const close = (value: number) => Math.abs(value - narrow) <= 2;
 
-  await page.getByRole('navigation', { name: '시스템 레일' }).getByRole('button', { name: '메뉴 검색…', exact: true }).click();
-  await page.getByRole('combobox', { name: '메뉴 검색', exact: true }).fill('생산성 개요');
-  await page.getByRole('option', { name: /생산성 개요/ }).click();
+  await search(page, '생산성 개요');
   await expectShown(page, '생산성 개요', 2);
   await expect(side(page)).toHaveCount(0);
   await tabs(page).first().click();
@@ -76,6 +79,39 @@ test('나란히 본 폭은 탭마다 따로이고 새로 고침 뒤에도 남는
   await page.reload();
   await expect(side(page)).toBeVisible();
   await expect.poll(async () => close(await width(page, '#platform-main'))).toBe(true);
+
+  await tabs(page).nth(1).click();
+  await expect(side(page)).toHaveCount(0);
+  await search(page, '사이클타임 상세');
+  await expect(side(page)).toBeFocused();
+
+  // Stacked, both screens scroll together.
+  await page.setViewportSize({ width: 640, height: 640 });
+  const area = page.locator('[data-board-window-area]');
+  const top = () => area.evaluate(element => element.scrollTop);
+  const stacks = () => expect.poll(() => area.evaluate(element => getComputedStyle(element).overflowY === 'auto' && element.scrollHeight - element.clientHeight > 150)).toBe(true);
+  await stacks();
+  // The browser moves the area along while its cards take their new size, so the position has to last before the tab is left.
+  await expect(async () => {
+    await area.evaluate(element => { element.scrollTop = 150; });
+    await page.waitForTimeout(400);
+    expect(await top()).toBe(150);
+  }).toPass();
+  await tabs(page).nth(1).click();
+  await expect(side(page)).toHaveCount(0);
+  await tabs(page).first().click();
+  await expect(side(page)).toBeVisible();
+  await expect.poll(top).toBe(150);
+
+  // A copy has no position of its own, and the browser gives an area that scrolls again its old one.
+  await tabs(page).nth(1).click();
+  await expect(side(page)).toHaveCount(0);
+  await tabs(page).first().click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '복제', exact: true }).click();
+  await expect(tabs(page)).toHaveCount(3);
+  await stacks();
+  await area.evaluate(() => new Promise(resolve => { requestAnimationFrame(() => { requestAnimationFrame(resolve); }); }));
+  expect(await top()).toBe(0);
 });
 
 test('입력하던 탭을 닫으면 먼저 묻고, 머무르면 입력이 그대로 있다', async ({ page }, testInfo) => {
@@ -103,6 +139,24 @@ test('입력하던 탭을 닫으면 먼저 묻고, 머무르면 입력이 그대
   await question.getByRole('button', { name: '변경 버리고 이동', exact: true }).click();
   await expect(mainHeading(page)).not.toHaveText('생산성 개요');
   await expect(strip(page)).toHaveCount(0);
+});
+
+test('메뉴와 목록에서 고른 탭은 그것이 닫힌 뒤 한 번만 포커스를 받는다', async ({ page }) => {
+  await page.goto(PRODUCTIVITY);
+  await expect(mainHeading(page)).toHaveText('생산성 개요');
+  await page.getByRole('button', { name: '생산성 개요 메뉴 동작', exact: true }).press('Enter');
+  await page.getByRole('menuitem', { name: '새 탭으로 열기', exact: true }).press('Enter');
+  await expectShown(page, '생산성 개요', 2);
+  await expect(mainHeading(page)).toBeFocused();
+
+  await tabs(page).nth(1).press('Delete');
+  await expect(strip(page)).toHaveCount(0);
+  await expect(mainHeading(page)).toBeFocused();
+
+  await page.getByRole('button', { name: '최근 닫은 탭', exact: true }).press('Enter');
+  await page.getByRole('option').first().click();
+  await expect(tabs(page)).toHaveCount(2);
+  await expect(strip(page).getByRole('tab', { selected: true })).toBeFocused();
 });
 
 test('탭은 떠날 때의 스크롤 위치로 돌아오고 여러 번 오가도 밀리지 않는다', async ({ page }) => {

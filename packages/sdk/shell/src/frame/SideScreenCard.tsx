@@ -36,10 +36,18 @@ export function SideScreenCard({ screen, tab, drawnTab, openings, hidden, workin
     judged.current = { tab, menuId: screen.menuId, openings, opens };
     if (opens && card && !card.contains(document.activeElement)) card.focus({ preventScroll: true });
   }, [screen.menuId, openings, tab, drawnTab]);
-  // Before React detaches the card, so focus is still inside it.
+  const left = useRef<HTMLElement>(null);
+  // Before React detaches the card, so focus is still inside it. A card that stays, as in StrictMode, takes it back.
   useLayoutEffect(() => {
     const card = root.current;
-    return () => { if (card?.contains(document.activeElement)) document.getElementById('platform-main')?.focus({ preventScroll: true }); };
+    left.current?.focus({ preventScroll: true });
+    left.current = null;
+    return () => {
+      const at = document.activeElement;
+      if (!(at instanceof HTMLElement) || !card?.contains(at)) return;
+      left.current = at;
+      document.getElementById('platform-main')?.focus({ preventScroll: true });
+    };
   }, []);
   return <section ref={root} aria-label={label} tabIndex={-1} hidden={hidden} inert={hidden} data-side-screen data-working={working === 'side'}
     onFocus={onWork} onPointerDownCapture={onWork} className={cn(SPLIT_CARD, 'relative overflow-hidden', working === 'side' ? 'border-border-selected' : 'border-border-subtle', className, hidden && 'hidden')}>

@@ -78,9 +78,9 @@ export function SystemSwitcher() {
     pendingMove.current = move && switcherSession ? { move, session: switcherSession } : null;
     setSwitcherOpen(false);
   };
-  /** Opens a menu once the popover is gone. Where nobody arrives on a page, focus goes back to the button. */
+  /** Opens a menu once the popover is gone. The button has focus unless the pick leads it elsewhere. */
   const go = (picked: Omit<MenuPick, 'via'>) => {
-    close(() => { pick({ ...picked, via: 'switcher' }, outcome => { if (outcome !== 'arrives') triggerRef.current?.focus({ preventScroll: true }); }); });
+    close(() => { triggerRef.current?.focus({ preventScroll: true }); pick({ ...picked, via: 'switcher' }); });
   };
 
   return <div className="flex h-[50px] w-full shrink-0 items-center justify-center">
@@ -191,7 +191,7 @@ function SwitcherContent({ titleId, contentRef, currentSpaceId, close, go }: {
         const menuName = tx(registry.menuById(entry.menuId).label);
         return <li key={space.id}>
           <button type="button" {...(current ? { 'data-switcher-current': true, 'aria-current': 'true' as const } : {})} data-switcher-card
-            onClick={() => { if (current) close(null); else go(entry); }}
+            onClick={() => { if (current) close(null); else go({ menuId: entry.menuId, href: entry.href, recorded: entry.recorded }); }}
             className={cn(CARD, current ? 'border-accent-primary bg-accent-primary-soft' : 'border-border-subtle')}>
             <Icon className="mt-0.5 size-4 shrink-0" aria-hidden />
             <span className="min-w-0 flex-1">

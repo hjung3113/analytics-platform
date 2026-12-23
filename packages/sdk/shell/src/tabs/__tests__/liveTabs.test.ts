@@ -102,6 +102,7 @@ describe('closing a tab', () => {
 });
 
 describe('where a click on a menu goes', () => {
+  const of = (menuId: string) => [(one: { menuId: string }) => one.menuId === menuId];
   const split = showTab(showTab(tabs('home', 'b', 'c'), { tab: 'b', screens: [screen('b'), screen('x')] }), { tab: 'c', screens: [screen('c'), screen('y')] });
   /** The list once the entry shows `screens` in `tab`; none stands for an address of no menu, such as the board. */
   const at = (doc: LiveTabs, tab: string, ...screens: PaneScreen[]) => ({ doc: showTab(doc, { tab, screens }), tab });
@@ -133,10 +134,10 @@ describe('where a click on a menu goes', () => {
     ['not open, at the limit in the tab of the start screen', at(full, 't0', screen('t0')), 'new', { kind: 'here' }, 't0'],
     ['not open, at the limit in a tab the list does not hold', at(full, 'pasted'), 'new', { kind: 'full' }],
   ] as const)('%s', (_name, { doc, tab }, menuId, target, start: string = 'home') => {
-    expect(menuTarget(doc, tab, id => id === menuId, start)).toEqual(target);
+    expect(menuTarget(doc, tab, of(menuId), start)).toEqual(target);
   });
 
   it('follows a tab that was moved', () => {
-    expect(menuTarget(onTabs(split, board => moveSheet(board, 'b', 0)), now.tab, id => id === 'b', 'home')).toEqual({ kind: 'tab', tab: 'b', place: 'first' });
+    expect(menuTarget(onTabs(split, board => moveSheet(board, 'b', 0)), now.tab, of('b'), 'home')).toEqual({ kind: 'tab', tab: 'b', place: 'first' });
   });
 });

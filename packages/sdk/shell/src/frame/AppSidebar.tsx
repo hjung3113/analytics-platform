@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useRef } from 'react';
 import type { ComponentType, ReactNode } from 'react';
 import { ChevronLeft, Clock3, Ellipsis, Star } from 'lucide-react';
 import { emptyGlobal, type NavView, type SpaceId } from '@ap/contracts';
@@ -7,6 +7,7 @@ import { type MenuEntry, PlatformLink, useI18n, useMessages, useRecentVisits } f
 import { isImplementedMenu, useHostPlatformSelector, useScreenPlace } from '@ap/kernel/host';
 import { navRowVariants, NavCurrentMarker, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
 import { isPlainClick, useMenuPick } from '../tabs/menuTabs';
+import { useRunOnClose } from '../tabs/useRunOnClose';
 import { MyMenusSection } from './MyMenusSection';
 import { ScopeSelector } from '../context/ScopeSelector';
 import { SHELL_MESSAGES } from '../messages';
@@ -258,6 +259,8 @@ export const NavItem = memo(function NavItem({ menu, active: activeOverride, hre
     return routed?.id !== menu.id || !menu.navViews?.length || currentNavView(menu.navViews, page) === null;
   });
   const { pick, hasTabs } = useMenuPick();
+  const actions = useRef<HTMLButtonElement>(null);
+  const picked = useRunOnClose();
   const { tx, t } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
   const Icon = menu.icon;
@@ -265,7 +268,7 @@ export const NavItem = memo(function NavItem({ menu, active: activeOverride, hre
   const count = unread !== undefined && unread !== null && unread > 0 ? unread : 0;
   const name = labelPrefix ? `${labelPrefix}: ${label}` : label;
   const hasCount = navCount !== undefined && navCount >= 0;
-  const row = <PlatformLink via="sidebar" href={href} onClick={event => { if (!isPlainClick(event)) return; event.preventDefault(); pick({ menuId: menu.id, href, via: 'sidebar' }); }} aria-label={count > 0 ? t('unreadNamed', { label: name, count }) : hasCount ? t('countNamed', { label: name, count: navCount }) : name} aria-current={active ? 'page' : undefined}
+  const row = <PlatformLink via="sidebar" href={href} onClick={event => { if (!isPlainClick(event)) return; event.preventDefault(); pick({ menuId: menu.id, href, via: 'sidebar', row: explicitHref === undefined }); }} aria-label={count > 0 ? t('unreadNamed', { label: name, count }) : hasCount ? t('countNamed', { label: name, count: navCount }) : name} aria-current={active ? 'page' : undefined}
     className={cn(navRowVariants({ active }), hasTabs && 'group-focus-within/nav-row:pr-8 group-hover/nav-row:pr-8')}>
     {active && <NavCurrentMarker />}
     <Icon className="size-4 shrink-0" aria-hidden />
@@ -274,10 +277,10 @@ export const NavItem = memo(function NavItem({ menu, active: activeOverride, hre
   if (!hasTabs) return row;
   return <div className="group/nav-row relative">
     {row}
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild><button type="button" aria-label={m('menuRowActions', { menu: name })} title={m('menuRowActions', { menu: name })}
+    <DropdownMenu onOpenChange={open => { if (open) picked.clear(); }}>
+      <DropdownMenuTrigger asChild><button ref={actions} type="button" aria-label={m('menuRowActions', { menu: name })} title={m('menuRowActions', { menu: name })}
         className="absolute right-1.5 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-sm text-text-muted opacity-0 hover:bg-surface-row-hover hover:text-text-primary focus-visible:opacity-100 group-focus-within/nav-row:opacity-100 group-hover/nav-row:opacity-100 data-[state=open]:opacity-100"><Ellipsis className="size-3.5" aria-hidden /></button></DropdownMenuTrigger>
-      <DropdownMenuContent align="start"><DropdownMenuItem onSelect={() => { pick({ menuId: menu.id, href, via: 'sidebar', newTab: true }); }}>{m('openInNewTab')}</DropdownMenuItem></DropdownMenuContent>
+      <DropdownMenuContent align="start" onCloseAutoFocus={event => { picked.run(event, actions.current); }}><DropdownMenuItem onSelect={() => { picked.queue(() => { pick({ menuId: menu.id, href, via: 'sidebar', newTab: true }); }); }}>{m('openInNewTab')}</DropdownMenuItem></DropdownMenuContent>
     </DropdownMenu>
   </div>;
 });

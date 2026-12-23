@@ -94,15 +94,15 @@ export type MenuTarget = { kind: 'tab'; tab: string; place: 'first' | 'side' } |
 
 /**
  * Where a bare click on a menu goes from `tab`, the one the entry shows, which counts before the others. `shows` says which screens count as
- * that menu's: itself, and a detail screen that has no row of its own. The click takes the shown tab over while the list's record of it, open
+ * that menu's, the best match first: any screen of the first kind, also one beside another, counts before those of the next. The click takes the shown tab over while the list's record of it, open
  * or closed, holds no menu but `startMenuId`, the one a window starts on. A visit to the board or a share address leaves no record, so it does
  * not count: the list has no address to lose there, and Back still returns to it.
  */
-export function menuTarget({ board, closed }: LiveTabs, tab: string, shows: (menuId: string) => boolean, startMenuId: string | undefined): MenuTarget {
+export function menuTarget({ board, closed }: LiveTabs, tab: string, shows: readonly ((screen: PaneScreen) => boolean)[], startMenuId: string | undefined): MenuTarget {
   const active = board.sheets.find(sheet => sheet.id === tab);
   const order = [...(active ? [active] : []), ...board.sheets.filter(sheet => sheet !== active)];
-  for (const [index, place] of (['first', 'side'] as const).entries()) {
-    const open = order.find(({ panes }) => { const screen = panes[index]?.screen; return screen && shows(screen.menuId); });
+  for (const matches of shows) for (const [index, place] of (['first', 'side'] as const).entries()) {
+    const open = order.find(({ panes }) => { const screen = panes[index]?.screen; return screen && matches(screen); });
     if (open) return { kind: 'tab', tab: open.id, place };
   }
   const record = active ?? closed.find(({ sheet }) => sheet.id === tab)?.sheet;

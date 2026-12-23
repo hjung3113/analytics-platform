@@ -8,6 +8,7 @@ import { useTabRow } from '../board/useTabRow';
 import { useMenuPick } from './menuTabs';
 import type { TabName } from './tabNames';
 import type { TabsText } from './text';
+import { useRunOnClose } from './useRunOnClose';
 
 type Props = {
   ref?: Ref<{ focus: (id: string) => boolean }>;
@@ -26,8 +27,7 @@ type Props = {
   onDuplicate: (sheet: Sheet) => void;
   onMove: (id: string, toIndex: number) => void;
 };
-/** `entryId`: the tab the entry showed when the menu opened. */
-type MenuAt = { id: string; entryId: string; x: number; y: number };
+type MenuAt = { id: string; x: number; y: number };
 
 /** The row of live tabs above the screens (#4523): the shown one is a card like the page below it. */
 export function TabStrip({ ref, sheets, entryId, onScreen, names, flash, text, list: tabList, hasClosed, onShow, onClose, onDuplicate, onMove }: Props) {
@@ -35,6 +35,7 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, flash, text, l
   const setPaletteOpen = useHostPlatformSelector(platform => platform.setPaletteOpen);
   const { setNextInNewTab } = useMenuPick();
   const [menuAt, setMenuAt] = useState<MenuAt | null>(null);
+  const picked = useRunOnClose();
   const [overflows, setOverflows] = useState(false);
   const width = useElementWidth(list);
   useImperativeHandle(ref, () => ({ focus: id => { const tab = tabOf(id); tab?.focus(); return tab !== undefined; } }));
@@ -49,6 +50,10 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, flash, text, l
     if (event.key === 'Delete' && id !== undefined) { event.preventDefault(); onClose(id); return; }
     onKeyDown(event);
   };
+  /** The tab first gets the focus that a refused question gives back. */
+  const closeFrom = (id: string) => { tabOf(id)?.focus({ preventScroll: true }); onClose(id); };
+  /** One tab stop, also while the list has no tab of the entry yet. */
+  const stopId = sheets.some(({ id }) => id === entryId) ? entryId : sheets.at(0)?.id;
   const menuIndex = sheets.findIndex(({ id }) => id === menuAt?.id);
   const menuSheet = menuIndex === -1 ? null : sheets[menuIndex];
 
@@ -59,12 +64,12 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, flash, text, l
         const name = names.get(id);
         const shown = onScreen && id === entryId;
         return <div key={id} role="presentation" data-tab-card data-shown={shown || undefined} data-flash={flash === id || undefined}
-          onContextMenu={event => { event.preventDefault(); setMenuAt({ id, entryId, x: event.clientX, y: event.clientY }); }}
-          onAuxClick={event => { if (event.button === 1) { event.preventDefault(); onClose(id); } }}
+          onContextMenu={event => { event.preventDefault(); picked.clear(); setMenuAt({ id, x: event.clientX, y: event.clientY }); }}
+          onAuxClick={event => { if (event.button === 1) { event.preventDefault(); closeFrom(id); } }}
           className={cn('group/tab relative flex h-8 min-w-40 max-w-80 shrink-0 items-center rounded-md border transition-colors duration-300 motion-reduce:transition-none',
             shown ? 'border-border-subtle bg-surface-card' : 'border-transparent hover:bg-surface-row-hover', flash === id && 'bg-accent-primary-soft', dragging === id && 'opacity-50')}>
           <button type="button" role="tab" id={`live-tab-${id}`} data-sheet-id={id} aria-selected={shown} aria-controls="platform-main" aria-label={name?.full} title={name?.full}
-            tabIndex={id === entryId ? 0 : -1} {...dragProps(id)} onClick={() => { onShow(sheet); }}
+            tabIndex={id === stopId ? 0 : -1} {...dragProps(id)} onClick={() => { onShow(sheet); }}
             className={cn('flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md pl-3 pr-1 text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring', shown ? 'font-semibold text-text-primary' : 'text-text-secondary')}>
             {name?.parts.map(({ menu, title }, at) => {
               const Icon = menu?.icon;
@@ -77,7 +82,7 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, flash, text, l
           </button>
           {/* The keyboard closes a tab with Delete or its menu: a tab list may hold tabs only. */}
           <span aria-hidden className={cn('shrink-0 pr-2', !shown && 'opacity-0 group-hover/tab:opacity-100')}>
-            <button type="button" tabIndex={-1} data-tab-close title={text.close} onClick={() => { onClose(id); }} className="grid size-5 place-items-center rounded-sm text-text-primary hover:bg-surface-row-hover"><X className="size-3.5" /></button>
+            <button type="button" tabIndex={-1} data-tab-close title={text.close} onClick={() => { closeFrom(id); }} className="grid size-5 place-items-center rounded-sm text-text-primary hover:bg-surface-row-hover"><X className="size-3.5" /></button>
           </span>
           {shown && <span aria-hidden className="absolute inset-x-3 bottom-0 h-0.5 bg-accent-primary" />}
         </div>;
@@ -87,12 +92,13 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, flash, text, l
     {(overflows || hasClosed) && <div className="ml-auto shrink-0">{tabList}</div>}
     <DropdownMenu modal={false} open={menuSheet !== null} onOpenChange={open => { if (!open) setMenuAt(null); }}>
       <DropdownMenuTrigger asChild><span aria-hidden className="pointer-events-none fixed left-(--tab-menu-x) top-(--tab-menu-y) size-0" style={{ '--tab-menu-x': `${menuAt?.x ?? 0}px`, '--tab-menu-y': `${menuAt?.y ?? 0}px` } as CSSProperties} /></DropdownMenuTrigger>
-      {menuSheet && <DropdownMenuContent align="start" aria-label={text.menuOf(names.get(menuSheet.id)?.full ?? '')} onCloseAutoFocus={event => { event.preventDefault(); tabOf(menuAt && menuAt.entryId !== entryId ? entryId : menuSheet.id)?.focus(); }}>
-        <DropdownMenuItem onSelect={() => { onDuplicate(menuSheet); }}><CopyPlus className="mr-2 size-3.5" aria-hidden />{text.duplicate}</DropdownMenuItem>
+      {menuSheet && <DropdownMenuContent align="start" aria-labelledby={undefined} aria-label={text.menuOf(names.get(menuSheet.id)?.full ?? '')}
+        onCloseAutoFocus={event => { event.preventDefault(); const tab = tabOf(menuSheet.id); tab?.focus(); picked.run(event, tab); }}>
+        <DropdownMenuItem onSelect={() => { picked.queue(() => { onDuplicate(menuSheet); }); }}><CopyPlus className="mr-2 size-3.5" aria-hidden />{text.duplicate}</DropdownMenuItem>
         <DropdownMenuItem disabled={menuIndex === 0} onSelect={() => { onMove(menuSheet.id, menuIndex - 1); }}><ArrowLeft className="mr-2 size-3.5" aria-hidden />{text.moveLeft}</DropdownMenuItem>
         <DropdownMenuItem disabled={menuIndex === sheets.length - 1} onSelect={() => { onMove(menuSheet.id, menuIndex + 1); }}><ArrowRight className="mr-2 size-3.5" aria-hidden />{text.moveRight}</DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => { onClose(menuSheet.id); }}><X className="mr-2 size-3.5" aria-hidden />{text.close}</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => { picked.queue(() => { onClose(menuSheet.id); }); }}><X className="mr-2 size-3.5" aria-hidden />{text.close}</DropdownMenuItem>
       </DropdownMenuContent>}
     </DropdownMenu>
   </div>;

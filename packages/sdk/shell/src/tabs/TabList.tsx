@@ -1,9 +1,10 @@
 import { History, List } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { Button, cn, Popover, PopoverContent, PopoverTrigger, useImeEnterGuard } from '@ap/ui';
 import type { LiveTabs } from './liveTabs';
 import type { TabName } from './tabNames';
 import type { TabsText } from './text';
+import { useRunOnClose } from './useRunOnClose';
 
 /** Every open tab and the last closed ones by their full names, with a search (#4523). Without a strip it holds the closed ones only. */
 export function TabList({ tabs, shownId, names, open, onOpenChange, text, onShow, onReopen }: {
@@ -12,15 +13,17 @@ export function TabList({ tabs, shownId, names, open, onOpenChange, text, onShow
 }) {
   const sheets = tabs.board.sheets.length > 1 ? tabs.board.sheets : [];
   const name = sheets.length > 0 ? text.list(sheets.length) : text.recent;
-  return <Popover open={open} onOpenChange={onOpenChange}>
+  const trigger = useRef<HTMLButtonElement>(null);
+  const picked = useRunOnClose();
+  return <Popover open={open} onOpenChange={next => { if (next) picked.clear(); onOpenChange(next); }}>
     <PopoverTrigger asChild>
       {sheets.length > 0
-        ? <Button type="button" variant="ghost" size="sm" aria-label={name} title={name}><List className="mr-1.5 size-4" aria-hidden />{sheets.length}</Button>
-        : <button type="button" aria-label={name} title={name} className="grid size-8 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover"><History className="size-4" aria-hidden /></button>}
+        ? <Button ref={trigger} type="button" variant="ghost" size="sm" aria-label={name} title={name}><List className="mr-1.5 size-4" aria-hidden />{sheets.length}</Button>
+        : <button ref={trigger} type="button" aria-label={name} title={name} className="grid size-8 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover"><History className="size-4" aria-hidden /></button>}
     </PopoverTrigger>
-    <PopoverContent align="end" side={sheets.length > 0 ? 'bottom' : 'right'} padding="none" className="w-112 max-w-[calc(100vw-1rem)]" aria-label={name}>
+    <PopoverContent align="end" side={sheets.length > 0 ? 'bottom' : 'right'} padding="none" className="w-112 max-w-[calc(100vw-1rem)]" aria-label={name} onCloseAutoFocus={event => { picked.run(event, trigger.current); }}>
       <Rows open={sheets.map(({ id }) => id)} closed={tabs.closed.map(({ sheet }) => sheet.id)} {...{ shownId, names, text }}
-        onPick={(id, isOpen) => { onOpenChange(false); if (isOpen) onShow(id); else onReopen(id); }} />
+        onPick={(id, isOpen) => { picked.queue(() => { if (isOpen) onShow(id); else onReopen(id); }); onOpenChange(false); }} />
     </PopoverContent>
   </Popover>;
 }
