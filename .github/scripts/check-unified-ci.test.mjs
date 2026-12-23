@@ -651,7 +651,7 @@ test('quoted strategy keys still count all ten slots in the busiest staged wave'
 
 // #1951: the Node version lives in .nvmrc only, so a Node upgrade is one edit and no job runs a stale version.
 test('every setup-node step reads .nvmrc', () => {
-  for (const name of ['ci.yml', 'pages.yml', 'css-selectors.yml']) {
+  for (const name of ['ci.yml', 'pages.yml', 'intro-archive.yml', 'css-selectors.yml']) {
     const text = readFileSync(new URL(`../workflows/${name}`, import.meta.url), 'utf8');
     assert.doesNotMatch(text, /node-version:\s/, `${name} hardcodes node-version`);
     assert.doesNotMatch(text, /node\d+\.\d+\.\d+/, `${name} hardcodes a Node version in a cache key`);

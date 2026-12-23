@@ -1,12 +1,12 @@
 name: Pages
 
 # One Pages artifact holds the intro site (root) and the SDK Storybook (`/storybook/`, #2828).
-# The intro site is paused (owner, 2026-11-15) until the owner restructures it. It is one stored file, an asset of the app release it was
-# built from (#4473, `.github/scripts/pages-intro.mjs`): a push to main builds Storybook only and publishes it beside the stored intro
-# that is live now. A manual run publishes the intro of the app release `inputs.ref`: it builds and stores that intro once, then uses the
-# stored file. Everything that can fail runs before `deploy`, so a failed run leaves the public site as it is.
-# Reopen: when the owner resumes the site, restore the `release: types: [published]` trigger, pass its tag as REF to `intro`, and skip
-# `sdk-v*` tags there: a run on such a tag fails the github-pages environment protection (#1139).
+# The intro site is paused (owner, 2026-11-15) until the owner restructures it. `site/published-intro.json` alone decides which intro is
+# public: an archive attached to an app release (#4473). Every run builds Storybook only and publishes it beside that archive; a manual
+# run publishes the same again. Everything that can fail runs before the deploy, so a failed run leaves the public site as it is.
+# A new intro: `intro-archive.yml` makes the archive, and a PR that changes the JSON file publishes it (`site/AGENTS.md`, Publishing).
+# Reopen: when the owner resumes the site, let `intro-archive.yml` also run on `release: types: [published]` for app tags (`v*`, not
+# `sdk-v*`). The deploy stays on main: a run on an `sdk-v*` tag fails the github-pages environment protection (#1139).
 on:
   push:
     branches: [main]
@@ -27,13 +27,9 @@ on:
       - turbo.json
       - pnpm-lock.yaml
       - .github/workflows/pages.yml
-      - .github/scripts/pages-intro.mjs
+      - .github/scripts/pages-site.sh
+      - site/published-intro.json
   workflow_dispatch:
-    inputs:
-      ref:
-        description: '소개 사이트를 게시할 앱 릴리스 태그 (예: v0.36.0). main은 고를 수 없음'
-        required: true
-        type: string
 
 permissions:
   contents: read
@@ -41,9 +37,6 @@ permissions:
 concurrency:
   group: pages
   cancel-in-progress: false
-
-env:
-  SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
 
 jobs:
   storybook:
@@ -63,123 +56,30 @@ jobs:
           name: storybook
           path: tooling/storybook/storybook-static
           retention-days: 1
-  # Which intro this run publishes, and whether it is stored. A push without a stored intro stops here.
-  intro:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      ref: ${{ steps.plan.outputs.ref }}
-      commit: ${{ steps.plan.outputs.commit }}
-      sha: ${{ steps.plan.outputs.sha }}
-      stored: ${{ steps.plan.outputs.stored }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          sparse-checkout: .github/scripts
-      - id: plan
-        env:
-          EVENT: ${{ github.event_name }}
-          REF: ${{ inputs.ref }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node .github/scripts/pages-intro.mjs plan
-  # Manual runs only: a push never gets past `intro` with `stored` false.
-  build:
-    needs: intro
-    if: needs.intro.outputs.stored == 'false'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.intro.outputs.sha }}
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Build demo (mock, sub-path)
-        env:
-          AP_BASE_PATH: /analytics-platform/demo/
-        run: pnpm --filter @ap/platform-web build
-      - name: Capture demo screens
-        run: |
-          pnpm --filter @ap/platform-e2e exec playwright install --with-deps chromium
-          node site/scripts/shots.mjs --demo apps/platform-web/dist --out _shots
-      - name: Assemble site
-        env:
-          REF: ${{ needs.intro.outputs.ref }}
-          COMMIT: ${{ needs.intro.outputs.commit }}
-          SITE_ASSUMPTION: ${{ vars.PAGES_ASSUMPTION }}
-        run: |
-          args=(--out _site --site-base /analytics-platform/ --ref "$REF" --commit "$COMMIT" --demo apps/platform-web/dist --shots _shots)
-          if [ "$SITE_ASSUMPTION" = true ]; then args+=(--assumption); fi
-          node site/scripts/assemble.mjs "${args[@]}"
-      # The checkout above is the old ref; the archive script is the one of this run.
-      - uses: actions/checkout@v7
-        with:
-          path: _ci
-          sparse-checkout: .github/scripts
-      - name: Pack the intro
-        env:
-          REF: ${{ needs.intro.outputs.ref }}
-          COMMIT: ${{ needs.intro.outputs.commit }}
-        run: node _ci/.github/scripts/pages-intro.mjs pack _site intro-site.tar.gz
-      - uses: actions/upload-artifact@v7
-        with:
-          name: intro-site
-          path: intro-site.tar.gz
-          if-no-files-found: error
-          retention-days: 7
-  # The only job that may write to a release. It runs no code of the old ref.
-  store:
-    needs: [intro, build]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          sparse-checkout: .github/scripts
-      - uses: actions/download-artifact@v8
-        with:
-          name: intro-site
-          path: ${{ runner.temp }}/intro
-      - env:
-          REF: ${{ needs.intro.outputs.ref }}
-          COMMIT: ${{ needs.intro.outputs.commit }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node .github/scripts/pages-intro.mjs store "$RUNNER_TEMP/intro/intro-site.tar.gz"
-  # `build` and `store` are skipped when the intro is already stored, so this job and the ones after it name the results they need:
-  # the default condition would skip them after any skipped ancestor.
   site:
-    needs: [storybook, intro, store]
-    if: >-
-      !cancelled() && needs.storybook.result == 'success' && needs.intro.result == 'success' &&
-      (needs.intro.outputs.stored == 'true' || needs.store.result == 'success')
+    needs: storybook
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
       pages: write
-    outputs:
-      expected: ${{ steps.expect.outputs.expected }}
     steps:
       - uses: actions/checkout@v7
-        with:
-          sparse-checkout: .github/scripts
-      - name: Unpack the stored intro
-        env:
-          REF: ${{ needs.intro.outputs.ref }}
-          COMMIT: ${{ needs.intro.outputs.commit }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node .github/scripts/pages-intro.mjs fetch _site
       - uses: actions/download-artifact@v8
         with:
           name: storybook
-          path: _site/storybook
-      - id: expect
-        run: node .github/scripts/pages-intro.mjs expect _site
+          path: ${{ runner.temp }}/storybook
+      - name: Put the published intro and the Storybook together
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          stop() { echo "::error::$1 Nothing was published. What to do: site/AGENTS.md, Publishing."; exit 1; }
+          field() { jq -er ".$1 | strings" site/published-intro.json; }
+          release=$(field release) && asset=$(field asset) && sha256=$(field sha256) || stop "site/published-intro.json needs release, asset and sha256."
+          gh release download "$release" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --output "$RUNNER_TEMP/intro.tar.gz" ||
+            stop "$asset could not be downloaded from release $release."
+          .github/scripts/pages-site.sh "$RUNNER_TEMP/intro.tar.gz" "$sha256" _site "$RUNNER_TEMP/storybook"
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
@@ -187,29 +87,24 @@ jobs:
           include-hidden-files: true
   deploy:
     needs: site
-    if: ${{ !cancelled() && needs.site.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # In this job, because «Re-run failed jobs» can start here: an old run must not put an old site over a newer one.
+      - name: Stop the re-run of an old run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then exit 0; fi
+          stop() { echo "::error::$1 Nothing was published. Start a new run: gh workflow run pages.yml (site/AGENTS.md, Publishing)."; exit 1; }
+          main=$(gh api "repos/$GITHUB_REPOSITORY/commits/heads/main" --jq .sha) || stop "The head of main could not be read."
+          [ "$main" = "$GITHUB_SHA" ] || stop "This is a re-run for $GITHUB_SHA, and main is at $main."
       - id: deployment
         uses: actions/deploy-pages@v5
-  # The next run reads the live intro from the public site, so this run holds the `pages` group until no cache can answer with an old
-  # one. Only a manual run can change the intro; it waits longer than the 600 s cache of Pages. Apart from `deploy`: a re-run only looks.
-  live:
-    needs: [site, deploy]
-    if: ${{ !cancelled() && needs.deploy.result == 'success' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          sparse-checkout: .github/scripts
-      - env:
-          EXPECTED: ${{ needs.site.outputs.expected }}
-          HOLD_SECONDS: ${{ github.event_name == 'workflow_dispatch' && '660' || '0' }}
-        run: node .github/scripts/pages-intro.mjs live
