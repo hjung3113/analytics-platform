@@ -431,7 +431,7 @@ case "$*" in
   printf '%s\\n' "\$img" pgvector/pgvector:pg16 \${STUB_DEPENDENCY_IMAGE:-}; exit "\${STUB_IMAGES_RC:-0}" ;;
 *" config"*) echo '{"services":{"backend":{"environment":{"MENU_DECLARATIONS_FILE":"/m/a.json","DATABASE_PASSWORD":"${SECRET}"}}}}'; exit 0 ;;
 "tag "*) exit 0 ;;
-*" up -d") exit "\${STUB_UP_RC:-0}" ;;
+*" up -d --no-build") exit "\${STUB_UP_RC:-0}" ;;
 *"exec -T backend node -e "*"/health/ready"*) exit "\${STUB_READY_RC:-0}" ;;
 "inspect --format {{.State.ExitCode}}"*) echo 0; exit 0 ;;
 "inspect --format {{.Image}} cid-"*) echo "sha256:c\${4#cid-}"; exit 0 ;;
@@ -607,7 +607,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
       / stop backend$/,
       /pg_dump /,
       /run --rm --no-deps migrate$/,
-      / up -d$/,
+      / up -d --no-build$/,
     ].map((step) => idx(r.calls, step));
     assert.ok(!steps.includes(-1), `${steps}\n${r.log}`);
     assert.deepEqual(
@@ -832,7 +832,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
     const r = go({ STUB_READY_RC: '1' });
     assert.equal(r.code, 1, r.err);
     assert.ok(
-      r.calls.some((c) => / up -d$/.test(c)),
+      r.calls.some((c) => / up -d --no-build$/.test(c)),
       r.log,
     );
     assert.match(r.err, /backend not ready/);
@@ -1837,7 +1837,7 @@ describe('b10b F2 interruption does not release a lock while work may still run 
       'released after the container was confirmed stopped',
     );
     assert.equal(
-      calls(r).findIndex((c) => /up -d$/.test(c) && !/--no-deps/.test(c)),
+      calls(r).findIndex((c) => / up -d/.test(c) && !/--no-deps/.test(c)),
       -1,
       'the stack was not started after an interrupted migration',
     );
@@ -2185,7 +2185,7 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
     const r = pinned('v2');
     assert.equal(r.code, 0, r.err);
     const migrate = r.calls.find((c) => /run --rm --no-deps migrate/.test(c));
-    const up = r.calls.find((c) => / up -d$/.test(c));
+    const up = r.calls.find((c) => / up -d --no-build$/.test(c));
     assert.ok(withPins(migrate), migrate);
     assert.ok(withPins(up), up);
     assert.doesNotMatch(
@@ -2203,6 +2203,18 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
     assert.equal(readFileSync(join(dirname(r.pinFile), r.pre[0]), 'utf8'), OLD_PINS);
     assert.ok(!r.files.some((f) => f.includes('.new-')), 'no temporary pin file is left');
     assert.match(r.err, new RegExp(`${r.pre[0]}`));
+  });
+
+  test('the final start never builds an image, with and without a restore pin file', () => {
+    // `pull_policy: build` on the service would otherwise replace the checked image after the backend was stopped.
+    for (const pins of [true, false]) {
+      const r = pinned('v2', { pins });
+      assert.equal(r.code, 0, r.err);
+      const starts = r.calls.filter((c) => / up /.test(c) && !/--no-deps/.test(c));
+      assert.equal(starts.length, 1, r.log);
+      assert.match(starts[0], / up -d --no-build$/);
+      assert.equal(withPins(starts[0]), pins, starts[0]);
+    }
   });
 
   test('failing migrate: the pin file is unchanged, no copy, no leftover; the rollback names it', () => {

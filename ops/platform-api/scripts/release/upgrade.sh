@@ -24,7 +24,7 @@
 #      (or an interruption) = stop here, printing the safe restart (`start backend`; with `local`, `up -d` would run the new migrate image)
 #   4. only now the checked image ids take the :local tags, then the migrate job runs (drizzle-kit migrate); a non-zero exit leaves
 #      the backend stopped and prints the restore command for the matching backup and the image rollback command
-#   5. docker compose up -d, then /health/ready must return 200; if it does not, the stack stays up on the new images over the
+#   5. docker compose up -d --no-build, then /health/ready must return 200; if it does not, the stack stays up on the new images over the
 #      migrated database and the script prints the `stop backend edge` command to run before any restore
 # A restored installation has docker-compose.restore-<project>.yml (restore.sh) pinning the three images by immutable id.
 # Then steps 4-5 run with a pin file naming the TARGET image ids (never the old pins); on success it replaces the restore
@@ -338,7 +338,8 @@ MIGRATE_MAY_RUN=0
 # 5. Start and check readiness.
 bk_log 'starting the stack'
 STACK_STARTED=1
-bk_dc up -d >/dev/null
+# --no-build: with `pull_policy: build` on the service, Compose would replace the checked image by a new build here.
+bk_dc up -d --no-build >/dev/null
 ready=0
 i=0
 while [ "$i" -lt 60 ]; do

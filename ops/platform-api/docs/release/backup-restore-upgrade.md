@@ -193,17 +193,17 @@ Then run `upgrade.sh` again.
 
 Compose starts the check as a one-off container of the `backend` service (`run --rm --no-deps`), so exported values and an
 override file (`BK_COMPOSE_OVERRIDE`) count as they do at the start. The container has the backend's own environment, volumes,
-user and working directory, because the same image gets exactly these minutes later. It does not join the networks the
-compose files give the backend, only the project's default network: a fixed address of the running backend cannot be used
-twice. This needs Docker Compose 2.24 or later, as `restore.sh` does. The command opens only the bundle and the snapshot and
+user and working directory, because the same image gets exactly these minutes later. It does not use the
+`networks` that the compose files give the backend: a fixed address of the running backend cannot be used twice. This needs
+Docker Compose 2.24 or later, as `restore.sh` does. The command opens only the bundle and the snapshot and
 connects to nothing, and the running backend container is not touched. A `post_start` hook that an operator added to the
 backend service also runs for the check. An installation without a bundle also starts this container once; it passes, even
 when the target image is older than this check.
 
 The check, the `:local` tags and the restore pins all use the image ids read once before the check. Without a restore pin
-file the compose files must start `platform-release-backend:local`, written exactly so. When they name another backend image
-(or the same one as `docker.io/library/…`), the script stops before the stop, because it would start an image that was not
-checked.
+file the compose files must start `platform-release-backend:local`, written exactly so. When they name another backend image,
+the script stops before the stop, because it would start an image that was not checked. It also refuses the same image
+written as `docker.io/library/…`, because the name must be written exactly.
 
 The check does not judge the database, the OIDC discovery, the storage, the upstreams, the credential files the bundle names, the
 identity key or the Scope settings. The new backend can still refuse to start for one of those. "The menu check could not
@@ -249,14 +249,15 @@ The nested backup still records the containers' images, so preloaded `:local` ta
 4. Moves the backend, migrate and web image ids read before the check onto the `:local` tags together and runs the `migrate` job. On a non-zero exit
    the backend **stays stopped** and the script prints the journal inspection command, the `restore.sh` command for the
    matching backup and the image rollback tags (backend, migrate and web).
-5. `up -d`, then waits for `/health/ready` 200. If readiness fails within 120 s, the script prints the rollback block and
+5. `up -d --no-build`, then waits for `/health/ready` 200. The start does not build images, so a `pull_policy: build` in the
+   compose files cannot replace the checked image. If readiness fails within 120 s, the script prints the rollback block and
    stops, but the stack stays **up**: backend and edge run on the new images over the migrated database
    (`restart: unless-stopped`) and may still become ready and take writes. Before starting a restore, stop them:
    `docker compose -p <project> --env-file <env> -f <compose> stop backend edge` (printed with the script's values).
 
 **Restored installation (pin file present).** When `docker-compose.restore-<project>.yml` exists next to the compose file,
 steps 4 and 5 never use the old pins: the script writes a temporary pin file with the immutable ids of the target backend,
-migrate and web images (the pin file's existence and the ids are read once, under the maintenance lock, before anything is stopped) and passes it to the `migrate` job and the final `up -d`. After
+migrate and web images (the pin file's existence and the ids are read once, under the maintenance lock, before anything is stopped) and passes it to the `migrate` job and the final `up -d --no-build`. After
 `/health/ready` is 200 it replaces the restore pin file atomically with those ids and keeps the previous one as
 `docker-compose.restore-<project>.yml.pre-<UTC timestamp>` (printed; to roll the pins back, move it over the pin file together
 with the image rollback). The rename is the commit point. On any failure before it the original pin file is left untouched; on any failure after it (error or signal) the output says the pin file already names the new images and prints `mv -f '<pre>' '<pin>'` for the rollback, to run together with the image rollback. Every failure after the backup prints the same rollback block once (restore command, pin-file state, image rollback tags). Without a
