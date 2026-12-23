@@ -380,8 +380,7 @@ function containReferences(hosts: readonly Element[], painted: ReadonlyMap<Eleme
     text.setStyle({ width: undefined });
     if (text.getBoundingRect().width > room) text.setStyle({ width: Math.max(0, room), overflow: 'truncate', ellipsis: '…' });
     // The engine writes the lines of a text when it is measured.
-    text.getBoundingRect();
-    if (!text.childrenRef?.().some(line => line.style.text?.trim())) text.setStyle({ width: undefined });
+    if (!text.getBoundingRect().width || !text.childrenRef?.().some(line => line.style.text?.trim())) text.setStyle({ width: undefined });
   };
   for (const host of hosts) {
     const text = host.getTextContent();

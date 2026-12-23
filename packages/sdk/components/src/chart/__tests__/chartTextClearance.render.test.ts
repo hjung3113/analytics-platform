@@ -504,10 +504,11 @@ describe('every text clears every other text on its canvas', () => {
     const captions = (option: EChartsCoreOption, size: readonly [number, number]) => ownersOf(option, size).filter(({ role }) => role === 'B' || role === 'R');
     const bands = frame([[100]], { ...plain, ...marks(band(98, 100, 'x', 'Z'), band(91, 93, 'x', 'Guard')) })(340);
     const atLine = frame([[100]], { ...plain, ...marks(line(50, 'x', 'Limit')) })(340);
-    // Cut after its leading space, a caption keeps a width and shows nothing.
+    // Cut after a leading space a caption keeps a width, and cut after a zero-width space it keeps a character; neither shows anything.
     const spacedBands = frame([[100]], { ...plain, ...marks(band(98, 100, 'x', ' W'), band(88, 90, 'x', 'Guard')) })(340);
     const spacedLine = frame([[100]], { ...plain, ...marks(line(50, 'x', ' W')) })(340);
-    for (const [option, size, texts] of [[bands, [340, 170], ['Z', 'Guard']], [atLine, [340, 90], ['Limit']], [spacedBands, [340, 170], [' W', 'Guard']], [spacedLine, [340, 98], [' W']]] as const) {
+    const markedLine = frame([[100]], { ...plain, ...marks(line(50, 'x', '\u200bW')) })(340);
+    for (const [option, size, texts] of [[bands, [340, 170], ['Z', 'Guard']], [atLine, [340, 90], ['Limit']], [spacedBands, [340, 170], [' W', 'Guard']], [spacedLine, [340, 98], [' W']], [markedLine, [340, 94], ['\u200bW']]] as const) {
       expect(captions(option, size)).toEqual(captions(unplaced(option), size));
       expect(captions(option, size).map(({ text }) => text)).toEqual(texts);
     }

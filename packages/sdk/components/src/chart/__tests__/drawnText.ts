@@ -16,7 +16,7 @@ type Engine = { getModel: () => { getComponent: (type: string) => { coordinateSy
 
 /** Every text the chart measured. */
 export const measured: string[] = [];
-export const widthOf = (text: string) => [...text].reduce((sum, letter) => sum + (letter === '·' ? 3 : letter.charCodeAt(0) > 255 ? 12 : 7), 0);
+export const widthOf = (text: string) => [...text].reduce((sum, letter) => sum + (letter === '\u200b' ? 0 : letter === '·' ? 3 : letter.charCodeAt(0) > 255 ? 12 : 7), 0);
 /** One width for the fitting and for the renderer. `setPlatformAPI` cannot be undone, so a file that calls this owns it. */
 export function installTestMeasure() {
   echarts.setPlatformAPI({ measureText: text => ({ width: widthOf(text) }) });
