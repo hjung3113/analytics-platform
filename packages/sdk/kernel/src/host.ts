@@ -3,7 +3,7 @@ export { clearAddressStateCache, retireAddressStateSession } from './context/add
  * Host entry `@ap/kernel/host` (ADR-0076): the full platform value and the shell-only Providers and helpers.
  * Only the shell, the platform components and the app import it (lint gate); menus use `usePlatform()` from `@ap/kernel`; host modules read only their injected `ModuleHost` (ADR-0053).
  */
-export { PaneScreenProvider, PaneQueryDraftProvider, SideScreenProvider, useHostPlatform, useHostPlatformOptional, useOverlayState, useToastList, useLeaveRequest, type HostPlatform, type OverlayState, type PaneScreen } from './platform/platform';
+export { PaneScreenProvider, PaneQueryDraftProvider, SideScreenProvider, useHostPlatform, useHostPlatformOptional, useOverlayState, useToastList, useLeaveRequest, useScreenPlace, type HostPlatform, type OverlayState, type PaneScreen } from './platform/platform';
 export { hierarchyOwner, hierarchyReadOnline, useHierarchyRefreshSubscription } from './platform/hierarchy-refresh';
 export { queryRecoveryEvidence } from './query/recovery-evidence';
 export { hasRequiredContextAlternative, TARGET_CONTEXT_KEYS } from './query/condition-preset';
@@ -15,10 +15,11 @@ export { type PageFocus, type PageNavigation } from './context/pageNavigation';
 export { useArrivalFocus, type ArrivalFocusOptions } from './platform/useArrivalFocus';
 export { useAfterPress } from './platform/useAfterPress';
 export { useScreenIdentity } from './platform/useScreenIdentity';
-export { useMainTab, useTabKey } from './platform/useMainTab';
+export { useMainTab, useMainTabOptional, useTabKey } from './platform/useMainTab';
+export { useCarriedPeriod, useOpenBeside, type OpenBeside } from './platform/useOpenBeside';
 export { registerMainScrollReset } from './platform/main-scroll';
 export { useModuleHost, type ModuleShellPorts } from './registry/module-host';
-export { BOARD_PATH, isImplementedMenu } from './registry/registry';
+export { BOARD_PATH, isImplementedMenu, placeableMenus } from './registry/registry';
 export { hasDotSegment } from './context/location';
 export { drillHistorySummary } from './context/drillValueLabel';
 export { useShareArrival, type ShareArrivalState } from './platform/useShareArrival';

@@ -4,7 +4,7 @@ import { ChevronLeft, Clock3, Star } from 'lucide-react';
 import { emptyGlobal, type NavView, type SpaceId } from '@ap/contracts';
 import { badgeCountText } from '@ap/components';
 import { type MenuEntry, PlatformLink, useI18n, useMessages, useRecentVisits } from '@ap/kernel';
-import { isImplementedMenu, useHostPlatformSelector } from '@ap/kernel/host';
+import { isImplementedMenu, useHostPlatformSelector, useScreenPlace } from '@ap/kernel/host';
 import { navRowVariants, NavCurrentMarker, cn, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
 import { MyMenusSection } from './MyMenusSection';
 import { ScopeSelector } from '../context/ScopeSelector';
@@ -185,10 +185,14 @@ function ScopeControlSlot({ spaceId, menu, children }: { spaceId: SpaceId; menu:
  */
 export function PageScopeChip() {
   const { slots, sidebarSpace, route, registry, canOpen } = useHostPlatformSelector(({ slots, sidebarSpace, route, registry, canOpen }) => ({ slots, sidebarSpace, route, registry, canOpen }), 'shallow');
-  if (route === null || registry.spaceOf(route.menu) === null || sidebarSpace === null || sidebarSpace.scopePresentation === 'hidden') return null;
+  // The sidebar follows the first screen; the screen beside it may be of another space.
+  const beside = useScreenPlace() === 'side';
+  const ownSpace = route && registry.spaceOf(route.menu);
+  const space = beside ? ownSpace : sidebarSpace;
+  if (route === null || ownSpace === null || space === null || space.scopePresentation === 'hidden') return null;
   const chip = <div data-page-scope-chip className="flex min-w-0"><ScopeSelector /></div>;
   if (!canOpen(route.menu.id) || !slots.scopeControl) return chip;
-  return <ShellBoundary key={`chip:${sidebarSpace.id}`} fallback={null}><ScopeControlSlot spaceId={sidebarSpace.id} menu={route.menu}>{Control => Control === null && chip}</ScopeControlSlot></ShellBoundary>;
+  return <ShellBoundary key={`chip:${space.id}`} fallback={null}><ScopeControlSlot spaceId={space.id} menu={route.menu}>{Control => Control === null && chip}</ScopeControlSlot></ShellBoundary>;
 }
 
 function FeatureBlock() {

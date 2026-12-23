@@ -7,7 +7,7 @@ import type { SplitBounds } from './layout';
  * pointer drag (resize only) and true once it ends or for a key press, so a drag is saved once, not per move (#823).
  */
 export function PaneSplitter({ horizontal, label, controls, value, bounds, extent, placement, onChange }: {
-  horizontal?: boolean; label: string; controls: string; value: number; bounds: SplitBounds; extent: number; placement: { left: number; top: number; width: number; height: number };
+  horizontal?: boolean; label: string; controls: string; value: number; bounds: SplitBounds; extent: number; placement: { left: number; top: number; width: number; height: number | string };
   onChange: (values: number[], final: boolean) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
@@ -46,7 +46,7 @@ export function PaneSplitter({ horizontal, label, controls, value, bounds, exten
     if (last !== undefined) latest.current([last, 100 - last], true);
   }, []);
   return <div ref={root} role="separator" tabIndex={0} aria-orientation={horizontal ? 'horizontal' : 'vertical'}
-    aria-label={label} aria-controls={controls} aria-valuenow={value} aria-valuemin={bounds.min} aria-valuemax={bounds.max} style={{ '--split-left': `${placement.left}px`, '--split-top': `${placement.top}px`, '--split-width': `${placement.width}px`, '--split-height': `${placement.height}px` } as CSSProperties}
+    aria-label={label} aria-controls={controls} aria-valuenow={value} aria-valuemin={bounds.min} aria-valuemax={bounds.max} style={{ '--split-left': `${placement.left}px`, '--split-top': `${placement.top}px`, '--split-width': `${placement.width}px`, '--split-height': typeof placement.height === 'number' ? `${placement.height}px` : placement.height } as CSSProperties}
     onKeyDown={event => {
       const delta = horizontal ? (event.key === 'ArrowUp' ? -5 : event.key === 'ArrowDown' ? 5 : 0)
         : (event.key === 'ArrowLeft' ? -5 : event.key === 'ArrowRight' ? 5 : 0);

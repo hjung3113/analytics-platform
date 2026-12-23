@@ -226,6 +226,14 @@ export const SHELL_MESSAGES = {
   errorReportResultLabel: { ko: '오류 신고 결과', en: 'Error report result' },
 
   // Frame
+  sideScreen: { ko: '옆 화면 {menu}', en: 'Side screen {menu}' },
+  sideScreenClose: { ko: '옆 화면 닫기', en: 'Close side screen' },
+  sideScreenResize: { ko: '두 화면 너비 조절', en: 'Resize the two screens' },
+  carriedPeriod: { ko: '선택', en: 'Selected' },
+  carriedPeriodFrom: { ko: '{menu}에서 선택한 구간 {range}', en: 'Range {range} selected in {menu}' },
+  carriedPeriodClear: { ko: '선택 구간 지우기', en: 'Clear the selected range' },
+  sideScreenUnavailable: { ko: '열 수 없는 화면입니다', en: 'This screen cannot be opened' },
+  sideScreenUnavailableBody: { ko: '메뉴가 없어졌거나 옆에 열 수 없는 메뉴입니다. 옆 화면을 닫으세요.', en: 'The menu was removed or cannot be opened beside another. Close the side screen.' },
   detailPanel: { ko: '상세 패널', en: 'Detail panel' },
   toastToneInfo: { ko: '알림', en: 'Notice' },
   toastToneWarning: { ko: '경고', en: 'Warning' },

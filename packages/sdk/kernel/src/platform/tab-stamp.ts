@@ -23,6 +23,21 @@ const isSideScreen = (value: unknown): value is PaneScreen => isRecord(value) &&
   && typeof value.query === 'string' && (value.query === '' || value.query.startsWith('?'))
   && isRecord(value.params) && Object.values(value.params).every(param => typeof param === 'string');
 
+/** The screen without a `carried` that says nothing: a label is not worth losing the screen for. */
+function withReadableCarried(screen: PaneScreen): PaneScreen {
+  if (screen.carried === undefined) return screen;
+  const { carried, ...rest } = screen as Omit<PaneScreen, 'carried'> & { carried: unknown };
+  const before = isRecord(carried) && isRecord(carried.before) ? carried.before : null;
+  const isEnd = (end: unknown): end is string | null => end === null || typeof end === 'string';
+  return isRecord(carried) && typeof carried.menuId === 'string' && before && isEnd(before.from) && isEnd(before.to)
+    ? { ...rest, carried: { menuId: carried.menuId, before: { from: before.from, to: before.to } } } : rest;
+}
+
+const periodOf = (query: string) => { const read = new URLSearchParams(query); return JSON.stringify([read.get('from'), read.get('to')]); };
+/** `next` as a write to `shown`: a carried period stays one until a write changes the period. */
+export const keepCarried = (next: PaneScreen, shown: PaneScreen | null): PaneScreen =>
+  shown?.carried && periodOf(next.query) === periodOf(shown.query) ? { ...next, carried: shown.carried } : next;
+
 /** What the entry says, whoever its owner is; undefined for anything that is not a versioned tab id with an owner and a list of screens. */
 export function readTabStamp(state: unknown): TabStamp | undefined {
   if (!isRecord(state)) return;
@@ -32,7 +47,7 @@ export function readTabStamp(state: unknown): TabStamp | undefined {
   // The copy turns a hole into undefined, which `every` would skip.
   const side: unknown[] = [...field.side];
   if (!side.every(isSideScreen)) return;
-  return { owner: field.owner, tab: field.tab, side, ...(typeof field.step === 'string' && field.step !== '' && { step: field.step }) };
+  return { owner: field.owner, tab: field.tab, side: side.map(withReadableCarried), ...(typeof field.step === 'string' && field.step !== '' && { step: field.step }) };
 }
 
 /** `state` with the stamp set; without a stamp, `state` as given. */
@@ -43,7 +58,7 @@ export function withTabStamp(state: unknown, stamp: TabStamp | undefined): unkno
 
 /** Which menu at which path values, whatever its conditions. */
 export const routeKey = ({ menuId, params }: PaneScreen) => JSON.stringify([menuId, Object.entries(params).sort(([a], [b]) => a.localeCompare(b))]);
-const sideKey = (side: readonly PaneScreen[]) => JSON.stringify(side.map(screen => [routeKey(screen), screen.query]));
+const sideKey = (side: readonly PaneScreen[]) => JSON.stringify(side.map(screen => [routeKey(screen), screen.query, screen.carried]));
 /** The screen drawn beside the first one. A stamp holds a list; one is drawn (#4523). */
 export const besideOf = (stamp: TabStamp | undefined): PaneScreen | null => stamp?.side[0] ?? null;
 export const sameSide = (a: readonly PaneScreen[], b: readonly PaneScreen[]) => sideKey(a) === sideKey(b);

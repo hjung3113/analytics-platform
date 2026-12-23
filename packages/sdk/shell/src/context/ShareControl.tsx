@@ -3,7 +3,7 @@ import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, u
 import { createPortal } from 'react-dom';
 import { SHARE_SNAPSHOT_ID_PATTERN, type ShareSnapshotIssued } from '@ap/contracts';
 import { useI18n } from '@ap/kernel';
-import { useHoldsPanels, useHostPlatformSelector } from '@ap/kernel/host';
+import { useHoldsPanels, useHostPlatformSelector, useScreenPlace } from '@ap/kernel/host';
 import { useCopyLink } from '@ap/components';
 import { Button, copyText, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Popover, PopoverAnchor, PopoverContent, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
 import { useLatestRef } from '../latestRef';
@@ -126,7 +126,9 @@ export function ShareControlSession({ children }: { children: ReactNode }) {
   };
   const { lang } = useI18n();
   const text = TEXT[lang];
-  const inPane = screenMode === 'pane';
+  const place = useScreenPlace();
+  // A board pane shares «the selected pane»; the screen beside the first one is a screen of its own and says what any screen says.
+  const inPane = place === 'pane';
   const conditionsHelp = inPane ? text.paneConditionsHelp : text.conditionsHelp;
   const conditionsDone = inPane ? text.paneConditionsDone : text.conditionsDone;
   const address = screenMode === 'main' && addressStateMode && route && ensureAddressStored && url.includes('?') ? { source: url, ensureStored: ensureAddressStored } : null;

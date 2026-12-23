@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
 import { clientCorrelationId, type ActionResponse, type ApiResponse, type MenuView, type SavedView, type SavedViewSupport } from '@ap/contracts';
 import { createPageNavigation } from '../context/pageNavigation';
-import { AppContext, type ScreenSource } from '../platform/contexts';
+import { AppContext, MainTabContext, type ScreenSource } from '../platform/contexts';
 import { PlatformSubscriptionSource, useMainBound, usePanePresent } from '../platform/subscriptions';
 import { createNavigationGuard } from '../platform/navigationGuard';
 import { createSessionDraftStore } from '../platform/sessionDraft';
@@ -154,7 +154,8 @@ function PreviewScreen({ view, href, readOnly = false, children }: SavedViewPrev
       {children}
     </fieldset>
   </PreviewInteractions.Provider></PreferenceContext.Provider> : children;
-  return <AppContext.Provider value={preview}>
+  // A preview has no first screen of its own to open another beside.
+  return <AppContext.Provider value={preview}><MainTabContext.Provider value={null}>
     <PlatformSubscriptionSource mode={inPane ? 'pane' : 'main'} source={subscription} repeatedKeys={inPane ? screen.route?.menu.repeatedPageKeys : undefined}>{content}</PlatformSubscriptionSource>
-  </AppContext.Provider>;
+  </MainTabContext.Provider></AppContext.Provider>;
 }

@@ -7,7 +7,7 @@ import { formatQuerySummary, summaryPreset } from '../filters/querySummary';
 import { QueryBarExtensionContext, usePublishQueryBarExtension, type QueryBarExtension } from '../filters/QueryBarExtension';
 import { QueryBarStatusContext, type ContextEditorFocus, useQueryBarStatus, type QueryBarStatus } from '../filters/QueryBarStatus';
 import { OutcomeBanners, OutcomeScope } from '../filters/OutcomeScope';
-import { focusQueryRowFallback, WorkspacePageFilterSummaryContext, WorkspaceQueryBarContext } from './WorkspaceQueryBar';
+import { focusQueryRowFallback, PageLineHeadContext, WorkspacePageFilterSummaryContext, WorkspaceQueryBarContext } from './WorkspaceQueryBar';
 import { isInlineEditor, usePageExtension, type PageExtensionSurface } from './usePageExtension';
 import { PageFilterExpandedContext } from '../filters/pageFilterPresentation';
 import { createPortal } from 'react-dom';
@@ -17,7 +17,7 @@ import { ChevronRight, Info, Loader2, MapPinOff, MoreHorizontal, RotateCw, Serve
 import { createContext, isValidElement, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { errorGuidance, formatSummaryTime, type MenuEntry, PlatformLink, type QueryStatus, useConditionPreset, useI18n, useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { type HostPlatform, useAfterPress, useArrivalFocus, useHostPlatformSelector, useScreenIdentity } from '@ap/kernel/host';
+import { type HostPlatform, useAfterPress, useArrivalFocus, useHostPlatformSelector, useScreenIdentity, useScreenPlace } from '@ap/kernel/host';
 import { Alert, AlertDescription, Button, cn, DetailPanelFullscreenContext, PermissionBlockedPanel, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, TransientOverlayScope } from '@ap/ui';
 import { AccessRequestEntry, accessRequestBody, useScopeAccessRequest } from '../state/AccessRequestEntry';
 import { ReturnLink, ReturnRowShown, useReturnNavigation } from './DrillLayout';
@@ -55,7 +55,11 @@ function HeaderOverflowGroup({ title, children }: { title: ReactNode; children: 
   </>;
 }
 
-function HeaderOverflow({ actions }: { actions: ReactNode }) {
+/** A press or focus move into a layer that a control of this menu opened. */
+const inOpenedLayer = (target: EventTarget | null) => target instanceof Element && target.closest('[data-radix-popper-content-wrapper], [role="dialog"]') !== null;
+
+/** `tools`: controls that open layers of their own (the workspace's), so using them leaves this menu open. */
+function HeaderOverflow({ actions, tools }: { actions: ReactNode; tools?: ReactNode }) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const label = m('chartMore');
   const group = m('pageOtherActions');
@@ -88,6 +92,7 @@ function HeaderOverflow({ actions }: { actions: ReactNode }) {
         <Button ref={trigger} type="button" variant="ghost" size="icon-sm" aria-label={label} title={label}><MoreHorizontal className="size-3.5" aria-hidden /></Button>
       </PopoverTrigger>
       <PopoverContent ref={content} align="end" role="group" aria-label={group} className="min-w-56" padding="compact"
+        onInteractOutside={event => { if (tools && inOpenedLayer(event.target)) event.preventDefault(); }}
         onOpenAutoFocus={event => {
           // Radix's default autofocus skips anchors; secondary actions can be links.
           const focusable = Array.from(content.current?.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea, [tabindex]') ?? [])
@@ -102,7 +107,8 @@ function HeaderOverflow({ actions }: { actions: ReactNode }) {
           // A destination page owns focus after navigation (06 §26).
           if ((location.read()?.split('?')[0] ?? null) !== openingPath.current) event.preventDefault();
         }}>
-        <div className="grid gap-2 p-1" onClick={() => setOpen(false)}>{actions}</div>
+        {tools && <div className="flex flex-col items-start gap-2 p-1">{tools}</div>}
+        {actions && <div className="grid gap-2 p-1" onClick={() => setOpen(false)}>{actions}</div>}
       </PopoverContent>
     </Popover>
     {dialog?.(control)}
@@ -170,6 +176,10 @@ export function PlatformPage(props: PlatformPageProps) {
 export const PlatformPageBodyBoundary = createContext<((body: ReactNode) => ReactNode) | null>(null);
 /** Host control drawn first in a main screen's title row, before the breadcrumb: the shell's analytics Scope chip (#2727). A pane has no title row. */
 export const PlatformPageTitleLead = createContext<ReactNode>(null);
+/** Host decision while two screens stand side by side: a page with a conditions line puts its name, Scope and menus on that line and drops the title row. */
+export const PlatformPageOneLineHead = createContext(false);
+/** Whether the page did so. The shell's query bar then sticks to the top of the screen, not under a title row. */
+export const PlatformPageHeadInLine = createContext(false);
 
 const emptyCrumbs: NonNullable<PlatformPageProps['crumbs']> = [];
 
@@ -197,7 +207,10 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const [heldStatusHost, setHeldStatusHost] = useState<HTMLDivElement | null>(null);
   const conditionPreset = useConditionPreset();
   // A board pane draws content only: the board owns the pane head and the Context bar, and no arrival focus moves here (ADR-0049).
-  const inPane = screenMode === 'pane';
+  // The screen beside the first one draws its own head and conditions; what belongs to the app's one main screen stays off in both.
+  const place = useScreenPlace();
+  const inPane = place === 'pane';
+  const isMain = place === 'main';
   usePublishQueryBarExtension(queryBarExtension);
   // The query bar inside this page reports what it shows; a board pane's bar lives in another tree and arrives through the shared store.
   const [barStatus, setBarStatus] = useState<QueryBarStatus | null>(null);
@@ -335,7 +348,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   // A palette selection remains pending until Dialog's close autofocus completes; the hook reads it again then.
   const handleArrival: Parameters<typeof useArrivalFocus>[0] = request => {
     // A pane takes no automatic arrival focus; its explicit drill/return requests still land inside the pane.
-    if (inPane && request === 'page') return;
+    if (!isMain && request === 'page') return;
     const currentStep = request === 'drill' && root.current ? drillDestinationOf(root.current) : null;
     const registered = request === 'drill' ? null : arrivalTarget?.();
     const target = currentStep ?? (registered?.isConnected ? registered : null) ?? heading.current;
@@ -352,10 +365,10 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   });
   const { menu, params } = requirePageRoute(route);
   // `분석 보드에 열기…` (docs/16 §6): the app's slot item, only on the main screen of a menu that declares board support and the user can open.
-  const boardEntry = !inPane && menu.features.board === true && canOpen(menu.id) ? slots.boardEntry : null;
+  const boardEntry = isMain && menu.features.board === true && canOpen(menu.id) ? slots.boardEntry : null;
   // Items the app adds to every analysis screen's `⋯` (#1424): the same main-screen gate as the board entry; the page keys are the ones this menu declares.
   const analysisSlot = slots.analysisActions;
-  const AnalysisActions = !inPane && (analysisSlot?.pageTypes ?? ['analysis']).includes(menu.pageType) && (analysisSlot?.appliesTo?.(menu.id) ?? true) ? analysisSlot?.Actions : undefined;
+  const AnalysisActions = isMain && (analysisSlot?.pageTypes ?? ['analysis']).includes(menu.pageType) && (analysisSlot?.appliesTo?.(menu.id) ?? true) ? analysisSlot?.Actions : undefined;
   const analysisPage = useHostPlatformSelector(({ pageParams }) => Object.fromEntries(
     (AnalysisActions ? menu.pageKeys : Object.values(menu.subjectPageKeys ?? {})).flatMap(key => {
       const values = pageParams(key);
@@ -366,7 +379,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const analysisSubject = Object.fromEntries(Object.entries(menu.subjectPageKeys ?? {}).flatMap(([kind, key]) => { const value = analysisPage[key]; return typeof value === 'string' ? [[kind, value]] : []; }));
   const analysisActions = AnalysisActions ? <AnalysisActions menuId={menu.id} global={global} page={analysisPage} {...(Object.keys(analysisSubject).length ? { subject: analysisSubject } : {})} /> : null;
   // Match analysisActions: header additions are main-screen only; pane headers belong to their host.
-  const groups = useHostPlatformSelector(({ objectLinks }) => inPane ? [] : Object.entries(menu.subjectLinks ?? {}).flatMap(([kind, source]) => {
+  const groups = useHostPlatformSelector(({ objectLinks }) => !isMain ? [] : Object.entries(menu.subjectLinks ?? {}).flatMap(([kind, source]) => {
     const id = source === true ? analysisSubject[kind] : params[source.param];
     if (!id) return [];
     const links = objectLinks({ kind, id }, { returnTo: true });
@@ -482,10 +495,34 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     line: { ...queryRow.line, active: true, extension: livePageEditor ? queryRow.line.extension : null,
       notes: livePageEditor ? queryRow.line.notes : [], summary: livePageEditor ? queryRow.line.summary : [] },
   }), [queryRow, livePinTarget, livePageEditor]);
+  // The line is mounted exactly while its toolbar slot is.
+  const oneLine = useContext(PlatformPageOneLineHead) && !inPane;
+  const headInLine = oneLine && toolbarTarget !== null;
+  const Heading = place === 'side' ? 'h2' : 'h1';
+  const headingNode = <TooltipProvider><Tooltip open={headingTooltipOpen} onOpenChange={open => {
+    if (!open || !programmaticHeadingFocus.current) setHeadingTooltipOpen(open);
+  }}><TooltipTrigger asChild>
+    <Heading ref={heading} tabIndex={0} title={typeof titleResolved === 'string' ? titleResolved : undefined} className={cn('truncate text-text-primary', headInLine ? 't-card-title max-w-40 shrink-0' : ['t-section-title min-w-28 shrink', headerYield.stages && 'max-w-0'])}>{titleResolved}</Heading>
+  </TooltipTrigger><TooltipContent portal>{titleResolved}</TooltipContent></Tooltip></TooltipProvider>;
+  // The line has no room for a button with a text, so there the page's own action leads the `⋯`.
+  const primaryInMenu = headInLine ? primaryAction : null;
+  const hasPageActions = Boolean(primaryInMenu || headerActions || boardEntry || analysisActions || objectGroups.length > 0);
+  const headActions = (tools?: ReactNode) => <>
+    {!gate && !headInLine && <HeaderTrustYieldContext.Provider value={headerYield.stages ?? []}>{dataTrustSummary}</HeaderTrustYieldContext.Provider>}
+    {!gate && (hasPageActions || tools) && <HeaderOverflow tools={tools} actions={hasPageActions && <>{primaryInMenu}{headerActions}{boardEntry}{analysisActions}{objectGroups}</>} />}
+    {!gate && !headInLine && primaryAction}
+    {/* The host draws the side screen's close button over this corner. */}
+    {place === 'side' && <span aria-hidden className="w-7 shrink-0" />}
+  </>;
+  const lineHead = !oneLine ? null : {
+    lead: headInLine && <>{headingNode}{titleLead !== null && <div data-title-lead className="flex min-w-20 max-w-36 items-center empty:hidden">{titleLead}</div>}</>,
+    // On the line only what the person works with stays: the Trust summary goes into `⋯` with the tools.
+    tail: (tools: ReactNode) => headInLine && headActions(<>{!gate && dataTrustSummary}{tools}</>),
+  };
   const liveBar = liveCandidate ? <WorkspaceQueryBarContext.Provider value={liveRow}>{slots.contextBar}</WorkspaceQueryBarContext.Provider> : slots.contextBar;
-  return <WorkspaceQueryBarContext.Provider value={workspaceCandidate ? queryRow : null}><PageDensityProvider value={density}><QueryBarExtensionContext.Provider value={queryBarExtension}><QueryBarStatusContext.Provider value={localBarStatus}><PageFlowContext.Provider value={layout === 'fill' ? registerFlow : null}><PageBoundContext.Provider value={layout === 'fill' ? registerBound : null}><ReturnRowShown.Provider value={showReturn}><div ref={root} data-platform-page data-page-layout={layout === 'fill' ? 'fill' : undefined} className={fixedFill ? 'flex h-full min-h-0 flex-col' : 'flex min-h-full flex-col'}>
-    {!inPane && <div ref={stickyHeader} data-page-sticky-header data-canvas-band className="sticky top-0 z-20 shrink-0 border-b border-border-chrome bg-surface-band">
-      <header ref={pageHeader} onFocus={event => {
+  return <PlatformPageHeadInLine.Provider value={headInLine}><PageLineHeadContext.Provider value={lineHead}><WorkspaceQueryBarContext.Provider value={workspaceCandidate ? queryRow : null}><PageDensityProvider value={density}><QueryBarExtensionContext.Provider value={queryBarExtension}><QueryBarStatusContext.Provider value={localBarStatus}><PageFlowContext.Provider value={layout === 'fill' ? registerFlow : null}><PageBoundContext.Provider value={layout === 'fill' ? registerBound : null}><ReturnRowShown.Provider value={showReturn}><div ref={root} data-platform-page data-page-layout={layout === 'fill' ? 'fill' : undefined} className={fixedFill ? 'flex h-full min-h-0 flex-col' : 'flex min-h-full flex-col'}>
+    {!inPane && <div ref={stickyHeader} data-page-sticky-header data-canvas-band className={cn('sticky top-0 z-20 shrink-0 border-b border-border-chrome bg-surface-band', headInLine && !shareArrival && menu.query?.mode === 'apply' && 'hidden')}>
+      {!headInLine && <header ref={pageHeader} onFocus={event => {
         const header = event.currentTarget;
         // Popover portals bubble through React but are outside this scroll container.
         if (!header.contains(event.target) || header.scrollWidth <= header.clientWidth) return;
@@ -513,11 +550,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
               <ChevronRight className="size-3 shrink-0" aria-hidden />
             </span>)}
           </nav>}
-          <TooltipProvider><Tooltip open={headingTooltipOpen} onOpenChange={open => {
-            if (!open || !programmaticHeadingFocus.current) setHeadingTooltipOpen(open);
-          }}><TooltipTrigger asChild>
-            <h1 ref={heading} tabIndex={0} title={typeof titleResolved === 'string' ? titleResolved : undefined} className={cn('min-w-28 shrink truncate t-section-title text-text-primary', headerYield.stages && 'max-w-0')}>{titleResolved}</h1>
-          </TooltipTrigger><TooltipContent portal>{titleResolved}</TooltipContent></Tooltip></TooltipProvider>
+          {headingNode}
           {favoriteTarget && <button ref={watchFavoriteButton} type="button" onClick={() => toggleFavorite(favoriteTarget.id)} aria-pressed={isFavorite}
             aria-label={favoriteName} title={`${favoriteName}. ${m('screenFavoriteScope')}`}
             className="grid size-6 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover hover:text-accent-warn">
@@ -532,11 +565,9 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
           </TooltipTrigger><TooltipContent portal className="max-w-72 wrap-anywhere">{descriptionResolved}</TooltipContent></Tooltip></TooltipProvider>}
         </div>
         <div className="flex shrink-0 flex-nowrap items-center gap-2 whitespace-nowrap">
-          {!gate && <HeaderTrustYieldContext.Provider value={headerYield.stages ?? []}>{dataTrustSummary}</HeaderTrustYieldContext.Provider>}
-          {!gate && (headerActions || boardEntry || analysisActions || objectGroups.length > 0) && <HeaderOverflow actions={<>{headerActions}{boardEntry}{analysisActions}{objectGroups}</>} />}
-          {!gate && primaryAction}
+          {headActions()}
         </div>
-      </header>
+      </header>}
       {shareArrival && <div className="px-4 py-2">
         <Alert role="status">
           <Info className="size-4 shrink-0 text-accent-primary" aria-hidden />
@@ -578,7 +609,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
       : wrapBody ? wrapBody(content) : content}</div>
     </div>
     </PageHeldStatusContext.Provider>
-  </div><PageArrivalFocus onArrival={handleArrival} /></ReturnRowShown.Provider></PageBoundContext.Provider></PageFlowContext.Provider></QueryBarStatusContext.Provider></QueryBarExtensionContext.Provider></PageDensityProvider></WorkspaceQueryBarContext.Provider>;
+  </div><PageArrivalFocus onArrival={handleArrival} /></ReturnRowShown.Provider></PageBoundContext.Provider></PageFlowContext.Provider></QueryBarStatusContext.Provider></QueryBarExtensionContext.Provider></PageDensityProvider></WorkspaceQueryBarContext.Provider></PageLineHeadContext.Provider></PlatformPageHeadInLine.Provider>;
 }
 
 /** h1 `min-w-28`, the same 7rem the left group's minimum counts. */

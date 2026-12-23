@@ -1,12 +1,11 @@
 import { memo, useContext } from 'react';
 import { CircleHelp, House, LayoutGrid, Languages, LogOut, MessageSquarePlus, Search } from 'lucide-react';
 import { type MenuEntry, useI18n, useMessages } from '@ap/kernel';
-import { isImplementedMenu, useHostPlatformSelector, useReadHostPlatform } from '@ap/kernel/host';
+import { isImplementedMenu, placeableMenus, useHostPlatformSelector, useReadHostPlatform } from '@ap/kernel/host';
 import { cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger, shortcutLabel, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
 import { MotionPreferenceMenu } from './MotionPreference';
 import { SystemSwitcher } from './SystemSwitcher';
 import { undeclaredOnlySections, UndeclaredBoundary } from './undeclared';
-import { placeableMenus } from '../board/boardMenus';
 import { useBoardPresentation } from '../board/boardPresentation';
 import { boardText } from '../board/text';
 import { SHELL_MESSAGES } from '../messages';

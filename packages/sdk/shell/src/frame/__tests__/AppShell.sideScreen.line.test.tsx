@@ -1,0 +1,175 @@
+import { act, cleanup, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { House } from 'lucide-react';
+import { useEffect, type ComponentType } from 'react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { contextCapabilities, groupId, spaceId } from '@ap/contracts';
+import { PanelAddMenu, PanelWorkspace, PlatformPage } from '@ap/components';
+import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
+import { useMainTab, useOpenBeside } from '@ap/kernel/host';
+import { memoryStorage, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
+import { AppShell } from '../AppShell';
+import { GlobalContextBar } from '../../context/GlobalContextBar';
+import { RouteOutlet } from '../../routing/RouteOutlet';
+
+const mounted = vi.fn();
+let beside: ReturnType<typeof useOpenBeside>;
+function Body({ name }: { name: string }) {
+  const here = useOpenBeside();
+  useEffect(() => { mounted(name); if (here) beside = here; }, [name, here]);
+  return <PanelWorkspace persistKey={name} initialPreset="default" label={{ ko: '작업 영역', en: 'Workspace' }} initialMode="fit"
+    toolbarActions={<PanelAddMenu items={[{ id: 'extra', title: { ko: '추가 지표', en: 'Extra metric' } }]} onAdd={() => {}} />}
+    presets={[{ id: 'default', label: { ko: '기본', en: 'Default' }, layout: { type: 'group', panels: ['chart'] } }]}
+    panels={[{ id: 'chart', primary: true, title: { ko: '차트', en: 'Chart' }, render: () => <p>{`${name} chart`}</p> }]} />;
+}
+const flowPage = () => <PlatformPage primaryAction={<button type="button">바로 가기</button>}><p>plain chart</p></PlatformPage>;
+const actionPage = () => <PlatformPage layout="fill" primaryAction={<button type="button">바로 가기</button>}><Body name="action" /></PlatformPage>;
+const page = (name: string) => () => <PlatformPage layout="fill"><Body key={name} name={name} /></PlatformPage>;
+const entry = (id: string, mode: 'apply' | 'live', space = 'g', extra: object = {}) => ({
+  id, path: `/mars/${id}`, group: groupId(space), label: { ko: `메뉴 ${id}`, en: id }, description: { ko: '', en: '' }, icon: House,
+  component: page(id) as unknown as React.LazyExoticComponent<ComponentType<{ params: Record<string, string> }>>,
+  permission: 'platform:view' as const, requiresScope: false, context: contextCapabilities({ time: 'apply' }), pageType: 'analysis' as const, query: { mode },
+  features: { export: false, savedView: false, annotate: false, compare: false, board: true }, pageKeys: [], ...extra,
+});
+const registry = createRegistry({
+  spaces: [testSpace({ homeMenuId: 'first' }), testSpace({ id: spaceId('other'), homeMenuId: 'abroad', scopePresentation: 'hidden' })],
+  groups: [{ id: groupId('g'), label: { ko: '그룹', en: 'G' }, icon: House, space: spaceId('mars') }, { id: groupId('o'), label: { ko: '다른 그룹', en: 'O' }, icon: House, space: spaceId('other') }],
+  menus: [entry('first', 'apply', 'g', { primary: true }), entry('live', 'live'), entry('apply', 'apply'), entry('action', 'live', 'g', { component: actionPage }), entry('plain', 'apply', 'g', { component: flowPage }), entry('abroad', 'live', 'o', { primary: true })],
+});
+const session = testSession(['platform:view'], { scopes: [{ id: 'S1', label: '가 라인', grantedRooms: 1, totalRooms: 1 }] });
+const adapter = testAdapter({ session: () => session, validateScope: async () => ({ status: 'valid', grantedRooms: ['A'] }) });
+const address = '/mars/first?v=1&from=2026-09-20T00%3A00%3A00&to=2026-09-27T00%3A00%3A00&scopeId=S1';
+const range = { from: '2026-09-24T07:00:00', to: '2026-09-24T22:00:00' };
+
+let tab: ReturnType<typeof useMainTab>;
+let areaWidth: number;
+function Tab() { tab = useMainTab(); return null; }
+const main = () => document.getElementById('platform-main')!;
+const side = () => screen.getByRole('region', { name: /^옆 화면/ });
+const line = (card: HTMLElement) => card.querySelector<HTMLElement>('[data-workspace-query-row]')!;
+const chart = (card: HTMLElement, name: string) => within(card).findByText(`${name} chart`);
+const mount = async () => {
+  render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} mainTabs slots={{ contextBar: <GlobalContextBar /> }}>
+    <Tab /><AppShell><RouteOutlet /></AppShell></PlatformProvider></I18nProvider>);
+  return await chart(main(), 'first');
+};
+const open = async (menuId: string) => { await act(async () => { beside!.open(menuId, range); }); await chart(side(), menuId); };
+
+beforeEach(() => {
+  areaWidth = 1380;
+  mounted.mockClear();
+  Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() });
+  vi.stubGlobal('localStorage', memoryStorage()); vi.stubGlobal('sessionStorage', memoryStorage());
+  vi.stubGlobal('innerWidth', 1440);
+  const box = (width: number, height = 600) => ({ width, height, x: 0, y: 0, top: 0, left: 0, right: width, bottom: height, toJSON() {} });
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: ResizeObserverCallback) {}
+    observe(target: Element) {
+      this.callback([{ target, contentRect: box(target.hasAttribute('data-board-window-area') ? areaWidth : 600) } as ResizeObserverEntry], this as unknown as ResizeObserver);
+    }
+    unobserve() {}
+    disconnect() {}
+  });
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.hasAttribute('data-board-window-area')) return box(areaWidth);
+    if (this.hasAttribute('data-context-chip-lane')) return box(400, 32);
+    if (this.parentElement?.hasAttribute('data-context-chip-measure')) return box(this.textContent?.startsWith('+') ? 30 : 100, 32);
+    return box(0, 32);
+  });
+  window.history.replaceState(null, '', address);
+});
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
+
+it('puts each page’s name, Scope and menu on its conditions line while two are shown, without mounting the first page again', async () => {
+  const work = await mount();
+  expect([within(main()).getByRole('heading', { level: 1 }).closest('header') !== null, line(main()).querySelector('h1')]).toEqual([true, null]);
+  await open('live');
+  expect(within(line(main())).getByRole('heading', { level: 1 })).toHaveTextContent('메뉴 first');
+  expect(within(line(side())).getByRole('heading', { level: 2 })).toHaveTextContent('메뉴 live');
+  for (const card of [main(), side()]) {
+    expect(card.querySelector('header')).toBeNull();
+    expect(within(line(card)).getByRole('button', { name: /가 라인/ })).toBeTruthy();
+  }
+  act(() => { tab.setSide(null); });
+  expect(within(main()).getByRole('heading', { level: 1 }).closest('header')).not.toBeNull();
+  expect([main().contains(work), mounted.mock.calls.flat()]).toEqual([true, ['first', 'live']]);
+});
+
+it('keeps the workspace tools in the page menu, which stays open while a layer of theirs is used', async () => {
+  await mount();
+  await open('apply');
+  const user = userEvent.setup();
+  const add = /패널 추가/;
+  expect(within(line(side())).queryByRole('button', { name: add })).toBeNull();
+  const more = within(line(side())).getAllByRole('button', { name: '더보기' }).at(-1)!;
+  await user.click(more);
+  await user.click(screen.getByRole('button', { name: add }));
+  expect(await screen.findByText('추가 지표')).toBeTruthy();
+  expect(more).toHaveAttribute('aria-expanded', 'true');
+});
+
+it.each(['live', 'apply'])('labels the range a %s page was opened with, and clearing it restores the period and keeps focus on the line', async menuId => {
+  await mount();
+  await open(menuId);
+  const chip = within(side()).getByRole('button', { name: '선택 09-24 07:00~22:00' });
+  expect(chip).toHaveAttribute('title', '메뉴 first에서 선택한 구간 2026-09-24 07:00~22:00');
+  expect(within(main()).queryByRole('button', { name: '선택 구간 지우기' })).toBeNull();
+  const user = userEvent.setup();
+  await user.click(within(side()).getByRole('button', { name: '선택 구간 지우기' }));
+  const period = within(side()).getByRole('button', { name: '기간 2026-09-20 → 2026-09-26 (7일)' });
+  expect(period).toHaveFocus();
+  expect([window.location.pathname + window.location.search, within(side()).queryByRole('button', { name: '선택 구간 지우기' })]).toEqual([address, null]);
+});
+
+it('labels the range on a page whose conditions are one text too, and clearing it returns focus to the conditions', async () => {
+  await mount();
+  await open('plain');
+  expect(line(side())?.querySelector('h2') ?? null).toBeNull();
+  const clear = within(side()).getByRole('button', { name: '선택 구간 지우기' });
+  expect(clear.parentElement).toHaveTextContent('선택 09-24 07:00~22:00');
+  expect(clear.parentElement).toHaveAttribute('title', '메뉴 first에서 선택한 구간 2026-09-24 07:00~22:00');
+  await userEvent.setup().click(clear);
+  expect(within(side()).queryByRole('button', { name: '선택 구간 지우기' })).toBeNull();
+  expect(within(side()).getByRole('button', { name: '조회 조건 펼치기' })).toHaveFocus();
+});
+
+it('puts the page’s own action first in the page menu, where the line has no room for it', async () => {
+  await mount();
+  await open('action');
+  expect(within(side()).queryByRole('button', { name: '바로 가기' })).toBeNull();
+  await userEvent.setup().click(within(line(side())).getAllByRole('button', { name: '더보기' }).at(-1)!);
+  expect(screen.getByRole('button', { name: '바로 가기' })).toBeTruthy();
+});
+
+it.each(['live', 'apply'])('copies the address of the %s screen beside from its own page menu, not that of the first screen', async menuId => {
+  const writeText = vi.fn(async (_text: string) => {});
+  Object.defineProperty(window, 'isSecureContext', { configurable: true, value: true });
+  await mount();
+  await open(menuId);
+  const user = userEvent.setup();
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  await user.click(within(line(side())).getAllByRole('button', { name: '더보기' }).at(-1)!);
+  await user.click(screen.getByRole('button', { name: '조회 조건 동작' }));
+  await user.click(menuId === 'apply' ? await screen.findByRole('menuitem', { name: /^현재 조건 공유/ }) : await screen.findByRole('button', { name: '현재 조건 공유' }));
+  const copied = new URL(writeText.mock.calls[0]![0]);
+  expect([copied.pathname, copied.searchParams.get('from'), copied.searchParams.get('to')]).toEqual([`/mars/${menuId}`, range.from, range.to]);
+  expect(await screen.findByText(/^현재 적용된 조건의 링크를 복사했습니다/)).toBeTruthy();
+});
+
+it('draws the Scope chip by the space of the menu beside, not by that of the first screen', async () => {
+  await mount();
+  await open('abroad');
+  expect([line(main()), line(side())].map(row => row.querySelector('[data-page-scope-chip]') !== null)).toEqual([true, false]);
+});
+
+it('stacks the two screens without a splitter where a half would be too narrow', async () => {
+  await mount();
+  await open('live');
+  expect(screen.getByRole('separator', { name: '두 화면 너비 조절' })).toBeTruthy();
+  cleanup();
+  areaWidth = 700;
+  window.history.replaceState(null, '', address);
+  await mount();
+  await open('live');
+  expect([screen.queryByRole('separator', { name: '두 화면 너비 조절' }), main().parentElement!.classList.contains('flex-col')]).toEqual([null, true]);
+});

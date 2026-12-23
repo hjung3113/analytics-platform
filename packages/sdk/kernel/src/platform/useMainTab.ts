@@ -4,6 +4,7 @@ import type { PaneScreen } from './PaneProviders';
 
 const noSubscribe = () => () => {};
 const noTab = () => '';
+const noSide = () => null;
 export type { SideWriteOptions };
 
 /**
@@ -25,12 +26,18 @@ export function useTabKey(): string {
  * tab, it writes nothing.
  */
 export function useMainTab() {
+  const tab = useMainTabOptional();
+  if (!tab) throw new Error('useMainTab needs a PlatformProvider with mainTabs');
+  return tab;
+}
+
+/** `useMainTab` for a shell part that also runs in a host without `mainTabs`: null there. */
+export function useMainTabOptional() {
   const tabs = useContext(MainTabContext);
-  if (!tabs) throw new Error('useMainTab needs a PlatformProvider with mainTabs');
-  const { writeSide } = tabs;
-  const side = useSyncExternalStore(tabs.subscribe, tabs.side);
+  const writeSide = tabs?.writeSide;
   const screenKey = useTabKey();
-  const setSide = useCallback((screen: PaneScreen | null, { replace, onWritten }: SideWriteOptions = {}) => writeSide(screenKey, screen, { kind: 'navigate', replace, onWritten }),
+  const side = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.side ?? noSide);
+  const setSide = useCallback((screen: PaneScreen | null, { replace, onWritten }: SideWriteOptions = {}) => writeSide?.(screenKey, screen, { kind: 'navigate', replace, onWritten }) ?? false,
     [writeSide, screenKey]);
-  return { screenKey, activate: tabs.activate, side, setSide };
+  return tabs && { screenKey, activate: tabs.activate, side, setSide };
 }

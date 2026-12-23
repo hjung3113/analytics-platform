@@ -1,7 +1,7 @@
 import { Ban, FileQuestion, Link2Off, Loader2 } from 'lucide-react';
 import { Suspense, isValidElement, memo, useCallback, useRef, type ReactNode } from 'react';
 import { PlatformLink, contractErrorSentence, routeParamNames, useI18n, useMessages, type MenuEntry, type AccessRequestState } from '@ap/kernel';
-import { BoardFailureScope, createScreenModule, isImplementedMenu, menuAccess, screenModuleFor, ScreenContentLoading, useScreenModule, useArrivalFocus, useHostPlatform, useHostPlatformSelector, useShareArrival, useTabKey, type HostPlatform } from '@ap/kernel/host';
+import { BoardFailureScope, createScreenModule, isImplementedMenu, menuAccess, screenModuleFor, ScreenContentLoading, useScreenModule, useArrivalFocus, useScreenPlace, useHostPlatform, useHostPlatformSelector, useShareArrival, useTabKey, type HostPlatform } from '@ap/kernel/host';
 import { PlatformPageBodyBoundary, StateMessage, focusPageFallback, useAccessRequestState } from '@ap/components';
 import { Button, PermissionBlockedPanel, shortcutLabel } from '@ap/ui';
 import type { Permission } from '@ap/contracts';
@@ -70,7 +70,8 @@ export function ScreenOutlet(): React.JSX.Element | null {
 }
 
 const ScreenOutletBody = memo(function ScreenOutletBody() {
-  const { route, platformScreen, contractError, can, session, metricInit, currentSpace, slots, screenMode } = useHostPlatformSelector(({ route, platformScreen, contractError, can, session, metricInit, currentSpace, slots, screenMode }) => ({ route, platformScreen, contractError, can, session, metricInit, currentSpace, slots, screenMode }), 'shallow');
+  const { route, platformScreen, contractError, can, session, metricInit, currentSpace, slots } = useHostPlatformSelector(({ route, platformScreen, contractError, can, session, metricInit, currentSpace, slots }) => ({ route, platformScreen, contractError, can, session, metricInit, currentSpace, slots }), 'shallow');
+  const place = useScreenPlace();
   const sessionKey = useSessionKey();
   const { t, tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
@@ -104,7 +105,7 @@ const ScreenOutletBody = memo(function ScreenOutletBody() {
     <MenuPermissionBlocked key={`${route.menu.id}|${sessionKey}`} permission={missing} heading={tx(route.menu.label)} />
   </KernelStatePage>;
   const module = screenModuleFor(route.menu);
-  const waitsForBar = module !== undefined && screenMode !== 'pane' && isValidElement(slots.contextBar)
+  const waitsForBar = module !== undefined && place !== 'pane' && isValidElement(slots.contextBar)
     && slots.contextBar.type === GlobalContextBar && menuUsesContextBar(route.menu);
   // Every screen is a different instance per session generation (#2075): a session change notice (revision), another user or an adapter
   // swap (its revision count restarts at 0, even for the same user) remounts it and drops its local state; URL state survives because it comes from the URL.
@@ -203,13 +204,14 @@ function ShareArrivalScreen() {
 
 /** No menu chrome or Scope/query slots: these screens can have no route or no permission to mount menu content. */
 function KernelStatePage({ title, children }: { title: string; children: React.ReactNode }) {
-  const screenMode = useHostPlatformSelector(platform => platform.screenMode);
+  const place = useScreenPlace();
   const heading = useRef<HTMLHeadingElement>(null);
+  const Heading = place === 'side' ? 'h2' : 'h1';
   // Explicit arrival only, including delayed dialog release; the board owns a pane's heading and automatic arrival focus (ADR-0049).
-  useArrivalFocus(() => heading.current?.focus({ preventScroll: true }), { enabled: screenMode !== 'pane' });
+  useArrivalFocus(() => heading.current?.focus({ preventScroll: true }), { enabled: place === 'main' });
   return <div data-platform-page className="flex min-h-full flex-col">
-    {screenMode !== 'pane' && <header data-canvas-band className="flex h-[50px] shrink-0 items-center border-b border-border-chrome bg-surface-band px-4">
-      <h1 ref={heading} tabIndex={0} title={title} className="min-w-0 truncate t-section-title text-text-primary">{title}</h1>
+    {place !== 'pane' && <header data-canvas-band className="flex h-[50px] shrink-0 items-center border-b border-border-chrome bg-surface-band px-4">
+      <Heading ref={heading} tabIndex={0} title={title} className="min-w-0 truncate t-section-title text-text-primary">{title}</Heading>
     </header>}
     <div data-platform-page-content tabIndex={-1} className="p-6">{children}</div>
   </div>;
