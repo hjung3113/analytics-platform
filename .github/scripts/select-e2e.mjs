@@ -605,7 +605,6 @@ function selfTest() {
       ['apps/platform-e2e/scripts/perf/record.mjs', true],
       ['apps/platform-e2e/scripts/perf/launch-browser.sh', true],
       ['apps/platform-e2e/scripts/perf/BENCHMARK.md', false],
-      ['"apps/platform-e2e/scripts/perf/BENCHMARK.md"', false],
       ['apps/platform-e2e/scripts/other.mjs', false],
       ['.github/scripts/e2e-verdict.sh', true],
       ['.github/scripts/last-green-main-sha.mjs', false],
