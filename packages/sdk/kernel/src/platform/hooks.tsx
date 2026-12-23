@@ -7,7 +7,7 @@ import type { FailurePlace, HostPlatform, MenuPlatform, Recent, Toast } from './
 import type { LeaveRequest, UnsavedGuardOptions } from './navigationGuard';
 import { AppContext, BoardFailureContext, IsolatedReadContext, LentPanelPlatformContext, OverlayContext, RecentContext, SideScreenContext, ToastsContext, type OverlayState } from './contexts';
 import { equipmentSelectionChange, equipmentSelectionNoticeKey, EquipmentSelectionNotice } from './equipment-selection-notice';
-import { LINK_PRELOAD_DELAY_MS, linkPreloadTarget, startMenuDownload, type Timeout } from './link-preload';
+import { LINK_PRELOAD_DELAY_MS, linkPreloadTarget, startMenuDownload, type DownloadAhead, type Timeout } from './link-preload';
 import { useI18n } from '../i18n';
 import { useHostPlatformSelector, useHostPlatformSelectorOptional, usePanePresent, useReadHostPlatform, useScreenMetadata, useWholePlatform } from './subscriptions';
 
@@ -110,6 +110,11 @@ export function useHostPlatform(): HostPlatform {
 /** `useHostPlatform()`, or null where there is no provider. Always a hook call — never try/catch. */
 export function useHostPlatformOptional(): HostPlatform | null {
   return useMerged();
+}
+
+/** The Host's `downloadAhead`, for code a screen will probably need. Undefined where the Host gives none: then download nothing ahead, since a failure would show the Host's stale-version notice for something nobody asked for. */
+export function useDownloadAhead(): DownloadAhead | undefined {
+  return useContext(AppContext)?.internal.downloadAhead;
 }
 
 /** Anchor that navigates through the kernel (keeps modifier-click/open-in-new-tab behavior). */
@@ -216,7 +221,7 @@ export function useScreenPlace(): 'main' | 'side' | 'pane' {
  * Declares unsaved edits (ADR-0115). While `dirty` is true, leaving the menu (or the whole address with `leaves: 'address'`, or a change of the page keys named by `leaves: { pageKeys }`) by a link, `navigate`,
  * the browser Back/Forward or a reload asks first; the shell shows the dialog. Same-pathname writes never ask unless the chosen mode watches what they change (`'address'`, `{ pageKeys }`); `replace`, Scope or session changes never ask.
  * Inside a board pane, only document reload/tab close asks; main/pane navigation never blocks or discards pane edits. In the screen beside the
- * main one (`SideScreenProvider`) the same rules hold for that screen's own address: closing or replacing it, its menu moves and a tab switch ask.
+ * main one (`SideScreenProvider`) the same rules hold for that screen's own address: closing it, opening another address in its place (also of the same menu), its menu moves and a tab switch ask.
  * Unregisters when `dirty` turns false or the component unmounts. A no-op outside a provider.
  */
 export function useUnsavedGuard(dirty: boolean, options?: UnsavedGuardOptions): () => void {

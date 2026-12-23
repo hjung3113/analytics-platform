@@ -1,9 +1,9 @@
 import { act, cleanup, render } from '@testing-library/react';
 import { House } from 'lucide-react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { contextCapabilities, groupId, menuPermission, spaceId } from '@ap/contracts';
-import { I18nProvider, PlatformProvider, createRegistry } from '../../index';
-import { PaneScreenProvider, SavedViewPreview, SideScreenProvider, useCarriedPeriod, useHostPlatform, useMainTab, useOpenBeside, type HostPlatform, type OpenBeside } from '../../host';
+import { I18nProvider, PlatformProvider, createRegistry, useUnsavedGuard } from '../../index';
+import { PaneScreenProvider, SavedViewPreview, SideScreenProvider, useCarriedPeriod, useHostPlatform, useLeaveRequest, useMainTab, useOpenBeside, type HostPlatform, type LeaveRequest, type OpenBeside } from '../../host';
 import { TAB_STATE_KEY } from '../tab-stamp';
 import { memoryStorage, testAdapter, testSession, testSpace } from '../../testing';
 
@@ -142,4 +142,57 @@ it('opens the screen of a stamp whose carried range cannot be read, without the 
     const shown = carried && (carried.source?.id ?? 'unknown');
     expect([tabs?.side?.menuId, shown, period()]).toEqual(['first', source, [range.from, range.to]]);
   }
+});
+
+describe('unsaved input in the screen that the same menu is opened over (#4638)', () => {
+  const earlier = { from: '2026-09-10T07:00:00', to: '2026-09-10T22:00:00' };
+  let leave: LeaveRequest | null = null;
+  let typed = false;
+  const discarded = vi.fn();
+  function Typed() { useUnsavedGuard(typed, { onDiscard: discarded }); return null; }
+  function Asked() { leave = useLeaveRequest(); return null; }
+  /** Opened twice, so Back stays in the menu. The input is there from the second opening on. */
+  const openedTwice = () => {
+    load(<><Reader /><Asked /><SideScreenProvider onLeave={vi.fn()}><Side /><Typed /></SideScreenProvider></>);
+    act(() => { beside!.open('first', earlier); });
+    typed = true;
+    act(() => { beside!.open('first', range); });
+  };
+  const state = () => [tabs!.side, window.history.length, tabs!.sideOpenings];
+  beforeEach(() => { typed = false; discarded.mockClear(); });
+
+  it('asks before another range takes its place: staying changes nothing, leaving opens it once', () => {
+    openedTwice();
+    const before = state();
+    act(() => { expect(beside!.open('first', earlier)).toBe(false); });
+    expect(leave).not.toBeNull();
+    act(() => leave!.cancel());
+    expect([leave, state(), discarded.mock.calls.length]).toEqual([null, before, 0]);
+    act(() => { beside!.open('first', earlier); });
+    act(() => leave!.confirm());
+    expect([leave, period(), discarded.mock.calls.length]).toEqual([null, [earlier.from, earlier.to], 1]);
+    expect(state().slice(1)).toEqual([(before[1] as number) + 1, (before[2] as number) + 1]);
+  });
+
+  it('asks when the same range is opened again over a drill', () => {
+    openedTwice();
+    act(() => { sideScreen.setPage({ q: 'drill' }); });
+    expect([leave, queryOf().get('q')]).toEqual([null, 'drill']);
+    act(() => { beside!.open('first', range); });
+    expect(leave).not.toBeNull();
+    act(() => leave!.confirm());
+    expect([queryOf().get('q'), period()]).toEqual([null, [range.from, range.to]]);
+  });
+
+  it('asks nothing when the address stays, inside the screen, or on Back in the same menu', async () => {
+    openedTwice();
+    const before = state();
+    act(() => { expect(beside!.open('first', range)).toBe(false); });
+    expect([leave, state()]).toEqual([null, before]);
+    act(() => { sideScreen.setGlobal({ to: '2026-09-25T00:00:00' }); });
+    expect([leave, queryOf().get('to')]).toEqual([null, '2026-09-25T00:00:00']);
+    await back();
+    await back();
+    expect([leave, period()]).toEqual([null, [earlier.from, earlier.to]]);
+  });
 });

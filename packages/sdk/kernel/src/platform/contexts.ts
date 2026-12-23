@@ -86,7 +86,7 @@ export type MainTabs = {
   side: () => PaneScreen | null;
   /** How many times a screen was opened beside the first one or in place of the one there, a new range for the same menu included. An edit made in it, or Back, is no opening. */
   sideOpenings: () => number;
-  /** Writes the side screen while the tab of `screenKey` is shown and `authority`, asked at each point where it counts, still allows it. `opens`: counted in `sideOpenings` once written. */
+  /** Writes the side screen while the tab of `screenKey` is shown and `authority`, asked at each point where it counts, still allows it. `opens`: counted in `sideOpenings` once written, and it leaves the screen there when the address changes, also in the same menu. */
   writeSide: (screenKey: string, screen: PaneScreen | null, options: SideWriteOptions & Pick<CommitOptions, 'run' | 'amends'> & { kind: PaneWriteKind; authority?: () => boolean; opens?: boolean }) => boolean;
 };
 /** What a pane says of each of its writes: one that only fills in defaults is no move (#4523). */

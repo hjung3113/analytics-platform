@@ -39,7 +39,7 @@ export { registerLentPanel } from './registry/LentPanel';
 export { useOptionalAnalysisSelectionOutput, useAnalysisSelectionChannelName, useAnalysisSelectionLabels, useAnalysisSelectionHoverTarget, useAnalysisSelectionSourceHighlighted, useChartInstanceSelectionOutput } from './context/analysisSelection';
 export { prepareSavedViewPreview, SavedViewPreview, useReadOnlyPreviewDisclosureDismissal, useReadOnlyPreviewGestures, useReadOnlyPreviewTabs } from './saved-view/SavedViewPreview';
 
-export { useScreenSessionGeneration, useWriteAttemptContext } from './platform/hooks';
+export { useDownloadAhead, useScreenSessionGeneration, useWriteAttemptContext } from './platform/hooks';
 export { BoardFailureScope, useFailurePlace, useLinkEquipmentSelectionNotice } from './platform/hooks';
 export { RowActionLinkNoticeLayout } from './platform/equipment-selection-notice';
 export type { WriteAttemptStore } from './platform/write-attempts';

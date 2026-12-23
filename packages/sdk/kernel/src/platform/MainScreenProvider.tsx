@@ -84,7 +84,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       side: () => mainAddress.side(tabOwner),
       sideOpenings: () => sideOpenings.current,
       writeSide: (key, screen, { replace, authority, opens, onWritten, ...options }) => commit(mainAddress.get().arrival.url, replace ? 'replace' : 'push', {
-        ...options, side: screen ? [screen] : [], via: null, onWritten: () => { if (opens) sideOpenings.current += 1; onWritten?.(); }, authority: () => isCurrentGeneration() && screenKey() === key && (!authority || authority()),
+        ...options, opens, side: screen ? [screen] : [], via: null, onWritten: () => { if (opens) sideOpenings.current += 1; onWritten?.(); }, authority: () => isCurrentGeneration() && screenKey() === key && (!authority || authority()),
       }),
     };
   }, [mainTabs, mainAddress, screenKey, commit, tabOwner, isCurrentGeneration]);

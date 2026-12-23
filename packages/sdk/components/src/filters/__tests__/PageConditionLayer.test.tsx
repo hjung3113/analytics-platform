@@ -6,7 +6,7 @@ import { useReportQueryBarStatus } from '../QueryBarStatus';
 import { useQueryBarExtension } from '../QueryBarExtension';
 import { useRegisterContextEditorFocus } from '../QueryBarStatus';
 import { House } from 'lucide-react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { contextCapabilities, groupId, spaceId, type PageConditions } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, useQueryDraft } from '@ap/kernel';
 import { PaneScreenProvider, useHostPlatform } from '@ap/kernel/host';
@@ -14,6 +14,7 @@ import { createFakeSavedViewStore, testAdapter, testSavedView, testSession, test
 import { PlatformPage } from '../../archetypes/PlatformPage';
 import { createSyntheticHierarchySource } from '../../hierarchy/syntheticHierarchy';
 import type { PageConditionLayerOptions } from '../DeclaredPageConditions';
+import { pageConditionChunk } from '../pageConditionChunk';
 
 const label = (ko: string) => ({ ko, en: ko });
 const declaration: PageConditions = { categories: [
@@ -57,6 +58,8 @@ function TestBar() {
     {!expanded && <WorkspaceQueryBarRow />}
   </section>;
 }
+// The editor has arrived, as for a person who opens the layer. `PageConditionLayer.chunk.test.tsx` has the moments before.
+beforeAll(() => pageConditionChunk.preload());
 afterEach(() => { cleanup(); vi.restoreAllMocks(); pageOptions = undefined; });
 const trigger = () => screen.getByRole('button', { name: '페이지 조건' });
 const dialog = () => screen.getByRole('dialog', { name: '페이지 조건' });

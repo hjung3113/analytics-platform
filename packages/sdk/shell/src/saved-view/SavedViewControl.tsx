@@ -276,13 +276,14 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   const appliedNow = useMemo(() => JSON.stringify(captureApplied({ global: host.global, page: host.page }, support)), [host.global, host.page, support]);
   const selectedId = selected?.view.id ?? null;
   // An edited view that a reread no longer lists readably (deleted elsewhere, access revoked) leaves the edit the user's own: `kept` holds it dirty until the selection changes (#2046).
+  // It remembers the conditions, page keys and tables only. The panels answer for themselves in `unsavedPanels`, also when their view is gone (#4638).
   // A selection cleared while the view is still listed (address arrival, a failed pick, the user's own delete) starts clean as before.
-  const [baseline, setBaseline] = useState({ id: selectedId, key: appliedNow, edited: modified, kept: false });
+  const [baseline, setBaseline] = useState({ id: selectedId, key: appliedNow, edited: views.modifiedBesidesPanels, kept: false });
   if (baseline.id !== selectedId) {
     const lost = selectedId === null && baseline.id !== null && baseline.edited && !entriesOf(items).some(entry => entry.view.id === baseline.id);
-    setBaseline({ id: selectedId, key: appliedNow, edited: modified, kept: lost });
-  } else if (selectedId !== null && baseline.edited !== modified) setBaseline({ ...baseline, edited: modified });
-  const discards = modified || unapplied || (unsaved && (baseline.kept || appliedNow !== baseline.key));
+    setBaseline({ id: selectedId, key: appliedNow, edited: views.modifiedBesidesPanels, kept: lost });
+  } else if (selectedId !== null && baseline.edited !== views.modifiedBesidesPanels) setBaseline({ ...baseline, edited: views.modifiedBesidesPanels });
+  const discards = modified || unapplied || views.unsavedPanels !== null || (unsaved && (baseline.kept || appliedNow !== baseline.key));
   const updatable = saving?.view?.capabilities.canEdit ? { name: saving.view.view.name, unit: saving.view.view.kind } : undefined;
 
   // A save holds the applied conditions only; with an unapplied draft the user is told the draft is lost, and cancelling saves nothing.
@@ -318,7 +319,12 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   const askSwitch = () => {
     const start = views.startSave();
     const started = start.refused ? undefined : start;
-    return { onSave: () => saveCurrent(started), onSaveAs: () => openSave(started) };
+    // Panels made while the save was on its way are not in it: the pick that waited is given up, and they stay on screen (#4638).
+    const then = (save: (start: SaveStart) => Promise<boolean>) => async () => {
+      const own = started ?? views.startSave();
+      return await save(own) && !own.overtaken();
+    };
+    return { onSave: then(saveCurrent), onSaveAs: then(openSave) };
   };
   const submit = async (attempt: SaveShareAttempt | null, input: Parameters<SaveViewDialogProps['onSubmit']>[0]): ReturnType<SaveViewDialogProps['onSubmit']> => {
     // An old dialog can finish without displaying a failure. Its close still carries the old attempt.
@@ -481,7 +487,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   return <span ref={wrapper} className="inline-flex flex-wrap items-center gap-1">
     <ViewSelector
       picker={picker}
-      views={items} currentId={selected?.view.id ?? null} defaultId={views.defaultId} state={state} discardsChanges={discards}
+      views={items} currentId={selected?.view.id ?? null} defaultId={views.defaultId} state={state} discardsChanges={discards} discardsPanels={views.unsavedPanels !== null}
       selectionDisabled={host.queryPolicy.autoApplyingDefault === true}
       selectionRequest={selectionRequest && {
         ...selectionRequest,
