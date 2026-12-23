@@ -456,6 +456,8 @@ function referenceAdapter(state: RefState, breaks: ReadonlySet<string> = new Set
         || !token(report.menuId, 80)
         || typeof report.path !== 'string' || !token(report.path, 200) || !appRelative(report.path)
         || (breaks.has('client-error-rejects-null') && report.spaceId === null)
+        // A server that looks the menu up in its own list and refuses the board, which is no menu.
+        || (breaks.has('client-error-rejects-board') && report.menuId === 'board')
         || !(report.spaceId === null || (typeof report.spaceId === 'string' && (token(report.spaceId, 80) || breaks.has('client-error-accepts-malformed-space'))))
         || typeof name !== 'string' || (!breaks.has('client-error-allows-any-name') && !/^[A-Za-z_$][\w$]{0,79}$/.test(name));
       return invalidReport ? { accepted: false } : { accepted: true };
@@ -1243,6 +1245,7 @@ describe('server conformance kit (#145)', () => {
       'port · usageSummary counts by receive time, not the client at',
       'port · reportClientError accepts the sample',
       'port · reportClientError accepts a global menu (spaceId null)',
+      'port · reportClientError accepts a failure of the analysis board (menuId board)',
       'port · reportClientError: a malformed spaceId is rejected',
       'port · reportClientError: an unknown key (free-text message) is rejected',
       'port · reportClientError: an absolute URL path is rejected',
@@ -1455,6 +1458,7 @@ describe('server conformance kit (#145)', () => {
     ['usage-accepts-orphan-stay', 'port · recordUsage: a stayId without board source is rejected'],
     ['usage-aggregates-by-client-at', 'port · usageSummary counts by receive time, not the client at'],
     // client-error-rejects-all fails every positive report, including the global-menu sample — asserted below.
+    ['client-error-rejects-board', 'port · reportClientError accepts a failure of the analysis board (menuId board)'],
     ['client-error-ignores-unknown', 'port · reportClientError: an unknown key (free-text message) is rejected'],
     ['client-error-allows-absolute-path', 'port · reportClientError: an absolute URL path is rejected'],
     ['client-error-allows-query', 'port · reportClientError: a path with a query is rejected'],
@@ -1502,11 +1506,12 @@ describe('server conformance kit (#145)', () => {
     expect(result.failure).toMatch(/not the author: expected forbidden, got ok/);
   });
 
-  // Rejecting every report fails both positive controls: the harness sample and the cloned global menu.
-  it('fails both positive reportClientError checks when the server rejects every report', async () => {
+  // Rejecting every report fails each positive control: the harness sample, the cloned global menu and the board.
+  it('fails every positive reportClientError checks when the server rejects every report', async () => {
     expect(await failing(['client-error-rejects-all'])).toEqual([
       'port · reportClientError accepts the sample',
       'port · reportClientError accepts a global menu (spaceId null)',
+      'port · reportClientError accepts a failure of the analysis board (menuId board)',
     ]);
   });
 
@@ -1885,9 +1890,9 @@ describe('global utility spaceId (06 §9.1)', () => {
 
   it.each([
     ['usage-rejects-null', 'port · recordUsage accepts a global menu (spaceId null)'],
-    ['client-error-rejects-null', 'port · reportClientError accepts a global menu (spaceId null)'],
-  ])('the public plan fails %s when the adapter rejects spaceId null', async (broken, id) => {
-    expect(await failing([broken])).toEqual([id]);
+    ['client-error-rejects-null', ['port · reportClientError accepts a global menu (spaceId null)', 'port · reportClientError accepts a failure of the analysis board (menuId board)']],
+  ])('the public plan fails %s when the adapter rejects spaceId null', async (broken, ids) => {
+    expect(await failing([broken])).toEqual([ids].flat());
   });
 
   it.each([

@@ -27,6 +27,14 @@ export function planClientErrorChecks(harness: ServerConformanceHarness): Confor
     nonEnvelope: true,
     run: expectReported({ ...ports.clientError, spaceId: null }, true, 'a global menu (spaceId null)'),
   });
+  // The board is no menu: it reports under an id no menu list has (`BOARD_REPORT_ID` of the Registry, which refuses it as a menu id).
+  checks.push({
+    id: 'port · reportClientError accepts a failure of the analysis board (menuId board)',
+    uses: ['reportClientError'],
+    mode: 'granted',
+    nonEnvelope: true,
+    run: expectReported({ ...ports.clientError, menuId: 'board', spaceId: null, path: '/board' }, true, 'a failure of the analysis board'),
+  });
   checks.push({
     id: 'port · reportClientError: a malformed spaceId is rejected',
     uses: ['reportClientError'],

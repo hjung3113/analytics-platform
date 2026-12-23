@@ -1,7 +1,7 @@
 import { Ban, FileQuestion, Link2Off, Loader2 } from 'lucide-react';
 import { Suspense, isValidElement, memo, useCallback, useRef, type ReactNode } from 'react';
 import { PlatformLink, contractErrorSentence, routeParamNames, useI18n, useMessages, type MenuEntry, type AccessRequestState } from '@ap/kernel';
-import { createScreenModule, isImplementedMenu, menuAccess, screenModuleFor, ScreenContentLoading, useScreenModule, useArrivalFocus, useHostPlatform, useHostPlatformSelector, useShareArrival, useTabKey, type HostPlatform } from '@ap/kernel/host';
+import { BoardFailureScope, createScreenModule, isImplementedMenu, menuAccess, screenModuleFor, ScreenContentLoading, useScreenModule, useArrivalFocus, useHostPlatform, useHostPlatformSelector, useShareArrival, useTabKey, type HostPlatform } from '@ap/kernel/host';
 import { PlatformPageBodyBoundary, StateMessage, focusPageFallback, useAccessRequestState } from '@ap/components';
 import { Button, PermissionBlockedPanel, shortcutLabel } from '@ap/ui';
 import type { Permission } from '@ap/contracts';
@@ -48,9 +48,9 @@ const RouteOutletBody = memo(function RouteOutletBody() {
   return <>
     {!maximized && <Suspense fallback={<><ScreenLoading /><ScreenContentLoading /></>}><ScreenOutlet key={tabKey} /></Suspense>}
     {/* A stale board chunk (or a board render throw) shows the trace number and a retry in place of the open or windowed board; only a really minimized board draws nothing. The rail and the screen stay (#1876). */}
-    {mounted && <ShellBoundary fallback={({ retry, correlationId }) => maximized ? <RouteErrorView correlationId={correlationId} onRetry={retry} /> : floating ? <RegionRetry correlationId={correlationId} onRetry={retry} /> : null}><Suspense fallback={maximized ? <ScreenLoading /> : null}><ScreenPartBody module={boardModule} pending={maximized ? <ScreenLoading /> : null}>
+    {mounted && <BoardFailureScope value><ShellBoundary fallback={({ retry, correlationId }) => maximized ? <RouteErrorView correlationId={correlationId} onRetry={retry} /> : floating ? <RegionRetry correlationId={correlationId} onRetry={retry} /> : null}><Suspense fallback={maximized ? <ScreenLoading /> : null}><ScreenPartBody module={boardModule} pending={maximized ? <ScreenLoading /> : null}>
       {({ BoardHost }) => <BoardHost Outlet={ScreenOutlet} display={maximized ? 'maximized' : floating ? 'window' : 'minimized'} />}
-    </ScreenPartBody></Suspense></ShellBoundary>}
+    </ScreenPartBody></Suspense></ShellBoundary></BoardFailureScope>}
   </>;
 });
 

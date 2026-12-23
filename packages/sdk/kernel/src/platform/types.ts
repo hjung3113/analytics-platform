@@ -218,6 +218,9 @@ export type SelectionLinkResolution =
   | { kind: 'tooLong'; href: null; allowed: false; droppedPageKeys: []; droppedSelections: readonly DroppedSelection[] };
 export type ObjectSelectionLink = Exclude<SelectionLinkResolution, { kind: 'none' }> & Pick<ObjectLink, 'menuId' | 'label'>;
 
+/** What failed when it is not the screen of the address: the analysis board, which has no menu (#4641). */
+export type FailurePlace = 'board';
+
 /**
  * The full platform value the shell, the platform components and the app read through `useHostPlatform()` (`@ap/kernel/host`, ADR-0076).
  * Menus see the narrow `MenuPlatform` of the same runtime value, so a change to a shell-only field never breaks a menu.
@@ -315,8 +318,8 @@ export type HostPlatform = {
    * identity fields go out — no URL, Context value or stack.
    */
   reportError: (error: unknown) => string;
-  /** Host-only: `reportError` for a shell region failing beside a healthy screen. Same report, but the pending arrival focus of the screen stays. */
-  reportShellError: (error: unknown) => string;
+  /** Host-only: `reportError` for a shell region failing beside a healthy screen. Same report, but the pending arrival focus of the screen stays. `place`: from `useFailurePlace()`. */
+  reportShellError: (error: unknown, place?: FailurePlace) => string;
   returnTarget: () => string;
   /** Accepted `returnTo`: that menu's label and its leading drill values. Otherwise an openable parent (or home), an empty trail and no reverted Context. Accepted origins report changed global Context keys. `href` equals `returnTarget()` (06 §22, ADR-0025). */
   returnOrigin: () => ReturnOrigin;

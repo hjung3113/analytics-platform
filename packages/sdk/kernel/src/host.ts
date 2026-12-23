@@ -39,7 +39,7 @@ export { useOptionalAnalysisSelectionOutput, useAnalysisSelectionChannelName, us
 export { prepareSavedViewPreview, SavedViewPreview, useReadOnlyPreviewDisclosureDismissal, useReadOnlyPreviewGestures, useReadOnlyPreviewTabs } from './saved-view/SavedViewPreview';
 
 export { useScreenSessionGeneration, useWriteAttemptContext } from './platform/hooks';
-export { useLinkEquipmentSelectionNotice } from './platform/hooks';
+export { BoardFailureScope, useFailurePlace, useLinkEquipmentSelectionNotice } from './platform/hooks';
 export { RowActionLinkNoticeLayout } from './platform/equipment-selection-notice';
 export type { WriteAttemptStore } from './platform/write-attempts';
 export { createScreenModule, preloadScreenFile, screenModuleFor, useScreenModule } from './platform/screen-module';

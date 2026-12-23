@@ -3,9 +3,9 @@ import type { PortCache } from '../scope/selection-port-cache';
 import type { QueryEngine } from '../query/query-engine';
 import type { MenuEntry } from '../registry/registry';
 import type { EquipmentAxisDescriptor, MainUsageVia } from '@ap/contracts';
-import type { HostPlatform, MenuPlatform, Recent, Toast } from './types';
+import type { FailurePlace, HostPlatform, MenuPlatform, Recent, Toast } from './types';
 import type { LeaveRequest, UnsavedGuardOptions } from './navigationGuard';
-import { AppContext, IsolatedReadContext, LentPanelPlatformContext, OverlayContext, RecentContext, SideScreenContext, ToastsContext, type OverlayState } from './contexts';
+import { AppContext, BoardFailureContext, IsolatedReadContext, LentPanelPlatformContext, OverlayContext, RecentContext, SideScreenContext, ToastsContext, type OverlayState } from './contexts';
 import { equipmentSelectionChange, equipmentSelectionNoticeKey, EquipmentSelectionNotice } from './equipment-selection-notice';
 import { LINK_PRELOAD_DELAY_MS, linkPreloadTarget, startMenuDownload, type Timeout } from './link-preload';
 import { useI18n } from '../i18n';
@@ -21,6 +21,14 @@ export function useWriteAttemptContext() {
   const lent = useContext(LentPanelPlatformContext) !== null;
   if (!app) throw new Error('Write attempts outside PlatformProvider');
   return { store: app.pub.writeAttempts, gen: app.internal.queryEngine.gen, isCurrent: app.pub.isCurrentGeneration, lent };
+}
+
+/** Marks what the analysis board draws, so a failure of its own is recorded as the board's whatever screen the address shows (#4641). */
+export const BoardFailureScope = BoardFailureContext.Provider;
+/** Where a boundary's failure belongs: `board` in the board itself, undefined on a screen, a board pane's screen included. */
+export function useFailurePlace(): FailurePlace | undefined {
+  const inPane = usePanePresent();
+  return useContext(BoardFailureContext) && !inPane ? 'board' : undefined;
 }
 
 /** Provider generation for host state that can retain screen data. */

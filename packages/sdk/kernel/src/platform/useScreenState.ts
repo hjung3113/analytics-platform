@@ -18,7 +18,7 @@ import { hasExplicitContext } from '../saved-view/restore';
 import { createEntryRunner } from '../saved-view/entry-runner';
 import { classifyArrival, entryKeyForStage, type ArrivalInput, type ArrivalState, type EntryCandidate, type EntryKey } from '../saved-view/entry-decision';
 import { ADDRESS_STATE_KEY, buildQuery, clientCorrelationId, ContractError, CUSTOM_GROUP_AXIS, emptyGlobal, incompleteMetricPair, type GlobalContext, type Pair, type ParsedQuery, parseQuery, RETURN_TO_KEY, sameGlobal, type SpaceDef } from '@ap/contracts';
-import type { HostPlatform, LinkOptions, LinkResolution, ObjectLinkOptions, ReturnContextKey, ReturnOrigin, ScopeState, SelectionLinkResolution } from './types';
+import type { FailurePlace, HostPlatform, LinkOptions, LinkResolution, ObjectLinkOptions, ReturnContextKey, ReturnOrigin, ScopeState, SelectionLinkResolution } from './types';
 import { type AppValue, type CommitOptions, type PageWriteOptions, type MainBound, type ScreenAddress, type ScreenSource, type ScreenState } from './contexts';
 import { resolveLink as resolveLinkPlan, type LinkCarry, type OpeningOutput } from './resolve-link';
 import { useUsageTracking } from './useUsageTracking';
@@ -593,11 +593,11 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
   const returnOrigin = derive('returnOrigin', [resolveReturnOrigin], () => (): ReturnOrigin => resolveReturnOrigin());
 
   // One serialization for both reports; only the screen failure cancels the pending arrival (a shell region failing beside a healthy screen must not).
-  // The board has no menu, so it reports under its own reserved id; an address that names no screen sends nothing.
-  const sendClientError = derive('sendClientError', [adapter, registry, route, platformScreen], () => (error: unknown): string => {
+  // The board has no menu, so it reports under its own reserved id, also as a window over another screen; an address that names no screen sends nothing.
+  const sendClientError = derive('sendClientError', [adapter, registry, route, platformScreen], () => (error: unknown, place?: FailurePlace): string => {
     const correlationId = clientCorrelationId();
-    const failed = route ? { menuId: route.menu.id, spaceId: registry.spaceOf(route.menu)?.id ?? null, path: route.menu.path }
-      : platformScreen === 'board' ? { menuId: BOARD_REPORT_ID, spaceId: null, path: BOARD_PATH } : null;
+    const failed = place === 'board' || (!route && platformScreen === 'board') ? { menuId: BOARD_REPORT_ID, spaceId: null, path: BOARD_PATH }
+      : route ? { menuId: route.menu.id, spaceId: registry.spaceOf(route.menu)?.id ?? null, path: route.menu.path } : null;
     if (failed === null) return correlationId;
     try {
       // Only an identifier-shaped Error.name leaves the client; the message is free text and stays out (see ClientErrorReport).
