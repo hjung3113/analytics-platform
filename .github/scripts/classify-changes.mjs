@@ -281,18 +281,20 @@ function git(args, cwd) {
 }
 const lines = (text) => text.split('\n').filter(Boolean);
 
-const paths = (text) => text.split('\0').filter(Boolean);
+// Without `quotePath=false` Git escapes every non-ASCII letter, and a document with a Korean name no longer looks like one. A name with a control
+// character, a quote or a backslash stays quoted and escaped: one line each, which the rules treat as unknown and the job log shows safely.
+const changedNames = (range, cwd) => lines(git(['-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', ...range], cwd));
 
 /** Changed files for the event, or null when the base is unknown (new branch, force-push) or git fails. */
 export function changedFiles({ event, base, head, before, sha }, cwd) {
   try {
     if (event === 'pull_request') {
       if (!base || !head) return null;
-      return paths(git(['diff', '--name-only', '--no-renames', '-z', `${base}...${head}`], cwd));
+      return changedNames([`${base}...${head}`], cwd);
     }
     if (event === 'push') {
       if (!before || !sha || ZERO_SHA.test(before)) return null;
-      return paths(git(['diff', '--name-only', '--no-renames', '-z', before, sha], cwd));
+      return changedNames([before, sha], cwd);
     }
   } catch (error) {
     process.stderr.write(`classify-changes: git diff failed: ${String(error.message).split('\n')[0]}\n`);
@@ -578,11 +580,15 @@ function selfTest() {
     const base = commit('base', ['README.md', 'packages/kernel/src/a.ts']);
     const docs = commit('docs', ['docs/a.md', '.agents/x.sh']);
     const code = commit('code', ['packages/kernel/src/a.ts']);
-    // Git quotes a path with other letters unless it is asked for NUL-separated names (#4665).
+    // By default Git quotes a path with other letters (#4665).
     const named = commit('localized docs', ['docs/사용법.md', 'docs/두 단어.md']);
     check('repo: a path with other letters or a space is read as it is', changedFiles({ event: 'pull_request', base: code, head: named }, dir).sort(), ['docs/두 단어.md', 'docs/사용법.md']);
     const namedRun = run({ EVENT: 'pull_request', BASE: code, HEAD: named }, dir);
     check('repo: localized documents only → code=false bundle=false', [namedRun.result.code, namedRun.bundle], [F, F]);
+    // Git still escapes a control character, so a name cannot start a line of its own in the job log.
+    const broken = commit('line break in a name', ['docs/a\n::warning::b.md']);
+    const log = execFileSync(process.execPath, [fileURLToPath(import.meta.url)], { cwd: dir, encoding: 'utf8', env: { ...process.env, EVENT: 'pull_request', BASE: named, HEAD: broken, GITHUB_OUTPUT: '' } });
+    check('repo: a name with a line break stays one line of the log', lines(log).slice(0, 2), ['changed files:', '"docs/a\\n::warning::b.md"']);
     const env = (extra) => ({ ...extra });
     check('git pr: docs-only range', run(env({ EVENT: 'pull_request', BASE: base, HEAD: docs }), dir).result, out(F, F, F));
     check('git pr: code range', run(env({ EVENT: 'pull_request', BASE: base, HEAD: code }), dir).result, out(T, T, F));

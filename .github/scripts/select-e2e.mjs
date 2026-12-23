@@ -475,10 +475,14 @@ function selfTest() {
     check('git push: → all', r({ EVENT: 'push', BASELINE: base, SHA: code }), ALLV);
     const odd = commit('odd', [`${T}a\nb.spec.ts`]);
     check('git pr: newline spec name (git quotes it) → all', r({ EVENT: 'pull_request', BASE: del, HEAD: odd }), ALLV);
+    const nested = commit('nested', [`${T}x\n::warning::y/c.spec.ts`]);
+    const nestedPr = { EVENT: 'pull_request', BASE: odd, HEAD: nested };
+    check('git pr: newline in the folder of a nested spec → all', r(nestedPr), ALLV);
+    check('git pr: a path with a newline stays one line of the log', cli(nestedPr).out.split('\n').slice(0, 2), ['changed files:', `"${T}x\\n::warning::y/c.spec.ts"`]);
     // Sizing with the real estimate (#3471).
     // 250 test calls at the default weight of 3 s: 750 s, over the 600 s budget.
     const big = commit('big', [`${T}big.spec.ts`], [], { [`${T}big.spec.ts`]: `${'test(\'a\', async () => {});\n'.repeat(250)}` });
-    check('git pr: a spec over the budget → two shards', r({ EVENT: 'pull_request', BASE: odd, HEAD: big }), sized('big.spec.ts', 2));
+    check('git pr: a spec over the budget → two shards', r({ EVENT: 'pull_request', BASE: nested, HEAD: big }), sized('big.spec.ts', 2));
     const mixed = commit('mixed', [`${T}counted.spec.ts`, `${T}plain.spec.ts`], [], {
       [`${T}counted.spec.ts`]: [
         "test('a', async () => {});", "test.skip('b', async () => {});", "test.only('c', async () => {});",
