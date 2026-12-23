@@ -7,8 +7,7 @@ import { EQUIPMENT_SELECTION_DIMENSION, PANEL_INSTANCES_MAX, PANEL_INSTANCE_TOKE
 import { usePlatform, useUnsavedGuard } from '@ap/kernel';
 import type { MenuView, PanelInstance } from '@ap/contracts';
 import { createFakeSavedViewStore, memoryStorage, testSavedView, useLeaveRequest, useSavedViews, type SavedViews } from '@ap/kernel/testing';
-import { HELD_SOURCE_ID, heldOutput, instanceSlot } from './heldPanels';
-import { answer, openPanelPicker, renderOverview, requests, settle } from './test-support';
+import { answer, HELD_SOURCE_ID, heldOutput, instanceSlot, openPanelPicker, renderOverview, requests, settle } from './test-support';
 import { drawn } from '../../shared/test-support';
 
 const chart = (id = 'hw-current') => JSON.parse(screen.getByTestId(id).textContent!);
@@ -458,20 +457,19 @@ describe('HW Time saved view panels', () => {
     expect(screen.getByRole('button', { name: `${paretoTitle} 고정`, pressed: false })).toBeTruthy();
   });
 
-  it('keeps the canonical donut open on unpin beside a saved alias (#3080 F2)', async () => {
+  it('answers the donut pin with a saved alias, which stays open on unpin (#3080 F2, #4493 D8)', async () => {
     await real(createFakeSavedViewStore([aliasView('A', donut, { page: [['pins', 'donut']] })]));
     await open('A');
     const tabs = () => screen.getAllByRole('tab', { name: donutTitle });
     const slots = () => tabs().map(tab => tab.dataset.tabPanelId);
-    expect(slots()).toEqual(['saved-instance-extra', 'donut']);
+    expect(slots()).toEqual(['saved-instance-extra']);
     expect(appliedPins).toContain('donut');
-    const canonical = tabs().find(tab => tab.dataset.tabPanelId === 'donut')!;
-    canonical.focus();
-    fireEvent.keyDown(canonical, { key: 'Enter' });
+    const alias = tabs()[0]!;
+    alias.focus();
+    fireEvent.keyDown(alias, { key: 'Enter' });
     fireEvent.click(await screen.findByRole('button', { name: `${donutTitle} 고정`, pressed: true }));
     await settle();
-    expect(slots()).toEqual(expect.arrayContaining(['saved-instance-extra', 'donut']));
-    expect(slots()).toHaveLength(2);
+    expect(slots()).toEqual(['saved-instance-extra']);
     expect(appliedPins).not.toContain('donut');
   });
 
@@ -542,7 +540,10 @@ describe('HW Time saved view panels', () => {
     await open('saved');
     await command(held ? '원본 표 · 붙잡음' : donutTitle, '이 패널 만든 방법');
     const body = await screen.findByRole('region', { name: '패널 설명 본문' });
-    expect(within(body).getByText('고정').closest('li')?.textContent).toContain('미사용');
+    const pin = within(body).getByText('고정').closest('li')?.textContent;
+    // The alias answers the donut's pin (#4493 D8); a held table takes none (D5). The recipe says what the panel has.
+    if (held) expect(pin).toContain('미사용'); else expect(pin).not.toContain('미사용');
+    expect(screen.queryAllByRole('button', { name: `${held ? '원본 표 · 붙잡음' : donutTitle} 고정` })).toHaveLength(held ? 0 : 1);
   });
 
   it('saves two added panels and restores their order after reopening and reloading', async () => {
@@ -715,15 +716,16 @@ describe('HW Time saved view panels', () => {
     expect(config().placement['default-trend']).toBe('below');
   });
 
-  it('unpins the raw table even when the saved panels are full (#2862 ② R C2)', async () => {
+  it('refuses to unpin the raw table when the saved panels are full, and keeps it open (#2862 ② R C2, #4493 D13)', async () => {
     const instances = Array.from({ length: 24 }, (_, index) => ({ ...makeInstance('donut'), id: `donut-${index}` }));
     await mount(createFakeSavedViewStore([saved({ page: [...step4Page, ['pins', 'table']], panels: { version: 1, instances } })]), `${step4Search}&pins=table`);
     await open('saved');
     await waitFor(() => expect(config().pins.table).toBe(true));
     fireEvent.click(screen.getByRole('button', { name: 'pin table' }));
     await settle();
-    expect(config().ids).not.toContain('table');
-    expect(new URLSearchParams(window.location.search).getAll('pins')).not.toContain('table');
+    expect(config().ids).toContain('table');
+    expect(config().pins.table).toBe(true);
+    expect(appliedPins).toContain('table');
   });
 
   it('opens the day basis from the URL and restores the same panel from a saved view', async () => {
@@ -857,7 +859,7 @@ describe('HW Time saved view panels', () => {
     expect(config().ids).toEqual(['tree', 'previous', 'current', 'motion-breakdown', 'motion-distribution', 'motion-equipment', 'default-trend', ...slots]);
   });
 
-  it('keeps the drawn panel slots when an interleaved held source moves to the end on save', async () => {
+  it('keeps the drawn panel slots and the stored place of an interleaved held source on save', async () => {
     const source = equipmentSource();
     const table = heldTable('table~1');
     const extraDonut = { ...donut, id: 'donut~1' };
@@ -869,9 +871,10 @@ describe('HW Time saved view panels', () => {
     await mount(store);
     await open('saved');
     const before = panelSlots();
+    expect(views.state.modified).toBe(false);
     const copy = await act(() => views.saveAs({ name: 'Interleaved source', kind: 'menu-view' }));
     if (!copy.ok) throw new Error('Failed to save view');
-    expect(copy.value.view).toMatchObject({ panels: { instances: [table, extraDonut, source] } });
+    expect(copy.value.view).toMatchObject({ panels: { instances: [source, table, extraDonut] } });
 
     cleanup();
     await mount(store);

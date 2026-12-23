@@ -504,8 +504,8 @@ it.each(['edit connections', 'add a panel'] as const)('keeps colliding wire IDs 
     ]) });
     const copySlot = 'saved-instance-pareto-2';
     const tabs = screen.getAllByRole('tab', { name: '상한 초과 파레토' });
-    expect(tabs.map(tab => tab.getAttribute('data-tab-panel-id'))).toEqual(expect.arrayContaining([copySlot, 'pareto']));
-    expect(tabs).toHaveLength(2);
+    // The added panel answers its own pin (#4493 D8).
+    expect(tabs.map(tab => tab.getAttribute('data-tab-panel-id'))).toEqual([copySlot]);
   }
 });
 
@@ -598,18 +598,11 @@ it.each(['follow', 'hold'] as const)('highlights the %s selection without filter
   });
 });
 
-it('keeps settings open when the pinned following table becomes an instance beside a held table (#3080 C5)', async () => {
-  const store = createFakeSavedViewStore([]);
-  await renderOverview('&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=PHOTO0105', answer, {
-    savedViews: store, children: <Controls />, realWorkspace: true, realChart: 'hw-current', showDetail: true,
-  });
-  await waitFor(() => expect(views.status).toBe('ready'));
-  await activateCurrent();
-  fireEvent.click(await screen.findByRole('button', { name: '새 패널' }));
-  fireEvent.click(within(await screen.findByRole('dialog', { name: '새 패널' })).getByRole('option', { name: '원본 표 · 붙잡기' }));
-  const held = await screen.findByRole('tab', { name: '원본 표 · 붙잡음' });
-  fireEvent.click(held);
-  fireEvent.click(await screen.findByRole('button', { name: '원본 표 · 붙잡음 고정' }));
+it('keeps settings open when the pinned following table becomes an instance beside a held table (#3080 C5, #4493 D5)', async () => {
+  await mountPanelView([storedTable('table', holdFrom('held-source')), { ...drawnSource, id: 'held-source' }]);
+  // The pin opens a following table beside the held one, which takes no pin.
+  expect(screen.getByRole('tab', { name: '원본 표 · 붙잡음' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '원본 표 · 붙잡음 고정' })).toBeNull();
   const settings = await openTableSettings();
   fireEvent.click(within(settings).getByRole('radio', { name: '강조만' }));
   expect(screen.getByRole('dialog', { name: '원본 표' })).toBe(settings);

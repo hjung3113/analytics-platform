@@ -15,7 +15,8 @@ import { PanelOptions, usePanelOptions, type PanelOption, type PanelOptionValues
 import { PanelSettingsDrawer } from '../PanelSettingsDrawer';
 import { PanelWorkspace } from '../PanelWorkspace';
 import { PanelReason, type MadeChartPanel } from './MadeChartFrame';
-import type { OpenPanel, PanelRules, PanelSlotRules } from './model';
+import type { PanelRules, PanelSlotRules } from './model';
+import type { OpenPanel } from './projection';
 import { useWorkspacePanels } from './useWorkspacePanels';
 
 /** One owner per ability: the workspace keeps the state, or the menu gives both `value` and `onChange` and the workspace keeps nothing. */

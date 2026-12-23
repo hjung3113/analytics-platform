@@ -4,6 +4,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { MenuQuery, PanelInstance } from '@ap/contracts';
+import { usePlatform } from '@ap/kernel';
 import { createFakeSavedViewStore, memoryStorage, testSavedView, useSavedViews, type SavedViews } from '@ap/kernel/testing';
 import type { HwTimeMotionDays } from '../../../endpoints';
 import { answer, openPanelPicker, renderOverview, settle } from '../test-support';
@@ -236,6 +237,35 @@ it('opens a deleted panel again beside the distribution, wherever the user moved
   await command('motion-distribution', '설비 목록 묶음으로 옮기기');
   await add(donut);
   expect(groupOf('donut')).toBe('motion-equipment+motion-distribution+donut');
+});
+
+it('deletes a trend only the address opened with its key, and Back brings both back', async () => {
+  // The visible address leaves the trend out, so its page value is read from the platform.
+  let trend: string | null = null;
+  function Probe() { trend = usePlatform().pageParam('trend'); return null; }
+  await mount('&trend=PM2/Pump', { children: <Probe /> });
+  expect([groupOf('trend'), trend]).toEqual(['current+trend', 'PM2/Pump']);
+  await command('trend', '삭제');
+  expect([groupOf('trend'), trend]).toEqual([undefined, null]);
+  await back(() => trend !== null);
+  expect([groupOf('trend'), trend]).toEqual(['current+trend', 'PM2/Pump']);
+});
+
+it('offers no «삭제» on a panel only its pin opened, until the user keeps it by unpinning (D6)', async () => {
+  await mount(`${step3}&pins=donut`);
+  const commands = async () => {
+    fireEvent.keyDown(dock().querySelector('[role="tab"][data-tab-panel-id="donut"]')!, { key: 'F10', shiftKey: true });
+    const names = within(await screen.findByRole('menu')).getAllByRole('menuitem').map(item => item.textContent);
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull(); });
+    return names;
+  };
+  const pinned = await commands();
+  expect(pinned).toContain('숨기기');
+  expect(pinned).not.toContain('삭제');
+  fireEvent.click(screen.getByRole('button', { name: `${donut} 고정` }));
+  await settle();
+  expect(await commands()).toContain('삭제');
 });
 
 it('brings a hidden panel back with «다시 보기» to the group it was hidden from', async () => {

@@ -233,9 +233,11 @@ export type PanelWorkspaceProps = {
    * stays the same. Collapsed and floating panels keep their placement. Pass `focus: true` for an explicit open action to focus
    * the tab and scroll its row into view.
    * A newer request, a cleared request (`null`), a Scope change or user input cancels pending focus.
-   * An unknown `panelId` and a repeated `seq` do not activate a panel. A request present on mount is not applied.
+   * An unknown `panelId` and a repeated `seq` do not activate a panel. A request present on mount is not applied, unless it has
+   * `onHandled`: that marks a request no workspace has taken yet. It is called once the request is taken, also when nothing had to move;
+   * leave it out of the request from then on, so that the next mount does not apply it again.
    */
-  revealRequest?: { panelId: string; seq: number; restoreHidden?: boolean; exitMaximize?: boolean; focus?: boolean } | null;
+  revealRequest?: { panelId: string; seq: number; restoreHidden?: boolean; exitMaximize?: boolean; focus?: boolean; onHandled?: () => void } | null;
   /**
    * Panels permanently removed by the consumer (for example a bulk reset dropping un-pinned extra panels) when a finite `seq` changes.
    * Clears kept dock places (`departures`, `marked`, `receivers`, and per-panel intents, including records already normalised out of memory)
@@ -667,14 +669,15 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     revealWatch.current = { panelId, ...focusRevealedTab(element, panelId) };
   }, []);
 
-  // A reveal persists like a user activation. The seq present at mount counts as handled.
+  // A reveal persists like a user activation. The seq present at mount counts as handled, unless its sender still waits for an answer.
   const knownIds = panels.map(panel => panel.id).join('|');
-  const handledSeq = useRef(revealRequest?.seq);
+  const handledSeq = useRef(revealRequest?.onHandled ? undefined : revealRequest?.seq);
   const revealSeq = revealRequest?.seq;
   const revealId = revealRequest?.panelId;
   const restoreHidden = revealRequest?.restoreHidden;
   const exitMaximize = revealRequest?.exitMaximize;
   const revealFocus = revealRequest?.focus;
+  const onRevealHandled = revealRequest?.onHandled;
   const previouslyCommittedPanels = useRef(seenPanels.ids);
   const [dockReveal, setDockReveal] = useState<{ panelId: string; seq: number } | null>(null);
   const localRevealSeq = useRef(0);
@@ -725,6 +728,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   useEffect(() => {
     if (revealSeq === undefined || revealId === undefined || revealSeq === handledSeq.current) return;
     handledSeq.current = revealSeq;
+    onRevealHandled?.();
     if (!knownIds.split('|').includes(revealId)) {
       if (process.env.NODE_ENV !== 'production') console.error(`[PanelWorkspace] revealRequest names "${revealId}", which is not a panel`);
       return;
@@ -741,7 +745,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       shouldExitMaximize = restoring || explicitlyRevealing || !targetGroup?.panels.includes(maximizedId);
     }
     revealPanel(revealId, { show: restoring, exitMaximize: shouldExitMaximize, focus: revealFocus === true, seq: revealSeq });
-  }, [revealSeq, revealId, restoreHidden, exitMaximize, revealFocus, knownIds, maximizedId, state, docked, revealPanel]);
+  }, [revealSeq, revealId, restoreHidden, exitMaximize, revealFocus, onRevealHandled, knownIds, maximizedId, state, docked, revealPanel]);
   useEffect(() => { previouslyCommittedPanels.current = seenPanels.ids; }, [seenPanels.ids]);
   const setMode = useCallback((mode: 'fit' | 'stack') => {
     if (live.current.narrow) return;

@@ -3,18 +3,26 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, vi } from 'vitest';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { AnalysisSelectionChipZone } from '@ap/components';
-import { groupId, menuPermission, spaceId, type ApiResponse, type MenuQuery, type PlatformAdapter } from '@ap/contracts';
+import { EQUIPMENT_SELECTION_DIMENSION, groupId, menuPermission, spaceId, type ApiResponse, type MenuQuery, type PanelInstance, type PlatformAdapter } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { testAdapter, testSession } from '@ap/kernel/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { LayoutDashboard } from 'lucide-react';
-import { HW_TIME_MOTION_COLORS, type HwTimeMatrix, type HwTimeMotionStats, type HwTimeRuns } from '../../endpoints';
+import { HW_TIME_MOTION_COLORS, MOTION_EQUIPMENT_KEY, type HwTimeMatrix, type HwTimeMotionStats, type HwTimeRuns } from '../../endpoints';
 import { manifests } from '../../index';
 import { fixtureHierarchy, fixtureTypes } from './hierarchy.fixtures';
 import { emptyMotionDaysFixture } from './motionDays.fixture';
+import { CATALOG_IDS } from './stepped';
 
 const RealWorkspace = createContext(false);
 const RealChart = createContext<string | undefined>(undefined);
+/** The stored names a saved view uses, spelled out here so that a changed rule fails the tests. */
+export const HELD_SOURCE_ID = 'held-source';
+export const heldOutput = { key: MOTION_EQUIPMENT_KEY, dimension: EQUIPMENT_SELECTION_DIMENSION, shape: 'set' } as const;
+export function instanceSlot({ id, source }: PanelInstance): string {
+  if (source.kind === 'declared' && (id === 'current' ? source.panel === 'moduleMotions' : id === source.panel && CATALOG_IDS.some(panel => panel === id))) return id;
+  return `saved-instance-${id.replace(/[^a-z0-9-]/g, char => `_${char.charCodeAt(0).toString(16).padStart(4, '0')}`)}`;
+}
 export const chartRenders = vi.fn<(chartId: string) => void>();
 
 export async function openPanelPicker(trigger = screen.getByRole('button', { name: '패널 추가' })) {
@@ -28,14 +36,16 @@ vi.mock('@ap/components', async importOriginal => {
   return { ...actual,
     PanelWorkspace: function WorkspaceHarness(p: import('@ap/components').PanelWorkspaceProps) {
       const [active, setActive] = useState('current');
-      const seq = p.revealRequest?.seq, panelId = p.revealRequest?.panelId;
-      useEffect(() => { if (panelId) setActive(panelId); }, [seq, panelId]);
-      if (useContext(RealWorkspace)) return <actual.PanelWorkspace {...p} />;
+      const real = useContext(RealWorkspace);
+      const seq = p.revealRequest?.seq, panelId = p.revealRequest?.panelId, onHandled = p.revealRequest?.onHandled;
+      // Like the real one, it answers each request once it has taken it.
+      useEffect(() => { if (!real && panelId) { setActive(panelId); onHandled?.(); } }, [real, seq, panelId, onHandled]);
+      if (real) return <actual.PanelWorkspace {...p} />;
       return <div data-testid="workspace" data-config={JSON.stringify({ revealRequest: p.revealRequest, ids: p.panels.map(panel => panel.id), primary: p.panels.find(panel => panel.primary)?.id, preset: p.presets[0], persistKey: p.persistKey, placement: Object.fromEntries(p.panels.map(panel => [panel.id, panel.placement])), pins: Object.fromEntries(p.panels.map(panel => [panel.id, panel.pin?.pinned])), keep: p.panels.flatMap(panel => panel.keep ? [panel.id] : []), titles: Object.fromEntries(p.panels.map(panel => [panel.id, panel.title.ko])) })}>
       <div role="tablist" aria-label="workspace test tabs">{p.panels.map(panel => <button key={panel.id} role="tab" aria-description={panel.badge?.description.ko} data-count={panel.badge?.count} aria-selected={active === panel.id} onClick={() => setActive(panel.id)}>{panel.id}</button>)}</div>
       <div data-testid="workspace-actions">{p.toolbarActions}</div>
       {p.analysisPanelAddition && <button onClick={() => p.analysisPanelAddition!.onAdd({ source: 'hw-time/table', mode: 'hold', inputs: { motionEquipment: { shape: 'set', values: ['PHOTO0105'] } } })}>hold table</button>}
-      {p.panels.map(panel => <section key={panel.id} aria-label={`panel ${panel.id}`}>{panel.pin && <button onClick={panel.pin.onToggle}>{`pin ${panel.id}`}</button>}{panel.onRemove && <button onClick={panel.onRemove}>{`remove ${panel.id}`}</button>}{panel.render()}</section>)}
+      {p.panels.map(panel => <section key={panel.id} aria-label={`panel ${panel.id}`}>{panel.pin && <button onClick={panel.pin.onToggle}>{`pin ${panel.id}`}</button>}{(panel.onRemove ?? panel.onRemoveRequest) && <button onClick={() => panel.onRemoveRequest ? panel.onRemoveRequest(done => done()) : panel.onRemove?.()}>{`remove ${panel.id}`}</button>}{panel.render()}</section>)}
     </div>;
     },
     AnalysisChart: (p: import('@ap/components').AnalysisChartProps) => useContext(RealChart) === p.chartId ? <actual.AnalysisChart {...p} /> : <section aria-label={String(p.title)}>

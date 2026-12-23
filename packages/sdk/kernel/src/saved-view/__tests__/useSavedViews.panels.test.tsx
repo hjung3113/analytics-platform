@@ -224,6 +224,15 @@ it('leaves unreadable panels out of an overwrite when the screen panels did not 
   expect(views.state.modified).toBe(false);
 });
 
+it('compares a saved graph that lists none as the declared panels', async () => {
+  await mount({ saved: row({ panels: { version: 1, instances: [] } }) });
+  await act(async () => { await views.select('saved'); });
+  act(() => setPanels(null));
+  expect(views.state.modified).toBe(false);
+  act(() => setPanels(panels));
+  expect(views.state.modified).toBe(true);
+});
+
 it('reports that changed panels replace unreadable ones until the replacement is stored', async () => {
   const store = await mount({ saved: unreadable() });
   await act(async () => { await views.select('saved'); });

@@ -1800,6 +1800,22 @@ describe('PanelWorkspace: revealRequest (#690)', () => {
     error.mockRestore();
   });
 
+  it('applies a request present on mount only while its sender waits for an answer, and answers once', async () => {
+    const onHandled = vi.fn<() => void>();
+    const first = render(withRequest({ panelId: 'kpi', seq: 1, onHandled }));
+    await waitFor(() => { expect(tab('kpi')).toHaveAttribute('aria-selected', 'true'); });
+    expect(onHandled).toHaveBeenCalledTimes(1);
+    first.rerender(withRequest({ panelId: 'kpi', seq: 1 }));
+    await userEvent.click(tab('detail'));
+    await settle();
+    first.unmount();
+    render(withRequest({ panelId: 'kpi', seq: 1 }));
+    await ready();
+    await settle();
+    expect(tab('detail')).toHaveAttribute('aria-selected', 'true');
+    expect(onHandled).toHaveBeenCalledTimes(1);
+  });
+
   it('a hidden panel stays hidden', async () => {
     const view = render(withRequest(null));
     await ready();

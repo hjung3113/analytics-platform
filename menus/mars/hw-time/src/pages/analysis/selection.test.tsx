@@ -6,8 +6,7 @@ import * as kernel from '@ap/kernel';
 import { createFakeSavedViewStore, memoryStorage, testSavedView, useSavedViews, type SavedViews } from '@ap/kernel/testing';
 import { EQUIPMENT_SELECTION_DIMENSION, type MenuQuery, type MenuViewPanels, type PanelInstance } from '@ap/contracts';
 import { MOTION_EQUIPMENT_KEY } from '../../endpoints';
-import { HELD_SOURCE_ID, heldOutput } from './heldPanels';
-import { answer, chartRenders, fixtureMatrix, openPanelPicker, renderOverview, requests, settle } from './test-support';
+import { answer, chartRenders, fixtureMatrix, HELD_SOURCE_ID, heldOutput, openPanelPicker, renderOverview, requests, settle } from './test-support';
 import { drawn } from '../../shared/test-support';
 
 await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).mockEchartsCanvas(); });
@@ -478,7 +477,7 @@ it('keeps a held table when the drill moves up a step (#2862 R C3)', async () =>
   expect(tableReads().slice(before).every(read => (read.params as { motionEquipment?: string[] }).motionEquipment?.join() === 'PHOTO0105')).toBe(true);
 });
 
-it('keeps a restored held table and the drawn chart it names across a drill up, and saves a valid graph (#2862 R2 C3)', async () => {
+it('keeps a restored held table across a drill up that closes the chart it names, and saves a valid graph (#2862 R2 C3, #4493 Q5)', async () => {
   const chart: PanelInstance = { id: 'moduleMotions', source: { kind: 'declared', panel: 'moduleMotions' }, inputs: [], outputs: [{ key: 'motionEquipment', dimension: EQUIPMENT_SELECTION_DIMENSION, shape: 'set' }] };
   const held: PanelInstance = { id: 'table', source: { kind: 'declared', panel: 'table' }, outputs: [],
     inputs: [{ key: 'motionEquipment', from: 'moduleMotions.motionEquipment', mode: 'hold', value: { shape: 'set', values: ['PHOTO0105'] } }] };
@@ -498,7 +497,9 @@ it('keeps a restored held table and the drawn chart it names across a drill up, 
   expect(url().get('drillModule')).toBeNull();
   await waitFor(() => expect(tableTab().getAttribute('aria-description')).toContain('붙잡음 · 설비 1대'));
   const result = await act(() => views.saveAs({ name: 'Up', kind: 'menu-view' }));
-  expect(result).toMatchObject({ ok: true, value: { view: { panels: { version: 1, instances: [held, chart] } } } });
+  expect(result).toMatchObject({ ok: true, value: { view: { panels: { version: 1, instances: [
+    { ...held, inputs: [{ ...held.inputs[0], from: 'held-source.motionEquipment' }] }, { ...chart, id: 'held-source' },
+  ] } } } });
 });
 
 // Activates a background tab as the keyboard does (the dock reads the focused tab on Enter).
@@ -632,7 +633,7 @@ it('reveals a persisted hidden following table when a hold makes the pair (#3080
   await waitFor(() => expect(['table', 'saved-instance-table-held'].map(bodyShown)).toEqual([true, true]));
 });
 
-it('draws the pinned following table beside a held one that took the declared slot, after a drill up, and keeps it when unpinned (#2862 ② R3 C11)', async () => {
+it('draws the pinned following table beside a held one that took the declared slot, after a drill up, and keeps it when unpinned (#2862 ② R3 C11, #4493 D5)', async () => {
   await renderOverview(heldLink, answer, { realWorkspace: true, realChart: 'hw-current', showSelectionChips: true });
   const tableSlots = () => [...document.querySelectorAll('[role="tab"][data-tab-panel-id*="table"]')].map(tab => tab.getAttribute('data-tab-panel-id')).sort();
   await newPanel('원본 표 · 붙잡기');
@@ -640,7 +641,9 @@ it('draws the pinned following table beside a held one that took the declared sl
   await settle();
   await newPanel('원본 표');
   await waitFor(() => expect(tableSlots()).toEqual(['saved-instance-table-2', 'table']));
-  const pin = () => screen.getByRole('button', { name: '원본 표 · 붙잡음 고정' });
+  // The following table takes the pin; the held one has none.
+  const pin = () => screen.getByRole('button', { name: '원본 표 고정' });
+  expect(screen.queryByRole('button', { name: '원본 표 · 붙잡음 고정' })).toBeNull();
   fireEvent.click(pin());
   await settle();
   expect(pin().getAttribute('aria-pressed')).toBe('true');

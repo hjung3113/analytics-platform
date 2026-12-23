@@ -4,8 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CUSTOM_GROUP_AXIS, type ApiResponse, type MenuQuery, type PanelInstance } from '@ap/contracts';
 import { createFakeSavedViewStore, testSavedView, useSavedViews, type SavedViews } from '@ap/kernel/testing';
 import type { HwTimeRuns } from '../../../endpoints';
-import { HELD_SOURCE_ID, heldOutput } from '../heldPanels';
-import { answer, fixtureMatrix, openPanelPicker, renderOverview, requests, settle } from '../test-support';
+import { answer, fixtureMatrix, HELD_SOURCE_ID, heldOutput, openPanelPicker, renderOverview, requests, settle } from '../test-support';
 
 const engine = await vi.hoisted(async () => (await import('@ap/components/testing/engines')).mockEchartsCanvas());
 
