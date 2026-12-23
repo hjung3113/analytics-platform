@@ -218,6 +218,19 @@ describe('P3 a mark in a cell of a heatmap takes no number from another cell', (
     });
     expect(forms).toEqual(new Set([...FORMS, 'none']));
   });
+  it('a mark leaves every cell as large as it was', async () => {
+    const seen: string[][] = [];
+    for (const marked of [[], [9, 44], EVERY]) {
+      const cells: string[] = [];
+      paintAt(1);
+      await mount(kind('', grid(marked), { chrome: 'full' }), [900, 900]);
+      for (const size of [FULL_PANEL, [480, 280], [260, 330], [220, 170]] as const) { await resize(size); cells.push(cell().map(px => px.toFixed(2)).join('x')); }
+      cleanup();
+      seen.push(cells);
+    }
+    expect(new Set(seen[0]).size).toBe(4);
+    expect(seen.slice(1)).toEqual([seen[0], seen[0]]);
+  });
   it('and with a border for a mark, its number stands alone in the ring', async () => {
     await sweep(grid([9, 44], { statusDisplay: 'border' }), where => {
       const { numbers, marks } = read();
