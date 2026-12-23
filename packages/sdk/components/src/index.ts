@@ -155,7 +155,7 @@ export { FacetedSetDialog, type FacetedSetDialogProps } from './filters/FacetedS
 export type { FacetedSetFacet, FacetedSetItem, FacetedSetValue } from './filters/facetedSet';
 export { ApprovalReviewPanel, type ApprovalReviewPanelProps } from './saved-view/ApprovalReviewPanel';
 
-export { CHART_PANEL_CANNOT_DRAW, OUTCOME_OPEN_CONDITIONS } from './messages';
+export { OUTCOME_OPEN_CONDITIONS } from './messages';
 
 export { KernelFormSurfaceHost } from './forms/FormSurface';
 export { BatchActionBar, type BatchAction, type BatchActionBarProps, type BatchRowOutcome } from './table/BatchActionBar';
