@@ -128,6 +128,10 @@ exports[`preserves the complete legacy projection without opt-in fields 1`] = `
           "color": "rgb(102,112,131)",
         },
       },
+      "fitTitle": {
+        "name": "Cell",
+        "unit": "ignored",
+      },
       "name": "Cell (ignored)",
       "nameGap": 32,
       "nameLocation": "middle",

@@ -52,8 +52,9 @@ const groups = () => within(screen.getByRole('table')).getAllByRole('rowgroup').
 it('keeps the cells in a group of their own, then heads the columns and the rows without a cell', () => {
   render(chart(heat));
   openTable();
+  expect([...screen.getByRole('table').querySelectorAll('thead th')].map(cell => cell.textContent)).toContain('값 (s)');
   expect(groups()).toEqual([
-    { heading: null, lines: [['A', 'Row 1', '5 s', ''], ['B', 'Row 1', '0 s', ''], ['C', 'Row 3', '미측정', '']] },
+    { heading: null, lines: [['A', 'Row 1', '5', ''], ['B', 'Row 1', '0', ''], ['C', 'Row 3', '미측정', '']] },
     { heading: '칸이 없는 열 1개', lines: [['D', '', '비어 있음', '']] },
     { heading: '칸이 없는 행 1개', lines: [['', 'Row 2', '비어 있음', '']] },
   ]);
@@ -131,7 +132,7 @@ it('names every column and row without a cell once, apart from 0 and null', () =
   render(chart(heat));
   openTable();
   expect(texts()).toEqual([
-    ['A', 'Row 1', '5 s', ''], ['B', 'Row 1', '0 s', ''], ['C', 'Row 3', '미측정', ''],
+    ['A', 'Row 1', '5', ''], ['B', 'Row 1', '0', ''], ['C', 'Row 3', '미측정', ''],
     ['D', '', '비어 있음', ''], ['', 'Row 2', '비어 있음', ''],
   ]);
 });
@@ -177,7 +178,7 @@ it('adds no cell to the count, the selection or the CSV', () => {
   const onChange = vi.fn();
   render(chart({ ...heat, onCellClick: vi.fn() }, { markSelection: { keys: [], onChange } }));
   const region = screen.getByRole('region', { name: 'Heat' });
-  const description = '3칸 · 9칸 비어 있음 · 1칸 미측정 · 단위 s';
+  const description = '3칸 · 9칸 비어 있음 · 1칸 미측정 단위: s';
   expect(region).toHaveAccessibleDescription(description);
   openTable();
   expect(region).toHaveAccessibleDescription(description);

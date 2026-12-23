@@ -99,7 +99,7 @@ describe('AnalysisChart heatmap', () => {
     expect(option.series[0]?.data.map(d => d.value)).toEqual([[0, 0, 0], [1, 0, null]]);
     expect(screen.getByText(/2칸 비어 있음/)).toHaveTextContent('1칸 미측정');
     const section = screen.getByRole('region', { name: 'Chart' });
-    expect(document.getElementById(section.getAttribute('aria-describedby')!)).toHaveTextContent('ea');
+    expect(section).toHaveAccessibleDescription(expect.stringContaining('단위: ea'));
     fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
     const rows = within(screen.getByRole('table')).getAllByRole('row');
     expect(rows).toHaveLength(5);
@@ -138,7 +138,8 @@ describe('AnalysisChart donut', () => {
     fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
     const rows = within(screen.getByRole('table')).getAllByRole('row');
     expect(rows).toHaveLength(5);
-    expect(rows[1]).toHaveTextContent('20%');
+    expect(rows[0]).toHaveTextContent('%');
+    expect(rows[1]).toHaveTextContent('S01020');
     expect(screen.getByText('50')).toBeTruthy();
   });
 });
@@ -409,9 +410,9 @@ it.each<ChartSpec>([
   const { container } = render(sizedChart({ spec, description: 'Details' }, { title: 'Section', kind: 'chart', density: 'compact', collapse() {} }));
   const image = await screen.findByRole('img');
   const region = screen.getByRole('region', { name: 'Sized' });
-  const summary = document.getElementById(region.getAttribute('aria-describedby')!);
+  const summary = document.getElementById(region.getAttribute('aria-describedby')!.split(' ')[0]!);
   const head = container.querySelector('[data-analysis-chart-head]');
-  expect(summary).toHaveTextContent('ea');
+  expect(region).toHaveAccessibleDescription(expect.stringContaining('ea'));
   expect(head).toContainElement(summary);
   const legend = spec.kind === 'heatmap' ? head?.querySelector<HTMLDivElement>('header + div') : screen.getByRole('list', { name: '범례' });
   expect(head).toContainElement(legend ?? null);

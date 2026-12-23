@@ -278,7 +278,7 @@ describe('AnalysisChart sankey table and CSV', () => {
     const [paths] = screen.getAllByRole('table');
     if (!paths) throw new Error('no table');
     const shown = within(paths).getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell').slice(0, 3).map(cell => cell.textContent));
-    expect(shown).toEqual([['가람 → 허브 → 출하', '180', '64.3%'], ['나루 → 수리 → 출하', '95', '33.9%'], ['가람 → 허브 → 수리 → 허브 → 출하', '5', '1.8%']]);
+    expect(shown).toEqual([['가람 → 허브 → 출하', '180', '64.3'], ['나루 → 수리 → 출하', '95', '33.9'], ['가람 → 허브 → 수리 → 허브 → 출하', '5', '1.8']]);
     fireEvent.click(within(paths).getAllByRole('checkbox')[1] as HTMLElement);
     expect(onSelectedChange).toHaveBeenLastCalledWith({ kind: 'path', steps: [{ item: 'b', step: 1 }, { item: 'fix', step: 2 }, { item: 'out', step: 3 }] });
     expect(series().links.filter(l => l.lineStyle.opacity > 0.4).map(l => l.value)).toEqual([95, 95]);

@@ -22,7 +22,7 @@ import { groupedRowText, MIN_LABEL_TEXT, MIN_PLOT_WIDTH, rowGroupLayout, rowGrou
 import { emptyCategoryLabels, emptyCategorySeries } from './chartEmptyCategories';
 import { helperSeriesId } from './helperSeriesId';
 import type { AxisTooltip, AxisTooltipRow } from './chartAxisTooltip';
-import { frameUnitPlaces, ownUnit, rowValueAxisName, valueWithUnit } from './chartUnit';
+import { bareUnit, frameUnitPlaces, ownUnit, rowValueAxisName, valueWithUnit } from './chartUnit';
 import type { Selection } from './useChartRange';
 import { laneLayout, type LaneLayout, type SeriesExtremes } from './chartLanes';
 import { ACTIVE_ROW_FONT_WEIGHT, rowAxisFont, axisBreakGraphic, barRadius, chartAxisFontSize, chartFontFamily, chartMarkFontSize, CHART_MARKS, lineSymbolShown, MIN_MAX_DASH, MIN_MAX_OUTLINE_WIDTH, MIN_MAX_TOKENS, rangeBandFill, selectionRing } from './chartMarks';
@@ -154,6 +154,8 @@ export type ChartOptionInput = {
   unit: string;
   /** Where the Frame says the unit, decided from its whole data; decided here from the drawn data when omitted. */
   unitPlaces?: ReturnType<typeof frameUnitPlaces>;
+  /** Whether a vertical chart declares bars, drawn or hidden; read from the drawn series when omitted. */
+  declaresBars?: boolean;
   lang: Lang;
   stacked: boolean | undefined;
   /** An approved stackMode request enables line stacking and has aligned time data. */
@@ -304,6 +306,20 @@ export function zoomedTimes(boundaries: readonly number[] | undefined, zoom: rea
   return (x: string) => { const time = toMs(x); return time >= from && time <= to; };
 }
 
+/** How far below 0 a horizontal value axis has to reach: a value, a declared mark, or the negative pieces of a stacked row. */
+export function lowestValue({ series, stacked, others }: { series: readonly ChartSeries[]; stacked: boolean; others: Iterable<number | null> }): number {
+  let min = 0;
+  for (const value of others) min = Math.min(min, value ?? 0);
+  const sums = new Map<string, number>();
+  for (const { points } of series) for (const [x, value] of points) {
+    if (value === null || !(value < 0)) continue;
+    const sum = stacked ? (sums.get(x) ?? 0) + value : value;
+    if (stacked) sums.set(x, sum);
+    min = Math.min(min, sum);
+  }
+  return min;
+}
+
 export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const { horizontal, xType, categories, palette, lang } = i;
   const markFontSize = chartMarkFontSize();
@@ -349,7 +365,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const bounds = projectChartBounds(i);
   const segments = horizontal && !!i.stacked && i.displayed.length > 1 && (i.valueLabels === 'segment' || i.valueLabels === 'both');
   const totalTexts = horizontal && !!i.stacked && (i.valueLabels === 'total' || i.valueLabels === 'both') && i.totals?.size ? i.totals : null;
-  const totalSuffix = i.totalUnit && i.unit ? ` ${i.unit}` : '';
+  const totalSuffix = i.totalUnit && bareUnit(i.unit) ? ` ${bareUnit(i.unit)}` : '';
   const zoomedAxis = (!horizontal || i.rowPitch === undefined) && (i.zoom[0] !== 0 || i.zoom[1] !== 100);
   const visibleCategories = zoomedAxis && xType === 'category' ? zoomedCategories(categories, i.zoom) : undefined;
   // A category outside the zoomed window is not drawn, so its text is not written either.
@@ -380,7 +396,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const hasVisibleCategoryMark = categoryMarks && [...categoryMarks.byCategory].some(([x, value]) => Number.isFinite(value) && inWindow(x));
   const { names: [leftUnit = '', rightUnit = ''], startGap } = i.unitPlaces ?? frameUnitPlaces({
     unit: i.unit, rightUnit: i.rightAxis?.unit, horizontal, lanes: lanes !== null, rowPitch: i.rowPitch, rowLabelWidth: i.rowLabelWidth,
-    narrowsRows: groups ? 'groups' : i.rowLabels ? 'labels' : undefined, negative: signedBars || markMin < 0 || valueReferences.some(value => value < 0), lang,
+    narrowsRows: groups ? 'groups' : i.rowLabels ? 'labels' : undefined, min: horizontal ? lowestValue({ series: i.displayed, stacked: !!i.stacked, others: [markMin, ...valueReferences] }) : 0, lang,
   }, widthOf);
   const valueAxisName = i.percent || hasVisibleCategoryMark || hasValueOn('left') ? leftUnit : '';
   const rightAxisName = i.rightAxis && hasValueOn('right') ? rightUnit : '';
@@ -422,7 +438,8 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const noteWidths = noteLabelWidths(i.noteSpans, pxPerUnit, plotWidth);
   // The selection label is one more row of the note labels, above the plot, so it hides no bar's end (#4522) and never lands on a note saved over
   // it (#320). Where notes hold the first row it goes above them if the grid has the headroom, else to the next free row. Rows leave the grid alone.
-  const gridTop = !groupLayout && !horizontal && barSeries.length && (valueAxisName || rightAxisName) ? CHART_MARKS.barAxisNameTop : GRID_TOP;
+  // The room of the names follows what is declared: hiding a series or zooming takes a name away, never moves the plot.
+  const gridTop = !groupLayout && !horizontal && (i.declaresBars ?? barSeries.length > 0) && (leftUnit || rightUnit) ? CHART_MARKS.barAxisNameTop : GRID_TOP;
   // An inside label gets ECharts' default outline in the band colour, which reads as the word drawn twice (#2790): plain text in the selection colour on the card surface, so it keeps 4.5:1 over the band and a line's area fill with any accent.
   const selectionAxis = horizontal ? 'yAxis' : 'xAxis';
   const selectionName = formatText(COMPONENTS_MESSAGES.chartSelection, lang);

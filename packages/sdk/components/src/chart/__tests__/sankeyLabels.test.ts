@@ -318,12 +318,13 @@ describe('at every width the plot scrolls only where its columns do not all fit 
     const name = node.part?.kind === 'named' ? node.part.id : text.item(node.item);
     return widthOf([...name].length > 3 ? `${name.slice(0, 3)}…  ` : `${name}  `) + Math.min(200, widthOf(text.amount(node.value)));
   };
-  it.each(samples)('%s', (_, given) => {
-    const spec = { kind: 'sankey', ...given, valueFormat: value => `${given.valueFormat?.(value) ?? value} wafers` } as SankeySpec;
+  const formats = [['its own format', { valueFormat: (value: number) => `${value} wafers` }], ['the default format', {}]] as const;
+  it.each(samples.flatMap(([name, given]) => formats.map(([format, how]) => [name, format, given, how] as const)))('%s, %s', (_, _format, given, how) => {
+    const spec = { kind: 'sankey', ...given, ...how } as SankeySpec;
     const graph = buildSankey(readSankey(spec), { maxSteps: 8, maxItems: 8, minShare: 0, isSplit: ({ item }) => item === 'b' && spec.parts !== undefined });
     const [text, layout] = [sankeyText(graph, spec, 'en', ''), layoutSankey(graph, 300)];
     const seen = new Set<boolean>();
-    for (const inset of [8, 16]) for (let width = 300; width <= 1100; width += 20) {
+    for (const inset of [8, 16]) for (let width = 200; width <= 1100; width += 20) {
       const { columns, labels } = fitSankey({ graph, layout, text, available: width, inset });
       const scrolls = columns.shown < columns.count;
       seen.add(scrolls);

@@ -68,7 +68,7 @@ describe('AnalysisChart Pareto', () => {
     fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
     const rows = within(screen.getByRole('table')).getAllByRole('row');
     expect(rows).toHaveLength(4);
-    expect(rows[3]).toHaveTextContent('기타30100%');
+    expect(rows[3]).toHaveTextContent('기타30100');
   });
 });
 
@@ -270,7 +270,7 @@ it.each([{ cap: 2.9, length: 2 }, { cap: -1, length: 2 }, { cap: NaN, length: 10
 it('formats Pareto cumulative percentages from unrounded values', async () => {
   mount({ kind: 'pareto', items: ['a', 'b', 'c'].map(id => ({ id, label: id, value: 1 })) }); await screen.findByRole('img');
   fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
-  const table = screen.getByRole('table'); expect(table).toHaveTextContent('33.3%'); expect(table).toHaveTextContent('66.7%'); expect(table).toHaveTextContent('100.0%');
+  const table = screen.getByRole('table'); expect(table).toHaveTextContent('33.3'); expect(table).toHaveTextContent('66.7'); expect(table).toHaveTextContent('100.0'); expect(table.querySelector('tbody')).not.toHaveTextContent('%');
 });
 
 it.each<ChartSpec>([{ ...scatter, points: [{ id: 'a', x: null, y: 1 }] }, { ...box, groups: [{ id: 'a', label: 'A', stats: null }] }, { ...pareto, items: [{ id: 'a', label: 'A', value: 0 }] }, { ...scatter, points: [] }, { ...box, groups: [] }, { ...pareto, items: [] }])('retains summary and table path for empty/all-unknown $kind', spec => {

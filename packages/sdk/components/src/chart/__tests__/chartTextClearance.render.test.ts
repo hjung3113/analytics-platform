@@ -8,6 +8,7 @@ import { assignNoteLevels } from '../annotationLayout';
 import { boxPlotData } from '../boxPlotOption';
 import { buildChartOption } from '../buildChartOption';
 import { CHART_MARKS } from '../chartMarks';
+import { frameUnitPlaces } from '../chartUnit';
 import { resolveRowTotals } from '../chartValueLabels';
 import { baselineInput, type BaselineOverrides } from '../__fixtures__/baselineInput';
 import { buildHeatmapOption, type HeatmapSpec } from '../heatmapOption';
@@ -100,8 +101,8 @@ const cases: Case[] = [
   ['a selected bar beside a long unit', [340, 110], frame([[100]], { ...plain, unit: 'milliseconds', picked: [[0, 0]] }), 'NTV'],
   ['a status beside a long unit', [340, 110], frame([[100], [100]], { ...plain, unit: 'milliseconds', flagged: [[1, 0]] }), 'NTK'],
   ['segments beside a long unit', [340, 110], frame([[100], [100]], { ...segments, unit: 'milliseconds' }), 'NTS'],
-  ['a selected segment beside a unit', [340, 110], frame([[100], [100]], { ...segments, unit: 'seconds', picked: [[1, 0]] }), 'NTUSI'],
-  ['a chip beside a unit', [340, 110], frame([[1], [1]], { ...segments, unit: 'seconds', picked: [[0, 0]], ...marks(band(0, 4)) }), 'NTUSIB'],
+  ['a selected segment beside a unit', [340, 110], frame([[100], [100]], { ...segments, unit: 'seconds', picked: [[1, 0]] }), 'NTSI'],
+  ['a chip beside a unit', [340, 110], frame([[1], [1]], { ...segments, unit: 'seconds', picked: [[0, 0]], ...marks(band(0, 4)) }), 'NTSIB'],
   ['a segment beside a status', [340, 170], frame([[100], [1]], { ...segments, flagged: [[1, 0]], ...marks(band(0, 750)) }), 'NTUSKB'],
   ['a selected segment beside a status', [340, 170], frame([[90], [1]], { ...segments, picked: [[0, 0]], flagged: [[1, 0]], ...marks(band(0, 470)) }), 'NTUIKB'],
   ['segments under a total on three lines', [340, 127], frame([[100, 10], [100, 1]], { ...totals, valueFormat: v => v === 11 ? '11\nsec\ntotal' : `${v}` }), 'NTUSO'],
@@ -215,6 +216,16 @@ describe('every text clears every other text on its canvas', () => {
         expect(textOwners(chart), `${width}x${height}`).toEqual(ownersOf(option(own[0]), [width, height]));
       }
     } finally { chart.dispose(); }
+  });
+  /** The rows whose unit has no room at the axis: it is on the page, once, and not on the canvas. */
+  it.each([
+    ['a selected bar beside a long unit', 'milliseconds'], ['a status beside a long unit', 'milliseconds'], ['segments beside a long unit', 'milliseconds'],
+    ['a selected segment beside a unit', 'seconds'], ['a chip beside a unit', 'seconds'],
+  ] as const)('says a unit the axis has no room for on the unit line: %s', (name, unit) => {
+    const { rowPitch, rowLabelWidth } = baselineInput({ rowPitch: undefined });
+    expect(frameUnitPlaces({ unit, horizontal: true, lanes: false, rowPitch, rowLabelWidth, min: 0, lang: 'en' })).toMatchObject({ names: [''], line: `Unit: ${unit}` });
+    const [, size, option] = itemAt(cases.filter(each => each[0] === name), 0);
+    for (const at of [size, [1400, 900]] as const) expect(ownersOf(option(at[0]), at).filter(({ text }) => text.includes(unit))).toEqual([]);
   });
   it('leaves nothing of a value on the bar that gets another one', () => {
     const chart = engineFor(340, 170);

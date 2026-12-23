@@ -4,6 +4,8 @@ import { readColorToken } from '@ap/ui/theme';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { downloadBlob } from '../table/download';
 import { chartAxisTextStyle, rowAxisFont } from './chartMarks';
+import { wrapText } from './chartTextFit';
+import { chartTextLineHeight } from './chartTextMeasure';
 import { chartTheme } from './EChart';
 
 export type ImageCopyOutcome = 'copied' | 'downloaded' | 'failed';
@@ -109,34 +111,38 @@ export function dataUrlToBlob(dataUrl: string): Blob {
 }
 
 const IMAGE_RATIO = 2;
-/** The unit line over the picture, in CSS px: the row it takes and its distance from the left edge. */
+/** The unit line over the picture, in CSS px: the row that one line takes and its distance from the left edge. */
 const UNIT_ROW = { height: 24, left: 16 } as const;
+/** From one line of it to the next, as a multiple of the height of the letters. */
+const UNIT_LINE_HEIGHT = 1.3;
 
-/** The chart as PNG at 2× on the current surface colour; the toolbox is left out. `unitLine` is the text the page shows beside the canvas, painted over the plot. */
+/** The chart as PNG at 2× on the current surface colour; the toolbox is left out. `unitLine` says the units that the canvas does not, and is painted over the plot. */
 export function echartImageBlob(instance: ECharts | null): Blob;
 export function echartImageBlob(instance: ECharts | null, unitLine: string): Blob | Promise<Blob>;
 export function echartImageBlob(instance: ECharts | null, unitLine = ''): Blob | Promise<Blob> {
   if (!instance || instance.isDisposed?.()) throw new Error('chart is not ready');
-  const plot = dataUrlToBlob(instance.getDataURL({ type: 'png', pixelRatio: IMAGE_RATIO, backgroundColor: readColorToken('surface-card'), excludeComponents: ['toolbox'] }));
-  return unitLine ? withUnitLine(plot, unitLine) : plot;
+  const backgroundColor = readColorToken('surface-card');
+  if (!unitLine) return dataUrlToBlob(instance.getDataURL({ type: 'png', pixelRatio: IMAGE_RATIO, backgroundColor, excludeComponents: ['toolbox'] }));
+  // The chart's own canvas, so no picture is decoded again, and its text, colours and font are read in the same step as the plot.
+  const plot = instance.renderToCanvas({ pixelRatio: IMAGE_RATIO, backgroundColor });
+  return canvasBlob(withUnitLine(plot, unitLine, backgroundColor));
 }
 
-async function withUnitLine(plot: Blob, text: string): Promise<Blob> {
-  const image = await createImageBitmap(plot);
+function withUnitLine(plot: HTMLCanvasElement, text: string, backgroundColor: string): HTMLCanvasElement {
+  const font = rowAxisFont();
+  const lines = wrapText(text, plot.width / IMAGE_RATIO - 2 * UNIT_ROW.left, font);
+  const lineHeight = Math.ceil(chartTextLineHeight(font) * UNIT_LINE_HEIGHT);
+  const row = (UNIT_ROW.height + (lines.length - 1) * lineHeight) * IMAGE_RATIO;
   const out = document.createElement('canvas');
-  const [row, left] = [UNIT_ROW.height * IMAGE_RATIO, UNIT_ROW.left * IMAGE_RATIO];
-  out.width = image.width; out.height = image.height + row;
+  out.width = plot.width; out.height = plot.height + row;
   const ctx = out.getContext('2d');
   if (!ctx) throw new Error('no canvas context');
-  ctx.fillStyle = readColorToken('surface-card'); ctx.fillRect(0, 0, out.width, out.height);
-  const { fontSize, fontFamily, fontWeight } = rowAxisFont();
-  ctx.font = `${fontWeight} ${fontSize * IMAGE_RATIO}px ${fontFamily}`;
+  ctx.fillStyle = backgroundColor; ctx.fillRect(0, 0, out.width, out.height);
+  ctx.font = `${font.fontWeight} ${font.fontSize * IMAGE_RATIO}px ${font.fontFamily}`;
   ctx.fillStyle = chartAxisTextStyle().color; ctx.textBaseline = 'middle';
-  // A line longer than the picture is narrowed, not cut.
-  ctx.fillText(text, left, row / 2, out.width - 2 * left);
-  ctx.drawImage(image, 0, row);
-  image.close();
-  return canvasBlob(out);
+  lines.forEach((line, i) => { ctx.fillText(line, UNIT_ROW.left * IMAGE_RATIO, (UNIT_ROW.height / 2 + i * lineHeight) * IMAGE_RATIO); });
+  ctx.drawImage(plot, 0, row);
+  return out;
 }
 
 const canvasBlob = (canvas: HTMLCanvasElement) => new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => (blob ? resolve(blob) : reject(new Error('empty canvas'))), 'image/png'));

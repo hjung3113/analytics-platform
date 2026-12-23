@@ -9,7 +9,7 @@ import { itemAt } from '../itemAt';
 import { tooltipValueSegments } from './chartLabelData';
 import { kindItemTooltip } from './kindItemTooltip';
 import { isFiniteReferenceMark, referenceBandData, referenceLineOption, referenceValues, type ChartReferenceMark } from './referenceMarks';
-import { valueWithUnit, withUnit } from './chartUnit';
+import { bareUnit, valueWithUnit, withUnit } from './chartUnit';
 import { axisEnds, valueAxisLabel } from './valueAxis';
 
 const GRID_LEFT = 24;
@@ -55,7 +55,7 @@ export function boxPlotData(spec: BoxPlotSpec, lang: Lang, unit: string): KindPr
     summary: [formatText(spec.whisker === 'tukey' ? COMPONENTS_MESSAGES.chartBoxSummaryTukey : COMPONENTS_MESSAGES.chartBoxSummaryMinMax, lang, {
       groups: groups.length,
       unknown: groups.filter(g => !g.stats).length,
-    }), unit].filter(Boolean).join(' · '),
+    }), bareUnit(unit)].filter(Boolean).join(' · '),
     legend: groups.map((g, i) => { const fill = itemAt(fills, i % 4); return { label: g.label, color: g.stats ? fill : 'chart-no-data', stroke: g.stats ? strokeToken(fill) : 'chart-no-data-pattern', unknown: !g.stats, symbol: 'rect' }; }),
     seriesKeys: [rows.map((r, i) => itemAt(groups, i).stats ? r.key : undefined), outliers.map(o => itemAt(rows, o.group).key), medians.map(m => itemAt(rows, m.group).key)],
     unitAxes: () => [{ unit, room: AXIS_NAME_ROOM }],

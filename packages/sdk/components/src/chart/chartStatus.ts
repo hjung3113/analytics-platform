@@ -3,7 +3,7 @@ import type { CustomSeriesOption } from 'echarts/charts';
 import type { ChartPoint, ChartSeries } from './AnalysisChartFrame';
 import { chartTheme, token } from './EChart';
 import { CHART_MARKS, chartMarkFontSize } from './chartMarks';
-import { chartTextLineHeight, measureChartText, measureChartTextLines, type ChartTextFont } from './chartTextMeasure';
+import { chartTextLineHeight, measureChartText, measureChartTextLines, type ChartTextFont, type TextWidthOf } from './chartTextMeasure';
 import { helperSeriesId } from './helperSeriesId';
 import { itemAt } from '../itemAt';
 import { heatmapCellGap, heatmapCellRadius, heatmapSymbolSize, roundedHeatmapPath } from './analysisChartGeometry';
@@ -396,14 +396,15 @@ export function heatmapStatusLabelSize(
   value: string | undefined,
   status: ChartStatus | undefined,
   font: ChartTextFont,
+  measure?: TextWidthOf,
 ) {
   if (value === undefined && !status) return { width: 0, height: 0 };
-  const lineHeight = chartTextLineHeight(font);
+  const lineHeight = chartTextLineHeight(font, measure);
   const lines = value?.split('\n') ?? [];
-  let width = value === undefined ? 0 : measureChartTextLines(value, font);
+  let width = value === undefined ? 0 : measureChartTextLines(value, font, measure);
   let height = lines.length * lineHeight;
   if (status) {
-    width = Math.max(width, measureChartText(statusGlyph(status), font) + 2 * (STATUS_MARKER_PADDING_X + STATUS_MARKER_BORDER));
+    width = Math.max(width, (measure ?? measureChartText)(statusGlyph(status), font) + 2 * (STATUS_MARKER_PADDING_X + STATUS_MARKER_BORDER));
     height += lineHeight + 2 * STATUS_MARKER_BORDER;
     if (lines.length) height += CHART_MARKS.heatmapStatusLabelGap;
   }

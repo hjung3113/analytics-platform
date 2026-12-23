@@ -3,7 +3,7 @@ import type { ECharts } from 'echarts/core';
 import { ACTIVE_ROW_FONT_WEIGHT } from './chartMarks';
 import { chartTextLineHeight, getChartFontGeneration, measureChartText, type ChartTextFont } from './chartTextMeasure';
 import type { StackValue } from './barSelectionPaint';
-import { clears, firstGap, fitAxisNames, labelFitsSegment, nameGutter, nameStrip, placeValues, VALUE_DISTANCE, type ValueBar, type ValueObstacle, type WidthScan } from './chartTextFit';
+import { clears, firstGap, fitAxisNames, fitTitle, labelFitsSegment, nameGutter, nameStrip, placeValues, VALUE_DISTANCE, type FitTitle, type ValueBar, type ValueObstacle, type WidthScan } from './chartTextFit';
 
 /**
  * Asks `chartTextFit` inside the engine's own pass, where the drawn size, the zoom window and the layout of the bars are known. An option
@@ -47,11 +47,11 @@ type Rect = { x: number; y: number; width: number; height: number };
 type Axis = { getExtent: () => [number, number]; scale: { getExtent: () => [number, number] }; toGlobalCoord: (at: number) => number; dataToCoord: (value: number) => number; isHorizontal: () => boolean; inverse?: boolean };
 type Model = { get: (path: string | string[]) => unknown; getShallow: (key: string) => unknown; getModel: (path: string) => Model };
 type GridModel = { option: Record<string, unknown>; coordinateSystem?: { update: (...args: unknown[]) => unknown } };
-type AxisModel = Model & { axis: Axis; componentIndex: number; option: { axisLabel?: Record<string, unknown> }; getCategories: () => readonly string[] | undefined; getCoordSysModel?: () => GridModel | undefined };
+type AxisModel = Model & { axis: Axis; componentIndex: number; option: { axisLabel?: Record<string, unknown>; fitTitle?: FitTitle }; getCategories: () => readonly string[] | undefined; getCoordSysModel?: () => GridModel | undefined };
 type BarItem = { label?: { fitValue?: FitValue; fitText?: FitText } };
 /** What this file reads of an element of the engine. */
 type Element = {
-  type: string; id: number; ignore?: boolean; invisible?: boolean; parent?: Element; __hostTarget?: Element; __position?: string; __clipPaths?: Element[]; transform?: number[] | null;
+  type: string; id: number; /** `name`: the name of an axis. */ anid?: string; ignore?: boolean; invisible?: boolean; parent?: Element; __hostTarget?: Element; __position?: string; __clipPaths?: Element[]; transform?: number[] | null;
   x: number; y: number; z?: number; path?: { data: ArrayLike<number>; len: () => number }; shape?: Partial<Rect> & { symbolType?: string; x1?: number; x2?: number; y1?: number; y2?: number };
   style: { fill?: unknown; stroke?: unknown; lineWidth?: number; opacity?: number; fontSize?: number; width?: number; text?: string }; extra?: { stackValue?: StackValue };
   textConfig?: { position?: unknown };
@@ -71,7 +71,7 @@ type Api = { getZr: () => object & { storage: { getDisplayList: (update: boolean
 
 type Fit = { from: number; to: number; pitch: number; canvas: number; before: number; size: number; lineHeight: number; texts: readonly string[]; /** The same places in the weight of the bold row. */ bold: readonly string[] };
 type NameMemo = { key: string; names: readonly string[]; gutter: WidthScan; strip: WidthScan; fits: Fit[]; /** The one asked for last. */ drawn?: Fit };
-type ChartMemo = { names: Map<string, NameMemo>; widthKey: string; widths: Map<string, number> };
+type ChartMemo = { names: Map<string, NameMemo>; widthKey: string; widths: Map<string, number>; title?: { key: string; text: string } };
 /** Kept beside the engine: an applied option rebuilds its axis models. */
 const memos = new WeakMap<object, ChartMemo>();
 /** One pass fits an axis twice, before and after the names take their room; two sizes stay known. */
@@ -530,6 +530,26 @@ function placeStackValues(pieces: readonly Element[][], occupied: ValueObstacle[
   });
 }
 
+/** Cuts the name in the middle below an axis to what the canvas has on both sides of that middle. The name is not part of the grid, so the plot stays. */
+function placeTitles(ecModel: GlobalModel, api: Api) {
+  if (typeof ecModel.eachComponent !== 'function') return;
+  ecModel.eachComponent('xAxis', axisModel => {
+    const { fitTitle: title } = axisModel.option;
+    if (!title) return;
+    let drawn: Element | undefined;
+    api.getViewOfComponentModel(axisModel)?.group.traverse?.(element => { if (element.anid === 'name') drawn = element; });
+    if (!drawn) return;
+    const [start, end] = axisModel.axis.getExtent().map(at => axisModel.axis.toGlobalCoord(at)) as [number, number];
+    const middle = (start + end) / 2;
+    const room = Math.floor(2 * Math.min(middle, api.getWidth() - middle));
+    const font = fontOf(axisModel.getModel('nameTextStyle'), ecModel);
+    const memo = memoOf(api.getZr());
+    const key = JSON.stringify([title.name, title.unit, room, fontKey(font)]);
+    if (memo.title?.key !== key) memo.title = { key, text: fitTitle(title, room, font) };
+    drawn.setStyle({ text: memo.title.text });
+  });
+}
+
 /**
  * Places the texts of the SDK after all else is drawn. What is taken is read once from what is painted, so whatever paints takes part and no
  * place is worked out twice. First the labels of references and the statuses that hang over the plot's edge move in, where that covers nothing
@@ -645,10 +665,13 @@ if ('registerUpdateLifecycle' in echarts && typeof echarts.registerUpdateLifecyc
   echarts.registerUpdateLifecycle('series:transition', (model, engine) => {
     if (typeof model.eachSeries !== 'function') return;
     placed.add(model);
+    placeTitles(model as unknown as GlobalModel, engine as unknown as Api);
     placeTexts(model as unknown as GlobalModel, engine as unknown as Api);
   });
   // While a Brush is dragged the engine draws the bars again without that step.
   echarts.registerUpdateLifecycle('afterupdate', (model, engine) => {
-    if (typeof model.eachSeries === 'function' && !placed.delete(model)) placeTexts(model as unknown as GlobalModel, engine as unknown as Api);
+    if (typeof model.eachSeries !== 'function' || placed.delete(model)) return;
+    placeTitles(model as unknown as GlobalModel, engine as unknown as Api);
+    placeTexts(model as unknown as GlobalModel, engine as unknown as Api);
   });
 }
