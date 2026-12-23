@@ -1,10 +1,10 @@
-import { useState } from 'react';
+import { Suspense, use, useState } from 'react';
 import { act, cleanup, render } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId, spaceId } from '@ap/contracts';
-import { I18nProvider, PlatformProvider, createRegistry, useUnsavedGuard } from '../../index';
-import { useHostPlatform, useLeaveRequest, useMainTab, type LeaveRequest } from '../../host';
+import { I18nProvider, PlatformProvider, createBrowserLocation, createRegistry, useUnsavedGuard } from '../../index';
+import { clearAddressStateCache, useHostPlatform, useLeaveRequest, useMainTab, type LeaveRequest } from '../../host';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '../../testing';
 import { useMainMetadata, useScreenMetadata } from '../subscriptions';
 
@@ -204,9 +204,92 @@ describe.each([['full addresses', {}], ['short addresses', { addressMode: 'state
     expect([tabs.several, tabs.tab, start('you')]).toEqual([false, 'y', ['y', null]]);
   });
 
+  it('leaves the last shown tab recorded while a screen that has not come up yet reads its own', async () => {
+    link('/mars/other');
+    severalAt('b', '/mars/editor?v=1&q=x');
+    const before = start();
+    cleanup();
+    window.history.replaceState(null, '', '/mars/third');
+    let resolve = () => {};
+    const ready = new Promise<void>(done => { resolve = done; });
+    function Waiting() { useMainTab(); use(ready); return <Probe />; }
+    const view = render(<div />);
+    await act(async () => { view.rerender(<Suspense fallback="loading"><I18nProvider><PlatformProvider adapter={testAdapter({ session: () => people.me })} registry={registry} mainTabs {...host}><Waiting /></PlatformProvider></I18nProvider></Suspense>); });
+    expect([view.container.textContent, start()]).toEqual(['loading', before]);
+    await act(async () => { resolve(); await ready; });
+    expect(view.container.textContent).toBe('');
+    expect(['a', 'b']).not.toContain(tabs.tab);
+    expect(start()).toEqual([tabs.tab, '/mars/third']);
+  });
+
+  it('starts the next person at the address their first screen comes up with', async () => {
+    sessionStorage.setItem('platform:tab:you', 'y');
+    window.history.replaceState(null, '', '/mars/third');
+    let session = people.me, resolve = () => {};
+    const listeners = new Set<() => void>();
+    const adapter = testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
+    const ready = new Promise<void>(done => { resolve = done; });
+    function Waiting() { const { user } = useHostPlatform(); useMainTab(); if (user.id === 'you') use(ready); return <Probe />; }
+    const view = render(<Suspense fallback="loading"><I18nProvider><PlatformProvider adapter={adapter} registry={registry} mainTabs {...host}><Waiting /></PlatformProvider></I18nProvider></Suspense>);
+    act(() => { platform.navigate('/mars/editor?v=1&q=x'); });
+    sessionStorage.setItem('platform:tab-at:you', '/mars/editor?v=1&q=x');
+    await act(async () => { session = people.you; listeners.forEach(listener => listener()); });
+    expect(view.container.textContent).toContain('loading');
+    await back();
+    await act(async () => { resolve(); await ready; });
+    expect([platform.user.id, window.location.pathname, tabs.tab === 'y', start('you')[1]]).toEqual(['you', '/mars/third', false, '/mars/third']);
+  });
+
+  it('refuses the count of tabs from the screen of a person who left', () => {
+    link('/mars/other');
+    severalAt('b', '/mars/editor?v=1&q=x');
+    const mine = start(), { setSeveral } = tabs;
+    signIn('you');
+    act(() => { setSeveral(false); });
+    expect(start()).toEqual(mine);
+    signIn('me');
+    expect([tabs.several, start()]).toEqual([true, mine]);
+  });
+
+  it.runIf(mode === 'short addresses')('returns to the shown tab at its short address, also before that is resolved', async () => {
+    link('/mars/other');
+    severalAt('b', '/mars/editor?v=1&q=x');
+    const short = window.location.pathname + window.location.search;
+    expect(short).toMatch(/^\/mars\/editor\?s=/);
+    clearAddressStateCache(createBrowserLocation(), 'me');
+    link(short);
+    expect([tabs.tab, start()[0]]).toEqual(['b', 'b']);
+    // Left before it was resolved, and back from a login at the address it stands for.
+    link('/mars/editor?v=1&q=x');
+    expect(tabs.tab).toBe('b');
+  });
+
+  it.runIf(mode === 'short addresses')('starts a new tab at a short address of other conditions', () => {
+    link('/mars/other');
+    severalAt('b', '/mars/editor?v=1&q=x');
+    act(() => { platform.setPage({ q: 'y' }); });
+    const short = window.location.pathname + window.location.search;
+    act(() => { platform.setPage({ q: 'x' }); });
+    clearAddressStateCache(createBrowserLocation(), 'me');
+    link(short);
+    expect(['a', 'b']).not.toContain(tabs.tab);
+  });
+
+  it('arrives when a confirmed Back to another tab has to be written anew', async () => {
+    link('/mars/editor?v=1&q=x');
+    severalAt('b', '/mars/other');
+    act(() => setDirty(true));
+    act(() => { window.history.back(); });
+    await act(async () => { while (!leave || window.location.pathname !== '/mars/other') await new Promise(done => setTimeout(done, 0)); await new Promise(done => setTimeout(done, 20)); });
+    vi.spyOn(window.history, 'go').mockImplementation(() => { throw new DOMException('too many', 'SecurityError'); });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    act(() => leave!.confirm());
+    expect([shows(), arrived !== null, platform.pageNavigation.consume('/mars/editor')]).toEqual([{ path: '/mars/editor', q: 'x', tab: 'a' }, true, 'page']);
+  });
+
   it.runIf(mode === 'full addresses')('takes a link that adds a hidden page key for another address', () => {
     link('/mars/other');
-    severalAt('b', '/mars/hiding');
+    severalAt('b', '/mars/hiding?v=1');
     link('/mars/hiding?v=1&h=1');
     expect([platform.pageParam('h'), tabs.tab === 'b']).toEqual(['1', false]);
   });

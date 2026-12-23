@@ -23,7 +23,8 @@ export function useTabKey(): string {
  * The main screen's live tab, in a host that passes `mainTabs` to `PlatformProvider`; it throws in any other.
  * `tab` is the id of the shown live tab.
  * `activate` brings a tab to `href` as one Back step: no origin, no arrival focus, no scroll. With `replace` the shown entry becomes that
- * tab's, which closes the shown one: Back does not return to it. `open` opens `href` in a tab of a new id, where the person arrives as by
+ * tab's, which closes the shown one; older entries of the closed tab stay and still show it. For the shown tab at the address it shows it
+ * is the write `setSide` makes, except that `replace` asks too. `open` opens `href` in a tab of a new id, where the person arrives as by
  * a link. Each asks about unsaved input in both screens first. False when nothing was written; `onWritten` runs once it is, also after
  * the question.
  * `setSeveral` says whether the person has several tabs, and `several` gives it back, also after a reload. While they have, a document

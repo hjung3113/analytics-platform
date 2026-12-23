@@ -97,6 +97,20 @@ export function writeHref({ next, options }: WriteRequest, liveUrl: string) {
   return pathname(next) + withPagePreset(q === -1 ? '' : liveUrl.slice(q), options.redirectPage);
 }
 
+/**
+ * A write that names the shown tab at the address it shows changes only the screens beside the first one, so from here on it is the write
+ * `setSide` makes. Decided once, before anything reads the write. Hidden conditions that it names are the first screen's, and stay a write of that one.
+ */
+export function asSideWrite(entry: MainAddressEntry, request: WriteRequest, env: Pick<WriteEnvironment, 'hiddenKeysFor'>): WriteRequest {
+  const { tab, ...options } = request.options;
+  const shown = entry.stamp;
+  // A failed replay opens its destination as any arrival does.
+  if (!tab || !shown || options.kind === 'failed-pop' || tab.owner !== shown.owner || tab.tab !== shown.tab) return request;
+  const { url, hidden } = splitHidden(request.next, env.hiddenKeysFor(request.next));
+  if (url !== entry.arrival.url || (hidden.length > 0 && !sameHidden(hidden, entry.arrival.hidden))) return request;
+  return { ...request, options: { ...options, side: tab.side, via: null } };
+}
+
 export function prepareWrite(entry: MainAddressEntry, request: WriteRequest, raw: string, env: WriteEnvironment): WriteTarget {
   const { options, how } = request;
   const stamp = stampFor(entry.stamp, options, env.menuFor(raw) !== undefined);
@@ -109,7 +123,9 @@ export function prepareWrite(entry: MainAddressEntry, request: WriteRequest, raw
     hidden = validateHidden(options.restoreHidden, keys, env.menuFor(raw)?.repeatedPageKeys);
   }
   const tabChanged = entry.stamp !== undefined && stamp !== undefined && stamp.tab !== entry.stamp.tab;
-  const changes = tabOrSide(entry, options, { stamp, tabChanged, url, hidden });
+  let changes: WriteTarget['changes'];
+  if (options.side) changes = 'side';
+  else if (tabChanged && !options.arrives && options.kind !== 'failed-pop') changes = 'tab';
   let focus: Focus = { kind: 'advance', url, focus: options.focus };
   if (changes === 'tab') focus = { kind: 'activate', url };
   else if (options.kind === 'redirect') focus = { kind: 'redirect', url };
@@ -122,14 +138,6 @@ export function prepareWrite(entry: MainAddressEntry, request: WriteRequest, raw
 function stampFor(shown: TabStamp | undefined, { tab, side }: MainCommitOptions, hasMenu: boolean): TabStamp | undefined {
   const stamp = tab ?? (shown && side ? { ...shown, side } : shown);
   return !stamp || hasMenu || stamp.side.length === 0 ? stamp : { ...stamp, side: [] };
-}
-
-function tabOrSide(entry: MainAddressEntry, options: MainCommitOptions, { stamp, tabChanged, url, hidden }: Pick<WriteTarget, 'stamp' | 'tabChanged' | 'url' | 'hidden'>): WriteTarget['changes'] {
-  if (options.side) return 'side';
-  // A failed replay opens its destination as any arrival does.
-  if (options.kind === 'failed-pop' || !changesStamp(entry.stamp, stamp)) return;
-  if (tabChanged) return options.arrives ? undefined : 'tab';
-  if (url === entry.arrival.url && sameHidden(hidden, entry.arrival.hidden)) return 'side';
 }
 
 /** Back or Forward that stays on the first screen's step in the same tab: an entry without a stamp belongs to another tab in each document. An older version can rewrite an entry and keep no step, so what it shows is compared too. */
@@ -165,7 +173,8 @@ export type WriteAdmission = Refused | Held | Admitted;
 export type Plan =
   | { kind: 'none' }
   | Refused
-  | (Held & { request: WriteRequest })
+  /** `asked`: the write as it was asked for. The answer can come where it means something else, so it is judged anew. */
+  | (Held & { asked: WriteRequest; sideOnly: boolean })
   | {
     kind: 'ready';
     calls: HistoryWrite[];
@@ -193,9 +202,9 @@ export type Plan =
   | { kind: 'undo'; event: KeyboardEvent }
   | { kind: 'rewrite'; call: HistoryWrite; redirect?: string; shows: Shows };
 
-export function planWrite(entry: MainAddressEntry, request: WriteRequest, admission: WriteAdmission): Plan {
+export function planWrite(entry: MainAddressEntry, request: WriteRequest, admission: WriteAdmission, asked = request): Plan {
   if (admission.kind === 'refused') return admission;
-  if (admission.kind === 'held') return { ...admission, request };
+  if (admission.kind === 'held') return { ...admission, asked, sideOnly: request.options.side !== undefined };
   const { target, browser, stamping } = admission;
   if (target.changes === 'side') return planSideWrite(entry, request, target, admission);
   const history = planHistory(entry, request, target, browser, admission);

@@ -15,22 +15,19 @@ const newId = () => {
   try { return `t${crypto.randomUUID().slice(0, 8)}`; } catch { return `t${Math.random().toString(36).slice(2, 10)}`; }
 };
 
-function read(userId: string): WindowTab | undefined {
+function readStored(userId: string): WindowTab | undefined {
   try {
     const tab = sessionStorage.getItem(tabKey(userId));
     if (tab) return { tab, at: sessionStorage.getItem(addressKey(userId)) };
   } catch { /* blocked storage */ }
-  return known.get(userId);
 }
+const read = (userId: string) => readStored(userId) ?? known.get(userId);
 
 /** Says which tab the window shows; `at` is its address while the person has several, else null. */
 export function keepWindowTab(userId: string, tab: string, at: string | null): void {
-  const held = read(userId);
-  if (held?.tab !== tab || held.at !== at) write(userId, { tab, at });
-}
-
-function write(userId: string, { tab, at }: WindowTab) {
   known.set(userId, { tab, at });
+  const stored = readStored(userId);
+  if (stored?.tab === tab && stored.at === at) return;
   try {
     sessionStorage.setItem(tabKey(userId), tab);
     if (at === null) sessionStorage.removeItem(addressKey(userId)); else sessionStorage.setItem(addressKey(userId), at);
@@ -40,14 +37,11 @@ function write(userId: string, { tab, at }: WindowTab) {
 export const hasSeveralTabs = (userId: string): boolean => read(userId)?.at != null;
 
 /**
- * The tab a document opens `address` in when the history entry names none of the person's own. With one tab it is that one. With several
- * it is the shown one only at the address it showed, as after a login; any other address, such as a pasted link, gets a new tab and
- * overwrites none. `addsHidden`: the link names conditions that the address of a shown tab never says, so it is another one.
+ * The tab a document opens in when the history entry names none of the person's own; `isShown` compares its address with the one a tab
+ * showed. With one tab it is that one. With several it is the shown one only at the address it showed, as after a login; any other
+ * address, such as a pasted link, gets a new tab and overwrites none. It keeps nothing: `keepWindowTab` does once the tab is shown.
  */
-export function openingTab(userId: string, address: string, addsHidden: boolean): string {
+export function openingTab(userId: string, isShown: (at: string) => boolean): string {
   const held = read(userId);
-  const same = held && (held.at === null || (held.at === address && !addsHidden));
-  const opened = same ? held : { tab: newId(), at: held ? address : null };
-  write(userId, opened);
-  return opened.tab;
+  return held && (held.at === null || isShown(held.at)) ? held.tab : newId();
 }

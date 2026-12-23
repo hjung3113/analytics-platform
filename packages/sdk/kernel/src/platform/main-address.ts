@@ -6,7 +6,7 @@ import { withHiddenState } from '../context/hiddenState';
 import type { AppValue, SavedViewTraversal } from './contexts';
 import { createEntryMemos } from './entry-memos';
 import {
-  isCurrentRewrite, isSameWrite, planPop, planPopArrival, planRewrite, planWrite, popChange, prepareWrite, readArrival, settlePop, trackTraversal, writeHref,
+  asSideWrite, isCurrentRewrite, isSameWrite, planPop, planPopArrival, planRewrite, planWrite, popChange, prepareWrite, readArrival, settlePop, trackTraversal, writeHref,
   type Acceptance, type Focus, type HistoryWrite, type MainCommitOptions, type MemoChange, type OriginAddress,
   type OriginProofs, type Plan, type RewriteOperation, type Shows, type Traversal, type WriteAdmission, type WriteEnvironment, type WriteRequest,
 } from './main-address-plan';
@@ -90,12 +90,18 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   const earlyRefusals: Error[] = [];
   const listeners = new Set<() => void>();
   const get = () => entry;
-  const homes = new Map<string, string>();
-  /** The tab that entries of `owner` without a stamp of theirs belong to: the one this document opened on, or first showed them. */
+  /** `for`: the address a tab was picked for, by a render that need not come to the screen. `keepTab` settles it. */
+  const homes = new Map<string, { tab: string; for: string | null }>();
+  /** The tab that entries of `owner` without a stamp of theirs belong to: the one this document opened on, or first showed them. Reads only: a render asks. */
   const homeTab = ({ id, userId }: TabOwner) => {
-    const home = opening?.owner === id ? opening.tab : homes.get(id) ?? openingTab(userId, entry.arrival.url, entry.arrival.rewrite);
-    homes.set(id, home);
-    return home;
+    if (opening?.owner === id) return opening.tab;
+    const { url, rewrite } = entry.arrival;
+    const held = homes.get(id);
+    if (held && (held.for === null || held.for === url)) return held.tab;
+    // Hidden conditions that the address names are never said by the address of a shown tab, so it is another one.
+    const tab = openingTab(userId, at => !rewrite && (decorator ? decorator.sameAddress(adoptedPolicy, url, at) : url === at));
+    homes.set(id, { tab, for: url });
+    return tab;
   };
   /** Whether the person has several tabs, as the owner of the tab list said last. */
   const several = new Map<string, boolean>();
@@ -116,11 +122,13 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     if (stamp?.owner === owner.id) return stamp;
     return { owner: owner.id, tab: homeTab(owner), side: [] };
   };
-  /** Where the next document of this window starts. */
+  /** Where the next document of this window starts. Only for what is on the screen, never from a render. */
   function keepTab() {
     const owner = ownerNow();
     const stamp = seenTab(entry.stamp);
-    if (owner && stamp) keepWindowTab(owner.userId, stamp.tab, hasSeveral(owner) ? entry.arrival.url : null);
+    if (!owner || !stamp) return;
+    homes.set(owner.id, { tab: homeTab(owner), for: null });
+    keepWindowTab(owner.userId, stamp.tab, hasSeveral(owner) ? entry.arrival.url : null);
   }
   const seen = (): MainAddressEntry => ({ ...entry, stamp: seenTab(entry.stamp) });
   /** What keys the screen drawn for `owner`: the tab id of an entry of theirs, empty on their home tab and for any other entry. */
@@ -288,16 +296,16 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         return false;
       case 'held':
         if (!guard.pending()) {
-          const { request } = plan;
-          const via = request.options.via !== undefined ? request.options.via : usageNav.current.via;
-          const asked = moves;
+          const { asked: request } = plan;
+          const via = plan.sideOnly ? null : request.options.via !== undefined ? request.options.via : usageNav.current.via;
+          const before = moves;
           // The person agreed to a destination, so a move lands wherever the discard left its tab. A screen's own conditions have none.
           guard.request({ change: plan.change, destination: destination(plan.change, plan.raw, env), via, proceed: () => {
-            if (request.options.amends && moves !== asked) { report('NavMovedUnderWrite'); return; }
-            dispatch({ kind: 'write', request: { ...request, next: plan.raw, options: { ...request.options, kind: 'confirmed-leave', via } } });
+            if (request.options.amends && moves !== before) { report('NavMovedUnderWrite'); return; }
+            dispatch({ kind: 'write', request: { ...request, options: { ...request.options, kind: 'confirmed-leave', via } } });
           } });
         }
-        if (!plan.request.options.side) pageNavigation.cancel();
+        if (!plan.sideOnly) pageNavigation.cancel();
         return false;
       case 'ready': {
         if (plan.focus) {
@@ -399,9 +407,9 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   function decide(operation: Operation, env: AddressEnvironment): Plan {
     switch (operation.kind) {
       case 'write': {
-        const { request } = operation;
+        const request = asSideWrite(seen(), operation.request, env);
         const admission = admitWrite(request, env);
-        return planWrite(seen(), request, admission);
+        return planWrite(seen(), request, admission, operation.request);
       }
       case 'pop': return readPop(env);
       case 'undo': {

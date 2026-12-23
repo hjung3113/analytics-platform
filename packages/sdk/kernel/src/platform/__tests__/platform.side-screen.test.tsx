@@ -17,7 +17,7 @@ const entry = (id: string, extra: object = {}) => ({
 const registry = createRegistry({
   spaces: [testSpace({ homeMenuId: 'first' })],
   groups: [{ id: groupId('g'), label: { ko: '그룹', en: 'G' }, icon: House, space: spaceId('mars') }],
-  menus: [entry('first', { primary: true }), entry('second'), entry('third'), entry('hiding', { hiddenPageKeys: ['t'] }), entry('plain', { features }),
+  menus: [entry('first', { primary: true }), entry('second'), entry('third'), entry('hiding', { hiddenPageKeys: ['t'] }), entry('detail', { pageKeys: ['q', 't', 'returnTo'], hiddenPageKeys: ['t'] }), entry('plain', { features }),
     entry('selecting', { repeatedPageKeys: ['q'], contextResetKeys: ['q'], panels: [{ id: 'source', title: { ko: '추세', en: 'Trend' }, queryInputs: {}, displayInputs: {}, grain: 'daily', endpoints: [],
       outputs: [{ key: 'q', action: 'pick', selection: { shape: 'set', dimension: 'equipment' } }] }] })],
 });
@@ -368,6 +368,77 @@ describe('unsaved input in the side screen (#4523)', () => {
     act(() => { expect(tabs.setSide(third, { replace: true })).toBe(true); });
     expect([leave, tabs.side, tabs.sideOpenings]).toEqual([null, third, sideOpenings]);
   });
+});
+
+/** Naming the shown tab at the address it shows changes only the side screen, so `activate` is there the write that `setSide` makes. */
+const unavailable = async () => ({ ok: false, reason: 'unavailable' }) as const;
+describe.each<[string, Host]>([['full addresses', {}], ['short addresses', { addressMode: 'state', addressStates: { put: unavailable, open: unavailable } }]])('`activate` on the shown tab at its address with %s (#4523)', (_mode, host) => {
+  type Answer = 'cancel' | 'confirm' | null;
+  type Way = 'setSide' | 'activate';
+  const from: PaneScreen = { ...third, query: '?v=1&q=beside' };
+  /** Everything one such write does, on a document of its own. */
+  async function play(way: Way, screen: PaneScreen | null, replace: boolean, answer: Answer) {
+    cleanup();
+    vi.clearAllMocks();
+    delete shown.left; delete shown.right;
+    window.history.pushState(null, '', '/mars/second?v=1');
+    load(host);
+    act(() => { left().navigate(`/mars/detail?v=1&q=x&t=kept&returnTo=${encodeURIComponent(left().url)}`, { via: 'sidebar' }); });
+    act(() => { tabs.setSide(from); });
+    window.history.replaceState(window.history.state, '', `${here()}#part`);
+    const step = () => (window.history.state as { apTab: { step: string } }).apTab.step;
+    const { visit } = left(), { length } = window.history, before = step(), onWritten = vi.fn();
+    const origin = left().returnOrigin();
+    if (answer) { dirty('left'); dirty('right'); }
+    act(() => { left().pageNavigation.requestReturn(left().url); });
+    const states: object[] = [];
+    const look = (made?: boolean) => states.push({
+      made, asks: leave && { destination: leave.destination, via: leave.via }, address: here() + window.location.hash, entries: window.history.length - length,
+      q: left().pageParam('q'), t: left().pageParam('t'), sameVisit: visit.isCurrent(), sameStep: step() === before, sameOrigin: left().returnOrigin().recorded === origin.recorded,
+      side: tabs.side, onWritten: onWritten.mock.calls.length, drafts: [shown.left?.draft, shown.right?.draft], discarded: discarded.mock.calls.flat(),
+    });
+    let made: boolean | undefined;
+    act(() => {
+      made = way === 'setSide' ? tabs.setSide(screen, { replace, onWritten })
+        : tabs.activate(tabs.tab, left().url, screen ? [screen] : [], { replace, onWritten });
+    });
+    look(made);
+    if (answer) { act(() => leave?.[answer]()); look(); }
+    const focus = left().pageNavigation.consume(left().pathname);
+    await go(-1);
+    look();
+    return { states, focus, recorded: origin.recorded };
+  }
+  const screens: [string, PaneScreen | null][] = [['the same menu at another address', { ...third, query: '?v=1&q=one' }], ['another menu', second], ['nothing', null], ['the screen already there', from]];
+  const answers: [boolean, Answer][] = [[false, null], [true, null], [false, 'cancel'], [false, 'confirm']];
+  it.each(screens.flatMap(([name, screen]) => answers.map(([replace, answer]) => [name, replace, answer, screen] as const)))('does what `setSide` does with %s beside it (replace %s, answer %s)', async (_name, replace, answer, screen) => {
+    const expected = await play('setSide', screen, replace, answer);
+    expect(expected).toMatchObject({ focus: 'return', recorded: true });
+    expect(expected.states[0]).toMatchObject({ t: 'kept', sameVisit: true, sameStep: true, sameOrigin: true });
+    expect(await play('activate', screen, replace, answer)).toEqual(expected);
+  });
+
+  // The one difference: `setSide` with `replace` never asks, while a host that names a tab opens what is beside it.
+  it('asks also with `replace`, and staying is what it is for a `setSide` that asked', async () => {
+    const asked = await play('setSide', second, false, 'cancel');
+    expect(await play('activate', second, true, 'cancel')).toEqual(asked);
+  });
+
+  it('brings the tab back where the discard left it for another one', () => {
+    open('/mars/first?v=1', third, host);
+    dirty('right');
+    const { tab } = tabs, href = left().url;
+    guardOptions = { onDiscard: () => { act(() => { tabs.activate('b', '/mars/second'); }); } };
+    act(() => { tabs.activate(tab, href, [second]); });
+    act(() => leave!.confirm());
+    expect([tabs.tab, left().url, tabs.side]).toEqual([tab, href, second]);
+  });
+});
+
+it('takes hidden conditions that `activate` names for the first screen\'s own, not for a side write (#4523)', () => {
+  open('/mars/hiding?v=1&t=kept');
+  act(() => { tabs.activate(tabs.tab, '/mars/hiding?v=1&t=named', [second]); });
+  expect([left().pageParam('t'), tabs.side]).toEqual(['named', second]);
 });
 
 const undo = () => settle(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, cancelable: true })); });
