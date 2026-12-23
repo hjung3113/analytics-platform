@@ -20,7 +20,7 @@
 **[제안]** 공통 규칙:
 
 - 접두사 하나: `/api/v1`. 플랫폼 포트는 `/api/v1/platform/...`, 메뉴 조회는 `/api/v1/menu-query` 한 경로.
-- 요청·응답 본문은 JSON(`Content-Type: application/json; charset=utf-8`). 필드 이름은 `@ap/contracts` 타입 그대로(camelCase) — 어댑터가 이름을 바꾸지 않는다. 모르는 키는 체크리스트대로 서버가 거부한다(요청 쪽). 반대로 **어댑터는 응답의 모르는 키를 무시한다** — 서버가 필드를 더해도(§4 후보 (c), §8) 구버전 어댑터가 깨지지 않게.
+- 요청·응답 본문은 JSON(`Content-Type: application/json; charset=utf-8`). 필드 이름은 `@ap/contracts` 타입 그대로(camelCase) — 어댑터가 이름을 바꾸지 않는다. 모르는 키는 체크리스트대로 서버가 거부한다(요청 쪽). 반대로 **어댑터는 응답의 모르는 키를 무시한다** — 서버가 필드를 더해도(§4 후보 (c), §8) 구버전 어댑터가 깨지지 않게. 사람이 저장한 부분은 예외다([§8.1](#81-서버가-답에-더한-것)).
 - **[제안] 모든 `/api/**` 응답은 `Cache-Control: no-store`.** `bootstrap`(csrfToken 포함)·`session-state`·`validateScope`·`contextOptions`·`listAnnotations`·`usageSummary`가 사용자별 GET이라, 사내 프록시·브라우저 휴리스틱 캐시가 재사용하면 낡은 권한 판정이나 다른 사용자의 응답이 보일 수 있다. 프록시 캐시 설정은 [#151].
 - **배열·객체가 들어가는 조회 조건은 `POST` 본문**으로 보낸다(`menuQuery`·`evaluateSelection`·`auditTrail`·`accessDirectory`). 이유: `Condition`·`IdSet`·`sort`는 중첩·배열이라 쿼리스트링 인코딩 규칙(반복 키·대괄호·쉼표)을 양쪽이 따로 정해야 하고, 설비 Selection은 URL 길이 한도를 넘을 수 있으며, 쿼리스트링은 프록시·접근 로그에 남는다. 이 `POST`들은 상태를 바꾸지 않는 읽기다(CSRF 대상 아님 — §6).
 - 스칼라 몇 개뿐인 읽기는 `GET` + 쿼리스트링(`validateScope`·`contextOptions`·`listAnnotations`·`usageSummary`).
@@ -244,6 +244,19 @@ GET /api/v1/platform/bootstrap
 - 선언 버전 헤더는 [ADR-0095](../adr/0095-dual-backend-fastify-core-fastapi-analytics.md) §4가 채택한 `X-Platform-Declarations`와 `endpoints.json` 해시를 따른다. 헤더 활성화와 불일치 응답의 구체 전송 규칙은 아직 구현하지 않았으며 #154에서 다룬다([ADR-0096](../adr/0096-contract-schemas-zod-source-and-reference-implementations.md)).
 
 대안(한 줄): 헤더 버전(`Accept: application/vnd...v1+json`) — 프록시·로그에서 보이지 않아 기각.
+
+### 8.1 서버가 답에 더한 것
+
+저장된 뷰·공유 스냅샷·주소 상태 명령과 파일 올리기의 답에 적용한다(#3246).
+
+| 서버의 답에 있는 것 | 클라이언트 |
+| --- | --- |
+| 답 객체의 모르는 키 | 받고 그 키를 버린다. 호출자에게 넘기지 않는다. |
+| 필수 키 없음, 아는 키의 잘못된 값 | 거부한다. |
+| 아는 열거값·판별값(`kind`·`status`·`reason`·`approval`·`schemaVersion` 등)의 새 값 | 거부한다. |
+| 사람이 저장한 부분(뷰의 `context`·`target`·`page`·`chartOptions`·`layout`·`panels`·`tables`·`visibility`) 안의 모르는 키 | 거부한다. 버리면 저장한 것과 다른 조건으로 조회하고, 다음 저장이 그 키를 지운다. |
+
+클라이언트가 무시하면 안 되는 필드는 새 판별값이나 `/api/v2`로 낸다. 새 열거값은 옛 클라이언트에 호환이 깨지는 변경이다.
 
 ## 9. 합의 뒤 할 일
 

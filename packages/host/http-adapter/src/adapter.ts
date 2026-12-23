@@ -35,7 +35,8 @@ import type {
   UploadFileResponse,
   UsageSummary,
 } from '@ap/contracts';
-import { clientCorrelationId, isRecord, isUuid, dataFileExtension, isLogArchiveEntries, logArchiveExtension, DATA_FILE_UPLOAD_TIMEOUT_MS, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, type MenuAction } from '@ap/contracts';
+import { clientCorrelationId, isRecord, isUuid, dataFileExtension, isLogArchiveEntries, logArchiveExtension, DATA_FILE_UPLOAD_TIMEOUT_MS, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, type LogArchiveEntry, type MenuAction } from '@ap/contracts';
+import { answer, shape, type Guard } from './answers.js';
 import { envelopeCall, actionCall, plainCall, portCall, TransportError, type CallContext, type PlainReply } from './calls/calls.js';
 import type { SessionStore } from './session/session.js';
 import { abortError, type Transport } from './calls/transport.js';
@@ -170,7 +171,9 @@ export function createHttpAdapter(config: AdapterConfig): PlatformAdapter {
         signal,
         Math.max(config.timeoutMs, profile === 'default' ? UPLOAD_TIMEOUT_MS : DATA_FILE_UPLOAD_TIMEOUT_MS),
       ).finally(endUpload);
-      if (response.outcome === 'ok' && !isUploadedFile(response.data, profile)) {
+      if (response.outcome === 'ok') {
+        const file = uploadedFile(profile);
+        if (file(response.data)) return { ...response, data: file.pick(response.data) } as UploadFileResponse;
         return { outcome: 'unknown', data: null, version: null, fieldErrors: [], replayed: false, correlationId: response.correlationId, message: 'invalid_response' };
       }
       return response as UploadFileResponse;
@@ -226,19 +229,23 @@ const isEquipmentFacts = (r: Record<string, unknown>) =>
     && typeof item['room'] === 'string' && item['room'].trim().length > 0 && isRecord(item['axes'])
     && Object.values(item['axes']).every(values => Array.isArray(values) && values.every(value => typeof value === 'string')));
 
+const filled: Guard = (v) => typeof v === 'string' && v !== '';
+const present: Guard = (v) => v !== undefined;
+const logArchiveEntry = shape<LogArchiveEntry>({ name: present, order: present, sha256: present, lineCount: present, inflatedBytes: present } satisfies Record<keyof LogArchiveEntry, Guard>);
+/** `isLogArchiveEntries` judges the values and refuses any other key, so it reads the entries after their unknown keys are gone. */
+const logArchiveEntries = answer<LogArchiveEntry[]>(
+  (v) => Array.isArray(v) && v.every(logArchiveEntry) && isLogArchiveEntries(v.map(logArchiveEntry.pick)),
+  (v) => v.map(logArchiveEntry.pick),
+);
 // The wire shape follows uploadedFileSchema. The requested profile sets the size cap and hash requirement.
-const UPLOADED_FILE_KEYS = ['id', 'name', 'size', 'mimeType', 'sha256', 'archiveEntries'];
-const isUploadedFile = (value: unknown, profile: UploadFileProfile): value is UploadedFile =>
-  isRecord(value) &&
-  Object.keys(value).every((key) => UPLOADED_FILE_KEYS.includes(key)) &&
-  typeof value['id'] === 'string' && value['id'] !== '' &&
-  typeof value['name'] === 'string' && value['name'] !== '' &&
-  typeof value['mimeType'] === 'string' && value['mimeType'] !== '' &&
-  typeof value['size'] === 'number' && Number.isInteger(value['size']) && value['size'] >= 0 && value['size'] <= UPLOAD_FILE_MAX_BYTES_BY_PROFILE[profile] &&
-  (profile === 'log-archive' ? isLogArchiveEntries(value['archiveEntries']) : value['archiveEntries'] === undefined) &&
-  (value['sha256'] === undefined
-    ? profile === 'default'
-    : typeof value['sha256'] === 'string' && /^[0-9a-f]{64}$/.test(value['sha256']));
+const uploadedFile = (profile: UploadFileProfile) => shape<UploadedFile>({
+  id: filled,
+  name: filled,
+  mimeType: filled,
+  size: (v) => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= UPLOAD_FILE_MAX_BYTES_BY_PROFILE[profile],
+  sha256: (v) => (v === undefined ? profile === 'default' : typeof v === 'string' && /^[0-9a-f]{64}$/.test(v)),
+  archiveEntries: profile === 'log-archive' ? logArchiveEntries : (v) => v === undefined,
+});
 
 /** The write headers of a notice request come from its own fields; the body is sent as given (no client-side pre-validation). */
 const noticeAction = (action: string, input: { idempotencyKey: string; expectedVersion?: string }): MenuAction =>

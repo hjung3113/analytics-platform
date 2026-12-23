@@ -395,7 +395,7 @@ describe('method table', () => {
     ['empty id', { ...UPLOADED, id: '' }, false],
     ['empty name', { ...UPLOADED, name: '' }, false],
     ['empty mimeType', { ...UPLOADED, mimeType: '' }, false],
-    ['extra key', { ...UPLOADED, extra: 1 }, false],
+    ['extra key, dropped (#3246)', { ...UPLOADED, extra: 1 }, true],
     ['missing mimeType', { id: 'f-1', name: 'a', size: 2 }, false],
     ['string size', { ...UPLOADED, size: '2' }, false],
     ['array', [UPLOADED], false],
