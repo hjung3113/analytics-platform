@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { AnalysisSelection, PanelInstanceInput } from '@ap/contracts';
 import { apply, panelSlots, settle, type PanelEvent, type PanelNow, type PanelSlotRules, type PanelState } from '../model';
-import { project, settingsOf, type ConnectionChoice, type PanelConnection, type SettingsFacts } from '../projection';
-import { CASES, DAY, follow, FOREIGN, instance, LIVE, PAGE, REGISTERED, RULES, STORE, type Menu, type SettingsCase } from './settingsTable';
+import { project, readsPage, settingsOf, type ConnectionChoice, type PanelConnection, type SettingsFacts } from '../projection';
+import { CASES, DAY, follow, FOREIGN, hold, instance, LIVE, PAGE, REGISTERED, RULES, STORE, type Menu, type SettingsCase } from './settingsTable';
 
 const FACTS: SettingsFacts = { uses: panel => REGISTERED[panel]?.reads ?? {}, read: ({ key, shape }) => LIVE[key]?.shape === shape ? LIVE[key]! : null };
 const settings = (rules: PanelSlotRules, state: PanelState, now: PanelNow, slot: string) => settingsOf(rules, state, now, slot, FACTS);
-const at = ({ pins, ...more }: NonNullable<SettingsCase['now']> = {}): PanelNow => ({ owner: 'u1:1:MEM', depth: 3, query: 'q1', page: { ...PAGE, ...(pins && { pins }) }, ...more });
+const at = ({ pins, ...more }: NonNullable<SettingsCase['now']> = {}): PanelNow => ({ owner: 'u1:1:MEM', depth: 3, query: 'q1', uses: Object.fromEntries(Object.entries(REGISTERED).map(([id, { reads = {} }]) => [id, reads])), page: { ...PAGE, ...(pins && { pins }) }, ...more });
 const act = (rules: PanelSlotRules, state: PanelState | null, now: PanelNow, event: PanelEvent): PanelState => {
   const result = apply(rules, state, now, event);
   if ('refused' in result) throw new Error(`${event.kind} refused: ${result.refused}`);
@@ -49,6 +49,13 @@ describe('the rows of the settings (#4493)', () => {
     const held = act(RULES.drill, state, now, { kind: 'hold', slot: 'table', held: { store: LIVE.store! } });
     expect(settingsOf(RULES.drill, held, now, 'table', none)!.connections[0]!.to.hold).toMatchObject({ mode: 'hold', value: LIVE.store });
   });
+});
+
+it('a menu that only declares: a body reads its own key from the page, and a made chart or another key by its name', () => {
+  const chart = { ...instance('chart-1'), source: { kind: 'chart' as const, config: { version: 1 as const, kind: 'line' as const, x: { field: 'date', type: 'time' as const }, measures: [{ field: 'quantity' }] } } };
+  const [shown] = project(RULES.drill, act(RULES.drill, null, at(), { kind: 'add', panel: 'table' }), at()).open;
+  const reads = [follow('bars.store', 'highlight'), hold('bars-2.store'), follow('chart-1.store'), { ...follow('bars.store'), key: 'day' }];
+  expect(readsPage([{ ...shown!, reads }, { ...shown!, instance: chart }])[0]!.reads).toEqual([{ ...reads[0], from: '.store' }, { ...reads[1], from: '.store' }, reads[2], reads[3]]);
 });
 
 /** The graph with `choice` of a row made, as the drawer makes it. */
@@ -97,6 +104,7 @@ describe('random gestures and choices', () => {
         for (const { slot } of open) {
           for (const row of settings(rules, state, now, slot)?.connections ?? []) {
             const where = `seed ${seed}, ${slot} ${row.key} after ${log.join(' > ')}`;
+            expect(Object.values(row.to).filter(input => input?.from.startsWith('.')), where).toEqual([]);
             for (const choice of CHOICES) if (row.to[choice] !== undefined) {
               const event = chosen(rules, state, now, slot, row.key, choice), result = apply(rules, state, now, event);
               if ('refused' in result) { expect(LIMITS, `${choice}: ${where}`).toContain(result.refused); continue; }
@@ -119,6 +127,8 @@ describe('random gestures and choices', () => {
         if (name === 'away') { const { away, ...rest } = now; now = away ? rest : { ...rest, away: [pick(rules.panels).key] }; }
         const result = event && apply(rules, state, now, event);
         state = settle(rules, result && 'state' in result ? result.state : state, now);
+        // The name of the page value is the reader's alone: no gesture brings it into a graph.
+        expect(project(rules, state, now).graph?.instances.flatMap(({ inputs }) => inputs.filter(({ from }) => from.startsWith('.'))) ?? [], log.join(' > ')).toEqual([]);
       }
     }
     expect([...used].sort()).toEqual([...CHOICES].sort());

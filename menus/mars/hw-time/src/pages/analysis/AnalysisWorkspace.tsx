@@ -607,8 +607,8 @@ function SelectionSourceBars({ instanceId, ...props }: Omit<BarsProps, 'highligh
 type TableSelectionSource = Parameters<typeof resolveAnalysisSelectionFilter>[0]['source'];
 
 function tableSelection(read: ReturnType<ReturnType<typeof useAnalysisSelectionReader>>, source: TableSelectionSource, {
-  unread = false, inputs = [], urlUse,
-}: { unread?: boolean; inputs?: readonly PanelInstanceInput[]; urlUse?: PanelInstanceInput['use'] } = {}) {
+  unread = false, inputs = [],
+}: { unread?: boolean; inputs?: readonly PanelInstanceInput[] } = {}) {
   const { applied, rejectedHeld, requestedFilters, unavailableSources } = read;
   const input = inputs.find(input => input.key === MOTION_EQUIPMENT_KEY);
   const failedHold = unread || rejectedHeld.includes(MOTION_EQUIPMENT_KEY);
@@ -618,13 +618,13 @@ function tableSelection(read: ReturnType<ReturnType<typeof useAnalysisSelectionR
   const problem = failedSource ? 'followUnavailable' : holdProblem;
   const blocked = failedSource || (failedHold && input?.use !== 'highlight');
   const received = applied.filter(input => input.key === MOTION_EQUIPMENT_KEY);
-  const appliedFilter = received.find(input => (urlUse ?? input.use) === 'filter');
+  const appliedFilter = received.find(input => input.use === 'filter');
   const filter = resolveAnalysisSelectionFilter({
-    requested: urlUse !== 'highlight' && requestedFilters.includes(MOTION_EQUIPMENT_KEY),
+    requested: requestedFilters.includes(MOTION_EQUIPMENT_KEY),
     applied: appliedFilter?.selection,
     source,
   });
-  const highlighted = received.find(input => (urlUse ?? input.use) === 'highlight')?.selection;
+  const highlighted = received.find(input => input.use === 'highlight')?.selection;
   return { problem, blocked, filter, highlightedRowIds: highlighted?.shape === 'set' ? highlighted.values : undefined } as const;
 }
 
@@ -888,14 +888,8 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
     panels.show(trendPanels[0]?.slot ?? (step === 4 ? DEFAULT_TREND_SLOT : 'trend'));
   };
   const readTableSelection = useAnalysisSelectionReader(panelDeclarations.table.id);
-  const followingTables = tables.map(({ slot, instance, reads: inputs, problem }) => {
-    if (holdsSelection(instance)) return { slot };
-    // Without a chart, an output-only reference reads the declaration's URL channel.
-    const urlInput = sourceId !== undefined || problem ? undefined : inputs?.find(input => input.mode === 'follow'
-      && input.key === MOTION_EQUIPMENT_KEY && input.from.startsWith(PANELS.record.id));
-    const read = readTableSelection(urlInput ? undefined : inputs);
-    return { slot, selection: tableSelection(read, tableSource, { inputs, urlUse: urlInput?.use }) };
-  });
+  const followingTables = tables.map(({ slot, instance, reads: inputs }) =>
+    holdsSelection(instance) ? { slot } : { slot, selection: tableSelection(readTableSelection(inputs), tableSource, { inputs }) });
   const first = followingTables[0]?.selection;
   const second = followingTables[1]?.selection;
   const firstEquipment = first && filteredEquipment(first);
@@ -1041,7 +1035,7 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
       }
       case 'table': {
         const local = !open || open.index === 1;
-        if (open && holdsSelection(open.instance)) return <HeldWorkspaceTable inputs={open.instance.inputs} unread={open.problem !== null} local={local} source={tableSource} onDrill={drillFromTable} />;
+        if (open && holdsSelection(open.instance)) return <HeldWorkspaceTable inputs={open.reads ?? open.instance.inputs} unread={open.problem !== null} local={local} source={tableSource} onDrill={drillFromTable} />;
         const selection = open ? followingTables.find(({ slot }) => slot === open.slot)?.selection : tableSelection(readTableSelection(), tableSource);
         return selection ? <WorkspaceTable selection={selection} local={local} onDrill={drillFromTable} /> : <PanelNotice title={tx(P.noPanelInput)} />;
       }

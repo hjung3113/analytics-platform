@@ -3,7 +3,7 @@ import {
   EQUIPMENT_SELECTION_DIMENSION, invalidMenuViewPanels, type AnalysisSelection, type ChartConfig, type MenuViewPanels,
   type PanelInstance, type PanelInstanceInput, type PanelInstanceOutput,
 } from '@ap/contracts';
-import { apply, panelSlots, settle, unsavedOf, type PanelApplied, type PanelEvent, type PanelNow, type PanelSlotDeclaration, type PanelSlotRules, type PanelState } from '../model';
+import { apply, panelSlots, settle, unsavedOf, type PanelApplied, type PanelEvent, type PanelNow, type PanelRule, type PanelSlotDeclaration, type PanelSlotRules, type PanelState } from '../model';
 import { project, settingsOf, type SettingsFacts } from '../projection';
 
 /** A page and a Registry that say nothing of a panel's inputs. */
@@ -29,7 +29,7 @@ const HW_TIME = {
   panels: {
     table: { beside: 'table-held', inputs: { motionEquipment: { dimension: EQUIPMENT_SELECTION_DIMENSION, shape: 'set' } } },
     trend: {
-      address: { item: 'trend' }, clears: ['trendRange'], role: { depth: 4 },
+      address: { item: 'trend' }, clears: ['trendRange'], role: { depth: 4, slot: 'default-trend' },
       marks: { key: 'markFrame', of: (raw: string, slot: string) => (JSON.parse(frame(raw)) as string[])[1] === slot },
     },
     moduleMotions: { marks: { key: 'markFrame', of: (raw: string, slot: string) => frame(raw) === JSON.stringify([slot]) } },
@@ -328,7 +328,7 @@ describe('2a: pair states × gestures', () => {
     expect(project(hwTime, held.state, now).open.map(panel => panel.problem)).toEqual([null, null, 'overflow']);
     const third = graph(instance('table'), instance('table-2', 'table'), instance('table-3', 'table', [hold('held-source.motionEquipment', set('1'))]), instance('held-source', 'moduleMotions', [], [EQUIPMENT]));
     const deeper = at({}, { depth: 4 });
-    expect(shape(hwTime, settle(hwTime, opened(hwTime, third, now), deeper), deeper)).toBe('');
+    expect(shape(hwTime, settle(hwTime, opened(hwTime, third, now), deeper), deeper)).toBe('trend F');
   });
 
   it('a mode change of three stored tables of one mode goes to the second only, both ways', () => {
@@ -667,9 +667,9 @@ describe('W1–W5: drill, query, Scope and user', () => {
   const deeper = at({}, { depth: 4 }), other = at({}, { query: 'q2' });
 
   it.each([
-    ['depth held: held tables and pinned charts stay', deeper, 'table H1, chart-1 F'],
+    ['depth held: held tables and pinned charts stay', deeper, 'trend F, table H1, chart-1 F'],
     ['query pinned: only pinned charts stay', other, 'chart-1 F'],
-    ['both at once follow the query', at({}, { depth: 4, query: 'q2' }), 'chart-1 F'],
+    ['both at once follow the query', at({}, { depth: 4, query: 'q2' }), 'trend F, chart-1 F'],
   ])('HW Time, %s', (_name, now, panels) => {
     // Without an opened view the layout on screen stays through a query change, so what closes leaves it.
     const before = act(hwTime, base(), at(), { kind: 'bound', viewId: null }).state;
@@ -697,7 +697,7 @@ describe('W1–W5: drill, query, Scope and user', () => {
   it('an edited connection keeps everything through drill and query', () => {
     const now = at();
     const kept = act(hwTime, base(), now, { kind: 'edit', instance: { ...held, inputs: [{ ...hold('held-source.motionEquipment', set('1')), use: 'highlight' }] }, connections: true }).state;
-    for (const next of [deeper, other]) expect(shape(hwTime, settle(hwTime, kept, next), next)).toBe('table H1, pareto F, chart-1 F');
+    for (const [next, drawn] of [[deeper, 'trend F, '], [other, '']] as const) expect(shape(hwTime, settle(hwTime, kept, next), next)).toBe(`${drawn}table H1, pareto F, chart-1 F`);
     // Another Scope still clears it, and with it the rule.
     const scope = at({}, { owner: 'u1:1:FAB' });
     expect(settle(hwTime, kept, scope).kept).toBe(false);
@@ -897,7 +897,7 @@ describe('W6–W9, W14, W15, P14: saved graphs', () => {
       if ('refused' in result) throw new Error(result.refused);
       const next = at({}, { depth: 4, query: 'q2' });
       const state = settle(hwTime, result.state, next);
-      expect(shape(hwTime, state, next)).toBe('table F, table-held H1');
+      expect(shape(hwTime, state, next)).toBe('trend F, table F, table-held H1');
       expect([state.viewId, state.dropped.ids]).toEqual([viewId, []]);
       expect(state.lifetime).not.toBe(first.lifetime);
       expect(settle(hwTime, state, { ...next, query: 'q3' }).entries).toEqual([]);
@@ -1112,12 +1112,12 @@ describe('derived: slots, numbering, pins and offers', () => {
     expect(view('HH')).toEqual([['hold', 0, false, null], ['hold', 1, true, null]]);
   });
 
-  it('gives a held panel its values, and a fixed role no place among the open panels', () => {
+  it('gives a held panel its values, and lists the panel a step draws once, also after an add', () => {
     const { state, now } = start(KITS.orders, 'H');
     expect(project(orders, state, now).open[0]!.held).toEqual({ store: { dimension: 'storeId', selection: set('1') } });
     const module = at({ trend: ['M1/a'] }, { depth: 4 });
-    expect(shape(hwTime, settle(hwTime, null, module), module)).toBe('');
-    expect(shape(hwTime, act(hwTime, settle(hwTime, null, module), module, { kind: 'add', panel: 'trend' }).state, module)).toBe('');
+    expect(shape(hwTime, settle(hwTime, null, module), module)).toBe('trend F');
+    expect(shape(hwTime, act(hwTime, settle(hwTime, null, module), module, { kind: 'add', panel: 'trend' }).state, module)).toBe('trend F');
   });
 
   it('a linked trend with no item draws nothing, while its copy stays with its reason', () => {
@@ -1137,6 +1137,13 @@ describe('derived: slots, numbering, pins and offers', () => {
     }
     expect(() => panelSlots({ ...CONFIGURATION, panels: { ...CONFIGURATION.panels, matrix: {} } })).toThrow('"matrix" is a reserved name');
     expect(() => panelSlots({ ...CONFIGURATION, panels: { [ORIGINAL]: CONFIGURATION.panels[ORIGINAL] } })).toThrow('trendItem');
+    // The page keeps one value and one publisher of a key, whichever way round the two inputs are written.
+    const store = { dimension: 'storeId', shape: 'set' } as const, named = { inputs: { store: { ...store, from: 'bars' } } }, plain = { inputs: { store } };
+    const read = (left: PanelRule, right: PanelRule) => () => panelSlots({ source: { panel: 'sales', reserved: 'held-source' }, keep: { query: 'all' }, panels: { sales: {}, bars: {}, left, right } });
+    expect(read(named, plain)).toThrow('"store" is read from two panels');
+    expect(read(plain, named)).toThrow('"store" is read from two panels');
+    expect(read(plain, { inputs: { store: { ...store, from: 'sales' } } })).not.toThrow();
+    expect(read(named, { inputs: { store: { ...store, none: 'page' } } })).not.toThrow();
   });
 });
 
@@ -1149,18 +1156,18 @@ describe('G1–G5: stored shapes of HW Time', () => {
     const stored = graph(instance('moduleMotions', 'moduleMotions', [], [EQUIPMENT]), instance('table', 'table', [hold('moduleMotions.motionEquipment', set('1'))]));
     const deeper = { ...now, depth: MODULE };
     const drilled = settle(hwTime, opened(hwTime, stored, now), deeper);
-    expect(shape(hwTime, drilled, deeper)).toBe('table H1, moduleMotions A');
-    expect(project(hwTime, drilled, deeper).open.map(({ problem }) => problem)).toEqual([null, null]);
+    expect(shape(hwTime, drilled, deeper)).toBe('trend F, table H1, moduleMotions A');
+    expect(project(hwTime, drilled, deeper).open.map(({ problem }) => problem)).toEqual([null, null, null]);
     expect(saved(hwTime, drilled, deeper)).toEqual(graph(instance('table', 'table', [hold('held-source.motionEquipment', set('1'))]), instance('held-source', 'moduleMotions', [], [EQUIPMENT])));
   });
 
-  it.each([['a drill', { depth: MODULE }], ['a query change', { query: 'q2' }]])('of two charts, %s keeps the one that carries the pin', (_name, change) => {
+  it.each([['a drill', { depth: MODULE }, 'trend F, '], ['a query change', { query: 'q2' }, '']])('of two charts, %s keeps the one that carries the pin', (_name, change, drawn) => {
     const now = at({ pins: ['moduleMotions'] }), next = { ...now, ...change };
     const stored = graph(instance('moduleMotions-2', 'moduleMotions'), instance('moduleMotions', 'moduleMotions', [], [EQUIPMENT]));
     const state = opened(hwTime, stored, now);
     expect(project(hwTime, state, now).open.filter(({ pin }) => pin?.pinned).map(({ slot }) => slot)).toEqual(['moduleMotions']);
     const kept = settle(hwTime, state, next);
-    expect(shape(hwTime, kept, next)).toBe('moduleMotions A');
+    expect(shape(hwTime, kept, next)).toBe(`${drawn}moduleMotions A`);
     expect(saved(hwTime, kept, next)).toBeNull();
   });
 
@@ -1184,9 +1191,9 @@ describe('G1–G5: stored shapes of HW Time', () => {
 
   it('G3: pinning and unpinning the panel a step draws changes only the pin', () => {
     const now = at({ pins: ['donut'] }, { depth: MODULE });
-    const pinned = act(hwTime, settle(hwTime, null, now), now, { kind: 'pin', slot: 'trend' });
+    const pinned = act(hwTime, settle(hwTime, null, now), now, { kind: 'pin', slot: 'default-trend' });
     expect(pinned.write).toEqual({ patch: { pins: ['donut', 'trend'] } });
-    const unpinned = act(hwTime, pinned.state, pinned.now, { kind: 'unpin', slot: 'trend' });
+    const unpinned = act(hwTime, pinned.state, pinned.now, { kind: 'unpin', slot: 'default-trend' });
     expect(unpinned.write).toEqual({ patch: { pins: ['donut'] } });
     expect(saved(hwTime, unpinned.state, unpinned.now)).toBeNull();
   });
@@ -1246,6 +1253,18 @@ describe('what a menu that draws its own role panels reads from the model', () =
     expect([view.open.map(({ slot }) => slot), view.away, view.selection.slot]).toEqual([['pareto'], ['moduleMotions'], null]);
     expect(view.graph?.instances.map(({ id }) => id)).toEqual(['moduleMotions', 'pareto']);
     expect(project(role, state, at()).selection.slot).toBe('moduleMotions');
+  });
+
+  it('`away` at the depth that draws the panel: not drawn, and its slot keeps its place', () => {
+    const now = module(), away = { ...now, away: ['trend'] };
+    const view = (at: PanelNow) => { const { open, away: kept } = project(role, settle(role, null, at), at); return [open.map(({ slot }) => slot), kept]; };
+    expect(view(now)).toEqual([['default-trend'], []]);
+    expect(view(away)).toEqual([[], ['default-trend']]);
+    // Where the panel is the source, it publishes from the slot its depth draws, added by the user or not.
+    const own = panelSlots({ source: { panel: 'bars', reserved: 'held-source' }, keep: { query: 'all' }, panels: { bars: { role: { depth: 4, slot: 'chart' } } } });
+    const slot = (graph: MenuViewPanels | null, at: PanelNow) => project(own, opened(own, graph, at), at).selection.slot;
+    expect([slot(null, now), slot(graph(instance('bars')), now), slot(graph(instance('bars')), at())]).toEqual(['chart', 'chart', 'bars']);
+    expect(slot(null, { ...now, away: ['bars'] })).toBeNull();
   });
 
   describe('`closeSource: false`: which chart a hold keeps, by how the hold came about and what followed', () => {
@@ -1634,11 +1653,13 @@ describe('names a save writes (#4493)', () => {
   // The last three are named because a hold that keeps a closed chart's name numbers the chart only about once in 7,000 seeds, too rare for a run from 1.
   const SEEDS = { 'HW Time': [...upTo(52), 6083, 10857, 22357], Configuration: upTo(111) };
 
-  it.each(['HW Time', 'Configuration'] as const)('%s: random gestures from an empty screen never save a panel under another name, nor a source nothing draws under a panel’s name', name => {
+  it.each(['HW Time', 'Configuration'] as const)('%s: random gestures from an empty screen never save a panel under another name, an input under another key, nor a source nothing draws under a panel’s name', name => {
     const odd: string[] = [], used = new Set<string>(), ids = new Set<string>();
     for (const seed of SEEDS[name]) if (odd.length === 0) for (const { log, graph: written, seen, drawn } of sequence(SETUPS[name], seed, 40)) {
       seen.forEach(kind => used.add(kind));
-      for (const { id, source } of written.instances) {
+      for (const { id, source, inputs } of written.instances) {
+        // Every input names the output of its own key, so none can follow another key of the reserved record.
+        for (const { key, from } of inputs) if (!from.endsWith(`.${key}`)) odd.push(`seed ${seed}: ${id} reads ${from} as ${key} after ${log.join(' > ')}`);
         if (source.kind !== 'declared') continue;
         ids.add(id);
         const hidden = id === 'moduleMotions' && !drawn.includes(id);
