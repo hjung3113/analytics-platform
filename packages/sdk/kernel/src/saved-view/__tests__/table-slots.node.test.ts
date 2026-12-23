@@ -40,3 +40,14 @@ it('restore and a default apply of the same view reach each slot once in either 
     expect(panels).toHaveBeenCalledTimes(2);
   }
 });
+it.each([
+  ['the first was edited and the second is untouched', { ready: false, edit: {} }, { ready: false }, 'first'],
+  ['both were edited', { ready: false, edit: {} }, { ready: false, edit: {} }, 'second'],
+  ['the first is ready and the second still loads', { ready: true }, { ready: false }, 'first'],
+  ['neither has a value', { ready: false }, { ready: false }, undefined],
+])('captures the last registration that has a value: %s (#4592)', (_, first, second, stored) => {
+  const screen = createViewSlotStore().screen('home'); const apply = vi.fn();
+  screen.register('tables', 'raw', { value: 'first', apply, ...first });
+  screen.register('tables', 'raw', { value: 'second', apply, ...second });
+  expect(screen.capture('tables')).toEqual(stored === undefined ? {} : { raw: stored });
+});

@@ -2,10 +2,10 @@ import { useContext, useLayoutEffect, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { followHeldSets, groupId, spaceId, type MenuView, type MenuViewPanels, type Result, type SavedViewEntry, type SavedViewSupport } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, useSavedViewOpened, useSavedViewPanels, useSavedViewSupport } from '../../index';
-import { PaneScreenProvider, useHostPlatform, useSavedViews, type SavedViews } from '../../host';
+import { PaneScreenProvider, useHostPlatform, useSavedViewTableState, useSavedViews, type SavedViews } from '../../host';
 import { createFakeSavedViewStore, noContext, testAdapter, testSavedView, testSpace } from '../../testing';
 import { AppContext, LentPanelPlatformContext } from '../../platform/contexts';
 
@@ -556,4 +556,312 @@ it('a selection restored on re-entry is not an Open (#4493)', async () => {
   await mount({ store, children: <Watcher /> });
   await waitFor(() => expect(opened).toHaveBeenCalledWith(panels));
   expect(heard).not.toHaveBeenCalled();
+});
+
+// #4592: a save stores what was on screen when the user started it. A question, a dialog or the write itself can take any time after that.
+let platform: ReturnType<typeof useHostPlatform>;
+let dropPanels: () => void;
+function Platform() { platform = useHostPlatform(); return null; }
+type Store = ReturnType<typeof createFakeSavedViewStore>;
+const timed: SavedViewSupport = { ...support, contextKeys: ['time'], pageKeys: ['filter'] };
+const instancesOf = (id: string): MenuViewPanels => ({ version: 1, instances: [{ id, source: { kind: 'declared', panel: id }, inputs: [], outputs: [] }] });
+const arrived = instancesOf('arrived');
+const edited = instancesOf('edited');
+const day = { from: '2026-08-01T00:00:00', to: '2026-08-02T00:00:00' };
+const held4592 = () => { let release!: () => void; const promise = new Promise<void>(resolve => { release = resolve; }); return { promise, release }; };
+
+/** View `saved` is open at `day` with filter=x and edited panels; a detail (`focus`) is open too. */
+async function started4592() {
+  function Panels() {
+    const [{ value, lifetime }, update] = useState<{ value: MenuViewPanels | null; lifetime: object }>(() => ({ value: null, lifetime: {} }));
+    setPanels = next => update(now => ({ ...now, value: next }));
+    dropPanels = () => update({ value: null, lifetime: {} });
+    useSavedViewPanels({ value, lifetime, onOpen: outcome => update({ value: outcome === 'unreadable' ? null : outcome, lifetime: {} }) });
+    return null;
+  }
+  const menus = createRegistry({ spaces: registry.spaces, groups: registry.groups, menus: registry.menus.map(menu => ({ ...menu, pageKeys: ['focus', 'filter'] })) });
+  const stored = { context: day, page: [['filter', 'x'] as [string, string]] };
+  const store = await mount({ store: createFakeSavedViewStore([row(stored), row({ id: 'other', ...stored, panels: arrived })]), registrations: 0, declared: timed, menus, children: <><Platform /><Panels /></> });
+  await act(async () => { await views.select('saved'); });
+  act(() => platform.setPage({ focus: 'row' }));
+  act(() => setPanels(edited));
+  return store;
+}
+const traverse = async (go: 'back' | 'forward', focus: string | null) => {
+  act(() => window.history[go]());
+  await waitFor(() => expect(platform.pageParam('focus')).toBe(focus));
+};
+/** What can happen after the start: the view then selected, and whether the screen is still the one the save was started on. */
+const happenings: readonly [string, (store: Store) => Promise<void>, { selected: string | null; unmoved?: true }][] = [
+  ['nothing happened', async () => {}, { selected: 'saved', unmoved: true }],
+  ['a panel was edited', async () => { act(() => setPanels(arrived)); }, { selected: 'saved', unmoved: true }],
+  ['another view opened', async () => { await act(async () => { await views.select('other'); }); }, { selected: 'other' }],
+  ['the same view opened again', async () => { await act(async () => { await views.revertToSaved(); }); }, { selected: 'saved' }],
+  ['a pick failed', async () => { await act(async () => { await views.select('gone'); }); }, { selected: null }],
+  ['the selection was cleared', async () => { act(() => views.clearSelection()); }, { selected: null }],
+  ['the conditions changed', async () => { act(() => platform.setGlobal({ from: '2026-09-01T00:00:00', to: '2026-09-02T00:00:00' })); }, { selected: 'saved' }],
+  ['Back', async () => { await traverse('back', null); }, { selected: 'saved' }],
+  ['Back and Forward', async () => { await traverse('back', null); await traverse('forward', 'row'); }, { selected: 'saved', unmoved: true }],
+  ['Back and Forward reset the panels', async () => { await traverse('back', null); act(() => dropPanels()); await traverse('forward', 'row'); }, { selected: 'saved' }],
+  ['a detail closed', async () => { act(() => platform.setPage({ focus: null })); }, { selected: 'saved' }],
+  ['the list was read again', async store => {
+    const reads = store.reads.length;
+    act(() => views.refresh());
+    await waitFor(() => expect(store.reads.length).toBeGreaterThan(reads));
+    await act(async () => {});
+  }, { selected: 'saved', unmoved: true }],
+];
+const onScreen = { context: day, page: [['filter', 'x']], panels: edited };
+
+describe.each(['before the write', 'while the write is on its way'] as const)('%s', when => {
+  const send = async (store: Store, method: 'save' | 'update', happen: (store: Store) => Promise<void>, write: () => Promise<Result<SavedViewEntry>>) => {
+    if (when === 'before the write') { await happen(store); await act(async () => { expect(await write()).toMatchObject({ ok: true }); }); return; }
+    const held = held4592();
+    const original = store[method] as (...args: unknown[]) => Promise<Result<SavedViewEntry>>;
+    vi.spyOn(store, method).mockImplementationOnce(async (...args: unknown[]) => { await held.promise; return original(...args); });
+    let saving!: Promise<Result<SavedViewEntry>>;
+    act(() => { saving = write(); });
+    await happen(store);
+    await act(async () => { held.release(); expect(await saving).toMatchObject({ ok: true }); });
+  };
+
+  it.each(happenings)('%s: the overwrite stores the screen it was started on, over the view that was open (#4592)', async (_name, happen, { selected }) => {
+    const store = await started4592();
+    const other = store.rows.get('other');
+    const start = views.startSave();
+    const sent: unknown[][] = [];
+    const { update } = store;
+    store.update = (...args) => { sent.push(args); return update(...args); };
+    await send(store, 'update', happen, start.saveToSelected);
+    expect(sent).toEqual([['saved', expect.objectContaining(onScreen), { expectedVersion: 1 }]]);
+    expect(store.rows.get('saved')).toMatchObject({ ...onScreen, version: 2 });
+    expect(store.rows.get('other')).toEqual(other);
+    expect(views.selected?.view.id ?? null).toBe(selected);
+    expect(start.isSelected()).toBe(selected === 'saved');
+    if (selected === 'other') { expect(views.state.modified).toBe(false); expect(views.startSave().context).toEqual(day); }
+    if (_name === 'a panel was edited') expect(views.state.modified).toBe(true);
+  });
+
+  it.each(happenings)('%s: the new view stores the screen it was started on (#4592)', async (_name, happen, { selected, unmoved }) => {
+    const store = await started4592();
+    const { startSave } = views;
+    const start = startSave();
+    await send(store, 'save', happen, () => start.saveAs({ name: 'mine', kind: 'menu-view' }));
+    const mine = [...store.rows.values()].find(view => view.name === 'mine');
+    expect(mine).toMatchObject(onScreen);
+    expect(store.rows.get('saved')).toMatchObject({ version: 1, panels });
+    expect(views.selected?.view.id ?? null).toBe(unmoved ? mine?.id : selected);
+    await waitFor(() => expect(views.menuViews).toHaveLength(3));
+  });
+});
+
+it('stores a save asked while another view is still opening, and that opening is dropped (#4592)', async () => {
+  const store = await mount({ store: createFakeSavedViewStore([row(), row({ id: 'other', panels: arrived })]) });
+  await act(async () => { await views.select('saved'); });
+  let release!: () => void;
+  store.getHold.set('other', new Promise<void>(resolve => { release = resolve; }));
+  let opening!: ReturnType<SavedViews['select']>;
+  act(() => { opening = views.select('other'); });
+  act(() => setPanels(null));
+  await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
+  await act(async () => { release(); expect(await opening).toEqual({ ok: false, reason: 'cancelled' }); });
+  expect(store.rows.get('saved')).toMatchObject({ version: 2, panels: null });
+  expect(store.rows.get('other')).toMatchObject({ version: 1, panels: arrived });
+  expect(views.selected?.view.id).toBe('saved');
+});
+
+it('stores a save on its way when a panel changes meanwhile, and shows the later change as modified (#4592)', async () => {
+  const store = await mount();
+  await act(async () => { await views.select('saved'); });
+  act(() => setPanels(null));
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const { update } = store;
+  vi.spyOn(store, 'update').mockImplementationOnce(async (...args) => { await held; return update(...args); });
+  let saving!: ReturnType<SavedViews['saveToSelected']>;
+  act(() => { saving = views.saveToSelected(); });
+  act(() => setPanels(arrived));
+  await act(async () => { release(); expect(await saving).toMatchObject({ ok: true }); });
+  expect(store.rows.get('saved')).toMatchObject({ version: 2, panels: null });
+  expect(views.selected?.view.id).toBe('saved');
+  expect(views.state.modified).toBe(true);
+});
+
+it('a pick made after the save started is not dropped by its write (#4592)', async () => {
+  const store = await started4592();
+  const start = views.startSave();
+  const held = held4592();
+  store.getHold.set('other', held.promise);
+  let opening!: ReturnType<SavedViews['select']>;
+  act(() => { opening = views.select('other'); });
+  await act(async () => { expect(await start.saveToSelected()).toMatchObject({ ok: true }); });
+  await act(async () => { held.release(); expect(await opening).toMatchObject({ ok: true }); });
+  expect(store.rows.get('saved')).toMatchObject(onScreen);
+  expect(views.selected?.view.id).toBe('other');
+});
+
+it('a newer version saved by someone else is a conflict; the retry of the same save replaces it with the same content (#4592)', async () => {
+  const store = await started4592();
+  const start = views.startSave();
+  const theirs = { ...row({ context: { ...day, roomNames: ['ETCH'] }, panels: arrived }), version: 5 };
+  store.rows.set('saved', theirs);
+  act(() => views.refresh());
+  await waitFor(() => expect(views.selected?.view.version).toBe(5));
+  await act(async () => { expect(await start.saveToSelected()).toEqual({ ok: false, reason: 'conflict' }); });
+  expect(store.rows.get('saved')).toEqual(theirs);
+  act(() => setPanels(arrived));
+  await act(async () => { expect(await start.saveToSelected()).toMatchObject({ ok: true }); });
+  // What this menu does not support stays as the newer version holds it.
+  expect(store.rows.get('saved')).toMatchObject({ version: 6, panels: edited, context: { ...day, roomNames: ['ETCH'] } });
+});
+
+it('a retry after a conflict asks again about what the newer version would lose (#4592)', async () => {
+  const store = await started4592();
+  const start = views.startSave();
+  expect(start.overwriteLoss()).toBeNull();
+  store.rows.set('saved', { ...row({ panels: null, panelsUnreadable: true }), version: 5 });
+  await act(async () => { expect(await start.saveToSelected()).toEqual({ ok: false, reason: 'conflict' }); });
+  await waitFor(() => expect(views.selected?.view.version).toBe(5));
+  expect(start.overwriteLoss()).toEqual({ crossScope: null, unreadablePanels: true });
+});
+
+it('what startSave() returns and values edited in place on the screen change neither the write nor the base of a retry (#4592)', async () => {
+  const screenPanels = instancesOf('shown');
+  const screenTable = { groups: { basis: '[]', items: [{ id: 'u:a', label: 'A', members: ['a'] }] } };
+  function Table() { useSavedViewTableState('raw', { value: screenTable, apply: () => {} }); return null; }
+  const store = await mount({ store: createFakeSavedViewStore([row({ context: day })]), declared: timed, children: <><Platform /><Table /></> });
+  await act(async () => { await views.select('saved'); });
+  act(() => setPanels(screenPanels));
+  const start = views.startSave();
+  const theirs = { ...row({ context: day, panels: arrived }), version: 2 };
+  store.rows.set('saved', theirs);
+  // The host edits what it was given, the screen edits what it registered.
+  start.view!.view.version = 2;
+  start.context.from = '2026-08-01T12:00:00';
+  screenPanels.instances[0]!.id = 'changed';
+  screenTable.groups.items[0]!.label = 'changed';
+  // The list reread is held, so the retry has only the copy the screen already had to start from.
+  const reread = held4592();
+  const { list } = store;
+  store.list = async (...args) => { await reread.promise; return list(...args); };
+  await act(async () => { expect(await start.saveToSelected()).toEqual({ ok: false, reason: 'conflict' }); });
+  await act(async () => { expect(await start.saveToSelected()).toEqual({ ok: false, reason: 'conflict' }); });
+  expect(store.rows.get('saved')).toEqual(theirs);
+  const held = { context: day, panels: instancesOf('shown'), tables: { raw: { groups: { basis: '[]', items: [{ id: 'u:a', label: 'A', members: ['a'] }] } } } };
+  await act(async () => { reread.release(); });
+  await waitFor(() => expect(views.selected?.view.version).toBe(2));
+  await act(async () => { expect(await start.saveToSelected()).toMatchObject({ ok: true }); });
+  expect(store.rows.get('saved')).toMatchObject({ ...held, version: 3 });
+  await act(async () => { expect(await start.saveAs({ name: 'mine', kind: 'menu-view' })).toMatchObject({ ok: true, value: { view: held } }); });
+});
+
+it('a view deleted after the start is refused by the store and nothing else is written (#4592)', async () => {
+  const store = await started4592();
+  const start = views.startSave();
+  store.rows.delete('saved');
+  await act(async () => { expect(await start.saveToSelected()).toEqual({ ok: false, reason: 'unavailable' }); });
+  await act(async () => { expect(await start.saveAs({ name: 'mine', kind: 'menu-view' })).toMatchObject({ ok: true, value: { view: onScreen } }); });
+});
+
+it('refuses a started save once the Scope is another one or the screen is gone (#4592)', async () => {
+  const store = await started4592();
+  const write = async (start: ReturnType<SavedViews['startSave']>) => {
+    expect(await start.saveToSelected()).toEqual({ ok: false, reason: 'unavailable' });
+    expect(await start.saveAs({ name: 'mine', kind: 'menu-view' })).toEqual({ ok: false, reason: 'unavailable' });
+  };
+  const first = views.startSave();
+  act(() => platform.setGlobal({ scopeId: 'MEM' }));
+  await act(() => write(first));
+  await waitFor(() => expect(platform.scope.status).toBe('valid'));
+  const second = views.startSave();
+  cleanup();
+  await write(second);
+  expect(store.calls).toEqual([]);
+});
+
+it('a Scope that is only checked again refuses nothing (#4592)', async () => {
+  const store = await started4592();
+  act(() => platform.setGlobal({ scopeId: 'MEM' }));
+  await waitFor(() => { expect(platform.scope.status).toBe('valid'); expect(views.selected?.view.id).toBe('saved'); });
+  act(() => setPanels(edited));
+  const start = views.startSave();
+  act(() => platform.retryScope());
+  expect(platform.scope.status).toBe('validating');
+  await act(async () => { expect(await start.saveToSelected()).toMatchObject({ ok: true }); });
+  await waitFor(() => expect(platform.scope.status).toBe('valid'));
+  await act(async () => { expect(await start.saveAs({ name: 'mine', kind: 'menu-view' })).toMatchObject({ ok: true }); });
+  expect(store.rows.get('saved')).toMatchObject({ version: 2, panels: edited, savedScopeId: 'MEM' });
+});
+
+it('a save block decides at the start only (#4592)', async () => {
+  let setBlock!: (blocked: boolean) => void;
+  function Draft() {
+    const [blocked, setBlocked] = useState(false);
+    setBlock = setBlocked;
+    useSavedViewPanels({ value: edited, onOpen: () => {}, saveBlocked: blocked ? mappingReason : undefined });
+    return null;
+  }
+  const store = await mount({ registrations: 0, children: <Draft /> });
+  await act(async () => { await views.select('saved'); });
+  const start = views.startSave();
+  act(() => setBlock(true));
+  const blocked = views.startSave();
+  expect(blocked.refused).toEqual({ ok: false, reason: 'invalid', code: 'blocked' });
+  await act(async () => { expect(await start.saveToSelected()).toMatchObject({ ok: true }); });
+  act(() => setBlock(false));
+  await act(async () => { expect(await blocked.saveToSelected()).toEqual(blocked.refused); });
+  expect(store.calls).toEqual(['update']);
+});
+
+it('no save starts while the page that holds the panels is not mounted, and one started before still goes (#4592)', async () => {
+  const store = await mount();
+  await act(async () => { await views.select('saved'); });
+  act(() => setPanels(edited));
+  const start = views.startSave();
+  act(() => setMounted(false));
+  expect(views.startSave().refused).toEqual({ ok: false, reason: 'unavailable' });
+  await act(async () => {
+    expect(await views.saveToSelected()).toEqual({ ok: false, reason: 'unavailable' });
+    expect(await views.saveAs({ name: 'empty', kind: 'menu-view' })).toEqual({ ok: false, reason: 'unavailable' });
+  });
+  expect(store.calls).toEqual([]);
+  await act(async () => { expect(await start.saveToSelected()).toMatchObject({ ok: true }); });
+  expect(store.rows.get('saved')).toMatchObject({ panels: edited });
+  act(() => setMounted(true));
+  expect(views.startSave().refused).toBeNull();
+});
+
+it('no save starts on a view with panels before the page of a Scope still being checked is there (#4592)', async () => {
+  const seen: [string, boolean, boolean][] = [];
+  function Watch() {
+    const host = useHostPlatform();
+    const { selected, startSave } = useSavedViews();
+    useLayoutEffect(() => { if (selected) seen.push([host.scope.status, startSave().refused !== null, selected.view.id === 'saved']); });
+    return null;
+  }
+  window.sessionStorage.setItem(`platform:saved-view:main-selected:v2:${JSON.stringify([platform.user.id, 'home'])}`, 'saved');
+  window.history.replaceState(null, '', '/?scopeId=MEM');
+  let answer!: () => void;
+  const checked = new Promise<void>(resolve => { answer = resolve; });
+  const adapter = testAdapter();
+  const { validateScope } = adapter;
+  adapter.validateScope = async (...args) => { await checked; return validateScope(...args); };
+  function Probe() { useSavedViewSupport(support); return null; }
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter} savedViews={createFakeSavedViewStore([row()])}><Probe /><Watch /></PlatformProvider></I18nProvider>);
+  await waitFor(() => expect(seen.some(([status]) => status === 'validating')).toBe(true));
+  expect(seen.filter(([status]) => status === 'validating').every(([, refused]) => refused)).toBe(true);
+  await act(async () => { answer(); });
+  // A screen that registers no panels saves as before once the Scope is valid.
+  await waitFor(() => expect(seen.at(-1)).toEqual(['valid', false, true]));
+});
+
+it('a condition set started on is overwritten with conditions only (#4592)', async () => {
+  const menus = createRegistry({ spaces: registry.spaces, groups: registry.groups, menus: registry.menus.map(menu => ({ ...menu, pageKeys: ['filter'] })) });
+  const store = await mount({ store: createFakeSavedViewStore([testSavedView({ id: 'set' })]), declared: timed, menus, children: <Platform /> });
+  await act(async () => { await views.select('set'); });
+  const start = views.startSave();
+  act(() => platform.setGlobal(day));
+  await act(async () => { expect(await start.saveToSelected()).toMatchObject({ ok: true }); });
+  expect(store.rows.get('set')).toMatchObject({ version: 2, context: {} });
+  expect(store.rows.get('set')).not.toHaveProperty('page');
 });

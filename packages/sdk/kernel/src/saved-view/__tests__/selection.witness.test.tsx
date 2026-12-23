@@ -258,6 +258,37 @@ it.each(['confirm', 'cancel'] as const)('delivers a held selection only if the g
   test.quiet({ addressWrites: answer === 'confirm' ? ['push'] : [] });
 });
 
+it('no save starts between a confirmed pick and its address; one waiting on the leave question starts (#4592)', async () => {
+  const test = setup();
+  test.mount();
+  await test.ready();
+  await test.pick('a');
+  test.dirty();
+  await test.pick('b');
+  expect(test.views.startSave()).toMatchObject({ refused: null, view: { view: { id: 'a' } } });
+  let during: ReturnType<typeof test.views.startSave>['refused'] | undefined;
+  test.panelOpens.mockImplementationOnce(() => { during = test.views.startSave().refused; });
+  act(() => test.leave?.confirm());
+  await waitFor(() => test.selection('b'));
+  expect(during).toEqual({ ok: false, reason: 'unavailable' });
+  expect(test.views.startSave().refused).toBeNull();
+});
+
+it('a changed session refuses a started save (#4592)', async () => {
+  const test = setup();
+  test.mount();
+  await test.ready();
+  await test.pick('a');
+  const start = test.views.startSave();
+  test.notify();
+  await test.ready();
+  await act(async () => {
+    expect(await start.saveToSelected()).toEqual({ ok: false, reason: 'unavailable' });
+    expect(await start.saveAs({ name: 'mine', kind: 'menu-view' })).toEqual({ ok: false, reason: 'unavailable' });
+  });
+  expect(test.store.calls).toEqual([]);
+});
+
 it.each(['owner', 'legacy'] as const)('replays a held %s selection after onDiscard commits synchronously', async policy => {
   const test = setup({ legacy: policy === 'legacy', discardSynchronously: true });
   const addressFilter = () => new URLSearchParams(window.location.search).get('filter');

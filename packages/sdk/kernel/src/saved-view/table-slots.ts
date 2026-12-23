@@ -4,7 +4,7 @@ import type { Text } from '../i18n';
 declare const process: { env: { NODE_ENV?: string } };
 type SaveBlock = string | Text;
 const NO_SAVE_BLOCKS: readonly SaveBlock[] = [];
-type Slot = { value: unknown; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: never, viewId: string) => void; onViewIdChange?: (viewId: string | null) => void; accepts?: (value: never) => boolean; project?: (value: never) => unknown };
+type Slot = { value: unknown; ready?: boolean | undefined; edit?: object | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: never, viewId: string) => void; onViewIdChange?: (viewId: string | null) => void; accepts?: (value: never) => boolean; project?: (value: never) => unknown };
 export type ViewSlots = ReturnType<typeof createScreenSlots>;
 export const saveBlockKey = (reason: SaveBlock): string =>
   JSON.stringify(typeof reason === 'string' ? [reason, reason] : [reason.ko, reason.en]);
@@ -26,7 +26,7 @@ function sameValue(left: unknown, right: unknown): boolean {
 }
 
 /** Internal field/key mechanism: a typed host hook owns each field's validation and compatibility. */
-function createScreenSlots() {
+function createScreenSlots(endedEdits: WeakSet<object>) {
   const fields = new Map<string, Map<string, Slot[]>>();
   const listeners = new Set<() => void>();
   let revision = 0;
@@ -44,12 +44,16 @@ function createScreenSlots() {
     const { viewId } = applied;
     for (const entry of accepted) entry.apply(values[key] as never, viewId);
   };
+  /** A view that brings its own values for a field ends the edits made there before: they belong to what was open until now (#4592). */
+  const endEdits = (field: string) => {
+    for (const entries of fields.get(field)?.values() ?? []) for (const { edit } of entries) if (edit) endedEdits.add(edit);
+  };
   return {
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     snapshot: () => revision,
     changed: emit,
     retry(field: string, key: string) { applyKey(field, key); emit(); },
-    register<T>(field: string, key: string, slot: { value: T; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: T, viewId: string) => void; onViewIdChange?: Slot['onViewIdChange']; accepts?: (value: T) => boolean; project?: (value: T) => T; single?: boolean }) {
+    register<T>(field: string, key: string, slot: { value: T; ready?: boolean | undefined; edit?: object | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: T, viewId: string) => void; onViewIdChange?: Slot['onViewIdChange']; accepts?: (value: T) => boolean; project?: (value: T) => T; single?: boolean }) {
       let keys = fields.get(field);
       if (!keys) { keys = new Map(); fields.set(field, keys); }
       const entry = slot as Slot;
@@ -71,9 +75,10 @@ function createScreenSlots() {
         if (reason !== undefined) yield reason;
       }
     },
+    /** What a save stores: per key, the last registration that has a value, i.e. is ready or was edited by the user since the view opened. With none, the key is left out and the stored entry stays (#4592). */
     capture<T>(field: string): Record<string, T> {
       return Object.fromEntries([...(fields.get(field) ?? [])].flatMap(([key, entries]) => {
-        const entry = entries.at(-1);
+        const entry = entries.filter(({ ready, edit }) => ready !== false || (edit && !endedEdits.has(edit))).at(-1);
         return entry ? [[key, entry.value as T]] : [];
       }));
     },
@@ -81,7 +86,8 @@ function createScreenSlots() {
       const current = () => fields.get(field)?.get(key)?.at(-1);
       const entry = current();
       const lifetime = entry?.lifetime;
-      return { value: entry?.value as T | undefined, isCurrent: () => current() === entry && entry?.lifetime === lifetime };
+      // `vacated`: the screen registered this field before and its page is not mounted now, so there is nothing to read yet.
+      return { value: entry?.value as T | undefined, vacated: entry === undefined && fields.has(field), isCurrent: () => current() === entry && entry?.lifetime === lifetime };
     },
     differs(field: string, saved: Record<string, unknown> | undefined): boolean {
       if (!saved) return false;
@@ -91,6 +97,7 @@ function createScreenSlots() {
       });
     },
     apply(viewId: string, values: Record<string, Record<string, unknown> | undefined>) {
+      Object.keys(values).forEach(endEdits);
       applied = { token: {}, viewId, fields: values, consumed: new Set() };
       for (const [field, keys] of fields) for (const key of keys.keys()) applyKey(field, key);
     },
@@ -103,6 +110,7 @@ function createScreenSlots() {
       const current = applied;
       for (const [field, value] of Object.entries(values)) {
         if (Object.hasOwn(current.fields, field)) continue;
+        endEdits(field);
         current.fields[field] = value;
         for (const key of fields.get(field)?.keys() ?? []) applyKey(field, key);
       }
@@ -115,9 +123,10 @@ function createScreenSlots() {
 }
 export function createViewSlotStore(generation?: string | object) {
   const screens = new Map<string, ViewSlots>();
+  const endedEdits = new WeakSet<object>();
   return { generation, screen(key: string) {
     let slots = screens.get(key);
-    if (!slots) { slots = createScreenSlots(); screens.set(key, slots); }
+    if (!slots) { slots = createScreenSlots(endedEdits); screens.set(key, slots); }
     return slots;
   } };
 }
