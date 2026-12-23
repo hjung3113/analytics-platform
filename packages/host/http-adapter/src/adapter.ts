@@ -35,7 +35,7 @@ import type {
   UploadFileResponse,
   UsageSummary,
 } from '@ap/contracts';
-import { clientCorrelationId, isRecord, isUuid, dataFileExtension, isLogArchiveEntries, logArchiveExtension, DATA_FILE_UPLOAD_TIMEOUT_MS, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, type LogArchiveEntry, type MenuAction } from '@ap/contracts';
+import { clientCorrelationId, isRecord, isUuid, dataFileExtension, isLogArchiveEntries, logArchiveExtension, LOG_ARCHIVE_MAX_ENTRIES, DATA_FILE_UPLOAD_TIMEOUT_MS, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, type LogArchiveEntry, type MenuAction } from '@ap/contracts';
 import { answer, shape, type Guard } from './answers.js';
 import { envelopeCall, actionCall, plainCall, portCall, TransportError, type CallContext, type PlainReply } from './calls/calls.js';
 import type { SessionStore } from './session/session.js';
@@ -164,19 +164,14 @@ export function createHttpAdapter(config: AdapterConfig): PlatformAdapter {
       // A drift probe calls every port with a placeholder: a non-Blob leaves an empty form (the server judges it `invalid`) rather than throwing before any request.
       if (input.file instanceof Blob) form.append('file', input.file, input.name);
       const endUpload = context.store.beginUpload();
-      const response = await actionCall(
+      return await actionCall(
         context,
         { method: 'POST', path: FILE_UPLOAD_PATHS[profile], formData: form, onProgress: input.onProgress },
         { action: 'file.upload', context: {}, input: { name: input.name }, idempotencyKey: input.idempotencyKey },
         signal,
         Math.max(config.timeoutMs, profile === 'default' ? UPLOAD_TIMEOUT_MS : DATA_FILE_UPLOAD_TIMEOUT_MS),
-      ).finally(endUpload);
-      if (response.outcome === 'ok') {
-        const file = uploadedFile(profile);
-        if (file(response.data)) return { ...response, data: file.pick(response.data) } as UploadFileResponse;
-        return { outcome: 'unknown', data: null, version: null, fieldErrors: [], replayed: false, correlationId: response.correlationId, message: 'invalid_response' };
-      }
-      return response as UploadFileResponse;
+        uploadedFile(profile),
+      ).finally(endUpload) as UploadFileResponse;
     },
 
     async recordUsage(events: readonly UsageEvent[]) {
@@ -232,13 +227,13 @@ const isEquipmentFacts = (r: Record<string, unknown>) =>
 const filled: Guard = (v) => typeof v === 'string' && v !== '';
 const present: Guard = (v) => v !== undefined;
 const logArchiveEntry = shape<LogArchiveEntry>({ name: present, order: present, sha256: present, lineCount: present, inflatedBytes: present } satisfies Record<keyof LogArchiveEntry, Guard>);
-/** `isLogArchiveEntries` judges the values and refuses any other key, so it reads the entries after their unknown keys are gone. */
+/** `isLogArchiveEntries` judges the values and refuses any other key, so it reads the entries after their unknown keys are gone. The entry limit comes first: a longer list is refused unread. */
 const logArchiveEntries = answer<LogArchiveEntry[]>(
-  (v) => Array.isArray(v) && v.every(logArchiveEntry) && isLogArchiveEntries(v.map(logArchiveEntry.pick)),
+  (v) => Array.isArray(v) && v.length <= LOG_ARCHIVE_MAX_ENTRIES && v.every(logArchiveEntry) && isLogArchiveEntries(v.map(logArchiveEntry.pick)),
   (v) => v.map(logArchiveEntry.pick),
 );
 // The wire shape follows uploadedFileSchema. The requested profile sets the size cap and hash requirement.
-const uploadedFile = (profile: UploadFileProfile) => shape<UploadedFile>({
+export const uploadedFile = (profile: UploadFileProfile) => shape<UploadedFile>({
   id: filled,
   name: filled,
   mimeType: filled,

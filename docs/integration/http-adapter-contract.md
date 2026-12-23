@@ -20,7 +20,7 @@
 **[제안]** 공통 규칙:
 
 - 접두사 하나: `/api/v1`. 플랫폼 포트는 `/api/v1/platform/...`, 메뉴 조회는 `/api/v1/menu-query` 한 경로.
-- 요청·응답 본문은 JSON(`Content-Type: application/json; charset=utf-8`). 필드 이름은 `@ap/contracts` 타입 그대로(camelCase) — 어댑터가 이름을 바꾸지 않는다. 모르는 키는 체크리스트대로 서버가 거부한다(요청 쪽). 반대로 **어댑터는 응답의 모르는 키를 무시한다** — 서버가 필드를 더해도(§4 후보 (c), §8) 구버전 어댑터가 깨지지 않게. 사람이 저장한 부분은 예외다([§8.1](#81-서버가-답에-더한-것)).
+- 요청·응답 본문은 JSON(`Content-Type: application/json; charset=utf-8`). 필드 이름은 `@ap/contracts` 타입 그대로(camelCase) — 어댑터가 이름을 바꾸지 않는다. 모르는 키는 체크리스트대로 서버가 거부한다(요청 쪽). 반대로 **어댑터는 응답의 모르는 키를 무시한다** — 서버가 필드를 더해도(§4 후보 (c), §8) 구버전 어댑터가 깨지지 않게. «무시»는 모르는 키 때문에 답을 거부하지 않는다는 뜻이다. [§8.1](#81-서버가-답에-더한-것)이 적용되는 답은 그 키를 버리고, 사람이 저장한 부분은 예외로 거부한다. 그 밖의 답은 중첩 객체 등에 모르는 키가 남은 채 호출자에게 갈 수 있으며, 호출자는 그 키에 기대지 않는다.
 - **[제안] 모든 `/api/**` 응답은 `Cache-Control: no-store`.** `bootstrap`(csrfToken 포함)·`session-state`·`validateScope`·`contextOptions`·`listAnnotations`·`usageSummary`가 사용자별 GET이라, 사내 프록시·브라우저 휴리스틱 캐시가 재사용하면 낡은 권한 판정이나 다른 사용자의 응답이 보일 수 있다. 프록시 캐시 설정은 [#151].
 - **배열·객체가 들어가는 조회 조건은 `POST` 본문**으로 보낸다(`menuQuery`·`evaluateSelection`·`auditTrail`·`accessDirectory`). 이유: `Condition`·`IdSet`·`sort`는 중첩·배열이라 쿼리스트링 인코딩 규칙(반복 키·대괄호·쉼표)을 양쪽이 따로 정해야 하고, 설비 Selection은 URL 길이 한도를 넘을 수 있으며, 쿼리스트링은 프록시·접근 로그에 남는다. 이 `POST`들은 상태를 바꾸지 않는 읽기다(CSRF 대상 아님 — §6).
 - 스칼라 몇 개뿐인 읽기는 `GET` + 쿼리스트링(`validateScope`·`contextOptions`·`listAnnotations`·`usageSummary`).
@@ -142,7 +142,7 @@ envelope 메서드는 **reject하지 않는다**(체크리스트 §2). 실패는
 
 ### 2.2 그 밖의 묶음
 
-- **비 envelope 비동기**(`validateScope`·`contextOptions`·`evaluateSelection`): 위 실패 상황에서 **reject**한다. 응답 모양 검사는 위 표의 실패 상황(JSON 아님·필수 필드 없음)만 보고, 모르는 키는 무시한다. **어댑터 내부 타임아웃은 `AbortError`로 reject하지 않는 것을 권한다** — `AbortSignal.timeout`(`TimeoutError`)을 쓰거나 `AbortError`가 아닌 오류로 감싼다. Kernel은 `AbortError`라는 이름으로 취소를 판정하지 않는다(#183 — 취소 판정은 `kernelSignal.aborted`뿐이다), 그래서 이 표기는 이제 로그·디버깅 가독성을 위한 취향일 뿐 필수가 아니다. `validateScope`는 어댑터가 내부에서 짧게 재시도해도 된다(체크리스트 §2) [제안: 네트워크 실패·502/503에 한해 1회].
+- **비 envelope 비동기**(`validateScope`·`contextOptions`·`evaluateSelection`): 위 실패 상황에서 **reject**한다. 응답 모양 검사는 위 표의 실패 상황(JSON 아님·필수 필드 없음)만 보고, 모르는 키는 §1의 뜻대로 무시한다(거부하지 않으며, 호출자에게 남아 갈 수 있다). **어댑터 내부 타임아웃은 `AbortError`로 reject하지 않는 것을 권한다** — `AbortSignal.timeout`(`TimeoutError`)을 쓰거나 `AbortError`가 아닌 오류로 감싼다. Kernel은 `AbortError`라는 이름으로 취소를 판정하지 않는다(#183 — 취소 판정은 `kernelSignal.aborted`뿐이다), 그래서 이 표기는 이제 로그·디버깅 가독성을 위한 취향일 뿐 필수가 아니다. `validateScope`는 어댑터가 내부에서 짧게 재시도해도 된다(체크리스트 §2) [제안: 네트워크 실패·502/503에 한해 1회].
 - **새 비 envelope 조회**(listAxisOptions·searchEquipment·resolveSelection·listEquipmentFacts): §1의 4xx(`{code,message,field?}` 본문)는 `PortError`로 reject하고, 그 밖의 실패 상황(네트워크·타임아웃·잘못된 응답)은 `PortError`가 아닌 오류로 reject한다. 성공·실패 세 갈래의 원본은 [실서버 체크리스트 §2](real-server-checklist.md#2-platformadapter-메서드별로-지킬-것)다.
 - **fire-and-forget**(`recordUsage`·`reportClientError`): 200이면 본문(`{ accepted }`), 422면 `{ accepted: 0 }`/`{ accepted: false }`로 **푼다**(필수 — §2, 적합성 묶음이 거부 호출의 resolve를 기대한다). 그 밖의 전송 실패(네트워크·5xx 등)는 reject해도 된다(Kernel이 무시). 재시도하지 않는다.
 - **동기 스냅샷**은 네트워크를 타지 않는다(§3).
@@ -254,7 +254,11 @@ GET /api/v1/platform/bootstrap
 | 답 객체의 모르는 키 | 받고 그 키를 버린다. 호출자에게 넘기지 않는다. |
 | 필수 키 없음, 아는 키의 잘못된 값 | 거부한다. |
 | 아는 열거값·판별값(`kind`·`status`·`reason`·`approval`·`schemaVersion` 등)의 새 값 | 거부한다. |
-| 사람이 저장한 부분(뷰의 `context`·`target`·`page`·`chartOptions`·`layout`·`panels`·`tables`·`visibility`) 안의 모르는 키 | 거부한다. 버리면 저장한 것과 다른 조건으로 조회하고, 다음 저장이 그 키를 지운다. |
+| 사람이 저장한 부분(뷰의 `context`·`target`·`page`·`chartOptions`·`layout`·`panels`·`tables`·`visibility`)의 고정 필드 사이에 있는 모르는 키 | 거부한다. 버리면 저장한 것과 다른 조건으로 조회하고, 다음 저장이 그 키를 지운다. |
+
+메뉴가 이름을 정하는 `page`의 키와 `chartOptions`·`layout` 안의 허용된 JSON은 정의상 열려 있어 모르는 키로 보지 않는다. 기존 값 검사(값 모양, 금지 키)는 그대로 한다.
+
+파일 올리기는 성공과 거부 모두 쓰기 봉투(`fieldErrors` 행, `message`, `data`)까지 이 표를 따른다. 메뉴 쓰기와 공지 쓰기는 `fieldErrors` 행의 모르는 키만 버리고, `data`는 그대로 넘긴다.
 
 클라이언트가 무시하면 안 되는 필드는 새 판별값이나 `/api/v2`로 낸다. 새 열거값은 옛 클라이언트에 호환이 깨지는 변경이다.
 

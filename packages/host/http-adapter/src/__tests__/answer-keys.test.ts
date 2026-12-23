@@ -1,6 +1,7 @@
 import { savedViewResponseSchemas, shareSnapshotResponseSchemas, uploadedFileSchema } from '@ap/contract-schemas/source';
-import { addressStateId, SHARE_SNAPSHOT_TTL_MS, type UploadFileProfile } from '@ap/contracts';
+import { addressStateId, LOG_ARCHIVE_MAX_ENTRIES, SHARE_SNAPSHOT_TTL_MS, type UploadFileProfile } from '@ap/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { uploadedFile } from '../adapter.js';
 import { bootstrapHttpAdapter } from '../index.js';
 import { responseGuards } from '../saved-views/guards.js';
 import { fakeUploadXhr } from './fake-upload-xhr.js';
@@ -54,6 +55,8 @@ const expiresAt = issuedAt + SHARE_SNAPSHOT_TTL_MS;
 const input = { menuId: 'home', href: '/home?v=1' };
 const uploaded = { id: 'f-1', name: 'a.gz', size: 2, mimeType: 'application/gzip', sha256: 'ab'.repeat(32) };
 const archived = { ...uploaded, archiveEntries: [{ name: 'a.log', order: 1, sha256: 'cd'.repeat(32), lineCount: 1, inflatedBytes: 9 }] };
+const fileError = { path: ['file'], code: 'invalid_type' };
+const refusedUpload = { ...ACTION_OK, outcome: 'invalid', data: null, version: null, message: 'bad_file', fieldErrors: [fileError] };
 const upload = (profile: UploadFileProfile, name: string) => async (client: Client) => {
   const answer = await client.adapter.uploadFile!({ file: new Blob(['ab']), name, idempotencyKey: 'k', profile });
   if (answer.outcome === 'unknown') throw new Error(answer.message);
@@ -94,10 +97,14 @@ const samples: Sample[] = [
   { op: 'share revoke', schema: shareSnapshotResponseSchemas.revoke, reply: ok(null), run: c => c.shareSnapshots.revoke(id) },
   { op: 'address put', reply: ok({ id: addressStateId(input.href) }), run: c => c.addressStates.put(input.href) },
   { op: 'address put', reply: { ok: false, reason: 'conflict' }, run: c => c.addressStates.put(input.href) },
+  { op: 'address put', reply: failure, run: c => c.addressStates.put(input.href) },
   { op: 'address open', reply: ok({ href: input.href }), run: c => c.addressStates.open(id) },
   { op: 'address open', reply: { ok: false, reason: 'unavailable' }, run: c => c.addressStates.open(id) },
   { op: 'upload default', schema: uploadedFileSchema, data: uploaded, reply: { ...ACTION_OK, data: uploaded }, run: upload('default', 'a.json') },
   { op: 'upload log-archive', schema: uploadedFileSchema, data: archived, reply: { ...ACTION_OK, data: archived }, run: upload('log-archive', 'a.gz') },
+  { op: 'upload with a message and field errors', reply: { ...ACTION_OK, data: uploaded, message: 'stored', fieldErrors: [fileError] }, run: upload('default', 'a.json') },
+  { op: 'upload refused', reply: refusedUpload, run: upload('default', 'a.json') },
+  { op: 'upload refused with a file', reply: { ...refusedUpload, data: archived }, run: upload('log-archive', 'a.gz') },
 ];
 
 /** The view fields a person saved. Everything else in an answer is the server's own. */
@@ -152,6 +159,18 @@ describe('a key the server added to an answer (#3246)', () => {
   it('keeps only the denied row when it carries the fields of a view', async () => {
     const { client } = await connect(() => json([{ ...menuView, ...entry, ...denied }]));
     expect(await client.store.list(key)).toStrictEqual([denied]);
+  });
+
+  it('drops a failure detail that address open does not declare', async () => {
+    const { client } = await connect(() => json({ ok: false, reason: 'unavailable', detail: 'why' }));
+    expect(await client.addressStates.open(id)).toStrictEqual({ ok: false, reason: 'unavailable' });
+  });
+
+  it('drops it from the field errors of a menu write and leaves the rest of that answer to the menu', async () => {
+    const data = { id: 'a', own: { extra: 1 } };
+    const { client } = await connect(() => json({ ...refusedUpload, data, message: 1, fieldErrors: [{ ...fileError, extra: 1 }] }));
+    const { message: _message, ...expected } = { ...refusedUpload, data };
+    expect(await client.adapter.menuAction!({ action: 'a', context: {}, input: {}, idempotencyKey: 'k' })).toStrictEqual(expected);
   });
 
   it('a view loaded with an unknown key can be saved again', async () => {
@@ -217,5 +236,37 @@ describe('what the client still refuses (#3246)', () => {
     const data = { ...archived, extra: 1, archiveEntries: [{ ...archived.archiveEntries[0], order: 2, extra: 1 }] };
     await expectRefused(sample('upload log-archive').run, { ...ACTION_OK, data });
     await expectRefused(sample('upload default').run, { ...ACTION_OK, data: archived });
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['message', { message: 1 }],
+    ['message', { message: null }],
+    ['data', { data: 1 }],
+    ['data', { data: { ...uploaded, size: '2' } }],
+    ['fieldErrors', { fieldErrors: [{ path: 'file', code: 'x' }] }],
+  ])('an upload answer, stored or refused, with a wrong %s: %j', async (field, wrong) => {
+    for (const reply of [{ ...ACTION_OK, data: uploaded }, refusedUpload]) {
+      const { client } = await connect(() => json({ ...reply, ...wrong }));
+      await expect(sample('upload default').run(client)).rejects.toThrow(field === 'fieldErrors' ? 'invalid_envelope' : 'invalid_response');
+    }
+  });
+
+  it('a failure detail of address put that is not a string', async () => {
+    await expectRefused(sample('address put').run, { ...failure, detail: 123 });
+  });
+
+  it('a log archive over the entry limit, before it reads an entry', () => {
+    const read = (count: number) => {
+      let reads = 0;
+      const entries = Array.from({ length: count }, (_, n) => ({ ...archived.archiveEntries[0], name: `${n}.log`, order: n + 1 }));
+      const archiveEntries = new Proxy(entries, { get: (target, name) => {
+        if (typeof name === 'string' && /^\d+$/.test(name)) reads += 1;
+        return Reflect.get(target, name) as unknown;
+      } });
+      return { accepted: uploadedFile('log-archive')({ ...uploaded, archiveEntries }), reads };
+    };
+    expect(read(LOG_ARCHIVE_MAX_ENTRIES)).toEqual({ accepted: true, reads: expect.any(Number) });
+    expect(read(LOG_ARCHIVE_MAX_ENTRIES).reads).toBeGreaterThanOrEqual(LOG_ARCHIVE_MAX_ENTRIES);
+    expect(read(LOG_ARCHIVE_MAX_ENTRIES + 1)).toEqual({ accepted: false, reads: 0 });
   });
 });
