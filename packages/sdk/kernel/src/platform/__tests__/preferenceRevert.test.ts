@@ -300,6 +300,62 @@ describe('one running controller per account (#4639)', () => {
     expect(c.get('theme')).toBe('blue+');
   });
 
+  const append = (item: string) => (current: JsonValue | undefined) => [...(Array.isArray(current) ? current : []), item];
+
+  it('keeps an edit on the newer choice of a second controller when an older save of the key settles between controllers', async () => {
+    const f = oldServer({ favorites: ['confirmed'] });
+    const a = await ready(f);
+    const release = f.hold();
+    a.set('lang', 'en');
+    await settle();
+    a.set('favorites', ['superseded'], REVERT);
+    a.stop();
+    const b = f.controller();
+    b.start();
+    b.set('favorites', ['chosen'], REVERT);
+    b.update('favorites', append('added'));
+    b.stop();
+    release();
+    await settle();
+    const c = await ready(f);
+    await settle();
+    expect(f.patches).toEqual([{ set: { lang: 'en' } }, { set: { favorites: ['chosen'] } }, { set: { favorites: ['chosen', 'added'] } }]);
+    expect(c.get('favorites')).toEqual(['chosen', 'added']);
+  });
+
+  it('keeps an edit on the newer choice when the same controller starts again while an older save of the key is in flight', async () => {
+    const f = oldServer({ favorites: ['confirmed'] });
+    const c = await ready(f);
+    const release = f.hold();
+    c.set('favorites', ['ordinary']);
+    await settle();
+    c.set('favorites', ['chosen'], REVERT);
+    c.update('favorites', append('added'));
+    c.stop();
+    c.start();
+    release();
+    await settle();
+    expect(f.patches).toEqual([{ set: { favorites: ['ordinary'] } }, { set: { favorites: ['chosen'] } }, { set: { favorites: ['chosen', 'added'] } }]);
+    expect(c.get('favorites')).toEqual(['chosen', 'added']);
+  });
+
+  it.each(['started again', 'left stopped'])('applies two waiting edits of one key in order, with the controller %s', async how => {
+    const f = oldServer({ favorites: ['confirmed'] });
+    const c = await ready(f);
+    const release = f.hold();
+    c.set('favorites', ['chosen'], REVERT);
+    await settle();
+    c.update('favorites', append('first'));
+    c.update('favorites', append('second'));
+    c.stop();
+    if (how === 'started again') c.start();
+    release();
+    await settle();
+    expect(f.patches[0]).toEqual({ set: { favorites: ['chosen'] } });
+    expect(f.server()).toEqual({ favorites: ['chosen', 'first', 'second'] });
+    expect((how === 'started again' ? c : await ready(f)).get('favorites')).toEqual(['chosen', 'first', 'second']);
+  });
+
   it('does not let an edit that waits hold back a held edit of another key at the stop', async () => {
     const f = oldServer({ theme: 'blue', favorites: ['a'] });
     const c = await ready(f);

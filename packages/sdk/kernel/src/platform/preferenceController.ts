@@ -212,8 +212,12 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
   };
   /** After a save settled: the relative edits that waited for its `revertOnFailure` values apply now, by the running controller, else by this one for the account. */
   const drainSettled = (batch: Batch) => {
-    if (lane.drain) lane.drain();
-    else if (canSendDetached()) drainQueued(key => batch.get(key)?.revert === true);
+    if (lane.drain) { lane.drain(); return; }
+    if (!canSendDetached()) return;
+    // Decided once: each applied edit is itself the next intent of its key. A newer or still parked choice of the key keeps its edits for the next controller.
+    const eligible = new Set<string>();
+    for (const [key, intent] of batch) if (intent.revert && lane.applied.get(key) === intent.seq && (lane.parked.get(key)?.seq ?? 0) < intent.seq) eligible.add(key);
+    drainQueued(key => eligible.has(key));
   };
   /** Intent no running controller owns: handed to the active controller of this account, else parked (never silently dropped) and, optionally, sent detached. */
   const releaseIntent = (batch: Batch, detach = true) => {
@@ -274,7 +278,12 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
     emit();
   };
 
-  const intentOf = (key: string) => pending.get(key) ?? sending.get(key) ?? lane.flying.get(key);
+  /** The newest intent of `key`: after a stop and start, an intent this controller handed to the lane can be newer than the one it is still sending. */
+  const intentOf = (key: string) => {
+    const own = pending.get(key) ?? sending.get(key);
+    const flying = lane.flying.get(key);
+    return own && flying && flying.seq > own.seq ? flying : own ?? flying;
+  };
   const effective = (key: string): JsonValue | undefined => {
     const intent = intentOf(key);
     if (intent) return intent.remove ? undefined : intent.value;
