@@ -112,15 +112,15 @@ export function parseSheet(item: unknown, cap: number, readPane = parsePane): Sh
  * Validates a stored V2 or V3 value (`v:2`: at most `MAX_PANES` panes per sheet, `v:3`: at most `MAX_TABS`; both: every pane in exactly one group
  * once, at most `MAX_GROUPS` groups). Anything off — shape, version, pane ids, tree, duplicate sheet ids — is null, never a partial board: a
  * `v:2` value holding a fifth pane is corrupt, not trimmed. Only `gridMemory` (the grid renderer's remembered sizes) drops an unreadable entry.
- * `maxSheets` and `readPane` are for the live tabs, which hold every tab shown and the period a side screen carries.
+ * The options are for the live tabs, which hold every tab shown, two screens in each, and the period a side screen carries.
  */
-export function parseBoard(raw: unknown, { maxSheets = MAX_SHEETS, readPane = parsePane } = {}): Board | null {
+export function parseBoard(raw: unknown, { maxSheets = MAX_SHEETS, maxPanes = MAX_TABS, readPane = parsePane } = {}): Board | null {
   if (!isRecord(raw) || (raw.v !== 2 && raw.v !== 3) || typeof raw.activeSheetId !== 'string' || !Array.isArray(raw.sheets)) return null;
   if (raw.sheets.length < 1 || raw.sheets.length > maxSheets) return null;
   const ids = new Set<string>();
   const sheets: Sheet[] = [];
   for (const item of raw.sheets) {
-    const sheet = parseSheet(item, raw.v === 3 ? MAX_TABS : MAX_PANES, readPane);
+    const sheet = parseSheet(item, raw.v === 3 ? maxPanes : Math.min(maxPanes, MAX_PANES), readPane);
     if (!sheet || ids.has(sheet.id)) return null;
     ids.add(sheet.id);
     sheets.push(sheet);

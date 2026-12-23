@@ -6,7 +6,7 @@ import { boardStorageKey, browserStorage, loadBoard, saveBoardOutcome, type KeyV
  * Sessions of a stored document (docs/16 §7): one module-level store per kind of document, the only path that reads or writes its stored
  * value, so a document held in memory is never overwritten by a stale copy. It holds the document only; what is on screen is not part of
  * it. A person's session lives while someone subscribes to it (plus the tick after the last one leaves) or for one call of `update`; a
- * failed write retains its unsaved document until a later successful save.
+ * failed write retains its unsaved document until a later successful save. A document only this window writes stays with the page.
  * Two kinds exist: the saved boards here, and a window's live tabs (`tabs/liveTabsSession.ts`).
  */
 type Loaded<D> = { board: D; notice: StorageNotice | null; readOnly: boolean; unavailable?: boolean };
@@ -16,7 +16,10 @@ export type StoredDocument<D> = {
   key: (userId: string) => string;
   load: (storage: KeyValueStore, userId: string, prefix: string, enter?: (board: D) => D) => Loaded<D>;
   save: (storage: KeyValueStore, userId: string, board: D) => 'saved' | 'newer' | 'failed';
-  /** The stored document with what the live one shows, for a value that other windows write too. Absent, the session alone writes it. */
+  /**
+   * The stored document with what the live one shows, for a value that other windows write too. Absent, the session alone writes it: what it
+   * holds is the newest, so it stays as long as the page, also when storage can no longer be read.
+   */
   keepingLive?: (stored: D, live: D) => D;
 };
 export type DocumentUpdate<D> = (change: (board: D) => D, options?: { save?: boolean }) => void;
@@ -80,7 +83,7 @@ export function createDocumentSessions<D>({ storage, key, load, save, keepingLiv
     window.removeEventListener('storage', listener);
   };
   /** Keep unsaved failed writes across readers; otherwise the next lone reader reloads storage. */
-  const dropIfAlone = (userId: string) => { if (!subscribers.has(userId) && sessions.get(userId)?.notice !== 'failed') sessions.delete(userId); };
+  const dropIfAlone = (userId: string) => { if (keepingLive && !subscribers.has(userId) && sessions.get(userId)?.notice !== 'failed') sessions.delete(userId); };
   /** The last subscriber leaving drops a durably saved session one microtask later, so a re-subscribe in the same tick (StrictMode's effect replay, a board swapped within one commit) keeps the unsaved moves and the read-only latch. */
   let generation = 0;
   const dropAfterTick = (userId: string) => {

@@ -4,7 +4,7 @@ import type { PaneScreen } from '@ap/kernel/host';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshBoard } from '../../board/boardModel';
 import { resetBoardSessionsForTests, updateBoardSession } from '../../board/boardSession';
-import { closeTab, showTab, startTabs } from '../liveTabs';
+import { closeTab, MAX_CLOSED, showTab, startTabs } from '../liveTabs';
 import { liveTabsKey, resetLiveTabsForTests, useLiveTabs } from '../liveTabsSession';
 
 const screen = (menuId: string): PaneScreen => ({ menuId, params: {}, query: '?v=1' });
@@ -64,6 +64,39 @@ describe('the live tabs of a window (#4523)', () => {
     const broken = { v: 1, ...closed, closed: [closed.closed[0], { ...closed.closed[1], sheet: { id: 'a' } }] };
     sessionStorage.setItem(liveTabsKey(OWNER), JSON.stringify(broken));
     expect(reload().result.current.tabs).toEqual({ ...closed, closed: [closed.closed[0]] });
+  });
+
+  describe('a stored list that no write of ours leaves', () => {
+    const stored = (value: object) => { sessionStorage.setItem(liveTabsKey(OWNER), JSON.stringify({ v: 1, ...value })); return reload().result.current.tabs; };
+    /** A tab with one more screen than a tab can have. */
+    const wide = (id: string) => {
+      const panes = ['p1', 'p2', 'p3'].map(pane => ({ id: pane, screen: screen(pane), previous: null }));
+      return { id, name: '', panes, selectedPaneId: 'p1', tree: { type: 'group', panes: ['p1', 'p2', 'p3'], active: 'p1' } };
+    };
+    const row = (id: string) => ({ ...closeTab(showTab(two(), { tab: id, screens: [screen(id)] }), id)!.tabs.closed[0] });
+
+    it.each([2, 3])('is none when a tab shows more than two screens (board version %s)', v => {
+      expect(stored({ board: { ...list.board, v, sheets: [...list.board.sheets, wide('w')] }, closed: [] })).toBeNull();
+    });
+
+    it('keeps of the closed tabs the newest of each that is not open, up to the limit', () => {
+      const names = Array.from({ length: MAX_CLOSED + 3 }, (_, i) => `t${i}`);
+      const closed = [row('t0'), { sheet: wide('w'), index: 0 }, { ...row('a'), index: 0 }, { ...row('t0'), index: 7 }, ...names.slice(1).map(row)];
+      expect(stored({ board: list.board, closed })).toEqual({ board: list.board, closed: expect.any(Array) });
+      const kept = reload().result.current.tabs!.closed;
+      expect(kept.map(({ sheet, index }) => [sheet.id, index])).toEqual(names.slice(0, MAX_CLOSED).map(name => [name, 2]));
+    });
+  });
+
+  it('stays with the document while another person is signed in, also when sessionStorage cannot be read', async () => {
+    const { result, rerender } = renderHook(({ owner }) => useLiveTabs(owner), { initialProps: { owner: OWNER } });
+    act(() => { result.current.update(() => list); });
+    const read = vi.spyOn(sessionStorage, 'getItem').mockImplementation(() => { throw new Error('unavailable'); });
+    await act(async () => { rerender({ owner: 'https://site.example/ u2' }); await Promise.resolve(); });
+    expect(result.current.tabs).toBeNull();
+    await act(async () => { rerender({ owner: OWNER }); await Promise.resolve(); });
+    expect(result.current.tabs).toEqual(list);
+    read.mockRestore();
   });
 
   it('reads back more tabs than a person may open', () => {
