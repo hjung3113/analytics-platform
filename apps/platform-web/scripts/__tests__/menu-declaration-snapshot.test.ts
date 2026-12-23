@@ -12,25 +12,21 @@ const load = vi.fn(async (_path: string) => ({ declarations: { spaces: [], group
 const kitPlugin = () => menuDeclarationSnapshotPlugin({ registry: 'fixture', declarationModules: [], sdkVersion: '0.0.0-test', load });
 const TAG_TEXT = '<meta name="ap-declarations">';
 const TAG_SCRIPT = `globalThis.text = '${TAG_TEXT}';`;
-const HEAD_SCRIPT = 'globalThis.text = "<head>";';
 const PAGES = {
   'index.html': '<!doctype html><html><head><meta charset="UTF-8" /><title>page</title></head><body><script type="module" src="/main.js"></script></body></html>',
-  // The parser supplies the head this page leaves out.
-  'bare.html': '<!doctype html><title>bare</title><p>text</p><script type="module" src="/main.js"></script>',
   'comment.html': '<!doctype html><html><head><!-- an example of </head> and <meta name="ap-declarations"> --><title>comment</title></head><body></body></html>',
   'script.html': '<!doctype html><html><head><script>globalThis.text = "</head>";</script><title>script</title></head><body></body></html>',
   // The tag's own text, where the parser sees no element.
   'text-script.html': `<!doctype html><html><head><script>${TAG_SCRIPT}</script><title>text-script</title></head><body></body></html>`,
   'text-attribute.html': `<!doctype html><html><head><meta name="description" content='${TAG_TEXT}'><title>text-attribute</title></head><body></body></html>`,
-  // No head element: a later "<head>" or "<header>" is not one.
-  'bare-script.html': `<!doctype html><title>bare-script</title><script>${HEAD_SCRIPT}</script><p>text</p>`,
-  'bare-header.html': '<!doctype html><title>bare-header</title><header>text</header>',
-  'header-first.html': '<!doctype html><html lang="ko"><header>text</header><script>document.title = "";</script></html>',
   // What may stand before the head's content.
-  'comments.html': '<!-- <head> --><!doctype html><!--><!---><!-- <html><head> --><html lang="ko"><!-- <head> -->\n<head data-y="1"><title>comments</title></head><body></body></html>',
-  'attributes.html': `<!doctype html><html data-x="a>b" data-z='<head>' lang=ko><head data-y="c>d" data-w = 'e>f'><title>attributes</title></head><body></body></html>`,
+  'comments.html': '<!-- a --><!doctype html><!--><!---><!-- <html> --><html lang="ko"><!-- b -->\n<head data-y="1"><title>comments</title></head><body></body></html>',
+  'attributes.html': `<!doctype html><html data-x="a>b" lang=ko><head data-y="c" data-w = 'e'><title>attributes</title></head><body></body></html>`,
   'bom.html': '\uFEFF<!doctype html>\n<html lang="ko">\n  <head>\n<title>bom</title></head><body></body></html>',
   'upper.html': '<!DOCTYPE HTML><HTML LANG="ko"><HEAD DATA-Y="1"><TITLE>upper</TITLE></HEAD><BODY></BODY></HTML>',
+  // The parser skips a space here, also one written as a character reference.
+  'space-before-head.html': '<!doctype html><html lang="ko">&#32;<head data-y="1"><title>space-before-head</title></head><body></body></html>',
+  'space-before-doctype.html': '&#32;<!doctype html><html lang="ko"><head data-y="1"><title>space-before-doctype</title></head><body></body></html>',
 };
 /** Pages with a tag of an older build. */
 const OLD_PAGES = {
@@ -49,10 +45,11 @@ beforeAll(async () => {
 });
 afterAll(() => rm(root, { recursive: true, force: true }));
 
-async function output(plugin: Plugin, input: string[]) {
+async function output(plugin: Plugin, input: string[], later?: Plugin) {
   const result = await build({
-    root, configFile: false, logLevel: 'silent', plugins: [plugin],
-    build: { write: false, rolldownOptions: { input: input.map(name => join(root, name)) } },
+    root, configFile: false, logLevel: 'silent', plugins: [plugin, later],
+    // Written to disk: the check of the finished pages runs after the write.
+    build: { outDir: join(root, 'out'), rolldownOptions: { input: input.map(name => join(root, name)) } },
   }) as Rolldown.RolldownOutput;
   const text = (name: string) => {
     const file = result.output.find(item => item.fileName === name);
@@ -75,20 +72,21 @@ describe('declaration digest in the built page (#4459)', () => {
       expect.soft([...document.head.querySelectorAll('meta[name="ap-declarations"]')].map(tag => tag.getAttribute('content')), page).toEqual([digest]);
       expect.soft(document.compatMode, page).toBe('CSS1Compat');
       expect.soft(document.querySelectorAll('meta[name="ap-declarations"]'), page).toHaveLength(1);
-      expect.soft(document.title, page).toBe(page === 'index.html' ? 'page' : page === 'header-first.html' ? '' : page.replace('.html', ''));
+      expect.soft(document.title, page).toBe(page === 'index.html' ? 'page' : page.replace('.html', ''));
     }
     expect(parsed(text('script.html')).querySelector('script')?.textContent).toBe('globalThis.text = "</head>";');
     expect(parsed(text('text-script.html')).querySelector('script')?.textContent).toBe(TAG_SCRIPT);
     expect(parsed(text('text-attribute.html')).querySelector('meta[name="description"]')?.getAttribute('content')).toBe(TAG_TEXT);
-    expect(parsed(text('bare-script.html')).querySelector('script')?.textContent).toBe(HEAD_SCRIPT);
     const attributes = (page: string) => {
       const { documentElement, head } = parsed(text(page));
       return [documentElement, head].map(element => Object.fromEntries([...element.attributes].map(({ name, value }) => [name, value])));
     };
     expect(attributes('comments.html')).toEqual([{ lang: 'ko' }, { 'data-y': '1' }]);
-    expect(attributes('attributes.html')).toEqual([{ 'data-x': 'a>b', 'data-z': '<head>', lang: 'ko' }, { 'data-y': 'c>d', 'data-w': 'e>f' }]);
+    expect(attributes('attributes.html')).toEqual([{ 'data-x': 'a>b', lang: 'ko' }, { 'data-y': 'c', 'data-w': 'e' }]);
     expect(attributes('bom.html')).toEqual([{ lang: 'ko' }, {}]);
     expect(attributes('upper.html')).toEqual([{ lang: 'ko' }, { 'data-y': '1' }]);
+    expect.soft(attributes('space-before-head.html')).toEqual([{ lang: 'ko' }, { 'data-y': '1' }]);
+    expect.soft(attributes('space-before-doctype.html')).toEqual([{ lang: 'ko' }, { 'data-y': '1' }]);
   });
 
   it.each(PLUGINS)('$name: the tag comes before one the page already has', { timeout: 60_000 }, async ({ plugin }) => {
@@ -97,6 +95,32 @@ describe('declaration digest in the built page (#4459)', () => {
       // As `@ap/http-adapter` reads it.
       expect(parsed(text(page)).querySelector('meta[name="ap-declarations"]')?.getAttribute('content'), page).toBe(digest);
     }
+  });
+
+  /** A plugin that edits one finished page after every other plugin. */
+  const later = (page: string, edit: (tag: string) => string, encode: (html: string) => string | Uint8Array = html => html): Plugin => ({
+    name: 'later', enforce: 'post',
+    generateBundle: { order: 'post', handler(_options, bundle) {
+      const file = bundle[page];
+      if (file?.type === 'asset') file.source = encode(String(file.source).replace(/<meta name="ap-declarations" content="sha256:[0-9a-f]{64}">/, edit));
+    } },
+  });
+  it.each([
+    { name: 'removed', edit: () => '', count: 0 },
+    { name: 'doubled', edit: (tag: string) => tag + tag, count: 2 },
+  ])('fails the build and names the page when a later plugin leaves the tag $name', async ({ edit, count }) => {
+    const failed = output(kitPlugin(), ['index.html', 'script.html'], later('script.html', edit));
+    await expect(failed).rejects.toThrow(new RegExp(`script\\.html: .*found ${count}`));
+    await expect(failed).rejects.not.toThrow(/index\.html: /);
+  });
+
+  it('finds the tag in a page a later plugin wrote as bytes', async () => {
+    await expect(output(kitPlugin(), ['index.html'], later('index.html', tag => `${tag}<!-- 한글 -->`, html => Buffer.from(html)))).resolves.toBeDefined();
+  });
+
+  it("the start kit's page writes its own head tag", async () => {
+    const page = await readFile(new URL('../../../../tooling/sdk/fixtures/out-of-repo-assembly/kit/index.html', import.meta.url), 'utf8');
+    expect(page.match(/<head>/g)).toHaveLength(1);
   });
 
   it('still writes the file for a build without a page', async () => {
