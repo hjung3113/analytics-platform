@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { boundaryPrecision, chartPrecision, valueText } from '../chartNumbers';
 import { heatmapRamp } from '../heatmapOption';
 import type { HeatmapSpec } from '../heatmapOption';
 
@@ -116,5 +117,49 @@ describe('readable colour steps (#4577)', () => {
     expect(falling.colorFor(100)).toBe('chart-heat-seq-0');
     expect(falling.colorFor(80)).toBe('chart-heat-seq-1');
     expect(falling.colorFor(0)).toBe('chart-heat-seq-4');
+  });
+});
+
+describe('the cuts and the numbers share one digit rule (#4578)', () => {
+  const read = (...args: Parameters<typeof ramp>) => {
+    const { ticks } = ramp(...args);
+    const values = ticks.map(tick => tick.value);
+    const precision = boundaryPrecision(values, values.slice(1, -1));
+    return values.map(value => valueText(value, precision, 'en'));
+  };
+
+  it.each<{ name: string; values: number[]; scale?: HeatmapSpec['scale']; texts: string[] }>([
+    { name: 'more decimals than the chart writes', values: [1000.123, 1003.877], texts: ['1,000', '1,001', '1,002', '1,003', '1,004'] },
+    { name: 'computed decimals', values: [1 / 3, 200 / 3], texts: ['0.3', '20.0', '30.0', '40.0', '50.0', '66.7'] },
+    { name: 'float noise at an end', values: [0.1, 0.1 + 0.2], texts: ['0.1', '0.2', '0.3'] },
+    { name: 'a cell far above the declared range', values: [0.5, 5000], scale: { type: 'sequential', domain: [0, 1] }, texts: ['0.0', '0.2', '0.4', '0.6', '0.8', '1.0'] },
+  ])('writes the cuts at the digits of the chart: $name', ({ values, scale, texts }) => expect(read(values, scale)).toEqual(texts));
+
+  it.each<{ name: string; values: number[]; scale?: HeatmapSpec['scale']; texts: string[] }>([
+    { name: 'a range inside one written digit', values: [1000.1, 1000.9], texts: ['1,000.1', '1,000.2', '1,000.4', '1,000.6', '1,000.8', '1,000.9'] },
+    { name: 'a declared pivot with more decimals', values: [1000], scale: { type: 'diverging', pivot: 10.04, domain: [0, 1000] }, texts: ['-979.92', '-739.96', '-239.96', '260.04', '760.04', '1,000.00'] },
+    { name: 'below six decimals', values: [1.2e-8, 5.9e-8], texts: ['1.20e-8', '2.00e-8', '3.00e-8', '4.00e-8', '5.00e-8', '5.90e-8'] },
+  ])('gives the labels the digits the cuts need: $name', ({ values, scale, texts }) => expect(read(values, scale)).toEqual(texts));
+
+  it('names every cut exactly and no two alike, at any size', () => {
+    let seed = 4560;
+    const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    for (let round = 0; round < 3000; round++) {
+      const size = 10 ** Math.floor(random() * 28 - 10);
+      const digits = 1 + Math.floor(random() * 15);
+      const number = () => Number(((random() - 0.3) * size).toPrecision(digits));
+      const near = number();
+      const values = random() < 0.3 ? [near, near * (1 + random() * 1e-5)] : [near, number(), number()];
+      const scale: HeatmapSpec['scale'] = random() < 0.4 ? { type: 'diverging', pivot: number() } : undefined;
+      const cutValues = cuts(values, scale);
+      const texts = read(values, scale);
+      expect(texts.slice(1, -1).map(text => Number(text.replaceAll(',', ''))), JSON.stringify({ values, scale })).toEqual(cutValues);
+      if (cutValues.length) expect(new Set(texts).size, JSON.stringify({ values, scale })).toBe(texts.length);
+      if (scale || !cutValues.length) continue;
+      // Finer than the numbers of the chart only where those leave the range no cut of its own.
+      const { digits: written, exponentFrom } = chartPrecision(values);
+      const finer = exponentFrom > 0 && cutValues.some(cut => Number(cut.toFixed(written)) !== cut);
+      if (finer) expect(Math.max(...values) - Math.min(...values), JSON.stringify(values)).toBeLessThanOrEqual(2 * 10 ** -written * (1 + 1e-9));
+    }
   });
 });

@@ -1,7 +1,8 @@
 import { formatText, type Lang } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { percent as pct, rowKey, type KindProjection } from './analysisChartShared';
+import { rowKey, writtenOnce, type KindProjection } from './analysisChartShared';
+import { chartPrecision, percentOf, referenceText, roundingShows, sharePrecision, shareText, valueWriter } from './chartNumbers';
 import type { ParetoSpec } from './AnalysisChart';
 import { chartDiagnostic, readCategoryTopN, unique, type ChartRow } from './analysisChartData';
 import { otherGroupLabel, otherLabel, rankCategories, REMAINDER_COLOR, splitCategories, sumCategoryValues } from './categoryTopN';
@@ -35,9 +36,20 @@ export function paretoData(spec: ParetoSpec, lang: Lang, unit: string): KindProj
   if (grouped) rows.push({ key: JSON.stringify(['pareto', 'other', null]), label, value: remainderValue, color: REMAINDER_COLOR, ...(options ? { groupLabel: otherGroupLabel(lang, remainder.length) } : {}) });
   let sum = 0;
   const cumulative = rows.map(row => { sum += row.value; return total ? sum / total * 100 : 0; });
+  // The whole is reached at the last positive row, and never while a positive item is left out. The running share itself stays raw.
+  const shown = new Set([...kept, ...remainder]);
+  const omits = items.some(item => item.value > 0 && !shown.has(item));
+  const lastPositive = rows.reduce((last, row, i) => row.value > 0 ? i : last, rows.length);
+  const isWhole = (i: number) => !omits && i >= lastPositive;
   let originalSum = 0;
   const reached = total ? items.findIndex(item => { originalSum += item.value; return originalSum >= total * target; }) + 1 : 0;
-  const tableValues = rows.map((row, i) => [row.groupLabel ?? row.label, `${row.value} ${unit}`, pct(itemAt(cumulative, i))]);
+  const values = rows.map(row => row.value);
+  const precision = chartPrecision([...values, total]);
+  const text = valueWriter(spec.valueFormat, precision, lang);
+  const shares = sharePrecision(cumulative.filter((_, i) => !isWhole(i)));
+  const targetText = `${referenceText(percentOf(target), lang)}%`;
+  const tableRow = (row: typeof rows[number], i: number) => [row.groupLabel ?? row.label, `${text(row.value)} ${unit}`, shareText(itemAt(cumulative, i), shares, lang, isWhole(i))];
+  const tableValues = writtenOnce(() => rows.map(tableRow));
   // Both counts are source items, so «상위 n개» never exceeds the item count; a grouped chart also names its shown rows (#2720).
   const itemCount = grouped
     ? formatText(COMPONENTS_MESSAGES.chartParetoItemsGrouped, lang, { count: items.length, shown: rows.length, other: label })
@@ -46,10 +58,13 @@ export function paretoData(spec: ParetoSpec, lang: Lang, unit: string): KindProj
   const cumulativeLabel = formatText(COMPONENTS_MESSAGES.chartCumulativePct, lang);
   return {
     rows, total, empty: total === 0,
+    // A menu format's digits are unknown here, so only the chart's own digits can be checked.
+    tableRounds: !spec.valueFormat && !omits && roundingShows(values, total, precision, { madeBy: 'chart' }),
     summary: total
-      ? formatText(COMPONENTS_MESSAGES.chartParetoSummaryWithTarget, lang, { items: itemCount, total, unit, reached, pct: pct(target * 100) })
-      : formatText(COMPONENTS_MESSAGES.chartParetoSummary, lang, { items: itemCount, total, unit }),
-    headers: [formatText(COMPONENTS_MESSAGES.chartHeaderName, lang), valueHeader, cumulativeLabel], tableValues,
+      ? formatText(COMPONENTS_MESSAGES.chartParetoSummaryWithTarget, lang, { items: itemCount, total: text(total), unit, reached, pct: targetText })
+      : formatText(COMPONENTS_MESSAGES.chartParetoSummary, lang, { items: itemCount, total: text(total), unit }),
+    headers: [formatText(COMPONENTS_MESSAGES.chartHeaderName, lang), valueHeader, cumulativeLabel],
+    get tableValues() { return tableValues(); },
     csvHeaders: [formatText(COMPONENTS_MESSAGES.chartHeaderName, lang), `${valueHeader} (${unit})`, cumulativeLabel],
     csvValues: rows.map((row, i) => [row.groupLabel ?? row.label, row.value, itemAt(cumulative, i)]),
     legend: [{ label: valueHeader, color: 'chart-series-1', symbol: 'rect' }, ...(grouped ? [{ label, color: REMAINDER_COLOR, symbol: 'rect' } satisfies KindProjection['legend'][number]] : []), { label: cumulativeLabel, color: 'chart-series-2-stroke', symbol: 'line' }],
@@ -59,13 +74,16 @@ export function paretoData(spec: ParetoSpec, lang: Lang, unit: string): KindProj
       const chosen = new Set(active);
       return {
         grid: { top: CHART_MARKS.barAxisNameTop, bottom: 24, left: 24, right: 48, containLabel: true },
-        tooltip: kindItemTooltip<{ dataIndex: number }>(p => tableValues[p.dataIndex]),
+        tooltip: kindItemTooltip<{ dataIndex: number }>(p => {
+          const row = rows[p.dataIndex];
+          return row && tableRow(row, p.dataIndex);
+        }),
         xAxis: { type: 'category', data: rows.map(row => row.label), axisLine: theme.axisLine, axisLabel: theme.axisLabel },
         yAxis: [{ type: 'value', min: 0, name: unit, axisLine: { show: false }, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine }, { type: 'value', min: 0, max: 100, name: '%', position: 'right', axisLine: { show: false }, axisLabel: valueAxisLabel({ ...theme.axisLabel, formatter: '{value}%' }), splitLine: { show: false } }],
         series: [
           { type: 'bar', data: rows.map(row => ({ value: row.value, itemStyle: { color: token(row.color), borderColor: token('chart-selection-outline'), borderWidth: selectionRing(chosen.has(row.key)) } })) },
           { type: 'line', yAxisIndex: 1, data: cumulative, showSymbol: lineSymbolShown(cumulative.length), lineStyle: { color: token('chart-series-2-stroke') }, itemStyle: { color: token('chart-series-2-stroke') },
-            ...referenceMarkOptions(theme, [{ type: 'line', axis: 'y', value: target * 100, label: pct(target * 100), kind: 'target' }, ...(spec.referenceMarks ?? [])]) },
+            ...referenceMarkOptions(theme, [{ type: 'line', axis: 'y', value: target * 100, label: targetText, kind: 'target' }, ...(spec.referenceMarks ?? [])]) },
         ],
       };
     },

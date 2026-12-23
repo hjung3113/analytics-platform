@@ -27,7 +27,8 @@ import { laneLayout, type LaneLayout, type SeriesExtremes } from './chartLanes';
 import { ACTIVE_ROW_FONT_WEIGHT, rowAxisFont, axisBreakGraphic, barRadius, chartAxisFontSize, chartFontFamily, chartMarkFontSize, CHART_MARKS, lineSymbolShown, MIN_MAX_DASH, MIN_MAX_OUTLINE_WIDTH, MIN_MAX_TOKENS, rangeBandFill, selectionRing } from './chartMarks';
 import { chartTextLineHeight, measureChartText } from './chartTextMeasure';
 import type { ProjectedRowLabels } from './projectCategoryVisibility';
-import { insideLabelStyle, labelFitsSegment, labelWidth, segmentLabelStyle, shortNumber, stackEnd, type LabelRect, type RowTotal, type ValueLabels } from './chartValueLabels';
+import { partialTotalText } from './chartNumbers';
+import { insideLabelStyle, labelFitsSegment, labelWidth, segmentLabelStyle, stackEnd, type LabelRect, type RowTotal, type ValueLabels } from './chartValueLabels';
 import { frameReferenceLines, referenceMarkOptions, referenceValues, type ChartReferenceMark } from './referenceMarks';
 import { axisEnds, valueAxisLabel } from './valueAxis';
 import { fittedValueAxisTicks } from './valueAxisTicks';
@@ -153,6 +154,8 @@ export type ChartOptionInput = {
   palette: ChartPalette;
   /** Stable and live: the tooltip calls it when it opens, so a consumer's new `valueFormat` never rebuilds the option. */
   valueFormat: (v: number) => string;
+  /** The same for a declared bound, which keeps its own digits; `valueFormat` when omitted. */
+  boundFormat?: (v: number) => string;
   /** Read hover-only metadata from the current Frame by series ID or category key. */
   tooltipSeriesUnit?: (seriesId: string) => string | undefined;
   tooltipRowName?: (category: string) => string | undefined;
@@ -185,8 +188,12 @@ export type ChartOptionInput = {
   highlightedValues?: readonly string[];
   /** Per category total to draw (`resolveRowTotals`); only read when `valueLabels` includes `total`. */
   totals?: ReadonlyMap<string, RowTotal>;
-  /** Each total's text under the render's own formatter: the text and the grid room are built from it, not from the lazy `valueFormat`. */
+  /** The text of each drawn total under the render's own formatter, not from the lazy `valueFormat`. */
   totalText?: ReadonlyMap<string, string>;
+  /** The text of every total, drawn or not: the grid room is built from it, so it stays the same while zooming. Omitted = `totalText`. */
+  totalRoomText?: ReadonlyMap<string, string>;
+  /** Each segment value's text under the render's own formatter, for the same reason. */
+  segmentText?: ReadonlyMap<number, string>;
   /** Precomputed stacked-bar sign and outer-segment metadata for selection-only redraws. */
   barStackMeta?: BarStackMeta;
   /** Vertical, unstacked charts only (the Frame resolves that). Set = a second value axis on the right; a series with `axis: 'right'` is drawn on it with this unit and format in its tooltip. Absent = one axis and the option is unchanged. */
@@ -275,6 +282,18 @@ function rowEndLabels(
   });
 }
 
+/** The categories a zoomed category axis draws. */
+export const zoomedCategories = (categories: readonly string[], zoom: readonly [number, number]) => new Set(categories.slice(
+  zoomEndpoint(0, categories.length - 1, zoom[0]), zoomEndpoint(0, categories.length - 1, zoom[1]) + 1,
+));
+
+/** Whether a zoomed time axis draws a bucket; undefined without buckets. */
+export function zoomedTimes(boundaries: readonly number[] | undefined, zoom: readonly [number, number]) {
+  if (!boundaries?.length) return undefined;
+  const [from, to] = [zoomEndpoint(itemAt(boundaries, 0), lastAt(boundaries), zoom[0]), zoomEndpoint(itemAt(boundaries, 0), lastAt(boundaries), zoom[1])];
+  return (x: string) => { const time = toMs(x); return time >= from && time <= to; };
+}
+
 export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const { horizontal, xType, categories, palette, lang } = i;
   const markFontSize = chartMarkFontSize();
@@ -329,31 +348,30 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const segments = horizontal && !!i.stacked && i.displayed.length > 1 && (i.valueLabels === 'segment' || i.valueLabels === 'both');
   const totalTexts = horizontal && !!i.stacked && (i.valueLabels === 'total' || i.valueLabels === 'both') && i.totals?.size ? i.totals : null;
   const totalSuffix = i.totalUnit && i.unit ? ` ${i.unit}` : '';
+  const zoomedAxis = (!horizontal || i.rowPitch === undefined) && (i.zoom[0] !== 0 || i.zoom[1] !== 100);
+  const visibleCategories = zoomedAxis && xType === 'category' ? zoomedCategories(categories, i.zoom) : undefined;
+  // A category outside the zoomed window is not drawn, so its text is not written either.
+  const isDrawn = (x: string) => visibleCategories?.has(x) !== false;
   const formattedTotal = (x: string, t: RowTotal) => i.totalText?.get(x) ?? i.valueFormat(t.value);
-  const textOf = (x: string, t: RowTotal) => `${t.partial ? '≥ ' : ''}${formattedTotal(x, t)}${totalSuffix}`;
+  const textOf = (x: string, t: RowTotal, text = formattedTotal(x, t)) => `${t.partial ? partialTotalText(text) : text}${totalSuffix}`;
   const totalFont = totalTexts && totalSuffix ? chartFontFamily() : undefined;
-  const totalWidth = (x: string, t: RowTotal) => totalFont
-    ? Math.ceil(measureChartText(textOf(x, t), {
+  const totalWidth = (x: string, t: RowTotal, text: string) => totalFont
+    ? Math.ceil(measureChartText(textOf(x, t, text), {
       fontFamily: totalFont, fontSize: markFontSize, fontWeight: t.partial ? 400 : 'bold',
       fontStyle: t.partial ? PARTIAL_TOTAL_FONT_STYLE : undefined,
     }))
-    : labelWidth(`≥ ${formattedTotal(x, t)}`); // Keep the existing gutter when no unit suffix is drawn.
-  const totalRoom = totalTexts ? Math.max(...[...totalTexts].map(([x, t]) => totalWidth(x, t))) + TOTAL_GAP + PARTIAL_MARKER : 0;
-  const timeBuckets = xType === 'time' ? timeBucketStep(i.displayed) : undefined;
-  const zoomedAxis = (!horizontal || i.rowPitch === undefined) && (i.zoom[0] !== 0 || i.zoom[1] !== 100);
-  const visibleCategories = zoomedAxis && xType === 'category' ? new Set(categories.slice(
-    zoomEndpoint(0, categories.length - 1, i.zoom[0]), zoomEndpoint(0, categories.length - 1, i.zoom[1]) + 1,
-  )) : undefined;
-  const timeBoundaries = timeBuckets?.boundaries;
-  const timeWindow = zoomedAxis && timeBoundaries?.length
-    ? i.zoom.map(percent => zoomEndpoint(itemAt(timeBoundaries, 0), lastAt(timeBoundaries), percent))
-    : undefined;
-  const inWindow = (x: string) => {
-    if (visibleCategories) return visibleCategories.has(x);
-    if (!timeWindow) return true;
-    const time = toMs(x);
-    return time >= itemAt(timeWindow, 0) && time <= itemAt(timeWindow, 1);
+    : labelWidth(partialTotalText(text)); // Keep the existing gutter when no unit suffix is drawn.
+  // Every row counts, drawn or not. A drawn text can be newer than the held one, so the wider of the two counts.
+  const roomTexts = (x: string, t: RowTotal) => {
+    const held = i.totalRoomText?.get(x);
+    if (held === undefined) return [formattedTotal(x, t)];
+    return isDrawn(x) ? [held, formattedTotal(x, t)] : [held];
   };
+  const totalRoom = totalTexts ? Math.max(...[...totalTexts].flatMap(([x, t]) => roomTexts(x, t).map(text => totalWidth(x, t, text)))) + TOTAL_GAP + PARTIAL_MARKER : 0;
+  const timeBuckets = xType === 'time' ? timeBucketStep(i.displayed) : undefined;
+  const timeBoundaries = timeBuckets?.boundaries;
+  const inTimeWindow = zoomedAxis ? zoomedTimes(timeBoundaries, i.zoom) : undefined;
+  const inWindow = (x: string) => inTimeWindow ? inTimeWindow(x) : isDrawn(x);
   const hasValueOn = (axis: 'left' | 'right') => i.displayed.some(series =>
     (i.rightAxis ? series.axis ?? 'left' : 'left') === axis
     && series.points.some(([x, value]) => Number.isFinite(value) && inWindow(x)));
@@ -463,7 +481,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       label: { show: true, position: 'right', fontSize: markFontSize, fontWeight: 'bold', color: palette.totalText },
       data: categories.flatMap(x => {
         const t = totals.get(x);
-        if (!t) return [];
+        if (!t || !isDrawn(x)) return [];
         const text = textOf(x, t);
         const offset = [TOTAL_GAP + (t.partial ? PARTIAL_MARKER : 0), 0];
         return [{
@@ -496,7 +514,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   // Fallbacks use the same anchors and text as the native end labels. Build reservations only for selected stacks.
   const barLabelSpace = selectedPoints.size && i.stacked && (totalTexts || barEndLabelSeries || categoryMarks)
     ? (category: string) => {
-      const total = totalTexts?.get(category);
+      const total = isDrawn(category) ? totalTexts?.get(category) : undefined;
       const rowLabel = barEndLabelSeries && i.rowLabels?.byCategory.has(category);
       const marker = categoryMarks?.byCategory.get(category);
       return {
@@ -546,7 +564,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const tooltipMore = (rest: number) => `<span style="color:${escapeHtml(theme.axisLabel.color)}">${escapeHtml(formatText(COMPONENTS_MESSAGES.chartTooltipMore, lang, { count: rest }))}</span>`;
   /** A value as the axis tooltip reads it: on the series' own axis and unit (a right-axis series, or one with its own unit); the unknown label without one. */
   function seriesTooltipValue(s: ChartSeries, v: number | null | undefined) {
-    if (v === null || v === undefined) return unknownLabel(lang);
+    if (v == null || !Number.isFinite(v)) return unknownLabel(lang);
     const right = i.rightAxis && s.axis === 'right' ? i.rightAxis : null;
     const axis = right ?? i;
     const unit = i.tooltipSeriesUnit ? i.tooltipSeriesUnit(s.id) : s.unit?.trim();
@@ -576,7 +594,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       const value = y === null && isAbsent(s, x) ? notApplicableText
         : (y === null ? emptyLabels?.get(x) : undefined) ?? seriesTooltipValue(s, y);
       const status = statuses.get(chartPointKey({ seriesId: s.id, x }));
-      const bound = bounds && !i.previousIds.has(s.id) ? ` · ${boundText(bounds, x, i.valueFormat)}` : '';
+      const bound = bounds && !i.previousIds.has(s.id) ? ` · ${boundText(bounds, x, i.boundFormat ?? i.valueFormat)}` : '';
       // The min/max outlines carry no text, so the tooltip names them (#3325).
       const e = y === null ? undefined : i.extremes?.get(s.id);
       const extreme = e?.min.x === x ? ` · ${formatText(COMPONENTS_MESSAGES.chartMin, lang)}` : e?.max.x === x ? ` · ${formatText(COMPONENTS_MESSAGES.chartMax, lang)}` : '';
@@ -613,7 +631,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       : [...(header === undefined ? [] : [header]), ...rows.map(row => row.html), ...fixed];
     return lines.join('<br/>');
   }
-  const formatSegment = (value: number) => i.percent ? `${i.valueFormat(value)}${SHARE_UNIT}` : shortNumber(value, lang);
+  const formatSegment = (value: number) => `${i.segmentText?.get(value) ?? i.valueFormat(value)}${i.percent ? SHARE_UNIT : ''}`;
   const shareAxis = i.percent ? { max: SHARE_MAX } : {};
   const fitY = i.yFit && !horizontal && i.displayed.every(series => (series.kind ?? 'line') === 'line');
   /** The only shown series is a solid line: it gets a light area (#2725). */
@@ -701,7 +719,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
           const marker = status ? statusMarker(status) : undefined;
           const isSelected = hasSelected && y !== null && selectedPoints.has(key)
             && (kind !== 'bar' || barHasArea(y));
-          const text = isSelected && (!marker || (kind === 'bar' && i.stacked))
+          const text = isSelected && inWindow(x) && (!marker || (kind === 'bar' && i.stacked))
             ? i.selectedPointText?.get(selectedPointLabelKey(s.id, index)) ?? `${axis.valueFormat(y)} ${s.unit?.trim() || axis.unit}`.trim()
             : undefined;
           const selectedPaint = isSelected && barDecorations ? (barPaint ??= selectedBarPaint(palette, color)) : undefined;

@@ -141,12 +141,12 @@ describe('Frame stack and area options (#2737)', () => {
       series: { id?: string; type?: string; label: { formatter: (p: { value: number }) => string }; markLine?: unknown }[];
     };
     expect(option.xAxis).toMatchObject({ min: 0, max: 100, name: '%' });
-    expect(option.tooltip.valueFormatter(75)).toBe('75 %');
-    expect(option.series[0]?.label.formatter({ value: 75 })).toBe('75%');
+    expect(option.tooltip.valueFormatter(75)).toBe('75.0 %');
+    expect(option.series[0]?.label.formatter({ value: 75 })).toBe('75.0%');
     expect(option.series.some(s => s.type === 'scatter')).toBe(false);
     expect(option.series.some(s => s.id?.startsWith('__spacer-') || s.markLine)).toBe(false);
     expect(within(table).getByRole('columnheader', { name: 'M1 (%)' })).toBeVisible();
-    expect(within(table).getAllByRole('row')[1]).toHaveTextContent('EQ1 · PM17525');
+    expect(within(table).getAllByRole('row')[1]).toHaveTextContent('EQ1 · PM175.025.0');
     fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
     fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
     expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.objectContaining({ unit: '%' }), ['x', 'M1 (%)', 'M2 (%)'],

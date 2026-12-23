@@ -159,17 +159,16 @@ describe('scatter category groups keep tooltips and labels current after renames
     expect(state.setOptionCalls).toBe(callsBeforeEqual);
   }, CHART_TEST_TIMEOUT);
 
-  it('reads hovered point tooltip and axis group text from option data rather than stale closures', () => {
-    type Datum = { value: number[]; tooltipText?: string; name?: string; header?: string };
+  it('reads axis group text from option data rather than stale closures', () => {
+    type Datum = { value: number[]; name?: string; header?: string };
     type Series = { id?: string; data: Datum[]; renderItem?: (p: { dataIndex: number; coordSys: unknown }, api: unknown) => { children: { type: string; style?: { text?: string } }[] } };
-    type Option = { series: Series[]; tooltip: { formatter: (p: { seriesIndex?: number; dataIndex?: number; data?: Datum }) => string } };
+    type Option = { series: Series[]; tooltip: { formatter: (p: { seriesIndex?: number; dataIndex?: number }) => string } };
 
     const before = scatterData(specOf('Rack', 'R1'), 'en', 's').option([]) as Option;
-    const after = scatterData(specOf('Tool', 'R9'), 'en', 's').option([]) as Option;
 
-    // Point tooltip formatter must read the hovered datum rather than closed-over headers/tableValues.
-    expect(before.tooltip.formatter({ seriesIndex: 0, dataIndex: 0, data: after.series[0]!.data[0] })).toBe(
-      'ID: p1 · Name: p1 · Group: G · Tool: R9 · 모듈: PM1 · 소요 시간 (s): 4 s',
+    // The tooltip is written when it opens, for the hovered point. A held drawing asks the newest formatter (the test above).
+    expect(before.tooltip.formatter({ seriesIndex: 0, dataIndex: 0 })).toBe(
+      'ID: p1 · Name: p1 · Group: G · Rack: R1 · 모듈: PM1 · 소요 시간 (s): 4 s',
     );
 
     // __scatterGroups custom series must store name/header on its data and render from that datum.

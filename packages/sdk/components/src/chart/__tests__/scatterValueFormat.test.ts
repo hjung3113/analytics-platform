@@ -4,7 +4,9 @@ import type { ScatterSpec } from '../AnalysisChart';
 import { scatterData } from '../scatterOption';
 
 const Y = 2.3000000000000003;
+const Y_TEXT = '2.3 s';
 const X = 8.125;
+const X_TEXT = '8.13 mm';
 const STATUS = { tone: 'warning', label: 'Below bound', reason: 'Synthetic reason' } as const;
 const BOUND = 2.3000000000000007;
 const valueFormat: NonNullable<ScatterSpec['valueFormat']> = value => value.toFixed(2);
@@ -13,9 +15,9 @@ const base: ScatterSpec = {
   points: [{ id: 'run', label: 'Run <A>', x: X, y: Y, category: 'a' }, { id: 'missing', x: 0, y: null, category: 'b' }],
 };
 const cases: { mode: string; spec: ScatterSpec; xText: string; xCsv: string | number; xCoordinate: number }[] = [
-  { mode: 'numeric', spec: base, xText: `${X} mm`, xCsv: X, xCoordinate: X },
+  { mode: 'numeric', spec: base, xText: X_TEXT, xCsv: X, xCoordinate: X },
   { mode: 'numeric with status', spec: { ...base, points: base.points.map(p => p.id === 'run' ? { ...p, status: STATUS } : p) },
-    xText: `${X} mm`, xCsv: X, xCoordinate: X },
+    xText: X_TEXT, xCsv: X, xCoordinate: X },
   { mode: 'categorical', spec: { ...base, xCategories: { order: ['a', 'b'], jitter: 0, bounds: new Map([['a', { lower: BOUND }]]),
     groups: { header: 'Custom group', byCategory: new Map([['a', { group: 'Synthetic group', label: 'Cell A' }]]) } } },
     xText: 'Cell A', xCsv: 'Cell A', xCoordinate: 0 },
@@ -36,13 +38,13 @@ it.each(cases)('formats only the Y reading in the $mode table and item tooltip',
   const styled = scatterData({ ...spec, valueFormat }, 'en', 's');
   const existing = scatterData(spec, 'en', 's');
   const y = existing.headers.indexOf('Duration (s)');
-  expect(existing.tableValues[0]?.[y]).toBe(`${Y} s`);
+  expect(existing.tableValues[0]?.[y]).toBe(Y_TEXT);
   expect(styled.tableValues[0]).toEqual(existing.tableValues[0]!.map((text, i) => i === y ? '2.30 s' : text));
   const originalTooltip = formatPoint(existing.option([]) as Option);
   expect(originalTooltip[0]).toContain('Run &lt;A&gt;');
-  expect(originalTooltip[0]).toContain(`${Y} s`);
+  expect(originalTooltip[0]).toContain(Y_TEXT);
   // All other tooltip fields (including category/group, labels, bounds and status) keep their existing text.
-  expect(formatPoint(styled.option([]) as Option)).toEqual(originalTooltip.map(text => text.replace(`${Y} s`, '2.30 s')));
+  expect(formatPoint(styled.option([]) as Option)).toEqual(originalTooltip.map(text => text.replace(Y_TEXT, '2.30 s')));
 });
 
 it.each(cases)('preserves raw coordinates, bound markers and numeric CSV and leaves missing readings alone in $mode scatter', ({ spec, xText, xCsv, xCoordinate }) => {
