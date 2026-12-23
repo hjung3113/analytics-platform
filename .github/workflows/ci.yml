@@ -831,7 +831,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node .github/scripts/ci-run-metrics.mjs
 
-  # #666: each Playwright shard starts a dev server and runs with one worker. The full suite uses eight shards.
+  # #666: each Playwright shard builds the app once, serves it and runs with two workers (playwright.config.ts). The full suite uses eight shards.
   # A PR runs the specs `select-e2e.mjs` picked, split by their estimated test time (#3355, #3471). #2182 balances full runs by test time.
   # Empty outputs (`changes` failed) fall back to the whole run: 8 shards, no spec list, base-path and Storybook runs; kit runs only outside PRs (#1931).
   platform-contracts-e2e-shard:
@@ -987,7 +987,7 @@ jobs:
       # Writes contract-report/ (README.md, results.json, evidence/) and playwright-report/ as one serial run would.
       - run: pnpm --filter @ap/platform-e2e e2e:merge
         if: ${{ env.MERGE_REPORT == 'true' && !cancelled() }}
-      # After the merge: the contract reporter clears contract-report/ when it starts.
+      # After the merge: the contract reporter clears contract-report/ before it writes.
       - uses: actions/download-artifact@v8
         if: ${{ env.MERGE_REPORT == 'true' && !cancelled() }}
         continue-on-error: true

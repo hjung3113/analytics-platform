@@ -18,6 +18,10 @@ const stateSpec = '**/contract-address-state.spec.ts';
 // Needs the WP8 grants fixture, which would change what the other specs see on the same screen.
 const grantsSpec = '**/permission-grants-toolbar.spec.ts';
 
+const resultsRoot = join(import.meta.dirname, 'test-results');
+// `--last-failed` reads the last run's file, so it cannot sit in a folder that is new for each run.
+process.env.PLAYWRIGHT_LAST_RUN_OUTPUT_FILE ??= join(resultsRoot, '.last-run.json');
+
 /**
  * Platform contract checks (#44): black-box against the assembled app on the mock adapter.
  * Desktop only (docs/05 Decided), 1440×900.
@@ -26,6 +30,10 @@ const grantsSpec = '**/permission-grants-toolbar.spec.ts';
  */
 export default defineConfig({
   ...mockRunnerSettings,
+  // Measured on four CPUs, as a CI runner has (#4451): two workers kept them 80-88 % busy, four made tests time out. Three was not tried.
+  // The workers share the servers. A named `lock` helps only when every test that competes takes the same one, so a test that changes
+  // server state other tests read needs `'-exclusive-'`, which runs it alone. So does one that fails beside any other test for lack of CPU.
+  workers: 2,
   testIgnore: 'base-path.spec.ts',
   projects: [
     { name: 'v1', testIgnore: ['base-path.spec.ts', stateSpec, grantsSpec] },
@@ -33,7 +41,7 @@ export default defineConfig({
     { name: 'state', testMatch: stateSpec, use: { baseURL: stateURL }, metadata: { legacyOrigin: baseURL } },
   ],
   // Playwright clears it before it looks at the ports, so a second start must not share it with a running one.
-  outputDir: runDir(join(import.meta.dirname, 'test-results'), 'keep'),
+  outputDir: runDir(resultsRoot, 'keep'),
   reporter: [['list'], ['./contract-reporter.ts', { outputDir: './contract-report' }], ['html', { outputFolder: './playwright-report', open: 'never' }]],
   use: { ...mockRunnerSettings.use, baseURL },
   webServer: [

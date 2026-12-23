@@ -278,7 +278,8 @@ test.describe('fit workspace dock move', () => {
   });
 
   for (const action of ['click', 'drop', 'Escape'] as const) {
-    test(`T5 leaves the expected focus after a mouse ${action}`, async ({ page }) => {
+    // Alone: the first chart paints late when CPU is short. It took 2.9 s of the 5 s limit with one worker, and passed the limit on a busy host.
+    test(`T5 leaves the expected focus after a mouse ${action}`, { lock: '-exclusive-' }, async ({ page }) => {
       await signInAs(page, 'admin');
       await openTabbedFitWorkspace(page);
       await expect(dock(page).locator('[data-dock-visible="true"] canvas').first()).toBeVisible();
@@ -361,6 +362,7 @@ test.describe('fit workspace dock move', () => {
         };
         const originalAnimate = Element.prototype.animate;
         let holdSettle = false;
+        let holdReturn = false;
         let oldSettle: Animation[] = [];
         let hit: string | null | undefined;
         let frames: ReturnType<typeof sample>[] = [];
@@ -376,6 +378,8 @@ test.describe('fit workspace dock move', () => {
             animation.currentTime = 0;
             oldSettle.push(animation);
           }
+          // The way back from the split preview: keep its first frame, so the release starts from a displaced neighbor on any host.
+          if (holdReturn && !(animation instanceof CSSAnimation) && duration === 220 && this.matches('.dv-groupview')) animation.pause();
           return animation;
         };
         const restoreAnimate = () => {
@@ -395,6 +399,7 @@ test.describe('fit workspace dock move', () => {
           selectionAtPaint: () => selectionAtPaint,
           layout,
           release: () => release,
+          holdReturn() { holdReturn = true; },
           restore: restoreAnimate,
           pin() {
             restoreAnimate();
@@ -456,15 +461,19 @@ test.describe('fit workspace dock move', () => {
         const from = (await first.locator('[data-dock-title]').boundingBox())!;
         await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
         await page.mouse.down();
-        await page.mouse.move(grid.x + grid.width / 2, grid.y + 4, { steps: 10 });
-        await expect(landing(page)).toBeVisible({ timeout: 3000 });
         if (action !== 'Reduce') {
+          // Rest above the space beside the tabs, where the split preview stays, until the neighbor has moved away.
+          await page.mouse.move(grid.x + grid.width / 2 - 50, grid.y + 4, { steps: 10 });
           // Wait until the drag preview displaces the neighbor enough that t=90ms of the settle remains > 10px away.
           await expect.poll(
             () => group(page, 'tree').evaluate((element, startY) => Math.abs(element.getBoundingClientRect().y - startY), tree.y),
             { timeout: 3000 },
           ).toBeGreaterThan(40);
+          await probe.evaluate(probe => probe.holdReturn());
         }
+        await page.mouse.move(grid.x + grid.width / 2, grid.y + 4);
+        await expect(landing(page)).toBeVisible({ timeout: 3000 });
+        await nextFrames(page);
         await page.mouse.up();
         await nextFrames(page);
         const release = await probe.evaluate(probe => probe.release());
