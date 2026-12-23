@@ -571,7 +571,8 @@ test.describe('06 §21 저장된 뷰', () => {
     await expect(slow).toHaveAttribute('aria-selected', 'false');
     await summary.click();
     await expect(summary).toHaveAttribute('aria-selected', 'true');
-    await expect(proposal.getByText('실행 수', { exact: true })).toBeVisible();
+    // The distribution chart's legend says the same name, so read the card in the summary's own panel.
+    await expect(proposal.getByRole('tabpanel', { name: '사이클타임 요약', exact: true }).getByText('실행 수', { exact: true })).toBeVisible();
     await expect(summary).toBeFocused();
     await adminPage.keyboard.press('End');
     await expect(slow).toBeFocused();
