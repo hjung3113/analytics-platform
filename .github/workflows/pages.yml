@@ -12,6 +12,7 @@ on:
     branches: [main]
     paths:
       - tooling/storybook/**
+      - packages/sdk/contracts/**
       - packages/sdk/ui/**
       - packages/sdk/components/**
       - packages/sdk/kernel/**
@@ -35,13 +36,14 @@ permissions:
   contents: read
 
 # Any run publishes the newest `main`, whatever commit started it, so neither the order of runs nor a re-run can bring an older site back.
-# That needs one job (a re-run repeats all of it and reuses no older artifact) and one run at a time.
-concurrency:
-  group: pages
-  cancel-in-progress: false
-
+# That needs one job (a re-run repeats all of it and reuses no older artifact) and one job at a time. The lock is on the job, behind `if`:
+# a manual run on another ref may not deploy, and must not push out a run on main that waits.
 jobs:
   publish:
+    if: github.ref == 'refs/heads/main'
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

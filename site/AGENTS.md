@@ -25,7 +25,7 @@ The in-house adoption intro page. Not product code. Use only static HTML/CSS/cla
 
 The site is on hold (#4473). `site/published-intro.json` alone decides which intro is public: `asset`, a file attached to the app release `release`, with its `sha256`. `.github/workflows/pages.yml` publishes it unchanged beside a new Storybook; `.github/scripts/pages-site.sh` checks it first. A run that fails before its deploy leaves the public site as it is.
 
-- **Publish the same again:** `gh workflow run pages.yml`. Every run, a re-run too, publishes the newest `main`.
+- **Publish the same again:** `gh workflow run pages.yml`. Every run, a re-run too, publishes the newest `main`. Exception: never re-run a run that has more jobs than `publish`. It uses the workflow of its time and can put an old site back; a new run repairs that.
 - **Publish a new intro:**
   1. Choose an app release (`v*`). `main`, branches, commits and `sdk-v*` cannot be chosen, because the archive is kept on the release: release a change first.
   2. `gh workflow run intro-archive.yml -f release=vX.Y.Z`. It builds the site of that release and attaches the archive. It publishes nothing and never replaces an asset.

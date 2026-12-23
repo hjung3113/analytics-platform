@@ -132,8 +132,12 @@ test('deploy can only follow the check, on the newest main', () => {
   assert.ok(order[0] >= 0 && order.every((at, i) => i === 0 || at > order[i - 1]), order.join());
   assert.equal(steps[uses('deploy-pages')].with.artifact_name, steps[uses('upload-pages-artifact')].with.name);
   // GitHub's defaults stop the rest after a failed step.
-  for (const part of [pages.publish, ...steps]) assert.ok(!('if' in part) && !('continue-on-error' in part));
-  assert.deepEqual(parse(read('.github/workflows/pages.yml')).concurrency, { group: 'pages', 'cancel-in-progress': false });
+  for (const step of steps) assert.ok(!('if' in step));
+  for (const part of [pages.publish, ...steps]) assert.ok(!('continue-on-error' in part));
+  // Behind the condition, so that a run which may not deploy never takes the place of one that waits.
+  assert.equal(pages.publish.if, "github.ref == 'refs/heads/main'");
+  assert.deepEqual(pages.publish.concurrency, { group: 'pages', 'cancel-in-progress': false });
+  assert.equal(parse(read('.github/workflows/pages.yml')).concurrency, undefined);
 });
 
 test('an archive that cannot be downloaded stops', () => {
