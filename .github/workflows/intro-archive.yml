@@ -1,0 +1,119 @@
+name: Intro archive
+
+# Builds the intro site of one app release and attaches it to that release as `intro-site-<commit>.tar.gz` (#4473). It publishes nothing:
+# a PR that puts the three printed values into `site/published-intro.json` does (`site/AGENTS.md`, Publishing).
+# `build` runs the code of the old release, so it gets no stored credential, no write access and no shared cache. `attach` may write to
+# the release and runs only scripts of this workflow's own commit.
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: '소개 사이트를 만들 앱 릴리스 태그 (예: v0.36.0). main은 고를 수 없음'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # A manual run on main may write to the cache that later runs of main restore.
+    cache-mode: none
+    outputs:
+      asset: ${{ steps.release.outputs.asset }}
+    steps:
+      - id: release
+        name: Find the app release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          stop() {
+            newest=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 200 --json tagName \
+              --jq '[.[].tagName | select(test("^v[0-9]+[.][0-9]+[.][0-9]+$"))][:10] | join(", ")') || newest='the list could not be read'
+            echo "::error::$1 The archive is kept on an app release (v*), so main, branches, commits and sdk-v* cannot be chosen. Newest that can be chosen: $newest. What to do: site/AGENTS.md, Publishing."
+            exit 1
+          }
+          [[ $RELEASE =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || stop "The input is not an app release tag."
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE" --silent || stop "Release $RELEASE was not found."
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$RELEASE" --jq .sha)
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "short=${commit:0:7}" >> "$GITHUB_OUTPUT"
+          echo "asset=intro-site-${commit:0:7}.tar.gz" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.release.outputs.commit }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - name: Build demo (mock, sub-path)
+        env:
+          AP_BASE_PATH: /analytics-platform/demo/
+        run: pnpm --filter @ap/platform-web build
+      - name: Capture demo screens
+        run: |
+          pnpm --filter @ap/platform-e2e exec playwright install --with-deps chromium
+          node site/scripts/shots.mjs --demo apps/platform-web/dist --out _shots
+      - name: Assemble site
+        env:
+          RELEASE: ${{ inputs.release }}
+          COMMIT: ${{ steps.release.outputs.short }}
+          SITE_ASSUMPTION: ${{ vars.PAGES_ASSUMPTION }}
+        run: |
+          args=(--out _site --site-base /analytics-platform/ --ref "$RELEASE" --commit "$COMMIT" --demo apps/platform-web/dist --shots _shots)
+          if [ "$SITE_ASSUMPTION" = true ]; then args+=(--assumption); fi
+          node site/scripts/assemble.mjs "${args[@]}"
+      # The same files give the same bytes: sorted names, fixed owner, mode and time.
+      - name: Pack the site
+        shell: bash
+        run: |
+          LC_ALL=C tar --sort=name --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX --mtime=@0 -cf - -C _site . | gzip -n > "$RUNNER_TEMP/intro.tar.gz"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: intro-archive
+          path: ${{ runner.temp }}/intro.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+  attach:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: intro-archive
+          path: ${{ runner.temp }}/intro
+      - name: Check the archive, attach it and print the values
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
+          ASSET: ${{ needs.build.outputs.asset }}
+        run: |
+          cd "$RUNNER_TEMP/intro"
+          mv intro.tar.gz "$ASSET"
+          sha256=$(sha256sum "$ASSET" | cut -d ' ' -f 1)
+          "$GITHUB_WORKSPACE/.github/scripts/pages-site.sh" "$ASSET" "$sha256" "$RUNNER_TEMP/check"
+          # Without --clobber, gh refuses a name that the release already has.
+          gh release upload "$RELEASE" "$ASSET" --repo "$GITHUB_REPOSITORY" || {
+            echo "::error::$ASSET was not attached to $RELEASE; an asset that is already there is never replaced. What to do: site/AGENTS.md, Publishing."
+            exit 1
+          }
+          {
+            echo 'Nothing is published yet. Put these values into `site/published-intro.json` in a PR:'
+            echo '```json'
+            jq -n --arg release "$RELEASE" --arg asset "$ASSET" --arg sha256 "$sha256" '{$release, $asset, $sha256}'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

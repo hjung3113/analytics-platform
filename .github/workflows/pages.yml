@@ -1,15 +1,18 @@
 name: Pages
 
 # One Pages artifact holds the intro site (root) and the SDK Storybook (`/storybook/`, #2828).
-# The intro site is paused (owner, 2026-11-15) until the owner restructures it: a push to main only
-# refreshes Storybook and re-assembles the site at the ref that is live now, so its content stays
-# as it is. A manual run deploys the site at `inputs.ref`. Reopen: when the owner resumes the site,
-# restore the `release: types: [published]` trigger.
+# The intro site is paused (owner, 2026-11-15) until the owner restructures it. `site/published-intro.json` alone decides which intro is
+# public: an archive attached to an app release (#4473). Every run builds Storybook only and publishes it beside that archive; a manual
+# run publishes the same again. Everything that can fail runs before the deploy, so a failed run leaves the public site as it is.
+# A new intro: `intro-archive.yml` makes the archive, and a PR that changes the JSON file publishes it (`site/AGENTS.md`, Publishing).
+# Reopen: when the owner resumes the site, let `intro-archive.yml` also run on `release: types: [published]` for app tags (`v*`, not
+# `sdk-v*`). The deploy stays on main: a run on an `sdk-v*` tag fails the github-pages environment protection (#1139).
 on:
   push:
     branches: [main]
     paths:
       - tooling/storybook/**
+      - packages/sdk/contracts/**
       - packages/sdk/ui/**
       - packages/sdk/components/**
       - packages/sdk/kernel/**
@@ -25,104 +28,63 @@ on:
       - turbo.json
       - pnpm-lock.yaml
       - .github/workflows/pages.yml
+      - .github/scripts/pages-site.sh
+      - site/published-intro.json
   workflow_dispatch:
-    inputs:
-      ref:
-        description: '배포할 ref (기본 main)'
-        default: main
-        required: false
-        type: string
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
-concurrency:
-  group: pages
-  cancel-in-progress: false
-
+# Any run publishes the newest `main`, whatever commit started it, so neither the order of runs nor a re-run can bring an older site back.
+# That needs one job (a re-run repeats all of it and reuses no older artifact) and one job at a time. The lock is on the job, behind `if`:
+# a manual run on a tag or another branch may not deploy, and must not push out a run on main that waits. The comparison ignores case, so
+# do not create a branch whose name differs from `main` only in case.
 jobs:
-  storybook:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm exec turbo run build-storybook --filter=@ap/storybook
-      # The Markdown and CSS inputs are bundled in the virtual modules.
-      - uses: actions/upload-artifact@v7
-        with:
-          name: storybook
-          path: tooling/storybook/storybook-static
-          retention-days: 1
-  build:
-    needs: storybook
-    runs-on: ubuntu-latest
-    # `sdk-v*` releases fail the github-pages environment protection (#1139): deploy only app tags (`v*`).
-    # workflow_dispatch keeps its manual path; deploy is skipped with build via `needs`.
-    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
-    steps:
-      # A push keeps the live site: read the ref it was built from out of its `site-config.js`.
-      - name: Site ref
-        id: site
-        env:
-          REF: ${{ inputs.ref || github.event.release.tag_name || 'main' }}
-          LIVE: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/site-config.js
-        run: |
-          if [ "${{ github.event_name }}" = push ]; then
-            REF=$(curl -fsSL "$LIVE" | sed -n 's/.*"ref":"\([^"]*\)".*/\1/p')
-            if [ -z "$REF" ]; then echo "live site ref not found at $LIVE" >&2; exit 1; fi
-          fi
-          echo "ref=$REF" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ steps.site.outputs.ref }}
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Build demo (mock, sub-path)
-        if: ${{ vars.PAGES_DEMO == 'true' }}
-        env:
-          AP_BASE_PATH: /analytics-platform/demo/
-        run: pnpm --filter @ap/platform-web build
-      - name: Capture demo screens
-        if: ${{ vars.PAGES_DEMO == 'true' }}
-        run: |
-          pnpm --filter @ap/platform-e2e exec playwright install --with-deps chromium
-          node site/scripts/shots.mjs --demo apps/platform-web/dist --out _shots
-      - name: Assemble site
-        env:
-          SITE_REF: ${{ steps.site.outputs.ref }}
-          SITE_DEMO: ${{ vars.PAGES_DEMO }}
-          SITE_ASSUMPTION: ${{ vars.PAGES_ASSUMPTION }}
-        run: |
-          args=(--out _site --site-base /analytics-platform/ --ref "$SITE_REF" --commit "$(git rev-parse --short HEAD)")
-          if [ "$SITE_DEMO" = true ]; then args+=(--demo apps/platform-web/dist --shots _shots); fi
-          if [ "$SITE_ASSUMPTION" = true ]; then args+=(--assumption); fi
-          node site/scripts/assemble.mjs "${args[@]}"
-      - uses: actions/download-artifact@v8
-        with:
-          name: storybook
-          path: _site/storybook
-      - uses: actions/configure-pages@v6
-      - uses: actions/upload-pages-artifact@v5
-        with:
-          path: _site
-          include-hidden-files: true
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The Markdown and CSS inputs are bundled in the virtual modules.
+      - run: pnpm exec turbo run build-storybook --filter=@ap/storybook
+      - name: Put the published intro and the Storybook together
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          stop() { echo "::error::$1 Nothing was published. What to do: site/AGENTS.md, Publishing."; exit 1; }
+          field() { jq -er ".$1 | strings" site/published-intro.json; }
+          release=$(field release) && asset=$(field asset) && sha256=$(field sha256) || stop "site/published-intro.json needs release, asset and sha256."
+          gh release download "$release" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --output "$RUNNER_TEMP/intro.tar.gz" ||
+            stop "$asset could not be downloaded from release $release."
+          .github/scripts/pages-site.sh "$RUNNER_TEMP/intro.tar.gz" "$sha256" _site tooling/storybook/storybook-static
+      - uses: actions/configure-pages@v6
+      # A name of its own per attempt: a re-run still sees the artifact of the attempt before.
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          name: github-pages-${{ github.run_attempt }}
+          path: _site
+          include-hidden-files: true
       - id: deployment
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}

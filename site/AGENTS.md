@@ -21,10 +21,23 @@ The in-house adoption intro page. Not product code. Use only static HTML/CSS/cla
 - Assemble: `node site/scripts/assemble.mjs --out "$TMPDIR/ap-site" --site-base / --assumption`. Preview: `python3 -m http.server -d "$TMPDIR/ap-site" 8080` → `http://127.0.0.1:8080/`.
 - Assembled check: `node site/scripts/check-assembled.mjs --site <assembled folder> --captures <shots.mjs output folder> --browser`.
 
+## Publishing
+
+The site is on hold (#4473). `site/published-intro.json` alone decides which intro is public: `asset`, a file attached to the app release `release`, with its `sha256`. `.github/workflows/pages.yml` publishes it unchanged beside a new Storybook; `.github/scripts/pages-site.sh` checks it first. A run that fails before its deploy leaves the public site as it is.
+
+- **Publish the same again:** `gh workflow run pages.yml`. Every run on `main`, a re-run too, publishes the newest `main`. Exception: never re-run a run that has a separate `deploy` job. It uses the workflow of its time and can put an old site back. To repair that, start a new Pages run on `main`.
+- **Publish a new intro:**
+  1. Choose an app release (`v*`). `main`, branches, commits and `sdk-v*` cannot be chosen, because the archive is kept on the release: release a change first.
+  2. `gh workflow run intro-archive.yml -f release=vX.Y.Z`. It builds the site of that release and attaches the archive. It publishes nothing and never replaces an asset.
+  3. Put the three values from the run's summary into `site/published-intro.json` in a PR. Its merge publishes the intro.
+- **Go back:** restore the earlier values of `site/published-intro.json` in a PR. Keep every archive that this file has named, apart from a damaged one (next point).
+- **The archive is missing or damaged:** delete that asset by hand if it is still there. With a good copy (its `sha256sum` equals the file's value), run `gh release upload <release> <asset>` (never `--clobber`), then publish the same again. Without a copy, follow «Publish a new intro» for the same release and use the `sha256` of the new archive.
+- **`intro-archive.yml` says the asset was not attached:** if the release already has a good one, take its value from `gh release view <release> --json assets`: the entry with this `name` and `state` `uploaded`, its `digest` without `sha256:`. If its `state` is `starter`, the upload broke off: delete that asset by hand and start again.
+
 ## Captures
 
 - Only `scripts/shots.mjs` and `scripts/shots-real.mjs` borrow the e2e package's Playwright runtime (not a site runtime dependency).
-- Pages CI (release and manual runs) shoots only the mock demo with `shots.mjs` (no server). Not implemented (on hold, #2153): `ci.yml` no longer runs the `Intro site captures` check, and the `shots.mjs` switch to `data-testid` selectors and capture refreshes wait — the owner does not maintain the intro site until they say to resume it. Reopen when the owner resumes the site: restore the job from git history (before #2153) and switch the selectors to testids first. Until then a screen-label change can break the release Pages deploy; that deploy is not a required check.
+- `intro-archive.yml` shoots only the mock demo with `shots.mjs` (no server). Not implemented (on hold, #2153): `ci.yml` no longer runs the `Intro site captures` check, and the `shots.mjs` switch to `data-testid` selectors and capture refreshes wait — the owner does not maintain the intro site until they say to resume it. Reopen when the owner resumes the site: restore the job from git history (before #2153) and switch the selectors to testids first. Until then a screen-label change can break the archive of a newer release; Storybook publishing does not depend on it.
 - Screens that need the core server (platform-menu notifications, surveys, my VOC; the VOC registration drawer's compose view) are shot by hand with `scripts/shots-real.mjs` and committed as JPEG under `assets/real/`:
   1. `AP_BACKEND_ORIGIN=<core server> pnpm --filter @ap/platform-web exec vite --mode real --host 127.0.0.1 --port <port> --strictPort`
   2. `node site/scripts/shots-real.mjs --url http://127.0.0.1:<port> --out site/assets/real`
