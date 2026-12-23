@@ -332,3 +332,43 @@ it.each([
   expect(await page.modified()).toBe(false);
   expect(await closeAndSave(saved)).toEqual(fresh);
 });
+
+const FOLLOW = '따라가기로 바꾸기';
+it.each([
+  ['closing the trend', [CLOSE_ORIGINAL], null],
+  ['following', [FOLLOW], [ORIGINAL, COPY]],
+  ['closing the trend, then following', [CLOSE_ORIGINAL, FOLLOW], [COPY]],
+  ['following, then closing the trend', [FOLLOW, CLOSE_ORIGINAL], [COPY]],
+] as const)('Configuration: after %s, saving over the view keeps the unreadable graph until the question is confirmed', async (_name, gestures, confirmed) => {
+  const page = await mount(configuration);
+  const before = page.stored();
+  for (const label of gestures) {
+    await usable(label);
+    press(label);
+    await settle();
+  }
+  expect(await page.modified()).toBe(true);
+  expect(page.stored()).toEqual(before);
+
+  await page.save();
+  if (confirmed === null) {
+    // Only the address changed: it is saved without a question, and the graph stays as stored.
+    expect(question()).toBeUndefined();
+    await waitFor(() => expect(page.stored().version).toBe(before.version + 1));
+    expect(JSON.stringify(page.stored().panels)).toBe(JSON.stringify(STORED));
+    expect(document.body.textContent).toContain(configuration.notice);
+    return;
+  }
+  await waitFor(() => expect(question()).toBeDefined());
+  expect(JSON.stringify(page.stored().panels)).toBe(JSON.stringify(STORED));
+  press('취소');
+  await settle();
+  expect(page.stored()).toEqual(before);
+  expect(await page.modified()).toBe(true);
+
+  await page.save();
+  await waitFor(() => expect(question()).toBeDefined());
+  press('패널 바꿔 저장');
+  await waitFor(() => expect(page.stored().version).toBe(before.version + 1));
+  expect((page.stored().panels as { instances: { id: string }[] }).instances.map(({ id }) => id)).toEqual(['matrix', ...confirmed]);
+});

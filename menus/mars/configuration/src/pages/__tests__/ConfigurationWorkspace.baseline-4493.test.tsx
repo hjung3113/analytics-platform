@@ -443,26 +443,17 @@ describe('G11 Configuration saved graph shapes', () => {
     });
     return graph;
   }
-  it('G11 the page-derived pair is omitted; the copy alone, the original alone and a graph-opened matrix alone each save their exact v1 graph', async () => {
-    const matrixOnlyGraph = { version: 1 as const, instances: [
-      { id: 'matrix', source: { kind: 'declared' as const, panel: 'matrix' }, inputs: [], outputs: [] },
-    ] };
+  it('G11 the page-derived pair is omitted; the copy alone and the original alone each save their exact v1 graph', async () => {
     const originalOnlyGraph = { version: 1 as const, instances: [
       { id: 'matrix', source: { kind: 'declared' as const, panel: 'matrix' }, inputs: [], outputs: [] },
       { id: LIVE, source: { kind: 'declared' as const, panel: 'hw-time/trend' }, inputs: [], outputs: [] },
     ] };
-    const matrixOnly = testSavedView({
-      id: 'matrix-only', kind: 'menu-view', menuId: 'configuration', menuSchemaVersion: SAVED_VIEW_SUPPORT.menuSchemaVersion,
-      context: { from: '2026-11-16T00:00:00', to: '2026-11-18T00:00:00', selection: ['PHOTO0103', 'PHOTO0108'] }, page: [['trendItem', 'cfg-000000']],
-      chartOptions: {}, layout: null, panels: matrixOnlyGraph,
-    });
     const originalOnly = testSavedView({
       id: 'original-only', kind: 'menu-view', menuId: 'configuration', menuSchemaVersion: SAVED_VIEW_SUPPORT.menuSchemaVersion,
       context: { from: '2026-11-16T00:00:00', to: '2026-11-18T00:00:00', selection: ['PHOTO0103', 'PHOTO0108'] }, page: [['trendItem', 'cfg-000000']],
       chartOptions: {}, layout: null, panels: originalOnlyGraph,
     });
-    assert(matrixOnly.kind === 'menu-view');
-    await mountPage(LINKED_URL, { savedViews: createFakeSavedViewStore([matrixOnly, originalOnly]) });
+    await mountPage(LINKED_URL, { savedViews: createFakeSavedViewStore([originalOnly]) });
     await vi.waitFor(() => expect(slot(LIVE)).not.toBeNull());
     // Nothing is opened off the page keys, so the saved view carries no graph (null in MenuView).
     expect(await savedGraph()).toBeNull();
@@ -481,17 +472,14 @@ describe('G11 Configuration saved graph shapes', () => {
         ], outputs: [] },
       ],
     });
-    await act(async () => { expect(await views.select(matrixOnly.id)).toMatchObject({ ok: true }); });
-    await settleQueries();
+    await clickButton('HW Time 비교 닫기');
     await vi.waitFor(() => expect(slot(COPY)).toBeNull());
-    expect(slot(LIVE)).toBeNull();
-    expect(await savedGraph()).toEqual(matrixOnlyGraph);
     // An original reopened from the page keys is page-derived again: the graph is left out.
     await clickButton('추세 닫기');
     await activate('cfg-000001');
     await vi.waitFor(() => expect(slot(LIVE)).not.toBeNull());
     expect(await savedGraph()).toBeNull();
-    // Closing that original beside no copy keeps the page-derived state; with a copy it is the matrix alone.
+    // Closing that original beside no copy keeps the page-derived state.
     await addHeldTrend();
     await clickButton('HW Time 추세 닫기');
     await vi.waitFor(() => expect(slot(LIVE)).toBeNull());
@@ -524,7 +512,7 @@ describe('G11 Configuration saved graph shapes', () => {
     await clickButton('HW Time 추세 닫기');
     await vi.waitFor(() => expect(slot(LIVE)).toBeNull());
     expect(slot(COPY)).not.toBeNull();
-    expect(param('hwTrendItem')).toBe('cfg-000000');
+    expect(param('hwTrendItem')).toBeNull();
     await act(async () => {
       const url = new URL(window.location.href);
       url.searchParams.set('scopeId', 'MEM2');
@@ -533,7 +521,7 @@ describe('G11 Configuration saved graph shapes', () => {
     });
     await settleQueries();
     await vi.waitFor(() => expect(slot(LIVE)).not.toBeNull());
-    expect(param('hwTrendItem')).toBe('cfg-000000');
+    expect(param('hwTrendItem')).toBeNull();
 
     // Switching user identity also resets the closed original back to page-derived state.
     await addHeldTrend();

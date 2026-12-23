@@ -490,7 +490,6 @@ export default function Configuration() {
     setPage({ [LEGACY_EQUIPMENT_KEY]: null }, { replace: true });
   }, [hasLegacyEquipment, setPage]);
   useAxisDraft(query, JSON.stringify([session.user.id, revision, global, page.filter(([key]) => key !== AXIS_KEY)]), swapped);
-  const trendItem = pageParam(TREND_ITEM_KEY);
   const tools = useItemAxisTools(JSON.stringify([session.user.id, revision, global.scopeId]), conditionsKey, swapped);
   const legacyNotice = showLegacyNotice ? <div role="status">
     <Callout size="compact" tone="blue" icon={<Info className="size-3.5" aria-hidden />}
@@ -501,7 +500,7 @@ export default function Configuration() {
   let content;
   if (validation.invalid) {
     content = <PageKeyWarning sentences={validation.sentences} onRecover={validation.recover} />;
-  } else content = <ConfigurationWorkspace itemId={trendItem} params={params} state={state} retryTarget={retryTarget}>
+  } else content = <ConfigurationWorkspace params={params} state={state} retryTarget={retryTarget}>
     {actions => <Comparison key={`matrix:${identity}`} params={params} treeParams={treeParams} setWindow={setWindow} tree={queries.tree} pivot={queries.pivot}
       axis={axis} hideSame={pageParam('hideSameCols') === '1'} itemTools={tools} state={state} retryTarget={retryTarget}
       m={m} {...actions} />}

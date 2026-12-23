@@ -262,12 +262,10 @@ describe('ConfigurationWorkspace linked and held panels', () => {
     expect(host.querySelector('button[aria-label="원래 크기로"]')).not.toBeNull();
   });
 
-  it('Finding 2 (G08): cancelling a guarded original close keeps original open, focus, held copy, and placement mark', async () => {
+  it('Finding 2 (G08): cancelling a guarded original close keeps original open, focus, and placement mark', async () => {
     seedOriginalPlacement();
     await mountPage(LINKED_URL);
     await vi.waitFor(() => expect(slot(LIVE)).not.toBeNull());
-    await addHeldTrend();
-    await vi.waitFor(() => expect(slot(COPY)).not.toBeNull());
 
     await act(async () => setDirty(true));
     const closeBtn = workspaceButton('HW Time 추세 닫기')!;
@@ -278,7 +276,6 @@ describe('ConfigurationWorkspace linked and held panels', () => {
     expect(leaveRequest).not.toBeNull();
     // While pending, nothing has been retired or purged yet.
     expect(slot(LIVE)).not.toBeNull();
-    expect(slot(COPY)).not.toBeNull();
     expect(document.activeElement).toBe(closeBtn);
 
     // Cancel pending navigation.
@@ -286,7 +283,6 @@ describe('ConfigurationWorkspace linked and held panels', () => {
     await settleQueries();
     expect(param('hwTrendItem')).toBeNull();
     expect(slot(LIVE)).not.toBeNull();
-    expect(slot(COPY)).not.toBeNull();
     expect(document.activeElement).toBe(closeBtn);
 
     await act(async () => { window.dispatchEvent(new Event('pagehide')); });
@@ -294,7 +290,7 @@ describe('ConfigurationWorkspace linked and held panels', () => {
     expect(saved.memory?.marked ?? []).toContain(LIVE);
   });
 
-  it('Finding 2 (G08): confirming a guarded original close closes original, returns focus, keeps held copy, and removes placement mark', async () => {
+  it('Finding 2 (G08): closing the original beside a held copy writes nothing, so unsaved edits do not ask; focus returns, the copy stays, and the placement mark goes', async () => {
     seedOriginalPlacement();
     await mountPage(LINKED_URL);
     await vi.waitFor(() => expect(slot(LIVE)).not.toBeNull());
@@ -308,13 +304,10 @@ describe('ConfigurationWorkspace linked and held panels', () => {
     const closeBtn = workspaceButton('HW Time 추세 닫기')!;
     await act(async () => closeBtn.focus());
     await act(async () => closeBtn.click());
-    expect(leaveRequest).not.toBeNull();
-
-    // Confirm pending navigation.
-    await act(async () => leaveRequest!.confirm());
+    expect(leaveRequest).toBeNull();
     await settleQueries();
     await vi.waitFor(() => expect(slot(LIVE)).toBeNull());
-    expect(param('hwTrendItem')).toBe('cfg-000000');
+    expect(param('hwTrendItem')).toBeNull();
     expect(slot(COPY)).not.toBeNull();
     expect(document.activeElement).toBe(selectedCell);
 
@@ -586,7 +579,7 @@ describe('ConfigurationWorkspace linked and held panels', () => {
     await settleQueries();
 
     expect(param('trendItem')).toBe('cfg-000000');
-    expect(param('hwTrendItem')).toBe('cfg-000000');
+    expect(param('hwTrendItem')).toBeNull();
     expect(slot(LIVE)).toBeNull();
     expect(slot(COPY)).not.toBeNull();
   });
