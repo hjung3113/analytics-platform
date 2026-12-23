@@ -29,3 +29,4 @@
 | §16 (12) | 분석 선택 전달 (Decided, ADR-0175) | [16-12-analysis-selection-feed.md](chart/16-12-analysis-selection-feed.md) |
 | §16 (13) | 차트를 그릴 수 없는 환경 | [16-13-no-render-environment.md](chart/16-13-no-render-environment.md) |
 | §16 (14) | Persistent Annotation과 선택 기능 (Decided) | [16-14-persistent-annotation-and-selection.md](chart/16-14-persistent-annotation-and-selection.md) |
+| §16 (15) | 글자 자리 (Decided) | [16-15-text-fitting.md](chart/16-15-text-fitting.md) |
