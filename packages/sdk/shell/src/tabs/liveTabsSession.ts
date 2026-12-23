@@ -1,6 +1,6 @@
 import { isRecord } from '@ap/contracts';
 import { readPaneScreen } from '@ap/kernel/host';
-import { parseBoard, parseSheet } from '../board/boardModel';
+import { parseBoard, parseSheet, type Sheet } from '../board/boardModel';
 import { createDocumentSessions, type DocumentUpdate } from '../board/boardSession';
 import type { KeyValueStore } from '../board/boardStore';
 import { MAX_CLOSED, MAX_SCREENS, type ClosedTab, type LiveTabs } from './liveTabs';
@@ -13,10 +13,12 @@ const VERSION = 1;
 const windowStorage: KeyValueStore = { getItem: key => sessionStorage.getItem(key), setItem: (key, value) => { sessionStorage.setItem(key, value); } };
 
 const readPane = (value: unknown) => (value === null ? null : readPaneScreen(value));
+/** A saved board may leave a pane empty; of a tab's two screens neither can be missing. */
+const isWhole = ({ panes }: Sheet) => panes.length === 1 || panes.every(({ screen }) => screen !== null);
 function parseClosedTab(value: unknown): ClosedTab | null {
   if (!isRecord(value) || typeof value.index !== 'number' || !Number.isInteger(value.index) || value.index < 0) return null;
   const sheet = parseSheet(value.sheet, MAX_SCREENS, readPane);
-  return sheet && { sheet, index: value.index };
+  return sheet && isWhole(sheet) ? { sheet, index: value.index } : null;
 }
 /** The closed tabs that can be read, the newest of each id; an id is open or closed, never both. */
 function parseClosed(value: unknown, open: readonly { id: string }[]): ClosedTab[] {
@@ -31,7 +33,7 @@ function parseLiveTabs(raw: string | null): LiveTabs | null {
   try { value = JSON.parse(raw); } catch { return null; }
   if (!isRecord(value) || value.v !== VERSION) return null;
   const board = parseBoard(value.board, { maxSheets: Infinity, maxPanes: MAX_SCREENS, readPane });
-  return board && { board, closed: parseClosed(value.closed, board.sheets) };
+  return board?.sheets.every(isWhole) ? { board, closed: parseClosed(value.closed, board.sheets) } : null;
 }
 
 const sessions = createDocumentSessions<LiveTabs | null>({

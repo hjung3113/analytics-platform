@@ -103,7 +103,8 @@ describe('closing a tab', () => {
 
 describe('where a click on a menu goes', () => {
   const split = showTab(showTab(tabs('home', 'b', 'c'), { tab: 'b', screens: [screen('b'), screen('x')] }), { tab: 'c', screens: [screen('c'), screen('y')] });
-  const at = (doc: LiveTabs, tab: string, ...screens: PaneScreen[]) => ({ doc: showTab(doc, { tab, screens }), shown: { tab, screens } });
+  /** The list once the entry shows `screens` in `tab`; none stands for an address of no menu, such as the board. */
+  const at = (doc: LiveTabs, tab: string, ...screens: PaneScreen[]) => ({ doc: showTab(doc, { tab, screens }), tab });
   const now = at(split, 'c', screen('c'), screen('y'));
   const home = at(split, 'home', screen('home'));
   const full = tabs(...Array.from({ length: MAX_LIVE_TABS }, (_, i) => `t${i}`));
@@ -120,16 +121,22 @@ describe('where a click on a menu goes', () => {
     ['not open, from a start screen reached from another menu', at(split, 'b', screen('home')), 'new', { kind: 'new' }],
     ['not open, from a start screen with another beside it', at(split, 'home', screen('home'), screen('z')), 'new', { kind: 'new' }],
     ['not open, from a start screen that had another beside it', at(at(split, 'home', screen('home'), screen('z')).doc, 'home', screen('home')), 'new', { kind: 'new' }],
-    ['not open, from an address of no menu in the tab of the start screen', at(home.doc, 'home'), 'new', { kind: 'new' }],
+    ['not open, from the board in the tab of the start screen', at(home.doc, 'home'), 'new', { kind: 'here' }],
+    ['not open, from a start screen after Back from the board', at(at(home.doc, 'home').doc, 'home', screen('home')), 'new', { kind: 'here' }],
+    ['not open, from the board in a tab that showed a menu', at(split, 'b'), 'new', { kind: 'new' }],
+    ['not open, from the board in a closed tab that showed a menu', at(closeTab(split, 'b')!.tabs, 'b'), 'new', { kind: 'new' }],
+    ['open only in the closed tab that is shown', at(closeTab(split, 'b')!.tabs, 'b'), 'b', { kind: 'new' }],
+    ['not open, from the board in a closed tab of the start screen', at(closeTab(split, 'home')!.tabs, 'home'), 'new', { kind: 'here' }],
     ['not open, from an address of no menu in a tab that showed no menu yet', at(blank, 'start'), 'new', { kind: 'here' }],
     ['not open, from an address of no menu in a tab the list does not hold', at(split, 'pasted'), 'new', { kind: 'here' }],
     ['not open, at the limit', at(full, 't0', screen('t0')), 'new', { kind: 'full' }],
+    ['not open, at the limit in the tab of the start screen', at(full, 't0', screen('t0')), 'new', { kind: 'here' }, 't0'],
     ['not open, at the limit in a tab the list does not hold', at(full, 'pasted'), 'new', { kind: 'full' }],
-  ] as const)('%s', (_name, { doc, shown }, menuId, target) => {
-    expect(menuTarget(doc, shown, menuId, 'home')).toEqual(target);
+  ] as const)('%s', (_name, { doc, tab }, menuId, target, start: string = 'home') => {
+    expect(menuTarget(doc, tab, menuId, start)).toEqual(target);
   });
 
   it('follows a tab that was moved', () => {
-    expect(menuTarget(onTabs(split, board => moveSheet(board, 'b', 0)), now.shown, 'b', 'home')).toEqual({ kind: 'tab', tab: 'b', place: 'first' });
+    expect(menuTarget(onTabs(split, board => moveSheet(board, 'b', 0)), now.tab, 'b', 'home')).toEqual({ kind: 'tab', tab: 'b', place: 'first' });
   });
 });

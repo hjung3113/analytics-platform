@@ -59,6 +59,13 @@ describe('the live tabs of a window (#4523)', () => {
     expect(reload().result.current.tabs).toEqual(list);
   });
 
+  it('comes back with a tab that has shown no menu yet', () => {
+    const blank = showTab(startTabs(null, { tab: 'start', screens: [] }), { tab: 'b', screens: [screen('b')] });
+    const { result } = renderHook(() => useLiveTabs(OWNER));
+    act(() => { result.current.update(() => blank); });
+    expect(reload().result.current.tabs).toEqual(blank);
+  });
+
   it('drops only the closed tab it cannot read', () => {
     const closed = closeTab(closeTab(showTab(two(), { tab: 'c', screens: [screen('c')] }), 'a')!.tabs, 'b')!.tabs;
     const broken = { v: 1, ...closed, closed: [closed.closed[0], { ...closed.closed[1], sheet: { id: 'a' } }] };
@@ -77,6 +84,13 @@ describe('the live tabs of a window (#4523)', () => {
 
     it.each([2, 3])('is none when a tab shows more than two screens (board version %s)', v => {
       expect(stored({ board: { ...list.board, v, sheets: [...list.board.sheets, wide('w')] }, closed: [] })).toBeNull();
+    });
+
+    it.each([0, 1])('is none when a tab of two screens has lost one (pane %s), and drops such a closed tab', pane => {
+      const [a, b] = list.board.sheets;
+      const half = { ...b, panes: b.panes.map((one, i) => (i === pane ? { ...one, screen: null } : one)) };
+      expect(stored({ board: { ...list.board, sheets: [a, half] }, closed: [] })).toBeNull();
+      expect(stored({ board: list.board, closed: [{ sheet: { ...half, id: 'h' }, index: 0 }, row('t')] })?.closed.map(({ sheet }) => sheet.id)).toEqual(['t']);
     });
 
     it('keeps of the closed tabs the newest of each that is not open, up to the limit', () => {

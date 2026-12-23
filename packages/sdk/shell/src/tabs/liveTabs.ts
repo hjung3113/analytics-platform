@@ -5,8 +5,8 @@ import { MAX_SHEETS, newSheet, removeSheet, setActiveSheet, setLayout, type Boar
  * The live tabs of a window (ADR-0190), in the board's model: a tab is one sheet, its first pane the first screen and its second the
  * screen beside it. The sheet's id is the tab's id. An empty name stands for the title of the menu shown first.
  * What the shown tab displays belongs to the history entry, so the list only copies it (`showTab`); of the other tabs it is the owner.
- * A pane's `previous` is the last screen of another menu that gave way to it; the first pane has a closed side screen there too, so a
- * tab whose first pane has none has shown one menu only.
+ * A pane's `previous` is the last screen of another menu that gave way to it; the first pane has a closed side screen there too, so the
+ * panes tell whether the tab ever held a menu other than the one it shows.
  */
 export type LiveTabs = { board: Board; closed: readonly ClosedTab[] };
 /** The last tabs closed, newest first, each with the place it had. */
@@ -78,21 +78,20 @@ export function closeTab(tabs: LiveTabs, id: string): { tabs: LiveTabs; next: Sh
 export type MenuTarget = { kind: 'tab'; tab: string; place: 'first' | 'side' } | { kind: 'here' | 'new' | 'full' };
 
 /**
- * Where a bare click on a menu goes. The tab the entry shows counts before the others; `startMenuId` is the menu a window starts on.
- * The list knows no address without a menu, so `shown` says whether the start screen is what the tab shows now. A tab that never showed a
- * menu has no address to come back to: the click takes its place.
+ * Where a bare click on a menu goes from `tab`, the one the entry shows, which counts before the others. The click takes that tab over while
+ * the list's record of it, open or closed, holds no menu but `startMenuId`, the one a window starts on. A visit to the board or a share
+ * address leaves no record, so it does not count: the list has no address to lose there, and Back still returns to it.
  */
-export function menuTarget({ board }: LiveTabs, { tab, screens }: ShownTab, menuId: string, startMenuId: string): MenuTarget {
+export function menuTarget({ board, closed }: LiveTabs, tab: string, menuId: string, startMenuId: string): MenuTarget {
   const active = board.sheets.find(sheet => sheet.id === tab);
   const order = [...(active ? [active] : []), ...board.sheets.filter(sheet => sheet !== active)];
   for (const [index, place] of (['first', 'side'] as const).entries()) {
     const open = order.find(sheet => sheet.panes[index]?.screen?.menuId === menuId);
     if (open) return { kind: 'tab', tab: open.id, place };
   }
-  const room = board.sheets.length < MAX_LIVE_TABS;
-  if (!active) return { kind: room ? 'here' : 'full' };
-  const [first] = active.panes;
-  const onlyStart = screens.length === 1 && screens[0].menuId === startMenuId && first.previous === null;
-  if (first.screen === null || onlyStart) return { kind: 'here' };
-  return { kind: room ? 'new' : 'full' };
+  const record = active ?? closed.find(({ sheet }) => sheet.id === tab)?.sheet;
+  const used = record?.panes.some(pane => [pane.screen, pane.previous].some(screen => screen && screen.menuId !== startMenuId));
+  if (active && !used) return { kind: 'here' };
+  if (board.sheets.length >= MAX_LIVE_TABS) return { kind: 'full' };
+  return { kind: used ? 'new' : 'here' };
 }
