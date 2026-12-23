@@ -234,3 +234,34 @@ it('leaves a table that is not ready out of every save: a stored entry stays, a 
   await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
   expect(tablesOf('group')).toEqual({ loading: {} });
 });
+
+it('stores a loading table the user edited until another menu view opens, whose own entry then stays (#4592)', async () => {
+  let setTable!: (table: { value: TableViewState; edit?: object }) => void;
+  function EditedTable() {
+    const [{ value, edit }, update] = useState<{ value: TableViewState; edit?: object }>({ value: {} }); setTable = update;
+    useSavedViewTableState('loading', { value, edit, basis: '[]', ready: false, apply: applied });
+    return null;
+  }
+  function Screen() { useSavedViewSupport(support); views = useSavedViews(); return <EditedTable />; }
+  const other: TableViewState = { groups: { basis: '[]', items: [{ id: 'u:b', label: 'B', members: ['b'] }] } };
+  const store = createFakeSavedViewStore([row('A', { tables: { loading: grouped } }), row('B', { tables: { loading: grouped } }), testSavedView({ id: 'set', kind: 'condition-set', context: {} })]);
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter()} savedViews={store}><Screen /></PlatformProvider></I18nProvider>);
+  await waitFor(() => expect(views.status).toBe('ready'));
+  const tablesOf = (id: string) => { const view = store.rows.get(id); return view?.kind === 'menu-view' ? view.tables : undefined; };
+  const open = async (id: string) => { await act(async () => { expect(await views.select(id)).toMatchObject({ ok: true }); }); };
+  const overwrite = async () => { await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); }); };
+  await open('A');
+  act(() => setTable({ value: other, edit: {} }));
+  await overwrite();
+  expect(tablesOf('A')).toEqual({ loading: other });
+  // A condition set hands the table nothing, so the edit still stands.
+  await open('set');
+  await act(async () => { expect(await views.saveAs({ kind: 'menu-view', name: 'Copy' })).toMatchObject({ ok: true, value: { view: { tables: { loading: other } } } }); });
+  await open('B');
+  await overwrite();
+  expect(tablesOf('B')).toEqual({ loading: grouped });
+  // An edit made after B opened is B's.
+  act(() => setTable({ value: {}, edit: {} }));
+  await overwrite();
+  expect(tablesOf('B')).toEqual({ loading: {} });
+});

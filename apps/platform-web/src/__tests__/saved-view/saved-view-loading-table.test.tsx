@@ -83,7 +83,21 @@ async function openWhilePreferencesLoad() {
     await waitFor(() => expect(entry.matches('[aria-disabled="true"], [data-disabled]')).toBe(false));
     fireEvent.click(entry);
   };
-  return { tables, load, saveMenu };
+  return { store, tables, load, saveMenu };
+}
+
+const MADE = '만든 묶음';
+async function makeGroup() {
+  fireEvent.click(screen.getByRole('button', { name: '컬럼' }));
+  fireEvent.click(await screen.findByRole('button', { name: '묶음 만들기' }));
+  fireEvent.change(await screen.findByRole('textbox', { name: '묶음 이름' }), { target: { value: MADE } });
+  for (const name of [/^EquipmentID.* 선택$/, /^판정.* 선택$/]) fireEvent.click(screen.getByRole('checkbox', { name }));
+  fireEvent.submit(screen.getByRole('textbox', { name: '묶음 이름' }));
+  await screen.findAllByRole('columnheader', { name: new RegExp(MADE) });
+}
+async function closeColumns() {
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('button', { name: '기본값으로' })).toBeNull());
 }
 
 it('HW Time: a dialog update started while the table preferences load keeps the stored column groups', async () => {
@@ -109,4 +123,46 @@ it('HW Time: a direct save while the table preferences load keeps the stored col
   expect(tables()?.tables).toEqual(saved);
   // The table was there all along: it takes the groups once its preferences arrive.
   await load();
+});
+
+const made = { [KEY]: { groups: { basis: '[[],[]]', items: [expect.objectContaining({ label: MADE, members: ['equipmentId', 'judgement'] })] } } };
+
+it('HW Time: a group made while the table preferences load is stored over the view', async () => {
+  const { tables, saveMenu } = await openWhilePreferencesLoad();
+  await makeGroup();
+  await closeColumns();
+  await saveMenu('새 뷰로 저장');
+  const dialog = await screen.findByRole('dialog');
+  fireEvent.click(within(dialog).getByRole('radio', { name: /현재 뷰 갱신/ }));
+  fireEvent.click(dialog.querySelector<HTMLElement>('button[type="submit"]')!);
+  await waitFor(() => expect(tables()?.version).toBe(2));
+  expect(tables()?.tables).toEqual(made);
+});
+
+it('HW Time: a group made while the table preferences load is stored in a new view', async () => {
+  const { store, tables, saveMenu } = await openWhilePreferencesLoad();
+  await makeGroup();
+  await closeColumns();
+  await saveMenu('새 뷰로 저장');
+  const dialog = await screen.findByRole('dialog');
+  fireEvent.change(within(dialog).getByRole('textbox', { name: /이름/ }), { target: { value: 'Copy' } });
+  fireEvent.click(dialog.querySelector<HTMLElement>('button[type="submit"]')!);
+  const copy = () => [...store.rows.values()].find(view => view.name === 'Copy');
+  await waitFor(() => expect(copy()).toBeDefined());
+  expect(copy()).toMatchObject({ tables: made });
+  expect(tables()).toEqual({ version: 1, tables: saved });
+});
+
+it('HW Time: groups reset while the table preferences load are stored as none', async () => {
+  const { tables, saveMenu } = await openWhilePreferencesLoad();
+  await makeGroup();
+  fireEvent.click(await screen.findByRole('button', { name: '기본값으로' }));
+  await waitFor(() => expect(screen.queryAllByRole('columnheader', { name: new RegExp(MADE) })).toEqual([]));
+  await closeColumns();
+  await saveMenu('새 뷰로 저장');
+  const dialog = await screen.findByRole('dialog');
+  fireEvent.click(within(dialog).getByRole('radio', { name: /현재 뷰 갱신/ }));
+  fireEvent.click(dialog.querySelector<HTMLElement>('button[type="submit"]')!);
+  await waitFor(() => expect(tables()?.version).toBe(2));
+  expect(tables()?.tables).toEqual({ [KEY]: {} });
 });

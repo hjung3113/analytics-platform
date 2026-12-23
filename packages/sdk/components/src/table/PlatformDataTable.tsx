@@ -338,7 +338,7 @@ function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T>
   const preview = usePanelPreview();
   const watch = useEndpointWatchSnapshot((props.refreshOn ?? []).map(e => e.id));
   const source = useRowsSource(props);
-  const { preferences, groupsReady, onColumnSizingChange, onColumnVisibilityChange, onColumnPinningChange, onColumnOrderChange, onColumnGroupsChange, applyColumnGroups, resetPreferences } = columnPreferences;
+  const { preferences, groupsReady, groupsEdit, onColumnSizingChange, onColumnVisibilityChange, onColumnPinningChange, onColumnOrderChange, onColumnGroupsChange, applyColumnGroups, resetPreferences } = columnPreferences;
   const effective = useMemo(() => props.editableColumnGroups ? effectiveColumnGroups(source.columns, props.columnGroups, preferences.groups) : { columns: source.columns, columnGroups: props.columnGroups }, [props.editableColumnGroups, source.columns, props.columnGroups, preferences.groups]);
   const p = { ...props, ...effective, filterFields: source.filterFields };
   const dataVersion = props.rows ? source.version : watch;
@@ -734,7 +734,7 @@ function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T>
   const tableSection = <section ref={section} tabIndex={-1} aria-label={p.ariaLabel} aria-describedby={p.subtitle && !p.pageOwnedToolbar ? descriptionId : undefined} onKeyDown={onShortcut}
     onFocusCapture={holdScope === null ? undefined : event => { tableFocus.current = event.target; }}
     onBlurCapture={holdScope === null ? undefined : () => { tableFocus.current = null; }} style={sizeVars} data-table-size={tableSize} className={cn('flex flex-col rounded-lg border border-border-subtle bg-surface-card', embedded && 'rounded-none border-0 shadow-none', p.fill && 'min-h-0 max-h-full shrink')}>
-    {!preview && p.editableColumnGroups && <SavedTableState preferenceKey={props.preferenceKey} columns={source.columns} declared={props.columnGroups} groups={preferences.groups} apply={applyColumnGroups} ready={groupsReady} />}
+    {!preview && p.editableColumnGroups && <SavedTableState preferenceKey={props.preferenceKey} columns={source.columns} declared={props.columnGroups} groups={preferences.groups} apply={applyColumnGroups} ready={groupsReady} edit={groupsEdit} />}
     {/* R2 (#1234, #2310): lead, page controls and filters (left), results + controls (right) in one band; workspace panels use two bands by default. */}
     <TableToolbar visible={!preview && !p.pageOwnedToolbar} toolbarRef={toolbar.ref} className={cn('flex items-center justify-between gap-2', p.fill && 'shrink-0', (embedded || p.compact) ? 'min-h-10 px-2 py-1.5' : densePage ? 'min-h-14 px-3 py-3' : 'min-h-14 p-4', analysisSection && 'pr-12', mergeToolbar && 'flex-wrap')}
       summary={mergeToolbar && resultLine} pageControls={pageControlsOnRight && pageControlsNode} merged={mergeToolbar} controlsRef={canMerge ? toolbarControls.ref : undefined}

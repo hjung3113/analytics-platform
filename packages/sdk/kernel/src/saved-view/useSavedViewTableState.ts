@@ -5,7 +5,7 @@ import { useHostPlatformOptional } from '../platform/platform';
 import { resolveSavedViewSupport } from './useSavedViewSupport';
 
 /** Host-only table contribution. Board panes and screens without saved-view support never contribute. */
-export function useSavedViewTableState(preferenceKey: string, options: { value: TableViewState; apply(entry: TableViewState): void; project?(entry: TableViewState): TableViewState; /** False until the preferences baseline has hydrated. */ ready?: boolean; /** Declaration fingerprint, including when the current value is {}. */ basis?: string }): void {
+export function useSavedViewTableState(preferenceKey: string, options: { value: TableViewState; apply(entry: TableViewState): void; project?(entry: TableViewState): TableViewState; /** False until the preferences baseline has hydrated. */ ready?: boolean; /** The user's last change of the value here, a new object each time. A save stores the value of a table that is not ready only while this edit is newer than the open view (#4592). */ edit?: object | undefined; /** Declaration fingerprint, including when the current value is {}. */ basis?: string }): void {
   const app = useContext(AppContext);
   const host = useHostPlatformOptional();
   const menu = host?.route?.menu;
@@ -28,6 +28,7 @@ export function useSavedViewTableState(preferenceKey: string, options: { value: 
       if (supported && !release) release = slots.register('tables', preferenceKey, {
         get value() { return committed.current.value; },
         get ready() { return committed.current.ready; },
+        get edit() { return committed.current.edit; },
         apply: entry => committed.current.apply(entry),
         accepts: entry => committed.current.ready !== false && (!entry.groups || committed.current.basis === undefined || entry.groups.basis === committed.current.basis),
         project: entry => committed.current.project?.(entry) ?? entry,
