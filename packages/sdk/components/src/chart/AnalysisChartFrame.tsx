@@ -42,9 +42,9 @@ import { usePointMenu, type PointMenuAnchor } from './usePointMenu';
 import { chartFrameWarnings, FILL_MIN_FLOOR } from './chartFrameWarnings';
 import { chartBasisAnchor, ChartDrillBasisMenu, drillBasisChoices, useDrillBasisChoice } from './ChartDrillBasisMenu';
 import { equalSeriesIds, seriesExtremes } from './chartLanes';
-import type { ValueLabels } from './chartValueLabels';
+import type { RowTotal, ValueLabels } from './chartValueLabels';
 import { categoryOtherBlocked, projectCategoryBars, validCategoryTopN, type CategoryTopN } from './categoryTopN';
-import { averagePrecision, exactMean, FULL_SHARE_PRECISION, referenceText, roundingShows, seriesPrecision, seriesSharePrecision, shareNumber, sharesRound, storedPrecision, textWriter, valuesByX, valueText, valueWriter, withoutInvalidReadings, type ChartPrecision } from './chartNumbers';
+import { averagePrecision, exactMean, FULL_SHARE_PRECISION, partialTotalPrecision, referenceText, roundingShows, seriesPrecision, seriesSharePrecision, shareNumber, sharesRound, storedPrecision, textWriter, valuesByX, valueText, valueWriter, withoutInvalidReadings, type ChartPrecision } from './chartNumbers';
 import { clampRowPitch, projectStackShares, projectTimeStack, revealScrollTop, rowFocusDiagnostic, rowPitchChartHeight, SHARE_UNIT } from './analysisChartGeometry';
 import { CHART_HEIGHTS, chartAxisFontSize } from './chartMarks';
 import { useChartFontGeneration } from './chartTextMeasure';
@@ -787,14 +787,19 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   // The chart's own writers keep their texts, so a render with the same data writes nothing again.
   const own = useMemo(() => {
     const average = (axis: ChartPrecision) => textWriter(undefined, v => valueText(v, averagePrecision(v, axis), lang));
+    const left = valueWriter(undefined, precision.left, lang);
+    // Digits a menu stored hold for a partial total too.
+    const partial = decimals === undefined ? textWriter(undefined, v => valueText(v, partialTotalPrecision(v, precision.left), lang)) : left;
     return {
-      left: valueWriter(undefined, precision.left, lang), right: valueWriter(undefined, precision.right, lang),
+      left, total: (t: Pick<RowTotal, 'value' | 'partial'>) => (t.partial ? partial : left)(t.value), right: valueWriter(undefined, precision.right, lang),
       bound: textWriter(undefined, v => referenceText(v, lang)),
       averageLeft: average(precision.left), averageRight: average(precision.right),
     };
-  }, [precision, lang]);
+  }, [precision, decimals, lang]);
   // A new menu function reaches every text through a new writer. The painted texts below compare what was written, so equal text repaints nothing.
   const format = p.valueFormat ? valueWriter(p.valueFormat, precision.left, lang) : own.left;
+  const { valueFormat: menuFormat } = p;
+  const formatTotal = useMemo(() => menuFormat ? (t: Pick<RowTotal, 'value'>) => format(t.value) : own.total, [menuFormat, format, own]);
   const formatBound = p.valueFormat || decimals !== undefined ? format : own.bound;
   const formatMark = (value: number | undefined) => value === undefined ? '—' : format(value);
   // The share axis appends its unit where it prints one, so the number stands alone here.
@@ -972,16 +977,15 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   // The total text comes from this render's formatter (the lazy one lags a layout effect); keyed by the text so an unchanged text keeps the option.
   const showsTotals = valueLabels === 'total' || valueLabels === 'both';
   const totalTextKey = useMemo(() => showsTotals && plotTotals
-    ? JSON.stringify([...plotTotals].flatMap(([x, t]) => drawnWindow?.has(x) === false ? [] : [[x, format(t.value)]])) : '', [showsTotals, plotTotals, drawnWindow, format]);
+    ? JSON.stringify([...plotTotals].flatMap(([x, t]) => drawnWindow?.has(x) === false ? [] : [[x, formatTotal(t)]])) : '', [showsTotals, plotTotals, drawnWindow, formatTotal]);
   const totalText = useMemo(() => (totalTextKey ? new Map<string, string>(JSON.parse(totalTextKey) as [string, string][]) : undefined), [totalTextKey]);
   // The grid room for totals takes every row, so it stays the same while zooming. Its texts are held by the values they are made of
   // (totals, digits, menu function), so neither a zoom step nor a parent render with equal inputs writes one.
-  const menuFormat = p.valueFormat;
-  const roomTotals = useSameValue(useMemo(() => showsTotals && plotTotals ? [...plotTotals].map(([x, t]) => [x, t.value] as const) : undefined, [showsTotals, plotTotals]));
+  const roomTotals = useSameValue(useMemo(() => showsTotals && plotTotals ? [...plotTotals].map(([x, t]) => [x, { value: t.value, partial: t.partial }] as const) : undefined, [showsTotals, plotTotals]));
   const totalRoomKey = useMemo(() => {
     if (!roomTotals) return '';
-    const write = menuFormat ? valueWriter(menuFormat, precision.left, lang) : own.left;
-    return JSON.stringify(roomTotals.map(([x, value]) => [x, write(value)]));
+    const write = menuFormat && valueWriter(menuFormat, precision.left, lang);
+    return JSON.stringify(roomTotals.map(([x, t]) => [x, write ? write(t.value) : own.total(t)]));
   }, [roomTotals, menuFormat, precision, lang, own]);
   const totalRoomText = useMemo(() => (totalRoomKey ? new Map<string, string>(JSON.parse(totalRoomKey) as [string, string][]) : undefined), [totalRoomKey]);
   // Segment labels are painted text as well, so they follow the same rule.
@@ -1005,9 +1009,10 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     if (!totals || digitsUnknown) return false;
     return parts.some(([x, values]) => {
       const total = totals.get(x);
-      return total !== undefined && roundingShows(values, total.value, precision.left, { madeBy: mayClientSum ? 'chart' : 'server' });
+      return total !== undefined && roundingShows(values, total.value, precision.left, { madeBy: mayClientSum ? 'chart' : 'server',
+        totalPrecision: total.partial && decimals === undefined ? partialTotalPrecision(total.value, precision.left) : undefined });
     });
-  }, [partsByX, partsInWindow, sharesAt, totals, mayClientSum, digitsUnknown, precision]);
+  }, [partsByX, partsInWindow, sharesAt, totals, mayClientSum, digitsUnknown, decimals, precision]);
   const roundingNoteId = useId();
   const anyPartial = useMemo(() => !!totals && [...totals.values()].some(t => t.partial), [totals]);
   const totalName = mayClientSum && anyHidden ? m('chartShownTotal') : m('chartTotal');
@@ -1708,7 +1713,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     {rows && <FrameTable rows={rows} titleId={!plotEmpty && roundedParts ? `${titleId} ${roundingNoteId}` : titleId} rowGroups={rowGroups} xType={xType} fmt={fmt} visible={visible}
       columnName={columnName} totals={totals} totalName={totalName} bounds={bounds} statusEnabled={statusEnabled}
       categoryValueMarks={categoryValueMarks} rowLabels={rowLabels} categoryTableLabel={categoryTableLabel} tableFormat={tableFormat}
-      emptyLabels={emptyLabels} format={format} formatBound={formatBound} missingText={missingText} statusParts={statusParts} formatMark={formatMark} m={m}
+      emptyLabels={emptyLabels} formatTotal={formatTotal} formatBound={formatBound} missingText={missingText} statusParts={statusParts} formatMark={formatMark} m={m}
       pointSelection={p.markSelection && !priorResult ? { pointKeys, selectedPointKeys, choosePoint } : undefined} />}
 
     {canExport && !host.inPlatform && <span role="status" className={host.status ? 'px-2 text-xs text-text-muted' : 'sr-only'}>{host.status}</span>}

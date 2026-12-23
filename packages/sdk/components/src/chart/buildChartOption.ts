@@ -27,6 +27,7 @@ import { laneLayout, type LaneLayout, type SeriesExtremes } from './chartLanes';
 import { ACTIVE_ROW_FONT_WEIGHT, rowAxisFont, axisBreakGraphic, barRadius, chartAxisFontSize, chartFontFamily, chartMarkFontSize, CHART_MARKS, lineSymbolShown, MIN_MAX_DASH, MIN_MAX_OUTLINE_WIDTH, MIN_MAX_TOKENS, rangeBandFill, selectionRing } from './chartMarks';
 import { chartTextLineHeight, measureChartText } from './chartTextMeasure';
 import type { ProjectedRowLabels } from './projectCategoryVisibility';
+import { partialTotalText } from './chartNumbers';
 import { insideLabelStyle, labelFitsSegment, labelWidth, segmentLabelStyle, stackEnd, type LabelRect, type RowTotal, type ValueLabels } from './chartValueLabels';
 import { frameReferenceLines, referenceMarkOptions, referenceValues, type ChartReferenceMark } from './referenceMarks';
 import { axisEnds, valueAxisLabel } from './valueAxis';
@@ -352,14 +353,14 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   // A category outside the zoomed window is not drawn, so its text is not written either.
   const isDrawn = (x: string) => visibleCategories?.has(x) !== false;
   const formattedTotal = (x: string, t: RowTotal) => i.totalText?.get(x) ?? i.valueFormat(t.value);
-  const textOf = (x: string, t: RowTotal, text = formattedTotal(x, t)) => `${t.partial ? '≥ ' : ''}${text}${totalSuffix}`;
+  const textOf = (x: string, t: RowTotal, text = formattedTotal(x, t)) => `${t.partial ? partialTotalText(text) : text}${totalSuffix}`;
   const totalFont = totalTexts && totalSuffix ? chartFontFamily() : undefined;
   const totalWidth = (x: string, t: RowTotal, text: string) => totalFont
     ? Math.ceil(measureChartText(textOf(x, t, text), {
       fontFamily: totalFont, fontSize: markFontSize, fontWeight: t.partial ? 400 : 'bold',
       fontStyle: t.partial ? PARTIAL_TOTAL_FONT_STYLE : undefined,
     }))
-    : labelWidth(`≥ ${text}`); // Keep the existing gutter when no unit suffix is drawn.
+    : labelWidth(partialTotalText(text)); // Keep the existing gutter when no unit suffix is drawn.
   // Every row counts, drawn or not. A drawn text can be newer than the held one, so the wider of the two counts.
   const roomTexts = (x: string, t: RowTotal) => {
     const held = i.totalRoomText?.get(x);

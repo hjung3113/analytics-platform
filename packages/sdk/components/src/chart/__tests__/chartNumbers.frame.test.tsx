@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } from '../AnalysisChartFrame';
 import type { EChartProps } from '../EChart';
+import { labelWidth } from '../chartValueLabels';
 import { resolveChartConfig } from '../resolveChartConfig';
 
 echarts.use([BarChart, LineChart, ScatterChart, DataZoomComponent, GridComponent, MarkAreaComponent, MarkLineComponent, TooltipComponent, SVGRenderer]);
@@ -169,6 +170,63 @@ describe('one number text per Frame (#4578)', () => {
     fireEvent.click(screen.getByRole('button', { name: /더보기/ }));
     expect(screen.getAllByRole('option').map(option => option.textContent)).toContain('R0 · B · 미확인');
     expect(cells(openTable())).toEqual([['-3.25', '—', '≥ -3.25 (B 미측정)'], ['0.00', '—', '≥ 0.00 (B 미측정)'], ['1.00', '2.00', '3.00']]);
+  });
+
+  describe('a partial total whose known part is smaller than the chart writes', () => {
+    const PARTIAL = [bar('a', [1000, 0.4]), bar('b', [1, null])];
+    const zoom = (start: number, end: number) => act(() => plot.onEvents?.datazoom?.({}, { getOption: () => ({ dataZoom: [{ start, end }] }) } as never));
+    const totalLabels = () => (drawn().find(s => s.id?.startsWith('__total')) as { data: { label: { formatter: string } }[] }).data.map(item => item.label.formatter);
+    const gutter = () => (plot.option.grid as { right: number }).right;
+
+    it('is a lower bound with one significant digit in the plot; its part and tooltip keep the chart digits', async () => {
+      await mount({ ...STACK, series: PARTIAL });
+      expect(totalLabels()).toEqual(['1,001', '≥ 0.4']);
+      expect(segment('a', 0.4)).toBe('<1');
+      expect(tooltip(1)).toContain('&lt;1 s');
+      expect(tooltip(1)).not.toContain('≥');
+    });
+
+    it('is the same lower bound in the table', async () => {
+      await mount({ ...STACK, series: PARTIAL });
+      expect(cells(openTable())).toEqual([['1,000', '1', '1,001'], ['<1', '—', '≥ 0.4 (B 미측정)']]);
+    });
+
+    it('reads the same when zoomed to its row', async () => {
+      await mount({ ...STACK, series: PARTIAL });
+      zoom(60, 100);
+      expect(totalLabels()).toEqual(['≥ 0.4']);
+    });
+
+    it('has its room in the plot, zoomed away or not', async () => {
+      const view = await mount({ ...STACK, series: [bar('a', [1000, 1]), bar('b', [1, null])] });
+      const ordinary = gutter();
+      view.update({ series: [bar('a', [1000, 0.00004]), bar('b', [1, null])] });
+      const wide = ordinary + labelWidth('≥ 0.00004') - labelWidth('≥ 1,001');
+      expect(gutter()).toBe(wide);
+      zoom(0, 40);
+      expect(totalLabels()).toEqual(['1,001']);
+      expect(gutter()).toBe(wide);
+    });
+
+    it('of a server total reads the same', async () => {
+      await mount({ ...STACK, series: PARTIAL, reaggregation: undefined, serverTotals: new Map([['R0', 1001], ['R1', 0.4]]) });
+      expect(totalLabels()).toEqual(['1,001', '≥ 0.4']);
+    });
+
+    it.each<[string, FrameProps, string]>([
+      ['a menu format', { valueFormat: v => v < 1 ? '<1 unit' : v.toFixed(0) }, '≥ <1 unit'],
+      ['stored digits', { decimals: 0 }, '≥ <1'],
+    ])('keeps the text of %s', async (_, more, text) => {
+      await mount({ ...STACK, series: PARTIAL, ...more } as FrameProps);
+      expect(totalLabels()[1]).toBe(text);
+      expect(cells(openTable())[1]?.[2]).toBe(`${text} (B 미측정)`);
+    });
+
+    it('gets the rounding note where the written parts miss it', async () => {
+      await mount({ ...STACK, series: [bar('a', [1000, 3]), bar('b', [1, -2.6]), bar('c', [1, null])] });
+      expect(totalLabels()[1]).toBe('≥ 0.4');
+      expect(screen.getAllByText(NOTE)).toHaveLength(1);
+    });
   });
 
   it('a bound keeps its own digits beside larger readings, and a menu format wins', async () => {

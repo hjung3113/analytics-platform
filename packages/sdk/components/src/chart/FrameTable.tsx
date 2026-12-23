@@ -4,7 +4,9 @@ import type { COMPONENTS_MESSAGES } from '../messages';
 import type { AnalysisChartFrameProps, ChartSeries } from './AnalysisChartFrame';
 import type { BoundProjection } from './chartBounds';
 import { rowGroup, type ChartRowGroups } from './chartRowGroups';
+import { partialTotalText } from './chartNumbers';
 import { chartPointKey, statusText, type ChartStatus } from './chartStatus';
+import type { RowTotal } from './chartValueLabels';
 import type { useFramePointSelection } from './useFramePoints';
 import { addsToSelection } from '../selectionGesture';
 import type { useCategoryVisibility } from './projectCategoryVisibility';
@@ -13,7 +15,7 @@ import { itemAt } from '../itemAt';
 type TableProjection = ReturnType<typeof useCategoryVisibility>['table'];
 export function FrameTable({
   rows, titleId, rowGroups, xType, fmt, visible, columnName, totals, totalName, bounds, statusEnabled,
-  categoryValueMarks, rowLabels, categoryTableLabel, tableFormat, emptyLabels, format, formatBound, missingText, statusParts, formatMark, m, pointSelection,
+  categoryValueMarks, rowLabels, categoryTableLabel, tableFormat, emptyLabels, formatTotal, formatBound, missingText, statusParts, formatMark, m, pointSelection,
 }: {
   rows: readonly (readonly [string, readonly (number | string | null)[]])[];
   titleId: string;
@@ -31,7 +33,8 @@ export function FrameTable({
   categoryTableLabel: (x: string) => string;
   tableFormat: (series: ChartSeries) => (value: number) => string;
   emptyLabels: TableProjection['emptyLabels'];
-  format: (value: number) => string;
+  /** Writes a row total, without the marker of a partial one. */
+  formatTotal: (total: RowTotal) => string;
   /** Writes a declared bound. */
   formatBound: (value: number) => string;
   missingText: (missing: readonly string[]) => string;
@@ -59,7 +62,7 @@ export function FrameTable({
               aria-pressed={pointSelection.selectedPointKeys.includes(key)} onClick={event => pointSelection.choosePoint(point, { add: addsToSelection(event) })}>{text}</Button>
             : text}</td>;
         })}
-        {totals && totals.size > 0 && <td className="px-3 py-1 text-right">{(() => { const t = totals.get(x); return t ? (t.partial ? `≥ ${format(t.value)} (${missingText(t.missing)})` : format(t.value)) : '—'; })()}</td>}
+        {totals && totals.size > 0 && <td className="px-3 py-1 text-right">{(() => { const t = totals.get(x); return t ? (t.partial ? `${partialTotalText(formatTotal(t))} (${missingText(t.missing)})` : formatTotal(t)) : '—'; })()}</td>}
         {bounds && [bounds.at(x).lower, bounds.at(x).upper].map((value, index) => <td key={`bound-${index}`} className="px-3 py-1 text-right">{value === undefined ? '' : formatBound(value)}</td>)}
         {statusEnabled && <td className="px-3 py-1">{statusParts(x).map(({ id, name, status }) => <div key={id}>{name}: {statusText(status)}</div>)}</td>}
         {categoryValueMarks && <td className="px-3 py-1 text-right">{formatMark(categoryValueMarks.byCategory.get(x))}</td>}

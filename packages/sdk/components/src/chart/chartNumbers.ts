@@ -271,6 +271,19 @@ export function valueText(value: number, precision: ChartPrecision, lang: Lang):
 }
 
 /**
+ * The known part of a partial total. The total says "at least", so a positive part the chart would write as `<1` gets just enough decimals
+ * for one significant digit instead, or the exponent form past six decimals. Every other part keeps the chart's precision.
+ */
+export function partialTotalPrecision(value: number, chart: ChartPrecision): ChartPrecision {
+  if (!(value > 0) || writtenUnits(value, chart, false)?.[0] !== 0) return chart;
+  const digits = writtenDecimals(Number(value.toPrecision(1)));
+  return digits <= MAX_DIGITS ? storedPrecision(digits) : { digits: 0, exponentFrom: 0 };
+}
+
+/** A partial total: its marker before the known part, as the plot, its room and the table write it. */
+export const partialTotalText = (knownPart: string) => `≥ ${knownPart}`;
+
+/**
  * The text of every value on a chart. A menu's own format is asked by the surface that shows the text, when it shows it; only the chart's own text is kept.
  * The chart's own text is written once in the writer's life, so keep the writer while the data and the language are the same.
  */
@@ -337,10 +350,10 @@ function safelyMisses(parts: readonly number[], total: number, precision: ChartP
 }
 
 /** Whether the written parts miss the written total, read from the texts at any size. */
-function textsMiss(parts: readonly number[], total: number, precision: ChartPrecision, share: boolean): boolean {
-  const rangeOf = (value: number) => writtenRange(share ? shareNumber(value, precision, 'en') : valueText(value, precision, 'en'), precision);
-  const ranges = parts.map(rangeOf);
-  const [totalLow, totalHigh] = rangeOf(total);
+function textsMiss(parts: readonly number[], total: number, precision: ChartPrecision, share: boolean, totalPrecision: ChartPrecision): boolean {
+  const rangeOf = (value: number, at: ChartPrecision) => writtenRange(share ? shareNumber(value, at, 'en') : valueText(value, at, 'en'), at);
+  const ranges = parts.map(part => rangeOf(part, precision));
+  const [totalLow, totalHigh] = rangeOf(total, totalPrecision);
   return isLess(totalHigh, addDecimals(ranges.map(([low]) => low))) || isLess(addDecimals(ranges.map(([, high]) => high)), totalLow);
 }
 
@@ -363,11 +376,13 @@ export function addsUp(parts: readonly number[], total: number): boolean {
  * Whether rounding makes the written parts miss the written total. Two plain questions: do the written numbers, added as decimals, miss
  * it, and is rounding the cause? For a total the chart made from these parts it is; a total from the server must first be their sum.
  * A written inequality counts as a miss only when no number it stands for, its ends included, brings the parts to the total.
+ * `totalPrecision` is for a total written in other digits than its parts.
  */
 export function roundingShows(parts: readonly number[], total: number, precision: ChartPrecision,
-  { madeBy, share = false }: { madeBy: 'chart' | 'server'; share?: boolean }): boolean {
+  { madeBy, share = false, totalPrecision = precision }: { madeBy: 'chart' | 'server'; share?: boolean; totalPrecision?: ChartPrecision }): boolean {
   if (parts.length < 2 || !Number.isFinite(total)) return false;
-  const misses = safelyMisses(parts, total, precision, share) ?? textsMiss(parts, total, precision, share);
+  const misses = (totalPrecision === precision ? safelyMisses(parts, total, precision, share) : undefined)
+    ?? textsMiss(parts, total, precision, share, totalPrecision);
   return misses && (madeBy === 'chart' || addsUp(parts, total));
 }
 

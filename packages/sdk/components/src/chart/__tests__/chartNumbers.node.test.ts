@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import { resolveRowTotals } from '../chartValueLabels';
-import { addsUp, averagePrecision, boundaryPrecision, chartPrecision, exactMean, percentOf, referenceText, roundingShows, shareNumber, sharePrecision, shareText, sharesRound, storedPrecision, valueText, valueWriter, type ChartPrecision } from '../chartNumbers';
+import { addsUp, averagePrecision, boundaryPrecision, chartPrecision, exactMean, partialTotalPrecision, percentOf, referenceText, roundingShows, shareNumber, sharePrecision, shareText, sharesRound, storedPrecision, valueText, valueWriter, type ChartPrecision } from '../chartNumbers';
 import { buildSankey, readSankey } from '../sankeyModel';
 import type { SankeySpec } from '../sankeySpec';
 import { sankeyText } from '../sankeyText';
@@ -130,6 +130,22 @@ it.each([NaN, Infinity])('a total skips %s as a missing part', bad => {
   expect(totals([part('a', 3), part('b', bad)])).toEqual({ value: 3, partial: true, missing: ['b'] });
   expect(totals([part('b', bad)])).toBeUndefined();
   expect(totals([part('a', 3)], new Map([['x', bad]]))).toBeUndefined();
+});
+
+it.each([
+  ['one digit is enough', 1000, 0.4, '0.4'],
+  ['more decimals for a smaller part', 1000, 0.06, '0.06'],
+  ['no digit past the first', 1000, 0.0123, '0.01'],
+  ['a first digit that rounds up a decade', 10.5, 0.0096, '0.01'],
+  ['float noise', 1000, 3 - 2.6, '0.4'],
+  ['past six decimals', 1000, 4.2e-8, '4.20e-8'],
+  ['a part the chart can write', 1000, 0.6, '1'],
+  ['zero', 1000, 0, '0'],
+  ['a small negative part', 1000, -0.4, '>-1'],
+  ['a chart in exponent form', 1e-7, 4e-9, '4.00e-9'],
+])('the known part of a partial total: %s', (_, largest, value, text) => {
+  const chart = chartPrecision([largest]);
+  expect(valueText(value, partialTotalPrecision(value, chart), 'en')).toBe(text);
 });
 
 describe('sankey shares (#4578)', () => {
