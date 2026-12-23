@@ -1,7 +1,7 @@
 import { isRecord, type roundLogFiles } from '@ap/contracts';
 /** Synthetic fixture only. No Validator integration or real equipment data. */
 import { MOCK_PEOPLE, type RoleId } from '@ap/mock-server';
-import type { Model, Project, ProjectEvent, RoundDetail, RequestDetail, RuleResult } from '../endpoints';
+import type { IssueOccurrence, Model, Project, ProjectEvent, RoundDetail, RequestDetail, RuleResult } from '../endpoints';
 export const fixtureId = (n: number) => `14470000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 export const PROJECT_ID = fixtureId(101), ROUND_ID = fixtureId(201), REQUEST_ID = fixtureId(301), ATTEMPT_ID = fixtureId(401);
 export const RECURRING_ROUND_ID = fixtureId(202);
@@ -128,11 +128,11 @@ export function isMockProjectEventVisible(event: (typeof events)[number], projec
   return true;
 }
 
-export type MockRoundEvidenceRef = { roundId: string; fileRef: string; line: number; fileSha256: string; actorId: string; at: string };
+export type MockRoundEvidenceRef = IssueOccurrence['evidence'][number] & { roundId: string; actorId: string; at: string };
 export const roundEvidenceRefs: MockRoundEvidenceRef[] = [];
 export function recordMockRoundEvidenceRefs(
   roundId: string,
-  refs: readonly { fileRef: string; line: number; fileSha256: string }[],
+  refs: readonly IssueOccurrence['evidence'][number][],
   actor: RoleId,
   at = new Date().toISOString(),
 ): number {
