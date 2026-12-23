@@ -188,7 +188,7 @@ selected file's numeric `schemaVersion` against the target backend image before 
 The backend checks the full snapshot, digest and bundle when it starts.
 
 **Prepare the endpoint decisions before the stop.** Decide about the endpoints the new backend does not serve in the
-declaration-backed rehearsal of the target release (next paragraph), before the service is stopped. Do not start the new
+declaration-backed rehearsal of the target release (the "For rollback" paragraph below), before the service is stopped. Do not start the new
 image against the production database to get the list: the check runs only after that start has already synced systems and
 started jobs there. The rehearsal uses its own credentials and targets, never copies of production secret files; the paths
 the bundle names must exist there with rehearsal values. The backend reaches this check only after the database, the OIDC
