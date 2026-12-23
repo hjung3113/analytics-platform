@@ -1,6 +1,5 @@
 import { z } from 'zod/v4';
-// eslint-disable-next-line ap/no-relative-package-escape -- The private runtime compiler emits this policy beside the schemas without an SDK dependency.
-import { LOG_ARCHIVE_ENTRY_MAX_BYTES, LOG_ARCHIVE_ENTRY_NAME_MAX, LOG_ARCHIVE_ENTRY_NAME_PATTERN, LOG_ARCHIVE_MAX_BYTES, LOG_ARCHIVE_MAX_ENTRIES, isLogArchiveEntries } from '../../contracts/src/adapter/log-archive.ts';
+import { LOG_ARCHIVE_ENTRY_MAX_BYTES, LOG_ARCHIVE_ENTRY_NAME_MAX, LOG_ARCHIVE_ENTRY_NAME_PATTERN, LOG_ARCHIVE_MAX_BYTES, LOG_ARCHIVE_MAX_ENTRIES, isLogArchiveEntries } from './canonical-policy.ts';
 import { LOG_ARCHIVE_REFUSALS } from './vocab.ts';
 import { sha256Schema } from './values.ts';
 

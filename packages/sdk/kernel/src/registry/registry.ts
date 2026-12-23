@@ -779,19 +779,6 @@ export function pathFor(menu: MenuEntry, params: Record<string, string> = {}): s
 }
 function missing(seg: string): never { throw new Error(`Missing route param ${seg}`); }
 
-export const CONTEXT_LABELS: Record<ContextKey, Text> = {
-  time: { ko: '기간', en: 'Period' },
-  roomNames: { ko: '공정', en: 'Process' },
-  line: { ko: 'Line', en: 'Line' },
-  prcGroup: { ko: 'PRC 그룹', en: 'PRC group' },
-  condition: { ko: '설비 그룹 조건', en: 'Group condition' },
-  selection: { ko: '설비 선택', en: 'Equipment selection' },
-  lot: { ko: 'Lot', en: 'Lot' },
-  ppid: { ko: 'PPID', en: 'PPID' },
-  recipe: { ko: 'Recipe', en: 'Recipe' },
-  metric: { ko: '지표·버전', en: 'Metric & version' },
-};
-
 /** Axis label of the saved custom query group (ADR-0164): one source for the Kernel, shell and components copies. */
 export const CUSTOM_GROUP_LABELS: { one: Text; many: Text } = {
   one: { ko: '커스텀 조회 그룹', en: 'Custom query group' },

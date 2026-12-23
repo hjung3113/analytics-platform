@@ -72,7 +72,7 @@ Scripts: `&&` chains ending in `[prefix] vitest run [flags]`; loaded config matc
 
 ## scripts/static-report.mjs (CI job `static-report`)
 
-- knip counts (unused files, exports, types, dependencies; root `knip.json`) and madge SDK import-cycle counts, with and without type-only imports. A report with one gate: main push and manual runs only; never move it onto PRs (#2181). The runtime cycle count (type imports excluded) may not exceed `RUNTIME_CYCLE_LIMIT` (11, owner 2026-12-07): the script exits 3 and the job fails; lower the constant in the PR that removes a cycle, raising it needs the owner. A tool or network failure (exit 1) only warns. knip stays a report.
+- knip counts (unused files, exports, types, dependencies; root `knip.json`) and madge SDK import-cycle counts, with and without type-only imports. A report with one gate: main push and manual runs only; never move it onto PRs (#2181). The runtime cycle count (type imports excluded) may not exceed `RUNTIME_CYCLE_LIMIT`: the script exits 3 and the job fails; lower the constant in the PR that removes a cycle, raising it needs the owner. A tool or network failure (exit 1) only warns. knip stays a report.
 - The tool versions are pinned in the script and run through `pnpm dlx`, not `package.json`. Knip evaluates workspace configs: a config that throws without an env var gets a stub in `KNIP_ENV`, never a real value.
 
 ## scripts/show-and-pick.mjs

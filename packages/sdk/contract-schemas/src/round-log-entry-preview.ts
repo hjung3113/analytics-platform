@@ -1,10 +1,6 @@
 import { z } from 'zod/v4';
-// eslint-disable-next-line ap/no-relative-package-escape -- Emit the canonical archive pattern with the private runtime schemas.
-import { LOG_ARCHIVE_ENTRY_NAME_PATTERN } from '../../contracts/src/adapter/log-archive.ts';
-// eslint-disable-next-line ap/no-relative-package-escape -- Emit the canonical UUID pattern with the private runtime schemas.
-import { UUID_SHAPE_SOURCE } from '../../contracts/src/adapter/uuid-shape.ts';
 import { previewWindowFields } from './attachment-preview.ts';
-import { PREVIEW_MAX_ROWS, ROUND_LOG_FILE_REF_MAX } from './round-log-preview-policy.ts';
+import { LOG_ARCHIVE_ENTRY_NAME_PATTERN, PREVIEW_MAX_ROWS, ROUND_LOG_FILE_REF_MAX, UUID_SHAPE_SOURCE } from './canonical-policy.ts';
 import { sha256Schema } from './values.ts';
 
 const id = z.guid();

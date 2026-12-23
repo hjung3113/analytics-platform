@@ -6,7 +6,8 @@ import { createHistoryState, deriveScreenHistory, useScreenHistoryEffects, canon
 import { queryHistoryId, type QueryHistoryStore, type QueryHistoryKey, type QueryHistoryEntry } from '@ap/contracts';
 import { classifyMetricInit } from '../registry/metric-init';
 import { menuAnalysisSelections } from '../registry/analysis-selections';
-import { CONTEXT_LABELS, CUSTOM_GROUP_LABELS, type MenuEntry } from '../registry/registry';
+import { CONTEXT_LABELS } from '../context/contextLabels';
+import { CUSTOM_GROUP_LABELS, type MenuEntry } from '../registry/registry';
 import { dropResetKeys } from '../context/paneContext';
 import { firstDrillProblem, hasDrillBasis } from '../context/drillReset';
 import { parseAnalysisSelection } from '../context/analysisSelectionCodec';

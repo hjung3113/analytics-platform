@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CONTEXT_LABELS } from '../registry/registry';
+import { CONTEXT_LABELS } from '../context/contextLabels';
 import { objectParticle, queryMissingSentence, URL_FIELD_NAMES, userFacingEntries } from '../i18n';
 
 describe('objectParticle', () => {

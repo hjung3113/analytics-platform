@@ -33,8 +33,8 @@ const MADGE_ARGS = ['--circular', '--json', '--no-spinner', '--extensions', 'ts,
 // madge reads its options through `rc`, which takes `madge_<path>` variables: skip `import type` edges for the runtime count.
 const RUNTIME_ONLY = { madge_detectiveOptions__ts__skipTypeImports: 'true', madge_detectiveOptions__tsx__skipTypeImports: 'true' };
 
-// Ratchet, not a target: the count on main when the owner chose it (2026-12-07, #2181). Lower it in the PR that removes a cycle; raising it needs the owner.
-export const RUNTIME_CYCLE_LIMIT = 11;
+// Ratchet, not a target: the measured count (#2181). Lower it in the PR that removes a cycle; raising it needs the owner.
+export const RUNTIME_CYCLE_LIMIT = 9;
 
 export const KNIP_TYPES = ['files', 'exports', 'types', 'dependencies', 'devDependencies', 'unlisted', 'binaries', 'unresolved', 'duplicates', 'enumMembers'];
 
@@ -132,7 +132,7 @@ function selfTest() {
   check('madge: groups cycles by first-path package', cyclesByPackage([['kernel/src/a.ts', 'kernel/src/b.ts'], ['ui/src/c.tsx', 'kernel/src/d.ts'], ['kernel/x.ts', 'kernel/y.ts']]), { kernel: 2, ui: 1 });
   const text = summary({ sha: '0123456789abcdef', knip, cycles: [['ui/a.ts', 'ui/b.ts']], runtimeCycles: [] });
   check('summary: short SHA in the heading', text.split('\n')[0], '## Static report (012345678)');
-  check('summary: cycle line with per-package counts and an empty runtime list', text.includes('1 cycles (ui 1); without type-only imports 0 (—); limit 11.'), true);
+  check('summary: cycle line with per-package counts and an empty runtime list', text.includes(`1 cycles (ui 1); without type-only imports 0 (—); limit ${RUNTIME_CYCLE_LIMIT}.`), true);
   const runtimeAtLimit = Array.from({ length: RUNTIME_CYCLE_LIMIT }, (_, i) => [`kernel/a${i}.ts`, `kernel/b${i}.ts`]);
   check('summary: at the limit is not over it', summary({ knip, cycles: [], runtimeCycles: runtimeAtLimit }).includes('OVER THE LIMIT'), false);
   check('verdict: the limit passes, one above fails (exit 3)', [overRuntimeLimit(runtimeAtLimit), overRuntimeLimit([...runtimeAtLimit, ['ui/a.ts', 'ui/b.ts']])], [false, true]);
