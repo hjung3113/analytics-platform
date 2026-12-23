@@ -1,5 +1,6 @@
 import { useMovableHost } from '@ap/ui';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
 
 export type PageExtensionSurface = 'head' | 'inline' | 'flow' | 'line' | 'none';
 export type EditorState = 'closed' | 'popover' | 'retained' | 'pinned';
@@ -13,6 +14,7 @@ type Presentation = {
   surface: PageExtensionSurface;
   enabled: boolean;
   editor: EditorState;
+  /** The person opened the page head or used the contents, and has not closed them since (#4615). */
   touched: boolean;
 };
 
@@ -38,11 +40,18 @@ export function usePageExtension(surface: PageExtensionSurface, pageKey: string,
     if (overlayActive && !touched) setPresentation(current => ({ ...current, touched: true }));
   };
 
+  /** The page head opens through its own stored preference: only the person's press on it counts here, not a head that opened by itself. */
+  const recordOpen = () => setPresentation(current => ({ ...current, touched: true }));
+  // The conditions line replaces the page head in one commit: focus on a head control moves to the line's control for the same act.
+  const lineTrigger = useRef<HTMLButtonElement>(null);
+  const lineClose = useRef<HTMLButtonElement>(null);
+  const watchHead = useDetachFocusFallback(() => (lineClose.current ?? lineTrigger.current)?.focus({ preventScroll: true }));
+
   const setState = (editor: EditorState) => {
     setPresentation(current => ({ ...current, editor, touched: editor !== 'closed' && current.touched }));
   };
   return {
-    host, adopt, captureFocus, recordInteraction, ownedEvents, state, setState, overlayActive,
+    host, adopt, captureFocus, recordInteraction, recordOpen, ownedEvents, state, setState, overlayActive, watchHead, lineTrigger, lineClose,
   };
 }
 

@@ -42,7 +42,7 @@ export function PageContextHead({ menuId, notes, extension, summary, pendingChan
   const m = useMessages(COMPONENTS_MESSAGES);
   const workspace = useContext(WorkspaceQueryBarContext);
   // Adopt one body host into either surface. Changing portal targets would remount the consumer's editor on every fold/open.
-  const { adopt, captureFocus, state, setState, overlayActive } = extension;
+  const { adopt, captureFocus, state, setState, overlayActive, recordOpen, watchHead } = extension;
   const { host: bodyHost, adopt: adoptBody } = useMovableHost({ enabled: true, restoreFocus: overlayActive, onRelease: captureFocus });
   const open = state === 'popover';
   const inlineOpen = isInlineEditor(state);
@@ -91,7 +91,7 @@ export function PageContextHead({ menuId, notes, extension, summary, pendingChan
     {state === 'closed' && <div hidden ref={adoptBody} />}
     {!inlineOpen && <div aria-live="polite" className="sr-only">{liveText}</div>}
   </Popover>, parameterTarget);
-  const inline = (!parameterTarget || inlineOpen) && <div data-page-head data-collapsed={collapsed ? 'true' : 'false'} className={cn(pageInsetX(compact), 'pt-3')}
+  const inline = (!parameterTarget || inlineOpen) && <div ref={watchHead} data-page-head data-collapsed={collapsed ? 'true' : 'false'} className={cn(pageInsetX(compact), 'pt-3')}
     role={inlineOpen ? 'region' : undefined} aria-label={inlineOpen ? m('workspacePageConditions') : undefined}
     data-context-editor-pinned={inlineOpen && pinned || undefined} data-context-editor-retained={inlineOpen && !pinned || undefined}>
     {collapsed && <div data-page-head-line className="mb-1 flex items-center gap-2 rounded-md border border-border-subtle bg-surface-card px-3 py-1.5 text-xs text-text-secondary">
@@ -107,7 +107,7 @@ export function PageContextHead({ menuId, notes, extension, summary, pendingChan
       {pendingChanges && <span data-page-head-pending className="shrink-0 whitespace-nowrap font-medium text-text-primary">{t('pageFilterPendingChanges')}</span>}
       {issueCount > 0 && <span data-page-head-issues className="shrink-0 whitespace-nowrap font-medium text-text-danger-label">{t('pageIssuesCount', { count: issueCount })}</span>}
       {notes.length > 0 && <span data-page-head-notes className="shrink-0 whitespace-nowrap text-text-muted">{t('pageNotesCount', { count: notes.length })}</span>}
-      <Button ref={expandRef} type="button" variant="secondary" size="toolbar" className="shrink-0" onClick={() => toggle(false)}
+      <Button ref={expandRef} type="button" variant="secondary" size="toolbar" className="shrink-0" onClick={() => { toggle(false); recordOpen(); }}
         aria-expanded="false" aria-controls={contentId} aria-describedby={summaryId} aria-label={t('pageHeadExpand')}>
         <ChevronDown className="size-3.5" aria-hidden />{t('expandShort')}
       </Button>
