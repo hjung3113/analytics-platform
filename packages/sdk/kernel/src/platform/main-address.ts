@@ -216,7 +216,8 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     const from = seen();
     const asked = prepareWrite(from, request, raw, env);
     const { url, changes, guarded } = asked;
-    const change = { from: sideOnly ? url : location.read() ?? '', to: url, ...(changes === 'tab' && { tabChanged: true }), side: besideChange(from.stamp, asked.stamp) };
+    const beside = besideChange(from.stamp, asked.stamp);
+    const change: AddressChange = { from: sideOnly ? url : location.read() ?? '', to: url, ...(changes === 'tab' && { tabChanged: true }), side: beside && options.opens ? { ...beside, opens: true } : beside };
     if (isSameWrite(from, request, asked, change.from)) return refused(options.kind !== 'materialize');
     if (guarded && guard.shouldBlock(change)) return { kind: 'held', change, raw };
 

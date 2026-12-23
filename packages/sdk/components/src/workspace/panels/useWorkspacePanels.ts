@@ -4,7 +4,7 @@ import { formatText, useI18n, usePlatform, useQueryContext, useSavedViewPanels }
 import { COMPONENTS_MESSAGES } from '../../messages';
 import type { AnalysisPanelDraft } from '../PanelAdd';
 import type { PanelWorkspaceProps } from '../PanelWorkspace';
-import { apply, settle, type PanelEvent, type PanelNow, type PanelRefusal, type PanelSlotRules, type PanelState, type RevealOptions } from './model';
+import { apply, settle, unsavedOf, type PanelEvent, type PanelNow, type PanelRefusal, type PanelSlotRules, type PanelState, type RevealOptions } from './model';
 import { project, settingsOf, type OpenPanel, type PanelSelection, type PanelSettings } from './projection';
 
 export type PanelStatus = 'ready' | 'pending' | 'denied';
@@ -25,7 +25,7 @@ export interface WorkspacePanelsOptions<F> {
   onClosed?: (panel: OpenPanel, cleared: readonly string[]) => void;
   /** Moves focus after a panel closed in its own place. A selection this focus makes is not taken as the user's. */
   focusReturn?: () => void;
-  /** Why the panels on screen cannot be saved now, such as a settings draft that was refused. */
+  /** Why an edit of the panels was refused, such as a settings draft. While set, nothing can be saved and the edit counts as unsaved work. */
   saveBlocked?: Text;
 }
 /** `useWorkspacePanelRemove().remove`: clears the panel's place in the stored layout, then runs the callback. */
@@ -97,7 +97,7 @@ interface Held {
   /** The slot whose closing returns focus once it is gone. */
   readonly focus: string | null;
 }
-interface Live { state: Held & { panels: PanelState }; now: PanelNow; alive: boolean; returning: boolean }
+interface Live { state: Held & { panels: PanelState }; now: PanelNow; refused: boolean; alive: boolean; returning: boolean }
 
 /**
  * Holds the panels of a workspace (#4493): keeps the state `model.ts` computes, saves and opens it with the menu's views, writes the
@@ -107,15 +107,19 @@ export function useWorkspacePanels(rules: PanelSlotRules, options?: WorkspacePan
 export function useWorkspacePanels<F>(rules: PanelSlotRules, options: WorkspacePanelsOptions<F> & { useFacts: NonNullable<WorkspacePanelsOptions<F>['useFacts']> }): WorkspacePanels<F>;
 export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePanelsOptions<unknown> = {}): WorkspacePanels<unknown> {
   const { depth, hold, titles = {}, useFacts = noFacts, status: ownStatus, away, onClosed, focusReturn, saveBlocked } = options;
-  const { session, revision, global, pageParams, setPage, toast } = usePlatform();
+  const { session, revision, global, pageParams, setPage, toast, registry, route } = usePlatform();
   const { tx } = useI18n();
   const context = useQueryContext();
   // An Open puts the panels in place before its address arrives. Both updates belong to one event, so this turns false no earlier.
   const [arriving, startOpening] = useTransition();
   const [held, setHeld] = useState<Held>(() => ({ panels: null, at: '', turn: {}, focus: null }));
 
+  const menuId = route?.menu.id;
+  const uses = useMemo(() => Object.fromEntries((menuId === undefined ? [] : registry.panels(menuId)).map(({ id, queryInputs, displayInputs }) =>
+    // The first declaration of a key decides, as in the settings drawer.
+    [id, Object.fromEntries([...queryInputs.page ?? [], ...displayInputs.page ?? []].reverse().map(({ key, selection }) => [key, selection]))])), [registry, menuId]);
   const base: PanelNow = {
-    owner: JSON.stringify([session.user.id, revision, global.scopeId]), depth, query: JSON.stringify(context), arriving, ...(ownStatus && { status: ownStatus }), ...(away && { away }),
+    owner: JSON.stringify([session.user.id, revision, global.scopeId]), depth, query: JSON.stringify(context), arriving, uses, ...(ownStatus && { status: ownStatus }), ...(away && { away }),
     page: Object.fromEntries(pageKeysOf(rules).map(key => [key, pageParams(key)])),
   };
   const first = settle(rules, held.panels, base);
@@ -132,7 +136,7 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
   const { open, graph, offers, reveal, selection: selected, pins, away: awaySlots } = project(rules, panels, now);
 
   const live = useRef<Live | null>(null);
-  useLayoutEffect(() => { live.current = { state, now, alive: true, returning: live.current?.returning ?? false }; });
+  useLayoutEffect(() => { live.current = { state, now, refused: saveBlocked !== undefined, alive: true, returning: live.current?.returning ?? false }; });
   useLayoutEffect(() => () => { if (live.current) live.current.alive = false; }, []);
 
   const commit = (current: Live, next: PanelState, change?: { focus: string | null }) => {
@@ -190,7 +194,13 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
   };
 
   useSavedViewPanels({
-    value: graph,
+    // A refused edit no graph can hold still differs from the opened view. It is never stored: its reason blocks the save.
+    value: saveBlocked ? unsavedDraft(graph ?? { version: 1, instances: [] }) : graph,
+    unsaved: unsavedOf(rules, panels, now, saveBlocked !== undefined),
+    current: () => {
+      const { state: { panels: latest }, now: at, refused } = live.current ?? { state, now, refused: false };
+      return { heldBy: latest.heldBy, unsaved: unsavedOf(rules, latest, at, refused) };
+    },
     lifetime: panels.lifetime,
     // An address or a drill can list one panel more without a gesture. Nothing closes for it; the graph just cannot be saved yet.
     saveBlocked: (graph?.instances.length ?? 0) > PANEL_INSTANCES_MAX ? LIMIT_REASON : saveBlocked,
@@ -199,7 +209,7 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
       receive({ kind: 'open', outcome, viewId: viewId ?? null }, { focus: null });
       startOpening(() => {});
     },
-    onViewIdChange: viewId => receive({ kind: 'bound', viewId }),
+    onViewIdChange: (viewId, stored) => receive({ kind: 'bound', viewId, ...(stored !== undefined && { stored }) }),
   });
 
   const { focus } = state;
@@ -291,6 +301,8 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
     },
   };
 }
+
+const unsavedDraft = (graph: MenuViewPanels): MenuViewPanels & { draft: true } => ({ ...graph, draft: true });
 
 /** The page keys a declaration names. */
 function pageKeysOf({ declaration, panels }: PanelSlotRules): string[] {

@@ -3,8 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
 import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { groupId, spaceId, type GroupMember, type PlatformAdapter, type SavedViewStore, type SavedViewSupport, type UsageEvent } from '@ap/contracts';
-import { I18nProvider, PlatformProvider, createRegistry, diagnoseSavedView, useSavedViewPanels, useSavedViewSupport, useUnsavedGuard } from '@ap/kernel';
+import { groupId, spaceId, type GroupMember, type MenuViewPanels, type PlatformAdapter, type SavedViewStore, type SavedViewSupport, type UsageEvent } from '@ap/contracts';
+import { I18nProvider, PlatformProvider, createRegistry, diagnoseSavedView, useSavedViewPanels, useSavedViewSupport, useUnsavedGuard, type UnsavedPanels } from '@ap/kernel';
 import { PaneQueryDraftProvider, PaneScreenProvider, useHostPlatform, useLeaveRequest } from '@ap/kernel/host';
 import { ToastProbe, createFakeSavedViewStore as createFakeViewStore, memoryStorage, noContext, testAdapter, testSavedView as viewOf, testSession, testSpace, testViewCapabilities as ALL, useTestSavedViewTableSlots, useToastsForTest, type FakeSavedViewStore as FakeViewStore } from '@ap/kernel/testing';
 import { AppSidebar } from '../../frame/AppSidebar';
@@ -861,6 +861,37 @@ describe('a switch asks only when something would be lost (UX-1)', () => {
     await user.type(await screen.findByLabelText('뷰 이름'), '살린 뷰');
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '저장' }));
     await waitFor(() => expect(([...store.rows.values()].find(view => view.name === '살린 뷰') as { context: { roomNames?: unknown } } | undefined)?.context.roomNames).toEqual(['ETCH']));
+  });
+
+  // The panels answer for themselves (#4638): a lost view whose panels alone had changed leaves nothing behind once they are gone, and its chart asks for itself.
+  it.each([null, 'easy', 'costly'] as const)('a lost view whose panels alone had changed asks only for what they still report (%s)', async after => {
+    const user = userEvent.setup();
+    const L2 = viewOf({ ...L1, id: 'l2', name: '둘째 뷰' } as never);
+    const graph = (id: string): MenuViewPanels => ({ version: 1, instances: [{ id, source: { kind: 'declared', panel: id }, inputs: [], outputs: [] }] });
+    let change!: (unsaved: UnsavedPanels | null) => void;
+    function Panels() {
+      const [now, update] = useState<{ value: MenuViewPanels; unsaved: UnsavedPanels | null; lifetime: object }>(() => ({ value: graph('p'), unsaved: null, lifetime: {} }));
+      change = unsaved => update(last => ({ ...last, value: graph('q'), unsaved }));
+      useSavedViewPanels({ ...now, onOpen: () => update({ value: graph('p'), unsaved: null, lifetime: {} }) });
+      return null;
+    }
+    const store = createFakeViewStore([viewOf({ ...L1, panels: graph('p') } as never), L2]);
+    mount(store, `/?scopeId=MEM&${period}&roomNames=PHOTO`, <><GlobalContextBar /><Panels /></>);
+    await waitFor(() => expect(platform.scope.status).toBe('valid'));
+    await user.click(await screen.findByRole('button', { name: /^저장된 뷰:/ }));
+    await pick(user, '포토 뷰');
+    await waitFor(() => expect(selector()).toHaveAccessibleName('저장된 뷰: 포토 뷰'));
+    act(() => change('costly'));
+    await waitFor(() => expect(screen.getByText('수정됨')).toBeTruthy());
+    store.update = async () => { store.rows.delete('l1'); return { ok: false as const, reason: 'conflict' as const }; };
+    await user.click(screen.getByRole('button', { name: '저장' }));
+    await user.click(await screen.findByRole('menuitem', { name: '현재 뷰에 저장' }));
+    await waitFor(() => expect(selector()).toHaveAccessibleName('저장된 뷰: 저장하지 않은 조건'));
+    act(() => change(after));
+    await user.click(selector());
+    await user.click(await screen.findByRole('button', row('둘째 뷰')));
+    if (after) expect(await screen.findByRole('dialog', { name: '변경한 내용을 어떻게 할까요?' })).toBeTruthy();
+    else await waitFor(() => expect(selector()).toHaveAccessibleName('저장된 뷰: 둘째 뷰'));
   });
 });
 
