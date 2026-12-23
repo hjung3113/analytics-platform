@@ -48,7 +48,8 @@ afterEach(() => {
 /** The host sets the caption size on the chart's own element; the document root keeps 12px. */
 const chartCaption = (size: number) => { sheet.textContent = `:root { --text-caption: 12px } [role="img"] { --text-caption: ${size}px }`; };
 
-const UNIT = 'Elapsed time\nper completed batch';
+// Short enough to stand as the axis name, which is always one line (#4605).
+const UNIT = 'ms lot';
 
 async function mount({ rows = 4, to = rows, unit = UNIT, declared = false }: { rows?: number; to?: number; unit?: string; declared?: boolean } = {}) {
   const names = Array.from({ length: rows }, (_, n) => `R${n + 1}`);
@@ -65,7 +66,7 @@ async function mount({ rows = 4, to = rows, unit = UNIT, declared = false }: { r
 
 type Rect = { x: number; y: number; width: number; height: number };
 type Mark = { style?: { text?: string; font?: string }; parent?: Mark; getBoundingRect: () => Rect; getComputedTransform: () => number[] | null };
-/** Boxes of the drawn text: the whole chip with its padding, and each drawn line of the axis name. */
+/** Boxes of the drawn text: the whole chip with its padding, and the axis name. */
 function drawn(chart: echarts.ECharts, unit = UNIT) {
   const marks = chart.getZr().storage.getDisplayList(true) as unknown as Mark[];
   const place = (mark: Mark) => {
@@ -82,12 +83,12 @@ function drawn(chart: echarts.ECharts, unit = UNIT) {
   const label = marks.find(mark => mark.style?.text === '선택');
   return {
     chip: label && place(label.parent!),
-    name: marks.filter(mark => mark.style?.text && unit.split('\n').includes(mark.style.text)).map(placeLine),
+    name: marks.filter(mark => mark.style?.text === unit).map(placeLine),
   };
 }
-function expectClear({ chip, name }: ReturnType<typeof drawn>, lines = 2) {
+function expectClear({ chip, name }: ReturnType<typeof drawn>) {
   expect(chip, 'the label is drawn').toBeDefined();
-  expect(name).toHaveLength(lines);
+  expect(name).toHaveLength(1);
   for (const line of name) {
     const apart = chip!.x + chip!.width <= line.x || chip!.y + chip!.height <= line.y || line.y + line.height <= chip!.y;
     expect(apart, JSON.stringify({ chip, line })).toBe(true);
@@ -123,23 +124,21 @@ it('keeps the selection label clear of the axis name in a web font that arrives 
   await act(async () => { await new Promise(requestAnimationFrame); });
   const after = drawn(chart);
   expectClear(after);
-  // The arrived face is wider, so the name now starts further left and the label moved with it.
-  const left = (scene: typeof after) => Math.min(...scene.name.map(line => line.x));
-  expect(left(after)).toBeLessThan(left(before));
-  expect(after.chip!.x).toBeLessThan(before.chip!.x);
+  // The name stands before the plot (#4605), so its width takes nothing from the label.
+  expect(after.chip!.x + after.chip!.width).toBeCloseTo(before.chip!.x + before.chip!.width);
 });
 
-// The name stands on the plot's bottom edge and reaches up by its lines, past the boundary above the last row of a dense chart.
+// The name stands on the plot's bottom edge and reaches up by its line, past the boundary above the last row of a dense chart.
 it.each([
-  { name: 'a two-line name', size: 12, unit: UNIT, lines: 2 },
-  { name: 'a one-line name in a large chart-local size', size: 20, unit: 'Milliseconds', lines: 1 },
-])('keeps the selection label on the boundary above the bottom edge clear of $name', async ({ size, unit, lines }) => {
+  { name: 'a name', size: 12, unit: UNIT },
+  { name: 'a name in a large chart-local size', size: 20, unit: 'ms' },
+])('keeps the selection label on the boundary above the bottom edge clear of $name', async ({ size, unit }) => {
   chartCaption(size);
   box.height = 256;
-  expectClear(drawn(await mount({ rows: 7, to: 6, unit }), unit), lines);
+  expectClear(drawn(await mount({ rows: 7, to: 6, unit }), unit));
 });
 
-it('keeps the selection label at the plot end beside the short line of a name whose long line is lower', async () => {
+it('keeps the selection label at the plot end whatever the length of the unit', async () => {
   chartCaption(12);
   box.height = 256;
   const end = async (unit: string) => {
@@ -149,5 +148,5 @@ it('keeps the selection label at the plot end beside the short line of a name wh
   };
   const alone = await end('i');
   expect(alone, 'the label is drawn').toBeDefined();
-  expect(await end(`i\n${'X'.repeat(46)}`)).toBe(alone);
+  expect(await end(`i ${'X'.repeat(46)}`)).toBe(alone);
 });

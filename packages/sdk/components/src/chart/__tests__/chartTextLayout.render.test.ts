@@ -10,7 +10,7 @@ import type { ChartReferenceMark } from '../referenceMarks';
 import { topNData } from '../topNBar';
 import type { ChartSeries } from '../AnalysisChartFrame';
 import { itemAt } from '../../itemAt';
-import { draw, engineFor, measured, overlaps, read, rooted, installTestMeasure, within, type Box, type DrawnText, type Drawing } from './drawnText';
+import { draw, engineFor, measured, overlaps, read, rooted, installTestMeasure, widthOf, within, type Box, type DrawnText, type Drawing } from './drawnText';
 
 installTestMeasure();
 beforeEach(() => { measured.length = 0; });
@@ -19,9 +19,9 @@ const STEPS = ['Etch chamber alpha', 'Deposition unit', 'Lithography cell', 'Wet
 const names = (count: number) => Array.from({ length: count }, (_, i) => `${itemAt(STEPS, i % STEPS.length)}${i < STEPS.length ? '' : ` ${i}`}`);
 const VALUES = [98.4, 71.2, 33.9, 21.5, 12.7, 9.3, 5.1, 2.2, 0.4, 0];
 const topN = (labels: readonly string[] = names(10), values: readonly number[] = VALUES, more: { referenceMarks?: ChartReferenceMark[]; valueFormat?: (value: number) => string } = {}): EChartsCoreOption =>
-  topNData({ kind: 'topNBar', topN: labels.length, items: labels.map((label, i) => ({ id: String(i), label, value: values[i] ?? 0, colorToken: 'chart-series-1' })), ...more }, 'en', '%').option([]);
-const pareto = (labels: readonly string[]) => paretoData({ kind: 'pareto', maxItems: labels.length + 1, items: labels.map((label, i) => ({ id: String(i), label, value: labels.length - i })) }, 'en', 'ea').option([]);
-const boxPlot = (labels: readonly string[]) => boxPlotData({ kind: 'boxPlot', whisker: 'minMax', groups: labels.map((label, i) => ({ id: String(i), label, stats: { min: 1, q1: 2, median: 3, q3: 4, max: 5 + (i % 3) } })) }, 'en', 's').option([]);
+  topNData({ kind: 'topNBar', topN: labels.length, items: labels.map((label, i) => ({ id: String(i), label, value: values[i] ?? 0, colorToken: 'chart-series-1' })), ...more }, 'en', '%').option([], undefined, ['%']);
+const pareto = (labels: readonly string[]) => paretoData({ kind: 'pareto', maxItems: labels.length + 1, items: labels.map((label, i) => ({ id: String(i), label, value: labels.length - i })) }, 'en', 'ea').option([], undefined, ['ea']);
+const boxPlot = (labels: readonly string[]) => boxPlotData({ kind: 'boxPlot', whisker: 'minMax', groups: labels.map((label, i) => ({ id: String(i), label, stats: { min: 1, q1: 2, median: 3, q3: 4, max: 5 + (i % 3) } })) }, 'en', 's').option([], undefined, ['s']);
 const heatmap = (xLabels: string[], yLabels: string[], rowFloor?: number) => {
   const cells = yLabels.flatMap((y, j) => xLabels.map((x, i) => ({ x, y, value: i + j })));
   const spec: HeatmapSpec = { kind: 'heatmap', xLabels, yLabels, cells };
@@ -32,8 +32,9 @@ const frame = (categories: string[], values: readonly number[], more: Parameters
   displayed: [series(categories, values)], categories, stacked: false, extremes: undefined, activeCategory: undefined, markLines: undefined, rowPitch: undefined, ...more,
 }));
 
-/** The texts a Top N bar draws: a value is `<number> %`. */
-const valuesOf = (drawing: Drawing) => drawing.marks.filter(({ text }) => / %$/.test(text) || text === '%');
+/** The values a bar draws: bare numbers in the plot. The ticks stand outside it and the axis name is no number (#4605). */
+const valuesOf = ({ marks, plot }: Drawing) => marks.filter(({ text, box }) => /^-?\d+(\.\d+)?( %)?$/.test(text)
+  && within({ x: box.x + box.width / 2, y: box.y + box.height / 2, width: 0, height: 0 }, plot));
 /** The letters without the free part of their line: a dot is 3px high, digits about 0.7 of the font size. */
 const ink = ({ text, box }: DrawnText): Box => { const height = text === '·' ? 3 : text.includes('\n') ? box.height : box.height * 0.7; return { ...box, y: box.y + (box.height - height) / 2, height }; };
 const right = ({ x, width }: Box) => x + width;
@@ -58,7 +59,7 @@ function expectClearNames(texts: Drawing['rows'], drawing: Drawing) {
 }
 
 describe('Top N at the sizes of a small panel', () => {
-  const whole = new Set(VALUES.map(value => `${value.toFixed(1)} %`));
+  const whole = new Set(VALUES.map(value => value.toFixed(1)));
   it.each(SIZES)('writes each value whole, in its bar or past its end, at %ix%i', (width, height) => {
     const drawing = draw(topN(), width, height);
     const values = valuesOf(drawing);
@@ -82,7 +83,7 @@ describe('Top N at the sizes of a small panel', () => {
   it('moves a value off the label of a reference line', () => {
     for (const value of [40, 60, 76, 79, 81, 84, 90, 99]) {
       const drawing = draw(topN(['Etch', 'Polish'], [value, 20], { referenceMarks: [{ type: 'line', axis: 'x', value: 80, label: 'Limit of the line' }] }), 340, 120);
-      expectClearValues(drawing, valuesOf(drawing), new Set([`${value} %`, '20 %']));
+      expectClearValues(drawing, valuesOf(drawing), new Set([`${value}`, '20']));
     }
   });
   it('writes only what stands clear on 600 bars', () => {
@@ -97,8 +98,8 @@ describe('Top N at the sizes of a small panel', () => {
     }
   });
   it('writes the value of a zero and of one lone bar', () => {
-    expect(valuesOf(draw(topN(['Etch'], [0]), 340, 120)).map(({ text }) => text)).toEqual(['0 %']);
-    expect(valuesOf(draw(topN(['Etch'], [7]), 340, 120)).map(({ text }) => text)).toEqual(['7 %']);
+    expect(valuesOf(draw(topN(['Etch'], [0]), 340, 120)).map(({ text }) => text)).toEqual(['0']);
+    expect(valuesOf(draw(topN(['Etch'], [7]), 340, 120)).map(({ text }) => text)).toEqual(['7']);
   });
 });
 
@@ -192,12 +193,12 @@ describe('the selected value of a plain bar', () => {
     const values = [100, 55, 3, -2, -40, -90];
     for (const [width, height] of SIZES) {
       const drawing = draw(pick(categories, values, categories, { horizontal }), width, height);
-      const written = drawing.marks.filter(({ text }) => / s$/.test(text));
+      const written = valuesOf(drawing);
       expect(written.length).toBeGreaterThan(0);
       for (const value of written) {
         const touched = drawing.bars.filter(bar => overlaps(bar, value.box));
         expect(touched.every(bar => within(ink(value), bar)), value.text).toBe(true);
-        expect(value.box.x).toBeGreaterThanOrEqual(drawing.plot.x);
+        expect(value.box.x).toBeGreaterThanOrEqual(drawing.plot.x - 0.01);
         expect(right(value.box)).toBeLessThanOrEqual(right(drawing.plot) + 0.01);
         for (const other of [...written, ...drawing.rows, ...drawing.columns]) if (other !== value) expect(overlaps(value.box, other.box), `${value.text} on ${other.text}`).toBe(false);
       }
@@ -207,15 +208,16 @@ describe('the selected value of a plain bar', () => {
 
 describe('a panel that grows', () => {
   /** Reads the values drawn at each step of a growing size, and expects none to be lost. */
-  function sweep(option: () => EChartsCoreOption, sizes: (readonly [number, number])[], drawnOf: (drawing: Drawing) => string[]) {
+  function sweep(option: () => EChartsCoreOption, sizes: (readonly [number, number])[], drawnOf: (drawing: Drawing) => string[], mayLose: (text: string, drawing: Drawing) => boolean = () => false) {
     const chart = engineFor(...itemAt(sizes, 0));
     try {
       chart.setOption(rooted(option()));
       let before: string[] = [];
       for (const [width, height] of sizes) {
         chart.resize({ width, height });
-        const now = drawnOf(read(chart));
-        expect(before.filter(text => !now.includes(text)), `lost at ${width}x${height}`).toEqual([]);
+        const drawing = read(chart);
+        const now = drawnOf(drawing);
+        expect(before.filter(text => !now.includes(text) && !mayLose(text, drawing)), `lost at ${width}x${height}`).toEqual([]);
         before = now;
       }
       return before;
@@ -225,15 +227,23 @@ describe('a panel that grows', () => {
   const heights = Array.from({ length: 60 }, (_, i) => 90 + i * 5);
   const marks: ChartReferenceMark[] = [{ type: 'line', axis: 'x', value: 40, label: 'Limit' }, { type: 'line', axis: 'x', value: 88, label: 'Target' }];
   const texts = (drawing: Drawing) => valuesOf(drawing).map(({ text }) => text);
-  it.each([['plain', []], ['with limits', marks]] as const)('keeps each value of Top N that was written: %s', (_, referenceMarks) => {
-    const option = () => topN(names(10), VALUES, { referenceMarks: [...referenceMarks] });
-    for (const height of [170, 200, 320]) expect(sweep(option, widths.map(width => [width, height]), texts).length).toBeGreaterThan(0);
+  // The bare number a chart writes by itself, and a menu's format that is as wide as a value with its unit (#4605).
+  const withPercent = (value: number) => `${value.toFixed(1)} %`;
+  it.each([['plain', [], undefined], ['with limits', marks, undefined], ['plain, in the format of a menu', [], withPercent], ['with limits, in the format of a menu', marks, withPercent]] as const)('keeps each value of Top N that was written: %s', (_, referenceMarks, valueFormat) => {
+    const option = () => topN(names(10), VALUES, { referenceMarks: [...referenceMarks], valueFormat });
+    // The one loss §16 (15) names: in the wider panel a limit runs through the place past the bar, and the bar is too short to hold the value.
+    const crossed = (text: string, { plot, bars }: Drawing) => {
+      const bar = itemAt(bars, VALUES.indexOf(Number.parseFloat(text)));
+      const [from, width, scale] = [right(bar) + 5, widthOf(text), itemAt(bars, 0).width / itemAt(VALUES, 0)];
+      return bar.width < width + 10 && referenceMarks.some(mark => { const line = mark.type === 'line' ? plot.x + scale * Number(mark.value) : -Infinity; return line > from - 1 && line < from + width + 1; });
+    };
+    for (const height of [170, 200, 320]) expect(sweep(option, widths.map(width => [width, height]), texts, crossed).length).toBeGreaterThan(0);
     for (const width of [260, 340, 550]) expect(sweep(option, heights.map(height => [width, height]), texts).length).toBeGreaterThan(0);
   });
   it.each([true, false])('keeps each selected value that was written, horizontal=%s', horizontal => {
     const categories = names(9);
     const option = () => frame(categories, [80, 78, 70, 5, -4, -60, 33, 34, 100], { horizontal, selectedPointKeys: categories.map(x => JSON.stringify(['a', x])) });
-    const selected = (drawing: Drawing) => drawing.marks.map(({ text }) => text).filter(text => / s$/.test(text));
+    const selected = (drawing: Drawing) => valuesOf(drawing).map(({ text }) => text);
     for (const height of [150, 320]) sweep(option, widths.map(width => [width, height]), selected);
     for (const width of [340, 550]) sweep(option, heights.map(height => [width, height]), selected);
   });
@@ -286,9 +296,11 @@ describe('a low panel', () => {
 });
 
 describe('what a redraw measures', () => {
+  // The Frame decides the unit's place once and hands it to each option.
+  const UNIT_PLACES = { places: [{ unit: 's', room: 48, onAxis: true }], startGap: 8 };
   it.each([['Top N', (picked: string[]) => topNData({ kind: 'topNBar', topN: 10, items: names(10).map((label, i) => ({ id: String(i), label, value: itemAt(VALUES, i), colorToken: 'chart-series-1' as const })) }, 'en', '%').option(picked)],
     ['pareto', () => pareto(names(600))], ['box plot', () => boxPlot(names(100))], ['heatmap', () => heatmap(names(30), names(20))],
-    ['vertical bars', (picked: string[]) => frame(names(20), VALUES, { horizontal: false, highlightedValues: picked.length ? [itemAt(names(20), 3)] : [] })]] as const)('is nothing for equal inputs and for a change of emphasis: %s', (_, build) => {
+    ['vertical bars', (picked: string[]) => frame(names(20), VALUES, { horizontal: false, unitPlaces: UNIT_PLACES, highlightedValues: picked.length ? [itemAt(names(20), 3)] : [] })]] as const)('is nothing for equal inputs and for a change of emphasis: %s', (_, build) => {
     const chart = engineFor(550, 320);
     try {
       chart.setOption(rooted(build([])));
@@ -306,7 +318,7 @@ describe('what a redraw measures', () => {
       chart.setOption(rooted(topN(['Anneal', 'Probe'], [8, 2])), { replaceMerge: ['series', 'xAxis', 'yAxis'] });
       const drawing = read(chart);
       expect(drawing.rows.map(({ text }) => text)).toEqual(['Anneal', 'Probe']);
-      expect(valuesOf(drawing).map(({ text }) => text)).toEqual(['8 %', '2 %']);
+      expect(valuesOf(drawing).map(({ text }) => text)).toEqual(['8', '2']);
     } finally { chart.dispose(); }
   });
 });
@@ -376,8 +388,8 @@ describe('a label that a consumer declares', () => {
       return draw({ ...option, series: [...option.series, ...more] } as EChartsCoreOption, 340, 120).marks.map(({ text }) => text);
     };
     const note = { type: 'scatter', symbolSize: 1, data: [[85, 'Etch']], label: { show: true, position: 'inside', formatter: 'Own note' } };
-    expect(values([])).toContain('90 %');
+    expect(values([])).toContain('90');
     expect(values([note])).toContain('Own note');
-    expect(values([note])).not.toContain('90 %');
+    expect(values([note])).not.toContain('90');
   });
 });

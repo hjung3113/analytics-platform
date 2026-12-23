@@ -50,7 +50,7 @@ describe('AnalysisChart box plot', () => {
     expect(series[0]?.itemStyle?.borderColor).toBe(readColorToken('chart-series-1-stroke'));
     expect(screen.getByText(/수염: 1.5×IQR/)).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
-    expect(screen.getByRole('table')).toHaveTextContent('9 ea');
+    expect(screen.getByRole('table')).toHaveTextContent('9');
     expect(screen.getByRole('table')).toHaveTextContent('12');
   });
 });
@@ -68,7 +68,7 @@ describe('AnalysisChart Pareto', () => {
     fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
     const rows = within(screen.getByRole('table')).getAllByRole('row');
     expect(rows).toHaveLength(4);
-    expect(rows[3]).toHaveTextContent('기타30 ea100%');
+    expect(rows[3]).toHaveTextContent('기타30100');
   });
 });
 
@@ -170,7 +170,7 @@ it.each([scatter, box, pareto])('uses English summary, table and toolbar for $ki
   expect(screen.getByRole('region', { name: 'Selection summary' })).toHaveTextContent('No selection');
   expect(screen.queryByRole('button', { name: 'Details' })).toBeNull();
   const region = screen.getByRole('region', { name: 'Chart' });
-  expect(document.getElementById(region.getAttribute('aria-describedby')!)).toHaveTextContent('ea');
+  expect(document.getElementById(region.getAttribute('aria-describedby')!)).toHaveTextContent(spec.kind === 'boxPlot' ? 'Whiskers' : 'ea'); // The axis of a box plot says its unit (#4605).
 });
 
 it('normalizes scatter groups, duplicate IDs and invalid coordinates without losing null rows', async () => {
@@ -270,12 +270,12 @@ it.each([{ cap: 2.9, length: 2 }, { cap: -1, length: 2 }, { cap: NaN, length: 10
 it('formats Pareto cumulative percentages from unrounded values', async () => {
   mount({ kind: 'pareto', items: ['a', 'b', 'c'].map(id => ({ id, label: id, value: 1 })) }); await screen.findByRole('img');
   fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
-  const table = screen.getByRole('table'); expect(table).toHaveTextContent('33.3%'); expect(table).toHaveTextContent('66.7%'); expect(table).toHaveTextContent('100.0%');
+  const table = screen.getByRole('table'); expect(table).toHaveTextContent('33.3'); expect(table).toHaveTextContent('66.7'); expect(table).toHaveTextContent('100.0'); expect(table.querySelector('tbody')).not.toHaveTextContent('%');
 });
 
 it.each<ChartSpec>([{ ...scatter, points: [{ id: 'a', x: null, y: 1 }] }, { ...box, groups: [{ id: 'a', label: 'A', stats: null }] }, { ...pareto, items: [{ id: 'a', label: 'A', value: 0 }] }, { ...scatter, points: [] }, { ...box, groups: [] }, { ...pareto, items: [] }])('retains summary and table path for empty/all-unknown $kind', spec => {
   mount(spec); expect(screen.getByText('데이터 없음')).toBeVisible(); expect(screen.queryByRole('img')).toBeNull();
-  const region = screen.getByRole('region', { name: 'Chart' }); expect(document.getElementById(region.getAttribute('aria-describedby')!)).toHaveTextContent('ea');
+  const region = screen.getByRole('region', { name: 'Chart' }); expect(document.getElementById(region.getAttribute('aria-describedby')!)).toHaveTextContent(spec.kind === 'boxPlot' ? '수염' : 'ea');
   expect(region).not.toHaveTextContent('도달');
   fireEvent.click(screen.getByRole('button', { name: '표로 보기' })); expect(screen.getByRole('table')).toBeVisible();
 });

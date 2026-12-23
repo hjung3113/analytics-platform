@@ -51,24 +51,39 @@ const RENDERED = 9;
 const sameNumber = (a: number | null, b: number | null) => a === null || b === null ? a === b : Math.abs(a - b) < 1e-6;
 const sameMarks = (a: readonly Mark[], b: readonly Mark[]) => a.length === b.length
   && a.every(([series, at, value], index) => { const other = b[index]; return other && series === other[0] && at === other[1] && sameNumber(value, other[2]); });
-const sameChart = (a: Drawn, b: Drawn) => a.type === b.type && sameMarks(a.marks, b.marks) && sameMarks(a.lines ?? [], b.lines ?? []);
+/** What a picture says beside its marks: the names of its axes and its unit line, each as it is written. A place that is left out says nothing. */
+export type Said = { x?: string; y?: string; line?: string };
+/** A fact about a picture with what that picture says. Without `says` it says nothing at all. */
+export type Saying<T> = T & { says?: Said };
+const SAID = ['x', 'y', 'line'] as const;
+const sameSaid = (a: Said = {}, b: Said = {}) => SAID.every(place => a[place] === b[place]);
+const sameChart = (a: Saying<Drawn>, b: Saying<Drawn>) => a.type === b.type && sameSaid(a.says, b.says) && sameMarks(a.marks, b.marks) && sameMarks(a.lines ?? [], b.lines ?? []);
 
-type Axis = { type?: string; data?: string[]; axisLabel?: { formatter?: unknown } };
+type Axis = { type?: string; name?: string; data?: string[]; axisLabel?: { formatter?: unknown } };
 type Line = { name?: string; xAxis?: number; yAxis?: number };
 type Series = { id?: string; name?: string; type?: string; stack?: string; data?: unknown[]; markLine?: { data?: Line[] } };
-/** One drawing of the engine, with the texts of the legend beside it. */
-type Drawing = { xAxis?: Axis; yAxis?: Axis; tooltip?: unknown; series?: Series[]; legend?: string[] };
+/** One drawing of the engine, with the texts of the legend and of the unit line beside it. */
+type Drawing = { xAxis?: Axis; yAxis?: Axis; tooltip?: unknown; series?: Series[]; legend?: string[]; unitLine?: string };
 const numberOf = (item: unknown): unknown => item !== null && typeof item === 'object' && 'value' in item ? item.value : item;
+/** A name belongs to an axis of numbers. On any other axis, such as one of dates, it is read with the kind of that axis. */
+const nameOn = ({ type, name }: Axis = {}) => name && (type === 'value' ? name : `${name} [${type} axis]`);
+/** The unit stands in one of these places, so none is read as another: a unit in the wrong place, said twice or not at all is another text here. */
+const saidBy = ({ xAxis, yAxis, unitLine }: Drawing): Said => {
+  const [x, y] = [nameOn(xAxis), nameOn(yAxis)];
+  return { ...(x && { x }), ...(y && { y }), ...(unitLine && { line: unitLine }) };
+};
 /**
- * Every value of a chart, the kind of its series and its reference lines, without the helper series the chart adds for labels. A series has
- * the name its legend shows. One that no legend names has its own name in brackets.
+ * Every value of a chart, the kind of its series, its reference lines and what it says beside them, without the helper series the chart adds
+ * for labels. A series has the name its legend shows. One that no legend names has its own name in brackets.
  */
-export function drawnBy({ xAxis, yAxis, series = [], legend = [] }: Drawing): Drawn {
+export function drawnBy(drawing: Drawing): Saying<Drawn> {
+  const { xAxis, yAxis, series = [], legend = [] } = drawing;
   const [x, y, label] = [xAxis?.data, yAxis?.data, xAxis?.axisLabel?.formatter];
   const own = series.filter(item => !item.id?.startsWith('__'));
   const lines = series.flatMap(item => item.markLine?.data ?? []).map(({ name = '', xAxis: across, yAxis: up }): Mark => [name, across === undefined ? 'y' : 'x', across ?? up ?? null]);
-  return { type: [...new Set(own.map(item => item.type))].join('+'), lines, marks: own.flatMap((item, place) => (item.data ?? []).map((point, index): Mark => {
-    const name = (legend.length === own.length ? legend[place] : undefined) ?? (item.name ? `(${item.name})` : '');
+  return { type: [...new Set(own.map(item => item.type))].join('+'), lines, says: saidBy(drawing), marks: own.flatMap((item, place) => (item.data ?? []).map((point, index): Mark => {
+    const named = legend.length === own.length ? legend[place] : undefined;
+    const name = named ?? (item.name ? `(${item.name})` : '');
     const value = numberOf(point);
     if (Array.isArray(value) && x && y) return [name, `${y[Number(value[1])]} · ${x[Number(value[0])]}`, Number(value[2])];
     // A time axis has no list of labels: each point holds its own time.
@@ -160,7 +175,8 @@ export class Screen {
   live(root: Element = document.body): Drawing[] {
     return [...this.charts(root)].map(([host, option]) => {
       const legend = only('[role="group"][aria-label="범례"]', host.closest('section') ?? root);
-      return { ...option, legend: legend ? all('label,li', legend).map(read) : [] };
+      const unitLine = only('[data-chart-unit]:not([aria-hidden])', host.closest('section') ?? root);
+      return { ...option, unitLine: unitLine ? read(unitLine) : '', legend: legend ? all('label,li:not([data-chart-unit])', legend).map(read) : [] };
     });
   }
   /** Whether a chart of the panel was given something to do on a double-click. Read from the props it received, however the menu wrote them. */
@@ -197,18 +213,19 @@ export class Screen {
     const said = /([\d,]+)건 · \d/.exec(read(root))?.[1]?.replaceAll(',', '');
     if (said !== (paged ? String(rows.length) : undefined)) throw new Error(`the table says it holds ${said} rows, not ${rows.length}`);
   }
-  /** One live chart in `root` has exactly this kind and these marks. */
-  checkChart(root: HTMLElement, wanted: Drawn) {
+  /** One live chart in `root` has exactly this kind and these marks, and says exactly this on its axes and its unit line. */
+  checkChart(root: HTMLElement, wanted: Saying<Drawn>) {
     const drawn = this.live(root).map(drawnBy);
     if (!drawn.some(chart => sameChart(chart, wanted))) {
-      const say = ({ type, marks, lines = [] }: Drawn) => `${type} ${JSON.stringify(marks.slice(0, 6))} (${marks.length} marks) ${JSON.stringify(lines)}`;
+      const say = ({ type, marks, lines = [], says = {} }: Saying<Drawn>) => `${type} ${JSON.stringify(says)} ${JSON.stringify(marks.slice(0, 6))} (${marks.length} marks) ${JSON.stringify(lines)}`;
       throw new Error(`no live chart is ${say(wanted)}. Live: ${drawn.map(say).join('; ').slice(0, 1500)}`);
     }
   }
   /** Each bar of a histogram counts the values between its edges, and together they count all. A value on an edge may count on either side. */
-  private checkCounts(root: HTMLElement, { name, values }: Counts) {
+  private checkCounts(root: HTMLElement, { name, values, says = {} }: Saying<Counts>) {
     const drawing = this.live(root).find(({ series }) => series?.[0]?.id === 'histogram-bins');
     expect(drawing?.legend).toEqual([name]);
+    expect(drawing && saidBy(drawing)).toEqual(says);
     const bars = drawing?.series?.[0]?.data?.map(item => numberOf(item) as [number, number, number]) ?? [];
     const between = (low: number, high: number, slack: number) => values.filter(value => value > low - slack && value < high + slack).length;
     if (bars.reduce((total, [, , count]) => total + count, 0) !== values.length || bars.some(([low, high, count]) => count < between(low, high, -1e-9) || count > between(low, high, 1e-9))) {

@@ -8,6 +8,7 @@ import { assignNoteLevels } from '../annotationLayout';
 import { boxPlotData } from '../boxPlotOption';
 import { buildChartOption } from '../buildChartOption';
 import { CHART_MARKS } from '../chartMarks';
+import { frameUnitPlaces, unitLineText, unitTexts } from '../chartUnit';
 import { resolveRowTotals } from '../chartValueLabels';
 import { baselineInput, type BaselineOverrides } from '../__fixtures__/baselineInput';
 import { buildHeatmapOption, type HeatmapSpec } from '../heatmapOption';
@@ -61,11 +62,11 @@ const ends = (text: string, ...rows: string[]) => ({ rowLabels: { name: 'Tag', b
 const inGroups = (count: number) => ({ rowGroups: { header: 'Hall', byCategory: new Map(rowNames(count).map((row, i) => [row, { group: `G${i}` }])) } });
 
 const topN = (values: readonly number[], labels: readonly string[], more: { referenceMarks?: ChartReferenceMark[]; valueFormat?: (value: number) => string } = {}) => () =>
-  topNData({ kind: 'topNBar', topN: values.length, items: values.map((value, i) => ({ id: String(i), label: itemAt(labels, i), value, colorToken: 'chart-series-1' })), ...more }, 'en', 's').option([]);
+  topNData({ kind: 'topNBar', topN: values.length, items: values.map((value, i) => ({ id: String(i), label: itemAt(labels, i), value, colorToken: 'chart-series-1' })), ...more }, 'en', 's').option([], undefined, ['s']);
 const pareto = (values: readonly number[], referenceMarks: ChartReferenceMark[]) => () =>
-  paretoData({ kind: 'pareto', maxItems: values.length + 1, items: values.map((value, i) => ({ id: String(i), label: `Item ${i}`, value })), referenceMarks }, 'en', 'ea').option([]);
+  paretoData({ kind: 'pareto', maxItems: values.length + 1, items: values.map((value, i) => ({ id: String(i), label: `Item ${i}`, value })), referenceMarks }, 'en', 'ea').option([], undefined, ['ea']);
 const boxPlot = (unknown: number, referenceMarks: ChartReferenceMark[]) => () => boxPlotData({ kind: 'boxPlot', whisker: 'minMax', referenceMarks,
-  groups: [...Array.from({ length: unknown }, (_, i) => ({ id: `u${i}`, label: `U${i}`, stats: null })), { id: 'k', label: 'K', stats: { min: 0, q1: 20, median: 40, q3: 60, max: 100 } }] }, 'en', 's').option([]);
+  groups: [...Array.from({ length: unknown }, (_, i) => ({ id: `u${i}`, label: `U${i}`, stats: null })), { id: 'k', label: 'K', stats: { min: 0, q1: 20, median: 40, q3: 60, max: 100 } }] }, 'en', 's').option([], undefined, ['s']);
 const heatmap = (xLabels: string[], yLabels: string[], referenceMarks: ChartReferenceMark[]) => () => {
   const cells = yLabels.flatMap(y => xLabels.map(x => ({ x, y, value: 1234 })));
   const spec: HeatmapSpec = { kind: 'heatmap', xLabels, yLabels, cells, referenceMarks };
@@ -81,8 +82,8 @@ const cases: Case[] = [
   ['the stack of the review', [550, 320], frame([[100, 74, 57, 20], [25, 60, 40, 80]], { ...segments, valueFormat: lines, ...marks(line(2, 'x', limit)) }), 'NTUSR'],
   ['the same stack below zero', [550, 320], frame([[-100, -74, -57, -20], [-25, -60, -40, -80]], { ...segments, valueFormat: lines, ...marks(line(-2, 'x', limit)) }), 'NTUSR'],
   ['the same stack in groups', [550, 320], frame([[100, 74, 57, 20], [25, 60, 40, 80]], { ...segments, ...inGroups(4), valueFormat: lines, ...marks(line(2, 'x', 'Target')) }), 'NTUGSR'],
-  ['Top N of milliseconds', [340, 170], topN([0.013, 0.00715], STATIONS, marks(line(0.0051))), 'NTPR'],
-  ['Top N in a band', [340, 170], topN([90, 40, 8], ['A', 'B', 'C'], marks(line(45), band(30, 60))), 'NTPRB'],
+  ['Top N of milliseconds', [340, 170], topN([0.013, 0.00715], STATIONS, marks(line(0.0051))), 'NTUPR'],
+  ['Top N in a band', [340, 170], topN([90, 40, 8], ['A', 'B', 'C'], marks(line(45), band(30, 60))), 'NTUPRB'],
   ['a segment under a limit', [340, 170], frame([[100], [100]], { ...segments, ...marks(line(45)) }), 'NTUSR'],
   ['a selected segment under a limit', [340, 170], frame([[100], [100]], { ...segments, picked: [[0, 0]], ...marks(line(45)) }), 'NTUSIR'],
   ['segments in a band', [340, 120], frame([[50], [50]], { ...segments, ...marks(line(20), band(15, 35)) }), 'NTUSRB'],
@@ -97,11 +98,11 @@ const cases: Case[] = [
   ['a selected bar above the range', [340, 90], frame([[100], [100]], { ...plain, rowPitch: 30, picked: [[1, 0]], ranged: true }), 'NTUVQ'],
   ['a selected bar beside a declared end', [340, 110], frame([[1, 1, 100]], { ...plain, picked: [[0, 1]], ...ends('Tag', 'R0') }), 'NTUVD'],
   ['a selected bar beside an empty row', [340, 110], frame([[null, 1, 100]], { ...plain, picked: [[0, 1]], emptyCategoryLabel: 'Empty' }), 'NTUVE'],
-  ['a selected bar beside a long unit', [340, 110], frame([[100]], { ...plain, unit: 'milliseconds', picked: [[0, 0]] }), 'NTUV'],
-  ['a status beside a long unit', [340, 110], frame([[100], [100]], { ...plain, unit: 'milliseconds', flagged: [[1, 0]] }), 'NTUK'],
-  ['segments beside a long unit', [340, 110], frame([[100], [100]], { ...segments, unit: 'milliseconds' }), 'NTUS'],
-  ['a selected segment beside a unit', [340, 110], frame([[100], [100]], { ...segments, unit: 'seconds', picked: [[1, 0]] }), 'NTUSI'],
-  ['a chip beside a unit', [340, 110], frame([[1], [1]], { ...segments, unit: 'seconds', picked: [[0, 0]], ...marks(band(0, 4)) }), 'NTUSIB'],
+  ['a selected bar beside a long unit', [340, 110], frame([[100]], { ...plain, unit: 'milliseconds', picked: [[0, 0]] }), 'NTV'],
+  ['a status beside a long unit', [340, 110], frame([[100], [100]], { ...plain, unit: 'milliseconds', flagged: [[1, 0]] }), 'NTK'],
+  ['segments beside a long unit', [340, 110], frame([[100], [100]], { ...segments, unit: 'milliseconds' }), 'NTS'],
+  ['a selected segment beside a unit', [340, 110], frame([[100], [100]], { ...segments, unit: 'seconds', picked: [[1, 0]] }), 'NTSI'],
+  ['a chip beside a unit', [340, 110], frame([[1], [1]], { ...segments, unit: 'seconds', picked: [[0, 0]], ...marks(band(0, 4)) }), 'NTSIB'],
   ['a segment beside a status', [340, 170], frame([[100], [1]], { ...segments, flagged: [[1, 0]], ...marks(band(0, 750)) }), 'NTUSKB'],
   ['a selected segment beside a status', [340, 170], frame([[90], [1]], { ...segments, picked: [[0, 0]], flagged: [[1, 0]], ...marks(band(0, 470)) }), 'NTUIKB'],
   ['segments under a total on three lines', [340, 127], frame([[100, 10], [100, 1]], { ...totals, valueFormat: v => v === 11 ? '11\nsec\ntotal' : `${v}` }), 'NTUSO'],
@@ -148,24 +149,19 @@ const LOW = 'the plot is lower than two lines of text, and neither is fitted by 
 const PILE = 'three and more notes on one row are written below each other, past the plot and over the names';
 /** Pairs that still meet, each in the one chart that shows it. A pair that no longer meets there has to leave the list. */
 const EXCEPTIONS: [chart: string, pair: string, reason: string][] = [
-  ['the same stack below zero', 'R–U', FIXED],
   ['segments in a band', 'B–R', FIXED],
   ['a selected segment in a band', 'B–R', FIXED],
   ['a chip past its stack', 'A–B', FIXED],
   ['a chip past its stack', 'A–R', FIXED],
   ['a chip past its stack', 'B–R', FIXED],
-  ['a status beside a long unit', 'K–U', FIXED],
   ['totals above the range', 'O–O', LOW],
   ['a selected column under a line point', 'M–M', FIXED],
   ['the same under a note and the range', 'A–M', FIXED],
   ['the same under a note and the range', 'A–Q', FIXED],
   ['the same under a note and the range', 'M–Q', FIXED],
   ['a line point on a limit', 'M–R', FIXED],
-  ['a long limit across grouped rows', 'O–U', LOW],
-  ['a band at the edge of grouped rows', 'O–U', LOW],
   ['a pile of notes', 'A–N', PILE],
   ['totals under a limit', 'O–R', FIXED],
-  ['totals under a limit', 'R–U', FIXED],
   ['a glyph on a limit', 'A–B', FIXED],
   ['a glyph on a limit', 'A–K', FIXED],
   ['a glyph on a limit', 'A–R', FIXED],
@@ -221,6 +217,17 @@ describe('every text clears every other text on its canvas', () => {
       }
     } finally { chart.dispose(); }
   });
+  /** The rows whose unit has no room at the axis: it is on the page, once, and not on the canvas. */
+  it.each([
+    ['a selected bar beside a long unit', 'milliseconds'], ['a status beside a long unit', 'milliseconds'], ['segments beside a long unit', 'milliseconds'],
+    ['a selected segment beside a unit', 'seconds'], ['a chip beside a unit', 'seconds'],
+  ] as const)('says a unit the axis has no room for on the unit line: %s', (name, unit) => {
+    const { rowPitch, rowLabelWidth } = baselineInput({ rowPitch: undefined });
+    const { names, line } = unitTexts(frameUnitPlaces({ unit, horizontal: true, lanes: false, rowPitch, rowLabelWidth, min: 0 }).places, 'en');
+    expect([names, unitLineText(line)]).toEqual([[''], `Unit: ${unit}`]);
+    const [, size, option] = itemAt(cases.filter(each => each[0] === name), 0);
+    for (const at of [size, [1400, 900]] as const) expect(ownersOf(option(at[0]), at).filter(({ text }) => text.includes(unit))).toEqual([]);
+  });
   it('leaves nothing of a value on the bar that gets another one', () => {
     const chart = engineFor(340, 170);
     const values = [[1, 100], [1, 100]];
@@ -249,9 +256,9 @@ describe('every text clears every other text on its canvas', () => {
   });
   /** The one size at which a value goes, because something other than its room changes there. */
   const LOST: Record<string, readonly [size: string, value: string, reason: string]> = {
-    'two selected bars of one low row': ['484x90', '100 s', 'the value axis ends at 100 and no longer at 120, so the bars reach the edge of the plot'],
-    'a selected bar beside a status': ['484x90', '100 s', 'the value axis ends at 100 and no longer at 120, so the bars reach the edge of the plot'],
-    'a chip above the range': ['340x128', '1 s', 'the label of the range is drawn from here on, and not in a lower panel'],
+    'two selected bars of one low row': ['484x90', '100', 'the value axis ends at 100 and no longer at 120, so the bars reach the edge of the plot'],
+    'a selected bar beside a status': ['484x90', '100', 'the value axis ends at 100 and no longer at 120, so the bars reach the edge of the plot'],
+    'a chip above the range': ['340x128', '1', 'the label of the range is drawn from here on, and not in a lower panel'],
   };
   it.each(cases)('loses no value when the panel grows: %s', (name, size, option) => {
     const VALUES = new Set<Role>(['P', 'V', 'S', 'I', 'C']);

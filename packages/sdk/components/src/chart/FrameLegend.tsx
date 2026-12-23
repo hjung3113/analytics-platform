@@ -7,10 +7,11 @@ import { ChartLegendLabel } from './analysisChartFrameParts';
 import { linePattern } from './buildChartOption';
 import { ChartBoundsLegend } from './ChartBoundsLegend';
 import type { BoundProjection } from './chartBounds';
-import { SHARE_UNIT } from './analysisChartGeometry';
 import { CHART_MARKS, MIN_MAX_DASH, MIN_MAX_OUTLINE_WIDTH, MIN_MAX_TOKENS } from './chartMarks';
 import type { ChartStatus } from './chartStatus';
 import { ChartStatusLegend } from './ChartStatusLegend';
+import { ChartUnitLine } from './ChartUnitLine';
+import { withUnit, type UnitPart } from './chartUnit';
 import { strokeToken, token } from './EChart';
 
 function svgDasharray(pattern: ReturnType<typeof linePattern>): string | undefined {
@@ -18,16 +19,22 @@ function svgDasharray(pattern: ReturnType<typeof linePattern>): string | undefin
 }
 
 export function FrameLegend({
-  legend, chrome, compact, horizontal, percent, unitOf, visibleIds, hidden, toggleSeries, allSeries, series,
+  legend, chrome, side, compact, horizontal, unitParts, unitReserved, ownUnitOf, visibleIds, hidden, toggleSeries, allSeries, series,
   compareSeries, showPeriodGroups, currentPeriodId, previousPeriodId, bounds, statusLegend,
   plotCategoryValueMarks, showMinMax, t, m,
 }: {
   legend: boolean | undefined;
   chrome: NonNullable<AnalysisChartFrameProps['chrome']>;
+  /** The keys stand in a column beside the plot. */
+  side: boolean;
   compact: boolean;
   horizontal: boolean;
-  percent: boolean;
-  unitOf: (series: ChartSeries) => string;
+  /** The unit no axis of the picture says. */
+  unitParts: readonly UnitPart[];
+  /** The row of the unit line stays while no drawn series needs it. */
+  unitReserved: boolean;
+  /** The unit of a series that its axis does not say. */
+  ownUnitOf: (series: ChartSeries) => string;
   visibleIds: Set<string> | null;
   hidden: Set<string>;
   toggleSeries: (s: ChartSeries) => void;
@@ -50,8 +57,7 @@ export function FrameLegend({
 
   function renderLegendSeries(s: ChartSeries, previous: boolean) {
     const kind = horizontal ? 'bar' : s.kind ?? 'line';
-    const legendUnit = percent ? SHARE_UNIT : unitOf(s);
-    const legendText = legendUnit ? `${s.name} (${legendUnit})` : s.name;
+    const legendText = withUnit(s.name, ownUnitOf(s));
     const standard = chrome === 'standard';
     // eslint-disable-next-line shadcn/no-raw-colors -- CSS variable name for token(), not a class
     const stroke = token(kind === 'bar' && s.color === 'chart-remainder' ? 'border-control' : strokeToken(s.color));
@@ -62,7 +68,7 @@ export function FrameLegend({
         // eslint-disable-next-line shadcn/no-inline-styles -- swatch color is the series token resolved at runtime
         ? <span aria-hidden className={cn('inline-block size-3 border-2', standard && 'shrink-0')} style={{ backgroundColor: token(s.color), borderColor: stroke, borderRadius: CHART_MARKS.legendSwatchRadius }} />
         : <svg aria-hidden width="32" height="14" className={standard ? 'shrink-0' : undefined}><line x1="0" y1="7" x2="32" y2="7" stroke={stroke} strokeWidth="2" strokeDasharray={svgDasharray(linePattern(s, previous))} /></svg>}
-      {standard ? <ChartLegendLabel name={s.name}>{legendText}</ChartLegendLabel> : legendText}
+      {standard ? <ChartLegendLabel name={legendText} /> : legendText}
     </Item>;
   }
 
@@ -94,7 +100,10 @@ export function FrameLegend({
     </svg>
     <span>{m('chartMinMaxLegend')}</span>
   </span> : null;
-  if (chrome !== 'standard') return (legend !== false || categoryValueMarkLegend || minMaxLegend) && <div role="group" aria-label={m('chartLegend')} className={cn('px-4 pt-2', showPeriodGroups ? 'flex flex-col gap-2' : 'flex flex-wrap items-center gap-x-4 gap-y-1')}>
+  if (chrome !== 'standard' && legend === false && !categoryValueMarkLegend && !minMaxLegend) return <ChartUnitLine parts={unitParts} reserve={unitReserved} compact={compact} place="row" />;
+  const unit = <ChartUnitLine parts={unitParts} reserve={unitReserved} compact={compact} place={side && chrome === 'standard' ? 'stack' : 'wrap'} />;
+  if (chrome !== 'standard') return <div role="group" aria-label={m('chartLegend')} className={cn('px-4 pt-2', showPeriodGroups ? 'flex flex-col gap-2' : 'flex flex-wrap items-center gap-x-4 gap-y-1')}>
+      {unit}
       {legend !== false && <>
         {/* eslint-disable-next-line shadcn/no-inline-styles -- legend column count depends on the visible period groups at runtime */}
         {showPeriodGroups ? usePeriodLegendGrid ? <div data-period-legend-grid className="grid items-center gap-x-4 gap-y-2" style={{ gridTemplateColumns: `repeat(${periodLegendColumnCount + 1}, max-content)` }}>
@@ -110,7 +119,7 @@ export function FrameLegend({
       {categoryValueMarkLegend}
       {minMaxLegend}
     </div>;
-  return <>{legend !== false && <>
+  return <>{unit}{legend !== false && <>
       {showPeriodGroups ? <>
         {renderPeriodLegendGroup(currentPeriodId, t('currentPeriod'), series, false)}
         {renderPeriodLegendGroup(previousPeriodId, t('previousPeriod'), compareSeries ?? [], true)}

@@ -3,7 +3,7 @@ import type { ECharts } from 'echarts/core';
 import { ACTIVE_ROW_FONT_WEIGHT } from './chartMarks';
 import { chartTextLineHeight, getChartFontGeneration, measureChartText, type ChartTextFont } from './chartTextMeasure';
 import type { StackValue } from './barSelectionPaint';
-import { clears, firstGap, fitAxisNames, labelFitsSegment, nameGutter, nameStrip, placeValues, VALUE_DISTANCE, type ValueBar, type ValueObstacle, type WidthScan } from './chartTextFit';
+import { CANVAS_INSET, clears, firstGap, fitAxisNames, fitTitle, labelFitsSegment, nameGutter, nameStrip, placeValues, TICK_CLEARANCE, VALUE_DISTANCE, type FitTitle, type ValueBar, type ValueObstacle, type WidthScan } from './chartTextFit';
 
 /**
  * Asks `chartTextFit` inside the engine's own pass, where the drawn size, the zoom window and the layout of the bars are known. An option
@@ -44,14 +44,14 @@ export type FitValue = {
 export type FitText = 'segment' | 'status' | 'reference';
 
 type Rect = { x: number; y: number; width: number; height: number };
-type Axis = { getExtent: () => [number, number]; scale: { getExtent: () => [number, number] }; toGlobalCoord: (at: number) => number; dataToCoord: (value: number) => number; isHorizontal: () => boolean; inverse?: boolean };
+type Axis = { getExtent: () => [number, number]; scale: { getExtent: () => [number, number] }; toGlobalCoord: (at: number) => number; dataToCoord: (value: number) => number; isHorizontal: () => boolean; inverse?: boolean; position: string; grid: { getRect: () => Rect }; getViewLabels: () => { formattedLabel: string; tick: { value: number } }[] };
 type Model = { get: (path: string | string[]) => unknown; getShallow: (key: string) => unknown; getModel: (path: string) => Model };
 type GridModel = { option: Record<string, unknown>; coordinateSystem?: { update: (...args: unknown[]) => unknown } };
-type AxisModel = Model & { axis: Axis; componentIndex: number; option: { axisLabel?: Record<string, unknown> }; getCategories: () => readonly string[] | undefined; getCoordSysModel?: () => GridModel | undefined };
+type AxisModel = Model & { axis: Axis; componentIndex: number; option: { axisLabel?: Record<string, unknown>; fitTitle?: FitTitle }; getCategories: () => readonly string[] | undefined; getCoordSysModel?: () => GridModel | undefined };
 type BarItem = { label?: { fitValue?: FitValue; fitText?: FitText } };
 /** What this file reads of an element of the engine. */
 type Element = {
-  type: string; id: number; ignore?: boolean; invisible?: boolean; parent?: Element; __hostTarget?: Element; __position?: string; __clipPaths?: Element[]; transform?: number[] | null;
+  type: string; id: number; /** `name`: the name of an axis. */ anid?: string; ignore?: boolean; invisible?: boolean; parent?: Element; __hostTarget?: Element; __position?: string; __clipPaths?: Element[]; transform?: number[] | null;
   x: number; y: number; z?: number; path?: { data: ArrayLike<number>; len: () => number }; shape?: Partial<Rect> & { symbolType?: string; x1?: number; x2?: number; y1?: number; y2?: number };
   style: { fill?: unknown; stroke?: unknown; lineWidth?: number; opacity?: number; fontSize?: number; width?: number; text?: string }; extra?: { stackValue?: StackValue };
   textConfig?: { position?: unknown };
@@ -71,7 +71,7 @@ type Api = { getZr: () => object & { storage: { getDisplayList: (update: boolean
 
 type Fit = { from: number; to: number; pitch: number; canvas: number; before: number; size: number; lineHeight: number; texts: readonly string[]; /** The same places in the weight of the bold row. */ bold: readonly string[] };
 type NameMemo = { key: string; names: readonly string[]; gutter: WidthScan; strip: WidthScan; fits: Fit[]; /** The one asked for last. */ drawn?: Fit };
-type ChartMemo = { names: Map<string, NameMemo>; widthKey: string; widths: Map<string, number> };
+type ChartMemo = { names: Map<string, NameMemo>; widthKey: string; widths: Map<string, number>; /** By axis. */ titles: Map<string, { key: string; text: string; shift: number }> };
 /** Kept beside the engine: an applied option rebuilds its axis models. */
 const memos = new WeakMap<object, ChartMemo>();
 /** One pass fits an axis twice, before and after the names take their room; two sizes stay known. */
@@ -83,7 +83,7 @@ const VALUE_INK = 0.7;
 
 function memoOf(owner: object): ChartMemo {
   let memo = memos.get(owner);
-  if (!memo) memos.set(owner, memo = { names: new Map(), widthKey: '', widths: new Map() });
+  if (!memo) memos.set(owner, memo = { names: new Map(), widthKey: '', widths: new Map(), titles: new Map() });
   return memo;
 }
 const sameNames = (a: readonly string[], b: readonly string[]) => a === b || (a.length === b.length && a.every((name, i) => name === b[i]));
@@ -530,6 +530,61 @@ function placeStackValues(pieces: readonly Element[][], occupied: ValueObstacle[
   });
 }
 
+/** Where a name is written on its axis, and the px of the canvas it may use. */
+type NameRoom = { anchor: number; align: 'left' | 'center' | 'right'; low: number; high: number };
+function nameRoom(axisModel: AxisModel, halved: boolean, width: number, measure: (text: string) => number): NameRoom {
+  const { axis } = axisModel;
+  if (!axis.isHorizontal()) {
+    const { x, width: plot } = axis.grid.getRect();
+    const right = axis.position === 'right';
+    const half = halved ? width / 2 : undefined;
+    // The strip over the plot is free, so the name slides along it. The names of two axes share it.
+    const align = axisModel.getModel('nameTextStyle').getShallow('align');
+    return { anchor: right ? x + plot : x, align: align === 'left' || align === 'right' ? align : 'center', low: right && half ? half + CANVAS_INSET : 0, high: !right && half ? half - CANVAS_INSET : width };
+  }
+  const [start, end] = axis.getExtent().map(at => axis.toGlobalCoord(at)) as [number, number];
+  if (axisModel.get('nameLocation') === 'middle') return { anchor: (start + end) / 2, align: 'center', low: CANVAS_INSET, high: width - CANVAS_INSET };
+  // The numbers stand beside this name, so it only gives way to them. In a small panel the last may reach further than the first.
+  const anchor = start - Number(axisModel.get('nameGap'));
+  const numbers = axis.getViewLabels().map(({ formattedLabel, tick }) => axis.toGlobalCoord(axis.dataToCoord(tick.value)) - measure(formattedLabel) / 2);
+  return { anchor, align: 'right', low: 0, high: Math.min(anchor, ...numbers.map(from => from - TICK_CLEARANCE)) };
+}
+
+/**
+ * Keeps the name of each value axis on the canvas in the font of this draw: it slides into the free px, and what still has no room is shortened.
+ * A name is no part of the grid, so the plot stays. The widths are measured here, because the engine keeps those of the font it had before.
+ */
+function placeAxisNames(ecModel: GlobalModel, api: Api) {
+  if (typeof ecModel.eachComponent !== 'function') return;
+  const named: [string, AxisModel, FitTitle][] = [];
+  for (const type of ['xAxis', 'yAxis']) ecModel.eachComponent(type, axisModel => {
+    const { fitTitle: title } = axisModel.option;
+    if (title) named.push([`${type}${axisModel.componentIndex}`, axisModel, title]);
+  });
+  const upright = named.filter(([, { axis }]) => !axis.isHorizontal()).length;
+  for (const [place, axisModel, title] of named) {
+    let drawn: Element | undefined;
+    api.getViewOfComponentModel(axisModel)?.group.traverse?.(element => { if (element.anid === 'name') drawn = element; });
+    if (!drawn) continue;
+    const font = fontOf(axisModel.getModel('nameTextStyle'), ecModel);
+    const labelFont = fontOf(axisModel.getModel('axisLabel'), ecModel);
+    const { titles } = memoOf(api.getZr());
+    const { axis } = axisModel;
+    const { x, width: plot } = axis.grid.getRect();
+    const key = JSON.stringify([title, x, plot, api.getWidth(), upright, axis.isHorizontal() && axis.scale.getExtent(), fontKey(font), fontKey(labelFont)]);
+    let memo = titles.get(place);
+    if (memo?.key !== key) {
+      const { anchor, align, low, high } = nameRoom(axisModel, upright > 1, api.getWidth(), text => measureChartText(text, labelFont));
+      const text = fitTitle(title, high - low, font);
+      const width = measureChartText(text, font);
+      const from = anchor - (align === 'left' ? 0 : align === 'center' ? width / 2 : width);
+      titles.set(place, memo = { key, text, shift: intoRoom(from, from + width, low, high) });
+    }
+    // The engine moves the element itself when the axis moves, so the shift belongs to the text in it.
+    drawn.setStyle({ text: memo.text, x: memo.shift });
+  }
+}
+
 /**
  * Places the texts of the SDK after all else is drawn. What is taken is read once from what is painted, so whatever paints takes part and no
  * place is worked out twice. First the labels of references and the statuses that hang over the plot's edge move in, where that covers nothing
@@ -645,10 +700,13 @@ if ('registerUpdateLifecycle' in echarts && typeof echarts.registerUpdateLifecyc
   echarts.registerUpdateLifecycle('series:transition', (model, engine) => {
     if (typeof model.eachSeries !== 'function') return;
     placed.add(model);
+    placeAxisNames(model as unknown as GlobalModel, engine as unknown as Api);
     placeTexts(model as unknown as GlobalModel, engine as unknown as Api);
   });
   // While a Brush is dragged the engine draws the bars again without that step.
   echarts.registerUpdateLifecycle('afterupdate', (model, engine) => {
-    if (typeof model.eachSeries === 'function' && !placed.delete(model)) placeTexts(model as unknown as GlobalModel, engine as unknown as Api);
+    if (typeof model.eachSeries !== 'function' || placed.delete(model)) return;
+    placeAxisNames(model as unknown as GlobalModel, engine as unknown as Api);
+    placeTexts(model as unknown as GlobalModel, engine as unknown as Api);
   });
 }

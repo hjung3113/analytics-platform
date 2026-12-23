@@ -13,6 +13,7 @@ import type { FitNames, FitValue } from './chartTextLayout';
 import { insideLabelStyle, OUTSIDE_VALUE_TEXT, segmentLabelStyle } from './chartValueLabels';
 import { referenceMarkOptions, referenceValues } from './referenceMarks';
 import { axisEnds } from './valueAxis';
+import { rankedUnitAxis, rowValueAxisName, valueWithUnit, withUnit } from './chartUnit';
 import { ticksForSplit, type FittedSplit } from './valueAxisTicks';
 
 /** Top N grid margins, outside the `containLabel` axis labels. */
@@ -47,21 +48,23 @@ export function topNData(spec: TopNBarSpec, lang: Lang | boolean, unit: string):
   const legend = (spec.legend ?? []).filter(entry => {
     if (!isThemeColorToken(entry.colorToken) || !items.some(item => item.colorToken === entry.colorToken) || legendSeen.has(entry.colorToken)) return false;
     legendSeen.add(entry.colorToken); return true;
-  }).map(entry => ({ label: unit ? `${entry.label} (${unit})` : entry.label, color: entry.colorToken, symbol: 'rect' }));
+  }).map(entry => ({ label: entry.label, color: entry.colorToken, symbol: 'rect' }));
   const text = valueWriter(spec.valueFormat, chartPrecision(rows.map(row => row.value)), resolved);
-  const valueLabel = (row: typeof rows[number]) => `${text(row.value)} ${unit}`.trim();
-  const tableRow = (row: typeof rows[number]) => [row.groupLabel ?? row.label, valueLabel(row)];
-  const tableValues = writtenOnce(() => rows.map(tableRow));
+  const valueLabel = (row: typeof rows[number]) => text(row.value);
+  const tableValues = writtenOnce(() => rows.map(row => [row.groupLabel ?? row.label, valueLabel(row)]));
   const xReferences = referenceValues(spec.referenceMarks, 'x', { bandExtent: 'required' });
+  const headers = [formatText(COMPONENTS_MESSAGES.chartHeaderName, resolved), withUnit(formatText(COMPONENTS_MESSAGES.chartHeaderValue, resolved), unit)];
+  const unitAxis = writtenOnce(() => rankedUnitAxis({ unit, left: GRID.left, names: rows.map(row => row.label), min: Math.min(0, ...xReferences) }));
   return {
     rows, total: rows.reduce((n, row) => n + row.value, 0), empty: !rows.length,
-    summary: formatText(COMPONENTS_MESSAGES.chartTopNSummary, resolved, { count: rows.length, unit }),
-    headers: [formatText(COMPONENTS_MESSAGES.chartHeaderName, resolved), formatText(COMPONENTS_MESSAGES.chartHeaderValue, resolved)],
+    summary: formatText(COMPONENTS_MESSAGES.chartTopNSummary, resolved, { count: rows.length }),
+    headers,
     numericColumns: [1],
     get tableValues() { return tableValues(); },
-    csvHeaders: [formatText(COMPONENTS_MESSAGES.chartHeaderName, resolved), `${formatText(COMPONENTS_MESSAGES.chartHeaderValue, resolved)} (${unit})`], csvValues: rows.map(row => [row.groupLabel ?? row.label, row.value]),
+    csvHeaders: headers, csvValues: rows.map(row => [row.groupLabel ?? row.label, row.value]),
     legend, seriesKeys: [rows.map(row => row.key)], labels,
-    option: (active, fittedSplit) => {
+    unitAxes: () => [unitAxis()],
+    option: (active, fittedSplit, [unitName = ''] = []) => {
       const theme = chartTheme();
       const insideLabel = (fill: ThemeColorToken) => {
         const style = segmentLabelStyle(fill);
@@ -77,9 +80,9 @@ export function topNData(spec: TopNBarSpec, lang: Lang | boolean, unit: string):
         grid: { ...GRID, containLabel: true },
         tooltip: kindItemTooltip<{ dataIndex: number }>(p => {
           const row = rows[p.dataIndex];
-          return row && tableRow(row);
+          return row && [row.groupLabel ?? row.label, valueWithUnit(valueLabel(row), unit)];
         }),
-        xAxis: { type: 'value', min: 0,
+        xAxis: { type: 'value', min: 0, ...(unitName ? rowValueAxisName(unitName, unitAxis().startGap) : {}),
           ...(xReferences.length ? axisEnds(() => Math.min(0, ...xReferences), extent => Math.max(extent.max, ...xReferences)) : {}),
           axisLine: { show: false }, axisLabel: { ...theme.axisLabel, ...fittedLabel }, splitLine: theme.splitLine, ...fittedTicks },
         yAxis: { type: 'category', inverse: true, data: rows.map(row => row.label), axisLine: { ...theme.axisLine, onZero: false }, axisLabel: { ...theme.axisLabel, fitNames: { room: ROW_LABEL_WIDTH } satisfies FitNames } },
