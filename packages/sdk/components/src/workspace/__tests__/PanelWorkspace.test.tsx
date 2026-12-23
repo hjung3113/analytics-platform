@@ -185,7 +185,7 @@ const written = () => setItem.mock.calls.filter(([key]) => String(key).startsWit
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
-  // Polling under fake timers spends virtual time, so the first (cold) mount needs a wider virtual budget than the real 1000 ms.
+  // Polling under fake timers spends virtual time, so the first (cold) mount needs a wider virtual budget than the real one of `test-setup.ts`.
   configure({ asyncUtilTimeout: 10_000 });
   vi.stubGlobal('jest', { advanceTimersByTime: (ms: number) => { vi.advanceTimersByTime(ms); } });
   for (const key of Object.keys(mounts)) delete mounts[key];
@@ -198,7 +198,7 @@ beforeEach(() => {
   window.history.replaceState(null, '', PERIOD);
   observer.resize(1200, 600);
 });
-afterEach(() => { dockProps.inspectFloating = undefined; cleanup(); vi.useRealTimers(); configure({ asyncUtilTimeout: 1000 }); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
+afterEach(() => { dockProps.inspectFloating = undefined; cleanup(); vi.useRealTimers(); configure({ asyncUtilTimeout: 3000 }); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
 describe('PanelWorkspace: remount 0, query 0', () => {
   it('follows the new default on an untouched workspace without replacing retained panels', async () => {
