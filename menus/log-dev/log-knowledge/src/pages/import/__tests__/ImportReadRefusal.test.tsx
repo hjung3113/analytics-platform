@@ -194,7 +194,9 @@ describe.each(FAILURES)('job read answers %s', (_name, failure, title, retryable
     expect(writes()).toEqual([]);
     expect(screen.getByText(importMessages.someFailed.ko)).toBeTruthy();
     expect(screen.queryByText(importMessages.nothingSaved.ko)).toBeNull();
-    expect(summary() === null).toBe(dropped);
+    // The counts are the first apply's own report, so a refused read does not take them (#3930).
+    expect(summary()?.textContent).toContain('반영1');
+    expect(screen.queryByText(/마지막으로 확인한 값/)).toBeTruthy();
     expect(screen.queryByText('작업 상태: 일부 실패') === null).toBe(dropped);
     expect(screen.queryByText(importMessages.rowsMayBeApplied.ko) !== null).toBe(dropped);
     expect(button('실패 행 다시 적용') === null).toBe(dropped);

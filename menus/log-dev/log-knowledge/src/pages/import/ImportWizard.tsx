@@ -15,6 +15,7 @@ import {
   type ImportRowView, type ImportStepResult, type ImportValidateInput,
 } from '../../endpoints';
 import { isLostRead } from '../lostRead';
+import { useFocusKeeper } from '../useFocusKeeper';
 import { ImportRowsTable } from './ImportTables';
 import { clearDraft, clearStaleDraft, readDraft, writeDraft, type ImportDraftOwner, type ImportFile, type ImportRows } from './importDraft';
 import {
@@ -23,7 +24,8 @@ import {
 } from './importModel';
 
 type Spec<I, T> = ActionSpec<I, T>;
-type Plan = Extract<AllRows, { ok: true }>;
+/** `asked`: the number of the first request it was read with. A plan from another question has another number. */
+type Plan = Extract<AllRows, { ok: true }> & { asked: number };
 const STEPS: readonly StepId[] = [1, 2, 3, 4];
 const LEAVE_BLOCKED: readonly string[] = ['applying', 'completed', 'partial_failure', 'cancelled'];
 /** Job statuses where nothing has been applied yet: a saved job in one of these can be picked up again. */
@@ -36,6 +38,11 @@ const APPLY_AGAIN_FROM: readonly string[] = [...APPLY_FROM_PLAN, 'applying', 'pa
 /** The counts that add up to the rows an apply is done with. */
 const APPLIED_COUNTS = ['applied', 'unchanged', 'skipped', 'excluded', 'unresolved', 'conflict', 'failed'] as const;
 const EMPTY_ROWS: ImportRows = [];
+/** `afterApply`: apply calls were sent, so more rows may be applied than `last` says. */
+const lastConfirmed = (last: ObservedApply | null, afterApply = false): ApplySnapshot => {
+  if (last) return { kind: 'last_confirmed', ...last };
+  return afterApply ? { kind: 'unconfirmed', afterApply } : { kind: 'unconfirmed' };
+};
 
 function Notice({ tone, title, children, action }: { tone: 'amber' | 'red' | 'blue' | 'emerald'; title: string; children: ReactNode; action?: ReactNode }) {
   return <Callout tone={tone} icon={tone === 'blue' ? <Info className="size-4" aria-hidden /> : undefined} title={title} action={action}>{children}</Callout>;
@@ -111,7 +118,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
   const [readFailure, setReadFailure] = useState<{ jobId: string; response: ApiResponse<ImportDetail> } | null>(null);
   const [error, setError] = useState<{ text: Text; busy?: boolean } | null>(null);
   const [working, setWorking] = useState<Text | null>(null);
-  const [leaving, setLeaving] = useState<{ error?: Text } | null>(null);
+  const [leaving, setLeaving] = useState<{ error?: Text; canceling?: boolean } | null>(null);
   const [phase, setPhase] = useState<'ready' | 'running' | 'stopped' | 'finished'>('ready');
   const [progress, setProgress] = useState<ApplyProgress | null>(null);
   const [end, setEnd] = useState<ApplyEnd | null>(null);
@@ -129,9 +136,11 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
   const footerRef = useRef<HTMLElement>(null);
   /** The job whose answers count; an answer for any other job is only handed back to its caller. */
   const activeJob = useRef<string | null>(saved?.jobId ?? null);
-  /** Send order of the job reads: the last one sent, the newest one that answered, and the newest one that was lost. */
-  const order = useRef({ sent: 0, answered: 0, lost: 0 });
-  /** What the calls of the current apply reported themselves. */
+  /** Job reads are numbered as they are sent. `mark`: the number of the question the job data on the screen comes from, or was withdrawn by. */
+  const order = useRef({ sent: 0, mark: 0 });
+  /** The Leave under way; a second press finds it, and «계속하기» clears it, which stops the Leave. */
+  const leave = useRef<{ canceling: boolean } | null>(null);
+  /** What this job's apply calls last reported themselves. */
   const receipt = useRef<ObservedApply | null>(null);
   /** The wizard's control that has the focus, and the self-managed part it is in. */
   const focused = useRef<{ control: Element; own: Element | null } | null>(null);
@@ -200,45 +209,48 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
   const withdraw = useCallback((jobId: string, response: ApiResponse<ImportDetail>) => {
     setReadFailure({ jobId, response });
     setPlan(null);
-    setSnapshot(receipt.current ? { kind: 'last_confirmed', ...receipt.current } : { kind: 'unconfirmed' });
+    setSnapshot(lastConfirmed(receipt.current));
     setResume(current => ({ jobId, ...(current?.failed ? { failed: true } : {}) }));
   }, []);
 
-  /**
-   * The one way to read a job. A lost answer for the active job withdraws the plan, whoever asked. A rows table or an export asks for
-   * itself (`own` false): its answer does not count once it was cancelled or a later question was answered.
-   */
-  const ask = useCallback(async (params: ImportDetailParams, { signal, own = true }: { signal?: AbortSignal; own?: boolean } = {}): Promise<ApiResponse<ImportDetail>> => {
-    const sent = ++order.current.sent;
-    const response = await fetchDetail(params, signal);
-    if (params.jobId !== activeJob.current || (!own && (signal?.aborted || sent < order.current.answered))) return response;
-    if (isAnswered(response.outcome)) order.current.answered = Math.max(order.current.answered, sent);
-    if (isLostRead(response)) { order.current.lost = sent; withdraw(params.jobId, response); }
-    return response;
-  }, [fetchDetail, withdraw]);
-  const askForRows = useCallback((params: ImportDetailParams, signal?: AbortSignal) => ask(params, { signal, own: false }), [ask]);
+  /** Whether the answer to question `asked` about this job may still change the screen: nothing there comes from a later question. */
+  const newer = useCallback((jobId: string, asked: number) => jobId === activeJob.current && asked > order.current.mark, []);
 
-  /** Reads the whole job. A failed read keeps its answer to show. */
-  const read = useCallback(async (jobId: string): Promise<Plan | { ok: false; lost: boolean }> => {
-    const first = order.current.sent + 1;
+  /**
+   * The one way to read a job. A lost answer that counts withdraws the plan, whoever asked. Any other answer moves nothing here: the caller
+   * decides with `used`, and a rows table or an export keeps its page to itself.
+   */
+  const ask = useCallback(async (params: ImportDetailParams, signal?: AbortSignal): Promise<{ response: ApiResponse<ImportDetail>; used: boolean }> => {
+    const asked = ++order.current.sent;
+    const response = await fetchDetail(params, signal);
+    const used = newer(params.jobId, asked);
+    if (used && isLostRead(response)) { order.current.mark = asked; withdraw(params.jobId, response); }
+    return { response, used };
+  }, [newer, fetchDetail, withdraw]);
+  const askForRows = useCallback(async (params: ImportDetailParams, signal?: AbortSignal) => (await ask(params, signal)).response, [ask]);
+
+  /** Reads the whole job. Its age is that of its first request. A failed read keeps its answer to show. */
+  const read = useCallback(async (jobId: string): Promise<Plan | { ok: false }> => {
+    const asked = order.current.sent + 1;
     const answers: ApiResponse<ImportDetail>[] = [];
     const all = await fetchAllRows(async page => {
-      const answer = await ask({ jobId, ...page, sorting: [{ id: 'rowNo', desc: false }] });
-      answers.push(answer);
-      return answer;
+      const { response } = await ask({ jobId, ...page, sorting: [{ id: 'rowNo', desc: false }] });
+      answers.push(response);
+      return response;
     });
-    if (jobId !== activeJob.current) return { ok: false, lost: true };
-    if (all.ok) {
-      // A question sent after this one was refused: these rows are from before that.
-      if (order.current.lost > first) return { ok: false, lost: true };
-      setReadFailure(null); setResume(null); setPlan(all);
-      return all;
+    if (!newer(jobId, asked)) return { ok: false };
+    if (!all.ok) {
+      const last = answers.at(-1);
+      if (last) { setReadFailure({ jobId, response: last }); setResume(current => current && { ...current, saved: false }); }
+      return { ok: false };
     }
-    const last = answers.at(-1) ?? null;
-    const lost = isLostRead(last);
-    if (last && !lost) { setReadFailure({ jobId, response: last }); setResume(current => current && { ...current, saved: false }); }
-    return { ok: false, lost };
-  }, [ask]);
+    const next: Plan = { ...all, asked };
+    const observed = observedFromDetail(next.detail);
+    order.current.mark = asked;
+    setReadFailure(null); setResume(null); setPlan(next);
+    setSnapshot(observed ? { kind: 'current', ...observed } : lastConfirmed(receipt.current));
+    return next;
+  }, [ask, newer]);
 
   /** Lets go of the job; the input stays. */
   function dropJob() {
@@ -257,8 +269,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
     }
     const next = await read(current.detail.job.id);
     if (!next.ok) return false;
-    receipt.current = null;
-    setError(null); setEnd(null); setPhase('ready'); setStep(next.detail.job.status === 'validated' ? 4 : 2); setRevision(n => n + 1);
+    setError(null); setEnd(null); setPhase('ready'); setStep(next.detail.job.status === 'validated' ? 4 : 2);
     return true;
   }, [read, validate]);
 
@@ -321,24 +332,20 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
     if (!plan || running.current) return;
     running.current = true;
     const reviewed = plan.detail.job;
-    const before = { phase, end, progress, snapshot, receipt: receipt.current };
-    const restore = () => {
-      receipt.current = before.receipt;
-      setEnd(before.end); setProgress(before.progress); setSnapshot(before.snapshot); setPhase(before.phase);
-    };
-    let preflightDone = false;
-    let preflight: { sent: number; observed: ObservedApply | null } = { sent: 0, observed: null };
-    // The counts to show when no later read gives any: the apply's own, else those of the read before it unless they were withdrawn since.
-    const confirmed = (): ObservedApply | null => receipt.current ?? (order.current.lost <= preflight.sent ? preflight.observed : null);
-    receipt.current = null;
+    const before = { phase, end, progress };
+    /** What this apply's own calls reported, and the counts of the read before it with that read's number. */
+    let reported: ObservedApply | null = null;
+    let preflight: { mark: number; observed: ObservedApply | null } | null = null;
+    // The counts to show when no later read gives any. Those of the read before the apply hold only while nothing replaced or withdrew them.
+    const confirmed = (): ObservedApply | null => reported ?? (preflight?.mark === order.current.mark ? preflight.observed : null) ?? receipt.current;
     setError(null); setReadFailure(null); setEnd(null); setPhase('running'); setProgress(null);
+    const restore = () => { setEnd(before.end); setProgress(before.progress); setPhase(before.phase); };
     try {
       const fresh = await read(reviewed.id);
       if (!mounted.current) return;
       if (!fresh.ok) {
-        // Never fall back to the first Apply or "nothing saved" after rows were applied: the earlier outcome stays.
-        // A lost read has already dropped the counts and the status.
-        if (fresh.lost) { setEnd(before.end); setPhase(before.phase); } else restore();
+        // Never fall back to the first Apply or "nothing saved" after rows were applied: the earlier outcome stays, without the plan if it was lost.
+        restore();
         return;
       }
       const { status: freshStatus, planVersion } = fresh.detail.job;
@@ -347,46 +354,47 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
         if (place(fresh) === 'placed') setError({ text: importMessages.jobChanged });
         return;
       }
-      preflightDone = true;
-      preflight = { sent: order.current.sent, observed: observedFromDetail(fresh.detail) };
+      preflight = { mark: fresh.asked, observed: observedFromDetail(fresh.detail) };
       const outcome = await runApplyLoop({
         step: expectedPlanVersion => apply.run({ jobId: reviewed.id, expectedPlanVersion }) as Promise<ActionResult<ImportApplyResult>>,
         planVersion,
         onProgress: next => {
-          receipt.current = { counts: next.counts, status: next.status };
+          reported = { counts: next.counts, status: next.status };
+          receipt.current = reported;
           if (mounted.current) setProgress(next);
         },
         shouldStop: () => !mounted.current,
       });
       if (!mounted.current) return;
-      const after = await ask({ jobId: reviewed.id, page: 0, pageSize: 1 });
+      const { response: after, used } = await ask({ jobId: reviewed.id, page: 0, pageSize: 1 });
       if (!mounted.current) return;
-      const state = isAnswered(after.outcome) ? after.data : null;
-      if (!state && !isLostRead(after)) setReadFailure({ jobId: reviewed.id, response: after });
-      const last = confirmed();
-      if (isLostRead(after)) setSnapshot(last ? { kind: 'last_confirmed', ...last } : { kind: 'unconfirmed', afterApply: true });
-      else setSnapshot(resolveApplySnapshot(after, outcome, last));
+      const readable = used && !isLostRead(after);
+      const state = readable && isAnswered(after.outcome) ? after.data : null;
+      if (readable && !state) setReadFailure({ jobId: reviewed.id, response: after });
+      setSnapshot(readable ? resolveApplySnapshot(after, outcome, confirmed()) : lastConfirmed(confirmed(), true));
       // Only a job that cannot change any more ends the wizard; a loop that merely stopped keeps its recovery and its cancellation.
       const status = state?.job.status ?? null;
       const terminal = outcome.kind === 'done' || outcome.kind === 'forbidden' || outcome.kind === 'not_found' || (status !== null && TERMINAL.includes(status));
-      setEnd(outcome); setPhase(terminal ? 'finished' : 'stopped'); setRevision(n => n + 1);
+      setEnd(outcome); setPhase(terminal ? 'finished' : 'stopped');
     } catch {
       // The SDK rejects with AbortError when the screen goes away or the session changes; only a still-mounted wizard needs an end state.
       if (!mounted.current) return;
-      if (!preflightDone) { restore(); return; }
-      const last = confirmed();
-      setSnapshot(last ? { kind: 'last_confirmed', ...last } : { kind: 'unconfirmed', afterApply: true });
+      if (!preflight) { restore(); return; }
+      setSnapshot(lastConfirmed(confirmed(), true));
       setEnd({ kind: 'failed' });
       setPhase('stopped');
     } finally { running.current = false; }
   };
 
   /** Cancels the staged job with the version read just now; preserves typed refusal outcomes. */
-  async function cancelJob(): Promise<CancelOutcome> {
-    return activeJobId === null ? 'ok' : cancelJobById(activeJobId);
+  async function cancelJob(proceed?: () => boolean): Promise<CancelOutcome> {
+    return activeJobId === null ? 'ok' : cancelJobById(activeJobId, proceed);
   }
-  async function cancelJobById(jobId: string): Promise<CancelOutcome> {
-    const latest = await ask({ jobId, page: 0, pageSize: 1 });
+  /** `proceed` is asked right before the cancel is sent; false sends none. */
+  async function cancelJobById(jobId: string, proceed = () => true): Promise<CancelOutcome> {
+    const { response: latest, used } = await ask({ jobId, page: 0, pageSize: 1 });
+    // Something newer is known about the job than this answer: nothing is sent on it.
+    if (!used || !proceed()) return 'failed';
     if (latest.outcome === 'forbidden') return 'forbidden';
     if (latest.outcome === 'error' && latest.message === 'not_found') return 'not_found';
     if (latest.outcome !== 'ok' || !latest.data) return 'failed';
@@ -428,15 +436,13 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
     if (status === 'applying') {
       // Rows may be applied already and the server accepts further apply calls: keep the job and offer 다시 적용 (or an informed exit).
       setEnd(end && end.kind !== 'done' ? end : { kind: 'failed' });
-      setSnapshot(observed ? { kind: 'current', ...observed } : { kind: 'unconfirmed' });
-      setPhase('stopped'); setStep(4); setRevision(n => n + 1);
+      setPhase('stopped'); setStep(4);
       return 'placed';
     }
     if (phase !== 'ready' && observed && (status === 'completed' || status === 'partial_failure')) {
       // This wizard applied the job: its result is what the person was looking at.
       setEnd({ kind: 'done', status, planVersion: loaded.detail.job.planVersion, counts: observed.counts });
-      setSnapshot({ kind: 'current', ...observed });
-      setPhase('finished'); setRevision(n => n + 1);
+      setPhase('finished');
       return status === 'completed' ? 'result' : 'placed';
     }
     setEnd(null); setPhase('ready');
@@ -444,8 +450,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
       dropJob(); setStep(1); setError({ text: importMessages.cannotResume });
       return 'ended';
     }
-    receipt.current = null;
-    setStep(status === 'validated' ? 4 : 2); setRevision(n => n + 1);
+    setStep(status === 'validated' ? 4 : 2);
     return 'placed';
   }
 
@@ -483,10 +488,30 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
     if (!hasDraft) { onExit(false); return; }
     setLeaving({});
   };
-  const confirmExit = async (force = false) => {
-    if (!force && (await cancelJob()) !== 'ok') { setLeaving({ error: importMessages.cancelExitFailed }); return; }
-    clearDraft(owner);
-    onExit(false);
+  /** «계속하기» or Escape: stops a Leave whose cancel was not sent yet. */
+  const keepGoing = () => {
+    if (leave.current?.canceling) return;
+    leave.current = null;
+    setLeaving(null);
+  };
+  /** Leave is off while the cancel runs; it gets the focus back when the cancel failed. */
+  const leaveFocus = useFocusKeeper(() => null);
+  const exit = () => { leave.current = null; clearDraft(owner); onExit(false); };
+  const confirmExit = async () => {
+    if (leave.current) return;
+    const own = { canceling: false };
+    const active = () => mounted.current && leave.current === own;
+    leave.current = own;
+    try {
+      const cancelled = await cancelJob(() => {
+        if (!active()) return false;
+        own.canceling = true;
+        setLeaving({ canceling: true });
+        return true;
+      });
+      if (!active()) return;
+      if (cancelled === 'ok') exit(); else setLeaving({ error: importMessages.cancelExitFailed });
+    } finally { if (leave.current === own) leave.current = null; }
   };
 
   const ended = finished || phase === 'stopped';
@@ -544,7 +569,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
       <Notice tone="blue" title={tx(importMessages.nothingSaved)}><span id={`${uid}-check`}>{tx(unchecked ? importMessages.checkBeforeNext : importMessages.checkOnly)}</span></Notice>
       <Counts items={[[tx(importMessages.new), counts.new, 'success'], [tx(importMessages.updated), counts.update, 'info'], [tx(importMessages.unchanged), counts.unchanged, 'neutral'], [tx(importMessages.reviewNeeded), counts.conflict, 'warning'], [tx(importMessages.error), counts.error, 'danger']]} />
       {(parents.vendors > 0 || parents.processes > 0) && <p className="text-sm text-text-secondary">{tx(importMessages.makersToCreate(parents.vendors))} · {tx(importMessages.processesToCreate(parents.processes))}</p>}
-      <div className="contents" data-own-focus><ImportRowsTable key={`plan:${revision}`} mode="plan" title={tx(importMessages.planRows)} jobId={job.id} mapping={job.mapping} fetchDetail={askForRows} /></div>
+      <div key={plan.asked} className="contents" data-own-focus><ImportRowsTable mode="plan" title={tx(importMessages.planRows)} jobId={job.id} mapping={job.mapping} fetchDetail={askForRows} /></div>
     </div>;
   } else if (step === 3 && job) {
     body = <div className="grid gap-3">
@@ -611,7 +636,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
       {snapshot.kind === 'unconfirmed' && <p className="t-caption text-text-muted">{tx(importMessages.countsUnconfirmed)}</p>}
       {snapshot.kind !== 'unconfirmed' && resultCounts(snapshot.counts)}
       {snapshot.kind === 'current' && <p className="t-caption text-text-muted">{tx(importMessages.jobStatus)} {tx(JOB_STATUS_COPY[snapshot.status])}</p>}
-      {job && <div className="contents" data-own-focus><ImportRowsTable key={`result:${revision}`} mode="result" title={tx(importMessages.resultRows)} jobId={job.id} mapping={job.mapping} fetchDetail={askForRows} /></div>}
+      {job && plan && <div key={plan.asked} className="contents" data-own-focus><ImportRowsTable mode="result" title={tx(importMessages.resultRows)} jobId={job.id} mapping={job.mapping} fetchDetail={askForRows} /></div>}
     </div>;
   } else body = readFailure ? null : <p className="text-sm text-text-muted">{t('loading')}</p>;
 
@@ -659,17 +684,17 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
       {body}
     </section>
     {footer}
-    <AlertDialog open={leaving !== null} onOpenChange={open => { if (!open) setLeaving(null); }}>
-      <AlertDialogContent>
+    <AlertDialog open={leaving !== null} onOpenChange={open => { if (!open) keepGoing(); }}>
+      <AlertDialogContent {...leaveFocus}>
         <AlertDialogHeader>
           <AlertDialogTitle>{tx(importMessages.leaveTitle)}</AlertDialogTitle>
           <AlertDialogDescription>{mayHaveApplied ? tx(importMessages.leavePartial) : tx(importMessages.leaveBeforeApply)}</AlertDialogDescription>
           {leaving?.error && <p role="alert" className="text-sm text-text-danger-label">{tx(leaving.error)}</p>}
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel onClick={() => setLeaving(null)}>{tx(importMessages.keepGoing)}</AlertDialogCancel>
-          {leaving?.error && <Button type="button" variant="secondary" onClick={() => { void confirmExit(true); }}>{tx(importMessages.leaveAnyway)}</Button>}
-          <AlertDialogAction onClick={event => { event.preventDefault(); void confirmExit(); }}>{tx(importMessages.leave)}</AlertDialogAction>
+          <AlertDialogCancel disabled={leaving?.canceling}>{tx(importMessages.keepGoing)}</AlertDialogCancel>
+          {leaving?.error && <Button type="button" variant="secondary" onClick={exit}>{tx(importMessages.leaveAnyway)}</Button>}
+          <AlertDialogAction disabled={leaving?.canceling} onClick={event => { event.preventDefault(); void confirmExit(); }}>{tx(importMessages.leave)}</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
