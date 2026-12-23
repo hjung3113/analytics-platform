@@ -35,7 +35,7 @@ export function DelayedWorkspacePage({ delayMs }: { delayMs: number }) {
   return <PlatformPage layout="fill">{ready ? <Workspace /> : <div role="status">loading</div>}</PlatformPage>;
 }
 
-export function mountHwTime(page: ReactNode, { defaultExpanded = false, accessRequest, scopes, tools = false, scopeCheck }: { scopeCheck?: Promise<void>; defaultExpanded?: boolean; accessRequest?: AccessRequestSlot; scopes?: readonly ScopeOption[]; tools?: boolean } = {}) {
+export function mountHwTime(page: ReactNode, { defaultExpanded = false, accessRequest, scopes, tools = false, scopeCheck, storedFold = true, period = true }: { scopeCheck?: Promise<void>; storedFold?: boolean; period?: boolean; defaultExpanded?: boolean; accessRequest?: AccessRequestSlot; scopes?: readonly ScopeOption[]; tools?: boolean } = {}) {
   const registry = createRegistry({
     spaces: [testSpace({ homeMenuId: 'hw-time' })],
     groups: [{ id: groupId('hwTime'), space: spaceId('mars'), label: { ko: '동작시간분석', en: 'HW Time' }, icon: House }],
@@ -61,8 +61,8 @@ export function mountHwTime(page: ReactNode, { defaultExpanded = false, accessRe
     url.searchParams.delete('to');
     window.history.replaceState(null, '', url);
   } else {
-    window.history.replaceState(null, '', RETURN_URL);
-    localStorage.setItem('platform:query-bar-collapsed:v1:u1:hw-time', 'true');
+    window.history.replaceState(null, '', period ? RETURN_URL : RETURN_URL.replace(/&from=[^&]*&to=[^&]*/, ''));
+    if (storedFold) localStorage.setItem('platform:query-bar-collapsed:v1:u1:hw-time', 'true');
   }
   const session = accessRequest
     ? { ...testSession(['platform:view'], { scopes: [{ id: 'MEM', label: 'MEM', grantedRooms: 2, totalRooms: 3 }] }), requestableScopes: [] }

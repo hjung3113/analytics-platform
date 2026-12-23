@@ -33,8 +33,7 @@ const onPointerDown = (event: PointerEvent) => { if (event.button === 0) start(e
 const onPointer = (event: PointerEvent) => { if ((event.buttons & 1) === 0) release(event.pointerId); };
 const onPointerCancel = (event: PointerEvent) => { end([event.pointerId]); };
 const onKeyDown = (event: KeyboardEvent) => { if (isSpace(event) && !event.repeat) start(SPACE); };
-// macOS sends no `keyup` for a key released while Command is down, so releasing Command ends the press too.
-const onKeyUp = (event: KeyboardEvent) => { if (isSpace(event) || event.key === 'Meta') release(SPACE); };
+const onKeyUp = (event: KeyboardEvent) => { if (isSpace(event)) release(SPACE); };
 const abandon = () => end(presses.keys());
 const onVisibility = () => { if (document.hidden) abandon(); };
 
@@ -79,7 +78,8 @@ function subscribe(read: () => void) {
  * The value to lay controls out with: `value` at once, except while a press that started before the change is still down. A browser sends
  * no click when the pressed control is detached or moves away before the release, so the old value stays until the click is out (#4611).
  * Pass only what moves controls; draw text, status and handlers from current state. A press costs no render. Every caller changes in one
- * commit, because they share one record of presses. `arriving`: the value can still change by itself; presses are watched only then.
+ * commit, because they share one record of presses. A Space whose release was missed ends with window `blur` (Command with Space leaves the
+ * window on macOS), a hidden document, a context menu, or the next Space press and release. `arriving`: the value can still change by itself; presses are watched only then.
  */
 export function useAfterPress<T extends boolean | number>(value: T, arriving: boolean): T {
   const laidOut = useRef(value);

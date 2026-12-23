@@ -96,6 +96,8 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const overflow = useRef<HTMLButtonElement>(null);
   const nextTool = useRef<QueryBarTool | null>(null);
   const [tool, setTool] = useState<QueryBarTool | null>(null);
+  const [toolOpening, setToolOpening] = useState(false);
+  const pickTool = (picked: QueryBarTool) => { nextTool.current = picked; setToolOpening(true); };
   const [viewAvailable, setViewAvailable] = useState(false);
   const closeTool = useCallback(() => setTool(null), []);
   const focusOnOpen = useRef<'first' | 'period' | null>(null);
@@ -125,15 +127,20 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const interactedOutside = useRef(false);
   const pinTrigger = useRef<HTMLButtonElement>(null);
   const actionsRow = useRef<HTMLDivElement>(null);
+  // Whose choice the fold is: the person's acts at once. The bar's own waits for a press to end, and does not take away a tool opened from the folded menu.
+  const [chosen, setChosen] = useState(false);
+  const setChoice = (open: boolean) => { setChosen(true); collapsePreference.choose(!open); };
+  const decide = (open: boolean) => { setChosen(false); collapsePreference.choose(!open); };
   const [seenApply, setSeenApply] = useState(query.appliedRevision);
   if (query.appliedRevision !== seenApply) {
     setSeenApply(query.appliedRevision);
-    if (query.appliedRevision !== undefined && !(workspace && pinned)) collapsePreference.choose(true);
+    if (query.appliedRevision !== undefined && !(workspace && pinned)) decide(false);
   }
   const choice = collapsePreference.choice === null ? null : !collapsePreference.choice;
-  const setChoice = (open: boolean) => collapsePreference.choose(!open);
   // Until the decision is taken an address with an applied period is drawn collapsed already, so the common deep link has no open-then-fold flash.
-  const expanded = choice ?? !(global.from !== null && global.to !== null);
+  const wanted = choice ?? !(global.from !== null && global.to !== null);
+  const settledFold = useAfterPress(wanted, choice === null || isApplying);
+  const expanded = chosen ? wanted : settledFold && (pinned || (tool === null && !toolOpening));
   if (workspace !== previousWorkspace) {
     setPreviousWorkspace(workspace);
     // Keep an editor in use inline without adding a layer above its child overlays or folding its tools.
@@ -162,7 +169,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const settled = !pendingDefault && metricInit.phase === 'skip' && (queryPolicy.ready || scopeSettled);
   if (choice === null && !pendingDefault && (dirty.length > 0 || settled)) {
     const applied = settled && queryPolicy.ready && global.from !== null && global.to !== null && canApply && missing.length === 0 && dirty.length === 0 && !applying && !queryPolicy.idle;
-    setChoice(!applied);
+    decide(!applied);
   }
   const [editError, setEditError] = useState<string | null>(null);
   const conditionPreset = useConditionPreset();
@@ -401,12 +408,13 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
         if (nextTool.current === null) return;
         event.preventDefault();
         setTool(nextTool.current);
+        setToolOpening(false);
         nextTool.current = null;
       }}>
         <DropdownMenuItem disabled={pendingDefault} onSelect={revertDraft}>{m('queryRevertDraft')}</DropdownMenuItem>
         <DropdownMenuItem disabled={pendingDefault} onSelect={resetDraft}>{t('resetContext')}</DropdownMenuItem>
-        {overflowTools && builtInHistory && queryHistoryStore && <DropdownMenuItem disabled={pendingDefault} onSelect={() => { nextTool.current = 'history'; }}>{m('historyButton')}</DropdownMenuItem>}
-        {overflowTools && builtInView && viewAvailable && <DropdownMenuItem disabled={pendingDefault} onSelect={() => { nextTool.current = 'view'; }}>{m('queryViewSelect')}</DropdownMenuItem>}
+        {overflowTools && builtInHistory && queryHistoryStore && <DropdownMenuItem disabled={pendingDefault} onSelect={() => pickTool('history')}>{m('historyButton')}</DropdownMenuItem>}
+        {overflowTools && builtInView && viewAvailable && <DropdownMenuItem disabled={pendingDefault} onSelect={() => pickTool('view')}>{m('queryViewSelect')}</DropdownMenuItem>}
         <DropdownMenuItem disabled={busy} aria-description={shareDescription} onSelect={copy}>{shareLabel}</DropdownMenuItem>
         {addressItem}
       </DropdownMenuContent>
