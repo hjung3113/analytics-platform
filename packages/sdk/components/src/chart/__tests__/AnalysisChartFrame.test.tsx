@@ -291,7 +291,7 @@ describe('chart stroke aliases (#203)', () => {
       expect(plottedSeries.find(item => item.id === 'line')?.itemStyle?.color).toBe('rgb(59,156,255)');
       expect(plottedSeries.find(item => item.id === 'bar')?.itemStyle?.color).toBe('rgb(59,156,255)');
       // Legend swatches follow their mark: a stroke-colored line or a filled bar square with stroke outline.
-      const swatch = (name: string) => screen.getByText(`${name} (ea)`, { selector: 'label' });
+      const swatch = (name: string) => screen.getByText(name, { selector: 'label' });
       expect(swatch('Line').querySelector('svg line')?.getAttribute('stroke')).toBe('rgb(37,119,204)');
       const barSwatch = swatch('Bar').querySelector('span[aria-hidden]') as HTMLElement;
       expect(barSwatch.style.backgroundColor).toBe('rgb(59, 156, 255)');
@@ -375,7 +375,7 @@ describe('data table and CSV share one x-union row projection (#297)', () => {
       await expect(blobStartsWithBom(itemAt(blobs, 0))).resolves.toBe(true);
       await expect(blobText(itemAt(blobs, 0))).resolves.toBe(
         '# Chart · scopeId=MEM · from= · to= · unit=ea\r\n'
-        + 'x,"rate, %","say ""hi""","행\n분리"\r\n'
+        + 'x,"rate, % (ea)","say ""hi"" (ea)","행\n분리 (ea)"\r\n'
         + '2026-10-01T00:00:00,,20,\r\n'
         + '2026-10-02T00:00:00,10,,\r\n'
         + '2026-10-03T00:00:00,,,\r\n',
@@ -398,11 +398,11 @@ describe('data table and CSV share one x-union row projection (#297)', () => {
     fireEvent.click(await screen.findByRole('button', { name: '표로 보기' }));
     const table = await screen.findByRole('table');
     expect(table).toHaveAccessibleName('Chart'); // aria-labelledby → the chart title id (06 §26 table access path)
-    expect(within(table).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['시각', 'A', 'B']);
+    expect(within(table).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['시각', 'A (ea)', 'B (ea)']);
     // 0 is a value; only null renders as —.
     expect(within(table).getAllByRole('row')[1]?.textContent).toContain('0');
-    fireEvent.click(within(screen.getByRole('group', { name: '범례' })).getByRole('checkbox', { name: 'A (ea)' }));
-    await waitFor(() => expect(within(screen.getByRole('table')).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['시각', 'B']));
+    fireEvent.click(within(screen.getByRole('group', { name: '범례' })).getByRole('checkbox', { name: 'A' }));
+    await waitFor(() => expect(within(screen.getByRole('table')).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['시각', 'B (ea)']));
     const rows = within(screen.getByRole('table')).getAllByRole('row');
     expect(rows).toHaveLength(3);
     expect(within(itemAt(rows, 1)).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['2026-10-01 00:00', '—']);
@@ -526,16 +526,16 @@ describe('chart legend and comparison encoding (#207)', () => {
     expect.soft(current.getAttribute('aria-labelledby')).toBe(currentHeading.id);
     expect.soft(previous.getAttribute('aria-label')).toBeNull();
     expect.soft(previous.getAttribute('aria-labelledby')).toBe(previousHeading.id);
-    expect(within(current).getByText('S1 (ea)', { selector: 'label' })).toBeTruthy();
-    expect(within(previous).getByText('S2 (ea)', { selector: 'label' })).toBeTruthy();
+    expect(within(current).getByText('S1', { selector: 'label' })).toBeTruthy();
+    expect(within(previous).getByText('S2', { selector: 'label' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: '비교' }));
     await waitFor(() => {
       expect(screen.queryByRole('group', { name: '현재 기간' })).toBeNull();
       expect(screen.queryByRole('group', { name: '이전 기간' })).toBeNull();
     });
-    expect(screen.getByText('S1 (ea)', { selector: 'label' })).toBeTruthy();
-    expect(screen.queryByText('S2 (ea)', { selector: 'label' })).toBeNull();
+    expect(screen.getByText('S1', { selector: 'label' })).toBeTruthy();
+    expect(screen.queryByText('S2', { selector: 'label' })).toBeNull();
   });
 
   it('removes a previous-period series from the plot when its legend checkbox is cleared', async () => {
@@ -543,7 +543,7 @@ describe('chart legend and comparison encoding (#207)', () => {
     fireEvent.click(await screen.findByRole('button', { name: '비교' }));
     await waitFor(() => expect(plottedSeries.some(item => item.id === 's2')).toBe(true));
 
-    fireEvent.click(within(screen.getByRole('group', { name: '이전 기간' })).getByRole('checkbox', { name: 'S2 (ea)' }));
+    fireEvent.click(within(screen.getByRole('group', { name: '이전 기간' })).getByRole('checkbox', { name: 'S2' }));
     await waitFor(() => expect(plottedSeries.some(item => item.id === 's2')).toBe(false));
   });
 
@@ -576,7 +576,7 @@ describe('chart legend and comparison encoding (#207)', () => {
     expect(legend.querySelector('[data-period-legend-grid]')).toBeNull();
     const current = within(legend).getByRole('group', { name: '현재 기간' });
     expect(current.className).toContain('flex-wrap');
-    for (const item of many) expect(within(current).getByText(`${item.name} (ea)`, { selector: 'label' })).toBeTruthy();
+    for (const item of many) expect(within(current).getByText(item.name, { selector: 'label' })).toBeTruthy();
   });
 
   it('derives previous line patterns, matches their legend swatches, outlines bars, and neutralizes reference lines', async () => {
@@ -615,7 +615,7 @@ describe('chart legend and comparison encoding (#207)', () => {
       expect(plotted('p95-prev')?.lineStyle?.color).toBe('rgb(180,83,9)');
 
       const legend = screen.getByRole('group', { name: '범례' });
-      const swatch = (name: string) => within(legend).getByText(`${name} (ea)`, { selector: 'label' });
+      const swatch = (name: string) => within(legend).getByText(name, { selector: 'label' });
       expect.soft(swatch('P50').querySelector('svg line')?.getAttribute('stroke-dasharray')).toBeNull();
       expect.soft(swatch('P95').querySelector('svg line')?.getAttribute('stroke-dasharray')).toBe('8 4');
       expect.soft(swatch('P50 previous').querySelector('svg line')?.getAttribute('stroke-dasharray')).toBe('2 2');
@@ -1659,13 +1659,13 @@ it('keeps compare, hidden series, brush selection, annotation draft and focus ac
   </PlatformProvider></I18nProvider>;
   const view = render(node('regular')); await screen.findByRole('img');
   fireEvent.click(screen.getByRole('button', { name: '비교' }));
-  fireEvent.click(screen.getByRole('checkbox', { name: 'S1 (ea)' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'S1' }));
   await brushAndOpenNote();
   const input = screen.getByRole('textbox'); fireEvent.change(input, { target: { value: 'Draft' } }); input.focus();
   view.rerender(node('compact'));
   expect(input).toHaveFocus(); expect(input).toHaveValue('Draft');
   expect(screen.getByRole('button', { name: '비교' })).toHaveAttribute('aria-pressed', 'true');
-  expect(screen.getByRole('checkbox', { name: 'S1 (ea)' })).not.toBeChecked();
+  expect(screen.getByRole('checkbox', { name: 'S1' })).not.toBeChecked();
   const legend = screen.getByRole('group', { name: '범례' });
   for (const label of legend.querySelectorAll('label, strong')) expect(label).toHaveClass('text-tiny');
 });

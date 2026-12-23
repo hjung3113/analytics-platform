@@ -172,7 +172,7 @@ describe('Panel chart chrome', () => {
     fireEvent.change(within(more).getByRole('combobox', { name: '차트 지점 선택' }), { target: { value: JSON.stringify(['s', 'B']) } });
     fireEvent.click(within(more).getByRole('button', { name: '선택 지점 실행' }));
     expect(onActivate).toHaveBeenCalledWith({ x: 'B', seriesId: 's', value: 2 });
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Series (s)' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Series' }));
     expect(screen.getByRole('status')).toHaveTextContent('모두 껐습니다');
   });
 

@@ -1,5 +1,7 @@
 import { formatText, type Lang, type TextParams } from '@ap/kernel';
 import { chartPrecision, sharePrecision, shareText, valueWriter } from './chartNumbers';
+import { COMPONENTS_MESSAGES } from '../messages';
+import { valueWithUnit } from './chartUnitText';
 import { SANKEY_STEP_CEILING, sankeyPaths, type SankeyGraph, type SankeyNode, type SankeyPart, type SankeyPathStop } from './sankeyModel';
 import { SANKEY_MESSAGES } from './sankeyMessages';
 import type { SankeySpec } from './sankeySpec';
@@ -32,7 +34,7 @@ export function sankeyText(graph: SankeyGraph, spec: SankeySpec, lang: Lang, uni
   const sharesAt = sharePrecision(values.filter(value => !isWhole(value)).map(shareOf));
   const number = valueWriter(spec.valueFormat, chartPrecision([...values, graph.total]), lang);
   // As in every other chart, a space stands before the unit; only «%» attaches to the number.
-  const amount = (value: number) => `${number(value)}${!unit || unit.startsWith('%') ? '' : ' '}${unit}`;
+  const amount = (value: number) => unit.startsWith('%') ? `${number(value)}${unit}` : valueWithUnit(number(value), unit);
   const share = (value: number) => shareText(shareOf(value), sharesAt, lang, isWhole(value));
   const partId = (id: string) => [spec.parts?.label, id].filter(Boolean).join(' ');
   const part = (value: SankeyPart, members: number) => value.kind === 'named' ? partId(value.id) : value.kind === 'none' ? m('noPart') : m('other', { n: members });
@@ -113,6 +115,8 @@ export function sankeyText(graph: SankeyGraph, spec: SankeySpec, lang: Lang, uni
     return path ? [pathName(path.stops), valueShare(path.value)] : [];
   }
 
+  /** The value column is named by its unit, which is the only place the tables and the CSV say it. */
+  const valueHeader = unit.trim() || formatText(COMPONENTS_MESSAGES.chartHeaderValue, lang);
   /** The place column of the tables; none where columns are only layout. */
   const placeName = graph.arrangement === 'steps' ? m('columnStep') : graph.arrangement === 'ends' ? m('columnSide') : undefined;
 
@@ -147,8 +151,8 @@ export function sankeyText(graph: SankeyGraph, spec: SankeySpec, lang: Lang, uni
   }
 
   return {
-    m, amount, share, base, visits, name, item, part, column, describe, offer, rows, placeName,
-    csvHeaders: [m('columnRow'), ...(placeName === undefined ? [] : [placeName]), m('columnItem'), m('leaving'), m('arriving'), m('columnPath'), unit, `${m('columnShare')} (%)`],
+    m, number, amount, share, valueHeader, base, visits, name, item, part, column, describe, offer, rows, placeName,
+    csvHeaders: [m('columnRow'), ...(placeName === undefined ? [] : [placeName]), m('columnItem'), m('leaving'), m('arriving'), m('columnPath'), valueHeader, `${m('columnShare')} (%)`],
   };
 }
 export type SankeyText = ReturnType<typeof sankeyText>;

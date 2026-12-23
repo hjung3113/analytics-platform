@@ -28,11 +28,13 @@ export const baselineInput = (extra: BaselineOverrides = {}): ChartOptionInput =
 
 /** Ignore the historical min/max chip room, labels and outline pattern, and the entry animation a rowPitch chart no longer has, when comparing to the baseline. */
 export function legacyBaselineShape(option: unknown): unknown {
-  const shape = JSON.parse(JSON.stringify(option)) as { animationDuration?: number; grid: { right?: number }; yAxis: { axisLabel: Record<string, unknown> }; series: { type: string; stack?: string; markLine?: { precision?: unknown; fitText?: unknown }; markArea?: { fitText?: unknown }; itemStyle?: { borderRadius?: unknown }; data: unknown[] }[] };
+  const shape = JSON.parse(JSON.stringify(option)) as { animationDuration?: number; grid: { right?: number }; xAxis: Record<string, unknown>; yAxis: { axisLabel: Record<string, unknown> }; series: { type: string; stack?: string; markLine?: { precision?: unknown; fitText?: unknown }; markArea?: { fitText?: unknown }; itemStyle?: { borderRadius?: unknown }; data: unknown[] }[] };
   delete shape.grid.right;
   delete shape.animationDuration;
   // Row names go through the one fitting rule in place of the engine's own cut and thinning (#4604).
   for (const rule of ['interval', 'overflow', 'ellipsis', 'fitNames']) delete shape.yAxis.axisLabel[rule];
+  // The unit of a horizontal axis stands before its first tick (#4605).
+  for (const place of ['nameLocation', 'nameGap', 'nameMoveOverlap', 'nameTextStyle']) delete shape.xAxis[place];
   for (const series of shape.series) {
     // Reference lines stand at their exact value (#4604).
     if (series.markLine) delete series.markLine.precision;

@@ -237,6 +237,6 @@ describe('a text is written only where it is seen (#4578)', () => {
     expect(valueFormat.mock.calls.filter(([value]) => value === 703)).toHaveLength(1);
     // The window's last bucket is still drawn.
     zoom(33, 100);
-    expect(labels()).toContain('703 s');
+    expect(labels()).toContain('703');
   });
 });

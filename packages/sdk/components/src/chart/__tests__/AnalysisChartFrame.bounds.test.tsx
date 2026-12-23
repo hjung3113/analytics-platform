@@ -45,21 +45,21 @@ describe('Frame bounds and line status reading aids (#2333)', () => {
     expect(screen.getByRole('combobox', { name: '차트 지점 선택' })).toHaveTextContent('하한: 1 · 상한: 4');
     expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('하한: 1 · 상한: 4');
     const t = await table();
-    expect(within(t).getAllByRole('columnheader').map(c => c.textContent)).toEqual(['구간', 'Current', '하한', '상한']);
+    expect(within(t).getAllByRole('columnheader').map(c => c.textContent)).toEqual(['구간', 'Current (s)', '하한 (s)', '상한 (s)']);
     expect(within(t).getAllByRole('row')[2]?.textContent).toBe('B58');
     fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
     fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
-    expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.anything(), ['x', 'Current', '하한', '상한'], [['A', 3, 1, 4], ['B', 5, '', 8], ['C', '', '', 8]]);
+    expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.anything(), ['x', 'Current (s)', '하한 (s)', '상한 (s)'], [['A', 3, 1, 4], ['B', 5, '', 8], ['C', '', '', 8]]);
     const legend = screen.getByRole('group', { name: '범례' });
     expect(legend.querySelectorAll('[data-chart-bound-legend]')).toHaveLength(3);
   });
   it('keeps the default table and CSV unchanged', async () => {
     mount(); await screen.findByRole('img');
     expect(screen.queryByRole('combobox', { name: '차트 지점 선택' })).toBeNull();
-    expect(within(await table()).getAllByRole('columnheader').map(c => c.textContent)).toEqual(['구간', 'Current']);
+    expect(within(await table()).getAllByRole('columnheader').map(c => c.textContent)).toEqual(['구간', 'Current (s)']);
     fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
     fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
-    expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.anything(), ['x', 'Current'], [['A', 3], ['B', 5], ['C', '']]);
+    expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.anything(), ['x', 'Current (s)'], [['A', 3], ['B', 5], ['C', '']]);
   });
   it('projects line statuses into legend/table/summary/CSV and removes hidden and null statuses', async () => {
     const pointStatus = vi.fn(() => ({ tone: 'danger' as const, label: 'High', reason: 'Limit' }));
@@ -70,7 +70,7 @@ describe('Frame bounds and line status reading aids (#2333)', () => {
     expect(await table()).toHaveTextContent('Current: ■ High · Limit');
     fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
     fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
-    expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.anything(), ['x', 'Current', '상태', '사유'], [['A', 3, 'Current: ■ High', 'Current: Limit'], ['B', 5, 'Current: ■ High', 'Current: Limit'], ['C', '', '', '']]);
+    expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.anything(), ['x', 'Current (s)', '상태', '사유'], [['A', 3, 'Current: ■ High', 'Current: Limit'], ['B', 5, 'Current: ■ High', 'Current: Limit'], ['C', '', '', '']]);
     act(() => plot.onEvents?.click?.({ seriesId: 'a', dataIndex: 2 }, {} as never));
     expect(screen.getByRole('region', { name: '선택 요약' })).not.toHaveTextContent('High');
     view.update({ visibleSeriesIds: [] });
@@ -88,7 +88,7 @@ describe('Frame bounds and line status reading aids (#2333)', () => {
     expect(options.at(-1)).not.toHaveTextContent('High limit');
     fireEvent.change(picker, { target: { value: (options.at(-1) as HTMLOptionElement).value } });
     expect(screen.getByRole('region', { name: '선택 요약' })).not.toHaveTextContent('High limit:');
-    expect(within(await table()).getAllByRole('columnheader').filter(c => c.textContent === 'High limit')).toHaveLength(1);
+    expect(within(await table()).getAllByRole('columnheader').filter(c => c.textContent === 'High limit (s)')).toHaveLength(1);
   });
 });
 

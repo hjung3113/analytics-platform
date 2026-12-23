@@ -139,7 +139,7 @@ describe('AnalysisChart donut', () => {
     const rows = within(screen.getByRole('table')).getAllByRole('row');
     expect(rows).toHaveLength(5);
     expect(rows[1]).toHaveTextContent('20%');
-    expect(screen.getByText('50 ea')).toBeTruthy();
+    expect(screen.getByText('50')).toBeTruthy();
   });
 });
 
@@ -208,11 +208,11 @@ it('reports invalid cells and threshold breaks without throwing and preserves va
 
 it('selects a donut slice without drill, switches centre, and drills only on Details', async () => {
   const drill = vi.fn(); mount({ kind: 'donut', slices: [{ id: 'a', label: 'Alpha', value: 20 }, { id: 'b', label: 'Beta', value: 80 }], onSliceClick: drill });
-  await screen.findByRole('img'); expect(screen.getByText('100 ea')).toBeTruthy();
-  clickPlot(0); expect(screen.getByText('20 ea')).toBeTruthy(); expect(drill).not.toHaveBeenCalled();
+  await screen.findByRole('img'); expect(screen.getByText('100')).toBeTruthy();
+  clickPlot(0); expect(screen.getByText('20')).toBeTruthy(); expect(drill).not.toHaveBeenCalled();
   fireEvent.click(within(selection()).getByRole('button', { name: '상세' })); expect(drill).toHaveBeenCalledExactlyOnceWith('a');
-  clickPlot(0); expect(screen.getByText('100 ea')).toBeTruthy(); expect(selection()).toHaveTextContent('선택 없음');
-  clickPlot(1); fireEvent.click(screen.getByRole('button', { name: '초기화' })); expect(screen.getByText('100 ea')).toBeTruthy();
+  clickPlot(0); expect(screen.getByText('100')).toBeTruthy(); expect(selection()).toHaveTextContent('선택 없음');
+  clickPlot(1); fireEvent.click(screen.getByRole('button', { name: '초기화' })); expect(screen.getByText('100')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '표로 보기' })); fireEvent.click(itemAt(screen.getAllByRole('checkbox'), 1));
   expect(selection()).toHaveTextContent('Beta'); expect(screen.getAllByRole('checkbox')[0]).not.toBeChecked();
 });
@@ -220,7 +220,7 @@ it('selects a donut slice without drill, switches centre, and drills only on Det
 it('drops negative donut slices, diagnoses total below sum and uses the sum', async () => {
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
   mount({ kind: 'donut', total: 1, slices: [{ id: 'a', label: 'Alpha', value: 10 }, { id: 'bad', label: 'Bad', value: -3 }] });
-  await screen.findByRole('img'); expect(option().series[0]?.data).toHaveLength(1); expect(screen.getByText('10 ea')).toBeTruthy(); expect(error).toHaveBeenCalledWith(expect.stringContaining('negative')); expect(error).toHaveBeenCalledWith(expect.stringContaining('total'));
+  await screen.findByRole('img'); expect(option().series[0]?.data).toHaveLength(1); expect(screen.getByText('10')).toBeTruthy(); expect(error).toHaveBeenCalledWith(expect.stringContaining('negative')); expect(error).toHaveBeenCalledWith(expect.stringContaining('total'));
 });
 
 it('shows an empty state for a zero denominator', () => {
