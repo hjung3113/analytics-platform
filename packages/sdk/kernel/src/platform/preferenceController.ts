@@ -95,27 +95,22 @@ export function importFits(serverKeys: readonly string[], values: Record<string,
 /** `seq` is taken at the moment of the user's intent (before any async hashing), so the newest intent wins across controller generations. */
 type Intent = { remove: boolean; value?: JsonValue; seq: number; revert?: boolean };
 type Batch = Map<string, Intent>;
-type SendResult = { status: 'ok' | 'skipped' } | { status: 'failed'; sent: boolean };
+type SendResult = { status: 'ok'; snapshot: PreferencesSnapshot; stamp: number } | { status: 'skipped' } | { status: 'failed'; /** What really went out: empty when nothing was sent, without intent that was superseded first. */ sent: Batch };
 
-/** What the lane asks of a controller that runs now. */
-type Live = { adopt: (batch: Batch) => void; emit: () => void; reverted: () => void; poke: () => void; drain: () => void };
 /**
- * What every controller of ONE adapter + account shares, one after another or side by side.
- * - Values: `confirmed` is the newest snapshot the server gave, whichever controller asked; `open` is the newest intent per key until its save is
- *   settled. A value shown is the open one, else the confirmed one, so giving up an open intent is going back to the confirmed value.
- * - `queued` edits are relative. One that follows an open `revertOnFailure` value waits until that is settled, then applies to what is left.
- * - Order: `seq` numbers intents, `applied` holds the newest per key. `clock` numbers answers: a read by its dispatch, a write by its arrival,
- *   so an old read never replaces a newer save.
- * - Sending: patches never overlap (`chain`). `flying` is being dispatched and belongs to its sender until it settles; `parked` is intent no controller could send.
- * - `live` holds the running controllers; the last one receives late intent.
+ * What every controller generation of ONE adapter + account shares: the logical order of intents, the intent that no controller could
+ * send, the controller that is running now (it receives late intent and every server answer), the intent being dispatched right now (`flying`: its sender owns it
+ * until it settles, so nobody adopts it a second time) and the write queue (patches of this account never overlap). `clock` orders server answers by arrival.
+ * At most ONE controller of an adapter + account runs at a time (the host mounts one provider per adapter, and React stops the old controller before it starts
+ * the next); two side by side are not supported. `drain` lets the running one apply the relative edits that waited for a save another generation sent.
  */
-type Lane = { seq: number; clock: number; confirmed: { values: Record<string, JsonValue>; at: number }; open: Batch; applied: Map<string, number>; parked: Batch; flying: Batch; live: Live[]; chain: Promise<unknown>; writes: number; rawTable: Map<string, { value: JsonValue; seq: number }>; queued: PreferenceUpdate[] };
+type Lane = { seq: number; clock: number; applied: Map<string, number>; parked: Batch; flying: Batch; active: ((batch: Batch) => void) | null; receive: ((values: Record<string, JsonValue>, stamp: number) => void) | null; reverted: (() => void) | null; chain: Promise<unknown>; writes: number; rawTable: Map<string, { value: JsonValue; seq: number }>; queued: PreferenceUpdate[]; poke: (() => void) | null; drain: (() => void) | null };
 const lanes = new WeakMap<PlatformAdapter, Map<string, Lane>>();
 function laneOf(adapter: PlatformAdapter, userId: string): Lane {
   let byUser = lanes.get(adapter);
   if (!byUser) { byUser = new Map(); lanes.set(adapter, byUser); }
   let lane = byUser.get(userId);
-  if (!lane) { lane = { seq: 0, clock: 0, confirmed: { values: {}, at: 0 }, open: new Map(), applied: new Map(), parked: new Map(), flying: new Map(), live: [], chain: Promise.resolve(), writes: 0, rawTable: new Map(), queued: [] }; byUser.set(userId, lane); }
+  if (!lane) { lane = { seq: 0, clock: 0, applied: new Map(), parked: new Map(), flying: new Map(), active: null, receive: null, reverted: null, chain: Promise.resolve(), writes: 0, rawTable: new Map(), queued: [], poke: null, drain: null }; byUser.set(userId, lane); }
   return lane;
 }
 const newer = (existing: Intent | undefined, incoming: Intent) => existing === undefined || existing.seq < incoming.seq;
@@ -144,8 +139,11 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
   let version = 0;
   let partialImport = false;
   let reverted = 0;
+  let server: Record<string, JsonValue> = {};
   let importedAt: string | null = null;
   let loaded = false;
+  // Arrival order of the newest server answer applied here; an older answer never replaces a newer one.
+  let serverStamp = 0;
   // Local intent, newest wins: `pending` was not sent yet, `sending` is in flight.
   let pending = new Map<string, Intent>();
   let sending = new Map<string, Intent>();
@@ -178,14 +176,16 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
         const live: Batch = new Map();
         for (const [key, intent] of batch) if ((lane.applied.get(key) ?? 0) <= intent.seq) live.set(key, intent);
         if (live.size === 0) return { status: 'skipped' };
-        if (!sessionMatches()) return { status: 'failed', sent: false };
+        if (!sessionMatches()) return { status: 'failed', sent: new Map() };
         try {
           const snapshot = okSnapshot(await adapter.patchPreferences(toBody(live)));
-          if (!snapshot) return { status: 'failed', sent: true };
-          for (const [key, intent] of live) if (lane.open.get(key) === intent) lane.open.delete(key);
-          confirm(snapshot, ++lane.clock);
-          return { status: 'ok' };
-        } catch { return { status: 'failed', sent: true }; }
+          if (!snapshot) return { status: 'failed', sent: live };
+          // The confirmed answer goes to whichever controller runs now, not only to the one that sent it. A stopped sender keeps it too: a waiting edit may apply on it.
+          const stamp = ++lane.clock;
+          receive(snapshot.values, stamp);
+          lane.receive?.(snapshot.values, stamp);
+          return { status: 'ok', snapshot, stamp };
+        } catch { return { status: 'failed', sent: live }; }
       } finally {
         for (const [key, intent] of batch) if (lane.flying.get(key) === intent) lane.flying.delete(key);
         lane.writes--;
@@ -194,48 +194,43 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
     lane.chain = slot.catch(() => undefined);
     return slot;
   };
-  /** An answer of the server for this account; an older one never replaces a newer one. Every running controller shows it. */
-  const confirm = ({ values }: PreferencesSnapshot, at: number) => {
-    if (at <= lane.confirmed.at || !sessionMatches()) return;
-    lane.confirmed = { values, at };
-    for (const other of [...lane.live]) other.emit();
-  };
-  /** What still waits after a failed save. A `revertOnFailure` value is given up here; if it was still shown, its sender reports it, or the controller that runs now. */
-  const keptAfterFailure = (batch: Batch, sent: boolean): Batch => {
-    if (!sent) return batch;
+  /**
+   * What still waits after a failed save. A `revertOnFailure` value is given up here, and the controller that runs now reports it if it was still shown.
+   * `again`: such a value was in the refused request, so the rest deserves one save without it.
+   */
+  const keptAfterFailure = (batch: Batch, sent: Batch): { kept: Batch; again: boolean } => {
+    if (sent.size === 0) return { kept: batch, again: false };
     const kept: Batch = new Map();
     let shown = false;
     for (const [key, intent] of batch) {
       if (!intent.revert) { kept.set(key, intent); continue; }
       if (lane.parked.get(key) === intent) lane.parked.delete(key);
-      if (lane.open.get(key) === intent) { lane.open.delete(key); shown = true; }
+      if (lane.applied.get(key) === intent.seq) shown = true;
     }
-    const teller = started ? self : lane.live.at(-1);
-    if (shown) for (const other of [...lane.live]) if (other === teller) other.reverted(); else other.emit();
-    return kept;
+    if (shown) lane.reverted?.();
+    return { kept, again: [...sent.values()].some(intent => intent.revert) };
   };
-  /** After a save is settled: the relative edits that waited for it apply now, here when no controller runs. */
-  const drainSettled = () => {
-    const owner = started ? self : lane.live.at(-1);
-    if (owner) owner.drain();
-    else if (canSendDetached()) drainQueued();
+  /** After a save settled: the relative edits that waited for its `revertOnFailure` values apply now, by the running controller, else by this one for the account. */
+  const drainSettled = (batch: Batch) => {
+    if (lane.drain) lane.drain();
+    else if (canSendDetached()) drainQueued(key => batch.get(key)?.revert === true);
   };
-  /** Intent no running controller owns: handed to the one of this account that runs now, else parked (never silently dropped) and, optionally, sent detached. */
+  /** Intent no running controller owns: handed to the active controller of this account, else parked (never silently dropped) and, optionally, sent detached. */
   const releaseIntent = (batch: Batch, detach = true) => {
     if (batch.size === 0) return;
-    const owner = lane.live.at(-1);
-    if (owner) { owner.adopt(batch); return; }
+    if (lane.active) { lane.active(batch); return; }
     for (const [key, intent] of batch) if (newer(lane.parked.get(key), intent)) lane.parked.set(key, intent);
     if (!detach || !canSendDetached()) return;
     const sentBatch = new Map(batch);
     void send(sentBatch).then(result => {
-      const kept = result.status === 'failed' ? keptAfterFailure(sentBatch, result.sent) : new Map<string, Intent>();
-      const mine = new Map([...sentBatch].filter(([key, intent]) => lane.parked.get(key) === intent));
-      for (const key of mine.keys()) lane.parked.delete(key);
-      for (const key of mine.keys()) if (!kept.has(key)) mine.delete(key);
-      // The rest of a refused batch is sent again once, without the value just given up; a batch that failed whole stays parked for the next controller.
-      releaseIntent(mine, kept.size < sentBatch.size);
-      drainSettled();
+      if (result.status === 'failed') {
+        const { kept, again } = keptAfterFailure(sentBatch, result.sent);
+        const mine = new Map([...kept].filter(([key, intent]) => lane.parked.get(key) === intent));
+        // A failed dispatch goes to the running controller once; with none it is sent again only without a value just given up, else it stays parked for the next one.
+        if (lane.active) { for (const key of mine.keys()) lane.parked.delete(key); lane.active(mine); }
+        else if (again) releaseIntent(mine);
+      } else for (const [key, intent] of sentBatch) if (lane.parked.get(key) === intent) lane.parked.delete(key);
+      drainSettled(sentBatch);
     });
   };
   /** Late intent for the running controller: the newest intent per key wins, then it is sent as soon as this controller is ready. */
@@ -266,11 +261,25 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
   // Every stage after an await asks this: a stale generation OR an adapter whose session already moved to another account must not read, send or apply anything.
   const current = (gen: number) => gen === generation && started && sessionMatches();
 
-  const effective = (key: string): JsonValue | undefined => {
-    const intent = lane.open.get(key);
-    return intent ? intent.value : confirmed(key);
+  /** A server answer that arrived after the one shown here (a patch confirmed by an earlier generation, say) becomes the server value. */
+  const receive = (values: Record<string, JsonValue>, stamp: number) => {
+    if (!loaded || stamp <= serverStamp || !sessionMatches()) return;
+    server = values;
+    serverStamp = stamp;
+    emit();
   };
-  const confirmed = (key: string): JsonValue | undefined => (loaded ? lane.confirmed.values[key] : undefined);
+
+  const countReverted = () => {
+    reverted++;
+    emit();
+  };
+
+  const intentOf = (key: string) => pending.get(key) ?? sending.get(key) ?? lane.flying.get(key);
+  const effective = (key: string): JsonValue | undefined => {
+    const intent = intentOf(key);
+    if (intent) return intent.remove ? undefined : intent.value;
+    return server[key];
+  };
 
   const flush = async (gen: number) => {
     if (writing || !current(gen) || status !== 'ready' || pending.size === 0) return;
@@ -283,25 +292,26 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
     if (sending === batch) sending = new Map();
     if (!current(gen)) {
       // The controller was stopped (or replayed) while the patch was in flight: the patch settled in order, a failure goes on to the account's next owner.
-      if (result.status === 'failed') { const kept = keptAfterFailure(batch, result.sent); releaseIntent(kept, kept.size < batch.size); }
-      drainSettled();
+      if (result.status === 'failed') { const { kept, again } = keptAfterFailure(batch, result.sent); releaseIntent(kept, again); }
+      drainSettled(batch);
       if (started) void flush(generation);
       return;
     }
     if (result.status !== 'failed') {
+      if (result.status === 'ok') receive(result.snapshot.values, result.stamp);
       if (failure === 'write') failure = null;
       emit();
-      drainSettled();
+      drainSettled(batch);
       void flush(gen);
     } else {
       // Keep the intent for a retry; anything the user changed since wins over the failed batch.
-      const kept = keptAfterFailure(batch, result.sent);
-      const revertible = result.sent && [...pending.values()].some(intent => intent.revert);
+      const { kept, again } = keptAfterFailure(batch, result.sent);
+      const revertible = result.sent.size > 0 && [...pending.values()].some(intent => intent.revert);
       for (const [key, intent] of kept) if (!pending.has(key)) pending.set(key, intent);
-      drainSettled();
+      drainSettled(batch);
       // The server refuses a batch as a whole, so the rest gets its own save without the value just given up; a `revertOnFailure` value chosen
       // meanwhile gets its answer too. Every such round saves or gives up at least one of them, so it ends.
-      if (kept.size < batch.size || revertible) void flush(gen);
+      if (again || revertible) void flush(gen);
       else setHealth('ready', 'write');
     }
   };
@@ -332,19 +342,18 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
       while (lane.writes > 0) await lane.chain;
       if (!current(gen)) return;
       let snapshot: PreferencesSnapshot | null = null;
-      const at = ++lane.clock;
       try { snapshot = okSnapshot(await adapter.readPreferences(abort.signal)); } catch { snapshot = null; }
       if (!current(gen)) return;
       // A failed first read keeps every local record and assumes nothing about the server.
       if (!snapshot) { setHealth('failed', 'read'); return; }
-      confirm(snapshot, at);
+      server = snapshot.values;
+      serverStamp = ++lane.clock;
       importedAt = snapshot.importedAt;
       loaded = true;
     }
     if (importedAt === null) {
       const legacy = await convertLegacy();
       if (!current(gen)) return;
-      const server = lane.confirmed.values;
       // A candidate that could not be converted now (hashing failed) is retried later; no import, no acknowledgement.
       if (legacy.failed) { setHealth('failed', 'import_unavailable'); return; }
       let missing: Record<string, JsonValue> = {};
@@ -355,12 +364,12 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
         if (!importFits(Object.keys(server), missing)) missing = {};
       }
       let snapshot: PreferencesSnapshot | null = null;
-      const at = ++lane.clock;
       try { snapshot = okSnapshot(await adapter.importPreferences({ values: missing }, abort.signal)); } catch { snapshot = null; }
       if (!current(gen)) return;
       if (!snapshot || snapshot.importedAt === null) { setHealth('failed', 'import'); return; }
       partialImport = reduced;
-      confirm(snapshot, at);
+      server = snapshot.values;
+      serverStamp = ++lane.clock;
       importedAt = snapshot.importedAt;
     }
     // Originals stay in the browser: the snapshot ACK cannot say which device committed the import.
@@ -387,7 +396,6 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
     // A delayed older intent (a slow hash) never overrides a newer edit of the same key, in any generation.
     if ((lane.applied.get(key) ?? 0) > intent.seq) return;
     lane.applied.set(key, intent.seq);
-    lane.open.set(key, intent);
     if (released) { releaseIntent(new Map([[key, intent]])); return; }
     pending.set(key, intent);
     emit();
@@ -396,21 +404,21 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
     else void flush(generation);
   };
 
-  /** A relative edit has no base yet while the value under it can still be given up. */
-  const undecided = (key: string) => lane.open.get(key)?.revert;
-  /** Applies the waiting edits in their original order as ONE step at readiness, before any later edit can write; an undecided key's edits keep waiting. */
-  const drainQueued = () => {
-    for (const edit of [...lane.queued]) {
-      const at = lane.queued.indexOf(edit);
-      if (at < 0 || undecided(edit.key)) continue;
-      lane.queued.splice(at, 1);
-      write(edit.key, { remove: false, value: edit.apply(effective(edit.key)), seq: ++lane.seq });
+  /** A relative edit has no base yet while the `revertOnFailure` value under it can still be given up. */
+  const undecided = (key: string) => intentOf(key)?.revert === true;
+  /** Applies the waiting edits in their original order as ONE step at readiness, before any later edit can write. Edits of an undecided key keep waiting. */
+  const drainQueued = (wanted: (key: string) => boolean = () => true) => {
+    for (;;) {
+      const at = lane.queued.findIndex(edit => !undecided(edit.key) && wanted(edit.key));
+      if (at < 0) return;
+      const [{ key, apply }] = lane.queued.splice(at, 1) as [PreferenceUpdate];
+      write(key, { remove: false, value: apply(effective(key)), seq: ++lane.seq });
     }
   };
+  // A visibility refresh in flight holds relative edits: they apply on the value it brings, then drain (`refresh`).
   const drain = () => { if (status === 'ready' && !refreshing && sessionMatches()) drainQueued(); };
   const poke = () => {
     if (!started || !sessionMatches()) return;
-    // A visibility refresh in flight holds relative edits: they apply on the value it brings, then drain (`refresh`).
     if (status === 'ready') drain();
     else if (status === 'failed' && failure !== 'import_too_large') retryNow();
   };
@@ -440,28 +448,30 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
     held.delete(key);
   };
   let refreshing: AbortController | null = null;
-  const idle = () => lane.open.size === 0 && !writing && held.size === 0 && lane.queued.length === 0 && lane.writes === 0 && lane.rawTable.size === 0;
+  const idle = () => pending.size === 0 && sending.size === 0 && !writing && held.size === 0 && lane.queued.length === 0 && lane.writes === 0 && lane.flying.size === 0 && lane.parked.size === 0 && lane.rawTable.size === 0;
   const refresh = async () => {
     if (refreshing || !started || status !== 'ready' || !loaded || !idle() || !sessionMatches()) return;
     const gen = generation;
-    const at = ++lane.clock;
+    const clock = lane.clock;
     const own = new AbortController();
     refreshing = own;
     let snapshot: PreferencesSnapshot | null = null;
     try { snapshot = okSnapshot(await adapter.readPreferences(own.signal)); } catch { snapshot = null; } finally { if (refreshing === own) refreshing = null; }
-    // A save confirmed meanwhile outranks this read (`confirm`), and so does a write still on its way; a local edit made meanwhile is still shown over it by `effective`.
+    // A newer server answer (a patch confirmed meanwhile) or a write still on its way outranks this read; a local edit made meanwhile is still shown over it by `effective`.
     // Edits queued while the read was in flight apply on the folded value, or on the last known one when the read failed or was outranked; the health never changes here.
-    if (snapshot && !own.signal.aborted && current(gen) && lane.writes === 0) confirm(snapshot, at);
+    if (snapshot && !own.signal.aborted && current(gen) && lane.clock === clock && lane.writes === 0) {
+      server = snapshot.values;
+      serverStamp = ++lane.clock;
+      emit();
+    }
     if (!own.signal.aborted && current(gen) && status === 'ready') drainQueued();
   };
 
   const notifyQueued = () => {
-    if (!started) { lane.live.at(-1)?.poke(); return; }
+    if (!started) { if (lane.poke) lane.poke(); return; }
     emit();
     poke();
   };
-
-  const self: Live = { adopt, emit, reverted: () => { reverted++; emit(); }, poke, drain };
 
   return {
     state: () => snapshotState,
@@ -509,7 +519,11 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
       released = false;
       generation++;
       // Intent left by an earlier generation of this account: the newest local change still wins.
-      lane.live.push(self);
+      lane.active = adopt;
+      lane.receive = receive;
+      lane.reverted = countReverted;
+      lane.poke = poke;
+      lane.drain = drain;
       for (const [key, intent] of lane.parked) if (lane.flying.get(key) !== intent && newer(pending.get(key), intent) && (lane.applied.get(key) ?? 0) <= intent.seq) pending.set(key, intent);
       for (const [key, intent] of [...lane.parked]) if (lane.flying.get(key) !== intent) lane.parked.delete(key);
       status = 'loading';
@@ -525,15 +539,18 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
       refreshing?.abort();
       refreshing = null;
       released = true;
-      lane.live = lane.live.filter(other => other !== self);
-      // Held edits follow queued predecessors and an undecided value. Without them, a known value still becomes an intent for detached saving.
+      if (lane.active === adopt) lane.active = null;
+      if (lane.receive === receive) lane.receive = null;
+      if (lane.reverted === countReverted) lane.reverted = null;
+      if (lane.poke === poke) lane.poke = null;
+      if (lane.drain === drain) lane.drain = null;
+      // Held edits follow queued predecessors and wait for an undecided value of their key. Otherwise a known value still becomes an intent for detached saving.
       for (const [key, edit] of held) {
         clearTimeout(edit.timer);
-        if (loaded && lane.queued.length === 0 && !undecided(key)) {
-          const intent = { remove: false, value: edit.apply(effective(key)), seq: ++lane.seq };
-          lane.applied.set(key, intent.seq);
-          lane.open.set(key, intent);
-          pending.set(key, intent);
+        if (loaded && !undecided(key) && lane.queued.every(edit => undecided(edit.key))) {
+          const seq = ++lane.seq;
+          lane.applied.set(key, seq);
+          pending.set(key, { remove: false, value: edit.apply(effective(key)), seq });
         } else lane.queued.push({ key, apply: edit.apply });
       }
       held.clear();
@@ -544,6 +561,6 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
     },
     retry: retryNow,
     refresh: () => { void refresh(); },
-    confirmed,
+    confirmed: key => server[key],
   };
 }
