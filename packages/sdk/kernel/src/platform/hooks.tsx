@@ -7,7 +7,7 @@ import type { FailurePlace, HostPlatform, MenuPlatform, Recent, Toast } from './
 import type { LeaveRequest, UnsavedGuardOptions } from './navigationGuard';
 import { AppContext, BoardFailureContext, IsolatedReadContext, LentPanelPlatformContext, OverlayContext, RecentContext, SideScreenContext, ToastsContext, type OverlayState } from './contexts';
 import { equipmentSelectionChange, equipmentSelectionNoticeKey, EquipmentSelectionNotice } from './equipment-selection-notice';
-import { LINK_PRELOAD_DELAY_MS, linkPreloadTarget, startMenuDownload, type Timeout } from './link-preload';
+import { LINK_PRELOAD_DELAY_MS, linkPreloadTarget, startMenuDownload, type DownloadAhead, type Timeout } from './link-preload';
 import { useI18n } from '../i18n';
 import { useHostPlatformSelector, useHostPlatformSelectorOptional, usePanePresent, useReadHostPlatform, useScreenMetadata, useWholePlatform } from './subscriptions';
 
@@ -110,6 +110,11 @@ export function useHostPlatform(): HostPlatform {
 /** `useHostPlatform()`, or null where there is no provider. Always a hook call — never try/catch. */
 export function useHostPlatformOptional(): HostPlatform | null {
   return useMerged();
+}
+
+/** The Host's `downloadAhead`, for code a screen will probably need. Undefined where the Host gives none: then download nothing ahead, since a failure would show the Host's stale-version notice for something nobody asked for. */
+export function useDownloadAhead(): DownloadAhead | undefined {
+  return useContext(AppContext)?.internal.downloadAhead;
 }
 
 /** Anchor that navigates through the kernel (keeps modifier-click/open-in-new-tab behavior). */
