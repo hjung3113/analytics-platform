@@ -4,6 +4,7 @@ import { useQuery, type QueryClient, type QueryKey } from '@tanstack/react-query
 import { jsonHash } from '../json-hash';
 import type { QueryMissing } from './query-draft';
 import { bindQueryRecovery } from './recovery-evidence';
+import { reportStaleDeclarations } from './stale-declarations';
 import { narrowedGlobal } from './condition-preset';
 import { IsolatedReadContext } from '../platform/contexts';
 import { LentPanelQueryContext } from './lent-panel-context';
@@ -356,7 +357,7 @@ function checkMenuResponse<P, T>(spec: EndpointSpec<P, T>, projected: MenuQueryC
 
 /** What the request gates read from the platform; a host port reads it at call time instead of from a hook. */
 function useMenuRequestInputs() {
-  const fields = useHostPlatformSelector(({ adapter, global, route, scope, session, queryPolicy, savedViewStore }) => ({ adapter, global, route, scope, session, queryPolicy, savedViewStore }), 'shallow');
+  const fields = useHostPlatformSelector(({ adapter, global, route, scope, session, queryPolicy, savedViewStore, reportShellError }) => ({ adapter, global, route, scope, session, queryPolicy, savedViewStore, reportShellError }), 'shallow');
   const presetKey = fields.route?.menu.conditionPreset?.key;
   const preset = useHostPlatformSelector(platform => presetKey === undefined ? null : platform.pageParam(presetKey));
   return useMemo(() => ({
@@ -365,7 +366,7 @@ function useMenuRequestInputs() {
   }), [fields, presetKey, preset]);
 }
 
-export type MenuRequestInputs = Pick<ReturnType<typeof useHostPlatform>, 'adapter' | 'global' | 'page' | 'route' | 'scope' | 'session' | 'queryPolicy' | 'savedViewStore'> & { queryEngine: QueryEngine };
+export type MenuRequestInputs = Pick<ReturnType<typeof useHostPlatform>, 'adapter' | 'global' | 'page' | 'route' | 'scope' | 'session' | 'queryPolicy' | 'savedViewStore' | 'reportShellError'> & { queryEngine: QueryEngine };
 
 /** The Context a menu request carries: `projectContext` over the global Context narrowed to the screen's applied Condition preset (06 §6.4). */
 export function projectMenuContext<P, T>(spec: EndpointSpec<P, T>, { global, page, route }: Pick<MenuRequestInputs, 'global' | 'page' | 'route'>, options?: { detached?: boolean; lent?: ContextType<typeof LentPanelQueryContext> }): MenuQueryContext {
@@ -444,6 +445,8 @@ export function menuRequest<P, T>(spec: EndpointSpec<P, T>, inputs: MenuRequestI
     const requestContext = structuredClone(submitted);
     const projectedKey = jsonHash([projected]);
     const response = await adapter.menuQuery({ endpoint: spec.id, context: requestContext, params }, signal);
+    // A lent panel has no route of its own; its report goes out under the receiving screen.
+    reportStaleDeclarations(response, inputs, inputs.route !== null || !!lent);
     if (aborted(signal) || (lent && !lent.current())) throw new DOMException('aborted', 'AbortError');
     const checked = checkMenuResponse(spec, submitted, response);
     return lent ? checked : bindQueryRecovery(checked, submitted, inputs,

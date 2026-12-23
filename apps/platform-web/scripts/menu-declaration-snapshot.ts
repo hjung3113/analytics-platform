@@ -5,7 +5,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { collectDeclarations, menuDeclarationSnapshotPlugin, type SnapshotEmitContext } from '@ap/contracts/build';
+import { collectDeclarations, menuDeclarationSnapshotPlugin, type SnapshotEmitContext, type SnapshotOutputBundle } from '@ap/contracts/build';
 import { runnerImport } from 'vite';
 
 const APP_ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -31,7 +31,9 @@ export function menuDeclarationSnapshot() {
   return {
     name: 'ap-menu-declaration-snapshot',
     apply: 'build' as const,
-    async generateBundle(this: SnapshotEmitContext) {
+    // The SDK plugin's own order: after Vite has added the pages it names the digest in.
+    enforce: 'post' as const,
+    async generateBundle(this: SnapshotEmitContext, options?: unknown, bundle?: SnapshotOutputBundle) {
       const registryModule = await loadModule<typeof import('../src/menus')>(registry);
       const { mockOnlyMenuIds } = registryModule;
       const plugin = menuDeclarationSnapshotPlugin({
@@ -47,7 +49,7 @@ export function menuDeclarationSnapshot() {
           return Object.fromEntries(real.entries());
         },
       });
-      await plugin.generateBundle.call(this);
+      await plugin.generateBundle.call(this, options, bundle);
     },
   };
 }

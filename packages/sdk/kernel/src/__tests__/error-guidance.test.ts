@@ -75,6 +75,15 @@ describe('contract error copy (#304)', () => {
     expect(errorGuidance(message)).toEqual({ code: null, cause: 'contractViolationCause', action: 'contractViolationAction', label: 'sharedOutcomeError', blocked: false });
   });
 
+  it('says a stale-declarations answer is a version difference: reload, then the administrator (#4459)', () => {
+    const entry = (key: string) => userFacingEntries().find(item => item.key === key);
+    const guide = errorGuidance(`declarations_stale: web sha256:${'a'.repeat(64)}, server sha256:${'b'.repeat(64)}`);
+    expect(guide).toEqual({ code: null, cause: 'declarationsStaleCause', action: 'declarationsStaleAction', label: 'sharedOutcomeError', blocked: false });
+    expect(entry(guide.cause)).toMatchObject({ ko: '화면과 서버의 버전이 다릅니다.', en: 'This page and the server are different versions.' });
+    for (const word of ['새로고침', '관리자에게', '추적 번호']) expect(entry(guide.action)?.ko).toContain(word);
+    for (const word of ['Reload', 'system administrator', 'Trace ID']) expect(entry(guide.action)?.en).toContain(word);
+  });
+
   it('says a malformed response could not be read, not that the server sent nothing, and names the next step (#3640 U04)', () => {
     const entry = (key: string) => userFacingEntries().find(item => item.key === key);
     const guide = errorGuidance('contract_violation: assessments [] ≠ declared [collection]');

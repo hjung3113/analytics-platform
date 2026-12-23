@@ -10,4 +10,4 @@ export {
   menuDeclarationSnapshotDigest,
   menuDeclarationSnapshotPlugin,
 } from './menu/declaration-snapshot.js';
-export type { MenuDeclarationSnapshot, MenuDeclarationSnapshotInput, MenuDeclarationSnapshotPluginOptions, SnapshotAction, SnapshotContext, SnapshotEmitContext, SnapshotEndpoint, SnapshotMenu, SnapshotMenuInput } from './menu/declaration-snapshot.js';
+export type { MenuDeclarationSnapshot, MenuDeclarationSnapshotInput, MenuDeclarationSnapshotPluginOptions, SnapshotAction, SnapshotContext, SnapshotEmitContext, SnapshotEndpoint, SnapshotMenu, SnapshotMenuInput, SnapshotOutputBundle } from './menu/declaration-snapshot.js';
