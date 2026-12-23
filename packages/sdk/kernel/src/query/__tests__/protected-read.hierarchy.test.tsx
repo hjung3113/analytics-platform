@@ -102,3 +102,76 @@ describe.each(refusals)('hierarchy signal of a protected read answered with $ref
     expect(shown.at(-1)).toBe(response.outcome);
   });
 });
+
+type Owner = keyof typeof endpoints | undefined;
+
+/** Mounts a direct reader whose `endpointMenuId` alone changes, and settles its one request by hand. */
+async function mountSwitching(first: Owner) {
+  let resolve!: (reply: Reply) => void;
+  let reject!: (reason: unknown) => void;
+  const run = vi.fn(() => new Promise<Reply>((done, fail) => { resolve = done; reject = fail; }));
+  const signals = vi.fn();
+  const session = testSession(['platform:view']);
+  const adapter = testAdapter({ session: () => session });
+  let shown: string | null = null;
+  function Subscriber() {
+    const subscribe = useHierarchyRefreshSubscription();
+    useLayoutEffect(() => subscribe(signals), [subscribe]);
+    return null;
+  }
+  function Reader({ owner }: { owner: Owner }) {
+    const { response } = useProtectedPlatformQuery(run, { pageInputs: 'same', endpointMenuId: owner });
+    useLayoutEffect(() => { shown = response?.outcome ?? null; });
+    return null;
+  }
+  const tree = (owner: Owner) => (
+    <I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Subscriber /><Reader owner={owner} /></PlatformProvider></I18nProvider>
+  );
+  const view = render(tree(first));
+  await act(async () => {});
+  expect(run).toHaveBeenCalledTimes(1);
+  return {
+    run, signals, shown: () => shown,
+    switchTo: (owner: Owner) => act(async () => view.rerender(tree(owner))),
+    resolve: (response: Reply) => act(async () => resolve(response)),
+    reject: (reason: unknown) => act(async () => reject(reason)),
+  };
+}
+
+describe.each(refusals)('`endpointMenuId` changing around one request answered with $refusal', ({ response }) => {
+  it.each<{ from: Owner; to: Owner; expected: unknown[] }>([
+    { from: 'other', to: 'home', expected: [] },
+    { from: 'home', to: 'other', expected: homeSignal },
+    { from: undefined, to: 'other', expected: homeSignal },
+  ])('counts for the menu it was sent for when $from becomes $to while pending', async ({ from, to, expected }) => {
+    const reader = await mountSwitching(from);
+    await reader.switchTo(to);
+    expect(reader.shown()).toBeNull();
+    await reader.resolve(response);
+    expect(reader.signals.mock.calls).toEqual(expected);
+    expect(reader.shown()).toBe(response.outcome);
+    expect(reader.run).toHaveBeenCalledTimes(1);
+  });
+
+  it('makes no signal when a shown refusal of another menu is followed by the screen menu', async () => {
+    const reader = await mountSwitching('other');
+    await reader.resolve(response);
+    expect(reader.shown()).toBe(response.outcome);
+    await reader.switchTo('home');
+    expect(reader.signals.mock.calls).toEqual([]);
+    expect(reader.shown()).toBe(response.outcome);
+    expect(reader.run).toHaveBeenCalledTimes(1);
+  });
+});
+
+it.each<{ from: Owner; to: Owner; expected: unknown[] }>([
+  { from: 'other', to: 'home', expected: [] },
+  { from: 'home', to: 'other', expected: homeSignal },
+])('a rejected read with http_404 counts for the menu it was sent for when $from becomes $to while pending', async ({ from, to, expected }) => {
+  const reader = await mountSwitching(from);
+  await reader.switchTo(to);
+  // The error envelope's message is `String(reason)`; an `Error` would prefix it and not count as a missing resource.
+  await reader.reject('http_404');
+  expect(reader.signals.mock.calls).toEqual(expected);
+  expect(reader.shown()).toBe('error');
+});

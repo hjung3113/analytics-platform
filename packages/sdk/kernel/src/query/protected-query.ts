@@ -50,11 +50,12 @@ export function useProtectedPlatformQuery<T>(
     identityHash,
     enabled,
     refreshEpoch,
-    run: async (signal): Promise<{ response: ApiResponse<T>; requestRoute: string | null }> => ({ response: await run(signal), requestRoute }),
-    onError: error => ({ response: errorEnvelope(error), requestRoute }),
+    run: async (signal): Promise<{ response: ApiResponse<T>; requestRoute: string | null; endpointMenuId?: string }> => ({ response: await run(signal), requestRoute, endpointMenuId }),
+    onError: error => ({ response: errorEnvelope(error), requestRoute, endpointMenuId }),
   });
 
-  const refusalPending = useScreenRefusalPending(read.answer?.response ?? null, read.activation, endpointMenuId, read.answer?.requestRoute);
+  // Classify by the menu the request was sent for: the option can change without starting a new read.
+  const refusalPending = useScreenRefusalPending(read.answer?.response ?? null, read.activation, read.answer?.endpointMenuId, read.answer?.requestRoute);
   const answer = refusalPending ? null : read.answer;
   const status = read.cancelled || answer !== null ? 'done' : 'loading';
 
