@@ -27,17 +27,17 @@ function read() {
 }
 
 test('the declared build inputs of @ap/contract-schemas are exactly the outside files its build reads', () => {
-  const { tasks } = JSON.parse(execFileSync(join(repoRoot, 'node_modules/.bin/turbo'), ['run', 'build', '--filter=@ap/contract-schemas', '--dry=json'], { cwd: repoRoot, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }));
+  const { tasks, globalCacheInputs } = JSON.parse(execFileSync(join(repoRoot, 'node_modules/.bin/turbo'), ['run', 'build', '--filter=@ap/contract-schemas', '--dry=json'], { cwd: repoRoot, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }));
   const inputs = (task) => Object.keys(task.inputs).map((path) => resolve(repoRoot, task.directory, path));
   const build = tasks.find(({ taskId }) => taskId === '@ap/contract-schemas#build');
   const declared = outside(inputs(build));
-  const hashed = outside(tasks.flatMap(inputs)); // with the tasks the build depends on
+  const hashed = outside([...tasks.flatMap(inputs), ...Object.keys(globalCacheInputs.files).map((path) => join(repoRoot, path))]); // with the tasks the build depends on and `globalDependencies`
   const { sources, configs } = read();
   assert.ok(sources.size > 0 && configs.size > 0, 'the build reads contracts sources and the shared config');
   assert.deepEqual({
     undeclared: [...sources.difference(declared)],
     unread: [...declared.difference(sources.union(configs))],
     unhashedConfigs: [...configs.difference(hashed)],
-    matchNothing: build.resolvedTaskDefinition.inputs.filter((input) => input !== '$TURBO_DEFAULT$' && globSync(input, { cwd: packageDir }).length === 0),
+    matchNothing: build.resolvedTaskDefinition.inputs.filter((input) => !input.startsWith('!') && globSync(input, { cwd: packageDir }).length === 0),
   }, { undeclared: [], unread: [], unhashedConfigs: [], matchNothing: [] });
 });
