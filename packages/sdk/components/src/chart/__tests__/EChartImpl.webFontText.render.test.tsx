@@ -76,16 +76,46 @@ describe('chart text after a web font arrives (#3658)', () => {
     expect(axisTexts(container, 'Moun'), 'loaded face draws every label whole').toEqual(categories);
   });
 
-  it('applies no option to a drawn chart for a font arrival alone, so a running Brush or zoom is never moved (#3672)', async () => {
+  it('moves no running Brush or zoom of a drawn chart for a font arrival, and measures its labels when the Brush ends (#3672)', async () => {
     const loadFont = simulateWebFont();
-    const { getByRole } = render(<EChartImpl option={option(['Quiet-001', 'Quiet-002'])} ariaLabel="quiet" />);
-    const setOption = vi.spyOn(echarts.getInstanceByDom(getByRole('img'))!, 'setOption');
+    const categories = ['Quiet-001', 'Quiet-002', 'Quiet-003'];
+    const { container, getByRole } = render(<EChartImpl ariaLabel="quiet" option={{
+      ...option(categories), dataZoom: [{ type: 'inside', yAxisIndex: 0, start: 10, end: 90 }], brush: { xAxisIndex: 0 },
+      series: [{ id: 'bars', type: 'bar', selectedMode: 'single', data: categories.map((name, n) => ({ name, value: n + 1 })) }],
+    }} />);
+    const chart = echarts.getInstanceByDom(getByRole('img'))!;
+    const ranges: unknown[] = [];
+    chart.on('brushEnd', event => { ranges.push(...(event as { areas: { range: unknown }[] }).areas.map(area => area.range)); });
+    act(() => {
+      chart.dispatchAction({ type: 'dataZoom', start: 20, end: 80 });
+      chart.dispatchAction({ type: 'select', seriesIndex: 0, name: 'Quiet-002' });
+      chart.dispatchAction({ type: 'takeGlobalCursor', key: 'brush', brushOption: { brushType: 'lineX', brushMode: 'single' } });
+    });
+    await act(async () => { await new Promise(requestAnimationFrame); });
+    const pointer = (type: 'mousedown' | 'mousemove' | 'mouseup', x: number) => {
+      act(() => { chart.getZr().handler.dispatch(type, Object.assign(new MouseEvent(type), { zrX: x, zrY: 100 })); });
+    };
+    const kept = () => {
+      const { dataZoom, series } = chart.getOption();
+      expect(dataZoom).toMatchObject([{ start: 20, end: 80 }]);
+      expect(series).toMatchObject([{ selectedMap: { 'Quiet-002': true } }]);
+    };
+    const setOption = vi.spyOn(chart, 'setOption');
     const generation = getChartFontGeneration();
+    pointer('mousedown', 120);
+    pointer('mousemove', 150);
 
     await loadFont();
 
     expect(getChartFontGeneration()).toBe(generation + 1);
     expect(setOption).not.toHaveBeenCalled();
+    kept();
+    pointer('mousemove', 180);
+    pointer('mouseup', 180);
+    expect(ranges).toEqual([[120, 180]]);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(axisTexts(container, 'Quie'), 'loaded face draws every label whole').toEqual(categories);
+    kept();
   });
 
   it('measures again in a chart mounted after the font arrived, where an earlier chart cached the fallback widths', async () => {
