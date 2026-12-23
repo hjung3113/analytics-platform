@@ -60,6 +60,9 @@ export function IssueActivity({ api, issue, roundLabels, epoch, composer, filter
   const denied = first.denied || pages.blocked === 'denied';
   const hidden = (first.status === 'done' && first.data === null) || pages.blocked === 'hidden';
   const readable = first.status === 'done' && !denied && !hidden;
+  // The attachment category is the same read as the detail's attachment list. Losing it withdraws the cited names, and the
+  // author still needs the composer to remove those citations. The issue read and the comment right govern the composer.
+  const showComposer = category === 'attachment' || (!denied && !hidden);
   const label = useActorLabels([issue.reporterActorId, ...pages.rows.map(entry => entry.actorId)]);
   const entries: ActivityStreamEntry[] = pages.rows.map(entry => {
     const Icon = icon[entry.kind];
@@ -92,5 +95,5 @@ export function IssueActivity({ api, issue, roundLabels, epoch, composer, filter
     olderFailure={olderFailure} olderError={pages.error ? tx(issueText.activityOlderError) : undefined}
     onLoadOlder={pages.error ? pages.retry : pages.load}
     status={activityStatus} firstFailure={firstFailure} onRetry={pages.restart} emptyText={tx(emptyMessage)}
-    composer={denied || hidden ? null : composer} />
+    composer={showComposer ? composer : null} />
 }

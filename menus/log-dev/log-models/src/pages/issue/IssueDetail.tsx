@@ -1,5 +1,5 @@
 import { LifecycleDetailDrawer } from '../LifecycleDetailDrawer';
-import { FileAttachmentRegion, LoadingBlock, OutcomeView, RowReferenceChip, StateMessage, useCursorWalk, useDetailPartLoading, useDetailReading, useFileAttachmentPreview, type DetailDrawerRegions, type FileAttachmentsOptions } from '@ap/components';
+import { FileAttachmentRegion, LoadingBlock, OutcomeView, RowReferenceChip, StateMessage, useCursorWalk, useDetailPartLoading, useDetailReading, useFileAttachmentPreview, type DetailDrawerRegions } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, formatSummaryTime, useActorLabels, useI18n, useMenuAction, useMenuFetch, usePlatform } from '@ap/kernel';
 import { Button, FieldList, FieldRow, StatusBadge, TransientOverlayScope } from '@ap/ui';
 import { useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -10,7 +10,7 @@ import { fileMessages, issueText } from '../../messages';
 import { projectRoundAddress } from '../../round-address';
 import { IssueAttachmentContext, IssueAttachmentOwner, type IssueLinkAdmission } from './IssueAttachmentOwner';
 import { IssueActivity, type IssueFilter } from './IssueActivity';
-import { IssueComposer, type IssueComments } from './IssueComposer';
+import { IssueComposer, type IssueCitations, type IssueComments } from './IssueComposer';
 import { IssueOccurrences } from './IssueOccurrences';
 import { IssueStateControl } from './IssueState';
 import { roundLabel } from './issueDisplay';
@@ -19,8 +19,8 @@ import type { IssueApi } from './issueApi';
 type IssueDetailParts = Parameters<NonNullable<Presentation['issueDetail']>>[0];
 type Props = IssueDetailParts & {
   api: IssueApi; actorId: string; canContribute: boolean; comments: IssueComments; epoch: number;
-  /** The Round host retains citations with the comment body while this drawer is closed. */
-  citations?: Pick<FileAttachmentsOptions, 'draft' | 'updateDraft'>;
+  /** The Round host retains citations, and whether their files are withdrawn, with the comment body while this drawer is closed. */
+  citations?: IssueCitations;
   /** `validationIssueChangeState`, given only to a holder of `lifecycle:issue-triage`; absent, the state is read-only. */
   triage?: Action | undefined;
 };
@@ -112,6 +112,12 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
   useLayoutEffect(() => () => publish?.('wait'), [publish]);
   useLayoutEffect(() => { publish?.(linkAdmission); }, [linkAdmission, publish]);
   const showFileRows = hasReadAnswer(fileProof) && !filePages.blocked;
+  // A lost list stays withdrawn until a readable one answers: a re-read in flight or a transient failure proves nothing.
+  const recordedWithdrawal = citations?.filesWithdrawn ?? false;
+  const filesWithdrawn = fileListLost || (recordedWithdrawal && !showFileRows);
+  useLayoutEffect(() => {
+    if (filesWithdrawn !== recordedWithdrawal) citations?.withdrawFiles(filesWithdrawn);
+  }, [citations, filesWithdrawn, recordedWithdrawal]);
   const files = filePages.rows.flatMap(entry => entry.kind === 'attachment' && entry.action === 'attached' && entry.fileName !== null
     ? [{ id: entry.attachmentId, fileName: entry.fileName, sizeBytes: entry.sizeBytes, uploadedBy: entry.actorId, uploadedAt: entry.at }] : []);
   const archivedAttachmentIds = new Set(filePages.rows.flatMap(entry => entry.kind === 'attachment' && entry.fileName === null
@@ -122,7 +128,7 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
   const { fetch } = useMenuFetch(issueAttachmentPreviewEndpoint);
   const preview = useFileAttachmentPreview({
     files: showFileRows ? files : [], canCite: !!citations && canContribute && !commentLocked,
-    archivedAttachmentIds, citationCheckPending: loadingFiles, fileListRefused: fileListLost,
+    archivedAttachmentIds, citationCheckPending: loadingFiles, fileListRefused: filesWithdrawn,
     draft: citations?.draft ?? null, updateDraft: update => citations?.updateDraft(update),
     fetchPreview: (request, signal) => {
       if (!livePreview.current) return Promise.reject(new DOMException('Issue preview retired', 'AbortError'));
@@ -145,9 +151,12 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
   } else if (failedFirst || filePages.error) {
     const message = tx(fileMessages.listFailed);
     if (failedFirst) pickerReason = message;
-    fileStatus = <div className="flex flex-wrap items-center gap-2">
-      {(!failedFirst || !canAttach) && <p role="alert" className="t-caption">{message}</p>}
-      <Button type="button" size="sm" variant="outline" onClick={failedFirst ? firstFiles.retry : filePages.retry}>{t('retry')}</Button></div>;
+    const failure = failedFirst ? firstFiles.response : filePages.failureResponse;
+    const notice = (!failedFirst || !canAttach) && <p role="alert" className="t-caption">{message}</p>;
+    // Only an answer that says so can be read again (Components §19.2).
+    const retry = failure?.recovery?.retryable === true
+      && <Button type="button" size="sm" variant="outline" onClick={failedFirst ? firstFiles.retry : filePages.retry}>{t('retry')}</Button>;
+    if (notice || retry) fileStatus = <div className="flex flex-wrap items-center gap-2">{notice}{retry}</div>;
   } else if (canAttach && loadingFiles) {
     pickerReason = tx(fileMessages.listReading);
     fileStatus = <LoadingBlock rows={1} height={32} />;
@@ -223,8 +232,8 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
         </FieldList>
       </section>,
       activity: <IssueActivity api={api} issue={readable} roundLabels={labels} epoch={epoch} filter={filter} setFilter={setFilter}
-        // A refused list opens no file, so the activity offers no opener and no quoted name meanwhile.
-        {...(!fileListLost && { preview: { openFile, readChip } })}
+        // A withdrawn list opens no file, so the activity offers no opener and no quoted name meanwhile.
+        {...(!filesWithdrawn && { preview: { openFile, readChip } })}
         composer={canContribute ? <IssueComposer key={issueId} issueId={issueId} comments={comments} withheld={outerReading} canDispatch={canDispatch}
           references={preview.references} referenceChips={preview.composer(commentLocked)} submitBlockedReason={preview.submitBlockedReason} />
           // Without the comment right the composer's place says why, instead of leaving a silent gap.
