@@ -13,6 +13,8 @@ const PEEK_TOP = 48;
 const PEEK_HEIGHT = 440;
 const HEADER_HEIGHT = 42;
 
+type Size = { width: number; height: number };
+
 /** The panel's content root. Visibility is derived from the layout, not from engine events, so a reconcile never flickers it. */
 export const PanelHost = memo(function PanelHost({
   id, instanceId, panel, visible, geometry, mergeChartHead, fitPeek, peekHeightFloor = PEEK_HEIGHT, onEdit,
@@ -42,50 +44,41 @@ export const PanelHost = memo(function PanelHost({
     if (!element || !shown || typeof ResizeObserver === 'undefined') return;
     const root = element.closest('[data-dock-layout]');
     const slot = element.closest('.dv-content-container');
-    const observed = new Map<Element, { width: number; height: number }>();
-    const whileHeld = new Map<Element, { width: number; height: number }>();
-    let pending = false;
+    // Per box, the size last reported and the size the content is fitted to. Only a fit moves `fitted`.
+    const boxes = new Map<Element, { present: Size; fitted: Size }>();
+    // A fit that the sizes alone do not show: the panel is shown again or placed elsewhere, or a drag began before the fit
+    // for the size an earlier release left, so the content was laid out at that size even if this drag returns the box.
+    let owed = false;
     let frame: number | undefined;
-    const schedule = () => {
-      pending = true;
-      if (frame !== undefined || root?.hasAttribute('data-dock-resizing')) return;
-      frame = requestAnimationFrame(() => {
-        frame = undefined;
-        if (root?.hasAttribute('data-dock-resizing')) return;
-        pending = false;
-        deferDockPanelReveal(element, false);
-        commitDockPanelGeometry([element]);
-      });
+    const settleFit = () => {
+      frame = undefined;
+      for (const { present, fitted } of boxes.values()) owed ||= present.width !== fitted.width || present.height !== fitted.height;
+      // The end of the drag asks again.
+      if (!owed || root?.hasAttribute('data-dock-resizing')) return;
+      owed = false;
+      for (const box of boxes.values()) box.fitted = box.present;
+      deferDockPanelReveal(element, false);
+      commitDockPanelGeometry([element]);
     };
+    const schedule = () => { frame ??= requestAnimationFrame(settleFit); };
     const finishResize = () => {
-      if (pending) schedule();
-      if (!whileHeld.size) return;
-      // ResizeObserver reports the temporary frame size even while the body is
-      // frozen. Releasing back to its original size needs no chart fit.
-      requestAnimationFrame(() => {
-        for (const [target, before] of whileHeld) {
-          const rect = target.getBoundingClientRect();
-          if (Math.abs(rect.width - before.width) >= 1 || Math.abs(rect.height - before.height) >= 1) schedule();
-        }
-        whileHeld.clear();
-      });
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      // The last report can be a preview size. The observer corrects it after the first frame's callbacks, so the second frame compares.
+      frame = requestAnimationFrame(() => { frame = requestAnimationFrame(settleFit); });
     };
     root?.addEventListener(RESIZE_END, finishResize);
     if (before && (!before.shown || before.geometry !== geometry)) {
       if (!before.shown) deferDockPanelReveal(element, true);
+      owed = true;
       schedule();
     }
     const observer = new ResizeObserver(entries => {
       for (const { target, contentRect: { width, height } } of entries) {
-        const last = observed.get(target);
-        if (last?.width === width && last.height === height) continue;
-        if (root?.hasAttribute('data-dock-resizing')) {
-          if (last) whileHeld.set(target, last);
-          continue;
-        }
-        whileHeld.delete(target);
-        observed.set(target, { width, height });
-        if (last) schedule();
+        const present = { width, height };
+        const box = boxes.get(target);
+        if (!box) { boxes.set(target, { present, fitted: present }); continue; }
+        box.present = present;
+        if (!root?.hasAttribute('data-dock-resizing')) schedule();
       }
     });
     observer.observe(element);
@@ -93,7 +86,6 @@ export const PanelHost = memo(function PanelHost({
     return () => {
       observer.disconnect();
       root?.removeEventListener(RESIZE_END, finishResize);
-      whileHeld.clear();
       deferDockPanelReveal(element, false);
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
