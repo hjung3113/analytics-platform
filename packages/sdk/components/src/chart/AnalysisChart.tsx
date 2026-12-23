@@ -33,6 +33,7 @@ import { addsUp, chartPrecision, roundingShows, sharePrecision, sharesRound, sha
 import { categoryOtherBlocked, categoryOtherWarning, validCategoryTopN, type CategoryTopN } from './categoryTopN';
 import { AnalysisSectionContext, resolveAnalysisChartSize, analysisChartHeight, fillChartHeight, FILL_CARD_CLASS, FILL_PLOT_CLASS, type ChartSize } from '../archetypes/AnalysisSectionContext';
 import { useElementSize } from '../state/useElementSize';
+import { HeatmapEmptyNames } from './HeatmapEmptyNames';
 import { HeatmapRampLegend, WhenShown } from './chartLegendText';
 import { ChartStatusLegend } from './ChartStatusLegend';
 import { ChartStatusText } from './ChartStatusText';
@@ -893,6 +894,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
             disabled={!markKeys.has(row.key)} onCheckedChange={() => toggle(row.key, 'table')} />}
           {row.drill && <Button size="toolbar" variant="ghost" onClick={row.drill}>{m('chartDetails')}</Button>}
         </div></td>}</tr>)}</tbody>
+        {spec.kind === 'heatmap' && <HeatmapEmptyNames spec={spec} rows={rows} columnCount={headers.length + Number(selectionEnabled)} />}
       </table></div>}
       <ChartTrustFooter trust={p.trust} assessments={p.assessments} />
     </AnalysisChartPart>

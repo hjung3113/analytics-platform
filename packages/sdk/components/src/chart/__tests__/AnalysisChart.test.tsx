@@ -102,9 +102,11 @@ describe('AnalysisChart heatmap', () => {
     expect(document.getElementById(section.getAttribute('aria-describedby')!)).toHaveTextContent('ea');
     fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
     const rows = within(screen.getByRole('table')).getAllByRole('row');
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(5);
     expect(rows[1]).toHaveTextContent('0');
     expect(rows[2]).toHaveTextContent('미측정');
+    expect(rows[3]).toHaveTextContent('칸이 없는 행 1개');
+    expect(within(rows[4]!).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['', 'B', '비어 있음', '']);
   });
 });
 
