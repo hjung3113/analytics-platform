@@ -242,7 +242,7 @@ jobs:
           # #2029, #4306: cached test and typecheck tasks must hash the external files they consume.
           node .github/scripts/check-turbo-cross-reads.mjs
           node .github/scripts/check-turbo-cross-reads.mjs --self-test
-          node --test .github/scripts/check-unified-ci.test.mjs .github/scripts/check-ci-scope.test.mjs .github/scripts/check-ci-lists.test.mjs .github/scripts/check-doc-links.test.mjs
+          node --test .github/scripts/check-unified-ci.test.mjs .github/scripts/check-ci-scope.test.mjs .github/scripts/check-ci-lists.test.mjs .github/scripts/check-doc-links.test.mjs .github/scripts/pages-intro.test.mjs
           node --test apps/platform-e2e/contract-reporter.test.ts
           # launch.live.mjs needs the pinned browser: it runs in the E2E shard job (Playwright image), selected by e2e_perf. Node expands the quoted glob itself, so the live file is left out by its name.
           node --test 'apps/platform-e2e/scripts/perf/*.test.mjs'

@@ -21,10 +21,20 @@ The in-house adoption intro page. Not product code. Use only static HTML/CSS/cla
 - Assemble: `node site/scripts/assemble.mjs --out "$TMPDIR/ap-site" --site-base / --assumption`. Preview: `python3 -m http.server -d "$TMPDIR/ap-site" 8080` → `http://127.0.0.1:8080/`.
 - Assembled check: `node site/scripts/check-assembled.mjs --site <assembled folder> --captures <shots.mjs output folder> --browser`.
 
+## Publishing
+
+The site is on hold and published from one stored file, so Storybook can be published without building an old version (#4473). `.github/workflows/pages.yml` holds the jobs, `.github/scripts/pages-intro.mjs` the checks.
+
+- **Where it is:** `intro-site-<commit>.tar.gz`, an asset of the app release the site was built from. The live `site-config.js` names that release (`ref`) and `commit`. The file holds everything the public site serves outside `storybook/`; a push to `main` publishes it unchanged beside the new Storybook.
+- **Publish the intro of a release:** `gh workflow run pages.yml -f ref=vX.Y.Z`. The run builds the intro at that tag, stores it on the release and publishes it. If the release already has the file, the run publishes that file and builds nothing. `ref` must be an app release (`v*`), because the file is stored there: `main`, branches, commits and `sdk-v*` cannot be chosen. To publish a change on `main`, release it first.
+- Let a manual run finish. Its last job waits 11 minutes, because Pages caches answers for 10 minutes and the next push reads the live intro from the public site. A queued run that shows «cancelled» was replaced by a newer push: start it again.
+- **A run says the file is missing, damaged or of another intro:** nothing was deployed. Download the file and look at it with `REF=<ref> COMMIT=<commit> node .github/scripts/pages-intro.mjs check <file>`. If it is unusable, delete that asset on the release by hand (no job replaces or deletes one), then run the manual publication for the same release: it builds and stores the file again. With a good copy at hand, attach it with `gh release upload <ref> intro-site-<commit>.tar.gz` (never `--clobber`) and re-run the failed run.
+- **The build of an old release fails:** pack a downloaded Pages artifact (kept for one day) or another copy of the site: `REF=<ref> COMMIT=<commit> node .github/scripts/pages-intro.mjs pack <site folder> intro-site-<commit>.tar.gz`, then attach it as above.
+
 ## Captures
 
 - Only `scripts/shots.mjs` and `scripts/shots-real.mjs` borrow the e2e package's Playwright runtime (not a site runtime dependency).
-- Pages CI (release and manual runs) shoots only the mock demo with `shots.mjs` (no server). Not implemented (on hold, #2153): `ci.yml` no longer runs the `Intro site captures` check, and the `shots.mjs` switch to `data-testid` selectors and capture refreshes wait — the owner does not maintain the intro site until they say to resume it. Reopen when the owner resumes the site: restore the job from git history (before #2153) and switch the selectors to testids first. Until then a screen-label change can break the release Pages deploy; that deploy is not a required check.
+- A manual Pages run that builds an intro shoots only the mock demo with `shots.mjs` (no server). Not implemented (on hold, #2153): `ci.yml` no longer runs the `Intro site captures` check, and the `shots.mjs` switch to `data-testid` selectors and capture refreshes wait — the owner does not maintain the intro site until they say to resume it. Reopen when the owner resumes the site: restore the job from git history (before #2153) and switch the selectors to testids first. Until then a screen-label change can break the manual publication of a newer release; Storybook publishing does not depend on it.
 - Screens that need the core server (platform-menu notifications, surveys, my VOC; the VOC registration drawer's compose view) are shot by hand with `scripts/shots-real.mjs` and committed as JPEG under `assets/real/`:
   1. `AP_BACKEND_ORIGIN=<core server> pnpm --filter @ap/platform-web exec vite --mode real --host 127.0.0.1 --port <port> --strictPort`
   2. `node site/scripts/shots-real.mjs --url http://127.0.0.1:<port> --out site/assets/real`

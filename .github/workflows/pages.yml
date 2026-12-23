@@ -1,10 +1,12 @@
 name: Pages
 
 # One Pages artifact holds the intro site (root) and the SDK Storybook (`/storybook/`, #2828).
-# The intro site is paused (owner, 2026-11-15) until the owner restructures it: a push to main only
-# refreshes Storybook and re-assembles the site at the ref that is live now, so its content stays
-# as it is. A manual run deploys the site at `inputs.ref`. Reopen: when the owner resumes the site,
-# restore the `release: types: [published]` trigger.
+# The intro site is paused (owner, 2026-11-15) until the owner restructures it. It is one stored file, an asset of the app release it was
+# built from (#4473, `.github/scripts/pages-intro.mjs`): a push to main builds Storybook only and publishes it beside the stored intro
+# that is live now. A manual run publishes the intro of the app release `inputs.ref`: it builds and stores that intro once, then uses the
+# stored file. Everything that can fail runs before `deploy`, so a failed run leaves the public site as it is.
+# Reopen: when the owner resumes the site, restore the `release: types: [published]` trigger, pass its tag as REF to `intro`, and skip
+# `sdk-v*` tags there: a run on such a tag fails the github-pages environment protection (#1139).
 on:
   push:
     branches: [main]
@@ -25,22 +27,23 @@ on:
       - turbo.json
       - pnpm-lock.yaml
       - .github/workflows/pages.yml
+      - .github/scripts/pages-intro.mjs
   workflow_dispatch:
     inputs:
       ref:
-        description: '배포할 ref (기본 main)'
-        default: main
-        required: false
+        description: '소개 사이트를 게시할 앱 릴리스 태그 (예: v0.36.0). main은 고를 수 없음'
+        required: true
         type: string
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
   cancel-in-progress: false
+
+env:
+  SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
 
 jobs:
   storybook:
@@ -60,28 +63,34 @@ jobs:
           name: storybook
           path: tooling/storybook/storybook-static
           retention-days: 1
-  build:
-    needs: storybook
+  # Which intro this run publishes, and whether it is stored. A push without a stored intro stops here.
+  intro:
     runs-on: ubuntu-latest
-    # `sdk-v*` releases fail the github-pages environment protection (#1139): deploy only app tags (`v*`).
-    # workflow_dispatch keeps its manual path; deploy is skipped with build via `needs`.
-    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
+    timeout-minutes: 5
+    outputs:
+      ref: ${{ steps.plan.outputs.ref }}
+      commit: ${{ steps.plan.outputs.commit }}
+      sha: ${{ steps.plan.outputs.sha }}
+      stored: ${{ steps.plan.outputs.stored }}
     steps:
-      # A push keeps the live site: read the ref it was built from out of its `site-config.js`.
-      - name: Site ref
-        id: site
-        env:
-          REF: ${{ inputs.ref || github.event.release.tag_name || 'main' }}
-          LIVE: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/site-config.js
-        run: |
-          if [ "${{ github.event_name }}" = push ]; then
-            REF=$(curl -fsSL "$LIVE" | sed -n 's/.*"ref":"\([^"]*\)".*/\1/p')
-            if [ -z "$REF" ]; then echo "live site ref not found at $LIVE" >&2; exit 1; fi
-          fi
-          echo "ref=$REF" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
         with:
-          ref: ${{ steps.site.outputs.ref }}
+          sparse-checkout: .github/scripts
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ inputs.ref }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/scripts/pages-intro.mjs plan
+  # Manual runs only: a push never gets past `intro` with `stored` false.
+  build:
+    needs: intro
+    if: needs.intro.outputs.stored == 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.intro.outputs.sha }}
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -89,40 +98,118 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Build demo (mock, sub-path)
-        if: ${{ vars.PAGES_DEMO == 'true' }}
         env:
           AP_BASE_PATH: /analytics-platform/demo/
         run: pnpm --filter @ap/platform-web build
       - name: Capture demo screens
-        if: ${{ vars.PAGES_DEMO == 'true' }}
         run: |
           pnpm --filter @ap/platform-e2e exec playwright install --with-deps chromium
           node site/scripts/shots.mjs --demo apps/platform-web/dist --out _shots
       - name: Assemble site
         env:
-          SITE_REF: ${{ steps.site.outputs.ref }}
-          SITE_DEMO: ${{ vars.PAGES_DEMO }}
+          REF: ${{ needs.intro.outputs.ref }}
+          COMMIT: ${{ needs.intro.outputs.commit }}
           SITE_ASSUMPTION: ${{ vars.PAGES_ASSUMPTION }}
         run: |
-          args=(--out _site --site-base /analytics-platform/ --ref "$SITE_REF" --commit "$(git rev-parse --short HEAD)")
-          if [ "$SITE_DEMO" = true ]; then args+=(--demo apps/platform-web/dist --shots _shots); fi
+          args=(--out _site --site-base /analytics-platform/ --ref "$REF" --commit "$COMMIT" --demo apps/platform-web/dist --shots _shots)
           if [ "$SITE_ASSUMPTION" = true ]; then args+=(--assumption); fi
           node site/scripts/assemble.mjs "${args[@]}"
+      # The checkout above is the old ref; the archive script is the one of this run.
+      - uses: actions/checkout@v7
+        with:
+          path: _ci
+          sparse-checkout: .github/scripts
+      - name: Pack the intro
+        env:
+          REF: ${{ needs.intro.outputs.ref }}
+          COMMIT: ${{ needs.intro.outputs.commit }}
+        run: node _ci/.github/scripts/pages-intro.mjs pack _site intro-site.tar.gz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: intro-site
+          path: intro-site.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+  # The only job that may write to a release. It runs no code of the old ref.
+  store:
+    needs: [intro, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+      - uses: actions/download-artifact@v8
+        with:
+          name: intro-site
+          path: ${{ runner.temp }}/intro
+      - env:
+          REF: ${{ needs.intro.outputs.ref }}
+          COMMIT: ${{ needs.intro.outputs.commit }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/scripts/pages-intro.mjs store "$RUNNER_TEMP/intro/intro-site.tar.gz"
+  # `build` and `store` are skipped when the intro is already stored, so this job and the ones after it name the results they need:
+  # the default condition would skip them after any skipped ancestor.
+  site:
+    needs: [storybook, intro, store]
+    if: >-
+      !cancelled() && needs.storybook.result == 'success' && needs.intro.result == 'success' &&
+      (needs.intro.outputs.stored == 'true' || needs.store.result == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+    outputs:
+      expected: ${{ steps.expect.outputs.expected }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+      - name: Unpack the stored intro
+        env:
+          REF: ${{ needs.intro.outputs.ref }}
+          COMMIT: ${{ needs.intro.outputs.commit }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/scripts/pages-intro.mjs fetch _site
       - uses: actions/download-artifact@v8
         with:
           name: storybook
           path: _site/storybook
+      - id: expect
+        run: node .github/scripts/pages-intro.mjs expect _site
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
           include-hidden-files: true
   deploy:
-    needs: build
+    needs: site
+    if: ${{ !cancelled() && needs.site.result == 'success' }}
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
         uses: actions/deploy-pages@v5
+  # The next run reads the live intro from the public site, so this run holds the `pages` group until no cache can answer with an old
+  # one. Only a manual run can change the intro; it waits longer than the 600 s cache of Pages. Apart from `deploy`: a re-run only looks.
+  live:
+    needs: [site, deploy]
+    if: ${{ !cancelled() && needs.deploy.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+      - env:
+          EXPECTED: ${{ needs.site.outputs.expected }}
+          HOLD_SECONDS: ${{ github.event_name == 'workflow_dispatch' && '660' || '0' }}
+        run: node .github/scripts/pages-intro.mjs live
