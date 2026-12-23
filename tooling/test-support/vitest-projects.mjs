@@ -16,6 +16,10 @@ import { fileURLToPath } from 'node:url';
 
 const NODE_PROJECT_SETUP = fileURLToPath(new URL('./node-project-setup.mjs', import.meta.url));
 const VM_PROJECT_SETUP = fileURLToPath(new URL('./vm-project-setup.mjs', import.meta.url));
+const REPO_ROOT = realpathSync(fileURLToPath(new URL('../../', import.meta.url)));
+
+/** The packages that may set `jsdomVm`. The self-test scans the source of these and of their workspace dependencies for globals the VM project lacks. */
+export const VM_PACKAGES = ['packages/sdk/components', 'packages/feature/screens'];
 
 // Literal copy of pinned Vitest 5.1.2 `configDefaults.exclude` (this helper lives outside any package and cannot
 // import `vitest/config`). Self-tested against the installed `vitest/config` in `node-project-setup.test.mjs`.
@@ -84,6 +88,19 @@ function testNamedDirectoryCheck() {
   };
 }
 
+/** A plugin for the `vmForks` project: Vitest stops at startup when the package is not in VM_PACKAGES, whatever its config looks like. */
+function vmPackageCheck() {
+  return {
+    name: 'ap:vm-packages',
+    configureVitest({ project }) {
+      const dir = path.relative(REPO_ROOT, realpathSync(project.config.root)).split(path.sep).join('/');
+      // The throwaway packages of the self-tests live in this folder.
+      if ([...VM_PACKAGES, 'tooling/test-support'].some((known) => `${dir}/`.startsWith(`${known}/`))) return;
+      throw new Error(`${dir} sets jsdomVm and is not in VM_PACKAGES of tooling/test-support/vitest-projects.mjs. Add it there and run the self-test vm-project-setup.test.mjs.`);
+    },
+  };
+}
+
 /**
  * Split a package's Vitest suite into a `node` project for DOM-free tests and a `jsdom` project for everything else.
  * Both projects share the same `include` unchanged, use a base exclude of the pinned Vitest default
@@ -100,7 +117,7 @@ function testNamedDirectoryCheck() {
  * @param {string[]} [options.exclude] Optional extra `exclude` globs appended after the pinned Vitest defaults for both projects.
  * @param {Record<string, unknown>} [options.jsdom={}] Additional Vitest `test` options for the `jsdom` project.
  * @param {Record<string, unknown>} [options.node={}] Additional Vitest `test` options for the `node` project.
- * @param {boolean} [options.jsdomVm=false] Run the `jsdom` project in `vmForks` and `*.isolated.` files in a third, isolated project. Set `vmMemoryLimit` in the package's root `test` options: Vitest reads it only there.
+ * @param {boolean} [options.jsdomVm=false] Run the `jsdom` project in `vmForks` and `*.isolated.` files in a third, isolated project. Only for a package in VM_PACKAGES. Set `vmMemoryLimit` in the package's root `test` options: Vitest reads it only there.
  * @param {{ find: string | RegExp, replacement: string }[]} [options.jsdomAlias] Module aliases for the jsdom projects only.
  */
 export function splitNodeAndJsdomProjects({
@@ -145,12 +162,15 @@ export function splitNodeAndJsdomProjects({
     },
     ...(jsdomVm
       ? [
-          jsdomProject(
-            'jsdom',
-            { pool: 'vmForks', setupFiles: [VM_PROJECT_SETUP, ...[jsdom.setupFiles ?? []].flat()] },
-            NODE_TEST_PATTERN,
-            ISOLATED_TEST_PATTERN,
-          ),
+          {
+            ...jsdomProject(
+              'jsdom',
+              { pool: 'vmForks', setupFiles: [VM_PROJECT_SETUP, ...[jsdom.setupFiles ?? []].flat()] },
+              NODE_TEST_PATTERN,
+              ISOLATED_TEST_PATTERN,
+            ),
+            plugins: [...plugins, vmPackageCheck()],
+          },
           jsdomProject('jsdom-isolated', { pool: 'forks', isolate: true }, NON_ISOLATED_TEST_PATTERN),
         ]
       : [jsdomProject('jsdom', {}, NODE_TEST_PATTERN)]),
