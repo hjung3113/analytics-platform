@@ -9,6 +9,7 @@ import { ChangeComparison } from './ChangeComparison';
 import { targetOf } from './specModel';
 import { SpecField, SpecSelect, specFieldErrors, type FieldRoute } from './SpecControls';
 import { failedRead, isLostRead } from '../lostRead';
+import { isNextAnswer, type HeldAnswer } from './nextAnswer';
 /** Change wire errors (a replacement repeats the same shape under `replacement`) land on the editor that owns them. */
 const CHANGE_ROUTE: FieldRoute = raw => {
   const path = raw[0] === 'replacement' ? raw.slice(1) : raw, head = path[0] ?? '';
@@ -45,7 +46,7 @@ const withTraceOf = (shown: ApiResponse<unknown>, other: ApiResponse<unknown> | 
   !other || !sameFailure(shown, other) || !other.correlationId || other.correlationId === shown.correlationId ? shown
     : { ...shown, correlationId: [shown.correlationId, other.correlationId].filter(Boolean).join(' · ') };
 /** `basis` = the screen's read of the specification a new change is written for: nothing is added while it is lost or not confirmed again. */
-export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, basis, onClose, onDirtyChange }: { modelId: string; software: SoftwareRow[]; row?: SpecChangeRow; mode: 'add' | 'retire' | 'confirm'; selectedSoftware: string | null; basis?: Pick<QueryState<unknown>, 'response' | 'status' | 'refetch'>; onClose: () => void; onDirtyChange?: (dirty: boolean) => void }) {
+export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, basis, onClose, onDirtyChange }: { modelId: string; software: SoftwareRow[]; row?: SpecChangeRow; mode: 'add' | 'retire' | 'confirm'; selectedSoftware: string | null; basis?: HeldAnswer & Pick<QueryState<unknown>, 'status' | 'refetch'>; onClose: () => void; onDirtyChange?: (dirty: boolean) => void }) {
   const { t, tx, lang } = useI18n(), uid = useId(), ime = useImeEnterGuard();
   const add = useMenuAction(specChangeAdd), retire = useMenuAction(specChangeRetire), confirm = useMenuAction(specChangeConfirm);
   const latest = useMenuFetch(modelSpecEndpoint), changes = useMenuFetch(specChangesEndpoint);
@@ -56,12 +57,12 @@ export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, b
   const [recheckFailure, setRecheckFailure] = useState<ApiResponse<unknown> | null>(null), [withheld, setWithheld] = useState<readonly ChangeField[] | null>(null);
   const shownRow = withheld ? undefined : currentRow ?? row;
   const [input, setInput] = useState(initial), [replace, setReplace] = useState(false), [version, setVersion] = useState(String(row?.version ?? ''));
-  const [problem, setProblem] = useState<Text | 'invalid' | null>(null), [conflict, setConflict] = useState(false), [recovering, setRecovering] = useState(false), [discard, setDiscard] = useState(false);
+  const [problem, setProblem] = useState<Text | 'invalid' | null>(null), [conflict, setConflict] = useState(false), [recovering, setRecovering] = useState(false), [renewing, setRenewing] = useState<HeldAnswer | null>(null), [discard, setDiscard] = useState(false);
   const [rejectedFields, setRejectedFields] = useState<readonly FieldError[]>([]);
   const [edited, setEdited] = useState<readonly ChangeField[]>([]);
   const dirty = replace || edited.some(field => input[field] !== initial[field]);
   useEffect(() => { onDirtyChange?.(dirty); return () => onDirtyChange?.(false); }, [dirty, onDirtyChange]);
-  const pending = add.pending || retire.pending || confirm.pending || recovering;
+  const pending = add.pending || retire.pending || confirm.pending || recovering || renewing !== null;
   const basisLost = basis?.response && isLostRead(basis.response) ? basis.response : null;
   // Answered without a specification: what the server says for a model or software this person cannot see.
   const basisMissing = !!basis?.response && isAnswered(basis.response.outcome) && !basis.response.data;
@@ -71,8 +72,14 @@ export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, b
   if (basis && (basisLost || basisMissing)) { if (closedBasis?.answer !== basis.response) setClosedBasis({ answer: basis.response }); }
   else if (closedBasis && basis?.status === 'done' && basis.response?.outcome === 'ok' && basis.response !== closedBasis.answer) setClosedBasis(null);
   // The answer on screen when a write settles, which may be newer than the one it was sent over.
-  const basisNow = useRef<ApiResponse<unknown> | null>(null);
-  useLayoutEffect(() => { basisNow.current = basis?.response ?? null; });
+  const basisNow = useRef<HeldAnswer>({ response: null });
+  useLayoutEffect(() => { basisNow.current = { response: basis?.response ?? null, completedAt: basis?.completedAt }; });
+  // A re-check in Add ends with the screen's own read of the specification: the conflict is over only when that one can be used again.
+  if (renewing && basis && (basis.status === 'idle' || isNextAnswer(renewing, basis))) {
+    setRenewing(null);
+    if (basis.response && !isAnswered(basis.response.outcome)) showFailure(basis.response);
+    else if (basis.response?.data) recovered();
+  }
   const disabled = pending || conflict || closedBasis !== null || withheld !== null || !!shownRow?.retiredAt;
   const noSoftware = mode === 'add' && !input.softwareId;
   const change = <K extends keyof ChangeInput>(key: K, value: ChangeInput[K]) => { setInput({ ...input, [key]: value }); if (!edited.includes(key)) setEdited([...edited, key]); check.clearError(key); };
@@ -82,7 +89,7 @@ export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, b
   function settle(result: ActionResult<unknown>) {
     if (result.outcome === 'ok' && result.data) { onClose(); return; }
     if (result.outcome === 'conflict') setConflict(true);
-    if (result.outcome === 'unknown' && basis) setClosedBasis({ answer: basisNow.current });
+    if (result.outcome === 'unknown' && basis) setClosedBasis({ answer: basisNow.current.response });
     const errors = result.outcome === 'invalid' ? result.fieldErrors : [];
     setRejectedFields(errors);
     // Rejected fields show on their editors and the first one takes focus (#2574 variant d).
@@ -148,19 +155,20 @@ export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, b
     else if (row && mode === 'confirm') void confirm.run({ changeId: row.id }, { expectedVersion: version }).then(settle).catch(() => undefined);
     else if (row) void retire.run({ changeId: row.id, ...(replace ? { replacement: body } : {}) }, { expectedVersion: version }).then(settle).catch(() => undefined);
   }
+  function showFailure(response: ApiResponse<unknown>) {
+    setProblem(specMessages.changeWriteConflict); setRecheckFailure(response);
+    if (!isLostRead(response) || withheld) return;
+    const fields = row ? (Object.keys(EMPTY_INPUT) as ChangeField[]).filter(field => !edited.includes(field)) : [];
+    setWithheld(fields); setInput({ ...input, ...pickFields(EMPTY_INPUT, fields) }); setCurrentRow(undefined); setVersion('');
+  }
+  function recovered() { setWithheld(null); setConflict(false); setProblem(specMessages.changeRecovered); }
   async function recover() {
-    const showFailure = (response: ApiResponse<unknown>) => {
-      setProblem(specMessages.changeWriteConflict); setRecheckFailure(response);
-      if (!isLostRead(response) || withheld) return;
-      const fields = row ? (Object.keys(EMPTY_INPUT) as ChangeField[]).filter(field => !edited.includes(field)) : [];
-      setWithheld(fields); setInput({ ...input, ...pickFields(EMPTY_INPUT, fields) }); setCurrentRow(undefined); setVersion('');
-    };
     setRecovering(true); setRecheckFailure(null);
     try {
-      const basis = await latest.fetch({ modelId });
-      const unread = failedRead([basis]);
+      const read = await latest.fetch({ modelId });
+      const unread = failedRead([read]);
       if (unread) { showFailure(unread); return; }
-      if (!basis.data) { setProblem(specMessages.recoveryReleaseMissing); return; }
+      if (!read.data) { setProblem(specMessages.recoveryReleaseMissing); return; }
       if (row) {
         let page = 0, found: SpecChangeRow | undefined;
         do { const result = await changes.fetch({ modelId, status: 'all', page, pageSize: 200 });
@@ -175,7 +183,8 @@ export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, b
         // Withheld fields were never the user's input: they follow the row that can be read now.
         if (withheld) setInput({ ...input, ...pickFields(inputOf(found), withheld) });
       }
-      setWithheld(null); setConflict(false); setProblem(specMessages.changeRecovered);
+      if (basis) { setRenewing(basisNow.current); basis.refetch(); return; }
+      recovered();
     } catch { setProblem(specMessages.couldNotCheckTheLatestChange); } finally { setRecovering(false); }
   }
   const example = (side: 'target' | 'before' | 'after') => `${tx(specMessages.example)}: ${JSON.stringify(JSON_EXAMPLES[input.targetKind][side])}`;

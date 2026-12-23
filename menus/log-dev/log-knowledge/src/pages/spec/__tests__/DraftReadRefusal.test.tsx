@@ -2,7 +2,7 @@
 // Failed re-checks and re-reads of an open spec draft (#3930): their own state, no value copied from an earlier answer, the person's edits stay.
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { ActionResponse, ApiResponse, MenuAction, MenuQuery } from '@ap/contracts';
 import { testAdapter, testSession } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
@@ -180,8 +180,6 @@ it('a draft refused on its first read shows only its state', async () => {
   for (const name of ['저장', '발행', '반려']) expect(button(name).disabled).toBe(true);
 });
 
-/** The comparison asks for the release first; the recovery read follows. */
-const RELEASE_QUERY_READ = 1;
 const RELEASE = '현재 발행본 r1', OPEN_DRAFT = '열린 초안 r2 (다른 사람이 저장)';
 const recheck = async (group: string) => { fireEvent.click(button('최신 발행본 확인')); return screen.findByRole('group', { name: group }, slow); };
 const saved = async (count: number) => {
@@ -195,10 +193,16 @@ const saved = async (count: number) => {
 it.each([[true, OPEN_DRAFT], [false, RELEASE]] as const)('withdraws the offered choice when the comparison read of the release is refused (open draft %s)', async (isOpen, group) => {
   await open('text'); await conflicted();
   openDraft = isOpen;
-  let refuse = () => {}, asked = 0;
+  let refuse = () => {};
   const refused = new Promise<ApiResponse<never>>(resolve => { refuse = () => resolve(failure('forbidden')); });
-  script = name => name === 'modelSpec' && ++asked === RELEASE_QUERY_READ ? refused : null;
-  await recheck(group);
+  script = name => name === 'modelSpec' ? refused : null;
+  reads = [];
+  fireEvent.click(button('최신 발행본 확인'));
+  // The other reads have answered; the release the comparison waits for has not, so there is nothing to pick yet.
+  await waitFor(() => expect(reads).toContain(isOpen ? 'specDraft' : 'modelSpecRevisions'), slow);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+  expect(screen.queryByRole('group', { name: group })).toBeNull();
+  expect(screen.queryByRole('button', { name: '내 입력 유지' })).toBeNull();
   refuse();
   await screen.findByText(TITLE['forbidden']!, {}, slow);
   expect(screen.queryByRole('group', { name: group })).toBeNull();

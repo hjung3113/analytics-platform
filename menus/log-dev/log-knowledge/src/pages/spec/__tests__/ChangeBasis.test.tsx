@@ -140,3 +140,48 @@ it('announces the same refusal of both reads once and keeps the trace number of 
   expect(trace.closest('[inert]')).toBeNull();
   expect(screen.getAllByText(REFUSED).filter(el => !el.closest('[inert]'))).toHaveLength(1);
 });
+
+const RECHECK = '최신 확인 후 다시 검토', CONFLICTED = /다른 변경이 먼저 완료됐습니다/;
+/** A conflict whose own re-read of the page's specification is refused. */
+async function conflictedOverRefusal() {
+  await adding();
+  outcome = 'conflict'; specReads = [() => answer('forbidden')];
+  fireEvent.click(button('추가'));
+  await within(screen.getByRole('dialog')).findByText(REFUSED, {}, slow);
+  await waitFor(() => expect(button(RECHECK).disabled).toBe(false), slow);
+  expectClosed(1);
+}
+it('one check after a conflict opens Add again when access is back, with the typed input kept', async () => {
+  await conflictedOverRefusal();
+  let release = () => {};
+  const page = new Promise<ApiResponse<never>>(resolve => { release = () => resolve(answer('ok', spec)); });
+  specReads = [() => answer('ok', spec), () => page as unknown as ApiResponse<never>];
+  fireEvent.click(button(RECHECK));
+  await waitFor(() => expect(specReads).toHaveLength(1), slow);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+  // The page's own read has not answered: still checking, still a conflict.
+  expect(screen.queryByRole('button', { name: '추가' })).toBeNull();
+  expect(screen.getByText(CONFLICTED)).toBeTruthy();
+  await act(async () => release());
+  await waitFor(() => expect(button('추가').disabled).toBe(false), slow);
+  expect(screen.queryByRole('button', { name: RECHECK })).toBeNull();
+  expect(screen.queryByText(REFUSED)).toBeNull();
+  expect(note().value).toBe('typed note');
+  outcome = 'ok';
+  fireEvent.click(button('추가'));
+  await waitFor(() => expect(writes).toHaveLength(2), slow);
+  expect(writes[1]!.input).toMatchObject({ note: 'typed note', target: { module: 'Typed' } });
+});
+
+it.each([['forbidden', REFUSED], ['error', '데이터를 불러오지 못했습니다'], ['ok', NO_SPEC]] as const)('keeps the check at hand when the page read it renewed answers %s', async (kind, text) => {
+  await conflictedOverRefusal();
+  specReads = [() => answer('ok', spec), () => answer(kind)];
+  fireEvent.click(button(RECHECK));
+  await waitFor(() => expect(specReads).toHaveLength(1), slow);
+  await waitFor(() => expect(button(RECHECK).disabled).toBe(false), slow);
+  expect(screen.getAllByText(text).filter(el => !el.closest('[inert]')).length).toBeGreaterThan(0);
+  expectClosed(1);
+  specReads = [() => answer('ok', spec)];
+  fireEvent.click(button(RECHECK));
+  await waitFor(() => expect(button('추가').disabled).toBe(false), slow);
+});
