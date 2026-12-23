@@ -3,17 +3,17 @@ import { formatText, type Lang } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { ROW_LABEL_MIN, rowLabelGutter } from './analysisChartGeometry';
 import { MIN_LABEL_TEXT } from './chartRowGroups';
-import { rowAxisFont } from './chartMarks';
-import { fitsLine, type FitTitle } from './chartTextFit';
-import { measureChartText, type TextWidthOf } from './chartTextMeasure';
-import { bareUnit, ownUnit, withUnit } from './chartUnitText';
+import { CANVAS_INSET, leastName, TICK_CLEARANCE, type FitTitle } from './chartTextFit';
+import { bareUnit, leastUnitWidth, ownUnit, unitWidth, withUnit } from './chartUnitText';
 
-export { bareUnit, ownUnit, valueWithUnit, withUnit } from './chartUnitText';
+export { bareUnit, columnHeader, ownUnit, valueWithUnit, withUnit, type UnitColumn } from './chartUnitText';
 
 /**
  * Where a chart picture says its unit, and what it says (chart contract §16 (15)). A picture says each unit once: on the value axis as its name,
  * or, with no value axis or no room for the name, on one line at the head of the legend row. Readings (tooltip, keyboard, summary) keep the unit
  * on every value; a table and its CSV keep it in the column header.
+ *
+ * The place follows from what the chart declares. Neither a font nor a language is asked, so nothing that arrives later can move it.
  */
 
 export type UnitAxis = {
@@ -27,30 +27,40 @@ export type UnitAxis = {
   label?: string;
   /** The second value axis. Its unit is said to be the right one when it leaves the axis. */
   right?: boolean;
-  /** The name stands in the middle below its axis, where `fitTitle` cuts it to the drawn width. Only the unit alone must have `room`. */
+  /** The name stands in the middle below its axis, where the label may lose letters. Its shortest form and the unit must have `room`. */
   centred?: boolean;
 };
-/** The unit of one measure in the picture. */
-type MeasureUnit = { name: string; unit: string; /** What its axis does not say of it; '' = the axis says it. */ own: string };
-/** One name per axis, in order, and the text of the unit line; '' = nothing is said there. */
-export type UnitPlaces = { names: readonly string[]; line: string };
-
-const UNIT_GAP = ' · ';
-/** A web font that arrives after the decision may draw the name this much wider. */
-const LATE_FONT_ROOM = 2;
-
-export function placeUnits(axes: readonly UnitAxis[], lang: Lang, measure?: TextWidthOf): UnitPlaces {
-  const lines: string[] = [];
-  const names = axes.map(({ unit, room, label, right, centred }) => {
-    if (!bareUnit(unit)) return label ?? '';
-    const text = label ? withUnit(label, unit) : bareUnit(unit);
-    if (room > 0 && fitsLine(centred ? bareUnit(unit) : text, room - LATE_FONT_ROOM, rowAxisFont(), measure)) return text;
-    lines.push(formatText(COMPONENTS_MESSAGES[right ? 'chartUnitLineRight' : 'chartUnitLine'], lang, { unit: text }));
-    return label ?? '';
+/** `onAxis`: the axis says the unit; otherwise the unit line does, where there is a unit. */
+export type UnitPlace = UnitAxis & { onAxis: boolean };
+export function placeUnits(axes: readonly UnitAxis[]): UnitPlace[] {
+  return axes.map(axis => {
+    const { room, label, centred } = axis;
+    const unit = bareUnit(axis.unit);
+    const least = label ? withUnit(centred ? leastName(label) : label, unit) : unit;
+    return { ...axis, unit, onAxis: !!unit && room > 0 && unitWidth(least) <= room };
   });
-  return { names, line: joinUnitLines(...lines) };
 }
 
+/** One unit on the unit line. `word` says that it is a unit, and which; `name` says of what, and `joint` stands between the two. */
+export type UnitPart = { word?: string; name?: string; joint?: string; unit: string };
+export const unitLineText = (parts: readonly UnitPart[]) => parts.map(({ word = '', name = '', joint = '', unit }) => `${word}${name}${joint}${unit}`).join(UNIT_GAP);
+/** Between two units on that line. */
+export const UNIT_GAP = ' · ';
+
+/** What is written at those places: one name per axis, in order, and the parts of the unit line. */
+export function unitTexts(places: readonly UnitPlace[], lang: Lang): { names: string[]; line: UnitPart[] } {
+  return {
+    names: places.map(({ unit, label = '', onAxis }) => onAxis ? label ? withUnit(label, unit) : unit : label),
+    line: places.flatMap(({ unit, label, right, onAxis }) => {
+      if (!unit || onAxis) return [];
+      const word = formatText(COMPONENTS_MESSAGES[right ? 'chartUnitLineRight' : 'chartUnitLine'], lang, { unit: '' });
+      return [label ? { word, name: label, joint: ' ', unit: `(${unit})` } : { word, unit }];
+    }),
+  };
+}
+
+/** The unit of one measure in the picture. */
+type MeasureUnit = { name: string; unit: string; /** What its axis does not say of it; '' = the axis says it. */ own: string };
 /**
  * The units of a Frame's series, trimmed here once: a series without one has that of its axis. The legend, the readings, the column headers and
  * the captured picture all ask this, so they cannot disagree. `shares`: every series is drawn as a part of 100 and its axis says `%`.
@@ -64,25 +74,30 @@ export function seriesUnits<S extends { name: string; unit?: string; axis?: stri
   return {
     of,
     /** Names the series that no axis speaks for, for a picture without the legend that does. */
-    line: (series: readonly S[]) => [...new Set(series.map(of).flatMap(({ name, own }) => own ? [`${name}: ${own}`] : []))].join(UNIT_GAP),
+    line: (series: readonly S[]): UnitPart[] => {
+      const parts = series.map(of).flatMap(({ name, own }) => own ? [{ name, joint: ': ', unit: own }] : []);
+      return [...new Map(parts.map(part => [unitLineText([part]), part])).values()];
+    },
   };
 }
-export const joinUnitLines = (...lines: readonly string[]) => lines.filter(Boolean).join(UNIT_GAP);
 
-/** The name in the middle below a numeric axis of a kind that has two. Its unit has this room at any size of a panel. */
-const CENTRED_UNIT_ROOM = 160;
+/** A name on a value axis, and what of it may be cut; nothing where the axis says nothing. */
+export const axisName = (name: string, title: FitTitle = { name: '', unit: name }) => name ? { name, fitTitle: title } : { name };
+
+/** The width of the smallest panel. */
+const LEAST_CANVAS = 220;
+/** The name in the middle below a numeric axis of a kind that has two. It has nearly the whole width, because it slides along its axis. */
+const CENTRED_UNIT_ROOM = LEAST_CANVAS - 2 * CANVAS_INSET;
 export const centredUnitAxis = (label: string, unit: string | undefined): UnitAxis => ({ unit: bareUnit(unit), label, room: CENTRED_UNIT_ROOM, centred: true });
 /** The options of that name. `named` is what `placeUnits` left on the axis: with the unit or without it. */
 export const centredAxisName = (label: string, unit: string | undefined, named = withUnit(label, unit)) => ({
-  name: named, nameLocation: 'middle' as const, nameGap: 32, fitTitle: { name: label, unit: named === label ? '' : bareUnit(unit) } satisfies FitTitle,
+  nameLocation: 'middle' as const, nameGap: 32, ...axisName(named, { name: label, unit: named === label ? '' : bareUnit(unit) }),
 });
 
 /** From the canvas edge to the axis line of a vertical chart, left and right: the room of the names above them. */
 const VERTICAL_ROOM = 52;
 /** From the axis line to the row names. */
 const ROW_NAME_MARGIN = 8;
-/** Least free px between a horizontal axis's unit and its first number: closer, the two read as one phrase. */
-const TICK_CLEARANCE = 8;
 /** The lowest number an axis may start at, for data down to `min`: 0, or what the engine rounds a negative one to, which is no longer than one of these. */
 const startNumbers = (min: number): number[] => {
   if (!(min < 0) || !Number.isFinite(min)) return [0];
@@ -90,14 +105,14 @@ const startNumbers = (min: number): number[] => {
   return [Math.floor(min / power) * power, Number((Math.floor(min / power * 10) * power / 10).toPrecision(3))];
 };
 /** From a horizontal axis's start to its unit: the first number, which the engine writes with its own commas, is centred on that start. */
-function startGapOf(min: number, measure: TextWidthOf = measureChartText): number {
-  const font = rowAxisFont();
-  const first = Math.max(...startNumbers(min).map(value => measure(formatNumber(value, 'en', { maximumFractionDigits: 20 }), font)));
-  return TICK_CLEARANCE + Math.ceil(first / 2) + LATE_FONT_ROOM / 2;
+function startGapOf(min: number): number {
+  const first = Math.max(...startNumbers(min).map(value => unitWidth(formatNumber(value, 'en', { maximumFractionDigits: 20 }))));
+  return TICK_CLEARANCE + Math.ceil(first / 2);
 }
 
+export type FrameUnitPlaces = { places: readonly UnitPlace[]; startGap: number };
 /** The value axes of a Frame chart and, on a horizontal one, how far before the axis its name ends. */
-export function frameUnitPlaces({ unit, rightUnit, horizontal, lanes, rowPitch, rowLabelWidth, narrowsRows, min, lang }: {
+export function frameUnitPlaces({ unit, rightUnit, horizontal, lanes, rowPitch, rowLabelWidth, narrowsRows, min }: {
   unit: string;
   rightUnit?: string;
   horizontal: boolean;
@@ -109,9 +124,8 @@ export function frameUnitPlaces({ unit, rightUnit, horizontal, lanes, rowPitch, 
   narrowsRows?: 'groups' | 'labels';
   /** How far below 0 the data reaches, drawn or not. */
   min: number;
-  lang: Lang;
-}, measure?: TextWidthOf): UnitPlaces & { startGap: number } {
-  const startGap = horizontal && !lanes && bareUnit(unit) ? startGapOf(min, measure) : 0;
+}): FrameUnitPlaces {
+  const startGap = horizontal && !lanes && bareUnit(unit) ? startGapOf(min) : 0;
   let room = VERTICAL_ROOM;
   if (lanes) room = 0;
   else if (horizontal && rowPitch === undefined && narrowsRows !== 'groups') room = VERTICAL_ROOM + ROW_NAME_MARGIN - startGap;
@@ -121,7 +135,7 @@ export function frameUnitPlaces({ unit, rightUnit, horizontal, lanes, rowPitch, 
     room = Math.min(least, narrowsRows === 'groups' ? ROW_LABEL_MIN : narrowsRows === 'labels' ? MIN_LABEL_TEXT : Infinity) - startGap;
   }
   return {
-    ...placeUnits([{ unit, room }, ...(rightUnit === undefined ? [] : [{ unit: rightUnit, room: VERTICAL_ROOM, right: true }])], lang, measure),
+    places: placeUnits([{ unit, room }, ...(rightUnit === undefined ? [] : [{ unit: rightUnit, room: VERTICAL_ROOM, right: true }])]),
     startGap,
   };
 }
@@ -129,7 +143,7 @@ export function frameUnitPlaces({ unit, rightUnit, horizontal, lanes, rowPitch, 
 /** The name of a horizontal value axis: before its first tick, on the line of the ticks, under the row names. */
 export function rowValueAxisName(name: string, startGap: number) {
   return {
-    name, nameLocation: 'start', nameGap: startGap,
+    ...axisName(name), nameLocation: 'start', nameGap: startGap,
     // ECharts would otherwise move a name it finds near a tick label.
     nameMoveOverlap: false,
     nameTextStyle: { align: 'right', verticalAlign: 'top', padding: [ROW_NAME_MARGIN, 0, 0, 0] },
@@ -137,10 +151,9 @@ export function rowValueAxisName(name: string, startGap: number) {
 }
 
 /** The value axis of a ranked bar chart. The names take the room they need, so the axis promises what its shortest name needs, up to a short word. */
-export function rankedUnitAxis({ unit, left, names, min }: { unit: string; left: number; names: readonly string[]; min: number }, measure: TextWidthOf = measureChartText): UnitAxis & { startGap: number } {
+export function rankedUnitAxis({ unit, left, names, min }: { unit: string; left: number; names: readonly string[]; min: number }): UnitAxis & { startGap: number } {
   if (!bareUnit(unit)) return { unit, room: 0, startGap: 0 };
-  const startGap = startGapOf(min, measure);
-  const font = rowAxisFont();
-  const shortest = names.reduce((least, name) => Math.min(least, measure(name, font)), MIN_LABEL_TEXT);
+  const startGap = startGapOf(min);
+  const shortest = names.reduce((least, name) => Math.min(least, leastUnitWidth(name)), MIN_LABEL_TEXT);
   return { unit, room: left + shortest + ROW_NAME_MARGIN - startGap, startGap };
 }

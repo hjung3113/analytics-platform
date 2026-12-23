@@ -93,7 +93,9 @@ const painted = (charts: ECharts[] = engines()): Painted[] => charts.flatMap(cha
 const beside = () => {
   const words: string[] = [];
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  while (walker.nextNode()) if (!walker.currentNode.parentElement?.closest('.sr-only, [aria-live], [role="status"], table, header')) words.push(walker.currentNode.textContent ?? '');
+  while (walker.nextNode()) if (!walker.currentNode.parentElement?.closest('.sr-only, [aria-live], [role="status"], table, header, [data-chart-unit]')) words.push(walker.currentNode.textContent ?? '');
+  // Each part of the unit line is an element of its own, and a reader sees one line.
+  words.push(...[...document.querySelectorAll('[data-chart-unit]')].map(({ textContent }) => textContent ?? ''));
   // The sentence that sums a Sankey up is a reading.
   return words.filter(text => !text.startsWith('서로 다른 경로'));
 };
@@ -267,13 +269,12 @@ describe('the unit stays where it is', () => {
     await frames();
     expect(says()).toEqual(before);
   });
-  // A column as wide as its names is measured again with the new font, so its chart decides everything else again.
-  const measuredColumn = frame({ orientation: 'horizontal', horizontal: { rowPitch: 28, rowLabelWidth: 'auto' } } as Frame);
-  it.each([...(['vertical bars', 'horizontal bars', 'Top N', 'heatmap'] as const).map(name => [name, CHARTS[name]] as const), ['a measured column of names', measuredColumn] as const])('when a wider font arrives: %s', async (_, build) => {
+  // The charts with a value axis are in P1 and P2 of `chartUnitProperties.render.test.tsx`.
+  it('when a wider font arrives: heatmap', async () => {
     const fonts = Object.assign(new EventTarget(), { status: 'loading', ready: new Promise(() => {}) });
     Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
     try {
-      await mount(build, [340, 320]);
+      await mount(CHARTS.heatmap, [340, 320]);
       const before = says();
       letter = 9;
       act(() => { fonts.status = 'loaded'; fonts.dispatchEvent(new Event('loadingdone')); });
@@ -335,22 +336,6 @@ describe('the plot stands still', () => {
     }
     fireEvent.click(screen.getByRole('button', { name: '확대' })); await frames();
     expect(plotRect()).toEqual(before);
-  });
-  it.each(['vertical bars', 'line', 'horizontal bars', 'Pareto', 'scatter', 'histogram'] as const)('when a wider font arrives: %s', async name => {
-    const fonts = Object.assign(new EventTarget(), { status: 'loading', ready: new Promise(() => {}) });
-    Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
-    try {
-      await mount(CHARTS[name], [550, 320], UNIT, node => <Switch>{node}</Switch>);
-      const before = plotRect();
-      letter = 9;
-      act(() => { fonts.status = 'loaded'; fonts.dispatchEvent(new Event('loadingdone')); });
-      await frames();
-      const top = () => [plotRect().y, plotRect().height];
-      expect(top()).toEqual([before.y, before.height]);
-      // Some charts read the new widths with their next drawing only, and another language draws each one anew.
-      fireEvent.click(screen.getByRole('button', { name: 'other language' })); await frames();
-      expect(top()).toEqual([before.y, before.height]);
-    } finally { cleanup(); localStorage.clear(); Reflect.deleteProperty(document, 'fonts'); }
   });
 });
 
@@ -449,6 +434,16 @@ describe('a series in a unit of its own', () => {
     expect(says('kg').page).toEqual(['Other measure (kg)']);
     expect(document.querySelector('[title="Other measure (kg)"]')).not.toBeNull();
     expect(document.querySelector('[data-chart-unit]')).toBeNull();
+  });
+  it('leaves its row, without words, while it is hidden', async () => {
+    const shown = (ids: string[]) => frame({ series: other, legend: false, chrome: 'full', visibleSeriesIds: ids });
+    const update = await mount(shown(['a', 'c']), [550, 320]);
+    const line = () => document.querySelector('[data-chart-unit]');
+    expect([line()?.textContent, line()?.getAttribute('title'), line()?.getAttribute('aria-hidden')]).toEqual(['Other measure: kg', 'Other measure: kg', null]);
+    await update(UNIT, PLAIN, shown(['a']));
+    expect([line()?.textContent, line()?.getAttribute('title'), line()?.getAttribute('aria-hidden')]).toEqual(['\u00a0', null, 'true']);
+    await update(UNIT, PLAIN, shown(['a', 'c']));
+    expect(line()?.textContent).toBe('Other measure: kg');
   });
   it('stands in one line with a unit the axis has no room for', async () => {
     await mount(frame({ series: other, legend: false }), [550, 320], LONG);

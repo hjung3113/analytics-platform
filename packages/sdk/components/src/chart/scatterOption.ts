@@ -12,7 +12,7 @@ import { scatterExtras } from './scatterCategories';
 import { QUIET_SCATTER } from './scatterDensity';
 import { kindItemTooltip } from './kindItemTooltip';
 import { referenceBandData, referenceLineOption, referenceValues, scatterReferenceMarks } from './referenceMarks';
-import { centredAxisName, centredUnitAxis, valueWithUnit, withUnit } from './chartUnit';
+import { axisName, bareUnit, centredAxisName, centredUnitAxis, columnHeader, valueWithUnit, withUnit, type UnitColumn } from './chartUnit';
 import { valueAxisLabel } from './valueAxis';
 
 const GRID_LEFT = 48;
@@ -64,7 +64,9 @@ export function scatterData(spec: ScatterSpec, lang: Lang, unit: string): KindPr
     return [p.id, p.label ?? p.id, group.label, x, y];
   };
   const tableValues = writtenOnce(() => points.map((_, i) => rowTexts(i, 'cells')));
-  const headers = ['ID', formatText(COMPONENTS_MESSAGES.chartHeaderName, lang), formatText(COMPONENTS_MESSAGES.chartGroup, lang), withUnit(spec.xLabel, spec.xUnit), withUnit(spec.yLabel, unit)];
+  const columns: UnitColumn[] = [{ name: 'ID' }, { name: formatText(COMPONENTS_MESSAGES.chartHeaderName, lang) }, { name: formatText(COMPONENTS_MESSAGES.chartGroup, lang) },
+    { name: spec.xLabel, unit: spec.xUnit }, { name: spec.yLabel, unit }];
+  const headers = columns.map(columnHeader);
   const plotted = groups.map(g => g.plotted);
   const marks = scatterReferenceMarks(spec);
   const bounds = (axis: 'x' | 'y', extent: { min: number; max: number }) => {
@@ -86,7 +88,7 @@ export function scatterData(spec: ScatterSpec, lang: Lang, unit: string): KindPr
       yLabel: withUnit(spec.yLabel, unit),
     }),
     csvValues: points.map(({ point: p, group }) => [p.id, p.label ?? p.id, group.label, p.x ?? unknown, p.y ?? unknown]),
-    csvHeaders: headers, headers, rowTexts, legend,
+    csvHeaders: headers, headers, columns, rowTexts, legend,
     get tableValues() { return tableValues(); },
     seriesKeys,
     unitAxes: () => [{ unit, label: spec.yLabel, room: AXIS_NAME_ROOM }, centredUnitAxis(spec.xLabel, spec.xUnit)],
@@ -101,7 +103,7 @@ export function scatterData(spec: ScatterSpec, lang: Lang, unit: string): KindPr
         }),
         grid: { top: 32, bottom: 56, left: GRID_LEFT, right: 40, containLabel: true },
         xAxis: { type: 'value', ...axisRange('x'), ...centredAxisName(spec.xLabel, spec.xUnit, xName), axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, showMinLabel: false, showMaxLabel: false }, splitLine: theme.splitLine },
-        yAxis: { type: 'value', ...axisRange('y'), name: yName, axisLine: theme.axisLine, axisLabel: valueAxisLabel({ ...theme.axisLabel, showMinLabel: false, showMaxLabel: false }), splitLine: theme.splitLine },
+        yAxis: { type: 'value', ...axisRange('y'), ...axisName(yName, { name: spec.yLabel, unit: yName === spec.yLabel ? '' : bareUnit(unit) }), axisLine: theme.axisLine, axisLabel: valueAxisLabel({ ...theme.axisLabel, showMinLabel: false, showMaxLabel: false }), splitLine: theme.splitLine },
         ...brushOptions(),
         series: plotted.map((group, i) => ({ type: 'scatter', symbol: itemAt(legend, i).symbol, emphasis: { focus: 'none' },
           ...(spec.density === 'quiet' ? { symbolSize: QUIET_SCATTER.normalSize } : {}),

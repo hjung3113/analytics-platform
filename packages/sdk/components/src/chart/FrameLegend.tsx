@@ -11,7 +11,7 @@ import { CHART_MARKS, MIN_MAX_DASH, MIN_MAX_OUTLINE_WIDTH, MIN_MAX_TOKENS } from
 import type { ChartStatus } from './chartStatus';
 import { ChartStatusLegend } from './ChartStatusLegend';
 import { ChartUnitLine } from './ChartUnitLine';
-import { withUnit } from './chartUnit';
+import { withUnit, type UnitPart } from './chartUnit';
 import { strokeToken, token } from './EChart';
 
 function svgDasharray(pattern: ReturnType<typeof linePattern>): string | undefined {
@@ -19,16 +19,20 @@ function svgDasharray(pattern: ReturnType<typeof linePattern>): string | undefin
 }
 
 export function FrameLegend({
-  legend, chrome, compact, horizontal, unitLine, ownUnitOf, visibleIds, hidden, toggleSeries, allSeries, series,
+  legend, chrome, side, compact, horizontal, unitParts, unitReserved, ownUnitOf, visibleIds, hidden, toggleSeries, allSeries, series,
   compareSeries, showPeriodGroups, currentPeriodId, previousPeriodId, bounds, statusLegend,
   plotCategoryValueMarks, showMinMax, t, m,
 }: {
   legend: boolean | undefined;
   chrome: NonNullable<AnalysisChartFrameProps['chrome']>;
+  /** The keys stand in a column beside the plot. */
+  side: boolean;
   compact: boolean;
   horizontal: boolean;
   /** The unit no axis of the picture says. */
-  unitLine: string;
+  unitParts: readonly UnitPart[];
+  /** The row of the unit line stays while no drawn series needs it. */
+  unitReserved: boolean;
   /** The unit of a series that its axis does not say. */
   ownUnitOf: (series: ChartSeries) => string;
   visibleIds: Set<string> | null;
@@ -96,8 +100,8 @@ export function FrameLegend({
     </svg>
     <span>{m('chartMinMaxLegend')}</span>
   </span> : null;
-  if (chrome !== 'standard' && legend === false && !categoryValueMarkLegend && !minMaxLegend) return <ChartUnitLine text={unitLine} compact={compact} row />;
-  const unit = <ChartUnitLine text={unitLine} compact={compact} />;
+  if (chrome !== 'standard' && legend === false && !categoryValueMarkLegend && !minMaxLegend) return <ChartUnitLine parts={unitParts} reserve={unitReserved} compact={compact} place="row" />;
+  const unit = <ChartUnitLine parts={unitParts} reserve={unitReserved} compact={compact} place={side && chrome === 'standard' ? 'stack' : 'wrap'} />;
   if (chrome !== 'standard') return <div role="group" aria-label={m('chartLegend')} className={cn('px-4 pt-2', showPeriodGroups ? 'flex flex-col gap-2' : 'flex flex-wrap items-center gap-x-4 gap-y-1')}>
       {unit}
       {legend !== false && <>

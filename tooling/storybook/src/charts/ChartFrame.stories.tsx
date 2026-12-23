@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { userEvent, within } from 'storybook/test';
-import { AnalysisChartFrame, type AnalysisChartFrameProps } from '@ap/components';
-import { ALARM_SERIES, UTIL_PREVIOUS, UTIL_SERIES } from '../equipment';
+import { AnalysisChart, AnalysisChartFrame, type AnalysisChartFrameProps } from '@ap/components';
+import { ALARM_SERIES, HEAT_CELLS, UTIL_PREVIOUS, UTIL_SERIES } from '../equipment';
 import { guidedPage } from '../guidance';
 import { platformDecorator } from '../platform';
 
@@ -82,4 +82,22 @@ export const NarrowPane: Story = {
     })),
   },
   decorators: [Story => <div data-pane className="h-96 w-72 overflow-auto"><Story /></div>],
+};
+
+const SHORT_UNIT = 'wafers per hour';
+const LONG_UNIT = 'wafers per hour of a chamber that finished its nightly check in the third week it'; // 80 letters and more
+const [UNIT_SERIES, OTHER_SERIES] = [{ ...ALARM_SERIES[0]!, unit: undefined }, { ...ALARM_SERIES[1]!, unit: undefined }];
+const UNIT_LAYOUTS = {
+  standard: { chrome: 'standard' }, full: { chrome: 'full' }, side: { chrome: 'standard', legendPlacement: 'side' }, bottom: { chrome: 'standard', legendPlacement: 'bottom' }, row: { chrome: 'full', legend: false },
+} as const;
+const unitPane = (layout: string, state: string, chart: React.ReactNode) => <div key={`${layout} ${state}`} data-unit-layout={layout} data-unit-state={state} className="h-80 w-96">{chart}</div>;
+const unitFrame = (layout: string, state: string, more: Pick<AnalysisChartFrameProps, 'chrome' | 'legend' | 'legendPlacement' | 'unit' | 'series'>) => unitPane(layout, state, <AnalysisChartFrame
+  chartId={`sb-unit-${layout}-${state}`} title="설비별 처리량" xType="category" size="fill" visibleSeriesIds={(state === 'hidden' ? [UNIT_SERIES] : [UNIT_SERIES, OTHER_SERIES]).map(({ id }) => id)} {...more} />);
+/** 축에 자리가 없는 단위를 범례 앞 한 줄에 적은 상태. 단위가 길거나 시리즈를 숨겨도 같은 크기의 칸에서 그림의 높이가 같다. */
+export const UnitLine: Story = {
+  render: () => <div className="flex flex-wrap gap-4">
+    {Object.entries(UNIT_LAYOUTS).flatMap(([layout, more]) => ['short', 'long', 'hidden'].map(state => unitFrame(layout, state, { ...more, unit: state === 'long' ? LONG_UNIT : SHORT_UNIT, series: [UNIT_SERIES, OTHER_SERIES] })))}
+    {['short', 'long', 'hidden'].map(state => unitFrame('own', state, { ...UNIT_LAYOUTS.row, unit: '건', series: [UNIT_SERIES, { ...OTHER_SERIES, unit: state === 'long' ? LONG_UNIT : SHORT_UNIT }] }))}
+    {['short', 'long'].map(state => unitPane('heatmap', state, <AnalysisChart chartId={`sb-unit-heat-${state}`} title="설비별 처리량" unit={state === 'long' ? LONG_UNIT : SHORT_UNIT} size="fill" chrome="standard" spec={{ kind: 'heatmap', xLabels: [...new Set(HEAT_CELLS.map(({ x }) => x))], yLabels: [...new Set(HEAT_CELLS.map(({ y }) => y))], cells: HEAT_CELLS }} />))}
+  </div>,
 };

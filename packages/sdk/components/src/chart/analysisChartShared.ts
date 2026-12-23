@@ -8,7 +8,7 @@ import type { ChartRow } from './chartRows';
 import { CHART_MARKS, rangeBandFill } from './chartMarks';
 import type { ChartStatus } from './chartStatus';
 import { token } from './EChart';
-import type { UnitAxis } from './chartUnit';
+import type { UnitAxis, UnitColumn } from './chartUnit';
 import type { FittedSplit } from './valueAxisTicks';
 
 export const seriesColors: ThemeColorToken[] = ['chart-series-1', 'chart-series-2', 'chart-series-3', 'chart-series-4'];
@@ -32,6 +32,8 @@ export type KindProjection = {
   rows: ChartRow[]; total: number; empty: boolean; summary: string; headers: string[]; csvHeaders: string[]; csvValues: (string | number)[][];
   /** Read it only for an open table: it calls the menu's format for every row. */
   readonly tableValues: string[][];
+  /** The columns before their units are written into the headers, for a kind that adds to them or reads them. */
+  columns?: readonly UnitColumn[];
   /** One row for a kind that builds on this one: as `tableValues` has it, or as a tooltip reads it, with the unit on each value. */
   rowTexts?: (index: number, as: 'cells' | 'reading') => string[];
   numericColumns?: readonly number[];
@@ -39,7 +41,7 @@ export type KindProjection = {
   wrapColumns?: readonly number[];
   legend: { label: string; color: ThemeColorToken | { resolved: string }; symbol: string; stroke?: ThemeColorToken; unknown?: boolean; dash?: string; opacity?: number; status?: ChartStatus }[];
   seriesKeys: (string | undefined)[][];
-  /** The value axes whose name says a unit, the one of the chart's unit first. Absent = none, so the unit goes to the legend row. Asked only for a drawn plot: it may measure. */
+  /** The value axes whose name says a unit, the one of the chart's unit first. Absent = none, so the unit goes to the legend row. */
   unitAxes?: () => UnitAxis[];
   /** `fittedSplit` is the tick count fitted to the drawn plot (undefined or null: ECharts' own count); a kind that fits its axes uses it, the others ignore it. `axisNames` names each of `unitAxes`. */
   option: (active: string[], fittedSplit?: FittedSplit, axisNames?: readonly string[]) => EChartsCoreOption;

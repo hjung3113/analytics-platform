@@ -9,7 +9,7 @@ import { toMs, unknownLabel, warnMissingChartUnit } from './analysisChartShared'
 import { useCategoryVisibility } from './projectCategoryVisibility';
 import { itemTooltipDetail } from './chartText';
 import { ChartUnitLine } from './ChartUnitLine';
-import { bareUnit, frameUnitPlaces, joinUnitLines, seriesUnits, valueWithUnit, withUnit } from './chartUnit';
+import { bareUnit, frameUnitPlaces, seriesUnits, unitLineText, unitTexts, valueWithUnit, withUnit } from './chartUnit';
 import { isNotApplicable } from './chartApplicability';
 import { itemAt, lastAt } from '../itemAt';
 import { BrushIcon, ChartNoAxesColumn, Eye, GitCompare, MessageSquarePlus, RotateCcw, ZoomIn, ZoomOut, ArrowLeft, ArrowRight } from 'lucide-react';
@@ -689,7 +689,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const plotPointControls = !zoomOnly && (canDrill || hasPointActions || !!p.pointStatus || host.outputShape === 'set' || (verticalOptions?.bounds !== undefined && !percent));
   const boundsProp = percent ? undefined : verticalOptions?.bounds; const boundLabels = verticalOptions?.boundLabels;
   const bounds = useMemo(() => projectChartBounds({ bounds: boundsProp, boundLabels, lang, displayed, previousIds, xType, horizontal, categories }), [boundsProp, boundLabels, lang, displayed, previousIds, xType, horizontal, categories]);
-  const pointBoundsText = (point: ChartPoint) => bounds && !previousIds.has(point.seriesId) ? ` · ${boundText(bounds, point.x, formatBound)}` : '';
+  const pointBoundsText = (point: ChartPoint) => bounds && !previousIds.has(point.seriesId) ? ` · ${boundText(bounds, point.x, readBound)}` : '';
   const statuses = useMemo(() => pointStatuses(realSeries, p.pointStatus), [realSeries, p.pointStatus]);
   const statusLegend = useMemo(() => distinctStatuses([...statuses.values()]), [statuses]);
   const statusEnabled = !!p.pointStatus && displayed.length > 0;
@@ -804,6 +804,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const { valueFormat: menuFormat } = p;
   const formatTotal = useMemo(() => menuFormat ? (t: Pick<RowTotal, 'value'>) => format(t.value) : own.total, [menuFormat, format, own]);
   const formatBound = p.valueFormat || decimals !== undefined ? format : own.bound;
+  const readBound = (value: number) => valueWithUnit(formatBound(value), p.unit);
   const formatMark = (value: number | undefined) => value === undefined ? '—' : format(value);
   // The share axis appends its unit where it prints one, so the number stands alone here.
   const writeShare = useMemo(() => sharesAt && textWriter(undefined, v => shareNumber(v, sharesAt, lang)), [sharesAt, lang]);
@@ -1089,16 +1090,18 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     others: [...markDeclaration?.byCategory.values() ?? [], ...referenceValues(rawReferences, 'x', { bandExtent: 'required' })],
   }) : 0, [horizontal, percent, allSeries, stacked, markDeclaration, rawReferences]);
   const pictureShown = panelShown && !plotEmpty && allSeries.length > 0;
-  // Decided once for these inputs. A font that arrives later is left out, because the unit must not move under the reader.
   const unitPlaces = useMemo(() => pictureShown ? frameUnitPlaces({
     unit, rightUnit: rightActive ? rightUnit : undefined, horizontal, lanes: drawsLanes, rowPitch, rowLabelWidth,
-    narrowsRows: rowGroups ? 'groups' : rowLabelDeclaration ? 'labels' : undefined, min: valueMin, lang,
-  }) : undefined, [pictureShown, unit, rightActive, rightUnit, horizontal, drawsLanes, rowPitch, rowLabelWidth, rowGroups, rowLabelDeclaration, valueMin, lang]);
-  // Where the legend is not in the picture, the line also names each series whose unit its axis does not say. A hidden one
-  // keeps its place there, so the plot stays where it is; the captured picture names only what it draws.
+    narrowsRows: rowGroups ? 'groups' : rowLabelDeclaration ? 'labels' : undefined, min: valueMin,
+  }) : undefined, [pictureShown, unit, rightActive, rightUnit, horizontal, drawsLanes, rowPitch, rowLabelWidth, rowGroups, rowLabelDeclaration, valueMin]);
+  // Where the legend is not in the picture, the line also names each drawn series whose unit its axis does not say. Its row is kept for
+  // every declared one, so hiding a series never moves the plot.
   const legendShown = p.legend !== false && chrome !== 'minimal';
-  const unitLine = !unitPlaces ? '' : joinUnitLines(unitPlaces.line, legendShown ? '' : units.line(allSeries));
-  const captureImage = () => echartImageBlob(chart.current, joinUnitLines(unitPlaces?.line ?? '', units.line(visible)));
+  const axisUnits = useMemo(() => unitPlaces ? unitTexts(unitPlaces.places, lang).line : [], [unitPlaces, lang]);
+  const pictureUnits = unitPlaces ? [...axisUnits, ...units.line(visible)] : [];
+  const unitParts = legendShown ? axisUnits : pictureUnits;
+  const unitReserved = !!unitPlaces && !legendShown && units.line(allSeries).length > 0;
+  const captureImage = () => echartImageBlob(chart.current, unitLineText(pictureUnits));
   const declaresBars = !horizontal && allSeries.some(series => series.kind === 'bar');
   const builtOption = useMemo<EChartsCoreOption>(() => {
     // A pane that was never shown draws nothing, so nothing is measured for it.
@@ -1361,8 +1364,8 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
 
   const legendMarks = plotCategoryValueMarks?.byCategory.size ? plotCategoryValueMarks : undefined;
   const showMinMax = !!extremes?.size;
-  const frameLegend = <FrameLegend legend={p.legend} chrome={chrome} compact={compact} horizontal={horizontal}
-    unitLine={chrome === 'minimal' ? '' : unitLine} ownUnitOf={ownUnitOf} visibleIds={visibleIds} hidden={hidden} toggleSeries={toggleSeries}
+  const frameLegend = <FrameLegend legend={p.legend} chrome={chrome} side={p.legendPlacement === 'side'} compact={compact} horizontal={horizontal}
+    unitParts={chrome === 'minimal' ? [] : unitParts} unitReserved={chrome !== 'minimal' && unitReserved} ownUnitOf={ownUnitOf} visibleIds={visibleIds} hidden={hidden} toggleSeries={toggleSeries}
     allSeries={allSeries} series={heldSeries} compareSeries={heldCompareSeries} showPeriodGroups={showPeriodGroups}
     currentPeriodId={currentPeriodId} previousPeriodId={previousPeriodId} bounds={bounds} statusLegend={statusLegend}
     plotCategoryValueMarks={legendMarks} showMinMax={showMinMax} t={t} m={m} />;
@@ -1677,8 +1680,8 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
         {!previewMode && <Button ref={showAllButton} type="button" variant="secondary" size="toolbar" onClick={showAllSeries}><Eye className="size-3.5" aria-hidden />{m('chartShowAll')}</Button>}
       </div>
     </>}
-    {chrome === 'minimal' && <ChartUnitLine text={unitLine} compact={compact} row />}
-    <ChartLegendLayout enabled={chrome === 'standard' && (p.legend !== false || plotLegendCaption != null || legendMarks !== undefined || showMinMax || !!unitLine)} keys={p.legend !== false} fill={size === 'fill'} floor={size === 'fill'} placement={p.legendPlacement} legend={frameLegend} caption={plotLegendCaption}>
+    {chrome === 'minimal' && <ChartUnitLine parts={unitParts} reserve={unitReserved} compact={compact} place="row" />}
+    <ChartLegendLayout enabled={chrome === 'standard' && (p.legend !== false || plotLegendCaption != null || legendMarks !== undefined || showMinMax || unitParts.length > 0 || unitReserved)} keys={p.legend !== false} fill={size === 'fill'} floor={size === 'fill'} placement={p.legendPlacement} legend={frameLegend} caption={plotLegendCaption}>
     {/* Keep the plot container in place when its contents switch so focus can stay on it. */}
     {plotEmptyLabel !== undefined ? <div ref={plotTarget} tabIndex={-1} role="group" aria-label={plotEmptyLabel} id={plotEmptyReasonId} className="px-2">
       <StateMessage compact tone="neutral" icon={<ChartNoAxesColumn className="size-4" aria-hidden />} title={plotEmptyLabel} />
@@ -1743,7 +1746,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     {!previewMode && showSummary && <FrameSummary actionsRef={dragActions} summaryFocusable={summaryFocusable} quietSummary={quietSummary} compactChrome={compactChrome}
       quietRest={quietRest} preview={preview} drawnActive={drawnActive} labelOf={labelOf} rowGroups={rowGroups}
       statusEnabled={statusEnabled} selectedPoint={selectedPoint} allSeries={allSeries} resolvedStatus={resolvedStatus}
-      bounds={bounds} previousIds={previousIds} formatBound={formatBound} selectedSeries={selectedSeries} equalIds={equalIds}
+      bounds={bounds} previousIds={previousIds} readBound={readBound} selectedSeries={selectedSeries} equalIds={equalIds}
       allEqualText={allEqualText} selectedExtremes={selectedExtremes} fmtOf={fmtOf} averageOf={averageOf} unitOf={unitOf} selection={selection}
       xType={xType} fmt={fmt} selectionCounts={selectionCounts} nextAnalysis={nextAnalysis} rangeEditorOpen={rangeEditorOpen}
       quickRanges={quickRanges} annotateRange={annotateRange} applyRange={applyRange} extraSelectionActions={extraSelectionActions}

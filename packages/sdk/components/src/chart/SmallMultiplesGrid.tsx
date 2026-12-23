@@ -10,7 +10,7 @@ import { LocalPanelOptions } from '../workspace/PanelOptions';
 import { QueryPanelContentContext } from '../workspace/panelContext';
 import { ChartBoundsLegend } from './ChartBoundsLegend';
 import { ChartUnitLine } from './ChartUnitLine';
-import { placeUnits, valueWithUnit, withUnit } from './chartUnit';
+import { placeUnits, unitTexts, valueWithUnit, withUnit } from './chartUnit';
 import { ChartTableToggle } from './ChartInteractionToolbar';
 import { chartDiagnostic } from './chartRows';
 import type { ChartBoundLabels } from './chartBounds';
@@ -219,7 +219,7 @@ export function SmallMultiplesGrid({ title, unit, series, columns = DEFAULT_COLU
   const rangeText = ({ min, max }: typeof y) => `${formatY(min)}–${formatY(max)}`;
   const formatRange = (domain: typeof y) => valueWithUnit(rangeText(domain), unit);
   // The tiles have no value axis, so the grid says its unit once, before its legend.
-  const unitLine = useMemo(() => placeUnits([{ unit, room: 0 }], lang).line, [unit, lang]);
+  const unitParts = useMemo(() => unitTexts(placeUnits([{ unit, room: 0 }]), lang).line, [unit, lang]);
   const tableOptions = table === true ? DEFAULT_TABLE : table || undefined;
   const [tableShown, setTableShown] = useState(false);
   const [tablePage, setTablePage] = useState(0);
@@ -304,7 +304,7 @@ export function SmallMultiplesGrid({ title, unit, series, columns = DEFAULT_COLU
       </InfoTip>}
       <h3 className="text-sm">{title}</h3>
       {tiles.length > 0 && <span className="text-caption tabular text-text-secondary">{m('smallMultiplesCount', { count: formatY(tiles.length) })}</span>}
-      {tiles.length > 0 && !tableView && <ChartUnitLine text={unitLine} />}
+      {tiles.length > 0 && !tableView && <ChartUnitLine parts={unitParts} />}
       <ChartBoundsLegend bounds={legend} singleLine />
       {(toolbarStart || options.length > 0 || actions || (tableOptions && tiles.length > 0)) && <div className={cn('ml-auto flex items-center gap-2', options.length > 0 && 'flex-wrap')}>
         {toolbarStart}

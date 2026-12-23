@@ -6,7 +6,7 @@ import type { HistogramBin, HistogramSpec } from './AnalysisChart';
 import { chartDiagnostic, type ChartRow } from './chartRows';
 import { statusColor, statusKey, statusMarker, type ChartStatus } from './chartStatus';
 import { selectionRing } from './chartMarks';
-import { centredAxisName } from './chartUnit';
+import { axisName, centredAxisName } from './chartUnit';
 import { verticalLines, isFiniteReferenceMark, referenceBandData, referenceLineOption, referenceValues, type ChartReferenceMark } from './referenceMarks';
 import { axisEnds, valueAxisLabel } from './valueAxis';
 import { DEFAULT_TICKS } from './valueAxisTicks';
@@ -68,7 +68,7 @@ export function buildHistogramOption({ spec, bins, rows, countLabel, xName, sele
     yAxis: { type: 'value', min: yReferences.length ? ends.min : yMin,
             ...(fixedMax !== undefined || yReferences.length ? { max: fixedMax ?? ends.max } : {}),
       ...(continuity ? { animation: false } : {}),
-      minInterval: 1, name: countLabel,
+      minInterval: 1, ...(verticalLines(references).length > 1 ? { name: countLabel } : axisName(countLabel, { name: countLabel, unit: '' })),
       // The second label row uses the space above the axis, so the name moves into the empty margin beside it.
       ...(verticalLines(references).length > 1 ? { nameLocation: 'middle', nameGap: 32 } : {}), axisLine: theme.axisLine, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine },
     series: [

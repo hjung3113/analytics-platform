@@ -27,10 +27,10 @@ const BOUNDS: ChartBounds = new Map([['a', { lower: 1, upper: 8 }], ['b', { uppe
 describe('scatter point tooltip hides items that have no value (#3500, Frame #2426 rule)', () => {
   // A reading says the unit with each value, a bound too (#4605).
   it.each([
-    ['a', 'ID: a · 이름: a · 그룹: G · 모듈: a · 소요 시간 (s): 4 s · HTM 하한: 1 s · HTM 상한: 8 s'],
-    ['b', 'ID: b · 이름: b · 그룹: G · 모듈: b · 소요 시간 (s): 2 s · HTM 상한: 3 s'],
-    ['c', 'ID: c · 이름: c · 그룹: G · 모듈: c · 소요 시간 (s): 1 s'],
-    ['d', 'ID: d · 이름: d · 그룹: G · 모듈: d · 소요 시간 (s): 3 s · HTM 하한: 0 s'],
+    ['a', 'ID: a · 이름: a · 그룹: G · 모듈: a · 소요 시간: 4 s · HTM 하한: 1 s · HTM 상한: 8 s'],
+    ['b', 'ID: b · 이름: b · 그룹: G · 모듈: b · 소요 시간: 2 s · HTM 상한: 3 s'],
+    ['c', 'ID: c · 이름: c · 그룹: G · 모듈: c · 소요 시간: 1 s'],
+    ['d', 'ID: d · 이름: d · 그룹: G · 모듈: d · 소요 시간: 3 s · HTM 하한: 0 s'],
   ])('category %s: shows only the bound sides that have a value', (id, expected) => {
     const text = tooltipOf(category(POINTS, BOUNDS), id);
     expect(text.fromOption).toBe(expected);
