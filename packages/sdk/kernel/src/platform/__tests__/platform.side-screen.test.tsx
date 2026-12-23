@@ -344,6 +344,20 @@ describe('unsaved input in the side screen (#4523)', () => {
     expect([discarded.mock.calls, onWritten.mock.calls.length, shown.left!.draft]).toEqual([[['right']], 1, 'typed left']);
   });
 
+  it.each([false, true])('asks when `activate` stays in the shown tab and opens the same menu beside it at another address (replace %s)', replace => {
+    open();
+    dirty('left');
+    dirty('right');
+    const before = [here(), window.history.length, tabs.side];
+    act(() => { expect(tabs.activate(tabs.tab, here(), [again], { replace })).toBe(false); });
+    expect(discarded.mock.calls).toEqual([]);
+    act(() => leave!.cancel());
+    expect([leave, here(), window.history.length, tabs.side, shown.right!.draft]).toEqual([null, ...before, 'typed right']);
+    act(() => { tabs.activate(tabs.tab, here(), [again], { replace }); });
+    act(() => leave!.confirm());
+    expect([leave, tabs.side, discarded.mock.calls, shown.left!.draft]).toEqual([null, again, [['right']], 'typed left']);
+  });
+
   it('does not ask when `setSide` gives the address already there, nothing is typed, or it is a `replace`', () => {
     open();
     act(() => { expect(tabs.setSide(again)).toBe(true); });

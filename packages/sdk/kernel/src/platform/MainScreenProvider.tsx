@@ -83,7 +83,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       tab: () => mainAddress.shownTab(tabOwner),
       several: () => mainAddress.hasSeveral(tabOwner),
       setSeveral: several => mainAddress.setSeveral(tabOwner, several),
-      activate: (tab, href, side = [], { replace, onWritten } = {}) => commit(href, replace ? 'replace' : 'push', { tab: { owner: tabOwner.id, tab, side }, guard: true, onWritten }),
+      activate: (tab, href, side = [], { replace, onWritten } = {}) => commit(href, replace ? 'replace' : 'push', { tab: { owner: tabOwner.id, tab, side }, guard: true, opens: true, onWritten }),
       open: (tab, href, { side = [], focus = 'page', via, onWritten } = {}) => commit(href, 'push', { tab: { owner: tabOwner.id, tab, side }, arrives: true, focus, via, onWritten }),
       side: () => mainAddress.side(tabOwner),
       sideOpenings: () => sideOpenings.current,

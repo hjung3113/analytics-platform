@@ -160,14 +160,14 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
     activate(tab: string, content: Content | null, side: Side | null): Late {
       const { activate } = tabs!, session = model.session(), href = content ? hrefOf(content) : left().url, here = model.shown().first;
       return { name: `activate ${tab} ${href} beside ${side?.menu ?? 'nothing'}`,
-        attempt: { owns: () => model.session() === session, guarded: true, next: () => ({ first: content ?? here, linkedFrom: content ? here : undefined, tab, side, how: 'push' }) },
+        attempt: { owns: () => model.session() === session, guarded: true, next: () => ({ first: content ?? here, linkedFrom: content ? here : undefined, tab, side, opens: true, how: 'push' }) },
         call: onWritten => activate(tab, href, side ? [screenOf(side)] : [], { onWritten }) };
     },
     /** Closing the shown tab gives its entry to another one. */
     close(tab: string, content: Content, side: Side | null): Late {
       const { activate } = tabs!, session = model.session(), linkedFrom = model.shown().first;
       return { name: `activate in place ${tab} ${hrefOf(content)} beside ${side?.menu ?? 'nothing'}`,
-        attempt: { owns: () => model.session() === session, guarded: true, closes: true, next: () => ({ first: content, linkedFrom, tab, side, how: 'replace' }) },
+        attempt: { owns: () => model.session() === session, guarded: true, closes: true, next: () => ({ first: content, linkedFrom, tab, side, opens: true, how: 'replace' }) },
         call: onWritten => activate(tab, hrefOf(content), side ? [screenOf(side)] : [], { replace: true, onWritten }) };
     },
     open(tab: string, content: Content): Late {
