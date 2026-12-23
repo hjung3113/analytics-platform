@@ -2,8 +2,8 @@
 // (real-server-checklist §3 «등록 검증»). A failing validation throws, which stops `buildServer`.
 // Checks the server can make without the app's menu Registry: duplicate ids, `invalidates` entries
 // are registered endpoints of the same menu, a `version` action has `currentVersion`, `limits`
-// rules, scope-free endpoints applying no site-bound Context (rule 6), the injected Scope resolver
-// gate, and the time-domain gate (step 7 needs Scope, an applied time and the deployment's Site guarantees).
+// rules, scope-free endpoints applying no site-bound Context (rule 6), every menu declaration snapshot
+// endpoint served (ADR-0156 decision 4), the injected Scope resolver gate, and the time-domain gate (step 7 needs Scope, an applied time and the deployment's Site guarantees).
 //
 // Action replay size bound: an `ok` answer is stored whole in `core.idempotency_keys` for replay, up to
 // 128 KiB of JSON (`MENU_ACTION_REPLAY_MAX_BYTES`). A handler whose `data` is larger gets its transaction
@@ -166,7 +166,16 @@ function actionProblems(
 /** Builds the registry from what modules contribute; throws `MenuDispatchRegistrationError` on any problem. */
 export function createMenuDispatchRegistry(
   contributions: readonly MenuDispatchContribution[],
-  options: { scopeResolver?: ScopeResolver; timeDomainAssertions?: readonly SiteTimeDomainAssertion[] } = {},
+  options: {
+    scopeResolver?: ScopeResolver;
+    timeDomainAssertions?: readonly SiteTimeDomainAssertion[];
+    /**
+     * Endpoint ids of the menu declaration snapshot (ADR-0156 decision 4, #4459); absent = no bundle, no check. Judged here because the
+     * snapshot also holds what server modules serve. Actions are not checked: a bundle cannot supply one (ADR-0148, deferred), so the
+     * refusal would have no way out.
+     */
+    snapshotEndpointIds?: readonly string[];
+  } = {},
 ): MenuDispatchRegistry {
   const endpoints = new Map<string, MenuEndpointDeclaration>();
   const unimplementedEndpoints = new Set<string>();
@@ -212,6 +221,11 @@ export function createMenuDispatchRegistry(
   const timeDomains = assertions.length > 0 && assertionProblems.length === 0 ? siteTimeDomainsOf(assertions) : undefined;
   const endpointMenus = new Map([...endpoints].map(([id, d]) => [id, d.spec.menuId]));
   for (const id of endpoints.keys()) unimplementedEndpoints.delete(id);
+  for (const id of options.snapshotEndpointIds ?? []) {
+    if (!endpoints.has(id)) {
+      problems.push(`endpoint ${id}: is in the menu declaration snapshot but this server does not serve it — add it to the declaration bundle's endpoints`);
+    }
+  }
   for (const declaration of endpoints.values()) problems.push(...endpointProblems(declaration.spec, options.scopeResolver, timeDomains));
   for (const declaration of actions.values()) {
     problems.push(...actionProblems(declaration.spec, declaration, endpointMenus, options.scopeResolver));

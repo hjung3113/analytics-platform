@@ -53,6 +53,7 @@ describe('declaration boot gates (ADR-0153 a1)', () => {
     expect(await setup(emptyBundle())).toEqual({
       menuDispatch: [{ permissions: [], endpoints: [] }],
       menuRequirements: [],
+      snapshotEndpointIds: [],
       menuSpaces: new Map(),
     });
   });

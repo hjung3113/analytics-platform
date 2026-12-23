@@ -122,3 +122,28 @@ it.each(['', '.id', 'item..id', 'item.[]', 'id.'])('rejects a receipt declaratio
   expect(refused(() => registryOf([], [declaration])))
     .toContain(`action test.save: invalid receipt path ${JSON.stringify(path)}`);
 });
+
+describe('snapshot endpoints nobody serves (#4459, ADR-0156 decision 4)', () => {
+  const served = (id: string) => ({ endpoints: [testEndpoint({ id }).declaration] });
+
+  it('refuses every snapshot id no contribution registers, naming each and the way out, with the other problems', () => {
+    const message = refused(() => createMenuDispatchRegistry(
+      [served('test.rows'), served('test.rows')],
+      { snapshotEndpointIds: ['test.rows', 'sample.demo.x', 'sample.demo.y'] },
+    ));
+    expect(message).toMatch(/endpoint sample\.demo\.x: .*declaration bundle's endpoints/);
+    expect(message).toMatch(/endpoint sample\.demo\.y: /);
+    expect(message).toMatch(/endpoint test\.rows: registered twice/);
+    expect(message).not.toMatch(/endpoint test\.rows: is in the menu declaration snapshot/);
+  });
+
+  it('accepts ids served by a module or by the bundle, whichever contribution registers them', () => {
+    const contributions = [served('sample.demo.module'), served('sample.demo.bundle')];
+    expect(createMenuDispatchRegistry(contributions, { snapshotEndpointIds: ['sample.demo.module', 'sample.demo.bundle'] }).endpointIds)
+      .toEqual(['sample.demo.module', 'sample.demo.bundle']);
+  });
+
+  it('checks nothing without a snapshot', () => {
+    expect(() => createMenuDispatchRegistry([served('test.rows')])).not.toThrow();
+  });
+});

@@ -53,6 +53,8 @@ export interface MenuDeclarationSetup {
   /** Validated snapshot requirements, compared with all contributions by server assembly (#1846). */
   menuRequirements: readonly { id: string; permission: string }[];
   menuSpaces: ReadonlyMap<string, string>;
+  /** Every snapshot endpoint id; the assembled registry refuses the boot for one nobody serves (#4459). */
+  snapshotEndpointIds: readonly string[];
 }
 
 /**
@@ -108,6 +110,7 @@ export async function loadMenuDeclarationSetup(
       menuDispatch: [contribution],
       menuSpaces,
       menuRequirements: snapshot.menus.map(({ id, permission }) => ({ id, permission })),
+      snapshotEndpointIds: snapshot.endpoints.map(({ id }) => id),
       ...(scopeResolver ? { scopeResolver } : {}),
       ...(scopeCatalog ? { scopeCatalog } : {}),
       ...(timeDomainAssertions ? { timeDomainAssertions } : {}),

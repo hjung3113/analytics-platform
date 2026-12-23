@@ -152,6 +152,8 @@ export interface CoreServerOptions extends ServerContributions {
   /** Validated snapshot requirements, compared with this server's complete permission registry. */
   menuRequirements?: readonly { id: string; permission: string }[];
   menuSpaces?: ReadonlyMap<string, string>;
+  /** Endpoint ids of the menu declaration snapshot; one that no contribution serves stops the boot (ADR-0156 decision 4). */
+  snapshotEndpointIds?: readonly string[];
   /** Clock for address-state persistence integration tests. */
   addressStateNow?: () => number;
   /**
@@ -573,6 +575,7 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
   ], {
     ...(scopeResolver ? { scopeResolver } : {}),
     ...(opts.timeDomainAssertions ? { timeDomainAssertions: opts.timeDomainAssertions } : {}),
+    ...(opts.snapshotEndpointIds ? { snapshotEndpointIds: opts.snapshotEndpointIds } : {}),
   });
   // #1846: compare only after built-in and deployment contributions share one registry. Warn only;
   // the same findings feed the console read, and the declarations below feed the session resolver.

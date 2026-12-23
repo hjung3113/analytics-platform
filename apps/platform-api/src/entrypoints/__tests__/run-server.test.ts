@@ -21,6 +21,7 @@ import type { JobLog } from '../../lib/job-log.js';
 import type { StorageBackend } from '../../lib/storage/index.js';
 import { SESSION_COOKIE_NAME } from '../../middleware/require-session.js';
 import { denyAllSourceOwners } from '../../modules/log-explorer/deps.js';
+import { MenuDispatchRegistrationError } from '../../modules/menu-dispatch/registry.js';
 import { undeclaredMenuPermissions } from '../../modules/menu-dispatch/undeclared-menu-permissions.js';
 import { buildServer as realBuildServer, type BuildServerOptions } from '../../server.js';
 import { defined } from '../../test-support/defined.js';
@@ -543,6 +544,44 @@ function createHarness(over: {
 
 const cleanups: Array<() => Promise<void> | void> = [];
 
+/** A string-owner bundle serving `syn.rows`, and a snapshot declaring it plus `snapshotOnly` (#4459). */
+async function writeMenuFiles(snapshotOnly: readonly string[], bundleOver: Record<string, unknown> = {}) {
+  const dir = await mkdtemp(join(tmpdir(), 'syn-runner-boot-'));
+  cleanups.push(async () => rm(dir, { recursive: true, force: true }));
+  const [keyFile, bundleFile, snapshotFile] = ['identity.key', 'bundle.json', 'snapshot.json'].map((name) => join(dir, name)) as [string, string, string];
+  const row = (id: string) => ({
+    id, menuId: 'syn', paramKeys: ['q'], permission: 'syn:view', requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false,
+  });
+  const snapshot = menuSnapshot({
+    menus: [{ id: 'syn', space: '', permission: 'syn:view', requiresScope: false, context: {} }],
+    permissions: ['syn:view'],
+    endpoints: ['syn.rows', ...snapshotOnly].map(row),
+    actions: [],
+  });
+  await Promise.all([
+    writeFile(keyFile, generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' })),
+    writeFile(snapshotFile, JSON.stringify(snapshot)),
+    writeFile(bundleFile, JSON.stringify({
+      endpoints: [{ id: 'syn.rows' }],
+      actions: [],
+      permissions: [{ permission: 'syn:view', capability: 'workspace.read' }],
+      endpointOwners: { 'syn.rows': '/upstream/syn/rows' },
+      ...bundleOver,
+    })),
+  ]);
+  return {
+    snapshot,
+    config: {
+      JOBS_DISABLED: true,
+      MENU_DECLARATIONS_FILE: bundleFile,
+      MENU_DECLARATIONS_SNAPSHOT_FILE: snapshotFile,
+      MENU_UPSTREAM_BASE_URL: 'https://upstream.invalid',
+      MENU_IDENTITY_KEY_FILE: keyFile,
+      MENU_IDENTITY_KEY_ID: 'k-syn-1',
+    } satisfies Partial<AppConfig>,
+  };
+}
+
 afterEach(async () => {
   while (cleanups.length) {
     await cleanups.pop()?.();
@@ -989,5 +1028,19 @@ describe('runServer production runner (#4466 slice 1)', () => {
     });
     expect(fetchedCalls).toHaveLength(1);
     expect(extraRes.json().outcome).toBe('error');
+  });
+
+  it('refuses the boot when the snapshot file holds an endpoint nobody serves, and accepts one a server module serves (#4459)', async () => {
+    const missing = createHarness({ config: (await writeMenuFiles(['home.notices', 'sample.demo.x', 'sample.demo.y'])).config });
+    const error = await runServer(missing.deps).then(() => undefined, (reason: unknown) => reason);
+    expect(error).toBeInstanceOf(MenuDispatchRegistrationError);
+    const { problems } = error as MenuDispatchRegistrationError;
+    expect(problems).toHaveLength(2);
+    expect(problems[0]).toContain('sample.demo.x');
+    expect(problems[1]).toContain('sample.demo.y');
+    expect(missing.events.some((e) => e.startsWith('app.listen'))).toBe(false);
+
+    const served = createHarness({ config: (await writeMenuFiles(['home.notices'])).config });
+    expect(await runWithCleanup(served)).toBeDefined();
   });
 });
