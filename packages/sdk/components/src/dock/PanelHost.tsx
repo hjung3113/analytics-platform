@@ -43,7 +43,8 @@ export const PanelHost = memo(function PanelHost({
     const root = element.closest('[data-dock-layout]');
     const slot = element.closest('.dv-content-container');
     const observed = new Map<Element, { width: number; height: number }>();
-    const whileHeld = new Map<Element, { width: number; height: number }>();
+    // Per box resized during a drag: the size it is fitted to, and the last size the observer reported.
+    const whileHeld = new Map<Element, { before: { width: number; height: number }; reported: { width: number; height: number } }>();
     let pending = false;
     let frame: number | undefined;
     const schedule = () => {
@@ -63,9 +64,12 @@ export const PanelHost = memo(function PanelHost({
       // ResizeObserver reports the temporary frame size even while the body is
       // frozen. Releasing back to its original size needs no chart fit.
       requestAnimationFrame(() => {
-        for (const [target, before] of whileHeld) {
+        for (const [target, { before, reported }] of whileHeld) {
           const rect = target.getBoundingClientRect();
-          if (Math.abs(rect.width - before.width) >= 1 || Math.abs(rect.height - before.height) >= 1) schedule();
+          if (Math.abs(rect.width - before.width) < 1 && Math.abs(rect.height - before.height) < 1) continue;
+          // The observer does not repeat a size it reported during the drag, so later changes are compared with that one.
+          observed.set(target, reported);
+          schedule();
         }
         whileHeld.clear();
       });
@@ -78,11 +82,12 @@ export const PanelHost = memo(function PanelHost({
     const observer = new ResizeObserver(entries => {
       for (const { target, contentRect: { width, height } } of entries) {
         const last = observed.get(target);
-        if (last?.width === width && last.height === height) continue;
         if (root?.hasAttribute('data-dock-resizing')) {
-          if (last) whileHeld.set(target, last);
+          const before = whileHeld.get(target)?.before ?? last;
+          if (before) whileHeld.set(target, { before, reported: { width, height } });
           continue;
         }
+        if (last?.width === width && last.height === height) continue;
         whileHeld.delete(target);
         observed.set(target, { width, height });
         if (last) schedule();

@@ -1,6 +1,6 @@
 import { Profiler } from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { memoryStorage } from '@ap/kernel/testing';
 import { drawnBounds } from '../../dock/__tests__/drawnBounds';
@@ -21,11 +21,18 @@ beforeAll(() => {
   }
 });
 afterAll(() => { observer.restore(); });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); observer.resize(1200, 700); });
+beforeEach(() => { vi.useFakeTimers(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); observer.resize(1200, 700); });
 
 const label = (text: string) => ({ ko: text, en: text });
-const nextFrame = () => act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
-const flush = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+const nextFrame = () => act(async () => { vi.advanceTimersToNextFrame(); });
+/** Runs every timer and frame, also those they ask for, until none is pending: nothing can happen after it. Not during a row drag, whose edge scroll asks for a frame in every frame. */
+const settle = async () => {
+  // The dock's code is a real import, which no fake timer covers.
+  await act(async () => { await vi.dynamicImportSettled(); });
+  await act(async () => { await vi.runAllTimersAsync(); });
+  expect(vi.getTimerCount()).toBe(0);
+};
 
 function pointer(type: 'pointerdown' | 'pointermove' | 'pointerup', target: EventTarget, x: number, y: number) {
   act(() => {
@@ -161,8 +168,8 @@ describe('PanelWorkspace separator drag stays off React/store/chart work until r
     },
   ])('$name: zero panel renders, zero geometry fits, zero store updates during pointermove; commits once on release', async spec => {
     const mounted = mountCase(spec);
-    await waitFor(() => expect(mounted.container.querySelector(spec.selector)).not.toBeNull());
-    await flush();
+    await settle();
+    expect(mounted.container.querySelector(spec.selector)).not.toBeNull();
 
     const separator = mounted.container.querySelector<HTMLElement>(spec.selector)!;
     const dock = separator.closest<HTMLElement>('[data-dock-layout]')!;
@@ -179,7 +186,7 @@ describe('PanelWorkspace separator drag stays off React/store/chart work until r
     const rectSpy = vi.spyOn(hostA, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, 1200, currentHeight));
     const seedHeight = spec.mode === 'fit' ? 700 : currentHeight;
     observer.resize(1200, seedHeight);
-    await nextFrame();
+    await settle();
     const geoAfterSeed = { ...mounted.geometryCalls };
 
     pointer('pointerdown', separator, spec.axis === 'x' ? spec.origin : 100, spec.axis === 'y' ? spec.origin : 100);
@@ -198,6 +205,9 @@ describe('PanelWorkspace separator drag stays off React/store/chart work until r
       }
       await nextFrame();
     }
+
+    // Only the edge scroll of a row drag still asks for frames, so no fit is on its way.
+    expect(vi.getTimerCount()).toBe(spec.selector.includes('row-separator') ? 1 : 0);
 
     // Live visual tracking moved the separator and pane before release.
     const boundsDuring = drawnBounds(frameA, 1200, surfaceHeight());
@@ -222,7 +232,7 @@ describe('PanelWorkspace separator drag stays off React/store/chart work until r
     const endX = spec.axis === 'x' ? spec.origin + 60 : 100;
     const endY = spec.axis === 'y' ? spec.origin + 60 : 100;
     pointer('pointerup', document, endX, endY);
-    await flush();
+    await settle();
     expect(dock).not.toHaveAttribute('data-dock-resizing');
     expect(Number(separator.getAttribute('aria-valuenow'))).toBeGreaterThan(valueBefore);
     expect(readWorkspaceRecord(mounted.keys, mounted.storage, null).at).toBe(recordBefore.at + 1);
@@ -237,8 +247,8 @@ describe('PanelWorkspace separator drag stays off React/store/chart work until r
       rows: [300, 350],
       panelIds: ['a', 'b'],
     });
-    await waitFor(() => expect(mounted.container.querySelector('[data-dock-row-separator="0"]')).not.toBeNull());
-    await flush();
+    await settle();
+    expect(mounted.container.querySelector('[data-dock-row-separator="0"]')).not.toBeNull();
 
     const separator = mounted.container.querySelector<HTMLElement>('[data-dock-row-separator="0"]')!;
     const frameA = mounted.container.querySelector<HTMLElement>('[data-dock-panel="a"]')!.closest<HTMLElement>('[data-dock-group]')!;
@@ -251,7 +261,7 @@ describe('PanelWorkspace separator drag stays off React/store/chart work until r
     expect(drawnBounds(frameA, 1200, 718).height).toBe(360);
 
     fireEvent.keyDown(separator, { key: 'Escape' });
-    await flush();
+    await settle();
     expect(drawnBounds(frameA, 1200, 658).height).toBe(beforeHeight);
     expect(separator).toHaveAttribute('aria-valuenow', '300');
     expect(readWorkspaceRecord(mounted.keys, mounted.storage, null).at).toBe(recordBefore.at);
@@ -266,8 +276,8 @@ describe('PanelWorkspace separator drag stays off React/store/chart work until r
       rows: [300, 350],
       panelIds: ['a', 'b'],
     });
-    await waitFor(() => expect(mounted.container.querySelector('[data-dock-row-separator="0"]')).not.toBeNull());
-    await flush();
+    await settle();
+    expect(mounted.container.querySelector('[data-dock-row-separator="0"]')).not.toBeNull();
 
     const separator = mounted.container.querySelector<HTMLElement>('[data-dock-row-separator="0"]')!;
     const hostA = mounted.container.querySelector<HTMLElement>('[data-dock-panel="a"]')!;
@@ -275,7 +285,7 @@ describe('PanelWorkspace separator drag stays off React/store/chart work until r
     let currentHeight = 300;
     const rectSpy = vi.spyOn(hostA, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, 1200, currentHeight));
     observer.resize(1200, currentHeight);
-    await nextFrame();
+    await settle();
     const before = { ...mounted.geometryCalls };
 
     pointer('pointerdown', separator, 100, 300);
@@ -283,16 +293,53 @@ describe('PanelWorkspace separator drag stays off React/store/chart work until r
     currentHeight = 380;
     observer.resize(1200, currentHeight);
     await nextFrame();
+    expect(vi.getTimerCount()).toBe(1);
     expect(mounted.geometryCalls).toEqual(before);
 
     pointer('pointerup', document, 100, 380);
-    await flush();
-    await nextFrame();
+    await settle();
     // Released row separator commits new size and notifies panel A geometry listener (row B height is unchanged).
     expect(Number(separator.getAttribute('aria-valuenow'))).toBe(380);
     expect(mounted.geometryCalls['a:measure']).toBe((before['a:measure'] ?? 0) + 1);
     expect(panelB).toBeInTheDocument();
     rectSpy.mockRestore();
+  });
+
+  it('stack mode row separator: charts re-fit once per release when a later drag returns to the first height', async () => {
+    const mounted = mountCase({
+      key: 'perf-stack-return-fit',
+      mode: 'stack',
+      layout: column([50, 50], group(['a']), group(['b'])),
+      rows: [300, 350],
+      panelIds: ['a', 'b'],
+    });
+    await settle();
+    const separator = mounted.container.querySelector<HTMLElement>('[data-dock-row-separator="0"]')!;
+    const hostA = mounted.container.querySelector<HTMLElement>('[data-dock-panel="a"]')!;
+    const slotA = hostA.closest<HTMLElement>('.dv-content-container')!;
+    let currentHeight = 300;
+    for (const box of [hostA, slotA]) vi.spyOn(box, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, 1200, currentHeight));
+    observer.resize(1200, currentHeight);
+    await settle();
+    const measures = mounted.geometryCalls['a:measure'] ?? 0;
+    // The observer reports each size while the row is held. The release keeps the last one, so a browser reports nothing after it.
+    const drag = async (from: number, to: number) => {
+      pointer('pointerdown', separator, 100, from);
+      for (const height of [(from + to) / 2, to]) {
+        pointer('pointermove', document, 100, height);
+        await nextFrame();
+        currentHeight = height;
+        observer.resize(1200, height);
+      }
+      pointer('pointerup', document, 100, to);
+      await settle();
+      expect(separator).toHaveAttribute('aria-valuenow', String(to));
+    };
+
+    await drag(300, 380);
+    expect(mounted.geometryCalls['a:measure']).toBe(measures + 1);
+    await drag(380, 300);
+    expect(mounted.geometryCalls['a:measure']).toBe(measures + 2);
   });
 
   it('stack mode row separator: editing another row cancels the preview so heights, separators and surface agree', async () => {
@@ -303,8 +350,8 @@ describe('PanelWorkspace separator drag stays off React/store/chart work until r
       rows: [300, 350],
       panelIds: ['a', 'b'],
     });
-    await waitFor(() => expect(mounted.container.querySelector('[data-dock-row-separator="1"]')).not.toBeNull());
-    await flush();
+    await settle();
+    expect(mounted.container.querySelector('[data-dock-row-separator="1"]')).not.toBeNull();
 
     const sep0 = mounted.container.querySelector<HTMLElement>('[data-dock-row-separator="0"]')!;
     const sep1 = mounted.container.querySelector<HTMLElement>('[data-dock-row-separator="1"]')!;
@@ -324,7 +371,7 @@ describe('PanelWorkspace separator drag stays off React/store/chart work until r
     expect(box(sep1).y + 6).toBe(718);
 
     fireEvent.keyDown(sep1, { key: 'ArrowDown' });
-    await flush();
+    await settle();
     expect(surface.style.height).toBe('');
     expect(surfaceHeight()).toBe(682);
     expect(sep0).toHaveAttribute('aria-valuenow', '300');
@@ -344,8 +391,8 @@ describe('PanelWorkspace separator drag stays off React/store/chart work until r
       rows: [300, 350],
       panelIds: ['a', 'b'],
     });
-    await waitFor(() => expect(mounted.container.querySelector('[data-dock-row-separator="0"]')).not.toBeNull());
-    await flush();
+    await settle();
+    expect(mounted.container.querySelector('[data-dock-row-separator="0"]')).not.toBeNull();
 
     const separator = mounted.container.querySelector<HTMLElement>('[data-dock-row-separator="0"]')!;
     const dock = separator.closest<HTMLElement>('[data-dock-layout]')!;
@@ -360,10 +407,11 @@ describe('PanelWorkspace separator drag stays off React/store/chart work until r
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalInnerHeight + 200 });
       act(() => { window.dispatchEvent(new Event('resize')); });
       await nextFrame();
+      expect(vi.getTimerCount()).toBe(1);
       expect(rectSpy).not.toHaveBeenCalled();
 
       fireEvent.keyDown(separator, { key: 'Escape' });
-      await flush();
+      await settle();
       expect(dock).not.toHaveAttribute('data-dock-resizing');
       expect(rectSpy).toHaveBeenCalled();
     } finally {
