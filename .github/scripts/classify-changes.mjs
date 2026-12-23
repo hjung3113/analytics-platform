@@ -64,11 +64,12 @@ export function sdkChanged({ event, files }) {
   return files.some((f) => isSdkPath(f) && !docsOnly(f)) ? 'true' : 'false';
 }
 
-// What the real bundle never reads: Markdown, tests and stories, and these trees except the few files named after them. Any other path counts
-// as an input, so a new tree is built until it is ruled out here.
-const NOT_SHIPPED = /\.md$|(?:^|\/)__tests__\/|\.(?:test|spec|stories)\.[cm]?[jt]sx?$/;
+// What cannot change the start-up script: Markdown, tests, stories, test and lint configuration, and these trees except the few files named
+// after them. Tailwind also reads class names in some of them, but the limit counts JavaScript only, not CSS. Any other path counts as an
+// input, so a new tree is built until it is ruled out here.
+const NOT_SHIPPED = /\.md$|(?:^|\/)__tests__\/|\.(?:test|spec|stories)\.[cm]?[jt]sx?$|(?:^|\/)(?:vitest|eslint)\.[\w.]+$/;
 const OUTSIDE_BUNDLE = /^(?:\.agents|\.planning|\.github|docs|ops|site|tooling|apps\/(?!platform-web\/)[^/]+)\//;
-const BUNDLE_STEP_FILES = /^(?:tooling\/tsconfig\/|tooling\/scripts\/check-lazy-chunks\.mjs$|\.github\/(?:workflows\/ci\.yml|scripts\/classify-changes\.mjs)$)/;
+const BUNDLE_STEP_FILES = /^(?:tooling\/tsconfig\/|\.github\/(?:workflows\/ci\.yml|scripts\/classify-changes\.mjs)$)/;
 export const isBundleInput = (file) => !NOT_SHIPPED.test(file) && (!OUTSIDE_BUNDLE.test(file) || BUNDLE_STEP_FILES.test(file));
 
 /** 'false' only for a pull request with a known, non-empty diff that changes no input of the real bundle; anything else builds it. */
@@ -280,16 +281,18 @@ function git(args, cwd) {
 }
 const lines = (text) => text.split('\n').filter(Boolean);
 
+const paths = (text) => text.split('\0').filter(Boolean);
+
 /** Changed files for the event, or null when the base is unknown (new branch, force-push) or git fails. */
 export function changedFiles({ event, base, head, before, sha }, cwd) {
   try {
     if (event === 'pull_request') {
       if (!base || !head) return null;
-      return lines(git(['diff', '--name-only', '--no-renames', `${base}...${head}`], cwd));
+      return paths(git(['diff', '--name-only', '--no-renames', '-z', `${base}...${head}`], cwd));
     }
     if (event === 'push') {
       if (!before || !sha || ZERO_SHA.test(before)) return null;
-      return lines(git(['diff', '--name-only', '--no-renames', before, sha], cwd));
+      return paths(git(['diff', '--name-only', '--no-renames', '-z', before, sha], cwd));
     }
   } catch (error) {
     process.stderr.write(`classify-changes: git diff failed: ${String(error.message).split('\n')[0]}\n`);
@@ -430,10 +433,10 @@ function selfTest() {
   const bundle = (event, files) => bundleChanged({ event, files });
   for (const f of ['menus/mars/hw-time/src/a.tsx', 'platform/home/src/a.ts', 'packages/sdk/kernel/src/a.ts', 'packages/feature/screens/src/a.css', 'apps/platform-web/index.html',
     'apps/platform-web/scripts/start-graph.ts', 'apps/platform-web/vite.config.ts', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.nvmrc', 'patches/x.patch', 'tooling/tsconfig/base.json',
-    'tooling/scripts/check-lazy-chunks.mjs', '.github/workflows/ci.yml', '.github/scripts/classify-changes.mjs', 'a-new-tree/x.ts']) check(`bundle: pr ${f} → true`, bundle('pull_request', [f]), T);
+    '.github/workflows/ci.yml', '.github/scripts/classify-changes.mjs', 'a-new-tree/x.ts']) check(`bundle: pr ${f} → true`, bundle('pull_request', [f]), T);
   for (const f of ['docs/a.md', '.agents/skills/x/run.sh', 'menus/mars/hw-time/CHANGELOG.md', 'packages/sdk/ui/README.md', 'packages/sdk/kernel/src/__tests__/a.ts', 'platform/home/src/a.test.tsx',
-    'packages/sdk/ui/src/a.stories.tsx', 'apps/platform-api/src/a.ts', 'apps/platform-e2e/tests/a.spec.ts', 'ops/platform-api/paths.mjs', 'site/index.html', 'tooling/storybook/src/a.ts',
-    'tooling/eslint/src/prefix.js', '.github/workflows/pages.yml', '.planning/a.json']) check(`bundle: pr ${f} → false`, bundle('pull_request', [f]), F);
+    'packages/sdk/ui/src/a.stories.tsx', 'menus/mars/hw-time/vitest.config.ts', 'packages/sdk/ui/vitest.setup.ts', 'menus/mars/hw-time/eslint.config.js', 'apps/platform-api/src/a.ts', 'apps/platform-e2e/tests/a.spec.ts', 'ops/platform-api/paths.mjs', 'site/index.html', 'tooling/storybook/src/a.ts',
+    'tooling/eslint/src/prefix.js', 'tooling/scripts/check-lazy-chunks.mjs', '.github/workflows/pages.yml', '.planning/a.json']) check(`bundle: pr ${f} → false`, bundle('pull_request', [f]), F);
   check('bundle: pr one bundled file among others → true', bundle('pull_request', ['docs/a.md', 'platform/home/src/a.test.tsx', 'platform/home/src/a.ts']), T);
   check('bundle: pr empty diff → true', bundle('pull_request', []), T);
   check('bundle: pr diff unknown → true', bundle('pull_request', null), T);
@@ -575,6 +578,11 @@ function selfTest() {
     const base = commit('base', ['README.md', 'packages/kernel/src/a.ts']);
     const docs = commit('docs', ['docs/a.md', '.agents/x.sh']);
     const code = commit('code', ['packages/kernel/src/a.ts']);
+    // Git quotes a path with other letters unless it is asked for NUL-separated names (#4665).
+    const named = commit('localized docs', ['docs/사용법.md', 'docs/두 단어.md']);
+    check('repo: a path with other letters or a space is read as it is', changedFiles({ event: 'pull_request', base: code, head: named }, dir).sort(), ['docs/두 단어.md', 'docs/사용법.md']);
+    const namedRun = run({ EVENT: 'pull_request', BASE: code, HEAD: named }, dir);
+    check('repo: localized documents only → code=false bundle=false', [namedRun.result.code, namedRun.bundle], [F, F]);
     const env = (extra) => ({ ...extra });
     check('git pr: docs-only range', run(env({ EVENT: 'pull_request', BASE: base, HEAD: docs }), dir).result, out(F, F, F));
     check('git pr: code range', run(env({ EVENT: 'pull_request', BASE: base, HEAD: code }), dir).result, out(T, T, F));
