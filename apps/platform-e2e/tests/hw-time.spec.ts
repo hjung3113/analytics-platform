@@ -34,6 +34,12 @@ async function selectPoint(page: Page, row: string, panelId = 'current') {
   await picker.selectOption({ value: (await option.getAttribute('value'))! });
   return tools;
 }
+/** The closed ⋯ menu gives focus back to its button a moment later. A key sent to the plot before that goes to the button. */
+async function closeTools(page: Page, tools: Locator, panelId = 'current') {
+  await page.keyboard.press('Escape');
+  await expect(tools).toBeHidden();
+  await expect(chartMore(page, panelId)).toBeFocused();
+}
 
 test.describe('HW Time workspace layout (#701, #690k)', () => {
   test('HW Time 열기: Scope를 확인하는 동안과 끝난 직후에 접힌 조회 막대가 본문을 밀지 않는다 (#4443)', async ({ page }) => {
@@ -713,8 +719,7 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     expect(query(page).getAll('markFrame')).toEqual(prior);
 
     await tab('PHOTO0103').click();
-    const tools = await selectPoint(page, 'PHOTO0105 · PM1');
-    if (await tools.isVisible()) await page.keyboard.press('Escape');
+    await closeTools(page, await selectPoint(page, 'PHOTO0105 · PM1'));
     await plot.press('Shift+F10');
     const keyboardAction = page.getByRole('menuitem', { name: label, exact: true });
     await keyboardAction.press('Enter');
