@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { isAnswered, shortId, type ActionResult, type ApiResponse, type FieldError, type Text } from '@ap/contracts';
 import { useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform } from '@ap/kernel';
 import { OutcomeView, QueryView } from '@ap/components';
@@ -11,7 +11,7 @@ import { compareSpecDraft, parseSpecDraftText, unavailableSpecSummary, type Spec
 import { SpecField, specFieldErrors, type FieldRoute } from './SpecControls';
 import { failedRead, isLostRead } from '../lostRead';
 import { useFocusKeeper } from '../useFocusKeeper';
-import { isNextAnswer, type HeldAnswer } from './nextAnswer';
+import { heldAnswer, isNextAnswer, isRunning, isSameAnswer, type HeldAnswer } from './nextAnswer';
 /** Draft wire errors land on the control that owns them: row and TSV paths on the TSV editor, the rest by name. */
 const DRAFT_ROUTE: FieldRoute = path => {
   const head = path[0] ?? '';
@@ -25,11 +25,13 @@ type Source = SourceFields & { link: string };
 type DraftField = keyof Source | 'text';
 /** A chosen file on its way into the editor of `revisionId`. `text`: absent while it is read, `null` when it could not be. */
 type FileRead = { revisionId: string | null; text?: string | null };
+/** What the detached reads of a check ended with: a failed answer, or the open draft (`null` = closed in between, absent = none is open). */
+type Found = { failed?: ApiResponse<unknown>; draft?: SpecDraftData | null };
 /**
- * A running check of what is current, for the editor of `revisionId`. It settles when the release read has another answer than `held` and `found`,
- * the rest of what it read, is in: a failed answer, or the open draft (`null` = closed in between, absent = none is open).
+ * A running check of what is current, for the editor of `revisionId`. It first waits for the reads already running, so every answer it uses was
+ * asked for after the press; `held` is the release answer from when it asked. The first failed or withdrawing answer after that ends it.
  */
-type Check = { revisionId: string | null; held: HeldAnswer; found?: { failed: ApiResponse<unknown> } | { failed: null; draft?: SpecDraftData | null } };
+type Check = { revisionId: string | null; held?: HeldAnswer; found?: Found };
 /** What a check found for the user to pick from. A release is not copied here: its content is always that of the answer the comparison shows. */
 type Recovery = { revisionId: string | null } & ({ kind: 'published' } | { kind: 'draft'; draft: SpecDraftData });
 const NO_SOURCE: Source = { docLabel: '', docVersion: '', link: '' };
@@ -101,22 +103,32 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
   // Fields that held what a refused read had answered: emptied and not shown until the user picks from an answer they can read. `null` = nothing is withheld.
   const [withheld, setWithheld] = useState<readonly DraftField[] | null>(null);
   // The refused draft answer already acted on, so the same one never withdraws what the user picked after it.
-  const [refusedDraft, setRefusedDraft] = useState<ApiResponse<unknown> | null>(null);
+  const [refusedDraft, setRefusedDraft] = useState<HeldAnswer | null>(null);
   // Whether the editor holds anything of the draft or the user: before that a failed read has nothing to withdraw or keep.
   const holdsInput = loaded !== null || textDirty || typed.length > 0;
-  if (holdsInput && draft.response && draft.response !== refusedDraft && isLostRead(draft.response)) { setRefusedDraft(draft.response); withhold(); }
-  // The recovery choice and the comparison stand on one release answer: a refusal takes the choice and what was copied from the release.
-  const releaseLost = isLostRead(publication.response);
-  if ((recovery || fromRelease) && releaseLost) { withhold(); if (conflict) setProblem(specMessages.draftWriteConflict); }
+  const draftRefused = holdsInput && isLostRead(draft.response) && !(refusedDraft && isSameAnswer(refusedDraft, draft));
   const isShown = (field: DraftField) => !withheld?.includes(field);
   const data = draft.response?.outcome === 'ok' && !withheld ? draft.response.data : null;
   const releaseData = publication.response?.outcome === 'ok' ? publication.response.data : undefined;
   const release = releaseData && !('effective' in releaseData && releaseData.effective) ? releaseData as ModelSpecData : null;
   const publicationData = withheld ? undefined : releaseData, publicationSpec = withheld ? null : release;
-  // A check, and what it offered, belong to the revision they were asked in.
-  if (check && check.revisionId !== revisionId) setCheck(null);
-  else if (check?.found && (isNextAnswer(check.held, publication) || publication.status === 'idle')) settleCheck(check.found);
-  if (recovery && recovery.revisionId !== revisionId) dropRecovery();
+  const releaseAnswer = check?.held && isNextAnswer(check.held, publication) ? publication.response : null;
+  const failedAnswer = failedRead([releaseAnswer, check?.found?.failed].flatMap(response => response ? [response] : []));
+  // One event per pass, a withdrawal before anything a check found: `check` is the value of this pass, so it must not settle in the one that ends it.
+  // A check, and what it offered, belong to the revision and the open gate they were asked in.
+  if (check && (check.revisionId !== revisionId || publication.status === 'idle')) setCheck(null);
+  else if (recovery && (recovery.revisionId !== revisionId || publication.status === 'idle')) dropRecovery();
+  else if (draftRefused) { setRefusedDraft(heldAnswer(draft)); withhold(); }
+  else if (failedAnswer) failCheck(failedAnswer);
+  // The recovery choice and the comparison stand on one release answer: a refusal takes the choice and what was copied from the release.
+  else if ((recovery || fromRelease) && isLostRead(publication.response)) { withhold(); if (conflict) setProblem(specMessages.draftWriteConflict); }
+  else if (check?.found && releaseAnswer) settleCheck(check.found);
+  // The effect runs after each commit, but a check that has asked is no longer due.
+  const askDue = check !== null && !check.held && !isRunning(publication) && !(revisionId && isRunning(draft));
+  useEffect(() => { if (askDue) ask(); });
+  // The choice still offered when the write of a pick settles.
+  const recoveryNow = useRef(recovery);
+  useLayoutEffect(() => { recoveryNow.current = recovery; });
   const parsedPreview = useMemo(() => {
     if (!revisionId || !data) return null;
     if (!textDirty) return { ok: true as const, rows: rows ?? specRows(data) };
@@ -140,10 +152,10 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
   const dirty = text !== savedText || JSON.stringify(source) !== JSON.stringify(savedSource);
   useEffect(() => { onDirtyChange?.(dirty); return () => onDirtyChange?.(false); }, [dirty, onDirtyChange]);
   const recovering = check !== null;
-  const working = create.pending || save.pending || publish.pending || reject.pending || recovering || choosing;
+  const writing = create.pending || save.pending || publish.pending || reject.pending || choosing;
   // A file still being read will replace the text: nothing is sent or picked until it is in, so it can never land inside a write.
   // Nor while the release under an offered choice is read again: the choice changes, or goes, with that answer.
-  const pending = working || fileRead !== null || (recovery !== null && publication.status !== 'done');
+  const busy = writing || recovering || fileRead !== null, pending = busy || (recovery !== null && publication.status !== 'done');
   // The editor holds another draft, or none, until this one is read into it: nothing of it may be sent under this id.
   const unread = !!revisionId && loaded !== revisionId;
   const editable = !pending && !conflict && !withheld && !unread;
@@ -161,6 +173,8 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
   function dropRecovery() { setRecovery(null); if (conflict) setProblem(specMessages.draftWriteConflict); }
   /** A read was refused: drop every value it had answered. What the user typed or pasted stays; the rest is not shown and cannot be sent. */
   function withhold() {
+    // What a check has already asked for is withdrawn with it; one that still waits asks after this.
+    if (check?.held) setCheck(null);
     setRecovery(null); setFromRelease(false); setConfirm(false); setRejectOpen(false); setRows(null); setSavedText(''); setSavedSource(NO_SOURCE);
     if (withheld) return;
     const fields: DraftField[] = loaded === null ? [] : (['docLabel', 'docVersion', 'link'] as const).filter(field => !typed.includes(field));
@@ -192,7 +206,8 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
   const editedSource = Object.keys(editedValues) as (keyof Source)[];
   /** The answer the person can read, with the fields they edited kept over it. */
   const sourceWith = (read: Source): Source => ({ ...read, ...Object.fromEntries(editedSource.map(field => [field, source[field]])) });
-  const close = () => { if (dirty) setDiscard(true); else onClose(); };
+  /** Cancel ends a running check first, with the input kept; the editor closes on the next press. */
+  const close = () => { if (check) setCheck(null); else if (dirty) setDiscard(true); else onClose(); };
   function failure(result: ActionResult<unknown>): boolean {
     if (result.outcome === 'ok' && result.data) { setProblem(null); setRejectedFields([]); return false; }
     if (result.outcome === 'conflict') { setConflict(true); setConfirm(false); setRejectOpen(false); }
@@ -242,32 +257,34 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
       if ('text' in body) { setRows(null); setTextDirty(true); }
       setPage({ revision: result.data.revisionId }, { replace: true }); }
   }
-  /** Reads what is current: the release through the comparison's own read, so both always show one answer. */
-  async function recover() {
-    const started: Check = { revisionId, held: { response: publication.response, completedAt: publication.completedAt } };
-    const found = (value: Check['found']) => setCheck(current => current === started ? { ...started, found: value } : current);
+  /** Starts a check; it asks once no read it uses is running. */
+  function recover() {
     if (recovery) dropRecovery();
-    setCheck(started); setRecheckFailure(null);
-    publication.refetch();
-    try {
-      const revisions = await history.fetch({ modelId, page: 0, pageSize: 200 });
-      if (!isAnswered(revisions.outcome)) { found({ failed: revisions }); return; }
-      const existing = revisions.data?.rows.find(r => r.state === 'draft');
-      if (!existing) { found({ failed: null }); return; }
-      const read = await openDraft.fetch({ revisionId: existing.id });
-      found(isAnswered(read.outcome) ? { failed: null, draft: read.data } : { failed: read });
-    } catch { setCheck(current => current === started ? null : current); }
+    setRecheckFailure(null); setCheck({ revisionId });
   }
-  function settleCheck(found: NonNullable<Check['found']>) {
+  /** Reads what is current: the release through the comparison's own read, so both always show one answer. An answer that comes after the check ended is dropped. */
+  function ask() {
+    const asked: Check = { revisionId, held: heldAnswer(publication) };
+    const finish = (next: Check | null) => setCheck(current => current === asked ? next : current);
+    setCheck(asked);
+    publication.refetch();
+    void findOpenDraft().then(found => finish({ ...asked, found }), () => finish(null));
+  }
+  async function findOpenDraft(): Promise<Found> {
+    const revisions = await history.fetch({ modelId, page: 0, pageSize: 200 });
+    if (!isAnswered(revisions.outcome)) return { failed: revisions };
+    const existing = revisions.data?.rows.find(r => r.state === 'draft');
+    if (!existing) return {};
+    const read = await openDraft.fetch({ revisionId: existing.id });
+    return isAnswered(read.outcome) ? { draft: read.data } : { failed: read };
+  }
+  function failCheck(failed: ApiResponse<unknown>) {
+    // The conflict stays announced beside the failed answer; only its own text could have been replaced by an earlier check.
+    setCheck(null); setProblem(conflict ? specMessages.draftWriteConflict : null); setRecheckFailure(failed);
+    if (isLostRead(failed)) withhold();
+  }
+  function settleCheck(found: Found) {
     setCheck(null);
-    const failed = failedRead([publication.response, found.failed].filter(response => response !== null));
-    if (failed) {
-      // The conflict stays announced beside the failed answer; only its own text could have been replaced by an earlier check.
-      setProblem(conflict ? specMessages.draftWriteConflict : null); setRecheckFailure(failed);
-      if (isLostRead(failed)) withhold();
-      return;
-    }
-    if (found.failed || !publication.response) return;
     // Released or rejected between the two reads: checking again shows what is current now.
     if (found.draft === null) { setProblem(specMessages.draftAlreadyClosed); return; }
     if (!found.draft && !release) { setProblem(specMessages.recoveryReleaseMissing); return; }
@@ -276,6 +293,7 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
   /** The user's pick after recovery: `replace` takes the shown content into the editor, `keep` leaves the typed text; either way the shown content becomes the saved state. */
   async function choose(pick: 'replace' | 'keep') {
     if (!recovery || !choice || pending) return;
+    const picked = recovery;
     // Text the person did not edit is not their input, so keeping theirs takes the content shown here for it.
     const takeText = pick === 'replace' || edited.text === undefined;
     setChoosing(true);
@@ -295,6 +313,8 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
       // A lost create race (someone opened a draft after the read): drop the stale snapshot so the next read shows the open draft; the typed text and the conflict gate stay.
       if (failure(result)) { setRecovery(null); return; }
       if (result.outcome === 'ok' && result.data) {
+        // Refused while the pick was being written: the shown content is withdrawn, so it is not copied. The editor stays closed until the next check.
+        if (recoveryNow.current !== picked) { if (conflict) setProblem(specMessages.draftWriteConflict); setPage({ revision: result.data.revisionId }, { replace: true }); return; }
         // The new draft is empty on the server: its saved state stays empty, so either pick must be saved before 발행 (never publish an empty draft).
         setLoaded(result.data.revisionId); setVersion(String(result.data.version)); setSavedText('');
         // The chosen content keeps its structured snapshot (stored tabs/newlines never pass through the unquoted preview) until the text is edited.
@@ -319,12 +339,16 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
   const loading = unread && !conflict && (!draft.response || data !== null);
   const keepFocus = useFocusKeeper(pending || loading, area => pending ? null
     : area.querySelector<HTMLElement>('[data-recovery-choice]') ?? area.querySelector<HTMLElement>('[data-outcome-retry]') ?? area.querySelector<HTMLElement>('[data-recheck]') ?? area.querySelector('h2'));
+  // A failed re-check already shows the same release answer next to its button; a later failure of the release is another one.
+  const publicationFailure = publication.response && !isAnswered(publication.response.outcome) && publication.response !== recheckFailure
+    ? <OutcomeView response={publication.response} onRetry={publication.refetch} compact>{() => null}</OutcomeView> : undefined;
+  const showsDraftFailure = draftFailure !== null && !recheckFailure && !choice;
   const editorFields = <div className="grid min-w-0 content-start gap-4" aria-busy={pending || undefined}>
     {problemText && <Callout tone="red" title={tx(specMessages.actionDidNotComplete)}><p role="alert" className="whitespace-pre-wrap text-sm">{problemText}</p></Callout>}
-    {recheckFailure && <OutcomeView response={recheckFailure} onRetry={() => { void recover(); }} compact>{() => null}</OutcomeView>}
+    {recheckFailure && <OutcomeView response={recheckFailure} onRetry={recover} compact>{() => null}</OutcomeView>}
     {/* With the draft withheld there is no comparison to carry the release's refusal. */}
-    {withheld && publication.response && releaseLost && !draftFailure && !recheckFailure && <OutcomeView response={publication.response} onRetry={publication.refetch} compact>{() => null}</OutcomeView>}
-    {(conflict || withheld) && !choice && <Button data-recheck variant="secondary" disabled={pending} aria-busy={recovering || undefined} onClick={() => { void recover(); }}>{recovering ? tx(specMessages.checking) : tx(specMessages.checkTheLatestRelease)}</Button>}
+    {withheld && !showsDraftFailure && publicationFailure}
+    {(conflict || withheld) && !choice && <Button data-recheck variant="secondary" disabled={busy} aria-busy={recovering || undefined} onClick={recover}>{recovering ? tx(specMessages.checking) : tx(specMessages.checkTheLatestRelease)}</Button>}
     {recovery && choice && <div role="group" data-recovery-choice tabIndex={-1} aria-label={choice.name} className="grid gap-2 rounded-md border p-3">
       <p className="text-sm font-medium">{choice.name}</p>
       <pre className="max-h-60 overflow-auto whitespace-pre text-xs">{choice.text}</pre>
@@ -356,9 +380,6 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
   else if (publication.response?.outcome === 'ok' && publicationData === null) baseRevisionText = tx(specMessages.none);
   else if (publication.response === null || publication.response === undefined) baseRevisionText = tx(specMessages.loading);
   else baseRevisionText = tx(specMessages.unavailable);
-  // A failed re-check already shows the state of the same release read next to its button.
-  const publicationFailure = publication.response && !isAnswered(publication.response.outcome) && !recheckFailure
-    ? <OutcomeView response={publication.response} onRetry={publication.refetch} compact>{() => null}</OutcomeView> : undefined;
   const form = <div className="grid min-w-0 gap-4 xl:grid-cols-2">
     <div className="grid min-w-0 content-start gap-4">{editorFields}</div>
     <SpecChangeSummary summary={summary} failure={publicationFailure} revisionId={revisionId} baseRevisionText={baseRevisionText} />
@@ -367,7 +388,7 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
   let loadedForm: ReactNode;
   if (!revisionId) loadedForm = form;
   else if (withheld || (draftFailure && holdsInput)) loadedForm = <div className="grid gap-3">
-    {draftFailure && !recheckFailure && !choice && <OutcomeView response={draftFailure} onRetry={draft.refetch} compact>{() => null}</OutcomeView>}{form}
+    {showsDraftFailure && <OutcomeView response={draftFailure} onRetry={draft.refetch} compact>{() => null}</OutcomeView>}{form}
   </div>;
   else loadedForm = <QueryView widgetName={tx(specMessages.specDraft)} query={draft}>{value => value ? form : <div role="alert" className="grid gap-3"><p>{tx(specMessages.draftAlreadyClosed)}</p>{form}</div>}</QueryView>;
   return <>
@@ -378,7 +399,7 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
       </header>
       {loadedForm}
       <div className="sticky bottom-0 z-10 flex flex-wrap justify-end gap-2 border-t border-border-subtle bg-surface-card p-3 elevation-flat">
-      <Button variant="secondary" disabled={working} onClick={close}>{t('cancel')}</Button>
+      <Button variant="secondary" disabled={writing} onClick={close}>{t('cancel')}</Button>
       {revisionId ? <><Button variant="secondary" disabled={!editable || !version} onClick={() => setRejectOpen(true)}>{tx(specMessages.rejectDraftAction)}</Button><Button aria-busy={save.pending || undefined} disabled={!editable || !version} onClick={() => { void saveDraft().catch(() => undefined); }}>{save.pending ? tx(commonMessages.saving) : tx(commonMessages.save)}</Button><Button disabled={!editable || !version || dirty} onClick={() => setConfirm(true)}>{tx(specMessages.publish)}</Button></>
         : <Button type="submit" form={sourceFormId} disabled={pending} aria-busy={create.pending || undefined}>{create.pending ? tx(specMessages.creating) : tx(specMessages.createDraft)}</Button>}
       </div>

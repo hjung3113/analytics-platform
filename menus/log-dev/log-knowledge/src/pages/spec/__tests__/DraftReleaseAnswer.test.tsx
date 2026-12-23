@@ -113,7 +113,7 @@ it('waits for the history when the release answers first, and offers the newest 
   expect(within(await screen.findByRole('group', { name: '현재 발행본 r4' }, slow)).getByText(/ThirdModule/)).toBeTruthy();
 });
 
-it('settles when the check joins a read that is already running, and not on the answer already on screen', async () => {
+it('waits for a read that is already running, then asks for its own answer', async () => {
   await conflicted();
   holding = ['modelSpec'];
   fireEvent.click(button('발행본 새로 읽기'));
@@ -122,8 +122,11 @@ it('settles when the check joins a read that is already running, and not on the 
   await settleAll();
   expectChecking();
   await running.deliver(release('Second', 3));
-  await screen.findByRole('group', { name: '현재 발행본 r3' }, slow);
-  expect(reads.filter(name => name === 'modelSpec')).toHaveLength(1);
+  const asked = await heldRead('modelSpec');
+  expectChecking();
+  await asked.deliver(release('Third', 4));
+  await screen.findByRole('group', { name: '현재 발행본 r4' }, slow);
+  expect(reads.filter(name => name === 'modelSpec')).toHaveLength(2);
 });
 
 it('a newer release replaces the offered content and its number before the pick can be sent', async () => {

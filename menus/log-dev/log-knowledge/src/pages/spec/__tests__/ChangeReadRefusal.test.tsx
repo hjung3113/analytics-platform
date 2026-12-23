@@ -165,15 +165,16 @@ it.each(['forbidden', 'too_large'])('shows a %s specification once, in the open 
   expect(noteValue()).toBe('typed note');
 });
 
-it('shows two different refusals once each', async () => {
+it('shows the refusal a check meets in place of the earlier one, once', async () => {
   await adding();
   fail = { modelSpec: 'forbidden' };
   fireEvent.click(button('추가'));
   await screen.findAllByText(TITLE['forbidden']!, {}, slow);
   fail = { modelSpec: 'too_large' };
   fireEvent.click(await screen.findByRole('button', { name: '최신 확인 후 다시 검토' }, slow));
-  await screen.findByText(TITLE['too_large']!, {}, slow);
-  for (const kind of ['forbidden', 'too_large']) expect(screen.getAllByText(TITLE[kind]!).filter(el => !el.closest('[inert]'))).toHaveLength(1);
+  await screen.findAllByText(TITLE['too_large']!, {}, slow);
+  expect(screen.getAllByText(TITLE['too_large']!).filter(el => !el.closest('[inert]'))).toHaveLength(1);
+  expect(screen.queryByText(TITLE['forbidden']!)).toBeNull();
 });
 
 it('does not keep the add form open over the specification of another software that cannot be read', async () => {

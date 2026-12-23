@@ -127,7 +127,7 @@ it('keeps Add closed on the screen when the read after an unknown result answers
   expectClosed(1);
 });
 
-it('announces the same refusal of both reads once and keeps the trace number of each within reach', async () => {
+it('announces a refusal that a check meets again once, with the trace number of the newest answer', async () => {
   await adding();
   outcome = 'conflict';
   specReads = [() => answer('forbidden', null, 'trace-page'), () => answer('forbidden', null, 'trace-check')];
@@ -136,7 +136,7 @@ it('announces the same refusal of both reads once and keeps the trace number of 
   await dialog.findByText(/trace-page/, {}, slow);
   fireEvent.click(await screen.findByRole('button', { name: '최신 확인 후 다시 검토' }, slow));
   const trace = await dialog.findByText(/trace-check/, {}, slow);
-  expect(trace.textContent).toContain('trace-page');
+  expect(dialog.queryByText(/trace-page/)).toBeNull();
   expect(trace.closest('[inert]')).toBeNull();
   expect(screen.getAllByText(REFUSED).filter(el => !el.closest('[inert]'))).toHaveLength(1);
 });
@@ -155,9 +155,8 @@ it('one check after a conflict opens Add again when access is back, with the typ
   await conflictedOverRefusal();
   let release = () => {};
   const page = new Promise<ApiResponse<never>>(resolve => { release = () => resolve(answer('ok', spec)); });
-  specReads = [() => answer('ok', spec), () => page as unknown as ApiResponse<never>];
+  specReads = [() => page as unknown as ApiResponse<never>];
   fireEvent.click(button(RECHECK));
-  await waitFor(() => expect(specReads).toHaveLength(1), slow);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
   // The page's own read has not answered: still checking, still a conflict.
   expect(screen.queryByRole('button', { name: '추가' })).toBeNull();
@@ -175,9 +174,9 @@ it('one check after a conflict opens Add again when access is back, with the typ
 
 it.each([['forbidden', REFUSED], ['error', '데이터를 불러오지 못했습니다'], ['ok', NO_SPEC]] as const)('keeps the check at hand when the page read it renewed answers %s', async (kind, text) => {
   await conflictedOverRefusal();
-  specReads = [() => answer('ok', spec), () => answer(kind)];
+  specReads = [() => answer(kind)];
   fireEvent.click(button(RECHECK));
-  await waitFor(() => expect(specReads).toHaveLength(1), slow);
+  await screen.findByRole('button', { name: '처리 중…' });
   await waitFor(() => expect(button(RECHECK).disabled).toBe(false), slow);
   expect(screen.getAllByText(text).filter(el => !el.closest('[inert]')).length).toBeGreaterThan(0);
   expectClosed(1);
