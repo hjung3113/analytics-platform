@@ -177,7 +177,7 @@ Admin이 되어도 **Scope가 필요한 분석 메뉴는 열리지 않습니다.
 bash scripts/release/build-web-image.sh --dist /path/to/dist --tag <tag>   # platform-release-web:<tag>
 ```
 
-베이스 이미지는 [운영](#운영-production) 3번과 같은 둘이 필요합니다. 릴리스의 이미지 묶음에는 이 `dist`가 없으므로, 레지스트리에 닿지 않는 서버라면 닿는 곳에서 이 명령으로 만든 뒤 `docker save`와 `docker load`로 옮깁니다. `--tag`를 생략하면 `:local`입니다(저장소 안 빌드와 같은 태그). `dist/index.html`이 없으면 빌드 전에 멈춥니다. 이어서 backend·migrate 이미지를 같은 `<tag>`로 준비하고 `BACKUP_ROOT=… bash scripts/release/upgrade.sh <tag>`를 실행하면 세 이미지가 함께 `:local`로 올라갑니다. 저장소 안 빌드 경로(인자 없음)는 바뀌지 않았습니다.
+베이스 이미지는 [운영](#운영-production) 3번과 같은 둘이 필요합니다. 릴리스의 이미지 묶음에는 이 `dist`가 없으므로, 레지스트리에 닿지 않는 서버라면 닿는 곳에서 이 명령으로 만든 뒤 `docker save`와 `docker load`로 옮깁니다. `--tag`를 생략하면 `:local`입니다(저장소 안 빌드와 같은 태그). `dist/index.html`이 없으면 빌드 전에 멈춥니다. `upgrade.sh`가 서비스를 멈추기 전에 이 `dist`의 스냅샷, 그 스냅샷에 맞춰 소유자 행까지 채운 묶음, 새 backend 이미지가 서로 맞아야 합니다. 어긋나면 새 backend가 기동하지 않습니다. 이전 묶음과 스냅샷은 덮어쓰지 말고 릴리스별 경로에 함께 두었다가 롤백할 때 둘 다 되돌립니다([절차](backup-restore-upgrade.md)). 이어서 backend·migrate 이미지를 같은 `<tag>`로 준비하고 `BACKUP_ROOT=… bash scripts/release/upgrade.sh <tag>`를 실행하면 세 이미지가 함께 `:local`로 올라갑니다. 저장소 안 빌드 경로(인자 없음)는 바뀌지 않았습니다.
 
 ## 원문 창 Source 연결 (선택, #1817)
 

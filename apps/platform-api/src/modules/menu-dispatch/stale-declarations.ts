@@ -22,7 +22,7 @@ export function declarationsMismatch(header: unknown, server: string | undefined
   return { web: header, server };
 }
 
-/** A refusal, marked where it is judged: `undeclared` = the request names something this server's declaration does not, or lacks what it needs. */
+/** A refusal, marked where it is judged: `undeclared` = this server's declaration refuses the request but another one could accept it. */
 export interface DeclarationFailure {
   readonly undeclared?: true;
 }

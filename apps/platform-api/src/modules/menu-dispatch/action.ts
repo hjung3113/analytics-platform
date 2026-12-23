@@ -75,19 +75,27 @@ export type ActionShape =
     }
   | ({ ok: false; message: string } & DeclarationFailure);
 
-/** `undeclared`: another version of the declaration could accept the request (#4459). */
-const shapeFail = (message: string, undeclared = false): ActionShape => ({ ok: false, message, ...(undeclared ? { undeclared } : {}) });
+/** Whether some declaration could accept this body (#4459): the write envelope with every value of its wire type. */
+const fitsSomeDeclaration = ({ action, context, input, idempotencyKey, ...rest }: Record<string, unknown>): boolean =>
+  typeof action === 'string'
+  && Object.keys(rest).every((key) => key === 'expectedVersion')
+  && isPlain(context) && Object.entries(context).every(([key, value]) => key === 'scopeId' && (value === null || typeof value === 'string'))
+  && isPlain(input)
+  && (!Object.hasOwn(rest, 'expectedVersion') || typeof rest.expectedVersion === 'string')
+  && judgeIdempotencyKey(idempotencyKey) === null;
 
 /** Step 1: request shape. DB-free. */
 export function judgeActionShape(body: unknown, registry: MenuDispatchRegistry): ActionShape {
-  if (!isPlain(body)) return shapeFail('Malformed menu action');
+  if (!isPlain(body)) return { ok: false, message: 'Malformed menu action' };
+  // A body some declaration could accept fails only because of this one.
+  const shapeFail = (message: string): ActionShape => ({ ok: false, message, ...(fitsSomeDeclaration(body) ? { undeclared: true as const } : {}) });
   const declaration = typeof body.action === 'string' ? registry.action(body.action) : undefined;
-  if (!declaration) return shapeFail('Unknown action', typeof body.action === 'string');
+  if (!declaration) return shapeFail('Unknown action');
   const { spec } = declaration;
   const versioned = spec.concurrency === 'version';
   const allowed = ['action', 'context', 'input', 'idempotencyKey', ...(versioned ? ['expectedVersion'] : [])];
   for (const key of Object.keys(body)) {
-    if (!allowed.includes(key)) return shapeFail(`${spec.id}: unexpected request key ${key}`, key === 'expectedVersion');
+    if (!allowed.includes(key)) return shapeFail(`${spec.id}: unexpected request key ${key}`);
   }
   for (const key of ['context', 'input']) {
     if (!Object.hasOwn(body, key)) return shapeFail(`${spec.id} needs ${key}`);
@@ -96,14 +104,14 @@ export function judgeActionShape(body: unknown, registry: MenuDispatchRegistry):
   if (!isPlain(body.context)) return shapeFail(`${spec.id} takes no context`);
   const { context } = body;
   if (Object.keys(context).some((key) => !contextKeys.includes(key)) || contextKeys.some((key) => !Object.hasOwn(context, key))) {
-    return shapeFail(`${spec.id} takes no context`, true);
+    return shapeFail(`${spec.id} takes no context`);
   }
   if (spec.requiresScope && context.scopeId !== null && typeof context.scopeId !== 'string') {
     return shapeFail(`${spec.id} takes no context`);
   }
   if (!isPlain(body.input)) return shapeFail(`${spec.id}: input must be an object`);
   if (versioned && typeof body.expectedVersion !== 'string') {
-    return shapeFail(`${spec.id} needs expectedVersion`, !Object.hasOwn(body, 'expectedVersion'));
+    return shapeFail(`${spec.id} needs expectedVersion`);
   }
   return {
     ok: true,

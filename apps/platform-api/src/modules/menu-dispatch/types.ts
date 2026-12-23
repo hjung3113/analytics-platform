@@ -250,6 +250,11 @@ export interface MenuDispatchContribution {
    * contribution's own check service read the same vocabulary.
    */
   capabilities?: CapabilityRegistry;
+  /**
+   * The menu declaration snapshot this contribution was checked against (#4459, ADR-0156): only the declaration-bundle contribution
+   * carries it, on both assembly paths. The registry requires every id to be served and gives both ports the digest.
+   */
+  declarationSnapshot?: { readonly endpointIds: readonly string[]; readonly digest: string };
 }
 
 export type ActionOutcome = 'ok' | 'invalid' | 'conflict' | 'forbidden' | 'not_found' | 'error';

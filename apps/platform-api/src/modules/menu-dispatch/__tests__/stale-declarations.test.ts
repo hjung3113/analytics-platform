@@ -34,12 +34,15 @@ interface Over {
   action?: Partial<ActionDeclarationSpec>;
 }
 async function build(over: Over = {}) {
+  const digest = 'digest' in over ? over.digest : SERVER;
   const endpoint = testEndpoint(over.endpoint, { allow: over.allow ?? true, validate: ({ q }) => (q === 'bad' ? { ok: false, message: 'test.rows: q is not valid' } : { ok: true }) });
   const action = testAction(over.action, { allow: over.allow ?? true, validate: ({ name }) => (name === '' ? [{ path: ['name'], code: 'required' }] : []) });
-  const registry = createMenuDispatchRegistry([{ endpoints: [endpoint.declaration], actions: [action.declaration], unimplementedEndpoints: ['sample.demo.absent'] }]);
+  const registry = createMenuDispatchRegistry([
+    { endpoints: [endpoint.declaration], actions: [action.declaration], unimplementedEndpoints: ['sample.demo.absent'] },
+    ...(digest === undefined ? [] : [{ declarationSnapshot: { endpointIds: [], digest } }]),
+  ]);
   const warn = vi.fn();
-  const digest = 'digest' in over ? over.digest : SERVER;
-  const options = { sessionService: stubSessionService(), workspaceId: WORKSPACE, registry, ...(digest === undefined ? {} : { declarationsDigest: digest }), onDeclarationsMismatch: createDeclarationsMismatchRecord(warn) };
+  const options = { sessionService: stubSessionService(), workspaceId: WORKSPACE, registry, onDeclarationsMismatch: createDeclarationsMismatchRecord(warn) };
   // The transaction answers the lock and the pre-commit re-read of the actor's role.
   const tx = { execute: async () => undefined, select: () => ({ from: () => ({ where: async () => [{ roleLevel: 'admin' }] }) }) };
   const db = { transaction: async (run: (handle: unknown) => Promise<unknown>) => run(tx) } as never;
@@ -93,6 +96,42 @@ describe('declarations_stale', () => {
     expect(record).not.toHaveBeenCalled();
   });
 
+  it('answers an unknown action, writing and recording nothing', async () => {
+    const { action: send, act } = await build();
+    const { status, body } = await send({ ...save(), action: 'sample.demo.x' }, WEB);
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ outcome: 'error', data: null, version: null, fieldErrors: [], replayed: false, message: STALE });
+    expect(act.calls.handled).toBe(0);
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no header', undefined, SERVER],
+    ['an equal digest', SERVER, SERVER],
+    ['a malformed header', 'sha256:not-a-digest', SERVER],
+    ['an uppercase digest', WEB.toUpperCase(), SERVER],
+    ['a digest with a suffix', `${WEB} x`, SERVER],
+    ['a server without a snapshot', WEB, undefined],
+  ])("keeps today's answers with %s, never echoing the value", async (_name, web, digest) => {
+    const { query: sendQuery, action: sendAction } = await build({ digest });
+    expect((await sendQuery({ ...query, endpoint: 'sample.demo.x' }, web)).body.message).toBe('Unknown endpoint');
+    const param = await sendQuery(narrowed, web);
+    expect(param.body.message).toBe('test.rows takes no param narrowBy');
+    if (web !== undefined) expect(param.text).not.toContain(web);
+    expect((await sendAction({ ...save(), action: 'sample.demo.x' }, web)).body.message).toBe('Unknown action');
+    expect((await sendQuery(query, web)).body.outcome).toBe('ok');
+  });
+
+  it('comes after authentication and CSRF', async () => {
+    const { query: sendQuery, action: sendAction } = await build();
+    expect((await sendQuery(narrowed, WEB, {})).status).toBe(401);
+    expect((await sendAction({ ...save(), action: 'sample.demo.x' }, WEB, {})).status).toBe(401);
+    expect((await sendAction({ ...save(), action: 'sample.demo.x' }, WEB, COOKIE)).status).toBe(403);
+  });
+});
+
+// Narrows the answer to requests another declaration could accept; remove this block to go back to «any differing digest».
+describe('declarations_stale only where the declaration decides (#4459, proposal)', () => {
   it.each([
     ['malformed body', { ...query, extra: 1 }, 'Malformed menu query'],
     ['endpoint that is not a string', { ...query, endpoint: 7 }, 'Unknown endpoint'],
@@ -146,36 +185,48 @@ describe('declarations_stale', () => {
     expect(warn).toHaveBeenLastCalledWith({ web: web(49), server: SERVER });
   });
 
-  it('answers an unknown action, writing and recording nothing', async () => {
-    const { action: send, act } = await build();
-    const { status, body } = await send({ ...save(), action: 'sample.demo.x' }, WEB);
-    expect(status).toBe(200);
-    expect(body).toMatchObject({ outcome: 'error', data: null, version: null, fieldErrors: [], replayed: false, message: STALE });
-    expect(act.calls.handled).toBe(0);
-    expect(record).not.toHaveBeenCalled();
+  const time = { from: '2026-10-01T00:00:00', to: '2026-10-02T00:00:00' };
+  const metric = { metricId: null, metricVersion: null };
+
+  it.each([
+    ['a Context key outside the wire contract', {}, { ...query, context: { typo: 1 } }, 'test.rows does not apply context typo'],
+    ['an unknown param beside a Context key outside the wire contract', {}, { ...narrowed, context: { typo: 1 } }, 'test.rows does not apply context typo'],
+    ['a wrong value under a Context key it does not apply', {}, { ...query, context: { lotIds: 7 } }, 'test.rows does not apply context lotIds'],
+    ['half of a Context pair', {}, { ...query, context: { from: time.from } }, 'test.rows does not apply context from'],
+    ['a null period it does not apply', {}, { ...query, context: { from: null, to: null } }, 'test.rows does not apply context from'],
+    ['a missing Context key beside params that are not an object', { context: { metric: 'apply' as const } }, { ...query, params: [] }, 'test.rows needs context metricId'],
+    ['an unknown endpoint beside a wrong Context value', {}, { ...query, endpoint: 'sample.demo.x', context: { lotIds: 7 } }, 'Unknown endpoint'],
+    ['an unknown endpoint beside params that are not an object', {}, { ...query, endpoint: 'sample.demo.x', params: null }, 'Unknown endpoint'],
+    ['a null required value beside params that are not an object', { context: { metric: 'apply' as const }, requiredContext: ['metric' as const] }, { ...query, context: metric, params: [] }, 'test.rows: required context metric is missing'],
+    ['a required period that does not increase', { context: { time: 'apply' as const }, requiredContext: ['time' as const] }, { ...query, context: { from: time.to, to: time.from } }, 'test.rows: required context time is not an increasing period'],
+  ])('keeps the answer to a query with %s', async (_name, endpoint, payload, message) => {
+    const { query: send } = await build({ endpoint });
+    expect((await send(payload, WEB)).body).toMatchObject({ outcome: 'error', message });
   });
 
   it.each([
-    ['no header', undefined, SERVER],
-    ['an equal digest', SERVER, SERVER],
-    ['a malformed header', 'sha256:not-a-digest', SERVER],
-    ['an uppercase digest', WEB.toUpperCase(), SERVER],
-    ['a digest with a suffix', `${WEB} x`, SERVER],
-    ['a server without a snapshot', WEB, undefined],
-  ])("keeps today's answers with %s, never echoing the value", async (_name, web, digest) => {
-    const { query: sendQuery, action: sendAction } = await build({ digest });
-    expect((await sendQuery({ ...query, endpoint: 'sample.demo.x' }, web)).body.message).toBe('Unknown endpoint');
-    const param = await sendQuery(narrowed, web);
-    expect(param.body.message).toBe('test.rows takes no param narrowBy');
-    if (web !== undefined) expect(param.text).not.toContain(web);
-    expect((await sendAction({ ...save(), action: 'sample.demo.x' }, web)).body.message).toBe('Unknown action');
-    expect((await sendQuery(query, web)).body.outcome).toBe('ok');
+    ['requiredContext', { requiredContext: ['metric' as const] }],
+    ['requiredAnyContext', { requiredAnyContext: ['metric' as const] }],
+  ])('answers a query whose null value only %s refuses', async (_name, required) => {
+    const { query: send } = await build({ endpoint: { context: { metric: 'apply' }, ...required } });
+    const payload = { ...query, context: metric };
+    expect((await send(payload, WEB)).body.message).toBe(STALE);
+    expect((await send(payload)).body.message).toMatch(/^test\.rows: required context/);
   });
 
-  it('comes after authentication and CSRF', async () => {
-    const { query: sendQuery, action: sendAction } = await build();
-    expect((await sendQuery(narrowed, WEB, {})).status).toBe(401);
-    expect((await sendAction({ ...save(), action: 'sample.demo.x' }, WEB, {})).status).toBe(401);
-    expect((await sendAction({ ...save(), action: 'sample.demo.x' }, WEB, COOKIE)).status).toBe(403);
+  const none = {};
+  const version = { concurrency: 'version' as const };
+  it.each([
+    ['a non-string expectedVersion it does not take', none, { expectedVersion: 7 }, 'test.save: unexpected request key expectedVersion'],
+    ['expectedVersion beside a key outside the wire contract', none, { expectedVersion: '1', extra: 1 }, 'test.save: unexpected request key expectedVersion'],
+    ['a Context key outside the wire contract', none, { context: { typo: 1 } }, 'test.save takes no context'],
+    ['a scopeId that is not a string', none, { context: { scopeId: 7 } }, 'test.save takes no context'],
+    ['a missing expectedVersion beside an input that is not an object', version, { input: [] }, 'test.save: input must be an object'],
+    ['an unknown action beside a wrong value', none, { action: 'sample.demo.x', expectedVersion: 7 }, 'Unknown action'],
+    ['an unknown action beside a malformed idempotencyKey', none, { action: 'sample.demo.x', idempotencyKey: 'no' }, 'Unknown action'],
+    ['a missing expectedVersion beside a malformed idempotencyKey', version, { idempotencyKey: 'no' }, 'test.save needs expectedVersion'],
+  ])('keeps the answer to an action with %s', async (_name, action, over, message) => {
+    const { action: send } = await build({ action });
+    expect((await send({ ...save(), ...over }, WEB)).body).toMatchObject({ outcome: 'error', message });
   });
 });

@@ -167,7 +167,10 @@ const countOf = (values: readonly string[]) => {
 
 /** The list's own rules, shared by both assembly paths; «in the snapshot» is `menuSnapshotProblems`, «nobody implements it» the registry. */
 export function unimplementedEndpointProblems(bundle: Pick<DeclarationBundle, 'unimplementedEndpoints' | 'endpoints'>): string[] {
-  const listed = countOf(bundle.unimplementedEndpoints ?? []);
+  // Programmatic assembly never met `bundleSchema`, so the field is parsed here with the same schema.
+  const parsed = bundleSchema.pick({ unimplementedEndpoints: true }).safeParse({ unimplementedEndpoints: bundle.unimplementedEndpoints });
+  if (!parsed.success) return schemaProblems(parsed.error);
+  const listed = countOf(parsed.data.unimplementedEndpoints ?? []);
   return [...listed].flatMap(([id, count]) => [
     ...(count > 1 ? [`unimplementedEndpoints ${id}: declared ${count} times`] : []),
     ...(bundle.endpoints.some((row) => row.id === id) ? [`unimplementedEndpoints ${id}: also in endpoints`] : []),

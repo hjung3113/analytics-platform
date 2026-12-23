@@ -40,8 +40,6 @@ export interface MenuDispatchRoutesOptions {
   registry: MenuDispatchRegistry;
   sessionVersionOf?: (loaded: LoadedSession, reads?: RequestReads) => Promise<string>;
   requestReadsFor?: (actor: PlatformActor) => RequestReads;
-  /** Digest of the server's menu declaration snapshot; absent = no snapshot, `X-Platform-Declarations` is ignored (#4459). */
-  declarationsDigest?: string;
   /** Told of every authenticated request whose digest differs, served or not (`createDeclarationsMismatchRecord`). */
   onDeclarationsMismatch?: (mismatch: DeclarationsMismatch) => void;
 }
@@ -80,7 +78,7 @@ export const menuQueryDispatchRoutes: FastifyPluginAsync<MenuDispatchRoutesOptio
     const loaded = await authenticate(req, reply, true);
     if (!loaded) return reply;
     if (refuseLostTokenContext(req, reply)) return reply; // fail closed again right before dispatch authorizes
-    const mismatch = declarationsMismatch(req.headers[DECLARATIONS_HEADER], opts.declarationsDigest);
+    const mismatch = declarationsMismatch(req.headers[DECLARATIONS_HEADER], opts.registry.declarationsDigest);
     if (mismatch) opts.onDeclarationsMismatch?.(mismatch);
     const shape = judgeQueryShape(req.body === MALFORMED_BODY ? null : req.body, opts.registry);
     if (!shape.ok) return answerOf(req, { outcome: 'error', message: staleDeclarationsMessage(mismatch, shape) ?? shape.message });
@@ -154,7 +152,7 @@ export const menuActionRoutes: FastifyPluginAsync<MenuActionRoutesOptions> = asy
     const abandoned = new AbortController();
     reply.raw.once('close', () => { if (!reply.raw.writableFinished) abandoned.abort(); });
     if (reply.raw.destroyed) abandoned.abort();
-    const mismatch = declarationsMismatch(req.headers[DECLARATIONS_HEADER], opts.declarationsDigest);
+    const mismatch = declarationsMismatch(req.headers[DECLARATIONS_HEADER], opts.registry.declarationsDigest);
     if (mismatch) opts.onDeclarationsMismatch?.(mismatch);
     return engine.run(platformActorOf(loaded), req.body === MALFORMED_BODY ? null : req.body, req.id, abandoned.signal, mismatch);
   });

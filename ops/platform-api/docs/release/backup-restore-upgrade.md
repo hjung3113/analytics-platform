@@ -176,17 +176,22 @@ already loaded, run `bash scripts/release/rollback-round-trip-check.sh --prev-ta
 backend, migrate and web image tags. Stage the previous v1 and target v2 snapshots at separate paths under
 `MENU_ASSEMBLY_DIR`, for example `/menu-assembly/<previous-tag>/menu-declarations.snapshot.json` and
 `/menu-assembly/<new-tag>/menu-declarations.snapshot.json` as seen by the containers. Keep the previous file and its
-deployment settings intact. Use `python3` on the host for the snapshot preflight. Select the target path in
-`MENU_DECLARATIONS_SNAPSHOT_FILE` in the deployment env file before running `upgrade.sh`. Clear any exported
+deployment settings intact. Keep each release's bundle beside its snapshot, for example
+`/menu-assembly/<new-tag>/menu-declarations.json`, and select it in `MENU_DECLARATIONS_FILE`; never edit the previous
+bundle in place. Before the service is stopped, the target snapshot, the target bundle and the target backend image must
+match: every endpoint in the snapshot is served by that image or has an `endpoints` row and an `endpointOwners` row in the
+bundle, otherwise the new backend refuses to start (**proposal, not yet confirmed by the owner:** or its id is listed in
+the bundle's `unimplementedEndpoints`). `upgrade.sh` does not check this. Use `python3` on the host for the snapshot preflight. Select
+the target path in `MENU_DECLARATIONS_SNAPSHOT_FILE` in the deployment env file before running `upgrade.sh`. Clear any exported
 override when using the env file to select the release. The script checks the
 selected file's numeric `schemaVersion` against the target backend image before stopping the running backend.
 The backend checks the full snapshot, digest and bundle when it starts.
 
-For rollback, select the previous path in the env file together with the previous backend, migrate and web images
-(or the previous restore pins). Restore the previous bundle settings if they changed. Recreate the backend with
-those inputs so it reads the restored pointer. The standard image rollback rehearsal above disables the declaration
+For rollback, select the previous snapshot and the previous bundle in the env file together with the previous backend, migrate and web images
+(or the previous restore pins). The previous image may refuse the new snapshot or bundle. Recreate the backend with
+those inputs so it reads the restored pointers. The standard image rollback rehearsal above disables the declaration
 bundle. A declaration-backed rehearsal needs a disposable project with both release snapshots and a compatible
-bundle enabled: verify v1 startup, upgrade with v2, then restore the v1 pointer and previous images and verify
+bundle for each enabled: verify v1 startup, upgrade with v2, then restore the v1 snapshot and bundle pointers and previous images and verify
 readiness on the migrated database. Check that rollback leaves the migration journal unchanged.
 
 **From a checkout (build on the host).** Step 1 is the web image: build it from the same commit as the backend and migrate images with
@@ -214,7 +219,7 @@ The nested backup still records the containers' images, so preloaded `:local` ta
    prints it with its own values). With `upgrade.sh local` the `:local` tags already hold the new images, so `up -d` would
    first run the new migrate image on a database without a verified backup: use `start backend` only, or first move `:local`
    back to the `:pre-<UTC timestamp>` images the script printed in step 2 (it prints the `docker tag` commands) and
-   restore the previous snapshot pointer for a declaration-backed install.
+   restore the previous snapshot and bundle pointers for a declaration-backed install.
 4. Moves the new backend, migrate and web images onto the `:local` tags together and runs the `migrate` job. On a non-zero exit
    the backend **stays stopped** and the script prints the journal inspection command, the `restore.sh` command for the
    matching backup and the image rollback tags (backend, migrate and web).

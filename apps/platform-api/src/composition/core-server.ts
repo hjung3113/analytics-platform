@@ -153,10 +153,6 @@ export interface CoreServerOptions extends ServerContributions {
   /** Validated snapshot requirements, compared with this server's complete permission registry. */
   menuRequirements?: readonly { id: string; permission: string }[];
   menuSpaces?: ReadonlyMap<string, string>;
-  /** Endpoint ids of the menu declaration snapshot; one that no contribution serves stops the boot (ADR-0156 decision 4). */
-  snapshotEndpointIds?: readonly string[];
-  /** Digest of that snapshot; both menu ports compare the web's `X-Platform-Declarations` with it (#4459). */
-  declarationsDigest?: string;
   /** Clock for address-state persistence integration tests. */
   addressStateNow?: () => number;
   /**
@@ -578,7 +574,6 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
   ], {
     ...(scopeResolver ? { scopeResolver } : {}),
     ...(opts.timeDomainAssertions ? { timeDomainAssertions: opts.timeDomainAssertions } : {}),
-    ...(opts.snapshotEndpointIds ? { snapshotEndpointIds: opts.snapshotEndpointIds } : {}),
   });
   // #1846: compare only after built-in and deployment contributions share one registry. Warn only;
   // the same findings feed the console read, and the declarations below feed the session resolver.
@@ -623,11 +618,9 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
   // one snapshot factory (platform-port/session-snapshot.ts) feeds both hashes.
   const buildMenuSession = createSessionState({ permissions: platformPermissions, checkService, ...scopeDeps, scopeWarning: () => app.log.warn('Scope resolution failed') });
   const menuSessionVersionOf = async (loaded: LoadedSession, reads?: RequestReads) => (await buildMenuSession(loaded, reads)).version;
-  const declarationsCheck = opts.declarationsDigest === undefined ? {} : {
-    declarationsDigest: opts.declarationsDigest,
-    onDeclarationsMismatch: createDeclarationsMismatchRecord(({ web, server }) =>
-      app.log.warn({ web, server }, 'The web was built with menu declarations other than this server\'s')),
-  };
+  // One record for both ports, so a digest pair is logged once.
+  const onDeclarationsMismatch = createDeclarationsMismatchRecord(({ web, server }) =>
+    app.log.warn({ web, server }, 'The web was built with menu declarations other than this server\'s'));
   await mountRoutePlugins('before-menu-dispatch');
   await app.register(menuQueryRoutes, {
     prefix: MENU_QUERY_PREFIX,
@@ -638,7 +631,7 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
     registry: menuRegistry,
     sessionVersionOf: menuSessionVersionOf,
     requestReadsFor: actor => createRequestReads(checkService, actor, menuRegistry.permissions, scopeResolver),
-    ...declarationsCheck,
+    onDeclarationsMismatch,
   });
   await app.register(menuActionRoutes, {
     prefix: MENU_ACTION_PREFIX,
@@ -648,7 +641,7 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
     registry: menuRegistry,
     sessionVersionOf: menuSessionVersionOf,
     tokenIsActive: apiTokenService.isActive,
-    ...declarationsCheck,
+    onDeclarationsMismatch,
   });
   await mountRoutePlugins('after-menu-dispatch');
   await app.register(notificationRoutes, {

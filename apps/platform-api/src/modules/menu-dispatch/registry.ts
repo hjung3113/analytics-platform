@@ -29,6 +29,8 @@ export interface MenuDispatchRegistry {
   readonly scopeResolver?: ScopeResolver;
   /** Validated Site-wide time-domain guarantees (ADR-0172); absent = `mergeTimeDomain` endpoints are refused at startup. */
   readonly timeDomains?: SiteTimeDomains;
+  /** Digest of the menu declaration snapshot the contributions were checked against; absent = no snapshot, `X-Platform-Declarations` is ignored (#4459). */
+  readonly declarationsDigest?: string;
   endpoint(id: string): MenuEndpointDeclaration | undefined;
   /** True when `id` is declared as intentionally unimplemented on this server (distinct from an unknown endpoint id). */
   isUnimplementedEndpoint?(id: string): boolean;
@@ -169,12 +171,6 @@ export function createMenuDispatchRegistry(
   options: {
     scopeResolver?: ScopeResolver;
     timeDomainAssertions?: readonly SiteTimeDomainAssertion[];
-    /**
-     * Endpoint ids of the menu declaration snapshot (ADR-0156 decision 4, #4459); absent = no bundle, no check. Judged here because the
-     * snapshot also holds what server modules serve. Actions are not checked: a bundle cannot supply one (ADR-0148, deferred), so the
-     * refusal would have no way out.
-     */
-    snapshotEndpointIds?: readonly string[];
   } = {},
 ): MenuDispatchRegistry {
   const endpoints = new Map<string, MenuEndpointDeclaration>();
@@ -226,7 +222,12 @@ export function createMenuDispatchRegistry(
     unimplementedEndpoints.delete(id);
     if (mustStayAbsent.has(id)) problems.push(`endpoint ${id}: is in the declaration bundle's unimplementedEndpoints but this server implements it — remove it from the list`);
   }
-  for (const id of options.snapshotEndpointIds ?? []) {
+  // ADR-0156 decision 4 (#4459): judged after every contribution, because the snapshot also holds what server modules serve. Actions
+  // are not checked: a bundle cannot supply one (ADR-0148, deferred), so the refusal would have no way out.
+  const snapshots = contributions.flatMap(({ declarationSnapshot }) => declarationSnapshot ?? []);
+  const [declarationsDigest, ...otherDigests] = new Set(snapshots.map(({ digest }) => digest));
+  if (otherDigests.length > 0) problems.push(`contributions were built from different menu declaration snapshots: ${[declarationsDigest, ...otherDigests].join(', ')}`);
+  for (const id of new Set(snapshots.flatMap(({ endpointIds }) => endpointIds))) {
     if (!endpoints.has(id) && !unimplementedEndpoints.has(id)) {
       problems.push(`endpoint ${id}: is in the menu declaration snapshot but this server does not serve it — add it to the declaration bundle's endpoints, or list it in its unimplementedEndpoints when it is absent on purpose`);
     }
@@ -239,6 +240,7 @@ export function createMenuDispatchRegistry(
   return {
     ...(options.scopeResolver ? { scopeResolver: options.scopeResolver } : {}),
     ...(timeDomains ? { timeDomains } : {}),
+    ...(declarationsDigest === undefined ? {} : { declarationsDigest }),
     endpoint: (id) => endpoints.get(id),
     isUnimplementedEndpoint: (id) => unimplementedEndpoints.has(id),
     action: (id) => actions.get(id),

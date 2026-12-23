@@ -76,8 +76,32 @@ export type QueryShape =
 export const ENDPOINT_NOT_IMPLEMENTED_CODE = 'endpoint_not_implemented';
 
 const fail = (message: string): QueryShape => ({ ok: false, message });
-/** A failure the declaration drives: another version of it could accept the request (#4459). */
-const failUndeclared = (message: string): QueryShape => ({ ok: false, message, undeclared: true });
+
+/** The Context value rules every declaration shares: the wire schema, then the rules between fields. */
+function contextValueProblem(id: string, context: Record<string, unknown>): string | undefined {
+  if (!menuQueryContextSchema.safeParse(context).success) return `${id}: context has an invalid value`;
+  if (context.from === null || context.to === null) return `${id}: time needs from and to`;
+  if (context.metricVersion != null && context.metricId == null) return `${id}: metricVersion needs metricId`;
+  if (context.membershipBasis === 'asOf' && context.condition == null && context.prcGroups == null) {
+    return `${id}: asOf needs a condition or PRC groups`;
+  }
+  // Mirrors createMockAdapter (mock-server query/endpoints.ts): asOf is not supported with a condition.
+  if (context.membershipBasis === 'asOf' && context.condition != null) return 'membership_basis_unsupported';
+  return undefined;
+}
+
+/**
+ * Whether some declaration could accept this Context and these params (#4459): only wire Context keys, each capability's fields whole,
+ * `membershipBasis` exactly beside condition/prcGroups, shared value rules met. Param values are the declaration's own, so not judged.
+ */
+function fitsSomeDeclaration(context: unknown, params: unknown): boolean {
+  if (!isPlain(context) || !isPlain(params)) return false;
+  const has = (field: string) => Object.hasOwn(context, field);
+  return Object.keys(context).every((key) => Object.hasOwn(menuQueryContextSchema.shape, key))
+    && Object.values(WIRE_FIELDS).every((fields) => fields.every(has) || !fields.some(has))
+    && has('membershipBasis') === (has('condition') || has('prcGroups'))
+    && contextValueProblem('', context) === undefined;
+}
 
 /** Steps 1–2: request shape, then the endpoint's own params value check. DB-free. */
 export function judgeQueryShape(body: unknown, registry: MenuDispatchRegistry): QueryShape {
@@ -89,6 +113,9 @@ export function judgeQueryShape(body: unknown, registry: MenuDispatchRegistry): 
   ) {
     return fail('Malformed menu query');
   }
+  /** A failure the declaration drives: another version of it could accept the request (#4459). */
+  const failUndeclared = (message: string): QueryShape =>
+    ({ ok: false, message, ...(fitsSomeDeclaration(body.context, body.params) ? { undeclared: true as const } : {}) });
   const endpointId = typeof body.endpoint === 'string' ? body.endpoint : undefined;
   const declaration = endpointId !== undefined ? registry.endpoint(endpointId) : undefined;
   if (!declaration) {
@@ -109,21 +136,8 @@ export function judgeQueryShape(body: unknown, registry: MenuDispatchRegistry): 
       return failUndeclared(`${spec.id} needs context ${key}`);
     }
   }
-  const parsed = menuQueryContextSchema.safeParse(context);
-  if (!parsed.success) return fail(`${spec.id}: context has an invalid value`);
-  if (spec.context.time === 'apply' && (context.from === null || context.to === null)) {
-    return fail(`${spec.id}: time needs from and to`);
-  }
-  if (context.metricVersion != null && context.metricId == null) {
-    return fail(`${spec.id}: metricVersion needs metricId`);
-  }
-  if (context.membershipBasis === 'asOf' && context.condition == null && context.prcGroups == null) {
-    return fail(`${spec.id}: asOf needs a condition or PRC groups`);
-  }
-  // Mirrors createMockAdapter (mock-server query/endpoints.ts): asOf is not supported with a condition.
-  if (context.membershipBasis === 'asOf' && context.condition != null) {
-    return fail('membership_basis_unsupported');
-  }
+  const valueProblem = contextValueProblem(spec.id, context);
+  if (valueProblem !== undefined) return fail(valueProblem);
   // Mirrors the mock: a limits.maxHours endpoint reads the period, so a non-calendar bound is an error.
   if (
     spec.limits?.maxHours !== undefined &&
@@ -135,7 +149,7 @@ export function judgeQueryShape(body: unknown, registry: MenuDispatchRegistry): 
   const missingFields = (key: ContextKey) => WIRE_FIELDS[key].some((field) => context[field] == null || context[field] === '');
   for (const key of spec.requiredContext ?? []) {
     if (missingFields(key)) {
-      return fail(`${spec.id}: required context ${key} is missing`);
+      return failUndeclared(`${spec.id}: required context ${key} is missing`);
     }
     if (key === 'time' && !(wallClockMs(context.from) < wallClockMs(context.to))) {
       return fail(`${spec.id}: required context time is not an increasing period`);
@@ -144,7 +158,8 @@ export function judgeQueryShape(body: unknown, registry: MenuDispatchRegistry): 
 
   const alternatives = spec.requiredAnyContext;
   if (alternatives?.length && alternatives.every(key => missingFields(key) || (key === 'time' && !(wallClockMs(context.from) < wallClockMs(context.to))))) {
-    return fail(`${spec.id}: required context: one of ${alternatives.join(', ')} must be present`);
+    const message = `${spec.id}: required context: one of ${alternatives.join(', ')} must be present`;
+    return alternatives.every(missingFields) ? failUndeclared(message) : fail(message);
   }
 
   // Step 7 judges this period; a merging read never reaches the explicit-empty answer with a period it would refuse.

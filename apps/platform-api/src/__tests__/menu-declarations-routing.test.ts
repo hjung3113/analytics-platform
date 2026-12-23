@@ -51,10 +51,8 @@ async function problems(promise: Promise<unknown>) {
 describe('declaration boot gates (ADR-0153 a1)', () => {
   it('accepts an empty bundle without envelope-only environment', async () => {
     expect(await setup(emptyBundle())).toEqual({
-      menuDispatch: [{ permissions: [], endpoints: [] }],
+      menuDispatch: [{ permissions: [], endpoints: [], declarationSnapshot: { endpointIds: [], digest: menuSnapshotFor(emptyBundle()).digest } }],
       menuRequirements: [],
-      snapshotEndpointIds: [],
-      declarationsDigest: menuSnapshotFor(emptyBundle()).digest,
       menuSpaces: new Map(),
     });
   });
@@ -87,7 +85,7 @@ describe('declaration boot gates (ADR-0153 a1)', () => {
   it.each(['sql', 'http'] as const)('reads %s target secrets at boot and returns opaque values only', async (kind) => {
     const target = kind === 'sql' ? { kind, dialect: 'postgres', connectionFile: secretFile } : { kind, baseUrl: 'https://target.test', headers: { authorization: { file: secretFile } } };
     const result = await setup({ ...emptyBundle(), targets: { 'tgt-1': target } });
-    expect(result?.menuDispatch).toEqual([{ permissions: [], endpoints: [] }]);
+    expect(result?.menuDispatch).toEqual([{ permissions: [], endpoints: [], declarationSnapshot: { endpointIds: [], digest: menuSnapshotFor(emptyBundle()).digest } }]);
     expect(JSON.stringify(result)).not.toContain('secret-content-never-in-errors');
     const secrets = result?.targetSecrets?.['tgt-1'];
     if (!secrets) throw new Error('target secrets missing');

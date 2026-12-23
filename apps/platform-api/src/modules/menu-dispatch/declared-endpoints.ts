@@ -92,6 +92,7 @@ export function declaredContribution({ bundle: input, snapshot, forwarder, check
 
   return {
     permissions,
+    declarationSnapshot: { endpointIds: declarations.endpoints.map(({ id }) => id), digest: declarations.digest },
     // Carried when the bundle has a `capabilities` field. Without it the server uses the platform-only registry and still
     // syncs the audit table (to nothing) on boot.
     ...(bundle.capabilities === undefined ? {} : { capabilities }),

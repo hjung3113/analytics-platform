@@ -2,7 +2,7 @@
 // controlled resource factories and signal delivery — no registrar list and no
 // shutdown sequence are supplied by this test.
 
-import { generateKeyPairSync } from 'node:crypto';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -1073,9 +1073,18 @@ describe('runServer production runner (#4466 slice 1)', () => {
     const rows = { where: () => ({ limit: async () => [{ csrfToken: 'syn-csrf-token' }] }) };
     vi.spyOn(db, 'select').mockReturnValue({ from: () => rows } as never);
     const action = await running.app.inject({
-      method: 'POST', url: '/api/v1/menu-action', headers: { ...headers, 'x-csrf-token': 'syn-csrf-token' }, payload: { action: 'sample.demo.x', context: {}, input: {} },
+      method: 'POST', url: '/api/v1/menu-action', headers: { ...headers, 'x-csrf-token': 'syn-csrf-token' }, payload: { action: 'sample.demo.x', context: {}, input: {}, idempotencyKey: randomUUID() },
     });
     expect(action.json(), action.body).toMatchObject({ outcome: 'error', message });
+  });
+
+  it('records a differing web digest once in the server log (#4459, proposal)', async () => {
+    const { config, snapshot } = await writeMenuFiles([]);
+    const harness = createHarness({ config });
+    const running = defined(await runWithCleanup(harness), 'running server');
+    const web = `sha256:${'b'.repeat(64)}`;
+    const headers = { cookie: `${SESSION_COOKIE_NAME}=${SESSION_COOKIE}`, 'x-platform-declarations': web };
+    for (let sent = 0; sent < 2; sent += 1) await running.app.inject({ method: 'POST', url: '/api/v1/menu-query', headers, payload: { endpoint: 'sample.demo.x', params: {}, context: {} } });
     const recorded = harness.logs.filter((entry) => JSON.stringify(entry).includes(web));
     expect(recorded).toEqual([{ level: 'warn', args: [{ web, server: snapshot.digest }, expect.any(String)] }]);
   });
