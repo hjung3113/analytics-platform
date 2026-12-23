@@ -153,7 +153,7 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
     host(side: Side | null, how: 'push' | 'replace'): Late {
       const { setSide } = tabs!, here = tabOwner();
       return { name: `host ${how} side ${side ? JSON.stringify(screenOf(side)) : 'closed'}`,
-        attempt: { owns: () => here() && !board(), guarded: true, next: () => ({ side, how }) },
+        attempt: { owns: () => here() && !board(), guarded: true, next: () => ({ side, opens: true, how }) },
         call: onWritten => setSide(side && screenOf(side), { replace: how === 'replace', onWritten }) };
     },
     activate(tab: string, content: Content | null, side: Side | null): Late {

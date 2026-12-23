@@ -216,7 +216,7 @@ export function useScreenPlace(): 'main' | 'side' | 'pane' {
  * Declares unsaved edits (ADR-0115). While `dirty` is true, leaving the menu (or the whole address with `leaves: 'address'`, or a change of the page keys named by `leaves: { pageKeys }`) by a link, `navigate`,
  * the browser Back/Forward or a reload asks first; the shell shows the dialog. Same-pathname writes never ask unless the chosen mode watches what they change (`'address'`, `{ pageKeys }`); `replace`, Scope or session changes never ask.
  * Inside a board pane, only document reload/tab close asks; main/pane navigation never blocks or discards pane edits. In the screen beside the
- * main one (`SideScreenProvider`) the same rules hold for that screen's own address: closing or replacing it, its menu moves and a tab switch ask.
+ * main one (`SideScreenProvider`) the same rules hold for that screen's own address: closing it, opening another address in its place (also of the same menu), its menu moves and a tab switch ask.
  * Unregisters when `dirty` turns false or the component unmounts. A no-op outside a provider.
  */
 export function useUnsavedGuard(dirty: boolean, options?: UnsavedGuardOptions): () => void {

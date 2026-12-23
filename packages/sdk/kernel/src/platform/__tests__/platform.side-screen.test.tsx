@@ -315,6 +315,45 @@ describe('unsaved input in the side screen (#4523)', () => {
     act(() => leave!.confirm());
     expect(right().pageNavigation.consume('/mars/second')).toBe('page');
   });
+
+  // The same menu at another address is a new opening of it (#4638): the screen there does not carry on, so its input is left.
+  const again: PaneScreen = { ...third, query: '?v=1&q=one' };
+
+  it('asks once when `setSide` opens the same menu at another address, and staying changes nothing', () => {
+    open();
+    dirty('left');
+    dirty('right');
+    const before = [here(), window.history.length, tabs.sideOpenings, tabs.side];
+    act(() => { expect(tabs.setSide(again)).toBe(false); });
+    expect([leave!.destination, discarded.mock.calls]).toEqual([{ ko: 'third', en: 'third' }, []]);
+    act(() => leave!.cancel());
+    expect([leave, here(), window.history.length, tabs.sideOpenings, tabs.side]).toEqual([null, ...before]);
+    expect([shown.right!.draft, discarded.mock.calls]).toEqual(['typed right', []]);
+  });
+
+  it('writes a confirmed opening of the same menu once and counts it as one', () => {
+    open();
+    dirty('left');
+    dirty('right');
+    const { length } = window.history, { sideOpenings } = tabs;
+    const onWritten = vi.fn();
+    act(() => { tabs.setSide(again, { onWritten }); });
+    const { confirm } = leave!;
+    act(() => { confirm(); confirm(); });
+    expect([leave, tabs.side, window.history.length, tabs.sideOpenings]).toEqual([null, again, length + 1, sideOpenings + 1]);
+    expect([discarded.mock.calls, onWritten.mock.calls.length, shown.left!.draft]).toEqual([[['right']], 1, 'typed left']);
+  });
+
+  it('does not ask when `setSide` gives the address already there, nothing is typed, or it is a `replace`', () => {
+    open();
+    act(() => { expect(tabs.setSide(again)).toBe(true); });
+    dirty('right');
+    const { sideOpenings } = tabs;
+    act(() => { expect(tabs.setSide({ ...again })).toBe(false); });
+    expect([leave, tabs.sideOpenings]).toEqual([null, sideOpenings]);
+    act(() => { expect(tabs.setSide(third, { replace: true })).toBe(true); });
+    expect([leave, tabs.side, tabs.sideOpenings]).toEqual([null, third, sideOpenings]);
+  });
 });
 
 const undo = () => settle(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, cancelable: true })); });

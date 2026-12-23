@@ -17,9 +17,9 @@ type Entry = View & { owner: string | null; seenAs: Map<string, First>; fragment
 /** `watches`: any other address of its screen asks, not only another menu. */
 type Draft = { value: string; seq: number; watches: boolean };
 export type At = 'left' | 'right';
-/** `linkedFrom`: the first screen the link to `first` was made on, which its way back names. A link never holds the default period. */
+/** `opens`: the host opens `side`, so what is typed in the side screen is left also for the same menu at another address (#4638). `linkedFrom`: the first screen the link to `first` was made on, which its way back names. A link never holds the default period. */
 export type Request = {
-  first?: Content; linkedFrom?: Content; side?: Side | null; tab?: string; how: 'push' | 'replace'; select?: boolean; preserve?: boolean; undo?: First;
+  first?: Content; linkedFrom?: Content; side?: Side | null; opens?: boolean; tab?: string; how: 'push' | 'replace'; select?: boolean; preserve?: boolean; undo?: First;
 };
 export type Attempt = {
   /** The screen the write belongs to is still shown; asked before the question. */
@@ -94,12 +94,12 @@ export function tabHistoryModel({ start, person, homes, tabs, hides, old }: {
   const addressOf = (first: First) => JSON.stringify([visible(first), first.menu !== 'timed' || first.settled]);
   const canUndo = (first: First) => first.undo?.epoch === epoch;
 
-  function blockers(to: View): At[] {
+  function blockers(to: View, opens = false): At[] {
     const from = shown();
     const otherTab = from.tab !== to.tab;
     const leaves = {
       left: otherTab || from.first.menu !== to.first.menu || (drafts.left?.watches === true && addressOf(from.first) !== addressOf(to.first)),
-      right: otherTab || from.side?.menu !== to.side?.menu || (drafts.right?.watches === true && !sameSide(from.side, to.side)),
+      right: otherTab || from.side?.menu !== to.side?.menu || ((opens || drafts.right?.watches === true) && !sameSide(from.side, to.side)),
     };
     return (['left', 'right'] as const).filter(at => drafts[at] && leaves[at]).sort((a, b) => (drafts[a]?.seq ?? 0) - (drafts[b]?.seq ?? 0));
   }
@@ -195,7 +195,7 @@ export function tabHistoryModel({ start, person, homes, tabs, hides, old }: {
     if (!made.owns()) return 'refused';
     const request = made.next();
     if (target(request).same) return 'refused';
-    const asks = made.guarded && request.how === 'push' ? blockers(viewOf(request)) : [];
+    const asks = made.guarded && request.how === 'push' ? blockers(viewOf(request), request.opens) : [];
     if (asks.length === 0) return finish(made, request);
     // A second write waits for nobody: the first question stays.
     const at = entry(), stands = made.stands ?? made.owns;

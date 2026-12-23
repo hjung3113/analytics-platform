@@ -739,7 +739,8 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
     setRangeDrop(null);
     setExplained(null);
   }
-  useSavedViewOpened(() => setRunsView(null));
+  // An opened view replaces a settings draft too, also when it draws the same chart.
+  useSavedViewOpened(() => { setRunsView(null); setSettings(null); });
   const workspaceRoot = useRef<HTMLDivElement>(null);
   const hierarchyRoot = useRef<HTMLDivElement>(null);
   const [hierarchyRequest, setHierarchyRequest] = useState<{ next: HierarchyInput; parent: string | null; motionChoices?: ReadonlySet<string> } | null>(null);
