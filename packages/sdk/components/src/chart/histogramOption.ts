@@ -3,7 +3,7 @@ import { chartTheme, token } from './EChart';
 import { kindItemTooltip, type TooltipSegments } from './kindItemTooltip';
 import { itemAt, lastAt } from '../itemAt';
 import type { HistogramBin, HistogramSpec } from './AnalysisChart';
-import { chartDiagnostic, type ChartRow } from './analysisChartData';
+import { chartDiagnostic, type ChartRow } from './chartRows';
 import { statusColor, statusKey, statusMarker, type ChartStatus } from './chartStatus';
 import { selectionRing } from './chartMarks';
 import { verticalLines, isFiniteReferenceMark, referenceBandData, referenceLineOption, referenceValues, type ChartReferenceMark } from './referenceMarks';

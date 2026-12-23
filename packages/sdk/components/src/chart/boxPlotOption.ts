@@ -2,7 +2,7 @@ import { formatText, type Lang } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { seriesColors as fills, unknownLabel, rowKey, writtenOnce, type KindProjection } from './analysisChartShared';
 import type { BoxPlotSpec, BoxStats } from './AnalysisChart';
-import { chartDiagnostic, unique } from './analysisChartData';
+import { chartDiagnostic, unique } from './chartRows';
 import { chartPrecision, valueText, valueWriter, WHOLE } from './chartNumbers';
 import { chartTheme, strokeToken, token } from './EChart';
 import { itemAt } from '../itemAt';

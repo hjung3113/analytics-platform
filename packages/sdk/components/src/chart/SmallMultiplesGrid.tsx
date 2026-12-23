@@ -10,7 +10,7 @@ import { LocalPanelOptions } from '../workspace/PanelOptions';
 import { QueryPanelContentContext } from '../workspace/panelContext';
 import { ChartBoundsLegend } from './ChartBoundsLegend';
 import { ChartTableToggle } from './ChartInteractionToolbar';
-import { chartDiagnostic } from './analysisChartData';
+import { chartDiagnostic } from './chartRows';
 import type { ChartBoundLabels } from './chartBounds';
 import { IntervalTable } from './canvasChartTable';
 import { statusGlyph, statusText, type ChartStatus } from './chartStatus';

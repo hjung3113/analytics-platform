@@ -3,6 +3,7 @@ import { canClientSum, type Reaggregation } from '@ap/contracts';
 import { COMPONENTS_MESSAGES } from '../messages';
 import type { ChartSeries } from './AnalysisChartFrame';
 import { isNotApplicable } from './chartApplicability';
+import { chartDiagnostic } from './chartRows';
 
 /** Opt-in ranking for category charts. The remainder, when shown, is an extra row. */
 export type CategoryTopN = {
@@ -21,6 +22,15 @@ export const categoryOtherBlocked = (options: CategoryTopN | undefined, reaggreg
   !!options && validCategoryTopN(options) && options.other !== false
     && (reaggregation === undefined || !canClientSum({ reaggregation }));
 export const categoryOtherWarning = 'categoryTopN Other requires reaggregation="sum"; showing the ranked categories without Other.';
+export function readCategoryTopN(options: CategoryTopN | undefined, reaggregation: Reaggregation | undefined) {
+  if (!options) return undefined;
+  if (!validCategoryTopN(options)) {
+    chartDiagnostic('categoryTopN.count must be a positive safe integer; ignored');
+    return undefined;
+  }
+  return categoryOtherBlocked(options, reaggregation) ? { ...options, other: false } : options;
+}
+
 export const otherLabel = (lang: Lang) => formatText(COMPONENTS_MESSAGES.chartOther, lang);
 export const otherGroupLabel = (lang: Lang, count: number) =>
   formatText(COMPONENTS_MESSAGES.chartOtherGroup, lang, { label: otherLabel(lang), count });

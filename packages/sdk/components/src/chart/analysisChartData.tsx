@@ -1,5 +1,4 @@
 import { formatText, type Lang } from '@ap/kernel';
-import type { Reaggregation } from '@ap/contracts';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { topNData } from './topNBar';
 import { histogramData } from './histogram';
@@ -8,21 +7,14 @@ import { scatterData } from './scatterOption';
 import { boxPlotData } from './boxPlotOption';
 import { paretoData } from './paretoOption';
 import type { ThemeColorToken } from '@ap/ui/theme';
-import { statusLabel, type ChartStatus } from './chartStatus';
+import { chartDiagnostic, type ChartRow } from './chartRows';
+import { statusLabel } from './chartStatus';
 import type { CategoryChartSpec } from './AnalysisChart';
 import type { HeatmapCell, HeatmapSpec } from './heatmapOption';
-import { categoryOtherBlocked, otherGroupLabel, otherLabel, rankCategories, REMAINDER_COLOR, splitCategories, sumCategoryValues, validCategoryTopN, type CategoryTopN } from './categoryTopN';
+import { otherGroupLabel, otherLabel, rankCategories, readCategoryTopN, REMAINDER_COLOR, splitCategories, sumCategoryValues } from './categoryTopN';
 
-export type ChartRow = { groupLabel?: string; status?: ChartStatus; reading?: HeatmapCell['reading']; categoryLabel?: string; key: string; label: string; value: number | null; x?: string; y?: string; share?: number; color?: ThemeColorToken; drill?: () => void; markSelectable?: boolean };
+export type { ChartRow };
 export const cellKey = (x: string, y: string) => JSON.stringify([x, y]);
-export function chartDiagnostic(message: string) { if (process.env.NODE_ENV !== 'production') console.error(`AnalysisChart: ${message}`); }
-export function unique<T extends { id: string }>(items: T[]): T[] {
-  const seen = new Set<string>();
-  return items.filter(item => {
-    if (seen.has(item.id)) { chartDiagnostic('duplicate ID dropped'); return false; }
-    seen.add(item.id); return true;
-  });
-}
 
 export const heatmapNullLabel = (spec: HeatmapSpec, lang: Lang) => spec.nullLabel ?? formatText(COMPONENTS_MESSAGES.chartHeatmapNotMeasured, lang);
 
@@ -52,15 +44,6 @@ export const chartColors = {
   unknown: 'chart-no-data', pattern: 'chart-no-data-pattern', selection: 'chart-selection-outline',
   series1: 'chart-series-1', series2: 'chart-series-2', series3: 'chart-series-3', series4: 'chart-series-4', remainder: REMAINDER_COLOR,
 } as const satisfies Record<string, ThemeColorToken>;
-
-export function readCategoryTopN(options: CategoryTopN | undefined, reaggregation: Reaggregation | undefined) {
-  if (!options) return undefined;
-  if (!validCategoryTopN(options)) {
-    chartDiagnostic('categoryTopN.count must be a positive safe integer; ignored');
-    return undefined;
-  }
-  return categoryOtherBlocked(options, reaggregation) ? { ...options, other: false } : options;
-}
 
 const donutSeriesColors = [...seriesColors, 'chart-series-5'] as const;
 

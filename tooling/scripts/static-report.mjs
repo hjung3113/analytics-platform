@@ -34,7 +34,7 @@ const MADGE_ARGS = ['--circular', '--json', '--no-spinner', '--extensions', 'ts,
 const RUNTIME_ONLY = { madge_detectiveOptions__ts__skipTypeImports: 'true', madge_detectiveOptions__tsx__skipTypeImports: 'true' };
 
 // Ratchet, not a target: the measured count (#2181). Lower it in the PR that removes a cycle; raising it needs the owner.
-export const RUNTIME_CYCLE_LIMIT = 9;
+export const RUNTIME_CYCLE_LIMIT = 0;
 
 export const KNIP_TYPES = ['files', 'exports', 'types', 'dependencies', 'devDependencies', 'unlisted', 'binaries', 'unresolved', 'duplicates', 'enumMembers'];
 

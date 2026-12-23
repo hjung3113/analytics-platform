@@ -3,7 +3,7 @@ import type { ThemeColorToken } from '@ap/ui/theme';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { seriesColors as fills, unknownLabel, brushOptions, legendColor, rowKey, writtenOnce, type KindProjection } from './analysisChartShared';
 import type { ScatterSpec } from './AnalysisChart';
-import { chartDiagnostic, unique, type ChartRow } from './analysisChartData';
+import { chartDiagnostic, unique, type ChartRow } from './chartRows';
 import { chartPrecision, valueWriter } from './chartNumbers';
 import { chartTheme, token } from './EChart';
 import { selectionRing } from './chartMarks';

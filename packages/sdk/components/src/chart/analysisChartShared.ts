@@ -4,7 +4,7 @@ import type { ThemeColorToken } from '@ap/ui/theme';
 import type { EChartsCoreOption } from 'echarts/core';
 import { COMPONENTS_MESSAGES } from '../messages';
 import type { CategoryChartSpec, HistogramBin } from './AnalysisChart';
-import type { ChartRow } from './analysisChartData';
+import type { ChartRow } from './chartRows';
 import { CHART_MARKS, rangeBandFill } from './chartMarks';
 import type { ChartStatus } from './chartStatus';
 import { token } from './EChart';

@@ -1,5 +1,6 @@
 import type { EChartsCoreOption } from 'echarts/core';
-import { chartColors as colors, type ChartRow } from './analysisChartData';
+import { chartColors as colors } from './analysisChartData';
+import type { ChartRow } from './chartRows';
 import { CHART_MARKS, selectionRing } from './chartMarks';
 import { token } from './EChart';
 import { kindItemTooltip } from './kindItemTooltip';

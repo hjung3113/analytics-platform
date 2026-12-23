@@ -14,7 +14,7 @@ import { DeclaredQueryPanelContext, WorkspacePanelVisibleContext, useEmbeddedChr
 import { usePanelPreview } from '../workspace/panelPreview';
 import type { AnalysisChartProps } from './AnalysisChart';
 import { downloadChartCsv } from './analysisChartCsv';
-import { chartDiagnostic } from './analysisChartData';
+import { chartDiagnostic } from './chartRows';
 import { AnalysisChartPart, ChartHeading, ChartLegendLayout, ChartTrustFooter } from './analysisChartFrameParts';
 import { KindLegend } from './KindLegend';
 import type { KindProjection } from './analysisChartShared';

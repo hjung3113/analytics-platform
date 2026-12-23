@@ -4,7 +4,7 @@ import type { ChartSeries } from './AnalysisChartFrame';
 import { CHART_BAND_OPACITY, chartSegmentedBoundsTheme } from './EChart';
 import { toMs } from './analysisChartShared';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { chartDiagnostic } from './analysisChartData';
+import { chartDiagnostic } from './chartRows';
 import { helperSeriesId } from './helperSeriesId';
 import { itemAt } from '../itemAt';
 
