@@ -34,12 +34,13 @@ let views: SavedViews;
 let setReady: (ready: boolean) => void;
 const tableGiven = vi.fn();
 const panelsGiven = vi.fn();
+let panelsViewId: string | undefined;
 
 function Parts() {
   const [table, setTable] = useState<TableViewState>({});
   const [value, setPanels] = useState<MenuViewPanels | null>(null);
   useSavedViewTableState('raw', { value: table, basis: '[]', apply: next => { tableGiven(next); setTable(next); } });
-  useSavedViewPanels({ value, onOpen: next => { panelsGiven(next); if (next !== 'unreadable') setPanels(next); } });
+  useSavedViewPanels({ value, onOpen: (next, viewId) => { panelsGiven(next); panelsViewId = viewId; if (next !== 'unreadable') setPanels(next); } });
   return null;
 }
 function Screen() {
@@ -73,7 +74,7 @@ async function open({ defaults, autoApplyDefault = false }: { defaults?: Record<
 }
 const pick = async () => { await act(async () => { expect(await views.select('saved')).toMatchObject({ ok: true }); }); };
 
-beforeEach(() => { window.sessionStorage.clear(); tableGiven.mockClear(); panelsGiven.mockClear(); });
+beforeEach(() => { window.sessionStorage.clear(); tableGiven.mockClear(); panelsGiven.mockClear(); panelsViewId = undefined; });
 afterEach(() => { cleanup(); window.history.replaceState(null, '', '/'); });
 
 it.each([false, true])('a view picked during the check reaches a table and panels that come up after it, once, and a save keeps them (the screen decides the entry: %s)', async autoApplyDefault => {
@@ -83,6 +84,8 @@ it.each([false, true])('a view picked during the check reaches a table and panel
   act(() => setReady(true));
   expect(tableGiven).toHaveBeenCalledExactlyOnceWith(grouped);
   expect(panelsGiven).toHaveBeenCalledExactlyOnceWith(panels);
+  // A screen keeps its panel arrangement and sizes under this id.
+  expect(panelsViewId).toBe('saved');
   expect(views.state.modified).toBe(false);
   await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
   expect(store.rows.get('saved')).toMatchObject({ version: 2, panels, tables: { raw: grouped } });

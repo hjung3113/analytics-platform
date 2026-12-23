@@ -313,7 +313,8 @@ function useSavedViewController(
   const screen = useMemo(() => ({}), [store, session, revision, host.scope.scopeId, identity, enabled, support, paneId, entryPath]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the inputs are triggers only
   const gen = useMemo(() => ({}), [screen, host.scope.status]);
-  // Leaving the screen drops what waits. A refused check does not leave it: the page is away, the view stays open, and its values reach the page if a later check confirms the Scope (#4612).
+  // Leaving the screen drops what waits. A Scope check does not leave it, whatever it answers: the view stays open and its values wait until the table or panel is ready.
+  // On a page that requires the Scope, a refusal puts that off until a later check confirms the same Scope (#4612).
   useEffect(() => () => {
     slots?.select(null);
     panelSlots?.select(null);

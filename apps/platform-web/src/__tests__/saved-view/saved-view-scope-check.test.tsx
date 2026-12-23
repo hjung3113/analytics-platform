@@ -15,7 +15,8 @@ vi.setConfig({ testTimeout: 30_000 });
 configure({ asyncUtilTimeout: 10_000 });
 
 const LABEL = '저장된 묶음';
-const saved: Record<string, TableViewState> = { 'hw-time-table:columns:v1:L1': { groups: { basis: '[[],[]]', items: [{ id: 'u:saved', label: LABEL, members: ['equipmentId', 'judgement'] }] } } };
+const TABLE = 'hw-time-table:columns:v1:L1';
+const saved: Record<string, TableViewState> = { [TABLE]: { groups: { basis: '[[],[]]', items: [{ id: 'u:saved', label: LABEL, members: ['equipmentId', 'judgement'] }] } } };
 
 beforeAll(async () => { await Promise.all(preloadWorkspaceEngines()); }, 30_000);
 beforeEach(() => {
@@ -50,12 +51,16 @@ it('HW Time: a view opened during the Scope check keeps its column groups throug
   })]);
   const { adapter: assembled } = await createAssembly({ registry }) as Assembly;
   const preferences = testAdapter();
+  // The user's own preference for this table, apart from the view: the total column is hidden. The server keeps it under the hash of the table's key.
+  const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(TABLE)))].map(byte => byte.toString(16).padStart(2, '0')).join('');
+  await preferences.patchPreferences({ set: { [`columns:h1_${hash}`]: { visibility: { total: false } } } });
   const check = gate();
   const load = gate();
   const ports: Partial<PlatformAdapter> = {
     validateScope: async (...args) => { await check.opened; return assembled.validateScope(...args); },
     readPreferences: async signal => { await load.opened; return preferences.readPreferences(signal); },
     patchPreferences: (patch, signal) => preferences.patchPreferences(patch, signal),
+    importPreferences: (input, signal) => preferences.importPreferences(input, signal),
   };
   const adapter = new Proxy(assembled, { get: (target, key): unknown => Reflect.get(ports, key) ?? Reflect.get(target, key) });
   window.history.replaceState(null, '', '/mars/hw-time?view=overview&v=1&scopeId=MEM&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00&roomNames=PHOTO');
@@ -76,7 +81,11 @@ it('HW Time: a view opened during the Scope check keeps its column groups throug
   await screen.findByText(/서버 검증됨/);
   await waitFor(() => expect(screen.getAllByText(/^\d+건 · /)).toHaveLength(1));
   expect(screen.queryByText(LABEL)).toBeNull();
+  const total = () => screen.queryByRole('columnheader', { name: /^합계/ });
+  expect(total()).not.toBeNull();
   await act(async () => { load.open(); });
+  // The hidden column goes when the table has read its preferences, whether or not the groups arrived.
+  await waitFor(() => expect(total()).toBeNull());
 
   // The user's own change, so that «현재 뷰에 저장» is offered whether or not the groups arrived.
   fireEvent.click(screen.getByRole('button', { name: '패널 추가' }));
