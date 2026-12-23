@@ -19,8 +19,11 @@ export function HeatmapRampLegend({ ramp, unit, lang, menuFormat, pivot, inline 
   pivot: { value: number; label?: string } | undefined;
   inline?: boolean;
 }) {
-  // The cuts and ends take their own digits, so two different ones never read alike.
-  const ownCutFormat = useMemo(() => valueWriter(undefined, boundaryPrecision(ramp.ticks.map(tick => tick.value)), lang), [ramp, lang]);
+  // The cuts and ends take their own digits, so two different ones never read alike and each label names its cut exactly.
+  const ownCutFormat = useMemo(() => {
+    const values = ramp.ticks.map(tick => tick.value);
+    return valueWriter(undefined, boundaryPrecision(values, values.slice(1, -1)), lang);
+  }, [ramp, lang]);
   // The menu's cut texts are read at each render; the ramp measures its labels again only when one changed.
   const writeCut = textWriter(menuFormat, ownCutFormat);
   const cutTextKey = menuFormat ? JSON.stringify(ramp.ticks.map(({ value }) => [value, writeCut(value)])) : '';

@@ -22,7 +22,7 @@ export type { SavedViewSurface };
 // Keep this next to the persisted-view boundary rather than accepting an
 // untyped JSON object. Paging keys are transient and excluded from the strict
 // persistence schema even though the corresponding list endpoint accepts them.
-const filterSchemaBySurface: Record<SavedViewSurface, z.ZodTypeAny> = {
+export const filterSchemaBySurface: Record<SavedViewSurface, z.ZodTypeAny> = {
   voc: listVocsQuerySchema,
   tasks: listTasksQuerySchema.omit({ cursor: true, limit: true }).strict(),
   task_requests: listTaskRequestsQuerySchema.omit({ cursor: true, limit: true }).strict(),

@@ -3,12 +3,12 @@ import { COMPONENTS_MESSAGES } from '../messages';
 import type { TimelineLane, TimelineSegment } from './LaneTimeline';
 import type { LaneItem, LaneModel } from './laneTimelineModel';
 import { itemAt, lastAt } from '../itemAt';
+import { DAY_MS as DAY, HOUR_MS as HOUR, MINUTE_MS as MINUTE, timeTickLabel, utcTick } from './chartTimeLabels';
 
 // The column-array model and its time index live in laneTimelineModel.ts; this file keeps the import path stable.
 export { GUTTER, ROW_HEIGHT, HEADER_HEIGHT, laneDiagnostic, prepareLanes, visibleRects, fillVisibleRects, segmentRect, laneGeometry, visibleLanes, hitTest, RectBuffer, laneWindow, FLAG_ORPHAN, FLAG_OPEN, FLAG_NEUTRAL } from './laneTimelineModel';
 export type { LaneItem, LaneModel, LaneRect, LaneColumns, LaneIndex } from './laneTimelineModel';
-/** Wall-clock to the second, extended years included (`+010000-01-01 12:34:56`). */
-export function utcTick(time: number) { return new Date(time).toISOString().replace(/\.\d{3}Z$/, '').replace('T', ' '); }
+export { utcTick };
 /** The open/orphan boundary notes shared by the summary, the table and the CSV (#2792). */
 export function boundaryNotes(segment: TimelineSegment, lang: Lang): string[] {
   return [
@@ -36,7 +36,6 @@ export function segmentText(
   const formatted = formatTooltip?.(item.segment, lane);
   return `${lane.label} · ${formatted ? `${formatted} · ` : ''}${segmentSummary(item.segment, lang, itemAt(itemAt(model.cols, item.laneIndex).depth, item.index - itemAt(model.offsets, item.laneIndex)))}`;
 }
-const MINUTE = 60_000; const HOUR = 3_600_000; const DAY = 86_400_000;
 // Calendar steps only: epoch ms aligns with UTC minute/hour/midnight boundaries, so every tick lands on a wall-clock unit.
 const UNIT_STEPS: Record<number, number[]> = { [MINUTE]: [1, 2, 5, 10, 15, 30], [HOUR]: [1, 2, 3, 6, 12], [DAY]: [1, 2, 5, 10] };
 const DEFAULT_TICK_SPACING = 160;
@@ -65,12 +64,12 @@ export function niceTicks(view: [number, number], width: number, tickSpacing = D
   for (let t = Math.ceil(view[0] / step) * step; t <= view[1] && ticks.length < 100; t += step) ticks.push(t);
   return ticks;
 }
-/** Axis text is time-only; the date appears once at the first tick and at each 00:00 UTC boundary. */
+/**
+ * Lane ticks through the shared rule until the renderer calls `timeTickLabel` itself (#4560).
+ * Lane ticks are aligned to midnight, so a tick differs in date from the millisecond before it exactly when the day changed.
+ */
 export function laneTickLabel(time: number, first: boolean) {
-  const date = new Date(time);
-  const clock = `${String(date.getUTCHours()).padStart(2, '0')}:${String(date.getUTCMinutes()).padStart(2, '0')}`;
-  const withDate = first || time % DAY === 0;
-  return withDate ? `${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')} ${clock}` : clock;
+  return timeTickLabel(time, first ? undefined : time - 1, MINUTE);
 }
 function lowerBound(values: number[], value: number) {
   let lo = 0; let hi = values.length;

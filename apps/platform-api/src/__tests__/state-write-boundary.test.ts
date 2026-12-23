@@ -767,6 +767,31 @@ function writeTarget(checker: ts.TypeChecker, node: ts.Node): WriteTarget | unde
   };
 }
 
+// A helper that writes a table it received (`nextItemNo(tx, itemCounters, …)`) hides the table from its own write
+// site, so the call that hands it the table counts as the write.
+function parameterWrites(checker: ts.TypeChecker, node: ts.Node): WriteTarget[] {
+  if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) return [];
+  const declaration = unalias(checker, checker.getSymbolAtLocation(node.expression))?.valueDeclaration;
+  const callee = declaration && ts.isVariableDeclaration(declaration) ? declaration.initializer : declaration;
+  if (!callee || !(ts.isFunctionDeclaration(callee) || ts.isArrowFunction(callee) || ts.isFunctionExpression(callee))) {
+    return [];
+  }
+  return node.arguments.flatMap((arg, index): WriteTarget[] => {
+    const parameter = callee.parameters[index];
+    const symbol = parameter && tableArgumentSymbol(checker, arg);
+    if (!symbol) return [];
+    const received = checker.getSymbolAtLocation(parameter.name);
+    const inserts = new Set<boolean>();
+    const visit = (inner: ts.Node): void => {
+      const target = writeTarget(checker, inner);
+      if (target?.kind === 'table' && target.symbol === received) inserts.add(target.insert);
+      ts.forEachChild(inner, visit);
+    };
+    if (callee.body) visit(callee.body);
+    return [...inserts].map((insert) => ({ kind: 'table', symbol, insert }));
+  });
+}
+
 function writesTable(boundary: StateWriteBoundary, tableSymbol: ts.Symbol) {
   const { schema, table, includeInserts } = boundary;
   const qualifiedName = `(?:"${schema}"|${schema})\\s*\\.\\s*(?:"${table}"|${table})`;
@@ -871,6 +896,7 @@ function scanSources(program: ts.Program, root: string, rows: readonly StateWrit
     function visit(node: ts.Node, owner?: ts.Symbol): void {
       const target = writeTarget(checker, node);
       if (target) writes.push({ node, target, owner });
+      for (const forwarded of parameterWrites(checker, node)) writes.push({ node, target: forwarded, owner });
       const imported = importedSymbol(checker, node);
       if (imported) imports.add(imported);
       ts.forEachChild(node, (child) => visit(child, owner));
@@ -1022,6 +1048,8 @@ describe('state write boundary SQL scan', () => {
     ['a Drizzle INSERT through a local const chain', 'const table = aliasedFindings; const alias = table; db.insert(alias)', true, boundaryWithInserts],
     ['a Drizzle UPDATE through a local const', 'const table = schema.findings; db.update(table)', true],
     ['a Drizzle DELETE through a local const', 'const table = findings; db.delete(table)', true],
+    ['a table handed to a helper that writes it', 'function bump(tx, table) { return tx.insert(table); } bump(db, findings)', true, boundaryWithInserts],
+    ['a table handed to a helper that reads it', 'const peek = (tx, table) => tx.select().from(table); peek(db, findings)', false, boundaryWithInserts],
     ['a different table symbol', 'sql`DELETE FROM ${schema.other}`', false],
     ['a diagnostic error', "throw new Error('Could not update finding.findings')", false],
     ['a diagnostic log', 'logger.error(`Could not update finding.findings: ${reason}`)', false],

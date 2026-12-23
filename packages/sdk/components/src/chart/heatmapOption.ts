@@ -1,4 +1,4 @@
-import type { Text } from '@ap/contracts';
+import { wallClockEpochMs, type Text } from '@ap/contracts';
 import type { Tone } from '@ap/ui';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import type { EChartsCoreOption } from 'echarts/core';
@@ -6,8 +6,13 @@ import { chartTheme, token } from './EChart';
 import { brushOptions } from './analysisChartShared';
 import { chartColors as colors, cellKey as keyOf, chartDiagnostic as diagnostic, heatmapReadingDetail, type ChartRow } from './analysisChartData';
 import { heatmapSymbol, heatmapSymbolSize } from './analysisChartGeometry';
-import { heatmapSizeByGrid, type HeatmapGridSpec } from './heatmapGridContext';
-import { CHART_MARKS, chartFontFamily } from './chartMarks';
+import { heatmapPlotWidthByGrid, heatmapSizeByGrid, type HeatmapGridSpec } from './heatmapGridContext';
+import { CHART_MARKS, chartFontFamily, rowAxisFont } from './chartMarks';
+import { sameDrawing } from './chartDrawing';
+import { ownDecimals } from './chartNumbers';
+import { type ChartTextFont } from './chartTextMeasure';
+import { drawnTickLabels, shortestLabelPitch, timeLabelsFit } from './chartTimeLabels';
+import { itemAt } from '../itemAt';
 import { heatmapRampScale, type HeatmapRampScale } from './heatmapScale';
 import { chartColorContrast, heatmapMissingOutlines, heatmapOutlineColors, heatmapSelectionOutlines, heatmapStatusLabelSize, heatmapStatusOutlines, statusColorToken, statusMarker, statusRing, statusText, type ChartStatus } from './chartStatus';
 import { kindItemTooltip } from './kindItemTooltip';
@@ -15,6 +20,8 @@ import { HEATMAP_CATEGORY_TOKENS, UNKNOWN_HEATMAP_CATEGORY_TOKENS } from './heat
 import { referenceMarkOptions, type ChartReferenceOptions } from './referenceMarks';
 
 const HEATMAP_TEXT_CONTRAST = 4.5;
+/** Between the axis labels and the canvas edge, in px. */
+const PLOT_INSET = 16;
 
 export type HeatmapCell = {
   x: string; y: string; value: number | null; status?: ChartStatus; category?: string;
@@ -33,6 +40,11 @@ export type HeatmapSpec = ChartReferenceOptions & {
   kind: 'heatmap';
   /** Explicit axis order. Missing coordinates remain empty; null is an unmeasured cell. */
   xLabels: string[]; yLabels: string[]; cells: HeatmapCell[];
+  /**
+   * `time`: x labels are wall-clock times (`YYYY-MM-DD`, or with ` HH:mm` or ` HH:mm:ss`; `T` may replace the space) in ascending order, and
+   * the axis writes them by the shared date rule. Default `category`: labels are printed as given. Tooltip, table and callbacks keep the given label.
+   */
+  xType?: 'category' | 'time';
   /** Label for explicit null values. Defaults to the localized Not measured label. */
   nullLabel?: string;
   /** Controlled plot outline and fallback action cell by axis label. Null clears it; `label` can replace the default summary label. */
@@ -57,24 +69,117 @@ export type HeatmapSpec = ChartReferenceOptions & {
 const sequential = [colors.seq0, colors.seq1, colors.seq2, colors.seq3, colors.seq4] as const;
 const diverging = [colors.div0, colors.div1, colors.div2, colors.div3, colors.div4] as const;
 
+const DATE_LENGTH = 'YYYY-MM-DD'.length;
+const MINUTE_LENGTH = 'YYYY-MM-DDTHH:mm'.length;
+function labelTime(label: string) {
+  const text = label.replace(' ', 'T');
+  if (text.length === DATE_LENGTH) return wallClockEpochMs(`${text}T00:00:00`);
+  return wallClockEpochMs(text.length === MINUTE_LENGTH ? `${text}:00` : text);
+}
+
+/**
+ * The times of the columns when the axis fits labels to them, else null. The one answer for the axis and for whoever must know that the
+ * drawing depends on a font: a declared time heatmap whose names are not all ascending times is drawn, and behaves, as a category one.
+ */
+export function heatmapColumnTimes({ xType, xLabels }: Pick<HeatmapSpec, 'xType' | 'xLabels'>): number[] | null {
+  if (xType !== 'time' || xLabels.length === 0) return null;
+  const times: number[] = [];
+  for (const label of xLabels) {
+    const time = labelTime(label);
+    if (time === null || time <= (times.at(-1) ?? -Infinity)) {
+      diagnostic('heatmap time labels must be ascending wall-clock times; labels are printed as given');
+      return null;
+    }
+    times.push(time);
+  }
+  return times;
+}
+
+type FittedColumns = { every: number; texts: string[] };
+type TimeColumns = {
+  /** Copied, so new contents in a reused array are new columns. */
+  labels: string[];
+  plotWidth: number;
+  font: string;
+  axisLabel: { interval: (index: number) => boolean; formatter: (label: string, index: number) => string };
+};
+/** By chart. The engine and the pinned column axis redraw when these functions change, so equal columns keep theirs. */
+const timeColumns = new WeakMap<object, TimeColumns>();
+/** One layout pass asks for two widths, before and after the axis labels take their room. */
+const FITTED_WIDTHS = 8;
+
+/** Every how many columns a tick is written, and its text. No label is left for the engine to drop: each one is dated against the tick drawn before it. */
+export function fitTimeColumns(times: readonly number[], width: number | undefined, font: ChartTextFont): FittedColumns {
+  const write = (every: number) => {
+    const ticks: number[] = [];
+    for (let index = 0; index < times.length; index += every) ticks.push(itemAt(times, index));
+    return drawnTickLabels(ticks, times);
+  };
+  // Without a laid-out plot there is nothing to fit.
+  if (width === undefined) return { every: 1, texts: write(1) };
+  const pitch = width / times.length;
+  // No closer stride can fit. The margin keeps a rounding error from passing over one that fits exactly.
+  let every = Math.max(1, Math.min(times.length, Math.ceil(shortestLabelPitch(font) / pitch - 1e-9)));
+  let texts = write(every);
+  while (every < times.length && !timeLabelsFit(texts, index => (index * every + 0.5) * pitch, font, width + PLOT_INSET)) {
+    every += 1;
+    texts = write(every);
+  }
+  return { every, texts };
+}
+
+/**
+ * The time columns' tick rule. The engine asks for it inside its own layout, on the first draw as on a resize, and the pinned column axis asks
+ * the same functions. Both read one fit, made for the plot width of the chart's engine and the font this option was built in. An arrived font
+ * makes a new rule. `plotWidth` serves a plot no engine reports for.
+ */
+function timeColumnAxis(labels: readonly string[], times: readonly number[], heatmapGrid: HeatmapGridSpec | null, plotWidth: number): TimeColumns {
+  const font = rowAxisFont();
+  const fontKey = JSON.stringify(font);
+  const owner = heatmapGrid ?? labels;
+  const held = timeColumns.get(owner);
+  if (held && held.plotWidth === plotWidth && held.font === fontKey && sameDrawing(held.labels, labels)) return held;
+
+  const fitted = new Map<number | undefined, FittedColumns>();
+  const current = () => {
+    const width = (heatmapGrid && heatmapPlotWidthByGrid.get(heatmapGrid)?.()) ?? (plotWidth > 0 ? plotWidth : undefined);
+    let columns = fitted.get(width);
+    if (!columns) {
+      if (fitted.size >= FITTED_WIDTHS) fitted.clear();
+      fitted.set(width, columns = fitTimeColumns(times, width, font));
+    }
+    return columns;
+  };
+  const next: TimeColumns = {
+    labels: [...labels], plotWidth, font: fontKey,
+    axisLabel: {
+      interval: index => index % current().every === 0,
+      formatter: (_, index) => {
+        const { every, texts } = current();
+        return texts[index / every] ?? '';
+      },
+    },
+  };
+  timeColumns.set(owner, next);
+  return next;
+}
+
 /** The colour ramp of a heatmap drawn without categories or valid thresholds. */
 export function heatmapRamp({ scale, validThreshold, cells }: { scale: HeatmapSpec['scale']; validThreshold: boolean; cells: readonly HeatmapCell[] }): HeatmapRampScale {
   if (!validThreshold) diagnostic('threshold breaks must be increasing; using sequential scale');
   let domain = scale && 'domain' in scale ? scale.domain : undefined;
+  const values = cells.flatMap(cell => cell.value === null ? [] : [cell.value]);
   if (!domain) {
-    const values = cells.flatMap(cell => cell.value === null ? [] : [cell.value]);
     domain = values.length ? [Math.min(...values), Math.max(...values)] : [0, 0];
   }
-  if (scale?.type !== 'diverging') return heatmapRampScale(domain, sequential);
-  const [min, max] = domain;
-  const half = Math.max(Math.abs(min - scale.pivot), Math.abs(max - scale.pivot));
-  const symmetric = [scale.pivot - half, scale.pivot + half] as const;
+  const decimals = ownDecimals([...values, ...domain, ...(scale?.type === 'diverging' ? [scale.pivot] : [])]);
+  if (scale?.type !== 'diverging') return heatmapRampScale(domain, sequential, decimals);
   const [low, lowMiddle, middle, highMiddle, high] = diverging;
-  return heatmapRampScale(symmetric, scale.lowerIsBetter === false ? [high, highMiddle, middle, lowMiddle, low] : diverging);
+  return heatmapRampScale(domain, scale.lowerIsBetter === false ? [high, highMiddle, middle, lowMiddle, low] : diverging, decimals, scale.pivot);
 }
 
-export function buildHeatmapOption({ spec, cells, rows, scale, validThreshold, ramp, plotSize, heatmapGrid, rowFloor, effectiveControlledKey, isOutlinedKey, valueText }: {
-  spec: HeatmapSpec; cells: readonly HeatmapCell[]; rows: readonly ChartRow[];
+export function buildHeatmapOption({ spec, columnTimes = heatmapColumnTimes(spec), cells, rows, scale, validThreshold, ramp, plotSize, heatmapGrid, rowFloor, effectiveControlledKey, isOutlinedKey, valueText }: {
+  spec: HeatmapSpec; columnTimes?: readonly number[] | null; cells: readonly HeatmapCell[]; rows: readonly ChartRow[];
   scale: HeatmapSpec['scale']; validThreshold: boolean; ramp: HeatmapRampScale | undefined;
   plotSize: { width: number; height: number }; heatmapGrid: HeatmapGridSpec | null; rowFloor: number | undefined;
   effectiveControlledKey: string | null; isOutlinedKey: (key: string) => boolean; valueText: (value: number | null) => string;
@@ -198,13 +303,14 @@ export function buildHeatmapOption({ spec, cells, rows, scale, validThreshold, r
       ...heatmapSelectionOutlines(selectionItems, size, takenIds, selectionStroke, () => surface),
     ];
   };
+  const columns = columnTimes ? timeColumnAxis(spec.xLabels, columnTimes, heatmapGrid, plotSize.width) : undefined;
   return {
     tooltip: kindItemTooltip<{ dataIndex: number }>(params => {
       const row = rows[params.dataIndex];
       return row && [`${row.x} · ${row.y}: ${valueText(row.value)}`, row.categoryLabel, statusText(row.status), heatmapReadingDetail(row)];
     }),
-    grid: { top: 16, bottom: 16, left: 16, right: 16, containLabel: true },
-    xAxis: { type: 'category', data: spec.xLabels, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, interval: 'auto', hideOverlap: true }, splitLine: theme.splitLine },
+    grid: { top: PLOT_INSET, bottom: PLOT_INSET, left: PLOT_INSET, right: PLOT_INSET, containLabel: true },
+    xAxis: { type: 'category', data: columns?.labels ?? spec.xLabels, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, interval: 'auto', hideOverlap: true, ...(columns && { ...columns.axisLabel, hideOverlap: false }) }, splitLine: theme.splitLine },
     yAxis: { type: 'category', data: spec.yLabels, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, interval: rowFloor ? 0 : 'auto', hideOverlap: !rowFloor }, splitLine: theme.splitLine },
     ...brushOptions({ heatmap: true }),
     series: heatmapSeries(),

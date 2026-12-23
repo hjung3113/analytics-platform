@@ -20,6 +20,7 @@ const MARK: Record<Row['outcome'], string> = {
 
 export default class ContractReporter implements Reporter {
   private readonly outputDir: string;
+  private declared: TestCase[] = [];
   private readonly tests = new Map<string, { test: TestCase; attempts: Attempt[] }>();
 
   constructor(options: { outputDir?: string } = {}) {
@@ -27,13 +28,17 @@ export default class ContractReporter implements Reporter {
   }
 
   onBegin(_config?: FullConfig, suite?: Suite) {
-    // A run that never started its servers has no tests. It keeps the evidence folder: another run may be writing to it.
-    if (suite?.allTests().length === 0) return;
+    this.declared = suite?.allTests() ?? [];
+  }
+
+  /** Waits for the first result: `--list` and a run whose server did not start must leave the earlier report alone. */
+  private clearOutput() {
     rmSync(this.outputDir, { recursive: true, force: true });
     mkdirSync(join(this.outputDir, 'evidence'), { recursive: true });
   }
 
   onTestEnd(test: TestCase, result: TestResult) {
+    if (this.tests.size === 0) this.clearOutput();
     const evidence: string[] = [];
     result.attachments
       .filter(a => (a.name.startsWith('evidence:') || a.name === 'screenshot') && (a.path || a.body))
@@ -50,7 +55,8 @@ export default class ContractReporter implements Reporter {
   }
 
   onEnd(result: FullResult) {
-    const rows: Row[] = [...this.tests.values()].map(({ test, attempts }) => ({
+    if (this.tests.size === 0) return;
+    const rows: Row[] = [...this.tests.values()].sort((a, b) => this.compare(a.test, b.test)).map(({ test, attempts }) => ({
       file: basename(test.location.file),
       area: test.titlePath().slice(3, -1).join(' › '), check: test.title, outcome: test.outcome(), attempts,
     }));
@@ -71,9 +77,18 @@ export default class ContractReporter implements Reporter {
       }),
       '',
     ];
-    mkdirSync(this.outputDir, { recursive: true });
     writeFileSync(join(this.outputDir, 'README.md'), lines.join('\n'));
     writeFileSync(join(this.outputDir, 'results.json'), JSON.stringify({ status: result.status, rows }, null, 2));
+  }
+
+  /**
+   * File, line, then declaration order for tests a loop declares on one line: the same rows whatever order tests finish in and however CI
+   * split them. Project order is not used, because a merge lists projects in the order its shards bring them; the name only breaks a tie.
+   */
+  private compare(a: TestCase, b: TestCase): number {
+    const project = (test: TestCase) => test.titlePath()[1] ?? '';
+    return a.location.file.localeCompare(b.location.file) || a.location.line - b.location.line
+      || project(a).localeCompare(project(b)) || this.declared.indexOf(a) - this.declared.indexOf(b);
   }
 
   printsToStdio() { return false; }

@@ -91,7 +91,7 @@
     },
     {
       "target": "log-knowledge/index",
-      "reason": "Public barrel for KnowledgeLookup, DraftEvidenceIntake, and knowledge object-access helpers."
+      "reason": "Public barrel for KnowledgeLookup, DraftEvidenceIntake, knowledge object-access helpers, and the Log modules' item-number helper (nextItemNo)."
     },
     {
       "target": "log-lifecycle/index",
@@ -103,7 +103,7 @@
     },
     {
       "target": "managed-systems/read-projections",
-      "reason": "Cycle-free Managed System read projections (allManagedSystemIds, allManagedSystemWorkspacePairs, managedSystemIsLiveSql)."
+      "reason": "Cycle-free Managed System read projections (allManagedSystemIds, allManagedSystemWorkspacePairs, managedSystemIsLiveSql) and row locks (lockManagedSystem, lockLiveManagedSystemForShare)."
     },
     {
       "target": "menu-dispatch/index",

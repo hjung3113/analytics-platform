@@ -298,14 +298,71 @@ PATCH /entity-links/:id
 - already detached, revoked, stale, or lost update race: 409
 - side effects in one transaction: update status/detach metadata and append
   audit_log event_type entity_link.detached; detaching finding -> task requested_task
-  calls the Findings-owned execution projection seam in that transaction to clear
-  linked_task_id when no active requested_task link to a Task remains
+  calls the Findings-owned execution projection seam in that transaction: when linked_task_id
+  names a Task without an active requested_task link, it moves to the oldest active one, or to null
+  when none remains
 - hard delete is forbidden; after FO ADR-0064 cutover platform_app UPDATE uses the filtered
   canonical-link view, not the raw core.entity_links table; no DELETE
 ```
 
 Because the active uniqueness constraint is partial (`WHERE status='active'`),
 detaching a link intentionally frees the same VOC pair to be linked again later.
+
+## Finding to Task: the field and the links
+
+A Finding may have several active `(finding, task, requested_task)` links. The Finding read answers one Task, from
+`finding.findings.linked_task_id`.
+
+- **Set.** Task Request conversion sets the field only while it is null, so the conversion that takes the workspace lock
+  first keeps it. `created_at` is the transaction start: the oldest active link is usually the field's Task, not always.
+- **Link without a request link.** Conversion writes the Task link only while the request's own
+  `(finding, task_request, requested_task)` link is active, but sets the field in either case.
+- **`link-task`.** With no active Task link it writes the link and sets the field, replacing any stored value. When the
+  only active link is to the same Task it writes no link and corrects the field as a detach does. With an active link to
+  another Task it answers 422 `already_linked`, also when the same Task is linked too.
+- **Detach.** A null field stays null. While the field's Task still has an active link, the field stays. Otherwise it
+  moves to the Task with the oldest active link, by `created_at`, then `id`, and becomes null when no active link is left.
+- **Rows already wrong.** A field on a Task without an active link stays until the next detach of a Task link on that
+  Finding, or a `link-task` with a fresh key that writes the link or names the only linked Task. A replay returns the
+  stored answer and a 422 changes nothing, so neither corrects the field. No job corrects it.
+- **Past links.** A detached link stays stored with `detached_by`, `detached_at` and `detach_reason`; reads of the current
+  relation ignore it.
+- **Provenance.** `task.tasks.source_task_request_id` and the `(task_request, task, converted_to)` link do not change on
+  detach.
+- **Archive.** Archiving the Managed System changes neither the field nor the links, and detach and `link-task` still work.
+  No command archives a Task or a Finding.
+
+### Comparing the field with the links
+
+`finding-task-links` counts the Findings of one workspace by how the field stands against the active links. It runs in a
+read-only transaction and prints counts, never IDs or titles. It needs `DATABASE_URL` (runtime role) and `WORKSPACE_ID`:
+
+```text
+deployed:  $P exec backend node dist/cli/finding-task-links.js
+workspace: pnpm --filter @ap/platform-api findings:task-links
+```
+
+`$P` is the compose prefix in the [release guide](../../../ops/platform-api/docs/release/oidc-and-images.md). Exit 0 means
+the comparison ran, whatever it counted; 1 is an error; 2 is wrong usage (a missing setting, or any argument) or a
+workspace that is not in the database. An existing workspace without Findings answers zeros. For a workspace that is not in
+the database, stdout is empty and stderr is this line:
+
+```text
+finding-task-links: WORKSPACE_ID names no workspace in this database.
+```
+
+| Class | Field | Active Task links |
+| --- | --- | --- |
+| `no_field_no_link` | null | none |
+| `no_field_active_link` | null | one or more; no command writes this |
+| `field_no_active_link` | set | none |
+| `field_not_linked_other_active` | set | only to other Tasks; an earlier detach, or a conversion that wrote no Task link followed by another conversion |
+| `field_is_only_link` | set | one, to the field's Task |
+| `field_is_one_of_several` | set | several, one of them to the field's Task |
+
+Each class also counts the Findings with past links (`with_past_links`), those whose field is the oldest or newest active
+link (`field_is_oldest_link`, `field_is_newest_link`), and those with active links that share a creation time
+(`with_same_time_links`). `links` counts the Task links by status.
 
 ## Visibility Enforcement
 

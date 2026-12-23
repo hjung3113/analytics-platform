@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildSankey, nodeRef, readSankey } from '../sankeyModel';
-import { layoutSankey, SANKEY_LABEL } from '../sankeyLayout';
+import { layoutSankey, SANKEY_LABEL, thinned } from '../sankeyLayout';
 import type { SankeyVisit } from '../sankeySpec';
 
 const items = Array.from({ length: 12 }, (_, i) => ({ id: `i${i}`, label: `I${i}` }));
@@ -9,6 +9,9 @@ const graphOf = (paths: [number, ...SankeyVisit[]][], split: string[] = []) => b
   { maxSteps: 6, maxItems: 8, minShare: 0, isSplit: ({ ref }) => split.includes(ref) },
 );
 const parts = ([['1', 40], ['2', 30], ['3', 20], ['4', 5]] as const).map(([part, value]): [number, ...SankeyVisit[]] => [value, 'i0', { item: 'i1', part }, 'i3']);
+/** The nodes left without a name where every name can be written. */
+const hiddenOf = (graph: ReturnType<typeof graphOf>, layout: ReturnType<typeof layoutSankey>) => new Set([...new Set(graph.nodes.map(node => node.column))].flatMap(column =>
+  thinned(graph.nodes.filter(node => node.column === column).map(node => [node.key, layout.nodes.get(node.key)!] as const), () => 0)));
 const label = (layout: ReturnType<typeof layoutSankey>, key: string) => {
   const height = SANKEY_LABEL.line;
   const box = layout.nodes.get(key)!;
@@ -36,6 +39,46 @@ describe('sankey layout', () => {
   });
   it('grows past a height that cannot hold the labels', () => {
     expect(layoutSankey(graphOf(Array.from({ length: 8 }, (_, i): [number, string] => [1, `i${i}`])), 100).height).toBeGreaterThan(8 * SANKEY_LABEL.line);
+  });
+  describe('in a panel whose height it cannot grow past', () => {
+    const nine = graphOf(Array.from({ length: 9 }, (_, i): [number, string, string] => [i + 1, `i${i}`, 'i9']));
+    it.each([[320, 0], [170, 0], [100, 4], [50, 6], [40, 6]])('keeps nine items inside %spx with %s names left out', (height, hidden) => {
+      const layout = layoutSankey(nine, height, { bounded: true });
+      expect(layout.height).toBe(height);
+      for (const { y, height: own } of layout.nodes.values()) { expect(y).toBeGreaterThanOrEqual(0); expect(y + own).toBeLessThanOrEqual(height + 1e-6); }
+      const left = hiddenOf(nine, layout);
+      expect(left.size).toBe(hidden);
+      const shown = nine.nodes.filter(node => node.column === 0 && !left.has(node.key));
+      expect(shown.map(({ item }) => item)).toContain('i8');
+      const middle = (key: string) => { const own = layout.nodes.get(key)!; return own.y + own.height / 2; };
+      for (const node of nine.nodes) if (left.has(node.key)) expect(shown.some(other => other.value > node.value && Math.abs(middle(other.key) - middle(node.key)) < SANKEY_LABEL.line), node.item).toBe(true);
+      shown.slice(1).forEach((node, i) => { expect(label(layout, node.key)[0]).toBeGreaterThanOrEqual(label(layout, shown[i]!.key)[1] - 1e-6); });
+    });
+    it.each([
+      ['the larger of two that always are', { small: 0, large: 0 }, 'small'], ['the one that always is', { small: 0, large: 70 }, 'large'],
+      ['the one that needs less room', { small: 70, large: 160 }, 'large'], ['the only one that ever is', { small: 160, large: Infinity }, 'large'],
+    ] as const)('leaves a line for two names to %s written', (_, from, hidden) => {
+      expect(thinned([['small', { y: 0, height: 2 }], ['large', { y: 4, height: 6 }]], key => from[key as keyof typeof from])).toEqual([hidden]);
+    });
+    it('keeps the earlier of two equal items', () => {
+      const equal = graphOf(Array.from({ length: 9 }, (_, i): [number, string, string] => [1, `i${i}`, 'i9']));
+      const hidden = hiddenOf(equal, layoutSankey(equal, 100, { bounded: true }));
+      expect(equal.nodes.filter(node => node.column === 0).map(node => hidden.has(node.key))).toEqual(Array.from({ length: 9 }, (_, i) => i % 2 === 1));
+    });
+    it('hides no name where the height holds them all', () => {
+      expect(layoutSankey(nine, 320, { bounded: true })).toEqual(layoutSankey(nine, 320));
+    });
+    it.each([1, 2, 3, 4, 5, 6])('keeps the name of a split item clear of the %s names above it and of its parts', above => {
+      const graph = graphOf([...Array.from({ length: above }, (_, i): [number, string, string] => [1, 'i0', `i${i + 1}`]), ...([['1', 40], ['2', 30], ['3', 20]] as const).map(([part, value]): [number, ...SankeyVisit[]] => [value, 'i0', { item: 'i8', part }])], [nodeRef(2, 'i8')]);
+      const layout = layoutSankey(graph, 90, { bounded: true });
+      expect(layout.height).toBe(90);
+      const { name } = layout.groups[0]!;
+      const left = hiddenOf(graph, layout);
+      for (const node of graph.nodes.filter(node => node.column === 1 && !left.has(node.key))) {
+        const [top, bottom] = label(layout, node.key);
+        expect(bottom <= name - SANKEY_LABEL.line / 2 + 1e-6 || top >= name + SANKEY_LABEL.line / 2 - 1e-6, node.key).toBe(true);
+      }
+    });
   });
   it('leaves every other column where it was when a node splits', () => {
     const more: [number, ...SankeyVisit[]][] = [...parts, [30, 'i0', 'i2', 'i3'], [25, 'i4', 'i2', 'i5']];

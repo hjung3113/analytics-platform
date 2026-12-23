@@ -247,6 +247,7 @@ function useSavedViewController(
   const { t } = useI18n();
   const app = useContext(AppContext);
   const explicitEntry = useScreenMetadata(screen => policy !== null && screen?.explicitSavedViewEntry === true) === true;
+  const viewOpened = useScreenMetadata(screen => screen?.analysisSelectionAvailability.viewOpened);
   const registry = policy === null ? undefined : app?.internal.savedViewSupports;
   const guard = app?.internal.guard;
   const changes = app?.internal.savedViewChanges;
@@ -255,7 +256,9 @@ function useSavedViewController(
   const menu = route?.menu ?? null;
   const menuId = menu?.id ?? '';
   const userId = host.user.id;
-  const slots = useMemo(() => app?.internal.savedViewSlots.screen(JSON.stringify([menuId, host.global.scopeId])), [app?.internal.savedViewSlots, menuId, host.global.scopeId]);
+  // Table slots belong to the main screen (ADR-0168) and are keyed by menu and Scope only, so a pane must not reach them.
+  const tableSlots = host.paneId === null ? app?.internal.savedViewSlots : undefined;
+  const slots = useMemo(() => tableSlots?.screen(JSON.stringify([menuId, host.global.scopeId])), [tableSlots, menuId, host.global.scopeId]);
   const slotRevision = useSyncExternalStore(slots?.subscribe ?? NOOP_SUBSCRIBE, slots?.snapshot ?? ZERO_SNAPSHOT);
   const panelSlots = useMainScreenPanelSlots(host);
   const panelRevision = useSyncExternalStore(panelSlots?.subscribe ?? NOOP_SUBSCRIBE, panelSlots?.snapshot ?? ZERO_SNAPSHOT);
@@ -312,10 +315,11 @@ function useSavedViewController(
           if (view.kind === 'condition-set') panelSlots.changeViewId(PANELS_SLOT, PANELS_SLOT, null);
           panelSlots[method](view.id, panels);
         }
+        if (method === 'apply') viewOpened?.publish();
         break;
       }
     }
-  }, [key, paneId, slots, panelSlots]);
+  }, [key, paneId, slots, panelSlots, viewOpened]);
 
   const sidebarPick = host.screenMode === 'main' && pick?.kind === 'arrival' && pick.menuId === menuId ? pick : undefined;
   const [tick, setTick] = useState(0);

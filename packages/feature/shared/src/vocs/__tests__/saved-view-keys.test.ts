@@ -2,7 +2,7 @@
 // renamed there must fail here — the filter object is pinned with `toEqual`.
 
 import { describe, expect, it } from 'vitest';
-import { savedViewFilterToVocSearch, vocSearchToSavedViewFilter } from '../saved-view-keys';
+import { savedViewFilterToVocSearch, vocSearchToSavedViewFilter } from '../saved-view-keys.js';
 
 describe('VOC saved-view key translation', () => {
   it.each([
@@ -13,6 +13,7 @@ describe('VOC saved-view key translation', () => {
     ['filter.severity', 'filter.severity'],
     ['filter.reporterStatus', 'filter.reporter_facing_status'],
     ['filter.owner', 'filter.owner'],
+    ['filter.analytics_area', 'filter.analytics_area'],
   ])('round-trips %s ↔ %s through the stored filter', (searchKey, filterKey) => {
     const value = `value:${searchKey}`;
     const search = { view: 'inbox', [searchKey]: value };

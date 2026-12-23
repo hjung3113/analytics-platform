@@ -25,7 +25,7 @@ import { safeFileName } from '../table/download';
 import { chartData, chartColors as colors, cellKey as keyOf, heatmapNullLabel, heatmapReadingDetail, heatmapVisibleReading, type ChartRow } from './analysisChartData';
 import { KindLegend } from './KindLegend';
 import { buildDonutOption } from './donutOption';
-import { buildHeatmapOption, heatmapRamp, type HeatmapCell, type HeatmapSpec } from './heatmapOption';
+import { buildHeatmapOption, heatmapColumnTimes, heatmapRamp, type HeatmapCell, type HeatmapSpec } from './heatmapOption';
 import { heatmapMinCanvasHeight } from './analysisChartGeometry';
 import { HeatmapColumnAxisContext, HeatmapGridContext, chartGridRect, heatmapHoverByDom, heatmapTooltipPosition, isHeatmapSizedByEngine, visibleHeatmapRows } from './heatmapGridContext';
 import { CHART_HEIGHTS, CHART_MARKS } from './chartMarks';
@@ -40,6 +40,7 @@ import { distinctStatuses, statusColor, statusLabel, statusText, type ChartStatu
 import { AnalysisChartPart, ChartHeading, ChartTrustFooter, ChartLegendLabel, ChartLegendLayout } from './analysisChartFrameParts';
 import { DeclaredQueryPanelContext, useEmbeddedChrome, useInWorkspacePanel, WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { useHeldDrawing, useSameValue } from './chartDrawing';
+import { useChartFontGeneration } from './chartTextMeasure';
 import type { ChartRowGroups } from './chartRowGroups';
 import { HEATMAP_CATEGORY_TOKENS } from './heatmapCategories';
 import { type ChartReferenceOptions } from './referenceMarks';
@@ -297,6 +298,9 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   const [instanceReady, setInstanceReady] = useState(0);
   // Colours are resolved while building the option: a root `data-theme` change rebuilds it (#2723).
   const themeRevision = useThemeRevision();
+  const columnTimes = useMemo(() => spec.kind === 'heatmap' ? heatmapColumnTimes(spec) : null, [spec]);
+  // Time columns are fitted to their font, so an arrived font rebuilds the option as a new theme does (#4577).
+  const fontGeneration = useChartFontGeneration({ enabled: columnTimes !== null });
   const [plotSize, setPlotSize] = useState({ width: 0, height: 0 });
   const heatmapXCount = spec.kind === 'heatmap' ? spec.xLabels.length : 0;
   const heatmapYCount = spec.kind === 'heatmap' ? spec.yLabels.length : 0;
@@ -490,9 +494,9 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   const { builtOption, formatTooltip } = useMemo(() => {
     // A plot that is not drawn paints no text.
     if (!plotShown) return { builtOption: {}, formatTooltip: () => '' };
-    void themeRevision;
+    void themeRevision; void fontGeneration;
     const option: EChartsCoreOption = extended ? extended.option(active, topN ? topNSplit : undefined) : spec.kind === 'heatmap'
-      ? buildHeatmapOption({ spec, cells, rows, scale, validThreshold, ramp, plotSize, heatmapGrid, rowFloor, effectiveControlledKey, isOutlinedKey, valueText })
+      ? buildHeatmapOption({ spec, columnTimes, cells, rows, scale, validThreshold, ramp, plotSize, heatmapGrid, rowFloor, effectiveControlledKey, isOutlinedKey, valueText })
       : buildDonutOption({ rows, activeSet, valueText, share: shareOf });
     // Each kind builds this single tooltip through kindItemTooltip.
     const tooltip = option.tooltip as { formatter: (params: unknown) => string };
@@ -506,9 +510,9 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   // The option does not read the height: the engine follows it through its own size (`height` prop), so a height that settles after
   // the first draw does not rebuild the option (#4426).
   // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional triggers, see comment above
-  }, [plotShown, spec, cells, rows, extended, active, activeSet, controlledCell, effectiveControlledKey, isOutlinedKey, plotSize, topNSplit, topN, valueText, shareOf, size, lang, rowFloor,themeRevision, heatmapGrid, scale, validThreshold, ramp, positionTooltip]);
+  }, [plotShown, spec, columnTimes, cells, rows, extended, active, activeSet, controlledCell, effectiveControlledKey, isOutlinedKey, plotSize, topNSplit, topN, valueText, shareOf, size, lang, rowFloor, themeRevision, fontGeneration, heatmapGrid, scale, validThreshold, ramp, positionTooltip]);
   useLayoutEffect(() => { liveTooltip.current = formatTooltip; }, [formatTooltip]);
-  const option = useHeldDrawing(builtOption, declaredPanel !== null, lang);
+  const option = useHeldDrawing(builtOption, declaredPanel !== null, `${lang}:${fontGeneration}`);
   /** Reads the layout Top N and the heatmap fit to: the drawn grid rect. A Top N measurement taken at the width already stored is skipped. */
   const measureGrid = useCallback((instance: ECharts | null) => {
     // A hidden panel still has the grid from its last draw. Measure after the held option is drawn on reveal.

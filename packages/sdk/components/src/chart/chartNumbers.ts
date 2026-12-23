@@ -201,16 +201,18 @@ export const storedPrecision = (decimals: number): ChartPrecision => ({ digits: 
 
 /** The first number of digits, from `from` up, that passes. */
 function fewestDigits(from: number, passes: (digits: number) => boolean) {
-  for (let digits = from; digits <= EXACT_DIGITS; digits++) if (passes(digits)) return digits;
+  for (let digits = from; digits <= Math.max(from, EXACT_DIGITS); digits++) if (passes(digits)) return digits;
   return undefined;
 }
 
 /**
  * Ascending boundaries (bin edges, colour cuts): the ordinary digits. Only where two different neighbours would read alike do they
- * all take as many more digits as tell them apart, in fixed and in exponent form separately.
+ * all take as many more digits as tell them apart, in fixed and in exponent form separately. Those in `exact` are also written in full:
+ * a colour cut beside a pivot of 10.04 has its two decimals.
  */
-export function boundaryPrecision(boundaries: readonly number[]): ChartPrecision {
-  const ordinary = chartPrecision(boundaries);
+export function boundaryPrecision(boundaries: readonly number[], exact: readonly number[] = []): ChartPrecision {
+  const chart = chartPrecision(boundaries);
+  const ordinary = { ...chart, digits: Math.max(chart.digits, ...exact.filter(value => !usesExponent(value, chart)).map(writtenDecimals)) };
   const neighbours = boundaries.slice(1).map((value, index) => [boundaries[index] ?? value, value] as const).filter(([a, b]) => a !== b);
   const apart = (pairs: typeof neighbours, precision: ChartPrecision) =>
     pairs.every(([a, b]) => valueText(a, precision, 'en') !== valueText(b, precision, 'en'));
@@ -219,8 +221,18 @@ export function boundaryPrecision(boundaries: readonly number[]): ChartPrecision
   // Neighbours too small beside the largest one for fixed digits send every boundary to exponent form.
   const form = digits === undefined ? { digits: 0, exponentFrom: 0 } : { ...ordinary, digits };
   // Last, over every pair: at `EXACT_DIGITS` any two different numbers differ.
-  const exponentDigits = fewestDigits(EXPONENT_DIGITS, count => apart(neighbours, { ...form, exponentDigits: count })) ?? EXACT_DIGITS;
+  const leastExponent = Math.max(EXPONENT_DIGITS, ...exact.filter(value => usesExponent(value, form)).map(value => shortest(value).fraction));
+  const exponentDigits = fewestDigits(leastExponent, count => apart(neighbours, { ...form, exponentDigits: count })) ?? EXACT_DIGITS;
   return { ...form, exponentDigits };
+}
+
+/** The most decimals the data has, without float noise. */
+export const ownDecimals = (values: readonly number[]) => dataDigits(values, Infinity);
+
+/** The decimals the chart writes at the size of these `ends`, for data that has `own` of them. In exponent form they are those of the largest end. */
+export function decimalsBetween(ends: readonly [number, number], own: number): number {
+  const magnitude = largest(ends);
+  return Math.min(own, magnitude < TINY ? EXPONENT_DIGITS - exponentOf(magnitude) : digitsFor(magnitude));
 }
 
 /** One declared number (a target, a limit, a pivot): the decimals the menu wrote, up to six, at any size. A longer one is a computed number and follows the ordinary rule. */

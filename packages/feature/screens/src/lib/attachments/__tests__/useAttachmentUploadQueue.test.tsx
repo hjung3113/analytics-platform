@@ -3,6 +3,9 @@ import type * as React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import * as attachmentsApi from '../../api/attachments';
+import { GENERIC_ERROR_MESSAGE } from '../../api/errorMapper';
+import { ApiError } from '../../api/types';
+import { type HostSeam, HostSeamProvider } from '../../host/host-seam';
 import { useAttachmentUploadQueue } from '../useAttachmentUploadQueue';
 
 type UploadedAttachment = Awaited<ReturnType<typeof attachmentsApi.uploadAttachment>>;
@@ -57,6 +60,18 @@ describe('useAttachmentUploadQueue', () => {
       }),
     );
     await waitFor(() => expect(onChange).toHaveBeenLastCalledWith([ATTACHMENT.id]));
+  });
+
+  it.each([
+    { lang: 'ko', message: GENERIC_ERROR_MESSAGE },
+    { lang: 'en', message: 'A temporary error occurred. Try again shortly.' },
+  ] as const)('a file refused with 401 shows the retry wording on its row in the host language ($lang, #4342)', async ({ lang, message }) => {
+    vi.spyOn(attachmentsApi, 'uploadAttachment').mockRejectedValue(new ApiError(401, { code: 'auth.session_invalid', message: 'x' }));
+    const seam: HostSeam = { lang, canLink: () => false, Link: () => null, notifyError: vi.fn(), notifySuccess: vi.fn() };
+    const wrapper = ({ children }: React.PropsWithChildren) => <HostSeamProvider value={seam}>{children}</HostSeamProvider>;
+    const { result } = renderHook(() => useAttachmentUploadQueue(), { wrapper });
+    act(() => result.current.addFiles([makeFile()]));
+    await waitFor(() => expect(result.current.rows[0]?.state).toEqual({ kind: 'error', code: 'auth.session_invalid', message }));
   });
 
   it('clears the file input after adding the selected file', async () => {

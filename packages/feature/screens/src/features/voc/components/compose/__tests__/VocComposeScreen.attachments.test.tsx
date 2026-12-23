@@ -3,6 +3,7 @@
 // `{ id, name, size_bytes, mime_type }`) and keeps the toolbar's `onAttachError` so a failed upload can be replayed.
 
 import { configureApiClient } from '../../../../../lib/api/client';
+import { GENERIC_ERROR_MESSAGE } from '../../../../../lib/api/errorMapper';
 import { ApiError } from '../../../../../lib/api/types';
 import { type HostSeam, HostSeamProvider } from '../../../../../lib/host/host-seam';
 import { SHARED_ALLOWLISTS } from '@ap/feature-shared';
@@ -110,8 +111,9 @@ function installFetch(post: Response) {
 }
 
 const onUnauthorized = vi.fn();
-function mount() {
+function mount(lang: 'ko' | 'en' = 'ko') {
   const seam = {
+    lang,
     canLink: () => false,
     Link: () => null,
     notifyError: vi.fn(),
@@ -246,30 +248,41 @@ describe('<VocComposeScreen> attachment cap at submit (C3)', () => {
 });
 
 describe('<VocComposeScreen> 401 on the writes (C1)', () => {
-  it('a submit 401 is left to the session-lost path: no notifyError, no onSubmitted', async () => {
-    installFetch(json({ code: 'auth.unauthenticated', message: 'x' }, 401));
-    const { seam, props } = mount();
+  // A 401 only asks the host to check the session (#4342): the failure stays silent once the session is over.
+  it.each([
+    { session: 'still current', lang: 'ko', current: true, shown: [GENERIC_ERROR_MESSAGE] },
+    { session: 'still current', lang: 'en', current: true, shown: ['A temporary error occurred. Try again shortly.'] },
+    { session: 'over', lang: 'ko', current: false, shown: [] },
+  ] as const)('a submit 401 while the session is $session ($lang) shows $shown, without onSubmitted', async ({ lang, current, shown }) => {
+    let isCurrent = true;
+    onUnauthorized.mockImplementation(() => { isCurrent = current; });
+    configureApiClient({ basePath: '/api/features', onUnauthorized, isSessionCurrent: () => isCurrent });
+    installFetch(json({ code: 'auth.session_invalid', message: 'x' }, 401));
+    const { seam, props } = mount(lang);
     await fillAndSubmit();
     await waitFor(() => expect(onUnauthorized).toHaveBeenCalledTimes(1));
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'VOC 제출' })).not.toBeDisabled(),
     );
-    expect(seam.notifyError).not.toHaveBeenCalled();
+    expect(vi.mocked(seam.notifyError).mock.calls).toEqual(shown.map(message => [message]));
     expect(props.onSubmitted).not.toHaveBeenCalled();
   });
 
   it.each([
-    [401, 0],
-    [413, 1],
-  ])('an editor upload failing with %s calls notifyError %s time(s)', (status, count) => {
+    [401, 'current', 'ko', [GENERIC_ERROR_MESSAGE]],
+    [401, 'current', 'en', ['A temporary error occurred. Try again shortly.']],
+    [401, 'over', 'ko', []],
+    [413, 'current', 'ko', ['첨부 파일 크기가 허용 한도를 초과했습니다.']],
+  ] as const)('an editor upload failing with %s while the session is %s (%s) shows %j', (status, session, lang, shown) => {
+    configureApiClient({ basePath: '/api/features', isSessionCurrent: () => session === 'current' });
     installFetch(json({}));
-    const { seam } = mount();
+    const { seam } = mount(lang);
     toolbarOpts.current?.onAttachError?.(
       new ApiError(status, {
         code: status === 401 ? 'auth.unauthenticated' : 'attachment.too_large',
         message: 'x',
       } as never),
     );
-    expect(vi.mocked(seam.notifyError)).toHaveBeenCalledTimes(count);
+    expect(vi.mocked(seam.notifyError).mock.calls).toEqual(shown.map(message => [message]));
   });
 });

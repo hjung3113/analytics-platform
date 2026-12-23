@@ -108,6 +108,9 @@ export async function lockLiveManagedSystemForShare(
   return result.rows.length > 0;
 }
 
+/** The barrel's row lock on the cycle-free path: Analytics Areas cannot load the barrel, whose service imports it back. */
+export { lockManagedSystem } from './repo.js';
+
 export { PLATFORM_MANAGED_SYSTEM_EXTERNAL_KEY };
 
 /**

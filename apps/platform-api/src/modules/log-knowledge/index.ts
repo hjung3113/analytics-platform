@@ -29,3 +29,4 @@ export type { DraftEvidenceRefInput } from './domain/evidence-intake.js';
 export { lockOwnerAccess, viewerOf, ref, visibleItemSql, visibleModelSql, visibleSoftwareSql } from './repositories/access-visibility.js';
 export type { Viewer } from './repositories/access-visibility.js';
 export { registerSearchIndexJobs, SEARCH_BACKFILL_QUEUE, SEARCH_DRAIN_QUEUE } from './search-index-jobs.js';
+export { nextItemNo } from './repositories/item-counter.js';

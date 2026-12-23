@@ -20,7 +20,7 @@ import { lockTaskById } from '../tasks/index.js';
 import { decideFindingOwnerPatch } from './domain/owner.js';
 import { decideFindingStatusTransition, isUserDirectedStatusTarget } from './domain/status.js';
 import { decideFindingTaskLink } from './domain/transitions.js';
-import { activeFindingTaskLinks } from './execution-projection.js';
+import { activeFindingTaskLinks, reconcileFindingExecution } from './execution-projection.js';
 import { actorFindingListScope, findingListRoleRequired } from './list-scope.js';
 import {
   countListRows,
@@ -456,13 +456,14 @@ export function createFindingRecord(deps: FindingsServiceDeps) {
           });
           const transition = decideFindingTaskLink(activeTaskLinks, task.id);
           if (transition === 'unchanged') {
-            const source = await findCreatedFindingSourceLink(tx, {
-              workspaceId: actor.workspace_id,
-              findingId: finding.id,
-            });
+            const key = { workspaceId: actor.workspace_id, findingId: finding.id };
+            // The links stay as they are; a field left on a detached Task is corrected.
+            await reconcileFindingExecution(tx, key);
+            const current = (await findFindingById(tx, key)) ?? finding;
+            const source = await findCreatedFindingSourceLink(tx, key);
             if (recovery)
               await deps.recoveryRecorder?.finish(tx, recovery, actor.actor_id, 'linkTask');
-            return { status: 200, body: toDto(finding, source) };
+            return { status: 200, body: toDto(current, source) };
           }
           if (transition === 'already_linked') {
             throw new HttpError('validation.failed', 'finding is already linked to a task', {

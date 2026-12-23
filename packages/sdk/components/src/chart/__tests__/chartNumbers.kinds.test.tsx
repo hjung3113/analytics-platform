@@ -115,6 +115,11 @@ describe('trusted numbers (#4578)', () => {
     expect(screen.getByText('10.0 목표')).toBeInTheDocument();
   });
 
+  it('a heatmap legend writes the digits its cuts need, so each label names its cut', async () => {
+    await mount(diverging());
+    for (const text of ['-979.92 s', '-239.96 s', '260.04 s', '1,000.00 s']) expect(screen.getByText(text)).toBeInTheDocument();
+  });
+
   const frame = (spec: ChartSpec) => <I18nProvider><AnalysisChart chartId="numbers" title="Numbers" unit="s" spec={spec} chrome="standard" /></I18nProvider>;
 
   it.each<[string, ChartSpec]>([

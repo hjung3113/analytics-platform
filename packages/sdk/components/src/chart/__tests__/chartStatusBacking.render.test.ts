@@ -42,7 +42,8 @@ it('pins the time stacked-bar option and rounded status outlines with shared typ
   const rendered = rings.map(({ data, renderItem }) => (data as number[][]).map(row =>
     (renderItem as (params: unknown, api: unknown) => unknown)({}, { value: (d: number) => row[d], coord: ([x, y]: [number, number]) => [x / 3_600_000, y * 20], barLayout: () => undefined, size: () => [20, 20] })));
   // #4131 moves the unit above the plot and rounds the exposed ends of the bars and their status outlines.
-  expect(createHash('sha256').update(JSON.stringify({ option, rendered })).digest('hex')).toBe('60c2aeec43eb3da4087f508e9c78d921d50a6616053170971f1fc4640b37ba77');
+  // #4577 adds the full-date `axisPointer` label to the time axis; nothing else in the option moved.
+  expect(createHash('sha256').update(JSON.stringify({ option, rendered })).digest('hex')).toBe('66c09875f4b0b3fd669c03da6afec3c01d5017623a3aaa6fd13c3332b2c7d54a');
 });
 
 it('adds a dashed emphasis around only the matching status bar', () => {

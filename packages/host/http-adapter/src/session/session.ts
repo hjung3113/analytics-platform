@@ -14,7 +14,11 @@ export type BootstrapRead =
   | { kind: 'throttled'; correlationId: string; retryAfterSeconds?: number }
   | { kind: 'failed'; correlationId: string };
 
-export type SessionLossDetails = { reason?: 'upload-interrupted' };
+/**
+ * Why the session ended, when it is not only that a login is needed. `account-changed`: the server answered for another user, so this page's
+ * session is over and the current address must be opened again in a new document. It wins over `upload-interrupted`.
+ */
+export type SessionLossDetails = { reason?: 'upload-interrupted' | 'account-changed' };
 export const UPLOAD_INTERRUPTED = { reason: 'upload-interrupted' } as const satisfies SessionLossDetails;
 
 /** One `GET bootstrap`, under a fresh id unless one is given. Never rejects: every failure is a value. */
@@ -52,12 +56,11 @@ export type SessionStore = {
   generation(): number | null;
   subscribe(onChange: () => void): () => void;
   beginUpload(): () => void;
-  confirmSessionLoss(): void;
   /**
    * Starts a re-check (single-flight). `onChange` or `onSessionLost` is the observable result; a server answer or a
    * throwing listener never rejects it, only an internal bug does. A caller can add a reason to a pending check.
    */
-  recheck(details?: SessionLossDetails): Promise<void>;
+  recheck(details?: typeof UPLOAD_INTERRUPTED): Promise<void>;
 };
 
 export function createSessionStore(initial: BootstrapPayload, config: SessionStoreConfig): SessionStore {
@@ -71,7 +74,7 @@ export function createSessionStore(initial: BootstrapPayload, config: SessionSto
 
   let generation: number | null = 0;
   let inflight: Promise<void> | null = null;
-  let pendingLossReason: SessionLossDetails['reason'];
+  let pendingLossReason: typeof UPLOAD_INTERRUPTED.reason | undefined;
   let uploadsInFlight = 0;
   let failures = 0;
   let blockedUntil = 0;
@@ -98,11 +101,11 @@ export function createSessionStore(initial: BootstrapPayload, config: SessionSto
     }
   };
 
-  const confirmSessionLoss = () => {
-    if (generation === null) return;
+  /** Only a login answer, or another user's session, to the store's own bootstrap read gets here (contract §6). */
+  const endSession = (accountChanged?: 'account-changed') => {
     generation = null;
     stopTimers();
-    const reason = uploadsInFlight > 0 ? UPLOAD_INTERRUPTED.reason : pendingLossReason;
+    const reason = accountChanged ?? (uploadsInFlight > 0 ? UPLOAD_INTERRUPTED.reason : pendingLossReason);
     pendingLossReason = undefined;
     // Same isolation as notify(): a throwing consumer callback is reported, never a rejection of recheck().
     try {
@@ -126,7 +129,7 @@ export function createSessionStore(initial: BootstrapPayload, config: SessionSto
     const read = await readBootstrap(transport, timeoutMs);
     if (generation === null) return;
     if (read.kind === 'login') {
-      confirmSessionLoss();
+      endSession();
       return;
     }
     if (read.kind === 'failed' || read.kind === 'throttled') {
@@ -134,6 +137,11 @@ export function createSessionStore(initial: BootstrapPayload, config: SessionSto
       failures += 1;
       blockedUntil = Date.now() + delay;
       scheduleRetry(delay);
+      return;
+    }
+    // One document serves one user: code of the old screens still runs, and its next request would go out as the new one (#4342).
+    if (read.payload.session.user.id !== session.user.id) {
+      endSession('account-changed');
       return;
     }
     failures = 0;
@@ -150,11 +158,14 @@ export function createSessionStore(initial: BootstrapPayload, config: SessionSto
     }
   };
 
-  function recheck(details?: SessionLossDetails): Promise<void> {
+  function recheck(details?: typeof UPLOAD_INTERRUPTED): Promise<void> {
     if (generation === null) return Promise.resolve();
     pendingLossReason ??= details?.reason;
     if (inflight) return inflight;
     if (Date.now() < blockedUntil) return Promise.resolve();
+    // This check takes the place of a queued retry; left alone, the retry would ask again right after it.
+    if (retryTimer !== null) clearTimeout(retryTimer);
+    retryTimer = null;
     inflight = run().finally(() => {
       inflight = null;
     });
@@ -195,13 +206,14 @@ export function createSessionStore(initial: BootstrapPayload, config: SessionSto
       uploadsInFlight += 1;
       return () => { uploadsInFlight -= 1; };
     },
-    confirmSessionLoss,
     recheck,
     subscribe(onChange) {
       // A fresh wrapper per call so subscribing the same function twice keeps two independent entries.
       const entry = () => onChange();
       listeners.add(entry);
       startPolling();
+      // A check that failed while nothing listened scheduled no retry: the first listener takes it over.
+      if (generation !== null && failures > 0 && retryTimer === null && inflight === null) scheduleRetry(Math.max(0, blockedUntil - Date.now()));
       return () => {
         if (!listeners.delete(entry)) return;
         if (listeners.size === 0) stopTimers();

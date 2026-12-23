@@ -419,6 +419,24 @@ describe('PaneScreenProvider — navigation and links', () => {
     expect(same).toBe(false);
   });
 
+  it('runs a same-pane navigation’s `run` once before the proposal, and proposes nothing when it returns false (#4584)', async () => {
+    const a = spies();
+    mount(<Pane id="p1" initial={screenA()} spies={a} />, fixture().adapter);
+    await flush();
+    const before = at('p1').url;
+    const target = `${before}&page=2`;
+    const refuse = vi.fn(() => false);
+    act(() => { expect(at('p1').navigate(target, { run: refuse })).toBe(false); });
+    expect(refuse).toHaveBeenCalledOnce();
+    expect(a.onChange).not.toHaveBeenCalled();
+    expect(at('p1').url).toBe(before);
+    const run = vi.fn(() => { expect(a.onChange).not.toHaveBeenCalled(); return true; });
+    act(() => { expect(at('p1').navigate(target, { run })).toBe(true); });
+    expect(run).toHaveBeenCalledOnce();
+    expect(a.onChange).toHaveBeenCalledOnce();
+    expect(at('p1').pageParam('page')).toBe('2');
+  });
+
   it('linkTo/resolveLink only build hrefs: no commit, no leave, the pane Context is carried and returnTo is the pane address', async () => {
     const p = spies();
     mount(<Pane id="p" initial={screenA(`?scopeId=S1&${window1}`)} spies={p} />, fixture().adapter);

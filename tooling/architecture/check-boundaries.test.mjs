@@ -1447,7 +1447,23 @@ const builderCases = [
     "import * as schema from '../../db/schema/shared.js';\n" +
       'const { shared: table } = schema; db.delete(table);',
   ],
+  ['table-parameter', "import { bump } from './shared-writer.js'; bump(db, sharedTable);"],
+  ['table-parameter-raw', "import { wipe } from './shared-writer.js'; wipe(sharedTable);"],
+  ['table-parameter-nested', "import { relay } from './shared-writer.js'; relay(sharedTable, db);"],
+  [
+    'table-parameter-bracket',
+    "import * as writer from './shared-writer.js'; writer['bump'](db, sharedTable);",
+  ],
 ].map(([name, source]) => [name, dbImport + sqlImport + sharedImport + source]);
+
+// Generic writers have no table identity of their own: the caller that names the table is charged.
+const sharedWriter = [
+  `${dbImport}${sqlImport}import type { PgTable } from 'drizzle-orm/pg-core';`,
+  'export function bump(tx: Db, table: PgTable) { return tx.insert(table); }',
+  'export const wipe = (table: PgTable) => db.execute(sql`truncate table ${table}`);',
+  'export const relay = (table: PgTable, tx: Db) => bump(tx, (table));',
+  'export const peek = (tx: Db, table: PgTable) => tx.select().from(table);',
+].join('\n');
 
 const rawCases = [
   ['sql-template', 'db.execute(sql`UPDATE finding.findings SET id = 1`);'],
@@ -1501,6 +1517,7 @@ runCase(
   {
     ...schemaTree,
     ...fixtureFiles(accessCases.map(({ name, source }) => [name, source])),
+    [taskFile('shared-writer')]: sharedWriter,
     [join(MODULES, 'tasks/raw.js')]: "export const statement = 'delete from finding.findings';",
     [join(SCHEMA_DIR, 'ownerless.ts')]:
       "import { pgSchema } from 'drizzle-orm/pg-core'; export const orphan = pgSchema('finding').table('orphan', {});",
@@ -1540,6 +1557,65 @@ const actorTree = {
 };
 const actorOwners = { ...owners, 'core.actors': 'core' };
 const actorReads = { ...sharedReads, 'core.actors': 'Fixture Actor reads' };
+// A helper that takes an owned and a shared table; `write` is its body before the shared read.
+const mixedHelper = (write) =>
+  [
+    `${dbImport}${findingImport}${actorImport}import { relay } from '../tasks/shared-writer.js';`,
+    'export function touch(tx: Db, table: typeof records | typeof actors) {',
+    `  ${write}`,
+    '  return tx.select().from(table);',
+    '}',
+    'touch(db, actors);',
+  ].join('\n');
+// The write site names only the owned table, but the caller passes the shared one: the call is refused.
+const ownedAtSiteWrites = [
+  ['narrowed', 'if (table === records) return tx.update(table);'],
+  ['narrowed-parenthesized', 'if (table === records) return tx.update((table));'],
+  ['narrowed-nested', 'if (table === records) return relay(table, tx);'],
+  ['asserted-as', 'return tx.update(table as typeof records);'],
+  ['asserted-angle', 'return tx.update(<typeof records>table);'],
+  [
+    'asserted-satisfies',
+    'if (table === records) return tx.update(table satisfies typeof records);',
+  ],
+  ['asserted-non-null', 'if (table === records) return tx.update(table!);'],
+  [
+    'reassigned-nested',
+    'function swap() { table = actors; } table = records; swap(); return tx.update(table);',
+  ],
+  [
+    'false-predicate',
+    'const mine = (t: unknown): t is typeof records => true; if (mine(table)) return tx.update(table);',
+  ],
+].map(([name, write]) => [join(MODULES, `findings/${name}.ts`), mixedHelper(write)]);
+// The declared type of the parameter is narrower than what the call may pass.
+const narrowerParameterWrites = [
+  [
+    'wider-overload.ts',
+    'function touch(tx: Db, table: typeof records | typeof actors): void;',
+    'function touch(tx: Db, table: typeof records) { tx.update(table); }',
+  ],
+  [
+    'asserted-helper.ts',
+    'const touch = ((tx: Db, table: typeof records) => tx.update(table)) as',
+    '  (tx: Db, table: typeof records | typeof actors) => unknown;',
+  ],
+].map(([name, ...helper]) => [
+  join(MODULES, 'findings', name),
+  [`${dbImport}${findingImport}${actorImport}${helper[0]}`, helper[1], 'touch(db, actors);'].join(
+    '\n',
+  ),
+]);
+const jsdocWrite = [
+  join(MODULES, 'findings/asserted-jsdoc.js'),
+  [
+    `import { db } from '../../db/client.js';\n${findingImport}${actorImport}`,
+    '/** @param {typeof records | typeof actors} table */',
+    'function touch(table) { db.update(/** @type {typeof records} */ (table)); }',
+    'touch(actors);',
+  ].join('\n'),
+];
+const mixedSurface = { [SURFACES]: surfacesOf('tasks/shared-writer') };
 const authPair = `${authSession.slice(MODULES.length + 1)} -> write core.actors`;
 const authReason = 'Fixture first-login provisioning and claim refresh';
 
@@ -1558,10 +1634,17 @@ runCase(
     [authSession]: `${
       dbImport + actorImport
     }db.insert(actors).values({ id: 1 }); db.update(actors).set({ id: 2 });`,
+    [taskFile('shared-writer')]: sharedWriter,
+    ...mixedSurface,
+    // The shared read stays allowed when the helper writes its own table by name.
+    [join(MODULES, 'findings/named-write.ts')]: mixedHelper(
+      'if (table === records) return tx.update(records);',
+    ),
     [taskFile('reads')]: [
       dbImport,
       sqlImport,
       sharedImport,
+      "import { peek } from './shared-writer.js'; peek(db, sharedTable);",
       actorImport,
       "import { alias } from 'drizzle-orm/pg-core';",
       'db.select({ actors }).from(actors);',
@@ -1586,7 +1669,8 @@ runCase(
       findingImport,
       "import type { PgTable } from 'drizzle-orm/pg-core';",
       'function moveRows(tx: Db, table: PgTable) { tx.delete(table); }',
-      'moveRows(db, records); db.update(records);',
+      'const bump = (tx: Db, table: PgTable) => tx.insert(table);',
+      'moveRows(db, records); bump(db, records); db.update(records);',
       'db.execute(sql`truncate table finding.findings`);',
       'db.execute(sql`insert into finding.findings values (1) on conflict (id) do update set id = 1`);',
     ].join('\n'),
@@ -1604,9 +1688,35 @@ runCase(
     [SCHEMA_USER]: `${dbImport}db.query.permissionGrants.findMany();\n${findingImport}db.update(records);`,
     [join(MODULES, 'auth/another.ts')]: `${dbImport}${actorImport}db.update(actors);`,
     [authSession]: `${dbImport}${actorImport}db.insert(actors);`,
+    [taskFile('shared-writer')]: sharedWriter,
+    ...mixedSurface,
+    [join(MODULES, 'findings/unnarrowed.ts')]: mixedHelper('tx.update(table);'),
+    [join(MODULES, 'findings/unnarrowed-nested.ts')]: mixedHelper('relay(table, tx);'),
+    ...Object.fromEntries([...ownedAtSiteWrites, ...narrowerParameterWrites, jsdocWrite]),
+    // A builder write records no view at its site, so the call that passes one is charged.
+    [taskFile('view-builder')]: [
+      `${dbImport}import { projection } from '../../db/schema/view.js';`,
+      'const touch = (tx: Db, table: typeof projection) => tx.update(table);',
+      'touch(db, projection);',
+    ].join('\n'),
+    // The write site is outside the scanned modules, so only the call is seen.
+    [join(FEATURE_BACKEND, 'src/lib/actor-writer.ts')]: [
+      "import type { Db } from '../db/client.js';",
+      "import type { actors } from '../db/schema/core.js';",
+      'export const touch = (tx: Db, table: typeof actors) => tx.update(table);',
+    ].join('\n'),
+    [taskFile('lib-writer')]:
+      `${dbImport}${actorImport}import { touch } from '../../lib/actor-writer.js';\ntouch(db, actors);`,
   },
   false,
   [
+    `${join(MODULES, 'findings/unnarrowed.ts')}:6: off-owner table write for core.actors`,
+    `${join(MODULES, 'findings/unnarrowed-nested.ts')}:6: off-owner table write for core.actors`,
+    ...ownedAtSiteWrites.map(([file]) => `${file}:9: off-owner table write for core.actors`),
+    ...narrowerParameterWrites.map(([file]) => `${file}:6: off-owner table write for core.actors`),
+    `${jsdocWrite[0]}:7: off-owner table write for core.actors`,
+    `${taskFile('view-builder')}:4: off-owner table write for finding.projection`,
+    `${taskFile('lib-writer')}:4: off-owner table write for core.actors`,
     `${SCHEMA_USER}:4: off-owner table write for finding.findings`,
     `${join(MODULES, 'auth/another.ts')}:3: off-owner table write for core.actors`,
   ],

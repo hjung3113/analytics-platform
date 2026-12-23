@@ -17,7 +17,7 @@ export { UnlinkedLink };
 
 /**
  * Hosts feature screens. Without a feature API (mock preview) nothing from feature mounts and nothing is
- * requested. With one, the subtree renders only for the current (adapter, revision, user) generation and until a feature 401 retires it: a change
+ * requested. With one, the subtree renders only for the current (adapter, revision, user) generation and until its session is over: a change
  * unmounts the old subtree in that commit, clears the cache before the new one mounts, and remounts it (ADR-0071 decision 5).
  */
 const noLink = () => false;

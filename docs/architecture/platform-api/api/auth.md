@@ -60,6 +60,14 @@ SHA-256 hex digest, using the shared token hash function. Every cookie lookup
 Migration `0137_session_cookie_hash` deletes all old sessions; everyone must
 log in again once after the upgrade (owner decision, 2026-11-15).
 
+A cookie request to the feature API may name the Actor its screen belongs to in
+`X-AP-Session-Actor` (the `session.user.id` that bootstrap answered; #4342). When
+that is not the Actor of the cookie session, `requireSession` answers `401
+auth.session_invalid` before the handler runs. Without the header nothing is
+compared, and an API token call ignores it. The platform web app sends it with
+every feature JSON request. It narrows what a session may do and never grants
+anything: the Actor always comes from the cookie.
+
 `GET /me` requires a valid session and workspace membership; it returns the
 session Actor's identity, `workspace_id` and `platform_return_origins`:
 the origins configured in `PLATFORM_RETURN_ORIGINS` (FO ADR-0071), `[]` when

@@ -2,7 +2,7 @@ import { useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { useHostPlatform, useHostPlatformSelector } from '@ap/kernel/host';
 import type { PlatformAdapter } from '@ap/contracts';
 import { beginSessionDraftOwner, configureApiClient, createFeatureQueryClient, snapshotSessionDrafts } from '@ap/feature-screens/global-screens/core';
-import { featureApi } from '../feature-api';
+import { featureApi, type FeatureApi } from '../feature-api';
 
 /** One feature QueryClient for the whole app (ADR-0071 decision 5); cleared whenever the session generation changes. */
 export const featureQueryClient = createFeatureQueryClient();
@@ -22,7 +22,18 @@ const subscribeRetired = (listener: () => void): (() => void) => {
 };
 const readRetired = (): number | null => retiredEpoch;
 
-/** Retires the matching feature generation on adapter-confirmed loss or a feature 401. */
+/**
+ * Whether nothing may be sent any more; both transports ask at each send. The host's answer is the only one where it gives one: it changes with the
+ * confirmed end, before any teardown, and needs no mounted feature session (#4342). For a host without it the bridge ends the session itself, so its
+ * retired generation answers: the given identity's, or without one the mounted one's.
+ */
+export function isSessionOver(api: FeatureApi, identity?: SessionIdentity): boolean {
+  if (api.isSessionOver) return api.isSessionOver();
+  if (lastReady === null || retiredEpoch !== lastReady.epoch) return false;
+  return identity === undefined || sameIdentity(identity, [lastReady.adapter, lastReady.revision, lastReady.userId]);
+}
+
+/** Retires the matching feature generation once the host confirms the loss. A feature 401 only starts the host's check (#4342), unless the assembly has none. */
 export function retireFeatureSession(adapter: PlatformAdapter): void {
   const ready = lastReady;
   if (ready === null || ready.adapter !== adapter || retiredEpoch === ready.epoch) return;
@@ -31,6 +42,15 @@ export function retireFeatureSession(adapter: PlatformAdapter): void {
   retiredEpoch = ready.epoch;
   for (const listener of [...retiredListeners]) listener();
   featureQueryClient.clear();
+}
+
+/**
+ * The Actor id a request outside the configured client sends (`SESSION_ACTOR_HEADER`): the user of the identity it runs under, or without
+ * one the user of the mounted generation. Kernel's `user.id` is the server's Actor id: bootstrap answers `session.user.id` with it.
+ */
+export function sessionActorId(identity?: SessionIdentity): string | null {
+  const userId = identity === undefined ? lastReady?.userId : identity[2];
+  return typeof userId === 'string' ? userId : null;
 }
 
 /** The unauthorized handler of the generation configured last (`null` until a feature session mounted). Written only inside the layout effect. */
@@ -75,7 +95,7 @@ export type FeatureSession = { status: 'no-api' } | { status: 'pending' } | { st
 
 /**
  * The one gate for everything that reads feature: the page, the bell popover and the unread badges (ADR-0071 decision 5). `ready` only for
- * the current (adapter, revision, user) generation, after the cache was cleared for it; `retired` after any feature 401, for every
+ * the current (adapter, revision, user) generation, after the cache was cleared for it; `retired` once that session is over, for every
  * mounted instance at once. Without a feature API (mock preview) it is `no-api` and nothing is requested.
  */
 export function useFeatureSession(): FeatureSession {
@@ -116,9 +136,11 @@ function useFeatureSessionGeneration({ adapter, revision, userId, isCurrentGener
     active = { epoch, fire };
     configureApiClient({
       basePath: api.basePath,
+      actorId: userId,
       onUnauthorized: fire,
       // The host can publish a new generation before the bridge clears the shared cache.
       isSessionCurrent: () => lastReady === ready && retiredEpoch !== epoch && isCurrentGeneration(),
+      isSessionOver: () => isSessionOver(api),
       // Only the next ready generation supersedes, and then only reads are dropped: a late save still reaches its caller.
       isSuperseded: () => lastReady !== ready,
     });

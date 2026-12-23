@@ -43,7 +43,7 @@ Boots the assembled app (`apps/platform-web`, mock adapter) in a browser and che
 - Port taken: check the owner (`lsof -nP -iTCP:<port> -sTCP:LISTEN`, then `lsof -a -p <PID> -d cwd`), never kill another checkout's; pick another port.
 - CI sharding (#666):
   - To reproduce one shard run `pnpm e2e --shard=2/8`; never put `--` before the argument (Playwright reads it as a file filter).
-  - Re-measure the weights from a merged report when a spec grows or a new slow spec lands.
+  - Re-measure the weights with `--workers=1` when a spec grows or a new slow spec lands.
 - Storybook table CI: `pnpm --filter @ap/platform-e2e run e2e:storybook`; output in `playwright-report-storybook/`. PR triggers: `.github/scripts/select-e2e.mjs`.
 
 ## Start-kit browser check (#1702)

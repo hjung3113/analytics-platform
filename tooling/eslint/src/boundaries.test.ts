@@ -466,6 +466,16 @@ const rows: Row[] = [
   { file: 'apps/platform-web/src/dev/mock-assembly.tsx', code: `import { equipmentMock } from '@ap/menu-equipment/mock';`, rule: '' },
   { file: 'apps/platform-web/src/dev/mock-assembly.tsx', code: `import { DevTools } from './DevTools';`, rule: '' },
   { file: 'apps/platform-web/src/dev/DevTools.tsx', code: `import { x } from '@ap/mock-server';`, rule: '' },
+  // #4493: in the ability suite each entry is open only to the files that need it. A test menu gets none of them.
+  { file: 'apps/platform-web/src/dev/__tests__/abilities/truth.ts', code: `import { generateSyntheticDataset } from '@ap/server-conformance/datasets';`, rule: '' },
+  { file: 'apps/platform-web/src/dev/__tests__/abilities/menus/intervalStepsData.ts', code: `import { generateSyntheticDataset } from '@ap/server-conformance/datasets';`, rule: '' },
+  { file: 'apps/platform-web/src/dev/__tests__/abilities/test-support.tsx', code: `import { memoryStorage } from '@ap/kernel/testing';`, rule: '' },
+  { file: 'apps/platform-web/src/dev/__tests__/abilities/screen.ts', code: `import type { mockEchartsCanvas } from '@ap/components/testing/engines';`, rule: '' },
+  { file: 'apps/platform-web/src/dev/__tests__/abilities/abilities.ts', code: `import { generateSyntheticDataset } from '@ap/server-conformance/datasets';`, rule: 'no-restricted-imports' },
+  { file: 'apps/platform-web/src/dev/__tests__/abilities/menus/intervalSteps.tsx', code: `import { generateSyntheticDataset } from '@ap/server-conformance/datasets';`, rule: 'no-restricted-imports' },
+  { file: 'apps/platform-web/src/dev/__tests__/abilities/menus/intervalSteps.tsx', code: `import { memoryStorage } from '@ap/kernel/testing';`, rule: 'no-restricted-imports' },
+  { file: 'apps/platform-web/src/dev/__tests__/abilities/menus/intervalSteps.tsx', code: `await import('@ap/components/testing/engines');`, rule: 'ap/restricted-import-source' },
+  { file: 'apps/platform-web/src/dev/DevTools.tsx', code: `import { generateSyntheticDataset } from '@ap/server-conformance/datasets';`, rule: 'no-restricted-imports' },
   { file: 'apps/platform-web/src/__tests__/query/published-metrics.test.ts', code: `import { x } from '@ap/mock-server';`, rule: '' },
   // #1702h: the saved-view assembly test keeps the mock-server exemption plus the app test entries (kernel/host, kernel/testing), and nothing more.
   { file: 'apps/platform-web/src/__tests__/saved-view/saved-view-assembly.test.tsx', code: `import { createLocalSavedViewStore } from '@ap/mock-server';`, rule: '' },

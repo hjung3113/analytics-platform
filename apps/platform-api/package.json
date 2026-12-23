@@ -14,6 +14,8 @@
     "test:integration": "pnpm run build:schemas && bash ../../ops/platform-api/scripts/test-integration.sh",
     "jobs:inventory": "tsx src/cli/jobs-inventory.ts",
     "jobs:health": "tsx src/cli/jobs-health.ts",
+    "findings:task-links": "tsx src/cli/finding-task-links.ts",
+    "saved-views:compare": "tsx src/cli/saved-views-compare.ts",
     "test:watch": "vitest",
     "typecheck": "ap-tsc -p tsconfig.json --noEmit && ap-tsc -p tsconfig.platform-tests.json",
     "gen:bundled-templates": "node scripts/gen-bundled-templates.mjs",

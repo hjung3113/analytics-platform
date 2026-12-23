@@ -12,6 +12,7 @@ import { TransientOverlayScope } from '@ap/ui';
 import { InWorkspacePanelProvider, QueryPanelContentContext } from '../../workspace/panelContext';
 import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } from '../AnalysisChartFrame';
 import { assignNoteLevels } from '../annotationLayout';
+import { chartChunk } from '../engineChunk';
 import { useAnnotationEditor } from '../useAnnotationEditor';
 import type { EChartProps } from '../EChart';
 import { memoryStorage, noContext, settleQueries, testAdapter, testSession, testSpace , useToastsForTest } from '@ap/kernel/testing';
@@ -170,6 +171,20 @@ describe('AnalysisChartFrame follows the menu manifest features (06 §16, issue 
       expect(header.className).toContain('text-text-secondary');
       expect(header.className).not.toContain('text-text-muted');
     }
+  });
+
+  it('returns from the table to the chart (#4583)', async () => {
+    // The toolbar can appear before the chart's code has loaded.
+    await chartChunk.preload();
+    mount(fixture().adapter, off);
+    const toggle = await screen.findByRole('button', { name: '표로 보기' });
+    expect(screen.getByRole('img')).toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(await screen.findByRole('table')).toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(screen.getByRole('img')).toBeInTheDocument();
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
   });
 
   it('offers all three when the menu declares them', async () => {

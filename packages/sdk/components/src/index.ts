@@ -93,6 +93,7 @@ export { ManagementLayout, type ManagementLayoutProps } from './archetypes/Manag
 export { badgeCountText } from './workspace/PanelBadge';
 export { PanelWorkspace, type PanelWorkspaceLayout, type PanelWorkspacePanel, type PanelWorkspacePersistence, type PanelWorkspacePreset, type PanelWorkspaceProps, type PanelWorkspaceSelectionDrop, type PanelWorkspaceStorage, type WorkspacePanelSplit } from './workspace/PanelWorkspace';
 export { workspace } from './workspace/declaration/compile';
+export { DeclaredWorkspace, declaredWorkspace, type DeclaredWorkspaceProps } from './workspace/panels/DeclaredWorkspace';
 export { column, conditional, named, preset, split, tabs, type WorkspaceAddedRole, type WorkspaceConditionalRole, type WorkspaceMenuItem, type WorkspacePlacement, type WorkspaceRole, type WorkspaceTree } from './workspace/declaration/schema';
 export { useLinkedCopies, type LinkedCopiesConfig, type LinkedCopiesOptions, type LinkedCopyAddress, type LinkedCopyGraphSpec, type LinkedCopyState, type LinkedCopyTarget, type LinkedCopyTime } from './workspace/declaration/copies';
 export { PANEL_RECIPE_ITEM, panelRecipe, type PanelRecipe, type PanelRecipeCode, type PanelRecipeFeature, type PanelRecipeFeatureState, type PanelRecipeHost, type PanelRecipeInput, type PanelRecipeKey } from './panel-recipe/panelRecipe';

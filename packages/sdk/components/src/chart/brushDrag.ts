@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
 import type { ECharts } from 'echarts/core';
+import { engineClosing } from './engineClose';
 
 type BrushType = 'rect' | 'lineX' | 'lineY' | false;
 
@@ -23,9 +24,12 @@ type EnginePress = { handler?: { _downPoint?: unknown } };
 
 /**
  * Keeps the release of a cancelled press from selecting a mark. zrender makes a click of any release near the press it remembers, and lets another finger or
- * mouse button renew that press, so it is forgotten now and again before each event that could make the click, until a new press begins.
+ * mouse button renew that press, so it is forgotten now and again before each event that could make the click, until a new press begins or the
+ * engine closes.
  */
 function forgetPress(chart: ECharts, view: Window) {
+  const closing = engineClosing(chart);
+  if (closing.aborted) return;
   const forget = () => {
     const handler = chart.isDisposed?.() ? undefined : (chart.getZr?.() as unknown as EnginePress | undefined)?.handler;
     if (handler) handler._downPoint = null;
@@ -33,6 +37,7 @@ function forgetPress(chart: ECharts, view: Window) {
   forget();
   const listener = new AbortController();
   const on = { capture: true, signal: listener.signal };
+  closing.addEventListener('abort', () => { listener.abort(); }, { signal: listener.signal });
   // A further finger is not primary. A mouse whose other button is down sends no pointerdown for the primary one, only the mousedown.
   view.addEventListener('pointerdown', event => { if (event.isPrimary && event.button === 0) listener.abort(); }, on);
   view.addEventListener('mousedown', event => { if (event.button === 0) listener.abort(); }, on);
@@ -92,7 +97,7 @@ export function useBrushDrag(chart: RefObject<ECharts | null>, setup: BrushSetup
   const cancelled = useRef<Event | null>(null);
   const [drag] = useState(() => {
     /** Whether the engine still has the controller that took the press. */
-    const intact = ({ chart: instance, model }: Gesture) => !instance.isDisposed?.() && brushModel(instance) === model;
+    const intact = ({ chart: instance, model }: Gesture) => !instance.isDisposed?.() && !engineClosing(instance).aborted && brushModel(instance) === model;
     /** Ends the gesture here. */
     const leave = () => {
       gesture.current?.stop();
@@ -143,6 +148,8 @@ export function useBrushDrag(chart: RefObject<ECharts | null>, setup: BrushSetup
         gesture.current = held;
         // The engine ends its drag on this same event.
         zr?.on?.('mouseup', leave);
+        // An engine that closes takes its drag with it, also when the chart around it stays.
+        engineClosing(instance).addEventListener('abort', drop, { signal: listener.signal });
         const isOwn = ownInput(nativeEvent, dom);
         for (const type of INPUT) view.addEventListener(type, event => {
           if (held.state !== 'held' || !isOwn(event)) return;

@@ -37,6 +37,7 @@ import {
   createPgBossNotificationDispatcher,
 } from '../modules/notifications/index.js';
 import { revokePermissionGrant } from '../modules/permissions/revoke-command.js';
+import { reportedByQuery } from './pool.js';
 
 export type SettableRole = 'admin' | 'user';
 
@@ -262,7 +263,7 @@ async function main(): Promise<number> {
     console.error('set-actor-role failed: DATABASE_URL_MIGRATE and WORKSPACE_ID are required');
     return 1;
   }
-  const handle = createDb(url);
+  const handle = createDb(url, { onPoolError: reportedByQuery });
   try {
     const args = parseArgs(process.argv.slice(2));
     // Enqueue only (no start): the notification job rides the demotion transaction and the

@@ -5,10 +5,11 @@ import { testAdapter, testMenu, testSession, testSpace } from '@ap/kernel/testin
 import * as echarts from 'echarts/core';
 import { SVGRenderer } from 'echarts/renderers';
 import { House } from 'lucide-react';
-import { afterEach, assert, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, assert, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
 import { AnalysisChart, type ChartSpec } from '../AnalysisChart';
 import { AnalysisChartFrame, type ChartSeries } from '../AnalysisChartFrame';
+import { chartChunk } from '../engineChunk';
 
 // ECharts and its BrushController stay real. jsdom needs a renderer without a canvas context.
 vi.mock('echarts/core', async importOriginal => {
@@ -31,6 +32,8 @@ function loseCapture(pointerId: number) {
 }
 
 const initialEnv = { ...echarts.env };
+// Otherwise the first wait for a chart also pays for the import of its code.
+beforeAll(() => chartChunk.preload());
 beforeEach(() => {
   vi.stubGlobal('PointerEvent', class extends MouseEvent { pointerId: number; pointerType: string; isPrimary: boolean; constructor(type: string, init: PointerEventInit = {}) { super(type, init); this.pointerId = init.pointerId ?? 0; this.pointerType = init.pointerType ?? ''; this.isPrimary = init.isPrimary ?? true; } });
   engineHears('mouse');
@@ -488,4 +491,84 @@ it('keeps the range editor through the release and click of a cancelled drag, th
     settle();
     expect(screen.queryByRole('dialog')).toBeNull();
   } finally { window.removeEventListener('dismissableLayer.pointerDownOutside', outsidePresses, true); }
+});
+
+/** What is still listening on the window and the document of all that was added since. Told by the calls and their abort signals. */
+function watchListeners() {
+  type Entry = { target: EventTarget; type: string; listener: unknown; capture: boolean; signal?: AbortSignal };
+  let entries: Entry[] = [];
+  const captures = (options: unknown) => typeof options === 'object' ? !!(options as AddEventListenerOptions | null)?.capture : !!options;
+  const spies = [window, document].flatMap(target => {
+    const { addEventListener: add, removeEventListener: remove } = target;
+    return [
+      vi.spyOn(target, 'addEventListener').mockImplementation(((type: string, listener: EventListener, options?: AddEventListenerOptions | boolean) => {
+        entries.push({ target, type, listener, capture: captures(options), signal: typeof options === 'object' ? options.signal : undefined });
+        add.call(target, type, listener, options);
+      }) as never),
+      vi.spyOn(target, 'removeEventListener').mockImplementation(((type: string, listener: EventListener, options?: EventListenerOptions | boolean) => {
+        entries = entries.filter(entry => entry.target !== target || entry.type !== type || entry.listener !== listener || entry.capture !== captures(options));
+        remove.call(target, type, listener, options);
+      }) as never),
+    ];
+  });
+  return {
+    left: () => entries.filter(entry => !entry.signal?.aborted).map(entry => entry.type),
+    stop: () => { for (const spy of spies) spy.mockRestore(); },
+  };
+}
+/** The chart frame stays and its engine goes, as when a filter leaves no data. */
+const emptied = <AnalysisChartFrame chartId="c" title="Chart" unit="s" xType="category" allEmptyLabel="No values" series={[{ ...series[0]!, points: ROWS.map(x => [x, null] as [string, null]) }]} />;
+
+it.each([
+  { name: 'the page closes after a cancelled drag', cancelled: true, close: () => { cleanup(); } },
+  { name: 'the page closes during a drag', cancelled: false, close: () => { cleanup(); } },
+  { name: 'only the engine closes after a cancelled drag', cancelled: true, close: ({ rerender }: Mounted) => { rerender(emptied); } },
+  { name: 'only the engine closes during a drag', cancelled: false, close: ({ rerender }: Mounted) => { rerender(emptied); } },
+  { name: 'a consumer closes the engine after a cancelled drag', cancelled: true, close: ({ chart }: Mounted) => { act(() => { chart.dispose(); }); } },
+  { name: 'a consumer closes the engine during a drag', cancelled: false, close: ({ chart }: Mounted) => { act(() => { chart.dispose(); }); } },
+].flatMap(row => INPUTS.map(input => ({ ...row, input }))))('leaves no listener of the chart behind when $name, with $input events (#4573)', async ({ cancelled, close, input }) => {
+  engineHears(input);
+  // What a page adds once for all its charts.
+  await mount(vertical);
+  cleanup();
+  const listeners = watchListeners();
+  try {
+    // What the page that stays keeps for itself, without a drag. A page that closes keeps nothing.
+    close(await mount(vertical));
+    const own = listeners.left().sort();
+    if (!screen.queryByLabelText('elsewhere')) expect(own).toEqual([]);
+    cleanup();
+    expect(listeners.left()).toEqual([]);
+
+    const chart = await mount(vertical);
+    chart.at('mousedown', 0.2, 0.5); chart.at('mousemove', 0.4, 0.5);
+    if (cancelled) {
+      chart.escape();
+      expect(listeners.left(), 'the cancelled press waits for the next one').toEqual(expect.arrayContaining(['touchend', 'contextmenu']));
+    }
+    const applied = vi.spyOn(chart.chart, 'setOption');
+    close(chart);
+    expect(chart.chart.isDisposed()).toBe(true);
+    expect(applied, 'a closing engine takes no option').not.toHaveBeenCalled();
+    expect(listeners.left().sort()).toEqual(own);
+  } finally {
+    listeners.stop();
+  }
+});
+
+it('drags again on the engine that follows a closed one (#4573)', async () => {
+  const chart = await mount(vertical);
+  chart.at('mousedown', 0.2, 0.5); chart.at('mousemove', 0.4, 0.5); chart.escape();
+  chart.rerender(emptied);
+  chart.rerender(vertical);
+  const image = await screen.findByRole('img', { name: /^Chart/ });
+  await waitFor(() => { expect(echarts.getInstanceByDom(image)?.getOption()?.series).toBeDefined(); });
+  const input = (type: string, x: number) => act(() => {
+    const init = { bubbles: true, cancelable: true, button: 0, buttons: type === 'up' ? 0 : 1, clientX: 420 * x, clientY: 130, pointerId: 1, pointerType: 'mouse' };
+    const target = image.querySelector('svg')!;
+    target.dispatchEvent(new PointerEvent(`pointer${type}`, init));
+    target.dispatchEvent(new MouseEvent(`mouse${type}`, init));
+  });
+  input('down', 0.7); input('move', 0.9); input('up', 0.9);
+  expect(summary()).toContain('선택 구간: C – D');
 });

@@ -37,7 +37,12 @@ type CallOptions = {
 
 type Fail = { code: string; correlationId: string };
 
+/** Every adapter and store call leaves here. Once the session is over nothing is sent; the call ends like one the server refused. */
 async function send(context: CallContext, request: Omit<SendRequest, 'timeoutMs'>, options: CallOptions): Promise<Raw> {
+  if (context.store.generation() === null) {
+    const correlationId = options.correlationId ?? newRequestId();
+    return options.signal?.aborted ? { kind: 'aborted' } : { kind: 'response', status: 401, ok: false, text: '', correlationId };
+  }
   const headers = { ...(options.csrf ? { 'X-CSRF-Token': context.store.csrfToken() } : {}), ...options.headers };
   const raw = await context.transport.send({
     ...request,

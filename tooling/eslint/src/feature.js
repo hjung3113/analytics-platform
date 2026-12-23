@@ -12,7 +12,7 @@ import unicorn from 'eslint-plugin-unicorn';
 const SOURCE_FILES = ['**/*.{ts,tsx,js,mjs}'];
 
 // Build output and caches only; authored files, tests and config files are all linted.
-const GENERATED = { ignores: ['**/dist/**', '**/coverage/**', '**/.drizzle-schema/**', '**/.vite/**', '**/.turbo/**'] };
+const GENERATED = { ignores: ['**/dist/**', '**/build/**', '**/coverage/**', '**/.drizzle-schema/**', '**/.vite/**', '**/.turbo/**'] };
 
 // react and jsx-a11y declare ESLint peers up to 9; the compat adapter runs their rules under ESLint 10 (tooling test pins this).
 const reactPlugin = fixupPluginRules(react);

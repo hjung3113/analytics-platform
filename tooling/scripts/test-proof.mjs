@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
+import { setImmediate as turn, setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, stripVTControlCharacters } from 'node:util';
 
@@ -301,31 +302,54 @@ function print(result) {
   if (result.proof) console.log(result.proof);
 }
 
+// Signals reach their handler only when the event loop polls: the first turn may come before the poll, the second is after it.
+const deliverSignals = async () => { await turn(); await turn(); };
+
+const stopBoundMs = 10_000;
+
 async function main() {
   const result = { steps: [] };
   let scratch;
-  let child;
   let keep;
   let interrupted;
-  const stop = (signal) => {
-    interrupted ??= signal;
-    if (child?.pid) {
-      try { process.kill(-child.pid, 'SIGKILL'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+  let group; // of the running command, until it closes or the group is seen gone
+  let lastError;
+  let endCommand;
+  const signalGroup = (signal) => {
+    try { process.kill(-group, signal); } catch (error) { if (error.code === 'ESRCH') group = undefined; else lastError = error; }
+  };
+  // Gone means ESRCH and nothing else: a member may still write files, and macOS answers EPERM for unreaped ones.
+  // A process that was starved past the bound still probes once more before it gives up.
+  const groupEnd = async () => {
+    const end = performance.now() + stopBoundMs;
+    for (let late = false; group && !late;) {
+      late = performance.now() > end;
+      await delay(5);
+      if (group) signalGroup(0);
     }
   };
-  const interrupt = () => stop('SIGINT');
-  const terminate = () => stop('SIGTERM');
-  process.on('SIGINT', interrupt);
-  process.on('SIGTERM', terminate);
+  const stop = (signal) => {
+    interrupted ??= signal;
+    if (group) signalGroup('SIGKILL');
+    endCommand?.();
+    endCommand = undefined;
+  };
+  // Never removed: without a handler, a later signal ends the process before it cleans up or prints.
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
   const command = (program, args, { cwd, env, stdout = 'ignore', allowFailure } = {}) => new Promise((accept, reject) => {
     if (interrupted) { reject(new Error('시험을 중단했습니다.')); return; }
-    child = spawn(program, args, { cwd, env, detached: true, stdio: ['ignore', stdout, 'pipe'] });
+    const child = spawn(program, args, { cwd, env, detached: true, stdio: ['ignore', stdout, 'pipe'] });
+    group = child.pid;
+    // An interrupted command does not wait for close: a detached helper can hold stderr open.
+    endCommand = async () => { await groupEnd(); reject(new Error('시험을 중단했습니다.')); };
     let stderr = '';
     child.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-8000); });
     child.once('error', reject);
     child.once('close', (code, signal) => {
-      child = undefined;
-      if (interrupted || signal || (code !== 0 && !allowFailure)) reject(new Error(`실행 실패: ${program}\n${stderr.trim()}`));
+      if (interrupted) return;
+      group = endCommand = undefined;
+      if (signal || (code !== 0 && !allowFailure)) reject(new Error(`실행 실패: ${program}\n${stderr.trim()}`));
       else accept({ code, stderr: stderr.trim() });
     });
   });
@@ -346,22 +370,26 @@ async function main() {
   } catch (error) {
     result.exit = 2;
     result.error = error.message;
-  } finally {
-    if (interrupted) {
-      result.exit = interrupted === 'SIGINT' ? 130 : 143;
-      result.error = '시험을 중단했습니다.';
-      delete result.proof;
-    }
-    if (scratch) {
-      if (keep && !interrupted) result.tree = scratch;
-      else rmSync(scratch, { recursive: true, force: true });
-    }
-    process.off('SIGINT', interrupt);
-    process.off('SIGTERM', terminate);
   }
-  process.exitCode = result.exit;
+  await deliverSignals();
+  let problem;
+  if (scratch && (group || (keep && !interrupted))) result.tree = scratch;
+  else if (scratch) {
+    try { rmSync(scratch, { recursive: true, force: true }); } catch (error) {
+      result.tree = scratch;
+      result.exit = 2;
+      problem = `임시 폴더를 지우지 못했습니다: ${error.message}`;
+    }
+    await deliverSignals();
+  }
+  if (group) problem = `시험 프로세스가 끝났는지 확인하지 못했습니다 (PID ${group}): ${lastError?.message ?? '오류 없이 계속 응답합니다'}`;
+  if (interrupted) Object.assign(result, { exit: interrupted === 'SIGINT' ? 130 : 143, error: '시험을 중단했습니다.', proof: undefined });
+  if (problem) result.error = [result.error, problem].filter(Boolean).join('\n');
   if (process.argv.includes('--json')) console.log(JSON.stringify(result));
   else print(result);
+  await new Promise((done) => { process.stdout.write('', done); });
+  // A natural end restores the default signal action while Node shuts down; an explicit exit does not.
+  process.exit(result.exit);
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) await main();

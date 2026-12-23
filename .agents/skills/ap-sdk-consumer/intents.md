@@ -15,6 +15,7 @@ Hand-written. Public names are checked against `tooling/sdk/api/*.api.txt` on ev
 | 관리 화면 배치 | `@ap/components#ManagementLayout` | [§12.3](../../../docs/contract/layout/12-03-management.md#123-management) | |
 | 패널 여러 개, 분할, 도킹, 패널 재배치, split | `@ap/components#PanelWorkspace` | [§12.8](../../../docs/contract/layout/12-08-panelworkspace.md#128-panelworkspace-decided-adr-0067-결정-391822) | For dense analysis menus with several panels |
 | 작업 영역 선언, 패널 역할과 배치 트리, 조건부 패널, 모드별 배치, workspace declaration | `@ap/components#workspace`, `@ap/components#tabs`, `@ap/components#split`, `@ap/components#column`, `@ap/components#preset`, `@ap/components#named`, `@ap/components#conditional` | [§12.8](../../../docs/contract/layout/12-08-declaration.md#128-panelworkspace--작업-영역-선언-api-4493) | Declare a `PanelWorkspace` with this instead of writing its `panels` and `presets` by hand |
+| 작업 영역 보기 옵션, 패널 만든 방법 설명, 콜백 없는 옵션 선언, panel explanation | `@ap/components#DeclaredWorkspace`, `@ap/components#declaredWorkspace` | [§12.8](../../../docs/contract/layout/12-08-declaration.md#옵션과-설명-선언-declaredworkspace) | Declare `options` and `explain`; the workspace keeps their state |
 | 드릴다운, 단계별로 내려가기 | `@ap/components#DrillLayout`, `@ap/kernel#useDrill` | [§12.7](../../../docs/contract/layout/12-07-drilldown-layout.md#127-드릴다운-레이아웃-decided-adr-0025) | The menu declares the steps |
 | 페이지 조건, 페이지 필터, 조건 입력, 적용된 필터, filter | `@ap/components#PageFilterBar`, `@ap/ui#ActiveFilterBar` | [Platform Component](../../../docs/contract/components/13-10-01-fileattachbutton.md#platform-component) | The page owns draft values and apply |
 | 상세 패널, 서랍, drawer | `@ap/components#DetailDrawer` | [DetailDrawer](../../../docs/contract/components/13-14-detaildrawer.md#detaildrawer--docked-shell-slot-decided-adr-0013) | URL-controlled, rendered in the shell slot |
@@ -27,5 +28,6 @@ Hand-written. Public names are checked against `tooling/sdk/api/*.api.txt` on ev
 | 세션, 권한에 따른 표시 | `@ap/kernel#usePlatform` | [§17](../../../docs/contract/kernel/17-permission-aware-ux.md#17-permission-aware-ux-contract) | Display only. The server decides |
 | 다른 메뉴로 이동, 링크 | `@ap/kernel#PlatformLink` | [§22](../../../docs/contract/cross-menu-links.md#22-cross-menu-context-link) | Never build a URL by hand |
 | 저장된 뷰 | `@ap/components#ViewSelector`, `@ap/kernel#useSavedViewSupport` | [§21](../../../docs/contract/kernel/21-00-saved-view-contract.md#21-saved-view-contract) | |
+| 사용자가 저장된 뷰를 연 때 알기, saved view opened | `@ap/kernel#useSavedViewOpened` | [§21.1](../../../docs/contract/kernel/21-01-save-unit.md) | It hears only; it saves nothing |
 | 상태 배지 | `@ap/ui#StatusBadge` | [Status & Badges](../../../DESIGN.md#status--badges) | Do not invent per-screen colors |
 | 버튼, 입력, 선택, 대화상자, 탭 | `@ap/ui#Button`, `@ap/ui#Input`, `@ap/ui#Select`, `@ap/ui#Dialog`, `@ap/ui#Tabs` | [UI Primitive](../../../docs/contract/components/13-08-ui-primitive.md#ui-primitive) | |

@@ -225,10 +225,13 @@ test('real Vitest proves the regression against the temporary @ap source and imp
 });
 
 test('faults that survive or break syntax fail, a changed mock fails, and SIGTERM cleans up', async (t) => {
-  const { put, run, spec, mutation } = fixture(t);
+  const { put, run, spec, mutation, temporary } = fixture(t);
+  // Processes that a forced order leaves running write their PIDs here, outside the folder under test.
+  const owned = join(temporary, '../owned.json');
   put('node_modules/vitest/package.json', '{"type":"module","exports":{"./node":"./node.js"}}');
   put('node_modules/vitest/node.js', `
-    import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+    import { spawn } from 'node:child_process';
+    import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
     import { dirname, resolve } from 'node:path';
     ${fakeVitestConfig}
     export async function startVitest(_, __, options) {
@@ -236,6 +239,18 @@ test('faults that survive or break syntax fail, a changed mock fails, and SIGTER
       if (body.includes('no result')) return;
       init(options);
       if (existsSync('wait')) {
+        const note = readFileSync('wait', 'utf8');
+        const pids = note === 'runner' ? [process.pid, process.ppid] : [];
+        if (note === 'helper') {
+          // Lives until the test ends it by PID, or ends itself if this runner dies before publishing the PID; the two minutes only bound a run that wrongly waits for it.
+          const source = "setTimeout(process.exit, 120_000, 0); process.on('disconnect', () => { if (!require('node:fs').existsSync(process.argv[1])) process.exit(); })";
+          const helper = spawn(process.execPath, ['-e', source, ${JSON.stringify(owned)}], { detached: true, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
+          pids.push(helper.pid);
+        }
+        if (pids.length) {
+          writeFileSync(${JSON.stringify(owned)} + '.new', JSON.stringify(pids));
+          renameSync(${JSON.stringify(owned)} + '.new', ${JSON.stringify(owned)});
+        }
         writeFileSync(resolve(dirname(process.cwd()), 'runner-ready'), '');
         await new Promise(resolve => setTimeout(resolve, 30_000));
       }
@@ -261,9 +276,103 @@ test('faults that survive or break syntax fail, a changed mock fails, and SIGTER
   const mocked = await run(spec);
   assert.equal(mocked.status, 1, mocked.stdout || mocked.stderr);
   assert.equal(mocked.output.steps.find(({ check }) => check === 'real').rows[0].status, 'mocked');
+  // Each preload forces one order that a signal stream reaches only by chance.
+  const interruptedBy = async (source, signal, flags = signal ? ['--keep'] : [], check = () => {}) => {
+    put('force.mjs', `import fs from 'node:fs';
+      import { syncBuiltinESMExports } from 'node:module';
+      const kill = process.kill.bind(process);
+      const refuse = () => { throw Object.assign(Error('kill EPERM'), { code: 'EPERM' }); };
+      const owned = ${JSON.stringify(owned)};
+      const beforeRemoval = (action) => {
+        const { rmSync } = fs;
+        fs.rmSync = (path, options) => { if (/test-proof-\\w+$/.test(path)) action(); rmSync(path, options); };
+        syncBuiltinESMExports();
+      };
+      ${source}`);
+    rmSync(owned, { force: true });
+    try {
+      const result = await run(spec, flags, signal, { NODE_OPTIONS: '--import ./force.mjs' });
+      assert.equal(result.status, 143, result.stdout || result.stderr);
+      assert.equal(result.output.exit, 143);
+      check(result.output);
+      return result.output;
+    } finally {
+      if (existsSync(owned)) {
+        const [pid] = JSON.parse(readFileSync(owned, 'utf8'));
+        try { process.kill(pid, 'SIGKILL'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+      }
+    }
+  };
+  // A signal during the removal, one during the print, and one when Node ends naturally. `beforeExit` never fires for
+  // process.exit; it stands for the measured window in which a natural end has already restored the default action.
+  await interruptedBy(`beforeRemoval(() => kill(process.pid, 'SIGTERM'));
+    const { log } = console;
+    console.log = (text) => {
+      kill(process.pid, 'SIGTERM');
+      log(JSON.stringify({ ...JSON.parse(text), signalled: true }));
+    };
+    process.on('beforeExit', () => {
+      process.removeAllListeners('SIGTERM');
+      kill(process.pid, 'SIGTERM');
+    });`, undefined, [], ({ signalled }) => assert.equal(signalled, true));
+  // During the last synchronous work, when the folder would be kept.
+  await interruptedBy(`const { writeFileSync } = fs;
+    let writes = 0;
+    fs.writeFileSync = (path, ...rest) => {
+      writeFileSync(path, ...rest);
+      if (String(path).endsWith('value.js') && ++writes === 2) kill(process.pid, 'SIGTERM');
+    };
+    syncBuiltinESMExports();`, undefined, ['--keep'], () => assert.deepEqual(readdirSync(temporary), []));
   put('wait', '');
   const stopped = await run(spec, ['--keep'], 'SIGTERM');
   assert.equal(stopped.status, 143, stopped.stdout || stopped.stderr);
+  // The group outlives its leader: it answers, then refuses while the clock passes the bound, then is gone for good.
+  await interruptedBy(`let now = 0;
+    let gone = false;
+    performance.now = () => now;
+    const answers = [() => {}, () => { now = 1e9; refuse(); }];
+    process.kill = (pid, signal) => {
+      process.kill = (_, again) => {
+        if (gone) process.exit(99);
+        if (again !== 0) return;
+        const answer = answers.shift();
+        if (answer) { answer(); return; }
+        gone = true;
+        throw Object.assign(Error('kill ESRCH'), { code: 'ESRCH' });
+      };
+      kill(pid, signal);
+    };
+    beforeRemoval(() => {
+      if (!gone) throw Error('ENOTEMPTY');
+      process.emit('SIGTERM');
+    });`, 'SIGTERM');
+  // macOS refuses to signal a group that has exited but is not reaped yet. A detached helper then keeps stderr open
+  // after the group is gone: the run ends first and claims nothing about a PID.
+  put('wait', 'helper');
+  await interruptedBy(`let refusals = 2;
+    process.kill = (pid, signal) => {
+      process.kill = (...args) => { if (refusals-- > 0) refuse(); return kill(...args); };
+      kill(pid, signal);
+      process.emit('SIGTERM');
+    };`, 'SIGTERM', ['--keep'], ({ error }) => {
+    const [helper] = JSON.parse(readFileSync(owned, 'utf8'));
+    assert.doesNotThrow(() => process.kill(helper, 0), 'the run must not wait for the helper');
+    assert.doesNotMatch(error, /PID/);
+  });
+  // An end that cannot be confirmed is named, and the folder stays. The clock passes the bound at once.
+  put('wait', 'runner');
+  await interruptedBy(`let now = 0;
+    performance.now = () => now += 1e6;
+    process.kill = refuse;
+    const ready = setInterval(() => {
+      if (!fs.existsSync(owned)) return;
+      clearInterval(ready);
+      kill(process.pid, 'SIGTERM');
+    }, 5);`, undefined, ['--keep'], ({ error, tree }) => {
+    const [, pid] = error.match(/확인하지 못했습니다 \(PID (\d+)\): kill EPERM/) ?? assert.fail(error);
+    assert.ok(JSON.parse(readFileSync(owned, 'utf8')).includes(Number(pid)), error);
+    assert.deepEqual(readdirSync(temporary).map((dir) => join(realpathSync(temporary), dir)), [tree]);
+  });
 });
 
 test('rejects invalid specs, lockfile mismatches and database tests before Vitest starts', async (t) => {

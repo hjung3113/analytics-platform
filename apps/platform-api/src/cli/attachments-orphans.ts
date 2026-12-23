@@ -16,10 +16,11 @@
 import { createHash } from 'node:crypto';
 
 import { ListObjectsV2Command, type S3Client } from '@aws-sdk/client-s3';
-import pg from 'pg';
+import type pg from 'pg';
 
 import { parseStorageEnv } from '../lib/storage/factory.js';
 import { S3CompatStorageBackend } from '../lib/storage/s3-compat.js';
+import { createCliPool } from './pool.js';
 
 export const DEFAULT_MIN_AGE_HOURS = 24;
 /** Floor for --min-age-hours: an object younger than this may belong to an upload that has not committed yet. */
@@ -221,7 +222,7 @@ async function main(): Promise<void> {
   if (!url) throw new UsageError('DATABASE_URL is required.');
   const cfg = parseStorageEnv(process.env);
   const backend = new S3CompatStorageBackend(cfg);
-  const pool = new pg.Pool({ connectionString: url, max: 1 });
+  const pool = createCliPool({ connectionString: url, max: 1 });
   try {
     const summary = await findOrphans(pool, s3OrphanStorage(backend.client, backend.bucket, backend), options);
     console.info(JSON.stringify(summary, null, 2));

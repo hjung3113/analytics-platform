@@ -1,6 +1,7 @@
 import type { Text } from '@ap/contracts';
 import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
+import type { PanelOptionValues } from '../PanelOptions';
 import type { PanelWorkspacePanel } from '../PanelWorkspace';
 
 export type WorkspaceMode = 'fit' | 'stack';
@@ -25,9 +26,12 @@ export type WorkspacePlacement =
   | { readonly below: number }
   | { readonly before: string; readonly share: number };
 
-export type WorkspaceRole = RolePassThrough & {
+/** A role body that reads the declared option values (`DeclaredWorkspace`). A plain `workspace()` role takes none. */
+export type OptionsRender = (options: PanelOptionValues) => ReactNode;
+
+export type WorkspaceRole<F extends OptionsRender = () => ReactNode> = RolePassThrough & {
   title: Text;
-  render: () => ReactNode;
+  render: F;
   icon?: LucideIcon;
   minWidth?: number;
   minHeight?: number;
@@ -46,15 +50,15 @@ export type WorkspaceRole = RolePassThrough & {
   menuItems?: () => readonly WorkspaceMenuItem[];
 };
 
-export type WorkspaceConditionalRole = WorkspaceRole & {
+export type WorkspaceConditionalRole<F extends OptionsRender = () => ReactNode> = WorkspaceRole<F> & {
   readonly conditional: true;
   readonly enabled: boolean;
 };
 
 /** A panel whose id comes from data, such as one the user added. `'*'` in a tree stands for these. */
-export type WorkspaceAddedRole = WorkspaceRole & { readonly id: string };
+export type WorkspaceAddedRole<F extends OptionsRender = () => ReactNode> = WorkspaceRole<F> & { readonly id: string };
 
-export type WorkspaceRoleEntry = WorkspaceRole | WorkspaceConditionalRole;
+export type WorkspaceRoleEntry<F extends OptionsRender = () => ReactNode> = WorkspaceRole<F> | WorkspaceConditionalRole<F>;
 
 export type WorkspacePart<K extends string = string> = readonly [weight: number, tree: WorkspaceTree<K>];
 
@@ -93,7 +97,7 @@ export type WorkspaceCompactDeclaration<K extends string = string> = {
   readonly layout?: WorkspaceTree<K>;
 };
 
-export function conditional(role: WorkspaceRole, enabled = true): WorkspaceConditionalRole {
+export function conditional<F extends OptionsRender>(role: WorkspaceRole<F>, enabled = true): WorkspaceConditionalRole<F> {
   return { ...role, conditional: true, enabled };
 }
 

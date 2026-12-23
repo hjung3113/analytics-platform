@@ -16,9 +16,10 @@ import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import { CHART_HEIGHTS, CHART_MARKS, CHART_THEME_AXIS_KEYS, chartAxisTextStyle, chartEChartsTheme, chartMarkFontSize } from './chartMarks';
 import { heatmapCellRadius, heatmapSymbol, heatmapSymbolSize } from './analysisChartGeometry';
 import { createHeatmapColumnAxis } from './heatmapColumnAxis';
-import { HeatmapColumnAxisContext, HeatmapGridContext, heatmapColumnAxisHostByDom, heatmapGridByDom, heatmapHoverByDom, heatmapSizeByGrid } from './heatmapGridContext';
+import { HeatmapColumnAxisContext, HeatmapGridContext, chartGridRect, heatmapColumnAxisHostByDom, heatmapGridByDom, heatmapHoverByDom, heatmapPlotWidthByGrid, heatmapSizeByGrid } from './heatmapGridContext';
 import { useChartFontGeneration } from './chartTextMeasure';
 import { keepsMarks, setOptionMode } from './optionMerge';
+import { createEngine } from './engineClose';
 import { gatePaint, redrawText, refreshReducedPaint, repaintText } from './chartMotion';
 import { onFirstHover, splitHover } from './hoverLayer';
 import { observe, observing } from '../observation';
@@ -459,7 +460,8 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   // The root text family names the font generation (`chartFontFamily`, read at each option application). Subscribing counts a web
   // font that arrived before this chart's first draw, so that draw measures text in the arrived font (#3658). A drawn chart measures
   // with a later arrival at its next option application: applying the option on the arrival alone moved a running Brush (#3672).
-  // Until then it paints the text where it stands in the arrived font (#4442).
+  // Until then it paints the text where it stands in the arrived font (#4442). A chart with fitted time labels brings a new option for the
+  // arrival, applied like any other (#4577).
   const fontGeneration = useChartFontGeneration({ enabled: true });
   useEffect(() => { if (ready.current) lateText.current = true; }, [fontGeneration]);
   /** Set by the mount effect: releases everything a chart that failed its first draw still holds (observer, engine, zrender handler). */
@@ -501,6 +503,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       const current = heatmapGridByDom.get(element);
       if (current?.spec !== heatmapGrid) {
         heatmapGridByDom.set(element, { spec: heatmapGrid, measured: false });
+        heatmapPlotWidthByGrid.set(heatmapGrid, () => chartGridRect(instance)?.width);
       }
     } else {
       heatmapGridByDom.delete(element);
@@ -518,10 +521,11 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       if (host && visible && axisViewport !== null) pendingLayout.current = () => columnAxis.current?.layout(instance, host, resolved);
     };
     // The pinned axis comes first: the main engine's render events follow its paint.
-    const takeLateText = (paintText: (chart: ECharts) => void) => {
+    const takeLateText = (paintText: (chart: ECharts) => void, { newOption = false } = {}) => {
       if (!lateText.current || !visible) return;
       lateText.current = false;
-      columnAxis.current?.repaintText();
+      // A new option names the arrived font, so the pinned axis paints it in its own layout. A repaint before that would show the old labels.
+      if (!newOption) columnAxis.current?.repaintText();
       paintText(instance);
     };
     let changed = false;
@@ -563,7 +567,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
           // after the main painter succeeds and before ZRender sends that event.
           reportLayout(next);
           // Ahead of the option, so one paint covers both.
-          takeLateText(redrawText);
+          takeLateText(redrawText, { newOption: true });
           // Ahead of the engine call, whose own events can already ask for a `restore`.
           applied.current = { resolved: next, envKey, input: option, themeRevision, brushCursor };
           let drawn = false;
@@ -674,7 +678,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     if (!node || !stage) return;
     let instance: ECharts;
     try {
-      instance = echarts.init(node, chartEChartsTheme(node), { renderer: 'canvas' });
+      instance = createEngine(node, chartEChartsTheme(node), { renderer: 'canvas' });
     } catch (cause) {
       reportChartUnavailable(cause);
       setUnavailable(true);
@@ -773,10 +777,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       unobserveDock?.();
       columnAxis.current?.clear();
       observer?.disconnect();
-      const zr = instance.getZr?.();
-      // Disposing an engine whose canvas context was never acquired throws inside zrender, after it has stopped its loop but before
-      // it removes the DOM listeners of its handler: remove those here so nothing stays registered on the detached node.
-      try { instance.dispose(); } catch { try { zr?.handler?.dispose(); } catch { /* the engine is already unusable */ } }
+      try { instance.dispose(); } catch { /* the engine is already unusable, and its failed draw is reported */ }
     };
     const unsubscribe = subscribeMotion(() => {
       if (latest.current.visible) refreshReducedPaint(instance);
@@ -812,7 +813,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       releaseFailed.current = null;
       if (!failed) {
         observer?.disconnect();
-        if (!instance.isDisposed?.()) instance.dispose();
+        instance.dispose();
       }
       chart.current = null; applied.current = null; zoomed.current = false; ready.current = false;
       fittingDock.current = false;

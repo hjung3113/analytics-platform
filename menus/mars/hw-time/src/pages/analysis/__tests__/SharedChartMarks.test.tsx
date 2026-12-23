@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { hwTime, hwTimeOverview, type HwTimeMatrix, type HwTimeRuns } from '../../../endpoints';
 import { manifests } from '../../../index';
 import { answer, fixtureMatrix, openPanelPicker, registry, renderOverview, requests, session } from '../test-support';
+import { drawn } from '../../../shared/test-support';
 
 const canvas = await vi.hoisted(async () => (await import('@ap/components/testing/engines')).mockEchartsCanvas());
 
@@ -271,7 +272,7 @@ it.each([
   await renderOverview('&moduleType=PM&drillMotion=Chuck&trend=PM1/Chuck&' + new URLSearchParams([['markFrame', otherMark]]), frameReply, { realChart: chart, children: <PanelAddress /> });
   fireEvent.click(await screen.findByRole('button', { name: 'pin trend' }));
   const trend = within(await screen.findByRole('region', { name: 'panel trend' }));
-  const frame = within(await trend.findByRole('region', { name: chart }));
+  const frame = within(await drawn(() => trend.getByRole('region', { name: chart })));
   const [series] = frameSeries(frame, chart);
   await emit(frame, 'click', { seriesId: series!.id, dataIndex: 0 });
   await emit(frame, 'brushEnd', { areas: [{ coordRange: [0, 1] }] });
@@ -293,7 +294,7 @@ it.each(['hw-overview-runs-trend', 'hw-overview-runs-trend-verdicts'])('removes 
   fireEvent.click(await screen.findByRole('button', { name: 'pin trend' }));
   const trend = within(await screen.findByRole('region', { name: 'panel trend' }));
   const select = async () => {
-    const frame = within(await trend.findByRole('region', { name: chart }));
+    const frame = within(await drawn(() => trend.getByRole('region', { name: chart })));
     const [series] = frameSeries(frame, chart);
     await emit(frame, 'click', { seriesId: series!.id, dataIndex: 0 });
   };
