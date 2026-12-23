@@ -856,7 +856,6 @@ export const importMessages = {
   applyResults: { ko: '적용 결과', en: 'Apply results' },
   steps: { ko: '가져오기 단계', en: 'Import steps' },
   notApplicable: { ko: '(해당 없음)', en: '(Not applicable)' },
-  jobReadFailed: { ko: '가져오기 작업을 읽지 못했습니다', en: 'Could not load the import job' },
   rowsMayBeApplied: { ko: '일부 행은 이미 카탈로그에 반영됐을 수 있습니다.', en: 'Some rows may already be applied to the catalog.' },
   checkBeforeNext: { ko: '아직 검사하지 않은 목록입니다. 「다시 검사」를 누르면 다음 단계로 갈 수 있습니다.', en: 'This list has not been checked. Select Recheck to continue.' },
   jobChanged: { ko: '다른 곳에서 먼저 이 작업이 바뀌었습니다. 다시 눌러 주세요.', en: 'This job changed elsewhere. Try again.' },

@@ -115,7 +115,11 @@ describe.each(FAILURES)('job read answers %s', (_name, failure, title, retryable
   it('right after pasting: shows its state and keeps the pasted list and the job', async () => {
     detail = () => failure;
     await paste();
-    expect(await screen.findByText(title, {}, slow)).toBeTruthy();
+    // The state stands alone: one title, announced by its own live region and by no other around it.
+    const state = (await screen.findByText(title, {}, slow)).closest('[role="alert"], [role="status"]');
+    expect(screen.getAllByText(title)).toHaveLength(1);
+    expect(state?.getAttribute('role')).toBe(retryable ? 'alert' : 'status');
+    expect(state?.parentElement?.closest('[role="alert"], [role="status"], [data-tone]')).toBeNull();
     expect(button(retry) !== null).toBe(retryable);
     expect(heading()).toContain('목록 붙여넣기');
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: '1 · 모델명' }).value).toBe('Model 1');
@@ -218,6 +222,9 @@ describe('Retry of a failed job read', () => {
     // A job that was never checked goes no further than the check itself.
     if (jobStatus === 'mapped') {
       expect(button('다음 단계')?.disabled).toBe(true);
+      // The reason is the notice above, said once; the button points at it.
+      const reason = screen.getByText(importMessages.checkBeforeNext.ko);
+      expect(button('다음 단계')?.getAttribute('aria-describedby')).toBe(reason.id);
       await press('다시 검사');
       await waitFor(() => expect(button('다음 단계')?.disabled).toBe(false), slow);
       expect(writes()).toEqual(['importValidate']);

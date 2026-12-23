@@ -446,7 +446,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
     </div>;
   } else if (step === 2 && job && plan) {
     body = <div className="grid gap-3">
-      <Notice tone="blue" title={tx(importMessages.nothingSaved)}>{tx(unchecked ? importMessages.checkBeforeNext : importMessages.checkOnly)}</Notice>
+      <Notice tone="blue" title={tx(importMessages.nothingSaved)}><span id={`${uid}-check`}>{tx(unchecked ? importMessages.checkBeforeNext : importMessages.checkOnly)}</span></Notice>
       <Counts items={[[tx(importMessages.new), counts.new, 'success'], [tx(importMessages.updated), counts.update, 'info'], [tx(importMessages.unchanged), counts.unchanged, 'neutral'], [tx(importMessages.reviewNeeded), counts.conflict, 'warning'], [tx(importMessages.error), counts.error, 'danger']]} />
       {(parents.vendors > 0 || parents.processes > 0) && <p className="text-sm text-text-secondary">{tx(importMessages.makersToCreate(parents.vendors))} · {tx(importMessages.processesToCreate(parents.processes))}</p>}
       <ImportRowsTable key={`plan:${revision}`} mode="plan" title={tx(importMessages.planRows)} jobId={job.id} mapping={job.mapping} fetchDetail={fetchDetail} onDetail={() => undefined} />
@@ -531,7 +531,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
       {step === 1 && <Button type="button" disabled={busy || resume !== null} {...(resume !== null && !busy ? { disabledReason: tx(importMessages.resumeBeforeCheck) } : {})} onClick={() => { void submit(); }}>{tx(importMessages.check)}</Button>}
       {withdrawn && phase !== 'running' && resume && <Button type="button" data-next-step disabled={busy} onClick={() => { void continueJob(resume.jobId, false); }}>{tx(importMessages.resume)}</Button>}
       {step === 2 && plan && <><Button type="button" variant="secondary" disabled={busy} onClick={() => { void recheck(); }}>{tx(importMessages.recheck)}</Button>
-        <Button type="button" disabled={busy || unchecked} {...(unchecked && !busy ? { disabledReason: tx(importMessages.checkBeforeNext) } : {})} onClick={() => setStep(nextStep(2, counts.conflict))}>{tx(importMessages.next)}</Button></>}
+        <Button type="button" disabled={busy || unchecked} aria-describedby={unchecked ? `${uid}-check` : undefined} onClick={() => setStep(nextStep(2, counts.conflict))}>{tx(importMessages.next)}</Button></>}
       {step === 3 && plan && <Button type="button" data-next-step disabled={busy || unresolved.length > 0} onClick={() => setStep(nextStep(3, conflicts.length))}>{tx(importMessages.next)}</Button>}
       {step === 4 && plan && phase === 'ready' && <Button type="button" disabled={busy} onClick={() => { void runApply(); }}>{t('apply')}</Button>}
       {step === 4 && plan && phase === 'stopped' && end?.kind !== 'conflict' && <Button type="button" disabled={busy} onClick={() => { void runApply(); }}>{tx(importMessages.applyAgain)}</Button>}
@@ -554,8 +554,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
     <section aria-labelledby={`${uid}-heading`} className="rounded-lg border border-border-subtle bg-surface-card elevation-panel p-4">
       <h3 id={`${uid}-heading`} ref={heading} tabIndex={-1} className="mb-3 text-sm font-semibold text-text-primary outline-none">{headingText}</h3>
       {error && <div className="mb-3"><Notice tone={error.busy ? 'amber' : 'red'} title={error.busy ? tx(importMessages.checkUnavailable) : tx(importMessages.couldNotContinue)}>{tx(error.text)}</Notice></div>}
-      {readFailure && phase !== 'running' && <div className="mb-3"><Notice tone="red" title={tx(importMessages.jobReadFailed)}>
-        <OutcomeView response={readFailure.response} onRetry={() => { void continueJob(readFailure.jobId, false); }} compact>{() => null}</OutcomeView></Notice></div>}
+      {readFailure && phase !== 'running' && <div className="mb-3"><OutcomeView response={readFailure.response} onRetry={() => { void continueJob(readFailure.jobId, false); }} compact>{() => null}</OutcomeView></div>}
       {body}
     </section>
     {footer}

@@ -334,7 +334,7 @@ describe('C4 · Failed retry and failed preflight from partial_failure', () => {
     failPreflight = true;
     fireEvent.click(retryFailed);
 
-    expect(await screen.findByText(importMessages.jobReadFailed.ko, {}, slow)).toBeTruthy();
+    expect(await screen.findByText('데이터를 불러오지 못했습니다', {}, slow)).toBeTruthy();
     expect(screen.getByText(importMessages.someFailed.ko)).toBeTruthy();
     expect(screen.getByText('작업 상태: 일부 실패')).toBeTruthy();
     const summary = readSummaryCounts();
