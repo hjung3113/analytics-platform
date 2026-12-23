@@ -318,6 +318,8 @@ export const COMPONENTS_MESSAGES = {
     ko: '{cells}칸 · {missing}칸 비어 있음 · {unknown}칸 {nullLabel} · 단위 {unit}',
     en: '{cells} cells · {missing} missing · {unknown} {nullLabel} · Unit {unit}',
   },
+  /** The table's word for a declared column or row without a cell: the one `chartHeatmapSummary` counts missing cells with. */
+  chartHeatmapEmpty: { ko: '비어 있음', en: 'Missing' },
   chartDonutSummary: { ko: '{count}개 항목 · 합계 {total} {unit}', en: '{count} slices · Total {total} {unit}' },
   chartSelectionSummary: { ko: '{labels} · {count}개 선택', en: '{labels} · {count} selected' },
   chartHeatmapSelectionSummary: { ko: '{labels} · {count}칸 선택', en: '{labels} · {count} selected' },
