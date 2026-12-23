@@ -118,7 +118,7 @@ function referenceAdapter(state: RefState, breaks: ReadonlySet<string> = new Set
   };
   const prefsAnswer = (store: { values: Record<string, JsonValue>; importedAt: string | null }): ApiResponse<PreferencesSnapshot> =>
     ({ ...envelope, outcome: 'ok', data: { values: { ...store.values }, importedAt: store.importedAt } });
-  const PREF_KEY = /^(?:favorites|recents|lastScope|lang|motion|columns:[A-Za-z0-9_.-]{1,100})$/;
+  const PREF_KEY = /^(?:favorites|recents|lastScope|lang|motion|theme|columns:[A-Za-z0-9_.-]{1,100})$/;
   type StoredNotice = Notice & { n: number; deleted?: boolean };
   const noticeRows: StoredNotice[] = [];
   let noticeSeq = 0;
@@ -607,6 +607,7 @@ function referenceAdapter(state: RefState, breaks: ReadonlySet<string> = new Set
       const overlap = remove.some(k => k in set);
       if ((identity && !breaks.has('prefs-identity')) || (overlap && !breaks.has('prefs-overlap')) || keys.some(k => !PREF_KEY.test(k))) return err('invalid patch');
       if (keys.includes('motion') && breaks.has('prefs-motion-rejected')) return err('invalid patch');
+      if (keys.includes('theme') && breaks.has('prefs-theme-rejected')) return err('invalid patch');
       if (breaks.has('prefs-motion-dropped')) delete set.motion;
       const store = prefsOf();
       if (breaks.has('prefs-overwrite')) store.values = {};
@@ -1319,6 +1320,7 @@ describe('server conformance kit (#145)', () => {
   // ADR-0098: one break per preferences/people/notices rule; each must fail its own check(s).
   it.each([
     ['prefs-motion-rejected', ['port · patchPreferences stores, merges and removes keys; null is a value']],
+    ['prefs-theme-rejected', ['port · patchPreferences stores, merges and removes keys; null is a value']],
     ['prefs-motion-dropped', ['port · patchPreferences stores, merges and removes keys; null is a value']],
     ['prefs-overwrite', ['port · patchPreferences stores, merges and removes keys; null is a value']],
     ['prefs-overlap', ['port · patchPreferences rejects overlapping set/remove, bad keys and a forged identity, and writes nothing']],

@@ -16,7 +16,7 @@ export const RECIPES = {
 /** Tests are not in the shipped package (tsconfig.build.json), so a consumer never scans them. */
 const NOT_SHIPPED = ['**/__tests__/**', '**/*.test.*'];
 const PAINT = /color|shadow|fill|stroke|gradient|background|surface|^border(?:-(?:top|right|bottom|left|block|inline))?$|^outline$/;
-const COLOUR_SHAPE = /^(?:.+:)?(?:bg|text|border(?:-[xytrblse])?|ring(?:-offset)?|inset-ring|outline|fill|stroke|from|via|to|divide|decoration|caret|accent|placeholder|(?:inset-|drop-|text-)?shadow)-/;
+const COLOUR_SHAPE = /^(?:.+:)?!?(?:bg|text|border(?:-[xytrblse])?|ring(?:-offset)?|inset-ring|outline|fill|stroke|from|via|to|divide|decoration|caret|accent|placeholder|(?:inset-|drop-|text-)?shadow)-/;
 
 /** Fills in every `var()`. A name without a value takes its fallback, and without a fallback goes to `missing`. */
 function fill(value: string, props: Map<string, string>, missing: (name: string) => string, seen: string[] = []): string {

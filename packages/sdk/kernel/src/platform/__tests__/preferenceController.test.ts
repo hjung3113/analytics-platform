@@ -272,6 +272,35 @@ describe('legacy candidates', () => {
     c.stop();
   });
 
+  it.each([
+    ['a built-in name', '"green"', { theme: 'green' }],
+    ['an own theme, chart part included', '{"version":1,"from":"blue","chart":{"set":"sample"}}', { theme: { version: 1, from: 'blue', chart: { set: 'sample' } } }],
+    ['a name this version does not know', '"dark-violet"', {}],
+    ['broken text', '{', {}],
+  ])('carries a browser theme choice only when usable: %s, and never the first-paint copy (#4639)', async (_, choice, imported) => {
+    const f = fixture();
+    f.store.setItem('platform:theme', choice);
+    f.store.setItem('platform:theme-last', JSON.stringify({ user: 'u1', theme: 'violet' }));
+    const c = make(f);
+    c.start();
+    await flushAll();
+    expect(f.imports).toEqual([imported]);
+    expect(f.store.getItem('platform:theme')).toBe(choice);
+    c.stop();
+  });
+
+  it('imports nothing from a first-paint copy alone, whoever it belongs to (#4639)', async () => {
+    for (const user of ['u0', 'u1']) {
+      const f = fixture();
+      f.store.setItem('platform:theme-last', JSON.stringify({ user, theme: 'violet' }));
+      const c = make(f);
+      c.start();
+      await flushAll();
+      expect(f.imports).toEqual([{}]);
+      c.stop();
+    }
+  });
+
   it('first import carries a new four-field table object (with order) and an old three-field one (#556a)', async () => {
     const s = memoryStorage();
     s.setItem('platform:table:new', JSON.stringify({ ...table, order: ['b', 'a'] }));
@@ -345,6 +374,17 @@ describe('import limits', () => {
     expect(next.state()).toMatchObject({ status: 'ready', partialImport: false });
     next.stop();
   });
+});
+
+it('a reduced import still carries the browser theme (#4639)', async () => {
+  const f = fixture({ server: Object.fromEntries(Array.from({ length: 199 }, (_, i) => [`columns:s${i}`, 1])) });
+  f.store.setItem('platform:theme', '"green"');
+  f.store.setItem('platform:table:old', JSON.stringify({ sizing: {}, visibility: {}, pinning: { left: [], right: [] } }));
+  const c = make(f);
+  c.start();
+  await flushAll();
+  expect(f.imports).toEqual([{ theme: 'green' }]);
+  c.stop();
 });
 
 describe('a held edit and a newer absolute write (#1671)', () => {

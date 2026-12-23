@@ -25,7 +25,7 @@ export function usePreferenceState(controller: PreferenceController | null, keys
       if (state === previous) return previous;
       const next = watched.map(key => controller.get(key));
       if (previous && previous.status === state.status && previous.failure === state.failure &&
-        previous.partialImport === state.partialImport && sameItems(values, next)) return previous;
+        previous.partialImport === state.partialImport && previous.reverted === state.reverted && sameItems(values, next)) return previous;
       previous = state;
       values = next;
       return state;
