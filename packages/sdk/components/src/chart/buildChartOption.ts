@@ -28,7 +28,9 @@ import { ACTIVE_ROW_FONT_WEIGHT, rowAxisFont, axisBreakGraphic, barRadius, chart
 import { chartTextLineHeight, measureChartText } from './chartTextMeasure';
 import type { ProjectedRowLabels } from './projectCategoryVisibility';
 import { partialTotalText } from './chartNumbers';
-import { insideLabelStyle, labelFitsSegment, labelWidth, segmentLabelStyle, stackEnd, type LabelRect, type RowTotal, type ValueLabels } from './chartValueLabels';
+import { labelFitsSegment } from './chartTextFit';
+import type { FitNames, FitValue } from './chartTextLayout';
+import { insideLabelStyle, labelWidth, segmentLabelStyle, stackEnd, type LabelRect, type RowTotal, type ValueLabels } from './chartValueLabels';
 import { frameReferenceLines, referenceMarkOptions, referenceValues, type ChartReferenceMark } from './referenceMarks';
 import { axisEnds, valueAxisLabel } from './valueAxis';
 import { fittedValueAxisTicks } from './valueAxisTicks';
@@ -254,6 +256,8 @@ export function resolveBarStackMeta(
 const YIELDED = { fontSize: 0, width: 0, height: 0 };
 
 const CATEGORY_MARK_SIZE = 8;
+/** From the axis line to its names: the distance ECharts leaves. */
+const AXIS_LABEL_MARGIN = 8;
 
 // Several observations at the same X can share a selection while painting different values.
 export const selectedPointLabelKey = (seriesId: string, index: number) => JSON.stringify([seriesId, index]);
@@ -526,7 +530,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     } : undefined;
   const categoryMarkSeries = categoryMarks?.byCategory.size ? {
     id: helperSeriesId('__categoryValueMark', takenSeriesIds), type: 'scatter', name: categoryMarks.label, silent: true, animation: false, z: 5,
-    symbol: 'diamond', symbolSize: CATEGORY_MARK_SIZE, itemStyle: { color: palette.totalText, borderColor: palette.labelSurface, borderWidth: 1, opacity: 1 },
+    symbol: 'diamond', symbolSize: CATEGORY_MARK_SIZE, valueObstacle: true, itemStyle: { color: palette.totalText, borderColor: palette.labelSurface, borderWidth: 1, opacity: 1 },
     data: [...categoryMarks.byCategory].map(([category, value]) => [value, category]),
   } : undefined;
   type TooltipPoint = { seriesId?: string; seriesIndex?: number; name?: string; dataIndex?: number; value?: unknown; marker?: string; axisValueLabel?: string };
@@ -647,6 +651,14 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
         extent => Math.max(extent.max, boundExtent?.max ?? -Infinity, ...valueReferences)),
     } : {}),
   };
+  // A row pitch or row groups reserve the gutter themselves; elsewhere the names take what they need of it.
+  const rowNameRoom = groupLayout?.axisWidth ?? (i.rowPitch === undefined ? undefined : rowAxisLabelWidth(pitchGutter));
+  const rowNames: FitNames = {
+    ...(groups || other ? { names: categories.map(axisLabel) } : {}),
+    ...(rowNameRoom === undefined ? {} : { reserved: true }),
+    ...(i.rowPitch === undefined ? {} : { all: true }),
+    ...(i.activeCategory === undefined ? {} : { bold: { row: active } }),
+  };
   const option = {
     // Row-pitch mode: no containLabel, so the category band is exactly height - top - bottom = rows × pitch and row i starts at top + i × pitch (the reveal maths relies on it).
     grid: groupLayout ? { left: groupLayout.gutter, right: gridRight, top: GRID_TOP, bottom: GRID_BOTTOM, containLabel: false } : horizontal && i.rowPitch !== undefined ? { left: pitchGutter, right: gridRight, top: GRID_TOP, bottom: GRID_BOTTOM, containLabel: false }
@@ -676,8 +688,9 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
         } : {}),
         splitLine: theme.splitLine, ...valueAxisTicks } : timeBuckets
       ? { type: 'time', axisLine: categoryAxisLine, splitLine: { show: false }, ...(i.timeAxisLayout ?? createTimeAxisLayout())(timeBuckets, i.zoom, plotWidth) }
-      : { type: 'category', data: categories, axisLine: categoryAxisLine, axisTick: { alignWithLabel: true }, ...(other ? { axisLabel: { formatter: axisLabel } } : {}) },
-    yAxis: horizontal ? { type: 'category', data: categories, inverse: true, axisLine: categoryAxisLine, axisLabel: { interval: i.rowPitch !== undefined ? 0 : 'auto', ...(i.rowPitch !== undefined ? { width: rowAxisLabelWidth(pitchGutter), overflow: 'truncate', ellipsis: '…' } : {}), ...measuredAxisFont, ...horizontalAxisLabel, ...(groupLayout ? { width: groupLayout.axisWidth, overflow: 'truncate' } : {}) }, axisTick: { alignWithLabel: true } } : i.rightAxis ? [valueAxis, rightValueAxis(rightAxisName)] : valueAxis,
+      : { type: 'category', data: categories, axisLine: categoryAxisLine, axisTick: { alignWithLabel: true },
+        axisLabel: { height: GRID_BOTTOM - AXIS_LABEL_MARGIN, ...(other ? { formatter: axisLabel } : {}), fitNames: { ...(other ? { names: categories.map(axisLabel) } : {}), reserved: true } satisfies FitNames } },
+    yAxis: horizontal ? { type: 'category', data: categories, inverse: true, axisLine: categoryAxisLine, axisLabel: { ...(rowNameRoom === undefined ? {} : { width: rowNameRoom }), ...measuredAxisFont, ...horizontalAxisLabel, fitNames: rowNames }, axisTick: { alignWithLabel: true } } : i.rightAxis ? [valueAxis, rightValueAxis(rightAxisName)] : valueAxis,
     // Row-pitch mode: the inner scroller is the only viewport. A dataZoom window on top would make the selection summary, Brush and export ambiguous (ADR-0079).
     dataZoom: horizontal && i.rowPitch !== undefined ? [] : [{ type: 'inside', ...(horizontal ? { yAxisIndex: 0 } : { xAxisIndex: 0 }), ...(groups ? { filterMode: 'weakFilter' } : {}), start: i.zoom[0], end: i.zoom[1], zoomOnMouseWheel: 'shift', moveOnMouseMove: i.brushMode ? false : i.directRange ? 'shift' : true }],
     // A rowPitch chart is updated in place (`dataZoom: []` merges, #3669), and an update empties the series first, so its bars are drawn
@@ -727,8 +740,12 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
             ? { text, ink: selectedPaint.ink, series: s.name, fill: color } : undefined;
           const label = text !== undefined && !stackLabel ? {
             show: true, position: horizontal ? 'insideRight' : 'top', ...(horizontal ? insideLabel(n) : {}), text,
-            ...(selectedPaint && !horizontal ? { offset: [0, -barSelectionBleed(selectedPaint.innerStroke)] } : {}),
             formatter: (p: { data: { label: { text: string } } }) => p.data.label.text,
+            // A bar whose row has a declared text at its end keeps its own value inside.
+            ...(kind === 'bar' ? { fitValue: {
+              text, inside: insideLabel(n), ...(barEndLabelSeries && i.rowLabels?.byCategory.has(x) ? {} : { outside: { color: palette.totalText } }),
+              ...(horizontal ? {} : { first: 'outside' }), ...(selectedPaint ? { bleed: barSelectionBleed(selectedPaint.innerStroke) } : {}),
+            } satisfies FitValue } : {}),
           } : undefined;
           if (!horizontal && i.stacked && kind === 'line' && y !== null) {
             let value = y;

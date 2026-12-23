@@ -1,10 +1,17 @@
 import type { ECharts, EChartsCoreOption } from 'echarts/core';
 import { reportChartUnavailable } from './ChartUnavailable';
-import { sameDrawing } from './chartDrawing';
+import { isOptionObject, sameDrawing } from './chartDrawing';
 import { chartEChartsTheme } from './chartMarks';
 import { repaintText } from './chartMotion';
+import { drawnColumnNames, type FitNames } from './chartTextLayout';
 import { createEngine } from './engineClose';
 import { chartGridRect } from './heatmapGridContext';
+
+/** The axis of the strip writes the names the main chart fitted, so the two never differ. Time names carry no fit and pass as they are. */
+function withDrawnNames(axis: unknown, main: ECharts) {
+  const texts = isOptionObject(axis) && isOptionObject(axis.axisLabel) && axis.axisLabel.fitNames ? drawnColumnNames(main) : undefined;
+  return texts ? { ...(axis as object), axisLabel: { ...(axis as { axisLabel: object }).axisLabel, fitNames: { texts } satisfies FitNames } } : axis;
+}
 
 /** Owns the axis renderer for one main engine. The stage and tooltip keep their original height. */
 export function createHeatmapColumnAxis(plot: HTMLElement, frame: HTMLElement) {
@@ -45,7 +52,7 @@ export function createHeatmapColumnAxis(plot: HTMLElement, frame: HTMLElement) {
       animation: false,
       textStyle: resolved.textStyle,
       grid: { left: grid.x, width: grid.width, top: 0, height: 0, outerBoundsMode: 'none' },
-      xAxis: resolved.xAxis,
+      xAxis: withDrawnNames(resolved.xAxis, main),
       yAxis: { type: 'category', show: false, data: [''] },
     };
     let canvas = strip?.canvas;

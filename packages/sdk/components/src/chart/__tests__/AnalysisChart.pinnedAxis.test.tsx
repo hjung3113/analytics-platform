@@ -89,10 +89,11 @@ async function mount(spec: HeatmapSpec) {
 }
 
 type DisplayText = { style: { text: string; font: string; fill: string }; transform?: number[] };
+/** The column names drawn, by the two letters every short form of them keeps. */
 function labels(chart: ECharts, prefix: string) {
   return chart.getZr().storage.getDisplayList(true).flatMap(element => {
     const text = element as unknown as DisplayText;
-    if (element.type !== 'tspan' || !text.style.text.startsWith(prefix)) return [];
+    if (element.type !== 'tspan' || !text.style.text.startsWith(prefix.slice(0, 2))) return [];
     return [{ text: text.style.text, font: text.style.font, color: text.style.fill, x: text.transform?.[4] }];
   });
 }
@@ -127,7 +128,8 @@ describe('overflowing heatmap column axis', () => {
     view.main.on('finished', finished);
     view.main.on('rendered', () => {
       if (!snapshots.length && labels(view.main, 'After').length) {
-        snapshots.push({ strip: [...(paintedText.get(canvas) ?? [])], finished: finished.mock.calls.length });
+        // A name on two lines paints its number apart, and `labels` reads the first line.
+        snapshots.push({ strip: (paintedText.get(canvas) ?? []).filter(text => text.startsWith('Af')), finished: finished.mock.calls.length });
       }
     });
     view.update(heatmap(130, { prefix: 'After' }));

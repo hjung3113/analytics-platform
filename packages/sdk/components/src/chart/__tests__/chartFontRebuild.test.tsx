@@ -196,7 +196,7 @@ describe('a font that arrives after time labels were fitted (#4577)', () => {
     expect(paints).toEqual([texts(strip)]);
   });
 
-  // `Total` is no time, so every name is printed as given and nothing is fitted to a font.
+  // `Total` is no time, so every name is a category name, which the engine fits again on its own: no option is built (#4604).
   it.each([{ name: 'pinned', rows: 28 }, { name: 'not pinned', rows: 2 }])('keeps the Brush and tooltip of a time heatmap drawn as categories: $name', async ({ rows }) => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const xLabels = [...times('2026-09-25T00:00:00', 12, HOUR), 'Total'];
@@ -218,7 +218,7 @@ describe('a font that arrives after time labels were fitted (#4577)', () => {
     expect(before.tooltip).toContain('EQ2');
     builds.count = 0;
     const update = vi.spyOn(main, 'setOption');
-    const repaints = [main, ...(canvas ? [getInstanceByDom(canvas)!] : [])].map(engine => vi.spyOn(engine.getZr(), 'refreshImmediately'));
+    const repaints = [main, ...(canvas ? [getInstanceByDom(canvas)!] : [])].map(engine => vi.spyOn(engine.getZr().painter, 'refresh'));
     await arrive();
     await frames();
     expect(builds.count).toBe(0);
@@ -294,7 +294,8 @@ describe('a font that arrives after time labels were fitted (#4577)', () => {
     const { main, plot, rerender } = await mount(chart(from));
     await arrive();
     await frames();
-    const { move, expectOutlined } = pointAt(main, plot, hours[2]!, 'EQ2');
+    // The top row: the strip of names changes its height with them, and a lower row would leave the pointer.
+    const { move, expectOutlined } = pointAt(main, plot, hours[2]!, 'EQ28');
     move();
     expectOutlined();
     await frames();

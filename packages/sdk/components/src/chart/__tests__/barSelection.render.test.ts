@@ -249,9 +249,11 @@ it.each([
     const halo = drawn.display().find(el => el.type === 'rect' && el.style.stroke === i.palette.labelSurface
       && el.style.fill === 'none' && el.shape && contains(el.shape, bar))!;
     expect(halo).toBeDefined();
-    const outsideEdge = halo.shape!.y - halo.style.lineWidth! / 2;
+    // Past the end of its bar: above a positive one, below a negative one.
+    const clearance = sign > 0 ? halo.shape!.y - halo.style.lineWidth! / 2 - (label.y + label.height)
+      : label.y - (halo.shape!.y + halo.shape!.height + halo.style.lineWidth! / 2);
     const nativeLabelDistance = 5; // ECharts 6.1 labelStyle default
-    expect(outsideEdge - (label.y + label.height)).toBeGreaterThanOrEqual(nativeLabelDistance - 0.01);
+    expect(clearance).toBeGreaterThanOrEqual(nativeLabelDistance - 0.01);
   } finally { drawn.chart.dispose(); }
 });
 

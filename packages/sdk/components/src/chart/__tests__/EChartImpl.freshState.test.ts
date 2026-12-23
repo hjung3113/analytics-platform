@@ -399,7 +399,17 @@ describe('I2 — mode-level rowPitch option pair merges and keeps brush/grid mod
         return { ...s, markArea: { ...rest, ...(emptyLabel(label) ? {} : { label }), ...(emptyEmphasis(emphasis) ? {} : { emphasis }) } };
       }),
     });
-    expect(stripEmptyMarkAreaDefaults(updated.getOption())).toEqual(stripEmptyMarkAreaDefaults(fresh.getOption()));
+    // Each engine writes its own functions for the names it fits (#4604); `fitNames` says what they answer from.
+    const stripFittedNames = (opt: EChartsCoreOption) => ({
+      ...opt,
+      yAxis: (opt.yAxis as { axisLabel: { fitNames?: object; interval?: unknown; formatter?: unknown } }[]).map(axis => {
+        expect(axis.axisLabel.fitNames).toBeDefined();
+        const { interval: _interval, formatter: _formatter, ...axisLabel } = axis.axisLabel;
+        return { ...axis, axisLabel };
+      }),
+    });
+    const shape = (chart: ECharts) => stripFittedNames(stripEmptyMarkAreaDefaults(chart.getOption()));
+    expect(shape(updated)).toEqual(shape(fresh));
   });
 });
 

@@ -78,7 +78,7 @@ export function paretoData(spec: ParetoSpec, lang: Lang, unit: string): KindProj
           const row = rows[p.dataIndex];
           return row && tableRow(row, p.dataIndex);
         }),
-        xAxis: { type: 'category', data: rows.map(row => row.label), axisLine: theme.axisLine, axisLabel: theme.axisLabel },
+        xAxis: { type: 'category', data: rows.map(row => row.label), axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, fitNames: {} } },
         yAxis: [{ type: 'value', min: 0, name: unit, axisLine: { show: false }, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine }, { type: 'value', min: 0, max: 100, name: '%', position: 'right', axisLine: { show: false }, axisLabel: valueAxisLabel({ ...theme.axisLabel, formatter: '{value}%' }), splitLine: { show: false } }],
         series: [
           { type: 'bar', data: rows.map(row => ({ value: row.value, itemStyle: { color: token(row.color), borderColor: token('chart-selection-outline'), borderWidth: selectionRing(chosen.has(row.key)) } })) },

@@ -156,7 +156,7 @@ describe('heatmap time columns', () => {
   });
 
   it('prints labels as given when one of them is not a time', () => {
-    expect(xAxis(['2026-09-25 09:00', 'Total'], 600)).toMatchObject({ interval: 'auto' });
+    expect(xAxis(['2026-09-25 09:00', 'Total'], 600)).toMatchObject({ fitNames: {} });
     expect(xAxis(['2026-09-25 09:00', 'Total'], 600).formatter).toBeUndefined();
   });
 });

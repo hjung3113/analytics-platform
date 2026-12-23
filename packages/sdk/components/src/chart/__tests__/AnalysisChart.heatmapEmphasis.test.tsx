@@ -19,7 +19,8 @@ const require = createRequire(import.meta.url);
 const env = (await import(pathToFileURL(require.resolve('zrender/lib/core/env.js', { paths: [require.resolve('echarts')] })).href)).default as { node: boolean };
 
 const CHART_WIDTH = 480;
-const CHART_HEIGHT = 240;
+// The strip of column names is a line of 12px, the font size: this measure gives a wide glyph only 7px.
+const CHART_HEIGHT = 245;
 
 type SymbolPath = {
   scaleX?: number;

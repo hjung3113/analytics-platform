@@ -176,8 +176,7 @@ exports[`default heatmap preserves numeric values across rendering, events, tool
     "xAxis": {
       "axisLabel": {
         "color": "rgb(55,65,81)",
-        "hideOverlap": true,
-        "interval": "auto",
+        "fitNames": {},
       },
       "axisLine": {
         "lineStyle": {
@@ -198,8 +197,9 @@ exports[`default heatmap preserves numeric values across rendering, events, tool
     "yAxis": {
       "axisLabel": {
         "color": "rgb(55,65,81)",
-        "hideOverlap": true,
-        "interval": "auto",
+        "fitNames": {
+          "all": false,
+        },
       },
       "axisLine": {
         "lineStyle": {

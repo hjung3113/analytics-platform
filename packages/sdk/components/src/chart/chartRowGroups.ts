@@ -18,8 +18,6 @@ export type ChartRowGroups = {
   byCategory: ReadonlyMap<string, { group: string; label?: string }>;
 };
 const LABEL_GAP = 12;
-// zrender 6.1 leaves 1px inside a plain truncation width. Rich text checks the token against the full width first.
-const PLAIN_TRUNCATION_INSET = 1;
 export const rowLabel = (groups: ChartRowGroups | undefined, category: string) => groups?.byCategory.get(category)?.label ?? category;
 export const rowGroup = (groups: ChartRowGroups, category: string) => groups.byCategory.get(category)?.group ?? '';
 export const groupedRowText = (groups: ChartRowGroups | undefined, category: string) => groups ? `${groups.header}: ${rowGroup(groups, category)} · ${rowLabel(groups, category)}` : category;
@@ -91,8 +89,7 @@ export function rowGroupLayout(groups: ChartRowGroups, categories: readonly stri
   const gutter = Math.min(rowTextWidth + GUTTER_ROOM + groupTextWidth, leftCap);
   const rowWidth = Math.max(0, gutter - groupWidth - LABEL_GAP);
   const axisWidth = rowAxisLabelWidth(rowWidth);
-  const availableText = active === null ? Math.max(0, axisWidth - PLAIN_TRUNCATION_INSET) : axisWidth;
-  const rowCut = drawnRowText > availableText;
+  const rowCut = drawnRowText > axisWidth;
   return { gutter, groupWidth, groupTextWidth, groupFont, rowWidth, axisWidth, cut: groupTextWidth < groupText, rowCut, runs };
 }
 

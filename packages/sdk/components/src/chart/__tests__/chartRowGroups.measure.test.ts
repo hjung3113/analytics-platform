@@ -135,11 +135,11 @@ describe('each row-label column uses the font it draws with', () => {
     expect(rowLabelSeries(optionAt(192, { activeCategory: null }))).toBeUndefined();
   });
 
-  it('counts the axis label’s extra 8px of room and the renderer’s one-pixel plain-text tolerance', () => {
+  it('counts the axis label’s extra 8px of room to the last px', () => {
     setChartTextMeasurer((text, font?: string) => text === name ? 76 : measure(text, font));
     expect(rowLabels(optionAt(192, { activeCategory: null }))).toBe(76);
-    expect(rowLabelSeries(optionAt(192, { activeCategory: null }))).toBeDefined();
-    expect(rowLabelSeries(optionAt(193, { activeCategory: null }))).toBeUndefined();
+    expect(rowLabelSeries(optionAt(191, { activeCategory: null }))).toBeDefined();
+    expect(rowLabelSeries(optionAt(192, { activeCategory: null }))).toBeUndefined();
   });
 
   it('measures the group in the family, size and weight used by its custom text', () => {

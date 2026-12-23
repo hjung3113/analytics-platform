@@ -21,11 +21,11 @@
 `rowPitch`가 없다가 `revealActive`·`activeCategory`가 있는 채로 생기면 그 행을 다시 드러낸다(새 스크롤 상자는 맨 위에서 시작한다).
 `activeCategory`가 밖에서 바뀌면(프레임 자신의 보고가 아닌 변경) 선택 지점, 곧 지점 선택기와 `지점 동작`의 대상도 그 행으로 옮긴다: 지금 선택한 시리즈의 그 행 지점이 `isPointSelectable`이면 그것, 아니면 그 행의 첫 선택 가능 지점이다.
 포커스는 옮기지 않고, `null`은 선택을 그대로 두며, 프레임 자신이 이미 그 행을 선택한 변경은 다시 옮기지 않는다.
-`rowPitch`가 **없는** 가로 범주축은 행이 읽을 만한 라벨 높이보다 낮으면 범주 라벨을 자동으로 솎는다(ECharts `axisLabel.interval: 'auto'`, 충분히 높으면 모두 보임).
-`rowPitch`가 있으면 모든 라벨을 그린다.
+`rowPitch`가 **없는** 가로 범주축은 행이 낮으면 범주 라벨을 [글자 자리](16-15-text-fitting.md) 규칙으로 솎고, 이름의 폭은 캔버스의 3분의 1까지 쓴다.
+`rowPitch`가 있으면 솎지 않고, 정해진 여백에 맞춰 같은 규칙으로 두 줄로 적거나 줄인다.
 프레임은 행 수 상한을 두지 않는다: 메뉴가 엔드포인트의 `limits.maxRows`로 자르고(§15 행 상한, §19 `too_large`) 전체 데이터를 프런트로 보내지 않는다(§27).
 
-**행 이름 여백 `horizontal.rowLabelWidth`(옵트인).** `rowPitch`이고 `rowGroups`가 없는 행에서만 왼쪽 라벨 여백을 바꾼다: 없음 = 140px(기존 차트 전부 그대로), 숫자 = 그 px(최소 32), `'auto'` = 가장 긴 행 이름 폭(상한 140px, 그보다 긴 이름은 지금처럼 `…`로 자름). 기본값을 바꾸지 않는 이유: 모든 메뉴의 가로 막대 배치가 함께 바뀐다. 좁은 패널(앞 단계 차트 등)이 `'auto'`로 켠다.
+**행 이름 여백 `horizontal.rowLabelWidth`(옵트인).** `rowPitch`이고 `rowGroups`가 없는 행에서만 왼쪽 라벨 여백을 바꾼다: 없음 = 140px(기존 차트 전부 그대로), 숫자 = 그 px(최소 32), `'auto'` = 가장 긴 행 이름 폭(상한 140px, 그보다 긴 이름은 [글자 자리](16-15-text-fitting.md) 규칙으로 맞춤). 기본값을 바꾸지 않는 이유: 모든 메뉴의 가로 막대 배치가 함께 바뀐다. 좁은 패널(앞 단계 차트 등)이 `'auto'`로 켠다.
 
 **오른쪽 값 축(`ChartSeries.axis`·`vertical.rightAxis`).** 선택 옵션이며 쓰지 않으면 옵션 출력과 버튼이 지금과 같다. `ChartSeries.axis?: 'left' | 'right'`(없음 = 왼쪽)와 Frame의 `vertical.rightAxis?: { unit: string; valueFormat?: (v: number) => string }`로 시간 단위와 비율처럼 단위가 다른 시리즈를 한 차트에 겹친다. 두 축의 척도는 서로 독립이고(각각 0부터), 오른쪽 축은 격자선을 그리지 않고 단위를 축 이름으로 쓴다. `compareSeries`도 자기 `axis` 필드를 따른다. 툴팁 값·지점 선택기·표·선택 요약(n·avg·max)은 **시리즈마다 자기 축의 단위와 `valueFormat`**(`vertical.rightAxis.valueFormat`, 없으면 Frame의 `valueFormat`)을 쓰고, 표로 보기와 CSV의 값 열 머리는 `rightAxis`가 켜져 있을 때만 `이름 (단위)`로 쓴다(꺼져 있으면 머리는 그대로). 서로 다른 축의 값은 어디서도 더하지 않는다. `markLines`는 왼쪽 축에 남고 기존 단위 걸러내기도 그대로다. Brush·Zoom은 x만 대상이라 영향이 없다. **세로(시간·범주) 비누적 차트에만 적용한다:** `orientation="horizontal"`은 범주가 y축이라 값 축이 하나이고, 누적은 서로 다른 척도의 값을 한 막대에 더할 수 없기 때문이다. 가로 범주 차트에 `axis: 'right'`가 있거나 세로 누적 차트에 오른쪽 축을 선언하면 모든 시리즈를 왼쪽에 그리고 개발 중 경고한다. `axis: 'right'`인 시리즈가 있는데 `rightAxis`가 없을 때도 왼쪽에 그리고 개발 중 경고한다.
 

@@ -8,6 +8,7 @@ import type { ChartSeries } from '../AnalysisChartFrame';
 import { baselineInput, type BaselineOverrides } from '../__fixtures__/baselineInput';
 import { buildChartOption, resolveChartPalette } from '../buildChartOption';
 import { CHART_ECHARTS_THEME } from '../chartMarks';
+import '../chartTextLayout';
 import { setChartTextMeasurer, useChartFontGeneration } from '../chartTextMeasure';
 
 echarts.use([BarChart, CustomChart, LineChart, BrushComponent, DataZoomComponent, GridComponent, MarkAreaComponent, MarkLineComponent, ToolboxComponent, TooltipComponent, SVGRenderer]);
@@ -63,7 +64,8 @@ function draw(extra: BaselineOverrides, categories = groupedCategories) {
     const series = option.series as { id: string }[];
     return {
       rowTexts,
-      cut: rowTexts.some(text => text?.endsWith('…')),
+      // Short, or on two lines.
+      cut: rowTexts.some(text => !categories.includes(text ?? '')),
       hasRowLabelSeries: series.some(item => item.id === '__rowLabels'),
       fontFamily: axes.axisLabel.fontFamily,
     };

@@ -3,7 +3,8 @@ import type { CustomSeriesOption } from 'echarts/charts';
 import type { ChartPalette } from './buildChartOption';
 import { CHART_MARKS } from './chartMarks';
 import { chartColorContrast } from './chartStatus';
-import { labelFitsSegment, type LabelRect } from './chartValueLabels';
+import { labelFitsSegment } from './chartTextFit';
+import type { LabelRect } from './chartValueLabels';
 
 export type BarRenderItem = Exclude<CustomSeriesOption['renderItem'], string | undefined>;
 export type BarOverlayElement = Extract<ReturnType<BarRenderItem>, { type: 'group' }>['children'][number];

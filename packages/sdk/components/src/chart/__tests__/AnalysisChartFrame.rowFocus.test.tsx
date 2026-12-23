@@ -314,13 +314,13 @@ describe('active row that is already set moves the selected point (#690i UX-5)',
 });
 
 describe('category labels without rowPitch (#690i UX-4)', () => {
-  const axisLabel = () => (plotOption().yAxis as unknown as { axisLabel: { interval: unknown } }).axisLabel;
+  const axisLabel = () => (plotOption().yAxis as unknown as { axisLabel: { fitNames: { all?: boolean } } }).axisLabel;
   it('thins labels out automatically; a row pitch keeps every label', async () => {
     const view = mount();
     await screen.findByRole('img');
-    expect(axisLabel().interval).toBe('auto');
+    expect(axisLabel().fitNames.all).toBeUndefined();
     view.update({ horizontal: { rowPitch: 30 } });
-    expect(axisLabel().interval).toBe(0);
+    expect(axisLabel().fitNames.all).toBe(true);
   });
 
   it('reveals the active row again when rowPitch appears while a row is active', async () => {

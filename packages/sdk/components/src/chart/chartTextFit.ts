@@ -20,8 +20,12 @@ const LEAST_LETTERS = 3;
 const MAX_LINES = 2;
 /** Least px along the axis for one name: the width of a line under a column, the height of a row. */
 const LEAST_PITCH = { column: 36, row: 16 } as const;
-/** Free px between the names of neighbouring columns, and between two dots. */
+/** How many names, spread over the axis, tell the room that names under columns need. */
+const SAMPLED_NAMES = 15;
+/** Free px between the names of neighbouring columns, between names on two lines in neighbouring rows, and between two dots. */
 const NAME_GAP = 4;
+/** Px within which two edges count as touching. */
+const SLACK = 0.01;
 
 const widthOf = measureChartText;
 
@@ -173,6 +177,8 @@ export function leastParts(parts: ChartTextParts, others: OtherNames, font: Char
 /** A name may go on to the next line after a space, `-`, `_` or `/`, and between two letters of a script that is written without spaces. */
 const breaksBetween = (before: string, after: string) => /[-_/\s]/u.test(before) || /\s/u.test(after) || (/[\u1100-\uffff]/u.test(before) && /[\u1100-\uffff]/u.test(after));
 
+const breakable = (name: string) => { const letters = [...name]; return letters.some((letter, i) => i > 0 && breaksBetween(letters[i - 1] ?? '', letter)); };
+
 /** The whole name on two lines; empty when it does not fit them. */
 function wrapName(name: string, width: number, font: ChartTextFont): string {
   const letters = [...name];
@@ -185,36 +191,153 @@ function wrapName(name: string, width: number, font: ChartTextFont): string {
 /** The place of one name on an axis. `column`: names stand side by side, `width` apart, in a strip of `height`. `row`: one above the other, `height` apart, in a gutter of `width`. */
 export type AxisCell = { axis: 'column' | 'row'; width: number; height: number };
 
+type AxisNameOptions = {
+  /** The names a short one must not fit, where a zoomed axis draws only some of them. */
+  others?: OtherNames;
+  /** Thins no name: the owner of the chart has declared the height of a row. */
+  all?: boolean;
+  /** Free px before and after an axis of columns, up to the edges of the canvas. */
+  margin?: readonly [number, number];
+};
+
 /**
- * The names of an axis, one for each place. Which are shown is arithmetic: only those are measured, so the cost follows the room and not the
- * number of names. A dot stands only where it touches no name and no other dot. Neither is wider or taller than the strip or the gutter.
+ * The px that half of the names under columns need for a form that tells them apart. It asks the same few names at any width of the axis, so a
+ * wider axis never thins its names further.
  */
-export function fitAxisNames(names: readonly string[], { axis, width, height }: AxisCell, font: ChartTextFont): string[] {
+function columnRoom(names: readonly string[], others: OtherNames, font: ChartTextFont): number {
+  const step = Math.ceil(names.length / SAMPLED_NAMES);
+  const needed = names.filter((name, index) => name && index % step === 0).map(name => leastNameWidth(name, others, font)).sort((a, b) => a - b);
+  return Math.max(LEAST_PITCH.column - NAME_GAP, needed[Math.ceil(needed.length / 2) - 1] ?? 0);
+}
+
+/**
+ * The names of an axis, one for each place. Which are shown is arithmetic: only those and the sample of `columnRoom` are measured, so the cost
+ * follows the room and not the number of names. A dot stands only where it touches no name and no other dot. Neither is wider or taller than
+ * the strip or the gutter.
+ */
+export function fitAxisNames(names: readonly string[], { axis, width, height }: AxisCell, font: ChartTextFont, { others = names, all = false, margin = [Infinity, Infinity] }: AxisNameOptions = {}): string[] {
   const pitch = axis === 'column' ? width : height;
   if (!names.length || !(width > 0 && height > 0)) return names.map(() => '');
-  const every = Math.ceil(LEAST_PITCH[axis] / pitch);
   const dot = widthOf(HIDDEN_NAME, font);
-  // Between the dots on its two sides, or, where they stand too close for a name, up to the next name.
-  const between = every > 1 ? 2 * width - dot - 2 * NAME_GAP : width - NAME_GAP;
-  const room = axis === 'row' ? width : between >= LEAST_PITCH.column - NAME_GAP || every === 1 ? between : every * width - NAME_GAP;
   /** The height there is for a line: that of the strip, or of all rows together. */
   const tall = axis === 'row' ? height * names.length : height;
   const lineHeight = chartTextLineHeight(font);
-  const covers = axis === 'row' ? (lineHeight + DOT_HEIGHT) / 2 : (room + dot) / 2;
+  const written = lineHeight <= tall;
+  const least = axis === 'row' ? width : written ? columnRoom(names, others, font) : LEAST_PITCH.column - NAME_GAP;
+  const every = all ? 1 : Math.ceil((axis === 'row' ? LEAST_PITCH.row : least + NAME_GAP) / pitch);
+  // Beside a hidden name, the room that leaves its dot free, where that is enough for a name.
+  const room = axis === 'row' ? width : every === 1 ? width - NAME_GAP : Math.max(least, 2 * width - dot - 2 * NAME_GAP);
+  const lines = axis === 'row' && every > 1 ? 1 : Math.min(MAX_LINES, Math.floor((axis === 'row' ? height - NAME_GAP : height) / lineHeight));
+  /** A name under the first or the last columns stays on the canvas. */
+  const roomAt = (index: number) => axis === 'row' ? room : Math.min(room, 2 * Math.min(margin[0] + (index + 0.5) * width, margin[1] + (names.length - index - 0.5) * width));
+  const fitted = (name: string, own: number) => widthOf(name, font) <= own ? name : (lines > 1 && wrapName(name, own, font)) || fitName(name, own, others, font);
+  const shown = names.flatMap((name, index) => index % every ? [] : (written && fitted(name, roomAt(index))) || '');
+  /** How far from the middle of a shown name a dot touches it no more. */
+  const covers = shown.map(name => axis === 'row' ? (lineHeight + DOT_HEIGHT) / 2 : (Math.max(dot, ...name.split('\n').map(line => widthOf(line, font))) + dot) / 2);
   const hidden = dot <= room && DOT_HEIGHT <= tall ? HIDDEN_NAME : '';
   /** Every how many places a dot has room beside the next one, counted from the middle between two names. */
   const apart = Math.ceil(((axis === 'row' ? DOT_HEIGHT : dot) + NAME_GAP) / pitch);
   const middle = Math.floor(every / 2);
-  const lines = axis === 'row' && every > 1 ? 1 : Math.min(MAX_LINES, Math.floor(height / lineHeight));
-  return names.map((name, index) => {
+  return names.map((_, index) => {
     const after = index % every;
-    if (after) {
-      const next = index - after + every;
-      const nearest = next < names.length ? Math.min(after, next - index) : after;
-      return nearest * pitch < covers || (after - middle) % apart ? '' : hidden;
-    }
-    if (lineHeight > tall) return hidden;
-    if (widthOf(name, font) <= room) return name;
-    return (lines > 1 && wrapName(name, room, font)) || fitName(name, room, names, font) || hidden;
+    const before = (index - after) / every;
+    if (!after) return shown[before] || hidden;
+    const free = (after - middle) % apart === 0 && after * pitch >= (covers[before] ?? 0) - SLACK && (every - after) * pitch >= (covers[before + 1] ?? 0) - SLACK;
+    return free ? hidden : '';
   });
+}
+
+/** How far a list of names has been measured, and the widest so far. Kept beside the names, it measures none of them twice. */
+export type WidthScan = { width: number; next: number };
+/** The widest of the names, or `limit` once one reaches it: the names after that one need no measuring. */
+function widestUpTo(scan: WidthScan, names: readonly string[], limit: number, font: ChartTextFont, counts: (name: string) => boolean = () => true): number {
+  for (; scan.next < names.length && scan.width < limit; scan.next += 1) {
+    const name = names[scan.next] ?? '';
+    if (counts(name)) scan.width = Math.max(scan.width, widthOf(name, font));
+  }
+  return Math.min(scan.width, limit);
+}
+
+/**
+ * The width of the gutter of row names: that of the widest, up to `most`. It asks all the names and not only those that are drawn, because a
+ * higher panel draws more of them; were the gutter to grow then, the plot would shrink and a bar could lose its value.
+ */
+export const nameGutter = (scan: WidthScan, names: readonly string[], most: number, font: ChartTextFont) => widestUpTo(scan, names, most, font);
+
+/** The height of the strip of column names `pitch` apart: two lines where a name would break onto the second, and at most `most` or one line. */
+export function nameStrip(scan: WidthScan, names: readonly string[], pitch: number, most: number, font: ChartTextFont): number {
+  const lineHeight = chartTextLineHeight(font);
+  const room = Math.max(pitch, LEAST_PITCH.column) - NAME_GAP;
+  // Without steps in `most`: a strip that took its second line at once would shrink the plot of a panel that grows by 1px.
+  return widestUpTo(scan, names, room + 1, font, breakable) > room ? Math.min(MAX_LINES * lineHeight, Math.max(lineHeight, most)) : lineHeight;
+}
+
+/** Free px on each side of a value that stands at the end of its bar, in it or past it: the distance ECharts gives a label. */
+export const VALUE_DISTANCE = 5;
+type Size = { width: number; height: number };
+/** Whether a piece of a bar holds a label with `free` px left along it. */
+export const labelFitsSegment = (label: Size & { x?: number; y?: number }, segment: Size, free = 4) => label.width + free <= Math.abs(segment.width) && label.height <= Math.abs(segment.height);
+
+/**
+ * A bar and its value. `from` and `to` run along the value axis, in px that grow with the value, from the foot of the bar to its end; `center`
+ * and `thickness` lie across it.
+ */
+export type ValueBar = {
+  from: number; to: number; center: number; thickness: number;
+  /** The size of the value along and across the bar. `ink`: the part of `across` that must lie on the bar. `first`: the place to try first. `bleed`: px of a selection ring past the end. */
+  text?: { along: number; across: number; ink: number; first: 'inside' | 'outside'; outside: boolean; bleed: number };
+};
+/** A text or mark that stands in the plot whatever the bars say: its place, and the value it belongs to (`at`). */
+export type ValueObstacle = { from: number; to: number; center: number; thickness: number; at: number };
+export type ValuePlace = 'inside' | 'outside' | undefined;
+
+/**
+ * Where the value of each bar is written whole: inside the bar at its end, else past its end, else nowhere. `first: 'outside'` asks the other
+ * way round. Every comparison is between two places that move apart as the plot grows, so a larger plot loses no value: a value past the end of
+ * its bar yields to each longer bar beside it, and to the text of an earlier bar beside it even where that text finds no room itself.
+ */
+export function placeValues(bars: readonly ValueBar[], obstacles: readonly ValueObstacle[], room: { along: readonly [number, number]; across: readonly [number, number] }): ValuePlace[] {
+  const places: ValuePlace[] = bars.map(() => undefined);
+  const order = bars.map((_, i) => i).sort((a, b) => (bars[a]?.center ?? 0) - (bars[b]?.center ?? 0));
+  const rank = new Map(order.map((bar, i) => [bar, i]));
+  const widest = bars.reduce((most, bar) => Math.max(most, bar.thickness, bar.text?.across ?? 0), 0);
+  const signOf = (bar: ValueBar) => bar.to < bar.from ? -1 : 1;
+  const meet = (a: { center: number }, sizeA: number, b: { center: number }, sizeB: number) => Math.abs(a.center - b.center) < (sizeA + sizeB) / 2 - SLACK;
+  bars.forEach((bar, index) => {
+    const { text } = bar;
+    if (!text) return;
+    // Along the bar, away from its foot.
+    const sign = signOf(bar);
+    const end = sign * bar.to;
+    const near = end + VALUE_DISTANCE + text.bleed;
+    const far = near + text.along;
+    const [low, high] = [bar.center - text.across / 2, bar.center + text.across / 2];
+    if (low < room.across[0] - SLACK || high > room.across[1] + SLACK) return;
+    const marks = obstacles.filter(mark => meet(bar, text.across, mark, mark.thickness))
+      .map(mark => sign > 0 ? mark : { ...mark, from: -mark.to, to: -mark.from, at: -mark.at });
+    /** Whether words from `start` to `stop` run into something that belongs to the value `at`: it moves away on the side where it stands. */
+    const hits = (start: number, stop: number, at: number, from: number, to: number) => at >= end ? stop > from + SLACK : start < to - SLACK;
+    const inside = () => labelFitsSegment({ width: text.along, height: text.ink }, { width: bar.to - bar.from, height: bar.thickness }, 2 * VALUE_DISTANCE)
+      && !marks.some(mark => hits(end - VALUE_DISTANCE - text.along, end - VALUE_DISTANCE, mark.at, mark.from, mark.to));
+    const besideFree = (step: 1 | -1) => {
+      for (let i = (rank.get(index) ?? 0) + step; i >= 0 && i < order.length; i += step) {
+        const other = order[i] ?? 0;
+        const beside = bars[other];
+        if (!beside || Math.abs(beside.center - bar.center) >= (text.across + widest) / 2) return true;
+        if (signOf(beside) !== sign) continue;
+        const otherEnd = sign * beside.to;
+        if (otherEnd > end + SLACK && meet(bar, text.across, beside, beside.thickness)) return false;
+        const words = beside.text;
+        if (!words?.outside || other > index || (words.first === 'inside' && places[other] === 'inside') || !meet(bar, text.across, beside, words.across)) continue;
+        const start = otherEnd + VALUE_DISTANCE + words.bleed;
+        if (hits(near, far, otherEnd, start, start + words.along)) return false;
+      }
+      return true;
+    };
+    const outside = () => text.outside && far <= (sign > 0 ? room.along[1] : -room.along[0]) + SLACK
+      && !marks.some(mark => hits(near, far, mark.at, mark.from, mark.to)) && besideFree(1) && besideFree(-1);
+    if (text.first === 'inside') places[index] = inside() ? 'inside' : outside() ? 'outside' : undefined;
+    else places[index] = outside() ? 'outside' : inside() ? 'inside' : undefined;
+  });
+  return places;
 }

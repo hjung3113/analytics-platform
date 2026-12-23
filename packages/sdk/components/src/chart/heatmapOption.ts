@@ -10,6 +10,7 @@ import { heatmapPlotWidthByGrid, heatmapSizeByGrid, type HeatmapGridSpec } from 
 import { CHART_MARKS, chartFontFamily, rowAxisFont } from './chartMarks';
 import { sameDrawing } from './chartDrawing';
 import { ownDecimals } from './chartNumbers';
+import type { FitNames } from './chartTextLayout';
 import { type ChartTextFont } from './chartTextMeasure';
 import { drawnTickLabels, shortestLabelPitch, timeLabelsFit } from './chartTimeLabels';
 import { itemAt } from '../itemAt';
@@ -310,8 +311,8 @@ export function buildHeatmapOption({ spec, columnTimes = heatmapColumnTimes(spec
       return row && [`${row.x} · ${row.y}: ${valueText(row.value)}`, row.categoryLabel, statusText(row.status), heatmapReadingDetail(row)];
     }),
     grid: { top: PLOT_INSET, bottom: PLOT_INSET, left: PLOT_INSET, right: PLOT_INSET, containLabel: true },
-    xAxis: { type: 'category', data: columns?.labels ?? spec.xLabels, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, interval: 'auto', hideOverlap: true, ...(columns && { ...columns.axisLabel, hideOverlap: false }) }, splitLine: theme.splitLine },
-    yAxis: { type: 'category', data: spec.yLabels, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, interval: rowFloor ? 0 : 'auto', hideOverlap: !rowFloor }, splitLine: theme.splitLine },
+    xAxis: { type: 'category', data: columns?.labels ?? spec.xLabels, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, ...(columns ? { ...columns.axisLabel, hideOverlap: false } : { fitNames: {} }) }, splitLine: theme.splitLine },
+    yAxis: { type: 'category', data: spec.yLabels, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, fitNames: { all: !!rowFloor } satisfies FitNames }, splitLine: theme.splitLine },
     ...brushOptions({ heatmap: true }),
     series: heatmapSeries(),
   };

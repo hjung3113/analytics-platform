@@ -18,6 +18,7 @@ import { heatmapCellRadius, heatmapSymbol, heatmapSymbolSize } from './analysisC
 import { createHeatmapColumnAxis } from './heatmapColumnAxis';
 import { HeatmapColumnAxisContext, HeatmapGridContext, chartGridRect, heatmapColumnAxisHostByDom, heatmapGridByDom, heatmapHoverByDom, heatmapPlotWidthByGrid, heatmapSizeByGrid } from './heatmapGridContext';
 import { useChartFontGeneration } from './chartTextMeasure';
+import { hasFittedText } from './chartTextLayout';
 import { keepsMarks, setOptionMode } from './optionMerge';
 import { createEngine } from './engineClose';
 import { gatePaint, redrawText, refreshReducedPaint, repaintText } from './chartMotion';
@@ -461,7 +462,8 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   // font that arrived before this chart's first draw, so that draw measures text in the arrived font (#3658). A drawn chart measures
   // with a later arrival at its next option application: applying the option on the arrival alone moved a running Brush (#3672).
   // Until then it paints the text where it stands in the arrived font (#4442). A chart with fitted time labels brings a new option for the
-  // arrival, applied like any other (#4577).
+  // arrival, applied like any other (#4577). Names and values the engine fits are fitted again in a pass of the same size, which ends no
+  // Brush, tooltip or zoom (#4604).
   const fontGeneration = useChartFontGeneration({ enabled: true });
   useEffect(() => { if (ready.current) lateText.current = true; }, [fontGeneration]);
   /** Set by the mount effect: releases everything a chart that failed its first draw still holds (observer, engine, zrender handler). */
@@ -529,6 +531,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       paintText(instance);
     };
     let changed = false;
+    let refit = false;
     const retained = { current: false };
     if (previous?.input !== option || previous.themeRevision !== themeRevision) {
       const axisText = chartAxisTextStyle(element);
@@ -608,9 +611,10 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     }
     if (!changed) {
       if (previous) reportLayout(previous.resolved);
-      if (resize || capture) takeLateText(redrawText);
+      refit = !resize && !pendingOption.current && visible && lateText.current && hasFittedText(instance);
+      if (resize || capture || refit) takeLateText(redrawText);
       if (resize) resize();
-      else if (capture && hasPendingOption(instance)) instance.resize({ width: instance.getWidth(), height: instance.getHeight() });
+      else if (refit || capture && hasPendingOption(instance)) instance.resize({ width: instance.getWidth(), height: instance.getHeight() });
     }
 
     // Bind events after the first draw succeeds and before the initial Brush cursor so synchronous cursor events are delivered (#3798).
@@ -636,7 +640,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       if (!changed && !resize) refreshReducedPaint(instance);
     }
     paint.resume();
-    if (capture || resizing) instance.getZr?.().flush();
+    if (capture || resizing || refit) instance.getZr?.().flush();
     // The engine paints a lazy option and the text together in its own frame.
     if (!pendingOption.current) takeLateText(hasPendingOption(instance) ? redrawText : repaintText);
     // A viewport-only resize can change overflow without an engine repaint.
