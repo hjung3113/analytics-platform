@@ -91,6 +91,13 @@ it('offers it on the chip of the selection too', async () => {
   expect(screen.getByRole('menuitem', { name: '옆에 열기' })).toBeInTheDocument();
 });
 
+it('is absent for a time range that starts before the applied period, which a bucket rounded down to the hour can give', async () => {
+  load(time, { url: address.replace(/from=[^&]*/, 'from=2026-09-24T07%3A30%3A00') });
+  await brush();
+  expect(screen.getByRole('button', { name: /분석 구간/ })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '옆에 열기' })).toBeNull();
+});
+
 it('is absent without a selection, for a range that is no period, and inside a pane', async () => {
   load(time);
   await drawn();

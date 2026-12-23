@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { periodFromDayRange } from '@ap/contracts';
+import { periodFromDayRange, periodFromTimeRange } from '@ap/contracts';
 
 describe('day-axis range as a period', () => {
   const applied = { from: '2026-09-23T00:00:00', to: '2026-09-27T00:00:00' };
@@ -39,5 +39,28 @@ describe('day-axis range as a period', () => {
 
   it('requires the full first and last day to fit even at a partial-day boundary', () => {
     expect(periodFromDayRange({ from: '09-23', to: '09-25' }, { ...applied, from: '2026-09-23T09:00:00' })).toBeNull();
+  });
+});
+
+describe('time-axis range as a period', () => {
+  const applied = { from: '2026-09-23T07:30:00', to: '2026-09-27T00:00:00' };
+
+  it.each([
+    ['inside', '2026-09-24T01:00:00', '2026-09-24T02:00:00', applied],
+    ['equal to the applied period', applied.from, applied.to, applied],
+    ['after an applied start with no end', '2026-10-24T01:00:00', '2026-10-24T02:00:00', { from: applied.from, to: null }],
+    ['with no applied period', '2026-01-01T00:00:00', '2026-01-02T00:00:00', { from: null, to: null }],
+  ])('keeps a range %s as it is', (_name, from, to, within) => {
+    expect(periodFromTimeRange({ from, to }, within)).toEqual({ from, to });
+  });
+
+  it.each([
+    ['starts in a bucket rounded down below the applied start', '2026-09-23T07:00:00', '2026-09-23T09:00:00'],
+    ['ends after the applied end', '2026-09-26T23:00:00', '2026-09-27T01:00:00'],
+    ['is reversed', '2026-09-25T00:00:00', '2026-09-24T00:00:00'],
+    ['is empty', '2026-09-25T00:00:00', '2026-09-25T00:00:00'],
+    ['is no wall clock', '09-24', '09-25'],
+  ])('gives nothing for a range that %s', (_name, from, to) => {
+    expect(periodFromTimeRange({ from, to }, applied)).toBeNull();
   });
 });

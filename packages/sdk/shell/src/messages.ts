@@ -226,6 +226,7 @@ export const SHELL_MESSAGES = {
   errorReportResultLabel: { ko: '오류 신고 결과', en: 'Error report result' },
 
   // Frame
+  mainScreen: { ko: '본 화면 {menu}', en: 'Main screen {menu}' },
   sideScreen: { ko: '옆 화면 {menu}', en: 'Side screen {menu}' },
   sideScreenClose: { ko: '옆 화면 닫기', en: 'Close side screen' },
   sideScreenResize: { ko: '두 화면 너비 조절', en: 'Resize the two screens' },

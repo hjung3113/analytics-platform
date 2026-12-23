@@ -247,7 +247,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
       {/* The board window's area (893d2): a positioned box around main only, so a window is placed against main, not against its scrolling content, and never covers the rail, sidebar, or the chip row. It is `relative`, so every `absolute` element inside main (sr-only text, …) now has it as containing block: `contain: paint` clips what overflows it (as the root's clipping did before) without an `overflow` clip, which `contract-components` (PageFilterBar 접힘 요약) reads as a clipped ancestor of text. */}
       <div ref={mainArea} data-board-window-area style={{ '--split-basis': halves.basis, '--stacked-min-height': `${STACKED_PANE_MIN_HEIGHT}px` } as CSSProperties}
         className={cn('relative min-h-0 min-w-0 flex-1 [contain:paint]', split && SPLIT_AREA, split && halves.stacked && 'flex-col overflow-y-auto')}>
-        <main id="platform-main" ref={bindMain} tabIndex={-1} data-working={split ? working === 'main' : undefined}
+        <main id="platform-main" ref={bindMain} tabIndex={-1} aria-label={split && route ? m('mainScreen', { menu: tx(route.menu.label) }) : undefined} data-working={split ? working === 'main' : undefined}
           onFocus={side ? () => { setWorking('main'); } : undefined} onPointerDownCapture={side ? () => { setWorking('main'); } : undefined}
           className={split ? cn(SPLIT_CARD, halves.stacked ? STACKED_CARD : 'min-h-0 shrink-0 basis-(--split-basis)', 'overflow-y-auto', working === 'main' ? 'border-border-selected' : 'border-border-subtle')
             : 'h-full min-h-0 min-w-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring'}>
@@ -265,8 +265,8 @@ function ShellLayout({ children }: { children: ReactNode }) {
           </Suspense></PlatformPageOneLineHead.Provider></PlatformPageTitleLead.Provider>
         </main>
         {split && halves.splitter && <PaneSplitter label={m('sideScreenResize')} controls="platform-main" {...halves.splitter} />}
-        {side && <SideScreenCard screen={side} hidden={!split} working={working} className={halves.stacked ? STACKED_CARD : 'min-h-0 flex-1'}
-          onWork={() => { setWorking('side'); }} onClose={() => { mainTab?.setSide(null); }} />}
+        {side && mainTab && <SideScreenCard screen={side} openings={mainTab.sideOpenings} hidden={!split} working={working} className={halves.stacked ? STACKED_CARD : 'min-h-0 flex-1'}
+          onWork={() => { setWorking('side'); }} onClose={() => { mainTab.setSide(null); }} />}
       </div>
       <BoardRestoreChip />
       {/* The toast anchor: a zero-height positioned strip at the column's bottom edge, so the stack centres on the content column and never reaches the detail aside or the VOC drawer (06 Toast). */}

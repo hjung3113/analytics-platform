@@ -1,5 +1,5 @@
 import { useContext, useMemo } from 'react';
-import type { GlobalContext } from '@ap/contracts';
+import { periodFromTimeRange, type GlobalContext } from '@ap/contracts';
 import { placeableMenus, type MenuEntry } from '../registry/registry';
 import { MainTabContext } from './contexts';
 import { useHostPlatformOptional, useScreenPlace } from './platform';
@@ -11,7 +11,8 @@ export type OpenBeside = {
   menus: readonly { menu: MenuEntry; usesPeriod: boolean }[];
   /**
    * Opens a menu of the list beside the first screen, or in place of the one already there, as one Back step. It gets the first screen's
-   * conditions, with `period` in place of theirs where the menu uses one (`useCarriedPeriod`). False when nothing was written, as for `useMainTab().setSide`.
+   * conditions, with `period` in place of theirs where the menu uses one (`useCarriedPeriod`); it must lie inside the period applied there.
+   * False when nothing was written, as for `useMainTab().setSide`.
    */
   open: (menuId: string, period: Period | null) => boolean;
 };
@@ -30,13 +31,14 @@ export function useOpenBeside(): OpenBeside | null {
       open: (targetId, period) => {
         const target = menus.find(({ menu }) => menu.id === targetId);
         const applied = target?.usesPeriod ? period : null;
+        if (applied && !periodFromTimeRange(applied, { from, to })) return false;
         const link = target && resolveLink(targetId, applied ? { global: applied } : {});
         if (link?.kind !== 'link') return false;
         const at = link.href.indexOf('?');
         return writeSide(screenKey, {
           menuId: targetId, params: {}, query: at === -1 ? '' : link.href.slice(at),
           ...(applied && (applied.from !== from || applied.to !== to) && { carried: { menuId, before: { from, to } } }),
-        }, { kind: 'navigate' });
+        }, { kind: 'navigate', opens: true });
       },
     };
   }, [writeSide, screenKey, registry, canOpen, paneId, resolveLink, menuId, from, to]);

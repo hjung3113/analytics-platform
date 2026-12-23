@@ -15,10 +15,11 @@ export const STACKED_CARD = 'h-[calc(50%-0.75rem)] min-h-(--stacked-min-height) 
  * the person's for as long as two screens are shown; the next split starts at halves again.
  */
 export function useSideSplit(area: RefObject<HTMLElement | null>, split: boolean) {
+  // The width inside the padding, so only the gap between the two is left to take off.
   const width = useElementWidth(area, split);
   const [share, setShare] = useState(50);
   if (!split && share !== 50) setShare(50);
-  const track = width - 3 * GAP;
+  const track = width - GAP;
   const stacked = drawnColumns(2, track + GRID_GAP) === 1;
   const least = track > 0 ? Math.min(50, PANE_MIN_WIDTH / track * 100) : 50;
   const drawn = Math.max(least, Math.min(100 - least, share));

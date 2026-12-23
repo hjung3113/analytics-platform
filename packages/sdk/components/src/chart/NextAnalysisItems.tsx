@@ -1,6 +1,6 @@
 import { useContext, useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import { ChevronDown, ChevronRight, Columns2, type LucideIcon } from 'lucide-react';
-import { DATE_SELECTION_DIMENSION, formatExactPeriod, periodFromDayRange, type AnalysisSelection } from '@ap/contracts';
+import { DATE_SELECTION_DIMENSION, formatExactPeriod, periodFromDayRange, periodFromTimeRange, type AnalysisSelection } from '@ap/contracts';
 import { useDrill, useI18n, useMessages, usePlatform, usePlatformOptional, type DrillNavigationOptions } from '@ap/kernel';
 import { useAnalysisSelectionChannelName, useOpenBeside } from '@ap/kernel/host';
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger, Popover, PopoverTrigger } from '@ap/ui';
@@ -13,7 +13,6 @@ import { drillBasisChoices, useDrillBasisChoice } from './ChartDrillBasisMenu';
 import { usePublishNextAnalysis } from './NextAnalysisBridge';
 import { keepFocusAfterPanelAdd } from '../dock/focusTab';
 import { capturePageFocusReturn } from '../state/pageFocus';
-import { compareRangeTimes } from './useFrameSelectionOutput';
 
 export type NextAnalysisPointDrill = { level: string; value: string | null; options?: (value: string) => DrillNavigationOptions | undefined };
 
@@ -61,7 +60,7 @@ function useBesideAction(range: Range | null, dayAxis: boolean): GroupAction | n
   const { tx, lang } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   if (!beside?.menus.length || !range || !global) return null;
-  const period = dayAxis ? periodFromDayRange(range, global) : compareRangeTimes(range.from, range.to) < 0 ? { from: range.from, to: range.to } : null;
+  const period = (dayAxis ? periodFromDayRange : periodFromTimeRange)(range, global);
   if (!period) return null;
   return { label: m('chartNextBeside'), icon: Columns2, choices: beside.menus.map(({ menu, usesPeriod }) => ({
     id: menu.id, label: tx(menu.label),

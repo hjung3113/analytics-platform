@@ -166,8 +166,8 @@ function ContextLine(props: LineProps & {
 }) {
   const head = useContext(PageLineHeadContext);
   const oneLine = head !== null;
-  // The tools stay mounted while the page's `⋯` that shows them is closed.
-  const { host: toolsHost, adopt: adoptTools } = useMovableHost({ enabled: oneLine, tag: 'div', className: 'contents' });
+  // One set of tools moves between the line and the page's `⋯`: it stays mounted while that menu is closed and when a second screen opens or closes.
+  const { host: toolsHost, adopt: adoptTools } = useMovableHost({ enabled: true, tag: 'div', className: 'contents' });
   const { query, page, actions, chip, selection, pinnedTarget, liveEditor, status, setParameterTarget, setToolbarTarget } = props;
   useLayoutEffect(() => {
     if (!(toolsHost instanceof HTMLDivElement)) return;
@@ -414,7 +414,7 @@ function ContextLine(props: LineProps & {
       <div ref={setParameterTarget} className="shrink-0 empty:hidden [&_[data-page-condition-triggers]]:flex-nowrap [&_[data-page-condition-triggers]]:py-0" />
       {selection}
       {!hasNotes && status}
-      {!oneLine && <div ref={setToolbarTarget} data-workspace-toolbar-slot className="flex shrink-0 items-center empty:hidden" />}
+      {!oneLine && <div ref={adoptTools} data-workspace-toolbar-slot className="flex shrink-0 items-center has-[>:empty]:hidden" />}
       {hasNotes && <Popover>
         <PopoverTrigger asChild>
           <button ref={watchNoticeTrigger} type="button" className={cn(chip.query, 'shrink-0', FOCUS)} title={noticeLabel} aria-label={noticeLabel}>

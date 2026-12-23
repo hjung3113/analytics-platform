@@ -4,7 +4,8 @@ import type { SplitBounds } from './layout';
 
 /**
  * Two-track splitter. Pixel bounds describe effective sizes; only explicit gestures save percentages. `final` is false for the moves of a
- * pointer drag (resize only) and true once it ends or for a key press, so a drag is saved once, not per move (#823).
+ * pointer drag (resize only) and true once it ends or for a key press, so a drag is saved once, not per move (#823). Escape during a drag
+ * puts back the value it started from and saves nothing.
  */
 export function PaneSplitter({ horizontal, label, controls, value, bounds, extent, placement, onChange }: {
   horizontal?: boolean; label: string; controls: string; value: number; bounds: SplitBounds; extent: number; placement: { left: number; top: number; width: number; height: number | string };
@@ -48,6 +49,16 @@ export function PaneSplitter({ horizontal, label, controls, value, bounds, exten
   return <div ref={root} role="separator" tabIndex={0} aria-orientation={horizontal ? 'horizontal' : 'vertical'}
     aria-label={label} aria-controls={controls} aria-valuenow={value} aria-valuemin={bounds.min} aria-valuemax={bounds.max} style={{ '--split-left': `${placement.left}px`, '--split-top': `${placement.top}px`, '--split-width': `${placement.width}px`, '--split-height': typeof placement.height === 'number' ? `${placement.height}px` : placement.height } as CSSProperties}
     onKeyDown={event => {
+      const active = drag.current;
+      if (event.key === 'Escape' && active) {
+        event.preventDefault();
+        event.stopPropagation();
+        // Cleared first: releasing the capture ends a drag still in progress where it stands.
+        drag.current = null;
+        if (event.currentTarget.hasPointerCapture(active.pointerId)) event.currentTarget.releasePointerCapture(active.pointerId);
+        if (active.last !== undefined) onChange([active.value, 100 - active.value], false);
+        return;
+      }
       const delta = horizontal ? (event.key === 'ArrowUp' ? -5 : event.key === 'ArrowDown' ? 5 : 0)
         : (event.key === 'ArrowLeft' ? -5 : event.key === 'ArrowRight' ? 5 : 0);
       if (!delta && event.key !== 'Home' && event.key !== 'End') return;

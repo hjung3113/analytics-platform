@@ -5,7 +5,7 @@ import { useEffect, type ComponentType } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { contextCapabilities, groupId, spaceId } from '@ap/contracts';
 import { PanelAddMenu, PanelWorkspace, PlatformPage } from '@ap/components';
-import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
+import { I18nProvider, PlatformProvider, createRegistry, useUnsavedGuard } from '@ap/kernel';
 import { useMainTab, useOpenBeside } from '@ap/kernel/host';
 import { memoryStorage, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { AppShell } from '../AppShell';
@@ -24,6 +24,7 @@ function Body({ name }: { name: string }) {
 }
 const flowPage = () => <PlatformPage primaryAction={<button type="button">바로 가기</button>}><p>plain chart</p></PlatformPage>;
 const actionPage = () => <PlatformPage layout="fill" primaryAction={<button type="button">바로 가기</button>}><Body name="action" /></PlatformPage>;
+function DraftPage() { useUnsavedGuard(true); return <PlatformPage layout="fill"><Body name="draft" /></PlatformPage>; }
 const page = (name: string) => () => <PlatformPage layout="fill"><Body key={name} name={name} /></PlatformPage>;
 const entry = (id: string, mode: 'apply' | 'live', space = 'g', extra: object = {}) => ({
   id, path: `/mars/${id}`, group: groupId(space), label: { ko: `메뉴 ${id}`, en: id }, description: { ko: '', en: '' }, icon: House,
@@ -34,7 +35,7 @@ const entry = (id: string, mode: 'apply' | 'live', space = 'g', extra: object = 
 const registry = createRegistry({
   spaces: [testSpace({ homeMenuId: 'first' }), testSpace({ id: spaceId('other'), homeMenuId: 'abroad', scopePresentation: 'hidden' })],
   groups: [{ id: groupId('g'), label: { ko: '그룹', en: 'G' }, icon: House, space: spaceId('mars') }, { id: groupId('o'), label: { ko: '다른 그룹', en: 'O' }, icon: House, space: spaceId('other') }],
-  menus: [entry('first', 'apply', 'g', { primary: true }), entry('live', 'live'), entry('apply', 'apply'), entry('action', 'live', 'g', { component: actionPage }), entry('plain', 'apply', 'g', { component: flowPage }), entry('abroad', 'live', 'o', { primary: true })],
+  menus: [entry('first', 'apply', 'g', { primary: true }), entry('live', 'live'), entry('apply', 'apply'), entry('action', 'live', 'g', { component: actionPage }), entry('draft', 'live', 'g', { component: DraftPage }), entry('plain', 'apply', 'g', { component: flowPage }), entry('abroad', 'live', 'o', { primary: true })],
 });
 const session = testSession(['platform:view'], { scopes: [{ id: 'S1', label: '가 라인', grantedRooms: 1, totalRooms: 1 }] });
 const adapter = testAdapter({ session: () => session, validateScope: async () => ({ status: 'valid', grantedRooms: ['A'] }) });
@@ -43,6 +44,8 @@ const range = { from: '2026-09-24T07:00:00', to: '2026-09-24T22:00:00' };
 
 let tab: ReturnType<typeof useMainTab>;
 let areaWidth: number;
+/** `p-2` of the area while two screens are shown: the observer reports the box inside it, `getBoundingClientRect` the one around it. */
+const AREA_PADDING = 8;
 function Tab() { tab = useMainTab(); return null; }
 const main = () => document.getElementById('platform-main')!;
 const side = () => screen.getByRole('region', { name: /^옆 화면/ });
@@ -65,7 +68,7 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class {
     constructor(private callback: ResizeObserverCallback) {}
     observe(target: Element) {
-      this.callback([{ target, contentRect: box(target.hasAttribute('data-board-window-area') ? areaWidth : 600) } as ResizeObserverEntry], this as unknown as ResizeObserver);
+      this.callback([{ target, contentRect: box(target.hasAttribute('data-board-window-area') ? areaWidth - 2 * AREA_PADDING : 600) } as ResizeObserverEntry], this as unknown as ResizeObserver);
     }
     unobserve() {}
     disconnect() {}
@@ -93,6 +96,47 @@ it('puts each page’s name, Scope and menu on its conditions line while two are
   act(() => { tab.setSide(null); });
   expect(within(main()).getByRole('heading', { level: 1 }).closest('header')).not.toBeNull();
   expect([main().contains(work), mounted.mock.calls.flat()]).toEqual([true, ['first', 'live']]);
+});
+
+it('keeps one set of workspace tools through opening and closing, and puts it back on the line', async () => {
+  await mount();
+  const add = () => within(line(main())).getByRole('button', { name: /패널 추가/ });
+  const before = add();
+  await open('live');
+  await userEvent.setup().click(within(line(main())).getAllByRole('button', { name: '더보기' }).at(-1)!);
+  expect(screen.getAllByRole('button', { name: /패널 추가/ })).toContain(before);
+  act(() => { tab.setSide(null); });
+  expect(add()).toBe(before);
+});
+
+it('moves to the screen beside at each opening, also for a new range in the same menu, and not for an edit made there', async () => {
+  await mount();
+  await open('apply');
+  const work = within(line(main())).getAllByRole('button').at(-1)!;
+  act(() => { work.focus(); });
+  await act(async () => { beside!.open('apply', { ...range, to: '2026-09-25T07:00:00' }); });
+  expect(side()).toHaveFocus();
+  const field = within(line(side())).getAllByRole('button').at(-1)!;
+  act(() => { field.focus(); });
+  await act(async () => { tab.setSide({ ...tab.side!, query: `${tab.side!.query}&x=1` }, { replace: true }); });
+  expect(field).toHaveFocus();
+});
+
+it('moves to the screen beside once the question about unsaved input there is answered', async () => {
+  await mount();
+  await open('draft');
+  act(() => { within(line(main())).getAllByRole('button').at(-1)!.focus(); });
+  await act(async () => { expect(beside!.open('apply', range)).toBe(false); });
+  await userEvent.setup().click(await screen.findByRole('button', { name: '변경 버리고 이동' }));
+  await chart(side(), 'apply');
+  expect(side()).toHaveFocus();
+});
+
+it('names both screens while two are shown', async () => {
+  await mount();
+  expect(main()).not.toHaveAttribute('aria-label');
+  await open('live');
+  expect([main().getAttribute('aria-label'), side().getAttribute('aria-label')]).toEqual(['본 화면 메뉴 first', '옆 화면 메뉴 live']);
 });
 
 it('keeps the workspace tools in the page menu, which stays open while a layer of theirs is used', async () => {
@@ -160,6 +204,15 @@ it('draws the Scope chip by the space of the menu beside, not by that of the fir
   await mount();
   await open('abroad');
   expect([line(main()), line(side())].map(row => row.querySelector('[data-page-scope-chip]') !== null)).toEqual([true, false]);
+});
+
+it.each([
+  ['in the gap between the two', 1000, '496px'], ['still where both halves have their narrowest width', 710, '351px'],
+])('puts the splitter %s, measured inside the padding of the area', async (_name, width, left) => {
+  areaWidth = width;
+  await mount();
+  await open('live');
+  expect(screen.getByRole('separator', { name: '두 화면 너비 조절' }).style.getPropertyValue('--split-left')).toBe(left);
 });
 
 it('stacks the two screens without a splitter where a half would be too narrow', async () => {

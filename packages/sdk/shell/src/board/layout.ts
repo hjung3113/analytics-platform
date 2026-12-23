@@ -9,6 +9,13 @@ export const PANE_MIN_WIDTH = 340;
 /** The grid gap in px (`gap-3` = 12px); `drawnColumns` needs the number. */
 export const GRID_GAP = 12;
 
+/** What a ResizeObserver reports as `contentRect.width`, for the first read before it answers. */
+const contentWidth = (element: HTMLElement): number => {
+  const style = getComputedStyle(element);
+  return [style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth]
+    .reduce((width, edge) => width - (parseFloat(edge) || 0), element.getBoundingClientRect().width);
+};
+
 /**
  * Width of an element's content box, tracked with a ResizeObserver. 0 until measured (or where there is no observer).
  * While `active` is false (the board is minimized: `display: none` measures 0) nothing is observed and the last valid width stays;
@@ -19,7 +26,7 @@ export function useElementWidth(ref: RefObject<HTMLElement | null>, active = tru
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element || !active) return;
-    setWidth(element.getBoundingClientRect().width);
+    setWidth(contentWidth(element));
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(entries => {
       const entry = entries[entries.length - 1];

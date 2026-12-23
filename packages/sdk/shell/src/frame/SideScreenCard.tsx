@@ -14,11 +14,11 @@ const SCOPE_CHIP = <PageScopeChip />;
 const SideScreenBody = screenPart(() => import('./SideScreenBody'));
 
 /**
- * The card of the screen beside the first one (ADR-0190). Focus moves in when the person opens a screen here or replaces it, and back to the
+ * The card of the screen beside the first one (ADR-0190). Focus moves in at each opening (`openings`), also of a new range in the same menu, and back to the
  * first screen when the card leaves with focus inside. `hidden` keeps the screen, and what is being written in it, mounted.
  */
-export function SideScreenCard({ screen, hidden, working, className, onWork, onClose }: {
-  screen: PaneScreen; hidden: boolean; working: WorkingScreen; className?: string; onWork: () => void; onClose: () => void;
+export function SideScreenCard({ screen, openings, hidden, working, className, onWork, onClose }: {
+  screen: PaneScreen; openings: number; hidden: boolean; working: WorkingScreen; className?: string; onWork: () => void; onClose: () => void;
 }) {
   const registry = useHostPlatformSelector(platform => platform.registry);
   const { tx } = useI18n();
@@ -30,7 +30,7 @@ export function SideScreenCard({ screen, hidden, working, className, onWork, onC
   useLayoutEffect(() => {
     const card = root.current;
     if (card && !card.contains(document.activeElement)) card.focus({ preventScroll: true });
-  }, [screen.menuId]);
+  }, [screen.menuId, openings]);
   // Before React detaches the card, so focus is still inside it.
   useLayoutEffect(() => {
     const card = root.current;

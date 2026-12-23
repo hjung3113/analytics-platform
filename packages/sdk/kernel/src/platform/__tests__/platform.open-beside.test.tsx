@@ -63,6 +63,15 @@ it('opens a menu that does not use a period with the conditions of the first scr
   expect([tabs?.side?.menuId, queryOf().get('from')]).toEqual(['reads', '2026-09-01T00:00:00']);
 });
 
+it.each([
+  ['starts before', { from: '2026-08-31T23:00:00', to: range.to }], ['ends after', { from: range.from, to: '2026-10-01T01:00:00' }], ['is reversed against', { from: range.to, to: range.from }],
+])('refuses a range that %s the applied period, for a menu that would apply it', (_name, outside) => {
+  load(<Reader />);
+  act(() => { expect(beside!.open('first', outside)).toBe(false); });
+  expect(tabs?.side).toBeNull();
+  act(() => { expect(beside!.open('reads', outside)).toBe(true); });
+});
+
 it('refuses a menu outside the list', () => {
   load(<Reader />);
   act(() => { expect(['plain', 'one', 'hidden', 'denied', 'gone'].map(id => beside!.open(id, range))).toEqual([false, false, false, false, false]); });
