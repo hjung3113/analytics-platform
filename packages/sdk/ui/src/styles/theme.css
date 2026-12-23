@@ -88,6 +88,7 @@
   --color-accent-primary: rgb(var(--accent-primary));
   --color-accent-primary-label: rgb(var(--accent-primary-label));
   --color-accent-info: rgb(var(--accent-info));
+  --color-accent-info-soft: rgb(var(--accent-info-soft));
   --color-accent-warn: rgb(var(--accent-warn));
   --color-accent-danger: rgb(var(--accent-danger));
   --color-accent-success: rgb(var(--accent-success));

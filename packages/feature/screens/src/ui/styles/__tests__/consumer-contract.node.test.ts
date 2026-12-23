@@ -60,6 +60,8 @@ it(
       'text-text-info-label',
       'text-text-warning-label',
       'text-text-danger-label',
+      // StatusBadge.tsx: the information badge fill (#4639).
+      'bg-accent-info-soft',
     ]);
 
     // v3 Preflight pins (compat.css base layer).
@@ -84,6 +86,7 @@ it(
     expect(css).toContain('.text-text-info-label { color: rgb(var(--text-info-label)); }');
     expect(css).toContain('.text-text-warning-label { color: rgb(var(--text-warning-label)); }');
     expect(css).toContain('.text-text-danger-label { color: rgb(var(--text-danger-label)); }');
+    expect(css).toContain('.bg-accent-info-soft { background-color: rgb(var(--accent-info-soft)); }');
 
     // The token-backed pill radius compiles to the token variable.
     expect(css).toContain('.rounded-\\(--radius-pill\\) { border-radius: var(--radius-pill); }');

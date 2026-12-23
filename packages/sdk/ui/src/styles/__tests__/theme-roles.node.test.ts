@@ -25,7 +25,20 @@ const THEMES = { blue, violet, green };
 function resolve(props: Map<string, string>, name: string): string {
   const value = props.get(name);
   if (value === undefined) throw new Error(`Missing token: ${name}`);
-  return value.replace(/var\((--[\w-]+)\)/g, (_, next: string) => resolve(props, next));
+  return substitute(props, value);
+}
+/** Replaces each `var()`; a fallback (`var(--a, var(--b))`) counts only when the first name has no value. */
+function substitute(props: Map<string, string>, value: string): string {
+  return value.replace(/var\((--[\w-]+)(?:,\s*(var\(--[\w-]+\)))?\)/g, (_, name: string, fallback?: string) => (
+    fallback && !props.has(name) ? substitute(props, fallback) : resolve(props, name)));
+}
+/** The `--color-*` utility mappings in the `@theme` blocks of one stylesheet. */
+function colourMappings(file: string): Map<string, string> {
+  const mappings = new Map<string, string>();
+  postcss.parse(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')).walkAtRules('theme', theme => {
+    theme.walkDecls(/^--color-/, decl => { mappings.set(decl.prop, decl.value.trim()); });
+  });
+  return mappings;
 }
 const rgb = (props: Map<string, string>, name: string) => resolve(props, name).split(' ').map(Number);
 const blend = (top: number[], under: number[], alpha: number) => top.map((channel, i) => Math.round(channel * alpha + (under[i] ?? 0) * (1 - alpha)));
@@ -65,6 +78,28 @@ describe('the default blue keeps its values', () => {
     expect(resolve(blue, '--stale-tint-blend')).toBe('multiply');
     expect(resolve(blue, '--skeleton-pulse-brightness')).toBe('0.94');
     expect(resolve(blue, '--stand-in-brightness')).toBe('0.95');
+  });
+});
+
+describe('every colour utility has a value in the default theme', () => {
+  const shared = colourMappings('theme.css');
+  // Each entry resolves against only the token files it loads: the shared recipe has no platform-tokens.css.
+  const entries = [
+    { entry: 'shared', mappings: shared, props: new Map([...declarations('tokens.css'), ...declarations('semantic.css')]) },
+    { entry: 'combined', mappings: new Map([...shared, ...colourMappings('index.css')]), props: blue },
+  ];
+
+  it.each(entries)('resolves every mapping of the $entry entry', ({ mappings, props }) => {
+    const unresolved = [...mappings].flatMap(([name, value]) => {
+      try {
+        const colour = substitute(props, value);
+        return /^(?:transparent|rgb\(\d+ \d+ \d+(?: \/ [\d.]+)?\))$/.test(colour) ? [] : [`${name}: ${colour}`];
+      } catch (error) {
+        return [`${name}: ${(error as Error).message}`];
+      }
+    });
+    expect(mappings.has('--color-accent-primary')).toBe(true);
+    expect(unresolved).toEqual([]);
   });
 });
 
