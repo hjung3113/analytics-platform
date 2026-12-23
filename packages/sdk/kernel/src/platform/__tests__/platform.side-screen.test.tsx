@@ -619,10 +619,10 @@ describe('what counts as a move under a write (#4523)', () => {
     expect([nested, window.history.length, moved, here(), reported.mock.calls.length]).toEqual([true, length + 1, false, '/mars/first', 1]);
   });
 
-  it.each<[string, () => object]>([
-    ['a BigInt', () => ({ legacy: 1n })],
-    ['a cycle', () => { const state: Record<string, unknown> = {}; state.legacy = state; return state; }],
-  ])('leaves an entry whose state holds %s of another script, and keeps that state', async (_name, foreign) => {
+  it.each<[string, () => object, (legacy: unknown) => boolean]>([
+    ['a BigInt', () => ({ legacy: 1n }), legacy => legacy === 1n],
+    ['a cycle', () => { const state: Record<string, unknown> = {}; state.legacy = state; return state; }, legacy => (legacy as { legacy: unknown }).legacy === legacy],
+  ])('leaves an entry whose state holds %s of another script, and keeps that state', async (_name, foreign, kept) => {
     window.history.replaceState(foreign(), '', '/mars/first?v=1');
     render(tree({}));
     let moved: boolean | undefined;
@@ -632,7 +632,7 @@ describe('what counts as a move under a write (#4523)', () => {
     expect([right().route?.menu.id, reported.mock.calls]).toEqual(['third', []]);
     await go(-2);
     expect(left().route?.menu.id).toBe('first');
-    expect(window.history.state).toHaveProperty('legacy');
+    expect(kept((window.history.state as { legacy?: unknown }).legacy)).toBe(true);
   });
 
   it('follows a link though the browser dropped the move of its host', () => {

@@ -84,8 +84,10 @@ export type MainTabs = {
   activate: (tab: string, href: string, side?: readonly PaneScreen[]) => boolean;
   /** The screen beside the first one, as the shown entry says; null where there is none. The caller admits it before drawing it. */
   side: () => PaneScreen | null;
-  /** Writes the side screen while the tab of `screenKey` is shown and `authority`, asked at each point where it counts, still allows it. */
-  writeSide: (screenKey: string, screen: PaneScreen | null, options: SideWriteOptions & Pick<CommitOptions, 'run' | 'amends'> & { kind: PaneWriteKind; authority?: () => boolean }) => boolean;
+  /** How many times a screen was opened beside the first one or in place of the one there, a new range for the same menu included. An edit made in it, or Back, is no opening. */
+  sideOpenings: () => number;
+  /** Writes the side screen while the tab of `screenKey` is shown and `authority`, asked at each point where it counts, still allows it. `opens`: counted in `sideOpenings` once written. */
+  writeSide: (screenKey: string, screen: PaneScreen | null, options: SideWriteOptions & Pick<CommitOptions, 'run' | 'amends'> & { kind: PaneWriteKind; authority?: () => boolean; opens?: boolean }) => boolean;
 };
 /** What a pane says of each of its writes: one that only fills in defaults is no move (#4523). */
 export type PaneWriteKind = NonNullable<CommitOptions['kind']>;

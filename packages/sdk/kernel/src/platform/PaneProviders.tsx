@@ -6,14 +6,19 @@ import { createPageNavigation } from '../context/pageNavigation';
 import { paneHref } from '../context/paneContext';
 import { createDraftStore, type DraftStore } from '../query/draft-state';
 import { withPagePreset } from '../registry/registry';
-import { routeKey } from './tab-stamp';
+import { keepCarried, routeKey } from './tab-stamp';
 import { useMainTab } from './useMainTab';
 import { AppContext, MainTabContext, SideScreenContext, type CommitOptions, type PaneWriteKind, type ScreenNavigationOptions, type ScreenSource } from './contexts';
 import { useControlledScreen } from './useScreenState';
 import { useControlledEntry, type AddressEntry } from './visit';
 
 /** One analysis-board pane's screen (ADR-0049). `query` is `buildQuery(global, page, extras)` of that pane, with its leading `?` (or empty). */
-export type PaneScreen = { menuId: string; params: Record<string, string>; query: string };
+export type PaneScreen = {
+  menuId: string; params: Record<string, string>; query: string;
+  /** Only on the screen beside the first one («옆에 열기»): its period is a range selected in `menuId`, opened over the period `before`. */
+  carried?: CarriedPeriod;
+};
+export type CarriedPeriod = { menuId: string; before: { from: string | null; to: string | null } };
 
 type PaneStores = { draft: DraftStore; availability: ReturnType<typeof createAnalysisSelectionAvailability> };
 /** Navigation options that act only on the main screen: its history entry, address fragment, leave guard and usage trail. */
@@ -90,7 +95,7 @@ export function SideScreenProvider({ paneLabel, onLeave, children }: { paneLabel
     const shown = tabs?.screenKey() === screenKey ? tabs.side() : null;
     return shown && routeKey(shown) === route ? shown : null;
   }, [tabs, screenKey, route]);
-  const write = useCallback<PaneWrite>((next, how, { kind, amends, run, admit, onWritten }) => tabs?.writeSide(screenKey, next, {
+  const write = useCallback<PaneWrite>((next, how, { kind, amends, run, admit, onWritten }) => tabs?.writeSide(screenKey, keepCarried(next, readLive()), {
     replace: how === 'replace', kind, amends, run, authority: () => readLive() !== null, onWritten: () => { admit(); onWritten?.(); },
   }) ?? false, [tabs, screenKey, readLive]);
   if (!side) return null;

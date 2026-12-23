@@ -1,10 +1,10 @@
-import { formatWallClock, type ApiResponse, type GlobalContext, type Pair } from '@ap/contracts';
+import { formatWallClock, periodFromDayRange, type ApiResponse, type GlobalContext, type Pair } from '@ap/contracts';
 import { useCallback, useMemo } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { formatNumber } from '@ap/contracts';
 import { formatSummaryTime, useAnalysisSelectionInputs, useI18n, useMenuQuery, usePlatform, useQueryContext } from '@ap/kernel';
 import { AnalysisChart, AnalysisLayout, DataTrustIndicator, LaneTimeline, PlatformPage, QueryView, RecoverButton, ReturnLink, StateMessage, StatCard, type TimelineLane } from '@ap/components';
-import { operationTimeEndpoint, readOperationDays, resolveOperationDays, type OperationKind, type OperationTimeData } from '../endpoints';
+import { operationTimeEndpoint, readOperationDays, type OperationKind, type OperationTimeData } from '../endpoints';
 import { CLAS_MESSAGES } from '../messages';
 import { operationTimePanel } from '../panels';
 
@@ -29,7 +29,7 @@ export default function OperationTimeScreen() {
   const eqp = pageParam('eqp') ?? '';
   const { applied, rejected } = useAnalysisSelectionInputs(operationTimePanel.id);
   const selection = applied.find(input => input.key === 'days')?.selection;
-  const range = selection?.shape === 'range' ? resolveOperationDays(selection, global) : null;
+  const range = selection?.shape === 'range' ? periodFromDayRange(selection, global) : null;
   const rejectedDays = rejected.includes('days') || (selection !== undefined && range === null);
   const days = range ? `${range.from}/${range.to}` : '';
   const historyPageSummary = useCallback((_global: GlobalContext, page: readonly Pair[]) => operationTimeHistorySummary(page, lang), [lang]);

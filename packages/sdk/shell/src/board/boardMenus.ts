@@ -2,16 +2,6 @@ import { pathFor, routeParamNames, withPagePreset, type MenuEntry, type MenuSucc
 import { hasDotSegment, type PaneScreen } from '@ap/kernel/host';
 import type { Board } from './boardTypes';
 
-/** Menus a pane may hold from an empty pane: board-declared, listed in navigation, and with no route parameter to ask for. */
-export function isBoardPlaceable(menu: MenuEntry): boolean {
-  return menu.features.board === true && !menu.navHidden && routeParamNames(menu.path).length === 0;
-}
-
-/** `분석 화면 넣기` list and the rail entry's visibility share this one rule (docs/16 §4, §6). */
-export function placeableMenus(registry: Registry, canOpen: (menuId: string) => boolean): MenuEntry[] {
-  return registry.menus.filter(menu => isBoardPlaceable(menu) && canOpen(menu.id));
-}
-
 /**
  * Whether a saved pane screen may be mounted (docs/16 §7, PaneScreenProvider's preconditions): the menu is registered, declares
  * board support, and its params build a path that matches the same menu and params again. Never throws.

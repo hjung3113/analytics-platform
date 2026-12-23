@@ -1,6 +1,6 @@
 import { mergePlatform } from './mergePlatform';
 import { PlatformSubscriptionSource, useScreenSubscription, type ScreenPublication, type ChartInput } from './subscriptions';
-import { memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useReducer, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { addressPath, addressStateReference, historyOwner } from '../context/address-state-location';
 import { hiddenKeysOf } from '../context/hiddenState';
 import { isImplementedMenu, routeParamNames, SHARE_PATH } from '../registry/registry';
@@ -75,14 +75,16 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   // A render draws one session, so its screen key is that person's. Asking whose entries count now would answer nobody
   // in the middle of a session change and draw the screen under another key for one pass. Without tabs every entry is the one screen.
   const screenKey = useCallback((entry?: Address) => (mainTabs ? mainAddress.screenKey(tabOwner, entry) : ''), [mainTabs, mainAddress, tabOwner]);
+  const sideOpenings = useRef(0);
   const tabs = useMemo<MainTabs | null>(() => {
     if (!mainTabs) return null;
     return {
       subscribe: mainAddress.subscribe, screenKey: () => screenKey(),
       activate: (tab, href, side = []) => commit(href, 'push', { tab: { owner: tabOwner.id, tab, side } }),
       side: () => mainAddress.side(tabOwner),
-      writeSide: (key, screen, { replace, authority, ...options }) => commit(mainAddress.get().arrival.url, replace ? 'replace' : 'push', {
-        ...options, side: screen ? [screen] : [], via: null, authority: () => isCurrentGeneration() && screenKey() === key && (!authority || authority()),
+      sideOpenings: () => sideOpenings.current,
+      writeSide: (key, screen, { replace, authority, opens, onWritten, ...options }) => commit(mainAddress.get().arrival.url, replace ? 'replace' : 'push', {
+        ...options, side: screen ? [screen] : [], via: null, onWritten: () => { if (opens) sideOpenings.current += 1; onWritten?.(); }, authority: () => isCurrentGeneration() && screenKey() === key && (!authority || authority()),
       }),
     };
   }, [mainTabs, mainAddress, screenKey, commit, tabOwner, isCurrentGeneration]);

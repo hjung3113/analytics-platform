@@ -1,8 +1,8 @@
 import { useContext, useId, useRef, useState, type ReactNode, type Ref } from 'react';
-import { ChevronDown, ChevronRight } from 'lucide-react';
-import type { AnalysisSelection } from '@ap/contracts';
+import { ChevronDown, ChevronRight, Columns2, type LucideIcon } from 'lucide-react';
+import { DATE_SELECTION_DIMENSION, formatExactPeriod, periodFromDayRange, periodFromTimeRange, type AnalysisSelection } from '@ap/contracts';
 import { useDrill, useI18n, useMessages, usePlatform, usePlatformOptional, type DrillNavigationOptions } from '@ap/kernel';
-import { useAnalysisSelectionChannelName } from '@ap/kernel/host';
+import { useAnalysisSelectionChannelName, useOpenBeside } from '@ap/kernel/host';
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger, Popover, PopoverTrigger } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { analysisSelectionLabel } from '../filters/analysisSelectionLabel';
@@ -27,7 +27,8 @@ type Choice = Pick<PanelPickerRow, 'category' | 'kind'> & {
   previewDescription?: string;
 };
 type SelectionPanelAction = { label: string; reason?: never; choices: Choice[]; addsPanel: true; inputLabel: string; direction?: never };
-type GroupAction = { label: string } & (
+/** `icon`: the action leaves this screen as it is and shows another place, so its button is outlined. */
+type GroupAction = { label: string; icon?: LucideIcon } & (
   | { reason: string; choices?: never }
   /** `addsPanel`: each choice adds the panel named by its `id` to the workspace around the row. */
   | { reason?: never; choices: Choice[]; direction?: 'right'; addsPanel?: boolean }
@@ -48,6 +49,31 @@ const selectionDropMessage = {
   scope: 'chartNextSelectionScope',
   length: 'chartNextSelectionLength',
 } as const;
+
+/** The ends of a selected range; on a day axis they are day labels, on a time axis wall clocks. */
+type Range = { from: string; to: string };
+
+/** «옆에 열기» (#4523): the menus that can stand beside this screen, with the selected range as their period. Null where nothing can, or the range is no period. */
+function useBesideAction(range: Range | null, dayAxis: boolean): GroupAction | null {
+  const beside = useOpenBeside();
+  const global = usePlatformOptional()?.global;
+  const { tx, lang } = useI18n();
+  const m = useMessages(COMPONENTS_MESSAGES);
+  if (!beside?.menus.length || !range || !global) return null;
+  const period = (dayAxis ? periodFromDayRange : periodFromTimeRange)(range, global);
+  if (!period) return null;
+  return { label: m('chartNextBeside'), icon: Columns2, choices: beside.menus.map(({ menu, usesPeriod }) => ({
+    id: menu.id, label: tx(menu.label),
+    note: usesPeriod ? m('chartNextBesideApplies', { range: formatExactPeriod(period.from, period.to, lang) }) : m('chartNextBesideNotApplied'),
+    onSelect: () => beside.open(menu.id, period),
+  })) };
+}
+
+/** The action alone, for a selection row that draws no «다음 분석» items. */
+export function OpenBesideMenu({ range, dayAxis }: { range: Range; dayAxis: boolean }) {
+  const action = useBesideAction(range, dayAxis);
+  return action && <ActionMenu action={action} />;
+}
 
 function usePanelChoices() {
   const { tx } = useI18n();
@@ -83,10 +109,11 @@ export function useNextAnalysisItems({ output, selection, pointDrill, workspace 
   const m = useMessages(COMPONENTS_MESSAGES);
   const panelChoices = usePanelChoices();
   const menu = platform.route?.menu;
+  const panels = menu ? platform.registry.panels(menu.id) : [];
+  const channel = panels.find(panel => panel.id === output?.panelId)?.outputs.find(item => item.key === output?.key)?.selection;
+  const besideAction = useBesideAction(selection?.shape === 'range' ? selection : null, channel?.dimension === DATE_SELECTION_DIMENSION);
   if (!menu || !platform.canOpen(menu.id)) return [];
 
-  const panels = platform.registry.panels(menu.id);
-  const channel = panels.find(panel => panel.id === output?.panelId)?.outputs.find(item => item.key === output?.key)?.selection;
   const value = selection?.shape === 'set' && selection.values.length === 1 ? selection.values[0] ?? null : null;
   const singleRequired = m('chartNextSingle');
   const actions: GroupAction[] = [];
@@ -157,6 +184,7 @@ export function useNextAnalysisItems({ output, selection, pointDrill, workspace 
       if (choices.length) actions.push({ label, choices, direction: 'right' });
     }
   }
+  if (besideAction) actions.push(besideAction);
   return actions;
 }
 
@@ -207,11 +235,12 @@ function ActionMenu({ action, focusKey }: { action: GroupAction; focusKey?: stri
     <span id={id} className="text-text-secondary">{action.reason}</span>
   </>;
   const Icon = action.direction === 'right' ? ChevronRight : ChevronDown;
+  const Lead = action.icon;
   const choices = action.addsPanel
     // The addition can rebuild this row before the menu closes, so the focus hand-off starts on select, not on close.
     ? action.choices.map(choice => ({ ...choice, onSelect: () => addPanelFromChoice(choice, () => trigger.current) }))
     : action.choices;
-  const button = <Button ref={trigger} data-focus-key={action.addsPanel ? focusKey : undefined} type="button" size="toolbar" variant="ghost">{action.label}<Icon className="size-3.5" aria-hidden /></Button>;
+  const button = <Button ref={trigger} data-focus-key={action.addsPanel ? focusKey : undefined} type="button" size="toolbar" variant={Lead ? 'secondary' : 'ghost'}>{Lead && <Lead className="size-3.5" aria-hidden />}{action.label}<Icon className="size-3.5" aria-hidden /></Button>;
   if ('inputLabel' in action) return <Popover open={open} onOpenChange={setPickerOpen}>
     <PopoverTrigger asChild onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); setPickerOpen(true); } }}>{button}</PopoverTrigger>
     <SelectionPanelPicker action={{ ...action, choices: action.choices.map(choice => ({ ...choice, onSelect: () => {

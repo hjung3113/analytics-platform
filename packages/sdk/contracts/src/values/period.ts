@@ -1,4 +1,4 @@
-import { ContractError, formatDateTime, parseDateTime, shift } from '../links/url.js';
+import { ContractError, formatDateTime, parseDateTime, shift, wallClockEpochMs } from '../links/url.js';
 
 /** Wall-clock period helpers (06 §6.3) shared by pages and the server: naive datetimes, never time-zone shifted. */
 export type Grain = 'hour' | 'day' | 'week';
@@ -52,6 +52,43 @@ export function periodFromDates({ start, end }: { start: string; end: string }):
   return isWallClock(to) ? { from, to } : null;
 }
 
+const MONTH_DAY = /^\d{2}-\d{2}$/;
+const FULL_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * The whole days a day-axis range names (`MM-DD` or `YYYY-MM-DD`, both ends included) as a half-open period inside `applied`.
+ * A label without a year takes it from the applied period. Null when an end is no day, is not wholly inside, or the range is reversed.
+ */
+export function periodFromDayRange(days: { from: string; to: string }, applied: { from: string | null; to: string | null }): { from: string; to: string } | null {
+  const { from: first, to: last } = applied;
+  if (!first || !last) return null;
+  const resolveDay = (label: string) => {
+    let dates: string[] = [];
+    if (FULL_DATE.test(label)) dates = [label];
+    // The applied start year first: a period over New Year holds days of its end year too.
+    else if (MONTH_DAY.test(label)) dates = [...new Set([first.slice(0, 4), last.slice(0, 4)])].map(year => `${year}-${label}`);
+    for (const date of dates) {
+      const day = periodFromDates({ start: date, end: date });
+      if (day && first <= day.from && day.to <= last) return day;
+    }
+    return null;
+  };
+  const start = resolveDay(days.from);
+  const end = resolveDay(days.to);
+  return start && end && start.from < end.to ? { from: start.from, to: end.to } : null;
+}
+
+/**
+ * A time-axis range (wall clocks) as a period inside `applied`; an open end of `applied` bounds nothing. Null when an end is no wall clock,
+ * the range is empty or reversed, or it reaches outside: a chart's first bucket can start before the period it was queried for.
+ */
+export function periodFromTimeRange(range: { from: string; to: string }, applied: { from: string | null; to: string | null }): { from: string; to: string } | null {
+  const [from, to] = [wallClockEpochMs(range.from), wallClockEpochMs(range.to)];
+  if (from === null || to === null || from >= to) return null;
+  const [first, last] = [applied.from, applied.to].map(end => (end === null ? null : wallClockEpochMs(end)));
+  return (first == null || first <= from) && (last == null || to <= last) ? { from: range.from, to: range.to } : null;
+}
+
 export type CalendarPeriodPreset = 'today' | 'yesterday' | 'last7Days' | 'lastWeek' | 'lastMonth';
 
 const DAYS_PER_WEEK = 7;
@@ -103,6 +140,22 @@ export function formatPeriod(from: string | null, to: string | null, lang: 'ko' 
     return `${year}-${month}-${day}`;
   };
   return `${dateLabel(start)} → ${dateLabel(end)}${span}`;
+}
+
+/**
+ * A period with its hours: whole days as `formatPeriod`, a shorter range as `2026-09-24 07:00~22:00`, over midnight with both dates.
+ * `short` leaves the year and the number of days out, for a label whose full text is one step away.
+ */
+export function formatExactPeriod(from: string, to: string, lang: 'ko' | 'en', { short = false }: { short?: boolean } = {}): string {
+  const days = from.endsWith(MIDNIGHT) && to.endsWith(MIDNIGHT) && from < to;
+  if (days && !short) return formatPeriod(from, to, lang);
+  const cut = (value: string) => (short ? value.slice(5) : value);
+  if (days) {
+    const [first, last] = [from.slice(0, 10), shift(to, -HOURS_PER_DAY).slice(0, 10)];
+    return first === last ? cut(first) : `${cut(first)} → ${cut(last)}`;
+  }
+  const [start, end] = [formatWallClock(from, 'minute'), formatWallClock(to, 'minute')];
+  return start.slice(0, 10) === end.slice(0, 10) ? `${cut(start)}~${end.slice(11)}` : `${cut(start)} ~ ${cut(end)}`;
 }
 
 /** Length of one side of a before/after comparison: whole `hours`, or whole `days` (1 day = 24 h of wall-clock digits). Exactly one unit. */

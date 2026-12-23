@@ -1,0 +1,47 @@
+import { Ban, X } from 'lucide-react';
+import { useLayoutEffect, useRef } from 'react';
+import { useI18n, useMessages } from '@ap/kernel';
+import { useHostPlatformSelector, type PaneScreen } from '@ap/kernel/host';
+import { PlatformPageOneLineHead, PlatformPageTitleLead, StateMessage } from '@ap/components';
+import { Button, cn, TransientOverlayScope } from '@ap/ui';
+import { admitPaneScreen } from '../board/boardMenus';
+import { SHELL_MESSAGES } from '../messages';
+import { PageScopeChip } from './AppSidebar';
+import { screenPart } from './screenPart';
+import { SPLIT_CARD, type WorkingScreen } from './sideSplit';
+
+const SCOPE_CHIP = <PageScopeChip />;
+const SideScreenBody = screenPart(() => import('./SideScreenBody'));
+
+/**
+ * The card of the screen beside the first one (ADR-0190). Focus moves in at each opening (`openings`), also of a new range in the same menu, and back to the
+ * first screen when the card leaves with focus inside. `hidden` keeps the screen, and what is being written in it, mounted.
+ */
+export function SideScreenCard({ screen, openings, hidden, working, className, onWork, onClose }: {
+  screen: PaneScreen; openings: number; hidden: boolean; working: WorkingScreen; className?: string; onWork: () => void; onClose: () => void;
+}) {
+  const registry = useHostPlatformSelector(platform => platform.registry);
+  const { tx } = useI18n();
+  const m = useMessages(SHELL_MESSAGES);
+  const root = useRef<HTMLElement>(null);
+  const admitted = admitPaneScreen(registry, screen);
+  const menu = registry.menus.find(entry => entry.id === screen.menuId);
+  const label = m('sideScreen', { menu: menu ? tx(menu.label) : screen.menuId });
+  useLayoutEffect(() => {
+    const card = root.current;
+    if (card && !card.contains(document.activeElement)) card.focus({ preventScroll: true });
+  }, [screen.menuId, openings]);
+  // Before React detaches the card, so focus is still inside it.
+  useLayoutEffect(() => {
+    const card = root.current;
+    return () => { if (card?.contains(document.activeElement)) document.getElementById('platform-main')?.focus({ preventScroll: true }); };
+  }, []);
+  return <section ref={root} aria-label={label} tabIndex={-1} hidden={hidden} inert={hidden} data-side-screen data-working={working === 'side'}
+    onFocus={onWork} onPointerDownCapture={onWork} className={cn(SPLIT_CARD, 'relative overflow-hidden', working === 'side' ? 'border-border-selected' : 'border-border-subtle', className, hidden && 'hidden')}>
+    <Button type="button" variant="ghost" size="icon-sm" aria-label={m('sideScreenClose')} title={m('sideScreenClose')} onClick={onClose}
+      className="absolute right-2 top-2 z-30"><X className="size-3.5" aria-hidden /></Button>
+    <TransientOverlayScope active={!hidden}><div className="h-full overflow-y-auto">{admitted ? <PlatformPageTitleLead.Provider value={SCOPE_CHIP}><PlatformPageOneLineHead.Provider value={true}><SideScreenBody label={label} /></PlatformPageOneLineHead.Provider></PlatformPageTitleLead.Provider>
+      : <div className="p-4 pt-12"><StateMessage tone="warning" icon={<Ban className="size-4" aria-hidden />} title={m('sideScreenUnavailable')} body={m('sideScreenUnavailableBody')} /></div>}
+    </div></TransientOverlayScope>
+  </section>;
+}

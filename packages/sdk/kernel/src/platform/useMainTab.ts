@@ -4,6 +4,8 @@ import type { PaneScreen } from './PaneProviders';
 
 const noSubscribe = () => () => {};
 const noTab = () => '';
+const noSide = () => null;
+const noOpenings = () => 0;
 export type { SideWriteOptions };
 
 /**
@@ -22,15 +24,23 @@ export function useTabKey(): string {
  * `side` is the screen beside the first one, read from the history entry: admit it before drawing it in `SideScreenProvider`.
  * `setSide` opens, replaces or (null) closes it as one Back step at the same address. False when nothing was written, also while the
  * person is asked about unsaved input in the side screen; `replace` never asks. It belongs to the tab it was drawn for: kept past that
- * tab, it writes nothing.
+ * tab, it writes nothing. `sideOpenings` grows with each opening or replacement by `setSide` or `useOpenBeside`, so a host can bring
+ * the person there; a `replace` write, an edit in the side screen and Back leave it.
  */
 export function useMainTab() {
+  const tab = useMainTabOptional();
+  if (!tab) throw new Error('useMainTab needs a PlatformProvider with mainTabs');
+  return tab;
+}
+
+/** `useMainTab` for a shell part that also runs in a host without `mainTabs`: null there. */
+export function useMainTabOptional() {
   const tabs = useContext(MainTabContext);
-  if (!tabs) throw new Error('useMainTab needs a PlatformProvider with mainTabs');
-  const { writeSide } = tabs;
-  const side = useSyncExternalStore(tabs.subscribe, tabs.side);
+  const writeSide = tabs?.writeSide;
   const screenKey = useTabKey();
-  const setSide = useCallback((screen: PaneScreen | null, { replace, onWritten }: SideWriteOptions = {}) => writeSide(screenKey, screen, { kind: 'navigate', replace, onWritten }),
+  const side = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.side ?? noSide);
+  const sideOpenings = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.sideOpenings ?? noOpenings);
+  const setSide = useCallback((screen: PaneScreen | null, { replace, onWritten }: SideWriteOptions = {}) => writeSide?.(screenKey, screen, { kind: 'navigate', replace, onWritten, opens: screen !== null && !replace }) ?? false,
     [writeSide, screenKey]);
-  return { screenKey, activate: tabs.activate, side, setSide };
+  return tabs && { screenKey, activate: tabs.activate, side, sideOpenings, setSide };
 }

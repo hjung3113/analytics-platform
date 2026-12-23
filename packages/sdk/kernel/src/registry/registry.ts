@@ -771,6 +771,11 @@ export function createRegistry({ spaces, groups, menus: menusIn, permissions: de
   return { panels, lentPanels, panelsReading, panelsWriting, groups, menus, spaces, carrySets, permissions, groupById, spaceById, spaceOf, carrySetOf, menuById, has, successorOf, retiredMenuIds: [...retiredById.keys()], missingLinkTargets, objectDestinations, platformHome, matchRoute, canonicalHref, safeReturnTo };
 }
 
+/** The menus a pane may start from («분석 화면 넣기», «옆에 열기»): board-declared, listed in navigation, no route parameter to ask for, openable by the person. */
+export function placeableMenus(registry: Registry, canOpen: (menuId: string) => boolean): MenuEntry[] {
+  return registry.menus.filter(menu => menu.features.board === true && !menu.navHidden && routeParamNames(menu.path).length === 0 && canOpen(menu.id));
+}
+
 /** Parameter names declared by route segments, in route order. */
 export function routeParamNames(path: string): string[] {
   return segments(path).filter(isParam).map(segment => segment.slice(1));
