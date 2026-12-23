@@ -6,7 +6,7 @@ import { legendColor, rowKey, writtenOnce, type KindProjection } from './analysi
 import { chartGroupFont } from './chartMarks';
 import { referenceText } from './chartNumbers';
 import { measureChartText } from './chartTextMeasure';
-import { centredAxisName, valueWithUnit, withUnit } from './chartUnit';
+import { centredAxisName, columnHeader, valueWithUnit, withUnit, type UnitColumn } from './chartUnit';
 import { BOUND_DASH, boundItemsText, boundLabelsOf, normalizeBound, type Bound } from './chartBounds';
 import { referenceValues, scatterReferenceMarks } from './referenceMarks';
 import { chartDiagnostic } from './chartRows';
@@ -143,17 +143,12 @@ export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, proje
     ...(bands.length ? [{ label: labels.band, color: { resolved: color }, symbol: 'rect', opacity: CHART_BAND_OPACITY }] : []),
     ...statuses.map(status => ({ label: status.label, color: 'chart-no-data-pattern' as const, symbol: 'status', status })),
   ];
-  const headers = [...base.headers];
-  const csvHeaders = [...base.csvHeaders];
-  if (categories) { headers[3] = spec.xLabel; csvHeaders[3] = spec.xLabel; }
-  if (groups) { headers.splice(3, 0, groups.header); csvHeaders.splice(3, 0, groups.header); }
-  // A tooltip reads the bound under its plain name.
-  const readingHeaders = [...headers];
-  if (categories?.bounds) {
-    readingHeaders.push(labels.lower, labels.upper);
-    for (const columns of [headers, csvHeaders]) columns.push(withUnit(labels.lower, unit), withUnit(labels.upper, unit));
-  }
-  if (statuses.length) for (const columns of [headers, csvHeaders, readingHeaders]) columns.push(m('chartHeaderStatus'));
+  const columns: UnitColumn[] = [...base.columns ?? []];
+  if (categories) columns[3] = { name: spec.xLabel };
+  if (groups) columns.splice(3, 0, { name: groups.header });
+  if (categories?.bounds) columns.push({ name: labels.lower, unit }, { name: labels.upper, unit });
+  if (statuses.length) columns.push({ name: m('chartHeaderStatus') });
+  const headers = columns.map(columnHeader);
   const rowTexts = (index: number, as: 'cells' | 'reading') => {
     const { point, bound, categoryLabel, categoryGroup } = itemAt(accepted, index); const row = base.rowTexts?.(index, as) ?? [...itemAt(base.tableValues, index)];
     if (categories) row[3] = categoryLabel;
@@ -205,7 +200,7 @@ export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, proje
   });
   return {
     // Not `...base`: a spread would read its table.
-    total: base.total, empty: base.empty, rows, headers, csvHeaders, rowTexts, csvValues, legend,
+    total: base.total, empty: base.empty, rows, headers, csvHeaders: headers, columns, rowTexts, csvValues, legend,
     get tableValues() { return tableValues(); },
     wrapColumns: statuses.length ? [headers.length - 1] : undefined,
     // Per-point detail lives in rows (keyboard table, point selector, selection summary); the visible summary stays an aggregate.
@@ -279,7 +274,7 @@ export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, proje
         // HTML mode escapes every consumer string; rich-text braces remain literal text, never style instructions.
         tooltip: kindItemTooltip<{ seriesIndex?: number; dataIndex?: number }>(p => {
           const record = p.seriesIndex === undefined || p.dataIndex === undefined ? undefined : pointForDatum(p.seriesIndex, p.dataIndex);
-          return record && tooltipValueSegments(readingHeaders, rowTexts(record.rowIndex, 'reading'));
+          return record && tooltipValueSegments(columns.map(({ name }) => name), rowTexts(record.rowIndex, 'reading'));
         }),
         series: [
           ...series,

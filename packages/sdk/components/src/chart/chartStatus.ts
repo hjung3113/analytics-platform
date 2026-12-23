@@ -391,12 +391,13 @@ export function statusMarker(status: ChartStatus, paint?: { fontSize: number; co
   };
 }
 
-/** Space occupied by the centered value and rich status badge, in the font drawn by EChart. */
+/** Space occupied by the centered value and rich status badge, in the font drawn by EChart: the badge under the value or, `inline`, beside it. */
 export function heatmapStatusLabelSize(
   value: string | undefined,
   status: ChartStatus | undefined,
   font: ChartTextFont,
   measure?: TextWidthOf,
+  inline = false,
 ) {
   if (value === undefined && !status) return { width: 0, height: 0 };
   const lineHeight = chartTextLineHeight(font, measure);
@@ -404,8 +405,10 @@ export function heatmapStatusLabelSize(
   let width = value === undefined ? 0 : measureChartTextLines(value, font, measure);
   let height = lines.length * lineHeight;
   if (status) {
-    width = Math.max(width, (measure ?? measureChartText)(statusGlyph(status), font) + 2 * (STATUS_MARKER_PADDING_X + STATUS_MARKER_BORDER));
-    height += lineHeight + 2 * STATUS_MARKER_BORDER;
+    const badge = { width: (measure ?? measureChartText)(statusGlyph(status), font) + 2 * (STATUS_MARKER_PADDING_X + STATUS_MARKER_BORDER), height: lineHeight + 2 * STATUS_MARKER_BORDER };
+    if (inline && lines.length) return { width: width + CHART_MARKS.heatmapStatusInlineGap + badge.width, height: Math.max(height, badge.height) };
+    width = Math.max(width, badge.width);
+    height += badge.height;
     if (lines.length) height += CHART_MARKS.heatmapStatusLabelGap;
   }
   return { width, height };

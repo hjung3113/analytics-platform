@@ -9,7 +9,7 @@ import { itemAt } from '../itemAt';
 import { tooltipValueSegments } from './chartLabelData';
 import { kindItemTooltip } from './kindItemTooltip';
 import { isFiniteReferenceMark, referenceBandData, referenceLineOption, referenceValues, type ChartReferenceMark } from './referenceMarks';
-import { bareUnit, valueWithUnit, withUnit } from './chartUnit';
+import { axisName, bareUnit, valueWithUnit, withUnit } from './chartUnit';
 import { axisEnds, valueAxisLabel } from './valueAxis';
 
 const GRID_LEFT = 24;
@@ -73,7 +73,7 @@ export function boxPlotData(spec: BoxPlotSpec, lang: Lang, unit: string): KindPr
           return group && tooltipValueSegments(names, rowTexts(group, reading));
         }),
         xAxis: { type: 'category', data: groups.map(g => g.label), axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, fitNames: {} } },
-        yAxis: [{ type: 'value', name: unitName, axisLine: theme.axisLine, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine,
+        yAxis: [{ type: 'value', ...axisName(unitName), axisLine: theme.axisLine, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine,
           ...(yReferences.length ? axisEnds(extent => Math.min(0, extent.min, ...yReferences), extent => Math.max(0, extent.max, ...yReferences)) : {}),
         }, { type: 'value', show: false, min: 0, max: 1 }],
         series: [

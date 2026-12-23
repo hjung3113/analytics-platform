@@ -91,7 +91,9 @@ it.each([
   expect(formatter({ dataIndex: 0 })).toBe(`${prefix}3 s${suffix}`);
   // Neither paints a unit: the unit line is beside the plot.
   expect(probe.options.length).toBe(calls);
-  expect(screen.getByText('단위: s')).toBeVisible();
+  const unitLine = document.querySelector('[data-chart-unit]');
+  expect(unitLine).toBeVisible();
+  expect(unitLine?.textContent).toBe('단위: s');
 });
 
 it('updates the unit a drawn Top N names on its value axis', async () => {

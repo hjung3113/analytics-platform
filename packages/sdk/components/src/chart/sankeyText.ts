@@ -35,7 +35,7 @@ export function sankeyText(graph: SankeyGraph, spec: SankeySpec, lang: Lang, dec
   const sharesAt = sharePrecision(values.filter(value => !isWhole(value)).map(shareOf));
   const number = valueWriter(spec.valueFormat, chartPrecision([...values, graph.total]), lang);
   // As in every other chart, a space stands before the unit; only «%» attaches to the number.
-  const amount = (value: number) => unit.startsWith('%') ? `${number(value)}${unit}` : valueWithUnit(number(value), unit);
+  const amount = (value: number) => valueWithUnit(number(value), unit, unit.startsWith('%') ? '' : ' ');
   const share = (value: number) => shareText(shareOf(value), sharesAt, lang, isWhole(value));
   const partId = (id: string) => [spec.parts?.label, id].filter(Boolean).join(' ');
   const part = (value: SankeyPart, members: number) => value.kind === 'named' ? partId(value.id) : value.kind === 'none' ? m('noPart') : m('other', { n: members });

@@ -8,7 +8,7 @@ import { assignNoteLevels } from '../annotationLayout';
 import { boxPlotData } from '../boxPlotOption';
 import { buildChartOption } from '../buildChartOption';
 import { CHART_MARKS } from '../chartMarks';
-import { frameUnitPlaces } from '../chartUnit';
+import { frameUnitPlaces, unitLineText, unitTexts } from '../chartUnit';
 import { resolveRowTotals } from '../chartValueLabels';
 import { baselineInput, type BaselineOverrides } from '../__fixtures__/baselineInput';
 import { buildHeatmapOption, type HeatmapSpec } from '../heatmapOption';
@@ -223,7 +223,8 @@ describe('every text clears every other text on its canvas', () => {
     ['a selected segment beside a unit', 'seconds'], ['a chip beside a unit', 'seconds'],
   ] as const)('says a unit the axis has no room for on the unit line: %s', (name, unit) => {
     const { rowPitch, rowLabelWidth } = baselineInput({ rowPitch: undefined });
-    expect(frameUnitPlaces({ unit, horizontal: true, lanes: false, rowPitch, rowLabelWidth, min: 0, lang: 'en' })).toMatchObject({ names: [''], line: `Unit: ${unit}` });
+    const { names, line } = unitTexts(frameUnitPlaces({ unit, horizontal: true, lanes: false, rowPitch, rowLabelWidth, min: 0 }).places, 'en');
+    expect([names, unitLineText(line)]).toEqual([[''], `Unit: ${unit}`]);
     const [, size, option] = itemAt(cases.filter(each => each[0] === name), 0);
     for (const at of [size, [1400, 900]] as const) expect(ownersOf(option(at[0]), at).filter(({ text }) => text.includes(unit))).toEqual([]);
   });

@@ -1,4 +1,4 @@
-/** How a unit is written beside a word or a value (chart contract §16 (15)). Kept apart from `chartUnit`, which measures, so a text builder loads without a browser. */
+/** How a unit is written beside a word or a value (chart contract §16 (15)). Kept apart from `chartUnit`, so a text builder loads without the chart's geometry. */
 
 /** The one place that trims: a blank unit is no unit. */
 export const bareUnit = (unit: string | undefined) => unit?.trim() ?? '';
@@ -14,11 +14,39 @@ function saysUnit(value: string, unit: string): boolean {
   return !(LATIN_LETTER.test(unit.charAt(0)) && LATIN_LETTER.test(text.charAt(text.length - unit.length - 1)));
 }
 
-/** A value in a reading, with its unit once. */
-export function valueWithUnit(value: string, unit: string | undefined): string {
+/** A value in a reading, with its unit once. Nothing else appends a unit. `gap` stands between the two. */
+export function valueWithUnit(value: string, unit: string | undefined, gap = ' '): string {
   const bare = bareUnit(unit);
-  return !bare || saysUnit(value, bare) ? value : `${value} ${bare}`;
+  return !bare || saysUnit(value, bare) ? value : `${value}${gap}${bare}`;
 }
+
+/** A column of a table: its header says the unit, a reading that names the column does not. */
+export type UnitColumn = { name: string; unit?: string };
+export const columnHeader = ({ name, unit }: UnitColumn) => withUnit(name, unit);
 
 /** The unit a series says for itself in the picture: only one its axis does not say. */
 export const ownUnit = (seriesUnit: string | undefined, axisUnit: string | undefined) => bareUnit(seriesUnit) === bareUnit(axisUnit) ? '' : bareUnit(seriesUnit);
+
+/** Px of an axis name, whose size is fixed. */
+const NAME_SIZE = 12;
+const THIN = new Set("ijltfrI.,:;/|'()[] -°·");
+const BROAD = new Set('mwMW%@&‰…');
+/** Hangul Jamo and up: letters as wide as they are high, and the units that Unicode writes as one square. */
+const [WIDE_FROM, SQUARE_FROM, SQUARE_TO] = [0x1100, 0x3300, 0x33FF];
+type Bounds = { /** No common font draws the letter wider, in em. */ most: number; /** None draws it narrower. */ least: number };
+function boundsOf(letter: string): Bounds {
+  const code = letter.codePointAt(0) ?? 0;
+  if (code >= SQUARE_FROM && code <= SQUARE_TO) return { most: 1.45, least: 0.8 };
+  if (THIN.has(letter)) return { most: 0.45, least: 0.2 };
+  if (code >= WIDE_FROM || BROAD.has(letter)) return { most: 1, least: 0.8 };
+  if (/\d/u.test(letter)) return { most: 0.65, least: 0.4 };
+  return { most: /\p{Lu}/u.test(letter) ? 0.8 : 0.6, least: 0.4 };
+}
+const widthBy = (text: string, bound: keyof Bounds) => [...text].reduce((sum, letter) => sum + boundsOf(letter)[bound], 0) * NAME_SIZE;
+/**
+ * Px that a text takes at most as an axis name. It asks no font, so the place of a unit is the same before and after a web font arrives. A font
+ * that is wider still is the business of `placeAxisNames`, which keeps the drawn name on the canvas.
+ */
+export const unitWidth = (text: string) => widthBy(text, 'most');
+/** Px that a text takes at least. */
+export const leastUnitWidth = (text: string) => widthBy(text, 'least');

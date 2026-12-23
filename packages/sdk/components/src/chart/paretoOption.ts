@@ -12,7 +12,7 @@ import { itemAt } from '../itemAt';
 import { kindItemTooltip } from './kindItemTooltip';
 import { referenceMarkOptions } from './referenceMarks';
 import { GRID_TOP } from './analysisChartGeometry';
-import { valueWithUnit, withUnit } from './chartUnit';
+import { axisName, valueWithUnit, withUnit } from './chartUnit';
 import { valueAxisLabel } from './valueAxis';
 
 const GRID_LEFT = 24;
@@ -91,7 +91,7 @@ export function paretoData(spec: ParetoSpec, lang: Lang, unit: string): KindProj
           return row && rowTexts(row, p.dataIndex, 'reading');
         }),
         xAxis: { type: 'category', data: rows.map(row => row.label), axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, fitNames: {} } },
-        yAxis: [{ type: 'value', min: 0, name: unitName, axisLine: { show: false }, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine }, { type: 'value', min: 0, max: 100, position: 'right', axisLine: { show: false }, axisLabel: valueAxisLabel({ ...theme.axisLabel, formatter: '{value}%' }), splitLine: { show: false } }],
+        yAxis: [{ type: 'value', min: 0, ...axisName(unitName), axisLine: { show: false }, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine }, { type: 'value', min: 0, max: 100, position: 'right', axisLine: { show: false }, axisLabel: valueAxisLabel({ ...theme.axisLabel, formatter: '{value}%' }), splitLine: { show: false } }],
         series: [
           { type: 'bar', data: rows.map(row => ({ value: row.value, itemStyle: { color: token(row.color), borderColor: token('chart-selection-outline'), borderWidth: selectionRing(chosen.has(row.key)) } })) },
           { type: 'line', yAxisIndex: 1, data: cumulative, showSymbol: lineSymbolShown(cumulative.length), lineStyle: { color: token('chart-series-2-stroke') }, itemStyle: { color: token('chart-series-2-stroke') },

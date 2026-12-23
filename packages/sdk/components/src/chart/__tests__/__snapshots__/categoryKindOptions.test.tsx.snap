@@ -63,6 +63,7 @@ exports[`Pareto 1`] = `
     {
       axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true },
       axisLine: { show: false },
+      fitTitle: { name: '', unit: 'min' },
       min: 0,
       name: 'min',
       splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
@@ -141,6 +142,7 @@ exports[`Pareto: selection, other, target and marks 1`] = `
     {
       axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true },
       axisLine: { show: false },
+      fitTitle: { name: '', unit: 'min' },
       min: 0,
       name: 'min',
       splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
@@ -253,6 +255,7 @@ exports[`box plot 1`] = `
     {
       axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true },
       axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+      fitTitle: { name: '', unit: 'min' },
       name: 'min',
       splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
       type: 'value'
@@ -371,6 +374,7 @@ exports[`box plot: selection and marks 1`] = `
     {
       axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true },
       axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+      fitTitle: { name: '', unit: 'min' },
       max: {
         calls: [ { args: [ { max: 9.37, min: 2 } ], result: 21.4 }, { args: [ { max: 0, min: -4.25 } ], result: 21.4 }, { args: [ { max: 0, min: 0 } ], result: 21.4 } ]
       },
@@ -513,7 +517,7 @@ exports[`heatmap 1`] = `
               calls: [
                 { args: null, result: '0.0' },
                 { args: [ 120, 60 ], result: '0.0' },
-                { args: [ 40, 24 ], result: '0.0' },
+                { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -534,7 +538,7 @@ exports[`heatmap 1`] = `
               calls: [
                 { args: null, result: '-12.3' },
                 { args: [ 120, 60 ], result: '-12.3' },
-                { args: [ 40, 24 ], result: '-12.3' },
+                { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -562,6 +566,7 @@ exports[`heatmap 1`] = `
             },
             position: 'inside',
             rich: {
+              markGap: { width: 4 },
               status: {
                 backgroundColor: 'rgb(255,255,255)',
                 borderColor: 'rgb(165,99,0)',
@@ -595,6 +600,7 @@ exports[`heatmap 1`] = `
             },
             position: 'inside',
             rich: {
+              markGap: { width: 4 },
               status: {
                 backgroundColor: 'rgb(255,255,255)',
                 borderColor: 'rgb(102,112,131)',
@@ -628,6 +634,7 @@ exports[`heatmap 1`] = `
             },
             position: 'inside',
             rich: {
+              markGap: { width: 4 },
               status: {
                 backgroundColor: 'rgb(255,255,255)',
                 borderColor: 'rgb(217,45,58)',
@@ -858,7 +865,7 @@ exports[`heatmap: categories 1`] = `
               calls: [
                 { args: null, result: '0.0' },
                 { args: [ 120, 60 ], result: '0.0' },
-                { args: [ 40, 24 ], result: '0.0' },
+                { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -879,7 +886,7 @@ exports[`heatmap: categories 1`] = `
               calls: [
                 { args: null, result: '-12.3' },
                 { args: [ 120, 60 ], result: '-12.3' },
-                { args: [ 40, 24 ], result: '-12.3' },
+                { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -907,6 +914,7 @@ exports[`heatmap: categories 1`] = `
             },
             position: 'inside',
             rich: {
+              markGap: { width: 4 },
               status: {
                 backgroundColor: 'rgb(255,255,255)',
                 borderColor: 'rgb(165,99,0)',
@@ -940,6 +948,7 @@ exports[`heatmap: categories 1`] = `
             },
             position: 'inside',
             rich: {
+              markGap: { width: 4 },
               status: {
                 backgroundColor: 'rgb(255,255,255)',
                 borderColor: 'rgb(102,112,131)',
@@ -973,6 +982,7 @@ exports[`heatmap: categories 1`] = `
             },
             position: 'inside',
             rich: {
+              markGap: { width: 4 },
               status: {
                 backgroundColor: 'rgb(255,255,255)',
                 borderColor: 'rgb(217,45,58)',
@@ -1165,7 +1175,7 @@ exports[`heatmap: diverging 1`] = `
               calls: [
                 { args: null, result: '0.0' },
                 { args: [ 120, 60 ], result: '0.0' },
-                { args: [ 40, 24 ], result: '0.0' },
+                { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -1186,7 +1196,7 @@ exports[`heatmap: diverging 1`] = `
               calls: [
                 { args: null, result: '-12.3' },
                 { args: [ 120, 60 ], result: '-12.3' },
-                { args: [ 40, 24 ], result: '-12.3' },
+                { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -1214,6 +1224,7 @@ exports[`heatmap: diverging 1`] = `
             },
             position: 'inside',
             rich: {
+              markGap: { width: 4 },
               status: {
                 backgroundColor: 'rgb(255,255,255)',
                 borderColor: 'rgb(165,99,0)',
@@ -1247,6 +1258,7 @@ exports[`heatmap: diverging 1`] = `
             },
             position: 'inside',
             rich: {
+              markGap: { width: 4 },
               status: {
                 backgroundColor: 'rgb(255,255,255)',
                 borderColor: 'rgb(102,112,131)',
@@ -1280,6 +1292,7 @@ exports[`heatmap: diverging 1`] = `
             },
             position: 'inside',
             rich: {
+              markGap: { width: 4 },
               status: {
                 backgroundColor: 'rgb(255,255,255)',
                 borderColor: 'rgb(217,45,58)',
@@ -1510,7 +1523,7 @@ exports[`heatmap: diverging, higher is better 1`] = `
               calls: [
                 { args: null, result: '0.0' },
                 { args: [ 120, 60 ], result: '0.0' },
-                { args: [ 40, 24 ], result: '0.0' },
+                { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -1531,7 +1544,7 @@ exports[`heatmap: diverging, higher is better 1`] = `
               calls: [
                 { args: null, result: '-12.3' },
                 { args: [ 120, 60 ], result: '-12.3' },
-                { args: [ 40, 24 ], result: '-12.3' },
+                { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -1559,6 +1572,7 @@ exports[`heatmap: diverging, higher is better 1`] = `
             },
             position: 'inside',
             rich: {
+              markGap: { width: 4 },
               status: {
                 backgroundColor: 'rgb(255,255,255)',
                 borderColor: 'rgb(165,99,0)',
@@ -1592,6 +1606,7 @@ exports[`heatmap: diverging, higher is better 1`] = `
             },
             position: 'inside',
             rich: {
+              markGap: { width: 4 },
               status: {
                 backgroundColor: 'rgb(255,255,255)',
                 borderColor: 'rgb(102,112,131)',
@@ -1625,6 +1640,7 @@ exports[`heatmap: diverging, higher is better 1`] = `
             },
             position: 'inside',
             rich: {
+              markGap: { width: 4 },
               status: {
                 backgroundColor: 'rgb(255,255,255)',
                 borderColor: 'rgb(217,45,58)',
@@ -2204,7 +2220,7 @@ exports[`heatmap: selected null cell and its own null label 1`] = `
               calls: [
                 { args: null, result: '0.0' },
                 { args: [ 120, 60 ], result: '0.0' },
-                { args: [ 40, 24 ], result: '0.0' },
+                { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -2225,7 +2241,7 @@ exports[`heatmap: selected null cell and its own null label 1`] = `
               calls: [
                 { args: null, result: '-12.3' },
                 { args: [ 120, 60 ], result: '-12.3' },
-                { args: [ 40, 24 ], result: '-12.3' },
+                { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -2253,6 +2269,7 @@ exports[`heatmap: selected null cell and its own null label 1`] = `
             },
             position: 'inside',
             rich: {
+              markGap: { width: 4 },
               status: {
                 backgroundColor: 'rgb(255,255,255)',
                 borderColor: 'rgb(165,99,0)',
@@ -2286,6 +2303,7 @@ exports[`heatmap: selected null cell and its own null label 1`] = `
             },
             position: 'inside',
             rich: {
+              markGap: { width: 4 },
               status: {
                 backgroundColor: 'rgb(255,255,255)',
                 borderColor: 'rgb(102,112,131)',
@@ -2319,6 +2337,7 @@ exports[`heatmap: selected null cell and its own null label 1`] = `
             },
             position: 'inside',
             rich: {
+              markGap: { width: 4 },
               status: {
                 backgroundColor: 'rgb(255,255,255)',
                 borderColor: 'rgb(217,45,58)',
@@ -2573,7 +2592,7 @@ exports[`heatmap: threshold 1`] = `
               calls: [
                 { args: null, result: '0.0' },
                 { args: [ 120, 60 ], result: '0.0' },
-                { args: [ 40, 24 ], result: '0.0' },
+                { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -2594,7 +2613,7 @@ exports[`heatmap: threshold 1`] = `
               calls: [
                 { args: null, result: '-12.3' },
                 { args: [ 120, 60 ], result: '-12.3' },
-                { args: [ 40, 24 ], result: '-12.3' },
+                { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -2622,6 +2641,7 @@ exports[`heatmap: threshold 1`] = `
             },
             position: 'inside',
             rich: {
+              markGap: { width: 4 },
               status: {
                 backgroundColor: 'rgb(255,255,255)',
                 borderColor: 'rgb(165,99,0)',
@@ -2655,6 +2675,7 @@ exports[`heatmap: threshold 1`] = `
             },
             position: 'inside',
             rich: {
+              markGap: { width: 4 },
               status: {
                 backgroundColor: 'rgb(255,255,255)',
                 borderColor: 'rgb(102,112,131)',
@@ -2688,6 +2709,7 @@ exports[`heatmap: threshold 1`] = `
             },
             position: 'inside',
             rich: {
+              markGap: { width: 4 },
               status: {
                 backgroundColor: 'rgb(255,255,255)',
                 borderColor: 'rgb(217,45,58)',
@@ -2918,7 +2940,7 @@ exports[`heatmap: threshold out of order 1`] = `
               calls: [
                 { args: null, result: '0.0' },
                 { args: [ 120, 60 ], result: '0.0' },
-                { args: [ 40, 24 ], result: '0.0' },
+                { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -2939,7 +2961,7 @@ exports[`heatmap: threshold out of order 1`] = `
               calls: [
                 { args: null, result: '-12.3' },
                 { args: [ 120, 60 ], result: '-12.3' },
-                { args: [ 40, 24 ], result: '-12.3' },
+                { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -2967,6 +2989,7 @@ exports[`heatmap: threshold out of order 1`] = `
             },
             position: 'inside',
             rich: {
+              markGap: { width: 4 },
               status: {
                 backgroundColor: 'rgb(255,255,255)',
                 borderColor: 'rgb(165,99,0)',
@@ -3000,6 +3023,7 @@ exports[`heatmap: threshold out of order 1`] = `
             },
             position: 'inside',
             rich: {
+              markGap: { width: 4 },
               status: {
                 backgroundColor: 'rgb(255,255,255)',
                 borderColor: 'rgb(102,112,131)',
@@ -3033,6 +3057,7 @@ exports[`heatmap: threshold out of order 1`] = `
             },
             position: 'inside',
             rich: {
+              markGap: { width: 4 },
               status: {
                 backgroundColor: 'rgb(255,255,255)',
                 borderColor: 'rgb(217,45,58)',
@@ -3315,6 +3340,7 @@ exports[`histogram 1`] = `
   yAxis: {
     axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true },
     axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    fitTitle: { name: '개수', unit: '' },
     min: 0,
     minInterval: 1,
     name: '개수',
@@ -3584,6 +3610,7 @@ exports[`scatter 1`] = `
   yAxis: {
     axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, showMaxLabel: false, showMinLabel: false },
     axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    fitTitle: { name: 'Depth', unit: 'min' },
     max: {
       calls: [
         { args: [ { max: 9.37, min: 2 } ], result: 9.738499999999998 },
@@ -3717,6 +3744,7 @@ exports[`scatter: selection, valueFormat, quiet and marks 1`] = `
   yAxis: {
     axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, showMaxLabel: false, showMinLabel: false },
     axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    fitTitle: { name: 'Depth', unit: 'min' },
     max: {
       calls: [
         { args: [ { max: 9.37, min: 2 } ], result: 9.788499999999999 },
@@ -3854,9 +3882,10 @@ exports[`top N: selection, other and marks 1`] = `
   xAxis: {
     axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true },
     axisLine: { show: false },
+    fitTitle: { name: '', unit: 'min' },
     min: 0,
     name: 'min',
-    nameGap: 13,
+    nameGap: 12,
     nameLocation: 'start',
     nameMoveOverlap: false,
     nameTextStyle: { align: 'right', padding: [ 8, 0, 0, 0 ], verticalAlign: 'top' },
