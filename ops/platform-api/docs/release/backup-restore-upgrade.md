@@ -193,13 +193,17 @@ Then run `upgrade.sh` again.
 
 Compose starts the check as a one-off container of the `backend` service (`run --rm --no-deps`), so exported values and an
 override file (`BK_COMPOSE_OVERRIDE`) count as they do at the start. The container has the backend's own environment, volumes,
-user, working directory and network, because the same image gets exactly these minutes later. The command opens only the
-bundle and the snapshot and connects to nothing, and the running backend container is not touched. An installation without a
-bundle also starts this container, for about a second; it passes, even when the target image is older than this check.
+user and working directory, because the same image gets exactly these minutes later. It does not join the networks the
+compose files give the backend, only the project's default network: a fixed address of the running backend cannot be used
+twice. This needs Docker Compose 2.24 or later, as `restore.sh` does. The command opens only the bundle and the snapshot and
+connects to nothing, and the running backend container is not touched. A `post_start` hook that an operator added to the
+backend service also runs for the check. An installation without a bundle also starts this container once; it passes, even
+when the target image is older than this check.
 
 The check, the `:local` tags and the restore pins all use the image ids read once before the check. Without a restore pin
-file the compose files must start `platform-release-backend:local`. When they name another backend image, the script stops
-before the stop, because it would start an image that was not checked.
+file the compose files must start `platform-release-backend:local`, written exactly so. When they name another backend image
+(or the same one as `docker.io/library/…`), the script stops before the stop, because it would start an image that was not
+checked.
 
 The check does not judge the database, the OIDC discovery, the storage, the upstreams, the credential files the bundle names, the
 identity key or the Scope settings. The new backend can still refuse to start for one of those. "The menu check could not

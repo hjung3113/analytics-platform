@@ -253,8 +253,14 @@ done
 # Judge the selected menu bundle and snapshot while the old backend is still serving.
 bk_menu_check "${IMAGE_IDS[0]}" "$tmp" || bk_die 'menu bundle and snapshot check failed; nothing was stopped'
 if [ "$HAS_PINS" -eq 0 ]; then
-  images="$(bk_dc config --images backend 2>/dev/null)" || bk_die 'could not read the image names of the compose configuration; nothing was stopped'
-  grep -qxF -- "$BACKEND_REPO:local" <<<"$images" \
+  # `config --images backend` also lists the images of its dependencies. The list stays the same when a last file names the
+  # expected image for the backend only if the backend already has that name.
+  printf 'services:\n  backend:\n    image: %s\n' "$BACKEND_REPO:local" >"$tmp/expected-image.yml" \
+    || bk_die "could not write the temporary compose file $tmp/expected-image.yml; nothing was stopped"
+  images="$(bk_dc config --images backend 2>/dev/null | sort)" \
+    && expected_images="$(BK_COMPOSE_PINS="$tmp/expected-image.yml" bk_dc config --images backend 2>/dev/null | sort)" \
+    || bk_die 'could not read the image names of the compose configuration; nothing was stopped'
+  [ "$images" = "$expected_images" ] \
     || bk_die "the compose configuration does not start $BACKEND_REPO:local, the image this upgrade checks and tags; nothing was stopped. Name $BACKEND_REPO:local for the backend in $COMPOSE_FILE${BK_COMPOSE_OVERRIDE:+ and $BK_COMPOSE_OVERRIDE}, then run this again."
 fi
 
@@ -262,7 +268,7 @@ fi
 bk_log "project $PROJECT: data services up"
 bk_dc up -d --no-deps --wait postgres minio >/dev/null
 bk_db_hashes >"$tmp/db" || bk_die 'could not read the migration journal of database platform (a pre-0076 feedbackops install must finish the identity cutover first)'
-bk_image_hashes "$NEW_MIGRATE" >"$tmp/img"
+bk_image_hashes "${IMAGE_IDS[1]}" >"$tmp/img"
 pending="$(bk_journal_pending "$tmp/db" "$tmp/img")" || bk_die 'the database journal and the target migrate image diverge; do not upgrade. Use an image built from a descendant of the installed version, or restore a matching backup.'
 bk_log "migrations applied: $(grep -c . "$tmp/db"); pending in the target image: $pending"
 

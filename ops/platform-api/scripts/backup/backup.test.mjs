@@ -400,6 +400,7 @@ function writeStub(bin, logFile) {
     `#!/usr/bin/env bash
 printf '%s\\n' "$*" >>"${logFile}"
 printf '%s\\0' "$#" "$@" >>"${logFile}.argv"
+printf '%s\\n' "\${COMPOSE_REMOVE_ORPHANS-unset}" >>"${logFile}.orphans"
 case "$*" in
 "compose version --short") echo 2.29.1; exit 0 ;;
 "image inspect --format {{.Id}}"*)
@@ -417,7 +418,17 @@ case "$*" in
   exit "\${STUB_MENU_CHECK_RC:-0}" ;;
 *" config --quiet") [ -z "\${STUB_CONFIG_ERR:-}" ] || echo "\$STUB_CONFIG_ERR" >&2; exit "\${STUB_CONFIG_RC:-0}" ;;
 *" config --images backend")
-  printf 'pgvector/pgvector:pg16\\n%s\\n' "\${STUB_BACKEND_IMAGE:-platform-release-backend:local}"; exit "\${STUB_IMAGES_RC:-0}" ;;
+  # Like Compose: also the images of dependencies, and the last compose file that names the backend image decides it.
+  img="\${STUB_BACKEND_IMAGE:-platform-release-backend:local}"; n=0; prev=''
+  for arg in "$@"; do
+    if [ "\$prev" = -f ]; then
+      n=$((n + 1))
+      named="\$(sed -n '/^  backend:/,/^  [a-z]/s/^    image: //p' "\$arg")"
+      [ "\$n" -eq 1 ] || img="\${named:-\$img}"
+    fi
+    prev="\$arg"
+  done
+  printf '%s\\n' "\$img" pgvector/pgvector:pg16 \${STUB_DEPENDENCY_IMAGE:-}; exit "\${STUB_IMAGES_RC:-0}" ;;
 *" config"*) echo '{"services":{"backend":{"environment":{"MENU_DECLARATIONS_FILE":"/m/a.json","DATABASE_PASSWORD":"${SECRET}"}}}}'; exit 0 ;;
 "tag "*) exit 0 ;;
 *" up -d") exit "\${STUB_UP_RC:-0}" ;;
@@ -444,7 +455,10 @@ case "$*" in
   case "$*" in *--exclude-table-data=core.sessions*) echo DUMP ;; *) echo "COPY core.sessions FROM stdin; ${SESSION_SECRET}" ;; esac
   exit 0 ;;
 *"--entrypoint cat"*) if [ -n "\${STUB_TWO_TAGS:-}" ]; then echo '{"entries":[{"tag":"0000_a"},{"tag":"0001_b"}]}'; else echo '{"entries":[{"tag":"0000_a"},{"tag":"0001_b"},{"tag":"0002_c"}]}'; fi; exit 0 ;;
-*"--entrypoint sh"*) printf 'h1  0000_a.sql\\nh2  0001_b.sql\\nh3  0002_c.sql\\n'; exit 0 ;;
+*"--entrypoint sh"*)
+  # A name whose tag moved after the ids were read has the journal of another image.
+  if [ -n "\${STUB_TAG_MOVES:-}" ]; then case "\$5" in sha256:*|*:pre-*) ;; *) printf 'x1  0000_a.sql\\nx2  0001_b.sql\\nx3  0002_c.sql\\n'; exit 0 ;; esac; fi
+  printf 'h1  0000_a.sql\\nh2  0001_b.sql\\nh3  0002_c.sql\\n'; exit 0 ;;
 *"ps -q --filter label=com.docker.compose.project="*"service=migrate"*) [ -e "\${STUB_MIGRATE_RUNNING:-@@none@@}" ] && echo cid-migrate-run; exit 0 ;;
 "stop cid-migrate-run"*) [ -n "\${STUB_MIGRATE_STUCK:-}" ] || rm -f "\${STUB_MIGRATE_RUNNING:-@@none@@}"; exit 0 ;;
 *"run --rm --no-deps migrate"*)
@@ -503,6 +517,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
       ...r,
       calls,
       argv: existsSync(log) ? readArgv(log) : [],
+      orphans: existsSync(log) ? readFileSync(`${log}.orphans`, 'utf8').trim().split('\n') : [],
       checkImage,
       root,
       envFile,
@@ -621,7 +636,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
       'backend',
       '-c',
     ]);
-    assert.match(argv.at(-1), /^\[ -n .*dist\/cli\/menu-declarations-check\.js /);
+    assert.match(argv.at(-1), /^\[ -n .* node \/app\/dist\/cli\/menu-declarations-check\.js /);
   });
 
   test('the command of the check, run by sh: silent without a bundle, else both paths as they are', () => {
@@ -630,7 +645,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
     writeFileSync(join(bin, 'node'), '#!/bin/sh\nprintf "<%s>" "$@"\nexit 3\n');
     chmodSync(join(bin, 'node'), 0o755);
     const sh = (env) => run('sh', ['-c', command], { PATH: `${bin}:${process.env.PATH}`, ...env });
-    const cli = '<dist/cli/menu-declarations-check.js>';
+    const cli = '</app/dist/cli/menu-declarations-check.js>';
     for (const env of [{}, { MENU_DECLARATIONS_FILE: '', MENU_DECLARATIONS_SNAPSHOT_FILE: '/s' }])
       assert.deepEqual(sh(env), { code: 0, out: '', err: '' });
     const bundle = '/menu-assembly/v2 new/$a *.json';
@@ -672,13 +687,59 @@ describe('upgrade.sh ordering (stub docker)', () => {
     assert.deepEqual(files.slice(0, 2), [COMPOSE, override]);
     assert.equal(
       r.checkImage,
-      'services:\n  backend:\n    image: sha256:idplatformreleasebackend\n    pull_policy: never\n',
+      'services:\n  backend:\n    image: sha256:idplatformreleasebackend\n    pull_policy: never\n    networks: !reset {}\n',
     );
     assert.ok(!existsSync(files[2]), 'the temporary file is gone');
     // Without a restore pin file the start would use the other image: refused before the stop.
     assert.equal(r.code, 1, r.err);
     assert.match(r.err, /does not start platform-release-backend:local/);
     assertNothingTouched(r);
+  });
+
+  test('a dependency that uses the expected image does not stand in for a backend that starts another one', () => {
+    const dependency = { STUB_DEPENDENCY_IMAGE: 'platform-release-backend:local' };
+    const passes = go(dependency);
+    assert.equal(passes.code, 0, passes.err);
+    const r = go({ ...dependency, STUB_BACKEND_IMAGE: 'other/backend:1' });
+    assert.equal(r.code, 1, r.err);
+    assert.match(r.err, /does not start platform-release-backend:local/);
+    assertNothingTouched(r);
+    // The comparison file is given to that one call only.
+    const files = (c) => c.filter((_, i) => c[i - 1] === '-f').length;
+    const others = passes.argv.filter((c) => c.includes('--env-file') && !c.includes('--images'));
+    for (const c of others) {
+      const pinned = c.includes('--quiet') || c.includes('--entrypoint');
+      assert.equal(files(c), pinned ? 2 : 1, c.join(' '));
+    }
+  });
+
+  test('only the one-off run turns the removal of orphans off, also when the host turns it on', () => {
+    const r = go({ COMPOSE_REMOVE_ORPHANS: '1' });
+    assert.equal(r.code, 0, r.err);
+    assert.equal(r.orphans.length, r.argv.length);
+    r.argv.forEach((c, i) => {
+      const expected = isMenuCheck(c.join(' ')) ? 'false' : '1';
+      assert.equal(r.orphans[i], expected, c.join(' '));
+    });
+  });
+
+  test('a temporary compose file that cannot be written is a check that could not run', () => {
+    const bin = tmp();
+    const log = join(tmp(), 'calls.log');
+    writeStub(bin, log);
+    const r = run(
+      'bash',
+      ['-c', `. "${LIB}"; bk_menu_check sha256:imageid "${join(tmp(), 'missing')}"`],
+      {
+        PATH: `${bin}:${process.env.PATH}`,
+        PROJECT: 'platform-api',
+        ENV_FILE: join(bin, 'env'),
+        COMPOSE_FILE: COMPOSE,
+      },
+    );
+    assert.equal(r.code, 1, r.err);
+    assert.match(r.err, /menu check could not run: .*temporary compose file/);
+    assert.ok(!existsSync(log), 'docker is not called');
   });
 
   test('image names that cannot be read stop the upgrade before the stop', () => {
@@ -2230,6 +2291,19 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
           if (pins) assert.ok(r.pins.includes(`image: ${id}\n`), r.pins);
         }
       }
+  });
+
+  test('the journal that decides comes from the checked migrate id, not from a tag that moved', () => {
+    for (const target of ['v2', 'local']) {
+      const r = pinned(target, { extraEnv: { STUB_TAG_MOVES: '1' } });
+      const stop = r.calls.findIndex((c) => / stop backend$/.test(c));
+      const reads = r.calls
+        .slice(0, stop === -1 ? undefined : stop)
+        .filter((c) => /^run --rm --entrypoint (cat|sh) /.test(c));
+      assert.equal(reads.length, 2, r.log);
+      for (const c of reads) assert.match(c, / sha256:idplatformreleasemigrate /);
+      assert.equal(r.code, 0, r.err);
+    }
   });
 
   test('a compose file that starts another backend image is refused only when no pin file decides the image', () => {

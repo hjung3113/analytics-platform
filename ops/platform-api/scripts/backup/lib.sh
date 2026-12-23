@@ -162,21 +162,26 @@ bk_dc_hint() { # bk_dc_hint [pin file]: the compose command an operator runs for
 }
 # Judges the menu declaration bundle and snapshot of the backend service in the target image, with the code its server starts
 # with (#4655). Silent success when the service has no bundle; 1 with the reason on stderr otherwise.
-# Compose starts it as a one-off container of the `backend` service, so the environment, volumes, user, working directory and
-# network are the ones the new backend gets. Only the image is given here, by immutable id in a last compose file. The running
-# backend is not touched. The command opens the two files and connects to nothing.
+# Compose starts it as a one-off container of the `backend` service, so the environment, volumes, user and working directory
+# are the ones the new backend gets. A last compose file gives the image by immutable id and takes the service's own networks
+# away (`!reset`, Compose 2.24+): a fixed address there is still in use by the running backend, which is not touched. The
+# command opens the two files and connects to nothing. Other containers of the project stay, also when the host sets
+# COMPOSE_REMOVE_ORPHANS.
 bk_menu_check() { # bk_menu_check <backend image id> <private directory for a temporary compose file>
   local cannot='the menu check could not run' rc=0
   local BK_COMPOSE_PINS="$2/menu-check-image.yml" # bk_dc puts it last
-  printf 'services:\n  backend:\n    image: %s\n    pull_policy: never\n' "$1" >"$BK_COMPOSE_PINS" || return 1
+  if ! printf 'services:\n  backend:\n    image: %s\n    pull_policy: never\n    networks: !reset {}\n' "$1" >"$BK_COMPOSE_PINS"; then
+    bk_log "$cannot: could not write its temporary compose file $BK_COMPOSE_PINS"
+    return 1
+  fi
   # Compose can quote a line of the env file in its error: that text is dropped, and nothing runs after it.
   if ! bk_dc config --quiet >/dev/null 2>&1; then
-    bk_log "$cannot: docker compose could not resolve the configuration. See why with: $(bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}") config --quiet"
+    bk_log "$cannot: docker compose could not resolve the configuration (the check needs Compose 2.24 or later). See why with: $(bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}") config --quiet"
     return 1
   fi
   # shellcheck disable=SC2016  # the container's shell expands these
-  bk_dc --progress quiet run --rm -T --no-deps --entrypoint sh backend -c \
-    '[ -n "${MENU_DECLARATIONS_FILE:-}" ] || exit 0; exec node dist/cli/menu-declarations-check.js "$MENU_DECLARATIONS_FILE" "${MENU_DECLARATIONS_SNAPSHOT_FILE:-}"' \
+  COMPOSE_REMOVE_ORPHANS=false bk_dc --progress quiet run --rm -T --no-deps --entrypoint sh backend -c \
+    '[ -n "${MENU_DECLARATIONS_FILE:-}" ] || exit 0; exec node /app/dist/cli/menu-declarations-check.js "$MENU_DECLARATIONS_FILE" "${MENU_DECLARATIONS_SNAPSHOT_FILE:-}"' \
     </dev/null >&2 || rc=$?
   case "$rc" in
     0) return 0 ;;
