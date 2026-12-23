@@ -1,6 +1,7 @@
 import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { RotateCw, ServerCrash, X } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
+import { useDownloadAhead } from '@ap/kernel/host';
 import { Button } from '@ap/ui';
 import { LoadingBlock, StateMessage } from '../StateView';
 import { ChunkLoadBoundary, useLazyChunk } from '../lazyChunk';
@@ -23,11 +24,11 @@ export type PageConditionLayerProps = PageConditionCategoriesProps & {
 };
 
 /** Mounted while the layer is open, so an opening after the download draws the editor in its first commit. */
-function Editor({ onDrawn, ...categories }: PageConditionCategoriesProps & { onDrawn: () => void }) {
+function Editor({ onDrawn, onRetry, ...categories }: PageConditionCategoriesProps & { onDrawn: () => void; onRetry: () => void }) {
   const { t } = useI18n();
   const { Component, failed, attempt, onError, retry } = useLazyChunk(pageConditionChunk);
   if (failed) return <StateMessage tone="danger" icon={<ServerCrash className="size-4" aria-hidden />} title={t('stateError')}
-    action={<Button size="sm" variant="secondary" onClick={retry}><RotateCw className="size-3.5" aria-hidden />{t('retry')}</Button>} />;
+    action={<Button size="sm" variant="secondary" onClick={() => { onRetry(); retry(); }}><RotateCw className="size-3.5" aria-hidden />{t('retry')}</Button>} />;
   return <ChunkLoadBoundary key={attempt} onError={onError}><Suspense fallback={<LoadingBlock rows={4} height={160} />}>
     <Component {...categories} /><Drawn onDrawn={onDrawn} />
   </Suspense></ChunkLoadBoundary>;
@@ -45,18 +46,27 @@ export function PageConditionLayer({ id, open, onClose, globalSummary, onEditCon
   const content = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const height = useVisibleAreaHeight(region, open);
-  useEffect(() => { pageConditionChunk.preload().catch(() => { /* the editor downloads again when it is drawn, and says so if that fails */ }); }, []);
+  const downloadAhead = useDownloadAhead();
+  useEffect(() => { if (!open) downloadAhead?.(() => [pageConditionChunk.preload()]); }, [open, downloadAhead]);
   const focusCategory = useCallback(() => {
     const category = Array.from(content.current?.querySelectorAll<HTMLElement>('[data-page-condition]') ?? []).find(node => node.dataset.pageCondition === focusCategoryId);
     const heading = category?.querySelector<HTMLElement>('[role="heading"]');
     heading?.focus({ preventScroll: true });
     return heading != null;
   }, [focusCategoryId]);
+  // The title keeps the focus for an editor still on its way. The category takes it over once, unless it left the title meanwhile.
+  const holds = useRef(false);
+  const holdFocus = useCallback(() => {
+    title.current?.focus({ preventScroll: true });
+    holds.current = true;
+  }, []);
   useLayoutEffect(() => {
-    if (open && !focusCategory()) title.current?.focus({ preventScroll: true });
-  }, [open, focusCategory]);
-  // An editor that came after the opening: the category takes the focus the title held for it, never one the person has moved.
-  const onDrawn = useCallback(() => { if (document.activeElement === title.current) focusCategory(); }, [focusCategory]);
+    if (open && !focusCategory()) holdFocus();
+  }, [open, focusCategory, holdFocus]);
+  const onDrawn = useCallback(() => {
+    if (holds.current) focusCategory();
+    holds.current = false;
+  }, [focusCategory]);
   useLayoutEffect(() => {
     const element = region.current;
     if (!open || !element) return;
@@ -82,13 +92,13 @@ export function PageConditionLayer({ id, open, onClose, globalSummary, onEditCon
       {open && <div className="flex h-full min-h-0 flex-col">
         <header className="shrink-0 space-y-2 border-b border-border-subtle p-4">
           <div className="flex items-center justify-between gap-2">
-            <h2 id={`${id}-title`} ref={title} tabIndex={-1} className="text-sm font-semibold text-text-primary">{m('title')}</h2>
+            <h2 id={`${id}-title`} ref={title} tabIndex={-1} onBlur={() => { holds.current = false; }} className="text-sm font-semibold text-text-primary">{m('title')}</h2>
             <Button type="button" variant="ghost" size="icon-sm" aria-label={m('close')} onClick={onClose}><X className="size-4" aria-hidden /></Button>
           </div>
           <div role="group" aria-label={m('context')} className="space-y-1 text-xs text-text-secondary [overflow-wrap:anywhere]">{globalSummary}</div>
           <button type="button" className="rounded-sm text-xs text-accent-primary underline focus-visible:ring-2 focus-visible:ring-focus-ring" onClick={onEditContext}>{m('editContext')}</button>
         </header>
-        <div data-page-condition-scroll className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4">{notice && <p role="alert" className="mb-3 text-xs text-text-danger-label">{notice}</p>}<Editor {...categories} onDrawn={onDrawn} /></div>
+        <div data-page-condition-scroll className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4">{notice && <p role="alert" className="mb-3 text-xs text-text-danger-label">{notice}</p>}<Editor {...categories} onDrawn={onDrawn} onRetry={holdFocus} /></div>
         {footer && <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border-subtle p-4">{footer}</footer>}
       </div>}
     </div>
