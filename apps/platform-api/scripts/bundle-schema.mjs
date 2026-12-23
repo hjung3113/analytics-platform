@@ -38,7 +38,10 @@ try {
     alias: {
       '@ap/feature-shared/core': require.resolve('@ap/feature-shared/core'),
       '@ap/feature-shared/enums': require.resolve('@ap/feature-shared/enums'),
+      '@ap/contract-schemas/row-reference': join(dirname(require.resolve('@ap/contract-schemas/source')), '../../contracts/src/row-reference.ts'),
       '@ap/contract-schemas': require.resolve('@ap/contract-schemas/source'),
+      // Only the equipment ID rule: the whole entry needs zod 4 at load, and the external `zod` resolves to this package's zod 3.
+      '@eqv/core': join(dirname(require.resolve('@eqv/core')), 'equipment-id.ts'),
     },
     outExtension: { '.js': '.cjs' },
     logLevel: 'silent',

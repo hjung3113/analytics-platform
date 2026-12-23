@@ -10,7 +10,7 @@ export * from './core/permissions/index.js';
 export { isClosedProjectStage, LOG_LIFECYCLE_AUDIT_EVENT_DETAIL_SCHEMAS, VALIDATION_ISSUE_STATES } from './audit/log-lifecycle.js';
 export type {
   DiagnosticBodyState, DiagnosticIdentity, DiagnosticItem, DiagnosticList, DiagnosticListRow, DiagnosticTable,
-  EvidenceStateRow, ExcerptState, OpinionEvidence, OpinionScale, SourceState,
+  EvidenceRef, EvidenceStateRow, ExcerptState, OpinionEvidence, OpinionScale, SourceState,
 } from './lifecycle-request-reads.js';
 export * from './audit/voc.js';
 export * from './core/audit/attachments.js';

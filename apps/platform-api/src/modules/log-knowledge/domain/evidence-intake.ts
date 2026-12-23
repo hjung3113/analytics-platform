@@ -8,6 +8,8 @@
 // Codes (paths under `refs.<i>` / `origin` / `sourceOwner`): `required`, `malformed`, `too_long`, `too_many` (more pointers than
 // an item may carry, `EVIDENCE_MAX`), `duplicate`, `unresolved`.
 
+import type { EvidenceRef } from '@ap/feature-shared';
+
 import { isUuid } from '../../../lib/input/fields.js';
 import { unsafeText } from '../../../lib/text-safety.js';
 import type { FieldError } from '../../menu-dispatch/types.js';
@@ -17,10 +19,7 @@ import { EVIDENCE_FIELD_MAX, EVIDENCE_MAX, EVIDENCE_NOTE_MAX, type EvidencePoint
 export const HASH_MISMATCH_MARKER = '[해시 불일치]';
 export const EVIDENCE_ORIGIN_KINDS = ['log_explorer'] as const;
 
-export interface DraftEvidenceRefInput {
-  fileRef: string;
-  line: number;
-  fileSha256: string;
+export interface DraftEvidenceRefInput extends EvidenceRef {
   note?: string | null;
   /** `false` = the original is gone from the Source: the pointer is refused. */
   sourceResolved: boolean;

@@ -7,10 +7,11 @@
 
 import { createHash } from 'node:crypto';
 
-import { cleanText } from '@ap/feature-shared';
+import { cleanText, type EvidenceRef as SharedEvidenceRef } from '@ap/feature-shared';
 import { z } from 'zod';
 
 import type { FieldError } from '../../menu-dispatch/types.js';
+import { evidenceRefSchema } from './evidence-ref-schema.js';
 import { RULE_RESULTS, type RuleResultValue } from './verdict.js';
 
 export const OBSERVED_MAX = 500;
@@ -22,10 +23,8 @@ export const RESULTS_MAX = 2000;
 export const SUMMARY_MAX_BYTES = 4096;
 const META_MAX = 200;
 
-export interface EvidenceRef {
-  fileRef: string;
-  line: number;
-  fileSha256: string;
+/** The shared location plus whether an excerpt was stored for it. */
+export interface EvidenceRef extends SharedEvidenceRef {
   hasExcerpt: boolean;
 }
 export interface ParsedRuleResult {
@@ -82,14 +81,7 @@ const resultSchema = z
   })
   .strict();
 
-const evidenceSchema = z
-  .object({
-    fileRef: text,
-    line: z.number({ required_error: 'required', invalid_type_error: 'malformed' }).int('malformed').min(1, 'malformed'),
-    fileSha256: text.regex(SHA256, 'malformed'),
-    excerpt: text.nullish(),
-  })
-  .strict();
+const evidenceSchema = evidenceRefSchema.extend({ excerpt: text.nullish() });
 
 const KNOWN = ['required', 'malformed'];
 function zodErrors(error: z.ZodError, base: (string | number)[]): FieldError[] {

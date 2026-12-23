@@ -4,6 +4,7 @@
 // `model` = model id, both as strings), so no free maker/model string exists anywhere on the server.
 import { ALIAS_RULE_LEVELS, type AliasRuleLevel, type TypeDictionaryLevel } from '@ap/feature-shared/enums';
 import {
+  EQUIPMENT_ID_PATTERN,
   diagnoseWallClock,
   observedInventorySchema,
   validateAliasRules,
@@ -20,9 +21,8 @@ import type { FieldError } from '../../menu-dispatch/types.js';
 
 const ISSUES_MAX = 20;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-// Copy of @ap/contracts `src/values/equipment-id.ts` (boundary rule 11: server runtime may not import @ap/contracts); pinned by `equipment-id-drift.test.ts`.
-export const EQUIPMENT_ID_MAX = 10;
-export const EQUIPMENT_ID_PATTERN = /^[A-Za-z0-9]{1,10}$/;
+// The platform equipment ID rule through `@eqv/core` (boundary rule 11: server runtime may not import @ap/contracts); `equipment-id-drift.test.ts` pins it to the contract.
+export { EQUIPMENT_ID_MAX, EQUIPMENT_ID_PATTERN } from '@eqv/core';
 
 export type ScopeLevel = AliasRuleLevel;
 export type ScopeWire = { level: ScopeLevel; vendorId?: string; modelId?: string; equipmentId?: string };

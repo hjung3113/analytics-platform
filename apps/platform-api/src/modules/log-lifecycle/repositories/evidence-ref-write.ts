@@ -3,6 +3,7 @@
 // the caller's transaction; the caller holds the round row lock (`lockRound`) before reading the stored rows or allocating a
 // `seq`, so `seq` is gapless per round.
 
+import type { EvidenceRef } from '@ap/feature-shared';
 import { and, eq, sql } from 'drizzle-orm';
 
 import { roundEvidenceRefs } from '../../../db/schema/log-lifecycle.js';
@@ -15,7 +16,7 @@ export async function listStoredRefTriples(
   tx: Tx,
   workspaceId: string,
   roundId: string,
-): Promise<{ fileRef: string; line: number; fileSha256: string }[]> {
+): Promise<EvidenceRef[]> {
   return tx
     .select({ fileRef: e.fileRef, line: e.line, fileSha256: e.fileSha256 })
     .from(e)
