@@ -15,7 +15,7 @@
   --popover: var(--color-graphite);
   --popover-foreground: var(--color-porcelain);
   --primary: var(--color-neon-lime);
-  --primary-foreground: 255 255 255;
+  --primary-foreground: var(--text-on-accent);
   --secondary: var(--color-deep-slate);
   --secondary-foreground: var(--color-porcelain);
   --muted: var(--color-deep-slate);
@@ -23,7 +23,7 @@
   --accent: var(--color-deep-slate);
   --accent-foreground: var(--color-porcelain);
   --destructive: var(--color-warning-red);
-  --destructive-foreground: 255 255 255;
+  --destructive-foreground: var(--text-on-accent);
   --border: var(--color-charcoal-grey);
   --input: var(--color-charcoal-grey);
   --ring: var(--color-neon-lime);

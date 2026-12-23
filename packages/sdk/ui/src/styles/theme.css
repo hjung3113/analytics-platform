@@ -86,6 +86,7 @@
 
   /* --- Accent tokens --- */
   --color-accent-primary: rgb(var(--accent-primary));
+  --color-accent-primary-label: rgb(var(--accent-primary-label));
   --color-accent-info: rgb(var(--accent-info));
   --color-accent-warn: rgb(var(--accent-warn));
   --color-accent-danger: rgb(var(--accent-danger));
@@ -93,6 +94,10 @@
   --color-accent-neutral: rgb(var(--accent-neutral));
   --color-accent-voc: rgb(var(--accent-voc));
   --color-accent-task: rgb(var(--accent-task));
+
+  /* --- Scrims: full colours with their own alpha (#4639) --- */
+  --color-scrim-modal: var(--scrim-modal);
+  --color-scrim-palette: var(--scrim-palette);
 
   /* --- Entity icon tokens (#801) --- */
   --color-entity-icon-voc: rgb(var(--entity-icon-voc));

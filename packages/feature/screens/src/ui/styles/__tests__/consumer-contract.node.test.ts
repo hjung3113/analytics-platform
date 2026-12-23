@@ -66,8 +66,8 @@ it(
     expect(css).toContain(
       'button:not(:disabled), [role="button"]:not(:disabled) { cursor: pointer; }',
     );
-    expect(css).toContain('input::placeholder, textarea::placeholder { color: #9ca3af; }');
-    expect(css).toContain('border-color: #e5e7eb;');
+    expect(css).toContain('input::placeholder, textarea::placeholder { color: rgb(var(--text-placeholder)); }');
+    expect(css).toContain('border-color: rgb(var(--border-default-fallback));');
 
     // v3 `space-y` selector, not the v4 `> :not(:last-child)` shape.
     expect(css).toContain('.space-y-1\\.5 > :not([hidden]) ~ :not([hidden])');
