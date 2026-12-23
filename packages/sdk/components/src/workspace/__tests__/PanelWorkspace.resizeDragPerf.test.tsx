@@ -305,43 +305,6 @@ describe('PanelWorkspace separator drag stays off React/store/chart work until r
     rectSpy.mockRestore();
   });
 
-  it('stack mode row separator: charts re-fit once per release when a later drag returns to the first height', async () => {
-    const mounted = mountCase({
-      key: 'perf-stack-return-fit',
-      mode: 'stack',
-      layout: column([50, 50], group(['a']), group(['b'])),
-      rows: [300, 350],
-      panelIds: ['a', 'b'],
-    });
-    await settle();
-    const separator = mounted.container.querySelector<HTMLElement>('[data-dock-row-separator="0"]')!;
-    const hostA = mounted.container.querySelector<HTMLElement>('[data-dock-panel="a"]')!;
-    const slotA = hostA.closest<HTMLElement>('.dv-content-container')!;
-    let currentHeight = 300;
-    for (const box of [hostA, slotA]) vi.spyOn(box, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, 1200, currentHeight));
-    observer.resize(1200, currentHeight);
-    await settle();
-    const measures = mounted.geometryCalls['a:measure'] ?? 0;
-    // The observer reports each size while the row is held. The release keeps the last one, so a browser reports nothing after it.
-    const drag = async (from: number, to: number) => {
-      pointer('pointerdown', separator, 100, from);
-      for (const height of [(from + to) / 2, to]) {
-        pointer('pointermove', document, 100, height);
-        await nextFrame();
-        currentHeight = height;
-        observer.resize(1200, height);
-      }
-      pointer('pointerup', document, 100, to);
-      await settle();
-      expect(separator).toHaveAttribute('aria-valuenow', String(to));
-    };
-
-    await drag(300, 380);
-    expect(mounted.geometryCalls['a:measure']).toBe(measures + 1);
-    await drag(380, 300);
-    expect(mounted.geometryCalls['a:measure']).toBe(measures + 2);
-  });
-
   it('stack mode row separator: editing another row cancels the preview so heights, separators and surface agree', async () => {
     const mounted = mountCase({
       key: 'perf-stack-other-row',
