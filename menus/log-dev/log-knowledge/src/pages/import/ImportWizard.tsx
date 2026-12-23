@@ -495,7 +495,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
     setLeaving(null);
   };
   /** Leave is off while the cancel runs; it gets the focus back when the cancel failed. */
-  const leaveFocus = useFocusKeeper(() => null);
+  const leaveFocus = useFocusKeeper(leaving?.canceling ?? false, () => null);
   const exit = () => { leave.current = null; clearDraft(owner); onExit(false); };
   const confirmExit = async () => {
     if (leave.current) return;
