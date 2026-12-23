@@ -19,6 +19,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # A manual run on main may write to the cache that later runs of main restore.
+    cache-mode: none
     outputs:
       asset: ${{ steps.release.outputs.asset }}
     steps:
@@ -31,7 +33,7 @@ jobs:
         run: |
           stop() {
             newest=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 200 --json tagName \
-              --jq '[.[].tagName | select(test("^v[0-9]"))][:10] | join(", ")') || newest='the list could not be read'
+              --jq '[.[].tagName | select(test("^v[0-9]+[.][0-9]+[.][0-9]+$"))][:10] | join(", ")') || newest='the list could not be read'
             echo "::error::$1 The archive is kept on an app release (v*), so main, branches, commits and sdk-v* cannot be chosen. Newest that can be chosen: $newest. What to do: site/AGENTS.md, Publishing."
             exit 1
           }

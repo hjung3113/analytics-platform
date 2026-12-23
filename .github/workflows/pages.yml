@@ -34,9 +34,11 @@ on:
 permissions:
   contents: read
 
+# `queue: max`: with the default of one waiting run, a re-run of an old run would push out the newer run that waits.
 concurrency:
   group: pages
   cancel-in-progress: false
+  queue: max
 
 jobs:
   storybook:

@@ -23,16 +23,16 @@ The in-house adoption intro page. Not product code. Use only static HTML/CSS/cla
 
 ## Publishing
 
-The site is on hold (#4473). `site/published-intro.json` alone decides which intro is public: `asset`, a file attached to the app release `release`, with its `sha256`. `.github/workflows/pages.yml` publishes it unchanged beside a new Storybook; `.github/scripts/pages-site.sh` checks it first. A failed run leaves the public site as it is.
+The site is on hold (#4473). `site/published-intro.json` alone decides which intro is public: `asset`, a file attached to the app release `release`, with its `sha256`. `.github/workflows/pages.yml` publishes it unchanged beside a new Storybook; `.github/scripts/pages-site.sh` checks it first. A run that fails before its deploy leaves the public site as it is.
 
 - **Publish the same again:** `gh workflow run pages.yml`. A re-run of an old run stops when `main` has moved on; start a new run instead.
 - **Publish a new intro:**
   1. Choose an app release (`v*`). `main`, branches, commits and `sdk-v*` cannot be chosen, because the archive is kept on the release: release a change first.
   2. `gh workflow run intro-archive.yml -f release=vX.Y.Z`. It builds the site of that release and attaches the archive. It publishes nothing and never replaces an asset.
   3. Put the three values from the run's summary into `site/published-intro.json` in a PR. Its merge publishes the intro.
-- **Go back:** restore the earlier values of `site/published-intro.json` in a PR. Never delete an archive that this file has named.
-- **The archive is missing or damaged:** with a good copy (its `sha256sum` equals the file's value), delete a damaged asset by hand and run `gh release upload <release> <asset>` (never `--clobber`), then publish the same again. Without a copy, delete the damaged asset and follow «Publish a new intro» for the same release: captures are shot again, so `sha256` changes.
-- **`intro-archive.yml` says the asset was not attached:** if the release already has a good one, take its value from `gh release view <release> --json assets` (`digest`, without `sha256:`). If an upload broke off, delete that asset by hand and start again.
+- **Go back:** restore the earlier values of `site/published-intro.json` in a PR. Keep every archive that this file has named, apart from a damaged one (next point).
+- **The archive is missing or damaged:** delete that asset by hand if it is still there. With a good copy (its `sha256sum` equals the file's value), run `gh release upload <release> <asset>` (never `--clobber`), then publish the same again. Without a copy, follow «Publish a new intro» for the same release and use the `sha256` of the new archive.
+- **`intro-archive.yml` says the asset was not attached:** if the release already has a good one, take its value from `gh release view <release> --json assets`: the entry with this `name` and `state` `uploaded`, its `digest` without `sha256:`. If an upload broke off, delete that asset by hand and start again.
 
 ## Captures
 

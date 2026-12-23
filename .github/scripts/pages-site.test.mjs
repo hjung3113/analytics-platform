@@ -101,14 +101,14 @@ test('an output folder that is not empty stops', () => {
 
 // --- The workflows. A step's own `run` text is executed, with `gh` replaced by a script.
 
-function runStep(step, gh, env = {}) {
+function runStep(step, gh, env = {}, cwd = root) {
   const bin = folder({ gh: `#!/bin/bash\n${gh}\n` });
   execFileSync('chmod', ['+x', join(bin, 'gh')]);
   assert.equal(step.shell, 'bash', 'without it GitHub runs the step without pipefail');
   const output = join(bin, 'output');
   writeFileSync(output, '');
   const result = spawnSync('bash', ['-eo', 'pipefail', '-c', step.run], {
-    cwd: root, encoding: 'utf8',
+    cwd, encoding: 'utf8',
     env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: 'o/r', RUNNER_TEMP: folder(), GITHUB_OUTPUT: output, ...env },
   });
   return { status: result.status, output: result.stdout + result.stderr, outputs: readFileSync(output, 'utf8') };
@@ -139,6 +139,43 @@ test('an archive that cannot be downloaded stops', () => {
   stops(runStep(pages.site.steps.find((step) => step.run), 'exit 1'), /could not be downloaded from release v/);
 });
 
+test('the step that puts the site together fails when the check does', () => {
+  const compose = pages.site.steps.find((step) => step.run);
+  const run = (files) => {
+    const archive = pack(folder(files));
+    const pointer = JSON.stringify({ release: 'v1.0.0', asset: 'intro-site-aaaaaaa.tar.gz', sha256: digest(archive) });
+    const cwd = folder({ 'site/published-intro.json': pointer, '.github/scripts/pages-site.sh': read('.github/scripts/pages-site.sh') });
+    execFileSync('chmod', ['+x', join(cwd, '.github/scripts/pages-site.sh')]);
+    const temp = folder(Object.fromEntries(Object.entries(STORYBOOK).map(([path, text]) => [`storybook/${path}`, text])));
+    return runStep(compose, `while [ "$1" != --output ]; do shift; done; cp '${archive}' "$2"`, { RUNNER_TEMP: temp }, cwd);
+  };
+  assert.equal(run(intro()).status, 0);
+  stops(run(intro({ 'glossary.html': null })), /has no glossary\.html/);
+});
+
+test('attach never replaces an asset, and prints the values only after the upload', () => {
+  const attach = (exit) => {
+    const [temp, log] = [folder({ 'intro/intro.tar.gz': '' }), folder({ args: '', summary: '' })];
+    const archive = pack(folder(intro()));
+    writeFileSync(join(temp, 'intro/intro.tar.gz'), readFileSync(archive));
+    const result = runStep(archiveJobs.attach.steps.find((step) => step.run), `echo "$@" >> '${log}/args'; exit ${exit}`, {
+      RUNNER_TEMP: temp, GITHUB_WORKSPACE: root, GITHUB_STEP_SUMMARY: join(log, 'summary'), RELEASE: 'v1.0.0', ASSET: 'intro-site-aaaaaaa.tar.gz',
+    });
+    assert.equal(readFileSync(join(log, 'args'), 'utf8'), 'release upload v1.0.0 intro-site-aaaaaaa.tar.gz --repo o/r\n', 'one call, without --clobber');
+    return { ...result, sha256: digest(archive), summary: readFileSync(join(log, 'summary'), 'utf8') };
+  };
+  const refused = attach(1);
+  stops(refused, /was not attached/);
+  assert.equal(refused.summary, '');
+  const stored = attach(0);
+  assert.equal(stored.status, 0, stored.output);
+  assert.ok(stored.summary.includes(stored.sha256));
+});
+
+test('a waiting publication is not pushed out by a later run', () => {
+  assert.deepEqual(parse(read('.github/workflows/pages.yml')).concurrency, { group: 'pages', 'cancel-in-progress': false, queue: 'max' });
+});
+
 test('a re-run deploys only while main is still at its commit', () => {
   const guard = (attempt, gh) => runStep(pages.deploy.steps[0], gh, { GITHUB_RUN_ATTEMPT: attempt, GITHUB_SHA: 'aaa' });
   assert.equal(guard('1', 'exit 1').status, 0);
@@ -157,6 +194,7 @@ test('only an app release can be archived', () => {
 test('the job that runs the old release holds no credential, cache or write access; no expression reaches a shell', () => {
   const { build, attach } = archiveJobs;
   assert.equal(build.permissions, undefined);
+  assert.equal(build['cache-mode'], 'none');
   assert.deepEqual(parse(read('.github/workflows/intro-archive.yml')).permissions, { contents: 'read' });
   assert.deepEqual(attach.permissions, { contents: 'write' });
   assert.equal(attach.needs, 'build');
