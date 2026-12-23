@@ -6,6 +6,14 @@
 // state, put it back and return what had changed. `endFile` names the file that did it. It does not run for a file whose
 // tests are all skipped or that fails while it is collected; `beginFile` of the next file finds what such a file left.
 // Values are compared, but only names are ever reported: a value may be a secret.
+//
+// Checked: `process.env`, the own properties of `process` (value or accessor; `exitCode` by value), listeners on `process`
+// (by identity), own properties of `crypto` and `crypto.subtle`, pending `setTimeout` and `setInterval` of `node:timers`.
+// A mock or fake timer that is still active is undone first, as Vitest does after every file.
+// Not checked: a patched built-in prototype (`Buffer.prototype`) or Node module (`fs.readFileSync = ...`), a change inside
+// an object that `process` holds (`process.argv.push(...)`), what other accessors of `process` return, the working
+// directory, `node:timers/promises`, a `PerformanceObserver` of `node:perf_hooks` left connected, open handles such as a
+// server. What the last file of a process leaves is reported only if its hooks run; no file comes after it.
 
 import { webcrypto } from 'node:crypto';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
