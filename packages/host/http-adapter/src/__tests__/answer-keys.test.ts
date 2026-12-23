@@ -244,10 +244,16 @@ describe('what the client still refuses (#3246)', () => {
     ['data', { data: 1 }],
     ['data', { data: { ...uploaded, size: '2' } }],
     ['fieldErrors', { fieldErrors: [{ path: 'file', code: 'x' }] }],
-  ])('an upload answer, stored or refused, with a wrong %s: %j', async (field, wrong) => {
-    for (const reply of [{ ...ACTION_OK, data: uploaded }, refusedUpload]) {
-      const { client } = await connect(() => json({ ...reply, ...wrong }));
-      await expect(sample('upload default').run(client)).rejects.toThrow(field === 'fieldErrors' ? 'invalid_envelope' : 'invalid_response');
+    ['version', { version: 1 }],
+    ['replayed', { replayed: 'false' }],
+  ])('an upload answer, stored, refused or busy, with a wrong %s: %j', async (field, wrong) => {
+    const message = field === 'message' || field === 'data' ? 'invalid_response' : 'invalid_envelope';
+    // A well-formed `error` with Retry-After carries `capacity`, so that reply shows a malformed one does not.
+    for (const reply of [{ ...ACTION_OK, data: uploaded }, refusedUpload, { ...refusedUpload, outcome: 'error' }]) {
+      const { client } = await connect(() => json({ ...reply, ...wrong }, { headers: { 'Content-Type': 'application/json', 'Retry-After': '5' } }));
+      const answer = await client.adapter.uploadFile!({ file: new Blob(['ab']), name: 'a.json', idempotencyKey: 'k' });
+      expect(answer).toMatchObject({ outcome: 'unknown', message });
+      expect(answer).not.toHaveProperty('capacity');
     }
   });
 

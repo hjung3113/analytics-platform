@@ -258,7 +258,7 @@ GET /api/v1/platform/bootstrap
 
 메뉴가 이름을 정하는 `page`의 키와 `chartOptions`·`layout` 안의 허용된 JSON은 정의상 열려 있어 모르는 키로 보지 않는다. 기존 값 검사(값 모양, 금지 키)는 그대로 한다.
 
-파일 올리기는 성공과 거부 모두 쓰기 봉투(`fieldErrors` 행, `message`, `data`)까지 이 표를 따른다. 메뉴 쓰기와 공지 쓰기는 `fieldErrors` 행의 모르는 키만 버리고, `data`는 그대로 넘긴다.
+파일 올리기는 성공과 거부 모두 쓰기 봉투(`fieldErrors` 행, `message`, `data`)까지 이 표를 따른다. 쓰기 봉투의 `version`·`replayed`·`fieldErrors` 타입이 틀리면 [§2.1](#21-어댑터-변환-표--envelope-메서드)의 다른 봉투와 같이 `invalid_envelope`이고, 올리기 답의 `message`나 `data`가 틀리면 `invalid_response`다. 메뉴 쓰기와 공지 쓰기는 봉투 최상위와 `fieldErrors` 행의 모르는 키를 버리고, `data` 안의 키는 그대로 넘긴다.
 
 클라이언트가 무시하면 안 되는 필드는 새 판별값이나 `/api/v2`로 낸다. 새 열거값은 옛 클라이언트에 호환이 깨지는 변경이다.
 
