@@ -53,22 +53,33 @@ const sameMarks = (a: readonly Mark[], b: readonly Mark[]) => a.length === b.len
   && a.every(([series, at, value], index) => { const other = b[index]; return other && series === other[0] && at === other[1] && sameNumber(value, other[2]); });
 const sameChart = (a: Drawn, b: Drawn) => a.type === b.type && sameMarks(a.marks, b.marks) && sameMarks(a.lines ?? [], b.lines ?? []);
 
-type Axis = { type?: string; data?: string[]; axisLabel?: { formatter?: unknown } };
+type Axis = { type?: string; name?: string; data?: string[]; axisLabel?: { formatter?: unknown } };
 type Line = { name?: string; xAxis?: number; yAxis?: number };
 type Series = { id?: string; name?: string; type?: string; stack?: string; data?: unknown[]; markLine?: { data?: Line[] } };
-/** One drawing of the engine, with the texts of the legend beside it. */
-type Drawing = { xAxis?: Axis; yAxis?: Axis; tooltip?: unknown; series?: Series[]; legend?: string[] };
+/** One drawing of the engine, with the texts of the legend and of the unit line beside it. */
+type Drawing = { xAxis?: Axis; yAxis?: Axis; tooltip?: unknown; series?: Series[]; legend?: string[]; unitLine?: string };
 const numberOf = (item: unknown): unknown => item !== null && typeof item === 'object' && 'value' in item ? item.value : item;
+/** The unit a picture says once for its series: at the end of the name of its value axis, or on the unit line. */
+const unitOf = ({ xAxis, yAxis, unitLine = '' }: Drawing) => {
+  // A scatter has two numeric axes, which name themselves and not the series.
+  const values = [xAxis, yAxis].filter(axis => axis?.type === 'value');
+  if (values.length > 1) return '';
+  const name = values[0]?.name ?? '';
+  return (/\(([^()]+)\)$/.exec(name)?.[1] ?? name) || (/^단위: (.+)$/.exec(unitLine)?.[1] ?? '');
+};
 /**
  * Every value of a chart, the kind of its series and its reference lines, without the helper series the chart adds for labels. A series has
- * the name its legend shows. One that no legend names has its own name in brackets.
+ * the name its legend shows, with the unit the picture says. One that no legend names has its own name in brackets.
  */
-export function drawnBy({ xAxis, yAxis, series = [], legend = [] }: Drawing): Drawn {
+export function drawnBy(drawing: Drawing): Drawn {
+  const { xAxis, yAxis, series = [], legend = [] } = drawing;
+  const unit = unitOf(drawing);
   const [x, y, label] = [xAxis?.data, yAxis?.data, xAxis?.axisLabel?.formatter];
   const own = series.filter(item => !item.id?.startsWith('__'));
   const lines = series.flatMap(item => item.markLine?.data ?? []).map(({ name = '', xAxis: across, yAxis: up }): Mark => [name, across === undefined ? 'y' : 'x', across ?? up ?? null]);
   return { type: [...new Set(own.map(item => item.type))].join('+'), lines, marks: own.flatMap((item, place) => (item.data ?? []).map((point, index): Mark => {
-    const name = (legend.length === own.length ? legend[place] : undefined) ?? (item.name ? `(${item.name})` : '');
+    const named = legend.length === own.length ? legend[place] : undefined;
+    const name = named === undefined ? item.name ? `(${item.name})` : '' : unit ? `${named} (${unit})` : named;
     const value = numberOf(point);
     if (Array.isArray(value) && x && y) return [name, `${y[Number(value[1])]} · ${x[Number(value[0])]}`, Number(value[2])];
     // A time axis has no list of labels: each point holds its own time.
@@ -160,7 +171,8 @@ export class Screen {
   live(root: Element = document.body): Drawing[] {
     return [...this.charts(root)].map(([host, option]) => {
       const legend = only('[role="group"][aria-label="범례"]', host.closest('section') ?? root);
-      return { ...option, legend: legend ? all('label,li', legend).map(read) : [] };
+      const unitLine = only('[data-chart-unit]:not([aria-hidden])', host.closest('section') ?? root);
+      return { ...option, unitLine: unitLine ? read(unitLine) : '', legend: legend ? all('label,li:not([data-chart-unit])', legend).map(read) : [] };
     });
   }
   /** Whether a chart of the panel was given something to do on a double-click. Read from the props it received, however the menu wrote them. */

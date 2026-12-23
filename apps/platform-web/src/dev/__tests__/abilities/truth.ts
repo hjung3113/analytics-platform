@@ -62,7 +62,7 @@ export const intervalTruth: Truth = {
       charts: { 'by-subject': line(step), 'by-day': line(run => dayOf(run.at)) },
     };
   },
-  chartRows: at => asRows(intervalTruth.facts(at).charts['by-subject'] as Drawn, '수량'),
+  chartRows: at => asRows(intervalTruth.facts(at).charts['by-subject'] as Drawn, '수량 (ea)'),
   sources: (at, mark) => intervalTruth.sheet(at, mark),
   sheet: (at, mark) => ({ head: RUN_HEAD, rows: intervalRuns(at, { mark }).map(runCells), paged: true }),
   file: at => intervalTruth.sheet(at),
@@ -97,7 +97,7 @@ export const resourceTruth: Truth = {
       charts: { 'by-resource': { type: 'line', marks: keys.get('resourceBasis') === 'day' ? days : parts() }, 'by-day': { type: 'line', marks: days } },
     };
   },
-  chartRows: at => asRows(resourceTruth.facts(at).charts['by-resource'] as Drawn, '사용 건수'),
+  chartRows: at => asRows(resourceTruth.facts(at).charts['by-resource'] as Drawn, '사용 건수 (ea)'),
   sources: (at, mark) => resourceTruth.sheet(at, mark),
   sheet: (at, mark) => ({ head: USE_HEAD, rows: resourceUses(at, { mark }).map(useCells), paged: true }),
   file: at => resourceTruth.sheet(at),
@@ -196,7 +196,7 @@ export const hwTruth: Truth = {
       counts: { 'motion-distribution': { name: '개수', values: hwRuns(at, module).filter(run => within(run.at, state.days) && (!state.mark || run.id === state.mark)).map(run => run.seconds[motion] ?? NaN) } },
     };
   },
-  chartRows: at => ({ head: ['구간', place(at).motion, '합계'], rows: ETCH.map(({ id }) => { const [row] = equipmentRows(at, { mark: id }); const seconds = onScreen(row?.seconds ?? NaN); return [id, seconds, seconds]; }) }),
+  chartRows: at => ({ head: ['구간', `${place(at).motion} (초)`, '합계 (초)'], rows: ETCH.map(({ id }) => { const [row] = equipmentRows(at, { mark: id }); const seconds = onScreen(row?.seconds ?? NaN); return [id, seconds, seconds]; }) }),
   sources: (at, mark) => ({ head: ['EquipmentID', '하위 항목', `${place(at).motion} (초)`, '합계 (초)'], paged: true,
     rows: ['H1', 'H2', 'H3', 'H4'].flatMap(item => equipmentRows(at, { mark }).map(({ seconds }): Row => [mark, item, onScreen(seconds), onScreen(seconds)])) }),
   sheet: (at, mark) => ({ head: ['EquipmentID', ...TOTAL_HEAD], rows: totalRows(at, mark), paged: true }),

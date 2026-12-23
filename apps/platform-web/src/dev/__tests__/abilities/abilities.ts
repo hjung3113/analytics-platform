@@ -123,7 +123,7 @@ async function readsAsTable(screen: Screen, id: string, { type, marks }: Drawn, 
     ...series.map(name => cell(marks.find(mark => mark[0] === name && mark[1] === at)?.[2]))]);
   expect(rows.length).toBeGreaterThan(0);
   await screen.pressOn(id, '표로 보기');
-  await screen.showsSheet('the made chart as a table', () => screen.panel(id), { head: [type === 'line' ? '시각' : '구간', ...series.map(name => name.replace(/ \([^)]*\)$/, stacked ? ' (원래 값)' : ''))], rows });
+  await screen.showsSheet('the made chart as a table', () => screen.panel(id), { head: [type === 'line' ? '시각' : '구간', ...series.map(name => stacked ? name.replace(/( \([^)]*\))$/, ' (원래 값)$1') : name)], rows });
 }
 /** Opens the settings of a made line chart and returns its stack choice. */
 async function openStack(screen: Screen, title: string) {
