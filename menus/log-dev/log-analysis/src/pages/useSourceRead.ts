@@ -12,8 +12,9 @@ export function useSourceRead<P, T>(endpoint: EndpointSpec<P, T>, params: P | nu
   const query = useProtectedPlatformQuery<T>(
     // The HTTP adapter returns envelopes. Surface an unexpected rejection as a failure without declaring it retryable.
     signal => fetch(params as P, signal).catch((): ApiResponse<T> => ({ outcome: 'error', data: null, assessments: [], trust: null, correlationId: clientCorrelationId() })),
-    // These endpoints take no global Context, so a Context change is not a new read.
-    { enabled: open, identity: 'session', pageInputs: [endpoint.id, params, snapshot] },
+    // These endpoints take no global Context, so a Context change is not a new read. `RoundSourceView` also reads them inside
+    // another menu's screen, whose sidebar hierarchy a refusal here says nothing about.
+    { enabled: open, identity: 'session', pageInputs: [endpoint.id, params, snapshot], endpointMenuId: endpoint.menuId },
   );
   const { response } = query;
   const cancelled = query.cancelled === true || response?.message === 'aborted';
