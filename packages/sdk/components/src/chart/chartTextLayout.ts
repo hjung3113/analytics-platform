@@ -2,7 +2,8 @@ import * as echarts from 'echarts/core';
 import type { ECharts } from 'echarts/core';
 import { ACTIVE_ROW_FONT_WEIGHT } from './chartMarks';
 import { chartTextLineHeight, getChartFontGeneration, measureChartText, type ChartTextFont } from './chartTextMeasure';
-import { fitAxisNames, nameGutter, nameStrip, placeValues, VALUE_DISTANCE, type ValueBar, type ValueObstacle, type WidthScan } from './chartTextFit';
+import type { StackValue } from './barSelectionPaint';
+import { clears, firstGap, fitAxisNames, labelFitsSegment, nameGutter, nameStrip, placeValues, VALUE_DISTANCE, type ValueBar, type ValueObstacle, type WidthScan } from './chartTextFit';
 
 /**
  * Asks `chartTextFit` inside the engine's own pass, where the drawn size, the zoom window and the layout of the bars are known. An option
@@ -40,16 +41,24 @@ type Axis = { getExtent: () => [number, number]; scale: { getExtent: () => [numb
 type Model = { get: (path: string | string[]) => unknown; getShallow: (key: string) => unknown; getModel: (path: string) => Model };
 type GridModel = { option: Record<string, unknown>; coordinateSystem?: { update: (...args: unknown[]) => unknown } };
 type AxisModel = Model & { axis: Axis; componentIndex: number; option: { axisLabel?: Record<string, unknown> }; getCategories: () => readonly string[] | undefined; getCoordSysModel?: () => GridModel | undefined };
-type BarItem = { label?: Record<string, unknown> & { fitValue?: FitValue }; emphasis?: { label?: { show?: boolean } } };
-type ReferenceItem = { name?: string; xAxis?: number; yAxis?: number; label?: { position?: string; fontSize?: number } };
+type BarItem = { label?: { fitValue?: FitValue } };
+/** What this file reads of an element of the engine. */
+type Element = {
+  type: string; id: number; ignore?: boolean; invisible?: boolean; parent?: Element; __hostTarget?: Element; __position?: string; __clipPaths?: Element[]; transform?: number[] | null;
+  x: number; y: number; shape?: Partial<Rect> & { symbolType?: string; x1?: number; x2?: number; y1?: number; y2?: number }; style: { text?: string; fill?: unknown; opacity?: number; fontSize?: number }; extra?: { stackValue?: StackValue };
+  textConfig?: { position?: unknown };
+  getBoundingRect: () => Rect & { clone: () => Rect & { applyTransform: (matrix: number[]) => void } };
+  getTextContent: () => Element | undefined; setTextConfig: (config: object) => void; setStyle: (style: object) => void; markRedraw: () => void;
+  childOfName?: (name: string) => Element | undefined; childrenRef?: () => Element[]; traverse?: (visit: (element: Element) => void) => void;
+};
 type SeriesModel = Model & {
   subType: string;
-  option: { valueObstacle?: boolean; symbolSize?: number; data?: unknown[]; markLine?: { data?: ReferenceItem[]; label?: { fontSize?: number } }; markArea?: { data?: [ReferenceItem, ReferenceItem][] } };
-  coordinateSystem?: { type: string; getArea: () => Rect; getAxis: (dimension: string) => Axis; getBaseAxis: () => Axis; dataToPoint: (value: unknown[]) => [number, number] };
-  getData: () => { each: (visit: (index: number) => void) => void; getRawDataItem: (index: number) => unknown; getItemLayout: (index: number) => Rect | undefined };
+  option: { valueObstacle?: boolean; stackValues?: boolean; symbolSize?: number; data?: unknown[]; labelLayout?: unknown };
+  coordinateSystem?: { type: string; getArea: () => Rect; getBaseAxis: () => Axis; dataToPoint: (value: unknown[]) => [number, number] };
+  getData: () => { each: (visit: (index: number) => void) => void; getRawDataItem: (index: number) => unknown; getItemLayout: (index: number) => Rect | undefined; getItemGraphicEl: (index: number) => Element | undefined };
 };
 type GlobalModel = Model & { eachComponent: (type: string, visit: (model: AxisModel) => void) => void; eachSeries: (visit: (series: SeriesModel) => void) => void };
-type Api = { getZr: () => object; getWidth: () => number; getHeight: () => number };
+type Api = { getZr: () => object & { storage: { getDisplayList: (update: boolean) => unknown[] } }; getViewOfComponentModel: (model: object) => { group: Element } | undefined; getWidth: () => number; getHeight: () => number };
 
 type Fit = { from: number; to: number; pitch: number; canvas: number; before: number; size: number; lineHeight: number; texts: readonly string[]; /** The same places in the weight of the bold row. */ bold: readonly string[] };
 type NameMemo = { key: string; names: readonly string[]; gutter: WidthScan; strip: WidthScan; fits: Fit[]; /** The one asked for last. */ drawn?: Fit };
@@ -58,6 +67,8 @@ type ChartMemo = { names: Map<string, NameMemo>; widthKey: string; widths: Map<s
 const memos = new WeakMap<object, ChartMemo>();
 /** One pass fits an axis twice, before and after the names take their room; two sizes stay known. */
 const KEPT_FITS = 4;
+/** Px of a panel whose columns have one line for their names. Half of what a panel is higher goes to the second, so the plot grows with it. */
+const LOW_PANEL = 160;
 /** About the height of digits, as a part of the font size: what of a single line of text must lie on its bar to be read there. */
 const VALUE_INK = 0.7;
 
@@ -116,7 +127,7 @@ function fitAxis(axisModel: AxisModel, column: boolean, ecModel: GlobalModel, ap
       const before = column ? axisModel.axis.toGlobalCoord(Math.min(start, end)) : 0;
       let fit = fits.find(each => each.from === from && each.to === to && each.pitch === pitch && each.canvas === canvas && each.before === before);
       if (fit) return held.drawn = fit;
-      const size = reserved ?? (column ? nameStrip(strip, names, pitch, canvas / 4, font) : nameGutter(gutter, names, Math.min(settings.room ?? Infinity, canvas / 3), boldFont ?? font));
+      const size = reserved ?? (column ? nameStrip(strip, names, pitch, (canvas - LOW_PANEL) / 2, font) : nameGutter(gutter, names, Math.min(settings.room ?? Infinity, canvas / 3), boldFont ?? font));
       const shown = from === 0 && to === names.length - 1 ? names : names.slice(from, to + 1);
       const lineHeight = Math.max(chartTextLineHeight(font), boldFont ? chartTextLineHeight(boldFont) : 0);
       const textsIn = (weight: ChartTextFont) => fitAxisNames(shown, column ? { axis: 'column', width: pitch, height: size } : { axis: 'row', width: size, height: pitch }, weight, {
@@ -186,134 +197,278 @@ export function drawnColumnNames(chart: ECharts): readonly string[] | undefined 
 
 /** The size of a text as the engine draws it: a block of its lines, as wide as the widest. */
 type Block = { width: number; height: number };
-/** The boxes of the reference labels of a series, where `referenceMarks.ts` puts them, and the place of the value each belongs to. */
-function referenceObstacles(series: SeriesModel, ecModel: GlobalModel, vertical: boolean, blockOf: (text: string, font: ChartTextFont) => Block): ValueObstacle[] {
-  const { markLine, markArea } = series.option;
-  const grid = series.coordinateSystem;
-  if (!grid || !(markLine?.data?.length || markArea?.data?.length)) return [];
-  const area = grid.getArea();
-  const [right, bottom] = [area.x + area.width, area.y + area.height];
-  const out: ValueObstacle[] = [];
-  /** `at`: the px of the value; absent for a mark on the category axis, whose label stands at an edge of the plot. */
-  const add = (box: Rect, at: number | undefined, edge: 'start' | 'end') => out.push(vertical
-    ? { from: -(box.y + box.height), to: -box.y, center: box.x + box.width / 2, thickness: box.width, at: at === undefined ? Infinity : -at }
-    : { from: box.x, to: box.x + box.width, center: box.y + box.height / 2, thickness: box.height, at: at ?? (edge === 'end' ? Infinity : -Infinity) });
-  const coord = (dimension: 'x' | 'y', value: number) => { const axis = grid.getAxis(dimension); return axis.toGlobalCoord(axis.dataToCoord(value)); };
-  const sizeOf = (text: string, fontSize: number | undefined) => {
-    const font = { ...fontOf(ecModel, ecModel), ...(fontSize === undefined ? {} : { fontSize }) };
-    return blockOf(text, font);
-  };
-  for (const mark of markLine?.data ?? []) {
-    if (!mark?.name) continue;
-    const size = sizeOf(mark.name, mark.label?.fontSize ?? markLine?.label?.fontSize);
-    if (typeof mark.xAxis === 'number') {
-      const x = coord('x', mark.xAxis);
-      // The label is turned along the line and stands at its far end: with rows from top to bottom that is the foot of the plot.
-      const down = grid.getAxis('y').inverse;
-      if (x >= area.x && x <= right) add({
-        x: down ? x + VALUE_DISTANCE : x - VALUE_DISTANCE - size.height, y: down ? bottom - VALUE_DISTANCE - size.width : area.y + VALUE_DISTANCE, width: size.height, height: size.width,
-      }, vertical ? undefined : x, 'end');
-    } else if (typeof mark.yAxis === 'number') {
-      const y = coord('y', mark.yAxis);
-      if (y >= area.y && y <= bottom) add({ x: right - VALUE_DISTANCE - size.width, y: y - VALUE_DISTANCE - size.height, ...size }, vertical ? y : undefined, 'end');
+const SHORTENED = { overflow: 'truncate', ellipsis: '…' };
+
+/** Px that a span has to move to lie in a room at least as long. */
+const intoRoom = (from: number, to: number, low: number, high: number) => from < low ? low - from : Math.min(0, high - to);
+
+/**
+ * Keeps the label of a reference line or band beside the names of the axes: one longer than the plot is shortened to it, and one that hangs over
+ * an edge of the plot stands at that edge.
+ */
+function containReferences(ecModel: GlobalModel, api: Api, area: Rect) {
+  for (const type of ['markLine', 'markArea']) ecModel.eachComponent(type, model => api.getViewOfComponentModel(model)?.group.traverse?.(host => {
+    const text = host.getTextContent();
+    if (!text || text.ignore) return;
+    const { width } = text.getBoundingRect();
+    const line = host.childOfName?.('line')?.shape;
+    let room = area.width;
+    if (line) {
+      if (!text.__position?.startsWith('inside')) return;
+      const { x1 = 0, x2 = 0, y1 = 0, y2 = 0 } = line;
+      room = Math.hypot(x2 - x1, y2 - y1) - 2 * VALUE_DISTANCE;
+    } else {
+      const position = host.textConfig?.position;
+      if (position === 'insideTopLeft') room -= 2 * VALUE_DISTANCE;
+      else if (position === 'insideTop') {
+        const { x, width: across } = host.getBoundingRect();
+        const [center, half] = [x + across / 2, Math.min(width, room) / 2];
+        host.setTextConfig({ offset: [intoRoom(center - half, center + half, area.x, area.x + area.width), 0] });
+      } else return;
     }
-  }
-  for (const [start, end] of markArea?.data ?? []) {
-    if (!start?.name) continue;
-    const size = sizeOf(start.name, start.label?.fontSize);
-    if (start.label?.position === 'insideTop' && typeof start.xAxis === 'number' && typeof end?.xAxis === 'number') {
-      const [a, b] = [coord('x', start.xAxis), coord('x', end.xAxis)].map(x => Math.min(right, Math.max(area.x, x))) as [number, number];
-      add({ x: (a + b - size.width) / 2, y: area.y + VALUE_DISTANCE, ...size }, vertical ? undefined : (a + b) / 2, 'end');
-    } else if (start.label?.position === 'insideTopLeft' && typeof start.yAxis === 'number' && typeof end?.yAxis === 'number') {
-      const top = Math.max(area.y, Math.min(coord('y', start.yAxis), coord('y', end.yAxis)));
-      add({ x: area.x + VALUE_DISTANCE, y: top + VALUE_DISTANCE, ...size }, vertical ? top : undefined, 'start');
-    }
-  }
-  return out;
+    if (room <= 0) text.ignore = true;
+    else if (width > room) text.setStyle({ width: room, ...SHORTENED });
+  }));
 }
 
-/** Writes on each bar item where its value stands. The items are the engine's own copies. */
-function fitBarValues(ecModel: GlobalModel, api: Api) {
-  type Value = { item: BarItem & { label: NonNullable<BarItem['label']> }; fit: FitValue; bar: number };
-  const bars: ValueBar[] = [];
-  const values: Value[] = [];
-  const series: SeriesModel[] = [];
-  let grid: SeriesModel['coordinateSystem'];
-  let vertical = false;
-  let font: ChartTextFont | undefined;
-  ecModel.eachSeries(each => {
-    if (each.coordinateSystem?.type !== 'cartesian2d') return;
-    series.push(each);
-    if (each.subType !== 'bar') return;
-    grid ??= each.coordinateSystem;
-    vertical = each.coordinateSystem.getBaseAxis().isHorizontal();
-    const data = each.getData();
-    data.each(index => {
-      const item = data.getRawDataItem(index) as BarItem | null;
-      const fit = item?.label?.fitValue;
-      const box = data.getItemLayout(index);
-      const drawn = box && [box.x, box.y, box.width, box.height].every(Number.isFinite);
-      if (fit && item.label) {
-        item.label.show = false;
-        if (item.emphasis?.label) item.emphasis.label.show = false;
-        if (drawn) { font ??= fontOf(each.getModel('label'), ecModel); values.push({ item: { ...item, label: item.label }, fit, bar: bars.length }); }
-      }
-      if (drawn) bars.push(vertical
-        ? { from: -box.y, to: -(box.y + box.height), center: box.x + box.width / 2, thickness: Math.abs(box.width) }
-        : { from: box.x, to: box.x + box.width, center: box.y + box.height / 2, thickness: Math.abs(box.height) });
-    });
-  });
-  if (!font || !grid) return;
+/** The box an element takes on the canvas, as far as it is not clipped; undefined when nothing of it is seen. */
+function drawnBox(element: Element): Rect | undefined {
+  const rect = element.getBoundingRect().clone();
+  if (element.transform) rect.applyTransform(element.transform);
+  let { x, y } = rect;
+  let [right, bottom] = [x + rect.width, y + rect.height];
+  for (const { shape } of element.__clipPaths ?? []) {
+    if (shape?.width === undefined || shape.height === undefined) continue;
+    const { x: left = 0, y: top = 0, width, height } = shape;
+    [x, y, right, bottom] = [Math.max(x, left), Math.max(y, top), Math.min(right, left + width), Math.min(bottom, top + height)];
+  }
+  return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : undefined;
+}
+const joined = (a: Rect | undefined, b: Rect): Rect => {
+  if (!a) return b;
+  const [x, y] = [Math.min(a.x, b.x), Math.min(a.y, b.y)];
+  return { x, y, width: Math.max(a.x + a.width, b.x + b.width) - x, height: Math.max(a.y + a.height, b.y + b.height) - y };
+};
+const middle = ({ x, y, width, height }: Rect) => ({ x: x + width / 2, y: y + height / 2 });
+const seen = ({ fill, opacity }: Element['style']) => !!fill && fill !== 'none' && fill !== 'transparent' && opacity !== 0;
+
+const isSymbol = ({ shape }: Element) => shape?.symbolType !== undefined;
+
+/** The point a text hangs on: the end of its line, the side of its mark that it stands at, the middle of a symbol, or its own middle. */
+function anchorOf(text: Element, box: Rect): { x: number; y: number } {
+  const host = text.__hostTarget;
+  if (!host) return middle(box);
+  const line = host.childOfName?.('line')?.shape;
+  if (line) {
+    const { x1 = 0, x2 = 0, y1 = 0, y2 = 0 } = line;
+    const { x, y } = middle(box);
+    return Math.hypot(x - x1, y - y1) < Math.hypot(x - x2, y - y2) ? { x: x1, y: y1 } : { x: x2, y: y2 };
+  }
+  const rect = host.getBoundingRect().clone();
+  if (host.transform) rect.applyTransform(host.transform);
+  const point = middle(rect);
+  if (isSymbol(host)) return point;
+  const position = host.textConfig?.position;
+  // A pair of numbers is how the label of the selected range names the middle of the upper side.
+  const side = typeof position === 'string' ? position.toLowerCase() : 'top';
+  if (side.includes('left')) point.x = rect.x;
+  if (side.includes('right')) point.x = rect.x + rect.width;
+  if (side.includes('top')) point.y = rect.y;
+  if (side.includes('bottom')) point.y = rect.y + rect.height;
+  return point;
+}
+
+/** Every text that is drawn on the canvas, whoever draws it, in one box with its chip. */
+function drawnTexts(api: Api): Map<Element, Rect> {
+  const found = new Map<Element, Rect>();
+  for (const element of api.getZr().storage.getDisplayList(true) as Element[]) {
+    const owner = element.parent?.type === 'text' ? element.parent : element;
+    if (element.type !== 'tspan' && owner === element) continue;
+    // A label that found no room in its segment is written in letters of 0px.
+    if (element.ignore || element.invisible || !seen(element.style) || owner.style.fontSize === 0) continue;
+    const box = drawnBox(element);
+    if (box) found.set(owner, joined(found.get(owner), box));
+  }
+  return found;
+}
+
+type PlacedValue = { host: Element; text: Element; fit: FitValue; bar: number };
+/** Measures the values of plain bars. What the last pass measured is known. */
+function measureValues(values: readonly PlacedValue[], bars: ValueBar[], font: ChartTextFont, vertical: boolean, api: Api) {
   const memo = memoOf(api.getZr());
   const key = fontKey(font);
   const before = memo.widthKey === key ? memo.widths : undefined;
   const widths = new Map<string, number>();
   const widthOf = (text: string, style: ChartTextFont) => {
-    const id = style === font ? text : `${JSON.stringify(style)}${text}`;
-    const width = widths.get(id) ?? before?.get(id) ?? measureChartText(text, style);
-    widths.set(id, width);
+    const width = widths.get(text) ?? before?.get(text) ?? measureChartText(text, style);
+    widths.set(text, width);
     return width;
   };
-  const blockOf = (text: string, style: ChartTextFont): Block => {
+  const lineHeight = chartTextLineHeight(font, widthOf);
+  const blockOf = (text: string): Block => {
     const lines = text.split('\n');
-    return { width: Math.max(...lines.map(line => widthOf(line, style))), height: lines.length * chartTextLineHeight(style, widthOf) };
+    return { width: Math.max(...lines.map(line => widthOf(line, font))), height: lines.length * lineHeight };
   };
   /** The free part of the first and of the last line of a text. */
-  const free = chartTextLineHeight(font, widthOf) - VALUE_INK * font.fontSize;
+  const free = lineHeight - VALUE_INK * font.fontSize;
   for (const { fit, bar } of values) {
-    const { width, height } = blockOf(fit.text, font);
+    const { width, height } = blockOf(fit.text);
     const of = bars[bar];
     if (of) of.text = { along: vertical ? height : width, across: vertical ? width : height, ink: vertical ? width : height - free, first: fit.first ?? 'inside', outside: !!fit.outside, bleed: fit.bleed ?? 0 };
   }
-  const obstacles = series.flatMap(each => {
-    const found = referenceObstacles(each, ecModel, vertical, blockOf);
-    const { valueObstacle, symbolSize = 0, data } = each.option;
-    if (valueObstacle && each.coordinateSystem) for (const point of data ?? []) {
-      const [x, y] = each.coordinateSystem.dataToPoint(point as unknown[]);
-      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-      const [at, center] = vertical ? [-y, x] : [x, y];
-      found.push({ from: at - symbolSize / 2 - 1, to: at + symbolSize / 2 + 1, center, thickness: symbolSize + 2, at });
-    }
-    return found;
-  });
   Object.assign(memo, { widthKey: key, widths });
-  const area = grid.getArea();
-  // The top margin of a vertical chart is free for the value of its highest bar.
-  const places = placeValues(bars, obstacles, vertical
-    ? { along: [-(area.y + area.height), 0], across: [area.x, area.x + area.width] }
-    : { along: [area.x, area.x + area.width], across: [area.y, area.y + area.height] });
-  for (const { item, fit, bar } of values) {
-    const place = places[bar];
-    const of = bars[bar];
-    if (!place || !of) continue;
-    const up = of.to >= of.from;
-    const side = vertical ? (up ? 'Top' : 'Bottom') : up ? 'Right' : 'Left';
-    const bleed = place === 'outside' ? (fit.bleed ?? 0) * (up === vertical ? -1 : 1) : 0;
-    const plain = { backgroundColor: undefined, borderRadius: undefined, padding: undefined };
-    Object.assign(item.label, plain, place === 'inside' ? fit.inside : fit.outside, {
-      show: true, position: place === 'inside' ? `inside${side}` : side.toLowerCase(), distance: VALUE_DISTANCE, offset: vertical ? [0, bleed] : [bleed, 0],
+}
+
+/** Writes the value of a plain bar in its place, or hides it. The engine sets all of this again in its next pass. */
+function writeValue({ host, text, fit }: PlacedValue, place: 'inside' | 'outside' | undefined, up: boolean, vertical: boolean) {
+  text.ignore = !place;
+  text.markRedraw();
+  if (!place) return;
+  const side = vertical ? (up ? 'Top' : 'Bottom') : up ? 'Right' : 'Left';
+  host.setTextConfig({ position: place === 'inside' ? `inside${side}` : side.toLowerCase(), distance: VALUE_DISTANCE + (place === 'outside' ? fit.bleed ?? 0 : 0) });
+  const { color, backgroundColor, borderRadius, padding } = (place === 'inside' ? fit.inside : fit.outside) ?? {};
+  text.setStyle({ fill: color, backgroundColor, borderRadius, padding });
+}
+
+/** Keeps the value of each selected segment in its piece, or puts it on the first of its chips that has room past the stack. */
+function placeStackValues(pieces: readonly Element[][], occupied: ValueObstacle[], obstacleOf: (box: Rect, at?: { x: number; y: number }) => ValueObstacle) {
+  const rows = new Map<string, Element[][]>();
+  for (const piece of pieces) {
+    const [first] = piece;
+    const inside = first?.extra?.stackValue?.chip ? undefined : first;
+    if (inside) {
+      const spot = obstacleOf(inside.getBoundingRect());
+      if (clears(spot, occupied)) { occupied.push(spot); continue; }
+      inside.ignore = true;
+      inside.markRedraw();
+    }
+    const row = first?.extra?.stackValue?.row ?? '';
+    const waiting = rows.get(row);
+    const chips = piece.filter(each => each !== inside);
+    if (waiting) waiting.push(chips); else rows.set(row, [chips]);
+  }
+  for (const waiting of rows.values()) waiting.forEach((chips, slot) => {
+    for (const element of chips) {
+      const chip = element.extra?.stackValue?.chip;
+      if (!chip) continue;
+      const { width, height, horizontal, direction, start, limit, center, band, border, across: [low, high] } = chip;
+      // Selected segments of one row share its height evenly.
+      const share = band / waiting.length;
+      const across = { center: center - band / 2 + (slot + 0.5) * share, thickness: horizontal ? height : width };
+      if (across.thickness > share - 2 * border || across.center - across.thickness / 2 < low || across.center + across.thickness / 2 > high) continue;
+      const length = horizontal ? width : height;
+      const at = firstGap(length, across, { start, limit, direction }, occupied);
+      if (at === undefined) continue;
+      const near = direction > 0 ? at : -at - length;
+      const [x, y] = horizontal ? [near, across.center - height / 2] : [across.center - width / 2, -near - height];
+      Object.assign(element, { x, y, ignore: false });
+      element.markRedraw();
+      occupied.push(obstacleOf({ x, y, width, height }));
+      break;
+    }
+  });
+}
+
+/**
+ * Places each value where nothing is written, after all else is drawn. What is taken is read from the texts on the canvas, so whatever paints a
+ * text takes part and no place is worked out twice. Names, units, references, notes, glyphs and ends keep their places; the values yield:
+ * first those that are selected, then those of ordinary segments. Nothing of this outlives the draw but the widths of the values.
+ */
+function placeTexts(ecModel: GlobalModel, api: Api) {
+  const bars: ValueBar[] = [];
+  const values: PlacedValue[] = [];
+  const segments: Element[] = [];
+  const glyphs: Element[] = [];
+  const pieces: Element[][] = [];
+  const marks: SeriesModel[] = [];
+  let grid: SeriesModel['coordinateSystem'];
+  let vertical = false;
+  let font: ChartTextFont | undefined;
+  ecModel.eachSeries(series => {
+    const system = series.coordinateSystem;
+    if (system?.type !== 'cartesian2d') return;
+    grid ??= system;
+    const data = series.getData();
+    if (series.option.valueObstacle) marks.push(series);
+    if (series.option.stackValues) data.each(index => {
+      const labels = data.getItemGraphicEl(index)?.childrenRef?.().filter(child => child.extra?.stackValue);
+      if (labels?.length) pieces.push(labels);
     });
-    if (item.emphasis?.label) item.emphasis.label.show = true;
+    if (series.subType !== 'bar') return;
+    vertical = system.getBaseAxis().isHorizontal();
+    data.each(index => {
+      const box = data.getItemLayout(index);
+      if (!box || ![box.x, box.y, box.width, box.height].every(Number.isFinite)) return;
+      const host = data.getItemGraphicEl(index);
+      const text = host?.getTextContent();
+      const fit = (data.getRawDataItem(index) as BarItem | null)?.label?.fitValue;
+      if (host && text && fit) {
+        font ??= fontOf(series.getModel('label'), ecModel);
+        values.push({ host, text, fit, bar: bars.length });
+      } else if (host && text && !text.ignore && text.style.fontSize !== 0) {
+        if (text.style.text?.startsWith('{status|')) glyphs.push(text);
+        else if (series.option.labelLayout) segments.push(text);
+      }
+      bars.push(vertical
+        ? { from: -box.y, to: -(box.y + box.height), center: box.x + box.width / 2, thickness: Math.abs(box.width) }
+        : { from: box.x, to: box.x + box.width, center: box.y + box.height / 2, thickness: Math.abs(box.height) });
+    });
+  });
+  if (!grid) return;
+  const area = grid.getArea();
+  // Only names that are fitted here stand beside the plot; a time axis keeps its own rules.
+  if (memos.get(api.getZr())?.names.size) containReferences(ecModel, api, area);
+  if (!values.length && !segments.length && !glyphs.length && !pieces.length) return;
+
+  // A bar that is drawn again keeps the offset and distance it had.
+  for (const text of glyphs) text.__hostTarget?.setTextConfig({ offset: [0, 0], distance: VALUE_DISTANCE });
+  const texts = drawnTexts(api);
+  const obstacleOf = (box: Rect, at = middle(box)): ValueObstacle => vertical
+    ? { from: -(box.y + box.height), to: -box.y, center: box.x + box.width / 2, thickness: box.width, at: -at.y }
+    : { from: box.x, to: box.x + box.width, center: box.y + box.height / 2, thickness: box.height, at: at.x };
+  for (const text of glyphs) {
+    const box = texts.get(text);
+    // The glyph of a tiny bar would lean over the names.
+    const shift = box ? intoRoom(box.x, box.x + box.width, area.x, area.x + area.width) : 0;
+    if (!box || !shift) continue;
+    text.__hostTarget?.setTextConfig({ offset: [shift, 0] });
+    texts.set(text, { ...box, x: box.x + shift });
+  }
+  const placed = new Set<Element>([...values.map(({ text }) => text), ...segments, ...pieces.flat()]);
+  const occupied: ValueObstacle[] = [];
+  for (const [text, box] of texts) {
+    if (placed.has(text)) continue;
+    occupied.push(obstacleOf(box, anchorOf(text, box)));
+    const host = text.__hostTarget;
+    const symbol = host && isSymbol(host) ? drawnBox(host) : undefined;
+    if (symbol) occupied.push(obstacleOf(symbol));
+  }
+  for (const { option, coordinateSystem } of marks) for (const point of option.data ?? []) {
+    const [x, y] = coordinateSystem?.dataToPoint(point as unknown[]) ?? [NaN, NaN];
+    // With its border.
+    const size = (option.symbolSize ?? 0) + 2;
+    if (Number.isFinite(x) && Number.isFinite(y)) occupied.push(obstacleOf({ x: x - size / 2, y: y - size / 2, width: size, height: size }));
+  }
+
+  if (values.length && font) {
+    measureValues(values, bars, font, vertical, api);
+    // The top margin of a vertical chart is free for the value of its highest bar.
+    const places = placeValues(bars, occupied, vertical
+      ? { along: [-(area.y + area.height), 0], across: [area.x, area.x + area.width] }
+      : { along: [area.x, area.x + area.width], across: [area.y, area.y + area.height] });
+    for (const value of values) {
+      const { from = 0, to = 0 } = bars[value.bar] ?? {};
+      writeValue(value, places[value.bar], to >= from, vertical);
+    }
+  }
+  placeStackValues(pieces, occupied, obstacleOf);
+  for (const text of segments) {
+    const box = texts.get(text);
+    const piece = text.__hostTarget && drawnBox(text.__hostTarget);
+    // The engine's own label layout asks the same of the segment, but not while a Brush is dragged.
+    if (!box || (piece && labelFitsSegment(box, piece) && clears(obstacleOf(box), occupied))) continue;
+    text.ignore = true;
+    text.markRedraw();
   }
 }
 
@@ -330,9 +485,16 @@ if ('registerProcessor' in echarts && typeof echarts.registerProcessor === 'func
     });
   });
 }
-if ('registerVisual' in echarts && typeof echarts.registerVisual === 'function' && echarts.PRIORITY?.VISUAL?.CHART_ITEM !== undefined) {
-  echarts.registerVisual(echarts.PRIORITY.VISUAL.CHART_ITEM + 1, (model, engine) => {
-    const ecModel = model as unknown as GlobalModel;
-    if (typeof ecModel.eachSeries === 'function') fitBarValues(ecModel, engine as unknown as Api);
+if ('registerUpdateLifecycle' in echarts && typeof echarts.registerUpdateLifecycle === 'function') {
+  // Everything is drawn and laid out then, and no element is in a hover state yet.
+  const placed = new WeakSet<object>();
+  echarts.registerUpdateLifecycle('series:transition', (model, engine) => {
+    if (typeof model.eachSeries !== 'function') return;
+    placed.add(model);
+    placeTexts(model as unknown as GlobalModel, engine as unknown as Api);
+  });
+  // While a Brush is dragged the engine draws the bars again without that step.
+  echarts.registerUpdateLifecycle('afterupdate', (model, engine) => {
+    if (typeof model.eachSeries === 'function' && !placed.delete(model)) placeTexts(model as unknown as GlobalModel, engine as unknown as Api);
   });
 }

@@ -3,13 +3,12 @@ import type { CustomSeriesOption } from 'echarts/charts';
 import type { ChartPalette } from './buildChartOption';
 import { CHART_MARKS } from './chartMarks';
 import { chartColorContrast } from './chartStatus';
-import { labelFitsSegment } from './chartTextFit';
+import { labelFitsSegment, VALUE_DISTANCE } from './chartTextFit';
 import type { LabelRect } from './chartValueLabels';
 
 export type BarRenderItem = Exclude<CustomSeriesOption['renderItem'], string | undefined>;
 export type BarOverlayElement = Extract<ReturnType<BarRenderItem>, { type: 'group' }>['children'][number];
 
-const LABEL_GAP = 5;
 const CHIP_PADDING = 3;
 const CHIP_BORDER = 1;
 const SWATCH_SIZE = 8;
@@ -68,22 +67,29 @@ const inset = ({ x, y, width, height }: LabelRect, amount: number) => ({
   x: x + amount, y: y + amount, width: Math.max(0, width - 2 * amount), height: Math.max(0, height - 2 * amount),
 });
 
-type Interval = { start: number; end: number };
+type StackLabel = NonNullable<SelectedBarDecoration['label']>;
+
+/** Where the chip of a selected segment may stand: on the value axis px grow with the value, and all but `direction` run its way. */
 export type StackLabelRoom = {
   horizontal: boolean;
   direction: number;
-  end: number;
+  /** From past the end of the stack to the edge of the plot. */
+  start: number;
+  limit: number;
+  /** The band of its category, and the plot across the bars. */
+  center: number;
   band: number;
-  position: number;
-  count: number;
-  obstacles: Interval[];
-  occupied: LabelRect[];
+  across: readonly [number, number];
 };
+/**
+ * What a label of a selected segment tells the layout (`chartTextLayout`), which sees what else is drawn: the side of the row it belongs to,
+ * and, for a chip, its size and room. A chip is drawn at 0, 0 and hidden until that layout gives it a place.
+ */
+export type StackValue = { row: string; chip?: StackLabelRoom & { width: number; height: number; border: number } };
 
-type StackValue = NonNullable<SelectedBarDecoration['label']>;
-
-export function fittedStackLabel({ label, piece, plot, border, hasStatus, font }: {
-  label: StackValue;
+export function fittedStackLabel({ row, label, piece, plot, border, hasStatus, font }: {
+  row: string;
+  label: StackLabel;
   piece: LabelRect;
   plot: LabelRect;
   border: number;
@@ -97,71 +103,37 @@ export function fittedStackLabel({ label, piece, plot, border, hasStatus, font }
   if (hasStatus) interior.width = Math.max(0, interior.width - STATUS_END_ROOM);
   const style = stackText(label.text, font);
   if (labelFitsSegment(new graphic.Text({ style }).getBoundingRect(), interior)) {
-    return { type: 'text', z2: LABEL_LAYER, blur: SELECTION_BLUR,
+    const extra: { stackValue: StackValue } = { stackValue: { row } };
+    return { type: 'text', ignore: false, extra, z2: LABEL_LAYER, blur: SELECTION_BLUR,
       style: { ...style, fill: label.ink, x: interior.x + interior.width / 2, y: interior.y + interior.height / 2 } };
   }
 }
 
 const stackText = (text: string, font: string) => ({ text, font, align: 'center' as const, verticalAlign: 'middle' as const });
 
-export function fallbackStackLabel(label: StackValue, piece: LabelRect, plot: LabelRect, font: string, palette: ChartPalette, room: StackLabelRoom): BarOverlayElement[] {
-  const { horizontal, direction, end, band, position, count, obstacles } = room;
-  const crossCenter = horizontal ? piece.y + piece.height / 2 : piece.x + piece.width / 2;
-  const crossWidth = band / count;
-  // Keep each chip in its own category band and reserve disjoint slots for selections on the same side.
-  const crossStart = crossCenter - band / 2 + position * crossWidth + CHIP_BORDER;
-  const crossEnd = crossCenter - band / 2 + (position + 1) * crossWidth - CHIP_BORDER;
-  const bounds = inset(plot, CHIP_BORDER);
-  const near = horizontal ? bounds.x : bounds.y;
-  const far = near + (horizontal ? bounds.width : bounds.height);
-  const start = Math.max(direction * end + LABEL_GAP, direction > 0 ? near : -far);
-  const limit = direction > 0 ? far : -near;
-  if (start >= limit || crossEnd <= crossStart) return [];
-
-  const style = stackText(label.text, font);
-  function firstGap(length: number, cross: number, crossSize: number) {
-    const blocks = [...obstacles];
-    for (const box of room.occupied) {
-      const crossAt = horizontal ? box.y : box.x;
-      const crossLength = horizontal ? box.height : box.width;
-      if (cross + crossSize <= crossAt || cross >= crossAt + crossLength) continue;
-      const at = horizontal ? box.x : box.y;
-      blocks.push({ start: at, end: at + (horizontal ? box.width : box.height) });
-    }
-    let cursor = start;
-    const occupied = blocks.map(interval => direction > 0 ? interval : { start: -interval.end, end: -interval.start });
-    for (const block of occupied.sort((a, b) => a.start - b.start)) {
-      if (length <= Math.min(limit, block.start - LABEL_GAP) - cursor) return cursor;
-      cursor = Math.max(cursor, block.end + LABEL_GAP);
-      if (cursor >= limit) return;
-    }
-    return length <= limit - cursor ? cursor : undefined;
-  }
-
-  const chip = (text: string, box: LabelRect, swatch: number): BarOverlayElement[] => {
+/** The chips of a value past its stack: with the name of its series, and for less room with its swatch. */
+export function stackValueChips(row: string, label: StackLabel, font: string, palette: ChartPalette, room: StackLabelRoom): BarOverlayElement[] {
+  const chip = (text: string, swatch: number): BarOverlayElement => {
+    const style = stackText(text, font);
+    const box = new graphic.Text({ style }).getBoundingRect();
     const width = box.width + swatch + 2 * CHIP_PADDING;
     const height = Math.max(box.height, swatch ? SWATCH_SIZE : 0) + 2 * CHIP_PADDING;
-    const length = horizontal ? width : height;
-    const crossSize = horizontal ? height : width;
-    if (crossSize > crossEnd - crossStart) return [];
-    const cross = (crossStart + crossEnd - crossSize) / 2;
-    const gap = firstGap(length, cross, crossSize);
-    if (gap === undefined) return [];
-    const anchor = gap * direction;
-    const x = horizontal ? anchor - (direction < 0 ? width : 0) : cross;
-    const y = horizontal ? cross : anchor - (direction < 0 ? height : 0);
-    const shape = { x, y, width, height, r: 2 };
-    if (x < bounds.x || y < bounds.y || x + width > bounds.x + bounds.width || y + height > bounds.y + bounds.height) return [];
-    return [
-      { type: 'rect', z2: LABEL_LAYER, shape, blur: SELECTION_BLUR, style: { fill: palette.labelSurface, stroke: palette.totalText, lineWidth: CHIP_BORDER } },
+    const extra: { stackValue: StackValue } = { stackValue: { row, chip: { ...room, width, height, border: CHIP_BORDER } } };
+    return { type: 'group', ignore: true, x: 0, y: 0, extra, children: [
+      { type: 'rect', z2: LABEL_LAYER, shape: { x: 0, y: 0, width, height, r: 2 }, blur: SELECTION_BLUR, style: { fill: palette.labelSurface, stroke: palette.totalText, lineWidth: CHIP_BORDER } },
       ...(swatch ? [{ type: 'rect' as const, z2: LABEL_LAYER + 1, blur: SELECTION_BLUR,
-        shape: { x: x + CHIP_PADDING, y: y + (height - SWATCH_SIZE) / 2, width: SWATCH_SIZE, height: SWATCH_SIZE },
+        shape: { x: CHIP_PADDING, y: (height - SWATCH_SIZE) / 2, width: SWATCH_SIZE, height: SWATCH_SIZE },
         style: { fill: label.fill } }] : []),
-      { type: 'text', z2: LABEL_LAYER + 1, blur: SELECTION_BLUR, style: { ...style, text, x: x + (width + swatch) / 2, y: y + height / 2, fill: palette.totalText } },
-    ];
+      { type: 'text', z2: LABEL_LAYER + 1, blur: SELECTION_BLUR, style: { ...style, x: (width + swatch) / 2, y: height / 2, fill: palette.totalText } },
+    ] };
   };
-  const full = `${label.series} ${label.text}`;
-  const fullBox = new graphic.Text({ style: { ...style, text: full } }).getBoundingRect();
-  const expanded = chip(full, fullBox, 0);
-  return expanded.length ? expanded : chip(label.text, new graphic.Text({ style }).getBoundingRect(), SWATCH_SIZE + CHIP_PADDING);
+  return [chip(`${label.series} ${label.text}`, 0), chip(label.text, SWATCH_SIZE + CHIP_PADDING)];
+}
+
+/** The room of the chips of one side of a row, whose bars end at `end` px, or `direction * end` along the value axis. */
+export function stackLabelRoom(piece: LabelRect, plot: LabelRect, { horizontal, direction, end, band }: Pick<StackLabelRoom, 'horizontal' | 'direction' | 'band'> & { end: number }): StackLabelRoom {
+  const { x, y, width, height } = inset(plot, CHIP_BORDER);
+  const [low, high] = horizontal ? [x, x + width] : [-y - height, -y];
+  return { horizontal, direction, band, start: Math.max(direction * end + VALUE_DISTANCE, direction > 0 ? low : -high), limit: direction > 0 ? high : -low,
+    center: horizontal ? piece.y + piece.height / 2 : piece.x + piece.width / 2, across: horizontal ? [y, y + height] : [x, x + width] };
 }

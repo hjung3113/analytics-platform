@@ -275,6 +275,16 @@ describe('a panel that grows', () => {
   });
 });
 
+describe('a low panel', () => {
+  const steps = ['Chamber pressure drift', 'Wafer edge scratch', 'Particle contamination', 'Film thickness', 'Alignment offset'];
+  // Px of the plot before names were fitted (#4604), at the size of a panel and of the canvas its header leaves.
+  it.each([['pareto', () => pareto(steps), { 170: 95.5, 104: 29.5 }], ['box plot', () => boxPlot(steps), { 170: 103.5, 104: 37.5 }],
+    ['vertical bars', () => frame(steps, VALUES, { horizontal: false }), { 170: 94, 104: 28 }]] as const)('keeps its plot but for less than a line of text: %s', (_, build, before) => {
+    const line = 12;
+    for (const height of [170, 104] as const) expect(draw(build(), 550, height).plot.height).toBeGreaterThan(before[height] - line);
+  });
+});
+
 describe('what a redraw measures', () => {
   it.each([['Top N', (picked: string[]) => topNData({ kind: 'topNBar', topN: 10, items: names(10).map((label, i) => ({ id: String(i), label, value: itemAt(VALUES, i), colorToken: 'chart-series-1' as const })) }, 'en', '%').option(picked)],
     ['pareto', () => pareto(names(600))], ['box plot', () => boxPlot(names(100))], ['heatmap', () => heatmap(names(30), names(20))],

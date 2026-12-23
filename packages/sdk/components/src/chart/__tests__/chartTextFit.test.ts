@@ -238,7 +238,7 @@ describe('placeValues', () => {
     expect(place([bar(20, 20)], [{ ...mark(60, 80), center: 60 }])).toEqual(['outside']);
   });
   it('keeps inside the room across the bars', () => {
-    expect(place([bar(100, 5), bar(100, 195), bar(100, 6)])).toEqual([undefined, undefined, 'inside']);
+    expect([place([bar(100, 5), bar(100, 195)]), place([bar(100, 6)])]).toEqual([[undefined, undefined], ['inside']]);
   });
   it('loses no value when the plot grows, whatever the bars and marks', () => {
     // Fixed pseudo-random numbers: the same cases in every run.

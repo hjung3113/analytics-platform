@@ -16,7 +16,7 @@ import { itemAt, lastAt } from '../itemAt';
 import type { ChartSeries } from './AnalysisChartFrame';
 import { chartPointKey, statusBorderColor, statusMarker, statusText, type ChartStatus } from './chartStatus';
 import { escapeHtml } from './chartText';
-import { barStatusBackingSeries, type SelectedLineValue } from './chartStatusBacking';
+import { barStatusBackingSeries } from './chartStatusBacking';
 import { barHasArea, barSelectionBleed, selectedBarPaint, type SelectedBarDecoration } from './barSelectionPaint';
 import { groupedRowText, MIN_LABEL_TEXT, MIN_PLOT_WIDTH, rowGroupLayout, rowGroupSeries, rowLabel, rowLabelSeries, type ChartRowGroups } from './chartRowGroups';
 import { emptyCategoryLabels, emptyCategorySeries } from './chartEmptyCategories';
@@ -508,22 +508,6 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const plotEmptyLabels = emptyLabels && barEndLabelSeries
     ? new Map([...emptyLabels].filter(([category]) => !i.rowLabels?.byCategory.has(category)))
     : emptyLabels;
-  const selectedLineValues: SelectedLineValue[] = [];
-  const stackLineValues = !horizontal && i.stacked && i.explicitStack && selectedPoints.size
-    ? new Map<string | number, { positive: number; negative: number }>() : undefined;
-  // Fallbacks use the same anchors and text as the native end labels. Build reservations only for selected stacks.
-  const barLabelSpace = selectedPoints.size && i.stacked && (totalTexts || barEndLabelSeries || categoryMarks)
-    ? (category: string) => {
-      const total = isDrawn(category) ? totalTexts?.get(category) : undefined;
-      const rowLabel = barEndLabelSeries && i.rowLabels?.byCategory.has(category);
-      const marker = categoryMarks?.byCategory.get(category);
-      return {
-        ...(total ? { total: { at: lanes ? lanes.span : stackEnd(i.displayed, category), text: textOf(category, total),
-          partial: total.partial, marker: total.partial ? PARTIAL_MARKER : ROW_LABEL_ANCHOR_SIZE, gap: TOTAL_GAP + (total.partial ? 2 * PARTIAL_MARKER : ROW_LABEL_ANCHOR_SIZE) } } : {}),
-        ...(rowLabel ? { rowLabel: { at: lanes ? lanes.span : stackEnd(i.displayed, category), width: labelWidthOnCanvas + anchorRoom } } : {}),
-        ...(marker === undefined ? {} : { marker: { at: marker, width: CATEGORY_MARK_SIZE } }),
-      };
-    } : undefined;
   const categoryMarkSeries = categoryMarks?.byCategory.size ? {
     id: helperSeriesId('__categoryValueMark', takenSeriesIds), type: 'scatter', name: categoryMarks.label, silent: true, animation: false, z: 5,
     symbol: 'diamond', symbolSize: CATEGORY_MARK_SIZE, valueObstacle: true, itemStyle: { color: palette.totalText, borderColor: palette.labelSurface, borderWidth: 1, opacity: 1 },
@@ -743,18 +727,6 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
               ...(horizontal ? {} : { first: 'outside' }), ...(selectedPaint ? { bleed: barSelectionBleed(selectedPaint.innerStroke) } : {}),
             } satisfies FitValue } : {}),
           } : undefined;
-          if (!horizontal && i.stacked && kind === 'line' && y !== null) {
-            let value = y;
-            if (stackLineValues && Number.isFinite(y) && y !== 0) {
-              // ECharts stacks time lines by index and category lines by name, within each sign.
-              const stackKey = isTime ? index : x;
-              const totals = stackLineValues.get(stackKey) ?? { positive: 0, negative: 0 };
-              const sign = y > 0 ? 'positive' : 'negative';
-              value = totals[sign] += y;
-              stackLineValues.set(stackKey, totals);
-            }
-            if (label) selectedLineValues.push({ category: x, value, text: label.text });
-          }
           const valueLabel = stackLabel && segments ? { show: false } : label;
           const hasOwnCue = isActive || mark || status;
           // The outline and selected value contrast against the opaque native fill.
@@ -834,7 +806,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
         }] : [];
         return [...spacer, real];
       }),
-      ...barStatusBackingSeries(i, statuses, lanes, highlightedValues, nativeBarBorders, takenSeriesIds, roundsEnd, selectedBars, barLabelSpace, selectedLineValues),
+      ...barStatusBackingSeries(i, statuses, lanes, highlightedValues, nativeBarBorders, takenSeriesIds, roundsEnd, selectedBars),
       ...lineStatusSeries(i, statuses, highlightedValues, takenSeriesIds),
       ...(bounds ? boundSeries(bounds, takenSeriesIds) : []),
       ...(totalTexts ? [totalSeries(totalTexts)] : []),

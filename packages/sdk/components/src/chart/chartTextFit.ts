@@ -291,14 +291,38 @@ export type ValueBar = {
   /** The size of the value along and across the bar. `ink`: the part of `across` that must lie on the bar. `first`: the place to try first. `bleed`: px of a selection ring past the end. */
   text?: { along: number; across: number; ink: number; first: 'inside' | 'outside'; outside: boolean; bleed: number };
 };
-/** A text or mark that stands in the plot whatever the bars say: its place, and the value it belongs to (`at`). */
+/** What is drawn: its place, and `at`, the place along the value axis that it hangs on and moves with when the plot grows. */
 export type ValueObstacle = { from: number; to: number; center: number; thickness: number; at: number };
 export type ValuePlace = 'inside' | 'outside' | undefined;
+
+const meetAcross = (a: { center: number; thickness: number }, b: { center: number; thickness: number }) => Math.abs(a.center - b.center) < (a.thickness + b.thickness) / 2 - SLACK;
+/**
+ * The one answer to whether a text stands clear of what is drawn. Of two that hang on different places, each has to stay on its own side: as
+ * the plot grows these move apart, so a text that is clear stays clear. Two that hang on one place move together, and either side will do.
+ */
+export const clears = (text: ValueObstacle, drawn: readonly ValueObstacle[]) => drawn.every(other => {
+  if (!meetAcross(text, other)) return true;
+  const [below, above] = [text.to <= other.from + SLACK, text.from >= other.to - SLACK];
+  if (Math.abs(other.at - text.at) <= SLACK) return below || above;
+  return other.at > text.at ? below : above;
+});
+
+/** The first place past `start`, `VALUE_DISTANCE` clear of what is drawn, for a text of `length` px before `limit`. All run the way of `direction`. */
+export function firstGap(length: number, across: { center: number; thickness: number }, { start, limit, direction }: { start: number; limit: number; direction: number }, drawn: readonly ValueObstacle[]): number | undefined {
+  const taken = drawn.filter(other => meetAcross(across, other)).map(({ from, to }) => direction > 0 ? { from, to } : { from: -to, to: -from }).sort((a, b) => a.from - b.from);
+  let cursor = start;
+  for (const { from, to } of taken) {
+    if (length <= Math.min(limit, from - VALUE_DISTANCE) - cursor) return cursor;
+    cursor = Math.max(cursor, to + VALUE_DISTANCE);
+  }
+  return length <= limit - cursor ? cursor : undefined;
+}
 
 /**
  * Where the value of each bar is written whole: inside the bar at its end, else past its end, else nowhere. `first: 'outside'` asks the other
  * way round. Every comparison is between two places that move apart as the plot grows, so a larger plot loses no value: a value past the end of
- * its bar yields to each longer bar beside it, and to the text of an earlier bar beside it even where that text finds no room itself.
+ * its bar yields to each longer bar beside it, and any value to an earlier bar's, in the place where that one is tried first and, unless it is
+ * written there, in the other one too.
  */
 export function placeValues(bars: readonly ValueBar[], obstacles: readonly ValueObstacle[], room: { along: readonly [number, number]; across: readonly [number, number] }): ValuePlace[] {
   const places: ValuePlace[] = bars.map(() => undefined);
@@ -306,42 +330,42 @@ export function placeValues(bars: readonly ValueBar[], obstacles: readonly Value
   const rank = new Map(order.map((bar, i) => [bar, i]));
   const widest = bars.reduce((most, bar) => Math.max(most, bar.thickness, bar.text?.across ?? 0), 0);
   const signOf = (bar: ValueBar) => bar.to < bar.from ? -1 : 1;
-  const meet = (a: { center: number }, sizeA: number, b: { center: number }, sizeB: number) => Math.abs(a.center - b.center) < (sizeA + sizeB) / 2 - SLACK;
+  type Text = NonNullable<ValueBar['text']>;
+  const spotOf = (bar: ValueBar, { along, across, bleed }: Text, place: 'inside' | 'outside'): ValueObstacle => {
+    const sign = signOf(bar);
+    const near = bar.to + sign * (place === 'inside' ? -VALUE_DISTANCE : VALUE_DISTANCE + bleed);
+    const far = near + (place === 'inside' ? -sign : sign) * along;
+    return { from: Math.min(near, far), to: Math.max(near, far), center: bar.center, thickness: across, at: bar.to };
+  };
   bars.forEach((bar, index) => {
     const { text } = bar;
     if (!text) return;
-    // Along the bar, away from its foot.
-    const sign = signOf(bar);
-    const end = sign * bar.to;
-    const near = end + VALUE_DISTANCE + text.bleed;
-    const far = near + text.along;
     const [low, high] = [bar.center - text.across / 2, bar.center + text.across / 2];
     if (low < room.across[0] - SLACK || high > room.across[1] + SLACK) return;
-    const marks = obstacles.filter(mark => meet(bar, text.across, mark, mark.thickness))
-      .map(mark => sign > 0 ? mark : { ...mark, from: -mark.to, to: -mark.from, at: -mark.at });
-    /** Whether words from `start` to `stop` run into something that belongs to the value `at`: it moves away on the side where it stands. */
-    const hits = (start: number, stop: number, at: number, from: number, to: number) => at >= end ? stop > from + SLACK : start < to - SLACK;
-    const inside = () => labelFitsSegment({ width: text.along, height: text.ink }, { width: bar.to - bar.from, height: bar.thickness }, 2 * VALUE_DISTANCE)
-      && !marks.some(mark => hits(end - VALUE_DISTANCE - text.along, end - VALUE_DISTANCE, mark.at, mark.from, mark.to));
-    const besideFree = (step: 1 | -1) => {
+    const sign = signOf(bar);
+    const across = { center: bar.center, thickness: text.across };
+    const marks = obstacles.filter(mark => meetAcross(across, mark));
+    const besideFree = (spot: ValueObstacle, place: 'inside' | 'outside', step: 1 | -1) => {
       for (let i = (rank.get(index) ?? 0) + step; i >= 0 && i < order.length; i += step) {
         const other = order[i] ?? 0;
         const beside = bars[other];
         if (!beside || Math.abs(beside.center - bar.center) >= (text.across + widest) / 2) return true;
         if (signOf(beside) !== sign) continue;
-        const otherEnd = sign * beside.to;
-        if (otherEnd > end + SLACK && meet(bar, text.across, beside, beside.thickness)) return false;
+        if (place === 'outside' && sign * beside.to > sign * bar.to + SLACK && meetAcross(across, beside)) return false;
         const words = beside.text;
-        if (!words?.outside || other > index || (words.first === 'inside' && places[other] === 'inside') || !meet(bar, text.across, beside, words.across)) continue;
-        const start = otherEnd + VALUE_DISTANCE + words.bleed;
-        if (hits(near, far, otherEnd, start, start + words.along)) return false;
+        if (!words || other > index) continue;
+        const tried = places[other] === words.first ? [words.first] : words.outside ? ['inside', 'outside'] as const : ['inside'] as const;
+        if (!clears(spot, tried.map(each => spotOf(beside, words, each)))) return false;
       }
       return true;
     };
-    const outside = () => text.outside && far <= (sign > 0 ? room.along[1] : -room.along[0]) + SLACK
-      && !marks.some(mark => hits(near, far, mark.at, mark.from, mark.to)) && besideFree(1) && besideFree(-1);
-    if (text.first === 'inside') places[index] = inside() ? 'inside' : outside() ? 'outside' : undefined;
-    else places[index] = outside() ? 'outside' : inside() ? 'inside' : undefined;
+    const free = (place: 'inside' | 'outside') => {
+      const spot = spotOf(bar, text, place);
+      const held = place === 'inside' ? labelFitsSegment({ width: text.along, height: text.ink }, { width: bar.to - bar.from, height: bar.thickness }, 2 * VALUE_DISTANCE)
+        : text.outside && spot.from >= room.along[0] - SLACK && spot.to <= room.along[1] + SLACK;
+      return held && clears(spot, marks) && besideFree(spot, place, 1) && besideFree(spot, place, -1);
+    };
+    places[index] = ([text.first, text.first === 'inside' ? 'outside' : 'inside'] as const).find(free);
   });
   return places;
 }
