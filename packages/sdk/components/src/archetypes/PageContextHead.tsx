@@ -42,7 +42,7 @@ export function PageContextHead({ menuId, notes, extension, summary, pendingChan
   const m = useMessages(COMPONENTS_MESSAGES);
   const workspace = useContext(WorkspaceQueryBarContext);
   // Adopt one body host into either surface. Changing portal targets would remount the consumer's editor on every fold/open.
-  const { adopt, captureFocus, state, setState, closingFoldsHead, overlayActive, recordOpen, watchHead } = extension;
+  const { adopt, captureFocus, state, setState, overlayActive, recordOpen, watchHead } = extension;
   const { host: bodyHost, adopt: adoptBody } = useMovableHost({ enabled: true, restoreFocus: overlayActive, onRelease: captureFocus });
   const open = state === 'popover';
   const inlineOpen = isInlineEditor(state);
@@ -64,19 +64,15 @@ export function PageContextHead({ menuId, notes, extension, summary, pendingChan
   const popoverTrigger = useRef<HTMLButtonElement>(null);
   const parameterTarget = workspace?.parameterTarget;
   const unpinnedState = parameterTarget ? 'popover' : 'retained';
-  const closeEditor = () => {
+  const closeInline = () => {
     setState('closed');
-    if (closingFoldsHead) toggle(true);
-    // A popover returns focus by itself, and not after an outside click.
-    if (inlineOpen) popoverTrigger.current?.focus({ preventScroll: true });
+    if (parameterTarget) popoverTrigger.current?.focus({ preventScroll: true });
+    else toggle(true);
   };
   // The fade shows only while the chip list is cut off at the right edge.
 
   const body = bodyHost ? createPortal(<PageHeadBody notes={notes} extension={<div ref={adopt} />} />, bodyHost) : null;
-  const head = parameterTarget && createPortal(<Popover open={open} onOpenChange={next => {
-    if (next && !inlineOpen) setState('popover');
-    else closeEditor();
-  }}>
+  const head = parameterTarget && createPortal(<Popover open={open} onOpenChange={next => setState(next && !inlineOpen ? 'popover' : 'closed')}>
     <PopoverTrigger asChild><Button ref={popoverTrigger} type="button" variant="secondary" size="toolbar" className="max-w-80 break-keep" title={summaryText}
       aria-expanded={open || inlineOpen} aria-haspopup={inlineOpen ? false : 'dialog'} {...(inlineOpen ? { 'aria-controls': contentId } : {})}>
       <span className="shrink-0 font-normal text-text-secondary">{m('workspacePageConditions')}</span>
@@ -117,14 +113,14 @@ export function PageContextHead({ menuId, notes, extension, summary, pendingChan
       </Button>
     </div>}
     {/* Same id and mounted in both states: aria-controls never dangles and the extension keeps its state. */}
-    <div id={contentId} hidden={collapsed} ref={inlineOpen ? node => bindInlineEditorEscape(node, closeEditor) : undefined}>
+    <div id={contentId} hidden={collapsed} ref={inlineOpen ? node => bindInlineEditorEscape(node, closeInline) : undefined}>
       <div ref={adoptBody} />
       <div className="flex justify-end">
         {inlineOpen && <Button type="button" variant="ghost" size="toolbar" title={pinLabel}
           onClick={() => setState(pinned ? unpinnedState : 'pinned')}>
           {pinned ? <PinOff className="size-4" aria-hidden /> : <Pin className="size-4" aria-hidden />}{pinLabel}
         </Button>}
-        <Button ref={collapseRef} type="button" variant="ghost" size="toolbar" onClick={closeEditor}
+        <Button ref={collapseRef} type="button" variant="ghost" size="toolbar" onClick={closeInline}
           aria-expanded="true" aria-controls={contentId} aria-label={t('pageHeadCollapse')}>
           <ChevronUp className="size-3.5" aria-hidden />{t('collapseShort')}
         </Button>

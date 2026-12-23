@@ -14,29 +14,29 @@ type Presentation = {
   surface: PageExtensionSurface;
   enabled: boolean;
   editor: EditorState;
-  /** The person opened the page head or used the contents, and has not closed them since (#4615). */
   touched: boolean;
-  /** The open editor is the page head the person had open, carried over by a surface change; ends when it closes (#4615). */
-  fromHead: boolean;
+  /** The person opened the page head and has not closed it since; ends when the conditions line arrives (#4615). */
+  opened: boolean;
 };
 
 /** One portal target survives late registration and unregistration of the workspace toolbar. */
 export function usePageExtension(surface: PageExtensionSurface, pageKey: string, enabled: boolean) {
-  const [presentation, setPresentation] = useState<Presentation>({ pageKey, surface, enabled, editor: 'closed', touched: false, fromHead: false });
+  const [presentation, setPresentation] = useState<Presentation>({ pageKey, surface, enabled, editor: 'closed', touched: false, opened: false });
   if (presentation.pageKey !== pageKey || presentation.enabled !== enabled || surface === 'none' && presentation.surface !== surface) {
-    setPresentation({ pageKey, surface, enabled, editor: 'closed', touched: false, fromHead: false });
+    setPresentation({ pageKey, surface, enabled, editor: 'closed', touched: false, opened: false });
   } else if (presentation.surface !== surface) {
     // Keep an editor in use inline so a new popover cannot take focus or Escape from its child layers.
-    let { editor, fromHead } = presentation;
-    if (!isInlineEditor(editor) && presentation.touched) {
-      // Only the page head itself is in use without an open editor.
-      if (presentation.surface === 'inline' && editor === 'closed') fromHead = true;
-      editor = 'retained';
+    let { editor, opened } = presentation;
+    if (!isInlineEditor(editor) && presentation.touched) editor = 'retained';
+    if (surface === 'line') {
+      // Only a head still showing on arrival carries over: folding the query bar puts it away.
+      if (opened && presentation.surface === 'inline' && editor === 'closed') editor = 'retained';
+      opened = false;
     }
-    setPresentation({ ...presentation, surface, editor, fromHead });
+    setPresentation({ ...presentation, surface, editor, opened });
   }
 
-  const { editor: state, touched, fromHead } = presentation;
+  const { editor: state, touched } = presentation;
   const overlayActive = surface === 'flow' || surface === 'inline' || state !== 'closed';
   const { host, adopt, captureFocus } = useMovableHost({ enabled, restoreFocus: overlayActive });
   const [ownedEvents] = useState(() => new WeakSet<Event>());
@@ -46,8 +46,8 @@ export function usePageExtension(surface: PageExtensionSurface, pageKey: string,
     if (overlayActive && !touched) setPresentation(current => ({ ...current, touched: true }));
   };
 
-  /** The page head opens through its own stored preference: only the person's press on it counts here, not a head that opened by itself. */
-  const recordOpen = () => setPresentation(current => ({ ...current, touched: true }));
+  /** The person's press, not a head that opened by itself. */
+  const recordOpen = () => setPresentation(current => ({ ...current, opened: true }));
   // The conditions line replaces the page head in one commit: focus on a head control moves to the line's control for the same act.
   const lineTrigger = useRef<HTMLButtonElement>(null);
   const linePin = useRef<HTMLButtonElement>(null);
@@ -56,12 +56,10 @@ export function usePageExtension(surface: PageExtensionSurface, pageKey: string,
   const watchHead = useDetachFocusFallback(() => (lineClose.current ?? linePin.current ?? lineTrigger.current)?.focus({ preventScroll: true }));
 
   const setState = (editor: EditorState) => {
-    setPresentation(current => ({ ...current, editor, touched: editor !== 'closed' && current.touched, fromHead: editor !== 'closed' && current.fromHead }));
+    setPresentation(current => ({ ...current, editor, touched: editor !== 'closed' && current.touched, opened: editor !== 'closed' && current.opened }));
   };
-  /** Closing in the page head's place also folds the head's own choice; an editor opened elsewhere leaves that choice alone. */
-  const closingFoldsHead = surface === 'inline' || fromHead;
   return {
-    host, adopt, captureFocus, recordInteraction, recordOpen, ownedEvents, state, setState, closingFoldsHead, overlayActive, watchHead, lineTrigger, linePin, lineClose,
+    host, adopt, captureFocus, recordInteraction, ownedEvents, state, setState, overlayActive, recordOpen, watchHead, lineTrigger, linePin, lineClose,
   };
 }
 
