@@ -133,8 +133,8 @@ function RangeDistribution({ bins, full, bounds }: { bins: Summary['bins']; full
     kind: 'histogram', bins, xUnit: unit, xLabel: s('distributionX'), markContinuity: true,
     yMax: Math.max(0, ...full.map(bin => bin.count)),
     referenceLines: [
-      ...(bounds.lower === null ? [] : [{ id: 'htm-lower', value: bounds.lower, label: s('distributionLower', { value: String(bounds.lower) }), tone: 'warning' as const }]),
-      ...(bounds.upper === null ? [] : [{ id: 'htm-upper', value: bounds.upper, label: s('distributionUpper', { value: String(bounds.upper) }), tone: 'danger' as const }]),
+      ...(bounds.lower === null ? [] : [{ id: 'htm-lower', value: bounds.lower, label: s('distributionLower', { value: String(bounds.lower), unit }), tone: 'warning' as const }]),
+      ...(bounds.upper === null ? [] : [{ id: 'htm-upper', value: bounds.upper, label: s('distributionUpper', { value: String(bounds.upper), unit }), tone: 'danger' as const }]),
     ],
   };
   return <AnalysisChart chartId="hw-motion-distribution" title={tx(MOTION_ANSWER_PANELS['motion-distribution'].title)} unit={s('distributionCount')}
