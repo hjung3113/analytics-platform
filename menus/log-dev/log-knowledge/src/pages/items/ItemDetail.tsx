@@ -289,7 +289,8 @@ function ItemDetailScreen({ params }: PageProps) {
   } : null;
   // Focus that was in the Item, or on Retry above it, goes to the state's own control or the heading once that part is gone.
   const outcomeControl = (area: HTMLElement) => area.querySelector<HTMLElement>('[data-outcome-retry]') ?? pageHeading(area);
-  const keepNoticeFocus = useFocusKeeper(outcomeControl), keepItemFocus = useFocusKeeper(area => shown ? null : outcomeControl(area));
+  const reading = query.status !== 'done';
+  const keepNoticeFocus = useFocusKeeper(reading, outcomeControl), keepItemFocus = useFocusKeeper(reading, area => shown ? null : outcomeControl(area));
   const secondary = <>
     <ReturnLink />
     {canWrite && <Button type="button" variant="ghost" size="sm" className="w-full justify-start" disabled={previous} title={waitingReason} onClick={() => setPage({ drawer: 'derive' })}>{tx(itemMessages.deriveItem)}</Button>}

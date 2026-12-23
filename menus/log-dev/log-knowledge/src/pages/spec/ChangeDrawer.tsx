@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { isAnswered, type ActionResult, type ApiResponse, type FieldError, type Text } from '@ap/contracts';
 import { useI18n, useMenuAction, useMenuFetch, type QueryState } from '@ap/kernel';
 import { DetailDrawer, OutcomeView } from '@ap/components';
@@ -40,6 +40,10 @@ const EMPTY_INPUT: ChangeInput = { softwareId: '', end: 'none', targetKind: 'eve
 const pickFields = (from: ChangeInput, fields: readonly ChangeField[]): Partial<ChangeInput> => Object.fromEntries(fields.map(field => [field, from[field]]));
 /** Whether two failed answers say the same thing, so one of them is enough. */
 const sameFailure = (a: ApiResponse<unknown>, b: ApiResponse<unknown>) => a.outcome === b.outcome && a.message === b.message;
+/** `shown` with the trace number of the same failure of another read, so one announcement carries both. */
+const withTraceOf = (shown: ApiResponse<unknown>, other: ApiResponse<unknown> | null): ApiResponse<unknown> =>
+  !other || !sameFailure(shown, other) || !other.correlationId || other.correlationId === shown.correlationId ? shown
+    : { ...shown, correlationId: [shown.correlationId, other.correlationId].filter(Boolean).join(' · ') };
 /** `basis` = the screen's read of the specification a new change is written for: nothing is added while it is lost or not confirmed again. */
 export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, basis, onClose, onDirtyChange }: { modelId: string; software: SoftwareRow[]; row?: SpecChangeRow; mode: 'add' | 'retire' | 'confirm'; selectedSoftware: string | null; basis?: Pick<QueryState<unknown>, 'response' | 'status' | 'refetch'>; onClose: () => void; onDirtyChange?: (dirty: boolean) => void }) {
   const { t, tx, lang } = useI18n(), uid = useId(), ime = useImeEnterGuard();
@@ -58,11 +62,18 @@ export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, b
   const dirty = replace || edited.some(field => input[field] !== initial[field]);
   useEffect(() => { onDirtyChange?.(dirty); return () => onDirtyChange?.(false); }, [dirty, onDirtyChange]);
   const pending = add.pending || retire.pending || confirm.pending || recovering;
-  // The basis answer held when a write came back unknown: only a newer readable one opens Add again.
-  const [unsureBasis, setUnsureBasis] = useState<ApiResponse<unknown> | null>(null);
-  if (unsureBasis && basis?.response && basis.status === 'done' && basis.response !== unsureBasis && isAnswered(basis.response.outcome)) setUnsureBasis(null);
   const basisLost = basis?.response && isLostRead(basis.response) ? basis.response : null;
-  const disabled = pending || conflict || basisLost !== null || unsureBasis !== null || withheld !== null || !!shownRow?.retiredAt;
+  // Answered without a specification: what the server says for a model or software this person cannot see.
+  const basisMissing = !!basis?.response && isAnswered(basis.response.outcome) && !basis.response.data;
+  // Closed from the moment the basis was refused, held no specification, or a write came back unknown: `answer` is the one held then, and only a
+  // newer settled one that holds a specification opens Add again.
+  const [closedBasis, setClosedBasis] = useState<{ answer: ApiResponse<unknown> | null } | null>(null);
+  if (basis && (basisLost || basisMissing)) { if (closedBasis?.answer !== basis.response) setClosedBasis({ answer: basis.response }); }
+  else if (closedBasis && basis?.status === 'done' && basis.response?.outcome === 'ok' && basis.response !== closedBasis.answer) setClosedBasis(null);
+  // The answer on screen when a write settles, which may be newer than the one it was sent over.
+  const basisNow = useRef<ApiResponse<unknown> | null>(null);
+  useLayoutEffect(() => { basisNow.current = basis?.response ?? null; });
+  const disabled = pending || conflict || closedBasis !== null || withheld !== null || !!shownRow?.retiredAt;
   const noSoftware = mode === 'add' && !input.softwareId;
   const change = <K extends keyof ChangeInput>(key: K, value: ChangeInput[K]) => { setInput({ ...input, [key]: value }); if (!edited.includes(key)) setEdited([...edited, key]); check.clearError(key); };
   const isShown = (field: ChangeField) => !withheld?.includes(field);
@@ -71,7 +82,7 @@ export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, b
   function settle(result: ActionResult<unknown>) {
     if (result.outcome === 'ok' && result.data) { onClose(); return; }
     if (result.outcome === 'conflict') setConflict(true);
-    if (result.outcome === 'unknown' && basis?.response) setUnsureBasis(basis.response);
+    if (result.outcome === 'unknown' && basis) setClosedBasis({ answer: basisNow.current });
     const errors = result.outcome === 'invalid' ? result.fieldErrors : [];
     setRejectedFields(errors);
     // Rejected fields show on their editors and the first one takes focus (#2574 variant d).
@@ -108,7 +119,7 @@ export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, b
   const feedback = specFieldErrors(rejectedFields, CHANGE_ROUTE, lang);
   const problemText = problem === 'invalid'
     ? [tx(Object.keys(feedback.fields).length ? specMessages.checkTheHighlightedFields : specMessages.checkYourInput), ...feedback.rest].join('\n')
-    : problem && tx(problem);
+    : [problem, basisMissing && problem !== specMessages.recoveryReleaseMissing ? specMessages.recoveryReleaseMissing : null].flatMap(text => text ? [tx(text)] : []).join('\n');
   // The submit hook tracks which controls still have errors. Resolve their copy in the current language.
   const fieldError = (key: keyof ChangeInput) => {
     const code = check.errors[key] as ChangeValidationCode | 'server' | undefined;
@@ -179,7 +190,7 @@ export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, b
         check.handleSubmit(input)(event);
       }}>
         {problemText && <Callout tone="amber" title={tx(specMessages.reviewRequired)}><p role="alert" className="whitespace-pre-wrap text-sm">{problemText}</p></Callout>}
-        {recheckFailure && <OutcomeView response={recheckFailure} onRetry={() => { void recover().catch(() => setRecovering(false)); }} compact>{() => null}</OutcomeView>}
+        {recheckFailure && <OutcomeView response={withTraceOf(recheckFailure, basisLost)} onRetry={() => { void recover().catch(() => setRecovering(false)); }} compact>{() => null}</OutcomeView>}
         {basisLost && basis && !(recheckFailure && sameFailure(recheckFailure, basisLost)) && <OutcomeView response={basisLost} onRetry={basis.refetch} compact>{() => null}</OutcomeView>}
         {conflict && <Button type="button" disabled={pending} variant="secondary" onClick={() => { void recover().catch(() => setRecovering(false)); }}>{tx(specMessages.recoverChange)}</Button>}
         {shownRow && <><p className="text-sm">{shownRow.softwareLabel}{tx(specMessages.onward)} · r{shownRow.basedOnRevNo} · {shownRow.needsRevalidation ? tx(specMessages.needsRevalidation) : tx(specMessages.reviewed)}</p><ChangeComparison row={shownRow} /></>}

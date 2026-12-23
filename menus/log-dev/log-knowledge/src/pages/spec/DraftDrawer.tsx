@@ -22,6 +22,8 @@ const DRAFT_ROUTE: FieldRoute = path => {
 type SourceFields = { docLabel: string; docVersion: string };
 type Source = SourceFields & { link: string };
 type DraftField = keyof Source | 'text';
+/** A chosen file on its way into the editor of `revisionId`. `text`: absent while it is read, `null` when it could not be. */
+type FileRead = { revisionId: string | null; text?: string | null };
 const NO_SOURCE: Source = { docLabel: '', docVersion: '', link: '' };
 const sourceOf = (ref: ModelSpecData['revision']['sourceDocRef']): Source => ({ docLabel: ref.docLabel, docVersion: ref.docVersion, link: ref.link ?? '' });
 const KIND_LABEL = { module: specMessages.module, event: specMessages.eventKind, relation: specMessages.relation } as const;
@@ -75,8 +77,10 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
   const [rows, setRows] = useState<ReturnType<typeof specRows> | null>(null), [textDirty, setTextDirty] = useState(false);
   const [source, setSource] = useState(NO_SOURCE), [typed, setTyped] = useState<readonly (keyof Source)[]>([]);
   const [savedSource, setSavedSource] = useState(source);
-  // What the person changed since the editor last matched a saved draft or a picked answer: the only input a later answer does not replace.
-  const [edited, setEdited] = useState<readonly DraftField[]>([]);
+  // What the person changed, with the value they gave it, since the editor last matched a saved draft or a picked answer: the only input a later
+  // answer does not replace.
+  const [edited, setEdited] = useState<Partial<Record<DraftField, string>>>({});
+  const [fileRead, setFileRead] = useState<FileRead | null>(null);
   // The editor holds release content no draft has saved yet: it goes when the release can no longer be read.
   const [fromRelease, setFromRelease] = useState(false);
   const [version, setVersion] = useState(''), [loaded, setLoaded] = useState<string | null>(null);
@@ -117,12 +121,14 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
     const body = specText(data), ref = sourceOf(data.revision.sourceDocRef);
     // A draft created here answers with the source the user typed for it; it stays theirs.
     if (loaded !== null) setTyped([]);
-    setEdited([]); setFromRelease(false);
+    setEdited({}); setFromRelease(false);
     setText(body); setSavedText(body); setRows(specRows(data)); setTextDirty(false); setSource(ref); setSavedSource(ref); setVersion(String(data.revision.version)); setLoaded(data.revision.id);
   }, [data, loaded, conflict, revisionId]);
   const dirty = text !== savedText || JSON.stringify(source) !== JSON.stringify(savedSource);
   useEffect(() => { onDirtyChange?.(dirty); return () => onDirtyChange?.(false); }, [dirty, onDirtyChange]);
-  const pending = create.pending || save.pending || publish.pending || reject.pending || recovering || (recovery !== null && releaseLost);
+  const working = create.pending || save.pending || publish.pending || reject.pending || recovering || (recovery !== null && releaseLost);
+  // A file still being read will replace the text: nothing is sent or picked until it is in, so it can never land inside a write.
+  const pending = working || fileRead !== null;
   // The editor holds another draft, or none, until this one is read into it: nothing of it may be sent under this id.
   const unread = !!revisionId && loaded !== revisionId;
   const editable = !pending && !conflict && !withheld && !unread;
@@ -137,10 +143,28 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
     setSource(current => ({ ...current, ...Object.fromEntries(fields.filter(field => field !== 'text').map(field => [field, ''])) }));
     setWithheld(fields);
   }
-  const markEdited = (field: DraftField) => setEdited(held => held.includes(field) ? held : [...held, field]);
-  const typeSource = (field: keyof Source, value: string) => { setSource({ ...source, [field]: value }); markEdited(field); if (!typed.includes(field)) setTyped([...typed, field]); };
-  const typeText = (value: string, format: 'paste' | 'tsv') => { setText(value); setTextDirty(true); markEdited('text'); setFileFormat(format); };
-  const editedSource = edited.filter(field => field !== 'text');
+  const markEdited = (field: DraftField, value: string) => setEdited(held => ({ ...held, [field]: value }));
+  const typeSource = (field: keyof Source, value: string) => { setSource({ ...source, [field]: value }); markEdited(field, value); if (!typed.includes(field)) setTyped([...typed, field]); };
+  const typeText = (value: string, format: 'paste' | 'tsv') => { setText(value); setTextDirty(true); markEdited('text', value); setFileFormat(format); };
+  if (fileRead && (fileRead.revisionId !== revisionId || fileRead.text !== undefined)) {
+    setFileRead(null);
+    // The file of an editor that moved to another revision is dropped.
+    if (fileRead.revisionId === revisionId) {
+      if (typeof fileRead.text === 'string') {
+        typeText(fileRead.text, 'tsv');
+        // A refusal may have emptied the text while the file was read; the file is the person's own.
+        if (withheld?.includes('text')) setWithheld(withheld.filter(field => field !== 'text'));
+      } else setProblem(commonMessages.fileReadFailed);
+    }
+  }
+  function readFile(file: File) {
+    const read: FileRead = { revisionId };
+    const settle = (value: string | null) => setFileRead(current => current === read ? { ...read, text: value } : current);
+    setFileRead(read);
+    void file.text().then(settle, () => settle(null));
+  }
+  const { text: _editedText, ...editedValues } = edited;
+  const editedSource = Object.keys(editedValues) as (keyof Source)[];
   /** The answer the person can read, with the fields they edited kept over it. */
   const sourceWith = (read: Source): Source => ({ ...read, ...Object.fromEntries(editedSource.map(field => [field, source[field]])) });
   const close = () => { if (dirty) setDiscard(true); else onClose(); };
@@ -185,9 +209,12 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
     if (!('text' in body) && new TextEncoder().encode(JSON.stringify(body)).length > SPEC_SAVE_LIMITS.bodyBytes) { setProblem(specMessages.draftTooLarge); return; }
     if ('text' in body && new TextEncoder().encode(body.text).length > SPEC_SAVE_LIMITS.bodyBytes) { setProblem(specMessages.draftTooLarge); return; }
     const result = await save.run(body, { expectedVersion: version });
-    if (!failure(result) && result.outcome === 'ok' && result.data) { setLoaded(result.data.revisionId); setVersion(String(result.data.version)); setSavedText(text); setSavedSource(source); setEdited([]); setFromRelease(false); setTextDirty('text' in body);
+    if (!failure(result) && result.outcome === 'ok' && result.data) { setLoaded(result.data.revisionId); setVersion(String(result.data.version)); setSavedText(text); setSavedSource(source); setFromRelease(false);
+      // Only what this save sent is no longer an edit.
+      const sent: Record<DraftField, string> = { ...source, text };
+      setEdited(held => Object.fromEntries(Object.entries(held).filter(([field, value]) => value !== sent[field as DraftField])));
       // The snapshot follows the content that was just saved: a text save leaves no structured copy of it, so the next save sends the saved text, never the draft that was loaded first.
-      if ('text' in body) setRows(null);
+      if ('text' in body) { setRows(null); setTextDirty(true); }
       setPage({ revision: result.data.revisionId }, { replace: true }); }
   }
   async function recover() {
@@ -218,14 +245,14 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
   async function choose(pick: 'replace' | 'keep') {
     if (!recovery || pending) return;
     // Text the person did not edit is not their input, so keeping theirs takes the content shown here for it.
-    const takeText = pick === 'replace' || !edited.includes('text');
+    const takeText = pick === 'replace' || edited.text === undefined;
     setRecovering(true);
     try {
       if (recovery.kind === 'draft') {
         const d = recovery.draft, ref = sourceOf(d.revision.sourceDocRef);
         setLoaded(d.revision.id); setVersion(String(d.revision.version)); setSavedText(recovery.text); setSavedSource(ref);
         if (takeText) { setText(recovery.text); setRows(specRows(d)); setTextDirty(false); } else setRows(null);
-        if (pick === 'replace') { setSource(ref); setTyped([]); setEdited([]); } else { setSource(sourceWith(ref)); setTyped(editedSource); }
+        if (pick === 'replace') { setSource(ref); setTyped([]); setEdited({}); } else { setSource(sourceWith(ref)); setTyped(editedSource); }
         // The screen's own read of this draft may still hold the refusal.
         if (draft.response && !isAnswered(draft.response.outcome)) draft.refetch();
         setWithheld(null); setConflict(false); setRecovery(null); setPage({ revision: d.revision.id }, { replace: true });
@@ -240,7 +267,7 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
         setLoaded(result.data.revisionId); setVersion(String(result.data.version)); setSavedText('');
         // The chosen content keeps its structured snapshot (stored tabs/newlines never pass through the unquoted preview) until the text is edited.
         if (takeText) { setText(recovery.text); setRows(recovery.rows); setTextDirty(false); } else setRows(null);
-        if (pick === 'replace') setEdited(editedSource);
+        if (pick === 'replace') setEdited(editedValues);
         setTyped(editedSource);
         setSource(nextSource); setSavedSource(nextSource); setFromRelease(true); setWithheld(null); setConflict(false); setRecovery(null); setPage({ revision: result.data.revisionId }, { replace: true });
       }
@@ -252,7 +279,9 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
     : problem && tx(problem);
   const textError = fieldErrors['text'] ?? fieldErrors['input'] ?? fieldErrors['format'];
   // A pressed check, Retry or pick can leave with its answer: focus goes to the choice, the state's own control or the heading.
-  const keepFocus = useFocusKeeper(area => pending ? null
+  // While something runs, or the draft is still being read into the editor, a control that is off may come back on.
+  const loading = unread && !conflict && (!draft.response || data !== null);
+  const keepFocus = useFocusKeeper(pending || loading, area => pending ? null
     : area.querySelector<HTMLElement>('[data-recovery-choice]') ?? area.querySelector<HTMLElement>('[data-outcome-retry]') ?? area.querySelector<HTMLElement>('[data-recheck]') ?? area.querySelector('h2'));
   const editorFields = <div className="grid min-w-0 content-start gap-4" aria-busy={pending || undefined}>
     {problemText && <Callout tone="red" title={tx(specMessages.actionDidNotComplete)}><p role="alert" className="whitespace-pre-wrap text-sm">{problemText}</p></Callout>}
@@ -281,7 +310,7 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
       <label className="grid gap-1 text-sm">{tx(specMessages.readATsvTxtFile)}<Input type="file" accept=".txt,text/plain" disabled={!editable} onChange={event => {
         const file = event.target.files?.[0]; if (!file) return;
         if (file.size > SPEC_SAVE_LIMITS.bodyBytes) { setProblem(specMessages.tsvFileTooLarge); return; }
-        void file.text().then(value => typeText(value, 'tsv')).catch(() => setProblem(commonMessages.fileReadFailed));
+        readFile(file);
       }} /></label>
     </>}
   </div>;
@@ -313,7 +342,7 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
       </header>
       {loadedForm}
       <div className="sticky bottom-0 z-10 flex flex-wrap justify-end gap-2 border-t border-border-subtle bg-surface-card p-3 elevation-flat">
-      <Button variant="secondary" disabled={pending} onClick={close}>{t('cancel')}</Button>
+      <Button variant="secondary" disabled={working} onClick={close}>{t('cancel')}</Button>
       {revisionId ? <><Button variant="secondary" disabled={!editable || !version} onClick={() => setRejectOpen(true)}>{tx(specMessages.rejectDraftAction)}</Button><Button aria-busy={save.pending || undefined} disabled={!editable || !version} onClick={() => { void saveDraft().catch(() => undefined); }}>{save.pending ? tx(commonMessages.saving) : tx(commonMessages.save)}</Button><Button disabled={!editable || !version || dirty} onClick={() => setConfirm(true)}>{tx(specMessages.publish)}</Button></>
         : <Button type="submit" form={sourceFormId} disabled={pending} aria-busy={create.pending || undefined}>{create.pending ? tx(specMessages.creating) : tx(specMessages.createDraft)}</Button>}
       </div>

@@ -16,7 +16,7 @@ import { ChangeComparison } from './ChangeComparison';
 import { SpecCoverageBadge } from './SpecCoverageBadge';
 import { shortId, isAnswered } from '@ap/contracts';
 import { isLostRead } from '../lostRead';
-import { pageHeading, useFocusKeeper } from '../useFocusKeeper';
+import { nearbyControl, pageHeading, useFocusKeeper } from '../useFocusKeeper';
 const TABS = ['spec', 'changes', 'history', 'concept'], DRAWERS = ['event', 'draft', 'add', 'retire', 'confirm'];
 const RULES = [
   { key: 'event', label: specMessages.eventKind, valid: (v: string) => v.length > 0 && v.length <= 4096 && !/[\u0000-\u001f]/u.test(v) },
@@ -159,8 +159,8 @@ function SpecPage({ params }: PageProps) {
   const openDraft = () => navigate({ drawer: 'draft', change: null, revision: revisionData?.rows.find(r => r.state === 'draft')?.id ?? null });
   const close = () => { writePage({ event: null, drawer: null, change: null, revision: null }); setEpoch(v => v + 1); spec.refetch(); history.refetch(); };
   const tabsList = <TabsList aria-label={tx(specMessages.modelSpecificationTabs)}><TabsTrigger value="spec">{tx(modelsMessages.spec)}</TabsTrigger><TabsTrigger value="changes">{tx(specMessages.changes)}</TabsTrigger><TabsTrigger value="concept" aria-label={conceptTabLabel}><span className="inline-block min-w-40 tabular">{conceptTabLabel}</span></TabsTrigger><TabsTrigger value="history">{tx(specMessages.revisionHistory)}</TabsTrigger></TabsList>;
-  // Retry leaves with the failure it was pressed for; the heading stays.
-  const keepFocus = useFocusKeeper(area => (spec.response && !isAnswered(spec.response.outcome) ? area.querySelector<HTMLElement>('[data-outcome-retry]') : null) ?? pageHeading(area));
+  // Retry leaves with the failure it was pressed for; the heading stays. A control that stays off hands focus to one beside it.
+  const keepFocus = useFocusKeeper(spec.status !== 'done', (area, control) => (control.isConnected ? nearbyControl(area, control) : null) ?? (spec.response && !isAnswered(spec.response.outcome) ? area.querySelector<HTMLElement>('[data-outcome-retry]') : null) ?? pageHeading(area));
   let content;
   if (!enabled) content = <StateMessage icon={<AlertTriangle aria-hidden />} title={tx(specMessages.checkTheModelUrl)} />;
   else if (editingDraft) content = <Tabs value="spec" onValueChange={value => navigate({ tab: value, event: null, drawer: null, change: null, revision: null })}>
