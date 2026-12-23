@@ -406,7 +406,11 @@ export function heatmapStatusLabelSize(
   let height = lines.length * lineHeight;
   if (status) {
     const badge = { width: (measure ?? measureChartText)(statusGlyph(status), font) + 2 * (STATUS_MARKER_PADDING_X + STATUS_MARKER_BORDER), height: lineHeight + 2 * STATUS_MARKER_BORDER };
-    if (inline && lines.length) return { width: width + CHART_MARKS.heatmapStatusInlineGap + badge.width, height: Math.max(height, badge.height) };
+    // Beside a value of several lines the badge stands on the last one.
+    if (inline && lines.length) {
+      const last = measureChartTextLines(lines.at(-1) ?? '', font, measure) + CHART_MARKS.heatmapStatusInlineGap + badge.width;
+      return { width: Math.max(width, last), height: height - lineHeight + Math.max(lineHeight, badge.height) };
+    }
     width = Math.max(width, badge.width);
     height += badge.height;
     if (lines.length) height += CHART_MARKS.heatmapStatusLabelGap;

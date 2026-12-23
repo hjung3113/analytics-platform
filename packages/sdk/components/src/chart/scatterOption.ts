@@ -12,7 +12,7 @@ import { scatterExtras } from './scatterCategories';
 import { QUIET_SCATTER } from './scatterDensity';
 import { kindItemTooltip } from './kindItemTooltip';
 import { referenceBandData, referenceLineOption, referenceValues, scatterReferenceMarks } from './referenceMarks';
-import { axisName, bareUnit, centredAxisName, centredUnitAxis, columnHeader, valueWithUnit, withUnit, type UnitColumn } from './chartUnit';
+import { centredAxisName, centredUnitAxis, columnHeader, labelledAxisName, LEAST_LABEL, valueWithUnit, withUnit, type UnitColumn } from './chartUnit';
 import { valueAxisLabel } from './valueAxis';
 
 const GRID_LEFT = 48;
@@ -91,7 +91,7 @@ export function scatterData(spec: ScatterSpec, lang: Lang, unit: string): KindPr
     csvHeaders: headers, headers, columns, rowTexts, legend,
     get tableValues() { return tableValues(); },
     seriesKeys,
-    unitAxes: () => [{ unit, label: spec.yLabel, room: AXIS_NAME_ROOM }, centredUnitAxis(spec.xLabel, spec.xUnit)],
+    unitAxes: () => [{ unit, label: spec.yLabel, room: AXIS_NAME_ROOM - LEAST_LABEL }, centredUnitAxis(spec.xLabel, spec.xUnit)],
     option: (active, _split, [yName = spec.yLabel, xName] = []) => {
       const theme = chartTheme();
       const chosen = new Set(active);
@@ -103,7 +103,7 @@ export function scatterData(spec: ScatterSpec, lang: Lang, unit: string): KindPr
         }),
         grid: { top: 32, bottom: 56, left: GRID_LEFT, right: 40, containLabel: true },
         xAxis: { type: 'value', ...axisRange('x'), ...centredAxisName(spec.xLabel, spec.xUnit, xName), axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, showMinLabel: false, showMaxLabel: false }, splitLine: theme.splitLine },
-        yAxis: { type: 'value', ...axisRange('y'), ...axisName(yName, { name: spec.yLabel, unit: yName === spec.yLabel ? '' : bareUnit(unit) }), axisLine: theme.axisLine, axisLabel: valueAxisLabel({ ...theme.axisLabel, showMinLabel: false, showMaxLabel: false }), splitLine: theme.splitLine },
+        yAxis: { type: 'value', ...axisRange('y'), ...labelledAxisName(spec.yLabel, unit, yName), axisLine: theme.axisLine, axisLabel: valueAxisLabel({ ...theme.axisLabel, showMinLabel: false, showMaxLabel: false }), splitLine: theme.splitLine },
         ...brushOptions(),
         series: plotted.map((group, i) => ({ type: 'scatter', symbol: itemAt(legend, i).symbol, emphasis: { focus: 'none' },
           ...(spec.density === 'quiet' ? { symbolSize: QUIET_SCATTER.normalSize } : {}),

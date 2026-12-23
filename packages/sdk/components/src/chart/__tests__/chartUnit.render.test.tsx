@@ -591,3 +591,67 @@ describe('a picture that leaves the page', () => {
     expect(itemAt(size, 1)).toBeGreaterThan(340 + 48);
   });
 });
+
+describe('what the last check found', () => {
+  it('a unit on two lines is written on one, wherever it is said', async () => {
+    for (const [name, broken] of [['line', 'q\n z'], ['heatmap', ' q\t\nz ']] as const) {
+      await mount(CHARTS[name], [220, 170], broken);
+      const said = says('q');
+      expect([...said.canvas, ...said.page]).toEqual([name === 'line' ? 'q z' : '단위: q z']);
+      expect(painted().filter(({ y }) => y < 0)).toEqual([]);
+      cleanup();
+    }
+    expect(valueWithUnit('5', 'q\nz')).toBe('5 q z');
+  });
+  it('a unit with no room for a letter is not drawn outside the canvas', async () => {
+    letter = 14;
+    const billions = NAMES.map((label, i) => ({ ...item(label, i), value: itemAt([1_000_000_000, 900_000_000, 1_000_000], i) }));
+    await mount(kind({ kind: 'topNBar', defaultExpanded: true, items: billions }), [220, 170], 'sec');
+    expect(painted().filter(({ text, x }) => x < 0 && !/\d/.test(text))).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+    expect(screen.getByRole('columnheader', { name: '값 (sec)' })).toBeInTheDocument();
+  });
+  it.each(['Top N', 'box plot'] as const)('a full %s says its unit on the axis and not in the summary over it', async name => {
+    const full = (given: Unit) => cloneElement(CHARTS[name](given) as ReactElement<{ chrome: string }>, { chrome: 'full' });
+    await mount(full, [680, 420]);
+    expect(says()).toEqual({ canvas: [UNIT], page: [] });
+    cleanup();
+    await mount(full, [680, 420], LONG);
+    expect(says()).toEqual({ canvas: [], page: [`단위: ${LONG}`] });
+  });
+  it('a header whose label ends in the unit does not say it again, in the table and the file', async () => {
+    const files: Blob[] = [];
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: (blob: Blob) => { files.push(blob); return 'blob:x'; }, revokeObjectURL: () => {} }));
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const bounds = new Map(NAMES.map(name => [name, { lower: 5, upper: 40 }]));
+    const heads = async (more: Frame, names: Partial<ChartSeries>[]) => {
+      files.length = 0;
+      await mount(frame({ series: names.map((each, i) => bars({ id: `s${i}`, ...each })), exportActions: { exportAllowed: true }, chrome: 'full', ...more } as Frame), [680, 420], ' s ');
+      fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+      const table = within(screen.getByRole('table')).getAllByRole('columnheader').map(({ textContent }) => textContent);
+      fireEvent.click(screen.getByRole('button', { name: '내보내기' })); await frames();
+      fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' })); await frames();
+      const file = await new Promise<string>(resolve => { const reader = new FileReader(); reader.onload = () => { resolve(String(reader.result)); }; reader.readAsText(itemAt(files, 0)); });
+      cleanup();
+      return [table.slice(1), (file.split(/\r?\n/)[1] ?? '').split(',').slice(1)];
+    };
+    const plain = ['Time (s)', 'Time (ms) (s)', 'Lower (s)', 'Upper (s)'];
+    expect(await heads({ vertical: { bounds, boundLabels: { lower: 'Lower (s)', upper: 'Upper (s)' } } } as Frame, [{ name: 'Time (s)' }, { name: 'Time (ms)' }])).toEqual([plain, plain]);
+    const [table, file] = await heads({ stacked: true, reaggregation: 'sum' } as Frame, [{ name: 'Time (s)' }, { name: 'Rest' }]);
+    for (const head of [...table ?? [], ...file ?? []]) expect((head ?? '').split('(s)').length, `${head}`).toBeLessThanOrEqual(2);
+  });
+  it('an axis whose label ends in the unit does not say it again, on the axis or on the unit line', async () => {
+    const chart = (xUnit: string) => kind({ kind: 'histogram', xLabel: `Size (${xUnit})`, xUnit, bins: [{ start: 0, end: 1, count: 3 }] });
+    await mount(chart(UNIT), [550, 320], '');
+    expect(says()).toEqual({ canvas: [`Size (${UNIT})`], page: [] });
+    cleanup();
+    await mount(chart(LONG), [550, 320], '');
+    expect(says()).toEqual({ canvas: [], page: [`단위: Size (${LONG})`] });
+    expect(painted().map(({ text }) => text)).toContain('Size');
+  });
+  it('a long unit gives a legend at the side no width', async () => {
+    // jsdom lays nothing out. `chart-unit-line.spec.ts` measures the plot.
+    await mount(frame({ legendPlacement: 'side' }), [550, 320], LONG);
+    expect(document.querySelector('[data-testid="chart-side-legend"] [data-chart-unit]')).toHaveClass('w-0', 'min-w-full');
+  });
+});

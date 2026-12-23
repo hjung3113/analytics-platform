@@ -6,18 +6,23 @@ const STORY = `/iframe.html?id=${encodeURIComponent('데이터-시각화-chart-f
 const LAYOUTS = ['standard', 'full', 'side', 'bottom', 'row', 'own', 'heatmap'] as const;
 const WIDTHS = [240, 300, 384, 480, 640];
 
-for (const layout of LAYOUTS) test(`${layout}: a unit of any length leaves the plot the same height`, async ({ page }) => {
+for (const layout of LAYOUTS) test(`${layout}: a unit of any length leaves the plot the same size`, async ({ page }) => {
   await page.goto(STORY);
   const panes = page.locator(`[data-unit-layout="${layout}"]`);
-  await expect(panes).toHaveCount(layout === 'heatmap' ? 2 : 3);
+  // The first page of a cold Storybook takes longer than one step may; only this load has the time for it.
+  await expect(panes).toHaveCount(layout === 'heatmap' ? 2 : 3, { timeout: 15_000 });
+  for (const pane of await panes.all()) await expect(pane.getByRole('img').first()).toBeVisible({ timeout: 15_000 });
   await page.evaluate(() => document.fonts.ready);
   for (const width of WIDTHS) {
     await panes.evaluateAll((elements, px) => { for (const element of elements) (element as HTMLElement).style.width = `${px}px`; }, width);
     const heights: Record<string, number> = {};
+    const widths: Record<string, number> = {};
     for (const pane of await panes.all()) {
       const state = (await pane.getAttribute('data-unit-state'))!;
       await expect(pane.getByRole('img').first()).toBeVisible();
-      heights[state] = (await settledBox(pane.getByRole('img').first()))!.height;
+      const plot = (await settledBox(pane.getByRole('img').first()))!;
+      heights[state] = plot.height;
+      widths[state] = plot.width;
       const line = pane.locator('[data-chart-unit]');
       await expect(line, `${state} at ${width}px`).toHaveCount(1);
       const [row, box] = [(await settledBox(line))!, (await pane.boundingBox())!];
@@ -28,6 +33,8 @@ for (const layout of LAYOUTS) test(`${layout}: a unit of any length leaves the p
       else await expect(line).toHaveAttribute('title', /wafers per hour/);
     }
     expect(heights.short, `${width}px`).toBeGreaterThan(0);
+    // Beside the plot the unit would take its width.
+    expect(Math.abs(widths.long! - widths.short!), `${width}px: ${JSON.stringify(widths)}`).toBeLessThanOrEqual(0.5);
     for (const [state, height] of Object.entries(heights)) expect(Math.abs(height - heights.short!), `${state} at ${width}px: ${JSON.stringify(heights)}`).toBeLessThanOrEqual(0.5);
   }
   // The long unit is cut on the page, and its line still holds all of it.

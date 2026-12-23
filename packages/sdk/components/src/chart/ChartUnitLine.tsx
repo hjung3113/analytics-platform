@@ -3,12 +3,13 @@ import { UNIT_GAP, unitLineText, type UnitPart } from './chartUnit';
 
 /**
  * Where the line stands. `wrap`: first in a legend row that wraps, where its length must never add a row, so it asks for one slot and grows
- * from there. `stack`: first in a column of keys, where that slot would be height. `beside`: on one line with the colour ramp, which keeps
+ * from there. `stack`: first in a column of keys, as wide as they
+ * make it: the length of a unit adds nothing to that column, whose width the plot pays for. `beside`: on one line with the colour ramp, which keeps
  * half of it. `row`: alone over the plot.
  */
 const PLACES = {
   wrap: 'min-w-0 max-w-max shrink grow basis-24',
-  stack: 'min-w-0 max-w-full shrink-0',
+  stack: 'w-0 min-w-full shrink-0',
   beside: 'min-w-0 max-w-1/2 shrink-0',
   row: 'min-w-0',
 } as const;

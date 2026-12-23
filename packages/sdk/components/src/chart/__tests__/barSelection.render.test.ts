@@ -830,16 +830,16 @@ it.each([
 });
 
 it.each([
-  { name: 'two lines that fit', unit: 'ms\nlot', named: true },
-  { name: 'a widest line that does not fit', unit: 'ms\nMilliseconds per completed batch', named: false },
-])('bar-paint/selection-label/horizontal in a 260px Frame with a two-line unit: $name', ({ unit, named }) => {
+  { name: 'one that fits', unit: 'ms\nlot', named: 'ms lot' },
+  { name: 'one that does not', unit: 'ms\nMilliseconds per completed batch', named: undefined },
+])('bar-paint/selection-label/horizontal in a 260px Frame with a unit declared on two lines, written on one: $name', ({ unit, named }) => {
   // The renderer's own widths, not the wider estimate used without a canvas. Like a canvas, it measures a line break as a space.
   setChartTextMeasurer((text, font) => echarts.format.getTextRect(text.replaceAll('\n', ' '), font).width);
   onTestFinished(() => setChartTextMeasurer(undefined));
   const drawn = horizontalRows(4, { unit, chartWidth: 260, tickRoom: 256, selection: { from: 'R1', to: 'R4' } });
   try {
-    const names = drawnLabels(drawn).filter(item => unit.split('\n').includes(item.text));
-    expect(names).toHaveLength(named ? 2 : 0);
+    const names = drawnLabels(drawn).filter(item => /ms|lot|Milli/.test(item.text));
+    expect(names.map(({ text }) => text)).toEqual(named ? [named] : []);
     const chip = chipOf(drawn)!;
     expect(chip.x).toBeGreaterThanOrEqual(drawn.plot().x);
     for (const line of names) expect(overlaps(chip, line), line.text).toBe(false);

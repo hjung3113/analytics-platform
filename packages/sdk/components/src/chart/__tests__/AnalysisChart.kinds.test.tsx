@@ -170,7 +170,7 @@ it.each([scatter, box, pareto])('uses English summary, table and toolbar for $ki
   expect(screen.getByRole('region', { name: 'Selection summary' })).toHaveTextContent('No selection');
   expect(screen.queryByRole('button', { name: 'Details' })).toBeNull();
   const region = screen.getByRole('region', { name: 'Chart' });
-  expect(document.getElementById(region.getAttribute('aria-describedby')!)).toHaveTextContent('ea');
+  expect(document.getElementById(region.getAttribute('aria-describedby')!)).toHaveTextContent(spec.kind === 'boxPlot' ? 'Whiskers' : 'ea'); // The axis of a box plot says its unit (#4605).
 });
 
 it('normalizes scatter groups, duplicate IDs and invalid coordinates without losing null rows', async () => {
@@ -275,7 +275,7 @@ it('formats Pareto cumulative percentages from unrounded values', async () => {
 
 it.each<ChartSpec>([{ ...scatter, points: [{ id: 'a', x: null, y: 1 }] }, { ...box, groups: [{ id: 'a', label: 'A', stats: null }] }, { ...pareto, items: [{ id: 'a', label: 'A', value: 0 }] }, { ...scatter, points: [] }, { ...box, groups: [] }, { ...pareto, items: [] }])('retains summary and table path for empty/all-unknown $kind', spec => {
   mount(spec); expect(screen.getByText('데이터 없음')).toBeVisible(); expect(screen.queryByRole('img')).toBeNull();
-  const region = screen.getByRole('region', { name: 'Chart' }); expect(document.getElementById(region.getAttribute('aria-describedby')!)).toHaveTextContent('ea');
+  const region = screen.getByRole('region', { name: 'Chart' }); expect(document.getElementById(region.getAttribute('aria-describedby')!)).toHaveTextContent(spec.kind === 'boxPlot' ? '수염' : 'ea');
   expect(region).not.toHaveTextContent('도달');
   fireEvent.click(screen.getByRole('button', { name: '표로 보기' })); expect(screen.getByRole('table')).toBeVisible();
 });

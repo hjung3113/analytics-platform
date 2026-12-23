@@ -1,10 +1,15 @@
 /** How a unit is written beside a word or a value (chart contract §16 (15)). Kept apart from `chartUnit`, so a text builder loads without the chart's geometry. */
 
-/** The one place that trims: a blank unit is no unit. */
-export const bareUnit = (unit: string | undefined) => unit?.trim() ?? '';
+/** The one place that trims a unit and puts it on one line: a blank unit is no unit. */
+export const bareUnit = (unit: string | undefined) => unit?.trim().replace(/\s+/gu, ' ') ?? '';
 
-/** An axis name or a column header with its unit. */
-export const withUnit = (label: string, unit: string | undefined) => bareUnit(unit) ? `${label} (${bareUnit(unit)})` : label;
+/** A label without the unit that a menu has written at its end in the way of `withUnit`. */
+export function bareLabel(label: string, unit: string | undefined): string {
+  const [text, said] = [label.trimEnd(), `(${bareUnit(unit)})`];
+  return bareUnit(unit) && text.endsWith(said) ? text.slice(0, -said.length).trimEnd() : label;
+}
+/** An axis name or a column header with its unit, once. */
+export const withUnit = (label: string, unit: string | undefined) => bareUnit(unit) && bareLabel(label, unit) === label ? `${label} (${bareUnit(unit)})` : label;
 
 const LATIN_LETTER = /\p{Script=Latin}/u;
 /** Whether a menu's format has written the unit already. `5 ms` ends in the letter `s` and not in the unit `s`. */

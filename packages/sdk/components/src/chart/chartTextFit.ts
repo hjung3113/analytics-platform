@@ -115,17 +115,18 @@ export const CANVAS_INSET = 4;
 export const TICK_CLEARANCE = 8;
 /** What the name of an axis is made of: a label, a unit or both. */
 export type FitTitle = { name: string; unit: string };
-/** Such a name in `width`: whole, else the label loses letters, else the unit alone, else the unit cut to what fits. */
+/** Such a name in `width`: whole, else the label loses letters, else the unit alone, else the unit cut to what fits; empty when not one letter does. */
 export function fitTitle({ name, unit }: FitTitle, width: number, font: ChartTextFont): string {
   const whole = name ? withUnit(name, unit) : unit;
   if (fitsLine(whole, width, font)) return whole;
   const head = name && fitName(name, width - (widthOf(whole, font) - widthOf(name, font)), [], font);
   if (head) return withUnit(head, unit);
   if (!unit || fitsLine(unit, width, font)) return unit;
-  // One letter still tells which unit it is. The mark alone tells that there is one.
+  // One letter still tells which unit it is. The mark alone would name nothing.
   const letters = [...unit];
   const words = (count: number) => startOf(letters, count) + ELLIPSIS;
-  return words(longestFit(1, letters.length - 1, words, width, font));
+  const count = longestFit(1, letters.length - 1, words, width, font);
+  return count ? words(count) : '';
 }
 
 /** The first three letters of a name with an ellipsis, or the whole of one that has no more: the least there is of it, whatever else is called so. */
@@ -231,7 +232,7 @@ export function wrapText(text: string, width: number, font: ChartTextFont): stri
 
 /** A value as it would stand in its cell, and px the cell keeps free on each side. */
 export type CellValue = Size & { padding: number };
-/** Whether every cell of a grid writes its value: all do, or none, so that a missing one never reads as a cell without data. The widest and the highest decide. */
+/** Whether a cell holds each of these values: the widest and the highest decide. */
 export function cellValuesFit(values: Iterable<CellValue>, cell: Size): boolean {
   let [width, height] = [0, 0];
   for (const value of values) { width = Math.max(width, value.width + 2 * value.padding); height = Math.max(height, value.height + 2 * value.padding); }
