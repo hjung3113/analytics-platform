@@ -82,8 +82,17 @@ export type MainTabs = {
   subscribe: (listener: () => void) => () => void;
   screenKey: () => string;
   activate: (tab: string, href: string, side?: readonly PaneScreen[]) => boolean;
+  /** The screen beside the first one, as the shown entry says; null where there is none. The caller admits it before drawing it. */
+  side: () => PaneScreen | null;
+  /** Writes the side screen while the tab of `screenKey` is shown and `authority`, asked at each point where it counts, still allows it. */
+  writeSide: (screenKey: string, screen: PaneScreen | null, options: SideWriteOptions & Pick<CommitOptions, 'run' | 'amends'> & { kind: PaneWriteKind; authority?: () => boolean }) => boolean;
 };
+/** What a pane says of each of its writes: one that only fills in defaults is no move (#4523). */
+export type PaneWriteKind = NonNullable<CommitOptions['kind']>;
+export type SideWriteOptions = Pick<CommitOptions, 'onWritten'> & { replace?: boolean };
 export const MainTabContext = createContext<MainTabs | null>(null);
+/** True inside the screen beside the main one, whose unsaved input is asked about like the main screen's. */
+export const SideScreenContext = createContext(false);
 /** The accepted Back/Forward arrival, stable through repairs of its history entry. */
 export type SavedViewTraversal = { departureMenuId: string | null; departureScopeId: string | null };
 export const LentPanelPlatformContext = createContext<HostPlatform | null>(null);
@@ -129,7 +138,9 @@ export type CommitOptions = {
   restoreHidden?: readonly Pair[];
   /** Host only: a replace held by the unsaved-edit guard like a push (board open, #2061). */
   guard?: boolean;
-  /** Host only: runs after any confirmed leave and before the write. False cancels the move (#2061). */
+  /** The screen rewrites its own conditions. Held for an answer, the write lands only if the discard moved no history. */
+  amends?: boolean;
+  /** Host only: runs after any confirmed leave and before the write. False cancels the move (#2061); so does a history move of its own (#4523). */
   run?: (address: AddressTransition) => boolean;
   /** Runs once after this write reached the address (`setPage` `onWritten`). */
   onWritten?: () => void;

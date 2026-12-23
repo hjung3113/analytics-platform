@@ -6,7 +6,9 @@ import { createPageNavigation } from '../context/pageNavigation';
 import { paneHref } from '../context/paneContext';
 import { createDraftStore, type DraftStore } from '../query/draft-state';
 import { withPagePreset } from '../registry/registry';
-import { AppContext, type CommitOptions, type ScreenNavigationOptions, type ScreenSource } from './contexts';
+import { routeKey } from './tab-stamp';
+import { useMainTab } from './useMainTab';
+import { AppContext, MainTabContext, SideScreenContext, type CommitOptions, type PaneWriteKind, type ScreenNavigationOptions, type ScreenSource } from './contexts';
 import { useControlledScreen } from './useScreenState';
 import { useControlledEntry, type AddressEntry } from './visit';
 
@@ -59,12 +61,58 @@ export function PaneQueryDraftProvider({ screens, children }: { screens: Readonl
  * apply `next` later and its identity may change every render. Navigation (`navigate`, `PlatformLink`, return links) to another
  * menu with `features.board` that the user can open is `onChange(..., 'push')`; any other destination is `onLeave(href)`.
  */
-export function PaneScreenProvider({ paneId, paneLabel, screen, onChange, onLeave, countUsage = true, children }: {
-  paneId: string; /** Caption for a detail panel opened from this pane (`칸 2 · 메뉴`); read back as `usePlatform().paneLabel`. */ paneLabel?: string; screen: PaneScreen; onChange: (next: PaneScreen, how: 'push' | 'replace') => void; onLeave: (href: string) => void;
+export function PaneScreenProvider({ onChange, ...pane }: Omit<PaneProps, 'write' | 'readLive'> & { onChange: (next: PaneScreen, how: 'push' | 'replace') => void }) {
+  const latest = useRef(onChange);
+  useInsertionEffect(() => { latest.current = onChange; }, [onChange]);
+  // The parent applies a proposal when it wants to, so the pane is done once it is sent.
+  const write = useCallback<PaneWrite>((next, how, { run, admit, onWritten }) => {
+    if (run && !run()) return false;
+    admit();
+    latest.current(next, how);
+    onWritten?.();
+    return true;
+  }, []);
+  return <PaneScreenBody {...pane} write={write} />;
+}
+
+/**
+ * The screen beside the main screen's first one (ADR-0190): a pane whose screen lives in the history entry. A write is one Back step at
+ * the same address, or a replace. Unlike a board pane, a write that would drop unsaved input waits for the person's answer. Draws nothing
+ * while no screen is beside, and throws without `mainTabs`. The caller admits `useMainTab().side` first, under the preconditions of `PaneScreenProvider`. `onLeave` gets
+ * a destination that cannot be drawn in a pane.
+ */
+export function SideScreenProvider({ paneLabel, onLeave, children }: { paneLabel?: string; onLeave: (href: string) => void; children: ReactNode }) {
+  const { screenKey, side } = useMainTab();
+  const tabs = useContext(MainTabContext);
+  const route = side && routeKey(side);
+  // A writer of this pane belongs to the tab, menu and path values it was drawn for; conditions and Scope are what it writes.
+  const readLive = useCallback(() => {
+    const shown = tabs?.screenKey() === screenKey ? tabs.side() : null;
+    return shown && routeKey(shown) === route ? shown : null;
+  }, [tabs, screenKey, route]);
+  const write = useCallback<PaneWrite>((next, how, { kind, amends, run, admit, onWritten }) => tabs?.writeSide(screenKey, next, {
+    replace: how === 'replace', kind, amends, run, authority: () => readLive() !== null, onWritten: () => { admit(); onWritten?.(); },
+  }) ?? false, [tabs, screenKey, readLive]);
+  if (!side) return null;
+  return <SideScreenContext.Provider value={true}>
+    <PaneScreenBody key={screenKey} paneId={`side:${screenKey}`} paneLabel={paneLabel} screen={side} write={write} readLive={readLive} onLeave={onLeave}>{children}</PaneScreenBody>
+  </SideScreenContext.Provider>;
+}
+
+/** `admit` records the accepted proposal in the pane and runs once: before a parent gets it, or after the history write. False: nothing was written now. */
+type PaneWrite = (next: PaneScreen, how: 'push' | 'replace', step: {
+  kind: PaneWriteKind; amends?: boolean; run?: () => boolean; admit: () => void; onWritten?: () => void;
+}) => boolean;
+type PaneProps = {
+  paneId: string; /** Caption for a detail panel opened from this pane (`칸 2 · 메뉴`); read back as `usePlatform().paneLabel`. */ paneLabel?: string; screen: PaneScreen; write: PaneWrite; onLeave: (href: string) => void;
+  /** What is shown at the time of the call, null once this pane's screen is not. Absent, the pane keeps its unanswered proposals itself. */
+  readLive?: () => PaneScreen | null;
   /** Default true. Pass false when the host already counts this pane's stay. */
   countUsage?: boolean;
   children: ReactNode;
-}) {
+};
+
+function PaneScreenBody({ paneId, paneLabel, screen, write, readLive, onLeave, countUsage = true, children }: PaneProps) {
   const app = useContext(AppContext);
   const main = useMainBound();
   const stores = useContext(PaneStoresContext)?.get(paneId);
@@ -75,10 +123,13 @@ export function PaneScreenProvider({ paneId, paneLabel, screen, onChange, onLeav
   const committedEntry = useRef<AddressEntry | null>(null);
   const onCommit = useCallback(() => { committedEntry.current = entry; }, [entry]);
   useInsertionEffect(() => () => { committedEntry.current = null; }, []);
-  const readAddress = useCallback(
-    () => committedEntry.current?.instance === entry.instance ? committedEntry.current : null,
-    [entry.instance],
-  );
+  const readAddress = useCallback((): Pick<AddressEntry, 'accepted' | 'url'> | null => {
+    if (committedEntry.current?.instance !== entry.instance) return null;
+    if (!readLive) return committedEntry.current;
+    const live = readLive();
+    const shown = live && paneHref(registry, live);
+    return shown === null ? null : { accepted: shown, url: shown };
+  }, [entry.instance, readLive, registry]);
   const readVisitKey = useCallback(
     () => committedEntry.current?.instance === entry.instance ? committedEntry.current.visitKey : null,
     [entry.instance],
@@ -88,8 +139,8 @@ export function PaneScreenProvider({ paneId, paneLabel, screen, onChange, onLeav
     [entry.instance],
   );
   const [navigation] = useState(() => createPageNavigation(url, undefined, registry.canonicalHref));
-  const latest = useRef({ onChange, onLeave });
-  useInsertionEffect(() => { latest.current = { onChange, onLeave }; }, [onChange, onLeave]);
+  const latest = useRef(onLeave);
+  useInsertionEffect(() => { latest.current = onLeave; }, [onLeave]);
   // A same-pane proposal uses the rendered menu and params, including in a descendant's first layout effect.
   const menuId = screen.menuId;
   const paramsKey = JSON.stringify(Object.entries(screen.params));
@@ -107,15 +158,19 @@ export function PaneScreenProvider({ paneId, paneLabel, screen, onChange, onLeav
       else if (options.kind !== 'materialize') navigation.cancel();
       return false;
     }
-    if (options.run && !options.run({ from: current.accepted, to: next })) return false;
-    if (options.kind === 'materialize') navigation.materialize(next);
-    else navigation.advance(next, options.focus);
-    current.url = next;
+    const { run, onWritten, kind = 'navigate', focus, amends } = options;
+    // Before the write asks its host, so a request made by a move of that host stays.
+    if (kind !== 'materialize') navigation.cancel();
     const q = next.indexOf('?');
-    latest.current.onChange({ menuId, params, query: q === -1 ? '' : next.slice(q) }, how);
-    options.onWritten?.();
-    return true;
-  }, [navigation, readAddress, menuId, params]);
+    return write({ menuId, params, query: q === -1 ? '' : next.slice(q) }, how, {
+      kind, amends, run: run && (() => run({ from: current.accepted, to: next })), onWritten,
+      admit: () => {
+        if (kind === 'materialize') navigation.materialize(next);
+        else navigation.advance(next, focus);
+        current.url = next;
+      },
+    });
+  }, [navigation, readAddress, menuId, params, write]);
   const { matchRoute } = registry;
   // Refusals raised before the reporter is wired (a child's first layout effect runs before this provider's) wait here and are delivered once.
   const reportRef = useRef<((error: unknown) => string) | null>(null);
@@ -141,13 +196,16 @@ export function PaneScreenProvider({ paneId, paneLabel, screen, onChange, onLeav
       const query = withPagePreset(q === -1 ? '' : href.slice(q), matched.aliasPage);
       const next = { menuId: matched.menu.id, params: matched.params, query };
       const proposalUrl = paneHref(registry, next);
+      navigation.cancel();
       // The parent owns pathname changes. Only proposals for the rendered pathname compose.
-      if (proposalUrl.split('?')[0] === renderedPath) current.url = proposalUrl;
-      navigation.advance(path + query, options?.focus);
-      latest.current.onChange(next, how);
-    } else latest.current.onLeave(href);
+      return write(next, how, { kind: 'navigate', run: options?.run, onWritten: options?.onWritten, admit: () => {
+        if (proposalUrl.split('?')[0] === renderedPath) current.url = proposalUrl;
+        navigation.advance(path + query, options?.focus);
+      } });
+    }
+    latest.current(href);
     return true;
-  }, [navigation, url, readAddress, commit, matchRoute, canOpen, registry]);
+  }, [navigation, url, readAddress, commit, matchRoute, canOpen, registry, write]);
 
   useEffect(() => app.internal.selectionPortCache.retain(`pane:${paneId}`), [app.internal.selectionPortCache, paneId]);
   const source = useMemo<ScreenSource>(() => ({ draftStore: stores?.draft, availability: stores?.availability, mode: 'pane', paneId, paneLabel, visitKey: entry.visitKey, readVisitKey, url,

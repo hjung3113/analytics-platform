@@ -8,6 +8,7 @@ import { useAnalysisSelectionOutput } from '../../context/analysisSelection';
 import { useHostPlatform, useLeaveRequest } from '../../host';
 import { createRegistry, I18nProvider, PlatformProvider, useUnsavedGuard } from '../../index';
 import { noContext, testAdapter, testSession, testSpace } from '../../testing';
+import { historyStack, type HistoryCall } from './history-stack';
 
 const group = groupId('witness');
 const editor = '/mars/editor';
@@ -41,66 +42,11 @@ const registry = createRegistry({
 const session = testSession(['platform:view']);
 const adapter = testAdapter({ session: () => session, defaultRangeTo: () => '2026-10-02T05:00:00' });
 const materialized = timed + '?v=1&from=2026-10-02T04%3A00%3A00&to=2026-10-02T05%3A00%3A00#fragment';
-type Call = ['push' | 'replace', string, unknown] | ['go', number];
 type Observation = { origin: boolean; undo: boolean; focus: 'page' | null };
 
-function browser() {
-  const place = window.history.replaceState.bind(window.history);
-  const stack: { href: string; state: unknown }[] = [{ href: start, state: stamp(0) }];
-  const calls: Call[] = [];
-  const queued: number[] = [];
-  let cursor = 0;
-  let fail = false;
-  let failPush = false;
-  place(stamp(0), '', start);
-  function move(delta: number) {
-    cursor += delta;
-    const destination = stack[cursor]!;
-    place(destination.state, '', destination.href);
-    window.dispatchEvent(new PopStateEvent('popstate'));
-  }
-  vi.spyOn(window.history, 'pushState').mockImplementation((state, _, href) => {
-    const next = String(href);
-    calls.push(['push', next, state]);
-    if (failPush) {
-      failPush = false;
-      throw new DOMException('rate', 'SecurityError');
-    }
-    stack.splice(++cursor, stack.length, { href: next, state });
-    place(state, '', next);
-  });
-  vi.spyOn(window.history, 'replaceState').mockImplementation((state, _, href) => {
-    const next = String(href);
-    calls.push(['replace', next, state]);
-    stack[cursor] = { href: next, state };
-    place(state, '', next);
-  });
-  vi.spyOn(window.history, 'go').mockImplementation(delta => {
-    calls.push(['go', delta!]);
-    if (fail) {
-      fail = false;
-      throw new DOMException('rate', 'SecurityError');
-    }
-    queued.push(delta!);
-  });
-  return {
-    calls,
-    pop: (delta: number) => act(() => move(delta)),
-    flush: () => { while (queued.length) act(() => move(queued.shift()!)); },
-    failNextGo: () => { fail = true; },
-    failNextPush: () => { failPush = true; },
-    coalesce: () => {
-      const delta = queued.at(-1)!;
-      queued.length = 0;
-      act(() => move(delta));
-    },
-    foreign: () => {
-      stack.splice(cursor + 1, stack.length, { href: alias + '?v=1#fragment', state: null });
-    },
-  };
-}
+const browser = () => historyStack(start, stamp(0));
 
-function observeEntry(history: ReturnType<typeof browser>, model: Call[], getHost: () => ReturnType<typeof useHostPlatform>, expected: Observation) {
+function observeEntry(history: ReturnType<typeof browser>, model: HistoryCall[], getHost: () => ReturnType<typeof useHostPlatform>, expected: Observation) {
   const host = getHost();
   const focus = host.pageNavigation.consume(host.pathname);
   const event = new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true, cancelable: true });
@@ -128,7 +74,7 @@ const orders = [
 
 it.each(orders)('matches history, entry memos and focus for $name', ({ writes, failReplay }) => {
   const history = browser();
-  const model: Call[] = [];
+  const model: HistoryCall[] = [];
   let output!: ReturnType<typeof useAnalysisSelectionOutput>;
   function Writer() {
     output = useAnalysisSelectionOutput('chart', 'picked');
@@ -150,7 +96,7 @@ it.each(orders)('matches history, entry memos and focus for $name', ({ writes, f
   const expectCalls = () => expect(history.calls).toEqual(model);
   const observe = (expected: Observation) => observeEntry(history, model, () => probe.host, expected);
   const visitForeign = () => {
-    history.foreign();
+    history.foreign({ href: alias + '?v=1#fragment', state: null });
     history.pop(1);
     model.push(['replace', timed + '?v=1#fragment', null], ['replace', materialized, null]);
     observe({ origin: false, undo: false, focus: 'page' });
@@ -299,7 +245,7 @@ const ownerChanges = [
 
 it.each(ownerChanges)('owner changes: %s', (_name, change) => {
   const history = browser();
-  const model: Call[] = [];
+  const model: HistoryCall[] = [];
   let host!: ReturnType<typeof useHostPlatform>;
   let output!: ReturnType<typeof useAnalysisSelectionOutput>;
   type Owners = { adapter: typeof adapter; registry: typeof registry };

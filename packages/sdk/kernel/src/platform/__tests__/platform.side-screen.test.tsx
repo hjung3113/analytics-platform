@@ -1,0 +1,722 @@
+import { useState, type ComponentProps } from 'react';
+import { flushSync } from 'react-dom';
+import { act, cleanup, render } from '@testing-library/react';
+import { House } from 'lucide-react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { addressStateId, groupId, spaceId } from '@ap/contracts';
+import { I18nProvider, PlatformProvider, createBrowserLocation, createRegistry, useUnsavedGuard, type UnsavedGuardOptions } from '../../index';
+import { SideScreenProvider, useHostPlatform, useLeaveRequest, useMainTab, type LeaveRequest, type PaneScreen } from '../../host';
+import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '../../testing';
+import { useMainMetadata, useScreenMetadata } from '../subscriptions';
+
+const features = { export: false, savedView: false, annotate: false, compare: false };
+const entry = (id: string, extra: object = {}) => ({
+  id, path: `/mars/${id}`, pageKeys: ['q', 't'], group: groupId('g'), label: { ko: id, en: id }, description: { ko: '', en: '' }, icon: House,
+  permission: 'platform:view' as const, requiresScope: false, context: noContext, pageType: 'overview' as const, features: { ...features, board: true }, ...extra,
+});
+const registry = createRegistry({
+  spaces: [testSpace({ homeMenuId: 'first' })],
+  groups: [{ id: groupId('g'), label: { ko: '그룹', en: 'G' }, icon: House, space: spaceId('mars') }],
+  menus: [entry('first', { primary: true }), entry('second'), entry('third'), entry('hiding', { hiddenPageKeys: ['t'] }), entry('plain', { features }),
+    entry('selecting', { repeatedPageKeys: ['q'], contextResetKeys: ['q'], panels: [{ id: 'source', title: { ko: '추세', en: 'Trend' }, queryInputs: {}, displayInputs: {}, grain: 'daily', endpoints: [],
+      outputs: [{ key: 'q', action: 'pick', selection: { shape: 'set', dimension: 'equipment' } }] }] })],
+});
+const session = testSession(['platform:view']);
+const owner = JSON.stringify([window.location.origin + '/', session.user.id]);
+const third: PaneScreen = { menuId: 'third', params: {}, query: '' };
+const second: PaneScreen = { menuId: 'second', params: {}, query: '' };
+
+type Screen = { platform: ReturnType<typeof useHostPlatform>; pageParamsNow: ((key: string) => string[] | null) | null; draft: string; setDraft: (draft: string) => void };
+const shown: Partial<Record<'left' | 'right', Screen>> = {};
+let tabs: ReturnType<typeof useMainTab>;
+let leave: LeaveRequest | null = null;
+/** What the last ordinary Back or Forward published. */
+let arrived: unknown = null;
+let guardOptions: UnsavedGuardOptions = {};
+const discarded = vi.fn();
+const onLeave = vi.fn();
+function Probe({ at }: { at: 'left' | 'right' }) {
+  const [draft, setDraft] = useState('');
+  useUnsavedGuard(draft !== '', { ...guardOptions, onDiscard: () => { guardOptions.onDiscard?.(); discarded(at); } });
+  shown[at] = { platform: useHostPlatform(), pageParamsNow: useScreenMetadata(screen => screen && screen.pageParamsNow), draft, setDraft };
+  return null;
+}
+function Frame() {
+  tabs = useMainTab();
+  leave = useLeaveRequest();
+  arrived = useMainMetadata(main => main?.traversal ?? null);
+  if (!tabs.side) delete shown.right;
+  return <><Probe at="left" /><SideScreenProvider onLeave={onLeave}><Probe at="right" /></SideScreenProvider></>;
+}
+const left = () => shown.left!.platform;
+const right = () => shown.right!.platform;
+const dirty = (at: 'left' | 'right') => act(() => shown[at]!.setDraft(`typed ${at}`));
+
+type Host = Partial<ComponentProps<typeof PlatformProvider>>;
+function load(host: Host = {}) {
+  return render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} mainTabs {...host}><Frame /></PlatformProvider></I18nProvider>);
+}
+function open(url = '/mars/first?v=1', screen: PaneScreen = third, host?: Host) {
+  window.history.replaceState(null, '', url);
+  const view = load(host);
+  act(() => { tabs.setSide(screen); });
+  return view;
+}
+/** jsdom runs a traversal as two chained zero-delay timers, and a guarded Back adds a correction: count hops, not time. */
+const HOPS = 8;
+const settle = (move: () => void) => act(async () => { move(); for (let i = 0; i < HOPS; i++) await new Promise(done => setTimeout(done, 0)); });
+const go = (delta: number) => settle(() => window.history.go(delta));
+const here = () => window.location.pathname + window.location.search;
+const stamped = () => (window.history.state as { apTab?: { side: PaneScreen[] } }).apTab?.side;
+
+beforeEach(() => {
+  vi.stubGlobal('localStorage', memoryStorage());
+  vi.stubGlobal('sessionStorage', memoryStorage());
+  sessionStorage.setItem(`platform:tab:${session.user.id}`, 'a');
+});
+afterEach(() => {
+  cleanup();
+  guardOptions = {};
+  leave = null;
+  delete shown.left; delete shown.right;
+  discarded.mockClear(); onLeave.mockClear();
+  vi.restoreAllMocks(); vi.unstubAllGlobals();
+  window.history.replaceState(null, '', '/');
+});
+
+describe('the screen beside the first one (#4523)', () => {
+  it('opens as one Back step at the same address and leaves the first screen where it was', async () => {
+    window.history.replaceState(null, '', '/mars/first?v=1&q=x');
+    load();
+    const { visit } = left();
+    const { length } = window.history;
+    act(() => { tabs.setSide({ ...third, query: '?v=1&q=y' }); });
+    expect([here(), window.history.length]).toEqual(['/mars/first?v=1&q=x', length + 1]);
+    expect([right().route?.menu.id, right().pageParam('q'), right().screenMode, left().pageParam('q')]).toEqual(['third', 'y', 'pane', 'x']);
+    expect(visit.isCurrent()).toBe(true);
+    await go(-1);
+    expect([tabs.side, shown.right]).toEqual([null, undefined]);
+    await go(1);
+    expect(right().pageParam('q')).toBe('y');
+  });
+
+  it('takes the side screen\'s own moves back one at a time and never writes them to the address', async () => {
+    open();
+    act(() => { right().setPage({ q: 'one' }); });
+    act(() => { right().navigate('/mars/second'); });
+    expect([here(), right().route?.menu.id]).toEqual(['/mars/first?v=1', 'second']);
+    await go(-1);
+    expect([here(), right().route?.menu.id, right().pageParam('q')]).toEqual(['/mars/first?v=1', 'third', 'one']);
+    await go(-1);
+    expect(right().pageParam('q')).toBeNull();
+  });
+
+  it('puts writes of one event together, each on the one before', () => {
+    open();
+    act(() => { right().setPage({ q: 'one' }); right().setPage({ t: 'two' }, { replace: true }); });
+    expect([right().pageParam('q'), right().pageParam('t')]).toEqual(['one', 'two']);
+  });
+
+  it('stays beside while the first screen moves, and is there again after a reload', () => {
+    const view = open('/mars/first?v=1', { ...third, query: '?v=1&q=y' });
+    act(() => { left().navigate('/mars/second'); });
+    expect([here(), right().pageParam('q')]).toEqual(['/mars/second', 'y']);
+    view.unmount();
+    load();
+    expect([left().route?.menu.id, right().route?.menu.id, right().pageParam('q')]).toEqual(['second', 'third', 'y']);
+  });
+
+  it('keeps the first screen\'s page keys that are not in the address', () => {
+    open('/mars/hiding?v=1&q=x&t=kept');
+    const { visit } = left();
+    act(() => { right().setPage({ q: 'one' }); });
+    act(() => { right().setPage({ q: 'two' }, { replace: true }); });
+    act(() => { tabs.setSide(null); });
+    expect([here(), left().pageParam('t'), visit.isCurrent()]).toEqual(['/mars/hiding?v=1&q=x', 'kept', true]);
+  });
+
+  it('writes and restores the side screen where the address is kept short', async () => {
+    const unavailable = async () => ({ ok: false, reason: 'unavailable' }) as const;
+    window.history.replaceState(null, '', '/mars/first?v=1&q=x');
+    load({ addressMode: 'state', addressStates: { put: unavailable, open: unavailable } });
+    const address = here();
+    expect(address).toMatch(/^\/mars\/first\?s=/);
+    act(() => { tabs.setSide(third); });
+    act(() => { right().setPage({ q: 'one' }); });
+    act(() => { right().setPage({ q: 'two' }, { replace: true }); });
+    expect([here(), left().pageParam('q'), right().pageParam('q')]).toEqual([address, 'x', 'two']);
+    await go(-1);
+    expect([here(), left().pageParam('q'), right().pageParam('q')]).toEqual([address, 'x', null]);
+  });
+
+  it('is not shown to the next person in the same document', async () => {
+    let current = session;
+    const listeners = new Set<() => void>();
+    window.history.replaceState(null, '', '/mars/first?v=1');
+    load({ adapter: testAdapter({ session: () => current, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } }) });
+    act(() => { tabs.setSide(third); });
+    const { setSide } = tabs;
+    current = testSession(['platform:view'], { user: { id: 'other' } });
+    await act(async () => { listeners.forEach(listener => listener()); });
+    expect(tabs.side).toBeNull();
+    let written: boolean | undefined;
+    act(() => { written = setSide(second); });
+    expect([written, tabs.side]).toEqual([false, null]);
+  });
+
+  it('leaves the first screen\'s last selection undoable when the side screen rewrites its own conditions', async () => {
+    open('/mars/selecting?v=1');
+    act(() => { left().setPage({ q: 'A' }); });
+    act(() => { right().setPage({ t: 'settled' }, { replace: true }); });
+    await settle(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, cancelable: true })); });
+    expect([left().pageParam('q'), right().pageParam('t')]).toEqual([null, 'settled']);
+  });
+
+  it('hands a destination that no pane can show to the host', () => {
+    open();
+    act(() => { right().navigate('/mars/plain'); });
+    expect(onLeave.mock.calls).toEqual([['/mars/plain']]);
+    expect([here(), right().route?.menu.id]).toEqual(['/mars/first?v=1', 'third']);
+  });
+
+  it('is not beside the board, and is back beside the menu it was opened with', async () => {
+    open();
+    act(() => { left().navigate('/board'); });
+    expect([here(), tabs.side]).toEqual(['/board', null]);
+    await go(-1);
+    expect(right().route?.menu.id).toBe('third');
+  });
+
+  // The previous version reads and keeps this shape without drawing it, so an entry written here still opens after a revert.
+  const written = { v: 1, owner, tab: 'a', side: [{ menuId: 'third', params: {}, query: '?v=1&q=y' }] };
+  it('writes the entry shape the previous version reads', () => {
+    open('/mars/first?v=1', { ...third, query: '?v=1&q=y' });
+    expect((window.history.state as { apTab: unknown }).apTab).toEqual({ ...written, step: expect.any(String) });
+  });
+
+  it('opens an entry that carries a side screen in a host that draws none, and keeps it', async () => {
+    window.history.replaceState({ apIdx: 0, apTab: { ...written, side: [] } }, '', '/mars/first?v=1');
+    window.history.pushState({ apIdx: 1, apTab: written }, '', '/mars/first?v=1');
+    function Plain() {
+      shown.left = { platform: useHostPlatform(), pageParamsNow: null, draft: '', setDraft: () => {} };
+      return null;
+    }
+    render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} mainTabs><Plain /></PlatformProvider></I18nProvider>);
+    expect(left().route?.menu.id).toBe('first');
+    act(() => { left().navigate('/mars/second'); });
+    expect(stamped()).toEqual(written.side);
+    await go(-2);
+    expect([here(), left().route?.menu.id, stamped()]).toEqual(['/mars/first?v=1', 'first', []]);
+  });
+});
+
+describe('unsaved input in the side screen (#4523)', () => {
+  type Way = [string, () => void, PaneScreen | null];
+  const ways: Way[] = [
+    ['close', () => { tabs.setSide(null); }, null],
+    ['replace', () => { tabs.setSide(second); }, second],
+    ['menu move', () => { right().navigate('/mars/second'); }, second],
+    ['Back', () => window.history.go(-1), null],
+  ];
+
+  it.each(ways)('asks before %s, and staying keeps the screen and its input', async (_name, move) => {
+    open();
+    dirty('right');
+    await settle(move);
+    expect(leave).not.toBeNull();
+    expect(right().route?.menu.id).toBe('third');
+    act(() => leave!.cancel());
+    expect([leave, right().route?.menu.id, stamped()]).toEqual([null, 'third', [third]]);
+    expect([shown.right!.draft, discarded.mock.calls]).toEqual(['typed right', []]);
+  });
+
+  it.each(ways)('does %s once the person confirms, dropping only that screen\'s input', async (_name, move, after) => {
+    open();
+    dirty('left');
+    dirty('right');
+    await settle(move);
+    expect(leave).not.toBeNull();
+    await settle(() => leave!.confirm());
+    expect([shown.left!.draft, discarded.mock.calls]).toEqual(['typed left', [['right']]]);
+    expect([leave, tabs.side, here()]).toEqual([null, after, '/mars/first?v=1']);
+  });
+
+  it.each<[string, () => void, string, PaneScreen]>([
+    ['its own conditions change', () => right().setPage({ q: 'one' }), '/mars/first?v=1', { ...third, query: '?v=1&q=one' }],
+    ['it is written with replace', () => { tabs.setSide(second, { replace: true }); }, '/mars/first?v=1', second],
+    ['the first screen moves', () => { left().navigate('/mars/second'); }, '/mars/second', third],
+  ])('does not ask when %s', (_name, move, address, after) => {
+    open();
+    dirty('right');
+    act(move);
+    expect([leave, here(), tabs.side]).toEqual([null, address, after]);
+  });
+
+  it('does not ask the first screen when only the side screen changes, whatever it watches', async () => {
+    guardOptions = { leaves: 'address' };
+    open('/mars/hiding?v=1&t=kept');
+    dirty('left');
+    act(() => { right().navigate('/mars/second'); });
+    act(() => { tabs.setSide(null); });
+    await go(-1);
+    expect([leave, right().route?.menu.id]).toEqual([null, 'second']);
+  });
+
+  it('asks when the board or another tab takes the place of both screens', () => {
+    open();
+    dirty('right');
+    act(() => { left().navigate('/board', { replace: true, guard: true }); });
+    expect(leave).not.toBeNull();
+    act(() => leave!.cancel());
+    act(() => { tabs.activate('b', '/mars/first?v=1', [third]); });
+    expect(leave).not.toBeNull();
+  });
+
+  it.each<[UnsavedGuardOptions['leaves'], Record<string, string>, boolean]>([
+    ['address', { q: 'one' }, true],
+    [{ pageKeys: ['q'] }, { q: 'one' }, true],
+    [{ pageKeys: ['q'] }, { t: 'two' }, false],
+  ])('compares the side screen\'s own address where it watches %o and %o changes', (leaves, patch, asks) => {
+    guardOptions = { leaves };
+    open();
+    dirty('right');
+    const onWritten = vi.fn(), canWrite = vi.fn(() => true);
+    act(() => { right().setPage(patch, { onWritten, canWrite }); });
+    expect([leave !== null, onWritten.mock.calls.length, canWrite.mock.calls.length]).toEqual(asks ? [true, 0, 0] : [false, 1, 1]);
+    if (!asks) return;
+    act(() => leave!.confirm());
+    expect([right().pageParam('q'), onWritten.mock.calls.length, canWrite.mock.calls.length]).toEqual(['one', 1, 1]);
+  });
+
+  it('does not ask when its Scope changes, even where it watches the whole address', () => {
+    guardOptions = { leaves: 'address' };
+    open();
+    dirty('right');
+    act(() => { right().setGlobal({ scopeId: 'S1' }); });
+    expect([leave, right().global.scopeId, here()]).toEqual([null, 'S1', '/mars/first?v=1']);
+  });
+
+  it('names the menu that takes the side screen\'s place, and none when it closes', () => {
+    open();
+    dirty('right');
+    act(() => { tabs.setSide(second); });
+    expect([leave!.destination, leave!.via]).toEqual([{ ko: 'second', en: 'second' }, null]);
+    act(() => leave!.cancel());
+    act(() => { tabs.setSide(null); });
+    expect(leave!.destination).toBeNull();
+  });
+
+  it('refuses the move of a held link and says so to its caller', () => {
+    open();
+    dirty('right');
+    let moved: boolean | undefined;
+    act(() => { moved = right().navigate('/mars/second', { focus: 'page' }); });
+    expect([moved, right().pageNavigation.consume('/mars/second')]).toEqual([false, null]);
+    act(() => leave!.confirm());
+    expect(right().pageNavigation.consume('/mars/second')).toBe('page');
+  });
+});
+
+const undo = () => settle(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, cancelable: true })); });
+
+describe('a write belongs to the screen it was made on (#4523)', () => {
+  type Late = [string, (onWritten: () => void) => boolean | undefined, PaneScreen | null];
+  it.each<Late>([
+    ['a page write of a screen just replaced', onWritten => { const old = right(); tabs.setSide(second); old.setPage({ q: 'late' }, { onWritten }); return false; }, second],
+    ['a menu move of a screen just replaced', () => { const old = right(); tabs.setSide(second); return old.navigate('/mars/hiding'); }, second],
+    ['a page write of a screen just closed', onWritten => { const old = right(); tabs.setSide(null); old.setPage({ q: 'late' }, { onWritten }); return false; }, null],
+    ['a page write after another tab with an equal screen came forward', onWritten => { const old = right(); tabs.activate('b', '/mars/first?v=1', [third]); old.setPage({ q: 'late' }, { onWritten }); return false; }, third],
+    ['a host write kept from another tab', onWritten => { const { setSide } = tabs; tabs.activate('b', '/mars/first?v=1', [third]); return setSide(second, { onWritten }); }, third],
+    ['a move whose run brings another tab forward', () => right().navigate('/mars/third?q=late', { run: () => tabs.activate('b', '/mars/first?v=1', [third]) }), third],
+    ['a host write after the first screen left for the board', onWritten => { const { setSide } = tabs; left().navigate('/board'); return setSide(second, { onWritten }); }, null],
+  ])('refuses %s', (_name, write, after) => {
+    open();
+    const { length } = window.history;
+    const onWritten = vi.fn();
+    let written: boolean | undefined;
+    act(() => { written = write(onWritten); });
+    expect([written, onWritten.mock.calls.length, window.history.length - length, tabs.side]).toEqual([false, 0, 1, after]);
+  });
+
+  it('refuses a side screen beside an address without a menu', () => {
+    window.history.replaceState(null, '', '/board');
+    load();
+    let written: boolean | undefined;
+    act(() => { written = tabs.setSide(third); });
+    expect([written, tabs.side]).toEqual([false, null]);
+  });
+
+  it('lands beside whatever the first screen shows when only that one moved', () => {
+    open();
+    const { setSide } = tabs;
+    let written: boolean | undefined;
+    act(() => { left().navigate('/mars/hiding'); written = setSide(second); });
+    expect([written, here(), tabs.side]).toEqual([true, '/mars/hiding', second]);
+  });
+
+  it('keeps a page write whose screen only changed its own conditions, on top of them', () => {
+    open();
+    const { setPage } = right();
+    act(() => { right().setGlobal({ scopeId: 'S1' }); });
+    act(() => { right().setPage({ t: 'two' }); });
+    act(() => { setPage({ q: 'late' }); });
+    expect([right().global.scopeId, right().pageParam('t'), right().pageParam('q')]).toEqual(['S1', 'two', 'late']);
+  });
+
+  it('puts a page write on top of what the host just wrote in the same screen', () => {
+    open();
+    const { setPage } = right();
+    act(() => { tabs.setSide({ ...third, query: '?v=1&q=host' }); setPage({ t: 'late' }); });
+    expect([right().pageParam('q'), right().pageParam('t')]).toEqual(['host', 'late']);
+  });
+
+  it('refuses a page write of the first screen kept from another tab at the same address, and reads nothing for it', () => {
+    open();
+    const { setPage } = left(), { pageParamsNow } = shown.left!, onWritten = vi.fn();
+    expect(pageParamsNow!('q')).toEqual([]);
+    act(() => { tabs.activate('b', '/mars/first?v=1', [third]); });
+    act(() => { setPage({ q: 'late' }, { onWritten }); });
+    expect([here(), onWritten.mock.calls.length, pageParamsNow!('q')]).toEqual(['/mars/first?v=1', 0, null]);
+  });
+
+  it('writes again after the browser refused one side step', () => {
+    open();
+    vi.spyOn(window.history, 'pushState').mockImplementationOnce(() => { throw new DOMException('rate', 'SecurityError'); });
+    expect(() => act(() => { right().setPage({ q: 'lost' }); })).toThrow('rate');
+    act(() => { right().setPage({ t: 'kept' }); });
+    expect([right().pageParam('q'), right().pageParam('t')]).toEqual([null, 'kept']);
+  });
+
+  it('lands after the discard it asked for rewrote the side screen', () => {
+    guardOptions = { onDiscard: () => right().setPage({ q: null }, { replace: true }) };
+    open('/mars/first?v=1', { ...third, query: '?v=1&q=draft' });
+    dirty('right');
+    act(() => { tabs.setSide(second); });
+    act(() => leave!.confirm());
+    expect(tabs.side).toEqual(second);
+  });
+
+  it.each([true, false])('asks the host before a menu move in the side screen, unsaved input %s', async held => {
+    open();
+    if (held) dirty('right');
+    const run = vi.fn(() => false);
+    let moved: boolean | undefined;
+    act(() => { moved = right().navigate('/mars/second', { run }); });
+    if (held) {
+      expect(run).not.toHaveBeenCalled();
+      act(() => leave!.confirm());
+    }
+    expect([moved, run.mock.calls.length, tabs.side]).toEqual([false, 1, third]);
+  });
+
+  it('names the menu that takes the asking screen\'s place when both screens change', () => {
+    open();
+    dirty('right');
+    act(() => { tabs.activate('b', '/mars/hiding', [second]); });
+    expect(leave!.destination).toEqual({ ko: 'second', en: 'second' });
+  });
+});
+
+describe('what a change of only the side screen leaves alone (#4523)', () => {
+  const selected = '/mars/selecting?v=1&q=A';
+  type Move = [name: string, move: () => void | Promise<void>];
+  const refuse = () => false;
+  const moves: Move[] = [
+    ['open', () => { act(() => { tabs.setSide(null, { replace: true }); }); act(() => { tabs.setSide(second); }); }],
+    ['replace as a step', () => act(() => { tabs.setSide(second); })],
+    ['replace in place', () => act(() => { tabs.setSide(second, { replace: true }); })],
+    ['close', () => act(() => { tabs.setSide(null); })],
+    ['its page write', () => act(() => { right().setPage({ t: 'one' }); })],
+    ['its settled default', () => act(() => { right().setPage({ t: 'one' }, { replace: true }); })],
+    ['its Scope change', () => act(() => { right().setGlobal({ scopeId: 'S1' }); })],
+    ['its menu move', () => act(() => { right().navigate('/mars/second'); })],
+    ['a refused menu move', () => act(() => { right().navigate('/mars/second', { run: refuse }); })],
+    ['a repeated write', () => act(() => { tabs.setSide(third); })],
+    ['a held close that stays', () => { dirty('right'); act(() => { tabs.setSide(null); }); act(() => leave!.cancel()); }],
+    ['a held close that leaves', () => { dirty('right'); act(() => { tabs.setSide(null); }); act(() => leave!.confirm()); }],
+    ['a held Back that leaves', async () => { act(() => { tabs.setSide(second); }); dirty('right'); await go(-1); await settle(() => leave!.confirm()); }],
+    ['Back', async () => { act(() => { tabs.setSide(second); }); await go(-1); }],
+    ['Back and Forward', async () => { act(() => { tabs.setSide(second); }); await go(-1); await go(1); }],
+    ['Back to a step that a replace made equal', async () => { act(() => { tabs.setSide(second); }); act(() => { tabs.setSide(third, { replace: true }); }); await go(-1); }],
+    ['Back to no side screen after it was closed in place', async () => { act(() => { tabs.setSide(null, { replace: true }); }); await go(-1); }],
+  ];
+  it.each(moves)('%s: fragment, page values, focus request, visit, and undo of the last selection', async (_name, move) => {
+    window.history.replaceState(null, '', '/mars/selecting?v=1');
+    load();
+    act(() => { left().setPage({ q: 'A' }); });
+    window.history.replaceState(window.history.state, '', window.location.href + '#section');
+    act(() => { tabs.setSide(third); });
+    const { visit } = left();
+    act(() => { left().pageNavigation.requestReturn(selected); });
+    const address = window.location.href;
+    expect(window.location.hash).toBe('#section');
+
+    await move();
+    expect([window.location.href, left().url, left().pageParam('q')]).toEqual([address, selected, 'A']);
+    expect([visit.isCurrent(), left().pageNavigation.consume('/mars/selecting')]).toEqual([true, 'return']);
+
+    const beside = tabs.side;
+    await undo();
+    expect([left().pageParam('q'), tabs.side]).toEqual([null, beside]);
+  });
+
+  it('arrives where the person agreed to go when the browser refuses to replay a confirmed Back', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    open('/mars/selecting?v=1&q=A#section');
+    act(() => { tabs.setSide(second); });
+    dirty('right');
+    await go(-1);
+    const { visit } = left();
+    vi.spyOn(window.history, 'go').mockImplementationOnce(() => { throw new DOMException('rate', 'SecurityError'); });
+    act(() => leave!.confirm());
+    expect([here(), window.location.hash, left().url, tabs.side, visit.isCurrent()]).toEqual([selected, '', selected, third, false]);
+  });
+
+  it.each([
+    ['Back to where the person agreed to go', -1, null, [[-2]]],
+    ['Forward to an entry that is no longer there', 1, 'rescued', []],
+  ])('confirms %s though the discard wrote a step of its own', async (_name, delta, q, calls) => {
+    guardOptions = { onDiscard: () => right().setPage({ q: 'rescued' }) };
+    open();
+    act(() => { right().navigate('/mars/second'); });
+    if (delta === 1) await go(-1);
+    dirty('right');
+    await go(delta);
+    const move = vi.spyOn(window.history, 'go');
+    await settle(() => leave!.confirm());
+    expect([right().route?.menu.id, right().pageParam('q'), leave, move.mock.calls]).toEqual(['third', q, null, calls]);
+  });
+
+  it('takes selections back one at a time through side steps, and Back returns what was undone', async () => {
+    open('/mars/selecting?v=1');
+    act(() => { left().setPage({ q: 'A' }); });
+    act(() => { right().setPage({ t: 'one' }); });
+    act(() => { left().setPage({ q: 'B' }); });
+    act(() => { right().setPage({ t: 'two' }); });
+    const values = () => [left().pageParam('q'), right().pageParam('t')];
+    await undo();
+    expect(values()).toEqual(['A', 'two']);
+    await undo();
+    expect(values()).toEqual([null, 'two']);
+    await undo();
+    expect(values()).toEqual([null, 'two']);
+    await go(-1);
+    expect(values()).toEqual(['A', 'two']);
+    await go(-1);
+    expect(values()).toEqual(['B', 'two']);
+  });
+
+  it('starts a new visit when Back changes the first screen as well', async () => {
+    open('/mars/selecting?v=1');
+    act(() => { right().setPage({ t: 'one' }); });
+    act(() => { left().setPage({ q: 'A' }); });
+    const { visit } = left();
+    await go(-2);
+    expect([left().pageParam('q'), right().pageParam('t'), visit.isCurrent()]).toEqual([null, null, false]);
+  });
+
+  it('reads a stamp with a missing screen as no stamp', () => {
+    const side: PaneScreen[] = [third];
+    side[2] = second;
+    window.history.replaceState({ apIdx: 0, apTab: { v: 1, owner, tab: 'a', side } }, '', '/mars/first?v=1');
+    load();
+    expect(tabs.side).toBeNull();
+  });
+});
+
+describe('history that moves under a write (#4523)', () => {
+  const reported = vi.fn();
+  const host = { adapter: testAdapter({ session: () => session, reportClientError: reported }) };
+  const names = () => reported.mock.calls.map(([error]) => (error as { name: string }).name);
+  beforeEach(() => { reported.mockClear(); });
+  const firstReplaced = () => { flushSync(() => { left().navigate('/mars/hiding', { replace: true }); }); };
+  const reopened = () => {
+    flushSync(() => { tabs.setSide(null, { replace: true }); });
+    flushSync(() => { tabs.setSide({ ...third, query: '?v=1&q=new' }, { replace: true }); });
+  };
+  type Writer = (options: { canWrite: () => boolean; onWritten: () => void }) => boolean | void;
+  type Row = [write: string, moved: string, writer: Writer, move: () => void, address: string, side: PaneScreen, steps: number];
+  const firstPage: Writer = options => left().setPage({ q: 'late' }, options);
+  const sidePage: Writer = options => right().setPage({ q: 'late' }, options);
+  const rows: Row[] = [
+    ['a page write of the first screen', 'another menu took its place', firstPage, firstReplaced, '/mars/hiding', third, 0],
+    ['a page write of the side screen', 'the same menu was opened anew', sidePage, reopened, '/mars/first?v=1', { ...third, query: '?v=1&q=new' }, 0],
+    ['a page write of the side screen', 'the host wrote the same', sidePage, () => { tabs.setSide({ ...third, query: '?v=1&q=late' }); }, '/mars/first?v=1', { ...third, query: '?v=1&q=late' }, 1],
+  ];
+
+  it.each<Row>([
+    ...rows,
+    ['a menu move of the side screen', 'the host wrote the same', ({ canWrite }) => right().navigate('/mars/second', { run: canWrite }), () => { tabs.setSide(second); }, '/mars/first?v=1', second, 1],
+    ['a link of the first screen', 'the side screen moved', ({ canWrite }) => left().navigate('/mars/second', { run: canWrite }), () => { right().setPage({ q: 'one' }); }, '/mars/first?v=1', { ...third, query: '?v=1&q=one' }, 1],
+  ])('refuses %s when %s in its last check, and says so', (_write, _moved, writer, move, address, side, steps) => {
+    open('/mars/first?v=1', third, host);
+    const { length } = window.history, onWritten = vi.fn();
+    let written: boolean | void = undefined;
+    act(() => { written = writer({ canWrite: () => { move(); return true; }, onWritten }); });
+    expect([here(), tabs.side, window.history.length - length, written ?? false, onWritten.mock.calls.length, names()])
+      .toEqual([address, side, steps, false, 0, ['NavMovedUnderWrite']]);
+  });
+
+  it.each(rows)('refuses %s when %s in the discard it asked for, and says so', (_write, _moved, writer, move, address, side, steps) => {
+    const at = writer === firstPage ? 'left' : 'right';
+    guardOptions = { leaves: 'address', onDiscard: () => { flushSync(() => shown[at]!.setDraft('')); move(); } };
+    open('/mars/first?v=1', third, host);
+    dirty(at);
+    const { length } = window.history, onWritten = vi.fn(), canWrite = vi.fn(() => true);
+    act(() => { writer({ canWrite, onWritten }); });
+    expect([leave !== null, names()]).toEqual([true, []]);
+    act(() => leave!.confirm());
+    expect([here(), tabs.side, window.history.length - length, leave, canWrite.mock.calls.length, onWritten.mock.calls.length, names()])
+      .toEqual([address, side, steps, null, 0, 0, ['NavMovedUnderWrite']]);
+  });
+});
+
+describe('what counts as a move under a write (#4523)', () => {
+  const reported = vi.fn();
+  const adapter = testAdapter({ session: () => session, reportClientError: reported });
+  const unavailable = async () => ({ ok: false, reason: 'unavailable' }) as const;
+  const filled = (id: string) => createRegistry({
+    spaces: registry.spaces, groups: registry.groups,
+    menus: registry.menus.map(menu => (menu.id === id ? { ...menu, context: { ...noContext, time: 'apply' as const }, defaultPeriodHours: 1 } : menu)),
+  });
+  const retired = createRegistry({
+    spaces: [testSpace({ homeMenuId: 'third' })], groups: registry.groups,
+    menus: registry.menus.filter(({ id }) => id !== 'first').map(menu => ({ ...menu, primary: menu.id === 'third' })), retiredMenus: [{ id: 'first', successor: 'third' }],
+  });
+  const tree = (host: Host) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry} mainTabs {...host}><Frame /></PlatformProvider></I18nProvider>;
+  beforeEach(() => { reported.mockClear(); });
+
+  it.each<[string, Host]>([
+    ['spelled the address anew', { addressMode: 'state', addressStates: { put: unavailable, open: unavailable } }],
+    ['filled in the default period', { registry: filled('first') }],
+    ['gave the menu that is shown a successor', { registry: retired }],
+  ])('follows a link though what its host committed %s', (_name, host) => {
+    window.history.replaceState(null, '', '/mars/first?q=one');
+    const view = render(tree({}));
+    const before = here();
+    let moved: boolean | undefined, between = '';
+    act(() => { moved = left().navigate('/mars/second', { run: () => { flushSync(() => view.rerender(tree(host))); between = here(); return true; } }); });
+    expect(between).not.toBe(before);
+    expect([moved, left().route?.menu.id, reported.mock.calls]).toEqual([true, 'second', []]);
+  });
+
+  it('follows a link though what its host committed filled in the default period of the side screen', () => {
+    window.history.replaceState({ apTab: { v: 1, owner, tab: 'a', side: [third] } }, '', '/mars/first?v=1');
+    const view = render(tree({}));
+    let moved: boolean | undefined, between: string | null = null;
+    act(() => { moved = left().navigate('/mars/second', { run: () => { flushSync(() => view.rerender(tree({ registry: filled('third') }))); between = right().global.from; return true; } }); });
+    expect(between).not.toBeNull();
+    expect([moved, left().route?.menu.id, reported.mock.calls]).toEqual([true, 'second', []]);
+  });
+
+  it('refuses a link when its host opened an entry that reads the same, at a boundary without entry state', () => {
+    window.history.replaceState(null, '', '/mars/first');
+    const { readState: _state, ...location } = createBrowserLocation();
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} location={location}><Probe at="left" /></PlatformProvider></I18nProvider>);
+    const { length } = window.history;
+    let moved: boolean | undefined, nested: boolean | undefined;
+    act(() => { moved = left().navigate('/mars/second', { run: () => { nested = left().navigate('/mars/first?'); return true; } }); });
+    expect([nested, window.history.length, moved, here(), reported.mock.calls.length]).toEqual([true, length + 1, false, '/mars/first', 1]);
+  });
+
+  it.each<[string, () => object]>([
+    ['a BigInt', () => ({ legacy: 1n })],
+    ['a cycle', () => { const state: Record<string, unknown> = {}; state.legacy = state; return state; }],
+  ])('leaves an entry whose state holds %s of another script, and keeps that state', async (_name, foreign) => {
+    window.history.replaceState(foreign(), '', '/mars/first?v=1');
+    render(tree({}));
+    let moved: boolean | undefined;
+    act(() => { moved = left().navigate('/mars/second'); });
+    expect([moved, here(), left().route?.menu.id]).toEqual([true, '/mars/second', 'second']);
+    act(() => { tabs.setSide(third); });
+    expect([right().route?.menu.id, reported.mock.calls]).toEqual(['third', []]);
+    await go(-2);
+    expect(left().route?.menu.id).toBe('first');
+    expect(window.history.state).toHaveProperty('legacy');
+  });
+
+  it('follows a link though the browser dropped the move of its host', () => {
+    window.history.replaceState(null, '', '/mars/first?v=1');
+    render(tree({}));
+    let moved: boolean | undefined;
+    act(() => { moved = left().navigate('/mars/second', { run: () => {
+      vi.spyOn(window.history, 'pushState').mockImplementationOnce(() => {});
+      left().navigate('/mars/third');
+      return true;
+    } }); });
+    expect([moved, here(), reported.mock.calls]).toEqual([true, '/mars/second', []]);
+  });
+
+  it.each([['left', true], ['left', false], ['right', true], ['right', false]] as const)('keeps the focus that a move from the check of a write asked for (%s, the check answers %s)', (at, answer) => {
+    open('/mars/first?v=1', third, { adapter });
+    const go = () => shown[at]!.platform;
+    let moved: boolean | undefined;
+    act(() => { moved = go().navigate('/mars/hiding', { run: () => { flushSync(() => { go().navigate('/mars/second', { focus: 'page' }); }); return answer; } }); });
+    expect([moved, go().route?.menu.id, go().pageNavigation.consume('/mars/second')]).toEqual([false, 'second', 'page']);
+    expect(reported.mock.calls.map(([error]) => (error as { name: string }).name)).toEqual(['NavMovedUnderWrite']);
+  });
+
+  it('refuses a link when its host arrives at another entry', () => {
+    window.history.replaceState(null, '', '/mars/first?v=1');
+    render(tree({}));
+    let moved: boolean | undefined;
+    act(() => { moved = left().navigate('/mars/second', { run: () => {
+      window.history.replaceState(null, '', '/mars/third?v=1');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      return true;
+    } }); });
+    expect([moved, left().route?.menu.id, reported.mock.calls.length]).toEqual([false, 'third', 1]);
+  });
+
+  it.each([
+    ['left', 'link'], ['left', 'page'], ['right', 'link'], ['right', 'page'],
+  ] as const)('drops the focus request that was waiting when the check of a write says no (%s %s)', (at, write) => {
+    open('/mars/first?v=1', third, { adapter });
+    const go = () => shown[at]!.platform;
+    act(() => { go().navigate('/mars/second', { focus: 'page' }); });
+    act(() => { if (write === 'link') go().navigate('/mars/hiding', { run: () => false }); else go().setPage({ q: 'x' }, { canWrite: () => false }); });
+    expect([go().route?.menu.id, go().pageNavigation.consume('/mars/second'), reported.mock.calls]).toEqual(['second', null, []]);
+  });
+});
+
+it('takes no selection back in the tab that the discard of its own question brought forward (#4523)', async () => {
+  guardOptions = { leaves: 'address', onDiscard: () => { flushSync(() => shown.left!.setDraft('')); tabs.activate('b', '/mars/second'); } };
+  open('/mars/selecting?v=1');
+  act(() => { left().setPage({ q: 'A' }); });
+  act(() => { right().setPage({ t: 'one' }); });
+  dirty('left');
+  await undo();
+  expect(leave).not.toBeNull();
+  await settle(() => leave!.confirm());
+  expect([tabs.screenKey, here()]).toEqual(['b', '/mars/second']);
+});
+
+it('writes a side step by the address its host committed on the way (#4523)', () => {
+  const unavailable = async () => ({ ok: false, reason: 'unavailable' }) as const;
+  const logical = '/mars/first?v=1&q=x', adapter = testAdapter({ session: () => session });
+  const tree = (host: Host) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry} mainTabs {...host}><Frame /></PlatformProvider></I18nProvider>;
+  const short: Host = { addressMode: 'state', addressStates: { put: unavailable, open: unavailable } };
+  window.history.replaceState({ apAddr: { v: 1, href: logical }, apAddrOwner: owner, apTab: { v: 1, owner, tab: 'a', side: [third] } }, '', '/mars/first?s=' + addressStateId(logical));
+  const view = render(tree({}));
+  let moved: boolean | undefined;
+  act(() => { moved = right().navigate('/mars/second', { run: () => { flushSync(() => view.rerender(tree(short))); return true; } }); });
+  expect([moved, tabs.side, here()]).toEqual([true, second, '/mars/first?s=' + addressStateId(logical)]);
+  // What the entry opens by where the browser's own store of short addresses is gone.
+  expect(window.history.state).toMatchObject({ apAddr: { href: logical } });
+});
+
+it('arrives at the first screen again when Back leaves its tab, though both entries show one step of it (#4523)', async () => {
+  // An entry that an older version numbered says no tab, so it belongs to the tab a document opens on.
+  window.history.replaceState({ apIdx: 0, apSeg: 's' }, '', '/mars/first?v=1');
+  const view = load();
+  act(() => { tabs.setSide(third); });
+  act(() => { tabs.activate('b', '/mars/second'); });
+  view.unmount();
+  load();
+  await go(-1);
+  expect([tabs.screenKey, here(), tabs.side]).toEqual(['a', '/mars/first?v=1', third]);
+  const before = arrived;
+  expect(before).not.toBeNull();
+  await go(-1);
+  expect([tabs.screenKey, here(), tabs.side, arrived === before]).toEqual(['', '/mars/first?v=1', null, false]);
+});

@@ -1,4 +1,5 @@
 import type { MainUsageVia, Text } from '@ap/contracts';
+import type { PaneScreen } from './PaneProviders';
 
 /** What a menu declares with `useUnsavedGuard` (ADR-0115). */
 export type UnsavedGuardOptions = {
@@ -34,12 +35,21 @@ export type LeaveRequest = {
   cancel: () => void;
 };
 
-type Entry = { read: () => UnsavedGuardOptions; seq: number; unloadOnly: boolean };
+/** The screen an edit is in: the main one, the one beside it, or a board pane, which only a document unload asks about. */
+export type GuardedScreen = 'main' | 'side' | 'pane';
+type Entry = { read: () => UnsavedGuardOptions; seq: number; screen: GuardedScreen };
 /** `hiddenKeys`: page keys the destination menu keeps out of its address; a Back/Forward address can still carry one from an older entry, so a `{ pageKeys }` comparison skips them. */
 /** `tabChanged`: the move shows another live tab, whose screen is another instance even at an equal address, so every registrant is left. */
-export type AddressChange = { from: string; to: string; hiddenKeys?: readonly string[]; tabChanged?: boolean };
+/** `side`: the screen beside the first one changes too. Without it that screen stays, whatever the first one does. */
+export type AddressChange = {
+  from: string; to: string; hiddenKeys?: readonly string[]; tabChanged?: boolean; side?: { from: PaneScreen | null; to: PaneScreen | null };
+};
 
-const pathOf = (url: string): string => {
+/** A side screen's own address, for comparison only: a stored menu id need not be registered. `/` where there is none. */
+const sideAddress = (screen: PaneScreen | null): string => (screen === null ? '/' : '/' + JSON.stringify([screen.menuId,
+  Object.entries(screen.params).sort(([a], [b]) => a.localeCompare(b))]).replace(/[?#%]/g, encodeURIComponent) + screen.query);
+
+export const pathOf = (url: string): string => {
   const [beforeQuery = ''] = url.split('?');
   const [path = ''] = beforeQuery.split('#');
   return path;
@@ -87,21 +97,24 @@ export function createNavigationGuard() {
     else if (entries.size === 0 && unloadAttached) { window.removeEventListener('beforeunload', onUnload); unloadAttached = false; }
   };
 
-  const blocks = (entry: Entry, change: AddressChange): boolean => {
-    if (change.tabChanged) return true;
+  const blocks = (entry: Entry, move: AddressChange): boolean => {
+    if (move.tabChanged) return true;
+    if (entry.screen === 'side' && !move.side) return false;
+    // A side screen keeps every page key in its own query, so no key of it is hidden.
+    const change: AddressChange = entry.screen === 'side' && move.side ? { from: sideAddress(move.side.from), to: sideAddress(move.side.to) } : move;
     const leaves = entry.read().leaves ?? 'path';
     if (leaves === 'address') return addressOf(change.from) !== addressOf(change.to);
     if (pathOf(change.from) !== pathOf(change.to)) return true;
     return typeof leaves === 'object' && leaves.pageKeys.some(key => !(change.hiddenKeys?.includes(key) ?? false) && !sameValues(valuesOf(change.from, key), valuesOf(change.to, key)));
   };
-  const blockersFor = (change: AddressChange): Entry[] => [...entries].filter(e => !e.unloadOnly && blocks(e, change)).sort((a, b) => a.seq - b.seq);
+  const blockersFor = (change: AddressChange): Entry[] => [...entries].filter(e => e.screen !== 'pane' && blocks(e, change)).sort((a, b) => a.seq - b.seq);
 
   const dropRequest = () => { if (request !== null) { release(request.view); request = null; notify(); } };
 
   return {
     /** Registers a dirty guard; returns its unregister. */
-    register(read: () => UnsavedGuardOptions, options?: { unloadOnly?: boolean }): () => void {
-      const entry: Entry = { read, seq: ++seq, unloadOnly: options?.unloadOnly === true };
+    register(read: () => UnsavedGuardOptions, screen: GuardedScreen = 'main'): () => void {
+      const entry: Entry = { read, seq: ++seq, screen };
       entries.add(entry);
       syncUnload();
       return () => {
@@ -114,6 +127,8 @@ export function createNavigationGuard() {
     hasDirty: () => entries.size > 0,
     /** True when a dirty registrant would be left by `change`. */
     shouldBlock: (change: AddressChange): boolean => entries.size > 0 && blockersFor(change).length > 0,
+    /** Only input in the side screen is asked about. */
+    asksSideOnly: (change: AddressChange): boolean => blockersFor(change).every(({ screen }) => screen === 'side'),
     pending: (): boolean => request !== null,
     /** Opens (or replaces) the pending request for `change`; `proceed` replays the move after the person confirmed. Returns null when nobody blocks. */
     request(info: { change: AddressChange; destination: Text | null; via: LeaveRequest['via']; proceed: () => void }): LeaveRequest | null {

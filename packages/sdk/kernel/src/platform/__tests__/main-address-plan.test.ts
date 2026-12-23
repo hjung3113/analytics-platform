@@ -131,7 +131,7 @@ it('plans a failed replay push as a traversal without restoring an origin or foc
   expect(acceptance.move.kind).toBe('traversal');
   expect(acceptance.entry.arrival.visitKey).toBe(env.generation);
   expect(acceptance.entry.arrival.visitKey).not.toBe(entry.arrival.visitKey);
-  expect(acceptance.memos).toContainEqual({ kind: 'origin', idx: idx + 1, seg, origin: undefined });
+  expect(acceptance.memos).toContainEqual({ kind: 'origin', step: originPosition(seg, idx + 1), index: idx + 1, origin: undefined });
 });
 
 it('mints a fresh visitKey for a same-menu failed replay push even when continuesVisit is true', () => {
@@ -166,10 +166,10 @@ it('preserves the fragment only for opted-in replacements and existing arrival r
     if (plan.kind !== 'ready') throw new Error('Expected a write plan');
     return plan.calls;
   };
-  expect(write('replace', { ...optedIn })).toEqual([expect.objectContaining({ kind: 'replace', keepFragment: true })]);
-  expect(write('replace', {})).toEqual([expect.objectContaining({ kind: 'replace', keepFragment: false })]);
+  expect(write('replace', { kind: 'navigate', ...optedIn })).toEqual([expect.objectContaining({ kind: 'replace', keepFragment: true })]);
+  expect(write('replace', { kind: 'navigate' })).toEqual([expect.objectContaining({ kind: 'replace', keepFragment: false })]);
   expect(write('replace', { kind: 'redirect' })).toEqual([expect.objectContaining({ kind: 'replace', keepFragment: true })]);
-  expect(write('push', { ...optedIn })).toEqual([expect.objectContaining({ kind: 'push', url: destination })]);
+  expect(write('push', { kind: 'navigate', ...optedIn })).toEqual([expect.objectContaining({ kind: 'push', url: destination })]);
 });
 
 it('discards a rewrite from a stale arrival', () => {
@@ -183,6 +183,7 @@ it('rewrites an arrival with its hidden state and redirect', () => {
     kind: 'rewrite',
     call: { kind: 'replace', url: start, keepFragment: true, state: withHiddenState(currentState, hidden) },
     redirect: start,
+    shows: 'same',
   });
 });
 
@@ -190,6 +191,7 @@ it('rewrites a legacy arrival without redirecting or replacing its state', () =>
   expect(planRewrite(entry, { kind: 'rewrite-legacy', arrival: entry.arrival }, state)).toEqual({
     kind: 'rewrite',
     call: { kind: 'replace', url: start, keepFragment: true, state },
+    shows: 'same',
   });
 });
 
@@ -226,8 +228,8 @@ it('retires only the replaced owner’s origins and skips its in-flight memo wri
   if (created?.type !== 'return') throw new Error('Expected the mounted store to create a ledger');
   const memos = created.value;
   const next = destination + '&returnTo=' + encodeURIComponent(start);
-  const push = (url: string, options: WriteRequest['options'] = {}) => {
-    act(() => { expect(store.dispatch({ kind: 'write', request: { next: url, how: 'push', options } })).toBe(true); });
+  const push = (url: string, options: Omit<WriteRequest['options'], 'kind'> = {}) => {
+    act(() => { expect(store.dispatch({ kind: 'write', request: { next: url, how: 'push', options: { kind: 'navigate', ...options } } })).toBe(true); });
   };
   const oldIndex = idx + 1;
   const newIndex = idx - 1;
@@ -237,7 +239,7 @@ it('retires only the replaced owner’s origins and skips its in-flight memo wri
   push(next, { analysisSelection: true });
   expect(memoAt(oldIndex)).toMatchObject({ url: next, owner: binding.originProofs, selectionUrl: next });
   push(start);
-  memos.setOrigin(seg, newIndex, { record, url: next, owner: newOwner });
+  memos.setOrigin(originPosition(seg, newIndex), newIndex, { record, url: next, owner: newOwner });
   push(next, { run: () => {
     store.bind({ ...binding, originProofs: newOwner });
     return true;
@@ -257,7 +259,7 @@ it('skips custom location state reads for stale rewrites', () => {
   const { store, readState } = mountAddress();
   const { arrival } = store.get();
   act(() => {
-    store.dispatch({ kind: 'write', request: { next: destination, how: 'push', options: {} } });
+    store.dispatch({ kind: 'write', request: { next: destination, how: 'push', options: { kind: 'navigate' } } });
   });
   expect(store.get().arrival).not.toBe(arrival);
   readState.mockClear();

@@ -235,7 +235,7 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
   const commitState = derive<typeof commit>('commitState', [commit, mode, platformScreen, readSameScreen], () => (next, how, options) => {
     const current = readSameScreen();
     if (!current) return false;
-    return commit(withDetailExpansion(next, mode === 'main' && platformScreen === null && hasDetailExpansion(current.url)), how, options);
+    return commit(withDetailExpansion(next, mode === 'main' && platformScreen === null && hasDetailExpansion(current.url)), how, { ...options, amends: true });
   });
   const route = derive('route', [matchRoute, pathname, outsideDeployment, platformScreen, registry], () => {
     if (outsideDeployment || platformScreen !== null) return null;
