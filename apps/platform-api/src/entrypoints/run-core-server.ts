@@ -209,7 +209,7 @@ export async function runCoreServer(
     config,
     drainState,
     ...serverContributions,
-    ...(menuDeclarations ? { menuDispatch: menuDeclarations.menuDispatch, menuRequirements: menuDeclarations.menuRequirements, menuSpaces: menuDeclarations.menuSpaces, snapshotEndpointIds: menuDeclarations.snapshotEndpointIds } : {}),
+    ...(menuDeclarations ? { menuDispatch: menuDeclarations.menuDispatch, menuRequirements: menuDeclarations.menuRequirements, menuSpaces: menuDeclarations.menuSpaces, snapshotEndpointIds: menuDeclarations.snapshotEndpointIds, declarationsDigest: menuDeclarations.declarationsDigest } : {}),
     ...(menuDeclarations?.scopeCatalog ? { scopeCatalog: menuDeclarations.scopeCatalog } : {}),
     ...(menuDeclarations?.scopeResolver ? { scopeResolver: menuDeclarations.scopeResolver } : {}),
     ...(menuDeclarations?.timeDomainAssertions ? { timeDomainAssertions: menuDeclarations.timeDomainAssertions } : {}),

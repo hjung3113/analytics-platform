@@ -55,6 +55,8 @@ export interface MenuDeclarationSetup {
   menuSpaces: ReadonlyMap<string, string>;
   /** Every snapshot endpoint id; the assembled registry refuses the boot for one nobody serves (#4459). */
   snapshotEndpointIds: readonly string[];
+  /** The snapshot's digest, compared with the web's `X-Platform-Declarations` (#4459). */
+  declarationsDigest: string;
 }
 
 /**
@@ -111,6 +113,7 @@ export async function loadMenuDeclarationSetup(
       menuSpaces,
       menuRequirements: snapshot.menus.map(({ id, permission }) => ({ id, permission })),
       snapshotEndpointIds: snapshot.endpoints.map(({ id }) => id),
+      declarationsDigest: snapshot.digest,
       ...(scopeResolver ? { scopeResolver } : {}),
       ...(scopeCatalog ? { scopeCatalog } : {}),
       ...(timeDomainAssertions ? { timeDomainAssertions } : {}),

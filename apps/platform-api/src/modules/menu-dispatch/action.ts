@@ -24,6 +24,7 @@ import {
 } from '../platform-port/permissions.js';
 import { resolveRequestScopes } from './query.js';
 import type { MenuDispatchRegistry } from './registry.js';
+import { type DeclarationsMismatch, staleDeclarationsMessage } from './stale-declarations.js';
 import { receiptProblems } from './receipt-path-validation.js';
 import {
   type ActionAnswer,
@@ -172,8 +173,12 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
     ...over,
   });
 
-  /** Steps 1–8. `body` is the parsed JSON (or `null` for malformed JSON). */
-  async function run(actor: PlatformActor, body: unknown, correlationId: string, signal?: AbortSignal): Promise<ActionAnswer> {
+  /** Steps 1–8. `body` is the parsed JSON (or `null` for malformed JSON); `mismatch` is a web built from other declarations (#4459). */
+  async function run(
+    actor: PlatformActor, body: unknown, correlationId: string, signal?: AbortSignal, mismatch?: DeclarationsMismatch,
+  ): Promise<ActionAnswer> {
+    const stale = staleDeclarationsMessage(mismatch);
+    if (stale !== undefined) return answer(correlationId, 'error', { message: stale });
     const shape = judgeActionShape(body, deps.registry);
     if (!shape.ok) return answer(correlationId, 'error', { message: shape.message });
     const keyError = judgeIdempotencyKey(shape.idempotencyKey, shape.declaration.spec.idempotencyKeyFormat);

@@ -1058,4 +1058,23 @@ describe('runServer production runner (#4466 slice 1)', () => {
     const served = createHarness({ config: (await writeMenuFiles(['home.notices'], { unimplementedEndpoints: ['home.notices'] })).config });
     await expect(runServer(served.deps)).rejects.toThrow(/home\.notices: .*this server implements it/);
   });
+
+  it('answers declarations_stale on both menu ports with the digest of the snapshot file (#4459)', async () => {
+    const { config, snapshot } = await writeMenuFiles([]);
+    const harness = createHarness({ config });
+    const running = defined(await runWithCleanup(harness), 'running server');
+    const web = `sha256:${'b'.repeat(64)}`;
+    const headers = { cookie: `${SESSION_COOKIE_NAME}=${SESSION_COOKIE}`, 'x-platform-declarations': web };
+    const message = `declarations_stale: web ${web}, server ${snapshot.digest}`;
+    const query = await running.app.inject({ method: 'POST', url: '/api/v1/menu-query', headers, payload: { endpoint: 'sample.demo.x', params: {}, context: {} } });
+    expect(query.json()).toMatchObject({ outcome: 'error', message });
+    // The fake database holds no session row, so the CSRF read gets one here.
+    const { db } = defined(harness.buildServerCalls[0], 'buildServer call').dbHandle;
+    const rows = { where: () => ({ limit: async () => [{ csrfToken: 'syn-csrf-token' }] }) };
+    vi.spyOn(db, 'select').mockReturnValue({ from: () => rows } as never);
+    const action = await running.app.inject({
+      method: 'POST', url: '/api/v1/menu-action', headers: { ...headers, 'x-csrf-token': 'syn-csrf-token' }, payload: { action: 'sample.demo.x', context: {}, input: {} },
+    });
+    expect(action.json(), action.body).toMatchObject({ outcome: 'error', message });
+  });
 });

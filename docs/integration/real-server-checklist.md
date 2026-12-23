@@ -57,6 +57,8 @@
 
 서버는 요청이 아니라 자기 선언 사본(엔드포인트 id → `EndpointSpec` + 핸들러)으로 판정한다. 순서도 계약이다(앞 단계가 뒤 단계보다 우선).
 
+**선언 버전(코어 서버, `menuQuery`·`menuAction` 공통):** 인증(동작은 CSRF까지) 뒤, 1단계 앞에서 `X-Platform-Declarations`의 digest가 서버 스냅샷과 다르면 HTTP 200 `error`와 `declarations_stale: web <digest>, server <digest>`로 답한다. 헤더가 없거나 형식이 틀리면 아래 순서 그대로다([ADR-0156](../adr/0156-core-server-checks-the-bundle-against-a-built-menu-snapshot.md) 결정 9).
+
 1. **요청 모양** → 어긋나면 `error`: 최상위 키는 `endpoint`·`context`·`params`뿐, 등록된 엔드포인트, GlobalContext 필드만, `paramKeys` 밖 params 키 없음, 선언이 적용하지 않는 Context 키 없음(Q3), 적용 키 누락 없음(Q9), Condition은 null 또는 축이 하나 이상인 plain object이며 각 축 값은 비공백 문자열의 비어 있지 않은 배열, IdSet은 null 또는 비공백 문자열 배열, `membershipBasis`는 null 또는 `asOf`이고 `asOf`에는 Condition 또는 PRC 그룹 필요, `time` 적용이면 `from`·`to`가 non-null 문자열, `metric` 적용이면 `metricVersion`은 `metricId` 없이 오지 않음.
 2. **params 값** → 엔드포인트의 값 검증(예: 계열에 없는 `metricVersion`)이 거부하면 `error`. 잘못된 요청이지 빈 결과가 아니다.
 3. **권한** → 엔드포인트 권한(데이터 접근 권한, 메뉴 권한과 다를 수 있음 — Q5)이 없으면 `forbidden`. 요청 시점의 세션 사용자로 판정하고, 비행 중 역할이 바뀌어도 보낸 사람 기준이다.
