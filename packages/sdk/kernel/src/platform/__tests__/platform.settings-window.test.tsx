@@ -2,8 +2,8 @@ import { useEffect, useState, type ComponentProps } from 'react';
 import { act, cleanup, render } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { addressStateId, carrySetId, groupId, spaceId } from '@ap/contracts';
-import { I18nProvider, PlatformProvider, createRegistry, useUnsavedGuard, type MenuPlatform, type UnsavedGuardOptions } from '../../index';
+import { addressStateId, groupId, spaceId } from '@ap/contracts';
+import { I18nProvider, PlatformProvider, createBasePathLocation, createRegistry, useUnsavedGuard, type MenuPlatform, type UnsavedGuardOptions } from '../../index';
 import { SideScreenProvider, useHostPlatform, useLeaveRequest, useMainTabOptional, useShareArrival, type LeaveRequest, type PaneScreen } from '../../host';
 import { memoryStorage, noContext, testAdapter, testScreen, testSession, testSpace } from '../../testing';
 import { stripDetailExpansion, withDetailExpansion, withPersonalSettings } from '../../links/detail-expansion';
@@ -229,7 +229,7 @@ describe.each(both)('opening and closing over the same screen, %s', (_, host) =>
     openWindow();
     vi.spyOn(window.history, 'go').mockImplementationOnce(() => { throw new DOMException('rate', 'SecurityError'); });
     await closeWindow();
-    expect([isOpen(), here(), state()?.apOver]).toEqual([false, '/mars/first?v=1&q=x', undefined]);
+    expect([isOpen(), here(), state()?.apOver]).toEqual([false, '/mars/first?v=1&q=x', { v: 1, step: expect.any(String) }]);
   });
 
   it.each([{ leaves: 'path' }, { leaves: 'address' }, { leaves: { pageKeys: ['q', KEY] } }] as const)('never asks about input under %o, but another menu does', async options => {
@@ -286,6 +286,154 @@ describe.each(both)('opening and closing over the same screen, %s', (_, host) =>
   });
 });
 
+describe.each(both)('an entry of the window reached another way than from the screen behind it, %s', (_, host) => {
+  const replaced: [string, string, () => void][] = [
+    ['the same path', '/mars/first?v=1&q=new', () => left().setPage({ q: 'new' }, { replace: true })],
+    ['another path', '/mars/second?v=1&q=new', () => { left().navigate('/mars/second?v=1&q=new', { replace: true }); }],
+  ];
+  it.each(replaced.flatMap(([name, url, replace]) => [false, true].map(dirty => [name, dirty ? 'with' : 'without', url, replace, dirty] as const)))(
+    'closes in place, and the entry behind keeps the address on %s it got since, %s typed input', async (_name, _typed, url, replace, dirty) => {
+      guardOptions = { leaves: 'address' };
+      start('/mars/first?v=1&q=old', host);
+      openWindow();
+      act(() => { left().navigate('/mars/third?v=1'); });
+      await go(-2);
+      act(replace);
+      await go(2);
+      await go(-1);
+      expect([isOpen(), left().pathname, left().pageParam('q')]).toEqual([true, '/mars/first', 'old']);
+      if (dirty) act(() => { shown.left!.setDraft('typed'); });
+      const { visit } = left();
+      await closeWindow();
+      expect([isOpen(), here(), leave, visit.isCurrent(), shown.left!.draft]).toEqual([false, '/mars/first?v=1&q=old', null, true, dirty ? 'typed' : '']);
+      if (dirty) act(() => { shown.left!.setDraft(''); });
+      await go(-1);
+      expect([isOpen(), here(), visit.isCurrent()]).toEqual([false, url, false]);
+    });
+
+  it('closes in place after another menu, and one more Back shows the same screen', async () => {
+    start('/mars/first?v=1&q=x', host);
+    const { visit } = left();
+    openWindow();
+    act(() => { left().navigate('/mars/second?v=1'); });
+    await go(-1);
+    const back = vi.spyOn(window.history, 'go'), again = left().visit;
+    await closeWindow();
+    expect([isOpen(), here(), back.mock.calls, visit.isCurrent(), again.isCurrent()]).toEqual([false, '/mars/first?v=1&q=x', [], false, true]);
+    await go(-1);
+    expect([isOpen(), here(), again.isCurrent()]).toEqual([false, '/mars/first?v=1&q=x', true]);
+  });
+
+  it('stays so after a reload', async () => {
+    const view = start('/mars/first?v=1&q=x', host);
+    openWindow();
+    act(() => { left().navigate('/mars/second?v=1'); });
+    await go(-1);
+    view.unmount();
+    load(host);
+    const back = vi.spyOn(window.history, 'go');
+    await closeWindow();
+    expect([isOpen(), here(), back.mock.calls]).toEqual([false, '/mars/first?v=1&q=x', []]);
+  });
+});
+
+describe.each(both)('a close in place keeps what the screen had, %s', (_, host) => {
+  const undo = () => settle(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, cancelable: true })); });
+  const ways: [string, () => Promise<void>][] = [
+    ['after a refused Back', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(window.history, 'go').mockImplementationOnce(() => { throw new DOMException('rate', 'SecurityError'); });
+      await closeWindow();
+    }],
+    ['after a jump over the screen behind', async () => {
+      await go(-2);
+      await go(2);
+      expect(isOpen()).toBe(true);
+      await closeWindow();
+    }],
+  ];
+
+  it.each(ways)('undoes the last selection at once %s', async (_way, close) => {
+    start('/mars/selecting?v=1', host);
+    act(() => { left().setPage({ q: 'A' }); });
+    openWindow();
+    await close();
+    expect([isOpen(), left().pageParam('q')]).toEqual([false, 'A']);
+    await undo();
+    expect([isOpen(), left().pageParam('q')]).toEqual([false, null]);
+  });
+
+  it.each(ways)('undoes it once, as before the window, %s and Back', async (_way, close) => {
+    start('/mars/selecting?v=1', host);
+    act(() => { left().setPage({ q: 'A' }); });
+    act(() => { left().setPage({ q: 'B' }); });
+    openWindow();
+    await close();
+    await go(-1);
+    expect(left().pageParam('q')).toBe('B');
+    await undo();
+    expect(left().pageParam('q')).toBe('A');
+    await undo();
+    expect(left().pageParam('q')).toBe(null);
+  });
+
+  it.each(ways)('keeps the visit and the recorded way back %s, then Back and Forward', async (_way, close) => {
+    start('/mars/first?v=1&q=x', host);
+    act(() => { left().navigate(left().resolveLink('detail', { returnTo: true }).href!); });
+    const url = here();
+    openWindow();
+    await close();
+    const { visit } = left(), seen = () => [isOpen(), here(), visit.isCurrent(), left().returnOrigin().recorded];
+    expect(seen()).toEqual([false, url, true, true]);
+    await go(-1);
+    expect(seen()).toEqual([false, url, true, true]);
+    await go(1);
+    expect(seen()).toEqual([false, url, true, true]);
+    await go(-2);
+    expect(left().route?.menu.id).toBe('first');
+    await go(2);
+    expect([here(), left().returnOrigin().recorded]).toEqual([url, true]);
+  });
+});
+
+describe.each(both)('a link to the shown address with the key, %s', (_, host) => {
+  it('keeps the hidden values it does not name', async () => {
+    // A push drops the entries ahead that an earlier test left, which `history.length` counts.
+    window.history.pushState(null, '', '/');
+    start('/mars/hiding?v=1&q=x&t=kept', host);
+    const { visit } = left(), { length } = window.history, seen = () => [isOpen(), left().pageParam('t'), visit.isCurrent(), window.history.length];
+    act(() => { left().navigate(`/mars/hiding?v=1&q=x&${KEY}=1`); });
+    expect([seen(), state()?.apOver]).toEqual([[true, 'kept', true, length + 1], expect.anything()]);
+    await closeWindow();
+    expect([seen(), here()]).toEqual([[false, 'kept', true, length + 1], '/mars/hiding?v=1&q=x']);
+  });
+
+  it('takes the hidden values it names', () => {
+    start('/mars/hiding?v=1&q=x&t=kept', host);
+    act(() => { left().navigate(`/mars/hiding?v=1&q=x&t=named&${KEY}=1`); });
+    expect([isOpen(), left().pageParam('t')]).toEqual([true, 'named']);
+  });
+});
+
+describe.each(both)('a location that cannot read entry state, %s', (_, host) => {
+  it('opens and closes in place, and a covered write is not rolled back', async () => {
+    const { readState: _readState, ...location } = createBasePathLocation('/');
+    start('/mars/second?v=1', { ...host, location });
+    act(() => { left().navigate('/mars/first?v=1&q=old'); });
+    const { visit } = left(), { length } = window.history, seen = () => [isOpen(), left().pageParam('q'), visit.isCurrent(), window.history.length];
+    openWindow();
+    expect(seen()).toEqual([true, 'old', true, length]);
+    act(() => { left().setPage({ q: 'new' }, { replace: true }); });
+    await closeWindow();
+    expect([seen(), here()]).toEqual([[false, 'new', true, length], '/mars/first?v=1&q=new']);
+    openWindow();
+    await go(-1);
+    expect([isOpen(), here()]).toEqual([false, '/mars/second?v=1']);
+    await go(1);
+    expect([isOpen(), left().pageParam('q')]).toEqual([true, 'new']);
+  });
+});
+
 const unavailable = async () => ({ ok: false, reason: 'unavailable' }) as const;
 const short: Host = { addressMode: 'state', addressStates: { put: unavailable, open: unavailable } };
 
@@ -330,6 +478,22 @@ describe('short addresses', () => {
     expect([left().settingsOpen, left().pageParam('q'), here()]).toEqual([false, 'y', `/mars/first?s=${addressStateId('/mars/first?v=1&q=y')}`]);
   });
 
+  it.each(both)('stays short over a menu without a query, %s', async (_, host) => {
+    const view = start('/mars/first', { ...short, ...host }), { visit } = left();
+    const address = `/mars/first?s=${addressStateId(`/mars/first?v=1&${KEY}=1`)}`;
+    openWindow();
+    expect([left().settingsOpen, here(), left().url, visit.isCurrent()]).toEqual([true, address, '/mars/first', true]);
+    await closeWindow();
+    expect([left().settingsOpen, here(), left().url, visit.isCurrent()]).toEqual([false, '/mars/first', '/mars/first', true]);
+    await go(1);
+    expect([left().settingsOpen, here(), left().url, visit.isCurrent()]).toEqual([true, address, '/mars/first', true]);
+    view.unmount();
+    load({ ...short, ...host });
+    expect([left().settingsOpen, here(), left().url]).toEqual([true, address, '/mars/first']);
+    await go(-1);
+    expect([left().settingsOpen, here(), left().url]).toEqual([false, '/mars/first', '/mars/first']);
+  });
+
   it('opens over the screen of a long link, and closes in place', async () => {
     start(`/mars/first?${KEY}=1&q=x`, short);
     expect([left().settingsOpen, left().pageParam('q'), here()]).toEqual([true, 'x', expect.stringMatching(/^\/mars\/first\?s=\w+$/)]);
@@ -341,7 +505,7 @@ describe('short addresses', () => {
     const open = vi.fn(unavailable), id = addressStateId('/mars/first?v=1&q=z'), host: Host = { addressMode: 'state', addressStates: { put: unavailable, open } };
     // A short link holds its id alone, so one with the key is damaged and asks the server for nothing.
     const damaged = `/mars/first?s=${id}&${KEY}=1`, view = start(damaged, host);
-    expect(splitWindow(damaged, null, true)).toEqual({ url: damaged });
+    expect(splitWindow(damaged, true)).toEqual({ url: damaged });
     await settle(() => {});
     expect([left().settingsOpen, share, open.mock.calls.length]).toEqual([false, { kind: 'unavailable', fallbackHref: '/mars/first' }, 0]);
     view.unmount();
@@ -393,13 +557,6 @@ describe('the key belongs to the platform', () => {
     expect(left().returnOrigin()).toMatchObject({ href: '/mars/second?v=1&q=y', recorded: true });
   });
 
-  it.each(['pageKeys', 'hiddenPageKeys', 'navViews', 'carrySets'])('is refused as a menu key in %s', at => {
-    const groups = [{ id: groupId('g'), label: { ko: '그룹', en: 'G' }, icon: House, space: spaceId('mars') }];
-    const declared = { pageKeys: { pageKeys: [KEY] }, hiddenPageKeys: { hiddenPageKeys: [KEY] }, navViews: { navViews: [{ id: 'v', label: { ko: 'v', en: 'v' }, page: { [KEY]: '1' } }] } }[at];
-    const carrySets = at === 'carrySets' ? [{ id: carrySetId('set'), pageKeys: [KEY] }] : [];
-    expect(() => createRegistry({ spaces: [testSpace({ homeMenuId: 'first' })], groups, menus: [entry('first', declared)], carrySets })).toThrow(/personal-settings.*reserved/);
-  });
-
   it('is refused by a page write', () => {
     start('/mars/first?v=1');
     expect(() => left().setPage({ [KEY]: '1' })).toThrow(`${KEY} is a reserved platform key`);
@@ -446,7 +603,7 @@ describe('several tabs', () => {
     expect([tabs!.tab, left().pathname, isOpen()]).toEqual(['b', '/mars/second', false]);
     await go(-1);
     expect([tabs!.tab, left().url, isOpen(), at()]).toEqual(['a', '/mars/first?v=1&q=x', true, '/mars/first?v=1&q=x']);
-    await closeWindow();
+    await go(-1);
     expect([tabs!.tab, here(), isOpen()]).toEqual(['a', '/mars/first?v=1&q=x', false]);
     act(() => { tabs!.activate('c', '/mars/first?v=1&q=x', [], { replace: true }); });
     await go(1);

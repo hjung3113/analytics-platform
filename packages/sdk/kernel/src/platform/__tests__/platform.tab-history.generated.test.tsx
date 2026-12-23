@@ -223,6 +223,11 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
     return { name, effect: () => { effect(); return true; }, call: () => { call(); return true; } };
   }
 
+  /** The jumps of two or three steps that end at an entry of the window or pass one. */
+  const jumps = () => [-3, -2, 2, 3].filter(by => {
+    const at = model.cursor(), to = at + by;
+    return to >= 0 && to < model.size() && Array.from({ length: Math.abs(by) + 1 }, (_, i) => Math.min(at, to) + i).some(model.isWindowEntry);
+  });
   type Choice = [weight: number, applies: () => unknown, move: () => Move];
   const pageLeft = () => !board();
   const tabbed = () => mainTabs && only !== 'first';
@@ -249,6 +254,8 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
       const delta = pick([-1, -1, -1, 1, 1, -2, 2, -3, 3].filter(by => model.cursor() + by >= 0 && model.cursor() + by < model.size()));
       return { name: `go ${delta}`, run: () => { const expected = model.pop(delta); browser.pop(delta); return { expected, made: undefined }; } };
     }],
+    // Over, onto and out of an entry of the window by a longer way.
+    [3, () => jumps().length > 0, () => { const delta = pick(jumps()); return { name: `jump ${delta}`, run: () => { const expected = model.pop(delta); browser.pop(delta); return { expected, made: undefined }; } }; }],
     [3, () => !model.entry().window, () => ({ name: 'open the window', run: () => { const expected = model.openWindow(); act(() => { left().setSettingsOpen(true); }); return { expected, made: undefined }; } })],
     [3, () => model.entry().window, () => ({ name: 'close the window', run: () => { const expected = model.closeWindow(); act(() => { left().setSettingsOpen(false); }); return { expected, made: undefined }; } })],
     [6, () => model.shown().first.undo, () => ({ name: 'undo', run: () => {
@@ -332,11 +339,12 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
       drafts: { left: model.drafts().left?.value ?? '', right: model.drafts().right?.value ?? '' }, asks: model.held() !== null,
     };
   }
-  /** Entries that say the same step show the same first screen, whatever window is over it. */
+  /** Entries that say the same step show the same first screen, whatever window is over it. Without tabs a position is one too, unless the entry names another. */
   function checkSteps() {
     const steps = new Map<string, unknown>();
     for (const { href, state } of browser.stack) {
-      const { apTab, apHidden, apAddr } = (state ?? {}) as { apAddr?: { href: string }; apTab?: { owner: string; tab: string; step?: string }; apHidden?: unknown };
+      const { apTab: tab, apHidden, apAddr, apOver, apIdx, apSeg } = (state ?? {}) as { apIdx?: number; apSeg?: string; apOver?: { step: string }; apAddr?: { href: string }; apTab?: { owner: string; tab: string; step?: string }; apHidden?: unknown };
+      const apTab = mainTabs || apIdx === undefined ? tab : { owner: '', tab: '', step: apOver?.step ?? `${apSeg ?? ''}:${apIdx}` };
       if (!apTab?.step) continue;
       const shows = { tab: apTab.tab, address: withPersonalSettings(apAddr ? apAddr.href : href.split('#')[0]!, false), hidden: apHidden };
       const key = JSON.stringify([apTab.owner, apTab.step]);
@@ -353,9 +361,7 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
     let at = below(from.reduce((sum, [weight]) => sum + weight, 0));
     const [, , choose] = from.find(([weight]) => (at -= weight) < 0)!;
     const move = choose();
-    // Closed in place after a refused Back, the window's entry and the one behind it show one step, which only a host with tabs records.
-    const differs = only === 'first' && move.name === 'close the window';
-    const refused = below(12) === 0 && !differs && !move.name.includes('discard') && !/whose (host|check)/.test(move.name) ? pick(['push', 'go'] as const) : null;
+    const refused = move.name === 'close the window' && below(4) === 0 ? 'go' : below(12) === 0 && !move.name.includes('discard') && !/whose (host|check)/.test(move.name) ? pick(['push', 'go'] as const) : null;
     played.push(refused ? `${move.name} (the browser refuses the next ${refused})` : move.name);
     if (refused && move.name !== 'undo') { model.refuse(refused); if (refused === 'push') browser.failNextPush(); else browser.failNextGo(); }
     else if (refused === 'go') { model.refuse('go'); browser.failNextGo(); }

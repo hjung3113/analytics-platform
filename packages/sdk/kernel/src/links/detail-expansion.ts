@@ -26,4 +26,6 @@ function withPresentationKey(url: string, key: string, on: boolean): string {
 }
 export const withDetailExpansion = (url: string, expanded: boolean): string => withPresentationKey(url, DETAIL_EXPAND_KEY, expanded);
 export const withPersonalSettings = (url: string, open: boolean): string => withPresentationKey(url, PERSONAL_SETTINGS_KEY, open);
-export const hasPersonalSettings = (url: string): boolean => stripDetailExpansion(url, [PERSONAL_SETTINGS_KEY]) !== url;
+/** Most addresses hold neither the key nor an escape that could spell it, and are not parsed. */
+export const hasPersonalSettings = (url: string): boolean => (url.includes(PERSONAL_SETTINGS_KEY) || url.includes('%'))
+  && stripDetailExpansion(url, [PERSONAL_SETTINGS_KEY]) !== url;

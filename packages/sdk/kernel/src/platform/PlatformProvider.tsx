@@ -270,7 +270,7 @@ export function PlatformProvider({ adapter, registry, location: firstLocation = 
     const paletteFocus = createPaletteFocus({ cancel: () => pageNavigation.cancel(), notify: () => pageNavigation.notify() });
     // Reopening the switcher must not cancel an arrival that is still resolving: it keeps its title focus.
     const switcherFocus = createPaletteFocus({ cancel: () => {}, notify: () => pageNavigation.notify() });
-    const pageNavigation = createPageNavigation(splitWindow(initialUrl, null, addressState !== undefined).url, () => paletteFocus.isBlocked() || switcherFocus.isBlocked(), href => addressState && addressStateReference(href) ? href : registry.canonicalHref(href));
+    const pageNavigation = createPageNavigation(splitWindow(initialUrl, addressState !== undefined).url, () => paletteFocus.isBlocked() || switcherFocus.isBlocked(), href => addressState && addressStateReference(href) ? href : registry.canonicalHref(href));
     return { pageNavigation, paletteFocus, switcherFocus };
   });
   // Server preferences (opt-in): one controller per adapter / user / revision, so an old generation can never apply to a new one.

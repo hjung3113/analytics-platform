@@ -13,8 +13,10 @@ type View = { first: First; side: Side | null; tab: string };
 type Entry = View & { owner: string | null; seenAs: Map<string, First>; fragment: string; numbered: boolean;
   /** A refused push numbered it, which the Kernel sees only when it arrives here again: until then a link from here records no way back. */
   unread?: boolean;
-  /** The settings window is open over what it shows; `pushed`: opening it made this entry, so closing goes back. */
+  /** The settings window is open over what it shows; `pushed`: opening it made this entry, and the person came to it straight from the one behind, so closing goes back. */
   window?: { pushed: boolean };
+  /** Opening the window made this entry, whether or not it is still open. */
+  opened?: boolean;
 };
 /** `watches`: any other address of its screen asks, not only another menu. */
 type Draft = { value: string; seq: number; watches: boolean };
@@ -228,11 +230,11 @@ export function tabHistoryModel({ start, person, homes, tabs, hides, old }: {
   function arrive(to: Entry): Outcome {
     if (isWindowMove(to)) {
       const { first, side, tab } = shown();
-      show(() => { cursor = stack.indexOf(to); Object.assign(to, { first, side, tab, owner: tabs ? who : null, unread: false }); }, false);
+      show(() => { cursor = stack.indexOf(to); Object.assign(to, { first, side, tab, owner: tabs ? who : null, seenAs: new Map(), unread: false }); }, false);
       return 'landed';
     }
-    // Back from a window whose screen the entry behind no longer shows would not close it.
-    if (to.window && stack.indexOf(to) === cursor + 1) to.window = { pushed: false };
+    // Reached another way, the entry behind may show anything by now.
+    if (to.window) to.window = { pushed: false };
     show(() => { cursor = stack.indexOf(to); to.unread = false; }, true);
     return 'landed';
   }
@@ -261,6 +263,8 @@ export function tabHistoryModel({ start, person, homes, tabs, hides, old }: {
     entry,
     size: () => stack.length,
     cursor: () => cursor,
+    /** A window is or was open at this entry. */
+    isWindowEntry: (index: number) => { const { window, opened } = entryAt(index); return window !== undefined || opened === true; },
     who: () => who,
     /** Whose writers still count: those of the person who is signed in, since they did. */
     session: () => session,
@@ -282,7 +286,7 @@ export function tabHistoryModel({ start, person, homes, tabs, hides, old }: {
       if (held || entry().window || !first.undo || !canUndo(first)) return 'refused';
       const { before } = first.undo;
       const behind = entryAt(cursor - 1);
-      const one = !tabs || (view(behind).first === before && view(behind).tab === tab && sameSide(view(behind).side, side));
+      const one = view(behind).first === before && view(behind).tab === tab && sameSide(view(behind).side, side);
       if (!one) return attempt({ owns: () => true, guarded: true, amends: true, next: () => ({ how: 'push', undo: before }) });
       if (failGo) { failGo = false; return 'threw'; }
       return pop(-1);
@@ -296,7 +300,7 @@ export function tabHistoryModel({ start, person, homes, tabs, hides, old }: {
       }
       if (!entry().numbered) stampCurrent();
       const { fragment } = entry(), { first, side, tab } = shown();
-      show(() => { stack.splice(++cursor, stack.length, { first, side, tab, owner: tabs ? who : null, seenAs: new Map(), fragment, numbered: true, window: { pushed: true } }); }, false);
+      show(() => { stack.splice(++cursor, stack.length, { first, side, tab, owner: tabs ? who : null, seenAs: new Map(), fragment, numbered: true, window: { pushed: true }, opened: true }); }, false);
       return 'landed';
     },
     closeWindow(): Outcome {

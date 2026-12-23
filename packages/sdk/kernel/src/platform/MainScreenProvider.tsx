@@ -20,7 +20,6 @@ import { useMainAddress, type MainTraversal } from './main-address';
 import { nextDerivation, type Derivation } from '../stable-derivation';
 import { readArrival, type MainCommitOptions, type OriginAddress } from './main-address-plan';
 import type { ScreenVisit } from './visit';
-import { splitWindow } from './window-stamp';
 
 /** The main screen: the browser URL, history, and the shell navigation that follows it. */
 export const MainScreenProvider = memo(function MainScreenProvider({ app, children }: { app: AppValue; children: ReactNode }) {
@@ -128,13 +127,10 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   }, [arrival, mainAddress]);
   useEffect(() => {
     if (!addressState || !route || route.viaAlias || contractError || mainAddress.get().arrival !== arrival) return;
-    // The browser's own spelling, which also holds the settings window's key.
-    const visible = addressState.readVisible();
-    if (visible === null || splitWindow(visible, null, true).url !== url) return;
-    const legacy = addressState.legacyHref(visible);
+    const legacy = addressState.legacyHref(url);
     if (legacy === undefined) return;
-    if (legacy === visible) mainAddress.dispatch({ kind: 'rewrite-legacy', arrival });
-    else commit(legacy, 'replace', { kind: 'materialize' });
+    if (legacy.isVisible) mainAddress.dispatch({ kind: 'rewrite-legacy', arrival });
+    else commit(legacy.href, 'replace', { kind: 'materialize' });
   }, [addressState, route, contractError, url, arrival, commit, mainAddress]);
 
   useLayoutEffect(() => () => mainAddress.forgetSelection(), [mainAddress, app.pub.session, app.pub.revision, registry, pathname, screen.global.scopeId]);
@@ -235,7 +231,7 @@ function deriveMainScreen(inputs: MainInputs, [address, leave, [pick, myMenuVisi
   const shareNotice = arrival.shareNotice;
   const arrivalNotice = shareNotice?.gen === gen ? shareNotice.value : null;
   const pendingAddress = retain('pendingAddress', pendingAddressFor(url), (a, b) => a?.id === b?.id && a?.path === b?.path);
-  const source: ScreenSource = { draftStore: draftStore(), pendingAddressState: pendingAddress !== null, arrivalNotice, origin, mintCarry, myMenuVisit, myMenuArrival: pick?.kind === 'arrival', mode: 'main', settingsOpen: address.window !== undefined, setSettingsOpen, paneId: null, paneLabel: null, visitKey: arrival.visitKey, readVisitKey, url, hidden, readAddress, readAccepted: readAddress, navigation: pageNavigation, commit, go, onScopeValid: rememberScope };
+  const source: ScreenSource = { draftStore: draftStore(), pendingAddressState: pendingAddress !== null, arrivalNotice, origin, mintCarry, myMenuVisit, myMenuArrival: pick?.kind === 'arrival', mode: 'main', settingsOpen: address.window === true, setSettingsOpen, paneId: null, paneLabel: null, visitKey: arrival.visitKey, readVisitKey, url, hidden, readAddress, readAccepted: readAddress, navigation: pageNavigation, commit, go, onScopeValid: rememberScope };
   const state = deriveScreenState(app, source, runtime, values, previous?.state, event, dispatch, committedEntry, chart, published, traversed);
   const { screen, sidebarSpace, resolveEntryLink, entry, entryKey, materializeDefault } = state;
   const { pathname, route, contractError, navigate, currentSpace } = screen;

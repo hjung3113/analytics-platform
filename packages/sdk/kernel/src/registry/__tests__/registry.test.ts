@@ -1407,3 +1407,16 @@ describe('required anyContext', () => {
     expect(() => build(entry(keys as readonly ContextKey[], context))).toThrow(/Menu "catalog".*anyContext/);
   });
 });
+
+describe('platform presentation keys (#4648)', () => {
+  const key = 'personal-settings';
+  it.each<[string, Partial<PlatformMenuEntry>, string[]]>([
+    ['pageKeys', { pageKeys: [key] }, []],
+    ['hiddenPageKeys', { hiddenPageKeys: [key] }, []],
+    ['navViews', { navViews: [{ id: 'v', label: { ko: 'v', en: 'v' }, page: { [key]: '1' } }] }, []],
+    ['a carry set', {}, [key]],
+  ])('refuses personal-settings in %s', (_, declared, pageKeys) => {
+    const carrySets = pageKeys.length > 0 ? [{ id: carrySetId('set'), pageKeys }] : [];
+    expect(() => createRegistry({ spaces, groups, menus: [menu('catalog', '/metrics', { primary: true, ...declared })], carrySets })).toThrow(/personal-settings.*reserved/);
+  });
+});

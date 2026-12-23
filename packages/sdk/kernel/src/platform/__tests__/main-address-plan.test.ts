@@ -248,7 +248,7 @@ it('retires only the replaced owner’s origins and skips its in-flight memo wri
   expect({
     old: memoAt(oldIndex), current: memoAt(newIndex), inFlight: memoAt(oldIndex + 2), segment: store.get().seg,
   }).toEqual({
-    old: { index: oldIndex, selectionUrl: next },
+    old: { index: oldIndex, selectionUrl: next, selectionBefore: { step: originPosition(seg, idx), url: start, hidden: [] } },
     current: { index: newIndex, record, url: next, owner: newOwner },
     inFlight: undefined,
     segment: seg,
