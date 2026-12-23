@@ -308,15 +308,16 @@ function useSavedViewController(
   [enabled, paneId, panelSlots, slots]);
   const saveBlocked = readSaveBlocks();
   const entryPath = screenOwned && route ? pathFor(route.menu, route.params) : null;
-  // The Scope's own check (validating → valid) starts a new generation on the same screen, so a started save outlives it.
+  // The Scope's own check (validating → valid) starts a new generation on the same screen, so a started save and the values a table or panel still waits for outlive it.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the inputs are triggers only: a new object whenever any of them changes
   const screen = useMemo(() => ({}), [store, session, revision, host.scope.scopeId, identity, enabled, support, paneId, entryPath]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the inputs are triggers only
   const gen = useMemo(() => ({}), [screen, host.scope.status]);
+  // Leaving the screen drops what waits. A refused check does not leave it: the page is away, the view stays open, and its values reach the page if a later check confirms the Scope (#4612).
   useEffect(() => () => {
     slots?.select(null);
     panelSlots?.select(null);
-  }, [slots, panelSlots, gen]);
+  }, [slots, panelSlots, screen]);
   // The entry of a screen is not a security read: a revalidation (new `gen`) keeps a selection that is still allowed, only a real arrival re-judges it against the address.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the inputs are triggers only
   const entryGen = useMemo(() => ({}), [identity, enabled, paneId, entryPath]);
