@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StrictMode } from 'react';
 import { groupId, spaceId, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, type ActionResponse, type ApiResponse, type RoundWorkspace, type RowReference } from '@ap/contracts';
@@ -1658,4 +1659,70 @@ it('hides posted citations and their openers while the attachment list is refuse
   host.queries.mockImplementation(host.query);
   await act(async () => host.refreshActivity());
   expect(await (await posted()).findByRole('button', { name: chip }, wait)).toBeEnabled();
+});
+
+describe('keyboard focus after a refusal closes the preview', () => {
+  // The fixture names every posted reference after the uploaded file.
+  const postedChip = /rows-0412\.csv.*3.*7/;
+  const openers = {
+    'activity entry': () => within(activityRegion()).getByRole('button', { name: seedPreview }),
+    'attachment row': () => within(screen.getByRole('region', { name: '첨부' })).getByRole('button', { name: seedPreview }),
+    'draft citation': () => within(activityRegion()).getByRole('button', { name: seedChip }),
+    'posted citation': () => within(activityRegion()).getByRole('button', { name: postedChip }),
+  };
+  const prepare = {
+    'activity entry': async () => {},
+    'attachment row': async () => {},
+    'draft citation': () => citeFile(SEED_NAME),
+    'posted citation': async () => {
+      await citeFile(SEED_NAME);
+      await pasteComment('Posted with cited rows');
+      fireEvent.click(within(activityRegion()).getByRole('button', { name: '댓글 남기기' }));
+      await waitFor(() => expect(within(activityRegion()).getByText('Posted with cited rows').closest('li')).not.toBeNull(), wait);
+    },
+  };
+  const names = ['activity entry', 'attachment row', 'draft citation', 'posted citation'] as const;
+  const drawer = () => activityRegion().closest<HTMLElement>('[role="dialog"]')!;
+  async function openFrom(name: typeof names[number]) {
+    await within(await attachmentRegion()).findByRole('button', { name: seedPreview }, wait);
+    await prepare[name]();
+    // A re-read after posting conceals the drawer, so take the opener once it can hold focus.
+    const opener = await waitFor(() => {
+      const control = openers[name]();
+      act(() => control.focus());
+      expect(control).toHaveFocus();
+      return control;
+    }, wait);
+    fireEvent.click(opener);
+    const dialog = await screen.findByRole('dialog', { name: /\.(log|csv)$/ }, wait);
+    await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement), wait);
+    return { opener, dialog };
+  }
+
+  it.each(names)('stays in the drawer when the %s that opened it is gone', async name => {
+    const user = userEvent.setup();
+    const host = mount('admin');
+    const { opener, dialog } = await openFrom(name);
+    host.queries.mockImplementation((request, signal) => attachmentRoute(request)
+      ? Promise.resolve(refusedLists.forbidden) : host.query(request, signal));
+    await act(async () => host.refreshActivity());
+    await waitFor(() => expect(dialog).not.toBeInTheDocument(), wait);
+    expect(opener).not.toBeInTheDocument();
+
+    await waitFor(() => expect(drawer()).toContainElement(document.activeElement as HTMLElement), wait);
+    await user.tab();
+    expect(drawer()).toContainElement(document.activeElement as HTMLElement);
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('button', { name: '상세 닫기' })).toBeNull(), wait);
+  });
+
+  it.each(names)('returns to the %s when it is closed by hand', async name => {
+    const user = userEvent.setup();
+    mount('admin');
+    const { opener, dialog } = await openFrom(name);
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(dialog).not.toBeInTheDocument(), wait);
+    await waitFor(() => expect(opener).toHaveFocus(), wait);
+    expect(screen.getByRole('button', { name: '상세 닫기' })).toBeVisible();
+  });
 });

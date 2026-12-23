@@ -852,3 +852,99 @@ describe('a refused file list', () => {
     else expect(blocked()).toBeEmptyDOMElement();
   });
 });
+
+describe('focus when the preview closes', () => {
+  const reference = { attachmentId: existing.id, sha256: 'a'.repeat(64), delimiter: null, sheet: null, rowFrom: 3, rowTo: 7 } as const;
+  type ListState = Pick<FileAttachmentsOptions, 'archivedAttachmentIds' | 'fileListRefused'> & { openers?: boolean; body?: boolean };
+
+  function mountSurface() {
+    function Surface({ openers = true, body = true, ...options }: ListState) {
+      const [draft, updateDraft] = useState<FileCitationDraft | null>({
+        citations: [{ reference, file: { id: existing.id, name: existing.fileName, sizeBytes: existing.sizeBytes } }], overLimit: false,
+      });
+      const files = useFileAttachments({
+        ...options, files: openers ? [existing] : [], canCite: true, draft, updateDraft,
+        linkFile: async () => ok, linkPending: false, fetchPreview: () => new Promise(() => {}),
+      });
+      return <main tabIndex={-1} aria-label="Page">
+        <button type="button">Elsewhere</button>
+        <div role="dialog" aria-label="Detail" tabIndex={-1}>
+          {body && <div role="region" aria-label="Detail body" tabIndex={0}>
+            <FileAttachmentRegion generation="fixture" files={openers ? [existing] : []} canAttach={false} canDelete={false}
+              onPreview={files.openFile} link={files.link} deleteFile={async () => ok} deletePending={false} deleteHint={hint} linkFailed={linkFailed} />
+            <div data-testid="posted">{openers && files.readChip({ ...reference, fileName: existing.fileName, deleted: false }, 0)}</div>
+            <div data-testid="draft">{files.composer(false)}</div>
+          </div>}
+        </div>
+        {files.dialog}
+      </main>;
+    }
+    const view = (options: ListState) => <StrictMode><I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({})}>
+      <Surface {...options} />
+    </PlatformProvider></I18nProvider></StrictMode>;
+    const { rerender } = render(view({}));
+    return (options: ListState) => rerender(view(options));
+  }
+  const chip = /existing\.csv.*3.*7/;
+  const openers = {
+    'attachment row': () => screen.getByRole('button', { name: 'existing.csv 미리보기' }),
+    'posted citation': () => within(screen.getByTestId('posted')).getByRole('button', { name: chip }),
+    'draft citation': () => within(screen.getByTestId('draft')).getByRole('button', { name: chip }),
+  };
+  const names = ['attachment row', 'posted citation', 'draft citation'] as const;
+  async function openFrom(name: typeof names[number]) {
+    const opener = openers[name]();
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = await screen.findByRole('dialog', { name: existing.fileName });
+    await waitFor(() => expect(dialog).toHaveFocus());
+    return { opener, dialog };
+  }
+  // Radix returns focus in a zero-delay timer after the content unmounts.
+  const settleFocus = () => act(async () => { await new Promise(resolve => { setTimeout(resolve, 0); }); });
+  const detailBody = () => screen.getByRole('region', { name: 'Detail body' });
+
+  it.each(names)('moves to the surface that held the %s when a refusal removes it', async name => {
+    const show = mountSurface();
+    const { opener } = await openFrom(name);
+    show({ fileListRefused: true, openers: false });
+    await settleFocus();
+    expect(opener).not.toBeInTheDocument();
+    expect(detailBody()).toHaveFocus();
+  });
+
+  it.each(names)('moves to the surface that held the %s when the open file is archived', async name => {
+    const show = mountSurface();
+    const { opener } = await openFrom(name);
+    show({ archivedAttachmentIds: new Set([existing.id]), openers: false });
+    await settleFocus();
+    expect(opener).not.toBeInTheDocument();
+    expect(detailBody()).toHaveFocus();
+  });
+
+  it('moves to the next surface out when the nearest one is gone too', async () => {
+    const show = mountSurface();
+    await openFrom('attachment row');
+    show({ fileListRefused: true, body: false });
+    await settleFocus();
+    expect(screen.getByRole('dialog', { name: 'Detail' })).toHaveFocus();
+  });
+
+  it.each(names)('returns to the %s while it is still there', async name => {
+    mountSurface();
+    const { opener, dialog } = await openFrom(name);
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await settleFocus();
+    expect(opener).toHaveFocus();
+  });
+
+  it('leaves focus on a control that took it as the preview closed', async () => {
+    const show = mountSurface();
+    await openFrom('attachment row');
+    show({ fileListRefused: true, openers: false });
+    const elsewhere = screen.getByRole('button', { name: 'Elsewhere' });
+    act(() => elsewhere.focus());
+    await settleFocus();
+    expect(elsewhere).toHaveFocus();
+  });
+});
