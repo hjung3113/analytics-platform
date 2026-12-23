@@ -13,6 +13,20 @@ export function orderTicks(view: [number, number], width: number) {
     ticks.push(n);
   return ticks;
 }
+const AXIS_TEXT_GAP = 12;
+/**
+ * The texts of one axis row that fit, from the left. Each is moved inside the plot; one that would come closer than 12px to the text before it
+ * is left out whole, never shortened (chart contract §16 글자 자리). Ticks and marker captions share it.
+ */
+export function placeAxisTexts<T extends { left: number; width: number }>(texts: readonly T[], width: number) {
+  let free = ORDER_GUTTER;
+  return [...texts].sort((a, b) => a.left - b.left).flatMap((item) => {
+    const left = Math.max(ORDER_GUTTER, Math.min(width - item.width, item.left));
+    if (left < free) return [];
+    free = left + item.width + AXIS_TEXT_GAP;
+    return [{ item, left }];
+  });
+}
 export function visibleOrderedItems(
   items: readonly OrderedTrackItem[],
   view: [number, number],

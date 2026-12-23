@@ -825,6 +825,29 @@ it.each([false, true])('keeps marker captions clear of the ticks and the density
   expect(Math.max(...captions) + 3).toBeLessThan(strip);
   expect(Math.min(...captions) - 10).toBeGreaterThan(Math.max(...ticks) + 3);
 });
+it.each([false, true])('leaves out a marker caption that would touch its neighbour and keeps it in the table, time labels %s (#4658)', (timeLabels) => {
+  mount({
+    markers: [
+      { kind: 'boundary', label: 'File C', order: 44 },
+      { kind: 'boundary', label: 'File B', order: 40 },
+      { kind: 'inversion', label: 'Clock reversal', order: 42 },
+      { kind: 'boundary', label: 'File D', order: 60 },
+    ],
+    formatTime: () => '12:00',
+  });
+  if (timeLabels) {
+    context.fillText.mockClear();
+    context.moveTo.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: '시간 라벨' }));
+  }
+  const drawn = context.fillText.mock.calls.map(call => String(call[0]));
+  expect(drawn).toEqual(expect.arrayContaining(['File B', '↶ Clock reversal', 'File D']));
+  expect(drawn).not.toContain('File C');
+  // Its line stays, and its name is read in the table.
+  expect(context.moveTo).toHaveBeenCalledWith(expect.closeTo(112 + 0.44 * 488), 0);
+  fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+  expect(within(screen.getByRole('table')).getByText('파일 경계 · File C · 44').closest('caption')).toBeVisible();
+});
 it('shows a neutral diamond with a one-pixel outline in the point legend', () => {
   mount();
   const legend = screen.getByText('점 이벤트').querySelector('svg');

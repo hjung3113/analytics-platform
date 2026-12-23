@@ -8,6 +8,7 @@ import {
   orderX,
   ORDER_GUTTER,
   ORDER_ROW_HEIGHT,
+  placeAxisTexts,
   visibleOrderedItems,
   visiblePartialGaps,
 } from './orderedIntervalGeometry';
@@ -312,16 +313,15 @@ export function OrderedIntervalPlot(props: PlotProps) {
     head.font = font;
     head.fillStyle = color('--text-secondary');
     if (axisLabel) head.fillText(axisLabel, 8, 13, ORDER_GUTTER - 16);
-    let previousEnd = ORDER_GUTTER;
-    for (const tick of orderTicks(view, plotWidth)) {
+    const ticks = orderTicks(view, plotWidth).map((tick) => {
       const text = formatTick(tick);
       const extra = formatTime?.(tick) ?? '';
       const w = Math.max(head.measureText(text).width, head.measureText(extra).width);
-      const left = Math.max(ORDER_GUTTER, Math.min(width - w, x(tick) - w / 2));
-      if (left < previousEnd) continue;
+      return { text, extra, left: x(tick) - w / 2, width: w };
+    });
+    for (const { item: { text, extra }, left } of placeAxisTexts(ticks, width)) {
       head.fillText(text, left, 13, plotWidth);
       if (extra) head.fillText(extra, left, 28, plotWidth);
-      previousEnd = left + w + 12;
     }
     const first = Math.max(0, Math.floor(top / ORDER_ROW_HEIGHT));
     const last = Math.min(lanes.length, Math.ceil((top + height) / ORDER_ROW_HEIGHT));
@@ -540,26 +540,24 @@ export function OrderedIntervalPlot(props: PlotProps) {
         ctx.stroke();
         ctx.setLineDash([]);
       }
-    // Marker captions stay in the axis, after all lines; no label plates over interval fills.
-    for (const marker of markers ?? [])
-      if (marker.order >= view[0] && marker.order <= view[1]) {
+    // Marker captions stay in the axis, after all lines; no label plates over interval fills. The table and the summary name every marker,
+    // also one whose caption has no room (#4658).
+    const captions = (markers ?? [])
+      .filter((marker) => marker.order >= view[0] && marker.order <= view[1])
+      .map((marker) => {
         const nearBoundary =
           marker.kind === 'inversion' &&
           markers?.some(
             (other) => other.kind === 'boundary' && Math.abs(x(other.order) - x(marker.order)) < 96,
           );
         const text = marker.kind === 'inversion' ? `↶ ${marker.label}` : marker.label;
-        head.fillStyle = color('--text-primary');
-        head.fillText(
-          text,
-          Math.max(
-            ORDER_GUTTER,
-            Math.min(width - head.measureText(text).width, x(marker.order) + 3),
-          ),
-          (nearBoundary ? CAPTION_BASELINES.upper : CAPTION_BASELINES.lower) + captionOffset,
-          plotWidth,
-        );
-      }
+        const row: keyof typeof CAPTION_BASELINES = nearBoundary ? 'upper' : 'lower';
+        return { text, row, left: x(marker.order) + 3, width: head.measureText(text).width };
+      });
+    head.fillStyle = color('--text-primary');
+    for (const row of ['upper', 'lower'] as const)
+      for (const { item, left } of placeAxisTexts(captions.filter((caption) => caption.row === row), width))
+        head.fillText(item.text, left, CAPTION_BASELINES[row] + captionOffset, plotWidth);
     if (brush) {
       paintRangeBand(ctx, color('chart-selection-outline'), x(brush[0]), x(brush[1]), height);
     }

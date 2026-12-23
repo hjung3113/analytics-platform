@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { intervalShape, orderTicks, orderX, visibleOrderedItems } from '../orderedIntervalGeometry';
+import { intervalShape, ORDER_GUTTER, orderTicks, placeAxisTexts, orderX, visibleOrderedItems } from '../orderedIntervalGeometry';
 import type { OrderedTrackItem } from '../orderedIntervalTypes';
 import { itemAt } from '../../itemAt';
 const items: OrderedTrackItem[] = [
@@ -27,6 +27,19 @@ it.each([
   [3900, 4450, 700, [3900, 4000, 4100, 4200, 4300, 4400]],
 ])('uses integer 1/2/5 ticks for %i–%i', (from, to, width, expected) => {
   expect(orderTicks([from as number, to as number], width as number)).toEqual(expected);
+});
+it('writes axis texts from the left and leaves out the ones that would touch the one before (#4658)', () => {
+  const text = (id: string, left: number, width: number) => ({ id, left, width });
+  const ids = (texts: ReturnType<typeof text>[], width: number) => placeAxisTexts(texts, width).map(({ item, left }) => [item.id, left]);
+  // Room for all: each stays where it was asked for, in the order of the axis.
+  expect(ids([text('c', 400, 60), text('a', 120, 60), text('b', 200, 60)], 600)).toEqual([['a', 120], ['b', 200], ['c', 400]]);
+  // 12px stay free between two texts; one pixel less drops the later one, and the next is measured against the one that stayed.
+  expect(ids([text('a', 120, 60), text('b', 191, 60), text('c', 192, 60)], 600)).toEqual([['a', 120], ['c', 192]]);
+  // The right edge moves a text to the left first, and only then is it compared.
+  expect(ids([text('a', 158, 56), text('b', 201, 57)], 240)).toEqual([['a', 158]]);
+  expect(ids([text('a', 590, 57)], 600)).toEqual([['a', 543]]);
+  // A text wider than the plot starts at the gutter and takes the row.
+  expect(ids([text('a', 300, 900), text('b', 500, 30)], 600)).toEqual([['a', ORDER_GUTTER]]);
 });
 it('distinguishes open ends and skips ordinary outlines below four pixels', () => {
   expect(intervalShape(itemAt(items, 2), [0, 10], 100)).toMatchObject({
