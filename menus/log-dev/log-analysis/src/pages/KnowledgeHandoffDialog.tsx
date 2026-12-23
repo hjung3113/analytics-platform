@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { OutcomeView } from '@ap/components';
 import { isAnswered, type ActionResult, type ApiResponse } from '@ap/contracts';
 import { formatListTime, useI18n, useMenuAction, useMessages, useUnsavedGuard } from '@ap/kernel';
@@ -112,14 +112,21 @@ export function KnowledgeHandoffDialog({ investigation, lineDraft, detailRefresh
   const alertRef = useRef<HTMLParagraphElement>(null);
   const conflictRef = useRef<HTMLDivElement>(null);
   const draftListRef = useRef<HTMLElement>(null);
-  // React runs this cleanup before it removes the callout, while the callout still holds focus. An effect would run after the removal, with focus already on the body.
+  const leftFocusedCallout = useRef<HTMLDivElement>(null);
+  // React runs this cleanup before it removes the callout, while the callout still holds focus. StrictMode also replays it with the callout in the page, so it only notes the focus.
   const conflictCallout = useCallback((callout: HTMLDivElement) => {
     conflictRef.current = callout;
     return () => {
       conflictRef.current = null;
-      if (callout.contains(document.activeElement)) draftListRef.current?.focus();
+      leftFocusedCallout.current = callout.contains(document.activeElement) ? callout : null;
     };
   }, []);
+  // Runs in the commit that removed the callout, before the dialog's focus trap can take the lost focus.
+  useLayoutEffect(() => {
+    const callout = leftFocusedCallout.current;
+    leftFocusedCallout.current = null;
+    if (callout && !callout.isConnected) draftListRef.current?.focus();
+  });
   const [conflicts, setConflicts] = useState(NO_CONFLICTS);
   const draftAnswer = drafts.cancelled ? null : drafts.response;
   const [seenDraftAnswer, setSeenDraftAnswer] = useState(draftAnswer);

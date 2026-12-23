@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useState } from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ScrollText } from 'lucide-react';
 import { groupId, menuPermission, spaceId, type ApiResponse, type PlatformAdapter, type Session } from '@ap/contracts';
@@ -2695,6 +2695,27 @@ describe('knowledge draft handoff (#1474c, confirmed A)', () => {
       await waitFor(() => expect(listRequests()).toBe(2));
       expect(document.activeElement).toBe(alertOf(dialog));
       const focused = await focusedDuring(() => held.release(answer));
+      expect(within(dialog).queryByText(conflictTitle)).toBeNull();
+      expect(document.activeElement).toBe(draftList(dialog));
+      expect(focused).toEqual([draftList(dialog)]);
+    });
+    it('keeps a new conflict focused in StrictMode, then moves focus to the draft list on a good answer', async () => {
+      // The app host mounts in StrictMode, which replays ref cleanups while the element stays in the page.
+      configure({ reactStrictMode: true });
+      onTestFinished(() => configure({ reactStrictMode: false }));
+      const held = heldList();
+      let reply: () => ApiResponse<unknown> | Promise<ApiResponse<unknown>> = () => ok({ rows: [draftRow] });
+      const normalRead = read.getMockImplementation()!;
+      read.mockImplementation(async (request, signal) => request.endpoint === 'logExplorer.handoffDrafts' ? reply() : normalRead(request, signal));
+      const dialog = await conflicted();
+      await act(async () => { await new Promise(resolve => setTimeout(resolve)); });
+      expect(document.activeElement).toBe(alertOf(dialog));
+      reply = () => held.reply;
+      const before = listRequests();
+      reload(dialog);
+      await waitFor(() => expect(listRequests()).toBeGreaterThan(before));
+      expect(document.activeElement).toBe(alertOf(dialog));
+      const focused = await focusedDuring(() => held.release(ok({ rows: [{ ...draftRow, version: '8' }] })));
       expect(within(dialog).queryByText(conflictTitle)).toBeNull();
       expect(document.activeElement).toBe(draftList(dialog));
       expect(focused).toEqual([draftList(dialog)]);
