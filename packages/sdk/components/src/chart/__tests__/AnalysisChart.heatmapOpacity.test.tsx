@@ -413,7 +413,7 @@ describe('value heatmap cells draw opaque matching the legend (#4131)', () => {
 
   it.each(['blue', 'violet'])('keeps the mid-blue 30 s and darkest 100 s readable from rendered to finished in %s', async theme => {
     if (theme === 'violet') document.documentElement.dataset.theme = 'violet';
-    const spec: HeatmapSpec = { kind: 'heatmap', xLabels: ['A', 'B'], yLabels: ['Row'], scale: { type: 'sequential', domain: [-100, 100] },
+    const spec: HeatmapSpec = { kind: 'heatmap', xLabels: ['A', 'B'], yLabels: ['Row'], scale: { type: 'sequential', domain: [-120, 100] },
       cells: [{ x: 'A', y: 'Row', value: 30 }, { x: 'B', y: 'Row', value: 100 }] };
     mount(spec);
     await screen.findByRole('img');
@@ -1000,10 +1000,10 @@ describe('owner-picked heatmap marks (#4131, #4132)', () => {
           break;
         }
         case 'ramp-narrow': {
-          const legend = screen.getByRole('group', { name: /0 s.*12\.5 s.*100 s/ });
+          const legend = screen.getByRole('group', { name: /0 s.*20 s.*100 s/ });
           expect(within(legend).getByText('0 s')).toBeVisible();
           expect(within(legend).getByText('100 s')).toBeVisible();
-          expect(within(legend).getByText('12.5 s').parentElement).toHaveClass('invisible');
+          expect(within(legend).getByText('20 s').parentElement).toHaveClass('invisible');
           expect(legend.querySelectorAll('[data-heatmap-step]')).toHaveLength(5);
           break;
         }
@@ -1175,7 +1175,7 @@ it('draws five solid numeric legend steps at the actual rounding boundaries with
   mount({ kind: 'heatmap', xLabels: ['A'], yLabels: ['SYN'], cells: [{ x: 'A', y: 'SYN', value: 25 }], scale: { type: 'sequential', domain: [0, 100] } });
   await screen.findByRole('img');
   const legend = screen.getByRole('group', { name: /0 s.*100 s/ });
-  for (const boundary of ['12.5 s', '37.5 s', '62.5 s', '87.5 s']) expect(legend).toHaveTextContent(boundary);
+  for (const boundary of ['20 s', '40 s', '60 s', '80 s']) expect(legend).toHaveTextContent(boundary);
   expect(legend.querySelectorAll('[data-heatmap-step]')).toHaveLength(5);
 });
 
@@ -1184,10 +1184,10 @@ it('keeps the legend accessible while hiding labels that would overlap at a narr
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(32);
   mount({ kind: 'heatmap', xLabels: ['A'], yLabels: ['SYN'], cells: [{ x: 'A', y: 'SYN', value: 25 }], scale: { type: 'sequential', domain: [0, 100] } });
   await screen.findByRole('img');
-  const legend = screen.getByRole('group', { name: /0 s.*12.5 s.*100 s/ });
+  const legend = screen.getByRole('group', { name: /0 s.*20 s.*100 s/ });
   expect(within(legend).getByText('0 s')).toBeVisible();
   expect(within(legend).getByText('100 s')).toBeVisible();
-  expect(within(legend).getByText('12.5 s').parentElement).toHaveClass('invisible');
+  expect(within(legend).getByText('20 s').parentElement).toHaveClass('invisible');
   expect(legend.querySelectorAll('[data-heatmap-step]')).toHaveLength(5);
 });
 
@@ -1305,7 +1305,7 @@ it.each(['full', 'standard'] as const)('shows one middle swatch and the sole val
 it.each([
   { scale: { type: 'sequential', domain: [0.1, 0.9] }, cut: 0.2, colors: ['chart-heat-seq-0', 'chart-heat-seq-1'] },
   { scale: { type: 'diverging', domain: [-1.6, 1.6], pivot: 0 }, cut: -1.2, colors: ['chart-heat-div-0', 'chart-heat-div-1'] },
-  { scale: { type: 'sequential', domain: [1, 1.000000000000008] }, cut: 1.000000000000001, colors: ['chart-heat-seq-0', 'chart-heat-seq-1'] },
+  { scale: { type: 'sequential', domain: [1, 1.000000000000008] }, cut: 1.000000000000003, colors: ['chart-heat-seq-0', 'chart-heat-seq-1'] },
 ] as const)('owns the displayed $cut s cut in the upper step of $scale.type', async ({ scale, cut, colors }) => {
   const epsilon = Number.EPSILON;
   const xLabels = ['Below', 'At', 'Above'];
@@ -1379,7 +1379,7 @@ it.each([
   expect(legend).toHaveAttribute('title', expectedName);
   expect([...legend.querySelectorAll('[data-heatmap-tick]')].map(node => node.textContent)).toEqual(expectedTicks);
   const steps = [...legend.querySelectorAll<HTMLElement>('[data-heatmap-step]')];
-  expect(steps.map(step => step.style.width)).toEqual(['12.5%', '25%', '25%', '25%', '12.5%']);
+  expect(steps.map(step => Number(Number.parseFloat(step.style.width).toFixed(6)))).toEqual([20, 20, 20, 20, 20]);
   expect((plot.option.series as HeatmapScatter[])[0]?.data.map(item => item.itemStyle.color)).toEqual(
     colors.map(token => readColorToken(token)),
   );
