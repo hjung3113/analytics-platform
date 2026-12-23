@@ -586,40 +586,94 @@ it('opens the list when Command is pressed and released while Space is held (#46
 });
 
 /** No stored fold choice: the bar starts folded from the period in the address, and a rejected Scope check unfolds it. */
-const undecidedBar = async () => {
+const undecidedBar = async (options: { otherMenu?: boolean } = {}) => {
   let rejectCheck!: (error: Error) => void;
-  mountHwTime(<DelayedWorkspacePage delayMs={WORKSPACE_DELAY_MS} />, { tools: true, storedFold: false, scopeCheck: new Promise<void>((_, reject) => { rejectCheck = reject; }) });
+  const { withdrawHistory } = mountHwTime(<DelayedWorkspacePage delayMs={WORKSPACE_DELAY_MS} />, { ...options, tools: true, storedFold: false, scopeCheck: new Promise<void>((_, reject) => { rejectCheck = reject; }) });
   await advance(0);
-  return async () => { rejectCheck(new Error('down')); await advance(1); };
+  return { reject: async () => { rejectCheck(new Error('down')); await advance(1); }, withdrawHistory };
 };
 const unfolded = () => screen.queryByRole('button', { name: '조회 조건 접기' });
 
-it('unfolds by itself only after a press on a folded action has sent its click (#4611)', async () => {
-  const reject = await undecidedBar();
-  await act(async () => { fireEvent.keyDown(screen.getByRole('button', { name: '조회 조건 동작' }), { key: 'ArrowDown' }); });
-  const item = screen.getByRole('menuitem', { name: '최근 조건' });
-  pointerDown(item);
+const FOLD_REASON = 'Scope를 선택하고 권한 확인을 완료하세요.';
+const actionsButton = () => screen.getByRole('button', { name: '조회 조건 동작' });
+const openActions = async () => {
+  await act(async () => { fireEvent.keyDown(actionsButton(), { key: 'ArrowDown' }); });
+  return screen.getByRole('menuitem', { name: '최근 조건' });
+};
+const unfoldByHand = () => { fireEvent.click(screen.getByRole('button', { name: '조회 조건 펼치기' })); };
+
+it.each([
+  { input: 'mouse', press: pointerDown, release: (item: Element) => { fireEvent(item, new MouseEvent('pointerup', { bubbles: true, button: 0 })); fireEvent.click(item); } },
+  { input: 'Space', press: (item: Element) => { fireEvent.keyDown(item, { key: ' ' }); }, release: () => { fireEvent.keyUp(document.activeElement ?? document.body, { key: ' ' }); } },
+])('stays folded under a tool opened from the folded menu by $input, and returns focus to the menu button (#4611)', async ({ press, release }) => {
+  const { reject } = await undecidedBar();
+  const opener = actionsButton();
+  const item = await openActions();
+  press(item);
   await reject();
-  expect(item).toBeInTheDocument();
-  expect(unfolded()).toBeNull();
-  expect(screen.getByText('Scope를 선택하고 권한 확인을 완료하세요.')).toBeInTheDocument();
-  fireEvent(item, new MouseEvent('pointerup', { bubbles: true, button: 0 }));
-  fireEvent.click(item);
-  // The menu closes with an animation in a browser, so the press ends before its tool opens. `blur` ends it here without running the menu's timer.
-  fireEvent.blur(window);
-  expect(unfolded()).toBeNull();
+  release(item);
   await advance(1);
   const history = screen.getByRole('dialog', { name: '최근 조건' });
   expect(history).toBeVisible();
-  expect(unfolded()).toBeNull();
   fireEvent.keyDown(history, { key: 'Escape' });
   await advance(1);
   expect(history).not.toBeInTheDocument();
+  expect(actionsButton()).toBe(opener);
+  expect(opener).toHaveFocus();
+  expect(unfolded()).toBeNull();
+  expect(screen.getByText(FOLD_REASON)).toBeVisible();
+  unfoldByHand();
+  expect(unfolded()).not.toBeNull();
+});
+
+it('keeps the open folded menu when the Scope check is rejected, and stores no fold (#4611)', async () => {
+  const { reject } = await undecidedBar();
+  const item = await openActions();
+  await reject();
+  await advance(WORKSPACE_DELAY_MS);
+  expect(screen.getByRole('menuitem', { name: '최근 조건' })).toBe(item);
+  expect(screen.getByRole('menuitem', { name: '뷰 선택' })).toBeVisible();
+  expect(unfolded()).toBeNull();
+  expect(localStorage.getItem('platform:query-bar-collapsed:v1:u1:hw-time')).toBeNull();
+});
+
+it('leaves the bar usable when the history store is withdrawn while the history is open (#4611)', async () => {
+  const { reject, withdrawHistory } = await undecidedBar();
+  fireEvent.click(await openActions());
+  await advance(1);
+  expect(screen.getByRole('dialog', { name: '최근 조건' })).toBeVisible();
+  await reject();
+  withdrawHistory();
+  await advance(1);
+  expect(screen.queryByRole('dialog', { name: '최근 조건' })).toBeNull();
+  unfoldByHand();
+  expect(unfolded()).not.toBeNull();
+  fireEvent.click(unfolded()!);
+  expect(unfolded()).toBeNull();
+});
+
+it('unfolds by itself when the Scope check is rejected and nothing was opened (#4611)', async () => {
+  const { reject } = await undecidedBar();
+  expect(unfolded()).toBeNull();
+  await reject();
+  expect(unfolded()).not.toBeNull();
+});
+
+it('lets a new menu make its own fold decision after the folded menu was opened (#4611)', async () => {
+  const { reject } = await undecidedBar({ otherMenu: true });
+  await openActions();
+  await act(async () => {
+    window.history.pushState(null, '', window.location.href.replace('/hw-time?', '/other?'));
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+  await advance(1);
+  expect(unfolded()).toBeNull();
+  await reject();
   expect(unfolded()).not.toBeNull();
 });
 
 it('unfolds at once for the person, also while its own unfolding waits (#4611)', async () => {
-  const reject = await undecidedBar();
+  const { reject } = await undecidedBar();
   pressDown(document.body, 1);
   await reject();
   expect(unfolded()).toBeNull();

@@ -96,8 +96,6 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const overflow = useRef<HTMLButtonElement>(null);
   const nextTool = useRef<QueryBarTool | null>(null);
   const [tool, setTool] = useState<QueryBarTool | null>(null);
-  const [toolOpening, setToolOpening] = useState(false);
-  const pickTool = (picked: QueryBarTool) => { nextTool.current = picked; setToolOpening(true); };
   const [viewAvailable, setViewAvailable] = useState(false);
   const closeTool = useCallback(() => setTool(null), []);
   const focusOnOpen = useRef<'first' | 'period' | null>(null);
@@ -127,7 +125,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const interactedOutside = useRef(false);
   const pinTrigger = useRef<HTMLButtonElement>(null);
   const actionsRow = useRef<HTMLDivElement>(null);
-  // Whose choice the fold is: the person's acts at once. The bar's own waits for a press to end, and does not take away a tool opened from the folded menu.
+  // Whose choice the fold is: the person's acts at once, the bar's own waits for a press to end.
   const [chosen, setChosen] = useState(false);
   const setChoice = (open: boolean) => { setChosen(true); collapsePreference.choose(!open); };
   const decide = (open: boolean) => { setChosen(false); collapsePreference.choose(!open); };
@@ -140,7 +138,9 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   // Until the decision is taken an address with an applied period is drawn collapsed already, so the common deep link has no open-then-fold flash.
   const wanted = choice ?? !(global.from !== null && global.to !== null);
   const settledFold = useAfterPress(wanted, choice === null || isApplying);
-  const expanded = chosen ? wanted : settledFold && (pinned || (tool === null && !toolOpening));
+  const expanded = chosen ? wanted : settledFold;
+  // Opening the folded bar's menu seals the fold, as an edit seals it open: the bar does not unfold by itself under the menu or the tool it opens.
+  const sealFold = (menuOpen: boolean) => { if (menuOpen && !expanded) setChoice(false); };
   if (workspace !== previousWorkspace) {
     setPreviousWorkspace(workspace);
     // Keep an editor in use inline without adding a layer above its child overlays or folding its tools.
@@ -400,7 +400,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     {(!workspace || !expanded && builtInHistory) && stableHistory.present && <span ref={stableHistory.adopt} className={workspace ? 'hidden' : 'contents'} />}
     {(!workspace || !expanded && builtInView) && stableView.present && <span ref={stableView.adopt} className={workspace ? 'hidden' : 'contents'} />}
     {editing && (!workspace || !expanded) && applyAction}
-    <ShareControl overflowRef={overflow} align="end" renderOverflow={({ label: shareLabel, description: shareDescription, busy, issuing, copy, addressItem }) => <DropdownMenu modal={false}>
+    <ShareControl overflowRef={overflow} align="end" renderOverflow={({ label: shareLabel, description: shareDescription, busy, issuing, copy, addressItem }) => <DropdownMenu modal={false} onOpenChange={sealFold}>
       <TooltipProvider delayDuration={200}><Tooltip><TooltipTrigger asChild>
         <DropdownMenuTrigger asChild><Button ref={overflow} type="button" variant="ghost" size="icon-sm" aria-label={m('queryActionsLabel')} title={m('queryActionsLabel')} aria-busy={issuing || undefined}><ShareIssuingIcon><MoreHorizontal className="size-4" aria-hidden /></ShareIssuingIcon></Button></DropdownMenuTrigger>
       </TooltipTrigger><TooltipContent>{m('queryActionsLabel')}</TooltipContent></Tooltip></TooltipProvider>
@@ -408,13 +408,12 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
         if (nextTool.current === null) return;
         event.preventDefault();
         setTool(nextTool.current);
-        setToolOpening(false);
         nextTool.current = null;
       }}>
         <DropdownMenuItem disabled={pendingDefault} onSelect={revertDraft}>{m('queryRevertDraft')}</DropdownMenuItem>
         <DropdownMenuItem disabled={pendingDefault} onSelect={resetDraft}>{t('resetContext')}</DropdownMenuItem>
-        {overflowTools && builtInHistory && queryHistoryStore && <DropdownMenuItem disabled={pendingDefault} onSelect={() => pickTool('history')}>{m('historyButton')}</DropdownMenuItem>}
-        {overflowTools && builtInView && viewAvailable && <DropdownMenuItem disabled={pendingDefault} onSelect={() => pickTool('view')}>{m('queryViewSelect')}</DropdownMenuItem>}
+        {overflowTools && builtInHistory && queryHistoryStore && <DropdownMenuItem disabled={pendingDefault} onSelect={() => { nextTool.current = 'history'; }}>{m('historyButton')}</DropdownMenuItem>}
+        {overflowTools && builtInView && viewAvailable && <DropdownMenuItem disabled={pendingDefault} onSelect={() => { nextTool.current = 'view'; }}>{m('queryViewSelect')}</DropdownMenuItem>}
         <DropdownMenuItem disabled={busy} aria-description={shareDescription} onSelect={copy}>{shareLabel}</DropdownMenuItem>
         {addressItem}
       </DropdownMenuContent>
