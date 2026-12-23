@@ -571,6 +571,74 @@ describe('history that moves under a write (#4523)', () => {
   });
 });
 
+describe('what counts as a move under a write (#4523)', () => {
+  const reported = vi.fn();
+  const adapter = testAdapter({ session: () => session, reportClientError: reported });
+  const unavailable = async () => ({ ok: false, reason: 'unavailable' }) as const;
+  const filled = createRegistry({
+    spaces: registry.spaces, groups: registry.groups,
+    menus: registry.menus.map(menu => (menu.id === 'first' ? { ...menu, context: { ...noContext, time: 'apply' as const }, defaultPeriodHours: 1 } : menu)),
+  });
+  const tree = (host: Host) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry} mainTabs {...host}><Frame /></PlatformProvider></I18nProvider>;
+  beforeEach(() => { reported.mockClear(); });
+
+  it.each<[string, Host]>([
+    ['spelled the address anew', { addressMode: 'state', addressStates: { put: unavailable, open: unavailable } }],
+    ['filled in the default period', { registry: filled }],
+  ])('follows a link though what its host committed %s', (_name, host) => {
+    window.history.replaceState(null, '', '/mars/first?q=one');
+    const view = render(tree({}));
+    const before = here();
+    let moved: boolean | undefined, between = '';
+    act(() => { moved = left().navigate('/mars/second', { run: () => { flushSync(() => view.rerender(tree(host))); between = here(); return true; } }); });
+    expect(between).not.toBe(before);
+    expect([moved, left().route?.menu.id, reported.mock.calls]).toEqual([true, 'second', []]);
+  });
+
+  it('follows a link though the browser dropped the move of its host', () => {
+    window.history.replaceState(null, '', '/mars/first?v=1');
+    render(tree({}));
+    let moved: boolean | undefined;
+    act(() => { moved = left().navigate('/mars/second', { run: () => {
+      vi.spyOn(window.history, 'pushState').mockImplementationOnce(() => {});
+      left().navigate('/mars/third');
+      return true;
+    } }); });
+    expect([moved, here(), reported.mock.calls]).toEqual([true, '/mars/second', []]);
+  });
+
+  it.each([['left', true], ['left', false], ['right', true], ['right', false]] as const)('keeps the focus that a move from the check of a write asked for (%s, the check answers %s)', (at, answer) => {
+    open('/mars/first?v=1', third, { adapter });
+    const go = () => shown[at]!.platform;
+    let moved: boolean | undefined;
+    act(() => { moved = go().navigate('/mars/hiding', { run: () => { flushSync(() => { go().navigate('/mars/second', { focus: 'page' }); }); return answer; } }); });
+    expect([moved, go().route?.menu.id, go().pageNavigation.consume('/mars/second')]).toEqual([false, 'second', 'page']);
+    expect(reported.mock.calls.map(([error]) => (error as { name: string }).name)).toEqual(['NavMovedUnderWrite']);
+  });
+
+  it('refuses a link when its host arrives at another entry', () => {
+    window.history.replaceState(null, '', '/mars/first?v=1');
+    render(tree({}));
+    let moved: boolean | undefined;
+    act(() => { moved = left().navigate('/mars/second', { run: () => {
+      window.history.replaceState(null, '', '/mars/third?v=1');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      return true;
+    } }); });
+    expect([moved, left().route?.menu.id, reported.mock.calls.length]).toEqual([false, 'third', 1]);
+  });
+
+  it.each([
+    ['left', 'link'], ['left', 'page'], ['right', 'link'], ['right', 'page'],
+  ] as const)('drops the focus request that was waiting when the check of a write says no (%s %s)', (at, write) => {
+    open('/mars/first?v=1', third, { adapter });
+    const go = () => shown[at]!.platform;
+    act(() => { go().navigate('/mars/second', { focus: 'page' }); });
+    act(() => { if (write === 'link') go().navigate('/mars/hiding', { run: () => false }); else go().setPage({ q: 'x' }, { canWrite: () => false }); });
+    expect([go().route?.menu.id, go().pageNavigation.consume('/mars/second'), reported.mock.calls]).toEqual(['second', null, []]);
+  });
+});
+
 it('takes no selection back in the tab that the discard of its own question brought forward (#4523)', async () => {
   guardOptions = { leaves: 'address', onDiscard: () => { flushSync(() => shown.left!.setDraft('')); tabs.activate('b', '/mars/second'); } };
   open('/mars/selecting?v=1');

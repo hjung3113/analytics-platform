@@ -80,7 +80,10 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   if (initial.idx !== null) memos.holdStamp(initial.seg, initial.idx, initial.stamp);
   let environment: AddressEnvironment | undefined;
   let traversal: Traversal = { kind: 'idle' };
-  /** Accepted writes and arrivals. A host callback that raises it moved history under the write that waits for it (#4523). */
+  /**
+   * How often another entry came to be shown (#4523). A write that waits for a callback is overtaken when this changed. An address that is
+   * spelled anew or gets its defaults still shows the same entry, and so does a write that the browser dropped.
+   */
   let moves = 0;
   let reporter: ((error: unknown) => string) | undefined;
   const earlyRefusals: Error[] = [];
@@ -135,7 +138,6 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   }
 
   function accept(plan: Acceptance, env: AddressEnvironment, { scroll = false } = {}) {
-    moves++;
     if (plan.move.kind === 'traversal') {
       requestFocus(env.pageNavigation, plan.move.focus);
       publishVia('history', env);
@@ -220,10 +222,10 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     // The host runs only after a confirmed leave, and can cancel the write (#2061). One that moved history has overtaken it: what was
     // asked for no longer holds, so the write is refused and named rather than fitted to the new entry.
     const before = moves;
-    if (!env.admitsPick(options.myMenuPick) || (options.run && !options.run({ ...change, from: location.read() ?? '' }))) {
-      return refused(true);
-    }
+    const agreed = env.admitsPick(options.myMenuPick) && (!options.run || options.run({ ...change, from: location.read() ?? '' }));
+    // Asked first, whatever the host answered: a focus request that waits now belongs to its move.
     if (moves !== before) return refused(false, 'NavMovedUnderWrite');
+    if (!agreed) return refused(true);
     // It can also commit another session, Registry or address mode, so what the write means and whether it is allowed are asked again.
     const now = environment ?? env;
     const next = sideOnly ? asks() : raw;
@@ -280,8 +282,13 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
           requestFocus(pageNavigation, plan.focus);
         }
         applyMemos(plan.memos, env.originProofs);
-        for (const call of plan.calls) executeHistory(location, call);
-        const written = { url: location.read(), state: location.readState?.() };
+        const read = () => ({ url: location.read(), state: location.readState?.() });
+        let left = read();
+        // The last call is the write; one before it only numbers the entry that is left.
+        for (const call of plan.calls) { left = read(); executeHistory(location, call); }
+        const written = read();
+        const respelled = plan.focus?.kind === 'materialize' || plan.focus?.kind === 'redirect';
+        if (!respelled && JSON.stringify(left) !== JSON.stringify(written)) moves++;
         accept(plan.nextEntry(written, {
           ...env, currentGeneration: startedBy === env.originProofs && startedBy.isCurrentGeneration(), generation: Symbol(),
         }), env, { scroll: plan.scroll });
@@ -305,6 +312,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         const record = idx === null || step === undefined ? undefined : memos.origin(step, { url: arrived.url, owner: env.originProofs });
         const arrival = planPopArrival(from, { idx, seg, stamp }, arrived, record, { ...env, generation: Symbol() });
         holdStamp(shown);
+        moves++;
         accept(arrival, env);
         return false;
       }

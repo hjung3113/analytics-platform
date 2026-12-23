@@ -91,7 +91,7 @@ export function tabHistoryModel({ start, person, homes, tabs, hides, old }: {
   const sameFirst = (a: Content, b: Content) => sameContent(byKey(a), byKey(b));
   /** Whether the address-watching input of a first screen sees two addresses. */
   const visible = ({ menu, pairs }: Content) => JSON.stringify([menu, hides && menu === 'hiding' ? pairs.filter(([key]) => key !== 't') : pairs]);
-  const addressOf = (first: First) => JSON.stringify([visible(first), first.settled]);
+  const addressOf = (first: First) => JSON.stringify([visible(first), first.menu !== 'timed' || first.settled]);
   const canUndo = (first: First) => first.undo?.epoch === epoch;
 
   function blockers(to: View): At[] {

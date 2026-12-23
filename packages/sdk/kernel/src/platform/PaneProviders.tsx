@@ -159,8 +159,10 @@ function PaneScreenBody({ paneId, paneLabel, screen, write, readLive, onLeave, c
       return false;
     }
     const { run, onWritten, kind, focus, amends } = options;
+    // Before the write asks its host, so a request made by a move of that host stays.
+    if (kind !== 'materialize') navigation.cancel();
     const q = next.indexOf('?');
-    const written = write({ menuId, params, query: q === -1 ? '' : next.slice(q) }, how, {
+    return write({ menuId, params, query: q === -1 ? '' : next.slice(q) }, how, {
       kind: kind === 'scope-change' ? kind : undefined, amends, run: run && (() => run({ from: current.accepted, to: next })), onWritten,
       admit: () => {
         if (kind === 'materialize') navigation.materialize(next);
@@ -168,8 +170,6 @@ function PaneScreenBody({ paneId, paneLabel, screen, write, readLive, onLeave, c
         current.url = next;
       },
     });
-    if (!written && kind !== 'materialize') navigation.cancel();
-    return written;
   }, [navigation, readAddress, menuId, params, write]);
   const { matchRoute } = registry;
   // Refusals raised before the reporter is wired (a child's first layout effect runs before this provider's) wait here and are delivered once.
@@ -196,13 +196,12 @@ function PaneScreenBody({ paneId, paneLabel, screen, write, readLive, onLeave, c
       const query = withPagePreset(q === -1 ? '' : href.slice(q), matched.aliasPage);
       const next = { menuId: matched.menu.id, params: matched.params, query };
       const proposalUrl = paneHref(registry, next);
+      navigation.cancel();
       // The parent owns pathname changes. Only proposals for the rendered pathname compose.
-      const written = write(next, how, { run: options?.run, onWritten: options?.onWritten, admit: () => {
+      return write(next, how, { run: options?.run, onWritten: options?.onWritten, admit: () => {
         if (proposalUrl.split('?')[0] === renderedPath) current.url = proposalUrl;
         navigation.advance(path + query, options?.focus);
       } });
-      if (!written) navigation.cancel();
-      return written;
     }
     latest.current(href);
     return true;
