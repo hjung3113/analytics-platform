@@ -443,7 +443,8 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
   const pinned = state === 'pinned';
   const pinLabel = m(pinned ? 'unpin' : 'pin');
   const compact = useCompactPageDensity();
-  const pin = useRef<HTMLButtonElement>(null);
+  const localPin = useRef<HTMLButtonElement>(null);
+  const pin = extension?.linePin ?? localPin;
   const focusPin = useRef(false);
   const { host: localHost, adopt } = useMovableHost({ enabled: !extension, restoreFocus: shown });
   const [localEvents] = useState(() => new WeakSet<Event>());
@@ -475,18 +476,20 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
           {pinned ? <PinOff className="size-4" aria-hidden /> : <Pin className="size-4" aria-hidden />}
         </Button>
       </FocusTooltip>
-      {state === 'retained' && <Button type="button" variant="ghost" size="toolbar" onClick={closeInline}>{t('close')}</Button>}
+      {state === 'retained' && <Button ref={extension?.lineClose} type="button" variant="ghost" size="toolbar" onClick={closeInline}>{t('close')}</Button>}
     </div>
   </div>;
   useLayoutEffect(() => {
     if (state === 'pinned' && focusPin.current) pin.current?.focus({ preventScroll: true });
     focusPin.current = false;
-  }, [state, pinnedTarget]);
+  }, [state, pinnedTarget, pin]);
+  const lineTrigger = extension?.lineTrigger;
   const setTrigger = useCallback((node: HTMLButtonElement | null) => {
     trigger.current = node;
+    if (lineTrigger) lineTrigger.current = node;
     if (handleRef) handleRef.current = node;
     watchTrigger?.(node);
-  }, [trigger, handleRef, watchTrigger]);
+  }, [trigger, lineTrigger, handleRef, watchTrigger]);
   const inlineRegion = inline && <section role="region" id={id} aria-label={label} data-context-editor-pinned={pinned || undefined} data-context-editor-retained={!pinned || undefined}
     className={cn('border-b border-border-chrome bg-surface-band py-2', compact ? 'px-4' : 'px-3')}
     ref={node => {

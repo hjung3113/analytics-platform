@@ -1,5 +1,6 @@
 import { useMovableHost } from '@ap/ui';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
 
 export type PageExtensionSurface = 'head' | 'inline' | 'flow' | 'line' | 'none';
 export type EditorState = 'closed' | 'popover' | 'retained' | 'pinned';
@@ -14,18 +15,28 @@ type Presentation = {
   enabled: boolean;
   editor: EditorState;
   touched: boolean;
+  /** The person opened the page head and has not closed it since; ends when the conditions line arrives (#4615). */
+  opened: boolean;
 };
 
-/** One portal target survives late registration and unregistration of the workspace toolbar. */
-export function usePageExtension(surface: PageExtensionSurface, pageKey: string, enabled: boolean) {
-  const [presentation, setPresentation] = useState<Presentation>({ pageKey, surface, enabled, editor: 'closed', touched: false });
+/**
+ * One portal target survives late registration and unregistration of the workspace toolbar.
+ * `workspacePage`: an Apply page, where the arriving line belongs to the analysis workspace; only there does an opened head carry over (#4615).
+ */
+export function usePageExtension(surface: PageExtensionSurface, pageKey: string, enabled: boolean, workspacePage: boolean) {
+  const [presentation, setPresentation] = useState<Presentation>({ pageKey, surface, enabled, editor: 'closed', touched: false, opened: false });
   if (presentation.pageKey !== pageKey || presentation.enabled !== enabled || surface === 'none' && presentation.surface !== surface) {
-    setPresentation({ pageKey, surface, enabled, editor: 'closed', touched: false });
+    setPresentation({ pageKey, surface, enabled, editor: 'closed', touched: false, opened: false });
   } else if (presentation.surface !== surface) {
     // Keep an editor in use inline so a new popover cannot take focus or Escape from its child layers.
-    let editor = presentation.editor;
+    let { editor, opened } = presentation;
     if (!isInlineEditor(editor) && presentation.touched) editor = 'retained';
-    setPresentation({ ...presentation, surface, editor });
+    if (surface === 'line') {
+      // Only a head still showing on arrival carries over: folding the query bar puts it away. Notes alone have no editor to keep open.
+      if (opened && enabled && workspacePage && presentation.surface === 'inline' && editor === 'closed') editor = 'retained';
+      opened = false;
+    }
+    setPresentation({ ...presentation, surface, editor, opened });
   }
 
   const { editor: state, touched } = presentation;
@@ -38,11 +49,20 @@ export function usePageExtension(surface: PageExtensionSurface, pageKey: string,
     if (overlayActive && !touched) setPresentation(current => ({ ...current, touched: true }));
   };
 
+  /** The person's press, not a head that opened by itself. */
+  const recordOpen = () => setPresentation(current => ({ ...current, opened: true }));
+  // The conditions line replaces the page head in one commit: focus on a head control moves to the line's control for the same act.
+  const lineTrigger = useRef<HTMLButtonElement>(null);
+  const linePin = useRef<HTMLButtonElement>(null);
+  const lineClose = useRef<HTMLButtonElement>(null);
+  // Retained: «닫기». Pinned has no «닫기»: its pin. Closed: the trigger.
+  const watchHead = useDetachFocusFallback(() => (lineClose.current ?? linePin.current ?? lineTrigger.current)?.focus({ preventScroll: true }));
+
   const setState = (editor: EditorState) => {
-    setPresentation(current => ({ ...current, editor, touched: editor !== 'closed' && current.touched }));
+    setPresentation(current => ({ ...current, editor, touched: editor !== 'closed' && current.touched, opened: editor !== 'closed' && current.opened }));
   };
   return {
-    host, adopt, captureFocus, recordInteraction, ownedEvents, state, setState, overlayActive,
+    host, adopt, captureFocus, recordInteraction, ownedEvents, state, setState, overlayActive, recordOpen, watchHead, lineTrigger, linePin, lineClose,
   };
 }
 

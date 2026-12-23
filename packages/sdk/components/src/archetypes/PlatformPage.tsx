@@ -433,7 +433,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   }
   const extensionKey = useScreenIdentity();
   const renderExtension = headVisible && contextExtension != null && typeof contextExtension !== 'boolean';
-  const pageExtension = usePageExtension(extensionSurface, extensionKey, renderExtension);
+  const pageExtension = usePageExtension(extensionSurface, extensionKey, renderExtension, workspacePage);
   const hasExtension = Boolean(contextExtension) && !gate;
   const legacyQueryRowReady = !workspaceActive && parameterTarget !== null;
   const failedKey = queryResult?.failed && errorGuidance(queryResult.message).blocked ? 'sharedOutcomeBlocked' : 'stateError';

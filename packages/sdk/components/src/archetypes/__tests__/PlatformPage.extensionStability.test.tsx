@@ -515,9 +515,215 @@ it('sends the click of a press on the page head button while the workspace regis
   fireEvent.click(expand);
   expect(clicked).toHaveBeenCalledOnce();
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-  // Whether the opened head stays open is a separate decision (#4615): today the conditions line replaces it, closed.
   expect(document.querySelector('[data-page-head]')).toBeNull();
-  expect(screen.getByRole('button', { name: /^페이지 조건/ })).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.getByRole('button', { name: /^페이지 조건/ })).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByRole('button', { name: '닫기' })).toHaveFocus();
+});
+
+const headKey = 'platform:page-head-collapsed:v1:u1:home';
+const lineTrigger = () => screen.getByRole('button', { name: /^페이지 조건/ });
+
+/** An Apply page whose unfolded query bar leaves the page head in the page until the workspace registers. */
+function renderHeadPage({ issues, screens = registry }: { issues?: { key: string; label: string; reason: string }[]; screens?: typeof registry } = {}) {
+  const adapter = testAdapter();
+  const page = (show: boolean, folded: boolean) => <>
+    <I18nProvider><PlatformProvider registry={screens} adapter={adapter} slots={{ contextBar: <MockQueryBar folded={folded} /> }}>
+      <PlatformPage layout="fill" contextExtension={<StatefulExtension />}
+        queryBarExtension={{ appliedPageSummary: [{ key: 'grain', label: '집계', value: '시간' }], issues }}>
+        {show ? <Workspace /> : <div role="status">loading</div>}
+      </PlatformPage>
+    </PlatformProvider></I18nProvider>
+    <button type="button">화면 밖 버튼</button>
+  </>;
+  const { rerender } = render(page(false, false));
+  return (show: boolean, { folded = false }: { folded?: boolean } = {}) => {
+    rerender(page(show, folded));
+    expect(Boolean(document.querySelector('[data-workspace-toolbar]'))).toBe(show);
+  };
+}
+
+it.each([
+  { focus: '페이지 머리 접기', next: '닫기' },
+  { focus: '페이지 모달 열기', next: '페이지 모달 열기' },
+  { focus: '화면 밖 버튼', next: '화면 밖 버튼' },
+])('keeps a page head the person opened open when the workspace registers, with focus from «$focus» on «$next» (#4615)', async ({ focus, next }) => {
+  const user = userEvent.setup();
+  const register = renderHeadPage();
+  await user.click(screen.getByRole('button', { name: '페이지 머리 펼치기' }));
+  const input = screen.getByRole('textbox', { name: '메모' });
+  screen.getByRole('button', { name: focus }).focus();
+  const stored = JSON.stringify(Object.entries(localStorage));
+
+  register(true);
+  const editor = screen.getByRole('region', { name: pageEditorName });
+  expect(editor).toHaveAttribute('data-context-editor-retained');
+  expect(within(editor).getByRole('textbox', { name: '메모' })).toBe(input);
+  expect(lineTrigger()).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByRole('button', { name: next })).toHaveFocus();
+  expect(JSON.stringify(Object.entries(localStorage))).toBe(stored);
+
+  register(false);
+  expect(within(screen.getByRole('region', { name: pageEditorName })).getByRole('textbox', { name: '메모' })).toBe(input);
+  expect(JSON.stringify(Object.entries(localStorage))).toBe(stored);
+});
+
+it('leaves a head with notes only as it was when the workspace comes and goes (#4615)', async () => {
+  const user = userEvent.setup();
+  const update = renderExtensionPage(null, { workspace: false, folded: false });
+  await user.click(screen.getByRole('button', { name: '페이지 머리 펼치기' }));
+  update(true);
+  update(false);
+  expect(screen.getByText('페이지 안내')).toBeVisible();
+  expect(screen.queryByRole('button', { name: '편집기 고정' })).toBeNull();
+  screen.getByRole('button', { name: '페이지 머리 접기' }).focus();
+  await user.keyboard('{Escape}');
+  expect(screen.getByText('페이지 안내')).toBeVisible();
+  expect(localStorage.getItem(headKey)).toBe('false');
+});
+
+it.each([
+  { from: 'no stored preference', stored: null, issues: undefined, control: '페이지 머리 펼치기' },
+  { from: 'a stored open preference', stored: 'false', issues: undefined, control: '페이지 머리 접기' },
+  { from: 'an invalid page key', stored: null, issues: [{ key: 'grain', label: '집계', reason: '잘못된 값' }], control: '페이지 머리 접기' },
+])('starts the conditions line closed when the person did not open the head: $from (#4615)', ({ stored, issues, control }) => {
+  if (stored !== null) localStorage.setItem(headKey, stored);
+  const register = renderHeadPage({ issues });
+  screen.getByRole('button', { name: control }).focus();
+
+  register(true);
+  expect(lineTrigger()).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('region', { name: pageEditorName })).toBeNull();
+  expect(lineTrigger()).toHaveFocus();
+  expect(localStorage.getItem(headKey)).toBe(stored);
+
+  register(false);
+  expect(screen.getByRole('button', { name: control })).toBeVisible();
+  expect(screen.queryByRole('region', { name: pageEditorName })).toBeNull();
+  expect(localStorage.getItem(headKey)).toBe(stored);
+});
+
+it('does not carry a page head the person opened and closed again (#4615)', async () => {
+  const user = userEvent.setup();
+  const register = renderHeadPage();
+  await user.click(screen.getByRole('button', { name: '페이지 머리 펼치기' }));
+  await user.click(screen.getByRole('button', { name: '페이지 머리 접기' }));
+  register(true);
+  expect(lineTrigger()).toHaveAttribute('aria-expanded', 'false');
+  register(false);
+  expect(screen.getByRole('button', { name: '페이지 머리 펼치기' })).toBeVisible();
+});
+
+it('does not carry an opened page head to another page of the menu (#4615)', async () => {
+  const menu = testMenu({
+    id: 'analysis', primary: false, path: '/analysis/:id', pageType: 'analysis',
+    context: { ...noContext, time: 'apply' }, query: { mode: 'apply' },
+  });
+  const user = userEvent.setup();
+  window.history.replaceState(null, '', '/analysis/first?v=1&scopeId=S1');
+  const register = renderHeadPage({ screens: createRegistry({ spaces: registry.spaces, groups: registry.groups, menus: [testMenu(), menu] }) });
+  await user.click(await screen.findByRole('button', { name: '페이지 머리 펼치기' }));
+  await act(async () => {
+    window.history.pushState(null, '', '/analysis/second?v=1&scopeId=S1');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+  register(true);
+  expect(lineTrigger()).toHaveAttribute('aria-expanded', 'false');
+  register(false);
+  expect(screen.queryByRole('region', { name: pageEditorName })).toBeNull();
+});
+
+it('does not reopen a closed conditions line when the workspace leaves and comes back (#4615)', async () => {
+  const user = userEvent.setup();
+  const register = renderHeadPage();
+  await user.click(screen.getByRole('button', { name: '페이지 머리 펼치기' }));
+  register(true);
+  await user.click(screen.getByRole('button', { name: '닫기' }));
+  register(false);
+  // The person's stored choice opens the head again; nobody opened it this time.
+  expect(screen.getByRole('button', { name: '페이지 머리 접기' })).toBeVisible();
+  register(true);
+  expect(lineTrigger()).toHaveAttribute('aria-expanded', 'false');
+});
+
+it('keeps an opened page head open while the workspace leaves and comes back, until it is closed (#4615)', async () => {
+  const user = userEvent.setup();
+  const register = renderHeadPage();
+  await user.click(screen.getByRole('button', { name: '페이지 머리 펼치기' }));
+  const input = screen.getByRole('textbox', { name: '메모' });
+  for (const show of [true, false, true]) {
+    register(show);
+    expect(within(screen.getByRole('region', { name: pageEditorName })).getByRole('textbox', { name: '메모' })).toBe(input);
+    expect(input).toBeVisible();
+  }
+  expect(lineTrigger()).toHaveAttribute('aria-expanded', 'true');
+});
+
+it.each([
+  { path: 'folded', steps: [true], open: false },
+  { path: 'folded and unfolded', steps: [true, false], open: true },
+])('starts the line by what showed on arrival after the person opened the head and the query bar was $path (#4615)', async ({ steps, open }) => {
+  const user = userEvent.setup();
+  const update = renderHeadPage();
+  await user.click(screen.getByRole('button', { name: '페이지 머리 펼치기' }));
+  for (const folded of steps) {
+    update(false, { folded });
+    // Folding puts the head away and unfolding shows it by its stored choice.
+    expect(screen.queryByRole('region', { name: pageEditorName })).toBeNull();
+    if (folded) expect(lineTrigger()).toHaveAttribute('aria-expanded', 'false');
+    else expect(screen.getByRole('button', { name: '페이지 머리 접기' })).toBeVisible();
+  }
+
+  update(true, { folded: steps.at(-1) });
+  expect(lineTrigger()).toHaveAttribute('aria-expanded', String(open));
+  expect(screen.queryAllByRole('region', { name: pageEditorName })).toHaveLength(open ? 1 : 0);
+  update(false);
+  expect(screen.queryAllByRole('region', { name: pageEditorName })).toHaveLength(open ? 1 : 0);
+  expect(screen.getByRole('button', { name: '페이지 머리 접기' })).toBeVisible();
+});
+
+it('does not open the line on a later arrival when the first one found the head folded away (#4615)', async () => {
+  const user = userEvent.setup();
+  const update = renderHeadPage();
+  await user.click(screen.getByRole('button', { name: '페이지 머리 펼치기' }));
+  update(false, { folded: true });
+  update(true, { folded: true });
+  update(false);
+  update(true);
+  expect(lineTrigger()).toHaveAttribute('aria-expanded', 'false');
+});
+
+it.each([
+  { place: 'the folded row', workspace: false },
+  { place: 'the line', workspace: true },
+])('leaves the stored open choice alone when an editor closes on $place (#4615)', async ({ workspace }) => {
+  localStorage.setItem(headKey, 'false');
+  const user = userEvent.setup();
+  const update = renderHeadPage();
+  update(workspace, { folded: true });
+  await user.click(lineTrigger());
+  await user.type(screen.getByRole('textbox', { name: '메모' }), 'x');
+  await user.keyboard('{Escape}');
+  expect(lineTrigger()).toHaveAttribute('aria-expanded', 'false');
+  expect(localStorage.getItem(headKey)).toBe('false');
+  update(false);
+  expect(screen.getByRole('button', { name: '페이지 머리 접기' })).toBeVisible();
+});
+
+it('moves focus from the pin of a pinned page head to the pin of the conditions line (#4615)', async () => {
+  const user = userEvent.setup();
+  const update = renderHeadPage();
+  await user.click(screen.getByRole('button', { name: '페이지 머리 펼치기' }));
+  await user.type(screen.getByRole('textbox', { name: '메모' }), 'x');
+  update(false, { folded: true });
+  await user.click(screen.getByRole('button', { name: '편집기 고정' }));
+  expect(screen.getByRole('button', { name: '편집기 고정 해제' })).toHaveFocus();
+
+  update(true, { folded: true });
+  const editor = screen.getByRole('region', { name: pageEditorName });
+  expect(editor).toHaveAttribute('data-context-editor-pinned');
+  expect(within(editor).getByRole('button', { name: '편집기 고정 해제' })).toHaveFocus();
+  update(false, { folded: true });
+  expect(screen.getByRole('region', { name: pageEditorName })).toHaveAttribute('data-context-editor-pinned');
 });
 
 const [applyMenu] = registry.menus;
