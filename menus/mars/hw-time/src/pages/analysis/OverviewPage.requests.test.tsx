@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryStorage } from '@ap/kernel/testing';
 import { useQueryDraft, type QueryDraft } from '@ap/kernel';
 import { renderOverview, requests, settle } from './test-support';
+import { drawn } from '../../shared/test-support';
 
 beforeEach(() => { requests.length = 0; vi.stubGlobal('localStorage', memoryStorage()); vi.stubGlobal('sessionStorage', memoryStorage()); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
@@ -19,7 +20,7 @@ describe('stepped workspace adapter request boundary', () => {
     act(() => draft.setDraftGlobal({ roomNames: ['PHOTO'] }));
     expect(nodes()).toHaveLength(0);
     act(() => draft.apply());
-    await screen.findByTestId('hw-current');
+    await drawn(() => screen.getByTestId('hw-current'));
     expect((await screen.findAllByRole('treeitem')).length).toBeGreaterThan(0);
   });
 

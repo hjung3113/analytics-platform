@@ -814,6 +814,21 @@ it.each(['no default', 'missing default', 'unavailable list'] as const)(
     expect(replace.mock.calls.filter(([, , url]) => String(url).includes('from='))).toHaveLength(1);
   },
 );
+it('stores a new view started before the default period was written without that period (#4592)', async () => {
+  const get = deferred();
+  const store = createFakeStore([], { 'u1:home': 'missing' });
+  store.getHold.set('missing', get.promise);
+  mountAutoApply(store);
+  await waitFor(() => expect(store.reads).toContain('get'));
+  expect(host.global.from).toBeNull();
+  const start = views.startSave();
+  await act(async () => get.release());
+  await waitFor(() => expect(host.global.from).toBe('2026-09-25T00:00:00'));
+  await act(async () => { expect(await start.saveAs({ name: 'mine', kind: 'menu-view' })).toMatchObject({ ok: true, value: { view: { context: {} } } }); });
+  expect([...store.rows.values()].map(view => 'context' in view && view.context)).toEqual([{}]);
+  expect(host.global.from).toBe('2026-09-25T00:00:00');
+  expect(views.selected).toBeNull();
+});
 it('applies the default period when the saved-view controller is disabled', () => {
   const store = createFakeStore();
   const replace = mountAutoApply(store, NoSupportProbe);

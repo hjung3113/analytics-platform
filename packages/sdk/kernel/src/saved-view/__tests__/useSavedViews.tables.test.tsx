@@ -207,3 +207,83 @@ describe('a board pane beside a main screen of the same menu and Scope (#4584)',
     for (const id of ['p1', 'p2']) expect(pane(id).views.selected).toBeNull();
   });
 });
+
+it('leaves a table that is not ready out of every save: a stored entry stays, a missing one stays missing (#4592)', async () => {
+  let setReady!: (ready: boolean) => void;
+  function LoadingTable() {
+    const [ready, update] = useState(false); setReady = update;
+    useSavedViewTableState('loading', { value: {}, basis: '[]', ready, apply: applied });
+    return null;
+  }
+  function Screen() { useSavedViewSupport(support); views = useSavedViews(); return <LoadingTable />; }
+  const store = createFakeSavedViewStore([row('group', { tables: { loading: grouped } }), row('old')]);
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter()} savedViews={store}><Screen /></PlatformProvider></I18nProvider>);
+  await waitFor(() => expect(views.status).toBe('ready'));
+  const tablesOf = (id: string) => { const view = store.rows.get(id); return view?.kind === 'menu-view' ? view.tables ?? {} : undefined; };
+  await act(async () => { await views.select('old'); });
+  await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
+  expect(tablesOf('old')).toEqual({});
+  await act(async () => { await views.select('group'); });
+  await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
+  expect(tablesOf('group')).toEqual({ loading: grouped });
+  const start = views.startSave();
+  act(() => setReady(true));
+  await act(async () => { expect(await start.saveAs({ kind: 'menu-view', name: 'Copy' })).toMatchObject({ ok: true, value: { view: { tables: { loading: grouped } } } }); });
+  // Ready now, so what it shows is its value.
+  await act(async () => { await views.select('group'); });
+  await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
+  expect(tablesOf('group')).toEqual({ loading: {} });
+});
+
+it('stores a loading table the user edited until another menu view opens, whose own entry then stays (#4592)', async () => {
+  let setTable!: (table: { value: TableViewState; edit?: object }) => void;
+  function EditedTable() {
+    const [{ value, edit }, update] = useState<{ value: TableViewState; edit?: object }>({ value: {} }); setTable = update;
+    useSavedViewTableState('loading', { value, edit, basis: '[]', ready: false, apply: applied });
+    return null;
+  }
+  function Screen() { useSavedViewSupport(support); views = useSavedViews(); return <EditedTable />; }
+  const other: TableViewState = { groups: { basis: '[]', items: [{ id: 'u:b', label: 'B', members: ['b'] }] } };
+  const store = createFakeSavedViewStore([row('A', { tables: { loading: grouped } }), row('B', { tables: { loading: grouped } }), testSavedView({ id: 'set', kind: 'condition-set', context: {} })]);
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter()} savedViews={store}><Screen /></PlatformProvider></I18nProvider>);
+  await waitFor(() => expect(views.status).toBe('ready'));
+  const tablesOf = (id: string) => { const view = store.rows.get(id); return view?.kind === 'menu-view' ? view.tables : undefined; };
+  const open = async (id: string) => { await act(async () => { expect(await views.select(id)).toMatchObject({ ok: true }); }); };
+  const overwrite = async () => { await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); }); };
+  await open('A');
+  act(() => setTable({ value: other, edit: {} }));
+  await overwrite();
+  expect(tablesOf('A')).toEqual({ loading: other });
+  // A condition set hands the table nothing, so the edit still stands.
+  await open('set');
+  await act(async () => { expect(await views.saveAs({ kind: 'menu-view', name: 'Copy' })).toMatchObject({ ok: true, value: { view: { tables: { loading: other } } } }); });
+  await open('B');
+  await overwrite();
+  expect(tablesOf('B')).toEqual({ loading: grouped });
+  // An edit made after B opened is B's.
+  act(() => setTable({ value: {}, edit: {} }));
+  await overwrite();
+  expect(tablesOf('B')).toEqual({ loading: {} });
+});
+
+it('stores the later edit of two loading tables of one key, whichever mounted first (#4592)', async () => {
+  const edits: ((label: string) => void)[] = [];
+  const labelled = (label: string): TableViewState => ({ groups: { basis: '[]', items: [{ id: 'u:a', label, members: ['a'] }] } });
+  function LoadingTable({ index }: { index: number }) {
+    const [{ value, edit }, update] = useState<{ value: TableViewState; edit?: object }>({ value: {} });
+    edits[index] = label => update({ value: labelled(label), edit: {} });
+    useSavedViewTableState('loading', { value, edit, basis: '[]', ready: false, apply: applied });
+    return null;
+  }
+  function Screen() { useSavedViewSupport(support); views = useSavedViews(); return <><LoadingTable index={0} /><LoadingTable index={1} /></>; }
+  const store = createFakeSavedViewStore([row('A', { tables: { loading: grouped } })]);
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter()} savedViews={store}><Screen /></PlatformProvider></I18nProvider>);
+  await waitFor(() => expect(views.status).toBe('ready'));
+  await act(async () => { await views.select('A'); });
+  for (const [index, label] of [[1, 'second'], [0, 'first'], [1, 'second again']] as const) {
+    act(() => edits[index]!(label));
+    await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
+    expect(store.rows.get('A')).toMatchObject({ tables: { loading: labelled(label) } });
+  }
+  expect(applied).not.toHaveBeenCalled();
+});

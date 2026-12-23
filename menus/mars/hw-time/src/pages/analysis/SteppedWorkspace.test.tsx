@@ -9,6 +9,7 @@ import type { MenuView, PanelInstance } from '@ap/contracts';
 import { createFakeSavedViewStore, memoryStorage, testSavedView, useLeaveRequest, useSavedViews, type SavedViews } from '@ap/kernel/testing';
 import { HELD_SOURCE_ID, heldOutput, instanceSlot } from './heldPanels';
 import { answer, openPanelPicker, renderOverview, requests, settle } from './test-support';
+import { drawn } from '../../shared/test-support';
 
 const chart = (id = 'hw-current') => JSON.parse(screen.getByTestId(id).textContent!);
 const config = () => JSON.parse(screen.getByTestId('workspace').getAttribute('data-config')!);
@@ -118,13 +119,13 @@ describe('HW Time saved view panels', () => {
     expect(page().get('row')).toBe(secondRow);
 
     act(() => window.history.back());
-    await waitFor(() => expect(page().get('drillMotion')).toBeNull());
+    await drawn(() => expect(page().get('drillMotion')).toBeNull());
     expect(page().get('row')).toBe(firstRow);
     expect.soft(views.selected?.view.id).toBe('A');
     expect.soft(hierarchyEdge()).toBeTruthy();
 
     act(() => window.history.forward());
-    await waitFor(() => expect(page().get('drillMotion')).toBe('Chuck'));
+    await drawn(() => expect(page().get('drillMotion')).toBe('Chuck'));
     expect(page().get('row')).toBe(secondRow);
     expect(views.selected?.view.id).toBe('A');
     expect(hierarchyEdge()).toBeTruthy();
@@ -420,7 +421,7 @@ describe('HW Time saved view panels', () => {
     let pending!: ReturnType<SavedViews['saveAs']>;
     act(() => { pending = mode === 'overwrite' ? views.saveToSelected() : views.saveAs({ name: 'B', kind: 'menu-view' }); });
     fireEvent.click(screen.getByRole('button', { name: 'Apply another period' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: '숨긴 패널 0' })).toBeTruthy());
+    await drawn(() => expect(screen.getByRole('button', { name: '숨긴 패널 0' })).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: 'Apply original period' }));
     await settle();
     expect(visible('원본 표')).toBe(false);
@@ -946,7 +947,7 @@ describe('HW Time approved stepped workspace', () => {
       fireEvent.click(node('PM2'));
       await settle();
     }
-    await screen.findByTestId('hw-overview-trend');
+    await drawn(() => screen.getByTestId('hw-overview-trend'));
     expect.soft(trendTab().getAttribute('aria-selected')).toBe('true');
     expect.soft(currentTab()).toBeTruthy();
     expect.soft(rowBoundary()?.getAttribute('aria-valuenow')).toBe('60');
@@ -1044,7 +1045,7 @@ describe('HW Time approved stepped workspace', () => {
     else expect(grouping).toBeNull();
     expect(screen.queryByTestId('hw-time-filter-panel')).toBeNull();
     if (step === 4) {
-      await screen.findByTestId('hw-overview-trend');
+      await drawn(() => screen.getByTestId('hw-overview-trend'));
       expect(chart().series.map((series: { id: string }) => series.id)).toEqual(['Pump']);
       expect(chart().series[0].points.map(([x]: [string]) => x)).toEqual(['PHOTO0103', 'PHOTO0105']);
       expect(config().placement['default-trend']).toBe('below');
@@ -1069,7 +1070,7 @@ describe('HW Time approved stepped workspace', () => {
     await renderOverview('&moduleType=PM&drillMotion=Pump&motionBasis=day&module=PM1&module=PM2&module=TR1&module=LK1&module=LK2', answer, { waitForData: false });
     const page = new URLSearchParams(window.location.search);
     expect([page.get('drillMotion'), page.get('motionBasis')]).toEqual(['Pump', 'day']);
-    await screen.findByTestId('hw-equipment-days');
+    await drawn(() => screen.getByTestId('hw-equipment-days'));
     expect(requests.find(request => request.endpoint === 'hwTime.equipmentDays')?.params).toEqual({ moduleType: 'PM', drillMotion: 'Pump' });
   });
 
@@ -1113,7 +1114,7 @@ describe('HW Time approved stepped workspace', () => {
 
   it('returns from a checked descendant Module to its unavailable Motion day basis', async () => {
     await renderOverview('&moduleType=PM&drillMotion=Pump&motionBasis=day', answer, { waitForData: false });
-    expect(await screen.findByTestId('hw-equipment-days')).toBeTruthy();
+    expect(await drawn(() => screen.getByTestId('hw-equipment-days'))).toBeTruthy();
     fireEvent.click(node('PM1')); await settle();
     expect(new URLSearchParams(window.location.search).get('drillModule')).toBe('PM1');
     const motion = screen.getByRole('button', { name: 'Motion: Pump · 일별' });
@@ -1283,7 +1284,7 @@ describe('HW Time approved stepped workspace', () => {
     await renderOverview('&moduleType=PM');
     const open = () => fireEvent.click(screen.getByRole('button', { name: 'point action hw-current trend' }));
     open();
-    await screen.findByTestId('hw-overview-trend');
+    await drawn(() => screen.getByTestId('hw-overview-trend'));
     await waitFor(() => expect(screen.getByRole('tab', { name: 'trend' }).getAttribute('aria-selected')).toBe('true'));
     const first = config().revealRequest;
     const target = new URLSearchParams(window.history.state.apHidden.pairs).get('trend');
@@ -1319,7 +1320,7 @@ describe('HW Time approved stepped workspace', () => {
     expect(search().has('trendRange')).toBe(false);
 
     window.history.back();
-    await waitFor(() => {
+    await drawn(() => {
       expect(search().get('drillModule')).toBe('PM2');
       expect(trend()).toBe('PM2/Pump');
       expect(search().get('trendRange')).toBe('09-23/09-25');
@@ -1327,8 +1328,8 @@ describe('HW Time approved stepped workspace', () => {
   });
   it('step 4 point menu opens the previous point trend while pinned scatter follows the drill', async () => {
     await renderOverview('&moduleType=PM&drillMotion=Pump&drillModule=PM2&pins=scatter');
-    await screen.findByTestId('hw-overview-trend');
-    await screen.findByTestId('hw-overview-scatter');
+    await drawn(() => screen.getByTestId('hw-overview-trend'));
+    await drawn(() => screen.getByTestId('hw-overview-scatter'));
     fireEvent.doubleClick(screen.getByRole('button', { name: 'activate hw-previous PHOTO0103 · PM1' }));
     expect(new URLSearchParams(window.location.search).get('drillModule')).toBe('PM2');
     expect(within(screen.getByTestId('hw-overview-trend')).getByRole('heading', { name: 'PM2 · Pump 일 평균' })).toBeTruthy();
@@ -1347,7 +1348,7 @@ describe('HW Time approved stepped workspace', () => {
     const dayTitle = (motion: string) => `PM · ${motion} · 설비 × 날짜 히트맵`;
     const current = () => within(screen.getByRole('region', { name: 'panel current' }));
     await renderOverview('&moduleType=PM&drillMotion=Pump&motionBasis=day', answer, { children: <Navigator />, waitForData: false });
-    await screen.findByTestId('hw-equipment-days');
+    await drawn(() => screen.getByTestId('hw-equipment-days'));
     expect(config().titles.current).toBe(dayTitle('Pump'));
     expect(current().getByRole('region', { name: dayTitle('Pump') })).toBeTruthy();
     act(() => setPage!({ drillMotion: 'Vent' }));

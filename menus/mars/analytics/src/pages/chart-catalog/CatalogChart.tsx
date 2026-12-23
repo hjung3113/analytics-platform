@@ -35,7 +35,7 @@ export function CatalogChart({ kind, data, height, response }: { kind: Exclude<C
     switch (kind) {
       case 'line': case 'bar': case 'lane': case 'breakdown': return null;
       case 'topNBar': return { kind, items: data.topNBar ?? [], defaultExpanded: true, onItemClick: show, legend: [{ label: m('catalogChartGroupA'), colorToken: 'chart-series-1' }, { label: m('catalogChartGroupB'), colorToken: 'chart-series-2' }] };
-      case 'heatmap': return { kind, ...data.heatmap,
+      case 'heatmap': return { kind, ...data.heatmap, xType: 'time',
         xLabels: data.heatmap.xLabels.map(value => formatWallClock(value)),
         cells: data.heatmap.cells.map(cell => ({ ...cell, x: formatWallClock(cell.x) })),
         onCellClick: (x, y) => show(`${y} · ${x}`) };

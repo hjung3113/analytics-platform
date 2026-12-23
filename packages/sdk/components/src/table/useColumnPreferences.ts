@@ -45,6 +45,8 @@ type PreferenceSlot = {
   owner: SlotOwner;
   baseline: string | null;
   touched: boolean;
+  /** The user's last change or reset of the column groups in this slot, a new object each time; gone with the slot (#4592). */
+  groupsEdit?: object;
   value: Preferences;
 };
 
@@ -62,9 +64,9 @@ export function adoptStored(slot: PreferenceSlot, stored: JsonValue | undefined,
   };
 }
 
-export function editSlot(slot: PreferenceSlot, update: (previous: Preferences) => Preferences): PreferenceSlot {
+export function editSlot(slot: PreferenceSlot, update: (previous: Preferences) => Preferences, editsGroups = false): PreferenceSlot {
   const value = update(slot.value);
-  return value === slot.value ? slot : { ...slot, touched: true, value };
+  return value === slot.value ? slot : { ...slot, touched: true, value, ...(editsGroups && { groupsEdit: {} }) };
 }
 
 /**
@@ -132,14 +134,14 @@ export function useColumnPreferences(preferenceKey: string, initialLeft: readonl
   const groupsReady = !controller || (controllerState.status === 'ready' && slot.baseline !== null);
   return useMemo(() => {
     // Capture owner and value together in the event, before a batched identity change can reset state.
-    const updatePreferences = (update: (previous: Preferences) => Preferences, mode: 'now' | 'later') => {
+    const updatePreferences = (update: (previous: Preferences) => Preferences, mode: 'now' | 'later', editsGroups = false) => {
       if (preview) return;
       const key = controller ? preferenceKey : localKey;
       const previous = pending.current;
       const sameOwner = previous?.key === key && previous.controller === controller;
       if (previous && !sameOwner) flush();
       const base = sameOwner ? { ...slot, value: previous.value } : slot;
-      const edited = editSlot(base, update);
+      const edited = editSlot(base, update, editsGroups);
       if (edited === base) return;
       pending.current = { key, value: edited.value, controller, mode };
       setSlot(edited);
@@ -156,7 +158,7 @@ export function useColumnPreferences(preferenceKey: string, initialLeft: readonl
     const onColumnGroupsChange = (update: (previous: Preferences) => { groups: StoredColumnGroups; order?: string[] } | null, mode: 'now' | 'later') => updatePreferences(pr => {
       const next = update(pr);
       return next === null ? pr : { ...pr, ...next };
-    }, mode);
+    }, mode, true);
     /** Saved views replace only groups; absence restores the declaration, without changing column order or other settings. */
     const applyColumnGroups = (groups: StoredColumnGroups | undefined) => updatePreferences(pr => {
       if (JSON.stringify(pr.groups) === JSON.stringify(groups)) return pr;
@@ -164,7 +166,7 @@ export function useColumnPreferences(preferenceKey: string, initialLeft: readonl
       return groups === undefined ? rest : { ...rest, groups };
     }, 'now');
     /** Visibility, width, pin and order back to the column defaults; sort, page and selection stay. */
-    const resetPreferences = () => updatePreferences(() => ({ ...fallback }), 'now');
-    return { preferences, groupsReady, onColumnSizingChange, onColumnVisibilityChange, onColumnPinningChange, onColumnOrderChange, onColumnGroupsChange, applyColumnGroups, resetPreferences };
+    const resetPreferences = () => updatePreferences(() => ({ ...fallback }), 'now', true);
+    return { preferences, groupsReady, groupsEdit: slot.groupsEdit, onColumnSizingChange, onColumnVisibilityChange, onColumnPinningChange, onColumnOrderChange, onColumnGroupsChange, applyColumnGroups, resetPreferences };
   }, [controller, fallback, flush, groupsReady, localKey, preferenceKey, preferences, preview, slot]);
 }

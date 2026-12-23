@@ -212,6 +212,15 @@ describe('Frame axis tooltip row form and clipped geometry (#3499)', () => {
     expect(rows(root).join('')).not.toContain(FIRST);
   });
 
+  it('keeps the full date and time in the header where the tick text is short (#4577)', async () => {
+    const hours = ['2026-09-24T21:00:00', '2026-09-24T22:00:00', '2026-09-24T23:00:00'];
+    const { chart, root } = await mount([line(0, hours.map((x, index) => [x, 100 + index]))]);
+    const axis = (chart.getOption() as { xAxis: { axisLabel: { formatter: (value: number, index: number) => string } }[] }).xAxis[0]!;
+    expect(axis.axisLabel.formatter(toMs(hours[1]!), 1)).toBe('22:00');
+    hover(chart, 0, [toMs(hours[1]!), 101]);
+    expect(rows(root)[0]).toBe('2026-09-24 22:00:00');
+  });
+
   it('shows a native color dot and a bold value in each series row', async () => {
     const { chart, root } = await mount(ten.slice(0, 3));
     hover(chart, 0, [toMs(FIRST), 100]);

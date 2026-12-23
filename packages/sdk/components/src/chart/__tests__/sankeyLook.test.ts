@@ -4,6 +4,7 @@ import { CHART_HEIGHTS, CHART_MARKS } from '../chartMarks';
 import { layoutSankey, SANKEY_LABEL } from '../sankeyLayout';
 import { buildSankey, highlightSankey, nodeRef, readSankey } from '../sankeyModel';
 import { SANKEY_FOOT, sankeyColors, sankeyColumns, sankeyHead, sankeyOption } from '../sankeyOption';
+import type { SankeyOutline } from '../sankeySeries';
 import type { SankeySpec } from '../sankeySpec';
 import { sankeyText } from '../sankeyText';
 
@@ -25,7 +26,9 @@ const draw = (spec: SankeySpec, { hover, pinned, focus }: At = {}, maxSteps = 4)
     graph, layout: layoutSankey(graph, 330), columns: sankeyColumns(graph, 900), text: sankeyText(graph, spec, 'en', 'wafers'), colorOf: sankeyColors(spec), ribbon: 'quiet',
     highlight: lit === null ? null : highlightSankey(graph, lit), litKey: lit, activeKey: hover ?? focus ?? null, pinnedKey: pinned ?? null, focusKey: focus ?? null, overlap: () => undefined,
   });
-  const [{ data, links, top }] = option.series as [{ data: Node[]; links: Link[]; top: number }];
+  const [{ data: bars, links, top, outlines }] = option.series as [{ data: Node[]; links: Link[]; top: number; outlines: SankeyOutline[] }];
+  // The outline of a bar is a shape of its own.
+  const data = bars.map((node, i): Node => { const { lineWidth: borderWidth = 0, stroke: borderColor } = outlines.find(({ dataType, dataIndex }) => dataType === 'node' && dataIndex === i)?.style ?? {}; return { ...node, itemStyle: { ...node.itemStyle, borderWidth, borderColor } }; });
   const style = (key: string) => data.find(node => node.name === key)!.itemStyle;
   return { graph, data, links, top, style, kind: (kind: string) => graph.nodes.filter(node => node.kind === kind).map(node => style(node.key)) };
 };
