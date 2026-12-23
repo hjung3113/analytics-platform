@@ -1,7 +1,7 @@
 import { formatText, type Lang } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import type { HistogramBin, HistogramSpec } from './AnalysisChart';
-import { chartDiagnostic, type ChartRow } from './analysisChartData';
+import { chartDiagnostic, type ChartRow } from './chartRows';
 import { histogramBinKey, writtenOnce, type KindProjection } from './analysisChartShared';
 import { boundaryPrecision, sharePrecision, sharesRound, shareText, valueText, valueWriter, WHOLE } from './chartNumbers';
 import { buildHistogramOption } from './histogramOption';

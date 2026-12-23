@@ -8,7 +8,7 @@ import { referenceText } from './chartNumbers';
 import { measureChartText } from './chartTextMeasure';
 import { BOUND_DASH, boundItemsText, boundLabelsOf, normalizeBound, type Bound } from './chartBounds';
 import { referenceValues, scatterReferenceMarks } from './referenceMarks';
-import { chartDiagnostic } from './analysisChartData';
+import { chartDiagnostic } from './chartRows';
 import { itemAt } from '../itemAt';
 import { groupedRowText, rowGroup, rowGroupRuns, rowLabel, type ChartRowGroups } from './chartRowGroups';
 import { labelDatum, tooltipValueSegments } from './chartLabelData';
