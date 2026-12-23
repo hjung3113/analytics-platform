@@ -1,7 +1,6 @@
-import { format, util, type ECharts, type EChartsCoreOption } from 'echarts/core';
+import { format, type ECharts, type EChartsCoreOption } from 'echarts/core';
 import { isOptionObject, sameDrawing } from './chartDrawing';
 import { chartFontFamily } from './chartMarks';
-import { inEnginePass } from './engineClose';
 
 /**
  * What a redraw for a new theme or an arrived web font keeps (#3591, #3672): the person's selection and finished Brush areas are carried
@@ -33,7 +32,7 @@ type BrushState = {
   setAreas: (areas: Area[]) => void;
   setBrushOption: (cursor: Area) => void;
 };
-type AxisState = { id: string; componentIndex: number; get: (key: string) => unknown; axis?: { grid?: Grid } };
+type AxisState = { mainType: string; id: string; componentIndex: number; getCategories?: () => unknown[] | undefined; get: (key: string) => unknown; axis?: { grid?: Grid } };
 type Grid = { model?: { id: string }; getCartesians: () => { getAxis: (dimension: 'x' | 'y') => { model: AxisState } }[] };
 type Models = {
   eachRawSeries?: (visit: (series: SeriesState) => void) => void;
@@ -42,8 +41,8 @@ type Models = {
 };
 /** What was selected, by the names only one item had. */
 type Selection = { live: object | string; items: Map<string, boolean> };
-type Drawn = { area: Area; axes: string | undefined };
-export type PersonState = { selections: Map<string, Selection>; brushes: Map<string, { finder: unknown; cursor: Area | undefined; areas: Drawn[] }> };
+type Drawn = { area: Area; targets: string | undefined };
+export type PersonState = { selections: Map<string, Selection>; brushes: Map<string, { cursor: Area | undefined; areas: Drawn[] }> };
 
 /** ECharts starts a generated component id, which only counts positions, with a NUL. */
 const GENERATED = '\0';
@@ -57,6 +56,14 @@ const seriesOf = (model: unknown): SeriesState[] => {
 type Media = NonNullable<EChartsCoreOption['media']>;
 /** The branches the engine takes: it skips an empty place. */
 export const mediaEntries = (media: unknown): Media => (Array.isArray(media) ? (media as (Media[number] | null | undefined)[]).filter(entry => !!entry) : []);
+
+/** Whether the engine holds branches that the chart's own option does not declare. Applying that option again would break such a chart. */
+export function hasForeignMedia(instance: ECharts, option: EChartsCoreOption): boolean {
+  const engine = (instance as unknown as { getModel?: () => { _optionManager?: { _mediaList?: Media; _mediaDefault?: object } } | undefined }).getModel?.()?._optionManager;
+  const own = mediaEntries(option.media).filter(entry => entry.option);
+  const queries = (media: Media) => JSON.stringify(media.flatMap(entry => entry.query ?? []));
+  return queries(engine?._mediaList ?? []) !== queries(own) || !!engine?._mediaDefault !== own.some(entry => !entry.query);
+}
 
 const seriesEntries = (option: EChartsCoreOption): unknown[] => [(option.baseOption ?? option).series, ...mediaEntries(option.media).map(entry => entry.option?.series)].flat();
 /** What an option says about the selection of one series. A changed declaration wins over what the person selected before. */
@@ -81,8 +88,6 @@ function namedItems(data: ItemData) {
 }
 
 const FINDER = /^(?:xAxis|yAxis|grid|geo)(?:Index|Id|Name)$/;
-/** Which axes a Brush works on, as declared. */
-const brushFinder = ({ option }: BrushState) => Object.fromEntries(Object.entries(option).filter(([key]) => FINDER.test(key)));
 
 /** The axes of one kind that a Brush declares. The engine has its own answer only after the models are processed. */
 function brushedAxes(model: Models, option: BrushState['option'], mainType: 'xAxis' | 'yAxis') {
@@ -90,14 +95,28 @@ function brushedAxes(model: Models, option: BrushState['option'], mainType: 'xAx
   if ((index ?? id ?? name) == null || index === 'none' || index === false) return [];
   return model.queryComponents(index === 'all' ? { mainType } : { mainType, index, id, name });
 }
-/** The axes on which the engine places an area of this Brush in the grid it was drawn in, or nothing when it finds none. */
-function areaAxes(model: unknown, { option }: BrushState, { panelId, brushType }: Area): string | undefined {
+/**
+ * What an area of this Brush covers, or nothing when the engine finds no place for it: the axes the Brush works on in the grid the area was
+ * drawn in, and the axes that hold its range in each coordinate system there. On a category axis, also the names under the range.
+ */
+function areaTargets(model: unknown, { option }: BrushState, { panelId, brushType, coordRange }: Area): string | undefined {
   const [xAxes, yAxes] = [brushedAxes(model as Models, option, 'xAxis'), brushedAxes(model as Models, option, 'yAxis')];
-  const grid = [...xAxes, ...yAxes].map(axis => axis.axis?.grid).find(each => `grid--${each?.model?.id}` === panelId);
-  const place = grid?.getCartesians().find(each => xAxes.includes(each.getAxis('x').model) || yAxes.includes(each.getAxis('y').model));
-  if (!place) return undefined;
-  const axes = (['x', 'y'] as const).filter(dimension => brushType !== (dimension === 'x' ? 'lineY' : 'lineX'));
-  return JSON.stringify(axes.map(dimension => { const { model: axis } = place.getAxis(dimension); return [dimension, axis.componentIndex, axis.id, axis.get('type')]; }));
+  const declared = [...xAxes, ...yAxes].filter(axis => `grid--${axis.axis?.grid?.model?.id}` === panelId);
+  const places = declared[0]?.axis?.grid?.getCartesians().filter(each => xAxes.includes(each.getAxis('x').model) || yAxes.includes(each.getAxis('y').model)) ?? [];
+  if (places.length === 0) return undefined;
+  const identity = (axis: AxisState) => [axis.mainType, axis.componentIndex, axis.id, axis.get('type')];
+  const names = (axis: AxisState, range: unknown) => {
+    const all = axis.getCategories?.();
+    const ends = [range].flat() as number[];
+    return all && ends.every(Number.isFinite) ? all.slice(Math.floor(Math.min(...ends)), Math.ceil(Math.max(...ends)) + 1) : all;
+  };
+  const rangeOn = (at: number) => (brushType === 'rect' ? (coordRange as unknown[])[at] : brushType === 'polygon' ? (coordRange as unknown[][]).map(point => point[at]) : coordRange);
+  const held = (['x', 'y'] as const).flatMap((dimension, at) => (brushType === (at ? 'lineX' : 'lineY') ? [] : [{ dimension, at }]));
+  return JSON.stringify([declared.map(identity).sort(), places.map((place, index) => held.map(({ dimension, at }) => {
+    const { model: axis } = place.getAxis(dimension);
+    // The range is in the units of the first coordinate system. On another one, all names have to stay.
+    return [identity(axis), names(axis, index === 0 ? rangeOn(at) : undefined)];
+  }))]);
 }
 
 /** An area, or the cursor for the next one, as the person drew it. The look the Brush gave it is left out, so the redraw gives it the new one. */
@@ -108,8 +127,8 @@ function drawnArea(brush: BrushState, area: Area): Area {
 }
 
 /**
- * Reads the person's state from the live models, which also hold what a `media` branch added through `onReady` made of it. A series
- * without an id gives no selection: its place could be another series' after the redraw.
+ * Reads the person's state from the live models. A series without an id gives no selection: its place could be another series' after the
+ * redraw.
  */
 export function readPersonState(model: unknown, { previous, next, finished }: { previous: EChartsCoreOption; next: EChartsCoreOption; finished: (brush: object) => Area[] | undefined }): PersonState | undefined {
   const selections: PersonState['selections'] = new Map();
@@ -125,7 +144,7 @@ export function readPersonState(model: unknown, { previous, next, finished }: { 
     // An area still being drawn or moved is not the person's yet.
     const areas = finished(brush) ?? brush.areas;
     const cursor = brush.brushOption.brushType ? drawnArea(brush, brush.brushOption) : undefined;
-    if (cursor || areas.length > 0) brushes.set(brush.id, { finder: brushFinder(brush), cursor, areas: areas.map(area => ({ area: drawnArea(brush, area), axes: areaAxes(model, brush, area) })) });
+    if (cursor || areas.length > 0) brushes.set(brush.id, { cursor, areas: areas.map(area => ({ area: drawnArea(brush, area), targets: areaTargets(model, brush, area) })) });
   });
   return selections.size > 0 || brushes.size > 0 ? { selections, brushes } : undefined;
 }
@@ -163,16 +182,16 @@ export function writePersonState(model: unknown, { selections, brushes }: Person
     if (!kept) return;
     if (kept.cursor) brush.setBrushOption(kept.cursor);
     // The engine throws on an area it finds no axes for, and puts it on another axis when its Brush looks elsewhere.
-    const same = sameDrawing(kept.finder, brushFinder(brush));
-    brush.setAreas(kept.areas.flatMap(({ area, axes }) => {
+    brush.setAreas(kept.areas.flatMap(({ area, targets }) => {
       // In pixels. A finder of its own would tie it to the axes.
       if (area.panelId == null && area.coordRange == null) return [Object.fromEntries(Object.entries(area).filter(([key]) => !FINDER.test(key)))];
-      return same && axes !== undefined && axes === areaAxes(model, brush, area) ? [area] : [];
+      return targets !== undefined && targets === areaTargets(model, brush, area) ? [area] : [];
     }));
   });
 }
 
-type TextMark = { type: string; parent?: { style?: { rich?: unknown } }; style?: { text?: string; font?: string; stroke?: unknown; lineWidth?: number }; getBoundingRect: () => { width: number } };
+type TextStyle = { text?: string; font?: string; stroke?: unknown; lineWidth?: number; rich?: Record<string, { stroke?: unknown }> };
+type TextMark = { type: string; parent?: { style?: TextStyle }; style?: TextStyle; getBoundingRect: () => { width: number } };
 const FONT_GENERATION = /, 'font-generation-\d+'/;
 /** Less than any glyph, more than the rounding of a sum of widths. */
 const SAME_WIDTH = 0.01;
@@ -207,52 +226,14 @@ export function textWidthsChanged(instance: ECharts): boolean {
     const key = `${next}\0${text}`;
     let width = widths.get(key);
     if (width === undefined) widths.set(key, width = format.getTextRect(text, next).width);
-    // An outline of the text counts into its box, unless it is the engine's own.
-    const drawn = mark.getBoundingRect().width;
-    if (width - drawn > SAME_WIDTH) return true;
+    // An outline counts into the box of the text, but not the one the engine gives a text whose option declares none.
+    const declared = mark.parent?.style ?? mark.style;
+    const outlined = !!stroke && stroke !== 'none' && [declared, ...Object.values(declared?.rich ?? {})].some(style => style?.stroke === stroke);
     const block = !mark.parent || mark.parent.style?.rich ? mark : mark.parent;
-    const inner = drawn - (stroke && stroke !== 'none' ? lineWidth : 0);
-    const longest = blocks.get(block);
-    blocks.set(block, { drawn: inner, width: Math.max(width, longest?.width ?? 0) });
+    blocks.set(block, { drawn: mark.getBoundingRect().width - (outlined ? lineWidth : 0), width: Math.max(width, blocks.get(block)?.width ?? 0) });
   }
-  for (const { drawn, width } of blocks.values()) if (drawn - width > SAME_WIDTH) return true;
+  for (const { drawn, width } of blocks.values()) if (Math.abs(drawn - width) > SAME_WIDTH) return true;
   return false;
-}
-
-/** The engine keeps the entries with a condition and the default apart, and replaces only what a call brings. */
-const MEDIA_SLOTS = [(entry: Media[number]) => !!entry.query, (entry: Media[number]) => !entry.query] as const;
-
-/**
- * Follows the `media` branches the engine holds. ECharts merges a branch in the same mode as the option, so a branch a consumer added
- * itself, such as in `onReady`, takes away every component it does not name when the chart replaces its own.
- */
-export function watchMedia(instance: ECharts) {
-  /** Per slot: a copy of what the engine took, as the engine makes one, and the array it came in. */
-  let slots: ({ from: unknown; entries: Media } | undefined)[] = [];
-  /** An array composed below, and the array of the option that each of its slots stands for. */
-  let composed: { media: Media; from: unknown[] } | undefined;
-  instance.setOption = new Proxy(instance.setOption, {
-    apply(target, self, args: [option: EChartsCoreOption, mode?: unknown]) {
-      const [{ media }, mode] = args;
-      // The engine drops an option it is given during its own pass.
-      if (!instance.isDisposed?.() && !inEnginePass(instance)) {
-        if (mode === true || (isOptionObject(mode) && mode.notMerge)) slots = [];
-        if (media) MEDIA_SLOTS.forEach((belongs, slot) => {
-          const entries = mediaEntries(media).filter(entry => entry.option && belongs(entry));
-          if (entries.length > 0) slots[slot] = { from: composed?.media === media ? composed.from[slot] : media, entries: util.clone(entries) };
-        });
-      }
-      return Reflect.apply(target, self, args);
-    },
-  });
-  /** The `media` for the next option, or nothing when all branches are the chart's own. */
-  return (applied: EChartsCoreOption, next: EChartsCoreOption) => {
-    const foreign = slots.map(slot => (slot && slot.from !== applied.media ? slot : undefined));
-    if (!foreign.some(Boolean)) return undefined;
-    const media = MEDIA_SLOTS.flatMap((belongs, slot) => foreign[slot]?.entries ?? mediaEntries(next.media).filter(belongs));
-    composed = { media, from: MEDIA_SLOTS.map((_, slot) => foreign[slot]?.from ?? next.media) };
-    return media;
-  };
 }
 
 /**
@@ -266,10 +247,9 @@ export function watchBrush(instance: ECharts) {
   const finish = (brush: BrushState) => { drawing.delete(brush); finished.set(brush, brush.areas); };
   // Ahead of the drag, also for areas that a silent action set.
   instance.getZr?.()?.on?.('mousedown', () => { each(brush => { if (!drawing.has(brush)) finish(brush); }); });
-  instance.on('brush', params => {
-    const { $from } = params as { $from?: string };
-    each(brush => { if ($from === undefined) finish(brush); else if (brush.id === $from) drawing.add(brush); });
-  });
-  instance.on('brushEnd', () => { each(finish); });
+  // An event says nothing about a Brush it does not name.
+  const named = (params: unknown, visit: (brush: BrushState) => void) => { const { brushId } = params as { brushId?: string }; each(brush => { if (brushId === undefined || brush.id === brushId) visit(brush); }); };
+  instance.on('brush', params => { named(params, (params as { $from?: string }).$from === undefined ? finish : brush => { drawing.add(brush); }); });
+  instance.on('brushEnd', params => { named(params, finish); });
   return (brush: object) => (drawing.has(brush) ? finished.get(brush) ?? [] : undefined);
 }

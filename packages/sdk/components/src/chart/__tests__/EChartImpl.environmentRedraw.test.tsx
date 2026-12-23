@@ -222,20 +222,6 @@ describe('a redraw for a new theme or an arrived font keeps what the person did 
         document.documentElement.removeAttribute('data-theme');
       }
     });
-
-    it.each([
-      ['another selection', { series: [{ id: 'marks', type: 'scatter', selectedMap: { a: true } }] }],
-      ['another zoom', { dataZoom: [{ id: 'zoom', start: 10, end: 90 }] }],
-      ['nothing the person changed', { grid: { top: 12 } }],
-    ])('keeps the state, the chart and the branch for a branch added through `onReady` that declares %s', async (_name, branch) => {
-      const { chart, draws } = mount(option(), { onReady: instance => { instance.setOption(media(branch)); } });
-      await arrange(chart);
-      await change();
-      expect(draws()).toBe(1);
-      expect(state(chart)).toEqual(ARRANGED);
-      expect(chart.getOption().xAxis).toHaveLength(1);
-      if ('grid' in branch) expect(chart.getOption().grid).toMatchObject([{ top: 12 }]);
-    });
   });
 
   it('keeps the state of a chart that builds its option again for the theme', async () => {

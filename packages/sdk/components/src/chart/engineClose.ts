@@ -36,8 +36,3 @@ export function createEngine(...args: Parameters<typeof init>) {
   };
   return instance;
 }
-
-/** Whether ECharts 6.1 is inside its own update, where it refuses `setOption` and `resize` without throwing. */
-export function inEnginePass(instance: ECharts): boolean {
-  return !!(instance as unknown as { __flagInMainProcess?: boolean }).__flagInMainProcess;
-}

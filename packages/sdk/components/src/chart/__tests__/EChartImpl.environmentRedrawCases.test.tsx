@@ -24,13 +24,15 @@ vi.mock('echarts/core', async importOriginal => {
 const shares = new Map<number, number>();
 /** Font generations in which only «AA» is narrower. */
 const narrowed = new Set<number>();
+/** Font generations in which only «AA» is a little wider, by less than its outline. */
+const widened = new Set<number>();
 const FALLBACK = 0.6;
 const LOADED = 1.2;
 echarts.setPlatformAPI({
   measureText: (text: string, font = '12px') => {
     const size = Number.parseFloat(/([\d.]+)px/.exec(font)?.[1] ?? '12');
     const generation = Number(/font-generation-(\d+)/.exec(font)?.[1] ?? 0);
-    return { width: [...text].length * size * (text === 'AA' && narrowed.has(generation) ? 0.3 : shares.get(generation) ?? FALLBACK) };
+    return { width: [...text].length * size * (text === 'AA' && narrowed.has(generation) ? 0.3 : text === 'AA' && widened.has(generation) ? 0.65 : shares.get(generation) ?? FALLBACK) };
   },
 });
 
@@ -44,7 +46,8 @@ beforeEach(async () => {
   fonts = Object.assign(new EventTarget(), { status: 'loaded', ready: Promise.resolve(), forEach: (visit: (face: { status: string }) => void) => faces.forEach(visit) });
   Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
   // Every test starts in the fallback widths, under a font name the renderer has not measured in another width.
-  if (shares.get(getChartFontGeneration()) !== LOADED) return;
+  const current = getChartFontGeneration();
+  if (shares.get(current) !== LOADED && !narrowed.has(current) && !widened.has(current)) return;
   render(<EChartImpl option={{}} ariaLabel="reset" />);
   await loadFont(FALLBACK);
   cleanup();
@@ -251,6 +254,36 @@ describe('a brushed area goes only to the axes it was drawn on (C2)', () => {
     expect(areas(chart)).toMatchObject([{ coordRange: [30, 50] }]);
   });
 
+  it('keeps an area when the Brush names the same axis in another way', async () => {
+    const axes = { xAxis: { ...axis, id: 'x' }, yAxis: { type: 'value', id: 'y' } };
+    const { chart, themeWith } = mount(option(axes));
+    await brush(chart, LINE);
+    await themeWith(option({ ...axes, brush: { xAxisId: 'x' } }));
+    expect(areas(chart)).toMatchObject([{ coordRange: [30, 50] }]);
+  });
+
+  it('clears it when a second axis that the Brush works on is another one', async () => {
+    const both = (id: string) => option({ xAxis: [{ ...axis, id: 'x' }, { ...axis, id }], brush: { xAxisIndex: 'all' } });
+    const { chart, themeWith } = mount(both('second'));
+    await brush(chart, LINE);
+    expect(areas(chart)).toHaveLength(1);
+    await themeWith(both('different'));
+    expect(areas(chart)).toEqual([]);
+  });
+
+  it.each([
+    ['clears', 'other names lie under it', ['gamma', 'alpha', 'beta'], []],
+    ['keeps', 'only names outside it change', ['alpha', 'beta', 'delta', 'epsilon'], [{ coordRange: [0, 1] }]],
+  ])('%s an area on names when %s', async (_verb, _name, names, kept) => {
+    const named = (data: string[]) => option({ xAxis: { id: 'x', type: 'category', data }, series: [series({ data: [[0, 1], [1, 5], [2, 9]] })] });
+    const { chart, themeWith } = mount(named(['alpha', 'beta', 'gamma']));
+    await brush(chart, { ...LINE, coordRange: [0, 1] });
+    expect(areas(chart)).toMatchObject([{ coordRange: [0, 1] }]);
+    await themeWith(named(names));
+    expect(areas(chart)).toMatchObject(kept);
+    expect(areas(chart)).toHaveLength(kept.length);
+  });
+
   it('clears it when the name the Brush looks for is gone from the axis', async () => {
     const named = (name: string) => rebuilt({ xAxis: { ...axis, id: 'x', name }, brush: { id: 'b', xAxisName: 'old' } });
     const { chart, themeWith } = mount(named('old'));
@@ -329,6 +362,51 @@ describe('a redraw takes a running drag from the engine (C3, C4)', () => {
     send(chart, 'pointermove', 200);
     await settle(120);
     expect(zoom(chart), 'the next pan').not.toEqual(reached);
+  });
+
+  it.each([['keeps', option], ['rebuilds', rebuilt]] as const)('lets a pan step that was already timed arrive, and nothing later, when the engine otherwise %s its zoom', async (_name, shape) => {
+    const throttled = shape({ dataZoom: [{ id: 'zoom', type: 'inside', xAxisIndex: 0, start: 30, end: 70, throttle: 200 }] });
+    const pan = (chart: Chart) => {
+      for (const [type, x] of [['mousedown', 200], ['mousemove', 190]] as const) pointer(chart, type, x);
+      const first = zoom(chart);
+      pointer(chart, 'mousemove', 170);
+      expect(zoom(chart), 'the second step waits').toEqual(first);
+      return first;
+    };
+    // Where the same pan ends that nothing cuts.
+    const whole = mount(throttled);
+    const first = pan(whole.chart);
+    await settle(250);
+    const reached = zoom(whole.chart);
+    expect(reached).not.toEqual(first);
+    whole.unmount();
+
+    const { chart } = mount(throttled);
+    pan(chart);
+    await changeTheme();
+    pointer(chart, 'mousemove', 120);
+    await settle(250);
+    pointer(chart, 'mouseup', 120);
+    await settle(250);
+    expect(zoom(chart)).toEqual(reached);
+  });
+
+  it.each([
+    ['the release of another Brush in a connected chart', (first: Chart) => { pointer(first, 'mouseup', px(first, 35)); }],
+    ['an action for another Brush', (first: Chart) => { act1(first, { type: 'brush', brushId: 'first', areas: [{ brushType: 'lineX', xAxisIndex: 0, coordRange: [20, 35] }] }); }],
+  ])('takes an area still being drawn after %s', async (_name, finish) => {
+    const [first, second] = ['first', 'second'].map(id => mount(option({ brush: { id, xAxisIndex: 0 } }), { brushCursor }).chart) as [Chart, Chart];
+    echarts.connect([first, second].map(instance => { instance.group = 'two'; return instance; }));
+    for (const [chart, from, to] of [[first, 20, 35], [second, 60, 80]] as const) {
+      pointer(chart, 'mousedown', px(chart, from));
+      pointer(chart, 'mousemove', px(chart, to));
+      expect(areas(chart)).toHaveLength(1);
+    }
+    finish(first);
+    await changeTheme();
+    echarts.disconnect('two');
+    expect(areas(first), 'the finished one').toHaveLength(1);
+    expect(areas(second)).toEqual([]);
   });
 
   it('commits nothing when new data follows the theme before the release', async () => {
@@ -703,6 +781,21 @@ describe('an open tooltip closes without a word (C6)', () => {
     expect(tip(container)).toBe('tip b');
   });
 
+  it.each([['stays for good', { alwaysShowContent: true }], ['hides late', { hideDelay: 1200 }]])('also one that %s, and the next one does so again', async (_name, extra) => {
+    const { chart, container } = mount(option({ tooltip: tooltip({ id: 'tip', ...extra }), series: [series({ symbolSize: 40 })] }));
+    await hover(chart, [40, 5]);
+    expect(tip(container)).toBe('tip b');
+    const events: string[] = [];
+    for (const name of EVENTS) chart.on(name, () => { events.push(name); });
+    await changeTheme();
+    expect(tip(container)).toBeNull();
+    expect(events).toEqual([]);
+    await hover(chart, [40, 5]);
+    expect(tip(container)).toBe('tip b');
+    await hover(chart, [90, 900000]);
+    expect(tip(container), 'after the pointer left').toBe('tip b');
+  });
+
   it('when its mark goes', async () => {
     const { chart, container, themeWith } = mount(rebuilt({ tooltip: tooltip({ triggerOn: 'none' }) }));
     act1(chart, { type: 'showTip', seriesIndex: 0, dataIndex: 1 });
@@ -728,51 +821,52 @@ describe('an open tooltip closes without a word (C6)', () => {
   });
 });
 
-describe('a `media` branch of a consumer comes through as the engine took it (C7)', () => {
-  const add = (chartOption: EChartsCoreOption, entry: { query?: object; option: Record<string, unknown> }) => mount(chartOption, { onReady: instance => { instance.setOption({ media: [entry] }); } });
-
-  it('ignores a branch the engine refused during its own pass', async () => {
-    const { chart } = mount(option(), { onInit: instance => {
-      const once = () => { instance.off('rendered', once); instance.setOption(media({ grid: { top: 37 } })); };
-      instance.on('rendered', once);
-    } });
-    expect(gridTop(chart)).toBe(10);
+describe('the `media` of a chart (C7)', () => {
+  it('takes the list with the empty places that the engine skips', async () => {
+    const holes = { media: [null, undefined, { query: { minWidth: 1 } }, { query: { minWidth: 1 }, option: { grid: { top: 41 } } }] } as unknown as EChartsCoreOption;
+    const { chart } = mount(option(holes));
+    act1(chart, { type: 'dataZoom', start: 20, end: 80 });
     await changeTheme();
-    expect(gridTop(chart)).toBe(10);
+    expect(gridTop(chart)).toBe(41);
+    expect(zoom(chart)).toEqual([20, 80]);
   });
 
-  it('keeps the values of the call when the caller changes its object later', async () => {
-    const branch = { grid: { top: 37 } };
-    const { chart } = add(option(), { query: { minWidth: 1 }, option: branch });
-    branch.grid.top = 70;
-    await changeTheme();
-    expect(gridTop(chart)).toBe(37);
+  // The next three hold on the chart as it was before #3591 too.
+  const BRANCHES = [['a grid', { grid: { top: 37 } }], ['a selection', { series: [{ id: 'marks', selectedMap: { a: true } }] }], ['a zoom', { dataZoom: [{ id: 'zoom', start: 10, end: 90 }] }]] as const;
+  const drawn = (chart: Chart) => {
+    const { xAxis, series: [marks], grid: [grid], dataZoom: [range] } = chart.getOption() as { xAxis: unknown[]; series: [{ selectedMap?: object }]; grid: [{ top: number }]; dataZoom: [{ start: number; end: number }] };
+    return { axes: xAxis.length, selected: marks.selectedMap, top: grid.top, zoom: [range.start, range.end], marks: chart.getZr().storage.getDisplayList(true).length };
+  };
+  it.each(BRANCHES.flatMap(([name, branch]) => [[`${name}, no \`media\` of its own`, branch, {}], [`${name}, \`media\` of its own`, branch, { media: [{ query: { minWidth: 5000 }, option: { grid: { top: 5 } } }] }]] as const))('leaves a chart as it was when a font arrives and `onReady` added a branch with %s', async (_name, branch, own) => {
+    const { chart, draws } = mount(option(own), { onReady: instance => { instance.setOption(media(branch)); } });
+    act1(chart, { type: 'dataZoom', start: 20, end: 80 });
+    act1(chart, { type: 'select', seriesIndex: 0, name: 'b' });
+    const before = drawn(chart);
+    await loadFont();
+    expect(drawn(chart)).toEqual(before);
+    expect(draws()).toBe(0);
   });
 
-  it('keeps a branch with a condition when only a default is added, in the colours of the new theme', async () => {
-    const branch = (name: string) => option(media({ grid: { top: 37 }, xAxis: { name } }));
-    const { chart, themeWith } = add(branch('old'), { option: { grid: { top: 70 } } });
-    expect(gridTop(chart)).toBe(37);
-    await themeWith(branch('new'));
-    expect(gridTop(chart)).toBe(37);
-    expect(component(chart, 'xAxis')?.name).toBe('new');
-    await act(async () => { document.documentElement.removeAttribute('data-theme'); });
-    await themeWith(branch('newer'));
-    expect(component(chart, 'xAxis')?.name, 'and of the one after').toBe('newer');
+  it('leaves a chart as it was when a font arrives and `onReady` added a branch without a condition', async () => {
+    const { chart, draws } = mount(option(), { onReady: instance => { instance.setOption({ media: [{ option: { grid: { top: 37 } } }] }); } });
+    const before = drawn(chart);
+    await loadFont();
+    expect(drawn(chart)).toEqual(before);
+    expect(draws()).toBe(0);
   });
 
-  it('takes the list with the empty places that the engine skips, from a consumer and from the option', async () => {
-    const holes = (top: number) => ({ media: [null, undefined, { query: { minWidth: 1 } }, { query: { minWidth: 1 }, option: { grid: { top } } }] }) as unknown as EChartsCoreOption;
-    const { chart } = mount(option(), { onReady: instance => { instance.setOption(holes(37)); } });
-    expect(gridTop(chart)).toBe(37);
+  it('loses the axes and series of a chart to a branch added in `onReady` when the theme changes (#3672)', async () => {
+    const { chart } = mount(option(), { onReady: instance => { instance.setOption(media({ grid: { top: 37 } })); } });
     await changeTheme();
-    expect(gridTop(chart)).toBe(37);
-    document.documentElement.removeAttribute('data-theme');
-    const own = mount(option(holes(41)));
-    act1(own.chart, { type: 'dataZoom', start: 20, end: 80 });
+    expect(chart.getOption()).toMatchObject({ xAxis: [], series: [], grid: [{ top: 37 }] });
+  });
+
+  it('keeps the same branch and the chart when the option declares it', async () => {
+    const { chart } = mount(option(media({ grid: { top: 37 } })));
+    act1(chart, { type: 'dataZoom', start: 20, end: 80 });
+    const before = drawn(chart);
     await changeTheme();
-    expect(gridTop(own.chart)).toBe(41);
-    expect(zoom(own.chart)).toEqual([20, 80]);
+    expect(drawn(chart)).toMatchObject({ axes: 1, top: 37, zoom: before.zoom });
   });
 
   it('confirms the accepted ordinary option gap with onReady media (#3672)', async () => {
@@ -798,4 +892,35 @@ it('applies nothing when only the shorter line of a label gets narrower (C8)', a
   narrowed.add(getChartFontGeneration() + 1);
   await loadFont(FALLBACK);
   expect(draws()).toBe(0);
+});
+
+it('redraws when an outlined text grows by less than its outline (C8)', async () => {
+  const label = { show: true, formatter: '{left|AA}', rich: { left: { color: '#ff0000', textBorderColor: '#000000', textBorderWidth: 6 } } };
+  const { draws } = mount(option({ series: [series({ label })] }));
+  widened.add(getChartFontGeneration() + 1);
+  await loadFont(FALLBACK);
+  expect(draws()).toBe(1);
+});
+
+it.each([['of the engine', {}], ['of the option', { textBorderColor: '#000000', textBorderWidth: 6 }]])('applies nothing for an outline %s when no width changed (C8)', async (_name, outline) => {
+  const { chart, draws } = mount(option({ series: [series({ label: { show: true, position: 'inside', formatter: 'AA', ...outline } })] }));
+  const text = chart.getZr().storage.getDisplayList().find(mark => (mark.style as { text?: string } | undefined)?.text === 'AA');
+  expect((text?.style as { lineWidth?: number } | undefined)?.lineWidth).toBe('textBorderWidth' in outline ? 6 : 2);
+  await loadFont(FALLBACK);
+  expect(draws()).toBe(0);
+});
+
+it('measures a font that arrived while the chart was hidden before an image copy (C9)', async () => {
+  const { chart, show, draws } = mount(option());
+  const before = px(chart, 0);
+  show(false);
+  await loadFont();
+  expect(draws()).toBe(0);
+  act(() => { chart.getDataURL({ type: 'svg' }); });
+  const copied = px(chart, 0);
+  expect(copied).toBeGreaterThan(before);
+  show(true);
+  await settle();
+  expect(px(chart, 0)).toBe(copied);
+  expect(draws(), 'once for both').toBe(1);
 });
