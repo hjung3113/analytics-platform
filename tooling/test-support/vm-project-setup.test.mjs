@@ -7,7 +7,7 @@
 // 4. a directory named like a test file stops Vitest at startup, with and without the switch.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { globSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -283,12 +283,57 @@ test('the scan for reads of a global finds every form it names', () => {
 /** The folders `<package>/src` whose code runs in a `vmForks` project: a package that sets the switch, and the workspace packages it loads. */
 const RUNS_IN_VM = ['packages/sdk/*', 'packages/feature/*'];
 
-test('every package that sets jsdomVm is in the scan for reads', () => {
-  const configs = globSync(['packages/*/*', 'menus/*/*', 'platform/*', 'apps/*'].map((dir) => `${dir}/{vite,vitest}.config.ts`), { cwd: repoRoot });
-  const using = configs.filter((file) => /jsdomVm:\s*true/.test(readFileSync(path.join(repoRoot, file), 'utf8'))).map((file) => path.dirname(file));
-  assert.ok(using.length > 0, 'no package sets the switch');
+/**
+ * The packages of `dirs` whose code runs in a `vmForks` project: those whose Vitest config names `jsdomVm`, in any form, and
+ * their workspace dependencies. A development dependency counts for the package itself, without the packages of `tooling/`.
+ * `read(file)` gives the text of a file, or undefined when there is none.
+ */
+function packagesInVm(dirs, read) {
+  const packages = new Map();
+  for (const dir of dirs) {
+    const text = read(`${dir}/package.json`);
+    if (text) packages.set(JSON.parse(text).name, { dir, ...JSON.parse(text) });
+  }
+  const configs = ['vite', 'vitest'].flatMap((name) => ['ts', 'mts', 'js', 'mjs'].map((type) => `${name}.config.${type}`));
+  const setsSwitch = ({ dir }) => configs.some((config) => /\bjsdomVm\b/.test(read(`${dir}/${config}`) ?? ''));
+  const dependencies = (from, ...kinds) =>
+    kinds.flatMap((kind) => Object.keys(from[kind] ?? {})).flatMap((name) => packages.get(name) ?? []).filter(({ dir }) => !dir.startsWith('tooling/'));
+  const using = [...packages.values()].filter(setsSwitch);
+  const all = new Set(using);
+  for (const one of using) for (const next of dependencies(one, 'devDependencies')) all.add(next);
+  // A Set also visits what is added while it is read.
+  for (const one of all) for (const next of dependencies(one, 'dependencies', 'peerDependencies')) all.add(next);
+  return [...all].map(({ dir }) => dir).sort();
+}
+
+test('every package whose code runs in the VM project is in the scan for reads', () => {
+  const list = /^packages:\n((?:[ \t]+[^\n]*\n|\n)*)/m.exec(readFileSync(path.join(repoRoot, 'pnpm-workspace.yaml'), 'utf8'))[1];
+  const dirs = globSync([...list.matchAll(/^\s+- ['"]?([^'"\s]+)/gm)].map((match) => match[1]), { cwd: repoRoot });
+  const running = packagesInVm(dirs, (file) => (existsSync(path.join(repoRoot, file)) ? readFileSync(path.join(repoRoot, file), 'utf8') : undefined));
+  for (const dir of ['packages/sdk/components', 'packages/feature/screens', 'packages/feature/shared', 'packages/sdk/contracts']) assert.ok(running.includes(dir), dir);
   const scanned = new Set(globSync(RUNS_IN_VM, { cwd: repoRoot }));
-  assert.deepEqual(using.filter((dir) => !scanned.has(dir)), []);
+  assert.deepEqual(running.filter((dir) => !scanned.has(dir)), [], 'add the folder to RUNS_IN_VM');
+});
+
+test('the list of packages in the VM project follows any form of the switch, and dependencies', () => {
+  const files = {
+    'tooling/book/package.json': { name: 'book', dependencies: { a: 'workspace:*', react: '1' } },
+    'tooling/book/vitest.config.ts': 'splitNodeAndJsdomProjects({ jsdomVm: /* reuse */ true })',
+    'packages/a/package.json': { name: 'a', peerDependencies: { b: 'workspace:*' }, devDependencies: { d: 'workspace:*' } },
+    'packages/b/package.json': { name: 'b', dependencies: { a: 'workspace:*' } },
+    'packages/c/package.json': { name: 'c', devDependencies: { d: 'workspace:*', lint: 'workspace:*' } },
+    'packages/c/vite.config.mjs': 'const jsdomVm = true; export default splitNodeAndJsdomProjects({ jsdomVm });',
+    'packages/d/package.json': { name: 'd' },
+    'packages/e/package.json': { name: 'e', dependencies: { d: 'workspace:*' } },
+    'packages/e/vitest.config.ts': 'splitNodeAndJsdomProjects({})',
+    'tooling/lint/package.json': { name: 'lint' },
+  };
+  const list = (...without) => {
+    const read = (file) => (without.includes(file) || !(file in files) ? undefined : typeof files[file] === 'string' ? files[file] : JSON.stringify(files[file]));
+    return packagesInVm(['tooling/book', 'packages/a', 'packages/b', 'packages/c', 'packages/d', 'packages/e', 'packages/empty', 'tooling/lint'], read);
+  };
+  assert.deepEqual(list(), ['packages/a', 'packages/b', 'packages/c', 'packages/d', 'tooling/book']);
+  assert.deepEqual(list('packages/c/vite.config.mjs'), ['packages/a', 'packages/b', 'tooling/book']);
 });
 
 test('no product source reads a global that is listed as not restored', () => {
