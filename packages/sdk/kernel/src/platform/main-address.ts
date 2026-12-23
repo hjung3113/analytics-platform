@@ -80,6 +80,8 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   if (initial.idx !== null) memos.holdStamp(initial.seg, initial.idx, initial.stamp);
   let environment: AddressEnvironment | undefined;
   let traversal: Traversal = { kind: 'idle' };
+  /** Accepted writes and arrivals. A host callback that raises it moved history under the write that waits for it (#4523). */
+  let moves = 0;
   let reporter: ((error: unknown) => string) | undefined;
   const earlyRefusals: Error[] = [];
   const listeners = new Set<() => void>();
@@ -133,6 +135,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   }
 
   function accept(plan: Acceptance, env: AddressEnvironment, { scroll = false } = {}) {
+    moves++;
     if (plan.move.kind === 'traversal') {
       requestFocus(env.pageNavigation, plan.move.focus);
       publishVia('history', env);
@@ -198,14 +201,14 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     const { options, how } = request;
     const sideOnly = options.side !== undefined;
     /** A pending focus request is the first screen's, so a side write never takes it away. */
-    const refused = (cancelFocus = false, report = false): WriteAdmission => ({ kind: 'refused', cancelFocus: cancelFocus && !sideOnly, report });
+    const refused = (cancelFocus = false, report?: 'NavTargetRefused' | 'NavMovedUnderWrite'): WriteAdmission => ({ kind: 'refused', cancelFocus: cancelFocus && !sideOnly, report });
     /** The writer's screen is still shown. */
     const mayWrite = () => !options.authority || options.authority();
     const asks = () => sideOnly ? entry.arrival.url : writeHref(request, options.kind === 'redirect' ? location.read() ?? '' : '');
     const raw = asks();
     if (!mayWrite() || (addressState && !addressState.isCurrent(addressPolicy))) return refused();
     // The single path-only check for each write (#1875). returnTo uses its own stricter validator.
-    if (!isAppPath(raw)) return refused(options.kind !== 'materialize', true);
+    if (!isAppPath(raw)) return refused(options.kind !== 'materialize', 'NavTargetRefused');
     if (addressState && !addressState.allowsWrite(addressPolicy, raw)) return refused();
     const from = seen();
     const asked = prepareWrite(from, request, raw, env);
@@ -214,11 +217,14 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     if (isSameWrite(from, request, asked, change.from)) return refused(options.kind !== 'materialize');
     if (guarded && guard.shouldBlock(change)) return { kind: 'held', change, raw };
 
-    // The host runs only after a confirmed leave. It can cancel or move the live history (#2061).
+    // The host runs only after a confirmed leave, and can cancel the write (#2061). One that moved history has overtaken it: what was
+    // asked for no longer holds, so the write is refused and named rather than fitted to the new entry.
+    const before = moves;
     if (!env.admitsPick(options.myMenuPick) || (options.run && !options.run({ ...change, from: location.read() ?? '' }))) {
       return refused(true);
     }
-    // It can also commit another Registry or address mode, so what the write means and whether it is allowed are asked again.
+    if (moves !== before) return refused(false, 'NavMovedUnderWrite');
+    // It can also commit another session, Registry or address mode, so what the write means and whether it is allowed are asked again.
     const now = environment ?? env;
     const next = sideOnly ? asks() : raw;
     if (!mayWrite()) return refused();
@@ -253,14 +259,16 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       case 'none': return false;
       case 'refused':
         if (plan.cancelFocus) pageNavigation.cancel();
-        if (plan.report) report('NavTargetRefused', 'until-layout');
+        if (plan.report) report(plan.report, 'until-layout');
         return false;
       case 'held':
         if (!guard.pending()) {
           const { request } = plan;
           const via = request.options.via !== undefined ? request.options.via : usageNav.current.via;
-          // Its authority is asked again: it lands if the screen that made it is still shown, whatever the discard did.
+          const asked = moves;
+          // The person agreed to a destination, so a move lands wherever the discard left its tab. A screen's own conditions have none.
           guard.request({ change: plan.change, destination: destination(plan.change, plan.raw, env), via, proceed: () => {
+            if (request.options.amends && moves !== asked) { report('NavMovedUnderWrite'); return; }
             dispatch({ kind: 'write', request: { ...request, next: plan.raw, options: { ...request.options, kind: 'confirmed-leave', via } } });
           } });
         }
@@ -387,7 +395,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         // It would also take back what happened in the side screen since, so the first screen's part is written as a step of its own.
         operation.event.preventDefault();
         return decide({ kind: 'write', request: { next: before.url, how: 'push', options: {
-          restoreHidden: before.hidden, undo: { earlier: memos.selection(before.step) }, authority: env.originProofs.isCurrentGeneration,
+          restoreHidden: before.hidden, amends: true, undo: { earlier: memos.selection(before.step) }, authority: env.originProofs.isCurrentGeneration,
         } } }, env);
       }
       case 'rewrite-arrival':

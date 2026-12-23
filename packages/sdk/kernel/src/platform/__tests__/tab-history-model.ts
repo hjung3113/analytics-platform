@@ -14,18 +14,23 @@ type Entry = View & { owner: string | null; seenAs: Map<string, First>; fragment
   /** A refused push numbered it, which the Kernel sees only when it arrives here again: until then a link from here records no way back. */
   unread?: boolean;
 };
-type Draft = { value: string; seq: number };
+/** `watches`: any other address of its screen asks, not only another menu. */
+type Draft = { value: string; seq: number; watches: boolean };
 export type At = 'left' | 'right';
 /** `linkedFrom`: the first screen the link to `first` was made on, which its way back names. A link never holds the default period. */
 export type Request = {
   first?: Content; linkedFrom?: Content; side?: Side | null; tab?: string; how: 'push' | 'replace'; select?: boolean; preserve?: boolean; undo?: First;
 };
 export type Attempt = {
-  /** The screen the write belongs to is still shown; asked before the question, after it, and after `run`. */
+  /** The screen the write belongs to is still shown; asked before the question. */
   owns: () => boolean;
+  /** Asked after the question instead: a discard may open the same menu anew under a move. */
+  stands?: () => boolean;
   next: () => Request;
   guarded?: boolean;
-  /** The host's `run`: what it does, and whether the move goes on. */
+  /** A screen rewrites its own conditions: it does not land once the discard it asked for moved history. */
+  amends?: boolean;
+  /** The host's `run` or a page write's last check: what it does, and whether the write goes on. A history move of its own refuses it. */
   run?: () => boolean;
 };
 export type Outcome = 'landed' | 'refused' | 'held' | 'threw';
@@ -38,8 +43,12 @@ const sameSide = (a: Side | null, b: Side | null) => a === b || (a !== null && b
 export const patched = (pairs: Pairs, key: string, value: string): Pairs => [...pairs.filter(([name]) => name !== key), [key, value]];
 
 /** `hides`: a page key can stay out of the first screen's address, where it has no order. */
-export function tabHistoryModel({ start, person, homes, tabs, hides }: { start: Content; person: string; homes: Record<string, string>; tabs: boolean; hides: boolean }) {
-  const stack: Entry[] = [{ first: { ...start, born: 0, settled: true }, side: null, tab: '', owner: null, seenAs: new Map(), fragment: '', numbered: false }];
+export function tabHistoryModel({ start, person, homes, tabs, hides, old }: {
+  start: Content; person: string; homes: Record<string, string>; tabs: boolean; hides: boolean;
+  /** An older version numbered the first entry, so it has a position and no tab. A short address is written over it at once, with the tab. */
+  old: boolean;
+}) {
+  const stack: Entry[] = [{ first: { ...start, born: 0, settled: true }, side: null, tab: '', owner: null, seenAs: new Map(), fragment: '', numbered: old }];
   let cursor = 0;
   let who = person;
   let session = {};
@@ -49,6 +58,8 @@ export function tabHistoryModel({ start, person, homes, tabs, hides }: { start: 
   let origins = 0;
   let visit = {};
   let mount = {};
+  /** What the last ordinary Back or Forward brought. */
+  let arrival = {};
   let seq = 0;
   let drafts: Partial<Record<At, Draft>> = {};
   let held: { blockers: At[]; land: () => Outcome } | null = null;
@@ -74,15 +85,22 @@ export function tabHistoryModel({ start, person, homes, tabs, hides }: { start: 
     return at;
   }
   const entry = () => entryAt(cursor);
+  if (tabs && old && !hides) Object.assign(entry(), { owner: who, tab: home() });
   const shown = () => view(entry());
   const byKey = (content: Content): Content => (hides && content.menu === 'hiding' ? { ...content, pairs: [...content.pairs].sort(([a], [b]) => a.localeCompare(b)) } : content);
   const sameFirst = (a: Content, b: Content) => sameContent(byKey(a), byKey(b));
+  /** Whether the address-watching input of a first screen sees two addresses. */
+  const visible = ({ menu, pairs }: Content) => JSON.stringify([menu, hides && menu === 'hiding' ? pairs.filter(([key]) => key !== 't') : pairs]);
+  const addressOf = (first: First) => JSON.stringify([visible(first), first.settled]);
   const canUndo = (first: First) => first.undo?.epoch === epoch;
 
   function blockers(to: View): At[] {
     const from = shown();
     const otherTab = from.tab !== to.tab;
-    const leaves = { left: otherTab || from.first.menu !== to.first.menu, right: otherTab || from.side?.menu !== to.side?.menu };
+    const leaves = {
+      left: otherTab || from.first.menu !== to.first.menu || (drafts.left?.watches === true && addressOf(from.first) !== addressOf(to.first)),
+      right: otherTab || from.side?.menu !== to.side?.menu || (drafts.right?.watches === true && !sameSide(from.side, to.side)),
+    };
     return (['left', 'right'] as const).filter(at => drafts[at] && leaves[at]).sort((a, b) => (drafts[a]?.seq ?? 0) - (drafts[b]?.seq ?? 0));
   }
 
@@ -92,10 +110,11 @@ export function tabHistoryModel({ start, person, homes, tabs, hides }: { start: 
     change();
     const to = shown();
     firstStayed &&= from.first === to.first;
+    if (arrives && (from.first !== to.first || from.tab !== to.tab)) arrival = {};
     if (from.tab !== to.tab || from.first.menu !== to.first.menu) delete drafts.left;
     if (from.tab !== to.tab || from.side?.menu !== to.side?.menu) delete drafts.right;
     if (from.tab !== to.tab || !to.side || !from.side) mount = {};
-    if (from.first !== to.first && (arrives || from.tab !== to.tab || from.first.menu !== to.first.menu)) visit = {};
+    if (from.tab !== to.tab || (from.first !== to.first && (arrives || from.first.menu !== to.first.menu))) visit = {};
     if (from.first.menu !== to.first.menu) epoch++;
     held = null;
   }
@@ -142,7 +161,7 @@ export function tabHistoryModel({ start, person, homes, tabs, hides }: { start: 
       first = { menu: to.content.menu, pairs: to.content.pairs, born: index, settled: to.settled };
       if (select && picked(first) !== picked(from.first)) first.undo = { epoch, before: from.first };
       if (undo) first.undo = undo.undo;
-      const recorded = from.first.menu === 'detail' ? from.first.origin === origins : how === 'push' && !entry().unread && linkedFrom !== undefined && sameFirst(linkedFrom, from.first);
+      const recorded = from.first.menu === 'detail' ? from.first.origin === origins : how === 'push' && !entry().unread && linkedFrom !== undefined && visible(linkedFrom) === visible(from.first);
       if (first.menu === 'detail' && to.tab === from.tab && recorded) first.origin = origins;
       if (how === 'replace') {
         if (preserve && canUndo(from.first)) { first.undo = from.first.undo; forgetForward(); }
@@ -165,10 +184,11 @@ export function tabHistoryModel({ start, person, homes, tabs, hides }: { start: 
     return { first: { ...content, born: 0, settled }, side, tab };
   };
 
-  function finish({ owns, next, run }: Attempt, request: Request): Outcome {
+  /** Every write and arrival leaves another entry shown. */
+  function finish({ run }: Attempt, request: Request): Outcome {
+    const at = entry();
     if (run && !run()) return 'refused';
-    if (!owns()) return 'refused';
-    return land(request);
+    return entry() === at ? land(request) : 'refused';
   }
 
   function attempt(made: Attempt): Outcome {
@@ -178,7 +198,8 @@ export function tabHistoryModel({ start, person, homes, tabs, hides }: { start: 
     const asks = made.guarded && request.how === 'push' ? blockers(viewOf(request)) : [];
     if (asks.length === 0) return finish(made, request);
     // A second write waits for nobody: the first question stays.
-    held ??= { blockers: asks, land: () => (made.owns() && !target(request).same ? finish(made, request) : 'refused') };
+    const at = entry(), stands = made.stands ?? made.owns;
+    held ??= { blockers: asks, land: () => (!(made.amends && entry() !== at) && stands() && !target(request).same ? finish(made, request) : 'refused') };
     return 'held';
   }
 
@@ -216,6 +237,7 @@ export function tabHistoryModel({ start, person, homes, tabs, hides }: { start: 
     session: () => session,
     visit: () => visit,
     mount: () => mount,
+    arrival: () => arrival,
     home,
     drafts: () => drafts,
     held: () => held,
@@ -224,7 +246,7 @@ export function tabHistoryModel({ start, person, homes, tabs, hides }: { start: 
     begin() { firstStayed = true; },
     refuse(call: 'push' | 'go') { if (call === 'push') failPush = true; else failGo = true; },
     endRefusal() { failPush = false; failGo = false; },
-    draft(at: At, value: string) { drafts[at] = { value, seq: drafts[at]?.seq ?? ++seq }; },
+    draft(at: At, value: string, watches: boolean) { drafts[at] = { value, watches, seq: drafts[at]?.seq ?? ++seq }; },
     fragment(value: string) { entry().fragment = value; },
     undo(): Outcome {
       const { first, side, tab } = shown();
@@ -232,9 +254,9 @@ export function tabHistoryModel({ start, person, homes, tabs, hides }: { start: 
       const { before } = first.undo;
       const behind = entryAt(cursor - 1);
       const one = !tabs || (view(behind).first === before && view(behind).tab === tab && sameSide(view(behind).side, side));
-      if (!one) return land({ how: 'push', undo: before });
+      if (!one) return attempt({ owns: () => true, guarded: true, amends: true, next: () => ({ how: 'push', undo: before }) });
       if (failGo) { failGo = false; return 'threw'; }
-      return arrive(behind);
+      return pop(-1);
     },
     /** `discard` is what the last of the asking screens does as it drops its input. */
     confirm(discard: () => void): Outcome {

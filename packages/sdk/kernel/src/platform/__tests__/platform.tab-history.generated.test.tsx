@@ -7,6 +7,7 @@ import { groupId, spaceId } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createBasePathLocation, createRegistry, useUnsavedGuard } from '../../index';
 import { SideScreenProvider, useHostPlatform, useLeaveRequest, useMainTab, type LeaveRequest, type PaneScreen } from '../../host';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '../../testing';
+import { useMainMetadata } from '../subscriptions';
 import { historyStack } from './history-stack';
 import { patched, tabHistoryModel, type At, type Attempt, type Content, type Menu, type Outcome, type Side, type TabHistoryModel } from './tab-history-model';
 
@@ -38,17 +39,20 @@ const modes: Record<string, { base: string; host: () => Host }> = {
   'short addresses': { base: '', host: () => ({ addressMode: 'state', addressStates: { put: unavailable, open: unavailable } }) },
 };
 
-type Shown = { platform: ReturnType<typeof useHostPlatform>; draft: string; setDraft: (value: string) => void };
+type Input = { value: string; watches: boolean };
+const none: Input = { value: '', watches: false };
+type Shown = { platform: ReturnType<typeof useHostPlatform>; draft: Input; setDraft: (value: Input) => void };
 const shown: Partial<Record<At, Shown>> = {};
 let tabs: ReturnType<typeof useMainTab> | null = null;
 let leave: LeaveRequest | null = null;
+let arrived: unknown = null;
 let onDiscard: () => void = () => {};
 const left = () => shown.left!.platform;
 const right = () => shown.right!.platform;
 
 function Probe({ at }: { at: At }) {
-  const [draft, setDraft] = useState('');
-  useUnsavedGuard(draft !== '', { onDiscard: () => { flushSync(() => setDraft('')); onDiscard(); } });
+  const [draft, setDraft] = useState(none);
+  useUnsavedGuard(draft.value !== '', { leaves: draft.watches ? 'address' : 'path', onDiscard: () => { flushSync(() => setDraft(none)); onDiscard(); } });
   shown[at] = { platform: useHostPlatform(), draft, setDraft };
   return null;
 }
@@ -64,6 +68,7 @@ function Tabs() {
 }
 function Frame({ mainTabs }: { mainTabs: boolean }) {
   leave = useLeaveRequest();
+  arrived = useMainMetadata(main => main?.traversal ?? null);
   return mainTabs ? <Tabs /> : <Screen at="left" tab="" />;
 }
 
@@ -74,6 +79,8 @@ const screenOf = (side: Side): PaneScreen => ({ menuId: side.menu, params: {}, q
 
 type Move = { name: string; run: () => { expected: Outcome; made: boolean | undefined; written?: number } | void };
 type Late = { name: string; attempt: Attempt; call: (onWritten: () => void) => boolean | void };
+/** What a host callback does, in the model and through the API, and whether it lets the write go on. */
+type Callback = { name: string; effect: () => boolean; call: () => boolean };
 
 function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: number; mode: string; mainTabs: boolean; only?: 'first' }) {
   let random = seed;
@@ -83,9 +90,9 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
   };
   const pick = <T,>(from: readonly T[]): T => from[below(from.length)]!;
   const { base, host } = modes[mode]!;
-  const start: Content = { menu: 'select', pairs: [] };
-  const browser = historyStack(base + hrefOf(start), null);
-  const model: TabHistoryModel = tabHistoryModel({ start, person: 'user', homes, tabs: mainTabs, hides: mode !== 'short addresses' });
+  const start: Content = { menu: 'select', pairs: [] }, old = below(3) === 0;
+  const browser = historyStack(base + hrefOf(start), old ? { apIdx: 0, apSeg: 'old' } : null);
+  const model: TabHistoryModel = tabHistoryModel({ start, person: 'user', homes, tabs: mainTabs, hides: mode !== 'short addresses', old });
   let session = sessions.user;
   const listeners = new Set<() => void>();
   const adapter = testAdapter({ session: () => session, defaultRangeTo: () => '2026-10-02T05:00:00',
@@ -114,33 +121,33 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
 
   /** One write through the public API, and what the model says it should do. `platform` and `tabs` are those of the render that made it. */
   const writes = {
-    leftPage(key: string, next: string, how: 'push' | 'replace', extra: { select?: boolean; preserve?: boolean } = {}): Late {
+    leftPage(key: string, next: string, how: 'push' | 'replace', { check, ...extra }: { select?: boolean; preserve?: boolean; check?: Callback } = {}): Late {
       const { setPage } = left();
-      return { name: `left page ${how} ${key}=${next}${extra.preserve ? ' preserving undo' : ''}`,
-        attempt: { owns: leftOwner(), next: () => { const { menu, pairs } = model.shown().first; return { first: { menu, pairs: patched(pairs, key, next) }, how, ...extra }; } },
-        call: onWritten => setPage({ [key]: next }, { replace: how === 'replace', onWritten, preserveSelectionUndo: extra.preserve }) };
+      return { name: `left page ${how} ${key}=${next}${extra.preserve ? ' preserving undo' : ''}${check ? ` whose check ${check.name}` : ''}`,
+        attempt: { owns: leftOwner(), guarded: true, amends: true, run: check?.effect, next: () => { const { menu, pairs } = model.shown().first; return { first: { menu, pairs: patched(pairs, key, next) }, how, ...extra }; } },
+        call: onWritten => setPage({ [key]: next }, { replace: how === 'replace', onWritten, canWrite: check?.call, preserveSelectionUndo: extra.preserve }) };
     },
-    leftGo(content: Content, run?: { name: string; effect: () => boolean; call: () => boolean }): Late {
+    leftGo(content: Content, run?: Callback, how: 'push' | 'replace' = 'push'): Late {
       const { navigate } = left(), linkedFrom = model.shown().first;
-      return { name: `left go ${hrefOf(content)}${run ? ` whose host ${run.name}` : ''}`,
-        attempt: { owns: tabOwner(), guarded: true, run: run?.effect, next: () => ({ first: content, linkedFrom, how: 'push' }) },
-        call: () => navigate(hrefOf(content), { run: run?.call }) };
+      return { name: `left go ${how === 'replace' ? 'in place ' : ''}${hrefOf(content)}${run ? ` whose host ${run.name}` : ''}`,
+        attempt: { owns: tabOwner(), guarded: true, run: run?.effect, next: () => ({ first: content, linkedFrom, how }) },
+        call: () => navigate(hrefOf(content), { run: run?.call, replace: how === 'replace' }) };
     },
-    sidePage(key: string, next: string, how: 'push' | 'replace'): Late {
+    sidePage(key: string, next: string, how: 'push' | 'replace', check?: Callback): Late {
       const { setPage } = right();
-      return { name: `side page ${how} ${key}=${next}`,
-        attempt: { owns: sideOwner(), next: () => { const side = model.shown().side!; return { side: { ...side, pairs: patched(side.pairs, key, next), written: true }, how }; } },
-        call: onWritten => setPage({ [key]: next }, { replace: how === 'replace', onWritten }) };
+      return { name: `side page ${how} ${key}=${next}${check ? ` whose check ${check.name}` : ''}`,
+        attempt: { owns: sideOwner(), guarded: true, amends: true, run: check?.effect, next: () => { const side = model.shown().side!; return { side: { ...side, pairs: patched(side.pairs, key, next), written: true }, how }; } },
+        call: onWritten => setPage({ [key]: next }, { replace: how === 'replace', canWrite: check?.call, onWritten }) };
     },
     sideScope(scope: string): Late {
       const { setGlobal } = right();
       return { name: `side scope ${scope}`, attempt: { owns: sideOwner(), next: () => ({ side: { ...model.shown().side!, scope, written: true }, how: 'push' }) },
         call: () => { setGlobal({ scopeId: scope }); } };
     },
-    sideGo(content: Content, run?: { name: string; effect: () => boolean; call: () => boolean }): Late {
-      const { navigate } = right();
+    sideGo(content: Content, run?: Callback): Late {
+      const { navigate } = right(), here = tabOwner(), { side } = model.shown();
       return { name: `side go ${hrefOf(content)}${run ? ` whose host ${run.name}` : ''}`,
-        attempt: { owns: sideOwner(), guarded: true, run: run?.effect, next: () => ({ side: { ...content, scope: null, written: true, settled: false }, how: 'push' }) },
+        attempt: { owns: sideOwner(), stands: () => here() && model.shown().side?.menu === side?.menu, guarded: true, run: run?.effect, next: () => ({ side: { ...content, scope: null, written: true, settled: false }, how: 'push' }) },
         call: () => navigate(hrefOf(content), { run: run?.call }) };
     },
     host(side: Side | null, how: 'push' | 'replace'): Late {
@@ -172,17 +179,28 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
   const sameAgain = () => board() || model.shown().first.menu === 'hiding' ? contentOf('second') : null;
   const activation = () => writes.activate(pick(['a', 'b', 'c']), pick([sameAgain, sameAgain, () => contentOf(pick(['select', 'timed', 'board']))])(), below(2) ? null : sideFor(pick(menusSide)));
 
-  /** What a host does between allowing a move and its write. */
-  function hostRun(on: At) {
-    const nested = pick<() => Late | null>([
+  type Effect = { name: string; effect: () => void; call: () => void };
+  const effectOf = ({ name, attempt, call }: Late): Effect => ({ name, effect: () => { model.attempt(attempt); }, call: () => { call(() => {}); } });
+  /** Closes the side screen in place and opens the same menu there again: another screen, though a stamp names the same menu. */
+  function reopen(): Effect {
+    const { menu } = model.shown().side!, steps = [null, sideFor(menu)].map(side => effectOf(writes.host(side, 'replace')));
+    return { name: steps.map(({ name }) => name).join(', then '), effect: () => { for (const { effect } of steps) effect(); }, call: () => { for (const { call } of steps) flushSync(call); } };
+  }
+
+  /** What a host does between allowing a move and its write, or a page write in its last check. */
+  function callbackOf(): Callback {
+    const nested = pick<() => Effect | null>([
       () => null,
-      () => writes.activate('c', contentOf('second'), sideFor('second')),
-      () => writes.host(sideFor(pick(menusSide)), 'push'),
-      () => (on === 'left' || board() ? null : writes.leftPage('q', value(), 'push')),
+      () => effectOf(writes.activate('c', contentOf('second'), sideFor('second'))),
+      () => (board() ? null : effectOf(writes.host(sideFor(pick(menusSide)), 'push'))),
+      () => (board() ? null : effectOf(writes.leftPage('q', value(), pick(['push', 'replace'])))),
+      () => effectOf(writes.leftGo(contentOf(pick(['second', 'hiding'])), undefined, 'replace')),
+      () => (beside() ? effectOf(writes.sidePage('q', value(), pick(['push', 'replace']))) : null),
+      () => (beside() ? reopen() : null),
     ])();
     if (!nested) return { name: 'refuses', effect: () => false, call: () => false };
-    const { name, attempt, call } = nested;
-    return { name, effect: () => { model.attempt(attempt); return true; }, call: () => { call(() => {}); return true; } };
+    const { name, effect, call } = nested;
+    return { name, effect: () => { effect(); return true; }, call: () => { call(); return true; } };
   }
 
   type Choice = [weight: number, applies: () => unknown, move: () => Move];
@@ -194,14 +212,16 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
     [2, pageLeft, () => moveOf(writes.leftPage(pick(['q', 't']), value(), 'replace', { preserve: below(2) === 0 }))],
     [5, () => model.shown().first.menu === 'select', () => moveOf(writes.leftPage('pick', value(), 'push', { select: true }))],
     [4, () => true, () => moveOf(writes.leftGo(leftTarget()))],
-    [1, () => tabbed() && !model.drafts().left && !model.drafts().right, () => moveOf(writes.leftGo(leftTarget(), hostRun('left')))],
+    [1, () => tabbed() && !model.drafts().left && !model.drafts().right, () => moveOf(writes.leftGo(leftTarget(), callbackOf()))],
     [5, () => tabbed() && !board(), () => moveOf(writes.host(sideFor(pick(menusSide)), pick(['push', 'push', 'replace'])))],
     [2, beside, () => moveOf(writes.host(null, pick(['push', 'replace'])))],
     [3, beside, () => moveOf(writes.sidePage(pick(['q', 't']), value(), 'push'))],
     [3, beside, () => moveOf(writes.sidePage(pick(['q', 't']), value(), 'replace'))],
     [2, beside, () => moveOf(writes.sideScope(pick(['S1', 'S2'])))],
     [3, beside, () => moveOf(writes.sideGo(contentOf(pick(menusSide))))],
-    [1, () => beside() && !model.drafts().left && !model.drafts().right, () => moveOf(writes.sideGo(contentOf(pick(menusSide)), hostRun('right')))],
+    [1, () => beside() && !model.drafts().left && !model.drafts().right, () => moveOf(writes.sideGo(contentOf(pick(menusSide)), callbackOf()))],
+    [2, () => tabbed() && !board() && !model.drafts().left && !model.drafts().right, () => moveOf(writes.leftPage('q', value(), pick(['push', 'replace']), { check: callbackOf() }))],
+    [2, () => beside() && !model.drafts().left && !model.drafts().right, () => moveOf(writes.sidePage('q', value(), pick(['push', 'replace']), callbackOf()))],
     [3, tabbed, () => moveOf(activation())],
     [9, () => model.size() > 1, () => {
       const delta = pick([-1, -1, -1, 1, 1, -2, 2, -3, 3].filter(by => model.cursor() + by >= 0 && model.cursor() + by < model.size()));
@@ -220,8 +240,8 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
       model.become(next);
     } })],
     [4, () => true, () => {
-      const at = beside() ? pick(['left', 'right', 'right'] as const) : 'left', text = `draft ${++counter}`;
-      return { name: `${at} draft`, run: () => { act(() => shown[at]!.setDraft(text)); model.draft(at, text); } };
+      const at = beside() ? pick(['left', 'right', 'right'] as const) : 'left', text = `draft ${++counter}`, watches = below(2) === 0;
+      return { name: `${at} draft${watches ? ' watching the address' : ''}`, run: () => { act(() => shown[at]!.setDraft({ value: text, watches })); model.draft(at, text, watches); } };
     }],
     [2, () => !model.entry().fragment, () => ({ name: 'fragment', run: () => {
       const { href, state } = browser.stack[browser.cursor()]!;
@@ -240,14 +260,16 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
   ];
 
   /** What the last screen that is asked does as it drops its input. It only writes where nobody else would be asked. */
-  function discardOf(): Late | null {
+  function discardOf(): Effect | null {
     const asked = model.held()!.blockers;
     if ((['left', 'right'] as const).some(at => model.drafts()[at] && !asked.includes(at))) return null;
-    return pick<() => Late | null>([
+    return pick<() => Effect | null>([
       () => null,
-      () => (board() ? null : writes.leftPage('q', value(), pick(['push', 'replace']))),
-      () => (beside() ? writes.sidePage('q', value(), pick(['push', 'replace'])) : null),
-      () => (tabbed() ? writes.activate('c', contentOf('second'), null) : null),
+      () => (board() ? null : effectOf(writes.leftPage('q', value(), pick(['push', 'replace'])))),
+      () => effectOf(writes.leftGo(contentOf('hiding'), undefined, 'replace')),
+      () => (beside() ? effectOf(writes.sidePage('q', value(), pick(['push', 'replace']))) : null),
+      () => (beside() ? reopen() : null),
+      () => (tabbed() ? effectOf(writes.activate('c', contentOf('second'), null)) : null),
     ])();
   }
   const answers: Choice[] = [
@@ -255,8 +277,8 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
       const discard = discardOf(), asked = model.held()!.blockers.length;
       return { name: `confirm${discard ? `, and the discard does ${discard.name}` : ''}`, run: () => {
         let toDrop = asked;
-        onDiscard = () => { if (--toDrop === 0) discard?.call(() => {}); };
-        const expected = model.confirm(() => { if (discard) model.attempt(discard.attempt); });
+        onDiscard = () => { if (--toDrop === 0) discard?.call(); };
+        const expected = model.confirm(() => discard?.effect());
         const { confirm } = leave!;
         try { act(() => confirm()); } finally { onDiscard = () => {}; }
         return { expected, made: undefined };
@@ -272,7 +294,7 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
     address: window.location.pathname, fragment: window.location.hash, position: browser.cursor(), length: browser.stack.length,
     tab: tabs?.screenKey ?? '',
     side: shown.right ? { menu: right().route?.menu.id, q: right().pageParam('q'), t: right().pageParam('t'), scope: right().global.scopeId, period: right().global.from !== null } : null,
-    drafts: { left: shown.left!.draft, right: shown.right?.draft ?? '' }, asks: leave !== null,
+    drafts: { left: shown.left!.draft.value, right: shown.right?.draft.value ?? '' }, asks: leave !== null,
   });
   function expectation(): ReturnType<typeof observe> {
     const { first, side, tab } = model.shown();
@@ -307,11 +329,11 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
     let at = below(from.reduce((sum, [weight]) => sum + weight, 0));
     const [, , choose] = from.find(([weight]) => (at -= weight) < 0)!;
     const move = choose();
-    const refused = below(12) === 0 && !move.name.includes('discard') && !move.name.includes('whose host') ? pick(['push', 'go'] as const) : null;
+    const refused = below(12) === 0 && !move.name.includes('discard') && !/whose (host|check)/.test(move.name) ? pick(['push', 'go'] as const) : null;
     played.push(refused ? `${move.name} (the browser refuses the next ${refused})` : move.name);
     if (refused && move.name !== 'undo') { model.refuse(refused); if (refused === 'push') browser.failNextPush(); else browser.failNextGo(); }
     else if (refused === 'go') { model.refuse('go'); browser.failNextGo(); }
-    const visited = left().visit, visitBefore = model.visit(), sided = /^(late )?(side|host)(?!.*(left page|activate))/.test(move.name);
+    const visited = left().visit, visitBefore = model.visit(), sided = /^(late )?(side|host)(?!.*(left page|left go|activate))/.test(move.name), arrivedBefore = arrived, arrivalBefore = model.arrival();
     model.begin();
     act(() => { left().pageNavigation.requestReturn(left().url); });
     let result: ReturnType<Move['run']> | undefined;
@@ -332,6 +354,7 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
         if (result.written !== undefined && !/scope|go |activate/.test(move.name)) expect(result.written, 'onWritten').toBe(landed ? 1 : 0);
       }
       if (move.name !== 'reload' && move.name !== 'another person') expect(visited.isCurrent(), 'the visit goes on').toBe(model.visit() === visitBefore);
+      if (move.name !== 'reload') expect(arrived !== null && arrived !== arrivedBefore, 'an ordinary arrival').toBe(model.arrival() !== arrivalBefore);
       const focus = left().pageNavigation.consume(left().pathname);
       ahead = model.firstStayed() && (ahead || threw);
       if (sided && !ahead && !refused && model.firstStayed()) expect(focus, 'the focus request').toBe('return');
@@ -353,7 +376,7 @@ beforeEach(() => {
   vi.stubGlobal('sessionStorage', memoryStorage());
   for (const [id, tab] of Object.entries(homes)) sessionStorage.setItem(`platform:tab:${id}`, tab);
 });
-afterEach(() => { cleanup(); tabs = null; leave = null; vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
+afterEach(() => { cleanup(); tabs = null; leave = null; arrived = null; vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
 /** More of them, for a change of the rules: raise the length for one local run. A failure prints its seed, mode and moves. */
 const seeds = Array.from({ length: 24 }, (_, i) => 45230 + i);

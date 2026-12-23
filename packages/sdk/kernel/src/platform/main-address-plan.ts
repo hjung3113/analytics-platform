@@ -117,9 +117,9 @@ function tabOrSide(entry: MainAddressEntry, options: MainCommitOptions, next: Ta
   if (url === entry.arrival.url && sameHidden(hidden, entry.arrival.hidden)) return 'side';
 }
 
-/** Back or Forward that stays on the first screen's step. An older version can rewrite an entry and keep no step, so what it shows is compared too. */
+/** Back or Forward that stays on the first screen's step in the same tab: an entry without a stamp belongs to another tab in each document. An older version can rewrite an entry and keep no step, so what it shows is compared too. */
 function isSideMove(entry: MainAddressEntry, to: Position & { stamp?: TabStamp }, arrived: ReadArrival) {
-  if (!to.stamp || (to.idx === entry.idx && to.seg === entry.seg)) return false;
+  if (!to.stamp || to.stamp.tab !== entry.stamp?.tab || (to.idx === entry.idx && to.seg === entry.seg)) return false;
   return stepOf(to) === stepOf(entry) && arrived.url === entry.arrival.url && sameHidden(arrived.hidden, entry.arrival.hidden);
 }
 
@@ -134,7 +134,7 @@ function changesStamp(from: TabStamp | undefined, to: TabStamp | undefined) {
   return from !== undefined && to !== undefined && (from.tab !== to.tab || !sameSide(from.side, to.side));
 }
 
-type Refused = { kind: 'refused'; cancelFocus: boolean; report: boolean };
+type Refused = { kind: 'refused'; cancelFocus: boolean; report?: 'NavTargetRefused' | 'NavMovedUnderWrite' };
 type Held = { kind: 'held'; change: AddressChange; raw: string };
 type WritePosition = { here: number | null; hereSeg: string | null };
 type Admitted = WritePosition & {

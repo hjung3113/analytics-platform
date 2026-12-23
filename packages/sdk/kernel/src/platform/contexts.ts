@@ -85,7 +85,7 @@ export type MainTabs = {
   /** The screen beside the first one, as the shown entry says; null where there is none. The caller admits it before drawing it. */
   side: () => PaneScreen | null;
   /** Writes the side screen while the tab of `screenKey` is shown and `authority`, asked at each point where it counts, still allows it. */
-  writeSide: (screenKey: string, screen: PaneScreen | null, options?: SideWriteOptions & Pick<CommitOptions, 'run'> & { kind?: 'scope-change'; authority?: () => boolean }) => boolean;
+  writeSide: (screenKey: string, screen: PaneScreen | null, options?: SideWriteOptions & Pick<CommitOptions, 'run' | 'amends'> & { kind?: 'scope-change'; authority?: () => boolean }) => boolean;
 };
 export type SideWriteOptions = Pick<CommitOptions, 'onWritten'> & { replace?: boolean };
 export const MainTabContext = createContext<MainTabs | null>(null);
@@ -136,7 +136,9 @@ export type CommitOptions = {
   restoreHidden?: readonly Pair[];
   /** Host only: a replace held by the unsaved-edit guard like a push (board open, #2061). */
   guard?: boolean;
-  /** Host only: runs after any confirmed leave and before the write. False cancels the move (#2061). */
+  /** The screen rewrites its own conditions. Held for an answer, the write lands only if the discard moved no history. */
+  amends?: boolean;
+  /** Host only: runs after any confirmed leave and before the write. False cancels the move (#2061); so does a history move of its own (#4523). */
   run?: (address: AddressTransition) => boolean;
   /** Runs once after this write reached the address (`setPage` `onWritten`). */
   onWritten?: () => void;

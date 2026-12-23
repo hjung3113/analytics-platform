@@ -90,8 +90,8 @@ export function SideScreenProvider({ paneLabel, onLeave, children }: { paneLabel
     const shown = tabs?.screenKey() === screenKey ? tabs.side() : null;
     return shown && routeKey(shown) === route ? shown : null;
   }, [tabs, screenKey, route]);
-  const write = useCallback<PaneWrite>((next, how, { kind, run, admit, onWritten }) => tabs?.writeSide(screenKey, next, {
-    replace: how === 'replace', kind, run, authority: () => readLive() !== null, onWritten: () => { admit(); onWritten?.(); },
+  const write = useCallback<PaneWrite>((next, how, { kind, amends, run, admit, onWritten }) => tabs?.writeSide(screenKey, next, {
+    replace: how === 'replace', kind, amends, run, authority: () => readLive() !== null, onWritten: () => { admit(); onWritten?.(); },
   }) ?? false, [tabs, screenKey, readLive]);
   if (!side) return null;
   return <SideScreenContext.Provider value={true}>
@@ -101,7 +101,7 @@ export function SideScreenProvider({ paneLabel, onLeave, children }: { paneLabel
 
 /** `admit` records the accepted proposal in the pane and runs once: before a parent gets it, or after the history write. False: nothing was written now. */
 type PaneWrite = (next: PaneScreen, how: 'push' | 'replace', step: {
-  kind?: 'scope-change'; run?: () => boolean; admit: () => void; onWritten?: () => void;
+  kind?: 'scope-change'; amends?: boolean; run?: () => boolean; admit: () => void; onWritten?: () => void;
 }) => boolean;
 type PaneProps = {
   paneId: string; /** Caption for a detail panel opened from this pane (`칸 2 · 메뉴`); read back as `usePlatform().paneLabel`. */ paneLabel?: string; screen: PaneScreen; write: PaneWrite; onLeave: (href: string) => void;
@@ -158,10 +158,10 @@ function PaneScreenBody({ paneId, paneLabel, screen, write, readLive, onLeave, c
       else if (options.kind !== 'materialize') navigation.cancel();
       return false;
     }
-    const { run, onWritten, kind, focus } = options;
+    const { run, onWritten, kind, focus, amends } = options;
     const q = next.indexOf('?');
     const written = write({ menuId, params, query: q === -1 ? '' : next.slice(q) }, how, {
-      kind: kind === 'scope-change' ? kind : undefined, run: run && (() => run({ from: current.accepted, to: next })), onWritten,
+      kind: kind === 'scope-change' ? kind : undefined, amends, run: run && (() => run({ from: current.accepted, to: next })), onWritten,
       admit: () => {
         if (kind === 'materialize') navigation.materialize(next);
         else navigation.advance(next, focus);

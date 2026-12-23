@@ -122,7 +122,8 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   }, [addressState, route, contractError, url, arrival, commit, mainAddress]);
 
   useLayoutEffect(() => () => mainAddress.forgetSelection(), [mainAddress, app.pub.session, app.pub.revision, registry, pathname, screen.global.scopeId]);
-  useLayoutEffect(() => { mainAddress.reportWith(screen.reportError); }, [mainAddress, screen.reportError]);
+  // The address decides itself what a refusal does to a pending focus request.
+  useLayoutEffect(() => { mainAddress.reportWith(screen.reportShellError); }, [mainAddress, screen.reportShellError]);
 
   useEffect(() => {
     const onPop = () => mainAddress.dispatch({ kind: 'pop' });

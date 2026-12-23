@@ -277,7 +277,7 @@ export type HostPlatform = {
    * `keepFragment` preserves the main address's fragment on an opted-in `replace`.
    * `guard` (host only, #2061): this `replace` is held by the unsaved-edit guard like a push (ADR-0115) — for a replace that leaves the menu screen,
    * such as opening the analysis board (ADR-0087). Without it a `replace` is never held.
-   * `run` (host only): a step that must happen only if the move does, such as saving the board before opening it. It runs once, after a confirmed leave and just before the write; returning `false` cancels the move.
+   * `run` (host only): a step that must happen only if the move does, such as saving the board before opening it. It runs once, after a confirmed leave and just before the write; returning `false` cancels the move, and so does a history move it makes itself (reported as `NavMovedUnderWrite`).
    */
   navigate: (url: string, options?: { replace?: boolean; keepFragment?: boolean; focus?: PageFocus; via?: MainUsageVia; carryProof?: CarryProof; guard?: boolean; run?: () => boolean }) => boolean;
   setGlobal: (patch: Partial<GlobalContext>, options?: { replace?: boolean; silent?: boolean }) => void;
@@ -288,7 +288,7 @@ export type HostPlatform = {
     preserveSelectionUndo?: boolean;
     /**
      * Pure pre-write admission check evaluated after any unsaved-edit guard confirm and just before the history write.
-     * Returning `false` writes nothing and suppresses `onWritten`.
+     * Returning `false` writes nothing and suppresses `onWritten`. So does a history move made meanwhile, which is reported.
      */
     canWrite?: () => boolean;
     /**

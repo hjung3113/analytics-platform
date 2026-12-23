@@ -1,12 +1,13 @@
 import { useState, type ComponentProps } from 'react';
+import { flushSync } from 'react-dom';
 import { act, cleanup, render } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { groupId, spaceId } from '@ap/contracts';
+import { addressStateId, groupId, spaceId } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, useUnsavedGuard, type UnsavedGuardOptions } from '../../index';
 import { SideScreenProvider, useHostPlatform, useLeaveRequest, useMainTab, type LeaveRequest, type PaneScreen } from '../../host';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '../../testing';
-import { useScreenMetadata } from '../subscriptions';
+import { useMainMetadata, useScreenMetadata } from '../subscriptions';
 
 const features = { export: false, savedView: false, annotate: false, compare: false };
 const entry = (id: string, extra: object = {}) => ({
@@ -29,6 +30,8 @@ type Screen = { platform: ReturnType<typeof useHostPlatform>; pageParamsNow: ((k
 const shown: Partial<Record<'left' | 'right', Screen>> = {};
 let tabs: ReturnType<typeof useMainTab>;
 let leave: LeaveRequest | null = null;
+/** What the last ordinary Back or Forward published. */
+let arrived: unknown = null;
 let guardOptions: UnsavedGuardOptions = {};
 const discarded = vi.fn();
 const onLeave = vi.fn();
@@ -41,6 +44,7 @@ function Probe({ at }: { at: 'left' | 'right' }) {
 function Frame() {
   tabs = useMainTab();
   leave = useLeaveRequest();
+  arrived = useMainMetadata(main => main?.traversal ?? null);
   if (!tabs.side) delete shown.right;
   return <><Probe at="left" /><SideScreenProvider onLeave={onLeave}><Probe at="right" /></SideScreenProvider></>;
 }
@@ -518,4 +522,93 @@ describe('what a change of only the side screen leaves alone (#4523)', () => {
     load();
     expect(tabs.side).toBeNull();
   });
+});
+
+describe('history that moves under a write (#4523)', () => {
+  const reported = vi.fn();
+  const host = { adapter: testAdapter({ session: () => session, reportClientError: reported }) };
+  const names = () => reported.mock.calls.map(([error]) => (error as { name: string }).name);
+  beforeEach(() => { reported.mockClear(); });
+  const firstReplaced = () => { flushSync(() => { left().navigate('/mars/hiding', { replace: true }); }); };
+  const reopened = () => {
+    flushSync(() => { tabs.setSide(null, { replace: true }); });
+    flushSync(() => { tabs.setSide({ ...third, query: '?v=1&q=new' }, { replace: true }); });
+  };
+  type Writer = (options: { canWrite: () => boolean; onWritten: () => void }) => boolean | void;
+  type Row = [write: string, moved: string, writer: Writer, move: () => void, address: string, side: PaneScreen, steps: number];
+  const firstPage: Writer = options => left().setPage({ q: 'late' }, options);
+  const sidePage: Writer = options => right().setPage({ q: 'late' }, options);
+  const rows: Row[] = [
+    ['a page write of the first screen', 'another menu took its place', firstPage, firstReplaced, '/mars/hiding', third, 0],
+    ['a page write of the side screen', 'the same menu was opened anew', sidePage, reopened, '/mars/first?v=1', { ...third, query: '?v=1&q=new' }, 0],
+    ['a page write of the side screen', 'the host wrote the same', sidePage, () => { tabs.setSide({ ...third, query: '?v=1&q=late' }); }, '/mars/first?v=1', { ...third, query: '?v=1&q=late' }, 1],
+  ];
+
+  it.each<Row>([
+    ...rows,
+    ['a menu move of the side screen', 'the host wrote the same', ({ canWrite }) => right().navigate('/mars/second', { run: canWrite }), () => { tabs.setSide(second); }, '/mars/first?v=1', second, 1],
+    ['a link of the first screen', 'the side screen moved', ({ canWrite }) => left().navigate('/mars/second', { run: canWrite }), () => { right().setPage({ q: 'one' }); }, '/mars/first?v=1', { ...third, query: '?v=1&q=one' }, 1],
+  ])('refuses %s when %s in its last check, and says so', (_write, _moved, writer, move, address, side, steps) => {
+    open('/mars/first?v=1', third, host);
+    const { length } = window.history, onWritten = vi.fn();
+    let written: boolean | void = undefined;
+    act(() => { written = writer({ canWrite: () => { move(); return true; }, onWritten }); });
+    expect([here(), tabs.side, window.history.length - length, written ?? false, onWritten.mock.calls.length, names()])
+      .toEqual([address, side, steps, false, 0, ['NavMovedUnderWrite']]);
+  });
+
+  it.each(rows)('refuses %s when %s in the discard it asked for, and says so', (_write, _moved, writer, move, address, side, steps) => {
+    const at = writer === firstPage ? 'left' : 'right';
+    guardOptions = { leaves: 'address', onDiscard: () => { flushSync(() => shown[at]!.setDraft('')); move(); } };
+    open('/mars/first?v=1', third, host);
+    dirty(at);
+    const { length } = window.history, onWritten = vi.fn(), canWrite = vi.fn(() => true);
+    act(() => { writer({ canWrite, onWritten }); });
+    expect([leave !== null, names()]).toEqual([true, []]);
+    act(() => leave!.confirm());
+    expect([here(), tabs.side, window.history.length - length, leave, canWrite.mock.calls.length, onWritten.mock.calls.length, names()])
+      .toEqual([address, side, steps, null, 0, 0, ['NavMovedUnderWrite']]);
+  });
+});
+
+it('takes no selection back in the tab that the discard of its own question brought forward (#4523)', async () => {
+  guardOptions = { leaves: 'address', onDiscard: () => { flushSync(() => shown.left!.setDraft('')); tabs.activate('b', '/mars/second'); } };
+  open('/mars/selecting?v=1');
+  act(() => { left().setPage({ q: 'A' }); });
+  act(() => { right().setPage({ t: 'one' }); });
+  dirty('left');
+  await undo();
+  expect(leave).not.toBeNull();
+  await settle(() => leave!.confirm());
+  expect([tabs.screenKey, here()]).toEqual(['b', '/mars/second']);
+});
+
+it('writes a side step by the address its host committed on the way (#4523)', () => {
+  const unavailable = async () => ({ ok: false, reason: 'unavailable' }) as const;
+  const logical = '/mars/first?v=1&q=x', adapter = testAdapter({ session: () => session });
+  const tree = (host: Host) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry} mainTabs {...host}><Frame /></PlatformProvider></I18nProvider>;
+  const short: Host = { addressMode: 'state', addressStates: { put: unavailable, open: unavailable } };
+  window.history.replaceState({ apAddr: { v: 1, href: logical }, apAddrOwner: owner, apTab: { v: 1, owner, tab: 'a', side: [third] } }, '', '/mars/first?s=' + addressStateId(logical));
+  const view = render(tree({}));
+  let moved: boolean | undefined;
+  act(() => { moved = right().navigate('/mars/second', { run: () => { flushSync(() => view.rerender(tree(short))); return true; } }); });
+  expect([moved, tabs.side, here()]).toEqual([true, second, '/mars/first?s=' + addressStateId(logical)]);
+  // What the entry opens by where the browser's own store of short addresses is gone.
+  expect(window.history.state).toMatchObject({ apAddr: { href: logical } });
+});
+
+it('arrives at the first screen again when Back leaves its tab, though both entries show one step of it (#4523)', async () => {
+  // An entry that an older version numbered says no tab, so it belongs to the tab a document opens on.
+  window.history.replaceState({ apIdx: 0, apSeg: 's' }, '', '/mars/first?v=1');
+  const view = load();
+  act(() => { tabs.setSide(third); });
+  act(() => { tabs.activate('b', '/mars/second'); });
+  view.unmount();
+  load();
+  await go(-1);
+  expect([tabs.screenKey, here(), tabs.side]).toEqual(['a', '/mars/first?v=1', third]);
+  const before = arrived;
+  expect(before).not.toBeNull();
+  await go(-1);
+  expect([tabs.screenKey, here(), tabs.side, arrived === before]).toEqual(['', '/mars/first?v=1', null, false]);
 });
