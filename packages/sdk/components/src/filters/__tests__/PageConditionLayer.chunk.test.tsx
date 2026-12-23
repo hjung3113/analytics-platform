@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import type { ComponentType } from 'react';
+import { useLayoutEffect, type ComponentType } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { House } from 'lucide-react';
 import { contextCapabilities, groupId, spaceId, type PageConditions } from '@ap/contracts';
@@ -60,20 +60,29 @@ let failures = 0;
 let quiet = 0;
 let view: ReturnType<typeof render> | null = null;
 let runner: Ahead | undefined;
+/** What the layers showed when the last change of theirs was first on screen, before anything that waits could follow. */
+let firstCommit: { a?: Shows; b?: Shows } | null = null;
 const box = (id: 'a' | 'b') => document.getElementById(id)!;
 function set(next: typeof mounted) {
   mounted = { ...mounted, ...next };
   const ui = page(mounted);
+  firstCommit = null;
   if (view) view.rerender(ui); else view = render(ui);
 }
+function Commit() {
+  useLayoutEffect(() => { firstCommit ??= { ...(mounted.a !== undefined && { a: shows('a') }), ...(mounted.b !== undefined && { b: shows('b') }) }; });
+  return null;
+}
 const page = ({ a, b }: typeof mounted) => <I18nProvider><PlatformProvider adapter={testAdapter()} registry={registry} downloadAhead={runner}>
-  {a !== undefined && <div key="a">{layer(a, undefined, 'a')}</div>}{b !== undefined && <div key="b">{layer(b, undefined, 'b')}</div>}
+  {a !== undefined && <div key="a">{layer(a, undefined, 'a')}</div>}{b !== undefined && <div key="b">{layer(b, undefined, 'b')}</div>}<Commit />
 </PlatformProvider></I18nProvider>;
 function shows(id: 'a' | 'b'): Shows {
   if (box(id).hidden) return 'closed';
   const inside = within(box(id));
   if (inside.queryByRole('searchbox', { name: '검색' })) return 'editor';
-  return inside.queryByRole('button', { name: '다시 시도' }) ? 'error' : 'loading';
+  if (inside.queryByRole('button', { name: '다시 시도' })) return 'error';
+  if (box(id).querySelector('[aria-busy="true"]')) return 'loading';
+  throw new Error(`Layer ${id} is open and shows neither the editor, an error nor that it is loading`);
 }
 type Seen = { downloads: number; notices: number; a: Shows; b?: Shows };
 const seen = (downloads: number, notices: number, a: Shows, b?: Shows): Seen => ({ downloads, notices, a, ...(b && { b }) });
@@ -107,6 +116,7 @@ it.each(paths)('%s', async (_, path) => {
     await act(async () => { await steps[step](); });
     const now = { downloads: downloads.length, notices: failures - quiet, a: shows('a'), ...(mounted.b !== undefined && { b: shows('b') }) };
     expect(now, `${index + 1}. ${step}`).toEqual(expected);
+    if (step === 'a open' || step === 'b open') { const { a, b } = expected; expect(firstCommit, `${index + 1}. ${step}, first commit`).toEqual({ a, ...(b && { b }) }); }
   }
 });
 
@@ -150,6 +160,18 @@ it('leaves focus where the page sent it as the title received it', async () => {
   await itemAt(downloads, 0).arrive();
   expect(editor()).toBeVisible();
   expect(close()).toHaveFocus();
+});
+
+it('gives the category its focus inside a shadow root too', async () => {
+  const outer = document.body.appendChild(document.createElement('div'));
+  const root = outer.attachShadow({ mode: 'open' });
+  const container = root.appendChild(document.createElement('div'));
+  render(layer(true, 'period'), { container });
+  const inside = within(container);
+  expect(root.activeElement).toBe(inside.getByRole('heading', { name: '페이지 조건' }));
+  await itemAt(downloads, 0).arrive();
+  expect(root.activeElement).toBe(inside.getByRole('heading', { name: '기간' }));
+  outer.remove();
 });
 
 it.each([['period', '기간'], [undefined, '페이지 조건']])('keeps the keyboard in the layer through «다시 시도» (category %s)', async (category, heading) => {

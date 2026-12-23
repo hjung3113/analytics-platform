@@ -59,7 +59,7 @@ export function PageConditionLayer({ id, open, onClose, globalSummary, onEditCon
   const holdFocus = useCallback(() => {
     title.current?.focus({ preventScroll: true });
     // The page may send focus on as the title receives it.
-    holds.current = document.activeElement === title.current;
+    holds.current = title.current !== null && (title.current.getRootNode() as Document | ShadowRoot).activeElement === title.current;
   }, []);
   useLayoutEffect(() => {
     if (open && !focusCategory()) holdFocus();
