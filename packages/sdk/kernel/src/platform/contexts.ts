@@ -17,7 +17,6 @@ import type { NavigationGuard } from './navigationGuard';
 import type { createAnalysisSelectionAvailability } from '../context/analysisSelectionAvailability';
 import type { AddressStatePolicy } from '../context/address-state-location';
 import type { DownloadAhead } from './link-preload';
-import type { SideOrigin } from './main-address-plan';
 import type { PaneScreen } from './PaneProviders';
 
 /** Fields of the screen state: what a menu page reads about the screen it is shown on (the main screen or one board pane). */
@@ -85,11 +84,10 @@ export type MainTabs = {
   activate: (tab: string, href: string, side?: readonly PaneScreen[]) => boolean;
   /** The screen beside the first one, as the shown entry says; null where there is none. The caller admits it before drawing it. */
   side: () => PaneScreen | null;
-  setSide: (screen: PaneScreen | null, options?: SideWriteOptions) => boolean;
-  /** `setSide` for a writer that names the screen its write was made on; `onAdmit` runs once, right before the write. */
-  writeSide: (from: SideOrigin, screen: PaneScreen | null, options?: SideWriteOptions & { onAdmit?: () => void }) => boolean;
+  /** Writes the side screen while the tab of `screenKey` is shown and `authority`, asked at each point where it counts, still allows it. */
+  writeSide: (screenKey: string, screen: PaneScreen | null, options?: SideWriteOptions & Pick<CommitOptions, 'run'> & { kind?: 'scope-change'; authority?: () => boolean }) => boolean;
 };
-export type SideWriteOptions = Pick<CommitOptions, 'run' | 'onWritten'> & { replace?: boolean; kind?: 'scope-change' };
+export type SideWriteOptions = Pick<CommitOptions, 'onWritten'> & { replace?: boolean };
 export const MainTabContext = createContext<MainTabs | null>(null);
 /** True inside the screen beside the main one, whose unsaved input is asked about like the main screen's. */
 export const SideScreenContext = createContext(false);

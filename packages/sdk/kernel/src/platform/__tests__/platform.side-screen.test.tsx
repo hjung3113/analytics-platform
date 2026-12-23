@@ -3,9 +3,10 @@ import { act, cleanup, render } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId, spaceId } from '@ap/contracts';
-import { I18nProvider, PlatformProvider, createBasePathLocation, createRegistry, useUnsavedGuard, type UnsavedGuardOptions } from '../../index';
+import { I18nProvider, PlatformProvider, createRegistry, useUnsavedGuard, type UnsavedGuardOptions } from '../../index';
 import { SideScreenProvider, useHostPlatform, useLeaveRequest, useMainTab, type LeaveRequest, type PaneScreen } from '../../host';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '../../testing';
+import { useScreenMetadata } from '../subscriptions';
 
 const features = { export: false, savedView: false, annotate: false, compare: false };
 const entry = (id: string, extra: object = {}) => ({
@@ -24,7 +25,7 @@ const owner = JSON.stringify([window.location.origin + '/', session.user.id]);
 const third: PaneScreen = { menuId: 'third', params: {}, query: '' };
 const second: PaneScreen = { menuId: 'second', params: {}, query: '' };
 
-type Screen = { platform: ReturnType<typeof useHostPlatform>; setDirty: (dirty: boolean) => void };
+type Screen = { platform: ReturnType<typeof useHostPlatform>; pageParamsNow: ((key: string) => string[] | null) | null; draft: string; setDraft: (draft: string) => void };
 const shown: Partial<Record<'left' | 'right', Screen>> = {};
 let tabs: ReturnType<typeof useMainTab>;
 let leave: LeaveRequest | null = null;
@@ -32,9 +33,9 @@ let guardOptions: UnsavedGuardOptions = {};
 const discarded = vi.fn();
 const onLeave = vi.fn();
 function Probe({ at }: { at: 'left' | 'right' }) {
-  const [dirty, setDirty] = useState(false);
-  useUnsavedGuard(dirty, { ...guardOptions, onDiscard: () => { guardOptions.onDiscard?.(); discarded(at); } });
-  shown[at] = { platform: useHostPlatform(), setDirty };
+  const [draft, setDraft] = useState('');
+  useUnsavedGuard(draft !== '', { ...guardOptions, onDiscard: () => { guardOptions.onDiscard?.(); discarded(at); } });
+  shown[at] = { platform: useHostPlatform(), pageParamsNow: useScreenMetadata(screen => screen && screen.pageParamsNow), draft, setDraft };
   return null;
 }
 function Frame() {
@@ -45,7 +46,7 @@ function Frame() {
 }
 const left = () => shown.left!.platform;
 const right = () => shown.right!.platform;
-const dirty = (at: 'left' | 'right') => act(() => shown[at]!.setDirty(true));
+const dirty = (at: 'left' | 'right') => act(() => shown[at]!.setDraft(`typed ${at}`));
 
 type Host = Partial<ComponentProps<typeof PlatformProvider>>;
 function load(host: Host = {}) {
@@ -186,14 +187,14 @@ describe('the screen beside the first one (#4523)', () => {
   const written = { v: 1, owner, tab: 'a', side: [{ menuId: 'third', params: {}, query: '?v=1&q=y' }] };
   it('writes the entry shape the previous version reads', () => {
     open('/mars/first?v=1', { ...third, query: '?v=1&q=y' });
-    expect((window.history.state as { apTab: unknown }).apTab).toEqual(written);
+    expect((window.history.state as { apTab: unknown }).apTab).toEqual({ ...written, step: expect.any(String) });
   });
 
   it('opens an entry that carries a side screen in a host that draws none, and keeps it', async () => {
     window.history.replaceState({ apIdx: 0, apTab: { ...written, side: [] } }, '', '/mars/first?v=1');
     window.history.pushState({ apIdx: 1, apTab: written }, '', '/mars/first?v=1');
     function Plain() {
-      shown.left = { platform: useHostPlatform(), setDirty: () => {} };
+      shown.left = { platform: useHostPlatform(), pageParamsNow: null, draft: '', setDraft: () => {} };
       return null;
     }
     render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} mainTabs><Plain /></PlatformProvider></I18nProvider>);
@@ -222,7 +223,7 @@ describe('unsaved input in the side screen (#4523)', () => {
     expect(right().route?.menu.id).toBe('third');
     act(() => leave!.cancel());
     expect([leave, right().route?.menu.id, stamped()]).toEqual([null, 'third', [third]]);
-    expect(discarded).not.toHaveBeenCalled();
+    expect([shown.right!.draft, discarded.mock.calls]).toEqual(['typed right', []]);
   });
 
   it.each(ways)('does %s once the person confirms, dropping only that screen\'s input', async (_name, move, after) => {
@@ -232,7 +233,7 @@ describe('unsaved input in the side screen (#4523)', () => {
     await settle(move);
     expect(leave).not.toBeNull();
     await settle(() => leave!.confirm());
-    expect(discarded.mock.calls).toEqual([['right']]);
+    expect([shown.left!.draft, discarded.mock.calls]).toEqual(['typed left', [['right']]]);
     expect([leave, tabs.side, here()]).toEqual([null, after, '/mars/first?v=1']);
   });
 
@@ -314,19 +315,16 @@ describe('unsaved input in the side screen (#4523)', () => {
 
 const undo = () => settle(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, cancelable: true })); });
 
-describe('a side write belongs to the tab and the side screen it was made on (#4523)', () => {
+describe('a write belongs to the screen it was made on (#4523)', () => {
   type Late = [string, (onWritten: () => void) => boolean | undefined, PaneScreen | null];
-  const scoped: PaneScreen = { ...third, query: '?v=1&scopeId=S1' };
   it.each<Late>([
     ['a page write of a screen just replaced', onWritten => { const old = right(); tabs.setSide(second); old.setPage({ q: 'late' }, { onWritten }); return false; }, second],
     ['a menu move of a screen just replaced', () => { const old = right(); tabs.setSide(second); return old.navigate('/mars/hiding'); }, second],
     ['a page write of a screen just closed', onWritten => { const old = right(); tabs.setSide(null); old.setPage({ q: 'late' }, { onWritten }); return false; }, null],
     ['a page write after another tab with an equal screen came forward', onWritten => { const old = right(); tabs.activate('b', '/mars/first?v=1', [third]); old.setPage({ q: 'late' }, { onWritten }); return false; }, third],
-    ['a host write whose run brings another tab forward', onWritten => tabs.setSide(second, { onWritten, run: () => tabs.activate('b', '/mars/first?v=1', [third]) }), third],
+    ['a host write kept from another tab', onWritten => { const { setSide } = tabs; tabs.activate('b', '/mars/first?v=1', [third]); return setSide(second, { onWritten }); }, third],
     ['a move whose run brings another tab forward', () => right().navigate('/mars/third?q=late', { run: () => tabs.activate('b', '/mars/first?v=1', [third]) }), third],
-    ['a host write whose run changes the side Scope', onWritten => tabs.setSide({ ...third, query: '?v=1&q=late' }, { onWritten, run: () => { right().setGlobal({ scopeId: 'S1' }); return true; } }), scoped],
-    ['a host write whose run already wrote the same', onWritten => tabs.setSide(second, { onWritten, run: () => tabs.setSide(second) }), second],
-    ['a host write whose run leaves for an address without a menu', onWritten => tabs.setSide(second, { onWritten, run: () => left().navigate('/board') }), null],
+    ['a host write after the first screen left for the board', onWritten => { const { setSide } = tabs; left().navigate('/board'); return setSide(second, { onWritten }); }, null],
   ])('refuses %s', (_name, write, after) => {
     open();
     const { length } = window.history;
@@ -344,20 +342,45 @@ describe('a side write belongs to the tab and the side screen it was made on (#4
     expect([written, tabs.side]).toEqual([false, null]);
   });
 
-  it('refuses to open beside a menu that its own run left for the board', () => {
-    window.history.replaceState(null, '', '/mars/first?v=1');
-    load();
-    const onWritten = vi.fn(), { length } = window.history;
-    let written: boolean | undefined;
-    act(() => { written = tabs.setSide(third, { onWritten, run: () => left().navigate('/board') }); });
-    expect([written, onWritten.mock.calls.length, window.history.length - length, tabs.side]).toEqual([false, 0, 1, null]);
-  });
-
   it('lands beside whatever the first screen shows when only that one moved', () => {
     open();
+    const { setSide } = tabs;
     let written: boolean | undefined;
-    act(() => { written = tabs.setSide(second, { run: () => left().navigate('/mars/hiding') }); });
+    act(() => { left().navigate('/mars/hiding'); written = setSide(second); });
     expect([written, here(), tabs.side]).toEqual([true, '/mars/hiding', second]);
+  });
+
+  it('keeps a page write whose screen only changed its own conditions, on top of them', () => {
+    open();
+    const { setPage } = right();
+    act(() => { right().setGlobal({ scopeId: 'S1' }); });
+    act(() => { right().setPage({ t: 'two' }); });
+    act(() => { setPage({ q: 'late' }); });
+    expect([right().global.scopeId, right().pageParam('t'), right().pageParam('q')]).toEqual(['S1', 'two', 'late']);
+  });
+
+  it('puts a page write on top of what the host just wrote in the same screen', () => {
+    open();
+    const { setPage } = right();
+    act(() => { tabs.setSide({ ...third, query: '?v=1&q=host' }); setPage({ t: 'late' }); });
+    expect([right().pageParam('q'), right().pageParam('t')]).toEqual(['host', 'late']);
+  });
+
+  it('refuses a page write of the first screen kept from another tab at the same address, and reads nothing for it', () => {
+    open();
+    const { setPage } = left(), { pageParamsNow } = shown.left!, onWritten = vi.fn();
+    expect(pageParamsNow!('q')).toEqual([]);
+    act(() => { tabs.activate('b', '/mars/first?v=1', [third]); });
+    act(() => { setPage({ q: 'late' }, { onWritten }); });
+    expect([here(), onWritten.mock.calls.length, pageParamsNow!('q')]).toEqual(['/mars/first?v=1', 0, null]);
+  });
+
+  it('writes again after the browser refused one side step', () => {
+    open();
+    vi.spyOn(window.history, 'pushState').mockImplementationOnce(() => { throw new DOMException('rate', 'SecurityError'); });
+    expect(() => act(() => { right().setPage({ q: 'lost' }); })).toThrow('rate');
+    act(() => { right().setPage({ t: 'kept' }); });
+    expect([right().pageParam('q'), right().pageParam('t')]).toEqual([null, 'kept']);
   });
 
   it('lands after the discard it asked for rewrote the side screen', () => {
@@ -392,7 +415,7 @@ describe('a side write belongs to the tab and the side screen it was made on (#4
 
 describe('what a change of only the side screen leaves alone (#4523)', () => {
   const selected = '/mars/selecting?v=1&q=A';
-  type Move = [name: string, move: () => void | Promise<void>, focus?: null];
+  type Move = [name: string, move: () => void | Promise<void>];
   const refuse = () => false;
   const moves: Move[] = [
     ['open', () => { act(() => { tabs.setSide(null, { replace: true }); }); act(() => { tabs.setSide(second); }); }],
@@ -403,40 +426,19 @@ describe('what a change of only the side screen leaves alone (#4523)', () => {
     ['its settled default', () => act(() => { right().setPage({ t: 'one' }, { replace: true }); })],
     ['its Scope change', () => act(() => { right().setGlobal({ scopeId: 'S1' }); })],
     ['its menu move', () => act(() => { right().navigate('/mars/second'); })],
-    ['a refused write', () => act(() => { tabs.setSide(second, { run: refuse }); })],
     ['a refused menu move', () => act(() => { right().navigate('/mars/second', { run: refuse }); })],
     ['a repeated write', () => act(() => { tabs.setSide(third); })],
     ['a held close that stays', () => { dirty('right'); act(() => { tabs.setSide(null); }); act(() => leave!.cancel()); }],
     ['a held close that leaves', () => { dirty('right'); act(() => { tabs.setSide(null); }); act(() => leave!.confirm()); }],
     ['a held Back that leaves', async () => { act(() => { tabs.setSide(second); }); dirty('right'); await go(-1); await settle(() => leave!.confirm()); }],
-    ['a confirmed Back the browser refuses to replay', async () => {
-      act(() => { tabs.setSide(second); });
-      dirty('right');
-      await go(-1);
-      vi.spyOn(window.history, 'go').mockImplementationOnce(() => { throw new DOMException('rate', 'SecurityError'); });
-      act(() => leave!.confirm());
-      expect(tabs.side).toEqual(third);
-      // An error shown to the person drops every focus request; the visit and the rest stay.
-    }, null],
     ['Back', async () => { act(() => { tabs.setSide(second); }); await go(-1); }],
     ['Back and Forward', async () => { act(() => { tabs.setSide(second); }); await go(-1); await go(1); }],
     ['Back to a step that a replace made equal', async () => { act(() => { tabs.setSide(second); }); act(() => { tabs.setSide(third, { replace: true }); }); await go(-1); }],
     ['Back to no side screen after it was closed in place', async () => { act(() => { tabs.setSide(null, { replace: true }); }); await go(-1); }],
   ];
-  const hosts: [string, () => Host, string][] = [
-    ['the site root', () => ({}), ''],
-    ['a base path', () => ({ location: createBasePathLocation('/app/') }), '/app'],
-    ['short addresses', () => {
-      const unavailable = async () => ({ ok: false, reason: 'unavailable' }) as const;
-      return { addressMode: 'state', addressStates: { put: unavailable, open: unavailable } };
-    }, ''],
-  ];
-  const cases = hosts.flatMap(([at, host, base]) => moves.map(([name, move, focus = 'return']) => [name, at, host, base, move, focus] as const));
-
-  it.each(cases)('%s, at %s: fragment, page values, focus request, visit, and undo of the last selection', async (_name, _at, host, base, move, focus) => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    window.history.replaceState(null, '', base + '/mars/selecting?v=1');
-    load(host());
+  it.each(moves)('%s: fragment, page values, focus request, visit, and undo of the last selection', async (_name, move) => {
+    window.history.replaceState(null, '', '/mars/selecting?v=1');
+    load();
     act(() => { left().setPage({ q: 'A' }); });
     window.history.replaceState(window.history.state, '', window.location.href + '#section');
     act(() => { tabs.setSide(third); });
@@ -447,11 +449,38 @@ describe('what a change of only the side screen leaves alone (#4523)', () => {
 
     await move();
     expect([window.location.href, left().url, left().pageParam('q')]).toEqual([address, selected, 'A']);
-    expect([visit.isCurrent(), left().pageNavigation.consume('/mars/selecting')]).toEqual([true, focus]);
+    expect([visit.isCurrent(), left().pageNavigation.consume('/mars/selecting')]).toEqual([true, 'return']);
 
     const beside = tabs.side;
     await undo();
     expect([left().pageParam('q'), tabs.side]).toEqual([null, beside]);
+  });
+
+  it('arrives where the person agreed to go when the browser refuses to replay a confirmed Back', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    open('/mars/selecting?v=1&q=A#section');
+    act(() => { tabs.setSide(second); });
+    dirty('right');
+    await go(-1);
+    const { visit } = left();
+    vi.spyOn(window.history, 'go').mockImplementationOnce(() => { throw new DOMException('rate', 'SecurityError'); });
+    act(() => leave!.confirm());
+    expect([here(), window.location.hash, left().url, tabs.side, visit.isCurrent()]).toEqual([selected, '', selected, third, false]);
+  });
+
+  it.each([
+    ['Back to where the person agreed to go', -1, null, [[-2]]],
+    ['Forward to an entry that is no longer there', 1, 'rescued', []],
+  ])('confirms %s though the discard wrote a step of its own', async (_name, delta, q, calls) => {
+    guardOptions = { onDiscard: () => right().setPage({ q: 'rescued' }) };
+    open();
+    act(() => { right().navigate('/mars/second'); });
+    if (delta === 1) await go(-1);
+    dirty('right');
+    await go(delta);
+    const move = vi.spyOn(window.history, 'go');
+    await settle(() => leave!.confirm());
+    expect([right().route?.menu.id, right().pageParam('q'), leave, move.mock.calls]).toEqual(['third', q, null, calls]);
   });
 
   it('takes selections back one at a time through side steps, and Back returns what was undone', async () => {

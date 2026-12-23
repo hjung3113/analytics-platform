@@ -1,5 +1,6 @@
-import { useContext, useSyncExternalStore } from 'react';
+import { useCallback, useContext, useSyncExternalStore } from 'react';
 import { MainTabContext, type SideWriteOptions } from './contexts';
+import type { PaneScreen } from './PaneProviders';
 
 const noSubscribe = () => () => {};
 const noTab = () => '';
@@ -20,11 +21,16 @@ export function useTabKey(): string {
  * `activate` brings a tab to `href` as one Back step: no origin, no arrival focus, no scroll. False when nothing was written.
  * `side` is the screen beside the first one, read from the history entry: admit it before drawing it in `SideScreenProvider`.
  * `setSide` opens, replaces or (null) closes it as one Back step at the same address. False when nothing was written, also while the
- * person is asked about unsaved input in the side screen; `replace` never asks.
+ * person is asked about unsaved input in the side screen; `replace` never asks. It belongs to the tab it was drawn for: kept past that
+ * tab, it writes nothing.
  */
 export function useMainTab() {
   const tabs = useContext(MainTabContext);
   if (!tabs) throw new Error('useMainTab needs a PlatformProvider with mainTabs');
+  const { writeSide } = tabs;
   const side = useSyncExternalStore(tabs.subscribe, tabs.side);
-  return { screenKey: useTabKey(), activate: tabs.activate, side, setSide: tabs.setSide };
+  const screenKey = useTabKey();
+  const setSide = useCallback((screen: PaneScreen | null, { replace, onWritten }: SideWriteOptions = {}) => writeSide(screenKey, screen, { replace, onWritten }),
+    [writeSide, screenKey]);
+  return { screenKey, activate: tabs.activate, side, setSide };
 }

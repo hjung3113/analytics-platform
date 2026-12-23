@@ -8,13 +8,13 @@ import { createEntryMemos } from './entry-memos';
 import {
   isCurrentRewrite, isSameWrite, planPop, planPopArrival, planRewrite, planWrite, popChange, prepareWrite, readArrival, settlePop, trackTraversal, writeHref,
   type Acceptance, type Focus, type HistoryWrite, type MainCommitOptions, type MemoChange, type OriginAddress,
-  type OriginProofs, type Plan, type RewriteOperation, type SideOrigin, type Traversal, type WriteAdmission, type WriteEnvironment, type WriteRequest,
+  type OriginProofs, type Plan, type RewriteOperation, type Traversal, type WriteAdmission, type WriteEnvironment, type WriteRequest,
 } from './main-address-plan';
 import { readHistoryIdx, readHistorySeg, type AddressChange } from './navigationGuard';
 import type { OriginRecord } from './return-origin';
 import { windowTabId } from './tab-id';
 import type { PaneScreen } from './PaneProviders';
-import { besideChange, besideOf, readTabStamp, sameBeside, sameSide, withTabStamp, type TabStamp } from './tab-stamp';
+import { besideChange, besideOf, readTabStamp, sameSide, stepOf, withTabStamp, type TabStamp } from './tab-stamp';
 import type { HostPlatform } from './types';
 
 export type ShareNotice = { value: NonNullable<HostPlatform['arrivalNotice']>; pathname: string; gen: string };
@@ -77,6 +77,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   let { addressState: decorator, addressPolicy: adoptedPolicy } = policy;
   const opening = initial.stamp;
   const memos = createEntryMemos();
+  if (initial.idx !== null) memos.holdStamp(initial.seg, initial.idx, initial.stamp);
   let environment: AddressEnvironment | undefined;
   let traversal: Traversal = { kind: 'idle' };
   let reporter: ((error: unknown) => string) | undefined;
@@ -99,13 +100,9 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   };
   const seen = (): MainAddressEntry => ({ ...entry, stamp: seenTab(entry.stamp) });
   /** What keys the screen drawn for `owner`: the tab id of an entry of theirs, empty on their home tab and for any other entry. */
-  const screenKey = (owner: TabOwner) => (entry.stamp?.owner === owner.id && entry.stamp.tab !== homeTab(owner) ? entry.stamp.tab : '');
+  const screenKey = (owner: TabOwner, { stamp }: Pick<MainAddressEntry, 'stamp'> = entry) => (stamp?.owner === owner.id && stamp.tab !== homeTab(owner) ? stamp.tab : '');
   /** The screen drawn beside the first one for `owner`; another person's entry has none. */
   const side = (owner: TabOwner): PaneScreen | null => (entry.stamp?.owner === owner.id ? besideOf(entry.stamp) : null);
-  const isShown = (from: SideOrigin) => {
-    const owner = ownerNow();
-    return owner !== undefined && screenKey(owner) === from.screenKey && sameBeside(side(owner), from.side);
-  };
 
   function report(name: string, defer?: 'until-layout') {
     const error = new Error(name);
@@ -120,10 +117,9 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         case 'invalidate': memos.invalidate(change.reason, change.after); break;
         case 'prune-forward-origin': memos.pruneForward(change.index); break;
         case 'origin':
-          if (environment?.originProofs === owner) memos.setOrigin(change.seg, change.idx, change.origin);
+          if (environment?.originProofs === owner) memos.setOrigin(change.step, change.index, change.origin);
           break;
-        case 'selection': memos.setSelection(change.seg, change.idx, change.url, change.before); break;
-        case 'side-step': memos.setSideStep(change.seg, change.idx, change.on); break;
+        case 'selection': memos.setSelection(change.step, change.index, change.url, change.before); break;
       }
     }
   }
@@ -142,7 +138,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       publishVia('history', env);
       env.guard.dropRequest();
     } else if (plan.move.kind === 'stamp') {
-      // The history position moved, so a waiting question no longer replays the move it was asked about.
+      // What the person was asked about is no longer what a waiting question would leave.
       env.guard.dropRequest();
     } else if (plan.move.via !== undefined) {
       publishVia(plan.move.via, env);
@@ -170,6 +166,8 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     const held = entry.stamp;
     // History gives a new copy of an unchanged list at each write; one value keeps the side screen's readers from redrawing.
     entry = { ...entry, stamp: stamp && held && sameSide(stamp.side, held.side) ? { ...stamp, side: held.side } : stamp };
+    const idx = readHistoryIdx(state);
+    if (idx !== null) memos.holdStamp(readHistorySeg(state), idx, entry.stamp);
   }
 
   /** Every history call of the main screen. A write leaves in memory the stamp the browser's entry has after it. */
@@ -198,22 +196,21 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   function admitWrite(request: WriteRequest, env: AddressEnvironment): WriteAdmission {
     const { addressState, addressPolicy, location, guard } = env;
     const { options, how } = request;
-    const { side: sideRequest } = options;
+    const sideOnly = options.side !== undefined;
     /** A pending focus request is the first screen's, so a side write never takes it away. */
-    const refused = (cancelFocus = false, report = false): WriteAdmission => ({ kind: 'refused', cancelFocus: cancelFocus && !sideRequest, report });
-    /** The writer is still the one shown and, for a side screen, there is a first screen to be beside. */
-    const mayWrite = (url: string, now: AddressEnvironment) => (!options.authority || options.authority())
-      && (!sideRequest || (isShown(sideRequest.from) && (sideRequest.screens.length === 0 || now.menuFor(url) !== undefined)));
-    const asks = () => sideRequest ? entry.arrival.url : writeHref(request, options.kind === 'redirect' ? location.read() ?? '' : '');
+    const refused = (cancelFocus = false, report = false): WriteAdmission => ({ kind: 'refused', cancelFocus: cancelFocus && !sideOnly, report });
+    /** The writer's screen is still shown. */
+    const mayWrite = () => !options.authority || options.authority();
+    const asks = () => sideOnly ? entry.arrival.url : writeHref(request, options.kind === 'redirect' ? location.read() ?? '' : '');
     const raw = asks();
-    if (!mayWrite(raw, env) || (addressState && !addressState.isCurrent(addressPolicy))) return refused();
+    if (!mayWrite() || (addressState && !addressState.isCurrent(addressPolicy))) return refused();
     // The single path-only check for each write (#1875). returnTo uses its own stricter validator.
     if (!isAppPath(raw)) return refused(options.kind !== 'materialize', true);
     if (addressState && !addressState.allowsWrite(addressPolicy, raw)) return refused();
     const from = seen();
     const asked = prepareWrite(from, request, raw, env);
-    const { url, quiet, guarded } = asked;
-    const change = { from: sideRequest ? url : location.read() ?? '', to: url, ...(quiet === 'tab' && { tabChanged: true }), side: besideChange(from.stamp, asked.stamp) };
+    const { url, changes, guarded } = asked;
+    const change = { from: sideOnly ? url : location.read() ?? '', to: url, ...(changes === 'tab' && { tabChanged: true }), side: besideChange(from.stamp, asked.stamp) };
     if (isSameWrite(from, request, asked, change.from)) return refused(options.kind !== 'materialize');
     if (guarded && guard.shouldBlock(change)) return { kind: 'held', change, raw };
 
@@ -223,8 +220,8 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     }
     // It can also commit another Registry or address mode, so what the write means and whether it is allowed are asked again.
     const now = environment ?? env;
-    const next = sideRequest ? asks() : raw;
-    if (!mayWrite(next, now)) return refused();
+    const next = sideOnly ? asks() : raw;
+    if (!mayWrite()) return refused();
     const target = options.run ? prepareWrite(seen(), request, next, now) : asked;
     if (now.addressState && !now.addressState.allowsWrite(now.addressPolicy, target.url)) return refused();
     const stamping = now.location.readState !== undefined;
@@ -236,9 +233,10 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     const newSegment = stamping && here === null && how === 'push'
       ? 's' + Math.random().toString(36).slice(segmentFractionOffset, segmentFractionOffset + segmentSuffixLength)
       : null;
+    const left = stepOf({ seg: hereSeg, idx: here, stamp: seenTab(entry.stamp) });
     return {
       kind: 'admitted', target, browser: { url: departure, state }, here, hereSeg, stamping, newSegment,
-      selection: here === null ? undefined : memos.selectionStep(hereSeg, here),
+      selection: here === null || left === undefined ? undefined : memos.selection(left),
     };
   }
 
@@ -261,18 +259,14 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         if (!guard.pending()) {
           const { request } = plan;
           const via = request.options.via !== undefined ? request.options.via : usageNav.current.via;
-          const { side: held } = request.options;
+          // Its authority is asked again: it lands if the screen that made it is still shown, whatever the discard did.
           guard.request({ change: plan.change, destination: destination(plan.change, plan.raw, env), via, proceed: () => {
-            const owner = ownerNow();
-            // Any other change of the side screen dropped the question; what the discard itself rewrote there is what the person gave up.
-            const now = held && owner && { ...held, from: { ...held.from, side: side(owner) } };
-            dispatch({ kind: 'write', request: { ...request, next: plan.raw, options: { ...request.options, side: now ?? held, kind: 'confirmed-leave', via } } });
+            dispatch({ kind: 'write', request: { ...request, next: plan.raw, options: { ...request.options, kind: 'confirmed-leave', via } } });
           } });
         }
         if (!plan.request.options.side) pageNavigation.cancel();
         return false;
       case 'ready': {
-        plan.onAdmit?.();
         if (plan.focus) {
           guard.dropRequest(); // changing the accepted address retires a pending request (F3)
           requestFocus(pageNavigation, plan.focus);
@@ -299,17 +293,17 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         if (arrived.rewrite) executeHistory(location, { kind: 'replace', url: arrived.url, keepFragment: true, state: withTabStamp(withHiddenState(state, arrived.hidden), stamp) });
         const shown = location.readState?.();
         const seg = idx === null ? null : readHistorySeg(shown);
-        const record = idx === null ? undefined : memos.origin(seg, idx, { url: arrived.url, owner: env.originProofs });
-        const arrival = planPopArrival(from, { idx, seg, stamp }, arrived, record, {
-          ...env, generation: Symbol(), sideSteps: sideSteps(from, { idx, seg }),
-        });
+        const step = stepOf({ seg, idx, stamp });
+        const record = idx === null || step === undefined ? undefined : memos.origin(step, { url: arrived.url, owner: env.originProofs });
+        const arrival = planPopArrival(from, { idx, seg, stamp }, arrived, record, { ...env, generation: Symbol() });
         holdStamp(shown);
         accept(arrival, env);
         return false;
       }
       case 'compensate': {
-        const { originIndex, destinationIndex, delta, change, raw, restoreHidden, focus, tab, sideOnly } = plan;
+        const { originIndex, destinationIndex, delta, change, raw, restoreHidden, focus, tab } = plan;
         const authority = env.originProofs.isCurrentGeneration;
+        const { seg: originSeg } = entry;
         traversal = trackTraversal(traversal, { compensating: originIndex });
         try { executeHistory(location, { kind: 'go', delta: -delta }); } catch {
           traversal = trackTraversal(traversal, { compensating: undefined });
@@ -317,13 +311,15 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
           return perform({ kind: 'arrive', idx: destinationIndex }, env);
         }
         guard.request({ change, destination: destination(change, raw, env), via: 'history', proceed: () => {
-          if (!authority()) return;
+          if (!authority() || entry.idx === null) return;
+          // The person agreed to a destination, not to a distance. A discard that moved history can have cut a forward one off.
+          if (entry.seg !== originSeg || (entry.idx !== originIndex && destinationIndex > originIndex)) return;
           traversal = trackTraversal(traversal, { replaying: destinationIndex });
-          try { executeHistory(location, { kind: 'go', delta }); } catch {
+          try { executeHistory(location, { kind: 'go', delta: destinationIndex - entry.idx }); } catch {
             traversal = trackTraversal(traversal, { replaying: undefined });
             report('NavGuardHistoryError');
             // The edit was discarded before replay. Push the destination with its hidden state and accept it as a traversal.
-            dispatch({ kind: 'write', request: { next: raw, how: 'push', options: { restoreHidden, focus, tab, sideOnly, kind: 'failed-pop', authority } } });
+            dispatch({ kind: 'write', request: { next: raw, how: 'push', options: { restoreHidden, focus, tab, kind: 'failed-pop', authority } } });
           }
         } });
         return false;
@@ -339,9 +335,6 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         return false;
     }
   }
-
-  const sideSteps = (from: MainAddressEntry, { idx, seg }: Pick<MainAddressEntry, 'idx' | 'seg'>) =>
-    idx !== null && from.idx !== null && seg === from.seg && memos.onlySideSteps(seg, from.idx, idx);
 
   function readPop(env: AddressEnvironment): Plan {
     const { location, guard } = env;
@@ -362,7 +355,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         const url = location.read() ?? '';
         const from = seen();
         const browser = { ...position, url, state, hiddenKeys: env.hiddenKeysFor(url), stamp: seenTab(readTabStamp(state)) };
-        return planPop(from, browser, { blocked: guard.shouldBlock(popChange(from, browser)), hasGo, sideSteps: sideSteps(from, position) });
+        return planPop(from, browser, { blocked: guard.shouldBlock(popChange(from, browser)), hasGo });
       }
     }
   }
@@ -380,16 +373,21 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         const { idx, seg } = entry;
         if (!location.go || idx === null || traversal.kind !== 'idle' || guard.pending()) return { kind: 'none' };
         const state = location.readState?.();
-        const step = memos.selectionStep(seg, idx);
+        const stamp = seenTab(entry.stamp);
+        const shown = stepOf({ seg, idx, stamp });
+        const step = shown === undefined ? undefined : memos.selection(shown);
         if (!step || step.url !== location.read() || readHistoryIdx(state) !== idx || readHistorySeg(state) !== seg || !isAnalysisUndo(operation.event)) {
           return { kind: 'none' };
         }
         const { before } = step;
-        if (!before || (before.idx === idx - 1 && sameSide(before.side, seenTab(entry.stamp)?.side ?? []))) return { kind: 'undo', event: operation.event };
-        // A Back step would also take back what happened in the side screen since, so the first screen's part is written as a step of its own.
+        const held = memos.stampAt(seg, idx - 1);
+        const behind = held && seenTab(held.stamp);
+        // Whether one Back step gives just this is asked of what the entry behind holds now.
+        if (!before || (behind && stepOf({ seg, idx: idx - 1, stamp: behind }) === before.step && sameSide(behind.side, stamp?.side ?? []))) return { kind: 'undo', event: operation.event };
+        // It would also take back what happened in the side screen since, so the first screen's part is written as a step of its own.
         operation.event.preventDefault();
         return decide({ kind: 'write', request: { next: before.url, how: 'push', options: {
-          restoreHidden: before.hidden, undo: { earlier: before.earlier }, authority: env.originProofs.isCurrentGeneration,
+          restoreHidden: before.hidden, undo: { earlier: memos.selection(before.step) }, authority: env.originProofs.isCurrentGeneration,
         } } }, env);
       }
       case 'rewrite-arrival':

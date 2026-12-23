@@ -71,38 +71,32 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       kind: 'write',
       request: { next, how, options: { ...options, authority: options.authority ?? isCurrentGeneration } },
     }), [mainAddress, readAddress, isCurrentGeneration]);
-  const go = useCallback<ScreenSource['go']>((next, options) => commit(next, options?.replace ? 'replace' : 'push', {
-    focus: options?.focus, restoreHidden: options?.restoreHidden, guard: options?.guard, run: options?.run, carryProof: options?.carryProof,
-    keepFragment: options?.keepFragment, onWritten: options?.onWritten, via: options?.via,
-  }), [commit]);
 
   // A render draws one session, so its screen key is that person's. Asking whose entries count now would answer nobody
   // in the middle of a session change and draw the screen under another key for one pass. Without tabs every entry is the one screen.
-  const screenKey = useCallback(() => (mainTabs ? mainAddress.screenKey(tabOwner) : ''), [mainTabs, mainAddress, tabOwner]);
+  const screenKey = useCallback((entry?: Address) => (mainTabs ? mainAddress.screenKey(tabOwner, entry) : ''), [mainTabs, mainAddress, tabOwner]);
   const tabs = useMemo<MainTabs | null>(() => {
     if (!mainTabs) return null;
-    const side = () => mainAddress.side(tabOwner);
-    const writeSide: MainTabs['writeSide'] = (from, screen, { replace, ...options } = {}) => commit(mainAddress.get().arrival.url, replace ? 'replace' : 'push', {
-      ...options, side: { screens: screen ? [screen] : [], from }, via: null,
-    });
     return {
-      subscribe: mainAddress.subscribe, screenKey,
+      subscribe: mainAddress.subscribe, screenKey: () => screenKey(),
       activate: (tab, href, side = []) => commit(href, 'push', { tab: { owner: tabOwner.id, tab, side } }),
-      side, writeSide,
-      setSide: (screen, options) => writeSide({ screenKey: screenKey(), side: side() }, screen, options),
+      side: () => mainAddress.side(tabOwner),
+      writeSide: (key, screen, { replace, authority, ...options } = {}) => commit(mainAddress.get().arrival.url, replace ? 'replace' : 'push', {
+        ...options, side: screen ? [screen] : [], via: null, authority: () => isCurrentGeneration() && screenKey() === key && (!authority || authority()),
+      }),
     };
-  }, [mainTabs, mainAddress, screenKey, commit, tabOwner]);
+  }, [mainTabs, mainAddress, screenKey, commit, tabOwner, isCurrentGeneration]);
   const [drafts] = useState(createTabDrafts);
   const draftStore = useCallback(() => drafts.of(screenKey()), [drafts, screenKey]);
-  const draftView = useMemo(() => drafts.view(screenKey), [drafts, screenKey]);
+  const draftView = useMemo(() => drafts.view(() => screenKey()), [drafts, screenKey]);
   const runtime = useScreenRuntime(app, draftView);
   const definition = useMemo(() => ({
     inputs: [addressInput, { get: guard.getSnapshot, subscribe: guard.subscribe },
       { get: readPick, subscribe: subscribePick }, ...runtime.inputs] as const,
     derive: (values: MainValues, previous: MainScreenState | undefined, event: ScreenEvent | undefined, dispatch: (event: ScreenEvent) => void, committedEntry: EntryKey | undefined, chart: ChartInput, published: () => ScreenVisit | null) =>
-      deriveMainScreen({ app, mainAddress, originProofs, traversalOwner, pendingAddressFor, commit, go, readAddress, readVisitKey, openPick, draftStore },
+      deriveMainScreen({ app, mainAddress, originProofs, traversalOwner, pendingAddressFor, commit, readAddress, readVisitKey, openPick, draftStore, screenKey },
         values, runtime, previous, event, dispatch, committedEntry, chart, published),
-  }), [app, mainAddress, originProofs, traversalOwner, pendingAddressFor, commit, go, readAddress, readVisitKey, openPick, draftStore,
+  }), [app, mainAddress, originProofs, traversalOwner, pendingAddressFor, commit, readAddress, readVisitKey, openPick, draftStore, screenKey,
     addressInput, guard, readPick, subscribePick, runtime]);
   const source = useScreenSubscription(definition);
   const rendered = useSyncExternalStore(source.store.subscribe, source.readDerived, source.readDerived);
@@ -165,12 +159,13 @@ type MainInputs = {
   traversalOwner: MainTraversal['owner'];
   pendingAddressFor: (href: string) => ReturnType<typeof addressStateReference>;
   commit: (next: string, how: 'push' | 'replace', options?: MainCommitOptions) => boolean;
-  go: ScreenSource['go'];
   readAddress: ScreenSource['readAddress'];
   readVisitKey: ScreenSource['readVisitKey'];
   openPick: ReturnType<typeof useMyMenuPick>['open'];
   /** The shown tab's own store: a writer keeps it after the person moves to another tab. */
   draftStore: () => DraftStore;
+  /** The key of the tab an entry shows, the current one by default. */
+  screenKey: (entry?: Address) => string;
 };
 type Address = ReturnType<ReturnType<typeof useMainAddress>[1]['get']>;
 type Runtime = ReturnType<typeof useScreenRuntime>;
@@ -183,9 +178,26 @@ type MainScreenState = ScreenPublication & {
   dispatch: (event: ScreenEvent) => void;
 };
 
-function deriveMainScreen(inputs: MainInputs, [{ arrival, traversed }, leave, [pick, myMenuVisit], ...values]: MainValues, runtime: Runtime,
+/** A writer belongs to the tab it was drawn for: kept past that tab, or outrun by a host `run` that shows another, it reads and writes nothing. */
+function writersOfTab({ commit, screenKey, readAddress, app }: MainInputs, tab: string): Pick<ScreenSource, 'go' | 'readAddress'> & Pick<MainInputs, 'commit'> {
+  const isShown = () => screenKey() === tab;
+  const { isCurrentGeneration } = app.pub;
+  const write: MainInputs['commit'] = (next, how, options = {}) =>
+    commit(next, how, { ...options, authority: () => (options.authority ?? isCurrentGeneration)() && isShown() });
+  return {
+    readAddress: () => (isShown() ? readAddress() : null),
+    commit: write,
+    go: (next, options) => write(next, options?.replace ? 'replace' : 'push', {
+      focus: options?.focus, restoreHidden: options?.restoreHidden, guard: options?.guard, run: options?.run, carryProof: options?.carryProof,
+      keepFragment: options?.keepFragment, onWritten: options?.onWritten, via: options?.via,
+    }),
+  };
+}
+
+function deriveMainScreen(inputs: MainInputs, [address, leave, [pick, myMenuVisit], ...values]: MainValues, runtime: Runtime,
   previous: MainScreenState | undefined, event: ScreenEvent | undefined, dispatch: (event: ScreenEvent) => void, committedEntry: EntryKey | undefined, chart: ChartInput, published: () => ScreenVisit | null): MainScreenState {
-  const { app, mainAddress, originProofs, traversalOwner, pendingAddressFor, commit, go, readAddress, readVisitKey, openPick, draftStore } = inputs;
+  const { app, mainAddress, originProofs, traversalOwner, pendingAddressFor, readVisitKey, openPick, draftStore, screenKey } = inputs;
+  const { arrival, traversed } = address;
   const { registry, location, isCurrentGeneration, canOpen, accessibleSpaces, menusInSpace, user, shareSnapshotStore: store } = app.pub;
   const { addressState, addressPolicy, spaceIdMigrations, queryEngine, guard, mainNavigation: pageNavigation, rememberScope } = app.internal;
   const { gen } = queryEngine;
@@ -193,6 +205,7 @@ function deriveMainScreen(inputs: MainInputs, [{ arrival, traversed }, leave, [p
   const { url, hidden } = arrival;
   const userId = user.id;
   const { cells, derive, retain } = nextDerivation(previous?.cells);
+  const { commit, go, readAddress } = derive('writers', [inputs.commit, inputs.readAddress, screenKey, screenKey(address)], () => writersOfTab(inputs, screenKey(address)));
   const origin = arrival.origin?.proofs === originProofs ? arrival.origin.record : undefined;
   const mintCarry = derive<NonNullable<ScreenSource['mintCarry']>>('mintCarry', [originProofs, arrival], () => (href, carried, scopeId) =>
     originProofs.mintCarry({ href, departure: arrival.url, scopeId, generation: arrival.generation }, carried));

@@ -1,0 +1,262 @@
+/**
+ * What the main screen's history should do, written without the Kernel's rules (ADR-0190): two entries show the same step of the first
+ * screen when they hold the same `First` object, never because their addresses are equal. `platform.tab-history.generated` compares the
+ * Kernel with it after every move.
+ */
+export type Menu = 'select' | 'second' | 'hiding' | 'timed' | 'detail' | 'board';
+export type Pairs = readonly (readonly [string, string])[];
+export type Content = { menu: Menu; pairs: Pairs };
+type First = Content & { born: number; settled: boolean; origin?: number; undo?: { epoch: number; before: First } };
+/** `written`: its query came from a page write or a link, not from an empty opening. */
+export type Side = Content & { scope: string | null; written: boolean; settled: boolean };
+type View = { first: First; side: Side | null; tab: string };
+type Entry = View & { owner: string | null; seenAs: Map<string, First>; fragment: string; numbered: boolean;
+  /** A refused push numbered it, which the Kernel sees only when it arrives here again: until then a link from here records no way back. */
+  unread?: boolean;
+};
+type Draft = { value: string; seq: number };
+export type At = 'left' | 'right';
+/** `linkedFrom`: the first screen the link to `first` was made on, which its way back names. A link never holds the default period. */
+export type Request = {
+  first?: Content; linkedFrom?: Content; side?: Side | null; tab?: string; how: 'push' | 'replace'; select?: boolean; preserve?: boolean; undo?: First;
+};
+export type Attempt = {
+  /** The screen the write belongs to is still shown; asked before the question, after it, and after `run`. */
+  owns: () => boolean;
+  next: () => Request;
+  guarded?: boolean;
+  /** The host's `run`: what it does, and whether the move goes on. */
+  run?: () => boolean;
+};
+export type Outcome = 'landed' | 'refused' | 'held' | 'threw';
+
+/** The order is part of an address. */
+const sameContent = (a: Content, b: Content) => a.menu === b.menu && JSON.stringify(a.pairs) === JSON.stringify(b.pairs);
+const picked = ({ pairs }: Content) => pairs.find(([key]) => key === 'pick')?.[1];
+const sameSide = (a: Side | null, b: Side | null) => a === b || (a !== null && b !== null && sameContent(a, b)
+  && a.scope === b.scope && a.written === b.written && a.settled === b.settled);
+export const patched = (pairs: Pairs, key: string, value: string): Pairs => [...pairs.filter(([name]) => name !== key), [key, value]];
+
+/** `hides`: a page key can stay out of the first screen's address, where it has no order. */
+export function tabHistoryModel({ start, person, homes, tabs, hides }: { start: Content; person: string; homes: Record<string, string>; tabs: boolean; hides: boolean }) {
+  const stack: Entry[] = [{ first: { ...start, born: 0, settled: true }, side: null, tab: '', owner: null, seenAs: new Map(), fragment: '', numbered: false }];
+  let cursor = 0;
+  let who = person;
+  let session = {};
+  let opening: { owner: string | null; tab: string } = { owner: null, tab: '' };
+  /** A selection undo and an origin count only while the number they were made under does. */
+  let epoch = 0;
+  let origins = 0;
+  let visit = {};
+  let mount = {};
+  let seq = 0;
+  let drafts: Partial<Record<At, Draft>> = {};
+  let held: { blockers: At[]; land: () => Outcome } | null = null;
+  let failPush = false;
+  let failGo = false;
+  /** Nothing since `begin` moved the first screen. */
+  let firstStayed = true;
+
+  const home = () => (!tabs ? '' : opening.owner === who ? opening.tab : homes[who] ?? '');
+  /** What an entry shows the person now: someone else's is an ordinary link, always the same one. */
+  function view(entry: Entry): View {
+    if (!tabs || entry.owner === who) return entry;
+    let first = entry.seenAs.get(who);
+    if (!first) {
+      first = { ...entry.first, undo: undefined, origin: undefined };
+      entry.seenAs.set(who, first);
+    }
+    return { first, side: null, tab: home() };
+  }
+  function entryAt(index: number): Entry {
+    const at = stack[index];
+    if (!at) throw new Error('No such entry');
+    return at;
+  }
+  const entry = () => entryAt(cursor);
+  const shown = () => view(entry());
+  const byKey = (content: Content): Content => (hides && content.menu === 'hiding' ? { ...content, pairs: [...content.pairs].sort(([a], [b]) => a.localeCompare(b)) } : content);
+  const sameFirst = (a: Content, b: Content) => sameContent(byKey(a), byKey(b));
+  const canUndo = (first: First) => first.undo?.epoch === epoch;
+
+  function blockers(to: View): At[] {
+    const from = shown();
+    const otherTab = from.tab !== to.tab;
+    const leaves = { left: otherTab || from.first.menu !== to.first.menu, right: otherTab || from.side?.menu !== to.side?.menu };
+    return (['left', 'right'] as const).filter(at => drafts[at] && leaves[at]).sort((a, b) => (drafts[a]?.seq ?? 0) - (drafts[b]?.seq ?? 0));
+  }
+
+  /** Runs `change` and drops what the screens it leaves held. */
+  function show(change: () => void, arrives: boolean) {
+    const from = shown();
+    change();
+    const to = shown();
+    firstStayed &&= from.first === to.first;
+    if (from.tab !== to.tab || from.first.menu !== to.first.menu) delete drafts.left;
+    if (from.tab !== to.tab || from.side?.menu !== to.side?.menu) delete drafts.right;
+    if (from.tab !== to.tab || !to.side || !from.side) mount = {};
+    if (from.first !== to.first && (arrives || from.tab !== to.tab || from.first.menu !== to.first.menu)) visit = {};
+    if (from.first.menu !== to.first.menu) epoch++;
+    held = null;
+  }
+
+  /** The default period a menu writes into its own address right after it opens. */
+  function settle() {
+    const now = entry();
+    const { first, side } = shown();
+    if (first.menu === 'timed' && !first.settled) { first.settled = true; epoch++; }
+    if (side?.menu === 'timed' && !side.settled) now.side = { ...side, settled: true, written: true };
+  }
+
+  const forgetForward = () => { for (const { first } of stack.slice(cursor + 1)) if (first.born > cursor) first.undo = undefined; };
+  /** The entry says what it shows once the Kernel writes it for this person. */
+  function stampCurrent() {
+    const now = entry();
+    if (tabs) Object.assign(now, view(now), { owner: who });
+    now.numbered = true;
+  }
+
+  function target({ first, linkedFrom, side, tab, undo }: Request) {
+    const from = shown();
+    const content = first ?? undo ?? from.first;
+    const moved = undo !== undefined || !sameFirst(content, from.first) || (linkedFrom !== undefined && content.menu === 'timed');
+    const next = { content, side: content.menu === 'board' ? null : side === undefined ? from.side : side, tab: tab ?? from.tab, settled: !moved && from.first.settled, moved };
+    return { ...next, same: !moved && next.tab === from.tab && sameSide(next.side, from.side) };
+  }
+
+  function land(request: Request): Outcome {
+    const { how, linkedFrom, select, preserve, undo, side: sideAsked } = request;
+    const from = shown();
+    const to = target(request);
+    const sideOnly = !to.moved && to.tab === from.tab && (sideAsked !== undefined || !to.same);
+    if (how === 'push' && failPush) {
+      failPush = false;
+      if (!sideOnly) forgetForward();
+      if (!entry().numbered) { stampCurrent(); entry().unread = true; }
+      if (!sideOnly) held = null;
+      return 'threw';
+    }
+    let { first } = from;
+    if (!sideOnly) {
+      const index = how === 'push' ? cursor + 1 : cursor;
+      first = { menu: to.content.menu, pairs: to.content.pairs, born: index, settled: to.settled };
+      if (select && picked(first) !== picked(from.first)) first.undo = { epoch, before: from.first };
+      if (undo) first.undo = undo.undo;
+      const recorded = from.first.menu === 'detail' ? from.first.origin === origins : how === 'push' && !entry().unread && linkedFrom !== undefined && sameFirst(linkedFrom, from.first);
+      if (first.menu === 'detail' && to.tab === from.tab && recorded) first.origin = origins;
+      if (how === 'replace') {
+        if (preserve && canUndo(from.first)) { first.undo = from.first.undo; forgetForward(); }
+        else epoch++;
+      }
+    }
+    const fragment = sideOnly ? entry().fragment : '';
+    if (how === 'push' && !entry().numbered) stampCurrent();
+    show(() => {
+      const next: Entry = { first, side: to.side, tab: to.tab, owner: tabs ? who : null, seenAs: new Map(), fragment, numbered: how === 'push' || entry().numbered, unread: how === 'replace' && entry().unread };
+      if (how === 'push') stack.splice(++cursor, stack.length, next);
+      else stack[cursor] = next;
+    }, false);
+    settle();
+    return 'landed';
+  }
+
+  const viewOf = (request: Request): View => {
+    const { content, side, tab, settled } = target(request);
+    return { first: { ...content, born: 0, settled }, side, tab };
+  };
+
+  function finish({ owns, next, run }: Attempt, request: Request): Outcome {
+    if (run && !run()) return 'refused';
+    if (!owns()) return 'refused';
+    return land(request);
+  }
+
+  function attempt(made: Attempt): Outcome {
+    if (!made.owns()) return 'refused';
+    const request = made.next();
+    if (target(request).same) return 'refused';
+    const asks = made.guarded && request.how === 'push' ? blockers(viewOf(request)) : [];
+    if (asks.length === 0) return finish(made, request);
+    // A second write waits for nobody: the first question stays.
+    held ??= { blockers: asks, land: () => (made.owns() && !target(request).same ? finish(made, request) : 'refused') };
+    return 'held';
+  }
+
+  function arrive(entry: Entry): Outcome {
+    show(() => { cursor = stack.indexOf(entry); entry.unread = false; }, true);
+    return 'landed';
+  }
+
+  function pop(delta: number): Outcome {
+    const entry = stack[cursor + delta];
+    if (!entry) return 'refused';
+    const asks = blockers(view(entry));
+    if (asks.length === 0) return arrive(entry);
+    if (failGo) { failGo = false; arrive(entry); return 'threw'; }
+    held = { blockers: asks, land: () => {
+      // The entry the person agreed to go to, if the discard left it there.
+      if (!stack.includes(entry)) return 'refused';
+      if (!failGo) return arrive(entry);
+      failGo = false;
+      const { first, side, tab } = view(entry);
+      show(() => stack.splice(++cursor, stack.length, { side, tab, first: { ...first, born: cursor, undo: undefined, origin: undefined },
+        owner: tabs ? who : null, seenAs: new Map(), fragment: '', numbered: true }), true);
+      return 'threw';
+    } };
+    return 'held';
+  }
+
+  return {
+    shown, attempt, pop,
+    entry,
+    size: () => stack.length,
+    cursor: () => cursor,
+    who: () => who,
+    /** Whose writers still count: those of the person who is signed in, since they did. */
+    session: () => session,
+    visit: () => visit,
+    mount: () => mount,
+    home,
+    drafts: () => drafts,
+    held: () => held,
+    firstStayed: () => firstStayed,
+    recorded: () => shown().first.origin === origins,
+    begin() { firstStayed = true; },
+    refuse(call: 'push' | 'go') { if (call === 'push') failPush = true; else failGo = true; },
+    endRefusal() { failPush = false; failGo = false; },
+    draft(at: At, value: string) { drafts[at] = { value, seq: drafts[at]?.seq ?? ++seq }; },
+    fragment(value: string) { entry().fragment = value; },
+    undo(): Outcome {
+      const { first, side, tab } = shown();
+      if (held || !first.undo || !canUndo(first)) return 'refused';
+      const { before } = first.undo;
+      const behind = entryAt(cursor - 1);
+      const one = !tabs || (view(behind).first === before && view(behind).tab === tab && sameSide(view(behind).side, side));
+      if (!one) return land({ how: 'push', undo: before });
+      if (failGo) { failGo = false; return 'threw'; }
+      return arrive(behind);
+    },
+    /** `discard` is what the last of the asking screens does as it drops its input. */
+    confirm(discard: () => void): Outcome {
+      if (!held) throw new Error('Nothing waits for an answer');
+      const { blockers: asked, land: move } = held;
+      held = null;
+      for (const at of asked) delete drafts[at];
+      discard();
+      return move();
+    },
+    cancel() { held = null; },
+    reload() {
+      const now = entry();
+      opening = { owner: now.owner, tab: now.tab };
+      now.unread = false;
+      epoch++; origins++; visit = {}; mount = {}; drafts = {}; held = null;
+    },
+    become(next: string) {
+      who = next;
+      session = {};
+      epoch++; origins++; visit = {}; mount = {}; drafts = {}; held = null;
+    },
+  };
+}
+export type TabHistoryModel = ReturnType<typeof tabHistoryModel>;

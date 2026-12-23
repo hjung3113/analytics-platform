@@ -7,6 +7,7 @@ import { addressStateId, groupId, spaceId } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createBrowserLocation, createRegistry, useSessionDraft, useUnsavedGuard } from '../../index';
 import { useHostPlatform, useLeaveRequest, useMainTab, useScreenIdentity, type LeaveRequest } from '../../host';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '../../testing';
+import { originPosition } from '../return-origin';
 
 const features = { export: false, savedView: false, annotate: false, compare: false };
 const entry = (id: string, pageKeys: string[], extra: object = {}) => ({
@@ -184,13 +185,24 @@ describe('the main screen tab in the address (#4523)', () => {
   });
 
   it('keeps the primary visit when Back removes a side screen from an entry whose address is shortened on arrival', async () => {
-    const entryOf = (apIdx: number, screens: typeof side) => ({ apIdx, apTab: { v: 1, owner: owner(session.user.id), tab: 'a', side: screens } });
+    const entryOf = (apIdx: number, screens: typeof side) => ({ apIdx, apTab: { v: 1, owner: owner(session.user.id), tab: 'a', side: screens, step: 'e1' } });
     window.history.replaceState(entryOf(0, []), '', '/mars/hiding?v=1&h=x');
     window.history.pushState(entryOf(1, side), '', '/mars/hiding?v=1&h=x');
     load();
     const { visit } = platform;
     await go(-1);
     expect([here(), stamp()?.side, visit.isCurrent()]).toEqual(['/mars/hiding?v=1', [], true]);
+  });
+
+  // The version before drops the step it does not know from an entry it rewrites, and leaves the ones after it.
+  it('arrives at an entry that an earlier version gave another address, though a later entry still names its step', async () => {
+    const entryOf = (apIdx: number, screens: typeof side, step?: string) => ({ apIdx, apTab: { v: 1, owner: owner(session.user.id), tab: 'a', side: screens, ...(step && { step }) } });
+    window.history.replaceState(entryOf(0, []), '', '/mars/editor?v=1&q=rewritten');
+    window.history.pushState(entryOf(1, side, originPosition(null, 0)), '', '/mars/editor?v=1');
+    load();
+    const { visit } = platform;
+    await go(-1);
+    expect([here(), platform.pageParam('q'), visit.isCurrent()]).toEqual(['/mars/editor?v=1&q=rewritten', 'rewritten', false]);
   });
 
   it('retires a pending leave question when Back removes a side screen', async () => {
@@ -566,10 +578,11 @@ describe('the main screen tab in the address (#4523)', () => {
   it.each<[string, (move: () => boolean) => boolean]>([
     ['on the way', move => move()],
     ['and drew on the way', move => flushSync(move)],
-  ])('lands a link in the tab its host moved to %s', (_name, drawn) => {
+  ])('drops a link of a tab that its host leaves %s', (_name, drawn) => {
     mount('/mars/editor?v=1');
-    act(() => { platform.navigate('/mars/other', { run: () => drawn(() => tabs.activate('b', '/mars/third', side)) }); });
-    expect([here(), stamp()?.tab, stamp()?.side]).toEqual(['/mars/other', 'b', side]);
+    let moved: boolean | undefined;
+    act(() => { moved = platform.navigate('/mars/other', { run: () => drawn(() => tabs.activate('b', '/mars/third', side)) }); });
+    expect([moved, here(), stamp()?.tab, stamp()?.side]).toEqual([false, '/mars/third', 'b', side]);
   });
 
   it.each([
