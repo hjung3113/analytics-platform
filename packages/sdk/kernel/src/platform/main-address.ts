@@ -6,7 +6,7 @@ import { withHiddenState } from '../context/hiddenState';
 import type { AppValue, SavedViewTraversal } from './contexts';
 import { createEntryMemos } from './entry-memos';
 import {
-  asSideWrite, isCurrentRewrite, isSameWrite, planPop, planPopArrival, planRewrite, planWrite, popChange, prepareWrite, readArrival, settlePop, trackTraversal, writeHref,
+  isCurrentRewrite, isSameWrite, namesShownTab, planPop, planPopArrival, planRewrite, planWrite, popChange, prepareWrite, readArrival, settlePop, trackTraversal, writeHref,
   type Acceptance, type Focus, type HistoryWrite, type MainCommitOptions, type MemoChange, type OriginAddress,
   type OriginProofs, type Plan, type RewriteOperation, type Shows, type Traversal, type WriteAdmission, type WriteEnvironment, type WriteRequest,
 } from './main-address-plan';
@@ -238,6 +238,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     const mayWrite = () => !options.authority || options.authority();
     const asks = () => sideOnly ? entry.arrival.url : writeHref(request, options.kind === 'redirect' ? location.read() ?? '' : '');
     const raw = asks();
+    if (namesShownTab(seen(), request)) return refused();
     if (!mayWrite() || (addressState && !addressState.isCurrent(addressPolicy))) return refused();
     // The single path-only check for each write (#1875). returnTo uses its own stricter validator.
     if (!isAppPath(raw)) return refused(options.kind !== 'materialize', 'NavTargetRefused');
@@ -296,16 +297,16 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         return false;
       case 'held':
         if (!guard.pending()) {
-          const { asked: request } = plan;
-          const via = plan.sideOnly ? null : request.options.via !== undefined ? request.options.via : usageNav.current.via;
+          const { request } = plan;
+          const via = request.options.via !== undefined ? request.options.via : usageNav.current.via;
           const before = moves;
           // The person agreed to a destination, so a move lands wherever the discard left its tab. A screen's own conditions have none.
-          guard.request({ change: plan.change, destination: destination(plan.change, plan.raw, env), via, proceed: () => {
+          guard.request({ change: plan.change, destination: destination(plan.change, plan.raw, env), via, isCurrent: env.originProofs.isCurrentGeneration, proceed: () => {
             if (request.options.amends && moves !== before) { report('NavMovedUnderWrite'); return; }
             dispatch({ kind: 'write', request: { ...request, options: { ...request.options, kind: 'confirmed-leave', via } } });
           } });
         }
-        if (!plan.sideOnly) pageNavigation.cancel();
+        if (plan.request.options.side === undefined) pageNavigation.cancel();
         return false;
       case 'ready': {
         if (plan.focus) {
@@ -353,7 +354,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
           report('NavGuardHistoryError');
           return perform({ kind: 'arrive', idx: destinationIndex }, env);
         }
-        guard.request({ change, destination: destination(change, raw, env), via: 'history', proceed: () => {
+        guard.request({ change, destination: destination(change, raw, env), via: 'history', isCurrent: authority, proceed: () => {
           if (!authority() || entry.idx === null) return;
           // The person agreed to a destination, not to a distance. A discard that moved history can have cut a forward one off.
           if (entry.seg !== originSeg || (entry.idx !== originIndex && destinationIndex > originIndex)) return;
@@ -407,9 +408,8 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   function decide(operation: Operation, env: AddressEnvironment): Plan {
     switch (operation.kind) {
       case 'write': {
-        const request = asSideWrite(seen(), operation.request, env);
-        const admission = admitWrite(request, env);
-        return planWrite(seen(), request, admission, operation.request);
+        const admission = admitWrite(operation.request, env);
+        return planWrite(seen(), operation.request, admission);
       }
       case 'pop': return readPop(env);
       case 'undo': {

@@ -77,9 +77,8 @@ function hrefOf({ menu, pairs }: Content) {
 }
 const screenOf = (side: Side): PaneScreen => ({ menuId: side.menu, params: {}, query: side.written ? hrefOf(side).slice(`/mars/${side.menu}`.length) : '' });
 
-type Move = { name: string; sideOnly?: boolean; run: () => { expected: Outcome; made: boolean | undefined; written?: number } | void };
-/** `sideOnly`: an activation of the shown tab at its address, which is a write of the side screen. */
-type Late = { name: string; sideOnly?: boolean; attempt: Attempt; call: (onWritten: () => void) => boolean | void };
+type Move = { name: string; run: () => { expected: Outcome; made: boolean | undefined; written?: number } | void };
+type Late = { name: string; attempt: Attempt; call: (onWritten: () => void) => boolean | void };
 /** What a host callback does, in the model and through the API, and whether it lets the write go on. */
 type Callback = { name: string; effect: () => boolean; call: () => boolean };
 
@@ -121,12 +120,10 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
   const leftOwner = () => { const here = tabOwner(), { menu } = model.shown().first; return () => here() && model.shown().first.menu === menu; };
   const sideOwner = () => { const mount = model.mount(), { side } = model.shown(); return () => model.mount() === mount && model.shown().side?.menu === side?.menu; };
 
-  /** What `tab` shows at the address of `first`, which does not say a page key kept out of it: the shown tab keeps its own, another one has none. */
-  function atAddress(first: Content, tab: string): Content {
-    const said = ({ menu, pairs }: Content): Content => ({ menu, pairs: menu === 'hiding' && mode !== 'short addresses' ? pairs.filter(([key]) => key !== 't') : pairs });
-    const now = model.shown();
-    return now.tab === tab && JSON.stringify(said(now.first)) === JSON.stringify(said(first)) ? now.first : said(first);
-  }
+  /** What another tab shows at the address of `first`, which does not say a page key kept out of it. */
+  const atAddress = ({ menu, pairs }: Content): Content => ({ menu, pairs: menu === 'hiding' && mode !== 'short addresses' ? pairs.filter(([key]) => key !== 't') : pairs });
+  /** Who may bring `tab` forward or open it: the shown one has its own two ways. */
+  const otherTab = (tab: string) => { const session = model.session(); return () => model.session() === session && model.shown().tab !== tab; };
 
   /** One write through the public API, and what the model says it should do. `platform` and `tabs` are those of the render that made it. */
   const writes = {
@@ -166,22 +163,22 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
         call: onWritten => setSide(side && screenOf(side), { replace: how === 'replace', onWritten }) };
     },
     activate(tab: string, content: Content | null, side: Side | null): Late {
-      const { activate } = tabs!, session = model.session(), href = content ? hrefOf(content) : left().url, here = model.shown().first;
-      return { name: `activate ${tab} ${href} beside ${side?.menu ?? 'nothing'}`, sideOnly: !content && model.shown().tab === tab,
-        attempt: { owns: () => model.session() === session, guarded: true, next: () => ({ first: content ?? atAddress(here, tab), linkedFrom: content ? here : undefined, tab, side, opens: true, how: 'push' }) },
+      const { activate } = tabs!, href = content ? hrefOf(content) : left().url, here = model.shown().first;
+      return { name: `activate ${tab} ${href} beside ${side?.menu ?? 'nothing'}`,
+        attempt: { owns: otherTab(tab), guarded: true, next: () => ({ first: content ?? atAddress(here), linkedFrom: content ? here : undefined, tab, side, how: 'push' }) },
         call: onWritten => activate(tab, href, side ? [screenOf(side)] : [], { onWritten }) };
     },
     /** Closing the shown tab gives its entry to another one. */
     close(tab: string, content: Content, side: Side | null): Late {
-      const { activate } = tabs!, session = model.session(), linkedFrom = model.shown().first;
+      const { activate } = tabs!, linkedFrom = model.shown().first;
       return { name: `activate in place ${tab} ${hrefOf(content)} beside ${side?.menu ?? 'nothing'}`,
-        attempt: { owns: () => model.session() === session, guarded: true, closes: true, next: () => ({ first: content, linkedFrom, tab, side, opens: true, how: 'replace' }) },
+        attempt: { owns: otherTab(tab), guarded: true, closes: true, next: () => ({ first: content, linkedFrom, tab, side, how: 'replace' }) },
         call: onWritten => activate(tab, hrefOf(content), side ? [screenOf(side)] : [], { replace: true, onWritten }) };
     },
     open(tab: string, content: Content): Late {
-      const { open } = tabs!, session = model.session(), linkedFrom = model.shown().first;
+      const { open } = tabs!, linkedFrom = model.shown().first;
       return { name: `activate anew ${tab} ${hrefOf(content)}`,
-        attempt: { owns: () => model.session() === session, guarded: true, next: () => ({ first: content, linkedFrom, tab, side: null, arrives: true, how: 'push' }) },
+        attempt: { owns: otherTab(tab), guarded: true, next: () => ({ first: content, linkedFrom, tab, side: null, arrives: true, how: 'push' }) },
         call: onWritten => open(tab, hrefOf(content), { onWritten }) };
     },
   };
@@ -193,7 +190,7 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
     act(() => { made = call(onWritten); });
     return { expected, made: made!, written: onWritten.mock.calls.length };
   }
-  const moveOf = (late: Late): Move => ({ name: late.name, sideOnly: late.sideOnly, run: () => make(late) });
+  const moveOf = (late: Late): Move => ({ name: late.name, run: () => make(late) });
   const menusLeft = ['select', 'second', 'hiding', 'timed', 'board', 'detail'] as const;
   const menusSide = ['select', 'second', 'hiding', 'timed'] as const;
   const leftTarget = () => contentOf(pick(menusLeft.filter(menu => menu !== 'detail' || !['board', 'detail'].includes(model.shown().first.menu))));
@@ -357,7 +354,7 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
     played.push(refused ? `${move.name} (the browser refuses the next ${refused})` : move.name);
     if (refused && move.name !== 'undo') { model.refuse(refused); if (refused === 'push') browser.failNextPush(); else browser.failNextGo(); }
     else if (refused === 'go') { model.refuse('go'); browser.failNextGo(); }
-    const visited = left().visit, visitBefore = model.visit(), sided = move.sideOnly || /^(late )?(side|host)(?!.*(left page|left go|activate))/.test(move.name), arrivedBefore = arrived, arrivalBefore = model.arrival();
+    const visited = left().visit, visitBefore = model.visit(), sided = /^(late )?(side|host)(?!.*(left page|left go|activate))/.test(move.name), arrivedBefore = arrived, arrivalBefore = model.arrival();
     model.begin();
     act(() => { left().pageNavigation.requestReturn(left().url); });
     let result: ReturnType<Move['run']> | undefined;

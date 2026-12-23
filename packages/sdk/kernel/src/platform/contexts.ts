@@ -86,6 +86,7 @@ export type MainTabs = {
   /** The person has several tabs, as `setSeveral` said last, also before a reload. */
   several: () => boolean;
   setSeveral: (several: boolean) => void;
+  /** `activate` and `open` take another tab than the shown one; for that one they write nothing. */
   activate: (tab: string, href: string, side?: readonly PaneScreen[], options?: TabWriteOptions) => boolean;
   open: (tab: string, href: string, options?: TabOpenOptions) => boolean;
   /** The screen beside the first one, as the shown entry says; null where there is none. The caller admits it before drawing it. */

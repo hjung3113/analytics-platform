@@ -344,20 +344,6 @@ describe('unsaved input in the side screen (#4523)', () => {
     expect([discarded.mock.calls, onWritten.mock.calls.length, shown.left!.draft]).toEqual([[['right']], 1, 'typed left']);
   });
 
-  it.each([false, true])('asks when `activate` stays in the shown tab and opens the same menu beside it at another address (replace %s)', replace => {
-    open();
-    dirty('left');
-    dirty('right');
-    const before = [here(), window.history.length, tabs.side];
-    act(() => { expect(tabs.activate(tabs.tab, here(), [again], { replace })).toBe(false); });
-    expect(discarded.mock.calls).toEqual([]);
-    act(() => leave!.cancel());
-    expect([leave, here(), window.history.length, tabs.side, shown.right!.draft]).toEqual([null, ...before, 'typed right']);
-    act(() => { tabs.activate(tabs.tab, here(), [again], { replace }); });
-    act(() => leave!.confirm());
-    expect([leave, tabs.side, discarded.mock.calls, shown.left!.draft]).toEqual([null, again, [['right']], 'typed left']);
-  });
-
   it('does not ask when `setSide` gives the address already there, nothing is typed, or it is a `replace`', () => {
     open();
     act(() => { expect(tabs.setSide(again)).toBe(true); });
@@ -370,75 +356,70 @@ describe('unsaved input in the side screen (#4523)', () => {
   });
 });
 
-/** Naming the shown tab at the address it shows changes only the side screen, so `activate` is there the write that `setSide` makes. */
+/** `setSide` alone writes what is beside the shown tab, and `navigate` its address, so naming that tab writes nothing. */
 const unavailable = async () => ({ ok: false, reason: 'unavailable' }) as const;
-describe.each<[string, Host]>([['full addresses', {}], ['short addresses', { addressMode: 'state', addressStates: { put: unavailable, open: unavailable } }]])('`activate` on the shown tab at its address with %s (#4523)', (_mode, host) => {
-  type Answer = 'cancel' | 'confirm' | null;
-  type Way = 'setSide' | 'activate';
-  const from: PaneScreen = { ...third, query: '?v=1&q=beside' };
-  /** Everything one such write does, on a document of its own. */
-  async function play(way: Way, screen: PaneScreen | null, replace: boolean, answer: Answer) {
-    cleanup();
-    vi.clearAllMocks();
-    delete shown.left; delete shown.right;
-    window.history.pushState(null, '', '/mars/second?v=1');
-    load(host);
-    act(() => { left().navigate(`/mars/detail?v=1&q=x&t=kept&returnTo=${encodeURIComponent(left().url)}`, { via: 'sidebar' }); });
-    act(() => { tabs.setSide(from); });
-    window.history.replaceState(window.history.state, '', `${here()}#part`);
-    const step = () => (window.history.state as { apTab: { step: string } }).apTab.step;
-    const { visit } = left(), { length } = window.history, before = step(), onWritten = vi.fn();
-    const origin = left().returnOrigin();
-    if (answer) { dirty('left'); dirty('right'); }
+describe.each<[string, Host]>([['full addresses', {}], ['short addresses', { addressMode: 'state', addressStates: { put: unavailable, open: unavailable } }]])('the shown tab named by a tab command with %s (#4523)', (_mode, host) => {
+  type Command = (tab: string, href: string, side: PaneScreen[], onWritten: () => void) => boolean;
+  const commands: [string, Command][] = [
+    ['activate', (tab, href, side, onWritten) => tabs.activate(tab, href, side, { onWritten })],
+    ['activate in place', (tab, href, side, onWritten) => tabs.activate(tab, href, side, { replace: true, onWritten })],
+    ['open', (tab, href, side, onWritten) => tabs.open(tab, href, { side, onWritten })],
+  ];
+  const hrefs: [string, () => string][] = [['its address', () => left().url], ['the address in the address bar', here], ['another address', () => '/mars/first?v=1&q=y'], ['another menu', () => '/mars/second']];
+
+  it.each(commands.flatMap(([name, command]) => hrefs.map(([where, href]) => [name, where, command, href] as const)))('writes nothing and asks nothing for `%s` at %s', (_name, _where, command, href) => {
+    open('/mars/first?v=1&q=x', third, host);
+    dirty('left');
+    dirty('right');
     act(() => { left().pageNavigation.requestReturn(left().url); });
-    const states: object[] = [];
-    const look = (made?: boolean) => states.push({
-      made, asks: leave && { destination: leave.destination, via: leave.via }, address: here() + window.location.hash, entries: window.history.length - length,
-      q: left().pageParam('q'), t: left().pageParam('t'), sameVisit: visit.isCurrent(), sameStep: step() === before, sameOrigin: left().returnOrigin().recorded === origin.recorded,
-      side: tabs.side, onWritten: onWritten.mock.calls.length, drafts: [shown.left?.draft, shown.right?.draft], discarded: discarded.mock.calls.flat(),
-    });
-    let made: boolean | undefined;
-    act(() => {
-      made = way === 'setSide' ? tabs.setSide(screen, { replace, onWritten })
-        : tabs.activate(tabs.tab, left().url, screen ? [screen] : [], { replace, onWritten });
-    });
-    look(made);
-    if (answer) { act(() => leave?.[answer]()); look(); }
-    const focus = left().pageNavigation.consume(left().pathname);
-    await go(-1);
-    look();
-    return { states, focus, recorded: origin.recorded };
-  }
-  const screens: [string, PaneScreen | null][] = [['the same menu at another address', { ...third, query: '?v=1&q=one' }], ['another menu', second], ['nothing', null], ['the screen already there', from]];
-  const answers: [boolean, Answer][] = [[false, null], [true, null], [false, 'cancel'], [false, 'confirm']];
-  it.each(screens.flatMap(([name, screen]) => answers.map(([replace, answer]) => [name, replace, answer, screen] as const)))('does what `setSide` does with %s beside it (replace %s, answer %s)', async (_name, replace, answer, screen) => {
-    const expected = await play('setSide', screen, replace, answer);
-    expect(expected).toMatchObject({ focus: 'return', recorded: true });
-    expect(expected.states[0]).toMatchObject({ t: 'kept', sameVisit: true, sameStep: true, sameOrigin: true });
-    expect(await play('activate', screen, replace, answer)).toEqual(expected);
+    const { visit } = left(), onWritten = vi.fn();
+    const look = () => [here(), left().url, window.history.length, window.history.state as unknown, tabs.side, tabs.sideOpenings, shown.left!.draft, shown.right!.draft, leave];
+    const before = look();
+    for (const side of [[third], [second], []]) act(() => { expect(command(tabs.tab, href(), side, onWritten)).toBe(false); });
+    expect([look(), visit.isCurrent(), discarded.mock.calls, onWritten.mock.calls]).toEqual([before, true, [], []]);
+    expect(left().pageNavigation.consume(left().pathname)).toBe('return');
   });
 
-  // The one difference: `setSide` with `replace` never asks, while a host that names a tab opens what is beside it.
-  it('asks also with `replace`, and staying is what it is for a `setSide` that asked', async () => {
-    const asked = await play('setSide', second, false, 'cancel');
-    expect(await play('activate', second, true, 'cancel')).toEqual(asked);
-  });
-
-  it('brings the tab back where the discard left it for another one', () => {
+  it.each(commands)('leaves the tab as it is when the discard already brought it forward (%s)', (_name, command) => {
     open('/mars/first?v=1', third, host);
     dirty('right');
-    const { tab } = tabs, href = left().url;
-    guardOptions = { onDiscard: () => { act(() => { tabs.activate('b', '/mars/second'); }); } };
-    act(() => { tabs.activate(tab, href, [second]); });
+    let brought: boolean | undefined;
+    guardOptions = { onDiscard: () => { flushSync(() => shown.right!.setDraft('')); brought = tabs.activate('b', '/mars/second'); } };
+    const onWritten = vi.fn();
+    act(() => { expect(command('b', '/mars/third', [second], onWritten)).toBe(false); });
     act(() => leave!.confirm());
-    expect([tabs.tab, left().url, tabs.side]).toEqual([tab, href, second]);
+    expect([brought, tabs.tab, left().url, tabs.side, onWritten.mock.calls]).toEqual([true, 'b', '/mars/second', null, []]);
+  });
+
+  // The board has no menu, but its entry is still the tab's: a host that brings the tab's screens back has the two ways of the shown tab.
+  it('shows the screens of the shown tab again over an address without a menu as one Back step', async () => {
+    window.history.replaceState(null, '', '/board');
+    load(host);
+    const { length } = window.history, { tab } = tabs;
+    act(() => { left().navigate('/mars/first?v=1&q=x'); expect(tabs.setSide(third, { replace: true })).toBe(true); });
+    expect([tabs.tab, left().url, tabs.side, window.history.length]).toEqual([tab, '/mars/first?v=1&q=x', third, length + 1]);
+    await go(-1);
+    expect([here(), tabs.side]).toEqual(['/board', null]);
   });
 });
 
-it('takes hidden conditions that `activate` names for the first screen\'s own, not for a side write (#4523)', () => {
-  open('/mars/hiding?v=1&t=kept');
-  act(() => { tabs.activate(tabs.tab, '/mars/hiding?v=1&t=named', [second]); });
-  expect([left().pageParam('t'), tabs.side]).toEqual(['named', second]);
+it.each([['a side write', () => tabs.setSide(second)], ['another tab', () => tabs.activate('b', '/mars/second')], ['a link', () => left().navigate('/mars/second')], ['Back', () => window.history.back()]])('drops nothing for an answer given after the session was replaced, before it is drawn (%s) (#4523)', async (_name, move) => {
+  let current = session;
+  const listeners = new Set<() => void>();
+  window.history.replaceState(null, '', '/mars/first?v=1');
+  load({ adapter: testAdapter({ session: () => current, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } }) });
+  act(() => { tabs.setSide(third); });
+  dirty('left');
+  dirty('right');
+  await settle(() => { move(); });
+  const { confirm } = leave!, before = [here(), window.history.length];
+  act(() => {
+    current = testSession(['platform:view'], { user: { id: 'other' } });
+    listeners.forEach(listener => listener());
+    confirm();
+    expect(discarded.mock.calls).toEqual([]);
+  });
+  expect([here(), window.history.length]).toEqual(before);
 });
 
 const undo = () => settle(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, cancelable: true })); });

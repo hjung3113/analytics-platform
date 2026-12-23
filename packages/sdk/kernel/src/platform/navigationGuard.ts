@@ -130,8 +130,8 @@ export function createNavigationGuard() {
     /** Only input in the side screen is asked about. */
     asksSideOnly: (change: AddressChange): boolean => blockersFor(change).every(({ screen }) => screen === 'side'),
     pending: (): boolean => request !== null,
-    /** Opens (or replaces) the pending request for `change`; `proceed` replays the move after the person confirmed. Returns null when nobody blocks. */
-    request(info: { change: AddressChange; destination: Text | null; via: LeaveRequest['via']; proceed: () => void }): LeaveRequest | null {
+    /** Opens (or replaces) the pending request for `change`; `proceed` replays the move after the person confirmed. Once `isCurrent` says no, an answer discards nothing. Returns null when nobody blocks. */
+    request(info: { change: AddressChange; destination: Text | null; via: LeaveRequest['via']; isCurrent?: () => boolean; proceed: () => void }): LeaveRequest | null {
       const blockers = blockersFor(info.change);
       if (blockers.length === 0) return null;
       const options = blockers.map(blocker => blocker.read()).reverse();
@@ -141,7 +141,7 @@ export function createNavigationGuard() {
         destination: info.destination, message: innermost, via: info.via,
         ...(kind ? { kind } : {}),
         confirm: () => {
-          if (request?.view !== view) return;
+          if (request?.view !== view || info.isCurrent?.() === false) return;
           confirming.add(view);
           request = null;
           try {

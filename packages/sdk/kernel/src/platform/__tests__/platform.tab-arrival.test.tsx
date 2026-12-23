@@ -79,6 +79,37 @@ describe.each([['full addresses', {}], ['short addresses', { addressMode: 'state
     expect(shows()).toEqual({ path: '/mars/editor', q: 'x', tab: 'a' });
   });
 
+  it.each([
+    ['a link', (href: string) => platform.navigate(href)],
+    ['a new tab', (href: string, onWritten: () => void) => tabs.open('b', href, { onWritten })],
+  ])('keeps the conditions that the address does not say for the way back from %s', (name, leaveBy) => {
+    link('/mars/hiding?v=1&h=kept');
+    const onWritten = vi.fn();
+    act(() => { leaveBy(`/mars/third?v=1&returnTo=${encodeURIComponent(platform.url)}`, onWritten); });
+    expect([shows().path, onWritten.mock.calls.length]).toEqual(['/mars/third', name === 'a link' ? 0 : 1]);
+    act(() => { platform.navigate(platform.returnTarget()); });
+    expect([shows().path, platform.pageParam('h')]).toEqual(['/mars/hiding', 'kept']);
+  });
+
+  it('brings the conditions back also where the way back opens in a new tab', () => {
+    link('/mars/hiding?v=1&h=kept');
+    act(() => { platform.navigate(`/mars/third?v=1&returnTo=${encodeURIComponent(platform.url)}`); });
+    act(() => { tabs.open('b', platform.returnTarget()); });
+    expect([tabs.tab, shows().path, platform.pageParam('h')]).toEqual(['b', '/mars/hiding', 'kept']);
+  });
+
+  it('remembers nothing for the way back of an opening that the person refused', () => {
+    link('/mars/hiding?v=1&h=kept');
+    const href = `/mars/third?v=1&returnTo=${encodeURIComponent('/mars/hiding?v=1')}`;
+    act(() => setDirty(true));
+    act(() => { tabs.open('b', href); });
+    act(() => leave!.cancel());
+    act(() => setDirty(false));
+    act(() => { tabs.activate('c', href); });
+    act(() => { platform.navigate(platform.returnTarget()); });
+    expect(platform.pageParam('h')).toBeNull();
+  });
+
   it('is another visit in a new tab at the same address', () => {
     link('/mars/editor?v=1&q=x');
     const { visit } = platform;

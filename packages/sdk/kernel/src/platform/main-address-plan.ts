@@ -97,18 +97,9 @@ export function writeHref({ next, options }: WriteRequest, liveUrl: string) {
   return pathname(next) + withPagePreset(q === -1 ? '' : liveUrl.slice(q), options.redirectPage);
 }
 
-/**
- * A write that names the shown tab at the address it shows changes only the screens beside the first one, so from here on it is the write
- * `setSide` makes. Decided once, before anything reads the write. Hidden conditions that it names are the first screen's, and stay a write of that one.
- */
-export function asSideWrite(entry: MainAddressEntry, request: WriteRequest, env: Pick<WriteEnvironment, 'hiddenKeysFor'>): WriteRequest {
-  const { tab, ...options } = request.options;
-  const shown = entry.stamp;
-  // A failed replay opens its destination as any arrival does.
-  if (!tab || !shown || options.kind === 'failed-pop' || tab.owner !== shown.owner || tab.tab !== shown.tab) return request;
-  const { url, hidden } = splitHidden(request.next, env.hiddenKeysFor(request.next));
-  if (url !== entry.arrival.url || (hidden.length > 0 && !sameHidden(hidden, entry.arrival.hidden))) return request;
-  return { ...request, options: { ...options, side: tab.side, via: null } };
+/** Another tab is brought forward, opened or arrived at. The shown one has `navigate` for its address and `setSide` for what is beside it, so a tab command that names it is no write. */
+export function namesShownTab({ stamp }: MainAddressEntry, { options }: WriteRequest) {
+  return options.tab !== undefined && options.kind !== 'failed-pop' && options.tab.tab === stamp?.tab;
 }
 
 export function prepareWrite(entry: MainAddressEntry, request: WriteRequest, raw: string, env: WriteEnvironment): WriteTarget {
@@ -173,8 +164,7 @@ export type WriteAdmission = Refused | Held | Admitted;
 export type Plan =
   | { kind: 'none' }
   | Refused
-  /** `asked`: the write as it was asked for. The answer can come where it means something else, so it is judged anew. */
-  | (Held & { asked: WriteRequest; sideOnly: boolean })
+  | (Held & { request: WriteRequest })
   | {
     kind: 'ready';
     calls: HistoryWrite[];
@@ -202,9 +192,9 @@ export type Plan =
   | { kind: 'undo'; event: KeyboardEvent }
   | { kind: 'rewrite'; call: HistoryWrite; redirect?: string; shows: Shows };
 
-export function planWrite(entry: MainAddressEntry, request: WriteRequest, admission: WriteAdmission, asked = request): Plan {
+export function planWrite(entry: MainAddressEntry, request: WriteRequest, admission: WriteAdmission): Plan {
   if (admission.kind === 'refused') return admission;
-  if (admission.kind === 'held') return { ...admission, asked, sideOnly: request.options.side !== undefined };
+  if (admission.kind === 'held') return { ...admission, request };
   const { target, browser, stamping } = admission;
   if (target.changes === 'side') return planSideWrite(entry, request, target, admission);
   const history = planHistory(entry, request, target, browser, admission);
