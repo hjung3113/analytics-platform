@@ -97,6 +97,13 @@ describe('a menu picked by its name (#4523)', () => {
     await click(row('c'));
     expect([cards().length, window.location.href]).toEqual([MAX_LIVE_TABS, address]);
     expect(document.querySelector('[data-toast-item]')?.textContent).toContain('탭은 20개까지');
+    // The undo goes with its toast, so focus is on the card also when it brings nothing back.
+    await click(cards()[0].parentElement!.querySelector<HTMLElement>('[data-tab-close]')!);
+    await act(async () => { main.open('one more', '/mars/b?v=1'); });
+    const undo = screen.getByRole('button', { name: '실행 취소' });
+    undo.focus();
+    await click(undo);
+    expect([cards().length, document.activeElement === cards().at(-1)]).toEqual([MAX_LIVE_TABS, true]);
   });
 });
 
@@ -139,6 +146,16 @@ describe('the tab strip (#4523)', () => {
     expect([names(), window.location.href]).toEqual([['메뉴 a', '*메뉴 c'], address]);
     await go(() => { window.history.back(); });
     expect([names(), title()]).toEqual([['메뉴 a', '*메뉴 b', '메뉴 c'], '메뉴 b']);
+  });
+
+  it('leaves focus in the page also where the address has no title', async () => {
+    await start('/mars/a?v=1');
+    await open('b');
+    await act(async () => { host.navigate('/share/0123456789AbCdEf'); });
+    const closer = cards()[0].parentElement!.querySelector<HTMLElement>('[data-tab-close]')!;
+    closer.focus();
+    await click(closer);
+    expect([strip(), screen.queryByRole('heading', { level: 1 }), document.activeElement === screen.getByRole('main')]).toEqual([null, null, true]);
   });
 
   it('closes two tabs before it is drawn again, and brings neither back', async () => {
