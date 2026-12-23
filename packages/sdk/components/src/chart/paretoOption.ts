@@ -2,7 +2,7 @@ import { formatText, type Lang } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { rowKey, writtenOnce, type KindProjection } from './analysisChartShared';
-import { chartPrecision, percentOf, referenceText, roundingShows, sharePrecision, shareText, valueWriter } from './chartNumbers';
+import { chartPrecision, percentOf, referenceText, roundingShows, shareNumber, sharePrecision, valueWriter } from './chartNumbers';
 import type { ParetoSpec } from './AnalysisChart';
 import { chartDiagnostic, unique, type ChartRow } from './chartRows';
 import { otherGroupLabel, otherLabel, rankCategories, readCategoryTopN, REMAINDER_COLOR, splitCategories, sumCategoryValues } from './categoryTopN';
@@ -54,8 +54,12 @@ export function paretoData(spec: ParetoSpec, lang: Lang, unit: string): KindProj
   const text = valueWriter(spec.valueFormat, precision, lang);
   const shares = sharePrecision(cumulative.filter((_, i) => !isWhole(i)));
   const targetText = `${referenceText(percentOf(target), lang)}%`;
-  const rowTexts = (row: typeof rows[number], i: number, value = text(row.value)) => [row.groupLabel ?? row.label, value, shareText(itemAt(cumulative, i), shares, lang, isWhole(i))];
-  const tableValues = writtenOnce(() => rows.map((row, i) => rowTexts(row, i)));
+  // The column header says the unit of a cell; a reading says it on the value.
+  const rowTexts = (row: typeof rows[number], i: number, as: 'cells' | 'reading') => {
+    const [value, cumulated] = [text(row.value), shareNumber(itemAt(cumulative, i), shares, lang, isWhole(i))];
+    return [row.groupLabel ?? row.label, ...(as === 'cells' ? [value, cumulated] : [valueWithUnit(value, unit), `${cumulated}%`])];
+  };
+  const tableValues = writtenOnce(() => rows.map((row, i) => rowTexts(row, i, 'cells')));
   // Both counts are source items, so «상위 n개» never exceeds the item count; a grouped chart also names its shown rows (#2720).
   const itemCount = grouped
     ? formatText(COMPONENTS_MESSAGES.chartParetoItemsGrouped, lang, { count: items.length, shown: rows.length, other: label })
@@ -84,7 +88,7 @@ export function paretoData(spec: ParetoSpec, lang: Lang, unit: string): KindProj
         grid: { top: unitName ? CHART_MARKS.barAxisNameTop : GRID_TOP, bottom: 24, left: GRID_LEFT, right: 48, containLabel: true },
         tooltip: kindItemTooltip<{ dataIndex: number }>(p => {
           const row = rows[p.dataIndex];
-          return row && rowTexts(row, p.dataIndex, valueWithUnit(text(row.value), unit));
+          return row && rowTexts(row, p.dataIndex, 'reading');
         }),
         xAxis: { type: 'category', data: rows.map(row => row.label), axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, fitNames: {} } },
         yAxis: [{ type: 'value', min: 0, name: unitName, axisLine: { show: false }, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine }, { type: 'value', min: 0, max: 100, position: 'right', axisLine: { show: false }, axisLabel: valueAxisLabel({ ...theme.axisLabel, formatter: '{value}%' }), splitLine: { show: false } }],

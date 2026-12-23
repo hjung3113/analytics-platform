@@ -493,7 +493,7 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
       <span data-testid="sankey-reading" aria-live="polite" className="sr-only">{focusedReading}</span>
       {!preview && !empty && region()}
       {table && tables.map(([kind, name, labels]) => <IntervalTable key={kind} title={name} page={pages[kind]} onPage={page => { setPages({ ...pages, [kind]: page }); }}
-        columns={[...labels, { label: text.valueHeader, numeric: true, nowrap: true }, { label: m('columnShare'), numeric: true, nowrap: true }, { label: c('chartSelect') }]}
+        columns={[...labels, { label: text.valueHeader, numeric: true, nowrap: true }, { label: text.shareHeader, numeric: true, nowrap: true }, { label: c('chartSelect') }]}
         count={rows[kind].length} rows={(from, to) => rows[kind].slice(from, to).map(tableRow)} />)}
       <ChartTrustFooter trust={p.trust} assessments={p.assessments} />
     </AnalysisChartPart>

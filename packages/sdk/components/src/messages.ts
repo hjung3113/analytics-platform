@@ -326,7 +326,6 @@ export const COMPONENTS_MESSAGES = {
   chartHeatmapEmpty: { ko: '비어 있음', en: 'Missing' },
   chartHeatmapEmptyColumns: { ko: '칸이 없는 열 {count}개', en: 'Columns without cells: {count}' },
   chartHeatmapEmptyRows: { ko: '칸이 없는 행 {count}개', en: 'Rows without cells: {count}' },
-  chartHeatmapSummaryUnit: { ko: '단위 {unit}', en: 'Unit {unit}' },
   chartDonutSummary: { ko: '{count}개 항목 · 합계 {total}', en: '{count} slices · Total {total}' },
   chartSelectionSummary: { ko: '{labels} · {count}개 선택', en: '{labels} · {count} selected' },
   chartHeatmapSelectionSummary: { ko: '{labels} · {count}칸 선택', en: '{labels} · {count} selected' },

@@ -71,7 +71,7 @@ describe('one number text per chart (#4578)', () => {
     expect(container.querySelector('.pointer-events-none')).toHaveTextContent('100.0');
     const table = openTable();
     expect(column(table, 1)).toEqual(['28.0', '33.9', '24.5', '13.6']);
-    expect(column(table, 2)).toEqual(shares);
+    expect(column(table, 2)).toEqual(shares.map(share => share.slice(0, -1)));
     expect(screen.queryByText(NOTE)).toBeNull();
     expect(within(table).getByText('Numbers')).toBeVisible();
   });
@@ -81,7 +81,7 @@ describe('one number text per chart (#4578)', () => {
     expect(screen.getAllByText(NOTE)).toHaveLength(1);
     const table = openTable();
     expect(within(table).getByText(`Numbers · ${NOTE}`)).toBeVisible();
-    expect(column(table, 2)).toEqual(['33.3%', '33.3%', '33.3%']);
+    expect(column(table, 2)).toEqual(['33.3', '33.3', '33.3']);
     expect(screen.getAllByText(NOTE)).toHaveLength(1);
   });
 
@@ -166,12 +166,12 @@ describe('trusted numbers (#4578)', () => {
 
   it('a donut whose one group holds everything reads 100%, in whatever order it was added', async () => {
     await mount({ kind: 'donut', slices: named([3.4, 0, 1.6, 1.2]), reaggregation: 'sum', categoryTopN: { count: 1, direction: 'bottom' } });
-    expect(column(openTable(), 2)).toEqual(['0%', '100%']);
+    expect(column(openTable(), 2)).toEqual(['0', '100']);
   });
 
   it('a donut that leaves a slice out does not blame rounding', async () => {
     await mount({ kind: 'donut', slices: named([10.04, 10.04, 10.04]), categoryTopN: { count: 2, direction: 'top', other: false } });
-    expect(column(openTable(), 2)).toEqual(['33.3%', '33.3%']);
+    expect(column(openTable(), 2)).toEqual(['33.3', '33.3']);
     expect(screen.queryByText(NOTE)).toBeNull();
   });
 });
@@ -180,7 +180,7 @@ describe('kind projections', () => {
   it('a Pareto gives one digit count to values, total and cumulative shares', () => {
     const data = paretoData({ kind: 'pareto', items: named(VALUES) }, 'en', 's');
     expect(data.tableValues.map(row => row[1])).toEqual(TEXTS);
-    expect(data.tableValues.map(row => row[2])).toEqual(['44.3%', '69.9%', '91.1%', '98.9%', '100.0%']);
+    expect(data.tableValues.map(row => row[2])).toEqual(['44.3', '69.9', '91.1', '98.9', '100.0']);
     expect(data.summary).toContain('Total 761.5 s');
     expect(data.summary).toContain('80%');
   });
@@ -197,7 +197,7 @@ describe('kind projections', () => {
       { start: 100, end: 100.25, count: 1234 }, { start: 100.25, end: 100.5, count: 4936 },
     ] }, 'en');
     expect(rows.map(row => row.label)).toEqual(['100.0–100.3', '100.3–100.5']);
-    expect(tableValues).toEqual([['100.0', '100.3', '1,234', '20%'], ['100.3', '100.5', '4,936', '80%']]);
+    expect(tableValues).toEqual([['100.0', '100.3', '1,234', '20'], ['100.3', '100.5', '4,936', '80']]);
     expect(summary).toContain('6,170');
   });
 
@@ -225,26 +225,26 @@ describe('kind projections', () => {
     expect(target.summary).toContain('80.04%');
     expect(JSON.stringify(target.option([]))).toContain('80.04%');
     const near = paretoData({ kind: 'pareto', items: named([9998, 2, 0]) }, 'en', 's');
-    expect(near.tableValues.map(row => row[2])).toEqual(['>99.9%', '100.0%', '100.0%']);
+    expect(near.tableValues.map(row => row[2])).toEqual(['>99.9', '100.0', '100.0']);
   });
 
   it('a Pareto keeps its raw running shares and says 100% only at the last positive item', () => {
     const near = paretoData({ kind: 'pareto', items: named([1e15, 0.25, 0]), cumulativeTarget: 1 }, 'en', 's');
     expect(near.csvValues.map(row => row[2])).toEqual([99.99999999999997, 100, 100]);
     expect((near.option([]).series as { data: number[] }[])[1]?.data).toEqual([99.99999999999997, 100, 100]);
-    expect(near.tableValues.map(row => row[2])).toEqual(['>99.9%', '100.0%', '100.0%']);
+    expect(near.tableValues.map(row => row[2])).toEqual(['>99.9', '100.0', '100.0']);
     expect(near.summary).toContain('2');
     const cut = paretoData({ kind: 'pareto', items: named([1e15, 0.25]), categoryTopN: { count: 1, other: false } }, 'en', 's');
-    expect(cut.tableValues.map(row => row[2])).toEqual(['>99.9%']);
+    expect(cut.tableValues.map(row => row[2])).toEqual(['>99.9']);
     // The other way round: the last item is the whole although its running share is off by float noise.
     const noisy = paretoData({ kind: 'pareto', items: named([8.7, 7, 6.3, 2.3]), maxItems: 3 }, 'en', 's');
     expect(noisy.csvValues.at(-1)?.[2]).toBeLessThan(100);
-    expect(noisy.tableValues.at(-1)?.[2]).toBe('100.0%');
+    expect(noisy.tableValues.at(-1)?.[2]).toBe('100.0');
   });
 
   it('a Pareto whose remainder is left out never says it reached the whole or blames rounding', () => {
     const data = paretoData({ kind: 'pareto', items: named([10.04, 10.04, 10.04]), categoryTopN: { count: 2, sortBy: 'original', other: false } }, 'en', 's');
-    expect(data.tableValues.map(row => row[2])).toEqual(['33.3%', '66.7%']);
+    expect(data.tableValues.map(row => row[2])).toEqual(['33.3', '66.7']);
     expect(data.tableRounds).toBe(false);
   });
 
@@ -268,6 +268,6 @@ describe('kind projections', () => {
     expect(pareto.tableRounds).toBeFalsy();
     expect(boxPlotData({ kind: 'boxPlot', whisker: 'minMax', groups: [{ id: 'a', label: 'A', stats: { min: 1, q1: 2, median: 3, q3: 4, max: 5, n: 7 } }], valueFormat }, 'en', 's').tableValues[0]?.slice(1, 7))
       .toEqual(['1.000', '2.000', '3.000', '4.000', '5.000', '7']);
-    expect(histogramData({ kind: 'histogram', xLabel: 'Time', xUnit: 's', bins: [{ start: 0, end: 1, count: 3 }], valueFormat }, 'en').tableValues[0]).toEqual(['0.000', '1.000', '3', '100%']);
+    expect(histogramData({ kind: 'histogram', xLabel: 'Time', xUnit: 's', bins: [{ start: 0, end: 1, count: 3 }], valueFormat }, 'en').tableValues[0]).toEqual(['0.000', '1.000', '3', '100']);
   });
 });
