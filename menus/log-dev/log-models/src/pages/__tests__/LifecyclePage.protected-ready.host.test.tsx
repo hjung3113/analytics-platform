@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
 import { groupId, spaceId, type ApiResponse, type EndpointSpec } from '@ap/contracts';
-import { createRegistry, I18nProvider, PlatformProvider, useMenuFetch, usePlatform, type ProtectedReadOptions } from '@ap/kernel';
+import { createRegistry, I18nProvider, PlatformProvider, useMenuFetch, usePlatform, useProtectedRead, type ProtectedReadOptions } from '@ap/kernel';
 import { memoryStorage, settleQueries, testAdapter, testSession } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
@@ -25,10 +26,10 @@ vi.mock('@ap/kernel', async importOriginal => {
       const fetcher = actual.useMenuFetch(spec);
       return { ...fetcher, ready: fetcher.ready && !gate.closed };
     },
-    useProtectedRead: <P, T>(spec: EndpointSpec<P, T>, params: NoInfer<P>, options: ProtectedReadOptions = {}) => {
+    useProtectedRead: vi.fn(<P, T>(spec: EndpointSpec<P, T>, params: NoInfer<P>, options: ProtectedReadOptions = {}) => {
       const read = actual.useProtectedRead(spec, params, { ...options, enabled: (options.enabled ?? true) && !gate.closed });
       return { ...read, requestReady: read.requestReady && !gate.closed };
-    },
+    }),
   };
 });
 
@@ -162,6 +163,49 @@ describe('protected reads follow the screen read gate (#3565)', () => {
     expect(document.body.textContent).not.toContain(EXCERPT);
     release();
     await waitFor(() => expect(document.body.textContent).toContain(EXCERPT));
+  });
+});
+
+describe('the lifecycle adapter reports the read gate apart from the caller (#3702)', () => {
+  /** The adapter alone: on a screen the kernel's own withholding hides a wrong flag. */
+  function mountRead() {
+    window.history.replaceState(null, '', '/log/models?v=1');
+    const answers: ((answer: ApiResponse<never>) => void)[] = [];
+    const session = testSession(['platform:view'], { user: { id: 'admin' } });
+    const adapter = testAdapter({ session: () => session, menuQuery: () => new Promise(resolve => answers.push(resolve)) });
+    const { result, rerender, unmount } = renderHook(
+      ({ enabled }) => protectedLifecycleApi.useRead<{ id: string }>('projectDetail', { projectId: PROJECT }, enabled),
+      { initialProps: { enabled: true }, wrapper: ({ children }) => <I18nProvider><PlatformProvider registry={registry} adapter={adapter}>{children}</PlatformProvider></I18nProvider> },
+    );
+    onTestFinished(unmount);
+    return { answers, read: () => result.current, show: (enabled: boolean) => rerender({ enabled }) };
+  }
+
+  it('says closed only for a wanted read, and withholds the received answer', async () => {
+    const f = mountRead();
+    await waitFor(() => expect(f.answers).toHaveLength(1));
+    expect(f.read()).toMatchObject({ refreshing: true, data: null, protection: { gateClosed: false, outcome: 'pending' } });
+    await act(async () => f.answers[0]!(ok({ id: PROJECT })));
+    await waitFor(() => expect(f.read()).toMatchObject({ refreshing: false, data: { id: PROJECT }, protection: { gateClosed: false, outcome: 'answered' } }));
+
+    gate.closed = true;
+    f.show(true);
+    expect(f.read()).toMatchObject({ refreshing: false, data: null, response: null, protection: { gateClosed: true, outcome: 'pending' } });
+    f.show(false);
+    expect(f.read()).toMatchObject({ refreshing: false, data: null, response: null, protection: { gateClosed: false } });
+    gate.closed = false;
+    f.show(false);
+    expect(f.read()).toMatchObject({ refreshing: false, data: null, response: null, protection: { gateClosed: false } });
+    expect(f.answers).toHaveLength(1);
+  });
+
+  it('reports a cancelled pending read as blocked', async () => {
+    const f = mountRead();
+    await waitFor(() => expect(f.answers).toHaveLength(1));
+    // The adapter does not pass `cancel` on, so take it from the kernel read it holds.
+    const held = vi.mocked(useProtectedRead).mock.results.at(-1)?.value as ReturnType<typeof useProtectedRead>;
+    act(() => held.cancel!());
+    expect(f.read()).toMatchObject({ status: 'error', refreshing: false, data: null, response: null, protection: { gateClosed: false, outcome: 'blocked' } });
   });
 });
 
