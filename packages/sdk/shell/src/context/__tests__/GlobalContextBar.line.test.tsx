@@ -23,6 +23,8 @@ const registry = createRegistry({
   }],
 });
 
+const equipmentAxes = [{ id: 'team', label: { ko: '팀', en: 'Team' }, membershipHistory: false }, { id: 'maker', label: { ko: '제조사', en: 'Maker' }, membershipHistory: false }];
+
 const longValue = 'LongValueThatNeedsTruncation';
 let laneWidth: number;
 const bar = () => screen.getByRole('region', { name: '전역 Context' });
@@ -62,7 +64,7 @@ function mount({ returnTo, condition, savedViews, scopeId, pageSummary = [{ key:
   window.history.replaceState(null, '', returnTo ? `${url}&returnTo=${encodeURIComponent(returnTo)}` : url);
   const session = returnTo || scopeId ? testSession(['platform:view']) : undefined;
   const app = <I18nProvider><PlatformProvider registry={registry} savedViews={savedViews} slots={{ contextBar: <GlobalContextBar /> }}
-    equipmentAxes={[{ id: 'team', label: { ko: '팀', en: 'Team' }, membershipHistory: false }, { id: 'maker', label: { ko: '제조사', en: 'Maker' }, membershipHistory: false }]}
+    equipmentAxes={equipmentAxes}
     adapter={testAdapter(session ? { session: () => session, listEquipmentFacts: async () => ({ version: '1', items: [
       { equipmentId: 'E1', room: 'PHOTO', axes: { team: ['T1'] } },
       { equipmentId: 'E2', room: 'PHOTO', axes: { team: ['T2'] } },
@@ -572,6 +574,26 @@ function RecoveryButton() {
   const open = useFocusContextEditor();
   return <button type="button" onClick={open}>조건 열기</button>;
 }
+
+it('starts the live line closed when the first applied summary replaces a head the person opened (#4615)', async () => {
+  const user = userEvent.setup();
+  let supply: (items: SummaryItem[]) => void = () => {};
+  function LiveFillPage() {
+    const [items, setItems] = useState<SummaryItem[]>();
+    supply = setItems;
+    return <PlatformPage layout="fill" contextExtension={<input aria-label="집계 단위 입력" />} queryBarExtension={{ appliedPageSummary: items }}><p>본문</p></PlatformPage>;
+  }
+  window.history.replaceState(null, '', '/?v=1&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00');
+  render(<I18nProvider><PlatformProvider registry={registry} equipmentAxes={equipmentAxes} adapter={testAdapter()} slots={{ contextBar: <GlobalContextBar /> }}>
+    <LiveFillPage />
+  </PlatformProvider></I18nProvider>);
+  await user.click(screen.getByRole('button', { name: '페이지 머리 펼치기' }));
+  expect(screen.getByRole('button', { name: '페이지 머리 접기' })).toHaveFocus();
+
+  act(() => supply([{ key: 'grain', label: '집계 단위', value: '시간' }]));
+  expect(within(bar()).getByRole('button', { name: /집계 단위 시간/ })).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('region', { name: '페이지 조건' })).toBeNull();
+});
 
 it('returns focus on Escape and pins the editor in flow outside the sticky header', async () => {
   mount();

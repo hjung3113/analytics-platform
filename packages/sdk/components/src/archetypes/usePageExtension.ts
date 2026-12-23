@@ -19,8 +19,11 @@ type Presentation = {
   opened: boolean;
 };
 
-/** One portal target survives late registration and unregistration of the workspace toolbar. */
-export function usePageExtension(surface: PageExtensionSurface, pageKey: string, enabled: boolean) {
+/**
+ * One portal target survives late registration and unregistration of the workspace toolbar.
+ * `workspacePage`: an Apply page whose analysis workspace can still arrive; only there does an opened head carry over (#4615).
+ */
+export function usePageExtension(surface: PageExtensionSurface, pageKey: string, enabled: boolean, workspacePage: boolean) {
   const [presentation, setPresentation] = useState<Presentation>({ pageKey, surface, enabled, editor: 'closed', touched: false, opened: false });
   if (presentation.pageKey !== pageKey || presentation.enabled !== enabled || surface === 'none' && presentation.surface !== surface) {
     setPresentation({ pageKey, surface, enabled, editor: 'closed', touched: false, opened: false });
@@ -47,7 +50,7 @@ export function usePageExtension(surface: PageExtensionSurface, pageKey: string,
   };
 
   /** The person's press, not a head that opened by itself. A head with notes only has no editor to carry over. */
-  const recordOpen = () => { if (enabled) setPresentation(current => ({ ...current, opened: true })); };
+  const recordOpen = () => { if (enabled && workspacePage) setPresentation(current => ({ ...current, opened: true })); };
   // The conditions line replaces the page head in one commit: focus on a head control moves to the line's control for the same act.
   const lineTrigger = useRef<HTMLButtonElement>(null);
   const linePin = useRef<HTMLButtonElement>(null);
