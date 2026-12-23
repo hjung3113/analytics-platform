@@ -1,6 +1,7 @@
 import { isRecord } from '@ap/contracts';
 import type { PaneScreen } from './PaneProviders';
 import { originPosition } from './return-origin';
+import type { ScreenWindow } from './window-stamp';
 
 /**
  * The history-state field naming whose live tab an entry belongs to and the screens beside its first one (ADR-0190). It says whose
@@ -12,9 +13,9 @@ const TAB_STATE_VERSION = 1;
 /** `step` names the first screen's step the entry shows: entries with the same one differ only beside it. Absent, the entry is a step of its own. */
 export type TabStamp = { owner: string; tab: string; side: readonly PaneScreen[]; step?: string };
 
-/** The first screen's step an entry shows; `stamp` is what it means now (`seenTab`). Undefined for an entry without a step or a position. */
-export const stepOf = ({ seg, idx, stamp }: { seg: string | null; idx: number | null; stamp?: TabStamp }): string | undefined =>
-  stamp?.step ?? (idx === null ? undefined : originPosition(seg, idx));
+/** The first screen's step an entry shows; `stamp` is what it means now (`seenTab`), and the window over a screen shows that screen's. Undefined for an entry without a step or a position. */
+export const stepOf = ({ seg, idx, stamp, window }: { seg: string | null; idx: number | null; stamp?: TabStamp; window?: ScreenWindow }): string | undefined =>
+  stamp?.step ?? window?.over ?? (idx === null ? undefined : originPosition(seg, idx));
 /** Never equal to a position's name, which holds a `:`. */
 export const newStep = () => `e${Math.random().toString(36).slice(2, 10)}`;
 

@@ -7,6 +7,7 @@ import { groupId, spaceId } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createBasePathLocation, createRegistry, useUnsavedGuard } from '../../index';
 import { SideScreenProvider, useHostPlatform, useLeaveRequest, useMainTab, type LeaveRequest, type PaneScreen } from '../../host';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '../../testing';
+import { withPersonalSettings } from '../../links/detail-expansion';
 import { useMainMetadata } from '../subscriptions';
 import { historyStack } from './history-stack';
 import { patched, tabHistoryModel, type At, type Attempt, type Content, type Menu, type Outcome, type Side, type TabHistoryModel } from './tab-history-model';
@@ -248,6 +249,8 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
       const delta = pick([-1, -1, -1, 1, 1, -2, 2, -3, 3].filter(by => model.cursor() + by >= 0 && model.cursor() + by < model.size()));
       return { name: `go ${delta}`, run: () => { const expected = model.pop(delta); browser.pop(delta); return { expected, made: undefined }; } };
     }],
+    [3, () => !model.entry().window, () => ({ name: 'open the window', run: () => { const expected = model.openWindow(); act(() => { left().setSettingsOpen(true); }); return { expected, made: undefined }; } })],
+    [3, () => model.entry().window, () => ({ name: 'close the window', run: () => { const expected = model.closeWindow(); act(() => { left().setSettingsOpen(false); }); return { expected, made: undefined }; } })],
     [6, () => model.shown().first.undo, () => ({ name: 'undo', run: () => {
       const expected = model.undo();
       act(() => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true, cancelable: true })); });
@@ -313,7 +316,7 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
     url: left().url.split('?')[0], q: left().pageParam('q'), t: left().pageParam('t'), pick: left().pageParam('pick'), returns: left().pageParam('returnTo'),
     period: left().global.from !== null, recorded: left().returnOrigin().recorded === true,
     address: window.location.pathname, fragment: window.location.hash, position: browser.cursor(), length: browser.stack.length,
-    tab: tabs?.screenKey ?? '',
+    tab: tabs?.screenKey ?? '', window: left().settingsOpen,
     side: shown.right ? { menu: right().route?.menu.id, q: right().pageParam('q'), t: right().pageParam('t'), scope: right().global.scopeId, period: right().global.from !== null } : null,
     drafts: { left: shown.left!.draft.value, right: shown.right?.draft.value ?? '' }, asks: leave !== null,
   });
@@ -324,18 +327,18 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
     return {
       url: path, q: of(first, 'q'), t: of(first, 't'), pick: of(first, 'pick'), returns: of(first, 'returnTo'), period: first.menu === 'timed', recorded: model.recorded(),
       address: base + path, fragment: model.entry().fragment, position: model.cursor(), length: model.size(),
-      tab: tab === model.home() ? '' : tab,
+      tab: tab === model.home() ? '' : tab, window: model.entry().window !== undefined,
       side: side && { menu: side.menu, q: of(side, 'q'), t: of(side, 't'), scope: side.scope, period: side.menu === 'timed' },
       drafts: { left: model.drafts().left?.value ?? '', right: model.drafts().right?.value ?? '' }, asks: model.held() !== null,
     };
   }
-  /** Entries that say the same step show the same first screen. */
+  /** Entries that say the same step show the same first screen, whatever window is over it. */
   function checkSteps() {
     const steps = new Map<string, unknown>();
     for (const { href, state } of browser.stack) {
-      const { apTab, apHidden } = (state ?? {}) as { apTab?: { owner: string; tab: string; step?: string }; apHidden?: unknown };
+      const { apTab, apHidden, apAddr } = (state ?? {}) as { apAddr?: { href: string }; apTab?: { owner: string; tab: string; step?: string }; apHidden?: unknown };
       if (!apTab?.step) continue;
-      const shows = { tab: apTab.tab, address: href.split('#')[0], hidden: apHidden };
+      const shows = { tab: apTab.tab, address: withPersonalSettings(apAddr ? apAddr.href : href.split('#')[0]!, false), hidden: apHidden };
       const key = JSON.stringify([apTab.owner, apTab.step]);
       if (steps.has(key)) expect(shows).toEqual(steps.get(key));
       steps.set(key, shows);
@@ -350,7 +353,9 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
     let at = below(from.reduce((sum, [weight]) => sum + weight, 0));
     const [, , choose] = from.find(([weight]) => (at -= weight) < 0)!;
     const move = choose();
-    const refused = below(12) === 0 && !move.name.includes('discard') && !/whose (host|check)/.test(move.name) ? pick(['push', 'go'] as const) : null;
+    // Closed in place after a refused Back, the window's entry and the one behind it show one step, which only a host with tabs records.
+    const differs = only === 'first' && move.name === 'close the window';
+    const refused = below(12) === 0 && !differs && !move.name.includes('discard') && !/whose (host|check)/.test(move.name) ? pick(['push', 'go'] as const) : null;
     played.push(refused ? `${move.name} (the browser refuses the next ${refused})` : move.name);
     if (refused && move.name !== 'undo') { model.refuse(refused); if (refused === 'push') browser.failNextPush(); else browser.failNextGo(); }
     else if (refused === 'go') { model.refuse('go'); browser.failNextGo(); }

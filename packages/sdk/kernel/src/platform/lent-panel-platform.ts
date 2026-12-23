@@ -60,7 +60,7 @@ export function lentPanelPlatform(receiver: HostPlatform, inputs: LentPanelProps
     pageNavigation: createPageNavigation(url),
     navigate: () => false, setPage: noWrite, setGlobal: noWrite, resetContext: noWrite, switchSpace: noWrite,
     spaceEntry: () => null, spaceResume: () => null, recentHref: () => null,
-    detailExpanded: false, setDetailExpanded: noWrite, retryScope: noWrite, scopeSelector,
+    detailExpanded: false, setDetailExpanded: noWrite, settingsOpen: false, setSettingsOpen: noWrite, retryScope: noWrite, scopeSelector,
     // Cross-menu link and return state belong to the action slot's receiving screen.
     resolveLink: () => ({ kind: 'none', href: null, allowed: false, droppedPageKeys: [] }),
     linkTo: () => { throw new Error('Lent panel navigation belongs to the receiving screen'); },

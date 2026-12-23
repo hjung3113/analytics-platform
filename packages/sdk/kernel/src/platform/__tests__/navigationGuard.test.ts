@@ -25,6 +25,9 @@ describe('navigation guard store (ADR-0115)', () => {
     ['address', '/a?x=1', '/a?x=2', true],
     ['address', '/a?x=1', '/a?x=1#frag', false],
     ['address', '/a?x=1', '/b', true],
+    ['address', '/a?x=1', '/a?x=1&personal-settings=1', false],
+    ['address', '/a?expand=1', '/a', false],
+    ['address', '/a?x=1&personal-settings=1', '/a?x=2', true],
   ] as const)('leaves=%s: %s -> %s blocks=%s', (leaves, from, to, blocked) => {
     const g = createNavigationGuard();
     reg(g, { leaves });

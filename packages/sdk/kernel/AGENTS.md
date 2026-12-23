@@ -20,7 +20,7 @@ Platform Kernel runtime (contract/kernel.md §4). It knows neither the menu list
 - A secondary read-only `PaneScreenProvider` on the same pane sets `countUsage={false}` (Shell’s Board Context bar) so only the primary provider counts usage.
 
 - Follow [Context ownership](../../../docs/contract/kernel.md) for main and pane screen state. Keep app-level state and frequently changing screen state separate so unrelated consumers do not redraw.
-- Align main/pane at entry boundary. Strip internal drawer expansion key before URLs leave (menus, nav, recents, sharing); follow [ADR-0126](../../../docs/adr/0126-detail-panel-content-region-expansion.md).
+- Align main/pane at entry boundary. Strip presentation keys (`expand`, `personal-settings`) before URLs leave (menus, nav, recents, sharing); follow [their contract](../../../docs/contract/kernel/06-05-presentation-keys.md).
 - Use `linkTo` for guaranteed destinations ([ADR-0158](../../../docs/adr/0158-unregistered-link-destinations-and-declared-link-targets.md)). Keep return origin metadata separate from restored screen Context.
 
 ## Navigation and URL helpers

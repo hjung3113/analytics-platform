@@ -13,6 +13,8 @@ type View = { first: First; side: Side | null; tab: string };
 type Entry = View & { owner: string | null; seenAs: Map<string, First>; fragment: string; numbered: boolean;
   /** A refused push numbered it, which the Kernel sees only when it arrives here again: until then a link from here records no way back. */
   unread?: boolean;
+  /** The settings window is open over what it shows; `pushed`: opening it made this entry, so closing goes back. */
+  window?: { pushed: boolean };
 };
 /** `watches`: any other address of its screen asks, not only another menu. */
 type Draft = { value: string; seq: number; watches: boolean };
@@ -152,7 +154,11 @@ export function tabHistoryModel({ start, person, homes, tabs, hides, old }: {
     return { ...next, same: !moved && next.tab === from.tab && sameSide(next.side, from.side) };
   }
 
-  function land(request: Request): Outcome {
+  function land(asked: Request): Outcome {
+    const covered = entry().window, here = shown(), going = target(asked);
+    // An open window goes with its screen: that one and the one beside it write in place, and another menu or tab leaves the window behind.
+    const window = covered && going.tab === here.tab && going.content.menu === here.first.menu ? covered : undefined;
+    const request: Request = window ? { ...asked, how: 'replace' } : asked;
     const { how, linkedFrom, select, preserve, undo, arrives, side: sideAsked } = request;
     const from = shown();
     const to = target(request);
@@ -180,7 +186,7 @@ export function tabHistoryModel({ start, person, homes, tabs, hides, old }: {
     const fragment = sideOnly ? entry().fragment : '';
     if (how === 'push' && !entry().numbered) stampCurrent();
     show(() => {
-      const next: Entry = { first, side: to.side, tab: to.tab, owner: tabs ? who : null, seenAs: new Map(), fragment, numbered: how === 'push' || entry().numbered, unread: how === 'replace' && entry().unread };
+      const next: Entry = { first, side: to.side, tab: to.tab, owner: tabs ? who : null, seenAs: new Map(), fragment, numbered: how === 'push' || entry().numbered, unread: how === 'replace' && entry().unread, window };
       if (how === 'push') stack.splice(++cursor, stack.length, next);
       else stack[cursor] = next;
     }, false);
@@ -212,15 +218,29 @@ export function tabHistoryModel({ start, person, homes, tabs, hides, old }: {
     return 'held';
   }
 
-  function arrive(entry: Entry): Outcome {
-    show(() => { cursor = stack.indexOf(entry); entry.unread = false; }, true);
+  /** The entry of an open window and the one behind it, of one screen: what is shown now is what both show. */
+  function isWindowMove(to: Entry) {
+    const from = entry(), step = stack.indexOf(to) - cursor;
+    if (Math.abs(step) !== 1) return false;
+    const [behind, over] = step > 0 ? [from, to] : [to, from];
+    return over.window?.pushed === true && !behind.window && view(behind).tab === view(over).tab && view(behind).first.menu === view(over).first.menu;
+  }
+  function arrive(to: Entry): Outcome {
+    if (isWindowMove(to)) {
+      const { first, side, tab } = shown();
+      show(() => { cursor = stack.indexOf(to); Object.assign(to, { first, side, tab, owner: tabs ? who : null, unread: false }); }, false);
+      return 'landed';
+    }
+    // Back from a window whose screen the entry behind no longer shows would not close it.
+    if (to.window && stack.indexOf(to) === cursor + 1) to.window = { pushed: false };
+    show(() => { cursor = stack.indexOf(to); to.unread = false; }, true);
     return 'landed';
   }
 
   function pop(delta: number): Outcome {
     const entry = stack[cursor + delta];
     if (!entry) return 'refused';
-    const asks = blockers(view(entry));
+    const asks = isWindowMove(entry) ? [] : blockers(view(entry));
     if (asks.length === 0) return arrive(entry);
     if (failGo) { failGo = false; arrive(entry); return 'threw'; }
     held = { blockers: asks, land: () => {
@@ -230,7 +250,7 @@ export function tabHistoryModel({ start, person, homes, tabs, hides, old }: {
       failGo = false;
       const { first, side, tab } = view(entry);
       show(() => stack.splice(++cursor, stack.length, { side, tab, first: { ...first, born: cursor, undo: undefined, origin: undefined },
-        owner: tabs ? who : null, seenAs: new Map(), fragment: '', numbered: true }), true);
+        owner: tabs ? who : null, seenAs: new Map(), fragment: '', numbered: true, window: entry.window && { pushed: false } }), true);
       return 'threw';
     } };
     return 'held';
@@ -259,13 +279,35 @@ export function tabHistoryModel({ start, person, homes, tabs, hides, old }: {
     fragment(value: string) { entry().fragment = value; },
     undo(): Outcome {
       const { first, side, tab } = shown();
-      if (held || !first.undo || !canUndo(first)) return 'refused';
+      if (held || entry().window || !first.undo || !canUndo(first)) return 'refused';
       const { before } = first.undo;
       const behind = entryAt(cursor - 1);
       const one = !tabs || (view(behind).first === before && view(behind).tab === tab && sameSide(view(behind).side, side));
       if (!one) return attempt({ owns: () => true, guarded: true, amends: true, next: () => ({ how: 'push', undo: before }) });
       if (failGo) { failGo = false; return 'threw'; }
       return pop(-1);
+    },
+    openWindow(): Outcome {
+      if (entry().window) return 'refused';
+      if (failPush) {
+        failPush = false;
+        if (!entry().numbered) { stampCurrent(); entry().unread = true; }
+        return 'threw';
+      }
+      if (!entry().numbered) stampCurrent();
+      const { fragment } = entry(), { first, side, tab } = shown();
+      show(() => { stack.splice(++cursor, stack.length, { first, side, tab, owner: tabs ? who : null, seenAs: new Map(), fragment, numbered: true, window: { pushed: true } }); }, false);
+      return 'landed';
+    },
+    closeWindow(): Outcome {
+      const { window } = entry();
+      if (!window) return 'refused';
+      if (window.pushed && !failGo) return pop(-1);
+      const refusedGo = window.pushed;
+      failGo &&= !refusedGo;
+      stampCurrent();
+      show(() => { entry().window = undefined; }, false);
+      return refusedGo ? 'threw' : 'landed';
     },
     /** `discard` is what the last of the asking screens does as it drops its input. */
     confirm(discard: () => void): Outcome {

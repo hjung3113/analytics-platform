@@ -3,6 +3,7 @@ import {
   type AddressStateStore,
 } from '@ap/contracts';
 import { createAddressStateCache, type AddressCacheLimits, type AddressCacheRow } from './address-state-cache';
+import { hasPersonalSettings, withPersonalSettings } from '../links/detail-expansion';
 import { isAppPath, type PlatformLocation } from './location';
 import { isBoardPath, isSharePath } from '../registry/registry';
 
@@ -130,7 +131,7 @@ export function createAddressStateLocation(options: Options) {
   }
 
   function allowsWrite(policy: AddressStatePolicy, href: string) {
-    return isCurrent(policy) && (policy.canStore(href) || !isLogicalAddress(href));
+    return isCurrent(policy) && (policy.canStore(href) || !isLogicalAddress(withPersonalSettings(href, false)));
   }
 
   function resolved(raw: string, policy: AddressStatePolicy) {
@@ -168,7 +169,8 @@ export function createAddressStateLocation(options: Options) {
       if (entry) return entry.href;
       if (policy.canStore(raw)) return raw;
     }
-    return isLogicalAddress(raw) ? addressPath(raw) : raw;
+    // The settings window opens over a screen that may not be shown too (ADR-0191); its key says nothing of that screen.
+    return isLogicalAddress(raw) ? withPersonalSettings(addressPath(raw), hasPersonalSettings(raw)) : raw;
   }
 
   function schedule(delay: number) {
@@ -399,14 +401,17 @@ export function createAddressStateLocation(options: Options) {
       if (raw === null || !active || !policy) throw new Error('No current state address');
       const fragment = base.readFragment?.() ?? '';
       const sameAddress = () => base.read() === raw && (base.readFragment?.() ?? '') === fragment;
-      const entry = resolved(raw, policy);
-      if (!entry) {
-        if (isOversizedV1(raw) && admits(policy, raw)) return base.absoluteUrl(raw) + fragment;
+      const current = resolved(raw, policy);
+      if (!current) {
+        if (isOversizedV1(raw) && admits(policy, raw)) return base.absoluteUrl(withPersonalSettings(raw, false)) + fragment;
         throw new Error('No current state address');
       }
+      // A copied address gives the screen, never the settings window over it (ADR-0191).
+      const href = withPersonalSettings(current.href, false);
+      const entry = href === current.href ? current : { id: addressStateId(href), href };
       if (!isReadyToCopy(cache.get(entry.id))) await confirmPut(policy, entry, sameAddress);
       if (!active || !admits(policy, entry.href) || !sameAddress()) throw new Error('Address changed while storing');
-      return base.absoluteUrl(raw) + fragment;
+      return base.absoluteUrl(entry === current ? raw : addressPath(raw) + '?' + ADDRESS_STATE_KEY + '=' + entry.id) + fragment;
     },
     start() {
       if (retired) return stop;

@@ -25,6 +25,7 @@
 |  | 6.4 URL 계약 — 대상 편집 | [06-05-target-editing.md](kernel/06-05-target-editing.md) |
 |  | 6.4 URL 계약 — 분석으로 돌아가기 | [06-05-return-to-analysis.md](kernel/06-05-return-to-analysis.md) |
 |  | 6.4 URL 계약 — 뒤로가기 복원 범위와 셸 내비게이션 | [06-05-navigation-and-restore.md](kernel/06-05-navigation-and-restore.md) |
+|  | 6.4 URL 계약 — 플랫폼 표현 키 | [06-05-presentation-keys.md](kernel/06-05-presentation-keys.md) |
 | §6.5 | 6.5 분석 Context의 범위 — 칸 (Decided, ADR-0049) | [06-06-analysis-context-cell.md](kernel/06-06-analysis-context-cell.md) |
 | §9 | 9. Information Architecture | [09-information-architecture.md](kernel/09-information-architecture.md) |
 | §10 | 10. Command Palette as Platform Navigation | [10-command-palette.md](kernel/10-command-palette.md) |
