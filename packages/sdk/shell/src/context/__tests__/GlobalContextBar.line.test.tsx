@@ -575,7 +575,12 @@ function RecoveryButton() {
   return <button type="button" onClick={open}>조건 열기</button>;
 }
 
-it('starts the live line closed when the first applied summary replaces a head the person opened (#4615)', async () => {
+const [home] = registry.menus;
+const applyRegistry = createRegistry({ spaces: registry.spaces, groups: registry.groups, menus: [{ ...home!, pageType: 'analysis', query: { mode: 'apply' } }] });
+it.each([
+  { from: 'live', menus: registry },
+  { from: 'Apply', menus: applyRegistry },
+])('starts the live line closed when the first applied summary replaces a head the person opened on a page mounted as $from (#4615)', async ({ menus }) => {
   const user = userEvent.setup();
   let supply: (items: SummaryItem[]) => void = () => {};
   function LiveFillPage() {
@@ -583,13 +588,16 @@ it('starts the live line closed when the first applied summary replaces a head t
     supply = setItems;
     return <PlatformPage layout="fill" contextExtension={<input aria-label="집계 단위 입력" />} queryBarExtension={{ appliedPageSummary: items }}><p>본문</p></PlatformPage>;
   }
-  window.history.replaceState(null, '', '/?v=1&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00');
-  render(<I18nProvider><PlatformProvider registry={registry} equipmentAxes={equipmentAxes} adapter={testAdapter()} slots={{ contextBar: <GlobalContextBar /> }}>
+  const adapter = testAdapter();
+  window.history.replaceState(null, '', '/?v=1');
+  const page = (current: typeof registry) => <I18nProvider><PlatformProvider registry={current} equipmentAxes={equipmentAxes} adapter={adapter} slots={{ contextBar: <GlobalContextBar /> }}>
     <LiveFillPage />
-  </PlatformProvider></I18nProvider>);
+  </PlatformProvider></I18nProvider>;
+  const { rerender } = render(page(menus));
   await user.click(screen.getByRole('button', { name: '페이지 머리 펼치기' }));
   expect(screen.getByRole('button', { name: '페이지 머리 접기' })).toHaveFocus();
 
+  rerender(page(registry));
   act(() => supply([{ key: 'grain', label: '집계 단위', value: '시간' }]));
   expect(within(bar()).getByRole('button', { name: /집계 단위 시간/ })).toHaveAttribute('aria-expanded', 'false');
   expect(screen.queryByRole('region', { name: '페이지 조건' })).toBeNull();

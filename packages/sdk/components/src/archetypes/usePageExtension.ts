@@ -21,7 +21,7 @@ type Presentation = {
 
 /**
  * One portal target survives late registration and unregistration of the workspace toolbar.
- * `workspacePage`: an Apply page whose analysis workspace can still arrive; only there does an opened head carry over (#4615).
+ * `workspacePage`: an Apply page, where the arriving line belongs to the analysis workspace; only there does an opened head carry over (#4615).
  */
 export function usePageExtension(surface: PageExtensionSurface, pageKey: string, enabled: boolean, workspacePage: boolean) {
   const [presentation, setPresentation] = useState<Presentation>({ pageKey, surface, enabled, editor: 'closed', touched: false, opened: false });
@@ -32,8 +32,8 @@ export function usePageExtension(surface: PageExtensionSurface, pageKey: string,
     let { editor, opened } = presentation;
     if (!isInlineEditor(editor) && presentation.touched) editor = 'retained';
     if (surface === 'line') {
-      // Only a head still showing on arrival carries over: folding the query bar puts it away.
-      if (opened && presentation.surface === 'inline' && editor === 'closed') editor = 'retained';
+      // Only a head still showing on arrival carries over: folding the query bar puts it away. Notes alone have no editor to keep open.
+      if (opened && enabled && workspacePage && presentation.surface === 'inline' && editor === 'closed') editor = 'retained';
       opened = false;
     }
     setPresentation({ ...presentation, surface, editor, opened });
@@ -49,8 +49,8 @@ export function usePageExtension(surface: PageExtensionSurface, pageKey: string,
     if (overlayActive && !touched) setPresentation(current => ({ ...current, touched: true }));
   };
 
-  /** The person's press, not a head that opened by itself. A head with notes only has no editor to carry over. */
-  const recordOpen = () => { if (enabled && workspacePage) setPresentation(current => ({ ...current, opened: true })); };
+  /** The person's press, not a head that opened by itself. */
+  const recordOpen = () => setPresentation(current => ({ ...current, opened: true }));
   // The conditions line replaces the page head in one commit: focus on a head control moves to the line's control for the same act.
   const lineTrigger = useRef<HTMLButtonElement>(null);
   const linePin = useRef<HTMLButtonElement>(null);
