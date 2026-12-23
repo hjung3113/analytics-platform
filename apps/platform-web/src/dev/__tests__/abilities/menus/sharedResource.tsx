@@ -6,8 +6,8 @@ import { Share2 } from 'lucide-react';
 import { contextCapabilities, defineEndpoint, groupId, menuPermission, NO_FEATURES, sortRows, type AnalysisSelection, type PageConditionOptionsResponse, type PanelDeclaration, type Text } from '@ap/contracts';
 import { useAnalysisSelectionInputs, useDrill, screenModule, useI18n, useMenuFetch, useMenuQuery, usePageParams, type PlatformMenuEntry } from '@ap/kernel';
 import {
-  AnalysisChartFrame, DataTrustIndicator, DeclaredWorkspace, DrillLayout, PlatformDataTable, PlatformPage, QueryView, usePageConditionOptionsLoader,
-  type ChartSeries, type PanelOption, type PanelOptionValues, type PlatformColumn,
+  AnalysisChartFrame, DataTrustIndicator, DeclaredWorkspace, DrillLayout, MadeChartFrame, panelSlots, PlatformDataTable, PlatformPage, QueryView, usePageConditionOptionsLoader,
+  type ChartSeries, type MadeChartPanel, type PanelOption, type PanelOptionValues, type PlatformColumn,
 } from '@ap/components';
 
 const MENU_ID = 'shared-resource-sample';
@@ -15,6 +15,8 @@ const PERMISSION = menuPermission('analytics:view');
 const CONTEXT = { time: 'apply' } as const;
 
 export type CountRow = { key: string; events: number };
+/** One row per resource, and per day when `perDay` asks. A day without events is a count of 0. */
+export type PartRow = CountRow & { day?: string };
 export type EventListRow = { eventId: string; resourceKey: string; startAt: string; objects: number };
 export type EventParams = { resource?: string; objects?: readonly string[]; resources?: readonly string[]; days?: readonly [from: string, to: string] };
 
@@ -24,6 +26,7 @@ export const sharedResource = {
   objects: defineEndpoint<Record<never, true>, PageConditionOptionsResponse>({ ...common, id: 'sharedResource.objects', paramKeys: {} }),
   byResource: defineEndpoint<EventParams, { rows: CountRow[] }>({ ...common, id: 'sharedResource.byResource', paramKeys: eventKeys }),
   byDay: defineEndpoint<EventParams, { rows: CountRow[] }>({ ...common, id: 'sharedResource.byDay', paramKeys: eventKeys }),
+  parts: defineEndpoint<EventParams & { perDay: boolean }, { rows: PartRow[] }>({ ...common, id: 'sharedResource.parts', paramKeys: { ...eventKeys, perDay: true } }),
   exportRows: defineEndpoint<EventParams, EventListRow[]>({ ...common, id: 'sharedResource.exportRows', paramKeys: eventKeys, limits: { maxRows: 1000 } }),
   events: defineEndpoint<EventParams, { rows: EventListRow[]; total: number }>({ ...common, id: 'sharedResource.events', paramKeys: eventKeys }),
 } as const;
@@ -40,6 +43,7 @@ const L = {
   byResource: { ko: '자원별 사용', en: 'Uses by resource' },
   byDay: { ko: '일별 사용', en: 'Uses by day' },
   list: { ko: '사용 목록', en: 'Use list' },
+  allUses: { ko: '전체 사용', en: 'All uses' },
   order: { ko: '정렬', en: 'Order' },
   byName: { ko: '이름순', en: 'By name' },
   byCount: { ko: '건수 많은 순', en: 'Most first' },
@@ -60,6 +64,7 @@ const sharedResourcePanels = {
     outputs: [{ key: DAYS.key, action: 'select', selection: { dimension: 'day', shape: 'range', label: L.day } }] },
   events: { id: 'events', title: L.list, queryInputs: { context, page: [...narrowed, { key: RESOURCES.key, selection: 'filter' }, { key: DAYS.key, selection: 'filter' }] }, displayInputs: {},
     grain: 'event', endpoints: [sharedResource.events, sharedResource.exportRows], outputs: [] },
+  allUses: { id: 'all-uses', title: L.allUses, queryInputs: { context, page: narrowed }, displayInputs: {}, grain: 'event', endpoints: [sharedResource.events], outputs: [] },
 } as const satisfies Readonly<Record<string, PanelDeclaration>>;
 
 const columns = (tx: (text: Text) => string): PlatformColumn<EventListRow>[] => [
@@ -115,7 +120,21 @@ function EventList() {
   return <QueryView query={query} widgetName={tx(L.list)}>{data => <PlatformDataTable title={tx(L.list)} ariaLabel={tx(L.list)} rows={data.rows} columns={columns(tx)} getRowId={row => row.eventId}
     preferenceKey={`${MENU_ID}.events`} pageSize={20} export={{ rows: (_request, signal) => exported.fetch(params, signal) }} />}</QueryView>;
 }
+function AllUses() {
+  const { tx } = useI18n();
+  const query = useMenuQuery(sharedResource.events, useNarrowing());
+  return <QueryView query={query} widgetName={tx(L.allUses)}>{data => <PlatformDataTable title={tx(L.allUses)} ariaLabel={tx(L.allUses)} rows={data.rows} columns={columns(tx)} getRowId={row => row.eventId}
+    preferenceKey={`${MENU_ID}.allUses`} pageSize={20} />}</QueryView>;
+}
+function MadeChart({ chart }: { chart: MadeChartPanel }) {
+  const { tx } = useI18n();
+  const query = useMenuQuery(sharedResource.parts, { ...useNarrowing(), perDay: chart.kind === 'line' });
+  return <QueryView query={query} widgetName={tx(chart.title)}>{data => <MadeChartFrame chart={chart} rows={data.rows} />}</QueryView>;
+}
 
+const PANELS = panelSlots({ source: { panel: RESOURCES.panelId, reserved: 'held-source' }, keep: { depth: 'held', query: 'held' }, panels: { 'by-resource': { role: true }, 'all-uses': {} } });
+const BODIES = { 'all-uses': { title: L.allUses, placement: 'below' as const, render: () => <AllUses /> } };
+const CHARTS = { body: (chart: MadeChartPanel) => <MadeChart chart={chart} /> };
 const NO_PARAMS = {};
 const OPTIONS = { items: [ORDER] };
 
@@ -123,7 +142,7 @@ function SharedResourceScreen() {
   const options = usePageConditionOptionsLoader(sharedResource.objects, NO_PARAMS);
   const trust = useMenuQuery(sharedResource.byDay, useNarrowing());
   return <PlatformPage layout="fill" pageConditionOptions={{ ...options, inputsKey: MENU_ID }} dataTrustSummary={<DataTrustIndicator query={trust} summary />}>
-    <DrillLayout><DeclaredWorkspace persistKey={MENU_ID} label={L.menu} primary="by-resource" options={OPTIONS} explain
+    <DrillLayout fill><DeclaredWorkspace persistKey={MENU_ID} label={L.menu} primary="by-resource" options={OPTIONS} explain panels={PANELS} bodies={BODIES} add charts={CHARTS}
       roles={{
         'by-resource': { title: L.byResource, render: ({ order }) => <ByResource order={order} />, selectionSourceId: RESOURCES.panelId },
         'by-day': { title: L.byDay, render: () => <ByDay />, selectionSourceId: DAYS.panelId },
@@ -131,7 +150,7 @@ function SharedResourceScreen() {
       }}
       layout={{ kind: 'branch', dir: 'row', children: [
         [1, { kind: 'branch', dir: 'column', children: [[1, { kind: 'tabs', roles: ['by-resource'] }], [1, { kind: 'tabs', roles: ['by-day'] }]] }],
-        [1, { kind: 'tabs', roles: ['events'] }],
+        [1, { kind: 'tabs', roles: ['events', '*'] }],
       ] }} /></DrillLayout>
   </PlatformPage>;
 }

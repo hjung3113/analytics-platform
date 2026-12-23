@@ -17,7 +17,7 @@
  */
 import { expect } from 'vitest';
 import { download, hasRead, readsSoFar, replace, settle, until, type MountOptions } from './test-support';
-import type { DataNeed, Subject } from './subject';
+import type { DataNeed, Drawn, Row, Subject } from './subject';
 import { all, BUTTONS, drawnBy, LAYERS, only, plainRows, read, type Screen } from './screen';
 
 export type Run = {
@@ -114,6 +114,26 @@ async function makeChart({ screen, names, truth }: Run, kind: 'bar' | 'line') {
   openTab(screen, title);
   return { id, title, chart };
 }
+/** Reads a made chart as its own table: every drawn value under its series. A stacked chart says that its values are the parts, not the sums. */
+async function readsAsTable(screen: Screen, id: string, { type, marks }: Drawn, stacked = false) {
+  const series = [...new Set(marks.map(([name]) => name))];
+  // A made chart writes one decimal, and a day as its first minute.
+  const cell = (value: number | null | undefined) => value === null || value === undefined ? '—' : value.toFixed(1);
+  const rows = [...new Set(marks.map(([, at]) => at))].map((at): Row => [type === 'line' ? `${at} 00:00` : at,
+    ...series.map(name => cell(marks.find(mark => mark[0] === name && mark[1] === at)?.[2]))]);
+  expect(rows.length).toBeGreaterThan(0);
+  await screen.pressOn(id, '표로 보기');
+  await screen.showsSheet('the made chart as a table', () => screen.panel(id), { head: [type === 'line' ? '시각' : '구간', ...series.map(name => name.replace(/ \([^)]*\)$/, stacked ? ' (원래 값)' : ''))], rows });
+}
+/** Opens the settings of a made line chart and returns its stack choice. */
+async function openStack(screen: Screen, title: string) {
+  await screen.press(`${title} 동작`);
+  await screen.choose('패널 설정');
+  const stack = () => screen.get('[role="radio"]', '쌓기', screen.layer());
+  await until('the stack choice', stack);
+  return stack;
+}
+const stacksOf = (screen: Screen, id: string) => screen.live(screen.panel(id)).flatMap(({ series = [] }) => series.filter(item => !item.id?.startsWith('__')).map(item => item.stack));
 const failureOf = (check: Promise<void>) => check.then(() => undefined, (error: unknown) => String(error));
 /** Saves a screen with a selection as a view, opens it from other conditions and notes what came back. */
 async function reopenView(run: Run) {
@@ -560,34 +580,51 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'make-chart', needs: ['row-identity'],
     does: 'Makes a chart by choosing a kind, a measure and a breakdown.',
-    claims: 'One new panel, named after both choices, draws that measure for every value of that breakdown.',
+    claims: 'One new panel, named after both choices, draws that measure for every value of that breakdown, and its table says the same.',
     async prepare(run) {
       const { screen, names } = run;
       await openShown(run, names.mark.at);
-      return { offered: () => findChartMaker(screen), result: async () => { await makeChart(run, 'bar'); } };
+      return { offered: () => findChartMaker(screen), result: async () => {
+        const { id, chart } = await makeChart(run, 'bar');
+        await readsAsTable(screen, id, chart);
+      } };
     },
   },
   {
     id: 'stack-parts', needs: ['additive-measure', 'time'],
     does: 'Stacks the parts of a measure.',
-    claims: 'The parts add up to the total. A measure that cannot be added says so and stays unstacked.',
+    claims: 'The parts share a stack and add up to the total, and the table lists the same parts. A measure that cannot be added says so and stays unstacked.',
     async prepare(run) {
-      const { screen, names } = run;
+      const { screen, names, truth } = run;
       await openShown(run, names.mark.at);
       return {
         offered: () => findChartMaker(screen),
-        result: () => Promise.reject(new Error('the first subject that can stack: prove here that the drawn parts share a stack and add up to the total')),
+        result: async () => {
+          const { id, title, chart } = await makeChart(run, 'line');
+          const stack = await openStack(screen, title);
+          await screen.click(stack());
+          await until('the chosen stack', () => expect(stack().getAttribute('aria-checked')).toBe('true'));
+          await screen.showsChart('the stacked parts', () => screen.panel(id), chart);
+          const stacks = stacksOf(screen, id);
+          expect(stacks.length).toBeGreaterThan(1);
+          expect([...new Set(stacks)]).toEqual([expect.stringMatching(/./)]);
+          const totals = truth.facts(names.mark.at).charts[names.range.panel]?.marks ?? [];
+          expect(totals).not.toHaveLength(0);
+          const sums = new Map<string, number>();
+          for (const [, day, value] of screen.live(screen.panel(id)).flatMap(drawing => drawnBy(drawing).marks)) sums.set(day, (sums.get(day) ?? 0) + (value ?? 0));
+          expect([...sums].sort()).toEqual(totals.map(([, day, value]) => [day, value]).sort());
+          await readsAsTable(screen, id, chart, true);
+        },
         off: async () => {
           const { id, title, chart } = await makeChart(run, 'line');
-          await screen.press(`${title} 동작`);
-          await screen.choose('패널 설정');
-          const stack = () => screen.get('[role="radio"]', '쌓기', screen.layer());
-          await screen.click(await until('the stack choice', stack));
+          const stack = await openStack(screen, title);
+          await screen.click(stack());
           expect(stack().getAttribute('aria-checked')).toBe('false');
           expect(read(screen.layer())).toContain('더할 수 없는 지표라 쌓을 수 없습니다');
           const drawn = screen.live(screen.panel(id));
           expect(drawn.map(drawnBy)).toEqual([{ lines: [], ...chart }]);
-          expect(drawn.flatMap(({ series = [] }) => series.flatMap(item => item.stack ?? []))).toEqual([]);
+          expect(stacksOf(screen, id).filter(Boolean)).toEqual([]);
+          await readsAsTable(screen, id, chart);
         },
       };
     },

@@ -41,6 +41,11 @@ const asRows = ({ marks }: Drawn, value: string) => ({ head: ['구간', value], 
 /** A sample's charts with the marks of `panel` from the largest value down. Equal ones keep the order of their names. */
 const largestFirst = (charts: Facts['charts'], panel: string): Facts['charts'] => Object.fromEntries(Object.entries(charts)
   .map(([id, drawn]) => [id, id === panel ? { ...drawn, marks: [...drawn.marks].sort(([, , a], [, , b]) => (b ?? 0) - (a ?? 0)) } : drawn]));
+/** A made chart over a sample: one bar per part, or one line per part with every day, 0 where the part has nothing. */
+const madeOf = <T extends { at: string }>(kind: 'bar' | 'line', rows: readonly T[], part: (row: T) => string, value: (rows: readonly T[]) => number, measure: string): Drawn => ({
+  type: kind, marks: group(rows, part).flatMap(([name, own]): Mark[] => kind === 'bar' ? [[`${measure} (ea)`, name, value(own)]]
+    : group(rows, row => dayOf(row.at)).map(([day]) => [`${name} (ea)`, day, value(own.filter(row => dayOf(row.at) === day))])),
+});
 const ended = (runs: readonly RunFact[]) => runs.filter(run => run.seconds !== null);
 export const intervalTruth: Truth = {
   facts: (at, state = {}) => {
@@ -61,6 +66,7 @@ export const intervalTruth: Truth = {
   sources: (at, mark) => intervalTruth.sheet(at, mark),
   sheet: (at, mark) => ({ head: RUN_HEAD, rows: intervalRuns(at, { mark }).map(runCells), paged: true }),
   file: at => intervalTruth.sheet(at),
+  made: (at, kind) => madeOf(kind, intervalRuns(at, {}), run => run.subject, runs => sum(runs.map(run => run.quantity)), '수량'),
   ordered: at => largestFirst(intervalTruth.facts(at).charts, 'by-subject'),
   averageOfAverages: (at, days) => group(ended(intervalRuns(at, { days })), run => run.subject).map(([name, runs]) => {
     const daily = group(runs, run => dayOf(run.at)).map(([, day]) => Number(ratioRow(name, day)[2]));
@@ -95,6 +101,7 @@ export const resourceTruth: Truth = {
   sources: (at, mark) => resourceTruth.sheet(at, mark),
   sheet: (at, mark) => ({ head: USE_HEAD, rows: resourceUses(at, { mark }).map(useCells), paged: true }),
   file: at => resourceTruth.sheet(at),
+  made: (at, kind) => madeOf(kind, resourceUses(at, {}), use => use.resource, uses => uses.length, '사용 건수'),
   ordered: at => largestFirst(resourceTruth.facts(at).charts, 'by-resource'),
 };
 

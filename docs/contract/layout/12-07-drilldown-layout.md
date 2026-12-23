@@ -15,5 +15,5 @@
 
 - `DrillPath`와 `DrillLayout`의 선택 `stepOptions(trail)`은 경로 바에서 단계를 열 때 도착할 경로를 받는다. 반환한 `page`를 Kernel의 단계 쓰기에 합쳐 history 항목 하나를 만든다([§6.4](../kernel/06-05-navigation-and-restore.md)). 전체로 올라가면 빈 경로를 받는다.
 
-- `DrillLayout`의 선택 `fill`(`QueryView`의 선택 `fill`과 함께)은 부모 높이를 채우는 열을 만든다. 래퍼는 `flex min-h-0 flex-1 flex-col`, 본문 영역은 `min-h-0 flex-1`이고 경로 바·요약은 스크롤 밖에 남는다. 없으면 출력은 이전과 같다(`space-y-4`). `PlatformPage layout="fill"` 안에서 `size="fill"` 차트가 정해진 높이를 받게 하는 용도다.
+- `DrillLayout`의 선택 `fill`(`QueryView`의 선택 `fill`과 함께)은 부모 높이를 채우는 열을 만든다. 래퍼는 `flex min-h-0 flex-1 flex-col`, 본문 영역은 `min-h-0 flex-1`이고 경로 바·요약은 스크롤 밖에 남는다. 없으면 출력은 이전과 같다(`space-y-4`). `PlatformPage layout="fill"` 안에서 `size="fill"` 차트가 정해진 높이를 받게 하는 용도다. 본문이 작업 영역(`PanelWorkspace`, `DeclaredWorkspace`)이면 `fill`이 꼭 있어야 한다. 없으면 좁은 폭에서 패널 높이가 0이 된다.
 

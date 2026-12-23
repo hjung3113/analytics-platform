@@ -92,6 +92,8 @@ function PanelChoices({ rows, categorized, live, close }: {
   const matches = [...groups.values()].flatMap(group => group.rows);
   const active = matches.find(row => row.id === (pointed ?? picked)) ?? matches.find(row => row.reason === undefined) ?? matches[0];
   const optionId = (row: PanelPickerRow) => `${id}-${row.id}`;
+  /** The wide picker says the reason and its action inside the picture of the kind; without a picture they stand alone. */
+  const inBox = live && active?.kind !== undefined;
   const action = active?.previewAction;
   const recovery = action && <Button ref={recoveryButton} type="button" variant="secondary" size="toolbar" wrapText
     onClick={() => { close(); action.onSelect(); }}>{action.label}</Button>;
@@ -197,13 +199,13 @@ function PanelChoices({ rows, categorized, live, close }: {
           </div>
           {active.description && <p className="text-xs text-text-secondary">{active.description}</p>}
           {active.renderPreview ? <RestedPreview key={active.id} render={active.renderPreview} />
-            : <div className={cn('flex flex-col items-center justify-center gap-3 rounded-sm bg-surface-card text-center', live ? 'h-96 p-4' : 'order-first aspect-5/3')}>
+            : active.kind && <div className={cn('flex flex-col items-center justify-center gap-3 rounded-sm bg-surface-card text-center', live ? 'h-96 p-4' : 'order-first aspect-5/3')}>
               <div className={live ? 'w-40 max-w-full' : 'w-full'}><PanelKindPreview kind={active.kind} /></div>
               {live && active.reason && <p className="text-xs text-text-secondary">{active.reason}</p>}
               {live && recovery}
             </div>}
-          {!live && active.reason && <p className="text-xs text-text-secondary">{active.reason}</p>}
-          {!live && recovery}
+          {!inBox && active.reason && <p className="text-xs text-text-secondary">{active.reason}</p>}
+          {!inBox && recovery}
         </>}
       </aside>
     </div>

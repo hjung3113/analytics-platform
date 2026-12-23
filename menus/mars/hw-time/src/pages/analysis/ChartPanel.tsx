@@ -1,6 +1,6 @@
 import { CHART_PANEL_OUTPUT_KEY, chartFieldMeta, type ChartConfig, type PanelInstance, type ReadChartPanel } from '@ap/contracts';
 import { formatText, useI18n, useMenuQuery, type MenuQueryState } from '@ap/kernel';
-import { AnalysisChartFrame, QueryView, resolveChartConfig, type ChartConfigRow } from '@ap/components';
+import { AnalysisChartFrame, CHART_PANEL_CANNOT_DRAW, QueryView, resolveChartConfig, type ChartConfigRow } from '@ap/components';
 import { HW_TIME_UNIT, hwTimeOverview, type HwTimeEquipmentDays, type HwTimeMatrix, type HwTimeMatrixParams, type HwTimePanelParams } from '../../endpoints';
 import { HW_TIME_CHART_FIELD as F, HW_TIME_CHART_FIELDS } from '../../chartFields';
 import { HW_TIME_CHART_MESSAGES, HW_TIME_PANEL_MESSAGES as P } from '../../messages';
@@ -57,7 +57,7 @@ export function ChartPanel({ instance, config, read, matrix, drill, filter }: {
     const resolved = resolveChartConfig(config, rows, meta, lang);
     if (resolved.status === 'problem') {
       const { field } = resolved.problem;
-      return <PanelNotice title={formatText(HW_TIME_CHART_MESSAGES.cannotDraw, lang, { field: meta[field]?.label ?? field })} />;
+      return <PanelNotice title={formatText(CHART_PANEL_CANNOT_DRAW, lang, { field: meta[field]?.label ?? field })} />;
     }
     return <AnalysisChartFrame chartId={`hw-${instance.id}`} title={tx(read.title)} summary="quiet" size="fill" {...resolved.frame}
       isPointSelectable={observedEquipment && (point => observedEquipment.has(point.x))}

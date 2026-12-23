@@ -271,7 +271,6 @@ export const HW_TIME_CHART_MESSAGES = {
   ...HW_TIME_CHART_LABELS,
   needsModule: { ko: 'Module 단계에서 그릴 수 있습니다.', en: 'Available at the Module step.' },
   filtered: { ko: '현재 Module·Motion 선택으로는 이 차트를 조회할 수 없습니다.', en: 'This chart is unavailable for the current Module and Motion selection.' },
-  cannotDraw: { ko: '받은 데이터로 이 차트를 그릴 수 없습니다: {field}', en: 'This chart cannot be drawn from the data received: {field}' },
 } as const;
 
 export const HW_TIME_RANGE_MESSAGES = {

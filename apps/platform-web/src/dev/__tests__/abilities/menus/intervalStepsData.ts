@@ -38,6 +38,19 @@ export const intervalStepsMock: readonly AnyMockEndpoint[] = [
   }, isEmpty, responseMetadata }),
   defineMockEndpoint(intervalSteps.byRun, { handle: ({ context, params }) => ({ rows: select(context, params) }), isEmpty, responseMetadata }),
   defineMockEndpoint(intervalSteps.byDay, { handle: ({ context, params }) => ({ rows: groupSum(select(context, params), row => row.startAt.slice(0, 10), row => row.quantity).map(([day, quantity]) => ({ day, quantity })) }), isEmpty, responseMetadata }),
+  defineMockEndpoint(intervalSteps.parts, { handle: ({ context, params }) => {
+    const rows = select(context, params);
+    const names = (key: (row: RunListRow) => string) => [...new Set(rows.map(key))].sort();
+    const part = (subjectKey: string, of: RunListRow[]) => {
+      const ended = of.filter(row => row.elapsedSeconds !== null);
+      const [quantity, units, seconds] = [of, ended].map(list => list.reduce((total, row) => total + row.quantity, 0)).concat(ended.reduce((total, row) => total + (row.elapsedSeconds ?? 0), 0));
+      return { subjectKey, quantity: quantity ?? 0, secondsPerUnit: units ? (seconds ?? 0) / units : null };
+    };
+    return { rows: names(row => row.subjectKey).flatMap(subject => {
+      const own = rows.filter(row => row.subjectKey === subject);
+      return params.perDay ? names(row => row.startAt.slice(0, 10)).map(day => ({ ...part(subject, own.filter(row => row.startAt.startsWith(day))), day: `${day}T00:00:00` })) : [part(subject, own)];
+    }) };
+  }, isEmpty, responseMetadata }),
   defineMockEndpoint(intervalSteps.exportRows, { handle: ({ context, params }) => select(context, params), isEmpty: data => data.length === 0, responseMetadata }),
   defineMockEndpoint(intervalSteps.runs, { handle: ({ context, params }) => { const rows = select(context, params); return { rows, total: rows.length }; }, isEmpty, responseMetadata }),
 ];

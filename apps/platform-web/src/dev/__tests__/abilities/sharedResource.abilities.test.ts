@@ -11,7 +11,4 @@ runAbilities(sharedResource, {
   'compare-peers': 'missing',
   'hold-selection': 'missing',
   'row-detail': 'missing',
-  'add-panel': 'missing',
-  'make-chart': { missing: 'add-panel' },
-  'stack-parts': { missing: 'add-panel' },
 }, canvas);

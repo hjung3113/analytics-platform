@@ -1,6 +1,6 @@
 ### 12.8 PanelWorkspace — 작업 영역 선언 API (#4493)
 
-[PanelWorkspace](12-08-panelworkspace.md)의 패널 구성은 `@ap/components` 루트의 선언 빌더(`workspace`, `tabs`, `split`, `column`, `preset`, `named`, `conditional`), 열리고 닫히는 패널의 선언(`panelSlots`)과 훅(`useWorkspacePanels`), 관련 타입(`WorkspaceRole`, `WorkspaceConditionalRole`, `WorkspaceAddedRole`, `WorkspacePlacement`, `WorkspaceMenuItem`, `WorkspaceTree`, `OpenPanel`)으로 작성한다. 메뉴가 역할·기본 패널·배치 트리(또는 단일 프리셋·`fit`/`stack` 기본이 다른 이름 붙은 프리셋)·`mode`·`compact` 규칙만 선언하면 `workspace(...)`가 `PanelWorkspaceProps`를 직접 돌려준다(`<PanelWorkspace {...workspace({ ... })} />`).
+[PanelWorkspace](12-08-panelworkspace.md)의 패널 구성은 `@ap/components` 루트의 선언 빌더(`workspace`, `tabs`, `split`, `column`, `preset`, `named`, `conditional`), 열리고 닫히는 패널의 선언(`panelSlots`)과 훅(`useWorkspacePanels`), 만든 차트의 그림(`MadeChartFrame`), 관련 타입(`WorkspaceRole`, `WorkspaceConditionalRole`, `WorkspaceAddedRole`, `WorkspacePlacement`, `WorkspaceMenuItem`, `WorkspaceTree`, `OpenPanel`, `MadeChartPanel`)으로 작성한다. 메뉴가 역할·기본 패널·배치 트리(또는 단일 프리셋·`fit`/`stack` 기본이 다른 이름 붙은 프리셋)·`mode`·`compact` 규칙만 선언하면 `workspace(...)`가 `PanelWorkspaceProps`를 직접 돌려준다(`<PanelWorkspace {...workspace({ ... })} />`).
 
 - **빌더:**
   - `tabs(...roles)`: 비어 있지 않은 탭 그룹. `'*'`는 `added` 패널이 순서대로 들어갈 자리다.
@@ -31,19 +31,7 @@
 | `{ row: '줄-id' }` | 같은 id끼리 나누는 아래 줄 | `placement: { row }` |
 | `{ before: '역할', share: n }` | 그 역할의 묶음 왼쪽 `n`% | `panelSplits`(역할이 닫혀 있어도 유지) |
 
-- **열리고 닫히는 패널 (`panelSlots`, `useWorkspacePanels`):**
-  - **선언:** `panelSlots({ source, keep, panels, order?, pins?, unreadable? })`에 패널마다 읽는 입력(`inputs`), 여는 주소 키(`address`), 짝 패널의 id(`beside`), 함께 지울 키(`clears`, `marks`)를 적고, 필요하면 `again`을 더한다. `source`는 붙잡은 값의 출처다. 화면 밖에 한 번 만든다.
-  - **선언 검사:** `panelSlots`는 다음만 검사하고 어기면 예외로 거부한다. `source`가 패널이면(`{ panel, reserved }`) 그 패널은 선언한 패널이고, 항상 저장하는 고정 역할이면(`{ role, saved: 'always' }`) 그 역할 이름은 `panels` 밖에 예약된다. 입력에 `from`을 적으면 `source`가 어느 쪽이든 선언한 패널이어야 한다. `inherits`는 어느 패널의 주소 키다. 패널 키와 `beside`에는 `.`이 없고, `beside`는 다른 패널의 키나 `beside`와 겹치지 않으며, 둘 다 출처의 예약 이름이 아니다. 페이지 키 등록, 입력의 차원과 모양, 빌려 온 패널의 이름은 검사하지 않는다.
-  - **훅:** `useWorkspacePanels(선언, { hold, titles, useFacts, focusReturn, depth })`가 `{ open, facts, notice, item, openItem, pick, add, close, hold, follow, pin, edit, workspace }`를 돌려준다. 메뉴는 `open`의 패널마다 `added` 역할 하나를 그리고 `workspace`를 `workspace({ ... })`에 펼친다. `notice`가 있으면 작업 영역 위에 보인다.
-  - **메뉴에 남는 것:** 데이터 읽기와 준비 판정(`useFacts`의 `status`: `ready`·`pending`·`denied`), 붙잡을 값(`hold`), 포커스를 돌려줄 곳(`focusReturn`), 문구와 본문이다. 어떤 패널이 열리고 닫히는지는 메뉴가 계산하지 않는다.
-  - **주소와 닫기:** 주소 키는 이미 열린 패널이 답하지 않을 때만 패널을 연다. 닫기는 그 패널을 다시 열 키를 모두 지우며, 지울 키가 없으면 주소를 쓰지 않는다.
-  - **주소 쓰기:** 주소를 바꾸는 동작은 `setPage`가 받아들인 뒤에만 일어난다. 이동 가드에서 머무르면 패널·배치·포커스가 그대로다. 그 사이 다른 동작, 뷰 열기, 주소나 소유자(사용자·세션·Scope) 변경이 있었으면 늦은 답은 무시한다. 이 판정은 마지막으로 그려진 주소를 기준으로 한다. 한 이벤트 안에서 메뉴가 주소를 직접 쓰고 이어서 패널 동작을 부르는 경우는 막지 않는다. 패널 메뉴의 삭제는 역할의 `onRemoveRequest`에서 `close(slot, purge)`로 잇는다.
-  - **저장:** 저장 뷰 v1 그래프에는 사용자가 연 패널만 들어간다. 주소로 다시 열 때 id가 달라질 패널은 함께 적는다. 편집은 진행 중인 저장을 끊지 않고, 뷰를 열거나 조건 변경이 패널을 정리하면 끊는다. 읽을 수 없는 그래프는 기본 패널로 열고 `notice`를 낸다. `notice`는 패널을 바꾸거나 저장이 거부돼도 남고, 바꾼 패널이 저장되거나 다른 뷰를 열거나 초기화하면 사라진다.
-  - **`unreadable: 'panel'`:** 읽을 수 없는 그래프의 이유를 `notice` 대신 `beside` 자리의 패널로 보이고, 그 자리에서 닫거나 따라가기로 바꾸게 한다. 짝 패널이 있던 자리에서 이유를 알리는 메뉴가 쓴다.
-  - **`again: false`:** «새 패널»은 선언한 키의 패널이 열려 있고 열린 짝이 모두 따라갈 때만 붙잡기를 내고, 따라가기는 내지 않는다. 읽을 수 없는 그래프의 이유가 `beside` 자리에 보이는 동안에도 내지 않는다. 이미 붙잡은 값을 «새 패널»이 바꾸지 않게 할 때 쓴다. 생략하면 붙잡기는 붙잡은 패널이 있어도 다시 내고, 따라가기는 열린 짝 가운데 따라가는 패널이 없을 때만 낸다.
-  - **읽을 수 없는 패널 하나:** 선언과 맞지 않는 패널은 `problem`과 함께 남고, 지울 때까지 그대로 다시 저장된다. 이 패널이 읽던 패널이 닫히면 입력의 출처 이름만 예약된 출처로 바뀐다. 설정으로 만든 차트는 `panel`이 `null`이고 `problem`이 없다. 메뉴는 그릴 수 없는 패널을 이유와 삭제가 있는 자리로 보인다. 따라가기로 바꾸는 버튼은 `followable`인 패널에만 둔다.
-  - **저장 한도:** 패널 24개나 패널당 입력 16개를 넘기는 동작은 이유를 알리고 아무것도 바꾸지 않는다. 그 밖에 받아들일 수 없는 동작(준비되지 않은 패널, 맞지 않는 값, 없는 자리, 바뀔 것이 없는 경우)은 알림 없이 무시한다. 주소나 드릴이 패널을 더해 24개를 넘으면 화면은 그대로 두고, 다시 맞을 때까지 저장만 막는다.
-  - **순서:** `order: 'declared'`는 새로 열리는 패널을 연 순서와 무관하게 선언 순서의 자리에 넣는다. 저장 한도 안의 그래프를 열면 그 그래프의 패널과 순서를 그대로 쓴다. 한도를 넘는 그래프는 읽을 수 없는 그래프다.
+- **열리고 닫히는 패널:** `panelSlots`로 선언하고 `useWorkspacePanels`로 쓴다. 규칙은 [패널 선언과 훅](12-08-panel-slots.md#패널-선언과-훅)에 있다.
 - **검사:** 런타임은 선언된 고정 역할과 프리셋에 대한 모든 참조를 검사한다. `primary`가 선언되지 않았거나 조건부 역할이거나, 각 프리셋 트리와 `compact.layout`이 모르는 역할을 적거나 역할·`'*'`를 두 번 적거나 고정 역할을 빠뜨리면 예외로 거부한다. 프리셋 트리에서 `placement` 없는 조건부 역할이나 `'*'`의 탭 묶음에 고정 역할이 없을 때, `{ before }`가 선언하지 않은 역할을 가리킬 때도 거부한다. 이 검사는 `enabled`와 무관해 잘못된 선언은 첫 렌더에서 실패한다. `added`의 id는 데이터에서 오므로 중복은 예외가 아니라 `PanelWorkspace`의 개발 진단이 알린다. `named`에서는 `defaults.fit`·`defaults.stack`이 방출된 프리셋 ID에 없는 경우(빈 프리셋 맵 포함)도 예외로 거부한다. 타입은 빈 `roles`, 선택 키·키 집합이 다른 유니온·숫자 리터럴 키·인덱스 시그니처(템플릿 리터럴 포함)가 있는 `roles`, 조건부 역할의 `primary` 사용, 알 수 없는 `primary`·역할·`named.defaults`, 빈 `tabs`, 자식 2개 미만 분기 같은 흔한 실수를 컴파일 시점에 더 일찍 막고, ID 형식·크기·가중치는 `PanelWorkspace`가 원래 예외로 검사하지 않으므로 선언 계층에서 중복 검사하지 않는다.
 - **타입 검사 한계:** 타입 검사는 역할 맵의 겉보기 타입에서 계산하는 조기 피드백이다. 스프레드, 넓혀진 계산 키, 타입 좁히기(`Pick`·더 좁은 주석·명시적 타입 인자 등)로 타입에서 지워진 키는 컴파일을 통과할 수 있지만 `workspace()`의 런타임 검사가 명확한 메시지로 거부한다. 패널 구성이 달라지는 메뉴는 분기별로 고정 키가 드러나는 역할 객체를 직접 만들고, 더 큰 객체에서 일부 역할만 쓸 때는 해당 키만 실제로 복사해 넘긴다.
 - **호환성:** 저장 키, 프리셋 ID, 패널 ID, `data-workspace-primary` 표식, 저장 바이트 형식, 저장 뷰 v1 그래프 형식, 900px 기본 `compactBelow`와 읽기 시 무쓰기 규칙은 직접 `PanelWorkspaceProps`와 `useSavedViewPanels`를 쓸 때와 같다.
@@ -66,50 +54,38 @@ const ORDERS = declaredWorkspace({
 - **`explain: { back }`:** `back(panel, close)`가 뒷면 그림만 바꾸고 상태는 작업 영역에 남는다.
 - **상태의 주인은 하나:** `options`와 `explain`에 `value`와 `onChange`를 함께 주면 메뉴가 상태를 가진다. 이때 작업 영역은 옵션 값을 주소에서 읽거나 쓰지 않고, 잘못된 값의 검사와 경고도 메뉴 몫이다. 반쪽만 주면 타입 오류이자 첫 렌더 예외이고, 떠 있는 동안 주인을 바꿔도 예외다.
 
-#### 선언 예
+#### 패널 추가와 만든 차트 선언 (`DeclaredWorkspace`)
 
-가장 작은 역할은 `{ title, render }`이다. `title`과 `label`은 `{ ko, en }`이다. 트리 하나, 이름 있는 프리셋 하나, 모드마다 다른 프리셋을 차례로 보인다.
+`declaredWorkspace`에 `panels`를 주면 작업 영역이 `useWorkspacePanels`를 대신 부른다. 열린 패널은 `added` 역할로 그려져 트리의 `'*'` 자리나 자기 `placement`에 열리고, 옵션 값과 설명을 고정 역할과 똑같이 받는다. 메뉴는 본문만 준다.
 
 ```tsx
-import { column, conditional, named, PanelWorkspace, preset, split, tabs, workspace, type WorkspaceAddedRole } from '@ap/components';
-
-const text = (ko: string, en: string) => ({ ko, en });
-const Body = ({ name }: { name: string }) => <p>{name}</p>;
-const roles = {
-  overview: { title: text('개요', 'Overview'), render: () => <Body name="overview" /> },
-  detail: { title: text('상세', 'Detail'), render: () => <Body name="detail" /> },
-};
-
-// 트리 하나: compare는 detail 옆 탭으로 열리고, 열려 있는 동안 켜져도 같은 자리에 온다.
-function DemoTree({ comparing }: { comparing: boolean }) {
-  return <PanelWorkspace {...workspace({
-    key: 'demo-tree', label: text('데모', 'Demo'), primary: 'overview',
-    roles: { ...roles, compare: conditional({ title: text('비교', 'Compare'), render: () => <Body name="compare" /> }, comparing) },
-    layout: split([60, tabs('overview')], [40, tabs('detail', 'compare')]),
-  })} />;
-}
-
-// preset: 프리셋 id와 이름을 정하고, 사용자가 더한 패널과 아래 줄을 받는다.
-function DemoPreset({ extras, trend }: { extras: WorkspaceAddedRole[]; trend: boolean }) {
-  return <PanelWorkspace {...workspace({
-    key: 'demo-preset', label: text('데모', 'Demo'), primary: 'overview', mode: 'fit', added: extras,
-    roles: { ...roles, trend: conditional({ title: text('추세', 'Trend'), render: () => <Body name="trend" />, placement: { below: 40 } }, trend) },
-    layout: preset('base', text('기본 배치', 'Default'),
-      column([60, split([60, tabs('overview')], [40, tabs('detail', '*')])], [40, tabs('trend')])),
-  })} />;
-}
-
-// named: 화면 맞춤과 아래로 쌓기가 다른 트리로 시작하고, 700px 미만에서는 한 묶음이 된다.
-function DemoNamed() {
-  return <PanelWorkspace {...workspace({
-    key: 'demo-named', label: text('데모', 'Demo'), primary: 'overview', mode: 'fit', roles,
-    layout: named({ fit: 'wide', stack: 'tall' }, {
-      wide: { label: text('가로', 'Wide'), tree: split([60, tabs('overview')], [40, tabs('detail')]) },
-      tall: { label: text('세로', 'Tall'), tree: column([50, tabs('overview')], [50, tabs('detail')]) },
-    }),
-    compact: { below: 700, layout: tabs('overview', 'detail') },
-  })} />;
-}
+const ORDERS = declaredWorkspace({
+  key: 'orders', label: text('주문', 'Orders'), primary: 'bars',
+  roles: { bars: { title: text('매장별 주문', 'Orders by store'), render: () => <StoreBars /> } },
+  layout: tabs('bars', '*'),
+  panels: panelSlots({
+    source: { panel: 'bars', reserved: 'held-source' }, keep: { depth: 'held', query: 'held' }, pins: 'pins',
+    panels: { bars: { role: true }, regions: {} },
+  }),
+  bodies: { regions: { title: text('지역 비중', 'Share by region'), render: () => <RegionShare /> } },
+  add: true,
+  charts: { body: chart => <OrderChart chart={chart} /> }, // 데이터를 읽고 <MadeChartFrame chart={chart} rows={rows} />를 그린다
+});
+const OrdersPage = () => <PlatformPage layout="fill"><DrillLayout fill><DeclaredWorkspace {...ORDERS} /></DrillLayout></PlatformPage>;
 ```
 
-테스트는 `PanelWorkspace`를 `@ap/kernel`의 `I18nProvider` 안에 렌더링한다. `I18nProvider`의 기본 언어는 한국어라 탭은 한국어 제목으로 찾고, jsdom에는 `ResizeObserver`가 없어 시험에서 대역을 넣는다. 도크 엔진은 늦게 불러오므로 첫 탭은 `findByRole('tab', …)`로 기다린다.
+작업 영역을 `DrillLayout` 안에 두면 `fill`을 준다. 없으면 좁은 폭(예: 설정 서랍이 열린 옆)에서 모든 패널의 높이가 0이 된다.
+
+- **`panels`와 `bodies`:** `role: true`가 아닌 패널마다 본문 하나가 있어야 한다. 빠진 본문, 선언하지 않은 패널이나 항상 고정 역할인 패널의 본문은 첫 렌더에서 예외이고, 대부분 타입 오류로 먼저 드러난다. 패널이 모두 고정 역할이면 `bodies`는 `{}`다. `panels`가 있으면 `added`·`reveal`·`addition`·`removed`는 작업 영역이 정하므로 넘기면 타입 오류다. `depth`를 생략하면 메뉴 드릴의 단계를 쓴다. `followable`인 패널의 동작 메뉴에는 본문의 `menuItems` 앞에 `따라가기로 바꾸기`가 있고, `closeSource: false`로 지키는 패널은 `숨기기`와 `삭제`가 이유와 함께 사용 불가다.
+- **본문의 `height`:** `아래로 쌓기`에서 줄이 처음 받을 높이의 요청이다(`화면 맞춤`에는 쓰이지 않는다). 탭으로 합류하는 패널에 주면 합류한 줄 전체의 높이가 되고, 정해진 줄 높이는 저장된다. 이미 더 큰 높이가 저장된 줄은 그대로다. 그래서 자기 줄에 열리는 패널에만 준다. 만든 차트는 높이를 요청하지 않으며 새 줄로 옮기면 기본 줄 높이를 받는다. 높이를 적지 않은 줄이 둘인 배치에서 둘째 줄에 패널이 합류하면 두 줄이 기본 줄 높이로 정해지는 것은 모든 패널에 같은 기존 규칙이다.
+- **`add: true`:** 도구 줄의 `패널 추가`에 본문이 있고 지금 고정 역할이 아닌 패널을 보인다. 더할 수 없는 패널은 이유와 함께 사용 불가다. `추가하면 고정`은 선언에 `pins`가 있을 때만 보인다.
+- **`charts: { body }`:** `패널 추가`에 메뉴 `chartFields`로 만드는 `종류로 만들기`를 붙이고, 만든 차트의 동작 메뉴에 `패널 설정`(모양, 쌓기)을 둔다. 매니페스트에 `chartFields`가 없으면 첫 렌더에서 예외다. `body`는 그릴 수 있는 차트에만 불린다.
+- **`MadeChartFrame`:** 만든 차트와 메뉴가 읽은 행을 받아 그린다. 행은 막대면 기준 값마다 하나, 선이면 기준 값과 날짜(`YYYY-MM-DDTHH:mm:ss`)마다 하나다. 행이 없으면 빈 상태를, 행이 차트와 맞지 않으면 맞지 않는 필드 이름과 함께 그릴 수 없다고 알린다. 막대에서 고른 값은 `<인스턴스 id>.selection` 키로 나가며 고정 패널의 선택과 섞이지 않는다. 주석과 내보내기가 쓰는 차트 id는 메뉴·인스턴스·지표·기준으로 정해, 다른 메뉴나 지운 뒤 다시 만든 다른 차트와 주석을 나누지 않고 저장 뷰를 다시 열면 같은 주석이 보인다.
+- **만든 차트의 설명:** `이 패널 만든 방법`은 Registry가 아는 패널의 것이라 만든 차트에는 없다.
+- **그릴 수 없는 저장 패널:** 메뉴가 더는 만들 수 없는 차트와 선언에 없는 패널은 제자리에 이유를 보이고 조회를 보내지 않는다. 지울 때까지 받은 그대로 다시 저장한다.
+- **설정 서랍:** 화면 상태라 주소와 저장 뷰에 남지 않는다. 그릴 수 없는 초안은 저장을 막고, 서랍을 닫거나 뷰를 열면 버려진다. 서랍은 뷰 열기, 조회 조건·Scope·사용자·세션 변경, 그 차트가 닫힐 때 닫히고 되돌아와도 다시 열리지 않는다. 드릴은 차트가 남아 있으면 서랍을 닫지 않고, 앞으로·뒤로는 조회 Context도 그대로일 때만 닫지 않는다. 잘못된 옵션 값의 경고가 작업 영역을 대신하면 서랍도 초안을 버리고 닫히며, 초기화한 뒤 다시 열리지 않는다.
+- **조회 조건 변경의 뜻:** 조회 Context가 바뀐 것만 조회 조건 변경이며 이전 기간으로 되돌아가는 것도 같고, 페이지 조건은 아니어서 더한 패널과 열린 서랍이 남는다.
+- **차트를 숨길 때:** 설정 서랍은 `숨기기`한 차트 옆에 그대로 열려 있고, 저장을 막는 초안도 계속 보인다.
+- **저장 한도:** 패널 24개에 이르면 `종류로 만들기`는 그대로 열리지만 모든 종류가 이유와 함께 사용 불가이고, 목록의 패널도 그 이유를 보이되 이미 열린 패널은 한도 대신 `이미 있음`을 보인다. 입력이 16개를 넘을 패널은 그 패널만 이유를 보인다. 이미 열린 차트의 설정은 그대로 된다.
+
+작업 영역 선언의 작은 예와 시험 방법은 [선언 예](12-08-declaration-examples.md#선언-예)에 있다.

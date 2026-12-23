@@ -459,13 +459,13 @@ describe('one owner per ability', () => {
   const value = { order: 'name', labels: false };
   const onChange = () => {};
   // @ts-expect-error -- `value` needs `onChange`
-  const optionsValue: Partial<DeclaredWorkspaceProps> = { options: { items, value } };
+  const optionsValue: Partial<Pick<DeclaredWorkspaceProps, 'options' | 'explain'>> = { options: { items, value } };
   // @ts-expect-error -- `onChange` needs `value`
-  const optionsChange: Partial<DeclaredWorkspaceProps> = { options: { items, onChange } };
+  const optionsChange: Partial<Pick<DeclaredWorkspaceProps, 'options' | 'explain'>> = { options: { items, onChange } };
   // @ts-expect-error -- `value` needs `onChange`
-  const explainValue: Partial<DeclaredWorkspaceProps> = { explain: { value: null } };
+  const explainValue: Partial<Pick<DeclaredWorkspaceProps, 'options' | 'explain'>> = { explain: { value: null } };
   // @ts-expect-error -- `onChange` needs `value`
-  const explainChange: Partial<DeclaredWorkspaceProps> = { explain: { onChange } };
+  const explainChange: Partial<Pick<DeclaredWorkspaceProps, 'options' | 'explain'>> = { explain: { onChange } };
   it.each([
     ['options', optionsValue], ['options', optionsChange], ['explain', explainValue], ['explain', explainChange],
   ] as const)('half a pair for %s throws at first render', async (name, half) => {
@@ -474,7 +474,7 @@ describe('one owner per ability', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(`"${name}"`);
   });
 
-  it.each<[string, Partial<DeclaredWorkspaceProps>]>([
+  it.each<[string, Partial<Pick<DeclaredWorkspaceProps, 'options' | 'explain'>>]>([
     ['options', { options: { items, value, onChange } }],
     ['explain', { explain: { value: null, onChange } }],
   ])('switching the owner of %s while mounted throws, in both directions', async (name, controlled) => {

@@ -6,8 +6,8 @@ import { ListTree } from 'lucide-react';
 import { contextCapabilities, defineEndpoint, groupId, menuPermission, NO_FEATURES, sortRows, type AnalysisSelection, type PageConditionGroupedOptionsResponse, type PanelDeclaration, type Text } from '@ap/contracts';
 import { useAnalysisSelectionInputs, useDrill, screenModule, useI18n, useMenuFetch, useMenuQuery, usePageParams, type PlatformMenuEntry } from '@ap/kernel';
 import {
-  AnalysisChartFrame, DataTrustIndicator, DeclaredWorkspace, DrillLayout, PlatformDataTable, PlatformPage, QueryView, usePageConditionOptionsLoader,
-  type ChartSeries, type PanelOption, type PanelOptionValues, type PlatformColumn,
+  AnalysisChartFrame, DataTrustIndicator, DeclaredWorkspace, DrillLayout, MadeChartFrame, panelSlots, PlatformDataTable, PlatformPage, QueryView, usePageConditionOptionsLoader,
+  type ChartSeries, type MadeChartPanel, type PanelOption, type PanelOptionValues, type PlatformColumn,
 } from '@ap/components';
 
 const MENU_ID = 'interval-steps-sample';
@@ -18,6 +18,8 @@ export type SubjectRow = { subjectKey: string; quantity: number };
 /** `units` is the denominator of `secondsPerUnit`: the quantity of the runs that have an end. */
 export type PerUnitRow = { subjectKey: string; units: number; secondsPerUnit: number | null };
 export type DayRow = { day: string; quantity: number };
+/** One row per subject, and per day when `perDay` asks. A day without runs is a quantity of 0 and an unknown ratio. */
+export type PartRow = { subjectKey: string; day?: string; quantity: number; secondsPerUnit: number | null };
 export type RunListRow = { runId: string; subjectKey: string; startAt: string; quantity: number; elapsedSeconds: number | null };
 export type RunParams = { subject?: string; runs?: readonly string[]; subjects?: readonly string[]; days?: readonly [from: string, to: string] };
 
@@ -29,6 +31,7 @@ export const intervalSteps = {
   perUnit: defineEndpoint<RunParams, { rows: PerUnitRow[] }>({ ...common, id: 'intervalSteps.perUnit', paramKeys: runKeys }),
   byRun: defineEndpoint<RunParams, { rows: RunListRow[] }>({ ...common, id: 'intervalSteps.byRun', paramKeys: runKeys }),
   byDay: defineEndpoint<RunParams, { rows: DayRow[] }>({ ...common, id: 'intervalSteps.byDay', paramKeys: runKeys }),
+  parts: defineEndpoint<RunParams & { perDay: boolean }, { rows: PartRow[] }>({ ...common, id: 'intervalSteps.parts', paramKeys: { ...runKeys, perDay: true } }),
   exportRows: defineEndpoint<RunParams, RunListRow[]>({ ...common, id: 'intervalSteps.exportRows', paramKeys: runKeys, limits: { maxRows: 1000 } }),
   runs: defineEndpoint<RunParams, { rows: RunListRow[]; total: number }>({ ...common, id: 'intervalSteps.runs', paramKeys: runKeys }),
 } as const;
@@ -46,6 +49,7 @@ const L = {
   bySubject: { ko: '대상별 수량', en: 'Quantity by subject' },
   byDay: { ko: '일별 수량', en: 'Quantity by day' },
   runs: { ko: '실행 목록', en: 'Runs' },
+  allRuns: { ko: '전체 실행', en: 'All runs' },
   order: { ko: '정렬', en: 'Order' },
   byName: { ko: '이름순', en: 'By name' },
   byQuantity: { ko: '수량 큰 순', en: 'Largest quantity first' },
@@ -67,6 +71,7 @@ const intervalStepsPanels = {
   perUnit: { id: 'per-unit', title: L.perUnit, queryInputs: { context, page: [...narrowed, { key: DAYS.key, selection: 'filter' }] }, displayInputs: {}, grain: 'subject', endpoints: [intervalSteps.perUnit], outputs: [] },
   runs: { id: 'runs', title: L.runs, queryInputs: { context, page: [...narrowed, { key: SUBJECTS.key, selection: 'filter' }, { key: DAYS.key, selection: 'filter' }] }, displayInputs: {},
     grain: 'run', endpoints: [intervalSteps.runs, intervalSteps.exportRows], outputs: [] },
+  allRuns: { id: 'all-runs', title: L.allRuns, queryInputs: { context, page: narrowed }, displayInputs: {}, grain: 'run', endpoints: [intervalSteps.runs], outputs: [] },
 } as const satisfies Readonly<Record<string, PanelDeclaration>>;
 
 const columns = (tx: (text: Text) => string): PlatformColumn<RunListRow>[] => [
@@ -136,7 +141,21 @@ function Runs() {
   return <QueryView query={query} widgetName={tx(L.runs)}>{data => <PlatformDataTable title={tx(L.runs)} ariaLabel={tx(L.runs)} rows={data.rows} columns={columns(tx)} getRowId={row => row.runId}
     preferenceKey={`${MENU_ID}.runs`} pageSize={20} export={{ rows: (_request, signal) => exported.fetch(params, signal) }} />}</QueryView>;
 }
+function AllRuns() {
+  const { tx } = useI18n();
+  const query = useMenuQuery(intervalSteps.runs, useNarrowing());
+  return <QueryView query={query} widgetName={tx(L.allRuns)}>{data => <PlatformDataTable title={tx(L.allRuns)} ariaLabel={tx(L.allRuns)} rows={data.rows} columns={columns(tx)} getRowId={row => row.runId}
+    preferenceKey={`${MENU_ID}.allRuns`} pageSize={20} />}</QueryView>;
+}
+function MadeChart({ chart }: { chart: MadeChartPanel }) {
+  const { tx } = useI18n();
+  const query = useMenuQuery(intervalSteps.parts, { ...useNarrowing(), perDay: chart.kind === 'line' });
+  return <QueryView query={query} widgetName={tx(chart.title)}>{data => <MadeChartFrame chart={chart} rows={data.rows} />}</QueryView>;
+}
 
+const PANELS = panelSlots({ source: { panel: SUBJECTS.panelId, reserved: 'held-source' }, keep: { depth: 'held', query: 'held' }, panels: { 'by-subject': { role: true }, 'all-runs': {} } });
+const BODIES = { 'all-runs': { title: L.allRuns, placement: 'below' as const, render: () => <AllRuns /> } };
+const CHARTS = { body: (chart: MadeChartPanel) => <MadeChart chart={chart} /> };
 const NO_PARAMS = {};
 const OPTIONS = { items: [ORDER] };
 
@@ -144,7 +163,7 @@ function IntervalStepsScreen() {
   const options = usePageConditionOptionsLoader(intervalSteps.options, NO_PARAMS);
   const trust = useMenuQuery(intervalSteps.byDay, useNarrowing());
   return <PlatformPage layout="fill" pageConditionOptions={{ ...options, inputsKey: MENU_ID }} dataTrustSummary={<DataTrustIndicator query={trust} summary />}>
-    <DrillLayout><DeclaredWorkspace persistKey={MENU_ID} label={L.menu} primary="by-subject" options={OPTIONS} explain
+    <DrillLayout fill><DeclaredWorkspace persistKey={MENU_ID} label={L.menu} primary="by-subject" options={OPTIONS} explain panels={PANELS} bodies={BODIES} add charts={CHARTS}
       roles={{
         'by-subject': { title: L.bySubject, render: ({ order }) => <BySubject order={order} />, selectionSourceId: SUBJECTS.panelId },
         'by-day': { title: L.byDay, render: () => <ByDay />, selectionSourceId: DAYS.panelId },
@@ -153,7 +172,7 @@ function IntervalStepsScreen() {
       }}
       layout={{ kind: 'branch', dir: 'column', children: [
         [1, { kind: 'branch', dir: 'row', children: [[1, { kind: 'tabs', roles: ['by-subject'] }], [1, { kind: 'tabs', roles: ['by-day'] }]] }],
-        [1, { kind: 'branch', dir: 'row', children: [[1, { kind: 'tabs', roles: ['per-unit'] }], [1, { kind: 'tabs', roles: ['runs'] }]] }],
+        [1, { kind: 'branch', dir: 'row', children: [[1, { kind: 'tabs', roles: ['per-unit'] }], [1, { kind: 'tabs', roles: ['runs', '*'] }]] }],
       ] }} /></DrillLayout>
   </PlatformPage>;
 }
