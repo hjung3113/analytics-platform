@@ -9,7 +9,7 @@ import { toMs, unknownLabel, warnMissingChartUnit } from './analysisChartShared'
 import { useCategoryVisibility } from './projectCategoryVisibility';
 import { itemTooltipDetail } from './chartText';
 import { ChartUnitLine } from './ChartUnitLine';
-import { bareUnit, frameUnitPlaces, seriesUnits, unitLineText, unitTexts, valueWithUnit, withUnit } from './chartUnit';
+import { bareLabel, bareUnit, frameUnitPlaces, seriesUnits, unitLineText, unitTexts, valueWithUnit, withUnit } from './chartUnit';
 import { isNotApplicable } from './chartApplicability';
 import { itemAt, lastAt } from '../itemAt';
 import { BrushIcon, ChartNoAxesColumn, Eye, GitCompare, MessageSquarePlus, RotateCcw, ZoomIn, ZoomOut, ArrowLeft, ArrowRight } from 'lucide-react';
@@ -881,7 +881,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   }, [series, compareSeries]);
   const columnName = (s: ChartSeries) => {
     if (percent) return withUnit(s.name, SHARE_UNIT);
-    return withUnit(explicitStack ? m('chartRawSeriesHeader', { name: s.name }) : s.name, unitOf(s));
+    return withUnit(explicitStack ? m('chartRawSeriesHeader', { name: bareLabel(s.name, unitOf(s)) }) : s.name, unitOf(s));
   };
   // One row per distinct x across the visible series (#297): Compare series carry different dates, so the
   // old array-index join put one series' values under another's dates. Rows run in x order (time: ascending

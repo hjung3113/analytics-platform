@@ -412,7 +412,8 @@ it.each<ChartSpec>([
   const region = screen.getByRole('region', { name: 'Sized' });
   const summary = document.getElementById(region.getAttribute('aria-describedby')!.split(' ')[0]!);
   const head = container.querySelector('[data-analysis-chart-head]');
-  expect(region).toHaveAccessibleDescription(expect.stringContaining('ea'));
+  // The axis of a box plot says its unit, so its summary does not (#4605).
+  expect(region).toHaveAccessibleDescription(expect.stringContaining(spec.kind === 'boxPlot' ? '1개 그룹' : 'ea'));
   expect(head).toContainElement(summary);
   const legend = spec.kind === 'heatmap' ? head?.querySelector<HTMLDivElement>('header + div') : screen.getByRole('list', { name: '범례' });
   expect(head).toContainElement(legend ?? null);

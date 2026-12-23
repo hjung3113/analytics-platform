@@ -46,6 +46,9 @@ export async function arrive() {
   await frames();
 }
 
+/** A wider font replaces the one the chart was drawn in: the engine has the narrow widths by then, and the chart measures again. */
+export async function widen(ratio: number) { letters.painted = 7 * ratio; await arrive(); }
+
 export function installUnitCharts() {
   beforeEach(() => {
     paintAt(1); observers.clear();
@@ -62,7 +65,7 @@ export function installUnitCharts() {
   afterEach(() => { cleanup(); localStorage.clear(); setChartTextMeasurer(undefined); Reflect.deleteProperty(document, 'fonts'); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 }
 
-export type Box = { text: string; x: number; y: number; width: number; height: number };
+export type Box = { text: string; x: number; y: number; width: number; height: number; /** It is the name of an axis. */ axisName: boolean };
 export const engines = () => [...document.querySelectorAll<HTMLElement>('div')].flatMap(element => getInstanceByDom(element) ?? []);
 /** The texts on the canvas, as wide as the engine's font paints them now. The engine itself keeps the widths of the font it had before. */
 export const painted = (charts: ECharts[] = engines()): Box[] => charts.flatMap(chart => chart.getZr().storage.getDisplayList(true).flatMap(mark => {
@@ -73,7 +76,7 @@ export const painted = (charts: ECharts[] = engines()): Box[] => charts.flatMap(
   rect.x = (style.x ?? 0) - (style.textAlign === 'right' ? rect.width : style.textAlign === 'center' ? rect.width / 2 : 0);
   const transform = mark.getComputedTransform();
   if (transform) rect.applyTransform(transform);
-  return [{ text: style.text, x: rect.x, y: rect.y, width: rect.width, height: rect.height }];
+  return [{ text: style.text, x: rect.x, y: rect.y, width: rect.width, height: rect.height, axisName: (mark.parent as { anid?: string } | null)?.anid === 'name' }];
 }));
 /** The words beside the canvas that a reader sees, and no reading (caption for a screen reader, summary, table). */
 export const beside = () => {

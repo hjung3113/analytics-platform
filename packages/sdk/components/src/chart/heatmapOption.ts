@@ -18,13 +18,10 @@ import { createTextWidths, getChartFontGeneration, type ChartTextFont, type Text
 import { drawnTickLabels, shortestLabelPitch, timeLabelsFit } from './chartTimeLabels';
 import { itemAt } from '../itemAt';
 import { heatmapRampScale, type HeatmapRampScale } from './heatmapScale';
-import { chartColorContrast, heatmapMissingOutlines, heatmapOutlineColors, heatmapSelectionOutlines, heatmapStatusLabelSize, heatmapStatusOutlines, statusColorToken, statusGlyph, statusMarker, statusRing, statusText, type ChartStatus } from './chartStatus';
+import { chartColorContrast, heatmapMissingOutlines, heatmapOutlineColors, heatmapSelectionOutlines, heatmapStatusLabelSize, heatmapStatusOutlines, statusColorToken, statusMarker, statusRing, statusText, type ChartStatus } from './chartStatus';
 import { kindItemTooltip } from './kindItemTooltip';
 import { HEATMAP_CATEGORY_TOKENS, UNKNOWN_HEATMAP_CATEGORY_TOKENS } from './heatmapCategories';
 import { referenceMarkOptions, type ChartReferenceOptions } from './referenceMarks';
-
-/** The value above its mark, beside it, or marks alone. */
-type ValueForm = 'above' | 'beside' | 'none';
 
 const HEATMAP_TEXT_CONTRAST = 4.5;
 /** Between the axis labels and the canvas edge, in px. */
@@ -235,19 +232,20 @@ export function buildHeatmapOption({ spec, columnTimes = heatmapColumnTimes(spec
       const ring = statusRing(Math.min(cell.width, cell.height));
       return CHART_MARKS.heatmapLabelPadding + (statusPaint ? ring.border + (statusPaint.backing ? ring.backing : 0) : 0);
     };
-    /** Each different value the plot draws, with its mark and the ring that narrows its cell. */
-    const drawnValues = new Map<string, { text: string; mark: ChartStatus | undefined; statusPaint: StatusPaint | undefined }>();
-    let decided: { size: readonly [number, number]; generation: number; form: ValueForm } | undefined;
-    /** The first form in which every cell holds its value and its mark, so the values of a grid are all there or none is. */
-    const valueForm = (size: readonly [number, number]): ValueForm => {
+    /** Each different value the plot draws. */
+    const drawnValues = new Set<string>();
+    let decided: { size: readonly [number, number]; generation: number; writes: boolean } | undefined;
+    /**
+     * Whether the grid writes its values: all do, or none, so that a missing one never reads as a cell without data. A cell without a mark
+     * decides, for its neighbours cannot tell why a mark elsewhere would take their numbers.
+     */
+    const gridWrites = (size: readonly [number, number]): boolean => {
       const generation = getChartFontGeneration();
       if (decided?.size !== size || decided.generation !== generation) {
         const cell = { width: size[0], height: size[1] };
-        const values = Array.from(drawnValues.values(), value => ({ ...value, padding: labelPadding(cell, value.statusPaint) }));
-        const fits = (inline: boolean) => cellValuesFit(values.map(({ text, mark, padding }) => ({ ...labelBox(text, mark, inline), padding })), cell);
-        decided = { size, generation, form: fits(false) ? 'above' : fits(true) ? 'beside' : 'none' };
+        decided = { size, generation, writes: cellValuesFit(Array.from(drawnValues, text => ({ ...labelBox(text, undefined), padding: labelPadding(cell, undefined) })), cell) };
       }
-      return decided.form;
+      return decided.writes;
     };
     const textByFill = new Map<string, { color: string; backgroundColor?: string }>();
     const categoryText = new Map<ThemeColorToken, { color: string; backgroundColor?: string }>();
@@ -294,23 +292,21 @@ export function buildHeatmapOption({ spec, columnTimes = heatmapColumnTimes(spec
       const marker = markerStatus && statusMarker(markerStatus, { fontSize: labelFontSize, color: tone(statusColorToken(markerStatus)), surface });
       const label = valueText(cell.value);
       const combined = marker ? `${label}\n{statusGap| }\n${marker.formatter}` : label;
-      if (cell.value !== null && x >= 0 && y >= 0) {
-        const drawn = JSON.stringify([label, !!statusPaint, !!statusPaint?.backing, markerStatus && statusGlyph(markerStatus)]);
-        if (!drawnValues.has(drawn)) drawnValues.set(drawn, { text: label, mark: markerStatus, statusPaint });
-      }
+      if (cell.value !== null && x >= 0 && y >= 0) drawnValues.add(label);
       const formatter = () => {
         const next = (heatmapGrid && heatmapSizeByGrid.get(heatmapGrid)) ?? size;
         // SSR and engine substitutes can provide their own symbol size without the visual stage.
         if (!next[0] && !next[1] && !(heatmapGrid && heatmapSizeByGrid.has(heatmapGrid))) return combined;
         const box = { width: next[0], height: next[1] };
-        const fits = (text: string | undefined, glyph: ChartStatus | undefined) => cellValuesFit([{ ...labelBox(text, glyph), padding: labelPadding(box, statusPaint) }], box);
+        const fits = (text: string | undefined, glyph: ChartStatus | undefined, inline = false) => cellValuesFit([{ ...labelBox(text, glyph, inline), padding: labelPadding(box, statusPaint) }], box);
         const markAlone = () => marker && fits(undefined, markerStatus) ? marker.formatter : '';
         if (cell.value !== null) {
-          const form = valueForm(next);
-          if (form === 'none') return markAlone();
-          return marker && form === 'beside' ? `${label}{markGap| }${marker.formatter}` : combined;
+          if (!gridWrites(next)) return markAlone();
+          // The grid has answered for a cell without a mark. One with a mark has less room, and gives way by itself.
+          if (!status) return combined;
+          if (marker && !fits(label, markerStatus) && fits(label, markerStatus, true)) return `${label}{markGap| }${marker.formatter}`;
         }
-        // The word for a missing reading is no value, so it stands for its own cell alone.
+        // The word for a missing reading is no value, so it comes here at once: it stands for its own cell alone.
         return fits(label, markerStatus) ? combined : markAlone() || (fits(label, undefined) ? label : '');
       };
       return {

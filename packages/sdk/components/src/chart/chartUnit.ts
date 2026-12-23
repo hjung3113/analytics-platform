@@ -3,10 +3,10 @@ import { formatText, type Lang } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { ROW_LABEL_MIN, rowLabelGutter } from './analysisChartGeometry';
 import { MIN_LABEL_TEXT } from './chartRowGroups';
-import { CANVAS_INSET, leastName, TICK_CLEARANCE, type FitTitle } from './chartTextFit';
-import { bareUnit, leastUnitWidth, ownUnit, unitWidth, withUnit } from './chartUnitText';
+import { CANVAS_INSET, TICK_CLEARANCE, type FitTitle } from './chartTextFit';
+import { bareLabel, bareUnit, leastUnitWidth, ownUnit, unitWidth, withUnit } from './chartUnitText';
 
-export { bareUnit, columnHeader, ownUnit, valueWithUnit, withUnit, type UnitColumn } from './chartUnitText';
+export { bareLabel, bareUnit, columnHeader, ownUnit, valueWithUnit, withUnit, type UnitColumn } from './chartUnitText';
 
 /**
  * Where a chart picture says its unit, and what it says (chart contract §16 (15)). A picture says each unit once: on the value axis as its name,
@@ -19,27 +19,29 @@ export { bareUnit, columnHeader, ownUnit, valueWithUnit, withUnit, type UnitColu
 export type UnitAxis = {
   unit: string;
   /**
-   * Px the name has at its axis whatever the chart's size, data window and names are, so the name never moves while the panel, the zoom or the
-   * legend changes. 0 = the picture has no such axis.
+   * Px the unit has at its axis whatever the chart's size, data window and names are, so it never moves while the panel, the zoom or the legend
+   * changes. Beside a label it is what `LEAST_LABEL` leaves. 0 = the picture has no such axis.
    */
   room: number;
-  /** What the axis measures, said together with the unit. It stays on the axis when the unit does not. */
+  /** What the axis measures, said together with the unit. It stays on the axis when the unit does not, and has no say in the unit's place. */
   label?: string;
   /** The second value axis. Its unit is said to be the right one when it leaves the axis. */
   right?: boolean;
-  /** The name stands in the middle below its axis, where the label may lose letters. Its shortest form and the unit must have `room`. */
-  centred?: boolean;
 };
 /** `onAxis`: the axis says the unit; otherwise the unit line does, where there is a unit. */
 export type UnitPlace = UnitAxis & { onAxis: boolean };
 export function placeUnits(axes: readonly UnitAxis[]): UnitPlace[] {
   return axes.map(axis => {
-    const { room, label, centred } = axis;
+    const { room, label } = axis;
     const unit = bareUnit(axis.unit);
-    const least = label ? withUnit(centred ? leastName(label) : label, unit) : unit;
-    return { ...axis, unit, onAxis: !!unit && room > 0 && unitWidth(least) <= room };
+    return { ...axis, unit, ...(label !== undefined && { label: bareLabel(label, unit) }), onAxis: !!unit && room > 0 && unitWidth(unit) <= room };
   });
 }
+/**
+ * Px that a label keeps beside its unit: three of the broadest letters with an ellipsis, a space and the brackets. A constant and not the label
+ * itself, which a menu may translate or shorten while the chart is up. The drawn label gives way to the unit (`fitTitle`).
+ */
+export const LEAST_LABEL = unitWidth('WWW… ()');
 
 /** One unit on the unit line. `word` says that it is a unit, and which; `name` says of what, and `joint` stands between the two. */
 export type UnitPart = { word?: string; name?: string; joint?: string; unit: string };
@@ -83,15 +85,20 @@ export function seriesUnits<S extends { name: string; unit?: string; axis?: stri
 
 /** A name on a value axis, and what of it may be cut; nothing where the axis says nothing. */
 export const axisName = (name: string, title: FitTitle = { name: '', unit: name }) => name ? { name, fitTitle: title } : { name };
+/** The name of an axis with a label. `named` is what `placeUnits` left there: the label with its unit or without it. */
+export function labelledAxisName(label: string, unit: string | undefined, named: string) {
+  const name = bareLabel(label, unit);
+  return axisName(named, { name, unit: named === name ? '' : bareUnit(unit) });
+}
 
 /** The width of the smallest panel. */
 const LEAST_CANVAS = 220;
 /** The name in the middle below a numeric axis of a kind that has two. It has nearly the whole width, because it slides along its axis. */
-const CENTRED_UNIT_ROOM = LEAST_CANVAS - 2 * CANVAS_INSET;
-export const centredUnitAxis = (label: string, unit: string | undefined): UnitAxis => ({ unit: bareUnit(unit), label, room: CENTRED_UNIT_ROOM, centred: true });
+const CENTRED_UNIT_ROOM = LEAST_CANVAS - 2 * CANVAS_INSET - LEAST_LABEL;
+export const centredUnitAxis = (label: string, unit: string | undefined): UnitAxis => ({ unit: bareUnit(unit), label, room: CENTRED_UNIT_ROOM });
 /** The options of that name. `named` is what `placeUnits` left on the axis: with the unit or without it. */
 export const centredAxisName = (label: string, unit: string | undefined, named = withUnit(label, unit)) => ({
-  nameLocation: 'middle' as const, nameGap: 32, ...axisName(named, { name: label, unit: named === label ? '' : bareUnit(unit) }),
+  nameLocation: 'middle' as const, nameGap: 32, ...labelledAxisName(label, unit, named),
 });
 
 /** From the canvas edge to the axis line of a vertical chart, left and right: the room of the names above them. */
