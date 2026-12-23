@@ -10,6 +10,8 @@
 // jsdom. A file that needs a process of its own is named `*.isolated.{test,spec}.?(c|m)[jt]s?(x)` and runs in a third
 // project, `jsdom-isolated`. `vm-project-setup.mjs` is the first setup file of the `jsdom` project.
 
+import { readdirSync, realpathSync } from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const NODE_PROJECT_SETUP = fileURLToPath(new URL('./node-project-setup.mjs', import.meta.url));
@@ -33,12 +35,62 @@ const ISOLATED_TEST_PATTERN = `**/*.isolated${TEST_FILE_SUFFIX}`;
 const NON_NODE_TEST_PATTERN = `**/(?!*.node${TEST_FILE_SUFFIX}(?![^/]))*${TEST_FILE_SUFFIX}`;
 const NON_ISOLATED_TEST_PATTERN = `**/(?!*.isolated${TEST_FILE_SUFFIX}(?![^/]))*${TEST_FILE_SUFFIX}`;
 
+const TEST_NAMED = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
+// The directories of DEFAULT_EXCLUDE.
+const UNSEARCHED = new Set(['node_modules', '.git']);
+
+/** Throws on the first directory under `root` that is named like a test file. Follows links; searches each real directory once. */
+function rejectTestNamedDirectories(root) {
+  const seen = new Set();
+  const visit = (directory) => {
+    let real;
+    let entries;
+    try {
+      real = realpathSync(directory);
+      entries = readdirSync(real, { withFileTypes: true });
+    } catch (error) {
+      // A link to a file, a broken or circular link, or a directory removed meanwhile: nothing to search.
+      if (['ENOTDIR', 'ENOENT', 'ELOOP'].includes(error.code)) return;
+      throw error;
+    }
+    // Before the `seen` check: a link can have such a name when its target has another one.
+    if (directory !== root && TEST_NAMED.test(directory)) {
+      throw new Error(
+        `A directory named like a test file can hide tests that belong to another Vitest project. Rename it:\n  ${directory}\n`,
+      );
+    }
+    if (seen.has(real)) return;
+    seen.add(real);
+    for (const entry of entries) {
+      if (UNSEARCHED.has(entry.name) || !(entry.isDirectory() || entry.isSymbolicLink())) continue;
+      visit(path.join(directory, entry.name));
+    }
+  };
+  visit(root);
+}
+
+/** A plugin for every project of one split, so that any `--project` runs the check; each search root is searched once. */
+function testNamedDirectoryCheck() {
+  const checked = new Set();
+  return {
+    name: 'ap:test-named-directories',
+    configureVitest({ project }) {
+      const root = path.resolve(project.config.dir ?? project.config.root);
+      if (checked.has(root)) return;
+      checked.add(root);
+      rejectTestNamedDirectories(root);
+    },
+  };
+}
+
 /**
  * Split a package's Vitest suite into a `node` project for DOM-free tests and a `jsdom` project for everything else.
  * Both projects share the same `include` unchanged, use a base exclude of the pinned Vitest default
- * (`configDefaults.exclude`) plus the package's `exclude`, and assign files strictly by the `.node.` suffix
- * (a directory named like a test file is not supported, because exclusions also apply to directories:
- * `.github/scripts/check-test-location.mjs` fails when one exists).
+ * (`configDefaults.exclude`) plus the package's `exclude`, and assign files strictly by the `.node.` suffix.
+ *
+ * Exclusions also apply to directories, so a directory named like a test file (`x.test.ts/`) can hide tests that belong
+ * to another project. Vitest therefore fails at startup when one exists anywhere under the search root, outside
+ * `node_modules` and `.git`. One made while watching is caught at the next start.
  *
  * @param {object} options
  * @param {boolean} [options.nodeIsolate=true] Whether the `node` project isolates each file (`false` shares a worker).
@@ -62,8 +114,10 @@ export function splitNodeAndJsdomProjects({
 }) {
   const baseExclude = [...DEFAULT_EXCLUDE, ...exclude];
   const sharedInclude = include ? { include } : {};
+  const plugins = [testNamedDirectoryCheck()];
   const jsdomProject = (name, options, ...assigned) => ({
     extends: true,
+    plugins,
     ...(jsdomAlias ? { resolve: { alias: jsdomAlias } } : {}),
     test: {
       ...jsdom,
@@ -77,6 +131,7 @@ export function splitNodeAndJsdomProjects({
   return [
     {
       extends: true,
+      plugins,
       test: {
         ...node,
         name: 'node',

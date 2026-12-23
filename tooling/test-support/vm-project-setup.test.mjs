@@ -3,7 +3,8 @@
 // 1. every test file lands in exactly one of the three projects, and nothing changes without the switch;
 // 2. the globals of the `vmForks` project are compared with plain Node and with the isolated jsdom project;
 // 3. the process guard names the file that leaves the shared process changed, also when no hook of that file runs, and
-//    puts the process back before the next file.
+//    puts the process back before the next file;
+// 4. a directory named like a test file stops Vitest at startup, with and without the switch.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -46,10 +47,10 @@ export default { test: { ${inOrder ? 'sequence: { sequencer }, ' : ''}projects: 
   }
 }
 
-function vitest(dir, args) {
+function vitest(dir, args, cwd = dir) {
   // One worker: the files of a project share one process, one after the other.
   const env = { ...process.env, VITEST_MAX_WORKERS: '1' };
-  const child = spawnSync(process.execPath, [path.join(dir, 'node_modules/vitest/vitest.mjs'), ...args, '--no-cache'], { cwd: dir, env, encoding: 'utf8' });
+  const child = spawnSync(process.execPath, [path.join(dir, 'node_modules/vitest/vitest.mjs'), ...args, '--no-cache'], { cwd, env, encoding: 'utf8' });
   return { status: child.status, stdout: child.stdout, output: `${child.stdout}\n${child.stderr}` };
 }
 
@@ -105,9 +106,69 @@ test('every test file lands in exactly one project, chosen by its name', () => {
 test('without the switch the jsdom project gets no pool, setup file or alias', () => {
   const [, jsdom, ...rest] = splitNodeAndJsdomProjects({ jsdom: { setupFiles: ['./setup.ts'] } });
   assert.deepEqual(rest, []);
-  assert.deepEqual(Object.keys(jsdom), ['extends', 'test']);
+  assert.deepEqual(Object.keys(jsdom), ['extends', 'plugins', 'test']);
   assert.deepEqual(jsdom.test.setupFiles, ['./setup.ts']);
   assert.equal('pool' in jsdom.test, false);
+});
+
+// The package is `pkg/` in the fixture, so that a run can start next to it.
+const PKG_CONFIG = { 'pkg/vitest.config.mjs': `export { default } from '../vitest.config.mjs';\n` };
+
+for (const { project, directory, child } of [
+  { project: 'jsdom', directory: '.hidden/x.isolated.test.ts', child: 'a.test.mjs' },
+  { project: 'jsdom-isolated', directory: 'x.test.ts', child: 'a.isolated.test.mjs' },
+]) {
+  test(`${directory}/ stops a run of the ${project} test in it, started from another folder`, () => {
+    const files = { ...PKG_CONFIG, 'sibling/a.txt': '', [`pkg/${directory}/${child}`]: PASSING };
+    withFixture({ files }, (dir) => {
+      // `--passWithNoTests`: without the check this run finds no test and passes.
+      const args = ['run', '--root', '../pkg', '--project', project, '--passWithNoTests', `${directory}/${child}`];
+      const result = vitest(dir, args, path.join(dir, 'sibling'));
+      assert.notEqual(result.status, 0, result.output);
+      assert.ok(result.output.includes(`${path.join(dir, 'pkg', directory)}\n`), result.output);
+    });
+  });
+}
+
+test('a linked directory named like a test file stops only a run through the splitter', () => {
+  const files = { 'unsplit.config.mjs': 'export default {};\n', 'target/a.test.mjs': PASSING };
+  withFixture({ files, options: {} }, (dir) => {
+    symlinkSync(path.join(dir, 'target'), path.join(dir, 'x.node.spec.ctsx'), 'dir');
+    const split = vitest(dir, ['list', '--filesOnly']);
+    assert.notEqual(split.status, 0, split.output);
+    assert.ok(split.output.includes(`${path.join(dir, 'x.node.spec.ctsx')}\n`), split.output);
+
+    const unsplit = vitest(dir, ['list', '--filesOnly', '--config', 'unsplit.config.mjs']);
+    assert.equal(unsplit.status, 0, unsplit.output);
+    assert.ok(unsplit.stdout.split('\n').includes('x.node.spec.ctsx/a.test.mjs'), unsplit.output);
+
+    // Tools that only read the config (Knip, ESLint, editors) do not start the check.
+    const load = spawnSync(process.execPath, ['--input-type=module', '-e', `await import('./vitest.config.mjs')`], { cwd: dir, encoding: 'utf8' });
+    assert.equal(load.status, 0, load.stderr);
+  });
+});
+
+test('only a directory that Vitest searches counts, and one made later stops the next start', () => {
+  const files = {
+    ...PKG_CONFIG,
+    'pkg/sub.js/a.test.mjs': PASSING,
+    'pkg/sub.js/b.node.test.mjs': PASSING,
+    'pkg/.git/x.test.ts/a.test.mjs': PASSING,
+    'pkg/node_modules/x.test.ts/a.test.mjs': PASSING,
+    'sibling/x.test.ts/a.test.mjs': PASSING,
+  };
+  withFixture({ files }, (dir) => {
+    const pkg = path.join(dir, 'pkg');
+    const list = () => vitest(dir, ['list', '--filesOnly'], pkg);
+    const clean = list();
+    assert.equal(clean.status, 0, clean.output);
+    assert.deepEqual(clean.stdout.trim().split('\n').sort(), ['[jsdom] sub.js/a.test.mjs', '[node] sub.js/b.node.test.mjs']);
+
+    mkdirSync(path.join(pkg, 'late.test.ts'));
+    const next = list();
+    assert.notEqual(next.status, 0, next.output);
+    assert.ok(next.output.includes(`${path.join(pkg, 'late.test.ts')}\n`), next.output);
+  });
 });
 
 // `value === undefined` is not a global: Vitest's jsdom environment defines some names without a value.

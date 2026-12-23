@@ -13,8 +13,16 @@ export interface JsdomAlias {
   replacement: string;
 }
 
+/** The part of a Vitest plugin that the splitter uses. */
+export interface TestNamedDirectoryCheck {
+  name: string;
+  configureVitest(context: { project: { config: { dir?: string; root: string } } }): void;
+}
+
 export interface SplitNodeAndJsdomProjectConfig {
   extends: true;
+  /** Fails Vitest at startup when a directory under the search root is named like a test file. */
+  plugins: TestNamedDirectoryCheck[];
   resolve?: { alias: JsdomAlias[] };
   test: SplitNodeAndJsdomProjectTestConfig;
 }
@@ -24,7 +32,7 @@ export interface SplitNodeAndJsdomProjectsOptions {
   nodeIsolate?: boolean;
   /** Setup files for the `node` project, run after `tooling/test-support/node-project-setup.mjs`. Defaults to `[]` so jsdom setup is not loaded. */
   nodeSetupFiles?: string[];
-  /** Optional shared `include` globs applied unchanged to both projects; files are assigned by the `.node.` suffix (a directory named like a test file is not partitioned). */
+  /** Optional shared `include` globs applied unchanged to both projects; files are assigned by the `.node.` suffix. */
   include?: string[];
   /** Optional extra `exclude` globs appended after the pinned Vitest `configDefaults.exclude` for both projects. */
   exclude?: string[];
