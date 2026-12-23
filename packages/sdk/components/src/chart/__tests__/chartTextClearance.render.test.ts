@@ -484,6 +484,31 @@ describe('every text clears every other text on its canvas', () => {
       } finally { chart.dispose(); }
     }
   });
+  it.each([[99, 'L'], [99, 'Limit'], [98, 'L'], [98, 'Limit']] as const)('writes a value in its bar beside a line at %d that only stands past it: %s', (value, label) => {
+    const option = themed(frame([[100]], { ...plain, ...pick, ...marks(line(value, 'x', label)) })(340));
+    const { found, after } = worse(option, [340, 170]);
+    const boxes = after.flatMap(({ owner }) => owner?.role === 'V' ? [owner.box] : []);
+    expect(boxes).toHaveLength(1);
+    const chart = engineFor(340, 170);
+    try {
+      chart.setOption(rooted(option));
+      const [{ x = NaN } = {}] = lineStarts(chart);
+      expect(itemAt(boxes, 0).x + itemAt(boxes, 0).width).toBeLessThan(x);
+    } finally { chart.dispose(); }
+    expect(found).toEqual([]);
+  });
+  it.each(['L', 'Limit'])('never writes a value across a line: %s', label => {
+    expect(worse(themed(frame([[100]], { ...plain, ...pick, ...marks(line(96, 'x', label)) })(340)), [340, 170]).found).toEqual([]);
+  });
+  it('shortens no caption to nothing: without room for a letter it stays as the engine drew it', () => {
+    const captions = (option: EChartsCoreOption, size: readonly [number, number]) => ownersOf(option, size).filter(({ role }) => role === 'B' || role === 'R');
+    const bands = frame([[100]], { ...plain, ...marks(band(98, 100, 'x', 'Z'), band(91, 93, 'x', 'Guard')) })(340);
+    const atLine = frame([[100]], { ...plain, ...marks(line(50, 'x', 'Limit')) })(340);
+    for (const [option, size, texts] of [[bands, [340, 170], ['Z', 'Guard']], [atLine, [340, 90], ['Limit']]] as const) {
+      expect(captions(option, size)).toEqual(captions(unplaced(option), size));
+      expect(captions(option, size).map(({ text }) => text)).toEqual(texts);
+    }
+  });
   it('lists each exception once, with its chart and reason', () => {
     expect(EXCEPTIONS.filter(([chart]) => !cases.some(([name]) => name === chart))).toEqual([]);
     expect(new Set(EXCEPTIONS.map(([chart, pair]) => `${chart} ${pair}`)).size).toBe(EXCEPTIONS.length);

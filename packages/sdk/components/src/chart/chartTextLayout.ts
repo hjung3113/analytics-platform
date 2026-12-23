@@ -238,34 +238,9 @@ const joined = (a: Rect | undefined, b: Rect): Rect => {
   const [x, y] = [Math.min(a.x, b.x), Math.min(a.y, b.y)];
   return { x, y, width: Math.max(a.x + a.width, b.x + b.width) - x, height: Math.max(a.y + a.height, b.y + b.height) - y };
 };
-const middle = ({ x, y, width, height }: Rect) => ({ x: x + width / 2, y: y + height / 2 });
 const inked = (paint: unknown) => !!paint && paint !== 'none' && paint !== 'transparent';
 
 const isSymbol = ({ shape }: Element) => shape?.symbolType !== undefined;
-
-/** The point a text hangs on: the end of its line, the side of its mark that it stands at, the middle of a symbol, or its own middle. */
-function anchorOf(text: Element, box: Rect): { x: number; y: number } {
-  const host = text.__hostTarget;
-  if (!host) return middle(box);
-  const line = host.childOfName?.('line')?.shape;
-  if (line) {
-    const { x1 = 0, x2 = 0, y1 = 0, y2 = 0 } = line;
-    const { x, y } = middle(box);
-    return Math.hypot(x - x1, y - y1) < Math.hypot(x - x2, y - y2) ? { x: x1, y: y1 } : { x: x2, y: y2 };
-  }
-  const rect = host.getBoundingRect().clone();
-  if (host.transform) rect.applyTransform(host.transform);
-  const point = middle(rect);
-  if (isSymbol(host)) return point;
-  const position = host.textConfig?.position;
-  // A pair of numbers is how the label of the selected range names the middle of the upper side.
-  const side = typeof position === 'string' ? position.toLowerCase() : 'top';
-  if (side.includes('left')) point.x = rect.x;
-  if (side.includes('right')) point.x = rect.x + rect.width;
-  if (side.includes('top')) point.y = rect.y;
-  if (side.includes('bottom')) point.y = rect.y + rect.height;
-  return point;
-}
 
 /** The px of a slope that one box may cover. */
 const SLOPE_STEP = 2;
@@ -313,7 +288,7 @@ function strokeBoxes(element: Element): Rect[] {
 }
 
 /** What one owner paints, in boxes: a text with its chip and border, a filled shape, or a stroke. */
-type Paint = { boxes: Rect[]; kind: 'text' | 'fill' | 'line' | 'ring' };
+type Paint = { boxes: Rect[]; kind: 'text' | 'fill' | 'line' };
 /** The layer of the bars and points. */
 const MARK_LAYER = 2;
 /**
@@ -346,7 +321,7 @@ function paintedOwners(ecModel: GlobalModel, api: Api): Map<Element, Paint> {
     } else if (opacity >= 0.5 && layerOf(element) >= MARK_LAYER) {
       const whole = filled || isSymbol(element);
       const boxes = whole ? [drawnBox(element) ?? []].flat() : strokeBoxes(element);
-      if (boxes.length) found.set(element, { boxes, kind: whole ? 'fill' : element.type === 'rect' ? 'ring' : 'line' });
+      if (boxes.length) found.set(element, { boxes, kind: whole ? 'fill' : 'line' });
     }
   }
   return found;
@@ -398,12 +373,13 @@ function referenceHosts(ecModel: GlobalModel, api: Api): Element[] {
 /**
  * Keeps the label of a reference line or band beside the names of the axes. That of a line is shortened to its line, in its place. That of a
  * band that hangs over an edge of the plot moves in from that edge, up to as wide as the plot; where the move is not allowed, it keeps
- * its place and ends at the edge.
+ * its place and ends at the edge. One that would keep no letter stays whole where the engine drew it.
  */
 function containReferences(hosts: readonly Element[], painted: ReadonlyMap<Element, Paint>, moves: Moves, area: Rect) {
   const shorten = (text: Element, room: number) => {
     text.setStyle({ width: undefined });
     if (text.getBoundingRect().width > room) text.setStyle({ width: Math.max(0, room), overflow: 'truncate', ellipsis: '…' });
+    if (!text.getBoundingRect().width) text.setStyle({ width: undefined });
   };
   for (const host of hosts) {
     const text = host.getTextContent();
@@ -423,7 +399,7 @@ function containReferences(hosts: readonly Element[], painted: ReadonlyMap<Eleme
     const placeIn = (from: number, to: number) => {
       shorten(text, to - from);
       const { x, width } = text.getBoundingRect();
-      const shift = intoRoom(anchor + x, anchor + x + width, from, to);
+      const shift = width > to - from ? 0 : intoRoom(anchor + x, anchor + x + width, from, to);
       return { shift, box: { ...drawn, x: anchor + x + shift, width } };
     };
     let place = placeIn(low, high);
@@ -515,7 +491,7 @@ function writeValue({ host, text, fit }: PlacedValue, place: 'inside' | 'outside
 }
 
 /** Keeps the value of each selected segment in its piece, or puts it on the first of its chips that has room past the stack. */
-function placeStackValues(pieces: readonly Element[][], occupied: ValueObstacle[], obstacleOf: (box: Rect, at?: { x: number; y: number }) => ValueObstacle) {
+function placeStackValues(pieces: readonly Element[][], occupied: ValueObstacle[], obstacleOf: (box: Rect) => ValueObstacle) {
   const rows = new Map<string, Element[][]>();
   for (const piece of pieces) {
     const [first] = piece;
@@ -618,13 +594,13 @@ function placeTexts(ecModel: GlobalModel, api: Api) {
     return box && direction ? [{ text, box, direction, limit: vertical ? direction * (direction > 0 ? area.x : area.x + area.width) + box.width : rowEnd(text, box, direction, bars, hosts, area) }] : [];
   }), painted, moves, area);
 
-  const obstacleOf = (box: Rect, at = middle(box)): ValueObstacle => vertical
-    ? { from: -(box.y + box.height), to: -box.y, center: box.x + box.width / 2, thickness: box.width, at: -at.y }
-    : { from: box.x, to: box.x + box.width, center: box.y + box.height / 2, thickness: box.height, at: at.x };
+  const obstacleOf = (box: Rect): ValueObstacle => vertical
+    ? { from: -(box.y + box.height), to: -box.y, center: box.x + box.width / 2, thickness: box.width }
+    : { from: box.x, to: box.x + box.width, center: box.y + box.height / 2, thickness: box.height };
   const occupied: ValueObstacle[] = [];
   // The bars themselves are the business of `placeValues`, which knows whose value is whose.
   for (const [owner, { boxes, kind }] of painted) if (!yields.has(owner) && !hosts.has(owner)) for (const box of boxes) {
-    occupied.push(kind === 'text' ? obstacleOf(box, anchorOf(owner, box)) : { ...obstacleOf(box), ...(kind === 'fill' ? {} : { stroke: kind }) });
+    occupied.push({ ...obstacleOf(box), stroke: kind === 'line' });
   }
 
   if (values.length && font) {

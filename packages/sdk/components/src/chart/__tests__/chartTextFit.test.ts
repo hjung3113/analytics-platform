@@ -242,17 +242,27 @@ describe('placeValues', () => {
     // Bars that run the other way do not meet.
     expect(place([bar(30, 20, {}, 6), bar(-28, 28, {}, 6)])).toEqual(['outside', 'outside']);
   });
+  it('keeps the values of two bars each on the side of its own end, so that a larger plot loses neither', () => {
+    // The value past the end at 100 takes 105–145. In the bar to 108 there is 63–103, clear at this size only: twice as wide they would meet.
+    const pair = (scale: number) => place([bar(100 * scale, 20, { first: 'outside' }, 6), bar(108 * scale, 31, {}, 8)]);
+    expect([pair(1), pair(2)]).toEqual([['outside', undefined], ['outside', undefined]]);
+  });
   it('keeps off a mark in the plot, on whichever side of the end it stands', () => {
-    const mark = (from: number, to: number, at = to): ValueObstacle => ({ from, to, center: 20, thickness: 10, at });
+    const mark = (from: number, to: number): ValueObstacle => ({ from, to, center: 20, thickness: 10 });
     expect(place([bar(20, 20)], [mark(60, 80)])).toEqual([undefined]);
     expect(place([bar(20, 20)], [mark(66, 80)])).toEqual(['outside']);
     expect(place([bar(100, 20)], [mark(60, 70)])).toEqual(['outside']);
     expect(place([bar(20, 20)], [{ ...mark(60, 80), center: 60 }])).toEqual(['outside']);
+    // Between a value and the end of its bar, or past a value that hangs on it: only the boxes count.
+    expect(place([bar(100, 20)], [mark(96, 98)])).toEqual(['inside']);
+    expect(place([bar(100, 20)], [mark(94, 98)])).toEqual(['outside']);
   });
   it('keeps inside the room across the bars', () => {
     expect([place([bar(100, 5), bar(100, 195)]), place([bar(100, 6)])]).toEqual([[undefined, undefined], ['inside']]);
   });
-  it('loses no value when the plot grows, whatever the bars and marks', () => {
+  // A mark moves at a pace of its own, so in a larger plot it can cross the place of a value: a value whose place is clear is written at each
+  // size, and one that the mark then crosses has to go. Between bars alone nothing is lost.
+  it('loses no value when the plot grows, whatever the bars, but one that a mark then crosses', () => {
     // Fixed pseudo-random numbers: the same cases in every run.
     let seed = 4604;
     const next = () => { seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648; return seed / 2_147_483_648; };
@@ -262,17 +272,25 @@ describe('placeValues', () => {
       const widths = values.map(() => 10 + next() * 60);
       const first = next() < 0.5 ? 'inside' : 'outside';
       const mark = { value: next(), width: 10 + next() * 40 };
-      const drawn = (along: number, across: number) => placeValues(
+      const drawn = (along: number, across: number, marked: boolean) => placeValues(
         values.map((value, i) => bar(value * along, (i + 0.5) * across / count, { along: widths[i] ?? 0, first }, across / count * 0.6)),
-        [{ from: mark.value * along + 5, to: mark.value * along + 5 + mark.width, center: 11, thickness: 12, at: mark.value * along }],
+        marked ? [{ from: mark.value * along + 5, to: mark.value * along + 5 + mark.width, center: 11, thickness: 12 }] : [],
         { along: [-0.6 * along, along], across: [0, across] },
       );
-      let [wide, high] = [drawn(80, 160), drawn(200, 40)];
-      for (let step = 1; step < 40; step += 1) {
-        const [wider, higher] = [drawn(80 + step * 12, 160), drawn(200, 40 + step * 6)];
-        expect(wide.filter((was, i) => was && !wider[i]), `round ${round}, wider ${step}`).toEqual([]);
-        expect(high.filter((was, i) => was && !higher[i]), `round ${round}, higher ${step}`).toEqual([]);
-        [wide, high] = [wider, higher];
+      /** Whether the mark meets the row of a value and what its two places span. */
+      const crossed = (i: number, along: number, across: number) => {
+        const [end, reach, from] = [(values[i] ?? 0) * along, 5 + (widths[i] ?? 0), mark.value * along + 5];
+        return Math.abs((i + 0.5) * across / count - 11) < 12 && from < end + reach && from + mark.width > end - reach;
+      };
+      for (const marked of [false, true]) {
+        let [wide, high] = [drawn(80, 160, marked), drawn(200, 40, marked)];
+        for (let step = 1; step < 40; step += 1) {
+          const [along, across] = [80 + step * 12, 40 + step * 6];
+          const [wider, higher] = [drawn(along, 160, marked), drawn(200, across, marked)];
+          expect(wide.filter((was, i) => was && !wider[i] && !(marked && crossed(i, along, 160))), `round ${round}, wider ${step}, marked ${marked}`).toEqual([]);
+          expect(high.filter((was, i) => was && !higher[i] && !(marked && crossed(i, 200, across))), `round ${round}, higher ${step}, marked ${marked}`).toEqual([]);
+          [wide, high] = [wider, higher];
+        }
       }
     }
   });

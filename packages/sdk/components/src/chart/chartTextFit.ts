@@ -296,27 +296,26 @@ export type ValueBar = {
   /** The size of the value along and across the bar. `ink`: the part of `across` that must lie on the bar. `first`: the place to try first. `bleed`: px of a selection ring past the end. */
   text?: { along: number; across: number; ink: number; first: 'inside' | 'outside'; outside: boolean; bleed: number };
 };
-/** What is drawn: its place, and `at`, the place along the value axis that it hangs on and moves with when the plot grows. */
+/** The place of what is drawn. */
 export type ValueObstacle = {
-  from: number; to: number; center: number; thickness: number; at: number;
-  /** A stroke, which may touch the free part of a line of text; a `ring` is an outline. */
-  stroke?: 'line' | 'ring';
+  from: number; to: number; center: number; thickness: number;
+  /** A stroke, which may touch the free part of a line of text. */
+  stroke?: boolean;
   /** Of a text: the part of `thickness` that holds its letters. */
   ink?: number;
 };
 export type ValuePlace = 'inside' | 'outside' | undefined;
 
 const meetAcross = (a: { center: number; thickness: number }, b: { center: number; thickness: number }) => Math.abs(a.center - b.center) < (a.thickness + b.thickness) / 2 - SLACK;
-/**
- * The one answer to whether a text stands clear of what is drawn. Of two that hang on different places, each has to stay on its own side: as
- * the plot grows these move apart, so a text that is clear stays clear. Two that hang on one place move together, and either side will do.
- */
-export const clears = (text: ValueObstacle, drawn: readonly ValueObstacle[]) => drawn.every(other => {
-  if (!meetAcross(other.stroke && text.ink !== undefined ? { center: text.center, thickness: text.ink } : text, other)) return true;
-  const [below, above] = [text.to <= other.from + SLACK, text.from >= other.to - SLACK];
-  if (Math.abs(other.at - text.at) <= SLACK) return below || above;
-  return other.at > text.at ? below : above;
-});
+const [below, above] = [(a: ValueObstacle, b: ValueObstacle) => a.to <= b.from + SLACK, (a: ValueObstacle, b: ValueObstacle) => a.from >= b.to - SLACK];
+/** The one answer to whether a text stands clear of what is drawn: at this size, their boxes do not meet. */
+export const clears = (text: ValueObstacle, drawn: readonly ValueObstacle[]) => drawn.every(other =>
+  !meetAcross(other.stroke && text.ink !== undefined ? { center: text.center, thickness: text.ink } : text, other) || below(text, other) || above(text, other));
+/** The place of the value of a bar, and `at`, the end of that bar, which it moves with when the plot grows. */
+type ValueSpot = ValueObstacle & { at: number };
+/** Whether the values of two bars stand clear, each on the side of its own end: as the plot grows these move apart, so the values stay clear. */
+const staysClear = (text: ValueSpot, other: ValueSpot) => clears(text, [other])
+  && (!meetAcross(text, other) || Math.abs(other.at - text.at) <= SLACK || (other.at > text.at ? below : above)(text, other));
 
 /** The first place past `start`, `VALUE_DISTANCE` clear of what is drawn, for a text of `length` px before `limit`. All run the way of `direction`. */
 export function firstGap(length: number, across: { center: number; thickness: number }, { start, limit, direction }: { start: number; limit: number; direction: number }, drawn: readonly ValueObstacle[]): number | undefined {
@@ -331,9 +330,9 @@ export function firstGap(length: number, across: { center: number; thickness: nu
 
 /**
  * Where the value of each bar is written whole: inside the bar at its end, else past its end, else nowhere. `first: 'outside'` asks the other
- * way round. Every comparison is between two places that move apart as the plot grows, so a larger plot loses no value: a value past the end of
- * its bar yields to each longer bar beside it, and any value to an earlier bar's, in the place where that one is tried first and, unless it is
- * written there, in the other one too.
+ * way round. Every comparison between bars is of two places that move apart as the plot grows, so a larger plot loses no value to another bar,
+ * only to an obstacle that then crosses its place. A value past the end of its bar yields to each longer bar beside it, and any value to an
+ * earlier bar's, in the place where that one is tried first and, unless it is written there, in the other one too.
  */
 export function placeValues(bars: readonly ValueBar[], obstacles: readonly ValueObstacle[], room: { along: readonly [number, number]; across: readonly [number, number] }): ValuePlace[] {
   const places: ValuePlace[] = bars.map(() => undefined);
@@ -342,7 +341,7 @@ export function placeValues(bars: readonly ValueBar[], obstacles: readonly Value
   const widest = bars.reduce((most, bar) => Math.max(most, bar.thickness, bar.text?.across ?? 0), 0);
   const signOf = (bar: ValueBar) => bar.to < bar.from ? -1 : 1;
   type Text = NonNullable<ValueBar['text']>;
-  const spotOf = (bar: ValueBar, { along, across, ink, bleed }: Text, place: 'inside' | 'outside'): ValueObstacle => {
+  const spotOf = (bar: ValueBar, { along, across, ink, bleed }: Text, place: 'inside' | 'outside'): ValueSpot => {
     const sign = signOf(bar);
     const near = bar.to + sign * (place === 'inside' ? -VALUE_DISTANCE : VALUE_DISTANCE + bleed);
     const far = near + (place === 'inside' ? -sign : sign) * along;
@@ -355,9 +354,8 @@ export function placeValues(bars: readonly ValueBar[], obstacles: readonly Value
     if (low < room.across[0] - SLACK || high > room.across[1] + SLACK) return;
     const sign = signOf(bar);
     const across = { center: bar.center, thickness: text.across };
-    // The outline of a bar moves with its end.
-    const marks = obstacles.filter(mark => meetAcross(across, mark)).map(mark => mark.stroke === 'ring' && Math.abs(mark.at - bar.to) <= text.bleed ? { ...mark, at: bar.to } : mark);
-    const besideFree = (spot: ValueObstacle, place: 'inside' | 'outside', step: 1 | -1) => {
+    const marks = obstacles.filter(mark => meetAcross(across, mark));
+    const besideFree = (spot: ValueSpot, place: 'inside' | 'outside', step: 1 | -1) => {
       for (let i = (rank.get(index) ?? 0) + step; i >= 0 && i < order.length; i += step) {
         const other = order[i] ?? 0;
         const beside = bars[other];
@@ -367,7 +365,7 @@ export function placeValues(bars: readonly ValueBar[], obstacles: readonly Value
         const words = beside.text;
         if (!words || other > index) continue;
         const tried = places[other] === words.first ? [words.first] : words.outside ? ['inside', 'outside'] as const : ['inside'] as const;
-        if (!clears(spot, tried.map(each => spotOf(beside, words, each)))) return false;
+        if (!tried.every(each => staysClear(spot, spotOf(beside, words, each)))) return false;
       }
       return true;
     };
