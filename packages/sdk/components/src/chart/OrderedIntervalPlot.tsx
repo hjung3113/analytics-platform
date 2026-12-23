@@ -48,7 +48,11 @@ type PlotProps = Pick<
   onBrush: (from: number, to: number) => void;
   onZoom: (factor: number, anchor?: number) => void;
 };
-const AXIS_HEIGHT = 48;
+// The axis from the top: tick text (13), two caption rows, then the point density strip on the plot. Baselines are 15–16px apart and the lower
+// caption row ends 4px above the strip, so no caption touches the ticks or the strip (#4656).
+const CAPTION_BASELINES = { upper: 28, lower: 44 };
+const DENSITY_STRIP_HEIGHT = 8;
+const AXIS_HEIGHT = CAPTION_BASELINES.lower + 4 + DENSITY_STRIP_HEIGHT;
 const { timelineGapLabelPadding: gapLabelPadding, timelineGapLabelRowHeight: gapLabelRowHeight } = CHART_MARKS;
 function orderedIntervalEdges(items: readonly OrderedTrackItem[]) {
   const lanes = new Map<string, { starts: Set<number>; ends: Set<number> }>();
@@ -280,8 +284,9 @@ export function OrderedIntervalPlot(props: PlotProps) {
       return ctx;
     };
     const ctx = setup(element, height);
-    const captionOffset = showTimeLabels ? 20 : 0;
-    const axisHeight = AXIS_HEIGHT + (captionOffset ? 24 : 0);
+    // Time labels take the baseline of the upper caption row and move both rows down by one.
+    const captionOffset = showTimeLabels ? 16 : 0;
+    const axisHeight = AXIS_HEIGHT + captionOffset;
     const x = (order: number) => orderX(order, view, plotWidth);
     const gaps = visiblePartialGaps(partialGaps, view).map(gap => {
       const start = x(gap.orderStart);
@@ -402,9 +407,9 @@ export function OrderedIntervalPlot(props: PlotProps) {
     bins.forEach((count, i) =>
       head.fillRect(
         ORDER_GUTTER + (i * plotWidth) / bins.length,
-        axisHeight - (count / max) * 8,
+        axisHeight - (count / max) * DENSITY_STRIP_HEIGHT,
         plotWidth / bins.length,
-        (count / max) * 8,
+        (count / max) * DENSITY_STRIP_HEIGHT,
       ),
     );
     ctx.fillStyle = color('--text-secondary');
@@ -551,7 +556,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
             ORDER_GUTTER,
             Math.min(width - head.measureText(text).width, x(marker.order) + 3),
           ),
-          (nearBoundary ? 24 : 40) + captionOffset,
+          (nearBoundary ? CAPTION_BASELINES.upper : CAPTION_BASELINES.lower) + captionOffset,
           plotWidth,
         );
       }
