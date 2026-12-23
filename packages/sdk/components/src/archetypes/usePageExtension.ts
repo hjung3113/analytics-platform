@@ -46,8 +46,8 @@ export function usePageExtension(surface: PageExtensionSurface, pageKey: string,
     if (overlayActive && !touched) setPresentation(current => ({ ...current, touched: true }));
   };
 
-  /** The person's press, not a head that opened by itself. */
-  const recordOpen = () => setPresentation(current => ({ ...current, opened: true }));
+  /** The person's press, not a head that opened by itself. A head with notes only has no editor to carry over. */
+  const recordOpen = () => { if (enabled) setPresentation(current => ({ ...current, opened: true })); };
   // The conditions line replaces the page head in one commit: focus on a head control moves to the line's control for the same act.
   const lineTrigger = useRef<HTMLButtonElement>(null);
   const linePin = useRef<HTMLButtonElement>(null);

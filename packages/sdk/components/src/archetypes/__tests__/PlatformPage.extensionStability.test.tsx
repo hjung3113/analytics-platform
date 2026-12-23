@@ -561,6 +561,24 @@ it.each([
   expect(lineTrigger()).toHaveAttribute('aria-expanded', 'true');
   expect(screen.getByRole('button', { name: next })).toHaveFocus();
   expect(JSON.stringify(Object.entries(localStorage))).toBe(stored);
+
+  register(false);
+  expect(within(screen.getByRole('region', { name: pageEditorName })).getByRole('textbox', { name: '메모' })).toBe(input);
+  expect(JSON.stringify(Object.entries(localStorage))).toBe(stored);
+});
+
+it('leaves a head with notes only as it was when the workspace comes and goes (#4615)', async () => {
+  const user = userEvent.setup();
+  const update = renderExtensionPage(null, { workspace: false, folded: false });
+  await user.click(screen.getByRole('button', { name: '페이지 머리 펼치기' }));
+  update(true);
+  update(false);
+  expect(screen.getByText('페이지 안내')).toBeVisible();
+  expect(screen.queryByRole('button', { name: '편집기 고정' })).toBeNull();
+  screen.getByRole('button', { name: '페이지 머리 접기' }).focus();
+  await user.keyboard('{Escape}');
+  expect(screen.getByText('페이지 안내')).toBeVisible();
+  expect(localStorage.getItem(headKey)).toBe('false');
 });
 
 it.each([
@@ -577,6 +595,11 @@ it.each([
   expect(screen.queryByRole('region', { name: pageEditorName })).toBeNull();
   expect(lineTrigger()).toHaveFocus();
   expect(localStorage.getItem(headKey)).toBe(stored);
+
+  register(false);
+  expect(screen.getByRole('button', { name: control })).toBeVisible();
+  expect(screen.queryByRole('region', { name: pageEditorName })).toBeNull();
+  expect(localStorage.getItem(headKey)).toBe(stored);
 });
 
 it('does not carry a page head the person opened and closed again (#4615)', async () => {
@@ -586,6 +609,8 @@ it('does not carry a page head the person opened and closed again (#4615)', asyn
   await user.click(screen.getByRole('button', { name: '페이지 머리 접기' }));
   register(true);
   expect(lineTrigger()).toHaveAttribute('aria-expanded', 'false');
+  register(false);
+  expect(screen.getByRole('button', { name: '페이지 머리 펼치기' })).toBeVisible();
 });
 
 it('does not carry an opened page head to another page of the menu (#4615)', async () => {
@@ -603,6 +628,8 @@ it('does not carry an opened page head to another page of the menu (#4615)', asy
   });
   register(true);
   expect(lineTrigger()).toHaveAttribute('aria-expanded', 'false');
+  register(false);
+  expect(screen.queryByRole('region', { name: pageEditorName })).toBeNull();
 });
 
 it('does not reopen a closed conditions line when the workspace leaves and comes back (#4615)', async () => {
@@ -649,6 +676,9 @@ it.each([
   update(true, { folded: steps.at(-1) });
   expect(lineTrigger()).toHaveAttribute('aria-expanded', String(open));
   expect(screen.queryAllByRole('region', { name: pageEditorName })).toHaveLength(open ? 1 : 0);
+  update(false);
+  expect(screen.queryAllByRole('region', { name: pageEditorName })).toHaveLength(open ? 1 : 0);
+  expect(screen.getByRole('button', { name: '페이지 머리 접기' })).toBeVisible();
 });
 
 it('does not open the line on a later arrival when the first one found the head folded away (#4615)', async () => {
@@ -692,6 +722,8 @@ it('moves focus from the pin of a pinned page head to the pin of the conditions 
   const editor = screen.getByRole('region', { name: pageEditorName });
   expect(editor).toHaveAttribute('data-context-editor-pinned');
   expect(within(editor).getByRole('button', { name: '편집기 고정 해제' })).toHaveFocus();
+  update(false, { folded: true });
+  expect(screen.getByRole('region', { name: pageEditorName })).toHaveAttribute('data-context-editor-pinned');
 });
 
 const [applyMenu] = registry.menus;
