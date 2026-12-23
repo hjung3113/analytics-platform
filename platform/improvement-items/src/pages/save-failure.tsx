@@ -10,6 +10,6 @@ export function useKnownSaveFailure(): (result: Pick<ActionResponse<unknown>, 'o
     const { code, cause, action } = errorGuidance(message);
     // A null code is a general failure; the generic cause means the message named nothing known.
     if (code !== null || cause === 'stateErrorCause') return null;
-    return <>{t(cause)} {t(action)} <span className="t-mono break-all">{t('correlationId')}: {correlationId}</span></>;
+    return <>{t(cause)} {t(action)} <span className="t-mono block break-all text-xs">{t('correlationId')}: {correlationId}</span></>;
   };
 }

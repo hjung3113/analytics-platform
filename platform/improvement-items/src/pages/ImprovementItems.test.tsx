@@ -810,6 +810,13 @@ describe('stale menu declarations (#4459)', () => {
     expect((await screen.findByRole('alert')).textContent).toBe(GUIDE);
   });
 
+  it.each(['create', 'move'] as const)('%s: the trace number has its own line at the size of the cause, inside the alert', async screenName => {
+    const alert = await save(refusal(STALE), screenName);
+    const trace = within(alert).getByText('추적 번호: srv-9');
+    expect(trace.tagName).toBe('SPAN'); // phrasing content: the alert is a <p>
+    expect([...trace.classList]).toEqual(expect.arrayContaining(['block', 'text-xs']));
+  });
+
   it.each([['create', undefined], ['create', 'handler_failed'], ['move', undefined], ['move', 'handler_failed']] as const)('%s: an error without a known cause (%s) keeps its text', async (screenName, message) => {
     expect((await save(refusal(message), screenName)).textContent).toBe(FAILED);
   });
