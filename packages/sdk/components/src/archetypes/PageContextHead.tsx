@@ -64,15 +64,19 @@ export function PageContextHead({ menuId, notes, extension, summary, pendingChan
   const popoverTrigger = useRef<HTMLButtonElement>(null);
   const parameterTarget = workspace?.parameterTarget;
   const unpinnedState = parameterTarget ? 'popover' : 'retained';
+  // Closing the inline head closes it under either query row: its own choice would otherwise open it again when the bar unfolds (#4615).
   const closeInline = () => {
     setState('closed');
+    toggle(true);
     if (parameterTarget) popoverTrigger.current?.focus({ preventScroll: true });
-    else toggle(true);
   };
   // The fade shows only while the chip list is cut off at the right edge.
 
   const body = bodyHost ? createPortal(<PageHeadBody notes={notes} extension={<div ref={adopt} />} />, bodyHost) : null;
-  const head = parameterTarget && createPortal(<Popover open={open} onOpenChange={next => setState(next && !inlineOpen ? 'popover' : 'closed')}>
+  const head = parameterTarget && createPortal(<Popover open={open} onOpenChange={next => {
+    if (inlineOpen) closeInline();
+    else setState(next ? 'popover' : 'closed');
+  }}>
     <PopoverTrigger asChild><Button ref={popoverTrigger} type="button" variant="secondary" size="toolbar" className="max-w-80 break-keep" title={summaryText}
       aria-expanded={open || inlineOpen} aria-haspopup={inlineOpen ? false : 'dialog'} {...(inlineOpen ? { 'aria-controls': contentId } : {})}>
       <span className="shrink-0 font-normal text-text-secondary">{m('workspacePageConditions')}</span>

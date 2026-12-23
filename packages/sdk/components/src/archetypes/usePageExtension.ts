@@ -44,14 +44,16 @@ export function usePageExtension(surface: PageExtensionSurface, pageKey: string,
   const recordOpen = () => setPresentation(current => ({ ...current, touched: true }));
   // The conditions line replaces the page head in one commit: focus on a head control moves to the line's control for the same act.
   const lineTrigger = useRef<HTMLButtonElement>(null);
+  const linePin = useRef<HTMLButtonElement>(null);
   const lineClose = useRef<HTMLButtonElement>(null);
-  const watchHead = useDetachFocusFallback(() => (lineClose.current ?? lineTrigger.current)?.focus({ preventScroll: true }));
+  // Retained: «닫기». Pinned has no «닫기»: its pin. Closed: the trigger.
+  const watchHead = useDetachFocusFallback(() => (lineClose.current ?? linePin.current ?? lineTrigger.current)?.focus({ preventScroll: true }));
 
   const setState = (editor: EditorState) => {
     setPresentation(current => ({ ...current, editor, touched: editor !== 'closed' && current.touched }));
   };
   return {
-    host, adopt, captureFocus, recordInteraction, recordOpen, ownedEvents, state, setState, overlayActive, watchHead, lineTrigger, lineClose,
+    host, adopt, captureFocus, recordInteraction, recordOpen, ownedEvents, state, setState, overlayActive, watchHead, lineTrigger, linePin, lineClose,
   };
 }
 

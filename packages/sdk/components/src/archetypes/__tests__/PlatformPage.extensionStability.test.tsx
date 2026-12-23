@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { afterAll, afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { House } from 'lucide-react';
 import { groupId, spaceId } from '@ap/contracts';
@@ -526,9 +526,8 @@ const lineTrigger = () => screen.getByRole('button', { name: /^페이지 조건/
 /** An Apply page whose unfolded query bar leaves the page head in the page until the workspace registers. */
 function renderHeadPage({ issues, screens = registry }: { issues?: { key: string; label: string; reason: string }[]; screens?: typeof registry } = {}) {
   const adapter = testAdapter();
-  const slots = { contextBar: <MockQueryBar folded={false} /> };
-  const page = (show: boolean) => <>
-    <I18nProvider><PlatformProvider registry={screens} adapter={adapter} slots={slots}>
+  const page = (show: boolean, folded: boolean) => <>
+    <I18nProvider><PlatformProvider registry={screens} adapter={adapter} slots={{ contextBar: <MockQueryBar folded={folded} /> }}>
       <PlatformPage layout="fill" contextExtension={<StatefulExtension />}
         queryBarExtension={{ appliedPageSummary: [{ key: 'grain', label: '집계', value: '시간' }], issues }}>
         {show ? <Workspace /> : <div role="status">loading</div>}
@@ -536,9 +535,9 @@ function renderHeadPage({ issues, screens = registry }: { issues?: { key: string
     </PlatformProvider></I18nProvider>
     <button type="button">화면 밖 버튼</button>
   </>;
-  const { rerender } = render(page(false));
-  return (show: boolean) => {
-    rerender(page(show));
+  const { rerender } = render(page(false, false));
+  return (show: boolean, { folded = false }: { folded?: boolean } = {}) => {
+    rerender(page(show, folded));
     expect(Boolean(document.querySelector('[data-workspace-toolbar]'))).toBe(show);
   };
 }
@@ -617,6 +616,55 @@ it('does not reopen a closed conditions line when the workspace leaves and comes
   expect(screen.getByRole('button', { name: '페이지 머리 접기' })).toBeVisible();
   register(true);
   expect(lineTrigger()).toHaveAttribute('aria-expanded', 'false');
+});
+
+it('keeps an opened page head open while the workspace leaves and comes back, until it is closed (#4615)', async () => {
+  const user = userEvent.setup();
+  const register = renderHeadPage();
+  await user.click(screen.getByRole('button', { name: '페이지 머리 펼치기' }));
+  const input = screen.getByRole('textbox', { name: '메모' });
+  for (const show of [true, false, true]) {
+    register(show);
+    expect(within(screen.getByRole('region', { name: pageEditorName })).getByRole('textbox', { name: '메모' })).toBe(input);
+    expect(input).toBeVisible();
+  }
+  expect(lineTrigger()).toHaveAttribute('aria-expanded', 'true');
+});
+
+it.each([
+  { by: '«페이지 머리 접기»', pinned: false, close: (user: UserEvent) => user.click(screen.getByRole('button', { name: '페이지 머리 접기' })) },
+  { by: '«페이지 머리 접기» of a pinned editor', pinned: true, close: (user: UserEvent) => user.click(screen.getByRole('button', { name: '페이지 머리 접기' })) },
+  { by: 'Escape', pinned: false, close: async (user: UserEvent) => { screen.getByRole('textbox', { name: '메모' }).focus(); await user.keyboard('{Escape}'); } },
+  { by: 'the «페이지 조건» button', pinned: false, close: (user: UserEvent) => user.click(lineTrigger()) },
+])('keeps a page head closed with $by under a folded query bar closed when the bar unfolds (#4615)', async ({ pinned, close }) => {
+  const user = userEvent.setup();
+  const update = renderHeadPage();
+  await user.click(screen.getByRole('button', { name: '페이지 머리 펼치기' }));
+  update(false, { folded: true });
+  const editor = screen.getByRole('region', { name: pageEditorName });
+  expect(editor).toHaveAttribute('data-context-editor-retained');
+  if (pinned) await user.click(within(editor).getByRole('button', { name: '편집기 고정' }));
+
+  await close(user);
+  expect(lineTrigger()).toHaveAttribute('aria-expanded', 'false');
+  expect(lineTrigger()).toHaveFocus();
+  update(false);
+  expect(screen.queryByRole('button', { name: '페이지 머리 접기' })).toBeNull();
+  expect(screen.getByRole('button', { name: '페이지 머리 펼치기' })).toBeVisible();
+});
+
+it('moves focus from the pin of a pinned page head to the pin of the conditions line (#4615)', async () => {
+  const user = userEvent.setup();
+  const update = renderHeadPage();
+  await user.click(screen.getByRole('button', { name: '페이지 머리 펼치기' }));
+  update(false, { folded: true });
+  await user.click(screen.getByRole('button', { name: '편집기 고정' }));
+  expect(screen.getByRole('button', { name: '편집기 고정 해제' })).toHaveFocus();
+
+  update(true, { folded: true });
+  const editor = screen.getByRole('region', { name: pageEditorName });
+  expect(editor).toHaveAttribute('data-context-editor-pinned');
+  expect(within(editor).getByRole('button', { name: '편집기 고정 해제' })).toHaveFocus();
 });
 
 const [applyMenu] = registry.menus;
