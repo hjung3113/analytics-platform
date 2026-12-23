@@ -12,6 +12,7 @@ import { parse } from 'yaml';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const read = (path) => readFileSync(join(root, path), 'utf8');
 const pages = parse(read('.github/workflows/pages.yml')).jobs;
+const compose = pages.publish.steps.find((step) => step.run?.includes('pages-site.sh'));
 const archiveJobs = parse(read('.github/workflows/intro-archive.yml')).jobs;
 const scratch = mkdtempSync(join(tmpdir(), 'pages-site-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -122,32 +123,31 @@ test('site/published-intro.json names one archive of one app release', () => {
   assert.match(pointer.sha256, /^[0-9a-f]{64}$/);
 });
 
-test('deploy can only follow the check', () => {
-  const uses = (job, action) => job.steps.findIndex((step) => step.uses?.startsWith(`actions/${action}@`));
-  const { site, deploy } = pages;
-  assert.equal(site.needs, 'storybook');
-  assert.equal(deploy.needs, 'site');
-  const checked = site.steps.findIndex((step) => step.run?.includes('.github/scripts/pages-site.sh'));
-  assert.ok(checked >= 0 && checked < uses(site, 'upload-pages-artifact'));
-  assert.ok(deploy.steps[0].run.includes('GITHUB_RUN_ATTEMPT') && uses(deploy, 'deploy-pages') > 0);
-  // GitHub's defaults stop the rest after a failed or skipped job or step.
-  for (const part of [site, deploy, ...site.steps, ...deploy.steps]) assert.ok(!('if' in part) && !('continue-on-error' in part));
-  assert.deepEqual(Object.keys(pages).filter((id) => uses(pages[id], 'deploy-pages') >= 0), ['deploy']);
+test('deploy can only follow the check, on the newest main', () => {
+  assert.deepEqual(Object.keys(pages), ['publish']);
+  const { steps } = pages.publish;
+  const uses = (action) => steps.findIndex((step) => step.uses?.startsWith(`actions/${action}@`));
+  assert.equal(steps[uses('checkout')].with.ref, 'main');
+  const order = [uses('checkout'), steps.indexOf(compose), uses('upload-pages-artifact'), uses('deploy-pages')];
+  assert.ok(order[0] >= 0 && order.every((at, i) => i === 0 || at > order[i - 1]), order.join());
+  assert.equal(steps[uses('deploy-pages')].with.artifact_name, steps[uses('upload-pages-artifact')].with.name);
+  // GitHub's defaults stop the rest after a failed step.
+  for (const part of [pages.publish, ...steps]) assert.ok(!('if' in part) && !('continue-on-error' in part));
+  assert.deepEqual(parse(read('.github/workflows/pages.yml')).concurrency, { group: 'pages', 'cancel-in-progress': false });
 });
 
 test('an archive that cannot be downloaded stops', () => {
-  stops(runStep(pages.site.steps.find((step) => step.run), 'exit 1'), /could not be downloaded from release v/);
+  stops(runStep(compose, 'exit 1'), /could not be downloaded from release v/);
 });
 
 test('the step that puts the site together fails when the check does', () => {
-  const compose = pages.site.steps.find((step) => step.run);
   const run = (files) => {
     const archive = pack(folder(files));
     const pointer = JSON.stringify({ release: 'v1.0.0', asset: 'intro-site-aaaaaaa.tar.gz', sha256: digest(archive) });
-    const cwd = folder({ 'site/published-intro.json': pointer, '.github/scripts/pages-site.sh': read('.github/scripts/pages-site.sh') });
+    const storybook = Object.fromEntries(Object.entries(STORYBOOK).map(([path, text]) => [`tooling/storybook/storybook-static/${path}`, text]));
+    const cwd = folder({ 'site/published-intro.json': pointer, '.github/scripts/pages-site.sh': read('.github/scripts/pages-site.sh'), ...storybook });
     execFileSync('chmod', ['+x', join(cwd, '.github/scripts/pages-site.sh')]);
-    const temp = folder(Object.fromEntries(Object.entries(STORYBOOK).map(([path, text]) => [`storybook/${path}`, text])));
-    return runStep(compose, `while [ "$1" != --output ]; do shift; done; cp '${archive}' "$2"`, { RUNNER_TEMP: temp }, cwd);
+    return runStep(compose, `while [ "$1" != --output ]; do shift; done; cp '${archive}' "$2"`, {}, cwd);
   };
   assert.equal(run(intro()).status, 0);
   stops(run(intro({ 'glossary.html': null })), /has no glossary\.html/);
@@ -170,18 +170,6 @@ test('attach never replaces an asset, and prints the values only after the uploa
   const stored = attach(0);
   assert.equal(stored.status, 0, stored.output);
   assert.ok(stored.summary.includes(stored.sha256));
-});
-
-test('a waiting publication is not pushed out by a later run', () => {
-  assert.deepEqual(parse(read('.github/workflows/pages.yml')).concurrency, { group: 'pages', 'cancel-in-progress': false, queue: 'max' });
-});
-
-test('a re-run deploys only while main is still at its commit', () => {
-  const guard = (attempt, gh) => runStep(pages.deploy.steps[0], gh, { GITHUB_RUN_ATTEMPT: attempt, GITHUB_SHA: 'aaa' });
-  assert.equal(guard('1', 'exit 1').status, 0);
-  assert.equal(guard('2', 'echo aaa').status, 0);
-  stops(guard('2', 'echo bbb'), /main is at bbb.*Start a new run/);
-  stops(guard('2', 'exit 1'), /could not be read/);
 });
 
 test('only an app release can be archived', () => {

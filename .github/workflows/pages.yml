@@ -34,43 +34,35 @@ on:
 permissions:
   contents: read
 
-# `queue: max`: with the default of one waiting run, a re-run of an old run would push out the newer run that waits.
+# Any run publishes the newest `main`, whatever commit started it, so neither the order of runs nor a re-run can bring an older site back.
+# That needs one job (a re-run repeats all of it and reuses no older artifact) and one run at a time.
 concurrency:
   group: pages
   cancel-in-progress: false
-  queue: max
 
 jobs:
-  storybook:
+  publish:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: main
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec turbo run build-storybook --filter=@ap/storybook
       # The Markdown and CSS inputs are bundled in the virtual modules.
-      - uses: actions/upload-artifact@v7
-        with:
-          name: storybook
-          path: tooling/storybook/storybook-static
-          retention-days: 1
-  site:
-    needs: storybook
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pages: write
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          name: storybook
-          path: ${{ runner.temp }}/storybook
+      - run: pnpm exec turbo run build-storybook --filter=@ap/storybook
       - name: Put the published intro and the Storybook together
         shell: bash
         env:
@@ -81,32 +73,15 @@ jobs:
           release=$(field release) && asset=$(field asset) && sha256=$(field sha256) || stop "site/published-intro.json needs release, asset and sha256."
           gh release download "$release" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --output "$RUNNER_TEMP/intro.tar.gz" ||
             stop "$asset could not be downloaded from release $release."
-          .github/scripts/pages-site.sh "$RUNNER_TEMP/intro.tar.gz" "$sha256" _site "$RUNNER_TEMP/storybook"
+          .github/scripts/pages-site.sh "$RUNNER_TEMP/intro.tar.gz" "$sha256" _site tooling/storybook/storybook-static
       - uses: actions/configure-pages@v6
+      # A name of its own per attempt: a re-run still sees the artifact of the attempt before.
       - uses: actions/upload-pages-artifact@v5
         with:
+          name: github-pages-${{ github.run_attempt }}
           path: _site
           include-hidden-files: true
-  deploy:
-    needs: site
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      # In this job, because «Re-run failed jobs» can start here: an old run must not put an old site over a newer one.
-      - name: Stop the re-run of an old run
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then exit 0; fi
-          stop() { echo "::error::$1 Nothing was published. Start a new run: gh workflow run pages.yml (site/AGENTS.md, Publishing)."; exit 1; }
-          main=$(gh api "repos/$GITHUB_REPOSITORY/commits/heads/main" --jq .sha) || stop "The head of main could not be read."
-          [ "$main" = "$GITHUB_SHA" ] || stop "This is a re-run for $GITHUB_SHA, and main is at $main."
       - id: deployment
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
