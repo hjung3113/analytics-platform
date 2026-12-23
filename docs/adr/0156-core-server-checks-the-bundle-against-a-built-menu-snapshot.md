@@ -22,6 +22,8 @@
 8. **묶음 엔드포인트 행은 스냅샷에서 채운다(노드 1900b, As-built).** 엔드포인트 행은 `{ id }`(+`paramTypes`·`limits`)만 써도 된다. 결정 4에 열거한 엔드포인트 필드는 빠졌으면 `menuOwnedEndpoint`가 답하는 스냅샷 값으로 채우고 명시했으면 스냅샷과 완전히 같아야 한다(모든 필드를 적은 기존 묶음은 그대로 유효하다. 적지 않은 선택 필드 `requiredContext`·`requiredAnyContext`·`kinds`도 스냅샷 값을 이어받고, 스냅샷에 없는 필수 Context 목록은 빈 목록으로 본다. 코드로 조립할 때 값을 `undefined`로 적은 필드는 빠뜨린 것이 아니라 다르게 적은 것으로 보고 거부한다). `limits.maxEquipment`는 결정 5의 병합 규칙을 따른다. 채움은 스냅샷을 읽은 뒤, 묶음의 다른 검사(소유자 표·라우팅·`paramTypes`/`paramKeys`·Context)보다 먼저 한 함수(`fillEndpointsFromSnapshot`)에서 하고, 파일 기동(`loadDeclarationBundle`의 스냅샷 단계)과 프로그램 조립(`declaredContribution`)이 같은 함수를 쓴다. 스냅샷에 없는 id의 부분 행은 «not in the menu declarations»로 기동을 거부한다. **동작 행은 채우지 않는다**: 모든 필드를 적고 결정 4의 대조를 받는다(advisor 판단은 엔드포인트 행만 정했다). 이렇게 해 메뉴 선언 변경에 묶음 손 수정이 따라붙지 않고, 새 엔드포인트에 남는 손 작업은 소유자 표 한 행이다.
 
 9. **선언 버전 확인(2026-12-23, [#4459](https://github.com/hjung3113/analytics-platform/issues/4459), 소유자 결정 2026-12-21).** 웹은 자기가 빌드된 스냅샷의 digest를 `X-Platform-Declarations: sha256:<소문자 hex 64자>`로 보낸다. `menu-query`·`menu-action`은 인증(동작은 CSRF까지) 뒤에 이 값이 서버 스냅샷의 digest와 다르면 HTTP 200, outcome `error`, 메시지 `declarations_stale: web <웹 digest>, server <서버 digest>`로 답하고 아무것도 쓰지 않는다. 헤더가 없거나 형식이 틀리거나, digest가 같거나, 서버에 스냅샷이 없으면 답이 바뀌지 않는다. 형식이 틀린 값은 답에도 로그에도 싣지 않는다. 판단은 `stale-declarations.ts`의 함수 하나가 한다.
+   - **(제안 — 소유자 확인 전)** digest가 달라도 서버 선언으로 판정할 수 있는 요청은 그대로 처리한다. 이 답은 선언 때문에 판정하지 못할 때만 쓴다: 모르는 엔드포인트·동작, 받지 않는 param 키, 적용하지 않는 Context 키, 빠진 적용 Context 키, 버전 방식 차이로 남거나 빠진 `expectedVersion`, `inputKeys` 밖 입력 키. 잘못된 본문·값, `endpoint_not_implemented`, 권한·Scope 답은 바뀌지 않는다.
+   - **(제안 — 소유자 확인 전)** digest가 다른 인증된 요청은 처리했더라도 두 digest만 담아 서버 `warn` 로그로 남긴다. 프로세스마다 같은 쌍은 한 번, 모두 50쌍까지다. 값은 클라이언트가 정하기 때문이다.
 
 ## 신뢰 한계
 

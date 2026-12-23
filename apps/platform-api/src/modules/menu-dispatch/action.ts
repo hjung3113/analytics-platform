@@ -24,7 +24,7 @@ import {
 } from '../platform-port/permissions.js';
 import { resolveRequestScopes } from './query.js';
 import type { MenuDispatchRegistry } from './registry.js';
-import { type DeclarationsMismatch, staleDeclarationsMessage } from './stale-declarations.js';
+import { type DeclarationFailure, type DeclarationsMismatch, staleDeclarationsMessage } from './stale-declarations.js';
 import { receiptProblems } from './receipt-path-validation.js';
 import {
   type ActionAnswer,
@@ -73,39 +73,43 @@ export type ActionShape =
       /** Raw `idempotencyKey` as sent; judged by step 2. */
       idempotencyKey: unknown;
     }
-  | { ok: false; message: string };
+  | ({ ok: false; message: string } & DeclarationFailure);
 
-const shapeFail = (message: string): ActionShape => ({ ok: false, message });
+/** `undeclared`: another version of the declaration could accept the request (#4459). */
+const shapeFail = (message: string, undeclared = false): ActionShape => ({ ok: false, message, ...(undeclared ? { undeclared } : {}) });
 
 /** Step 1: request shape. DB-free. */
 export function judgeActionShape(body: unknown, registry: MenuDispatchRegistry): ActionShape {
   if (!isPlain(body)) return shapeFail('Malformed menu action');
   const declaration = typeof body.action === 'string' ? registry.action(body.action) : undefined;
-  if (!declaration) return shapeFail('Unknown action');
+  if (!declaration) return shapeFail('Unknown action', typeof body.action === 'string');
   const { spec } = declaration;
   const versioned = spec.concurrency === 'version';
   const allowed = ['action', 'context', 'input', 'idempotencyKey', ...(versioned ? ['expectedVersion'] : [])];
   for (const key of Object.keys(body)) {
-    if (!allowed.includes(key)) return shapeFail(`${spec.id}: unexpected request key ${key}`);
+    if (!allowed.includes(key)) return shapeFail(`${spec.id}: unexpected request key ${key}`, key === 'expectedVersion');
   }
   for (const key of ['context', 'input']) {
     if (!Object.hasOwn(body, key)) return shapeFail(`${spec.id} needs ${key}`);
   }
   const contextKeys = spec.requiresScope ? ['scopeId'] : [];
-  if (!isPlain(body.context) || Object.keys(body.context).some((key) => !contextKeys.includes(key)) ||
-    (spec.requiresScope && !Object.hasOwn(body.context, 'scopeId')) ||
-    (spec.requiresScope && body.context.scopeId !== null && typeof body.context.scopeId !== 'string')) {
+  if (!isPlain(body.context)) return shapeFail(`${spec.id} takes no context`);
+  const { context } = body;
+  if (Object.keys(context).some((key) => !contextKeys.includes(key)) || contextKeys.some((key) => !Object.hasOwn(context, key))) {
+    return shapeFail(`${spec.id} takes no context`, true);
+  }
+  if (spec.requiresScope && context.scopeId !== null && typeof context.scopeId !== 'string') {
     return shapeFail(`${spec.id} takes no context`);
   }
   if (!isPlain(body.input)) return shapeFail(`${spec.id}: input must be an object`);
   if (versioned && typeof body.expectedVersion !== 'string') {
-    return shapeFail(`${spec.id} needs expectedVersion`);
+    return shapeFail(`${spec.id} needs expectedVersion`, !Object.hasOwn(body, 'expectedVersion'));
   }
   return {
     ok: true,
     declaration,
     input: body.input,
-    context: body.context,
+    context,
     expectedVersion: versioned ? (body.expectedVersion as string) : null,
     idempotencyKey: body.idempotencyKey,
   };
@@ -177,10 +181,8 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
   async function run(
     actor: PlatformActor, body: unknown, correlationId: string, signal?: AbortSignal, mismatch?: DeclarationsMismatch,
   ): Promise<ActionAnswer> {
-    const stale = staleDeclarationsMessage(mismatch);
-    if (stale !== undefined) return answer(correlationId, 'error', { message: stale });
     const shape = judgeActionShape(body, deps.registry);
-    if (!shape.ok) return answer(correlationId, 'error', { message: shape.message });
+    if (!shape.ok) return answer(correlationId, 'error', { message: staleDeclarationsMessage(mismatch, shape) ?? shape.message });
     const keyError = judgeIdempotencyKey(shape.idempotencyKey, shape.declaration.spec.idempotencyKeyFormat);
     if (keyError) return answer(correlationId, 'invalid', { fieldErrors: [keyError] });
     // The uuid column folds spelling, so lock, lookup and record all use one canonical spelling.
@@ -259,6 +261,8 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
         // Step 6: input values.
         const unexpected = Object.keys(input).filter((k) => !spec.inputKeys.includes(k));
         if (unexpected.length > 0) {
+          const stale = staleDeclarationsMessage(mismatch, { undeclared: true });
+          if (stale !== undefined) return answer(correlationId, 'error', { message: stale });
           return answer(correlationId, 'invalid', {
             fieldErrors: unexpected.map((k) => ({ path: [k], code: 'unexpected_field' })),
           });

@@ -31,6 +31,7 @@ export interface MenuQueryRoutesOptions {
   sessionVersionOf?: MenuDispatchRoutesOptions['sessionVersionOf'];
   requestReadsFor?: MenuDispatchRoutesOptions['requestReadsFor'];
   declarationsDigest?: MenuDispatchRoutesOptions['declarationsDigest'];
+  onDeclarationsMismatch?: MenuDispatchRoutesOptions['onDeclarationsMismatch'];
 }
 
 export const menuQueryRoutes: FastifyPluginAsync<MenuQueryRoutesOptions> = async (app, opts) => {
@@ -50,5 +51,6 @@ export const menuQueryRoutes: FastifyPluginAsync<MenuQueryRoutesOptions> = async
     ...(opts.sessionVersionOf ? { sessionVersionOf: opts.sessionVersionOf } : {}),
     ...(opts.requestReadsFor ? { requestReadsFor: opts.requestReadsFor } : {}),
     ...(opts.declarationsDigest === undefined ? {} : { declarationsDigest: opts.declarationsDigest }),
+    ...(opts.onDeclarationsMismatch ? { onDeclarationsMismatch: opts.onDeclarationsMismatch } : {}),
   });
 };

@@ -8,7 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { COOKIE, CSRF, WORKSPACE, stubSessionService, transportApp } from '../../../test-support/platform-route-stubs.js';
 import type { ActionDeclarationSpec, EndpointDeclarationSpec } from '../types.js';
 import { menuActionRoutes, menuQueryDispatchRoutes } from '../routes.js';
-import { registryOf, testAction, testEndpoint } from './test-declarations.js';
+import { createMenuDispatchRegistry } from '../registry.js';
+import { createDeclarationsMismatchRecord } from '../stale-declarations.js';
+import { testAction, testEndpoint } from './test-declarations.js';
 
 const { lookup, record } = vi.hoisted(() => ({ lookup: vi.fn(), record: vi.fn() }));
 vi.mock('../../core/idempotency/idempotency-service.js', () => ({ createIdempotencyService: () => ({ lookup, record }) }));
@@ -26,17 +28,21 @@ beforeEach(() => {
 afterEach(async () => { await app?.close(); app = undefined; });
 
 interface Over {
+  allow?: boolean;
   digest?: string | undefined;
   endpoint?: Partial<EndpointDeclarationSpec>;
   action?: Partial<ActionDeclarationSpec>;
 }
 async function build(over: Over = {}) {
-  const endpoint = testEndpoint(over.endpoint, { validate: ({ q }) => (q === 'bad' ? { ok: false, message: 'test.rows: q is not valid' } : { ok: true }) });
-  const action = testAction(over.action, { validate: ({ name }) => (name === '' ? [{ path: ['name'], code: 'required' }] : []) });
-  const registry = registryOf([endpoint.declaration], [action.declaration]);
+  const endpoint = testEndpoint(over.endpoint, { allow: over.allow ?? true, validate: ({ q }) => (q === 'bad' ? { ok: false, message: 'test.rows: q is not valid' } : { ok: true }) });
+  const action = testAction(over.action, { allow: over.allow ?? true, validate: ({ name }) => (name === '' ? [{ path: ['name'], code: 'required' }] : []) });
+  const registry = createMenuDispatchRegistry([{ endpoints: [endpoint.declaration], actions: [action.declaration], unimplementedEndpoints: ['sample.demo.absent'] }]);
+  const warn = vi.fn();
   const digest = 'digest' in over ? over.digest : SERVER;
-  const options = { sessionService: stubSessionService(), workspaceId: WORKSPACE, registry, ...(digest === undefined ? {} : { declarationsDigest: digest }) };
-  const db = { transaction: async (run: (tx: unknown) => Promise<unknown>) => run({ execute: async () => undefined }) } as never;
+  const options = { sessionService: stubSessionService(), workspaceId: WORKSPACE, registry, ...(digest === undefined ? {} : { declarationsDigest: digest }), onDeclarationsMismatch: createDeclarationsMismatchRecord(warn) };
+  // The transaction answers the lock and the pre-commit re-read of the actor's role.
+  const tx = { execute: async () => undefined, select: () => ({ from: () => ({ where: async () => [{ roleLevel: 'admin' }] }) }) };
+  const db = { transaction: async (run: (handle: unknown) => Promise<unknown>) => run(tx) } as never;
   app = await transportApp(async (scoped) => {
     await scoped.register(menuQueryDispatchRoutes, { ...options, prefix: '/query' });
     await scoped.register(menuActionRoutes, { ...options, prefix: '/action', db, tokenIsActive: async () => true });
@@ -45,7 +51,7 @@ async function build(over: Over = {}) {
     const res = await (app as FastifyInstance).inject({ method: 'POST', url, headers: { ...headers, ...(web === undefined ? {} : { [HEADER]: web }) }, payload: payload as never });
     return { status: res.statusCode, body: res.json(), text: res.body };
   };
-  return { query: post('/query', COOKIE), action: post('/action', { ...COOKIE, 'x-csrf-token': CSRF }), endpoint, act: action };
+  return { query: post('/query', COOKIE), action: post('/action', { ...COOKIE, 'x-csrf-token': CSRF }), endpoint, act: action, warn };
 }
 
 const query = { endpoint: 'test.rows', context: {}, params: { q: 'x' } };
@@ -56,7 +62,6 @@ describe('declarations_stale', () => {
   it.each([
     ['unknown endpoint', { ...query, endpoint: 'sample.demo.x' }],
     ['new param narrowBy', narrowed],
-    ['request it could serve', query],
   ])('answers a query with an %s', async (_name, payload) => {
     const { query: send, endpoint } = await build();
     const { status, body } = await send(payload, WEB);
@@ -66,11 +71,79 @@ describe('declarations_stale', () => {
     expect(endpoint.calls).toEqual({ handled: 0, authorized: 0 });
   });
 
-  it('answers an action it could serve, writing and recording nothing', async () => {
-    const { action: send, act } = await build();
-    expect((await send(save(), WEB)).body).toMatchObject({ outcome: 'error', message: STALE });
+  it.each([
+    ['a Context key the endpoint does not apply', {}, { ...query, context: { lotIds: null } }],
+    ['a missing applied Context key', { context: { metric: 'apply' as const } }, query],
+  ])('answers a query with %s', async (_name, endpoint, payload) => {
+    const { query: send } = await build({ endpoint });
+    expect((await send(payload, WEB)).body.message).toBe(STALE);
+  });
+
+  it.each([
+    ['expectedVersion for an unversioned action', {}, { expectedVersion: '1' }],
+    ['no expectedVersion for a versioned action', { concurrency: 'version' as const }, {}],
+    ['a Context key the action does not take', {}, { context: { scopeId: null } }],
+    ['an input key outside inputKeys', {}, { input: { name: 'a', narrowBy: 'y' } }],
+  ])('answers an action with %s, writing and recording nothing', async (_name, action, over) => {
+    const { action: send, act } = await build({ action });
+    const { status, body } = await send({ ...save(), ...over }, WEB);
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ outcome: 'error', data: null, fieldErrors: [], message: STALE });
     expect(act.calls.handled).toBe(0);
     expect(record).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['malformed body', { ...query, extra: 1 }, 'Malformed menu query'],
+    ['endpoint that is not a string', { ...query, endpoint: 7 }, 'Unknown endpoint'],
+    ['wrong param value', { ...query, params: { q: 'bad' } }, 'test.rows: q is not valid'],
+    ['deliberately absent endpoint', { ...query, endpoint: 'sample.demo.absent' }, 'endpoint_not_implemented'],
+  ])('keeps the answer to a query with a %s', async (_name, payload, message) => {
+    const { query: send } = await build();
+    expect((await send(payload, WEB)).body).toMatchObject({ outcome: 'error', message });
+  });
+
+  it.each([
+    ['malformed body', {}, { extra: 1 }, { outcome: 'error', message: 'test.save: unexpected request key extra' }],
+    ['context that is not an object', {}, { context: [] }, { outcome: 'error', message: 'test.save takes no context' }],
+    ['non-string expectedVersion', { concurrency: 'version' as const }, { expectedVersion: 1 }, { outcome: 'error', message: 'test.save needs expectedVersion' }],
+    ['wrong input value', {}, { input: { name: '' } }, { outcome: 'invalid', fieldErrors: [{ path: ['name'], code: 'required' }] }],
+  ])('keeps the answer to an action with a %s', async (_name, action, over, expected) => {
+    const { action: send } = await build({ action });
+    expect((await send({ ...save(), ...over }, WEB)).body).toMatchObject(expected);
+  });
+
+  it('keeps the permission answer, and answers it before an unknown input key', async () => {
+    const { query: sendQuery, action: sendAction } = await build({ allow: false });
+    expect((await sendQuery(query, WEB)).body.outcome).toBe('forbidden');
+    expect((await sendAction({ ...save(), input: { narrowBy: 'y' } }, WEB)).body.outcome).toBe('forbidden');
+  });
+
+  it('serves what it can judge although the digests differ, recording the pair once across both ports', async () => {
+    const { query: sendQuery, action: sendAction, warn, act } = await build();
+    expect((await sendQuery(query, WEB)).body.outcome).toBe('ok');
+    expect((await sendAction(save(), WEB)).body.outcome).toBe('ok');
+    expect((await sendQuery(narrowed, WEB)).body.message).toBe(STALE);
+    expect(act.calls.handled).toBe(1);
+    expect(warn.mock.calls).toEqual([[{ web: WEB, server: SERVER }]]);
+  });
+
+  it('records nothing for an equal or malformed header, or before authentication', async () => {
+    const { query: send, warn } = await build();
+    await send(query, SERVER);
+    await send(query, 'sha256:not-a-digest');
+    await send(query);
+    expect((await send(query, WEB, {})).status).toBe(401);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('stops recording at the bound, since the client chooses the value', () => {
+    const warn = vi.fn();
+    const note = createDeclarationsMismatchRecord(warn);
+    const web = (n: number) => `sha256:${n.toString(16).padStart(64, '0')}`;
+    for (let round = 0; round < 2; round += 1) for (let n = 0; n < 60; n += 1) note({ web: web(n), server: SERVER });
+    expect(warn).toHaveBeenCalledTimes(50);
+    expect(warn).toHaveBeenLastCalledWith({ web: web(49), server: SERVER });
   });
 
   it('answers an unknown action, writing and recording nothing', async () => {

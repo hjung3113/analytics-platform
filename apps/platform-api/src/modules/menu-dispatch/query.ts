@@ -14,6 +14,7 @@ import { tokenDenial } from '../permissions/check-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
 import { hasRequestScope, type ScopeGrant, type ScopeResolver } from './scope-resolver.js';
 import type { MenuDispatchRegistry } from './registry.js';
+import type { DeclarationFailure } from './stale-declarations.js';
 import { judgeTimeDomain, wallClockMs, type SiteTimeDomains, type TimeDomainVerdict } from './time-domain.js';
 import type { ContextKey, EndpointOutcome, UntypedEndpointResult, MenuEndpointDeclaration } from './types.js';
 
@@ -69,12 +70,14 @@ export type QueryShape =
       reads?: RequestReads;
       timeDomains?: SiteTimeDomains;
     }
-  | { ok: false; message: string };
+  | ({ ok: false; message: string } & DeclarationFailure);
 
 /** Structured `outcome: 'error'` code for a menu endpoint intentionally not implemented on this server. */
 export const ENDPOINT_NOT_IMPLEMENTED_CODE = 'endpoint_not_implemented';
 
 const fail = (message: string): QueryShape => ({ ok: false, message });
+/** A failure the declaration drives: another version of it could accept the request (#4459). */
+const failUndeclared = (message: string): QueryShape => ({ ok: false, message, undeclared: true });
 
 /** Steps 1–2: request shape, then the endpoint's own params value check. DB-free. */
 export function judgeQueryShape(body: unknown, registry: MenuDispatchRegistry): QueryShape {
@@ -89,7 +92,8 @@ export function judgeQueryShape(body: unknown, registry: MenuDispatchRegistry): 
   const endpointId = typeof body.endpoint === 'string' ? body.endpoint : undefined;
   const declaration = endpointId !== undefined ? registry.endpoint(endpointId) : undefined;
   if (!declaration) {
-    return fail(endpointId !== undefined && registry.isUnimplementedEndpoint?.(endpointId) ? ENDPOINT_NOT_IMPLEMENTED_CODE : 'Unknown endpoint');
+    if (endpointId === undefined) return fail('Unknown endpoint');
+    return registry.isUnimplementedEndpoint?.(endpointId) ? fail(ENDPOINT_NOT_IMPLEMENTED_CODE) : failUndeclared('Unknown endpoint');
   }
   const { spec } = declaration;
 
@@ -98,11 +102,11 @@ export function judgeQueryShape(body: unknown, registry: MenuDispatchRegistry): 
   if (!isPlain(context)) return fail(`${spec.id}: context must be an object`);
   const applied = [...(spec.requiresScope ? ['scopeId'] : []), ...appliedContextFields(declaration)];
   for (const key of Object.keys(context)) {
-    if (!applied.includes(key)) return fail(`${spec.id} does not apply context ${key}`);
+    if (!applied.includes(key)) return failUndeclared(`${spec.id} does not apply context ${key}`);
   }
   for (const key of applied) {
     if (!Object.hasOwn(context, key) || context[key] === undefined) {
-      return fail(`${spec.id} needs context ${key}`);
+      return failUndeclared(`${spec.id} needs context ${key}`);
     }
   }
   const parsed = menuQueryContextSchema.safeParse(context);
@@ -151,7 +155,7 @@ export function judgeQueryShape(body: unknown, registry: MenuDispatchRegistry): 
   if (!isPlain(params)) return fail(`${spec.id}: params must be an object`);
   // Absent optional params are allowed; required values are the declaration's own `validate`.
   for (const key of Object.keys(params)) {
-    if (!spec.paramKeys.includes(key)) return fail(`${spec.id} takes no param ${key}`);
+    if (!spec.paramKeys.includes(key)) return failUndeclared(`${spec.id} takes no param ${key}`);
   }
   const judged = declaration.validate(params);
   if (!judged.ok) return fail(judged.message);

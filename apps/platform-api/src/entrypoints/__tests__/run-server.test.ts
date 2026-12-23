@@ -1076,5 +1076,7 @@ describe('runServer production runner (#4466 slice 1)', () => {
       method: 'POST', url: '/api/v1/menu-action', headers: { ...headers, 'x-csrf-token': 'syn-csrf-token' }, payload: { action: 'sample.demo.x', context: {}, input: {} },
     });
     expect(action.json(), action.body).toMatchObject({ outcome: 'error', message });
+    const recorded = harness.logs.filter((entry) => JSON.stringify(entry).includes(web));
+    expect(recorded).toEqual([{ level: 'warn', args: [{ web, server: snapshot.digest }, expect.any(String)] }]);
   });
 });
