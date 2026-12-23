@@ -14,8 +14,7 @@ import { DraftEditor } from './DraftDrawer';
 import { ChangeDrawer } from './ChangeDrawer';
 import { ChangeComparison } from './ChangeComparison';
 import { SpecCoverageBadge } from './SpecCoverageBadge';
-import { shortId, isAnswered } from '@ap/contracts';
-import { isLostRead } from '../lostRead';
+import { shortId, isAnswered, type ApiResponse } from '@ap/contracts';
 import { nearbyControl, pageHeading, useFocusKeeper } from '../useFocusKeeper';
 const TABS = ['spec', 'changes', 'history', 'concept'], DRAWERS = ['event', 'draft', 'add', 'retire', 'confirm'];
 const RULES = [
@@ -156,11 +155,12 @@ function SpecPage({ params }: PageProps) {
   if (!addAsked) { if (addOpenFor !== null) setAddOpenFor(null); }
   else if (current && addOpenFor !== addKey) setAddOpenFor(addKey);
   const addOpen = enabled && addAsked && addOpenFor === addKey;
+  const [drawerFailure, setDrawerFailure] = useState<ApiResponse<unknown> | null>(null);
   const openDraft = () => navigate({ drawer: 'draft', change: null, revision: revisionData?.rows.find(r => r.state === 'draft')?.id ?? null });
   const close = () => { writePage({ event: null, drawer: null, change: null, revision: null }); setEpoch(v => v + 1); spec.refetch(); history.refetch(); };
   const tabsList = <TabsList aria-label={tx(specMessages.modelSpecificationTabs)}><TabsTrigger value="spec">{tx(modelsMessages.spec)}</TabsTrigger><TabsTrigger value="changes">{tx(specMessages.changes)}</TabsTrigger><TabsTrigger value="concept" aria-label={conceptTabLabel}><span className="inline-block min-w-40 tabular">{conceptTabLabel}</span></TabsTrigger><TabsTrigger value="history">{tx(specMessages.revisionHistory)}</TabsTrigger></TabsList>;
   // Retry leaves with the failure it was pressed for; the heading stays. A control that stays off hands focus to one beside it.
-  const keepFocus = useFocusKeeper(spec.status !== 'done', (area, control) => (control.isConnected ? nearbyControl(area, control) : null) ?? (spec.response && !isAnswered(spec.response.outcome) ? area.querySelector<HTMLElement>('[data-outcome-retry]') : null) ?? pageHeading(area));
+  const keepFocus = useFocusKeeper(spec.status !== 'done', (area, control) => (control.isConnected ? nearbyControl(area, control) : null) ?? (spec.response && !isAnswered(spec.response.outcome) && spec.response !== drawerFailure ? area.querySelector<HTMLElement>('[data-outcome-retry]') : null) ?? pageHeading(area));
   let content;
   if (!enabled) content = <StateMessage icon={<AlertTriangle aria-hidden />} title={tx(specMessages.checkTheModelUrl)} />;
   else if (editingDraft) content = <Tabs value="spec" onValueChange={value => navigate({ tab: value, event: null, drawer: null, change: null, revision: null })}>
@@ -169,8 +169,8 @@ function SpecPage({ params }: PageProps) {
   else if (!spec.response) content = <StateMessage icon={<Loader2 aria-hidden />} title={tx(specMessages.loadingSpecification)} />;
   else if (!isAnswered(spec.response.outcome)) {
     content = <OutcomeView response={spec.response} onRetry={spec.refetch}>{() => null}</OutcomeView>;
-    // The open add form shows and announces this refusal; the page behind keeps its look only.
-    if (addOpen && isLostRead(spec.response)) content = <div inert>{content}</div>;
+    // The open add form shows and announces this same answer, with its Retry; the page behind keeps its look only.
+    if (spec.response === drawerFailure) content = <div inert>{content}</div>;
   }
   else content = <Tabs value={tab} onValueChange={value => navigate({ tab: value, event: null, drawer: null, change: null, revision: null })}>
     {tabsList}
@@ -211,7 +211,7 @@ function SpecPage({ params }: PageProps) {
       {enabled && editingDraft && <SpecCoverageBadge modelId={modelId} softwareId={null} enabled={enabled} />}
       {keys.invalid ? <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} /> : content}
       {enabled && !editingDraft && eventOpen && current && <EventDrawer spec={current} modelId={modelId} identity={eventKey} count={conceptReady ? conceptCounts.get(eventKey)?.proposed ?? 0 : boundedCount === 0 ? 0 : null} reload={reloadConcepts} onClose={close} connectedChanges={<QueryView widgetName={tx(specMessages.connectedChanges)} query={eventChanges}>{data => <ConnectedChanges rows={data.rows} spec={current} identity={eventKey} onChange={id => navigate({ tab: 'changes', event: null, review: null, drawer: canWrite ? 'retire' : null, change: id })} />}</QueryView>} />}
-      {addOpen && <ChangeDrawer key={`add:${addKey}:${discardEpoch}`} basis={spec} modelId={modelId} software={software} selectedSoftware={softwareId} mode="add" onClose={close} onDirtyChange={onDirtyChange} />}
+      {addOpen && <ChangeDrawer key={`add:${addKey}:${discardEpoch}`} basis={spec} modelId={modelId} software={software} selectedSoftware={softwareId} mode="add" onClose={close} onDirtyChange={onDirtyChange} onFailureShown={setDrawerFailure} />}
       {enabled && (drawer === 'retire' || drawer === 'confirm') && canWrite && <QueryView widgetName={tx(specMessages.changeDetail)} query={allChanges}>{() => changeRow ? <ChangeDrawer key={`${drawer}:${change}:${discardEpoch}`} modelId={modelId} software={software} selectedSoftware={softwareId} row={changeRow} mode={drawer} onClose={close} onDirtyChange={onDirtyChange} /> : <p role="status">{tx(specMessages.changeNotFound)}</p>}</QueryView>}
       {leavePatch && <Dialog open onOpenChange={value => { if (!value) setLeavePatch(null); }}><DialogContent closeLabel={t('close')}>
         <DialogHeader><DialogTitle>{tx(specMessages.discardUnsavedInput)}</DialogTitle><DialogDescription>{tx(specMessages.navigatingAwayDiscardsYourEdits)}</DialogDescription></DialogHeader>

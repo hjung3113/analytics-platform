@@ -11,7 +11,7 @@ import { compareSpecDraft, parseSpecDraftText, unavailableSpecSummary, type Spec
 import { SpecField, specFieldErrors, type FieldRoute } from './SpecControls';
 import { failedRead, isLostRead } from '../lostRead';
 import { useFocusKeeper } from '../useFocusKeeper';
-import { heldAnswer, isNextAnswer, isRunning, isSameAnswer, type HeldAnswer } from './nextAnswer';
+import { heldAnswer, isNextAnswer, isRunning, isSameAnswer, useStopEnded, type HeldAnswer } from './nextAnswer';
 /** Draft wire errors land on the control that owns them: row and TSV paths on the TSV editor, the rest by name. */
 const DRAFT_ROUTE: FieldRoute = path => {
   const head = path[0] ?? '';
@@ -29,9 +29,10 @@ type FileRead = { revisionId: string | null; text?: string | null };
 type Found = { failed?: ApiResponse<unknown>; draft?: SpecDraftData | null };
 /**
  * A running check of what is current, for the editor of `revisionId`. It first waits for the reads already running, so every answer it uses was
- * asked for after the press; `held` is the release answer from when it asked. The first failed or withdrawing answer after that ends it.
+ * asked for after the press; `held` is the release answer from when it asked. The first failed or withdrawing answer after that ends it,
+ * and its detached reads stop with it.
  */
-type Check = { revisionId: string | null; held?: HeldAnswer; found?: Found };
+type Check = { revisionId: string | null; stop: AbortController; held?: HeldAnswer; found?: Found };
 /** What a check found for the user to pick from. A release is not copied here: its content is always that of the answer the comparison shows. */
 type Recovery = { revisionId: string | null } & ({ kind: 'published' } | { kind: 'draft'; draft: SpecDraftData });
 const NO_SOURCE: Source = { docLabel: '', docVersion: '', link: '' };
@@ -123,6 +124,7 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
   // The recovery choice and the comparison stand on one release answer: a refusal takes the choice and what was copied from the release.
   else if ((recovery || fromRelease) && isLostRead(publication.response)) { withhold(); if (conflict) setProblem(specMessages.draftWriteConflict); }
   else if (check?.found && releaseAnswer) settleCheck(check.found);
+  useStopEnded(check?.stop);
   // The effect runs after each commit, but a check that has asked is no longer due.
   const askDue = check !== null && !check.held && !isRunning(publication) && !(revisionId && isRunning(draft));
   useEffect(() => { if (askDue) ask(); });
@@ -260,22 +262,23 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
   /** Starts a check; it asks once no read it uses is running. */
   function recover() {
     if (recovery) dropRecovery();
-    setRecheckFailure(null); setCheck({ revisionId });
+    setRecheckFailure(null); setCheck({ revisionId, stop: new AbortController() });
   }
   /** Reads what is current: the release through the comparison's own read, so both always show one answer. An answer that comes after the check ended is dropped. */
   function ask() {
-    const asked: Check = { revisionId, held: heldAnswer(publication) };
+    if (!check) return;
+    const asked: Check = { ...check, held: heldAnswer(publication) };
     const finish = (next: Check | null) => setCheck(current => current === asked ? next : current);
     setCheck(asked);
     publication.refetch();
-    void findOpenDraft().then(found => finish({ ...asked, found }), () => finish(null));
+    void findOpenDraft(asked.stop.signal).then(found => finish({ ...asked, found }), () => finish(null));
   }
-  async function findOpenDraft(): Promise<Found> {
-    const revisions = await history.fetch({ modelId, page: 0, pageSize: 200 });
+  async function findOpenDraft(signal: AbortSignal): Promise<Found> {
+    const revisions = await history.fetch({ modelId, page: 0, pageSize: 200 }, signal);
     if (!isAnswered(revisions.outcome)) return { failed: revisions };
     const existing = revisions.data?.rows.find(r => r.state === 'draft');
     if (!existing) return {};
-    const read = await openDraft.fetch({ revisionId: existing.id });
+    const read = await openDraft.fetch({ revisionId: existing.id }, signal);
     return isAnswered(read.outcome) ? { draft: read.data } : { failed: read };
   }
   function failCheck(failed: ApiResponse<unknown>) {

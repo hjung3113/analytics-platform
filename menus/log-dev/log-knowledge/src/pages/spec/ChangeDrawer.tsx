@@ -10,7 +10,7 @@ import { targetOf } from './specModel';
 import { SpecField, SpecSelect, specFieldErrors, type FieldRoute } from './SpecControls';
 import { isLostRead } from '../lostRead';
 import { useFocusKeeper } from '../useFocusKeeper';
-import { heldAnswer, isNextAnswer, isRunning, isSameAnswer, type HeldAnswer } from './nextAnswer';
+import { heldAnswer, isNextAnswer, isRunning, isSameAnswer, useStopEnded, type HeldAnswer } from './nextAnswer';
 /** Change wire errors (a replacement repeats the same shape under `replacement`) land on the editor that owns them. */
 const CHANGE_ROUTE: FieldRoute = raw => {
   const path = raw[0] === 'replacement' ? raw.slice(1) : raw, head = path[0] ?? '';
@@ -41,12 +41,15 @@ const inputOf = (row: SpecChangeRow): ChangeInput => ({ softwareId: row.software
 const EMPTY_INPUT: ChangeInput = { softwareId: '', end: 'none', targetKind: 'event', changeKind: 'behavior', target: '', before: '', after: '', note: '', evidenceRef: '' };
 const pickFields = (from: ChangeInput, fields: readonly ChangeField[]): Partial<ChangeInput> => Object.fromEntries(fields.map(field => [field, from[field]]));
 /**
- * A running check of what is current. Cancel stops it: the Kernel rejects an answer that comes after that. In Add it first waits for the page's read
- * if that is running, so its answer was asked for after the press; `held` is the page's answer from when it asked.
+ * A running check of what is current; its reads stop when it ends. In Add it first waits for the page's read if that is running, so its answer was
+ * asked for after the press; `held` is the page's answer from when it asked.
  */
 type Check = { stop: AbortController; held?: HeldAnswer };
-/** `basis` = the screen's read of the specification a new change is written for: nothing is added while it is lost or not confirmed again. */
-export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, basis, onClose, onDirtyChange }: { modelId: string; software: SoftwareRow[]; row?: SpecChangeRow; mode: 'add' | 'retire' | 'confirm'; selectedSoftware: string | null; basis?: HeldAnswer & Pick<QueryState<unknown>, 'status' | 'refetch'>; onClose: () => void; onDirtyChange?: (dirty: boolean) => void }) {
+/**
+ * `basis` = the screen's read of the specification a new change is written for: nothing is added while it is lost or not confirmed again.
+ * `onFailureShown` gets the failed answer this drawer shows with its Retry (`null` = none), so the screen does not announce the same one too.
+ */
+export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, basis, onClose, onDirtyChange, onFailureShown }: { modelId: string; software: SoftwareRow[]; row?: SpecChangeRow; mode: 'add' | 'retire' | 'confirm'; selectedSoftware: string | null; basis?: HeldAnswer & Pick<QueryState<unknown>, 'status' | 'refetch' | 'cancel'>; onClose: () => void; onDirtyChange?: (dirty: boolean) => void; onFailureShown?: (response: ApiResponse<unknown> | null) => void }) {
   const { t, tx, lang } = useI18n(), uid = useId(), ime = useImeEnterGuard();
   const add = useMenuAction(specChangeAdd), retire = useMenuAction(specChangeRetire), confirm = useMenuAction(specChangeConfirm);
   const latest = useMenuFetch(modelSpecEndpoint), changes = useMenuFetch(specChangesEndpoint);
@@ -75,6 +78,7 @@ export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, b
     else if (basis.response?.data) { setClosedBasis(null); recovered(); }
   } else if (basis && (basisLost || basisMissing)) { if (!closedBasis || !isSameAnswer(closedBasis, basis)) setClosedBasis(heldAnswer(basis)); }
   else if (closedBasis && !checking && basis?.response?.outcome === 'ok' && isNextAnswer(closedBasis, basis)) { setClosedBasis(null); setRecheckFailure(null); }
+  useStopEnded(checking?.stop);
   const askDue = !!basis && checking !== null && !checking.held && !isRunning(basis);
   useEffect(() => { if (askDue) { setChecking({ ...checking, held: heldAnswer(basis) }); basis.refetch(); } }, [askDue, basis, checking]);
   // The answer on screen when a write settles, which may be newer than the one it was sent over.
@@ -194,12 +198,14 @@ export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, b
     } catch { if (!signal.aborted) setProblem(specMessages.couldNotCheckTheLatestChange); } finally { setChecking(current => current === started ? null : current); }
   }
   const failure = basisLost ?? recheckFailure;
+  // Before paint, so the screen and the drawer never both show it as theirs.
+  useLayoutEffect(() => { onFailureShown?.(failure); return () => onFailureShown?.(null); }, [failure, onFailureShown]);
   // A pressed check or Retry can leave with its answer: focus goes to the control that asks again, or to the drawer.
   const keepFocus = useFocusKeeper(pending, area => pending ? null
     : area.querySelector<HTMLElement>('[data-outcome-retry]') ?? area.querySelector<HTMLElement>('[data-recheck]') ?? area.closest<HTMLElement>('[role="dialog"]'));
   const example = (side: 'target' | 'before' | 'after') => `${tx(specMessages.example)}: ${JSON.stringify(JSON_EXAMPLES[input.targetKind][side])}`;
   /** Cancel ends a running check first, with the input kept; the drawer closes on the next press. */
-  const cancel = () => { if (checking) { checking.stop.abort(); setChecking(null); } else close(); };
+  const cancel = () => { if (checking) setChecking(null); else close(); };
   const close = () => { if (dirty) setDiscard(true); else onClose(); };
   return <>
     <DetailDrawer title={mode === 'add' ? tx(specMessages.addChange) : mode === 'retire' ? tx(specMessages.retireOrReplaceChange) : tx(specMessages.confirmRevalidation)} copyPage={null} onClose={close}
