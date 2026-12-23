@@ -44,8 +44,10 @@ function ActivityContent({ entry, roundLabels, onPreview }: {
   }
 }
 
-export function IssueActivity({ api, issue, roundLabels, epoch, composer, filter, setFilter, preview }: {
+export function IssueActivity({ api, issue, roundLabels, epoch, composer, keepComposer = false, filter, setFilter, preview }: {
   preview?: Pick<ReturnType<typeof useFileAttachments>, 'openFile' | 'readChip'>;
+  /** Keep the composer when this activity is refused: its draft needs it to remove citations of a withdrawn file list. */
+  keepComposer?: boolean;
   api: IssueApi; issue: ValidationIssueDetail; roundLabels: ReadonlyMap<string, string>;
   epoch: number; composer: ReactNode; filter: IssueFilter; setFilter(filter: IssueFilter): void;
 }) {
@@ -60,9 +62,7 @@ export function IssueActivity({ api, issue, roundLabels, epoch, composer, filter
   const denied = first.denied || pages.blocked === 'denied';
   const hidden = (first.status === 'done' && first.data === null) || pages.blocked === 'hidden';
   const readable = first.status === 'done' && !denied && !hidden;
-  // The attachment category is the same read as the detail's attachment list. Losing it withdraws the cited names, and the
-  // author still needs the composer to remove those citations. The issue read and the comment right govern the composer.
-  const showComposer = category === 'attachment' || (!denied && !hidden);
+  const showComposer = keepComposer || (!denied && !hidden);
   const label = useActorLabels([issue.reporterActorId, ...pages.rows.map(entry => entry.actorId)]);
   const entries: ActivityStreamEntry[] = pages.rows.map(entry => {
     const Icon = icon[entry.kind];

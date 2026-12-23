@@ -1935,6 +1935,87 @@ it('removes the composer when another activity filter is refused', async () => {
   expect(within(activityRegion()).queryByRole('textbox', { name: '댓글 작성' })).toBeNull();
 });
 
+describe('a cited draft when the activity is refused too', () => {
+  const draft = 'Keep this under every filter';
+  const refusalText = {
+    forbidden: '이 Scope에 접근 권한이 없습니다',
+    hidden: '이 항목의 활동을 찾을 수 없거나 읽을 수 없습니다.',
+  } as const;
+  const isActivity = (request: Parameters<FilesHost['query']>[0]) => request.endpoint === 'logLifecycle.validationIssueActivity';
+  const refuseAll = async (host: FilesHost, loss: keyof typeof refusalText) => {
+    host.queries.mockImplementation((request, signal) => isActivity(request)
+      ? Promise.resolve(terminalFiles[loss]) : host.query(request, signal));
+    await act(async () => host.refreshActivity());
+  };
+  const expectRefused = async (loss: keyof typeof refusalText) => {
+    expect(await within(activityRegion()).findByText(refusalText[loss], {}, wait)).toBeVisible();
+    expectPickerLocked(await attachmentRegion(), unavailableFiles);
+  };
+  const expectText = () => expect(within(activityRegion()).getByRole('textbox', { name: '댓글 작성' })).toHaveTextContent(draft);
+
+  it.each((['전체', '댓글', '이력'] as const).flatMap(name => (['forbidden', 'hidden'] as const).map(loss => [name, loss] as const)))(
+    'keeps the composer through the citation removal under %s when both reads answer %s', async (name, loss) => {
+      const host = mount('admin');
+      await citeFile(SEED_NAME);
+      await pasteComment(draft);
+      if (name !== '전체') chooseActivity(name);
+      await within(activityRegion()).findByRole('link', { name: SEED_NAME }, wait);
+      await refuseAll(host, loss);
+      await expectRefused(loss);
+
+      expectText();
+      const activity = within(activityRegion());
+      expect(activity.getByText('이름 없는 파일').parentElement).toHaveTextContent(/^이름 없는 파일 · 3–7행$/);
+      const send = () => within(activityRegion()).getByRole('button', { name: '댓글 남기기' });
+      expect(send()).toBeDisabled();
+      expect(send()).toHaveAccessibleDescription(/^인용한 파일을 열 수 없습니다\./);
+
+      fireEvent.click(activity.getByRole('button', { name: '인용 제거' }));
+      expect(activity.queryByText('이름 없는 파일')).toBeNull();
+      expectText();
+      // The removal does not end the withdrawal, so another refused read keeps the composer too.
+      await act(async () => host.refreshActivity());
+      await expectRefused(loss);
+      expectText();
+      expect(send()).toBeEnabled();
+      fireEvent.click(send());
+      await waitFor(() => expect(host.actions.mock.calls.filter(([request]) => request.action === 'logLifecycle.validationIssueComment')
+        .map(([request]) => (request.input as { references?: unknown[] }).references ?? [])).toEqual([[]]), wait);
+    },
+  );
+
+  it('keeps the uncited text when the issue is reopened, and carries nothing into a new session', async () => {
+    const host = mount('admin');
+    await citeFile(SEED_NAME);
+    await pasteComment(draft);
+    await refuseAll(host, 'forbidden');
+    await expectRefused('forbidden');
+    fireEvent.click(within(activityRegion()).getByRole('button', { name: '인용 제거' }));
+    await closeIssue();
+    changeIssueUrl({ issue: ITEM });
+    await screen.findByText('Synthetic validation issue', {}, wait);
+    await expectRefused('forbidden');
+    expectText();
+
+    host.changeSession();
+    await waitFor(() => expect(activityRegion()?.querySelector('[role="textbox"]') ?? null).toBeNull(), wait);
+    await expectRefused('forbidden');
+    expect(within(activityRegion()).queryByRole('textbox', { name: '댓글 작성' })).toBeNull();
+  });
+
+  it('removes the composer of a cited draft when only the activity is refused', async () => {
+    const host = mount('admin');
+    await citeFile(SEED_NAME);
+    await pasteComment(draft);
+    host.queries.mockImplementation((request, signal) => isActivity(request) && !attachmentRoute(request)
+      ? Promise.resolve(terminalFiles.forbidden) : host.query(request, signal));
+    await act(async () => host.refreshActivity());
+    expect(await within(activityRegion()).findByText(refusalText.forbidden, {}, wait)).toBeVisible();
+    expect(await within(await attachmentRegion()).findByRole('link', { name: SEED_NAME }, wait)).toBeVisible();
+    expect(within(activityRegion()).queryByRole('textbox', { name: '댓글 작성' })).toBeNull();
+  });
+});
+
 const listFailures = [
   ['unmarked error', { ...ok(null), outcome: 'error' }, false],
   ['unmarked timeout', { ...ok(null), outcome: 'timeout' }, false],

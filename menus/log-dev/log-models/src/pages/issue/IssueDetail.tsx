@@ -113,11 +113,15 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
   useLayoutEffect(() => { publish?.(linkAdmission); }, [linkAdmission, publish]);
   const showFileRows = hasReadAnswer(fileProof) && !filePages.blocked;
   // A lost list stays withdrawn until a readable one answers: a re-read in flight or a transient failure proves nothing.
-  const recordedWithdrawal = citations?.filesWithdrawn ?? false;
-  const filesWithdrawn = fileListLost || (recordedWithdrawal && !showFileRows);
+  const recordedWithdrawal = citations?.filesWithdrawal ?? null;
+  const filesWithdrawn = fileListLost || (recordedWithdrawal !== null && !showFileRows);
+  // The author of a draft that cited the lost list keeps the composer until the list is readable again, not until the last
+  // citation is removed: removing it must not take the text away.
+  const keepComposer = filesWithdrawn && (recordedWithdrawal === 'cited' || !!citations?.draft?.citations.length);
+  const withdrawal = filesWithdrawn ? keepComposer ? 'cited' : 'uncited' : null;
   useLayoutEffect(() => {
-    if (filesWithdrawn !== recordedWithdrawal) citations?.withdrawFiles(filesWithdrawn);
-  }, [citations, filesWithdrawn, recordedWithdrawal]);
+    if (withdrawal !== recordedWithdrawal) citations?.withdrawFiles(withdrawal);
+  }, [citations, withdrawal, recordedWithdrawal]);
   const files = filePages.rows.flatMap(entry => entry.kind === 'attachment' && entry.action === 'attached' && entry.fileName !== null
     ? [{ id: entry.attachmentId, fileName: entry.fileName, sizeBytes: entry.sizeBytes, uploadedBy: entry.actorId, uploadedAt: entry.at }] : []);
   const archivedAttachmentIds = new Set(filePages.rows.flatMap(entry => entry.kind === 'attachment' && entry.fileName === null
@@ -231,7 +235,7 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
           {!pages.cursor && count > 0 ? <FieldRow layout="property" label={tx(issueText.recurrence)}>{tx(issueText.recurrenceCount(count))}</FieldRow> : null}
         </FieldList>
       </section>,
-      activity: <IssueActivity api={api} issue={readable} roundLabels={labels} epoch={epoch} filter={filter} setFilter={setFilter}
+      activity: <IssueActivity api={api} issue={readable} roundLabels={labels} epoch={epoch} filter={filter} setFilter={setFilter} keepComposer={keepComposer}
         // A withdrawn list opens no file, so the activity offers no opener and no quoted name meanwhile.
         {...(!filesWithdrawn && { preview: { openFile, readChip } })}
         composer={canContribute ? <IssueComposer key={issueId} issueId={issueId} comments={comments} withheld={outerReading} canDispatch={canDispatch}
