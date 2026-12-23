@@ -689,6 +689,84 @@ test.describe('06 §21 저장된 뷰', () => {
     expect(query(page).toString()).toBe(new URL(explicit, page.url()).searchParams.toString());
   });
 
+  for (const input of ['마우스', 'Space'] as const) {
+    test(`화면이 열리는 동안 «저장된 뷰»를 ${input}로 누르고 있으면, 분석 영역이 그 사이에 들어와도 목록이 열리고 남는다 (#4611)`, async ({ page }, testInfo) => {
+      await signInAs(page, 'engineer');
+      await startWithQueryBarOpen(page, 'cycle-time');
+      // The Scope check decides when the reasons row leaves and the workspace registers: hold its reply so both fall inside the press.
+      await page.addInitScript(() => {
+        type Check = (...args: unknown[]) => Promise<unknown>;
+        const held = new Promise<void>(resolve => { Object.assign(window, { finishScopeCheck: resolve }); });
+        Object.assign(window, { __apE2E: { adapter: (inner: { validateScope: Check }) => ({
+          ...inner, validateScope: async (...args: unknown[]) => { const reply = await inner.validateScope(...args); await held; return reply; },
+        }) } });
+      });
+      await page.goto(CYCLE);
+      await expect(mainHeading(page)).toHaveText('사이클타임 상세');
+      // Apply is described by the reasons wherever they are drawn: the bar moves them to another region.
+      const reasons = page.locator(`[id="${await page.getByRole('button', { name: '적용', exact: true }).getAttribute('aria-describedby')}"]`);
+      const checking = reasons.getByText('Scope 권한을 확인하고 있습니다.', { exact: true });
+      await expect(checking).toBeVisible();
+      if (input === '마우스') { await trigger(page).hover(); await page.mouse.down(); }
+      else { await trigger(page).focus(); await page.keyboard.down('Space'); }
+      const pressed = await trigger(page).boundingBox();
+
+      await page.evaluate(() => (window as unknown as { finishScopeCheck(): void }).finishScopeCheck());
+      // The page body follows the check at once; only the bar waits for the release.
+      await expect(page.locator('[data-panel-workspace]')).toBeVisible();
+      // The reasons say the current state at once; only the room they took stays.
+      await expect(reasons).toBeAttached();
+      await expect(checking).toHaveCount(0);
+      expect(await trigger(page).boundingBox()).toEqual(pressed);
+      await evidence(page, testInfo, `4611-pressed-${input}`);
+      if (input === '마우스') await page.mouse.up();
+      else await page.keyboard.up('Space');
+
+      await expect(page.locator('[data-workspace-query-row]')).toBeVisible();
+      await expect(reasons).toBeAttached();
+      await expect(checking).toHaveCount(0);
+      await expect(page.getByRole('list', { name: '뷰 목록' })).toBeVisible();
+      await evidence(page, testInfo, `4611-opened-${input}`);
+    });
+  }
+
+  for (const input of ['마우스', 'Space'] as const) {
+    test(`기본 뷰가 적용되는 동안 «페이지 머리 펼치기»를 ${input}로 누르고 있으면, 그 클릭이 보내진다 (#4611)`, async ({ page }, testInfo) => {
+      await signInAs(page, 'engineer');
+      await openCycle(page);
+      await savePrivate(page, 'E2E 누름 기본 뷰');
+      const list = await openList(page);
+      await list.getByRole('button', { name: 'E2E 누름 기본 뷰 동작' }).click();
+      await page.getByRole('menuitem', { name: '내 기본으로 지정' }).click();
+      await expect(toast(page, '개인 기본 뷰로 지정했습니다.')).toBeVisible();
+      // The page head shows on a bare address until the default view is read and the workspace registers.
+      await page.addInitScript(() => {
+        type Read = (...args: unknown[]) => Promise<unknown>;
+        const held = new Promise<void>(resolve => { Object.assign(window, { finishDefaultRead: resolve }); });
+        Object.assign(window, { __apE2E: { savedViews: (inner: { getDefaultId: Read }) => ({
+          ...inner, getDefaultId: async (...args: unknown[]) => { const reply = await inner.getDefaultId(...args); await held; return reply; },
+        }) } });
+      });
+      await page.goto('/analytics/cycle-time?v=1&scopeId=MEM');
+      const expand = page.getByRole('button', { name: '페이지 머리 펼치기' });
+      await expect(expand).toBeVisible();
+      await expand.evaluate(button => button.addEventListener('click', () => { document.documentElement.dataset.headClicked = 'true'; }));
+      if (input === '마우스') { await expand.hover(); await page.mouse.down(); }
+      else { await expand.focus(); await page.keyboard.down('Space'); }
+      const pressed = await expand.boundingBox();
+
+      await page.evaluate(() => (window as unknown as { finishDefaultRead(): void }).finishDefaultRead());
+      await expect(page.locator('[data-panel-workspace]')).toBeVisible();
+      expect(await expand.boundingBox()).toEqual(pressed);
+      await evidence(page, testInfo, `4611-head-pressed-${input}`);
+      if (input === '마우스') await page.mouse.up();
+      else await page.keyboard.up('Space');
+
+      await expect(page.locator('html')).toHaveAttribute('data-head-clicked', 'true');
+      await expect(page.locator('[data-context-chip-lane]')).toBeVisible();
+    });
+  }
+
   test('권한 밖 Scope 뷰는 열 수 없음으로 이름과 내용 없이 보이고, 낡은 뷰는 적용되지 않아 범위가 넓어지지 않는다', async ({ page }, testInfo) => {
     await signInAs(page, 'engineer');
     await openCycle(page);

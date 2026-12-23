@@ -35,11 +35,15 @@ export function DelayedWorkspacePage({ delayMs }: { delayMs: number }) {
   return <PlatformPage layout="fill">{ready ? <Workspace /> : <div role="status">loading</div>}</PlatformPage>;
 }
 
-export function mountHwTime(page: ReactNode, { defaultExpanded = false, accessRequest, scopes, tools = false }: { defaultExpanded?: boolean; accessRequest?: AccessRequestSlot; scopes?: readonly ScopeOption[]; tools?: boolean } = {}) {
+export function mountHwTime(page: ReactNode, { defaultExpanded = false, accessRequest, scopes, tools = false, scopeCheck, storedFold = true, period = true, otherMenu = false }: { otherMenu?: boolean; scopeCheck?: Promise<void>; storedFold?: boolean; period?: boolean; defaultExpanded?: boolean; accessRequest?: AccessRequestSlot; scopes?: readonly ScopeOption[]; tools?: boolean } = {}) {
+  type Menus = Parameters<typeof createRegistry>[0]['menus'];
+  const menus = (menu: Menus[number]): Menus => otherMenu
+    ? [menu, { ...menu, id: 'other', primary: false, path: '/other', features: { ...menu.features, savedView: false }, savedViewSupport: undefined }]
+    : [menu];
   const registry = createRegistry({
     spaces: [testSpace({ homeMenuId: 'hw-time' })],
     groups: [{ id: groupId('hwTime'), space: spaceId('mars'), label: { ko: '동작시간분석', en: 'HW Time' }, icon: House }],
-    menus: [{
+    menus: menus({
       id: 'hw-time', primary: true, path: '/hw-time', group: groupId('hwTime'),
       label: { ko: 'HW Time', en: 'HW Time' }, description: { ko: '', en: '' },
       icon: House, permission: 'platform:view', requiresScope: true, pageType: 'analysis',
@@ -53,7 +57,7 @@ export function mountHwTime(page: ReactNode, { defaultExpanded = false, accessRe
       pageKeys: ['view'],
       features: { export: false, savedView: tools, annotate: false, compare: false },
       ...(tools && { savedViewSupport: { menuId: 'hw-time', menuSchemaVersion: 1, contextKeys: ['time'], pageKeys: ['view'] } }),
-    }],
+    }),
   });
   if (defaultExpanded) {
     const url = new URL(RETURN_URL, window.location.origin);
@@ -61,22 +65,22 @@ export function mountHwTime(page: ReactNode, { defaultExpanded = false, accessRe
     url.searchParams.delete('to');
     window.history.replaceState(null, '', url);
   } else {
-    window.history.replaceState(null, '', RETURN_URL);
-    localStorage.setItem('platform:query-bar-collapsed:v1:u1:hw-time', 'true');
+    window.history.replaceState(null, '', period ? RETURN_URL : RETURN_URL.replace(/&from=[^&]*&to=[^&]*/, ''));
+    if (storedFold) localStorage.setItem('platform:query-bar-collapsed:v1:u1:hw-time', 'true');
   }
   const session = accessRequest
     ? { ...testSession(['platform:view'], { scopes: [{ id: 'MEM', label: 'MEM', grantedRooms: 2, totalRooms: 3 }] }), requestableScopes: [] }
     : testSession(['platform:view'], scopes ? { scopes } : undefined);
   const adapter = testAdapter({
     session: () => session,
-    validateScope: async () => ({ status: 'valid', grantedRooms: ['PHOTO', 'ETCH'] }),
+    validateScope: async () => { await scopeCheck; return { status: 'valid', grantedRooms: ['PHOTO', 'ETCH'] }; },
     listEquipmentFacts: async () => EQUIPMENT_FACTS,
   });
   const savedViews = tools ? createFakeSavedViewStore() : undefined;
   const queryHistory = tools ? { list: async () => [], record: async () => {}, remove: async () => {}, clear: async () => {} } : undefined;
-  const tree = (body: ReactNode) => (
+  const tree = (body: ReactNode, withHistory = true) => (
     <I18nProvider>
-      <PlatformProvider registry={registry} adapter={adapter} savedViews={savedViews} queryHistory={queryHistory}
+      <PlatformProvider registry={registry} adapter={adapter} savedViews={savedViews} queryHistory={withHistory ? queryHistory : undefined}
         equipmentAxes={[{ id: 'maker', label: { ko: '제조사', en: 'Maker' }, membershipHistory: false }]}
         slots={{ contextBar: <GlobalContextBar />, ...(accessRequest && { accessRequest }) }}>
         {body}
@@ -84,7 +88,7 @@ export function mountHwTime(page: ReactNode, { defaultExpanded = false, accessRe
     </I18nProvider>
   );
   const view = render(tree(page));
-  return { setPage: (body: ReactNode) => view.rerender(tree(body)) };
+  return { setPage: (body: ReactNode) => view.rerender(tree(body)), withdrawHistory: () => view.rerender(tree(page, false)) };
 }
 
 beforeEach(() => {

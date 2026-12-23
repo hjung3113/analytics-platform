@@ -2,11 +2,11 @@ import { ConditionPresetSelector } from './ConditionPresetSelector';
 import { TargetPicker, type TargetPickerRequest } from './TargetPicker';
 import { useCustomGroupOptions } from './customGroupOptions';
 import { createPortal } from 'react-dom';
-import { isValidElement, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { isValidElement, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, MoreHorizontal, Pin, PinOff } from 'lucide-react';
 import { CUSTOM_GROUP_AXIS, formatPeriod, periodDates, periodFromDates, type GlobalContext, type IdSet } from '@ap/contracts';
 import { useConditionPreset, queryMissingSentence, useI18n, useMessages } from '@ap/kernel';
-import { TARGET_CONTEXT_KEYS as TARGET_KEYS, useHostPlatformSelector, useReadHostPlatform, useScreenIdentity, type HostPlatform } from '@ap/kernel/host';
+import { TARGET_CONTEXT_KEYS as TARGET_KEYS, useAfterPress, useHostPlatformSelector, useReadHostPlatform, useScreenIdentity, type HostPlatform } from '@ap/kernel/host';
 import { useRegisterContextEditorFocus, useCollapsePreference, AccessRequestEntry, WorkspaceQueryBarRow, formatQuerySummary, presetOutsideAxes, scopeRequestTarget, useScopeAccessRequest, querySummaryItems, summaryPreset, useCompactPageDensity, useQueryBarExtension, useReportQueryBarStatus } from '@ap/components';
 import { AnalysisSelectionChipZone } from '@ap/components';
 import { Alert, AlertDescription, Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, FocusTooltip, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useMovableHost } from '@ap/ui';
@@ -125,15 +125,22 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const interactedOutside = useRef(false);
   const pinTrigger = useRef<HTMLButtonElement>(null);
   const actionsRow = useRef<HTMLDivElement>(null);
+  // Whose choice the fold is: the person's acts at once, the bar's own waits for a press to end.
+  const [chosen, setChosen] = useState(false);
+  const setChoice = (open: boolean) => { setChosen(true); collapsePreference.choose(!open); };
+  const decide = (open: boolean) => { setChosen(false); collapsePreference.choose(!open); };
   const [seenApply, setSeenApply] = useState(query.appliedRevision);
   if (query.appliedRevision !== seenApply) {
     setSeenApply(query.appliedRevision);
-    if (query.appliedRevision !== undefined && !(workspace && pinned)) collapsePreference.choose(true);
+    if (query.appliedRevision !== undefined && !(workspace && pinned)) decide(false);
   }
   const choice = collapsePreference.choice === null ? null : !collapsePreference.choice;
-  const setChoice = (open: boolean) => collapsePreference.choose(!open);
   // Until the decision is taken an address with an applied period is drawn collapsed already, so the common deep link has no open-then-fold flash.
-  const expanded = choice ?? !(global.from !== null && global.to !== null);
+  const wanted = choice ?? !(global.from !== null && global.to !== null);
+  const settledFold = useAfterPress(wanted, choice === null || isApplying);
+  const expanded = chosen ? wanted : settledFold;
+  // Opening the folded bar's menu seals the fold, as an edit seals it open: the bar does not unfold by itself under the menu or the tool it opens.
+  const sealFold = (menuOpen: boolean) => { if (menuOpen && !expanded) setChoice(false); };
   if (workspace !== previousWorkspace) {
     setPreviousWorkspace(workspace);
     // Keep an editor in use inline without adding a layer above its child overlays or folding its tools.
@@ -162,7 +169,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const settled = !pendingDefault && metricInit.phase === 'skip' && (queryPolicy.ready || scopeSettled);
   if (choice === null && !pendingDefault && (dirty.length > 0 || settled)) {
     const applied = settled && queryPolicy.ready && global.from !== null && global.to !== null && canApply && missing.length === 0 && dirty.length === 0 && !applying && !queryPolicy.idle;
-    setChoice(!applied);
+    decide(!applied);
   }
   const [editError, setEditError] = useState<string | null>(null);
   const conditionPreset = useConditionPreset();
@@ -311,14 +318,24 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const applied = formatQuerySummary(global, { ...summaryOptions, pageSummary: extension?.appliedPageSummary, preset: summaryPreset(conditionPreset, 'applied') });
   const foldedSummary = editing ? summary : applied;
   const invalid = (key: string) => missing.some(item => item.key === key);
-  const liveReasonNodes = reasons.map(r => (!workspace || expanded) && conditionEditorKeys.includes(r.key)
+  const reasonNodes = reasons.map(r => (!workspace || expanded) && conditionEditorKeys.includes(r.key)
     ? <Button key={r.key} type="button" variant="outline" size="toolbar" onClick={event => requestEditor({ key: r.key, opener: event.currentTarget })}>{r.reason}</Button>
     : <p key={r.key}>{r.reason}</p>);
+  // The plain bar draws the reasons above its buttons. What they say is always current; only the height they take waits for a press to end.
+  // A reason that needs more room than that is announced and linked at once, and drawn in full after the press.
+  const reasonsRow = useRef<HTMLDivElement>(null);
+  const [reasonsHeight, setReasonsHeight] = useState(0);
+  const reasonsDrawn = JSON.stringify([reasons, applyingReason, quiet, conditionEditorKeys]);
+  useLayoutEffect(() => {
+    const content = reasonsRow.current?.firstElementChild;
+    if (content) setReasonsHeight(content.getBoundingClientRect().height);
+  }, [reasonsDrawn, diagnosticsHost, expanded, workspace]);
+  const reservedHeight = useAfterPress(reasonsHeight, !board && !workspace && (!settled || isApplying));
   const diagnostics = diagnosticsHost && createPortal(
     <Alert id={reasonId} role={undefined} className={!hasIssues ? 'contents' : quiet ? 'sr-only' : undefined}>
       <AlertDescription>
         <div className="flex flex-wrap items-center gap-1 break-keep">
-          <div role="status" className="flex flex-wrap items-center gap-1 empty:absolute">{liveReasonNodes}</div>
+          <div role="status" className="flex flex-wrap items-center gap-1 empty:absolute">{reasonNodes}</div>
           {applyingReason && <p>{applyingReason}</p>}
         </div>
       </AlertDescription>
@@ -383,7 +400,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     {(!workspace || !expanded && builtInHistory) && stableHistory.present && <span ref={stableHistory.adopt} className={workspace ? 'hidden' : 'contents'} />}
     {(!workspace || !expanded && builtInView) && stableView.present && <span ref={stableView.adopt} className={workspace ? 'hidden' : 'contents'} />}
     {editing && (!workspace || !expanded) && applyAction}
-    <ShareControl overflowRef={overflow} align="end" renderOverflow={({ label: shareLabel, description: shareDescription, busy, issuing, copy, addressItem }) => <DropdownMenu modal={false}>
+    <ShareControl overflowRef={overflow} align="end" renderOverflow={({ label: shareLabel, description: shareDescription, busy, issuing, copy, addressItem }) => <DropdownMenu modal={false} onOpenChange={sealFold}>
       <TooltipProvider delayDuration={200}><Tooltip><TooltipTrigger asChild>
         <DropdownMenuTrigger asChild><Button ref={overflow} type="button" variant="ghost" size="icon-sm" aria-label={m('queryActionsLabel')} title={m('queryActionsLabel')} aria-busy={issuing || undefined}><ShareIssuingIcon><MoreHorizontal className="size-4" aria-hidden /></ShareIssuingIcon></Button></DropdownMenuTrigger>
       </TooltipTrigger><TooltipContent>{m('queryActionsLabel')}</TooltipContent></Tooltip></TooltipProvider>
@@ -554,7 +571,10 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     </div>
     {!board && !expanded && <WorkspaceQueryBarRow />}
     {!board && expanded && <div ref={adoptEditor} className="contents" />}
-    {(!board || !expanded) && <div ref={adoptDiagnostics} className={hasIssues && !quiet ? `${inset} pb-2` : undefined} />}
+    {(!board || !expanded) && <div ref={reasonsRow} data-query-reasons
+      {...(reservedHeight !== reasonsHeight && { className: 'h-[var(--query-reasons-height)] overflow-hidden', style: { '--query-reasons-height': `${reservedHeight}px` } as CSSProperties })}>
+      <div ref={adoptDiagnostics} className={hasIssues && !quiet ? `${inset} pb-2` : undefined} />
+    </div>}
     {!board && expanded && <div className={`${inset} pb-3`}>{actions}</div>}
   </section>
     {editorPortals}

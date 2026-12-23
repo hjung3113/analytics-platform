@@ -1,8 +1,11 @@
+import { Profiler } from 'react';
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { type AccessRequestSlot } from '@ap/kernel';
 import { PlatformPage } from '@ap/components';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@ap/ui';
+import { PaneQueryDraftProvider, PaneScreenProvider } from '@ap/kernel/host';
+import { GlobalContextBar } from '../GlobalContextBar';
 import { ScopeSelector } from '../ScopeSelector';
 import { advance, DelayedWorkspacePage, mountHwTime, openEditor, pointerDown, Workspace, WORKSPACE_DELAY_MS } from './test-support';
 
@@ -397,4 +400,369 @@ it.each([
   expect(screen.getByRole('button', { name: '조회 조건 동작' })).toBe(trigger);
   expect(dialog()).toBe(surface);
   expect(surface).toBeVisible();
+});
+
+// A browser sends no click when the pressed button is detached or moves away before the release, so the layout must wait for the press (#4611).
+it.each([
+  { input: 'pointer', tool: 'saved view', name: /^저장된 뷰:/, opened: () => screen.getByRole('searchbox', { name: '뷰 이름 검색' }) },
+  { input: 'pointer', tool: 'history', name: '최근 조건', opened: () => screen.getByRole('dialog', { name: '최근 조건' }) },
+  { input: 'Space', tool: 'saved view', name: /^저장된 뷰:/, opened: () => screen.getByRole('searchbox', { name: '뷰 이름 검색' }) },
+])('finishes a $input press on the $tool button before late workspace registration moves it', async ({ input, name, opened }) => {
+  mountHwTime(<DelayedWorkspacePage delayMs={WORKSPACE_DELAY_MS} />, { tools: true });
+  await advance(0);
+  await openEditor();
+  const button = screen.getByRole('button', { name });
+  const surface = button.closest('section');
+  expect(surface).not.toBeNull();
+  if (input === 'pointer') pointerDown(button);
+  else fireEvent.keyDown(button, { key: ' ' });
+
+  await advance(WORKSPACE_DELAY_MS);
+  expect(document.querySelector('[data-workspace-query-row]')).toBeNull();
+  expect(button.closest('section')).toBe(surface);
+
+  if (input === 'pointer') fireEvent(button, new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+  else fireEvent.keyUp(button, { key: ' ' });
+  // The browser sends the click in the task of the release: the bar must still be where it was.
+  expect(button.closest('section')).toBe(surface);
+  fireEvent.click(button);
+  const list = opened();
+  await advance(1);
+  expect(document.querySelector('[data-context-editor-retained]')).toContainElement(button);
+  expect(opened()).toBe(list);
+  expect(list).toBeVisible();
+});
+
+// jsdom has no PointerEvent.
+const pointer = (type: string, pointerId: number, buttons: number) => Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons }), { pointerId });
+const pressDown = (target: Element, pointerId: number) => fireEvent(target, pointer('pointerdown', pointerId, 1));
+const pressUp = (target: Element, pointerId: number, type = 'pointerup') => fireEvent(target, pointer(type, pointerId, 0));
+const viewButton = () => screen.getByRole('button', { name: /^저장된 뷰:/ });
+const lateWorkspace = async () => {
+  mountHwTime(<DelayedWorkspacePage delayMs={WORKSPACE_DELAY_MS} />, { tools: true });
+  await advance(0);
+};
+
+/** jsdom has no layout: a row of reasons is 40px high while it says something and 0px otherwise. */
+function measureReasons() {
+  const original = Element.prototype.getBoundingClientRect;
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (!this.matches('[data-query-reasons] > *')) return original.call(this);
+    return new DOMRect(0, 0, 100, this.querySelector('[role="status"]')?.textContent ? 40 : 0);
+  });
+  return () => {
+    const row = document.querySelector<HTMLElement>('[data-query-reasons]');
+    return row?.style.getPropertyValue('--query-reasons-height') || 'auto';
+  };
+}
+
+it('keeps the room of the reasons row, and so the buttons under it, until a press ends (#4611)', async () => {
+  let finishCheck!: () => void;
+  const reservedHeight = measureReasons();
+  mountHwTime(<DelayedWorkspacePage delayMs={WORKSPACE_DELAY_MS} />, { tools: true, scopeCheck: new Promise<void>(resolve => { finishCheck = resolve; }) });
+  await advance(0);
+  await openEditor();
+  const checking = () => screen.queryByText('Scope 권한을 확인하고 있습니다.');
+  expect(checking()).toBeVisible();
+  pointerDown(viewButton());
+  finishCheck();
+  await advance(1);
+  expect(checking()).toBeNull();
+  expect(reservedHeight()).toBe('40px');
+  fireEvent(document.body, new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+  await advance(1);
+  expect(reservedHeight()).toBe('auto');
+});
+
+it('says the current reason during a press, and links it to Apply (#4611)', async () => {
+  let failCheck!: (error: Error) => void;
+  mountHwTime(<DelayedWorkspacePage delayMs={WORKSPACE_DELAY_MS} />, { tools: true, scopeCheck: new Promise<void>((_, reject) => { failCheck = reject; }) });
+  await advance(0);
+  await openEditor();
+  const apply = screen.getByRole('button', { name: '적용' });
+  expect(apply).toHaveAccessibleDescription('Scope 권한을 확인하고 있습니다.');
+  pointerDown(viewButton());
+  failCheck(new Error('down'));
+  await advance(1);
+  expect(screen.queryByText('Scope 권한을 확인하고 있습니다.')).toBeNull();
+  expect(apply.getAttribute('aria-describedby')).toBeTruthy();
+  expect(apply).toHaveAccessibleDescription('Scope를 선택하고 권한 확인을 완료하세요.');
+});
+
+it.each(['pointercancel', 'contextmenu', 'blur', 'visibilitychange'])('lets the workspace layout in when %s ends a press without a release', async type => {
+  await lateWorkspace();
+  await openEditor();
+  pointerDown(viewButton());
+  await advance(WORKSPACE_DELAY_MS);
+  expect(document.querySelector('[data-workspace-query-row]')).toBeNull();
+  if (type === 'visibilitychange') vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  const target = type === 'blur' ? window : type === 'visibilitychange' ? document : viewButton();
+  fireEvent(target, new MouseEvent(type, { bubbles: true }));
+  await advance(1);
+  expect(document.querySelector('[data-context-editor-retained]')).not.toBeNull();
+});
+
+it('keeps the layout while Space is down when another key is released (#4611)', async () => {
+  await lateWorkspace();
+  await openEditor();
+  const button = viewButton();
+  const surface = button.closest('section');
+  fireEvent.keyDown(button, { key: ' ' });
+  await advance(WORKSPACE_DELAY_MS);
+  fireEvent.keyUp(button, { key: 'Shift' });
+  fireEvent.click(document.body);
+  await advance(1);
+  expect(button.closest('section')).toBe(surface);
+  fireEvent.keyUp(button, { key: ' ' });
+  await advance(1);
+  expect(button.closest('section')).not.toBe(surface);
+});
+
+it.each(['pointerup', 'pointercancel'])('keeps the layout while one pointer is down when another sends %s (#4611)', async type => {
+  await lateWorkspace();
+  await openEditor();
+  const button = viewButton();
+  const surface = button.closest('section');
+  pressDown(button, 1);
+  pressDown(document.body, 2);
+  await advance(WORKSPACE_DELAY_MS);
+  pressUp(document.body, 2, type);
+  await advance(1);
+  expect(button.closest('section')).toBe(surface);
+  pressUp(button, 1);
+  await advance(1);
+  expect(button.closest('section')).not.toBe(surface);
+});
+
+it.each([
+  { missed: 'pointer', press: (button: Element) => pressDown(button, 1), notice: (button: Element) => pressUp(button, 1, 'pointermove') },
+  { missed: 'key', press: (button: Element) => fireEvent.keyDown(button, { key: ' ' }), notice: (button: Element) => { fireEvent.keyDown(button, { key: ' ' }); fireEvent.keyUp(button, { key: ' ' }); } },
+])('ends a $missed press whose release never arrived (#4611)', async ({ press, notice }) => {
+  await lateWorkspace();
+  await openEditor();
+  const button = viewButton();
+  press(button);
+  await advance(WORKSPACE_DELAY_MS);
+  expect(document.querySelector('[data-workspace-query-row]')).toBeNull();
+  notice(button);
+  await advance(1);
+  expect(document.querySelector('[data-workspace-query-row]')).not.toBeNull();
+});
+
+it('finishes a press on an item of the open folded actions menu before the bar changes (#4611)', async () => {
+  await lateWorkspace();
+  const opener = screen.getByRole('button', { name: '조회 조건 동작' });
+  const line = opener.closest('section');
+  await act(async () => { fireEvent.keyDown(opener, { key: 'ArrowDown' }); });
+  const item = screen.getByRole('menuitem', { name: '최근 조건' });
+  pointerDown(item);
+  await advance(WORKSPACE_DELAY_MS);
+  expect(document.querySelector('[data-workspace-toolbar]')).not.toBeNull();
+  expect(opener.closest('section')).toBe(line);
+  expect(document.querySelector('[data-context-chip-lane]')).toBeNull();
+  fireEvent(item, new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+  fireEvent.click(item);
+  await advance(1);
+  expect(document.querySelector('[data-context-chip-lane]')).not.toBeNull();
+  expect(screen.getByRole('dialog', { name: '최근 조건' })).toBeVisible();
+});
+
+it('opens the list when Command is pressed and released while Space is held (#4611)', async () => {
+  await lateWorkspace();
+  await openEditor();
+  const button = viewButton();
+  const surface = button.closest('section');
+  fireEvent.keyDown(button, { key: ' ' });
+  await advance(WORKSPACE_DELAY_MS);
+  fireEvent.keyDown(button, { key: 'Meta' });
+  fireEvent.keyUp(button, { key: 'Meta' });
+  await advance(1);
+  expect(button.closest('section')).toBe(surface);
+  fireEvent.keyUp(button, { key: ' ' });
+  fireEvent.click(button);
+  await advance(1);
+  expect(document.querySelector('[data-context-editor-retained]')).toContainElement(button);
+  expect(screen.getByRole('searchbox', { name: '뷰 이름 검색' })).toBeVisible();
+});
+
+/** No stored fold choice: the bar starts folded from the period in the address, and a rejected Scope check unfolds it. */
+const undecidedBar = async (options: { otherMenu?: boolean } = {}) => {
+  let rejectCheck!: (error: Error) => void;
+  const { withdrawHistory } = mountHwTime(<DelayedWorkspacePage delayMs={WORKSPACE_DELAY_MS} />, { ...options, tools: true, storedFold: false, scopeCheck: new Promise<void>((_, reject) => { rejectCheck = reject; }) });
+  await advance(0);
+  return { reject: async () => { rejectCheck(new Error('down')); await advance(1); }, withdrawHistory };
+};
+const unfolded = () => screen.queryByRole('button', { name: '조회 조건 접기' });
+
+const FOLD_REASON = 'Scope를 선택하고 권한 확인을 완료하세요.';
+const actionsButton = () => screen.getByRole('button', { name: '조회 조건 동작' });
+const openActions = async () => {
+  await act(async () => { fireEvent.keyDown(actionsButton(), { key: 'ArrowDown' }); });
+  return screen.getByRole('menuitem', { name: '최근 조건' });
+};
+const unfoldByHand = () => { fireEvent.click(screen.getByRole('button', { name: '조회 조건 펼치기' })); };
+
+it.each([
+  { input: 'mouse', press: pointerDown, release: (item: Element) => { fireEvent(item, new MouseEvent('pointerup', { bubbles: true, button: 0 })); fireEvent.click(item); } },
+  { input: 'Space', press: (item: Element) => { fireEvent.keyDown(item, { key: ' ' }); }, release: () => { fireEvent.keyUp(document.activeElement ?? document.body, { key: ' ' }); } },
+])('stays folded under a tool opened from the folded menu by $input, and returns focus to the menu button (#4611)', async ({ press, release }) => {
+  const { reject } = await undecidedBar();
+  const opener = actionsButton();
+  const item = await openActions();
+  press(item);
+  await reject();
+  release(item);
+  await advance(1);
+  const history = screen.getByRole('dialog', { name: '최근 조건' });
+  expect(history).toBeVisible();
+  fireEvent.keyDown(history, { key: 'Escape' });
+  await advance(1);
+  expect(history).not.toBeInTheDocument();
+  expect(actionsButton()).toBe(opener);
+  expect(opener).toHaveFocus();
+  expect(unfolded()).toBeNull();
+  expect(screen.getByText(FOLD_REASON)).toBeVisible();
+  unfoldByHand();
+  expect(unfolded()).not.toBeNull();
+});
+
+it('keeps the open folded menu when the Scope check is rejected, and stores no fold (#4611)', async () => {
+  const { reject } = await undecidedBar();
+  const item = await openActions();
+  await reject();
+  await advance(WORKSPACE_DELAY_MS);
+  expect(screen.getByRole('menuitem', { name: '최근 조건' })).toBe(item);
+  expect(screen.getByRole('menuitem', { name: '뷰 선택' })).toBeVisible();
+  expect(unfolded()).toBeNull();
+  expect(localStorage.getItem('platform:query-bar-collapsed:v1:u1:hw-time')).toBeNull();
+});
+
+it('leaves the bar usable when the history store is withdrawn while the history is open (#4611)', async () => {
+  const { reject, withdrawHistory } = await undecidedBar();
+  fireEvent.click(await openActions());
+  await advance(1);
+  expect(screen.getByRole('dialog', { name: '최근 조건' })).toBeVisible();
+  await reject();
+  withdrawHistory();
+  await advance(1);
+  expect(screen.queryByRole('dialog', { name: '최근 조건' })).toBeNull();
+  unfoldByHand();
+  expect(unfolded()).not.toBeNull();
+  fireEvent.click(unfolded()!);
+  expect(unfolded()).toBeNull();
+});
+
+it('unfolds by itself when the Scope check is rejected and nothing was opened (#4611)', async () => {
+  const { reject } = await undecidedBar();
+  expect(unfolded()).toBeNull();
+  await reject();
+  expect(unfolded()).not.toBeNull();
+});
+
+it('lets a new menu make its own fold decision after the folded menu was opened (#4611)', async () => {
+  const { reject } = await undecidedBar({ otherMenu: true });
+  await openActions();
+  await act(async () => {
+    window.history.pushState(null, '', window.location.href.replace('/hw-time?', '/other?'));
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+  await advance(1);
+  expect(unfolded()).toBeNull();
+  await reject();
+  expect(unfolded()).not.toBeNull();
+});
+
+it('unfolds at once for the person, also while its own unfolding waits (#4611)', async () => {
+  const { reject } = await undecidedBar();
+  pressDown(document.body, 1);
+  await reject();
+  expect(unfolded()).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '조회 조건 펼치기' }));
+  expect(unfolded()).not.toBeNull();
+  fireEvent.click(unfolded()!);
+  expect(unfolded()).toBeNull();
+});
+
+it('folds after a completed apply only when the press has ended (#4611)', async () => {
+  let finishCheck!: () => void;
+  mountHwTime(<DelayedWorkspacePage delayMs={WORKSPACE_DELAY_MS} />, { tools: true, storedFold: false, period: false, scopeCheck: new Promise<void>(resolve => { finishCheck = resolve; }) });
+  await advance(0);
+  const fold = unfolded()!;
+  pressDown(fold, 1);
+  finishCheck();
+  await advance(1);
+  expect(new URLSearchParams(window.location.search).get('from')).not.toBeNull();
+  expect(unfolded()).toBe(fold);
+  pressUp(fold, 1);
+  await advance(1);
+  expect(unfolded()).toBeNull();
+});
+
+it('shows exactly one query row, with its running status, through a press on the folded bar (#4611)', async () => {
+  const page = (ready: boolean) => <PlatformPage layout="fill" queryResult={{ status: 'loading', completedAt: null }}>{ready && <Workspace />}</PlatformPage>;
+  const { setPage } = mountHwTime(page(false), { tools: true });
+  await advance(0);
+  const rows = () => document.querySelectorAll('[data-workspace-query-row]');
+  expect(rows()).toHaveLength(1);
+  const status = within(rows()[0] as HTMLElement).getByRole('status');
+  expect(status).not.toBeEmptyDOMElement();
+  const fold = screen.getByRole('button', { name: '조회 조건 펼치기' });
+  pointerDown(fold);
+  setPage(page(true));
+  await advance(1);
+  expect(document.querySelector('[data-workspace-toolbar]')).not.toBeNull();
+  expect(rows()).toHaveLength(1);
+  expect(rows()[0]).toContainElement(status);
+  fireEvent(fold, new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+  await advance(1);
+  expect(rows()).toHaveLength(1);
+  expect(document.querySelector('[data-context-chip-lane]')).not.toBeNull();
+});
+
+/** The capturing input listeners now on the document or window. React listens on its own root, so these belong to the press watch. */
+function countPressListeners() {
+  const watching = new Set<unknown>();
+  for (const target of [document, window]) {
+    const { addEventListener: add, removeEventListener: remove } = target;
+    vi.spyOn(target, 'addEventListener').mockImplementation(function (this: EventTarget, ...args: Parameters<typeof add>) {
+      if (/^(pointer|key|contextmenu)/.test(args[0]) && args[2] === true) watching.add(args[1]);
+      add.apply(this, args);
+    });
+    vi.spyOn(target, 'removeEventListener').mockImplementation(function (this: EventTarget, ...args: Parameters<typeof remove>) {
+      watching.delete(args[1]);
+      remove.apply(this, args);
+    });
+  }
+  return watching;
+}
+
+it.each([
+  { screenState: 'while the workspace can still come', wait: 0, watched: true },
+  { screenState: 'once the workspace is there', wait: WORKSPACE_DELAY_MS, watched: false },
+])('renders nothing for a press $screenState (watched: $watched) (#4611)', async ({ wait, watched }) => {
+  const watching = countPressListeners();
+  const rendered = vi.fn();
+  mountHwTime(<Profiler id="page" onRender={rendered}><DelayedWorkspacePage delayMs={WORKSPACE_DELAY_MS} /></Profiler>, { tools: true });
+  await advance(wait);
+  expect(document.querySelector('[data-context-chip-lane]') === null).toBe(watched);
+  rendered.mockClear();
+  const fold = screen.getByRole('button', { name: '조회 조건 펼치기' });
+  pointerDown(fold);
+  await advance(1);
+  expect(rendered).not.toHaveBeenCalled();
+  expect(watching.size > 0).toBe(watched);
+  fireEvent(fold, new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+  await advance(1);
+  expect(rendered).not.toHaveBeenCalled();
+});
+
+it('watches no press for the query bar of a Board pane, even while its Scope is checked (#4611)', async () => {
+  const watching = countPressListeners();
+  const screens = { p1: { menuId: 'hw-time', params: {}, query: '?scopeId=MEM' } };
+  mountHwTime(<PaneQueryDraftProvider screens={screens}><PaneScreenProvider paneId="p1" screen={screens.p1} onChange={() => {}} onLeave={() => {}}>
+    <GlobalContextBar />
+  </PaneScreenProvider></PaneQueryDraftProvider>, { scopeCheck: new Promise<void>(() => {}) });
+  await advance(0);
+  expect(screen.getByRole('region', { name: '조회 조건' })).toHaveTextContent('Scope 권한을 확인하고 있습니다.');
+  expect(watching.size).toBe(0);
 });

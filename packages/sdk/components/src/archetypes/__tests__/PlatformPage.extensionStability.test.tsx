@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeEach, expect, it, onTestFinished, vi } from 
 import { House } from 'lucide-react';
 import { groupId, spaceId } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
+import { PaneScreenProvider } from '@ap/kernel/host';
 import { memoryStorage, noContext, testAdapter, testMenu, testSpace } from '@ap/kernel/testing';
 import { Dialog, DialogContent, DialogTitle, InfoTip, RadioGroup, RadioGroupItem, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ap/ui';
 import { PlatformPage } from '../PlatformPage';
@@ -84,9 +85,9 @@ function Workspace() {
     presets={[{ id: 'default', label: { ko: '기본', en: 'Default' }, layout: { type: 'group', panels: ['chart'] } }]} />;
 }
 
-function renderLateWorkspacePage() {
+function renderLateWorkspacePage({ folded = true }: { folded?: boolean } = {}) {
   const adapter = testAdapter();
-  const slots = { contextBar: <MockQueryBar /> };
+  const slots = { contextBar: <MockQueryBar folded={folded} /> };
   const page = (show: boolean) =>
     <I18nProvider>
       <PlatformProvider registry={registry} adapter={adapter} slots={slots}>
@@ -496,4 +497,42 @@ it('closes the keyboard-opened workspace page editor on the first Escape when it
   await user.keyboard('{Escape}');
   expect(screen.queryByRole('dialog', { name: pageEditorName })).toBeNull();
   expect(disclosure).toHaveFocus();
+});
+
+it('sends the click of a press on the page head button while the workspace registers (#4611)', async () => {
+  vi.useFakeTimers();
+  const { mountWorkspace } = renderLateWorkspacePage({ folded: false });
+  const expand = screen.getByRole('button', { name: '페이지 머리 펼치기' });
+  const clicked = vi.fn();
+  expand.addEventListener('click', clicked);
+  fireEvent(expand, new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+  await act(async () => { mountWorkspace(true); await vi.advanceTimersByTimeAsync(0); });
+  // A browser sends the click only to a button that is still there at the release.
+  expect(document.querySelector('[data-workspace-toolbar]')).not.toBeNull();
+  expect(expand.isConnected).toBe(true);
+  fireEvent(expand, new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+  expect(expand.isConnected).toBe(true);
+  fireEvent.click(expand);
+  expect(clicked).toHaveBeenCalledOnce();
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  // Whether the opened head stays open is a separate decision (#4615): today the conditions line replaces it, closed.
+  expect(document.querySelector('[data-page-head]')).toBeNull();
+  expect(screen.getByRole('button', { name: /^페이지 조건/ })).toHaveAttribute('aria-expanded', 'false');
+});
+
+const [applyMenu] = registry.menus;
+const liveRegistry = createRegistry({ spaces: registry.spaces, groups: registry.groups, menus: [{ ...applyMenu!, query: { mode: 'live' } }] });
+it.each([
+  { place: 'a menu without an Apply query', menus: liveRegistry, pane: false, watched: false },
+  { place: 'a Board pane', menus: registry, pane: true, watched: false },
+  { place: 'an Apply page before its workspace', menus: registry, pane: false, watched: true },
+])('watches presses only where a workspace line can still come: $place (#4611)', async ({ menus, pane, watched }) => {
+  const add = vi.spyOn(document, 'addEventListener');
+  onTestFinished(() => add.mockRestore());
+  const page = <PlatformPage layout="fill"><p>body</p></PlatformPage>;
+  render(<I18nProvider><PlatformProvider registry={menus} adapter={testAdapter()} slots={{ contextBar: <MockQueryBar /> }}>
+    {pane ? <PaneScreenProvider paneId="p1" screen={{ menuId: 'home', params: {}, query: '' }} onChange={() => {}} onLeave={() => {}}>{page}</PaneScreenProvider> : page}
+  </PlatformProvider></I18nProvider>);
+  expect(await screen.findByText('body')).toBeVisible();
+  expect(add.mock.calls.some(([type, , capture]) => type === 'pointerdown' && capture === true)).toBe(watched);
 });

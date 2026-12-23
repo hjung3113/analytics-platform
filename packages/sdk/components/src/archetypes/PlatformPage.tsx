@@ -17,7 +17,7 @@ import { ChevronRight, Info, Loader2, MapPinOff, MoreHorizontal, RotateCw, Serve
 import { createContext, isValidElement, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { errorGuidance, formatSummaryTime, type MenuEntry, PlatformLink, type QueryStatus, useConditionPreset, useI18n, useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { type HostPlatform, useArrivalFocus, useHostPlatformSelector, useScreenIdentity } from '@ap/kernel/host';
+import { type HostPlatform, useAfterPress, useArrivalFocus, useHostPlatformSelector, useScreenIdentity } from '@ap/kernel/host';
 import { Alert, AlertDescription, Button, cn, DetailPanelFullscreenContext, PermissionBlockedPanel, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, TransientOverlayScope } from '@ap/ui';
 import { AccessRequestEntry, accessRequestBody, useScopeAccessRequest } from '../state/AccessRequestEntry';
 import { ReturnLink, ReturnRowShown, useReturnNavigation } from './DrillLayout';
@@ -415,10 +415,13 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const fixedFill = layout === 'fill' && flowing === 0;
   // A folded bar that is not editing already prints the applied values in its summary (#1170): the strip keeps only the completion time.
   const appliedValuesShown = !(shownBarStatus?.folded && !shownBarStatus.editing);
-  const workspaceCandidate = !inPane && layout === 'fill' && menu.pageType === 'analysis' && menu.query?.mode === 'apply' && Boolean(slots.contextBar) && !gate;
+  const workspacePage = !inPane && layout === 'fill' && menu.pageType === 'analysis' && menu.query?.mode === 'apply' && Boolean(slots.contextBar);
+  const workspaceCandidate = workspacePage && !gate;
   // Draft-only extension metadata still belongs to the legacy page-condition disclosure.
   const draftOnlySummary = appliedSummary === undefined && legacySummary !== undefined;
-  const workspaceActive = workspaceCandidate && workspaceCount > 0 && !draftOnlySummary;
+  const workspaceRegistered = workspaceCandidate && workspaceCount > 0 && !draftOnlySummary;
+  // The one owner of the line: the query bar, its legacy row, the toolbar target and the page head all follow it.
+  const workspaceActive = useAfterPress(workspaceRegistered, workspacePage && !workspaceRegistered);
   const liveCandidate = !inPane && menu.query?.mode !== 'apply' && Boolean(slots.contextBar);
   const livePageEditor = liveCandidate && !gate && appliedSummary !== undefined;
   const contextLineReady = (workspaceActive || livePageEditor) && toolbarTarget !== null;
