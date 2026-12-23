@@ -181,9 +181,8 @@ deployment settings intact. Keep each release's bundle beside its snapshot, for 
 bundle in place. Before the service is stopped, the target snapshot, the target bundle and the target backend image must
 match: every endpoint in the snapshot is served by that image or has an `endpoints` row and an `endpointOwners` row in the
 bundle (or its id is listed in the bundle's `unimplementedEndpoints`). `upgrade.sh` checks this before it stops the running
-backend. With a bundle set it needs `python3` on the host; without one it needs nothing. Select the target path in
-`MENU_DECLARATIONS_SNAPSHOT_FILE` in the deployment env file before running `upgrade.sh`. Clear any exported override when
-using the env file to select the release.
+backend. Select the target path in `MENU_DECLARATIONS_SNAPSHOT_FILE` in the deployment env file before running
+`upgrade.sh`. Clear any exported override when using the env file to select the release.
 
 **Prepare the endpoint decisions before the stop.** `upgrade.sh` runs the target backend image once over the selected bundle
 and snapshot while the old backend still serves. When the server would refuse them, the script stops there, prints the
@@ -192,17 +191,20 @@ JSON array of all the missing ids. Decide each one: give it an `endpoints` row a
 `unimplementedEndpoints` only when it is absent on purpose (requests for it are answered with `endpoint_not_implemented`).
 Then run `upgrade.sh` again.
 
-The two paths, the volumes and the user come from the `backend` service as `docker compose config` resolves it, so exported
-values and an override file (`BK_COMPOSE_OVERRIDE`) count as they do at the start. `MENU_RUNTIME_UID` and
-`MENU_RUNTIME_GID` have no part in it. The container has no network, gets no environment, and mounts read-only the backend
-volumes these two paths pass through, usually `MENU_ASSEMBLY_DIR` alone. Such a directory may hold other files; the check
-opens only these two. A path that reaches another volume only through a symbolic link is not found there, and neither is a
-file from Compose `configs` or `secrets` or one readable only through `group_add`: the check refuses them.
+Compose starts the check as a one-off container of the `backend` service (`run --rm --no-deps`), so exported values and an
+override file (`BK_COMPOSE_OVERRIDE`) count as they do at the start. The container has the backend's own environment, volumes,
+user, working directory and network, because the same image gets exactly these minutes later. The command opens only the
+bundle and the snapshot and connects to nothing, and the running backend container is not touched. An installation without a
+bundle also starts this container, for about a second; it passes, even when the target image is older than this check.
 
-It does not judge the database, the OIDC discovery, the storage, the upstreams, the credential files the bundle names, the
+The check, the `:local` tags and the restore pins all use the image ids read once before the check. Without a restore pin
+file the compose files must start `platform-release-backend:local`. When they name another backend image, the script stops
+before the stop, because it would start an image that was not checked.
+
+The check does not judge the database, the OIDC discovery, the storage, the upstreams, the credential files the bundle names, the
 identity key or the Scope settings. The new backend can still refuse to start for one of those. "The menu check could not
-run" means that nothing was judged: Compose cannot resolve the configuration, `python3` is missing, or the target image is
-older than this check. The script stops before the service is stopped then too.
+run" means that nothing was judged: Compose cannot resolve the configuration or start the container, or a bundle is set and
+the target image is older than this check. The script stops before the service is stopped then too.
 
 For rollback, select the previous snapshot and the previous bundle in the env file together with the previous backend, migrate and web images
 (or the previous restore pins). The previous image may refuse the new snapshot or bundle: a server
@@ -240,7 +242,7 @@ The nested backup still records the containers' images, so preloaded `:local` ta
    first run the new migrate image on a database without a verified backup: use `start backend` only, or first move `:local`
    back to the `:pre-<UTC timestamp>` images the script printed in step 2 (it prints the `docker tag` commands) and
    restore the previous snapshot and bundle pointers for a declaration-backed install.
-4. Moves the new backend, migrate and web images onto the `:local` tags together and runs the `migrate` job. On a non-zero exit
+4. Moves the backend, migrate and web image ids read before the check onto the `:local` tags together and runs the `migrate` job. On a non-zero exit
    the backend **stays stopped** and the script prints the journal inspection command, the `restore.sh` command for the
    matching backup and the image rollback tags (backend, migrate and web).
 5. `up -d`, then waits for `/health/ready` 200. If readiness fails within 120 s, the script prints the rollback block and
@@ -250,7 +252,7 @@ The nested backup still records the containers' images, so preloaded `:local` ta
 
 **Restored installation (pin file present).** When `docker-compose.restore-<project>.yml` exists next to the compose file,
 steps 4 and 5 never use the old pins: the script writes a temporary pin file with the immutable ids of the target backend,
-migrate and web images (the pin file's existence and these ids are read once, under the maintenance lock, before anything is stopped) and passes it to the `migrate` job and the final `up -d`. After
+migrate and web images (the pin file's existence and the ids are read once, under the maintenance lock, before anything is stopped) and passes it to the `migrate` job and the final `up -d`. After
 `/health/ready` is 200 it replaces the restore pin file atomically with those ids and keeps the previous one as
 `docker-compose.restore-<project>.yml.pre-<UTC timestamp>` (printed; to roll the pins back, move it over the pin file together
 with the image rollback). The rename is the commit point. On any failure before it the original pin file is left untouched; on any failure after it (error or signal) the output says the pin file already names the new images and prints `mv -f '<pre>' '<pin>'` for the rollback, to run together with the image rollback. Every failure after the backup prints the same rollback block once (restore command, pin-file state, image rollback tags). Without a

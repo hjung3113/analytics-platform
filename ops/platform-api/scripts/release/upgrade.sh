@@ -13,14 +13,16 @@
 #                to :local together
 #
 # Steps (stops at the first failure; the backend is NOT started again until the migration succeeded):
-#   0. only when the resolved backend service has MENU_DECLARATIONS_FILE: the target backend image judges that menu bundle and
-#      snapshot (lib.sh bk_menu_check; needs python3); what the new server would refuse, or a check that cannot run, stops here
+#   0. the immutable ids of the three target images are read once; the check, the :local tags and the pins below all use them.
+#      A one-off container of the backend service on the target image judges the menu bundle and snapshot (lib.sh bk_menu_check;
+#      it ends at once when MENU_DECLARATIONS_FILE is unset). What the new server would refuse, a check that cannot run, or a
+#      compose file that starts another backend image than :local (without a restore pin file) stops here
 #   1. data services up, supported identity (platform, v0.24.0 or later), current journal vs the target migrate image's
 #      journal (read-only compare of applied migration hashes with the hashes of the image's migrations; refuses on divergence)
 #   2. current images (backend, migrate, and the running edge's web image) tagged :pre-<UTC timestamp> (the rollback set)
 #   3. stop the backend (writers and jobs), backup.sh --keep-stopped (under this script's maintenance lock), verify-backup.sh; either failing
 #      (or an interruption) = stop here, printing the safe restart (`start backend`; with `local`, `up -d` would run the new migrate image)
-#   4. only now the new images take the :local tags, then the migrate job runs (drizzle-kit migrate); a non-zero exit leaves
+#   4. only now the checked image ids take the :local tags, then the migrate job runs (drizzle-kit migrate); a non-zero exit leaves
 #      the backend stopped and prints the restore command for the matching backup and the image rollback command
 #   5. docker compose up -d, then /health/ready must return 200; if it does not, the stack stays up on the new images over the
 #      migrated database and the script prints the `stop backend edge` command to run before any restore
@@ -47,7 +49,7 @@ ENV_FILE="${BACKUP_ENV_FILE:-$OPS_ROOT/.env.production}"
 COMPOSE_FILE="${BACKUP_COMPOSE_FILE:-$OPS_ROOT/docker-compose.production.yml}"
 TARGET=''
 
-usage() { sed -n '3,33p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; }
+usage() { sed -n '3,35p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; }
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --help|-h) usage; exit 0 ;;
@@ -94,7 +96,7 @@ PINS_FILE="$(dirname "$COMPOSE_FILE")/docker-compose.restore-$PROJECT.yml"
 PINS_NEW=''
 PINS_PRE=''
 HAS_PINS=0
-PIN_IDS=()
+IMAGE_IDS=() # backend, migrate, web
 BACKUP_DONE=0
 ROLLBACK_PRINTED=0
 MIGRATE_STARTED=0
@@ -236,17 +238,24 @@ trap 'exit 129' HUP
 trap on_exit EXIT
 bk_lock_acquire upgrade
 
-# Judge the selected menu bundle and snapshot while the old backend is still serving.
-bk_menu_check "$NEW_BACKEND" || bk_die 'menu bundle and snapshot check failed; nothing was stopped'
+# Pin decision and target ids under the lock, before anything is stopped. A failure here still says nothing was stopped.
+[ ! -f "$PINS_FILE" ] || HAS_PINS=1
+for img in "$NEW_BACKEND" "$NEW_MIGRATE" "$NEW_WEB"; do
+  img_id="$(docker image inspect --format '{{.Id}}' "$img" 2>/dev/null)" || img_id=''
+  if ! [[ "$img_id" =~ ^sha256:[A-Za-z0-9]+$ ]]; then
+    # Target local without a web image was only warned about above; a restore pin file must name one.
+    { [ "$img" = "$WEB_REPO:local" ] && [ "$HAS_PINS" -eq 0 ]; } || bk_die "cannot read the immutable id of $img; nothing was stopped"
+    img_id=''
+  fi
+  IMAGE_IDS+=("$img_id")
+done
 
-# Pin decision under the lock, before anything is stopped. A failure here still says nothing was stopped.
-if [ -f "$PINS_FILE" ]; then
-  HAS_PINS=1
-  for img in "$NEW_BACKEND" "$NEW_MIGRATE" "$NEW_WEB"; do
-    pin_id="$(docker image inspect --format '{{.Id}}' "$img" 2>/dev/null)" && [[ "$pin_id" =~ ^sha256:[A-Za-z0-9]+$ ]] \
-      || bk_die "cannot read the immutable id of $img for the restore pin file $PINS_FILE; nothing was stopped"
-    PIN_IDS+=("$pin_id")
-  done
+# Judge the selected menu bundle and snapshot while the old backend is still serving.
+bk_menu_check "${IMAGE_IDS[0]}" "$tmp" || bk_die 'menu bundle and snapshot check failed; nothing was stopped'
+if [ "$HAS_PINS" -eq 0 ]; then
+  images="$(bk_dc config --images backend 2>/dev/null)" || bk_die 'could not read the image names of the compose configuration; nothing was stopped'
+  grep -qxF -- "$BACKEND_REPO:local" <<<"$images" \
+    || bk_die "the compose configuration does not start $BACKEND_REPO:local, the image this upgrade checks and tags; nothing was stopped. Name $BACKEND_REPO:local for the backend in $COMPOSE_FILE${BK_COMPOSE_OVERRIDE:+ and $BK_COMPOSE_OVERRIDE}, then run this again."
 fi
 
 # 1. Compare journals without changing anything.
@@ -295,16 +304,15 @@ printf -v RESTORE_CMD 'BACKUP_ROOT=%q bash %q %q --project <new-project> --env-f
   "$BACKUP_ROOT" "$BACKUP_SCRIPTS/restore.sh" "$BACKUP_DIR" "$ENV_FILE" "$COMPOSE_FILE"
 
 # 4. Migrate with the new images.
-if [ "$TARGET" != local ]; then
-  docker tag "$NEW_BACKEND" "$BACKEND_REPO:local"
-  docker tag "$NEW_MIGRATE" "$MIGRATE_REPO:local"
-  docker tag "$NEW_WEB" "$WEB_REPO:local"
-fi
+# The checked ids, not the names again: a tag moved since then must not decide what starts (target local included).
+docker tag "${IMAGE_IDS[0]}" "$BACKEND_REPO:local"
+docker tag "${IMAGE_IDS[1]}" "$MIGRATE_REPO:local"
+[ -z "${IMAGE_IDS[2]}" ] || docker tag "${IMAGE_IDS[2]}" "$WEB_REPO:local"
 if [ "$HAS_PINS" -eq 1 ]; then
   # Replaces legacy minio-bootstrap backend pins with the configured MinIO image.
   # The target ids, for the migrate job and the final start; the restore pin file itself is replaced only after success.
   PINS_NEW="$PINS_FILE.new-$TS"
-  bk_write_pins "$PINS_NEW" "${PIN_IDS[0]}" "${PIN_IDS[1]}" "${PIN_IDS[2]}" "Written by upgrade.sh for project $PROJECT (target $TARGET)."
+  bk_write_pins "$PINS_NEW" "${IMAGE_IDS[0]}" "${IMAGE_IDS[1]}" "${IMAGE_IDS[2]}" "Written by upgrade.sh for project $PROJECT (target $TARGET)."
   BK_COMPOSE_PINS="$PINS_NEW"
   bk_log "restore pin file $PINS_FILE exists: migrate and start use the target image ids"
 fi

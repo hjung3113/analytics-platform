@@ -399,21 +399,26 @@ function writeStub(bin, logFile) {
     join(bin, 'docker'),
     `#!/usr/bin/env bash
 printf '%s\\n' "$*" >>"${logFile}"
+printf '%s\\0' "$#" "$@" >>"${logFile}.argv"
 case "$*" in
 "compose version --short") echo 2.29.1; exit 0 ;;
-"image inspect --format {{.Id}}"*) [ -n "\${STUB_DISTINCT_IDS:-}" ] || { echo sha256:imageid; exit 0; }; echo "sha256:id\$(printf %s "\${5%%:*}" | tr -d -)"; exit 0 ;;
+"image inspect --format {{.Id}}"*)
+  if [ -n "\${STUB_TAG_MOVES:-}" ] && [ -e "${logFile}.check" ]; then echo sha256:moved; exit 0; fi
+  [ -n "\${STUB_DISTINCT_IDS:-}" ] || { echo sha256:imageid; exit 0; }; echo "sha256:id\$(printf %s "\${5%%:*}" | tr -d -)"; exit 0 ;;
 "image inspect --format {{.Created}}"*platform-release-web*) echo "\${STUB_WEB_CREATED:-2026-01-02T00:00:00Z}"; exit 0 ;;
 "image inspect --format {{.Created}}"*platform-release-backend*) echo 2026-01-01T00:00:00Z; exit 0 ;;
 "image inspect --format"*platform-release-backend:local) echo "\${STUB_LOCAL_BACKEND_ID:-sha256:imageid}"; exit 0 ;;
 "image inspect --format"*) echo sha256:imageid; exit 0 ;;
 "image inspect"*) case "$*" in *"\${STUB_MISSING_IMAGE:-@@none@@}"*) exit 1 ;; esac; exit 0 ;;
-*"--entrypoint node"*)
-  [ "\${STUB_MENU_CHECK_RC:-0}" = 0 ] || [ -z "\${STUB_MENU_CHECK_ERR:-}" ] || printf '%s\\n' "\$STUB_MENU_CHECK_ERR" >&2
+*" --entrypoint sh backend -c "*)
+  prev=''; for arg in "$@"; do [ "\$prev" != -f ] || last="\$arg"; prev="\$arg"; done
+  cat "\$last" >"${logFile}.check"
+  [ -z "\${STUB_MENU_CHECK_ERR:-}" ] || printf '%s\\n' "\$STUB_MENU_CHECK_ERR" >&2
   exit "\${STUB_MENU_CHECK_RC:-0}" ;;
-*" config --format json")
-  [ -z "\${STUB_CONFIG_RC:-}" ] || { echo "\${STUB_CONFIG_ERR:-}" >&2; exit "\$STUB_CONFIG_RC"; }
-  if [ -n "\${STUB_CONFIG_FILE:-}" ]; then cat "\$STUB_CONFIG_FILE"; else echo '{"services":{"backend":{"environment":{"MENU_DECLARATIONS_FILE":""}}}}'; fi
-  exit 0 ;;
+*" config --quiet") [ -z "\${STUB_CONFIG_ERR:-}" ] || echo "\$STUB_CONFIG_ERR" >&2; exit "\${STUB_CONFIG_RC:-0}" ;;
+*" config --images backend")
+  printf 'pgvector/pgvector:pg16\\n%s\\n' "\${STUB_BACKEND_IMAGE:-platform-release-backend:local}"; exit "\${STUB_IMAGES_RC:-0}" ;;
+*" config"*) echo '{"services":{"backend":{"environment":{"MENU_DECLARATIONS_FILE":"/m/a.json","DATABASE_PASSWORD":"${SECRET}"}}}}'; exit 0 ;;
 "tag "*) exit 0 ;;
 *" up -d") exit "\${STUB_UP_RC:-0}" ;;
 *"exec -T backend node -e "*"/health/ready"*) exit "\${STUB_READY_RC:-0}" ;;
@@ -452,10 +457,19 @@ exit 0
   chmodSync(join(bin, 'docker'), 0o755);
 }
 
+// The recorded calls as argument lists: `$*` in the plain log loses where one argument ends.
+function readArgv(logFile) {
+  const words = readFileSync(`${logFile}.argv`, 'utf8').split('\0');
+  const calls = [];
+  for (let i = 0; i < words.length - 1; i += Number(words[i]) + 1)
+    calls.push(words.slice(i + 1, i + 1 + Number(words[i])));
+  return calls;
+}
+
 describe('upgrade.sh ordering (stub docker)', () => {
   function go(
     extraEnv = {},
-    { envName = 'env', composeFile = COMPOSE, path = process.env.PATH } = {},
+    { envName = 'env', composeFile = COMPOSE, secretEnv = '', trace = false } = {},
   ) {
     const bin = tmp();
     const log = join(tmp(), 'calls.log');
@@ -463,7 +477,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
     const envFile = join(tmp(), envName);
     writeFileSync(
       envFile,
-      'MINIO_IMAGE=site/minio:test\nPOSTGRES_PASSWORD=x\nNOTIFICATION_EMAIL_CHANNEL=mock\n',
+      `MINIO_IMAGE=site/minio:test\nPOSTGRES_PASSWORD=x\nNOTIFICATION_EMAIL_CHANNEL=mock\n${secretEnv}`,
     );
     // The readiness loop waits 2 s between 60 tries: a stub `sleep` keeps a failing check fast.
     if (extraEnv.STUB_READY_RC) {
@@ -473,15 +487,27 @@ describe('upgrade.sh ordering (stub docker)', () => {
     const root = tmp();
     const r = run(
       'bash',
-      [UPGRADE, 'local', '--env-file', envFile, '--compose-file', composeFile],
+      [
+        ...(trace ? ['-x'] : []),
+        ...[UPGRADE, 'local', '--env-file', envFile, '--compose-file', composeFile],
+      ],
       {
-        PATH: `${bin}:${path}`,
+        PATH: `${bin}:${process.env.PATH}`,
         BACKUP_ROOT: root,
         ...extraEnv,
       },
     );
     const calls = existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : [];
-    return { ...r, calls, root, envFile, log: calls.join('\n') };
+    const checkImage = existsSync(`${log}.check`) ? readFileSync(`${log}.check`, 'utf8') : null;
+    return {
+      ...r,
+      calls,
+      argv: existsSync(log) ? readArgv(log) : [],
+      checkImage,
+      root,
+      envFile,
+      log: calls.join('\n'),
+    };
   }
   // The compose command the operator is told to run, with the values of this run (CI--16).
   const dcCmd = (envFile, rest) =>
@@ -504,58 +530,14 @@ describe('upgrade.sh ordering (stub docker)', () => {
     assert.doesNotMatch(r.log, new RegExp(SECRET));
     assert.doesNotMatch(r.out + r.err, new RegExp(SECRET));
   });
-  // What `docker compose config --format json` answers for the backend. Only this decides what is checked; the exported
-  // MENU_* values of a test are what an operator may also have set.
-  function configFile(assembly, { environment = {}, ...backend } = {}) {
-    const file = join(tmp(), 'config.json');
-    const service = {
-      environment: {
-        DATABASE_URL: `postgresql://platform_app:${SECRET}@postgres:5432/platform`,
-        MENU_DECLARATIONS_FILE: '/menu-assembly/declarations.json',
-        MENU_DECLARATIONS_SNAPSHOT_FILE: '/menu-assembly/snapshot.json',
-        ...environment,
-      },
-      volumes: [
-        { type: 'bind', source: assembly, target: '/menu-assembly', read_only: true, bind: {} },
-        { type: 'bind', source: '/srv/keys', target: '/menu-identity', read_only: true, bind: {} },
-      ],
-      ...backend,
-    };
-    writeFileSync(
-      file,
-      JSON.stringify(
-        { services: { backend: service }, volumes: { rel: { name: 'site_rel' } } },
-        null,
-        2,
-      ),
-    );
-    return file;
-  }
-  function menuEnv(schemaVersion, backend) {
-    const assembly = tmp();
-    writeFileSync(join(assembly, 'declarations.json'), '{}');
-    writeFileSync(join(assembly, 'snapshot.json'), JSON.stringify({ schemaVersion }));
-    return {
-      MENU_ASSEMBLY_DIR: assembly,
-      MENU_DECLARATIONS_FILE: '/menu-assembly/declarations.json',
-      MENU_DECLARATIONS_SNAPSHOT_FILE: '/menu-assembly/snapshot.json',
-      STUB_CONFIG_FILE: configFile(assembly, backend),
-    };
-  }
-  const isMenuCheck = (c) => /--entrypoint node/.test(c);
-  const mountsOf = (call) => call.match(/--mount \S+/g);
-  const bind = (source, target) =>
-    `--mount type=bind,readonly,"source=${source}","target=${target}"`;
-
-  test('a snapshot of another version is refused with the message of the server before the running backend stops', () => {
-    const line =
-      'menu declaration snapshot at /menu-assembly/snapshot.json: schemaVersion is not 3 (this server reads only version 3)';
-    const r = go({ ...menuEnv(2), STUB_MENU_CHECK_RC: '3', STUB_MENU_CHECK_ERR: line });
-    assert.equal(r.code, 1, r.err);
-    assert.ok(r.err.includes(line), r.err);
-    assert.match(r.err, /rebuild and stage the snapshot of the target release/);
-    assertNothingTouched(r);
-  });
+  // The menu check is a one-off run of the backend service; `docker` only records it here.
+  const isMenuCheck = (c) => / run .*--entrypoint sh backend -c /.test(c);
+  const checkArgv = (r) => {
+    const argv = r.argv.find((a) => a.includes('--entrypoint') && a.includes('backend'));
+    assert.ok(argv, `no menu check in:\n${r.log}`);
+    return argv;
+  };
+  const REFUSED = { STUB_MENU_CHECK_RC: '3' };
 
   // Nothing that changes the running installation may be in the call log of a refused check.
   const assertNothingTouched = (r) => {
@@ -571,192 +553,166 @@ describe('upgrade.sh ordering (stub docker)', () => {
     assert.deepEqual(readdirSync(r.root), []);
     assert.match(r.err, /nothing was stopped/);
   };
-  const MISSING_LINE =
-    'the menu declaration snapshot has 2 endpoint(s) this server does not serve — decide for each id: ["sample.demo.x","sample.demo.y"]';
 
-  test('missing endpoints stop the upgrade before anything is touched, with the line of the server', () => {
-    const r = go({ ...menuEnv(2), STUB_MENU_CHECK_RC: '3', STUB_MENU_CHECK_ERR: MISSING_LINE });
-    assert.equal(r.code, 1, r.err);
-    assert.ok((r.out + r.err).includes(MISSING_LINE), r.out + r.err);
-    assert.match(r.out + r.err, /refuses this menu bundle and snapshot/);
-    assert.doesNotMatch(r.out + r.err, /could not run/);
-    assertNothingTouched(r);
+  test('what the server refuses stops the upgrade before anything is touched, with the line of the server', () => {
+    for (const line of [
+      'the menu declaration snapshot has 2 endpoint(s) this server does not serve — decide for each id: ["sample.demo.x","sample.demo.y"]',
+      'menu declaration snapshot at /menu-assembly/snapshot.json: schemaVersion is not 3 (this server reads only version 3)',
+    ]) {
+      const r = go({ ...REFUSED, STUB_MENU_CHECK_ERR: line });
+      assert.equal(r.code, 1, r.err);
+      assert.ok(r.err.includes(line), r.err);
+      assert.match(r.err, /refuses this menu bundle and snapshot/);
+      assert.match(r.err, /rebuild and stage the snapshot of the target release/);
+      assert.doesNotMatch(r.err, /could not run/);
+      assertNothingTouched(r);
+    }
   });
 
   test('a menu check that cannot run stops the upgrade and does not read as missing endpoints', () => {
-    for (const rc of ['1', '125', '137']) {
-      const r = go({ ...menuEnv(2), STUB_MENU_CHECK_RC: rc });
+    for (const rc of ['1', '2', '125', '137']) {
+      const r = go({ STUB_MENU_CHECK_RC: rc });
       assert.equal(r.code, 1, r.err);
-      assert.match(r.out + r.err, new RegExp(`menu check could not run.*exit ${rc}`));
-      assert.doesNotMatch(r.out + r.err, /refuses this menu bundle/);
+      assert.match(r.err, new RegExp(`menu check could not run.*exit ${rc}`));
+      assert.doesNotMatch(r.err, /refuses this menu bundle/);
       assertNothingTouched(r);
     }
   });
 
-  test('the menu check adds one container before the stop and changes no other call; an unset bundle adds none', () => {
-    // Timestamps, temporary paths and pids differ between runs.
-    const shape = (r) =>
-      r.calls.map((c) =>
-        c
-          .replaceAll(/\d{8}T\d{6}Z(-\d+)?/g, '<ts>')
-          .replaceAll(r.envFile, '<env>')
-          .replaceAll(r.root, '<root>'),
-      );
-    const plain = go();
-    const withMenu = go(menuEnv(2));
-    for (const r of [plain, withMenu]) assert.equal(r.code, 0, r.err);
-    assert.equal(plain.calls.filter((c) => / config --format json$/.test(c)).length, 1, plain.log);
-    assert.equal(plain.calls.filter(isMenuCheck).length, 0, plain.log);
-    assert.doesNotMatch(plain.out + plain.err, /menu check|menu bundle/);
-    assert.equal(withMenu.calls.filter(isMenuCheck).length, 1, withMenu.log);
-    assert.ok(withMenu.calls.findIndex(isMenuCheck) < idx(withMenu.calls, /stop backend$/));
-    assert.deepEqual(
-      shape(withMenu).filter((c) => !isMenuCheck(c)),
-      shape(plain),
-    );
-  });
-
-  test('the check container gets the backend volume of the two files read-only and nothing else', () => {
-    const env = menuEnv(2);
-    const r = go(env);
+  test('a menu check that passes says nothing, runs once before the stop and leaves the order of the other calls', () => {
+    const r = go();
     assert.equal(r.code, 0, r.err);
-    const call = r.calls.find(isMenuCheck);
-    assert.match(call, /^run --rm --pull never --network none --read-only /);
-    assert.deepEqual(mountsOf(call), [bind(env.MENU_ASSEMBLY_DIR, '/menu-assembly')]);
-    assert.ok(
-      call.endsWith(
-        ' platform-release-backend:local dist/cli/menu-declarations-check.js /menu-assembly/declarations.json /menu-assembly/snapshot.json',
-      ),
-      call,
-    );
-    assert.doesNotMatch(call, / -v |--volume|--env|-e /);
-    assert.ok(!call.includes('/srv/keys') && !call.includes(r.envFile), call);
-    for (const text of [r.log, r.out, r.err]) assert.ok(!text.includes(SECRET), text);
-  });
-
-  test('the files an override selects are judged, not the exported ones', () => {
-    const env = menuEnv(2, {
-      environment: { MENU_DECLARATIONS_FILE: '/releases/v2/other$$name.json' },
-      volumes: [
-        { type: 'bind', source: '/srv/site a,b', target: '/menu-assembly', read_only: true },
-        { type: 'volume', source: 'rel', target: '/releases', volume: {} },
-        { type: 'volume', source: 'rel', target: '/unrelated', volume: {} },
-      ],
-    });
-    const refused = go({ ...env, STUB_MENU_CHECK_RC: '3', STUB_MENU_CHECK_ERR: MISSING_LINE });
-    assert.equal(refused.code, 1, refused.err);
-    assertNothingTouched(refused);
-    const call = refused.calls.find(isMenuCheck);
-    assert.ok(call.includes(bind('/srv/site a,b', '/menu-assembly')), call);
-    assert.ok(
-      call.includes(
-        '--mount type=volume,readonly,volume-nocopy,"source=site_rel","target=/releases"',
-      ),
-      call,
-    );
-    // Compose writes a literal `$` as `$$` in its output.
-    assert.ok(call.endsWith(' /releases/v2/other$name.json /menu-assembly/snapshot.json'), call);
-    assert.ok(!call.includes('/unrelated') && !call.includes(env.MENU_ASSEMBLY_DIR), call);
-  });
-
-  test('an override that empties both values wins over exported ones: no check', () => {
-    const r = go({
-      ...menuEnv(2, {
-        environment: { MENU_DECLARATIONS_FILE: '', MENU_DECLARATIONS_SNAPSHOT_FILE: '' },
-      }),
-      STUB_MENU_CHECK_RC: '3',
-    });
-    assert.equal(r.code, 0, r.err);
-    assert.equal(r.calls.filter(isMenuCheck).length, 0, r.log);
     assert.doesNotMatch(r.out + r.err, /menu check|menu bundle/);
-  });
-
-  test('the container runs as the user of the service, not as the MENU_RUNTIME_* hint', () => {
-    const hint = { MENU_RUNTIME_UID: '1234', MENU_RUNTIME_GID: '2345' };
-    const image = go({ ...menuEnv(2), ...hint });
-    assert.equal(image.code, 0, image.err);
-    assert.doesNotMatch(image.calls.find(isMenuCheck), /--user/);
-    const service = go({ ...menuEnv(2, { user: '1500:1600' }), ...hint });
-    assert.equal(service.code, 0, service.err);
-    assert.match(service.calls.find(isMenuCheck), / --user 1500:1600 /);
-  });
-
-  test('the volume source is the one Compose resolved, and every volume the path passes is mounted', () => {
-    const env = menuEnv(2, {
-      environment: { MENU_DECLARATIONS_FILE: '/menu-assembly/v2/../v1/declarations.json' },
-      volumes: [
-        { type: 'bind', source: '/srv/resolved', target: '/menu-assembly', read_only: true },
-        { type: 'bind', source: '/srv/v1', target: '/menu-assembly/v1', read_only: true },
-        { type: 'bind', source: '/srv/keys', target: '/menu-assembly/keys', read_only: true },
-      ],
-    });
-    const r = go({ ...env, MENU_ASSEMBLY_DIR: './assembly' });
-    assert.equal(r.code, 0, r.err);
-    const call = r.calls.find(isMenuCheck);
-    assert.deepEqual(mountsOf(call), [
-      bind('/srv/resolved', '/menu-assembly'),
-      bind('/srv/v1', '/menu-assembly/v1'),
-    ]);
-    assert.ok(call.includes(' /menu-assembly/v2/../v1/declarations.json '), call);
-  });
-
-  test('a path no volume holds is left to the image, and a missing snapshot path to the server code', () => {
-    const r = go(
-      menuEnv(2, {
-        environment: {
-          MENU_DECLARATIONS_FILE: '/app/baked.json',
-          MENU_DECLARATIONS_SNAPSHOT_FILE: null,
-        },
-        volumes: [],
-      }),
+    assert.equal(r.calls.filter(isMenuCheck).length, 1, r.log);
+    const steps = [
+      / config --quiet$/,
+      / run .*--entrypoint sh backend -c /,
+      / config --images backend$/,
+      / up -d --no-deps --wait postgres minio$/,
+      / stop backend$/,
+      /pg_dump /,
+      /run --rm --no-deps migrate$/,
+      / up -d$/,
+    ].map((step) => idx(r.calls, step));
+    assert.ok(!steps.includes(-1), `${steps}\n${r.log}`);
+    assert.deepEqual(
+      steps,
+      [...steps].sort((a, b) => a - b),
+      r.log,
     );
+    // Before the stop only the data services are brought up.
+    const before = r.calls.slice(0, steps[4]);
+    assert.equal(before.filter((c) => / up /.test(c)).length, 1, r.log);
+    assert.equal(before.findIndex(startsBackend), -1, r.log);
+  });
+
+  test('the check is a one-off run of the backend service with its command as one argument', () => {
+    const r = go({}, { envName: 'env with space' });
     assert.equal(r.code, 0, r.err);
-    const call = r.calls.find(isMenuCheck);
-    assert.equal(mountsOf(call), null, call);
-    assert.ok(call.endsWith(' /app/baked.json '), JSON.stringify(call));
+    const argv = checkArgv(r);
+    assert.deepEqual(argv.slice(0, 5), ['compose', '--env-file', r.envFile, '-f', COMPOSE]);
+    assert.deepEqual(argv.slice(argv.indexOf('run'), -1), [
+      'run',
+      '--rm',
+      '-T',
+      '--no-deps',
+      '--entrypoint',
+      'sh',
+      'backend',
+      '-c',
+    ]);
+    assert.match(argv.at(-1), /^\[ -n .*dist\/cli\/menu-declarations-check\.js /);
   });
 
-  test('a configuration that cannot be resolved or used stops the upgrade as a check that could not run', () => {
-    const cases = {
-      'config fails': {
-        STUB_CONFIG_RC: '15',
-        STUB_CONFIG_ERR: `unexpected character near "${SECRET}"`,
-      },
-      'config prints nothing': { STUB_CONFIG_FILE: '/dev/null' },
-      'a volume the check cannot give': menuEnv(2, {
-        volumes: [{ type: 'tmpfs', target: '/menu-assembly' }],
-      }),
-    };
-    for (const [name, env] of Object.entries(cases)) {
-      const r = go(env);
-      assert.equal(r.code, 1, `${name}: ${r.err}`);
-      assert.match(r.err, /menu check could not run/, name);
-      assert.equal(r.calls.filter(isMenuCheck).length, 0, name);
-      assert.ok(!(r.out + r.err + r.log).includes(SECRET), name);
-      assertNothingTouched(r);
-    }
+  test('the command of the check, run by sh: silent without a bundle, else both paths as they are', () => {
+    const command = checkArgv(go()).at(-1);
+    const bin = tmp();
+    writeFileSync(join(bin, 'node'), '#!/bin/sh\nprintf "<%s>" "$@"\nexit 3\n');
+    chmodSync(join(bin, 'node'), 0o755);
+    const sh = (env) => run('sh', ['-c', command], { PATH: `${bin}:${process.env.PATH}`, ...env });
+    const cli = '<dist/cli/menu-declarations-check.js>';
+    for (const env of [{}, { MENU_DECLARATIONS_FILE: '', MENU_DECLARATIONS_SNAPSHOT_FILE: '/s' }])
+      assert.deepEqual(sh(env), { code: 0, out: '', err: '' });
+    const bundle = '/menu-assembly/v2 new/$a *.json';
+    assert.deepEqual(
+      sh({ MENU_DECLARATIONS_FILE: bundle, MENU_DECLARATIONS_SNAPSHOT_FILE: '/m/s b.json' }),
+      { code: 3, out: `${cli}<${bundle}></m/s b.json>`, err: '' },
+    );
+    for (const env of [{}, { MENU_DECLARATIONS_SNAPSHOT_FILE: '' }])
+      assert.deepEqual(sh({ MENU_DECLARATIONS_FILE: bundle, ...env }), {
+        code: 3,
+        out: `${cli}<${bundle}><>`,
+        err: '',
+      });
   });
 
-  test('python3 is needed only when a bundle is set', () => {
-    const tools = tmp();
-    for (const dir of process.env.PATH.split(':').filter((d) => existsSync(d)))
-      for (const name of readdirSync(dir))
-        if (!name.startsWith('python') && !existsSync(join(tools, name)))
-          try {
-            symlinkSync(join(dir, name), join(tools, name));
-          } catch {
-            // a dangling link of the same name is already there
-          }
-    const plain = go({}, { path: tools });
-    assert.equal(plain.code, 0, plain.err);
-    const r = go(menuEnv(2), { path: tools });
+  test('a configuration Compose refuses stops the upgrade as a check that could not run, without its error text', () => {
+    const r = go({
+      STUB_CONFIG_RC: '15',
+      STUB_CONFIG_ERR: `unexpected character near "${SECRET}"`,
+    });
     assert.equal(r.code, 1, r.err);
-    assert.match(r.err, /menu check could not run: python3 is required/);
+    assert.match(r.err, /menu check could not run: .*config --quiet/);
+    assert.equal(r.calls.filter(isMenuCheck).length, 0, r.log);
+    assert.ok(!(r.out + r.err + r.log).includes(SECRET));
     assertNothingTouched(r);
   });
 
+  test('the check gets the id of the target image last, also over an override that names another image', () => {
+    const override = join(tmp(), 'override.yml');
+    writeFileSync(override, 'services:\n  backend:\n    image: other/backend:1\n');
+    const r = go({
+      BK_COMPOSE_OVERRIDE: override,
+      STUB_DISTINCT_IDS: '1',
+      STUB_BACKEND_IMAGE: 'other/backend:1',
+    });
+    const argv = checkArgv(r);
+    const files = argv.filter((_, i) => argv[i - 1] === '-f');
+    assert.equal(files.length, 3, argv.join(' '));
+    assert.deepEqual(files.slice(0, 2), [COMPOSE, override]);
+    assert.equal(
+      r.checkImage,
+      'services:\n  backend:\n    image: sha256:idplatformreleasebackend\n    pull_policy: never\n',
+    );
+    assert.ok(!existsSync(files[2]), 'the temporary file is gone');
+    // Without a restore pin file the start would use the other image: refused before the stop.
+    assert.equal(r.code, 1, r.err);
+    assert.match(r.err, /does not start platform-release-backend:local/);
+    assertNothingTouched(r);
+  });
+
+  test('image names that cannot be read stop the upgrade before the stop', () => {
+    const r = go({ STUB_IMAGES_RC: '1' });
+    assert.equal(r.code, 1, r.err);
+    assert.match(r.err, /could not read the image names/);
+    assertNothingTouched(r);
+  });
+
+  test('no secret of the env file is in a call or an output, also when bash traces', () => {
+    const secretEnv = `DATABASE_PASSWORD=${SECRET}\n`;
+    for (const env of [{}, REFUSED, { STUB_CONFIG_RC: '15', STUB_CONFIG_ERR: SECRET }]) {
+      const r = go(env, { trace: true, secretEnv });
+      assert.match(r.err, /^\+ /m, 'bash traced');
+      assert.ok(!(r.out + r.err + r.log).includes(SECRET), r.err);
+    }
+    // upgrade.sh turns the trace off; the function alone must be safe under it too.
+    const bin = tmp();
+    writeStub(bin, join(tmp(), 'calls.log'));
+    const envFile = join(tmp(), 'env');
+    writeFileSync(envFile, secretEnv);
+    const r = run('bash', ['-x', '-c', `. "${LIB}"; bk_menu_check sha256:imageid "${tmp()}"`], {
+      PATH: `${bin}:${process.env.PATH}`,
+      PROJECT: 'platform-api',
+      ENV_FILE: envFile,
+      COMPOSE_FILE: COMPOSE,
+    });
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.err, /menu-declarations-check/);
+    assert.ok(!(r.out + r.err).includes(SECRET), r.err);
+  });
+
   test('local upgrade recovery pairs the previous snapshot pointer with the previous images', () => {
-    const r = go({ ...menuEnv(2), STUB_DUMP_RC: '3' });
+    const r = go({ STUB_DUMP_RC: '3' });
     assert.equal(r.code, 1, r.err);
     assert.match(r.err, /MENU_DECLARATIONS_SNAPSHOT_FILE.*previous release/);
     assert.match(r.err, /move :local back: docker tag/);
@@ -796,7 +752,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
   test('migration failure: no backend start at all, restore command printed, exit 1', () => {
     const composeFile = join(tmp(), 'custom compose.yml');
     copyFileSync(COMPOSE, composeFile);
-    const r = go({ ...menuEnv(2), STUB_MIGRATE_RC: '1' }, { envName: 'custom env', composeFile });
+    const r = go({ STUB_MIGRATE_RC: '1' }, { envName: 'custom env', composeFile });
     assert.equal(r.code, 1);
     assert.equal(r.calls.findIndex(startsBackend), -1, `backend must stay stopped:\n${r.log}`);
     assert.match(r.err, /MIGRATION FAILED/);
@@ -1417,18 +1373,22 @@ describe('N2 upgrade handles the web image with the others (stub docker)', () =>
   });
 
   test('<tag>: web gets a :pre tag from the running edge container and moves to :local with the others', () => {
-    const r = upgradeRun('v2');
+    const r = upgradeRun('v2', { STUB_DISTINCT_IDS: '1' });
     assert.equal(r.code, 0, r.err);
     const preWeb = r.calls.findIndex((c) => /^tag sha256:cedge platform-release-web:pre-/.test(c));
     const dump = r.calls.findIndex((c) => /pg_dump /.test(c));
     const toLocal = r.calls.findIndex(
-      (c) => c === 'tag platform-release-web:v2 platform-release-web:local',
+      (c) => c === 'tag sha256:idplatformreleaseweb platform-release-web:local',
     );
     const migrate = r.calls.findIndex((c) => /run --rm --no-deps migrate/.test(c));
     assert.ok(preWeb >= 0 && preWeb < dump, r.log);
     assert.ok(dump < toLocal && toLocal < migrate, r.log);
-    assert.ok(r.calls.includes('tag platform-release-backend:v2 platform-release-backend:local'));
-    assert.ok(r.calls.includes('tag platform-release-migrate:v2 platform-release-migrate:local'));
+    assert.ok(
+      r.calls.includes('tag sha256:idplatformreleasebackend platform-release-backend:local'),
+    );
+    assert.ok(
+      r.calls.includes('tag sha256:idplatformreleasemigrate platform-release-migrate:local'),
+    );
   });
 
   test('a failed migration prints the web image in the rollback command', () => {
@@ -2255,6 +2215,31 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
       'no image id was read before the lock',
     );
     assert.equal(r.pins, OLD_PINS);
+  });
+
+  test('a tag moved after the check changes nothing: pins and :local get the checked ids', () => {
+    for (const target of ['v2', 'local'])
+      for (const pins of [true, false]) {
+        const r = pinned(target, { pins, extraEnv: { STUB_TAG_MOVES: '1' } });
+        assert.equal(r.code, 0, r.err);
+        for (const part of ['backend', 'migrate', 'web']) {
+          const repo = `platform-release-${part}`;
+          const id = `sha256:idplatformrelease${part}`;
+          const tags = r.calls.filter((c) => c.startsWith('tag ') && c.endsWith(` ${repo}:local`));
+          assert.deepEqual(tags, [`tag ${id} ${repo}:local`]);
+          if (pins) assert.ok(r.pins.includes(`image: ${id}\n`), r.pins);
+        }
+      }
+  });
+
+  test('a compose file that starts another backend image is refused only when no pin file decides the image', () => {
+    const extraEnv = { STUB_BACKEND_IMAGE: 'other/backend:1' };
+    const r = pinned('v2', { extraEnv });
+    assert.equal(r.code, 0, r.err);
+    const refused = pinned('v2', { pins: false, extraEnv });
+    assert.equal(refused.code, 1, refused.err);
+    assert.match(refused.err, /does not start platform-release-backend:local.*nothing was stopped/);
+    assert.ok(!refused.calls.some((c) => / stop backend|^tag /.test(c)), refused.log);
   });
 
   test('no pin file: no pin option anywhere and no pin file is created', () => {
