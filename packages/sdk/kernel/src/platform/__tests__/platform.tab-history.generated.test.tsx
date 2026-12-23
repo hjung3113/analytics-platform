@@ -78,7 +78,8 @@ function hrefOf({ menu, pairs }: Content) {
 }
 const screenOf = (side: Side): PaneScreen => ({ menuId: side.menu, params: {}, query: side.written ? hrefOf(side).slice(`/mars/${side.menu}`.length) : '' });
 
-type Move = { name: string; run: () => { expected: Outcome; made: boolean | undefined; written?: number } | void };
+/** `refusedMark`: the browser refuses to take the mark from the window's entry that the move reaches. */
+type Move = { name: string; refusedMark?: boolean; run: () => { expected: Outcome; made: boolean | undefined; written?: number } | void };
 type Late = { name: string; attempt: Attempt; call: (onWritten: () => void) => boolean | void };
 /** What a host callback does, in the model and through the API, and whether it lets the write go on. */
 type Callback = { name: string; effect: () => boolean; call: () => boolean };
@@ -228,6 +229,17 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
     const at = model.cursor(), to = at + by;
     return to >= 0 && to < model.size() && Array.from({ length: Math.abs(by) + 1 }, (_, i) => Math.min(at, to) + i).some(model.isWindowEntry);
   });
+  const travel = (name: string, delta: number): Move => {
+    const refusedMark = model.clearsMark(delta) && below(4) === 0;
+    return { name: `${name} ${delta}${refusedMark ? ' (the browser refuses to clear the mark)' : ''}`, refusedMark, run: () => {
+      if (refusedMark) { model.refuseMark(); browser.failNextReplace(); }
+      const expected = model.pop(delta);
+      browser.pop(delta);
+      return { expected, made: undefined };
+    } };
+  };
+  /** The steps that follow a jump, one by one. */
+  let onward: number[] = [];
   type Choice = [weight: number, applies: () => unknown, move: () => Move];
   const pageLeft = () => !board();
   const tabbed = () => mainTabs && only !== 'first';
@@ -252,10 +264,12 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
     [3, tabbed, () => moveOf(writes.open(`n${++counter}`, leftTarget()))],
     [9, () => model.size() > 1, () => {
       const delta = pick([-1, -1, -1, 1, 1, -2, 2, -3, 3].filter(by => model.cursor() + by >= 0 && model.cursor() + by < model.size()));
-      return { name: `go ${delta}`, run: () => { const expected = model.pop(delta); browser.pop(delta); return { expected, made: undefined }; } };
+      return travel('go', delta);
     }],
     // Over, onto and out of an entry of the window by a longer way.
-    [3, () => jumps().length > 0, () => { const delta = pick(jumps()); return { name: `jump ${delta}`, run: () => { const expected = model.pop(delta); browser.pop(delta); return { expected, made: undefined }; } }; }],
+    [3, () => jumps().length > 0, () => travel('jump', pick(jumps()))],
+    // What another screen did to the entry behind, or the window's own wrote since, is seen only step by step.
+    [2, () => model.entry().window && model.cursor() > 1, () => { onward = [1, 1]; return travel('jump out', -2); }],
     [3, () => !model.entry().window, () => ({ name: 'open the window', run: () => { const expected = model.openWindow(); act(() => { left().setSettingsOpen(true); }); return { expected, made: undefined }; } })],
     [3, () => model.entry().window, () => ({ name: 'close the window', run: () => { const expected = model.closeWindow(); act(() => { left().setSettingsOpen(false); }); return { expected, made: undefined }; } })],
     [6, () => model.shown().first.undo, () => ({ name: 'undo', run: () => {
@@ -357,11 +371,13 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
   /** A refused push leaves the page navigation at the address it did not reach, until the first screen moves again. */
   let ahead = false;
   for (let step = 0; step < steps; step++) {
+    const next = model.held() ? undefined : onward.shift();
+    if (model.held()) onward = [];
     const from = (model.held() ? answers : choices).filter(([, applies]) => applies());
     let at = below(from.reduce((sum, [weight]) => sum + weight, 0));
     const [, , choose] = from.find(([weight]) => (at -= weight) < 0)!;
-    const move = choose();
-    const refused = move.name === 'close the window' && below(4) === 0 ? 'go' : below(12) === 0 && !move.name.includes('discard') && !/whose (host|check)/.test(move.name) ? pick(['push', 'go'] as const) : null;
+    const move = next !== undefined && model.cursor() + next < model.size() ? travel('go', next) : choose();
+    const refused = move.refusedMark ? null : move.name === 'close the window' && below(4) === 0 ? 'go' : below(12) === 0 && !move.name.includes('discard') && !/whose (host|check)/.test(move.name) ? pick(['push', 'go'] as const) : null;
     played.push(refused ? `${move.name} (the browser refuses the next ${refused})` : move.name);
     if (refused && move.name !== 'undo') { model.refuse(refused); if (refused === 'push') browser.failNextPush(); else browser.failNextGo(); }
     else if (refused === 'go') { model.refuse('go'); browser.failNextGo(); }

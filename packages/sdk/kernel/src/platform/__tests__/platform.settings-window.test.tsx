@@ -166,6 +166,17 @@ describe('a screen beside the covered one', () => {
     await go(1);
     expect([isOpen(), beside()]).toEqual([true, ['third', 'late', 1]]);
   });
+
+  it('keeps what it wrote while covered where the browser refuses to write it into the entry behind', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    openBeside();
+    act(() => { right().setPage({ q: 'late' }, { replace: true }); });
+    refuseNextReplace();
+    await go(-1);
+    expect([isOpen(), beside()]).toEqual([false, ['third', 'late', 1]]);
+    act(() => { left().setPage({ q: 'y' }, { replace: true }); });
+    expect(state()?.apTab?.side[0]?.query).toBe('?v=1&q=late');
+  });
 });
 
 describe.each(both)('opening and closing over the same screen, %s', (_, host) => {
@@ -396,6 +407,131 @@ describe.each(both)('a close in place keeps what the screen had, %s', (_, host) 
   });
 });
 
+const refuseNextReplace = () => vi.spyOn(window.history, 'replaceState').mockImplementationOnce(() => { throw new DOMException('rate', 'SecurityError'); });
+const unavailable = async () => ({ ok: false, reason: 'unavailable' }) as const;
+const short: Host = { addressMode: 'state', addressStates: { put: unavailable, open: unavailable } };
+const everyHost = both.flatMap(([name, host]) => [[`${name}, long addresses`, host], [`${name}, short addresses`, { ...host, ...short }]] as const);
+
+describe.each(everyHost)('only the running document proves which entry is behind, %s', (_, host) => {
+  const seen = () => [left().settingsOpen, left().route?.menu.id, left().pageParam('q')];
+  /** Second, First at `before`, and the window over First, which wrote `edited` under it. */
+  function writeUnderWindow() {
+    start('/mars/second?v=1', host);
+    act(() => { left().navigate('/mars/first?v=1&q=before'); });
+    openWindow();
+    act(() => { left().setPage({ q: 'edited' }, { replace: true }); });
+  }
+
+  it('keeps what was written under the window after a jump out and Forward one by one', async () => {
+    writeUnderWindow();
+    await go(-2);
+    await go(1);
+    expect(seen()).toEqual([false, 'first', 'before']);
+    await go(1);
+    expect(seen()).toEqual([true, 'first', 'edited']);
+    await closeWindow();
+    expect(seen()).toEqual([false, 'first', 'edited']);
+    await go(-1);
+    expect(seen()).toEqual([false, 'first', 'before']);
+  });
+
+  it('shows what the window entry says after a document loaded on the one behind', async () => {
+    writeUnderWindow();
+    await go(-2);
+    await go(1);
+    cleanup();
+    load(host);
+    await go(1);
+    expect(seen()).toEqual([true, 'first', 'edited']);
+  });
+
+  it('shows the reached entry where the browser refuses to clear its marker, and writes to that one', async () => {
+    const reported = vi.fn(async (_report: { name?: string }) => ({ accepted: true }));
+    start('/mars/first?v=1&q=covered', { ...host, adapter: testAdapter({ session: () => session, reportClientError: reported }) });
+    openWindow();
+    act(() => { left().navigate('/mars/third?v=1&q=other'); });
+    const refused = refuseNextReplace();
+    await go(-1);
+    expect(refused).toHaveBeenCalled();
+    expect(seen()).toEqual([true, 'first', 'covered']);
+    expect(reported.mock.calls.map(([{ name }]) => name)).toEqual(['SettingsWindowHistoryError']);
+    expect(state()?.apOver).toMatchObject({ back: true });
+    act(() => { left().setPage({ q: 'new' }, { replace: true }); });
+    expect(state()?.apOver).toEqual({ v: 1, step: expect.any(String) });
+    const back = vi.spyOn(window.history, 'go');
+    await closeWindow();
+    expect([seen(), back.mock.calls]).toEqual([[false, 'first', 'new'], []]);
+    await go(1);
+    expect(seen()).toEqual([false, 'third', 'other']);
+    await go(-2);
+    expect(seen()).toEqual([false, 'first', 'covered']);
+  });
+
+  it('keeps the pair where the person stays after a guarded Back, and ends it where they leave', async () => {
+    start('/mars/second?v=1', host);
+    act(() => { left().navigate('/mars/first?v=1&q=x'); });
+    openWindow();
+    act(() => { shown.left!.setDraft('typed'); });
+    await go(-2);
+    act(() => { leave!.cancel(); });
+    const back = vi.spyOn(window.history, 'go');
+    await closeWindow();
+    expect([seen(), back.mock.calls, shown.left!.draft]).toEqual([[false, 'first', 'x'], [[-1]], 'typed']);
+    await go(1);
+    await go(-2);
+    await settle(() => { leave!.confirm(); });
+    expect(seen()).toEqual([false, 'second', null]);
+    await go(2);
+    back.mockClear();
+    await closeWindow();
+    expect([seen(), back.mock.calls]).toEqual([[false, 'first', 'x'], []]);
+  });
+
+  it('brings the live screen back where the browser refuses to write it into the entry behind', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    writeUnderWindow();
+    refuseNextReplace();
+    await go(-1);
+    expect(seen()).toEqual([false, 'first', 'edited']);
+    act(() => { left().setPage({ q: 'new' }, { replace: true }); });
+    await go(1);
+    expect(seen()).toEqual([true, 'first', 'new']);
+  });
+});
+
+describe.each(everyHost)('a refused opening leaves the last selection undoable, %s', (_, host) => {
+  const undo = () => settle(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, cancelable: true })); });
+  const named = !('mainTabs' in host);
+  const refusals: [string, () => void][] = [
+    ...(named ? [['naming the covered entry', () => { refuseNextReplace(); }] satisfies [string, () => void]] : []),
+    ['the push', () => { vi.spyOn(window.history, 'pushState').mockImplementationOnce(() => { throw new DOMException('rate', 'SecurityError'); }); }],
+  ];
+  it.each(refusals)('at %s', async (_at, refuse) => {
+    start('/mars/selecting?v=1', host);
+    act(() => { left().setPage({ q: 'A' }); });
+    refuse();
+    expect(openWindow).toThrow(DOMException);
+    expect([left().settingsOpen, left().pageParam('q')]).toEqual([false, 'A']);
+    await undo();
+    expect(left().pageParam('q')).toBe(null);
+  });
+
+  it('also from the entry ahead, which undoes to the one that was named', async () => {
+    start('/mars/selecting?v=1', host);
+    act(() => { left().setPage({ q: 'A' }); });
+    act(() => { left().setPage({ q: 'B' }); });
+    await go(-1);
+    vi.spyOn(window.history, 'pushState').mockImplementationOnce(() => { throw new DOMException('rate', 'SecurityError'); });
+    expect(openWindow).toThrow(DOMException);
+    await go(1);
+    const { length } = window.history;
+    await undo();
+    expect([left().pageParam('q'), window.history.length]).toEqual(['A', length]);
+    await undo();
+    expect(left().pageParam('q')).toBe(null);
+  });
+});
+
 describe.each(both)('a link to the shown address with the key, %s', (_, host) => {
   it('keeps the hidden values it does not name', async () => {
     // A push drops the entries ahead that an earlier test left, which `history.length` counts.
@@ -433,9 +569,6 @@ describe.each(both)('a location that cannot read entry state, %s', (_, host) => 
     expect([isOpen(), left().pageParam('q')]).toEqual([true, 'new']);
   });
 });
-
-const unavailable = async () => ({ ok: false, reason: 'unavailable' }) as const;
-const short: Host = { addressMode: 'state', addressStates: { put: unavailable, open: unavailable } };
 
 describe.each([['long addresses', {}], ['short addresses', short]] as const)('screens that are no open menu, with %s', (_, host) => {
   it.each([['/board?sheet=s1', 'board'], ['/mars/refused', null], ['/mars/nowhere', null]] as const)('opens over %s and keeps what it shows', async (url, platformScreen) => {

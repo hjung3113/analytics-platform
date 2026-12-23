@@ -13,8 +13,8 @@ type View = { first: First; side: Side | null; tab: string };
 type Entry = View & { owner: string | null; seenAs: Map<string, First>; fragment: string; numbered: boolean;
   /** A refused push numbered it, which the Kernel sees only when it arrives here again: until then a link from here records no way back. */
   unread?: boolean;
-  /** The settings window is open over what it shows; `pushed`: opening it made this entry, and the person came to it straight from the one behind, so closing goes back. */
-  window?: { pushed: boolean };
+  /** The settings window is open over what it shows; `marked`: the entry says that closing goes back, which only a document that loads here believes. */
+  window?: { marked: boolean };
   /** Opening the window made this entry, whether or not it is still open. */
   opened?: boolean;
 };
@@ -74,6 +74,9 @@ export function tabHistoryModel({ start, person, homes, tabs, hides, old }: {
   let held: { blockers: At[]; land: () => Outcome } | null = null;
   let failPush = false;
   let failGo = false;
+  let failMark = false;
+  /** This document knows that the window's entry and the one behind it, of which this is one, are the pair that opening made. */
+  let paired = false;
   /** Nothing since `begin` moved the first screen. */
   let firstStayed = true;
 
@@ -159,7 +162,7 @@ export function tabHistoryModel({ start, person, homes, tabs, hides, old }: {
   function land(asked: Request): Outcome {
     const covered = entry().window, here = shown(), going = target(asked);
     // An open window goes with its screen: that one and the one beside it write in place, and another menu or tab leaves the window behind.
-    const window = covered && going.tab === here.tab && going.content.menu === here.first.menu ? covered : undefined;
+    const window = covered && going.tab === here.tab && going.content.menu === here.first.menu ? { marked: paired } : undefined;
     const request: Request = window ? { ...asked, how: 'replace' } : asked;
     const { how, linkedFrom, select, preserve, undo, arrives, side: sideAsked } = request;
     const from = shown();
@@ -186,6 +189,8 @@ export function tabHistoryModel({ start, person, homes, tabs, hides, old }: {
       }
     }
     const fragment = sideOnly ? entry().fragment : '';
+    // A write in place keeps the pair while the same screen stays.
+    paired &&= how === 'replace' && to.tab === from.tab && to.content.menu === from.first.menu;
     if (how === 'push' && !entry().numbered) stampCurrent();
     show(() => {
       const next: Entry = { first, side: to.side, tab: to.tab, owner: tabs ? who : null, seenAs: new Map(), fragment, numbered: how === 'push' || entry().numbered, unread: how === 'replace' && entry().unread, window };
@@ -220,21 +225,18 @@ export function tabHistoryModel({ start, person, homes, tabs, hides, old }: {
     return 'held';
   }
 
-  /** The entry of an open window and the one behind it, of one screen: what is shown now is what both show. */
-  function isWindowMove(to: Entry) {
-    const from = entry(), step = stack.indexOf(to) - cursor;
-    if (Math.abs(step) !== 1) return false;
-    const [behind, over] = step > 0 ? [from, to] : [to, from];
-    return over.window?.pushed === true && !behind.window && view(behind).tab === view(over).tab && view(behind).first.menu === view(over).first.menu;
-  }
+  /** Straight between the two of the pair: what is shown now is what both show. */
+  const isWindowMove = (to: Entry) => paired && stack.indexOf(to) - cursor === (entry().window ? -1 : 1);
   function arrive(to: Entry): Outcome {
     if (isWindowMove(to)) {
       const { first, side, tab } = shown();
       show(() => { cursor = stack.indexOf(to); Object.assign(to, { first, side, tab, owner: tabs ? who : null, seenAs: new Map(), unread: false }); }, false);
       return 'landed';
     }
-    // Reached another way, the entry behind may show anything by now.
-    if (to.window) to.window = { pushed: false };
+    // Reached another way, the entry behind may show anything by now, whether or not the browser lets the entry say so.
+    paired = false;
+    if (to.window && !failMark) to.window = { marked: false };
+    failMark = false;
     show(() => { cursor = stack.indexOf(to); to.unread = false; }, true);
     return 'landed';
   }
@@ -252,7 +254,8 @@ export function tabHistoryModel({ start, person, homes, tabs, hides, old }: {
       failGo = false;
       const { first, side, tab } = view(entry);
       show(() => stack.splice(++cursor, stack.length, { side, tab, first: { ...first, born: cursor, undo: undefined, origin: undefined },
-        owner: tabs ? who : null, seenAs: new Map(), fragment: '', numbered: true, window: entry.window && { pushed: false } }), true);
+        owner: tabs ? who : null, seenAs: new Map(), fragment: '', numbered: true, window: entry.window && { marked: false } }), true);
+      paired = false;
       return 'threw';
     } };
     return 'held';
@@ -278,7 +281,10 @@ export function tabHistoryModel({ start, person, homes, tabs, hides, old }: {
     recorded: () => shown().first.origin === origins,
     begin() { firstStayed = true; },
     refuse(call: 'push' | 'go') { if (call === 'push') failPush = true; else failGo = true; },
-    endRefusal() { failPush = false; failGo = false; },
+    /** Going there takes the mark from the entry, and asks nobody. */
+    clearsMark(delta: number) { const to = stack[cursor + delta]; return to?.window?.marked === true && !isWindowMove(to) && blockers(view(to)).length === 0; },
+    refuseMark() { failMark = true; },
+    endRefusal() { failPush = false; failGo = false; failMark = false; },
     draft(at: At, value: string, watches: boolean) { drafts[at] = { value, watches, seq: drafts[at]?.seq ?? ++seq }; },
     fragment(value: string) { entry().fragment = value; },
     undo(): Outcome {
@@ -300,14 +306,15 @@ export function tabHistoryModel({ start, person, homes, tabs, hides, old }: {
       }
       if (!entry().numbered) stampCurrent();
       const { fragment } = entry(), { first, side, tab } = shown();
-      show(() => { stack.splice(++cursor, stack.length, { first, side, tab, owner: tabs ? who : null, seenAs: new Map(), fragment, numbered: true, window: { pushed: true }, opened: true }); }, false);
+      show(() => { stack.splice(++cursor, stack.length, { first, side, tab, owner: tabs ? who : null, seenAs: new Map(), fragment, numbered: true, window: { marked: true }, opened: true }); }, false);
+      paired = true;
       return 'landed';
     },
     closeWindow(): Outcome {
-      const { window } = entry();
-      if (!window) return 'refused';
-      if (window.pushed && !failGo) return pop(-1);
-      const refusedGo = window.pushed;
+      if (!entry().window) return 'refused';
+      if (paired && !failGo) return pop(-1);
+      const refusedGo = paired;
+      paired = false;
       failGo &&= !refusedGo;
       stampCurrent();
       show(() => { entry().window = undefined; }, false);
@@ -328,12 +335,15 @@ export function tabHistoryModel({ start, person, homes, tabs, hides, old }: {
       opening = { owner: now.owner, tab: now.tab };
       started = {};
       now.unread = false;
+      paired = now.window?.marked === true;
       epoch++; origins++; visit = {}; mount = {}; drafts = {}; held = null;
     },
     become(next: string) {
       who = next;
       last[who] = shown().tab;
       session = {};
+      // An entry means another tab to someone else.
+      paired = false;
       epoch++; origins++; visit = {}; mount = {}; drafts = {}; held = null;
     },
   };

@@ -7,28 +7,27 @@ import { isSharePath } from '../registry/registry';
 export const OVER_STATE_KEY = 'apOver';
 const OVER_STATE_VERSION = 1;
 
-/**
- * `step` names the screen's step the entry shows. `back`: the entry behind is that screen, so closing the window is Back. Only the entry
- * that opening pushed has it, and it loses it once it is reached another way than straight from there; the step outlives the window.
- */
-export type ScreenOver = { step: string; back?: true };
+/** `step` names the screen's step the entry shows; it outlives the window. */
+export type ScreenOver = { step: string };
 
-export function readOver(state: unknown): ScreenOver | undefined {
+function readField(state: unknown) {
   const field = isRecord(state) ? state[OVER_STATE_KEY] : undefined;
-  if (!isRecord(field) || field.v !== OVER_STATE_VERSION || typeof field.step !== 'string' || field.step === '') return;
-  return { step: field.step, ...(field.back === true && { back: true }) };
+  return isRecord(field) && field.v === OVER_STATE_VERSION && typeof field.step === 'string' && field.step !== '' ? { step: field.step, back: field.back === true } : undefined;
 }
+export function readOver(state: unknown): ScreenOver | undefined {
+  const field = readField(state);
+  return field && { step: field.step };
+}
+/** The entry says that the one behind it is the screen its window is over. A document trusts that only where it loads; from then on it knows itself (`paired`). */
+export const saysBack = (state: unknown) => readField(state)?.back === true;
 
 /** `state` with just this `over`: one that an earlier window left is dropped. */
-export function withOver(state: unknown, over: ScreenOver | undefined): unknown {
-  if (over) return { ...(isRecord(state) ? state : {}), [OVER_STATE_KEY]: { v: OVER_STATE_VERSION, ...over } };
+export function withOver(state: unknown, over: ScreenOver | undefined, back: boolean): unknown {
+  if (over) return { ...(isRecord(state) ? state : {}), [OVER_STATE_KEY]: { v: OVER_STATE_VERSION, step: over.step, ...(back && { back }) } };
   if (!isRecord(state) || !(OVER_STATE_KEY in state)) return state;
   const { [OVER_STATE_KEY]: _over, ...rest } = state;
   return rest;
 }
-
-/** `over` of an entry whose window no longer closes by Back. */
-export const withoutBack = (over: ScreenOver | undefined): ScreenOver | undefined => (over?.back ? { step: over.step } : over);
 
 /** A share link that is not resolved yet, long or short, shows no screen a window could be over. `short`: addresses are kept short. */
 const isUnresolvedShare = (url: string, short: boolean) => isSharePath(addressPath(url)) || (short && addressStateReference(url) !== null);

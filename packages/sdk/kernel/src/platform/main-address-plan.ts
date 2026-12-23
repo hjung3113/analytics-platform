@@ -12,7 +12,7 @@ import type { PaneScreen } from './PaneProviders';
 import { originPosition, recordOrigin, type createOriginProofs, type OriginRecord } from './return-origin';
 import { besideChange, newStep, readTabStamp, sameSide, stepOf, withTabStamp, type TabStamp } from './tab-stamp';
 import { continuesVisit } from './visit';
-import { canHoldWindow, splitWindow, windowHref, withoutBack, type ScreenOver } from './window-stamp';
+import { canHoldWindow, splitWindow, windowHref, type ScreenOver } from './window-stamp';
 
 export type OriginProofs = ReturnType<typeof createOriginProofs>;
 export type OriginAddress = ReturnType<OriginProofs['address']>;
@@ -47,20 +47,20 @@ const SHOWS: Record<WriteKind, Shows> = {
   materialize: 'same', redirect: 'same',
 };
 export type BrowserEntry = { url: string | null; state: unknown };
-export type HistoryWrite =
-  | { kind: 'push'; url: string; keepFragment?: boolean; state?: unknown; window?: boolean; over?: ScreenOver }
-  | { kind: 'replace'; url: string; keepFragment?: boolean; state?: unknown; window?: boolean; over?: ScreenOver };
+/** `paired`: what the entry's own `paired` is after the write; absent, the write ends it. */
+type EntryWrite = { url: string; keepFragment?: boolean; state?: unknown; window?: boolean; over?: ScreenOver; paired?: boolean };
+/** `names`: the step that gets the name in `over`. */
+export type HistoryWrite = EntryWrite & { kind: 'push' } | EntryWrite & { kind: 'replace'; names?: string };
 export type Focus =
   | { kind: 'advance'; url: string; focus?: PageFocus }
   | { kind: 'redirect' | 'materialize' | 'activate'; url: string };
 export type MemoChange =
   | { kind: 'invalidate'; reason: Invalidation; after?: number }
-  | { kind: 'rename'; from: string; to: string }
   | { kind: 'prune-forward-origin'; index: number }
   | { kind: 'origin'; step: string; index: number; origin: OriginMemo | undefined }
   | { kind: 'selection'; step: string; index: number; url: string; before?: SelectionOrigin };
 export type Acceptance = {
-  /** Its `stamp`, `window` and `over` are not used: the store holds what the browser's entry says. */
+  /** Its `stamp`, `window`, `over` and `paired` are not used: the store holds what the browser's entry says. */
   entry: MainAddressEntry;
   memos: MemoChange[];
   /** `stamp`: only the screens beside the first one or the window over it changed, so nothing arrives and nothing of the first one is touched. */
@@ -70,9 +70,10 @@ export type Acceptance = {
  * `changes`: what a write that is no arrival changes (ADR-0190, ADR-0191) — it brings another tab forward, or changes only the side screens or the window.
  * `how`: a push of the screens under an open window is written in place, so one Back always closes it.
  * `window`: whether the settings window is open after the write; `covered`: it is over the screen that writes.
+ * `paired`: a write in place leaves the window's entry and the one behind it a pair.
  * `tabChanged`: another tab is shown, whether the person arrives there or not: another screen, whatever its address.
  */
-export type WriteTarget = { url: string; hidden: Pair[]; declaresHidden: boolean; focus: Focus; guarded: boolean; stamp?: TabStamp; tabChanged: boolean; changes?: 'tab' | 'side' | 'window'; how: WriteMode; window: boolean; covered: boolean };
+export type WriteTarget = { url: string; hidden: Pair[]; declaresHidden: boolean; focus: Focus; guarded: boolean; stamp?: TabStamp; tabChanged: boolean; changes?: 'tab' | 'side' | 'window'; how: WriteMode; window: boolean; covered: boolean; paired: boolean };
 export type WriteEnvironment = {
   addressStateMode: boolean;
   hiddenKeysFor: (raw: string) => readonly string[];
@@ -124,7 +125,7 @@ export function prepareWrite(entry: MainAddressEntry, request: WriteRequest, raw
   }
   const tabChanged = entry.stamp !== undefined && stamp !== undefined && stamp.tab !== entry.stamp.tab;
   let changes: WriteTarget['changes'];
-  const { window, covered } = windowAfter(entry, options, { url, asked: asked === true, tabChanged, short: env.addressStateMode });
+  const { window, covered, paired } = windowAfter(entry, options, { url, asked: asked === true, tabChanged, short: env.addressStateMode });
   const opensHere = asked && !entry.window && !tabChanged && request.how === 'push' && url === entry.arrival.url && sameHidden(hidden, entry.arrival.hidden);
   if (options.side) changes = 'side';
   else if (options.settings !== undefined || opensHere) changes = 'window';
@@ -136,17 +137,18 @@ export function prepareWrite(entry: MainAddressEntry, request: WriteRequest, raw
   else if (options.kind === 'redirect') focus = { kind: 'redirect', url };
   else if (options.kind === 'materialize') focus = { kind: 'materialize', url };
   const guarded = changes !== 'window' && (request.how === 'push' || options.guard === true) && (options.kind === undefined || options.kind === 'navigate');
-  return { url, hidden, declaresHidden: keys.length > 0, focus, guarded, stamp, tabChanged, changes, how, window, covered };
+  return { url, hidden, declaresHidden: keys.length > 0, focus, guarded, stamp, tabChanged, changes, how, window, covered, paired };
 }
 
 /** The window goes with the screen it is over: it stays through every write of that screen and of the one beside it, and another menu or tab has it only where the address asks. */
-function windowAfter(entry: MainAddressEntry, { kind, side, settings }: MainCommitOptions, to: { url: string; asked: boolean; tabChanged: boolean; short: boolean }): { window: boolean; covered: boolean } {
-  if (settings !== undefined) return { window: settings, covered: false };
-  if (!canHoldWindow(to.url, to.short)) return { window: false, covered: false };
-  if (kind === 'failed-pop' || to.tabChanged) return { window: to.asked, covered: false };
+function windowAfter(entry: MainAddressEntry, { kind, side, settings }: MainCommitOptions, to: { url: string; asked: boolean; tabChanged: boolean; short: boolean }): Pick<WriteTarget, 'window' | 'covered' | 'paired'> {
+  if (settings !== undefined) return { window: settings, covered: false, paired: false };
+  if (!canHoldWindow(to.url, to.short)) return { window: false, covered: false, paired: false };
+  if (kind === 'failed-pop' || to.tabChanged) return { window: to.asked, covered: false, paired: false };
   const sameScreen = side !== undefined || kind === 'redirect' || kind === 'materialize' || pathname(to.url) === pathname(entry.arrival.url);
   const covered = sameScreen && entry.window === true;
-  return { window: covered || to.asked, covered };
+  const window = covered || to.asked;
+  return { window, covered, paired: entry.paired === true && sameScreen && window === (entry.window === true) };
 }
 
 /** An address without a menu (the board, a share link) has no screen beside it. */
@@ -251,34 +253,32 @@ const numbered = (state: unknown, { idx, seg }: PushedPosition, stamping: boolea
 
 /** Only the screens beside the first one or the window over it change: one entry at the same address, on the first screen's step, and nothing of that one is touched. */
 function planSideWrite(entry: MainAddressEntry, request: WriteRequest, target: WriteTarget, admission: Admitted): Plan {
-  const { url, hidden, declaresHidden, stamp, window } = target;
+  const { url, hidden, declaresHidden, stamp, window, paired } = target;
   const { browser, stamping } = admission;
   let position: PushedPosition = { idx: entry.idx, seg: entry.seg };
   const calls: HistoryWrite[] = [];
-  const memos: MemoChange[] = [];
-  if (request.how === 'replace') calls.push({ kind: 'replace', url, keepFragment: true, state: withTabStamp(browser.state, stamp), window, over: window ? entry.over : withoutBack(entry.over) });
+  if (request.how === 'replace') calls.push({ kind: 'replace', url, keepFragment: true, state: withTabStamp(browser.state, stamp), window, over: entry.over, paired });
   else {
     const { before, ...next } = planPosition(entry, admission);
     position = next;
     let step = stepOf({ seg: next.seg, idx: next.idx === null ? null : next.idx - 1, stamp: entry.stamp, over: entry.over });
     if (window && step !== undefined && !stamp && !entry.over && browser.url !== null) {
       // Without tabs a position names the step, and a later screen there would take that name over. Two entries show this one now, so it gets its own.
-      const name = newStep();
-      memos.push({ kind: 'rename', from: step, to: name });
-      step = name;
-      calls.push({ kind: 'replace', url: browser.url, keepFragment: true, state: before ? before.state : browser.state, over: { step } });
+      const names = step;
+      step = newStep();
+      calls.push({ kind: 'replace', url: browser.url, keepFragment: true, state: before ? before.state : browser.state, over: { step }, names });
     } else if (before) calls.push(before);
     const state = withTabStamp(declaresHidden ? withHiddenState(null, hidden) : undefined, stamp && { ...stamp, ...(step !== undefined && { step }) });
-    calls.push({ kind: 'push', url, keepFragment: true, state: numbered(state, next, stamping), window, ...(window && step !== undefined && { over: { step, back: true } }) });
+    calls.push({ kind: 'push', url, keepFragment: true, state: numbered(state, next, stamping), window, ...(window && step !== undefined && { over: { step }, paired: true }) });
   }
   return {
-    kind: 'ready', calls, memos, onWritten: request.options.onWritten, scroll: false, shows: showsAfter(request, position),
+    kind: 'ready', calls, memos: [], onWritten: request.options.onWritten, scroll: false, shows: showsAfter(request, position),
     nextEntry: () => ({ entry: { ...entry, ...position }, memos: [], move: { kind: 'stamp' } }),
   };
 }
 
 function planHistory(entry: MainAddressEntry, request: WriteRequest, target: WriteTarget, browser: BrowserEntry, env: Admitted) {
-  const { url, hidden, declaresHidden, window, covered } = target;
+  const { url, hidden, declaresHidden, window, covered, paired } = target;
   const { options, how } = request;
   const { here, hereSeg } = env;
   const sameSegment = hereSeg === entry.seg;
@@ -286,7 +286,7 @@ function planHistory(entry: MainAddressEntry, request: WriteRequest, target: Wri
   const stamp = target.stamp && { ...target.stamp, step: newStep() };
   // Without tabs a named entry gets a new name at each write and never goes back to its position's, which Forward could give to the window's entry too.
   const named = how === 'replace' && entry.over !== undefined && (covered || !stamp);
-  const over: ScreenOver | undefined = named ? { step: stamp?.step ?? newStep(), ...(covered && entry.over?.back && { back: true }) } : undefined;
+  const over: ScreenOver | undefined = named ? { step: stamp?.step ?? newStep() } : undefined;
   const selection = here !== null && sameSegment && env.selection?.url === browser.url ? env.selection : undefined;
   const keepStep = how === 'replace' && options.preserveSelectionUndo === true && selection !== undefined;
   const calls: HistoryWrite[] = [];
@@ -298,7 +298,7 @@ function planHistory(entry: MainAddressEntry, request: WriteRequest, target: Wri
   if (how === 'replace') {
     const state = withTabStamp(declaresHidden ? withHiddenState(browser.state, hidden) : undefined, stamp);
     const keepFragment = options.keepFragment === true || options.kind === 'redirect' || options.kind === 'materialize' || options.kind === 'address-open';
-    calls.push({ kind: 'replace', url, keepFragment, window, over,
+    calls.push({ kind: 'replace', url, keepFragment, window, over, paired,
       state: here === null ? state : withHistoryIdx(state, here, hereSeg) });
   } else {
     const { before, ...next } = planPosition(entry, env);
@@ -343,7 +343,7 @@ function planWritten(
   const record = records && from && to ? recordOrigin(env.registry, departure, from, to, prior, { mint, carried }) : undefined;
   const origin = record ? { proofs: originProofs, record } : undefined;
   // Under a window that closes by Back the entry behind shows the screen's step too, and it outlives the window's.
-  const madeAt = (position: number) => (over?.back ? position - 1 : position);
+  const madeAt = (position: number) => (target.covered && target.paired ? position - 1 : position);
   if (wroteEntry) memos.push({
     kind: 'origin', step: stepOf({ seg: segment, idx: index, stamp, over }) ?? originPosition(segment, index), index: madeAt(index), origin: record ? { record, url, owner: originProofs } : undefined,
   });
@@ -414,29 +414,24 @@ export function popChange(entry: MainAddressEntry, browser: BrowserPop): Address
   return { from: entry.arrival.url, to: browser.url, hiddenKeys: browser.hiddenKeys, ...(tabChanged && { tabChanged }), side: besideChange(entry.stamp, browser.stamp) };
 }
 
-type Reached = Position & Shown & { url: string };
 /**
- * Back or Forward straight between a screen and the window opened over it (ADR-0191). The two are known by their place, not by the step they name:
- * the screen under the window goes on writing, and what it shows now is what both entries show. A window reached another way has lost `back`.
+ * Back or Forward straight between a screen and the window opened over it (ADR-0191). Only what this document saw proves that the two belong
+ * together, never what the entries say: the screen under the window goes on writing, and what it shows now is what both show.
  */
-export function isWindowMove(entry: MainAddressEntry, to: Reached): boolean {
-  if (entry.idx === null || to.idx === null || entry.seg !== to.seg || Math.abs(entry.idx - to.idx) !== 1) return false;
-  const [behind, over] = to.idx > entry.idx ? [entry, to] : [to, entry];
-  return over.window === true && over.over?.back === true && !behind.window
-    && entry.stamp?.tab === to.stamp?.tab && pathname(entry.arrival.url) === pathname(to.url);
+export function isWindowMove({ paired, window, idx, seg }: MainAddressEntry, to: Position): boolean {
+  return paired === true && idx !== null && to.seg === seg && to.idx === idx + (window ? -1 : 1);
 }
 
 /** What brings the reached entry of a window move to the live screen; undefined where it says just that. */
-export function planWindowMove(live: MainAddressEntry, to: Reached, arrived: ReadArrival, state: unknown): HistoryWrite | undefined {
+export function planWindowMove(live: MainAddressEntry, to: Shown, arrived: ReadArrival, state: unknown): HistoryWrite | undefined {
   const { stamp, arrival: { url, hidden } } = live;
   const step = stepOf(live);
   let over: ScreenOver | undefined;
-  if (step !== undefined && to.window) over = { step, back: true };
-  else if (step !== undefined && !stamp) over = { step };
+  if (step !== undefined && (to.window || !stamp)) over = { step };
   const held = readTabStamp(state);
   const says = !arrived.rewrite && arrived.url === url && sameHidden(arrived.hidden, hidden) && to.over?.step === over?.step
     && (!stamp || (held?.owner === stamp.owner && held.tab === stamp.tab && held.step === stamp.step && sameSide(held.side, stamp.side)));
-  return says ? undefined : { kind: 'replace', url, keepFragment: true, state: withTabStamp(withHiddenState(state, hidden), stamp), window: to.window, over };
+  return says ? undefined : { kind: 'replace', url, keepFragment: true, state: withTabStamp(withHiddenState(state, hidden), stamp), window: to.window, over, paired: true };
 }
 
 export function planPop(entry: MainAddressEntry, browser: BrowserPop, env: { blocked: boolean; hasGo: boolean }): Plan {
@@ -464,9 +459,9 @@ export function planRewrite(entry: MainAddressEntry, operation: RewriteOperation
   if (!isCurrentRewrite(entry, operation)) return { kind: 'none' };
   const { url, hidden } = operation.arrival;
   if (operation.kind === 'rewrite-arrival') {
-    return { kind: 'rewrite', call: { kind: 'replace', url, keepFragment: true, state: withTabStamp(withHiddenState(state, hidden), entry.stamp), window: entry.window, over: entry.over }, redirect: url, shows: 'same' };
+    return { kind: 'rewrite', call: { kind: 'replace', url, keepFragment: true, state: withTabStamp(withHiddenState(state, hidden), entry.stamp), window: entry.window, over: entry.over, paired: entry.paired }, redirect: url, shows: 'same' };
   }
-  return { kind: 'rewrite', call: { kind: 'replace', url, keepFragment: true, state: withTabStamp(state, entry.stamp), window: entry.window, over: entry.over }, shows: 'same' };
+  return { kind: 'rewrite', call: { kind: 'replace', url, keepFragment: true, state: withTabStamp(state, entry.stamp), window: entry.window, over: entry.over, paired: entry.paired }, shows: 'same' };
 }
 
 export function planPopArrival(entry: MainAddressEntry, browser: Position & Shown, arrived: ReadArrival, record: OriginRecord | undefined, env: ArrivalEnvironment): Acceptance {
