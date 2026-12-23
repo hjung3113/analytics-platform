@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { Button, Card, Checkbox, COMMENT_BODY_MAX, FormField, Input, Textarea, personFallbackLabel, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
-import { VALIDATION_ISSUE_LIMITS as ISSUE_LIMITS } from '@ap/feature-shared';
+import { VALIDATION_ISSUE_LIMITS as ISSUE_LIMITS, type EvidenceRef } from '@ap/feature-shared';
 import { type CursorPage, type DiscussionComment, type LifecycleApi, type Params, type Project, type ReadState, type RoundDetail, type RuleResult, type ScreenProps, type ValidationIssueRow, type WriteResult } from './contracts';
 import { ReadView, Section, writeFailure, WriteError } from './presentation';
 import { formText, projectText, sharedText } from './messages';
@@ -32,7 +32,7 @@ export function ActorName({ api, id }: { api: LifecycleApi; id: string }) {
 }
 
 type Draft = Record<string, string>;
-type EvidencePointer = { fileRef: string; line: number; fileSha256: string };
+type EvidencePointer = EvidenceRef;
 /** The finished rule-result link, kept with the Round so a retry or a drawer swap still reports it. */
 export type LinkDone = { issueId: string; added: boolean; count: number | null };
 type LinkChain = { issueId: string; refs: EvidencePointer[] | null };

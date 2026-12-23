@@ -5,6 +5,8 @@
 // Codes: `required`, `malformed`, `too_many`, `duplicate`, `not_available` (a defect target has no receiver yet),
 // `not_in_investigation` (a requested ref is not stored in that investigation).
 
+import type { EvidenceRef as SharedEvidenceRef } from '@ap/feature-shared';
+
 import { isUuid } from '../../../lib/input/fields.js';
 import type { FieldError } from '../../menu-dispatch/types.js';
 import { EVIDENCE_REFS_MAX } from './evidence-ref.js';
@@ -15,11 +17,8 @@ export type HandoffTarget =
   | { kind: 'knowledgeDraft'; mode: 'create'; owner: { modelId: string } | { softwareId: string }; title: string; observation: string }
   | { kind: 'knowledgeDraft'; mode: 'append'; draftId: string; draftExpectedVersion: string };
 
-export interface RequestedRef {
-  fileRef: string;
-  line: number;
-  fileSha256: string;
-}
+/** The shared location without the explorer's note. */
+export type RequestedRef = SharedEvidenceRef;
 
 export interface HandoffInput {
   id: string;

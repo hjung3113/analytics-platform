@@ -1,12 +1,13 @@
-import type { EvidenceStateRow, OpinionEvidence } from '@ap/feature-shared';
+import type { EvidenceStateRow } from '@ap/feature-shared';
 
-interface Evidence extends OpinionEvidence { hasExcerpt: boolean }
+import type { EvidenceRef } from './result-payload.js';
+
 export interface ExcerptMetadata { evidenceIndex: number; deletedAt: Date | null }
 
 /** Body-free state projection. Stored erasure reasons are free text, so they cannot prove provenance. */
 export function evidenceStateRows(
   ruleResultId: string,
-  evidence: readonly Evidence[],
+  evidence: readonly EvidenceRef[],
   files: readonly { fileRef: string; sha256: string }[],
   allowed: boolean,
   metadata: readonly ExcerptMetadata[],

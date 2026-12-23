@@ -1,11 +1,12 @@
 // Evidence-location intake of a validation round (#1474 X-h), pure and DB-free. The sender (the log explorer) hands
 // body-free pointers `{ fileRef, line, fileSha256, note?, sourceResolved }`; this module re-validates the shape (the caller
 // is not trusted) and decides each pointer's status against the round's sample set. It does not import the explorer: the
-// input type is declared here, structurally the same as the explorer's `EvidenceRef` plus the Source read result.
+// input type is the shared `EvidenceRef` plus the note and the Source read result.
 //
 // Codes (paths under `refs.<i>` / `origin` / `target`): `required`, `malformed` (wrong type, unknown key, control char,
 // bad hash), `too_long`, `too_many`, `duplicate` (same fileRef/line/hash twice in one call).
 
+import type { EvidenceRef } from '@ap/feature-shared';
 import { EVIDENCE_REF_ORIGIN_KINDS, type EVIDENCE_REF_STATUSES } from '@ap/feature-shared/enums';
 import type { FieldError } from '../../menu-dispatch/types.js';
 import { isUuid } from '../../../lib/input/fields.js';
@@ -18,20 +19,14 @@ export const EVIDENCE_REF_NOTE_MAX = 500;
 export const ROUND_EVIDENCE_REF_MAX = 1000;
 export type EvidenceRefStatus = (typeof EVIDENCE_REF_STATUSES)[number];
 
-export interface RoundEvidenceRefInput {
-  fileRef: string;
-  line: number;
-  fileSha256: string;
+export interface RoundEvidenceRefInput extends EvidenceRef {
   note?: string | null;
   /** `false` = the explorer could not find the original in the Source any more. */
   sourceResolved: boolean;
 }
 
-export interface NormalizedEvidenceRef {
-  fileRef: string;
-  line: number;
-  /** Lower-cased. */
-  fileSha256: string;
+/** `fileSha256` is lower-cased. */
+export interface NormalizedEvidenceRef extends EvidenceRef {
   note: string | null;
   sourceResolved: boolean;
 }
@@ -132,5 +127,5 @@ export function sampleSetMisses(refs: readonly NormalizedEvidenceRef[], sampleSe
   return errors;
 }
 
-export const evidenceRefTripleKey = (ref: { fileRef: string; line: number; fileSha256: string }): string =>
+export const evidenceRefTripleKey = (ref: EvidenceRef): string =>
   `${ref.fileRef}\u0000${ref.line}\u0000${ref.fileSha256}`;

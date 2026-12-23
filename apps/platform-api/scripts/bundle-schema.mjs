@@ -38,6 +38,7 @@ try {
     alias: {
       '@ap/feature-shared/core': require.resolve('@ap/feature-shared/core'),
       '@ap/feature-shared/enums': require.resolve('@ap/feature-shared/enums'),
+      '@ap/contract-schemas/row-reference': join(dirname(require.resolve('@ap/contract-schemas/source')), '../../contracts/src/row-reference.ts'),
       '@ap/contract-schemas': require.resolve('@ap/contract-schemas/source'),
     },
     outExtension: { '.js': '.cjs' },

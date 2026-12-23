@@ -1,6 +1,6 @@
 import type { NextStepDecision, ProtectedRead, SubjectHandle, requireRight } from './readAdmission';
 import type { ComponentType, ReactNode, RefObject } from 'react';
-import type { OpinionEvidence, VALIDATION_ISSUE_STATES } from '@ap/feature-shared';
+import type { EvidenceRef, OpinionEvidence, VALIDATION_ISSUE_STATES } from '@ap/feature-shared';
 import type { VfBlock, VfReference, VfReview, VfTarget } from './VfReview.types';
 import type { VfWriteController } from './VfWriteController';
 import type { HostText } from '../../lib/host/host-text';
@@ -97,7 +97,7 @@ export type AttemptRuleSet = null | { state: 'matched'; ruleSetKey: string; revi
 export type WorkerSummaryV1 = { fixture?: 'synthetic'; mode?: 'pass' | 'fail' | 'incomplete'; durationMs?: number; producer?: string; producerVersion?: string };
 export type Attempt = { workerSummaryProjection?: 1; workerSummaryState?: 'not_submitted' | 'no_allowed_fields' | 'available'; workerSummary?: WorkerSummaryV1 | null; opinionCount?: number; id: string; attemptNo: number; outcome: string; workerActorId: string; verdict: string | null; manifestMatches: boolean; counts: Record<string, number>; requiredUnchecked: number; ruleCount: number; startedAt: string; endedAt: string | null; ruleSetRevision: string | null; inputManifestDigest: string; ruleSet?: AttemptRuleSet };
 export type RequestDetail = RequestRow & { attempts: Attempt[]; cancelReason: string | null };
-export type RuleResult = { opinion?: OpinionSummary | null; id: string; ruleId: string; result: string; required: boolean; expected: string | null; observed: string | null; evidence: { fileRef: string; line: number; fileSha256: string; hasExcerpt: boolean }[]; hasExcerpt: boolean };
+export type RuleResult = { opinion?: OpinionSummary | null; id: string; ruleId: string; result: string; required: boolean; expected: string | null; observed: string | null; evidence: (EvidenceRef & { hasExcerpt: boolean })[]; hasExcerpt: boolean };
 /** Labels are nullable when a historical key has left the workspace declaration. */
 export type OpinionValue = { key: string; label: string | null };
 export type OpinionSummary = { grade: OpinionValue; mark: OpinionValue | null; hasNote: boolean; at: string; count: number };

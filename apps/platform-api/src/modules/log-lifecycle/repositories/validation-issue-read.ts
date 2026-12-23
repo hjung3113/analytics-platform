@@ -1,4 +1,4 @@
-import type { ValidationIssueActivityEntry } from '@ap/feature-shared';
+import type { EvidenceRef, ValidationIssueActivityEntry } from '@ap/feature-shared';
 import { VALIDATION_ISSUE_FIELDS } from '@ap/feature-shared/enums';
 import { type SQL, sql } from 'drizzle-orm';
 import type { Tx } from '../../../db/tx.js';
@@ -129,7 +129,7 @@ const transitionColumns = (viewer: Viewer) => sql`t.id, t.seq, t.from_state as "
     ${transitionOccurrenceId(viewer)} as "occurrenceId",
     ${transitionDuplicateId(viewer)} as "duplicateOfIssueId",
     t.actor_id as "actorId", ${isoInstantSql(sql`t.created_at`)} as "createdAt"`;
-export interface IssueOccurrenceRow { id: string; roundId: string; attemptId: string | null; ruleResultId: string | null; linkerActorId: string; createdAt: string; evidence: { fileRef: string; line: number; fileSha256: string }[] }
+export interface IssueOccurrenceRow { id: string; roundId: string; attemptId: string | null; ruleResultId: string | null; linkerActorId: string; createdAt: string; evidence: EvidenceRef[] }
 export async function readIssueOccurrences(tx: Tx, viewer: Viewer, issueId: string, snapshot: string, after: IssuePageKey | null, limit: number): Promise<IssueOccurrenceRow[]> {
   const result = await tx.execute(sql`select o.id, o.round_id as "roundId", o.attempt_id as "attemptId", o.rule_result_id as "ruleResultId",
     o.linker_actor_id as "linkerActorId", ${isoInstantSql(sql`o.created_at`)} as "createdAt",
