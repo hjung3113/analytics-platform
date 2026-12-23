@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import {
   chmodSync,
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -20,7 +21,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -407,7 +408,10 @@ case "$*" in
 "image inspect --format"*platform-release-backend:local) echo "\${STUB_LOCAL_BACKEND_ID:-sha256:imageid}"; exit 0 ;;
 "image inspect --format"*) echo sha256:imageid; exit 0 ;;
 "image inspect"*) case "$*" in *"\${STUB_MISSING_IMAGE:-@@none@@}"*) exit 1 ;; esac; exit 0 ;;
-*"--entrypoint node"*) echo "\${STUB_BACKEND_SNAPSHOT_VERSION:-2}"; exit 0 ;;
+*"--entrypoint node"*)
+  [ "\${STUB_MENU_CHECK_RC:-0}" = 0 ] || [ -z "\${STUB_MENU_CHECK_ERR:-}" ] || printf '%s\\n' "\$STUB_MENU_CHECK_ERR" >&2
+  case "\${STUB_MENU_CHECK_RC:-0}" in 0|3) echo "\${STUB_BACKEND_SNAPSHOT_VERSION:-2}" ;; esac
+  exit "\${STUB_MENU_CHECK_RC:-0}" ;;
 "tag "*) exit 0 ;;
 *" up -d") exit "\${STUB_UP_RC:-0}" ;;
 *"exec -T backend node -e "*"/health/ready"*) exit "\${STUB_READY_RC:-0}" ;;
@@ -519,6 +523,98 @@ describe('upgrade.sh ordering (stub docker)', () => {
       );
       assert.equal(idx(r.calls, /stop backend$/), -1, r.log);
     }
+  });
+
+  // Nothing that changes the running installation may be in the call log of a refused check.
+  const assertNothingTouched = (r) => {
+    for (const re of [/ stop /, /pg_dump/, /^tag /, /run --rm --no-deps migrate/, / up -d/, / start backend/])
+      assert.equal(idx(r.calls, re), -1, `${re}:\n${r.log}`);
+    assert.deepEqual(readdirSync(r.root), []);
+    assert.match(r.err, /nothing was stopped/);
+  };
+  const MISSING_LINE =
+    'the menu declaration snapshot has 2 endpoint(s) this server does not serve — decide for each id: ["sample.demo.x","sample.demo.y"]';
+
+  test('missing endpoints stop the upgrade before anything is touched, with the line of the server', () => {
+    const r = go({ ...menuEnv(2), STUB_MENU_CHECK_RC: '3', STUB_MENU_CHECK_ERR: MISSING_LINE });
+    assert.equal(r.code, 1, r.err);
+    assert.ok((r.out + r.err).includes(MISSING_LINE), r.out + r.err);
+    assert.match(r.out + r.err, /refuses this menu bundle and snapshot/);
+    assert.doesNotMatch(r.out + r.err, /could not run/);
+    assertNothingTouched(r);
+  });
+
+  test('a menu check that cannot run stops the upgrade and does not read as missing endpoints', () => {
+    for (const rc of ['1', '125', '137']) {
+      const r = go({ ...menuEnv(2), STUB_MENU_CHECK_RC: rc });
+      assert.equal(r.code, 1, r.err);
+      assert.match(r.out + r.err, new RegExp(`menu check could not run.*exit ${rc}`));
+      assert.doesNotMatch(r.out + r.err, /refuses this menu bundle/);
+      assertNothingTouched(r);
+    }
+  });
+
+  test('the menu check adds one container before the stop and changes no other call; an unset bundle adds none', () => {
+    // Timestamps, temporary paths and pids differ between runs.
+    const shape = (r) =>
+      r.calls.map((c) =>
+        c.replaceAll(/\d{8}T\d{6}Z(-\d+)?/g, '<ts>').replaceAll(r.envFile, '<env>').replaceAll(r.root, '<root>'),
+      );
+    const isCheck = (c) => /--entrypoint node/.test(c);
+    const plain = go();
+    const withMenu = go(menuEnv(2));
+    for (const r of [plain, withMenu]) assert.equal(r.code, 0, r.err);
+    assert.equal(plain.calls.filter(isCheck).length, 0, plain.log);
+    assert.doesNotMatch(plain.out + plain.err, /menu check|menu bundle/);
+    assert.equal(withMenu.calls.filter(isCheck).length, 1, withMenu.log);
+    assert.ok(idx(withMenu.calls, /--entrypoint node/) < idx(withMenu.calls, /stop backend$/));
+    assert.deepEqual(
+      shape(withMenu).filter((c) => !isCheck(c)),
+      shape(plain),
+    );
+  });
+
+  test('the menu check container gets the two files read-only and nothing else of the installation', () => {
+    const env = menuEnv(2);
+    const keys = tmp();
+    const r = go({
+      ...env,
+      MENU_KEY_DIR: keys,
+      MENU_IDENTITY_KEY_FILE: '/menu-identity/identity.pem',
+      MENU_RUNTIME_UID: '1234',
+      MENU_RUNTIME_GID: '2345',
+    });
+    assert.equal(r.code, 0, r.err);
+    const call = r.calls.find((c) => /--entrypoint node/.test(c));
+    assert.match(call, /--pull never --network none --read-only /);
+    assert.match(call, /--user 1234:2345 /);
+    assert.deepEqual(
+      call.match(/--mount \S+/g),
+      ['declarations.json', 'snapshot.json'].map(
+        (f) =>
+          `--mount type=bind,readonly,"source=${env.MENU_ASSEMBLY_DIR}/${f}","target=/menu-assembly/${f}"`,
+      ),
+    );
+    assert.doesNotMatch(call, / -v |--volume|--env|-e /);
+    assert.ok(!call.includes(keys) && !call.includes(r.envFile), call);
+  });
+
+  test('a bundle only the backend user can read is judged in the container, not refused on the host', (t) => {
+    if (process.getuid() === 0) return t.skip('root reads every file');
+    const env = menuEnv(2);
+    chmodSync(join(env.MENU_ASSEMBLY_DIR, 'declarations.json'), 0o000);
+    const r = go(env);
+    assert.equal(r.code, 0, r.out + r.err);
+  });
+
+  test('a compose directory given relative still mounts absolute paths', () => {
+    const dir = tmp();
+    copyFileSync(COMPOSE, join(dir, 'compose.yml'));
+    const env = menuEnv(2);
+    cpSync(env.MENU_ASSEMBLY_DIR, join(dir, 'assembly'), { recursive: true });
+    const composeFile = relative(process.cwd(), join(dir, 'compose.yml'));
+    const r = go({ ...env, MENU_ASSEMBLY_DIR: './assembly' }, { composeFile });
+    assert.match(r.log, new RegExp(`source=${dir}/assembly/declarations\\.json`), r.out + r.err);
   });
 
   test('local upgrade recovery pairs the previous snapshot pointer with the previous images', () => {

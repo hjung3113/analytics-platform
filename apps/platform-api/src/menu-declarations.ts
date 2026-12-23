@@ -55,6 +55,12 @@ export interface MenuDeclarationSetup {
   menuSpaces: ReadonlyMap<string, string>;
 }
 
+/** Reads the bundle and the snapshot and compares them (#1900, ADR-0156). It opens no file either of them names. */
+export async function readMenuDeclarations(bundleFile: string, snapshotFile: string) {
+  const snapshot = await loadMenuSnapshot(snapshotFile);
+  return { snapshot, bundle: await loadDeclarationBundle(bundleFile, bundleSnapshotCheck(snapshot)) };
+}
+
 /**
  * Builds the production declaration setup. Throws (fail closed, before `buildServer`) on a missing
  * or invalid bundle, key file or key id — never logging key material. Returns `null` when the
@@ -71,10 +77,9 @@ export async function loadMenuDeclarationSetup(
   // bundle's own in one refusal.
   const snapshotFile = config.MENU_DECLARATIONS_SNAPSHOT_FILE;
   if (snapshotFile === undefined) throw new DeclarationBundleError(['MENU_DECLARATIONS_SNAPSHOT_FILE is required when MENU_DECLARATIONS_FILE is set']);
-  const snapshot = await loadMenuSnapshot(snapshotFile);
-  const menuSpaces = new Map(snapshot.menus.flatMap(({ id, space }) => space === '' ? [] : [[id, space] as const]));
   // Validate before reading any secret. No partially validated target can reach a connector.
-  const bundle = await loadDeclarationBundle(file, bundleSnapshotCheck(snapshot));
+  const { snapshot, bundle } = await readMenuDeclarations(file, snapshotFile);
+  const menuSpaces = new Map(snapshot.menus.flatMap(({ id, space }) => space === '' ? [] : [[id, space] as const]));
   const scopeCatalog = bundle.scopeCatalog;
   if (scopeCatalog && config.MENU_SCOPE_GRANT_SERVICE_URL !== undefined) {
     throw new DeclarationBundleError(['scopeCatalog and MENU_SCOPE_GRANT_SERVICE_URL cannot both be configured']);

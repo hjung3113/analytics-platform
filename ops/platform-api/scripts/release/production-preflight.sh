@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Production preflight (#1266 b1b): static check of the env file for docker-compose.production.yml. No network,
 # no Docker in standalone mode. Prints one line per problem; exits 1 if any, 2 on usage.
-# upgrade.sh uses --snapshot-only to compare against the actual target backend image.
+# upgrade.sh uses --snapshot-only: the actual target backend image then judges the menu bundle and snapshot in one
+# throwaway container (check_in_image).
 set -u
 
 env_file="${1:-}"
@@ -97,8 +98,8 @@ host_dir() { # var-name, default -> absolute host path
   d="$(menu_val_of "$1")"; [ -n "$d" ] || d="$2"
   case "$d" in /*) printf '%s' "$d" ;; *) printf '%s/%s' "$compose_dir" "${d#./}" ;; esac
 }
-menu_file_ok() { # var-name, container-prefix, host-dir
-  local name="$1" prefix="$2" hostdir="$3" cpath
+menu_file_ok() { # var-name, container-prefix, host-dir, [container: only the backend user has to read it]
+  local name="$1" prefix="$2" hostdir="$3" reader="${4:-host}" cpath
   cpath="$(menu_val_of "$name")"
   if [ -z "$cpath" ]; then fail "$name is required when MENU_DECLARATIONS_FILE is set"; return 1; fi
   case "$cpath" in
@@ -106,7 +107,7 @@ menu_file_ok() { # var-name, container-prefix, host-dir
     *) fail "$name must be under $prefix/ (the read-only mount)"; return 1 ;;
   esac
   case "$cpath" in *..*) fail "$name must not contain .."; return 1 ;; esac
-  if [ ! -f "$hostdir/${cpath#"$prefix"/}" ] || [ ! -r "$hostdir/${cpath#"$prefix"/}" ]; then
+  if [ ! -f "$hostdir/${cpath#"$prefix"/}" ] || { [ "$reader" = host ] && [ ! -r "$hostdir/${cpath#"$prefix"/}" ]; }; then
     fail "$name: file not found or not readable on the host ($hostdir/${cpath#"$prefix"/})"
     return 1
   fi
@@ -118,18 +119,42 @@ menu_val_of() {
   printf '%s' "${!name-$(val_of "$name")}"
 }
 
+menu_mount() { # container path, host dir -> --mount value; CSV quoting keeps a comma in a path literal
+  local source="$2/${1#/menu-assembly/}" target="$1"
+  printf 'type=bind,readonly,"source=%s","target=%s"' "${source//\"/\"\"}" "${target//\"/\"\"}"
+}
+
+# The target image judges the bundle and the snapshot with the code its server starts with, and prints the snapshot
+# schemaVersion it reads. The container gets these two files and nothing else: the default MENU_KEY_DIR is the same host
+# directory, so the directory is not mounted. Returns 1 when nothing could be judged.
+image_schema_version=''
+check_in_image() { # host assembly dir
+  local assembly_dir bundle snapshot uid gid rc=0
+  assembly_dir="$(cd "$1" && pwd)" || { fail "MENU_ASSEMBLY_DIR cannot be opened: $1"; return 1; }
+  bundle="$(menu_val_of MENU_DECLARATIONS_FILE)"
+  snapshot="$(menu_val_of MENU_DECLARATIONS_SNAPSHOT_FILE)"
+  # Read as the backend does: the user of the image, or the one the installation names.
+  uid="$(menu_val_of MENU_RUNTIME_UID)"
+  gid="$(menu_val_of MENU_RUNTIME_GID)"
+  set -- --rm --pull never --network none --read-only --memory 512m
+  [ -z "$uid$gid" ] || set -- "$@" --user "${uid:-1000}:${gid:-1000}"
+  image_schema_version="$(docker run "$@" --mount "$(menu_mount "$bundle" "$assembly_dir")" --mount "$(menu_mount "$snapshot" "$assembly_dir")" \
+    --entrypoint node "$backend_image" dist/cli/menu-declarations-check.js "$bundle" "$snapshot")" || rc=$?
+  if { [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; } || ! [[ "$image_schema_version" =~ ^[1-9][0-9]*$ ]]; then
+    fail "the menu check could not run in $backend_image (exit $rc): the bundle and its endpoints were not judged"
+    return 1
+  fi
+  [ "$rc" -eq 0 ] || fail "$backend_image refuses this menu bundle and snapshot and would not start with them (its message is above)"
+}
+
 check_snapshot() {
   # Standalone preflight is for the release of this checkout.
   local assembly_dir="$1" expected=2 cpath
   menu_file_ok MENU_DECLARATIONS_SNAPSHOT_FILE /menu-assembly "$assembly_dir" || return
   if [ -n "$backend_image" ]; then
-    # Read the target image's own constant without starting its server or mounting deployment data.
-    if ! expected="$(docker run --rm --pull never --network none --memory 128m --entrypoint node "$backend_image" \
-      --input-type=module -e 'import { MENU_SNAPSHOT_SCHEMA_VERSION } from "./dist/modules/menu-dispatch/menu-snapshot.js"; console.log(MENU_SNAPSHOT_SCHEMA_VERSION);')" \
-      || ! [[ "$expected" =~ ^[1-9][0-9]*$ ]]; then
-      fail "could not determine the menu snapshot schemaVersion accepted by $backend_image"
-      return
-    fi
+    menu_file_ok MENU_DECLARATIONS_FILE /menu-assembly "$assembly_dir" container || return
+    check_in_image "$assembly_dir" || return
+    expected="$image_schema_version"
   fi
   if ! command -v python3 >/dev/null 2>&1; then
     fail "python3 is required to check MENU_DECLARATIONS_SNAPSHOT_FILE"

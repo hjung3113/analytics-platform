@@ -180,27 +180,21 @@ deployment settings intact. Keep each release's bundle beside its snapshot, for 
 `/menu-assembly/<new-tag>/menu-declarations.json`, and select it in `MENU_DECLARATIONS_FILE`; never edit the previous
 bundle in place. Before the service is stopped, the target snapshot, the target bundle and the target backend image must
 match: every endpoint in the snapshot is served by that image or has an `endpoints` row and an `endpointOwners` row in the
-bundle, otherwise the new backend refuses to start (or its id is listed in
-the bundle's `unimplementedEndpoints`). `upgrade.sh` does not check this. Use `python3` on the host for the snapshot preflight. Select
-the target path in `MENU_DECLARATIONS_SNAPSHOT_FILE` in the deployment env file before running `upgrade.sh`. Clear any exported
-override when using the env file to select the release. The script checks the
-selected file's numeric `schemaVersion` against the target backend image before stopping the running backend.
-The backend checks the full snapshot, digest and bundle when it starts.
+bundle (or its id is listed in the bundle's `unimplementedEndpoints`). `upgrade.sh` checks this before it stops the running
+backend. It needs `python3` on the host. Select the target path in `MENU_DECLARATIONS_SNAPSHOT_FILE` in the deployment env
+file before running `upgrade.sh`. Clear any exported override when using the env file to select the release.
 
-**Prepare the endpoint decisions before the stop.** Decide about the endpoints the new backend does not serve in the
-declaration-backed rehearsal of the target release (the "For rollback" paragraph below), before the service is stopped. Do not start the new
-image against the production database to get the list: the check runs only after that start has already synced systems and
-started jobs there. The rehearsal uses its own credentials and targets, never copies of production secret files; the paths
-the bundle names must exist there with rehearsal values. The backend reaches this check only after the database, the OIDC
-discovery and the bundle files are in order, so another error comes first and is fixed first. For each attempt recreate the
-backend, so that the log of the old container is gone, and once it has tried to start read the line that ends in a JSON
-array of the missing ids:
+**Prepare the endpoint decisions before the stop.** `upgrade.sh` runs the target backend image once over the selected bundle
+and snapshot while the old backend still serves. When the server would refuse them, the script stops there, prints the
+server's own message and changes nothing. For endpoints that neither the image nor the bundle serves, that message ends in a
+JSON array of all the missing ids. Decide each one: give it an `endpoints` row and an `endpointOwners` row, or list it in
+`unimplementedEndpoints` only when it is absent on purpose (requests for it are answered with `endpoint_not_implemented`).
+Then run `upgrade.sh` again.
 
-    docker compose -p <project> --env-file <env> -f <compose> up -d --force-recreate backend
-    docker compose -p <project> --env-file <env> -f <compose> logs --no-log-prefix backend 2>&1 | grep -m1 'this server does not serve'
-
-Give each id an `endpoints` row and an `endpointOwners` row, or list it in `unimplementedEndpoints` only when it is absent on
-purpose (requests for it are answered with `endpoint_not_implemented`). Carry these decisions over to the production bundle.
+The check container has no network and gets only these two files, read-only. It does not judge the database, the OIDC
+discovery, the storage, the upstreams, the credential files the bundle names, the identity key or the Scope settings. The
+new backend can still refuse to start for one of those. "The menu check could not run" means that nothing was judged, for
+example because the target image is older than this check; the script stops before the service is stopped then too.
 
 For rollback, select the previous snapshot and the previous bundle in the env file together with the previous backend, migrate and web images
 (or the previous restore pins). The previous image may refuse the new snapshot or bundle: a server

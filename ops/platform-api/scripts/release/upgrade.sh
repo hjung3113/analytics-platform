@@ -13,6 +13,8 @@
 #                to :local together
 #
 # Steps (stops at the first failure; the backend is NOT started again until the migration succeeded):
+#   0. only with MENU_DECLARATIONS_FILE: the target backend image judges the selected menu bundle and snapshot (network-less
+#      throwaway container, those two files read-only); what the new server would refuse, or a check that cannot run, stops here
 #   1. data services up, supported identity (platform, v0.24.0 or later), current journal vs the target migrate image's
 #      journal (read-only compare of applied migration hashes with the hashes of the image's migrations; refuses on divergence)
 #   2. current images (backend, migrate, and the running edge's web image) tagged :pre-<UTC timestamp> (the rollback set)
@@ -45,7 +47,7 @@ ENV_FILE="${BACKUP_ENV_FILE:-$OPS_ROOT/.env.production}"
 COMPOSE_FILE="${BACKUP_COMPOSE_FILE:-$OPS_ROOT/docker-compose.production.yml}"
 TARGET=''
 
-usage() { sed -n '3,36p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; }
+usage() { sed -n '3,33p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; }
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --help|-h) usage; exit 0 ;;
@@ -234,9 +236,9 @@ trap 'exit 129' HUP
 trap on_exit EXIT
 bk_lock_acquire upgrade
 
-# Check the selected snapshot while the old backend is still serving.
+# Judge the selected menu bundle and snapshot while the old backend is still serving.
 bash "$HERE/production-preflight.sh" "$ENV_FILE" --snapshot-only "$NEW_BACKEND" "$(dirname "$COMPOSE_FILE")" \
-  || bk_die 'menu snapshot preflight failed; nothing was stopped'
+  || bk_die 'menu bundle and snapshot preflight failed; nothing was stopped'
 
 # Pin decision under the lock, before anything is stopped. A failure here still says nothing was stopped.
 if [ -f "$PINS_FILE" ]; then

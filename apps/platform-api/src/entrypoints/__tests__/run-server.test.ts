@@ -14,6 +14,7 @@ import type { PgBoss } from 'pg-boss';
 import type { Logger as PinoLogger } from 'pino';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { checkMenuDeclarations } from '../../cli/menu-declarations-check.js';
 import type { AppConfig } from '../../config.js';
 import type { Db, DbHandle } from '../../db/client.js';
 import { RuntimeRoleError } from '../../db/runtime-role.js';
@@ -1041,6 +1042,14 @@ describe('runServer production runner (#4466 slice 1)', () => {
 
     const served = createHarness({ config: (await writeMenuFiles(['home.notices'])).config });
     expect(await runWithCleanup(served)).toBeDefined();
+  });
+
+  it('refuses the boot with the message the upgrade check gives for the same files (#4655)', async () => {
+    const { config } = await writeMenuFiles(['home.notices', 'sample.demo.x', 'sample.demo.y']);
+    const refusal = (run: Promise<unknown>) => run.then(() => 'accepted', (reason: unknown) => (reason as Error).message);
+    const boot = await refusal(runServer(createHarness({ config }).deps));
+    expect(boot).toContain('["sample.demo.x","sample.demo.y"]');
+    expect(await refusal(checkMenuDeclarations(config.MENU_DECLARATIONS_FILE, config.MENU_DECLARATIONS_SNAPSHOT_FILE))).toBe(boot);
   });
 
   it('boots with a deliberately absent endpoint the bundle lists and answers endpoint_not_implemented; refuses a listed id a module serves (#4459)', async () => {
