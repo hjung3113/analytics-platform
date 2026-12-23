@@ -133,10 +133,10 @@ describe('where a click on a menu goes', () => {
     ['not open, at the limit in the tab of the start screen', at(full, 't0', screen('t0')), 'new', { kind: 'here' }, 't0'],
     ['not open, at the limit in a tab the list does not hold', at(full, 'pasted'), 'new', { kind: 'full' }],
   ] as const)('%s', (_name, { doc, tab }, menuId, target, start: string = 'home') => {
-    expect(menuTarget(doc, tab, menuId, start)).toEqual(target);
+    expect(menuTarget(doc, tab, id => id === menuId, start)).toEqual(target);
   });
 
   it('follows a tab that was moved', () => {
-    expect(menuTarget(onTabs(split, board => moveSheet(board, 'b', 0)), now.tab, 'b', 'home')).toEqual({ kind: 'tab', tab: 'b', place: 'first' });
+    expect(menuTarget(onTabs(split, board => moveSheet(board, 'b', 0)), now.tab, id => id === 'b', 'home')).toEqual({ kind: 'tab', tab: 'b', place: 'first' });
   });
 });

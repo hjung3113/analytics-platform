@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatExactPeriod } from '@ap/contracts';
+import { formatExactPeriod, formatPeriod } from '@ap/contracts';
 
 describe('a period label that keeps its hours', () => {
   it.each([
@@ -12,5 +12,16 @@ describe('a period label that keeps its hours', () => {
   ])('writes %s', (_name, from, to, full, short) => {
     expect(formatExactPeriod(from, to, 'ko')).toBe(full);
     expect(formatExactPeriod(from, to, 'ko', { short: true })).toBe(short);
+  });
+});
+
+describe('a period label in days', () => {
+  it.each([
+    ['whole days', '2026-09-24T00:00:00', '2026-09-27T00:00:00', '2026-09-24 → 2026-09-26 (3일)', '09-24 → 09-26'],
+    ['a day that starts in the morning', '2026-09-25T09:00:00', '2026-09-26T09:00:00', '2026-09-25 → 2026-09-27 (2일)', '09-25 → 09-27'],
+    ['no end', '2026-09-25T00:00:00', null, '2026-09-25 → —', '09-25 → —'],
+  ])('writes %s', (_name, from, to, full, short) => {
+    expect(formatPeriod(from, to, 'ko')).toBe(full);
+    expect(formatPeriod(from, to, 'ko', { short: true })).toBe(short);
   });
 });

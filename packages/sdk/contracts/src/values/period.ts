@@ -117,8 +117,9 @@ export function calendarPeriod(anchor: string | null, preset: CalendarPeriodPres
 }
 
 /** Calendar summary showing the last included day for date-grain ranges, e.g. `2026-09-19 → 2026-09-25 (7일)` (06 §6.3).
- * Each end is the calendar date `YYYY-MM-DD` — the date part of `formatWallClock` — so different years never read alike (#4386). */
-export function formatPeriod(from: string | null, to: string | null, lang: 'ko' | 'en'): string {
+ * Each end is the calendar date `YYYY-MM-DD` — the date part of `formatWallClock` — so different years never read alike (#4386).
+ * `short` leaves the year and the number of days out, for a label whose full text is one step away. */
+export function formatPeriod(from: string | null, to: string | null, lang: 'ko' | 'en', { short = false }: { short?: boolean } = {}): string {
   const start = from === null ? null : parseDateTime(from, 'from');
   const end = to === null ? null : parseDateTime(to, 'to');
   // The parser stores naive calendar digits on the UTC axis; keep display arithmetic on that axis.
@@ -128,7 +129,7 @@ export function formatPeriod(from: string | null, to: string | null, lang: 'ko' 
     end.setUTCDate(end.getUTCDate() + 1);
   }
   const days = start && end ? (end.getTime() - start.getTime()) / (HOURS_PER_DAY * 3_600_000) : 0;
-  const span = days > 0 ? ` (${days}${lang === 'ko' ? '일' : 'd'})` : '';
+  const span = days > 0 && !short ? ` (${days}${lang === 'ko' ? '일' : 'd'})` : '';
   if (end && to?.endsWith(MIDNIGHT) && (from === null || (from.endsWith(MIDNIGHT) && days > 0))) {
     end.setUTCDate(end.getUTCDate() - 1);
   }
@@ -137,7 +138,7 @@ export function formatPeriod(from: string | null, to: string | null, lang: 'ko' 
     const year = String(date.getUTCFullYear()).padStart(4, '0');
     const month = String(date.getUTCMonth() + 1).padStart(2, '0');
     const day = String(date.getUTCDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
+    return short ? `${month}-${day}` : `${year}-${month}-${day}`;
   };
   return `${dateLabel(start)} → ${dateLabel(end)}${span}`;
 }

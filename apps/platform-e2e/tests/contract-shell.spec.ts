@@ -1510,11 +1510,11 @@ test.describe('메뉴 이동 포커스 (06 §26)', () => {
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(mainHeading(page)).toBeFocused();
     await evidence(page, testInfo, 'palette-menu-heading-focus');
-    // Rail section button, by keyboard: the new title takes the focus.
+    // Rail section button, by keyboard: its menu is open already, so its tab comes back as it was left and focus stays on the button (ADR-0190).
     await railSection(page, '설비관리').focus();
     await page.keyboard.press('Enter');
     await expect(mainHeading(page)).toHaveText('설비 마스터');
-    await expect(mainHeading(page)).toBeFocused();
+    await expect(railSection(page, '설비관리')).toBeFocused();
     await evidence(page, testInfo, 'rail-section-heading-focus');
     // System switcher, by keyboard: open focuses the current card, Tab stays inside, a real choice closes it and the title takes the focus.
     await systemSwitcher(page).focus();

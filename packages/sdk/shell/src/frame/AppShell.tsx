@@ -16,6 +16,7 @@ import { PaneSplitter } from '../board/PaneSplitter';
 import { AppRail } from './AppRail';
 import { MotionPreferenceHost } from './MotionPreference';
 import { UndeclaredProvider } from './undeclared';
+import { MenuTabsProvider, useMenuTabs } from '../tabs/menuTabs';
 import { useVocDrawer, VocDrawer, VocDrawerContext } from '../voc/VocDrawer';
 import { BoardRestoreChip } from '../board/BoardRestoreChip';
 import { useBoardPresentation } from '../board/boardPresentation';
@@ -177,7 +178,14 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const [splitSidebar, setSplitSidebar] = useState(false);
   if (!side && splitSidebar) setSplitSidebar(false);
   const [working, setWorking] = useState<WorkingScreen>('main');
+  const tab = mainTab?.tab ?? null;
+  const [workingTab, setWorkingTab] = useState(tab);
+  if (tab !== workingTab) { setWorkingTab(tab); setWorking('main'); }
   if (!side && working === 'side') setWorking('main');
+  const drawnTab = useRef(tab);
+  useLayoutEffect(() => { drawnTab.current = tab; }, [tab]);
+  const focusSide = useCallback(() => { document.querySelector<HTMLElement>('[data-side-screen]')?.focus({ preventScroll: true }); }, []);
+  const menuTabs = useMenuTabs({ hidden: review !== null, onSide: focusSide });
   const stored = useCollapsePreference(COLLAPSE_KEY, '', { defaultCollapsed: typeof window !== 'undefined' && window.innerWidth < SIDEBAR_OPEN_MIN_WIDTH });
   const { toggle: storeCollapsed } = stored;
   const collapsed = side ? !splitSidebar : stored.collapsed;
@@ -204,7 +212,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
   }, [review, surfaceOpen, slotExpanded, toggleExpanded]);
   const mainArea = useRef<HTMLDivElement>(null);
   const expandedStyle = useExpandedDetailArea(mainArea, expanded);
-  const halves = useSideSplit(mainArea, split);
+  const halves = useSideSplit(mainArea, split, menuTabs.share, menuTabs.resize);
   const board = useBoardPresentation();
   // Collapsing unmounts the sidebar: when focus was in it (its «사이드바 접기», a menu row), it moves to the rail button that reopens it (#2727).
   const refocusRail = useRef(false);
@@ -233,7 +241,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
   }, [toggle]);
 
   // The provider wraps the whole layout (not only the rail), so a screen's error view can open the drawer too (#606).
-  return <UndeclaredProvider><DetailPanelFullscreenContext.Provider value={fullscreen}><VocDrawerContext.Provider value={voc}><div className="flex h-full overflow-hidden">
+  return <UndeclaredProvider><MenuTabsProvider value={menuTabs.value}><DetailPanelFullscreenContext.Provider value={fullscreen}><VocDrawerContext.Provider value={voc}><div className="flex h-full overflow-hidden">
     <a href="#platform-main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-sm focus:bg-surface-card focus:px-3 focus:py-2">{t('skipToContent')}</a>
     {/* The menu is the second stop after the content link: Enter focuses the first menu link (the nav itself is not a focus stop). */}
     {(showSidebar || showPlatformSidebar) && !collapsed && <a href="#platform-nav" onClick={e => { const first = document.querySelector<HTMLElement>('#platform-nav a[href]'); if (first) { e.preventDefault(); first.focus(); } }} className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-sm focus:bg-surface-card focus:px-3 focus:py-2">{t('skipToMenu')}</a>}
@@ -244,6 +252,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
       activeCopy={copy && 'href' in copy ? (slot.approved ? 'approved' : 'proposal') : undefined} onClose={() => closeReview(slot.id)} />}
     <div className={review ? 'flex min-h-0 flex-1' : 'contents'}>
     <div data-shell-content className="flex min-w-0 flex-1 flex-col">
+      {menuTabs.strip}
       {/* The board window's area (893d2): a positioned box around main only, so a window is placed against main, not against its scrolling content, and never covers the rail, sidebar, or the chip row. It is `relative`, so every `absolute` element inside main (sr-only text, …) now has it as containing block: `contain: paint` clips what overflows it (as the root's clipping did before) without an `overflow` clip, which `contract-components` (PageFilterBar 접힘 요약) reads as a clipped ancestor of text. */}
       <div ref={mainArea} data-board-window-area style={{ '--split-basis': halves.basis, '--stacked-min-height': `${STACKED_PANE_MIN_HEIGHT}px` } as CSSProperties}
         className={cn('relative min-h-0 min-w-0 flex-1 [contain:paint]', split && SPLIT_AREA, split && halves.stacked && 'flex-col overflow-y-auto')}>
@@ -265,7 +274,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
           </Suspense></PlatformPageOneLineHead.Provider></PlatformPageTitleLead.Provider>
         </main>
         {split && halves.splitter && <PaneSplitter label={m('sideScreenResize')} controls="platform-main" {...halves.splitter} />}
-        {side && mainTab && <SideScreenCard screen={side} openings={mainTab.sideOpenings} hidden={!split} working={working} className={halves.stacked ? STACKED_CARD : 'min-h-0 flex-1'}
+        {side && mainTab && <SideScreenCard screen={side} tab={mainTab.tab} drawnTab={drawnTab} openings={mainTab.sideOpenings} hidden={!split} working={working} className={halves.stacked ? STACKED_CARD : 'min-h-0 flex-1'}
           onWork={() => { setWorking('side'); }} onClose={() => { mainTab.setSide(null); }} />}
       </div>
       <BoardRestoreChip />
@@ -287,7 +296,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
     </div>
     <CommandPalette />
     <LeaveConfirmDialog />
-  </div></VocDrawerContext.Provider></DetailPanelFullscreenContext.Provider></UndeclaredProvider>;
+  </div></VocDrawerContext.Provider></DetailPanelFullscreenContext.Provider></MenuTabsProvider></UndeclaredProvider>;
 }
 
 /** Measure the actual header and content box; the page owns inert below its header. */

@@ -4,15 +4,17 @@ import { type MenuEntry, useI18n, useMessages, useRecentVisits } from '@ap/kerne
 import { isImplementedMenu, useHostPlatform, useLeaveRequest, useOverlayState } from '@ap/kernel/host';
 import type { Text } from '@ap/contracts';
 import { usePlatformMenu } from '../frame/platformMenu';
+import { useMenuPick } from '../tabs/menuTabs';
 import { SHELL_MESSAGES } from '../messages';
 import { isNearMiss, MATCH_NAME, matchRank, queryWords, type PaletteTarget } from './paletteMatch';
 import { cn, Dialog, DialogClose, DialogContent, DialogTitle, useImeEnterGuard } from '@ap/ui';
 
 /** §10: menu navigation is the palette's base responsibility; entity search/action commands are Deferred. */
 export function CommandPalette() {
-  const { setPaletteOpen, menusInSpace, accessibleSpaces, navigate, linkTo, registry, pathname } = useHostPlatform();
+  const { setPaletteOpen, menusInSpace, accessibleSpaces, linkTo, registry } = useHostPlatform();
   const { paletteOpen, paletteSession } = useOverlayState();
   const leaveRequest = useLeaveRequest();
+  const { pick, setNextInNewTab } = useMenuPick();
   const recent = useRecentVisits();
   const { t, tx, text } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
@@ -44,6 +46,8 @@ export function CommandPalette() {
     return () => window.removeEventListener('keydown', onKey);
   }, [paletteOpen, setPaletteOpen, leaveRequest]);
   useEffect(() => { if (paletteOpen) { setQ(''); setActive(0); } }, [paletteOpen]);
+  // «새 탭» opens the palette for one pick.
+  useEffect(() => { if (!paletteOpen) setNextInNewTab?.(false); }, [paletteOpen, setNextInNewTab]);
 
   // A false navigate can also mean the current URL (no request); retain the old close behavior there.
   useEffect(() => {
@@ -100,13 +104,12 @@ export function CommandPalette() {
   const go = (index: number) => {
     const m = items[index];
     if (!m) return;
-    const href = linkTo(m.id);
-    const changesPage = href.split('?')[0] !== pathname;
-    const moved = navigate(href, changesPage ? { focus: 'page', via: 'palette' } : { via: 'palette' });
-    // A held move keeps the search and active option mounted beneath the confirmation.
-    if (!moved) { setFailedSelection(true); return; }
-    if (changesPage) paletteSession?.select();
-    setPaletteOpen(false);
+    pick({ menuId: m.id, href: linkTo(m.id), via: 'palette' }, outcome => {
+      // A held move keeps the search and active option mounted beneath the confirmation.
+      if (outcome === 'refused') { setFailedSelection(true); return; }
+      if (outcome === 'arrives') paletteSession?.select();
+      setPaletteOpen(false);
+    });
   };
 
   let index = 0;

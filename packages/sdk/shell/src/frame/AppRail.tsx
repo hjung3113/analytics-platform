@@ -14,6 +14,7 @@ import { ShellBoundary } from './ShellBoundary';
 import { firstOpenableMenu, useSystemSections } from './systemSections';
 import { VocDrawerContext } from '../voc/VocDrawer';
 import { SIDEBAR_ID } from './AppSidebar';
+import { useMenuPick } from '../tabs/menuTabs';
 
 /**
  * The sidebar the rail opens and closes (#2727): `collapsed` leaves the rail alone; `platform` = the global screens' sidebar, opened by one «홈» button.
@@ -27,7 +28,8 @@ export function AppRail({ sidebar }: { sidebar?: RailSidebar }) {
 }
 
 const AppRailBody = memo(function AppRailBody({ sidebar }: { sidebar?: RailSidebar }) {
-  const { navigate, registry, visibleMenus, currentSpace } = useHostPlatformSelector(({ navigate, registry, visibleMenus, currentSpace }) => ({ navigate, registry, visibleMenus, currentSpace }), 'shallow');
+  const { registry, visibleMenus, currentSpace } = useHostPlatformSelector(({ registry, visibleMenus, currentSpace }) => ({ registry, visibleMenus, currentSpace }), 'shallow');
+  const { pick } = useMenuPick();
   const readPlatform = useReadHostPlatform();
   const { t, tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
@@ -36,7 +38,7 @@ const AppRailBody = memo(function AppRailBody({ sidebar }: { sidebar?: RailSideb
   // `data-sidebar-toggle` marks the button that reopens the sidebar: focus lands there when the sidebar closes under it.
   const sidebarProps = (active: boolean) => sidebar && { 'aria-expanded': active && !sidebar.collapsed, 'aria-controls': sidebar.collapsed ? undefined : SIDEBAR_ID, 'data-sidebar-toggle': active ? 'true' : undefined };
   const openSection = (active: boolean, items: readonly MenuEntry[]) => {
-    if (!active) navigate(readPlatform().linkTo(firstOpenableMenu(items).id), { focus: 'page', via: 'sidebar' });
+    if (!active) { const { id } = firstOpenableMenu(items); pick({ menuId: id, href: readPlatform().linkTo(id), via: 'sidebar' }); }
     if (sidebar && (active || sidebar.collapsed)) sidebar.setCollapsed(active ? !sidebar.collapsed : false);
   };
   const railButton = (active: boolean) => cn('relative grid size-8 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover', active && (sidebar?.collapsed ? 'text-accent-primary' : 'bg-surface-row-selected text-accent-primary'));
@@ -90,6 +92,7 @@ const AppRailBody = memo(function AppRailBody({ sidebar }: { sidebar?: RailSideb
 
 const RailTools = memo(function RailTools() {
   const voc = useContext(VocDrawerContext);
+  const { setRailHost } = useMenuPick();
   const { slots, user, setPaletteOpen, canOpen, registry } = useHostPlatformSelector(({ slots, user, setPaletteOpen, canOpen, registry }) => ({ slots, user, setPaletteOpen, canOpen, registry }), 'shallow');
   const { t, tx, lang, setLang } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
@@ -105,6 +108,7 @@ const RailTools = memo(function RailTools() {
     <button type="button" onClick={() => setPaletteOpen(true)} aria-label={t('searchPlaceholder')} aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K"
       className="grid size-8 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover"><Search className="size-4" aria-hidden /></button>
   </TooltipTrigger><TooltipContent side="right">{t('searchPlaceholder')} · {shortcutLabel('K')}</TooltipContent></Tooltip>
+  {setRailHost && <div ref={setRailHost} className="contents" />}
   {showBoard && <Tooltip><TooltipTrigger asChild>
     <button type="button" data-board-state={board.maximized ? 'open' : board.floating ? 'floating' : board.minimized ? 'minimized' : 'closed'} aria-label={boardLabel} aria-current={board.maximized ? 'page' : undefined}
       onClick={() => { if (board.floating) board.focusWindow(); else if (board.minimized) board.restore(boardCopy.announceRestored); else if (!board.maximized) board.open(); }}
