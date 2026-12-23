@@ -1,4 +1,4 @@
-import { formatPeriod, parseQuery } from '@ap/contracts';
+import { formatExactPeriod, formatPeriod, parseQuery } from '@ap/contracts';
 import type { Lang, MenuEntry, Registry } from '@ap/kernel';
 import type { Sheet } from '../board/boardModel';
 import { screensOf } from './liveTabs';
@@ -10,15 +10,23 @@ import { screensOf } from './liveTabs';
 export type TabName = { parts: readonly { menu: MenuEntry | null; title: string }[]; copy: string | null; period: string | null; full: string };
 type Words = { lang: Lang; tx: (text: { ko: string; en: string }) => string; unknown: string };
 
-/** The period of a tab's first screen in the words of its query bar, so one period never reads as two (06 §6.3). */
-function periodOf(registry: Registry, sheet: Sheet, lang: Lang): { short: string; full: string } | null {
+/**
+ * `id`: its two ends, which tell one period from another. `texts`: the ways to write it, the shortest first: in the words of the query bar (06 §6.3)
+ * without and with the year, then the same two with the hours, for periods of the same days.
+ */
+type Period = { id: string; texts: readonly [short: string, full: string, shortHours: string, fullHours: string] };
+/** The period of a tab's first screen. */
+function periodOf(registry: Registry, sheet: Sheet, lang: Lang): Period | null {
   const [screen] = screensOf(sheet);
   if (!screen || !registry.has(screen.menuId)) return null;
   const { pageKeys, repeatedPageKeys, context } = registry.menuById(screen.menuId);
   if (context.time !== 'apply') return null;
   try {
     const { from, to } = parseQuery(screen.query, pageKeys, { repeated: repeatedPageKeys }).global;
-    return from ? { short: formatPeriod(from, to, lang, { short: true }), full: formatPeriod(from, to, lang) } : null;
+    if (!from) return null;
+    const days = [formatPeriod(from, to, lang, { short: true }), formatPeriod(from, to, lang)] as const;
+    const hours = to ? [formatExactPeriod(from, to, lang, { short: true }), formatExactPeriod(from, to, lang)] as const : days;
+    return { id: `${from} ${to ?? ''}`, texts: [...days, ...hours] };
   } catch { return null; }
 }
 
@@ -38,18 +46,22 @@ export function tabNames(registry: Registry, sheets: readonly Sheet[], copies: M
   const names = new Map<string, TabName>();
   for (const { sheet, parts, title, period } of read) {
     const twins = read.filter(other => other.title === title);
-    const alike = twins.filter(other => other.period?.full === period?.full);
-    const key = `${sheet.id} ${title} ${period?.full ?? ''}`;
+    const alike = twins.filter(other => other.period?.id === period?.id);
+    const key = `${sheet.id} ${title} ${period?.id ?? ''}`;
     let copy = copies.get(key) ?? 1;
     if (alike.length > 1 && !copies.has(key)) {
-      const taken = new Set(alike.flatMap(other => copies.get(`${other.sheet.id} ${title} ${period?.full ?? ''}`) ?? []));
+      const taken = new Set(alike.flatMap(other => copies.get(`${other.sheet.id} ${title} ${period?.id ?? ''}`) ?? []));
       while (taken.has(copy)) copy += 1;
       copies.set(key, copy);
     }
     const number = copy > 1 ? `(${copy})` : null;
-    // Two years can hold the same days.
-    const shown = twins.some(other => other.period?.short === period?.short && other.period?.full !== period?.full) ? period?.full : period?.short;
-    names.set(sheet.id, { parts, copy: number, period: twins.length > alike.length ? shown ?? null : null, full: `${title}${number ? ` ${number}` : ''}${period ? ` · ${period.full}` : ''}` });
+    /** No other period of a twin reads the same that way. */
+    const tells = (text: string, at: number) => !twins.some(other => other.period?.id !== period?.id && other.period?.texts[at] === text);
+    const [, full, , fullHours] = period?.texts ?? [];
+    names.set(sheet.id, {
+      parts, copy: number, period: twins.length > alike.length ? period?.texts.find(tells) ?? fullHours ?? null : null,
+      full: [title, number, full && `· ${tells(full, 1) ? full : fullHours}`].filter(Boolean).join(' '),
+    });
   }
   return names;
 }

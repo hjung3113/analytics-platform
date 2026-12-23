@@ -54,11 +54,15 @@ test('메뉴는 탭으로 열리고, 탭·뒤로 가기·새로 고침이 보던
   await expectShown(page, '사이클타임 상세', 3);
 });
 
-test('나란히 본 폭은 탭마다 따로이고 새로 고침 뒤에도 남는다', async ({ page }, testInfo) => {
+const openBeside = async (page: Page) => {
   await page.goto(SOURCE);
   await page.getByRole('button', { name: '옆에 열기', exact: true }).first().click();
   await page.getByRole('menuitem', { name: /사이클타임 상세/ }).click();
   await expect(side(page)).toBeFocused();
+};
+
+test('나란히 본 폭은 탭마다 따로이고 새로 고침 뒤에도 남는다', async ({ page }, testInfo) => {
+  await openBeside(page);
   const half = await width(page, '#platform-main');
   await page.getByRole('separator', { name: '두 화면 너비 조절', exact: true }).focus();
   for (let press = 0; press < 3; press += 1) await page.keyboard.press('ArrowLeft');
@@ -79,8 +83,12 @@ test('나란히 본 폭은 탭마다 따로이고 새로 고침 뒤에도 남는
   await page.reload();
   await expect(side(page)).toBeVisible();
   await expect.poll(async () => close(await width(page, '#platform-main'))).toBe(true);
+});
 
-  await tabs(page).nth(1).click();
+test('메뉴 검색은 다른 탭의 옆 화면으로 데려가고, 위아래로 쌓인 두 화면도 맨 위에서 시작한다', async ({ page }) => {
+  await openBeside(page);
+  await search(page, '생산성 개요');
+  await expectShown(page, '생산성 개요', 2);
   await expect(side(page)).toHaveCount(0);
   await search(page, '사이클타임 상세');
   await expect(side(page)).toBeFocused();
@@ -101,14 +109,7 @@ test('나란히 본 폭은 탭마다 따로이고 새로 고침 뒤에도 남는
   await expect(side(page)).toHaveCount(0);
   await tabs(page).first().click();
   await expect(side(page)).toBeVisible();
-  await expect.poll(top).toBe(150);
-
-  // A copy has no position of its own, and the browser gives an area that scrolls again its old one.
-  await tabs(page).nth(1).click();
-  await expect(side(page)).toHaveCount(0);
-  await tabs(page).first().click({ button: 'right' });
-  await page.getByRole('menuitem', { name: '복제', exact: true }).click();
-  await expect(tabs(page)).toHaveCount(3);
+  // The browser gives an area that scrolls again its old position.
   await stacks();
   await area.evaluate(() => new Promise(resolve => { requestAnimationFrame(() => { requestAnimationFrame(resolve); }); }));
   expect(await top()).toBe(0);
@@ -159,7 +160,7 @@ test('메뉴와 목록에서 고른 탭은 그것이 닫힌 뒤 한 번만 포�
   await expect(strip(page).getByRole('tab', { selected: true })).toBeFocused();
 });
 
-test('탭은 떠날 때의 스크롤 위치로 돌아오고 여러 번 오가도 밀리지 않는다', async ({ page }) => {
+test('다른 탭으로 가면 뒤로 가기로도 맨 위에서 시작한다', async ({ page }) => {
   await page.goto(PRODUCTIVITY);
   await expect(mainHeading(page)).toHaveText('생산성 개요');
   const main = page.locator('#platform-main');
@@ -176,12 +177,7 @@ test('탭은 떠날 때의 스크롤 위치로 돌아오고 여러 번 오가도
   await expectShown(page, '생산성 개요', 2);
   await expect.poll(top).toBe(0);
   await scrollTo(100);
-  for (const [name, at] of [['사이클타임 상세', 300], ['생산성 개요', 100], ['사이클타임 상세', 300], ['생산성 개요', 100]] as const) {
-    await tab(page, name).click();
-    await expectShown(page, name, 2);
-    await expect.poll(top).toBe(at);
-  }
   await page.goBack();
   await expectShown(page, '사이클타임 상세', 2);
-  await expect.poll(top).toBe(300);
+  await expect.poll(top).toBe(0);
 });

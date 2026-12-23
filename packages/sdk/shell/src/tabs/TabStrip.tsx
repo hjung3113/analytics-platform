@@ -6,6 +6,7 @@ import type { Sheet } from '../board/boardModel';
 import { useElementWidth } from '../board/layout';
 import { useTabRow } from '../board/useTabRow';
 import { useMenuPick } from './menuTabs';
+import { stopOf } from './tabMoves';
 import type { TabName } from './tabNames';
 import type { TabsText } from './text';
 import { useRunOnClose } from './useRunOnClose';
@@ -22,9 +23,9 @@ type Props = {
   text: TabsText;
   list: ReactNode;
   hasClosed: boolean;
-  onShow: (sheet: Sheet) => void;
+  onShow: (id: string) => void;
   onClose: (id: string) => void;
-  onDuplicate: (sheet: Sheet) => void;
+  onDuplicate: (id: string) => void;
   onMove: (id: string, toIndex: number) => void;
 };
 type MenuAt = { id: string; x: number; y: number };
@@ -52,8 +53,7 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, flash, text, l
   };
   /** The tab first gets the focus that a refused question gives back. */
   const closeFrom = (id: string) => { tabOf(id)?.focus({ preventScroll: true }); onClose(id); };
-  /** One tab stop, also while the list has no tab of the entry yet. */
-  const stopId = sheets.some(({ id }) => id === entryId) ? entryId : sheets.at(0)?.id;
+  const stopId = stopOf(sheets, entryId);
   const menuIndex = sheets.findIndex(({ id }) => id === menuAt?.id);
   const menuSheet = menuIndex === -1 ? null : sheets[menuIndex];
 
@@ -69,7 +69,7 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, flash, text, l
           className={cn('group/tab relative flex h-8 min-w-40 max-w-80 shrink-0 items-center rounded-md border transition-colors duration-300 motion-reduce:transition-none',
             shown ? 'border-border-subtle bg-surface-card' : 'border-transparent hover:bg-surface-row-hover', flash === id && 'bg-accent-primary-soft', dragging === id && 'opacity-50')}>
           <button type="button" role="tab" id={`live-tab-${id}`} data-sheet-id={id} aria-selected={shown} aria-controls="platform-main" aria-label={name?.full} title={name?.full}
-            tabIndex={id === stopId ? 0 : -1} {...dragProps(id)} onClick={() => { onShow(sheet); }}
+            tabIndex={id === stopId ? 0 : -1} {...dragProps(id)} onClick={() => { onShow(id); }}
             className={cn('flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md pl-3 pr-1 text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring', shown ? 'font-semibold text-text-primary' : 'text-text-secondary')}>
             {name?.parts.map(({ menu, title }, at) => {
               const Icon = menu?.icon;
@@ -94,7 +94,7 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, flash, text, l
       <DropdownMenuTrigger asChild><span aria-hidden className="pointer-events-none fixed left-(--tab-menu-x) top-(--tab-menu-y) size-0" style={{ '--tab-menu-x': `${menuAt?.x ?? 0}px`, '--tab-menu-y': `${menuAt?.y ?? 0}px` } as CSSProperties} /></DropdownMenuTrigger>
       {menuSheet && <DropdownMenuContent align="start" aria-labelledby={undefined} aria-label={text.menuOf(names.get(menuSheet.id)?.full ?? '')}
         onCloseAutoFocus={event => { event.preventDefault(); const tab = tabOf(menuSheet.id); tab?.focus(); picked.run(event, tab); }}>
-        <DropdownMenuItem onSelect={() => { picked.queue(() => { onDuplicate(menuSheet); }); }}><CopyPlus className="mr-2 size-3.5" aria-hidden />{text.duplicate}</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => { picked.queue(() => { onDuplicate(menuSheet.id); }); }}><CopyPlus className="mr-2 size-3.5" aria-hidden />{text.duplicate}</DropdownMenuItem>
         <DropdownMenuItem disabled={menuIndex === 0} onSelect={() => { onMove(menuSheet.id, menuIndex - 1); }}><ArrowLeft className="mr-2 size-3.5" aria-hidden />{text.moveLeft}</DropdownMenuItem>
         <DropdownMenuItem disabled={menuIndex === sheets.length - 1} onSelect={() => { onMove(menuSheet.id, menuIndex + 1); }}><ArrowRight className="mr-2 size-3.5" aria-hidden />{text.moveRight}</DropdownMenuItem>
         <DropdownMenuSeparator />

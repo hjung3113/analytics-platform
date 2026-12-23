@@ -3,6 +3,7 @@ import type { MainUsageVia } from '@ap/contracts';
 import { createScreenModule, useDownloadAhead, useHostPlatformSelector, useMainTab, useMainTabOptional, useReadHostPlatform, type PaneScreen } from '@ap/kernel/host';
 import { ScreenPartBody } from '../frame/screenPart';
 import { ShellBoundary } from '../frame/ShellBoundary';
+import { useForPerson, useTabsOwner } from './forPerson';
 import type { ShownTab } from './liveTabs';
 
 /**
@@ -35,8 +36,6 @@ const isReady = () => liveTabsModule.status().status === 'ready';
 const AHEAD_DELAY_MS = 2000;
 const STRIP_HEIGHT = 'h-10 shrink-0';
 
-const report = (outcome: PickOutcome, onPicked: OnPicked | undefined) => { onPicked?.(outcome); };
-
 const MenuTabsContext = createContext<MenuTabs | null>(null);
 export const MenuTabsProvider = MenuTabsContext.Provider;
 
@@ -55,7 +54,7 @@ function usePickInPlace() {
 export function useMenuPick() {
   const tabs = useContext(MenuTabsContext);
   const inPlace = usePickInPlace();
-  const pickInPlace = useCallback<MenuTabs['pick']>((pick, onPicked) => { report(inPlace(pick), onPicked); }, [inPlace]);
+  const pickInPlace = useCallback<MenuTabs['pick']>((pick, onPicked) => { const outcome = inPlace(pick); onPicked?.(outcome); }, [inPlace]);
   return { pick: tabs?.pick ?? pickInPlace, hasTabs: tabs !== null, setNextInNewTab: tabs?.setNextInNewTab, setRailHost: tabs?.setRailHost };
 }
 
@@ -83,14 +82,14 @@ export const isPlainClick = (event: MouseEvent) => !event.defaultPrevented && ev
 
 /**
  * The live tabs of a shell: `value` for `MenuTabsProvider` (null in a host without them), the `strip` above the screens and the `share` of the
- * first one. `strip` draws nothing while the person has one tab, and an empty row of its height while its code is on the way. A pick or a width
- * that waits for that code belongs to the person who asked for it (`owner`: a person in one deployment) and is dropped when another one comes.
+ * first one. `strip` draws nothing while the person has one tab, and an empty row of its height while its code is on the way.
  */
 export function useMenuTabs({ hidden, onSide }: { hidden: boolean; onSide: () => void }) {
   const main = useMainTabOptional();
   const enabled = main !== null;
   const several = main?.several ?? false;
-  const owner = useHostPlatformSelector(({ location, user }) => `${location.absoluteUrl('/')} ${user.id}`);
+  const owner = useTabsOwner();
+  const forPerson = useForPerson();
   const inPlace = usePickInPlace();
   const downloadAhead = useDownloadAhead();
   const ready = useSyncExternalStore(liveTabsModule.subscribe, isReady);
@@ -100,12 +99,11 @@ export function useMenuTabs({ hidden, onSide }: { hidden: boolean; onSide: () =>
   const share = sized.owner === owner ? sized.share : 50;
   const setShare = useCallback((next: number) => { setSized({ owner, share: next }); }, [owner]);
   const handle = useRef<LiveTabsHandle | null>(null);
-  const waiting = useRef<{ pick?: { pick: MenuPick; onPicked?: OnPicked }; share?: number }>({});
+  /** What waits for that code. */
+  const waiting = useRef<{ pick?: () => void; share?: () => void }>({});
   const nextInNewTab = useRef(false);
   const last = useRef<ShownTab | null>(null);
-  // Runs before anything of the next person attaches: all clean-ups of a commit come before its layout effects.
   useLayoutEffect(() => () => {
-    waiting.current = {};
     nextInNewTab.current = false;
     last.current = null;
   }, [owner]);
@@ -116,38 +114,37 @@ export function useMenuTabs({ hidden, onSide }: { hidden: boolean; onSide: () =>
     return () => { clearTimeout(timer); };
   }, [enabled, downloadAhead]);
 
-  const attach = useCallback((next: LiveTabsHandle | null) => {
-    handle.current = next;
-    if (!next) return;
+  const runWaiting = useCallback(() => {
     const { pick, share: resized } = waiting.current;
     waiting.current = {};
-    if (resized !== undefined) next.resize(resized);
-    if (pick) report(next.pick(pick.pick), pick.onPicked);
+    resized?.();
+    pick?.();
   }, []);
-  /** Its code cannot be had, so the person goes on with the one tab they have. */
-  const giveUp = useCallback(() => {
-    const { pick } = waiting.current;
-    waiting.current = {};
-    if (pick) report(inPlace(pick.pick), pick.onPicked);
-  }, [inPlace]);
+  const attach = useCallback((next: LiveTabsHandle | null) => {
+    handle.current = next;
+    if (next) runWaiting();
+  }, [runWaiting]);
   const value = useMemo<MenuTabs | null>(() => (enabled ? {
     pick: (picked, onPicked) => {
       const pick = nextInNewTab.current ? { ...picked, newTab: true } : picked;
-      if (handle.current) { report(handle.current.pick(pick), onPicked); return; }
-      if (liveTabsModule.status().status === 'failed') { report(inPlace(pick), onPicked); return; }
-      waiting.current.pick = { pick, onPicked };
+      // Without the code of the list the person goes on with the one tab they have.
+      const run = () => { const outcome = handle.current ? handle.current.pick(pick) : inPlace(pick); onPicked?.(outcome); };
+      if (handle.current || liveTabsModule.status().status === 'failed') { run(); return; }
+      waiting.current.pick = forPerson(run);
       setAsked(true);
     },
     setNextInNewTab: next => { nextInNewTab.current = next; },
     setRailHost,
-  } : null), [enabled, inPlace]);
+  } : null), [enabled, inPlace, forPerson]);
   const resize = useCallback((next: number) => {
     setShare(next);
-    if (handle.current) handle.current.resize(next);
-    else { waiting.current.share = next; setAsked(true); }
-  }, [setShare]);
+    const run = () => { handle.current?.resize(next); };
+    if (handle.current) { run(); return; }
+    waiting.current.share = forPerson(run);
+    setAsked(true);
+  }, [setShare, forPerson]);
 
-  const strip: ReactNode = enabled && <><KeepLastScreens key={owner} last={last} />{(several || asked || ready) && <ShellBoundary fallback={<GiveUp onGiveUp={giveUp} />}>
+  const strip: ReactNode = enabled && <><KeepLastScreens key={owner} last={last} />{(several || asked || ready) && <ShellBoundary fallback={<GiveUp onGiveUp={runWaiting} />}>
     <ScreenPartBody module={liveTabsModule} pending={several && !hidden && <div aria-hidden className={STRIP_HEIGHT} />}>
       {({ LiveTabs }) => <LiveTabs key={owner} owner={owner} last={last} attach={attach} inPlace={inPlace} hidden={hidden} railHost={railHost} onShare={setShare} onSide={onSide} />}
     </ScreenPartBody>

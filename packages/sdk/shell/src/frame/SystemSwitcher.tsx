@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, type RefObject } from 'react';
 import { badgeCountText } from '@ap/components';
 import { PlatformLink, useI18n } from '@ap/kernel';
 import { useHostPlatform, useHostPlatformSelector, useOverlayState } from '@ap/kernel/host';
+import { useForPerson } from '../tabs/forPerson';
 import { isPlainClick, useMenuPick, type MenuPick } from '../tabs/menuTabs';
 import { usePlatformMenu } from './platformMenu';
 import { MenuUnread } from './unread';
@@ -36,6 +37,7 @@ export function SystemSwitcher() {
     ({ currentSpace, accessibleSpaces, registry, pathname, setSwitcherOpen }) => ({ currentSpace, accessibleSpaces, registry, pathname, setSwitcherOpen }), 'shallow');
   const { switcherOpen: open, switcherSession } = useOverlayState();
   const { pick } = useMenuPick();
+  const forPerson = useForPerson();
   const { t, tx } = useI18n();
   const titleId = useId();
   const contentRef = useRef<HTMLDivElement>(null);
@@ -80,7 +82,7 @@ export function SystemSwitcher() {
   };
   /** Opens a menu once the popover is gone. The button has focus unless the pick leads it elsewhere. */
   const go = (picked: Omit<MenuPick, 'via'>) => {
-    close(() => { triggerRef.current?.focus({ preventScroll: true }); pick({ ...picked, via: 'switcher' }); });
+    close(forPerson(() => { triggerRef.current?.focus({ preventScroll: true }); pick({ ...picked, via: 'switcher' }); }));
   };
 
   return <div className="flex h-[50px] w-full shrink-0 items-center justify-center">

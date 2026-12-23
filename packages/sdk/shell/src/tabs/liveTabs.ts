@@ -88,26 +88,3 @@ export function closeTab(tabs: LiveTabs, id: string): { tabs: LiveTabs; next: Sh
   const { board, removed: { sheet, index } } = result;
   return { tabs: { board, closed: [{ sheet, index }, ...tabs.closed].slice(0, MAX_CLOSED) }, next: board.sheets[Math.min(index, board.sheets.length - 1)] };
 }
-
-/** `tab`: it is open there, as the first screen or only beside it. `here`: the shown tab has nothing to lose. `full`: no more tabs may be opened. */
-export type MenuTarget = { kind: 'tab'; tab: string; place: 'first' | 'side' } | { kind: 'here' | 'new' | 'full' };
-
-/**
- * Where a bare click on a menu goes from `tab`, the one the entry shows, which counts before the others. `shows` says which screens count as
- * that menu's, the best match first: any screen of the first kind, also one beside another, counts before those of the next. The click takes the shown tab over while the list's record of it, open
- * or closed, holds no menu but `startMenuId`, the one a window starts on. A visit to the board or a share address leaves no record, so it does
- * not count: the list has no address to lose there, and Back still returns to it.
- */
-export function menuTarget({ board, closed }: LiveTabs, tab: string, shows: readonly ((screen: PaneScreen) => boolean)[], startMenuId: string | undefined): MenuTarget {
-  const active = board.sheets.find(sheet => sheet.id === tab);
-  const order = [...(active ? [active] : []), ...board.sheets.filter(sheet => sheet !== active)];
-  for (const matches of shows) for (const [index, place] of (['first', 'side'] as const).entries()) {
-    const open = order.find(({ panes }) => { const screen = panes[index]?.screen; return screen && matches(screen); });
-    if (open) return { kind: 'tab', tab: open.id, place };
-  }
-  const record = active ?? closed.find(({ sheet }) => sheet.id === tab)?.sheet;
-  const used = record?.panes.some(pane => [pane.screen, pane.previous].some(screen => screen && screen.menuId !== startMenuId));
-  if (active && !used) return { kind: 'here' };
-  if (board.sheets.length >= MAX_LIVE_TABS) return { kind: 'full' };
-  return { kind: used ? 'new' : 'here' };
-}

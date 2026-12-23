@@ -202,76 +202,27 @@ describe('the tab strip (#4523)', () => {
     await waitFor(() => { expect(names()).toEqual(['메뉴 a', '*메뉴 b']); });
   });
 
-  it('shows a tab where it was left, and by Back the screen it showed before where that was left', async () => {
-    await start('/mars/a?v=1');
-    await open('b');
-    const main = screen.getByRole('main');
-    const scroll = (top: number) => { main.scrollTop = top; fireEvent.scroll(main); };
-    scroll(300);
-    await click(card('메뉴 a'));
-    expect(main.scrollTop).toBe(0);
-    fireEvent.pointerDown(main);
-    scroll(100);
-    await click(card('메뉴 b'));
-    expect(main.scrollTop).toBe(300);
-    await click(card('메뉴 a'));
-    expect(main.scrollTop).toBe(100);
-    await click(card('메뉴 b'));
-    await act(async () => { host.navigate('/mars/c?v=1'); });
-    fireEvent.pointerDown(main);
-    scroll(50);
-    await click(card('메뉴 a'));
-    expect(main.scrollTop).toBe(100);
-    await go(() => { window.history.go(-2); });
-    expect([title(), main.scrollTop]).toEqual(['메뉴 b', 300]);
-  });
-
-  it('comes back from the board where it was left, and holds that place against a page that moves by itself', async () => {
-    await start('/mars/a?v=1');
-    await open('b');
-    const main = screen.getByRole('main');
-    main.scrollTop = 300;
-    fireEvent.scroll(main);
-    await act(async () => { host.navigate('/board'); });
-    main.scrollTop = 0;
-    await click(card('메뉴 b'));
-    expect(main.scrollTop).toBe(300);
-    main.scrollTop = 345;
-    fireEvent.scroll(main);
-    await click(card('메뉴 a'));
-    await click(card('메뉴 b'));
-    expect(main.scrollTop).toBe(300);
-  });
-
-  it('lets go of the held place when the tab moves to another screen, and leaves that one alone', async () => {
-    await start('/mars/a?v=1');
-    await open('b');
-    const main = screen.getByRole('main');
-    main.scrollTop = 300;
-    fireEvent.scroll(main);
-    await click(card('메뉴 a'));
-    await click(card('메뉴 b'));
-    expect(main.scrollTop).toBe(300);
-    await act(async () => { host.navigate('/mars/c?v=1'); });
-    main.scrollTop = 40;
-    await act(async () => { await new Promise(resolve => { setTimeout(resolve, 60); }); });
-    expect([title(), main.scrollTop]).toEqual(['메뉴 c', 40]);
-  });
-
-  it('comes back where both screens of a tab were scrolled together, and from the top without the second', async () => {
+  it('shows a tab from its top, by a click, by Back and from the board, and leaves a move inside a tab to Kernel', async () => {
     await start('/mars/a?v=1');
     await act(async () => { main.setSide({ menuId: 'c', params: {}, query: '?v=1' }); });
     await search('b');
     await waitFor(() => { expect(cards()).toHaveLength(2); });
+    const scrollers = () => ['#platform-main', '[data-side-scroll]', '[data-board-window-area]'].flatMap(selector => document.querySelector(selector) ?? []);
+    const down = () => { for (const element of scrollers()) element.scrollTop = 300; };
+    const tops = () => scrollers().map(({ scrollTop }) => scrollTop);
+    down();
     await click(cards()[0]);
-    const area = document.querySelector<HTMLElement>('[data-board-window-area]')!;
-    fireEvent.pointerDown(area);
-    area.scrollTop = 500;
-    fireEvent.scroll(area);
-    await click(card('메뉴 b'));
-    expect(area.scrollTop).toBe(0);
-    await click(cards()[0]);
-    expect(area.scrollTop).toBe(500);
+    expect(tops()).toEqual([0, 0, 0]);
+    down();
+    await go(() => { window.history.back(); });
+    expect([title(), tops()]).toEqual(['메뉴 b', [0, 0]]);
+    down();
+    await act(async () => { host.navigate('/mars/b?v=1&part=x', { replace: true }); });
+    expect(tops()).toEqual([300, 300]);
+    await act(async () => { host.navigate('/board'); });
+    down();
+    await click(cards()[1]);
+    expect([title(), tops()]).toEqual(['메뉴 b', [0, 0]]);
   });
 
   it('is one Tab stop, also on the board visited from a tab that is closed by now', async () => {
@@ -316,6 +267,15 @@ describe('the tab strip (#4523)', () => {
     expect(names()).toEqual(['메뉴 a09-25 → 09-27', '*메뉴 a09-20 → 09-21']);
     await act(async () => { host.setGlobal({ from: '2025-09-25T09:00:00', to: '2025-09-26T09:00:00' }); });
     expect(names()).toEqual([`메뉴 a${formatPeriod('2026-09-25T09:00:00', '2026-09-26T09:00:00', 'ko')}`, `*메뉴 a${formatPeriod('2025-09-25T09:00:00', '2025-09-26T09:00:00', 'ko')}`]);
+    const full = () => cards().map(tab => tab.getAttribute('aria-label'));
+    expect(full()).toEqual(['메뉴 a · 2026-09-25 → 2026-09-27 (2일)', '메뉴 a · 2025-09-25 → 2025-09-27 (2일)']);
+    // The same days with other hours read the same without them, in the full name too.
+    await act(async () => { host.setGlobal({ from: '2026-09-25T10:00:00', to: '2026-09-26T09:00:00' }); });
+    expect(names()).toEqual(['메뉴 a09-25 09:00 ~ 09-26 09:00', '*메뉴 a09-25 10:00 ~ 09-26 09:00']);
+    expect(full()).toEqual(['메뉴 a · 2026-09-25 09:00 ~ 2026-09-26 09:00', '메뉴 a · 2026-09-25 10:00 ~ 2026-09-26 09:00']);
+    // The same period is a copy, told by its number.
+    await act(async () => { host.setGlobal({ from: '2026-09-25T09:00:00', to: '2026-09-26T09:00:00' }); });
+    expect(names()).toEqual(['메뉴 a', '*메뉴 a(2)']);
   });
 
   it('opens a tab from its own button for one pick only', async () => {

@@ -2,19 +2,25 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject }
 import { createPortal } from 'react-dom';
 import { RETURN_TO_KEY } from '@ap/contracts';
 import { pathFor, UNDO_WINDOW_MS, useI18n } from '@ap/kernel';
-import { paneHref, useHostPlatformSelector, useMainTab, type PaneScreen } from '@ap/kernel/host';
+import { paneHref, useHostPlatformSelector, useMainTab } from '@ap/kernel/host';
+import { motionScroll } from '@ap/ui';
 import { moveSheet, newSheet, type Sheet } from '../board/boardModel';
-import { closeTab, MAX_LIVE_TABS, menuTarget, onTabs, returnTab, screensOf, shareOf, showTab, startTabs, withShare, type ShownTab } from './liveTabs';
+import { useForPerson } from './forPerson';
+import { MAX_LIVE_TABS, onTabs, screensOf, shareOf, showTab, startTabs, withShare, type ShownTab } from './liveTabs';
 import { useLiveTabs } from './liveTabsSession';
 import { useShownTab, type LiveTabsHandle, type MenuPick, type PickOutcome } from './menuTabs';
 import { TabList } from './TabList';
+import { landMove, planMove, type FocusSpot, type MenuFacts, type TabAction } from './tabMoves';
 import { tabNames } from './tabNames';
 import { tabsText } from './text';
-import { useTabScroll } from './useTabScroll';
 import { TabStrip } from './TabStrip';
 
-/** Where focus goes once `tab` is on screen: its card (the page's title where no strip is drawn) or the screen beside the first one. */
-type Landing = { tab: string; to: 'card' | 'side' };
+/** What scrolls in the content area: the first screen, the one beside it, and both together where they are stacked. */
+const SCROLLERS = ['#platform-main', '[data-side-scroll]', '[data-board-window-area]'];
+/** All tabs share one scrollport, so a tab would open where the one before it stood. */
+const toTop = () => {
+  for (const element of SCROLLERS.map(selector => document.querySelector(selector))) if (element) motionScroll(element, () => { element.scrollTop = 0; });
+};
 /** How long the tab a menu click led to stays marked. */
 const FLASH_MS = 1200;
 
@@ -38,13 +44,13 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, railHost, onSha
   const { tabs, update } = useLiveTabs(owner);
   const shown = useShownTab();
   const { registry, toast, pageNavigation } = useHostPlatformSelector(({ registry, toast, pageNavigation }) => ({ registry, toast, pageNavigation }), 'shallow');
-  const { restore } = useTabScroll(shown);
+  const forPerson = useForPerson();
   const { lang, tx } = useI18n();
   const text = tabsText(lang);
   const [flash, setFlash] = useState<string | null>(null);
   const [listOpen, setListOpen] = useState(false);
   const [copies] = useState(() => new Map<string, number>());
-  const [landing, setLanding] = useState<Landing | null>(null);
+  const [landing, setLanding] = useState<FocusSpot>(null);
   const strip = useRef<{ focus: (id: string) => boolean }>(null);
 
   // A person who goes on with one tab takes the closed ones along, not the others of an earlier list.
@@ -63,15 +69,22 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, railHost, onSha
   const share = active ? shareOf(active) : 50;
   useLayoutEffect(() => { onShare(share); }, [share, shown.tab, onShare]);
   // An effect, not a layout effect: a menu search that closes with the pick lets go of focus in the clean-up of its effects, which runs before.
-  const listed = active !== undefined;
   useEffect(() => {
-    // The list, and with it the card, learns a new tab after this render.
-    if (!landing || (landing.to === 'card' && landing.tab === shown.tab && !listed)) return;
+    if (!landing) return;
     setLanding(null);
-    if (landing.tab !== shown.tab) return;
-    if (landing.to === 'side') onSide();
-    else if (!strip.current?.focus(shown.tab)) pageNavigation.requestPage();
-  }, [landing, listed, shown.tab, onSide, pageNavigation]);
+    if (landing === 'side') { onSide(); return; }
+    if (landing !== 'title' && strip.current?.focus(landing.card)) return;
+    pageNavigation.requestPage();
+    // A share address has no title that takes it.
+    if (document.activeElement === document.body) document.getElementById('platform-main')?.focus({ preventScroll: true });
+  }, [landing, onSide, pageNavigation]);
+  const onScreen = shown.screens.length > 0;
+  // By every way, Back too. From an address of no menu, such as the board, the same tab comes back.
+  const drawn = useRef(onScreen ? shown.tab : null);
+  useLayoutEffect(() => {
+    if (onScreen && drawn.current !== shown.tab) toTop();
+    drawn.current = onScreen ? shown.tab : null;
+  }, [shown.tab, onScreen]);
   useLayoutEffect(() => {
     if (flash === null) return;
     const timer = setTimeout(() => { setFlash(null); }, FLASH_MS);
@@ -86,17 +99,6 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, railHost, onSha
     const [first] = screensOf(sheet);
     return first && registry.has(first.menuId) ? paneHref(registry, first) : startMenu ? pathFor(startMenu, {}) : '/';
   };
-  const refuseFull = () => { toast(text.full(MAX_LIVE_TABS), { tone: 'warning' }); };
-  const full = count >= MAX_LIVE_TABS;
-
-  /** Shows a tab as it was left, as one Back step: also the shown one from an address of no menu, such as the board. `onWritten` runs too where nothing had to change. */
-  const show = (sheet: Sheet, { replace, onWritten }: { replace?: boolean; onWritten?: () => void } = {}): boolean => {
-    if (sheet.id === shown.tab && shown.screens.length > 0) { onWritten?.(); return true; }
-    const [, side] = screensOf(sheet);
-    return main.activate(sheet.id, hrefOf(sheet), side ? [side] : [], { replace, onWritten: () => { restore(sheet.id); onWritten?.(); } });
-  };
-  const landOn = (tab: string, to: Landing['to'] = 'card') => { setLanding({ tab, to }); };
-  const bring = (sheet: Sheet) => { show(sheet, { onWritten: () => { landOn(sheet.id); } }); };
   /** An address as a space remembers it, without the way back, and without the page state its menu keeps out of sight. */
   const placeOf = (href: string) => {
     const [path, query = ''] = href.split('?');
@@ -104,85 +106,75 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, railHost, onSha
     for (const key of [RETURN_TO_KEY, ...(registry.matchRoute(path)?.menu.hiddenPageKeys ?? [])]) pairs.delete(key);
     return `${path}?${pairs.toString()}`;
   };
-  /** The list as it is, or the one it starts as: at an address of no menu with the screens the tab showed before. */
-  const listNow = () => tabs ?? startTabs(null, shown.screens.length === 0 && last.current?.tab === shown.tab ? last.current : shown);
-  const openNew = (href: string, via: MenuPick['via']): PickOutcome => {
-    if (full) { refuseFull(); return 'refused'; }
-    const id = newSheet('', new Set()).id;
-    const before = listNow();
-    return main.open(id, href, { via, onWritten: () => { update(held => held ?? before); } }) ? 'arrives' : 'refused';
+  const facts: MenuFacts = {
+    startMenuId: startMenu?.id,
+    rowOf: id => { const menu = registry.has(id) ? registry.menuById(id) : null; return menu?.navHidden ? menu.parent : undefined; },
+    addressOf: screen => (registry.has(screen.menuId) ? placeOf(paneHref(registry, screen)) : null),
+  };
+
+  /** Carries out what `planMove` answers. `picked` is the menu for a write that leads to one; `onDone` runs once the write is accepted. */
+  const act = (action: TabAction, { picked, callerGone = false, onDone }: { picked?: MenuPick; callerGone?: boolean; onDone?: () => void } = {}): PickOutcome => {
+    const { write, ...move } = planMove({ tabs, shown, last: last.current }, action, facts);
+    if (move.full) toast(text.full(MAX_LIVE_TABS), { tone: 'warning' });
+    let gone = callerGone;
+    let outcome: PickOutcome = 'refused';
+    const land = (tab: string) => {
+      update(held => {
+        const landed = landMove({ write, ...move }, held, tab, gone);
+        setLanding(landed.focus);
+        outcome = landed.focus || write.do === 'open' ? 'arrives' : 'stays';
+        return landed.tabs;
+      });
+      if (move.flash) setFlash(tab);
+      onDone?.();
+    };
+    switch (write.do) {
+      case 'here': return picked ? inPlace(picked) : outcome;
+      case 'open': {
+        const id = newSheet('', new Set()).id;
+        if (picked) main.open(id, picked.href, { via: picked.via, onWritten: () => { land(id); } });
+        break;
+      }
+      case 'show': {
+        const { sheet, replace } = write;
+        const [, side] = screensOf(sheet);
+        main.activate(sheet.id, hrefOf(sheet), side ? [side] : [], { replace, onWritten: () => { land(sheet.id); } });
+        break;
+      }
+      case 'none': land(shown.tab);
+    }
+    // The question takes focus from who asked, so what is written after it cannot leave it there.
+    gone = true;
+    return move.full ? 'refused' : outcome;
   };
   const pick = (picked: MenuPick): PickOutcome => {
-    if (picked.newTab) return openNew(picked.href, picked.via);
-    const { menuId, recorded } = picked;
-    const isDetailOf = (screen: PaneScreen) => { const menu = registry.has(screen.menuId) ? registry.menuById(screen.menuId) : null; return menu?.navHidden === true && menu.parent === menuId; };
-    const now = listNow();
-    const target = menuTarget(now, shown.tab, recorded !== undefined ? [screen => registry.has(screen.menuId) && placeOf(paneHref(registry, screen)) === placeOf(recorded)]
-      : [screen => screen.menuId === menuId, ...(picked.row ? [isDetailOf] : [])], startMenu?.id);
-    // `openNew` says so when there is no room.
-    if (target.kind !== 'tab') return target.kind === 'here' ? inPlace(picked) : openNew(picked.href, picked.via);
-    const toSide = target.place === 'side';
-    if (target.tab === shown.tab && shown.screens.length > 0) {
-      // The menu the shown tab is on: its row leads to its start, as in a shell without tabs.
-      if (!toSide) return inPlace(picked);
-      landOn(target.tab, 'side');
-      return 'arrives';
-    }
-    const sheet = now.board.sheets.find(({ id }) => id === target.tab);
-    if (!sheet) return 'refused';
-    // The question takes focus from who asked, so the card gets it then.
-    let asked = false;
-    const written = show(sheet, { onWritten: () => {
-      setFlash(sheet.id);
-      if (toSide || asked) landOn(sheet.id, toSide ? 'side' : 'card');
-    } });
-    asked = !written;
-    if (!written) return 'refused';
-    return toSide ? 'arrives' : 'stays';
+    const { menuId, row, recorded } = picked;
+    return act(picked.newTab ? { do: 'new' } : recorded === undefined ? { do: 'pick', menuId, row } : { do: 'resume', address: placeOf(recorded) }, { picked });
   };
-  const reopen = (id: string, andShow: boolean) => {
-    const closed = tabs?.closed.find(({ sheet }) => sheet.id === id);
-    if (!closed) return;
-    if (full) { refuseFull(); return; }
-    if (andShow) { bring(closed.sheet); return; }
-    update(held => held && returnTab(held, id));
-    landOn(shown.tab);
-  };
-  const actions = useRef({ pick, reopen });
-  useLayoutEffect(() => { actions.current = { pick, reopen }; });
+  const actions = useRef({ pick, act });
+  useLayoutEffect(() => { actions.current = { pick, act }; });
+  const show = (id: string) => { act({ do: 'show', id }); };
   const close = (id: string) => {
-    const result = tabs && closeTab(tabs, id);
-    if (!result) return;
-    const wasShown = id === shown.tab;
+    if (count < 2 || !tabs?.board.sheets.some(sheet => sheet.id === id)) return;
     const name = nameOf(id);
-    const done = () => {
-      landOn(wasShown ? result.next.id : shown.tab);
-      update(held => (held && closeTab(held, id)?.tabs) ?? held);
-      toast(text.closed(name), { action: { label: text.undo, onAction: () => { actions.current.reopen(id, wasShown); } }, durationMs: UNDO_WINDOW_MS });
-    };
-    if (wasShown) show(result.next, { replace: true, onWritten: done });
-    else done();
-  };
-  const duplicate = (sheet: Sheet) => {
-    if (full) { refuseFull(); return; }
-    bring({ ...sheet, id: newSheet('', new Set()).id });
+    const undo = forPerson((back: boolean) => { actions.current.act({ do: 'reopen', id, show: back }, { callerGone: true }); });
+    const wasShown = id === shown.tab;
+    act({ do: 'close', id }, { onDone: () => { toast(text.closed(name), { action: { label: text.undo, onAction: () => { undo(wasShown); } }, durationMs: UNDO_WINDOW_MS }); } });
   };
 
   useLayoutEffect(() => {
     attach({
       pick: picked => actions.current.pick(picked),
-      resize: next => {
-        update(held => withShare(held ?? startTabs(null, shown), shown.tab, next));
-      },
+      resize: next => { update(held => withShare(held ?? startTabs(null, shown), shown.tab, next)); },
     });
     return () => { attach(null); };
   }, [attach, update, shown]);
 
   const sheets = tabs?.board.sheets ?? [];
   const list = tabs && <TabList tabs={tabs} shownId={shown.tab} names={names} open={listOpen} onOpenChange={setListOpen} text={text}
-    onShow={id => { const sheet = sheets.find(one => one.id === id); if (sheet) bring(sheet); }} onReopen={id => { reopen(id, true); }} />;
+    onShow={show} onReopen={id => { act({ do: 'reopen', id, show: true }); }} />;
   if (hidden || !tabs) return null;
   if (sheets.length < 2) return tabs.closed.length > 0 && railHost ? createPortal(list, railHost) : null;
-  return <TabStrip ref={strip} sheets={sheets} entryId={shown.tab} onScreen={shown.screens.length > 0} names={names} flash={flash} text={text} list={list} hasClosed={tabs.closed.length > 0}
-    onShow={bring} onClose={close} onDuplicate={duplicate} onMove={(id, to) => { update(held => held && onTabs(held, board => moveSheet(board, id, to))); }} />;
+  return <TabStrip ref={strip} sheets={sheets} entryId={shown.tab} onScreen={onScreen} names={names} flash={flash} text={text} list={list} hasClosed={tabs.closed.length > 0}
+    onShow={show} onClose={close} onDuplicate={id => { act({ do: 'duplicate', id, newId: newSheet('', new Set()).id }); }} onMove={(id, to) => { update(held => held && onTabs(held, board => moveSheet(board, id, to))); }} />;
 }
