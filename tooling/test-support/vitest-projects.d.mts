@@ -1,14 +1,21 @@
 export interface SplitNodeAndJsdomProjectTestConfig {
-  name: 'node' | 'jsdom';
+  name: 'node' | 'jsdom' | 'jsdom-isolated';
   environment: 'node' | 'jsdom';
+  pool?: 'forks' | 'vmForks';
   isolate?: boolean;
   setupFiles?: string[];
   include?: string[];
   exclude: string[];
 }
 
+export interface JsdomAlias {
+  find: string | RegExp;
+  replacement: string;
+}
+
 export interface SplitNodeAndJsdomProjectConfig {
   extends: true;
+  resolve?: { alias: JsdomAlias[] };
   test: SplitNodeAndJsdomProjectTestConfig;
 }
 
@@ -25,6 +32,10 @@ export interface SplitNodeAndJsdomProjectsOptions {
   jsdom?: Record<string, unknown>;
   /** Additional Vitest `test` options for the `node` project. */
   node?: Record<string, unknown>;
+  /** Run the `jsdom` project in `vmForks`, with `*.isolated.test.ts(x)` files in a third, isolated project. Defaults to `false`. Also set `vmMemoryLimit` in the package's root `test` options. */
+  jsdomVm?: boolean;
+  /** Module aliases for the jsdom projects only. */
+  jsdomAlias?: JsdomAlias[];
 }
 
 export function splitNodeAndJsdomProjects(

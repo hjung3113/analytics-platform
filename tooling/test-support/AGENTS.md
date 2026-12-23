@@ -1,6 +1,6 @@
 # tooling/test-support/ — shared files a package's tests and configs read
 
-`vitest-projects.mjs` splits a jsdom-default package's Vitest suite; `node-project-setup.mjs` runs first in the split `node` project. Shared tooling rules are in [`tooling/AGENTS.md`](../AGENTS.md).
+`vitest-projects.mjs` splits a jsdom-default package's Vitest suite; `node-project-setup.mjs` runs first in the split `node` project and `vm-project-setup.mjs` first in a `vmForks` jsdom project. Shared tooling rules are in [`tooling/AGENTS.md`](../AGENTS.md).
 
 ## vitest-projects.mjs & node-project-setup.mjs (#4451)
 
@@ -12,3 +12,13 @@
 - `nodeIsolate: false` shares a worker across `node` files; the trap is re-installed per file and unhandled rejections remain attributed to the offending file. Enable `nodeIsolate: false` / `isolate: false` only after three shuffled one-worker runs pass (`VITEST_MAX_WORKERS=1 VITEST_MAX_FORKS=1 VITEST_MAX_THREADS=1` with `--maxWorkers=1 --sequence.shuffle --sequence.seed=...`, because `~/.zshenv` `VITEST_MAX_*` caps can override `--maxWorkers=1`). `nodeSetupFiles` run after the trap.
 - `tooling/eslint/src/relative-escape.js` allows `vitest.config.*` files to import `vitest-projects.mjs`. Any package using it must hash `tooling/test-support/vitest-projects.mjs`, `node-project-setup.mjs`, and `browser-globals.mjs` in its Turbo `test` inputs and `vitest-projects.d.mts` in `typecheck` (root `tasks.*` and the package overrides in `turbo.json`); `check-turbo-cross-reads.mjs` fails otherwise.
 - Trap self-test, in the `ci.yml` static step: `node --test tooling/test-support/node-project-setup.test.mjs` (recomputes `BROWSER_GLOBALS` and `NAVIGATOR_MEMBERS` against committed Node exclusions, runs direct-process fixtures asserting both throws and unhandled rejections, and runs real Vitest suites through `splitNodeAndJsdomProjects` reading pass/fail/skip state from the JSON reporter — covering caught storage reads, caught reads with a test `unhandledRejection` listener, caught module-load reads including `it.skipIf`-skipped files with a clean shared-worker sibling, fake timers, `DOMParser` and `navigator.onLine` checks, jsdom directives, shared-worker isolation, and library-frame pass-through).
+
+## `jsdomVm`: the jsdom project in reused processes (#4451)
+
+- `splitNodeAndJsdomProjects({ jsdomVm: true, jsdomAlias })` runs the `jsdom` project in `vmForks`: files share a process, each gets a new VM context and a new jsdom, so module state, DOM, storage, stubs and timers do not cross files. Only `@ap/components` sets it; without it nothing changes. Set `vmMemoryLimit` in the package's root `test` options, because Vitest ignores it in a project.
+- A file that needs a process of its own is named `*.isolated.test.ts(x)` and runs in the third project, `jsdom-isolated` (isolated forks). Use the name only for a cause that needs it: a `vi.mock` factory that rejects, or a redefined `document`. For any other failure fix the cause. A `.node.` directly before `.test` still wins (`a.isolated.node.test.ts` is `node`).
+- `vm-project-setup.mjs` restores the Node globals a VM context lacks and product code reads (`crypto`, the methods of `performance`), clears the `performance` timeline that files share, gives `structuredClone` results the prototypes of the file's own realm, and fails the file that leaves `process.env`, the keys of `process` or its listeners changed. It cannot see a patched Node builtin module or a file whose tests are all skipped.
+- `vm-missing-globals.mjs` lists every Node global that stays missing, with a reason. The self-test compares the project with plain Node and with `jsdom-isolated`, and fails on a missing global or member that is not listed and on SDK source that reads a listed one. Fix: restore it in the setup file and take it off the list.
+- Other values made by Node come from another realm, for example `await response.json()`, `AbortSignal.abort().reason` or the error of `new URL('x')`: `instanceof` and a prototype check are false for them, unlike in a browser. If product code checks one, adopt it in the setup file as `structuredClone` is.
+- A package that sets `jsdomVm` also hashes `vm-project-setup.mjs` in its Turbo `test` inputs.
+- Self-test, in the `ci.yml` static step: `node --test tooling/test-support/vm-project-setup.test.mjs`.
