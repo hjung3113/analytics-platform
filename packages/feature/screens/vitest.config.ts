@@ -10,6 +10,8 @@ export default defineConfig({
     // One test's own budget must exceed the 10 s query wait set in src/test/setup.ts (the default 5 s would end a test while its first lazy editor load
     // is still being waited for); a passing test is not slower, a hanging one fails after 15 s instead of 5 s (#2150).
     testTimeout: 15_000,
+    // Heap of a reused jsdom worker after a file; above it Vitest starts a new process. The default is a share of all memory.
+    vmMemoryLimit: '700MB',
     projects: splitNodeAndJsdomProjects({
       // Kept isolated: shared-worker shuffle runs leaked fetch/module mocks across src/lib/api/__tests__/*.node.test.ts.
       nodeIsolate: true,
@@ -20,6 +22,7 @@ export default defineConfig({
         server: { deps: { inline: ['@testing-library/jest-dom'] } },
         setupFiles: ['./src/test/setup.ts'],
       },
+      jsdomVm: true,
     }),
   },
 });

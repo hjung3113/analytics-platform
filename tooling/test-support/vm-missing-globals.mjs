@@ -1,8 +1,8 @@
 // Node globals that the `vmForks` jsdom project lacks and `vm-project-setup.mjs` does not restore (#4451).
-// `vm-project-setup.test.mjs` fails when a global is missing and not here, and when SDK source reads one that is here:
+// `vm-project-setup.test.mjs` fails when a global is missing and not here, and when product source reads one that is here:
 // then restore it in `vm-project-setup.mjs` and remove it from this list.
 
-const NOT_READ = 'no SDK source reads it (the self-test checks)';
+const NOT_READ = 'no product source reads it (the self-test checks)';
 
 /** @type {Record<string, string>} global name -> why its absence cannot change a test */
 export const UNRESTORED_NODE_GLOBALS = {

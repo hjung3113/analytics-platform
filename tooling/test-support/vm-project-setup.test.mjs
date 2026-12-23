@@ -7,7 +7,7 @@
 // 4. a directory named like a test file stops Vitest at startup, with and without the switch.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { globSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -280,21 +280,33 @@ test('the scan for reads of a global finds every form it names', () => {
   }
 });
 
-test('no SDK source reads a global that is listed as not restored', () => {
+/** The folders `<package>/src` whose code runs in a `vmForks` project: a package that sets the switch, and the workspace packages it loads. */
+const RUNS_IN_VM = ['packages/sdk/*', 'packages/feature/*'];
+
+test('every package that sets jsdomVm is in the scan for reads', () => {
+  const configs = globSync(['packages/*/*', 'menus/*/*', 'platform/*', 'apps/*'].map((dir) => `${dir}/{vite,vitest}.config.ts`), { cwd: repoRoot });
+  const using = configs.filter((file) => /jsdomVm:\s*true/.test(readFileSync(path.join(repoRoot, file), 'utf8'))).map((file) => path.dirname(file));
+  assert.ok(using.length > 0, 'no package sets the switch');
+  const scanned = new Set(globSync(RUNS_IN_VM, { cwd: repoRoot }));
+  assert.deepEqual(using.filter((dir) => !scanned.has(dir)), []);
+});
+
+test('no product source reads a global that is listed as not restored', () => {
   const reads = readsOf(Object.keys(UNRESTORED_NODE_GLOBALS));
   const hits = [];
-  let scanned = 0;
-  for (const pkg of ['components', 'contracts', 'kernel', 'shell', 'ui']) {
-    const src = path.join(repoRoot, 'packages/sdk', pkg, 'src');
-    for (const file of readdirSync(src, { recursive: true })) {
-      if (!/\.tsx?$/.test(file) || /(^|\/)__tests__\/|\.test\./.test(file)) continue;
-      scanned++;
-      readFileSync(path.join(src, file), 'utf8').split('\n').forEach((line, i) => {
-        if (reads.test(line)) hits.push(`packages/sdk/${pkg}/src/${file}:${i + 1}`);
-      });
+  for (const pattern of RUNS_IN_VM) {
+    let scanned = 0;
+    for (const src of globSync(`${pattern}/src`, { cwd: repoRoot })) {
+      for (const file of readdirSync(path.join(repoRoot, src), { recursive: true })) {
+        if (!/\.tsx?$/.test(file) || /(^|\/)__tests__\/|\.test\./.test(file)) continue;
+        scanned++;
+        readFileSync(path.join(repoRoot, src, file), 'utf8').split('\n').forEach((line, i) => {
+          if (reads.test(line)) hits.push(`${src}/${file}:${i + 1}`);
+        });
+      }
     }
+    assert.ok(scanned > 10, `scanned only ${scanned} files of ${pattern}`);
   }
-  assert.ok(scanned > 100, `scanned only ${scanned} files`);
   assert.deepEqual(hits, [], 'restore the global in vm-project-setup.mjs and remove it from vm-missing-globals.mjs');
 });
 

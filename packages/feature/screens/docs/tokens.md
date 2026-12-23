@@ -451,4 +451,4 @@ consumer invariant — plus:
 - explicit source declarations for the app tree and any local package code.
 
 See FO ADR-0058 for the full contract and the consumer-contract test in
-`packages/feature/screens/src/ui/styles/__tests__/consumer-contract.test.ts`.
+`packages/feature/screens/src/ui/styles/__tests__/consumer-contract.node.test.ts`.
