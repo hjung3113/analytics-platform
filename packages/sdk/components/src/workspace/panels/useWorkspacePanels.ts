@@ -1,0 +1,225 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from 'react';
+import { PANEL_INSTANCE_INPUTS_MAX, PANEL_INSTANCES_MAX, type AnalysisSelection, type PanelInstance, type Text } from '@ap/contracts';
+import { formatText, useI18n, usePlatform, useQueryContext, useSavedViewPanels } from '@ap/kernel';
+import { COMPONENTS_MESSAGES } from '../../messages';
+import type { AnalysisPanelDraft } from '../PanelAdd';
+import type { PanelWorkspaceProps } from '../PanelWorkspace';
+import { apply, project, settle, type OpenPanel, type PanelEvent, type PanelNow, type PanelSlotRules, type PanelState } from './model';
+
+export type PanelStatus = 'ready' | 'pending' | 'denied';
+export interface WorkspacePanelsOptions<F> {
+  /** The step of the screen, for panels whose role or lifetime depends on it. */
+  depth?: number;
+  /** What a hold takes now, by input key. `null`: nothing to hold, so no hold is offered. */
+  hold?: Readonly<Record<string, AnalysisSelection | null>>;
+  /** Names the panels «새 패널» offers in the toolbar, by declared key. A panel without a title is not offered there. */
+  titles?: Readonly<Record<string, Text>>;
+  /** Reads what the panels need. A hook: `item` gives the item an open panel shows, and `status` says whether that panel can draw it. */
+  useFacts?: (item: (panel: string) => string | null) => { facts: F; status: Readonly<Record<string, PanelStatus | undefined>> };
+  /** Moves focus after a panel closed in its own place. A selection this focus makes is not taken as the user's. */
+  focusReturn?: () => void;
+}
+/** `useWorkspacePanelRemove().remove`: clears the panel's place in the stored layout, then runs the callback. */
+type Purge = (onRemove: () => void) => void;
+export interface WorkspacePanels<F> {
+  /** The open panels, in the order they are drawn. */
+  open: readonly OpenPanel[];
+  facts: F;
+  /** Say this above the workspace: the opened view's panels could not be read, and no save has replaced them yet. */
+  notice: Text | null;
+  item(panel: string): string | null;
+  openItem(panel: string, item: string, options?: { linked?: boolean }): void;
+  /** The selection moved: an open panel follows it, replacing the address. `linked: false` is an item the panel cannot show. */
+  pick(panel: string, item: string, linked: boolean): void;
+  add(panel: string, held?: Readonly<Record<string, AnalysisSelection>>): void;
+  close(slot: string, purge?: Purge): void;
+  hold(slot: string, held: Readonly<Record<string, AnalysisSelection>>): void;
+  follow(slot: string): void;
+  pin(slot: string, pinned: boolean): void;
+  edit(instance: PanelInstance, options?: { connections?: boolean }): void;
+  /** Spread into `workspace({ … })`. */
+  workspace: {
+    reveal: PanelWorkspaceProps['revealRequest'];
+    addition: PanelWorkspaceProps['analysisPanelAddition'];
+    removed: PanelWorkspaceProps['removedPanels'];
+  };
+}
+
+const limitReason = (message: Text, max: number): Text => ({ ko: formatText(message, 'ko', { max }), en: formatText(message, 'en', { max }) });
+const LIMIT_REASON = limitReason(COMPONENTS_MESSAGES.workspacePanelsFull, PANEL_INSTANCES_MAX);
+const INPUTS_REASON = limitReason(COMPONENTS_MESSAGES.workspacePanelInputsFull, PANEL_INSTANCE_INPUTS_MAX);
+const noFacts = () => ({ facts: undefined, status: {} });
+
+interface Held {
+  readonly panels: PanelState | null;
+  /** The conditions and address `turn` belongs to. */
+  readonly at: string;
+  /** Renewed by every accepted gesture, Open and address change. A callback or a write of an earlier turn does nothing. */
+  readonly turn: object;
+  /** The slot whose closing returns focus once it is gone. */
+  readonly focus: string | null;
+}
+interface Live { state: Held & { panels: PanelState }; now: PanelNow; alive: boolean; returning: boolean }
+
+/**
+ * Holds the panels of a workspace (#4493): keeps the state `model.ts` computes, saves and opens it with the menu's views, writes the
+ * address and returns focus. A gesture that writes the address happens only when that write is accepted.
+ */
+export function useWorkspacePanels(rules: PanelSlotRules, options?: WorkspacePanelsOptions<undefined> & { useFacts?: undefined }): WorkspacePanels<undefined>;
+export function useWorkspacePanels<F>(rules: PanelSlotRules, options: WorkspacePanelsOptions<F> & { useFacts: NonNullable<WorkspacePanelsOptions<F>['useFacts']> }): WorkspacePanels<F>;
+export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePanelsOptions<unknown> = {}): WorkspacePanels<unknown> {
+  const { depth, hold, titles = {}, useFacts = noFacts, focusReturn } = options;
+  const { session, revision, global, pageParams, setPage, toast } = usePlatform();
+  const { tx } = useI18n();
+  const context = useQueryContext();
+  // An Open puts the panels in place before its address arrives. Both updates belong to one event, so this turns false no earlier.
+  const [arriving, startOpening] = useTransition();
+  const [held, setHeld] = useState<Held>(() => ({ panels: null, at: '', turn: {}, focus: null }));
+
+  const base: PanelNow = {
+    owner: JSON.stringify([session.user.id, revision, global.scopeId]), depth, query: JSON.stringify(context), arriving,
+    page: Object.fromEntries(pageKeysOf(rules).map(key => [key, pageParams(key)])),
+  };
+  const first = settle(rules, held.panels, base);
+  const shown = project(rules, first, base).open;
+  const item = (panel: string) => shown.find(open => open.panel === panel)?.item ?? null;
+  const { facts, status } = useFacts(item);
+  const now: PanelNow = { ...base, status, ...(hold && { hold }) };
+  const panels = settle(rules, first, now);
+  const at = JSON.stringify([now.owner, now.depth, now.query, now.page]);
+  const moved = held.at !== at;
+  const state = panels === held.panels && !moved ? { ...held, panels }
+    : { panels, at, turn: moved ? {} : held.turn, focus: held.panels?.owner === now.owner ? held.focus : null };
+  if (panels !== held.panels || moved) setHeld(state);
+  const { open, graph, offers, reveal } = project(rules, panels, now);
+
+  const live = useRef<Live | null>(null);
+  useLayoutEffect(() => { live.current = { state, now, alive: true, returning: live.current?.returning ?? false }; });
+  useLayoutEffect(() => () => { if (live.current) live.current.alive = false; }, []);
+
+  const commit = (current: Live, next: PanelState, change?: { focus: string | null }) => {
+    current.state = { ...current.state, panels: next, ...(change && { turn: {}, ...change }) };
+    setHeld(current.state);
+  };
+  /** Runs one gesture. Returns the slot it brought forward, once it has happened. */
+  const run = (event: PanelEvent, purge: Purge = done => done()): string | undefined => {
+    const current = live.current;
+    if (!current?.alive || current.state.turn !== state.turn) return;
+    const result = apply(rules, current.state.panels, current.now, event);
+    if ('refused' in result) {
+      if (result.refused === 'instances' || result.refused === 'inputs') toast(tx(result.refused === 'inputs' ? INPUTS_REASON : LIMIT_REASON), { tone: 'warning' });
+      return;
+    }
+    const { write } = result;
+    let opened: string | undefined;
+    const finish = (next: PanelState) => purge(() => {
+      const focus = event.kind === 'close' && !rules.panels.some(({ beside }) => beside === event.slot) ? event.slot : null;
+      // Following a selection is not a new turn: two selections of one render both count.
+      if (live.current) commit(live.current, next, event.kind === 'select' ? undefined : { focus });
+      opened = next.reveal.queue[0]?.slot;
+    });
+    if (!write) { finish(result.state); return opened; }
+    // The unsaved-edit guard can answer much later: the write goes only if the same gesture would still write the same thing.
+    const { turn } = current.state;
+    const again = () => {
+      const latest = live.current;
+      if (!latest?.alive || latest.state.turn !== turn) return null;
+      const later = apply(rules, latest.state.panels, latest.now, event);
+      return 'state' in later && JSON.stringify(later.write) === JSON.stringify(write) ? later.state : null;
+    };
+    setPage(write.patch, {
+      ...(write.replace && { replace: true }),
+      canWrite: () => again() !== null,
+      onWritten: () => {
+        const next = again(), latest = live.current;
+        if (!next || !latest) return;
+        latest.now = { ...latest.now, page: { ...latest.now.page, ...Object.fromEntries(Object.entries(write.patch).map(([key, value]) => [key, value === null ? [] : typeof value === 'string' ? [value] : value])) } };
+        finish(next);
+      },
+    });
+    return opened;
+  };
+  /** An answer of the saved view, not a gesture. */
+  const receive = (event: PanelEvent, change?: { focus: null }) => {
+    const current = live.current;
+    if (!current) return;
+    const result = apply(rules, current.state.panels, current.now, event);
+    if ('state' in result) commit(current, result.state, change);
+  };
+
+  useSavedViewPanels({
+    value: graph,
+    lifetime: panels.lifetime,
+    // An address or a drill can list one panel more without a gesture. Nothing closes for it; the graph just cannot be saved yet.
+    saveBlocked: (graph?.instances.length ?? 0) > PANEL_INSTANCES_MAX ? LIMIT_REASON : undefined,
+    onOpen: (outcome, viewId) => {
+      if (live.current) live.current.now = { ...live.current.now, arriving: true };
+      receive({ kind: 'open', outcome, viewId: viewId ?? null }, { focus: null });
+      startOpening(() => {});
+    },
+    onViewIdChange: viewId => receive({ kind: 'bound', viewId }),
+  });
+
+  const { focus } = state;
+  const leaving = focus !== null && open.some(({ slot }) => slot === focus);
+  useEffect(() => {
+    const current = live.current;
+    if (focus === null || leaving || !current) return;
+    current.returning = true;
+    try { focusReturn?.(); } finally { if (live.current) live.current.returning = false; }
+    commit(current, current.state.panels, { focus: null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per closed panel; `commit` and `focusReturn` are read as they are then.
+  }, [focus, leaving]);
+  const { seq, queue } = panels.reveal;
+  const another = queue[1] !== undefined && queue[1].waits === undefined;
+  useEffect(() => {
+    if (another) receive({ kind: 'revealed' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per request: the next panel of a pair comes forward after this one.
+  }, [seq, another]);
+
+  const panelId = reveal?.panelId, restoreHidden = reveal?.restoreHidden;
+  const revealRequest = useMemo(() => panelId === undefined ? null : { panelId, seq, ...(restoreHidden && { restoreHidden }) }, [panelId, seq, restoreHidden]);
+  const offered = rules.panels.flatMap(({ key, source, beside }) => {
+    const title = titles[key], offer = offers.panels[key];
+    return title && offer?.hold ? [{ key, source: source as AnalysisPanelDraft['source'], item: { id: key, title, again: offer.follow ? 'follow' as const : 'hold' as const, slots: beside === undefined ? [key] : [key, beside] } }] : [];
+  });
+  const heldNow = Object.fromEntries(Object.entries(hold ?? {}).flatMap(([key, value]) => value ? [[key, value]] : []));
+
+  return {
+    open, facts, item,
+    notice: panels.notice && rules.declaration.unreadable !== 'panel' ? COMPONENTS_MESSAGES.workspacePanelsUnreadable : null,
+    openItem: (panel, id, { linked = true } = {}) => { run({ kind: 'openItem', panel, item: id, linked }); },
+    pick: (panel, id, linked) => {
+      if (live.current?.returning || live.current?.state.focus !== null) return;
+      run({ kind: 'select', panel, item: id, linked });
+    },
+    add: (panel, value) => { run(value ? { kind: 'add', panel, mode: 'hold', held: value } : { kind: 'add', panel }); },
+    close: (slot, purge) => { run({ kind: 'close', slot }, purge); },
+    hold: (slot, value) => { run({ kind: 'hold', slot, held: value }); },
+    follow: slot => { run({ kind: 'follow', slot }); },
+    pin: (slot, pinned) => { run({ kind: pinned ? 'pin' : 'unpin', slot }); },
+    edit: (instance, { connections } = {}) => { run({ kind: 'edit', instance, ...(connections && { connections }) }); },
+    workspace: {
+      reveal: revealRequest,
+      removed: panels.dropped.ids.length ? panels.dropped : null,
+      addition: offered.length ? {
+        items: offered.map(panel => panel.item),
+        hold: true,
+        returnsOpened: true,
+        toolbarDraft: ({ id }) => {
+          const panel = offered.find(({ key }) => key === id);
+          return panel && { source: panel.source, inputs: heldNow };
+        },
+        onAdd: ({ source, inputs, mode }: AnalysisPanelDraft) => {
+          const panel = offered.find(other => other.source === source);
+          return panel && run(mode === 'hold' ? { kind: 'add', panel: panel.key, mode, held: inputs } : { kind: 'add', panel: panel.key, mode: 'follow' });
+        },
+      } : undefined,
+    },
+  };
+}
+
+/** The page keys a declaration names. */
+function pageKeysOf({ declaration, panels }: PanelSlotRules): string[] {
+  return [...new Set([declaration.pins, ...panels.flatMap(({ address, clears = [], marks }) => [address?.item, ...clears, marks?.key])])].filter(key => key !== undefined);
+}

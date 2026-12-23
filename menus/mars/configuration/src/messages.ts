@@ -6,6 +6,7 @@ export const MESSAGES = {
   hwTimeComparison: { ko: 'HW Time 비교', en: 'HW Time comparison' },
   hwTimeHeldPeriod: { ko: '붙잡음 · {from} ~ {to}', en: 'Held · {from} to {to}' },
   hwTimeHeldUnreadable: { ko: '붙잡은 기간을 열 수 없습니다.', en: 'The held period could not be opened.' },
+  storedPanelUnsupported: { ko: '이 저장된 패널을 열 수 없습니다: {id}', en: 'This saved panel cannot be opened: {id}' },
   hwTimeFollowAgain: { ko: '따라가기로 바꾸기', en: 'Switch to follow' },
   hwTimeComparisonNeedsMotion: { ko: 'HW Time과 연결된 항목을 선택하세요.', en: 'Select an item linked to HW Time.' },
   closeHwTimeComparison: { ko: 'HW Time 비교 닫기', en: 'Close HW Time comparison' },

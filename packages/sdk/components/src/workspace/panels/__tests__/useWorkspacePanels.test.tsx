@@ -1,0 +1,517 @@
+// @vitest-environment jsdom
+// The hook only: what holds, writes, saves and returns focus around `model.ts`. Which panel opens or closes is `model.test.ts`.
+import { act } from 'react';
+import { flushSync } from 'react-dom';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { contextCapabilities, defineEndpoint, groupId, menuPermission, NO_FEATURES, PANEL_INSTANCE_INPUTS_MAX, PANEL_INSTANCES_MAX, spaceId, type AnalysisSelection, type MenuViewPanels, type PanelInstance } from '@ap/contracts';
+import { createRegistry, I18nProvider, PlatformProvider, usePlatform, useUnsavedGuard } from '@ap/kernel';
+import { createFakeSavedViewStore, memoryStorage, testAdapter, testMenu, testSavedView, testSession, testSpace, useLeaveRequest, useSavedViews, useToastsForTest, type SavedViews } from '@ap/kernel/testing';
+import { panelSlots, type PanelSlotRules } from '../model';
+import { useWorkspacePanels, type PanelStatus, type WorkspacePanels } from '../useWorkspacePanels';
+
+/** A trend by item, and a lent pair that inherits the item: the shape of Configuration. */
+const LINKED = panelSlots({
+  source: { role: 'pub', saved: 'always' },
+  keep: { query: 'all' }, order: 'declared',
+  panels: {
+    trend: { address: { item: 'local' } },
+    orig: { source: 'src/view', beside: 'copy', inputs: { time: { dimension: 'wall-clock', shape: 'range', none: 'page' } }, address: { item: 'ovr', inherits: 'local', closed: 'off' } },
+  },
+});
+/** Pinned panels over a drill, where a query change drops what is not held or pinned. */
+const PINNED = panelSlots({
+  source: { panel: 'bars', reserved: 'held-source' },
+  keep: { query: 'pinned', depth: 'held' }, pins: 'pins',
+  panels: { bars: {}, table: { beside: 'table-held', inputs: { day: { dimension: 'date', shape: 'range' } } } },
+});
+const RANGE = { shape: 'range', from: '2026-11-01T00:00:00', to: '2026-11-02T00:00:00' } as const;
+const DAYS = { shape: 'range', from: '2026-11-01', to: '2026-11-02' } as const;
+
+const permission = menuPermission('analytics:view');
+const endpoint = defineEndpoint<Record<string, never>, string>({
+  id: 'demo.main', menuId: 'demo', permission, requiresScope: true, paramKeys: {}, kinds: [], mergeTimeDomain: false, context: { time: 'apply' },
+});
+const pageKeys = ['local', 'ovr', 'pins'];
+const menu = testMenu({
+  id: 'demo', path: '/demo', group: groupId('demo'), permission, requiresScope: true,
+  context: contextCapabilities(endpoint.context), query: { mode: 'apply', autoApplyDefault: true },
+  features: { ...NO_FEATURES, savedView: true }, pageKeys, repeatedPageKeys: ['pins'],
+  savedViewSupport: { menuId: 'demo', menuSchemaVersion: 1, contextKeys: ['time'], pageKeys },
+  panels: [{ id: 'pub', title: { ko: '발행', en: 'Publisher' }, grain: 'item', endpoints: [endpoint], displayInputs: {}, outputs: [], queryInputs: { context: ['scopeId', 'time'], page: [] } }],
+});
+const registry = createRegistry({
+  permissions: [permission], spaces: [testSpace({ homeMenuId: 'demo' })],
+  groups: [{ id: groupId('demo'), label: { ko: '데모', en: 'Demo' }, icon: (() => null) as never, space: spaceId('mars') }],
+  menus: [menu],
+});
+
+interface Props { rules?: PanelSlotRules; status?: PanelStatus; hold?: Record<string, AnalysisSelection | null>; dirty?: boolean; depth?: number }
+let host: HTMLDivElement;
+let root: Root;
+let panels: WorkspacePanels<PanelStatus>;
+let views: SavedViews;
+let platform: ReturnType<typeof usePlatform>;
+let toasts: ReturnType<typeof useToastsForTest>;
+let leave: ReturnType<typeof useLeaveRequest>;
+let focusReturn: ReturnType<typeof vi.fn<() => void>>;
+
+function Harness({ rules = LINKED, status = 'ready', hold = { time: RANGE }, dirty = false, depth }: Props) {
+  platform = usePlatform();
+  views = useSavedViews();
+  leave = useLeaveRequest();
+  toasts = useToastsForTest();
+  useUnsavedGuard(dirty, { leaves: 'address' });
+  panels = useWorkspacePanels(rules, {
+    hold, depth, focusReturn, titles: { orig: { ko: '원본', en: 'Original' } },
+    useFacts: () => ({ facts: status, status: { orig: status } }),
+  });
+  return null;
+}
+const BASE = '/mars/demo?v=1&scopeId=MEM&from=2026-11-01T00%3A00%3A00&to=2026-11-02T00%3A00%3A00';
+async function mount(query: string, given: Props = {}, savedViews = createFakeSavedViewStore()) {
+  window.history.replaceState(null, '', BASE + query);
+  const session = testSession(['analytics:view']);
+  const adapter = testAdapter({ session: () => session });
+  let props = given;
+  const render = (next: Props = {}) => {
+    props = { ...props, ...next };
+    return act(async () => root.render(
+      <I18nProvider><PlatformProvider adapter={adapter} registry={registry} savedViews={savedViews}><Harness {...props} /></PlatformProvider></I18nProvider>,
+    ));
+  };
+  await render();
+  return render;
+}
+const slots = () => panels.open.map(({ slot, mode }) => mode === 'hold' ? `${slot}*` : slot);
+const param = (key: string) => new URLSearchParams(window.location.search).get(key);
+const addHeld = () => panels.workspace.addition!.onAdd({ source: 'src/view', inputs: { time: RANGE }, mode: 'hold' });
+const viewOf = (graph: MenuViewPanels | null, over: { id?: string; to?: string; page?: [string, string][] } = {}) => testSavedView({
+  id: over.id ?? 'view', kind: 'menu-view', menuId: 'demo', menuSchemaVersion: 1,
+  context: { from: RANGE.from, to: over.to ?? RANGE.to }, page: over.page ?? [], chartOptions: {}, layout: null, panels: graph,
+});
+const plain = (id: string, panel = id): PanelInstance => ({ id, source: { kind: 'declared', panel }, inputs: [], outputs: [] });
+const open = (id: string) => act(async () => { expect(await views.select(id)).toMatchObject({ ok: true }); });
+async function savedPanels() {
+  let graph: MenuViewPanels | null | undefined;
+  await act(async () => {
+    const saved = await views.saveAs({ name: 'now', kind: 'menu-view' });
+    expect(saved).toMatchObject({ ok: true });
+    if (saved.ok && saved.value.view.kind === 'menu-view') graph = saved.value.view.panels;
+  });
+  return graph;
+}
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('localStorage', memoryStorage());
+  focusReturn = vi.fn<() => void>();
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe('address writes', () => {
+  it('pushes an opened item and replaces a followed selection; the same item again writes nothing', async () => {
+    await mount('');
+    const push = vi.spyOn(window.history, 'pushState'), replace = vi.spyOn(window.history, 'replaceState');
+    await act(async () => panels.openItem('trend', 'a'));
+    expect(slots()).toEqual(['trend', 'orig']);
+    expect(push).toHaveBeenCalledTimes(1);
+    replace.mockClear();
+    await act(async () => panels.pick('orig', 'b', true));
+    expect([param('local'), param('ovr')]).toEqual(['a', 'b']);
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledTimes(1);
+    await act(async () => panels.pick('orig', 'b', true));
+    expect(replace).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not write for the same item under a query written another way', async () => {
+    await mount('&local=%61');
+    const push = vi.spyOn(window.history, 'pushState');
+    const before = panels.workspace.reveal?.seq ?? 0;
+    await act(async () => panels.openItem('trend', 'a'));
+    expect(push).not.toHaveBeenCalled();
+    expect(panels.workspace.reveal!.seq).toBeGreaterThan(before);
+  });
+
+  it('a refused write changes nothing: the panel, its place and focus stay until the leave is confirmed', async () => {
+    await mount('&local=a', { dirty: true });
+    const purge = vi.fn((done: () => void) => done());
+    await act(async () => panels.close('orig', purge));
+    expect(leave).not.toBeNull();
+    await act(async () => leave!.cancel());
+    expect(slots()).toEqual(['trend', 'orig']);
+    expect(param('ovr')).toBeNull();
+    expect(purge).not.toHaveBeenCalled();
+    expect(focusReturn).not.toHaveBeenCalled();
+
+    await act(async () => panels.close('orig', purge));
+    expect(purge).not.toHaveBeenCalled();
+    await act(async () => leave!.confirm());
+    expect(purge).toHaveBeenCalledTimes(1);
+    expect(slots()).toEqual(['trend']);
+    expect(param('ovr')).toBe('off');
+    expect(focusReturn).toHaveBeenCalledTimes(1);
+  });
+
+  it('an open waits for the write too', async () => {
+    await mount('&local=a', { dirty: true });
+    await act(async () => panels.openItem('trend', 'b'));
+    expect(panels.item('trend')).toBe('a');
+    const { seq } = panels.workspace.reveal ?? { seq: 0 };
+    await act(async () => leave!.confirm());
+    expect(panels.item('trend')).toBe('b');
+    expect(panels.workspace.reveal!.seq).toBeGreaterThan(seq);
+  });
+
+  it('a close with nothing to write runs at once, through the purge', async () => {
+    await mount('&local=a', { dirty: true });
+    await act(async () => { addHeld(); });
+    const purge = vi.fn((done: () => void) => done());
+    act(() => panels.close('copy', purge));
+    expect(leave).toBeNull();
+    expect(purge).toHaveBeenCalledTimes(1);
+    expect(slots()).toEqual(['trend', 'orig']);
+  });
+
+  it.each<[string, () => Promise<void>]>([
+    ['another panel was added', () => act(async () => { addHeld(); })],
+    ['another panel was added and closed again', async () => {
+      await act(async () => { addHeld(); });
+      await act(async () => panels.close('copy'));
+    }],
+    ['the Scope changed there and back', async () => {
+      await act(async () => platform.setGlobal({ scopeId: 'MEM2' }));
+      await act(async () => platform.setGlobal({ scopeId: 'MEM' }));
+    }],
+  ])('ignores the late answer of a write asked for before %s', async (_, between) => {
+    await mount('&local=a', { dirty: true });
+    const purge = vi.fn();
+    await act(async () => panels.close('orig', purge));
+    const late = leave!;
+    await between();
+    await act(async () => late.confirm());
+    expect(purge).not.toHaveBeenCalled();
+    expect(param('ovr')).toBeNull();
+    expect(slots()).toContain('orig');
+  });
+
+  it('a hold and the confirmation of an earlier close in one turn: only the hold happens', async () => {
+    await mount('&local=a', { dirty: true });
+    const purge = vi.fn((done: () => void) => done());
+    await act(async () => panels.close('orig', purge));
+    const late = leave!;
+    await act(async () => { addHeld(); late.confirm(); });
+    expect(purge).not.toHaveBeenCalled();
+    expect(param('ovr')).toBeNull();
+    expect(slots()).toEqual(['trend', 'orig', 'copy*']);
+  });
+
+  it('ignores a late answer when the gesture would now write something else', async () => {
+    const render = await mount('&local=a', { dirty: true, status: 'pending' });
+    await act(async () => panels.close('trend'));
+    // The linked trend can draw now, so closing the trend must also keep its item.
+    await render({ status: 'ready' });
+    await act(async () => leave!.confirm());
+    expect(param('local')).toBe('a');
+    expect(slots()).toEqual(['trend', 'orig']);
+  });
+});
+
+describe('callbacks kept from an earlier render', () => {
+  it('takes only the first of two gestures from one render, but every selection', async () => {
+    await mount('&local=a');
+    const { close, pick } = panels;
+    await act(async () => { addHeld(); close('orig'); });
+    expect(slots()).toEqual(['trend', 'orig', 'copy*']);
+    await act(async () => close('orig'));
+    expect(slots()).toEqual(['trend', 'orig', 'copy*']);
+    await act(async () => pick('orig', 'stale', true));
+    expect(param('ovr')).toBeNull();
+    const now = panels.pick;
+    await act(async () => { now('orig', 'b', true); now('orig', 'c', true); });
+    expect(param('ovr')).toBe('c');
+  });
+
+  it('does nothing after the address moved, even when it came back', async () => {
+    await mount('&local=a');
+    const { pick } = panels;
+    await act(async () => platform.setPage({ ovr: 'b' }));
+    await act(async () => platform.setPage({ ovr: null }));
+    await act(async () => pick('orig', 'stale', true));
+    expect(param('ovr')).toBeNull();
+  });
+
+  it('does not add once the panel cannot draw, after another owner, or after unmount', async () => {
+    const render = await mount('&local=a');
+    const kept = panels.workspace.addition!;
+    const add = () => kept.onAdd({ source: 'src/view', inputs: { time: RANGE }, mode: 'hold' });
+    await render({ status: 'pending' });
+    expect(panels.workspace.addition).toBeUndefined();
+    await act(async () => { expect(add()).toBeUndefined(); });
+    await render({ status: 'ready' });
+    await act(async () => platform.setGlobal({ scopeId: 'MEM2' }));
+    await act(async () => { expect(add()).toBeUndefined(); });
+    expect(slots()).toEqual(['trend', 'orig']);
+    const { pick } = panels;
+    act(() => root.render(null));
+    act(() => pick('orig', 'gone', true));
+    expect(param('ovr')).toBeNull();
+  });
+});
+
+describe('focus', () => {
+  it('returns once the panel is gone, and a selection that focus makes is not followed', async () => {
+    await mount('&local=a');
+    await act(async () => { addHeld(); });
+    focusReturn.mockImplementation(() => {
+      expect(slots()).toEqual(['trend', 'copy*']);
+      panels.pick('orig', 'focused', true);
+    });
+    await act(async () => panels.close('orig'));
+    expect(focusReturn).toHaveBeenCalledTimes(1);
+    expect(param('ovr')).toBeNull();
+    await act(async () => panels.pick('orig', 'b', true));
+    expect(param('ovr')).toBe('b');
+  });
+
+  it('stays with the workspace when the second panel of a pair closes', async () => {
+    await mount('&local=a');
+    await act(async () => { addHeld(); });
+    await act(async () => panels.close('copy'));
+    expect(focusReturn).not.toHaveBeenCalled();
+  });
+});
+
+describe('owner', () => {
+  it('starts from the address again for another Scope', async () => {
+    await mount('&local=a');
+    await act(async () => { addHeld(); });
+    await act(async () => panels.close('orig'));
+    expect(slots()).toEqual(['trend', 'copy*']);
+    await act(async () => platform.setGlobal({ scopeId: 'MEM2' }));
+    expect(slots()).toEqual(['trend', 'orig']);
+    expect(await savedPanels()).toBeNull();
+  });
+});
+
+describe('the workspace props', () => {
+  it('offers the titled panel and returns the slot an add opened', async () => {
+    await mount('&local=a');
+    const { addition } = panels.workspace;
+    expect(addition!.items).toEqual([{ id: 'orig', title: { ko: '원본', en: 'Original' }, again: 'hold', slots: ['orig', 'copy'] }]);
+    expect(addition!.toolbarDraft!(addition!.items[0]!)).toEqual({ source: 'src/view', inputs: { time: RANGE } });
+    await act(async () => { expect(addHeld()).toBe('copy'); });
+    await act(async () => panels.close('orig'));
+    expect(panels.workspace.addition!.items[0]!.again).toBe('follow');
+    await act(async () => { expect(panels.workspace.addition!.onAdd({ source: 'src/view', inputs: { time: RANGE } })).toBe('orig'); });
+    expect(slots()).toEqual(['trend', 'orig', 'copy*']);
+  });
+
+  it('offers nothing when there is nothing to hold', async () => {
+    await mount('&local=a', { hold: { time: null } });
+    expect(panels.workspace.addition).toBeUndefined();
+  });
+
+  it('keeps one reveal request across renders, and brings a linked panel forward only once it can draw', async () => {
+    const render = await mount('', { status: 'pending' });
+    await act(async () => panels.openItem('trend', 'a'));
+    const first = panels.workspace.reveal;
+    expect(first).toMatchObject({ panelId: 'trend', restoreHidden: true });
+    await render();
+    expect(panels.workspace.reveal).toBe(first);
+    await render({ status: 'ready' });
+    expect(panels.workspace.reveal).toMatchObject({ panelId: 'orig', seq: first!.seq + 1 });
+    await render({ status: 'pending' });
+    expect(panels.workspace.reveal).toMatchObject({ panelId: 'orig', seq: first!.seq + 1 });
+  });
+
+  it('an item confirmed after its linked panel was ready and then denied does not bring that panel forward when it is ready again', async () => {
+    const render = await mount('&local=a', { status: 'pending', dirty: true });
+    const before = panels.workspace.reveal;
+    await act(async () => panels.openItem('trend', 'b'));
+    await render({ status: 'ready' });
+    expect(panels.workspace.reveal).toBe(before);
+    await render({ status: 'denied' });
+    await act(async () => leave!.confirm());
+    expect(panels.item('trend')).toBe('b');
+    const shown = panels.workspace.reveal;
+    expect(shown).toMatchObject({ panelId: 'trend' });
+    await render({ status: 'ready' });
+    expect(panels.workspace.reveal).toBe(shown);
+  });
+
+  it('brings both panels of a new pair forward, one after the other', async () => {
+    await mount('', { rules: PINNED, hold: { day: DAYS } });
+    await act(async () => panels.add('table'));
+    const seq = panels.workspace.reveal!.seq;
+    await act(async () => { panels.add('table', { day: DAYS }); });
+    expect(slots()).toEqual(['table', 'saved-instance-table-held*']);
+    // Two requests: the new panel, then the one it was added beside.
+    expect(panels.workspace.reveal).toMatchObject({ panelId: 'table', seq: seq + 2 });
+  });
+});
+
+describe('saved views', () => {
+  const held: MenuViewPanels = { version: 1, instances: [
+    { ...plain('pub'), outputs: [{ key: 'time', dimension: 'wall-clock', shape: 'range' }] },
+    { ...plain('copy', 'src/view'), inputs: [{ key: 'time', mode: 'hold', from: 'pub.time', value: RANGE }] },
+  ] };
+
+  const UNREADABLE = '저장된 패널 구성을 읽을 수 없어 기본 패널로 열었습니다.';
+  const brokenView = () => ({ ...viewOf(null, { id: 'broken', page: [['local', 'a']] }), panelsUnreadable: true }) as ReturnType<typeof viewOf>;
+
+  it('opens a graph and saves it back; an unreadable one opens the address panels and says so', async () => {
+    const store = createFakeSavedViewStore([viewOf(held, { page: [['local', 'a']] }), brokenView()]);
+    await mount('', {}, store);
+    await open('view');
+    expect(slots()).toEqual(['trend', 'copy*']);
+    expect(await savedPanels()).toEqual(held);
+    await open('broken');
+    expect(slots()).toEqual(['trend', 'orig']);
+    expect(panels.notice?.ko).toBe(UNREADABLE);
+  });
+
+  it('keeps the unreadable notice through an edit and a refused save, until the replacement is saved', async () => {
+    const store = createFakeSavedViewStore([brokenView()]);
+    await mount('', {}, store);
+    await open('broken');
+    await act(async () => { addHeld(); });
+    expect(panels.notice?.ko).toBe(UNREADABLE);
+    vi.spyOn(store, 'update').mockResolvedValueOnce({ ok: false, reason: 'unavailable' });
+    await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: false }); });
+    expect(panels.notice?.ko).toBe(UNREADABLE);
+    await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
+    expect(panels.notice).toBeNull();
+    expect(slots()).toEqual(['trend', 'orig', 'copy*']);
+  });
+
+  it.each<[string, () => Promise<unknown>]>([
+    ['another view', () => open('view')],
+    ['a new view saved from it', () => savedPanels()],
+  ])('ends the unreadable notice of changed panels with %s', async (_, leaveView) => {
+    await mount('', {}, createFakeSavedViewStore([brokenView(), viewOf(held, { page: [['local', 'a']] })]));
+    await open('broken');
+    await act(async () => { addHeld(); });
+    await leaveView();
+    expect(panels.notice).toBeNull();
+  });
+
+  it('says it again after a Scope change: the same view stays selected and its panels are still unread', async () => {
+    await mount('', {}, createFakeSavedViewStore([brokenView()]));
+    await open('broken');
+    await act(async () => platform.setGlobal({ scopeId: 'MEM2' }));
+    expect(platform.global.scopeId).toBe('MEM2');
+    expect(views.selected?.view.id).toBe('broken');
+    expect(panels.notice?.ko).toBe(UNREADABLE);
+  });
+
+  it('an Open with no graph and the same address ends the wait of an earlier save: that save does not take the selection', async () => {
+    const store = createFakeSavedViewStore([viewOf(null, { page: [['local', 'a']] })]);
+    await mount('&local=a', {}, store);
+    const save = store.save.bind(store);
+    let answer!: () => void;
+    vi.spyOn(store, 'save').mockImplementationOnce(async draft => {
+      const result = await save(draft);
+      await new Promise<void>(resolve => { answer = resolve; });
+      return result;
+    });
+    let pending!: Promise<unknown>;
+    await act(async () => { pending = views.saveAs({ name: 'Before the Open', kind: 'menu-view' }); });
+    const address = window.location.href;
+    await open('view');
+    expect(window.location.href).toBe(address);
+    await act(async () => { answer(); expect(await pending).toMatchObject({ ok: true }); });
+    expect(views.selected?.view.id).toBe('view');
+  });
+
+  it('an edit while a save is in flight keeps the save: the view is bound', async () => {
+    const store = createFakeSavedViewStore();
+    await mount('&local=a', {}, store);
+    const save = store.save.bind(store);
+    let answer!: () => void;
+    vi.spyOn(store, 'save').mockImplementationOnce(async draft => {
+      const result = await save(draft);
+      await new Promise<void>(resolve => { answer = resolve; });
+      return result;
+    });
+    let pending!: Promise<unknown>;
+    await act(async () => { pending = views.saveAs({ name: 'In flight', kind: 'menu-view' }); });
+    await act(async () => { addHeld(); });
+    await act(async () => { answer(); await pending; });
+    expect(views.selected?.view.name).toBe('In flight');
+    expect(slots()).toEqual(['trend', 'orig', 'copy*']);
+  });
+
+  it('an Open that brings other conditions is not a query change; the next change of conditions is', async () => {
+    const graph: MenuViewPanels = { version: 1, instances: [plain('bars'), plain('table')] };
+    await mount('', { rules: PINNED }, createFakeSavedViewStore([viewOf(graph, { to: '2026-11-05T00:00:00' })]));
+    // The panels are on screen before their address is, as when the router renders the move later.
+    const push = window.history.pushState.bind(window.history);
+    const between: string[][] = [];
+    vi.spyOn(window.history, 'pushState').mockImplementation((...move) => {
+      flushSync(() => {});
+      between.push(slots());
+      push(...move);
+    });
+    await open('view');
+    expect(between).toEqual([['bars', 'table']]);
+    expect(param('to')).toBe('2026-11-05T00:00:00');
+    expect(panels.open.map(({ panel }) => panel)).toContain('bars');
+    await act(async () => platform.setGlobal({ to: '2026-11-06T00:00:00' }));
+    expect(slots()).toEqual([]);
+  });
+
+  it('an Open with the same conditions leaves the next change of conditions to count as one', async () => {
+    const graph: MenuViewPanels = { version: 1, instances: [plain('bars'), plain('table')] };
+    await mount('', { rules: PINNED }, createFakeSavedViewStore([viewOf(graph)]));
+    await open('view');
+    expect(panels.open.map(({ panel }) => panel)).toContain('bars');
+    await act(async () => platform.setGlobal({ to: '2026-11-06T00:00:00' }));
+    expect(slots()).toEqual([]);
+  });
+
+  it('blocks saving with the limit reason while an address panel takes the graph over the limit, and closes nothing for it', async () => {
+    const graph: MenuViewPanels = { version: 1, instances: Array.from({ length: PANEL_INSTANCES_MAX - 3 }, (_, index) => plain(`other-${index}`)) };
+    await mount('', { rules: PINNED, hold: { day: DAYS } }, createFakeSavedViewStore([viewOf(graph)]));
+    await open('view');
+    await act(async () => panels.add('table'));
+    await act(async () => panels.add('table', { day: DAYS }));
+    const full = panels.open.length;
+    expect(views.saveBlocked).toEqual([]);
+    // The table follows the bars now that they are open, so a save has to list them too.
+    await act(async () => platform.setPage({ pins: ['bars'] }));
+    expect(panels.open).toHaveLength(full + 1);
+    expect(views.saveBlocked).toEqual([{ ko: '저장 한도 24개. 패널 ⋯에서 삭제하세요.', en: 'Limit: 24 saved panels. Choose Delete from a panel’s ⋯ menu.' }]);
+    await act(async () => { expect(await views.saveAs({ name: 'over', kind: 'menu-view' })).toMatchObject({ ok: false, code: 'blocked' }); });
+    await act(async () => platform.setPage({ pins: null }));
+    expect(views.saveBlocked).toEqual([]);
+  });
+
+  it('says why a gesture over the limit did nothing', async () => {
+    const graph: MenuViewPanels = { version: 1, instances: Array.from({ length: PANEL_INSTANCES_MAX }, (_, index) => plain(`other-${index}`)) };
+    await mount('', { rules: PINNED }, createFakeSavedViewStore([viewOf(graph)]));
+    await open('view');
+    await act(async () => panels.add('bars'));
+    expect(panels.open).toHaveLength(PANEL_INSTANCES_MAX);
+    expect(toasts.map(({ text }) => text)).toEqual(['저장 한도 24개. 패널 ⋯에서 삭제하세요.']);
+  });
+
+  it('says why an edit past the input limit did nothing', async () => {
+    const stored: PanelInstance = plain('table');
+    await mount('', { rules: PINNED }, createFakeSavedViewStore([viewOf({ version: 1, instances: [stored] })]));
+    await open('view');
+    const inputs = Array.from({ length: PANEL_INSTANCE_INPUTS_MAX + 1 }, (_, index) => ({ key: `k${index}`, mode: 'hold' as const, from: 'held-source.day', value: DAYS }));
+    await act(async () => panels.edit({ ...stored, inputs }, { connections: true }));
+    expect(panels.open[0]!.instance.inputs).toEqual([]);
+    expect(toasts.map(({ text }) => text)).toEqual(['패널 입력은 최대 16개까지 저장할 수 있습니다.']);
+  });
+});

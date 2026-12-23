@@ -1272,4 +1272,7 @@ export const COMPONENTS_MESSAGES = {
   svGroupCreated: { ko: '그룹 "{name}"을 만들었습니다. 취소해도 그룹은 남습니다. 공유는 "공유 대상 저장"을 눌러야 적용됩니다.', en: 'Group "{name}" created. It remains if you cancel. Sharing applies only after Save share targets.' },
   svSharePeopleSelected: { ko: '사람 {count}명 선택', en: '{count} people selected' },
   svShareGroupsSelected: { ko: '그룹 {count}개 선택', en: '{count} groups selected' },
+  workspacePanelsFull: { ko: '저장 한도 {max}개. 패널 ⋯에서 삭제하세요.', en: 'Limit: {max} saved panels. Choose Delete from a panel’s ⋯ menu.' },
+  workspacePanelInputsFull: { ko: '패널 입력은 최대 {max}개까지 저장할 수 있습니다.', en: 'You can save up to {max} inputs per panel.' },
+  workspacePanelsUnreadable: { ko: '저장된 패널 구성을 읽을 수 없어 기본 패널로 열었습니다.', en: 'The saved panel configuration could not be read, so the default panels were opened.' },
 } satisfies Record<string, Text>;

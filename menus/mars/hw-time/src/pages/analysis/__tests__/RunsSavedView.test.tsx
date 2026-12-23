@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { usePlatform } from '@ap/kernel';
 import { createFakeSavedViewStore, memoryStorage, testSavedView, useSavedViews } from '@ap/kernel/testing';
+import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { renderOverview, settle } from '../test-support';
+import { openPanelPicker, renderOverview, settle } from '../test-support';
 
 const step = '&moduleType=PM&drillMotion=Chuck&drillModule=PM1';
 const view = (id: string) => testSavedView({
@@ -77,4 +79,113 @@ it('keeps the Runs choice through a step up and back', async () => {
   fireEvent.click(within(screen.getByRole('tree')).getByText('PM1', { exact: true }));
   await settle();
   expect(runs()).not.toBeNull();
+});
+
+// What the raw table shows, by the tables that are open (#4493 P12). Deleting the table that shows Runs is left out: it is fault X2.
+function Conditions() {
+  const { setGlobal } = usePlatform();
+  const { select, saveAs } = useSavedViews();
+  const [copy, setCopy] = useState<string>();
+  return <>
+    <button onClick={() => setGlobal({ from: '2026-09-20T09:00:00' })}>Change period</button>
+    <button onClick={() => setGlobal({ scopeId: 'FDRY', roomNames: ['PHOTO'] })}>Change Scope</button>
+    <button onClick={() => void saveAs({ name: 'Copy', kind: 'menu-view' }).then(result => { if (result.ok) setCopy(result.value.view.id); })}>Save copy</button>
+    <button disabled={!copy} onClick={() => copy && void select(copy)}>Open copy</button>
+  </>;
+}
+async function press(name: string) {
+  fireEvent.click(screen.getByRole('button', { name }));
+  await settle();
+}
+async function addTable({ pin }: { pin: boolean }) {
+  const picker = within(await openPanelPicker());
+  if (!pin) fireEvent.click(picker.getByRole('checkbox', { name: '추가하면 고정' }));
+  fireEvent.click(picker.getByRole('option', { name: '원본 표' }));
+  await settle();
+}
+const setUp = {
+  none: async () => {},
+  following: () => addTable({ pin: false }),
+  pinned: () => addTable({ pin: true }),
+  held: () => press('hold table'),
+  both: async () => { await addTable({ pin: false }); await press('hold table'); },
+};
+async function openTables(tables: keyof typeof setUp) {
+  await renderOverview(step, undefined, { savedViews: createFakeSavedViewStore([view('A'), view('B')]), children: <><Views /><Conditions /></> });
+  await waitFor(() => expect(current()).toContain('ready'));
+  await open('A');
+  await setUp[tables]();
+}
+const showRuns = () => press('회차 원본 보기');
+const showOwnRows = () => press('설비별 집계 보기');
+/** Drills from the root to the Module step through the hierarchy. */
+async function drillToModule() {
+  for (const name of ['PM', 'Chuck', 'PM1']) {
+    fireEvent.click(within(screen.getByRole('tree')).getAllByText(name, { exact: true })[0]!);
+    await settle();
+  }
+}
+/** Every raw table on screen with what it shows. */
+const tables = () => Object.fromEntries(screen.queryAllByRole('region', { name: /^panel (table|run-source|saved-instance-table.*)$/ }).map(panel =>
+  [panel.getAttribute('aria-label')!.slice('panel '.length), within(panel).queryByRole('region', { name: '회차 원본' }) ? 'runs' : 'own rows']));
+const front = () => screen.getByRole('tab', { selected: true }).textContent;
+const heldSlot = 'saved-instance-table-held';
+
+it.each([
+  { open: 'following', runs: { table: 'runs' }, own: { table: 'own rows' }, fronts: ['table', 'table'] },
+  { open: 'both', runs: { table: 'runs', [heldSlot]: 'own rows' }, own: { table: 'own rows', [heldSlot]: 'own rows' }, fronts: ['table', 'table'] },
+  { open: 'held', runs: { 'run-source': 'runs', table: 'own rows' }, own: { table: 'own rows' }, fronts: ['run-source', 'table'] },
+  { open: 'none', runs: { 'run-source': 'runs' }, own: { 'run-source': 'own rows' }, fronts: ['run-source', 'run-source'] },
+] as const)('shows Runs and goes back to own rows with these tables open: $open', async ({ open: arrangement, runs: withRuns, own, fronts }) => {
+  await openTables(arrangement);
+  await showRuns();
+  expect([tables(), front()]).toEqual([withRuns, fronts[0]]);
+  await showOwnRows();
+  expect([tables(), front()]).toEqual([own, fronts[1]]);
+});
+
+it('ends the Runs choice when its temporary table is deleted, so a table opened later shows its own rows', async () => {
+  await openTables('none');
+  await showRuns();
+  await press('remove run-source');
+  expect(tables()).toEqual({});
+  await addTable({ pin: false });
+  expect(tables()).toEqual({ table: 'own rows' });
+});
+
+it.each([
+  { open: 'pinned', up: { table: 'own rows' }, down: { table: 'runs' } },
+  // The drill closes an unpinned table; the choice stays and shows in the temporary one.
+  { open: 'following', up: {}, down: { 'run-source': 'runs' } },
+  { open: 'held', up: { table: 'own rows' }, down: { 'run-source': 'runs', table: 'own rows' } },
+] as const)('keeps the Runs choice through a step up and back with these tables open: $open', async ({ open: arrangement, up, down }) => {
+  await openTables(arrangement);
+  await showRuns();
+  await press('Motion: Chuck');
+  expect(tables()).toEqual(up);
+  fireEvent.click(within(screen.getByRole('tree')).getByText('PM1', { exact: true }));
+  await settle();
+  expect(tables()).toEqual(down);
+});
+
+it.each(['Change period', 'Change Scope'])('%s ends the Runs choice', async change => {
+  await openTables('pinned');
+  await showRuns();
+  expect(tables()).toEqual({ table: 'runs' });
+  await press(change);
+  await drillToModule();
+  expect((screen.getByRole('button', { name: '회차 원본 보기' }) as HTMLButtonElement).disabled).toBe(false);
+  expect(tables()).toEqual({ table: 'own rows' });
+});
+
+it('does not save the Runs choice: the saved view opens its table with own rows', async () => {
+  await openTables('following');
+  await showRuns();
+  await press('Save copy');
+  expect(tables()).toEqual({ table: 'runs' });
+  await open('B');
+  expect(tables()).toEqual({});
+  await press('Open copy');
+  await waitFor(() => expect(current()).not.toBe('ready:B'));
+  expect(tables()).toEqual({ table: 'own rows' });
 });
