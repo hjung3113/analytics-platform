@@ -130,6 +130,8 @@
         "$TURBO_ROOT$/tooling/test-support/storedPercent.ts",
         "$TURBO_ROOT$/tooling/test-support/vitest-projects.mjs",
         "$TURBO_ROOT$/tooling/test-support/node-project-setup.mjs",
+        "$TURBO_ROOT$/tooling/test-support/vm-project-setup.mjs",
+        "$TURBO_ROOT$/tooling/test-support/vm-process-guard.mjs",
         "$TURBO_ROOT$/tooling/test-support/browser-globals.mjs"
       ]
     },

@@ -7,7 +7,7 @@ import type { DockEngineProps } from '../DockEngine';
 import { group } from './harness';
 
 // A rejected DockEngine chunk import must not escape Suspense and unmount the app. DockLayout catches it layout-locally, shows the danger
-// StateMessage and retries by recreating the lazy import (same contract as EChart.chunk-error.test.tsx). Mocks the '../DockEngine' chunk import.
+// StateMessage and retries by recreating the lazy import (same contract as EChart.chunk-error.isolated.test.tsx). Mocks the '../DockEngine' chunk import.
 const implState = vi.hoisted(() => ({
   mode: 'reject' as 'reject' | 'resolve',
   instances: 0,

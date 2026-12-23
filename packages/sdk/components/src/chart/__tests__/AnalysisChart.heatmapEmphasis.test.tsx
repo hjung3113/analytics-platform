@@ -208,24 +208,28 @@ describe('heatmap cells keep resting fill colour and size in hover, highlight an
       expect(data().getItemGraphicEl(0)).toBeDefined();
       expect(data().getItemGraphicEl(index)).toBeUndefined();
     }
-    const assertHitGeometry = async () => {
+    const assertHitGeometry = () => {
       const mark = () => data().getItemGraphicEl(index)?.childAt(0);
-      await waitFor(() => {
+      // Progressive drawing takes as many frames as the machine needs, so step frames instead of waiting on the clock.
+      // Each frame draws at least one cell.
+      let frame = 0;
+      do {
         act(() => {
           chart.getZr().animation.update();
           chart.getZr().flush();
         });
-        expect(mark()).toBeDefined();
-      });
+        frame += 1;
+      } while (!mark() && frame < columns * rows);
+      expect(mark()).toBeDefined();
       const [cx, cy] = chart.convertToPixel('grid', [index % columns, Math.floor(index / columns)]);
       const cell = mark()!;
       expect(cell.contain!(cx!, cy!)).toBe(true);
       const edgeInset = 0.05;
       expect(cell.contain!(cx! - cell.scaleX! + edgeInset, cy! - cell.scaleY! + edgeInset)).toBe(false);
     };
-    await assertHitGeometry();
+    assertHitGeometry();
     act(() => chart.resize({ width: CHART_WIDTH + 100, height: CHART_HEIGHT + 60 }));
-    await assertHitGeometry();
+    assertHitGeometry();
   });
 
   it.each<{
