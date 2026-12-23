@@ -108,6 +108,8 @@ export type PanelAddItem = {
    * placed when one of them is in view; when none is in view but one is collapsed or floating, it is not offered. Default `[id]`.
    */
   slots?: readonly string[];
+  /** «새 패널» only: the page keys whose value this panel can hold. For another key the row offers no «붙잡기». Default: every key. */
+  holds?: readonly string[];
 };
 
 export function hasCategorizedPanels(items: readonly PanelAddItem[]): boolean {

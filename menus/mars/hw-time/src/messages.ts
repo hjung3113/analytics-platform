@@ -1,5 +1,5 @@
 import type { Text } from '@ap/kernel';
-import { HW_TIME_LABELS, HW_TIME_CHART_LABELS, HW_TIME_NEW_PANEL_LABELS, HW_TIME_OVERVIEW_LABELS, HW_TIME_STEPPED_LABELS } from './manifestLabels';
+import { HW_TIME_ANSWER_LABELS, HW_TIME_LABELS, HW_TIME_CHART_LABELS, HW_TIME_NEW_PANEL_LABELS, HW_TIME_OVERVIEW_LABELS, HW_TIME_STEPPED_LABELS } from './manifestLabels';
 
 export const HW_TIME_MESSAGES = {
   ...HW_TIME_LABELS,
@@ -270,9 +270,7 @@ export const HW_TIME_CHART_MESSAGES = {
 } as const;
 
 export const HW_TIME_RANGE_MESSAGES = {
-  breakdown: { ko: '설비별 평균', en: 'Mean by equipment' },
-  linkedDistribution: { ko: '구간 분포', en: 'Range distribution' },
-  equipmentList: { ko: '설비 목록', en: 'Equipment list' },
+  ...HW_TIME_ANSWER_LABELS,
   entirePeriod: { ko: '전체 기간', en: 'Full period' },
   rangeClear: { ko: '구간 지우기', en: 'Clear range' },
   nextAnalysis: { ko: '다음 분석', en: 'Next analysis' },

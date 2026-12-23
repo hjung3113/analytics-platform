@@ -7,6 +7,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { HwTimeRuns } from '../../../endpoints';
 import { answer, openPanelPicker, renderOverview, settle } from '../test-support';
 
+await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).mockEchartsCanvas(); });
+
 const step = '&moduleType=PM&drillMotion=Chuck&drillModule=PM1';
 const view = (id: string) => testSavedView({
   id, name: id, kind: 'menu-view', menuId: 'hw-time', menuSchemaVersion: 1, savedScopeId: 'MEM',
@@ -217,25 +219,32 @@ it('says «이미 있음» on the «원본 표» row beside a held table and ope
   expect(new URLSearchParams(location.search).getAll('pins')).toEqual([]);
 });
 
-it('starts a new date range store when another saved view is opened', async () => {
-  const frames = vi.spyOn(await import('@ap/components'), 'AnalysisChartFrame');
+it('treats a dragged range as a Brush range: no view stores it, and opening one with the same conditions keeps it', async () => {
+  let views: ReturnType<typeof useSavedViews> | undefined;
+  function Probe() { views = useSavedViews(); return null; }
   await renderOverview(step, request => {
     const response = answer(request);
     if (request.endpoint !== 'hwTime.runs') return response;
     const data = response.data as HwTimeRuns;
     return { ...response, data: { ...data, daily: [...data.daily, ...data.daily.map(row => ({ ...row, at: '2026-09-20T00:00:00' }))] } };
-  }, { savedViews: createFakeSavedViewStore([view('A'), view('B')]), children: <Views /> });
+  }, { savedViews: createFakeSavedViewStore([view('A'), view('B')]), children: <><Views /><Probe /></>, realChart: 'hw-overview-runs-trend' });
   await waitFor(() => expect(current()).toContain('ready'));
   await open('A');
-  const summary = () => screen.getByRole('region', { name: '분석 선택 요약' }).textContent;
-  const whole = summary();
-  act(() => frames.mock.calls.filter(([props]) => props.chartId === 'hw-overview-runs-trend')
-    .at(-1)?.[0].directRange?.onChange({ from: '09-19', to: '09-19' }));
+  const range = () => new URLSearchParams(location.search).get('trendRange');
+  const handle = await screen.findByRole('slider', { name: '구간 끝' });
+  fireEvent.keyDown(handle, { key: 'ArrowLeft' });
+  fireEvent.keyUp(handle, { key: 'ArrowLeft' });
   await settle();
-  const ranged = summary();
-  expect(ranged).not.toBe(whole);
+  expect(range()).toBe('09-19/09-19');
+  fireEvent.click(screen.getByRole('button', { name: 'Save as' }));
+  await waitFor(() => expect(current()).not.toBe('ready:A'));
+  await settle();
+  const copy = views?.selected?.view;
+  expect(copy?.name).toBe('Copy');
+  expect(JSON.stringify(copy)).not.toMatch(/trendRange|09-19\/09-19/);
   await open('B');
-  expect(summary()).toBe(whole);
+  expect(range()).toBe('09-19/09-19');
+  expect(screen.getByRole('region', { name: '분석 선택 요약' }).textContent).toContain('2026-09-19 ·');
 });
 
 it.each(['remove table', 'Motion: Chuck'])('opens no table after going back to own rows, then «%s»', async gesture => {

@@ -193,6 +193,21 @@ describe('declared panels', () => {
     expect((await saved())?.instances.map(({ id }) => id)).toEqual(['regionShare']);
   });
 
+  it('`explain.except` draws a declared panel without the explanation and leaves the others theirs', async () => {
+    await mount(<DeclaredWorkspace {...declaredWorkspace({ ...abilities, explain: { except: ['days'] } })} />);
+    const explained = async (title: string) => {
+      await show(title);
+      await press(`${title} 동작`);
+      await screen.findByRole('menu');
+      const found = screen.queryByRole('menuitem', { name: '이 패널 만든 방법' }) !== null;
+      await userEvent.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+      return found;
+    };
+    expect(await explained('날짜별 주문')).toBe(false);
+    expect(await explained('매장별 주문')).toBe(true);
+  });
+
   it('«추가하면 고정» pins in the same history entry, and is there only when the menu declares pins', async () => {
     await mount();
     await press('패널 추가');

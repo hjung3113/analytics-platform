@@ -9,6 +9,8 @@ import { createMotionRangeSelection, useMotionRangeSelection, useTrendRangeDates
 import { answer, chartRenders, renderOverview, requests, settle } from '../test-support';
 import { drawn } from '../../../shared/test-support';
 
+await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).mockEchartsCanvas(); });
+
 const step = '&moduleType=PM&drillMotion=Chuck&drillModule=PM1';
 const start = '2026-09-19';
 const end = '2026-09-20';
@@ -68,6 +70,10 @@ afterEach(() => {
 
 const line = () => within(screen.getByRole('region', { name: '분석 선택 요약' }));
 const open = () => fireEvent.click(screen.getByRole('button', { name: '회차 원본 보기' }));
+const trendChart = { realChart: 'hw-overview-runs-trend' };
+/** Moves the range start with the key held, so the range is only shown. `release` settles it. */
+const holdStart = async (key: 'ArrowRight' | 'ArrowLeft') => fireEvent.keyDown(await screen.findByRole('slider', { name: '구간 시작' }), { key });
+const release = (key: 'ArrowRight' | 'ArrowLeft' = 'ArrowRight') => fireEvent.keyUp(screen.getByRole('slider', { name: '구간 시작' }), { key });
 const runRequests = () => requests.filter(request => request.endpoint === 'hwTime.runRows');
 const table = () => within(screen.getByRole('region', { name: '회차 원본' }));
 const distribution = () => within(screen.getByRole('region', { name: 'panel motion-distribution' }));
@@ -186,25 +192,22 @@ it('retains a compatible range and equipment across drill steps and explains a d
   expect(new URLSearchParams(location.search).has('trendRange')).toBe(false);
 });
 
-it('requests only the final range when a live drag settles', async () => {
-  const components = await import('@ap/components');
-  const frames = vi.spyOn(components, 'AnalysisChartFrame');
-  await renderOverview(step, respond);
+it('requests only the final range when a live move settles, and writes nothing to the address before', async () => {
+  await renderOverview(step, respond, trendChart);
   open();
   await table().findAllByText(first);
-  const update = (from: string, to: string) => frames.mock.calls.filter(([props]) => props.chartId === 'hw-overview-runs-trend')
-    .at(-1)?.[0].directRange?.onChange({ from, to });
-  const pointer = (target: Element | Window, type: string) => fireEvent(target, Object.assign(new MouseEvent(type, {
-    bubbles: true, button: 0,
-  }), { pointerId: 1 }));
-  pointer(screen.getByTestId('hw-overview-runs-trend'), 'pointerdown');
-  act(() => update('09-19', '09-19'));
-  await settle();
-  act(() => update('09-20', '09-20'));
-  await settle();
+  const before = location.href;
+  for (const key of ['ArrowRight', 'ArrowLeft', 'ArrowRight'] as const) {
+    await holdStart(key);
+    await settle();
+  }
+  expect(line().getByText(/61회차/)).toBeTruthy();
+  expect(histogram().reduce((sum, bin) => sum + bin.count, 0)).toBe(61);
   expect(runRequests()).toHaveLength(1);
   expect(table().queryByText(first)).toBeNull();
-  pointer(window, 'pointerup');
+  expect(location.href).toBe(before);
+  release();
+  expect(new URLSearchParams(location.search).get('trendRange')).toBe('09-20/09-20');
   await waitFor(() => expect(runRequests()).toHaveLength(2));
   expect(runRequests()[1]?.params).toMatchObject({ fromDate: end, toDate: end });
 });
@@ -214,24 +217,16 @@ it.each([
   ['a first range', '', 0],
   ['a range replacing an undrawable one', '&trendRange=09-01/09-02', 1],
 ] as const)('keeps every line above the trend in place while dragging %s', async (_, selection, dropped) => {
-  const components = await import('@ap/components');
-  const frames = vi.spyOn(components, 'AnalysisChartFrame');
-  await renderOverview(step + selection, respond);
-  const update = (date: string) => act(() => frames.mock.calls.filter(([props]) => props.chartId === 'hw-overview-runs-trend')
-    .at(-1)?.[0].directRange?.onChange({ from: date, to: date }));
-  const pointer = (target: Element | Window, type: string) => fireEvent(target, Object.assign(new MouseEvent(type, {
-    bubbles: true, button: 0,
-  }), { pointerId: 1 }));
+  await renderOverview(step + selection, respond, trendChart);
   const lines = () => [...screen.queryAllByText(/^선택 미적용/), ...line().queryAllByRole('status')].map(node => node.textContent);
   const before = lines();
   expect(line().queryAllByRole('status')).toHaveLength(dropped);
-  pointer(screen.getByTestId('hw-overview-runs-trend'), 'pointerdown');
-  for (const date of ['09-19', '09-20']) {
-    update(date);
+  for (const key of ['ArrowRight', 'ArrowLeft', 'ArrowRight'] as const) {
+    await holdStart(key);
     await settle();
     expect(lines()).toEqual(before);
   }
-  pointer(window, 'pointerup');
+  release();
   await settle();
   expect(line().queryAllByRole('status')).toHaveLength(0);
   expect(screen.queryAllByText(/^선택 미적용/)).not.toHaveLength(0);
@@ -245,11 +240,10 @@ const pathUp = () => fireEvent.click(screen.getByRole('button', { name: 'Motion:
 const chooseModule = (id: string) => fireEvent.click(within(screen.getByRole('tree')).getByText(id, { exact: true }));
 
 it.each(['saved', 'direct'] as const)('writes the complete %s range in the breadcrumb history push', async source => {
-  const frames = vi.spyOn(await import('@ap/components'), 'AnalysisChartFrame');
-  await renderOverview(step + (source === 'saved' ? savedRange : ''), respond);
+  await renderOverview(step + (source === 'saved' ? savedRange : ''), respond, trendChart);
   if (source === 'direct') {
-    act(() => frames.mock.calls.filter(([props]) => props.chartId === 'hw-overview-runs-trend')
-      .at(-1)?.[0].directRange?.onChange({ from: '09-20', to: '09-20' }));
+    await holdStart('ArrowRight');
+    release();
     expect(line().getByText(/61회차/)).toBeTruthy();
   }
   const before = historyPairs();
@@ -275,23 +269,27 @@ it.each(['saved', 'direct'] as const)('writes the complete %s range in the bread
 });
 
 it('restores the complete unfiltered Motion entry after drilling and dragging under StrictMode', async () => {
-  const frames = vi.spyOn(await import('@ap/components'), 'AnalysisChartFrame');
-  await renderOverview(motionStep, respond, { strict: true });
+  await renderOverview(motionStep, respond, { ...trendChart, strict: true });
   const motion = historyPairs();
   chooseModule('PM1');
   await drawn(() => expect(line().getByText(/82회차/)).toBeTruthy());
   const module = historyPairs();
-  act(() => frames.mock.calls.filter(([props]) => props.chartId === 'hw-overview-runs-trend')
-    .at(-1)?.[0].directRange?.onChange({ from: '09-20', to: '09-20' }));
+  await holdStart('ArrowRight');
+  release();
   expect(line().getByText(/61회차/)).toBeTruthy();
+  const ranged = historyPairs();
+  expect(ranged).toEqual([...module, ['trendRange', '09-20/09-20']].sort());
   const push = vi.spyOn(history, 'pushState');
   const replace = vi.spyOn(history, 'replaceState');
   act(() => history.back());
-  await waitFor(() => expect(line().getByText('회차를 보려면 Module과 Motion을 고르세요.')).toBeTruthy());
-  expect(historyPairs()).toEqual(motion);
-  act(() => history.forward());
   await waitFor(() => expect(line().getByText(/82회차/)).toBeTruthy());
   expect(historyPairs()).toEqual(module);
+  act(() => history.back());
+  await waitFor(() => expect(line().getByText('회차를 보려면 Module과 Motion을 고르세요.')).toBeTruthy());
+  expect(historyPairs()).toEqual(motion);
+  act(() => history.go(2));
+  await waitFor(() => expect(line().getByText(/61회차/)).toBeTruthy());
+  expect(historyPairs()).toEqual(ranged);
   expect(push).not.toHaveBeenCalled();
   expect(replace).not.toHaveBeenCalled();
 });
@@ -322,16 +320,49 @@ it('keeps the same path chip focused on Back to a cached Context with the same d
   expect(document.activeElement).toBe(chip);
 });
 
-it('keeps a direct range local when Enter reactivates the current step', async () => {
-  const frames = vi.spyOn(await import('@ap/components'), 'AnalysisChartFrame');
-  await renderOverview(step, respond);
-  act(() => frames.mock.calls.filter(([props]) => props.chartId === 'hw-overview-runs-trend')
-    .at(-1)?.[0].directRange?.onChange({ from: '09-20', to: '09-20' }));
+it.each([
+  ['drops', 'PM2', null], ['keeps', 'Chuck', '09-20/09-20'],
+] as const)('%s a direct range on a drill to %s as it does a Brush range', async (result, step1, range) => {
+  await renderOverview(step, respond, trendChart);
+  await holdStart('ArrowRight');
+  release();
+  chooseModule(step1);
+  await settle();
+  expect(new URLSearchParams(location.search).get('trendRange')).toBe(range);
+  expect(screen.queryAllByText('추세 대상이 바뀌어 기존 선택 구간을 지웠습니다.')).toHaveLength(result === 'drops' ? 1 : 0);
+});
+
+it('writes one history entry per settled move and clears a direct range like a Brush range', async () => {
+  await renderOverview(step, respond, trendChart);
+  const before = historyPairs();
+  const push = vi.spyOn(history, 'pushState');
+  await holdStart('ArrowRight');
+  await holdStart('ArrowRight');
+  expect(push).not.toHaveBeenCalled();
+  release();
+  await settle();
+  expect(push).toHaveBeenCalledTimes(1);
+  const ranged = historyPairs();
+  expect(ranged).toEqual([...before, ['trendRange', '09-20/09-20']].sort());
+  fireEvent.click(screen.getByRole('button', { name: '구간 지우기' }));
+  await settle();
+  expect(push).toHaveBeenCalledTimes(2);
+  expect(historyPairs()).toEqual(before);
+  expect(line().getByText(/82회차/)).toBeTruthy();
+  act(() => history.back());
+  await waitFor(() => expect(line().getByText(/61회차/)).toBeTruthy());
+  expect(historyPairs()).toEqual(ranged);
+});
+
+it('keeps a direct range when Enter reactivates the current step', async () => {
+  await renderOverview(step, respond, trendChart);
+  await holdStart('ArrowRight');
+  release();
   expect(line().getByText(/61회차/)).toBeTruthy();
   const href = location.href;
   const address = historyPairs();
   const historyLength = history.length;
-  expect(new Map(address).has('trendRange')).toBe(false);
+  expect(new Map(address).get('trendRange')).toBe('09-20/09-20');
   const item = within(screen.getByRole('tree')).getByRole('treeitem', { name: 'PM1' });
   item.focus();
   fireEvent.keyDown(item, { key: 'Enter' });

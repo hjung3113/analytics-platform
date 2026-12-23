@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { HW_TIME_STEPPED_MESSAGES as S } from '../../../messages';
+import { answerDeclarations } from '../../../panels';
 import { CATALOG_IDS, panelCatalog } from '../stepped';
 import { manifests, panelDeclarations as exportedDeclarations } from '../../../index';
 import { disabledReason, panelDeclarations, panelQueryIdentity, panelRunTarget, projectDisplayInputs, projectQueryInputs, workspacePanelContext, type PanelDeclaration } from '../panelDeclaration';
@@ -28,6 +29,16 @@ describe('panel declarations', () => {
       expect(panel).not.toHaveProperty('permission');
       expect(panel).not.toHaveProperty('requires');
     }
+  });
+  it('declares the three answers beside the catalog, each following the trend range', () => {
+    const manifestPanels = manifests[0]!.panels!;
+    expect(manifestPanels.map(panel => panel.id)).toEqual([...CATALOG_IDS, ...Object.keys(answerDeclarations)]);
+    for (const [key, panel] of Object.entries(answerDeclarations)) {
+      expect(panel.id).toBe(key);
+      expect(CATALOG_IDS).not.toContain(key);
+    }
+    expect(manifestPanels.filter(panel => panel.queryInputs.page?.some(input => input.key === 'trendRange')).map(panel => panel.id))
+      .toEqual(['distribution', 'motion-breakdown', 'motion-distribution', 'motion-equipment']);
   });
   it('derives default availability from missing required page-key labels', () => {
     const declaration = { id: 'sample', title: S.heatmap, endpoints: [], grain: 'matrixStat',
@@ -95,11 +106,13 @@ describe('panel declarations', () => {
     expect(disabledReason(panelDeclarations[id], { ...state, trend: 'PM1/Pump' })).toBeUndefined();
     expect(disabledReason(panelDeclarations[id], state)).toEqual(S.needsPoint);
   });
-  it('declares distribution with the scatter run inputs (verdict/date links), display-only checks and run grain', () => {
+  it('declares distribution with the scatter run inputs (verdict/date links) and the trend range, display-only checks and run grain', () => {
     const declaration = panelDeclarations.distribution;
     expect(declaration).toMatchObject({ id: 'distribution', title: S.distributionCatalog, grain: 'run', outputs: [],
       endpoints: [{ id: 'hwTime.distribution', menuId: 'hw-time' }, { id: 'hwTime.motionDays', menuId: 'hw-time' }] });
-    expect(declaration.queryInputs).toEqual(panelDeclarations.scatter.queryInputs);
+    const { context: conditions, page } = panelDeclarations.scatter.queryInputs;
+    expect(page.map(input => input.key)).not.toContain('trendRange');
+    expect(declaration.queryInputs).toEqual({ context: conditions, page: [...page, { key: 'trendRange', selection: 'filter' }] });
     expect(declaration.queryInputs.page.map(input => input.key)).toEqual(expect.arrayContaining(['verdict', 'date']));
     expect(panelQueryIdentity(declaration, { ...context, verdict: 'over' })).not.toBe(panelQueryIdentity(declaration, context));
     expect(declaration.displayInputs).toEqual(panelDeclarations.scatter.displayInputs);

@@ -4,7 +4,7 @@ import { contextCapabilities, groupId, menuPermission, NO_FEATURES, type SavedVi
 import { preloadWorkspaceEngines } from '@ap/components';
 import { screenModule, type MenuEntry } from '@ap/kernel';
 import { HW_TIME_CHART_FIELDS } from './chartFields';
-import { panelDeclarations, TREND_RANGE_OUTPUT } from './panels';
+import { answerDeclarations, panelDeclarations, TREND_RANGE_OUTPUT } from './panels';
 import { HW_TIME_CONTEXT, HW_TIME_TARGET_KEYS, MOTION_EQUIPMENT_KEY } from './endpoints';
 import { HW_TIME_DRILL, MOTION_BASIS_KEY } from './shared/historySummary';
 import { CHART_MARK_PAGE_KEYS } from './shared/chartMarkKeys';
@@ -43,7 +43,7 @@ export const manifests: MenuEntry[] = [
     hiddenPageKeys: [...HW_TIME_FILTER_HIDDEN_KEYS, ...OPTION_KEYS],
     contextResetKeys: ['date', 'moduleType', 'drillMotion', MOTION_BASIS_KEY, 'drillModule', 'row', 'sort', 'page', 'focus', 'trend', MOTION_EQUIPMENT_KEY, TREND_RANGE_OUTPUT.key, ...CHART_MARK_PAGE_KEYS, ...WORKBENCH_PAGE_KEYS],
     drill: HW_TIME_DRILL,
-    panels: Object.values(panelDeclarations),
+    panels: [...Object.values(panelDeclarations), ...Object.values(answerDeclarations)],
     chartFields: HW_TIME_CHART_FIELDS,
     component: screenModule(() => import('./HwTimePage')),
     preload: preloadWorkspaceEngines,

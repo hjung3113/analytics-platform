@@ -51,6 +51,8 @@ const panel = (id: string) => screen.getByRole('region', { name: `panel ${id}` }
 const trend = () => within(screen.getByTestId('hw-overview-trend'));
 const linked = '구간 분포 연결됨';
 const detached = '구간 분포 연결 해제됨';
+/** One key press on a range handle, released: the range is settled. */
+const press = (handle: HTMLElement, key: string) => { fireEvent.keyDown(handle, { key }); fireEvent.keyUp(handle, { key }); };
 const linkButton = (name: string) => trend().getByRole('button', { name });
 
 function expectDistribution(bins: number[]) {
@@ -106,8 +108,8 @@ it('reuses the scoped distribution while applying, detaching, clearing and relin
   ]);
   expectDistribution([120, 120]);
 
-  fireEvent.keyDown(start, { key: 'ArrowRight' });
-  for (let day = 0; day < 3; day++) fireEvent.keyDown(end, { key: 'ArrowLeft' });
+  press(start, 'ArrowRight');
+  for (let day = 0; day < 3; day++) press(end, 'ArrowLeft');
   expect(range?.textContent).toBe('09-20 → 09-22');
   expectDistribution([30, 60]);
 
@@ -127,16 +129,16 @@ it('reuses the scoped distribution while applying, detaching, clearing and relin
   expect(within(panel('motion-equipment')).getByRole('cell', { name: '60' })).toBeTruthy();
   await settle();
   expect(workspace.mock.calls).toHaveLength(workspaceRenders);
-  expect.soft(distributionRenders(), 'detached renders after a direct range move').toBe(detachedRenders);
+  expect.soft(distributionRenders(), 'detached renders after a held range move').toBe(detachedRenders);
+  fireEvent.keyUp(start, { key: 'ArrowRight' });
+  expect(new URLSearchParams(location.search).get('trendRange')).toBe('09-21/09-22');
 
   fireEvent.click(clear);
   expect(range?.textContent).toBe('전체 기간');
   expectDistribution([120, 120]);
-  await settle();
-  expect(workspace.mock.calls).toHaveLength(workspaceRenders);
-  expect.soft(distributionRenders(), 'detached renders after a direct range clear').toBe(detachedRenders);
-  for (let day = 0; day < 2; day++) fireEvent.keyDown(start, { key: 'ArrowRight' });
-  for (let day = 0; day < 3; day++) fireEvent.keyDown(end, { key: 'ArrowLeft' });
+  expect(new URLSearchParams(location.search).has('trendRange')).toBe(false);
+  for (let day = 0; day < 2; day++) press(start, 'ArrowRight');
+  for (let day = 0; day < 3; day++) press(end, 'ArrowLeft');
   expect(range?.textContent).toBe('09-21 → 09-22');
   expectDistribution([120, 120]);
 
@@ -145,6 +147,8 @@ it('reuses the scoped distribution while applying, detaching, clearing and relin
   fireEvent.click(linkButton(detached));
   await waitFor(() => expectDistribution([10, 50]));
   const relinkedQuery = new URLSearchParams(window.location.search);
+  expect(relinkedQuery.get('trendRange')).toBe('09-21/09-22');
+  relinkedQuery.delete('trendRange');
   relinkedQuery.sort();
   expect(relinkedQuery.toString()).toBe(originalQuery.toString());
   expect(new URLSearchParams(location.search).get('motionEquipment')).toBe('PHOTO0105');
