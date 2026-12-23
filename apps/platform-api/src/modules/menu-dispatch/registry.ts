@@ -227,10 +227,10 @@ export function createMenuDispatchRegistry(
   const snapshots = contributions.flatMap(({ declarationSnapshot }) => declarationSnapshot ?? []);
   const [declarationsDigest, ...otherDigests] = new Set(snapshots.map(({ digest }) => digest));
   if (otherDigests.length > 0) problems.push(`contributions were built from different menu declaration snapshots: ${[declarationsDigest, ...otherDigests].join(', ')}`);
-  for (const id of new Set(snapshots.flatMap(({ endpointIds }) => endpointIds))) {
-    if (!endpoints.has(id) && !unimplementedEndpoints.has(id)) {
-      problems.push(`endpoint ${id}: is in the menu declaration snapshot but this server does not serve it — add it to the declaration bundle's endpoints, or list it in its unimplementedEndpoints when it is absent on purpose`);
-    }
+  const missing = [...new Set(snapshots.flatMap(({ endpointIds }) => endpointIds))].filter((id) => !endpoints.has(id) && !unimplementedEndpoints.has(id));
+  if (missing.length > 0) {
+    // One line for all ids, ending in a JSON array an operator can copy into the bundle.
+    problems.push(`the menu declaration snapshot has ${missing.length} endpoint(s) this server does not serve — decide for each id: add it to the declaration bundle's endpoints and endpointOwners, or, only when it is absent on purpose, to its unimplementedEndpoints (same JSON array format): ${JSON.stringify(missing)}`);
   }
   for (const declaration of endpoints.values()) problems.push(...endpointProblems(declaration.spec, options.scopeResolver, timeDomains));
   for (const declaration of actions.values()) {

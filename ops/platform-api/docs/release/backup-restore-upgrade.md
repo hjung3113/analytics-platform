@@ -187,8 +187,28 @@ override when using the env file to select the release. The script checks the
 selected file's numeric `schemaVersion` against the target backend image before stopping the running backend.
 The backend checks the full snapshot, digest and bundle when it starts.
 
+**Prepare the endpoint decisions before the stop.** The new backend names every snapshot endpoint it does not serve in one
+log line that ends in a JSON array. No command lists them against the running installation: the check runs only while the new
+backend starts, after it has connected to a migrated database, synced the declared systems and started the jobs. So do not
+start the new image against the production database to get the list. Rehearse on a disposable Docker host instead (not the
+production host: the `:local` tags and the default volume names are shared):
+
+1. Load the new release's images there and tag all three `:local`. Copy the target snapshot, the target bundle and any secret files the
+   bundle names, and set the same `MENU_*` variables. Use throwaway passwords and a throwaway Ed25519 identity key.
+2. Start a fresh stack with steps 1–6 of [run-guide.md](run-guide.md#운영-production). `up -d` fails while the backend refuses to
+   start. That is expected. In the same Bash window, read the line:
+
+       $P logs --no-log-prefix backend 2>&1 | grep -m1 'this server does not serve'
+
+   No such line and a different error means the bundle has an earlier problem: fix that one first.
+3. Decide for each id. An endpoint users need gets an `endpoints` row and an `endpointOwners` row in the target bundle. Only an id that is absent
+   on purpose goes into `unimplementedEndpoints`; requests for it are answered with `endpoint_not_implemented`.
+4. Run `$P restart backend`, then `$P up -d`, and repeat until the backend is healthy. Use that bundle for the upgrade, then remove the
+   rehearsal stack.
+
 For rollback, select the previous snapshot and the previous bundle in the env file together with the previous backend, migrate and web images
-(or the previous restore pins). The previous image may refuse the new snapshot or bundle. Recreate the backend with
+(or the previous restore pins). The previous image may refuse the new snapshot or bundle: a server
+from before `unimplementedEndpoints` refuses a bundle that has this field. Recreate the backend with
 those inputs so it reads the restored pointers. The standard image rollback rehearsal above disables the declaration
 bundle. A declaration-backed rehearsal needs a disposable project with both release snapshots and a compatible
 bundle for each enabled: verify v1 startup, upgrade with v2, then restore the v1 snapshot and bundle pointers and previous images and verify
