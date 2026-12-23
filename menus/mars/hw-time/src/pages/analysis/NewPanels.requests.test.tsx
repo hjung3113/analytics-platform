@@ -3,6 +3,7 @@ import { cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryStorage } from '@ap/kernel/testing';
 import { renderOverview, requests, settle, answer, fixtureMatrix } from './test-support';
+import { drawn } from '../../shared/test-support';
 
 await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).mockEchartsCanvas(); });
 
@@ -97,7 +98,7 @@ it.each([
   expect(body.getByText('Pump이 표시 조건에서 빠져 있음')).toBeTruthy();
   expect(requests.some(request => request.endpoint === 'hwTime.equipmentDays')).toBe(false);
   fireEvent.click(recovery.getByRole('button', { name: '필터에서 다시 표시' }));
-  expect(await body.findByTestId('hw-equipment-days')).toBeTruthy();
+  expect(await drawn(() => body.getByTestId('hw-equipment-days'))).toBeTruthy();
 });
 
 it.each([

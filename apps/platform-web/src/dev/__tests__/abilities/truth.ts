@@ -7,9 +7,8 @@ const group = <T>(rows: readonly T[], key: (row: T) => string): [string, T[]][] 
   [...new Set(rows.map(key))].sort().map(name => [name, rows.filter(row => key(row) === name)]);
 const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
 const mean = (values: readonly number[]) => sum(values) / values.length;
-/** Two decimals as a screen writes them. A file rounds the binary number instead, so 104.395 is 104.40 on the screen and 104.39 in the file. */
+/** Two decimals as a screen writes them. An exported file rounds by the same rule: 104.395 is 104.40 in both (#4570). */
 const onScreen = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false }).format;
-const inFile = (value: number) => value.toFixed(2);
 const dayOf = (at: string) => at.slice(0, 10);
 const within = (at: string, days: State['days']) => !days || (dayOf(at) >= days[0] && dayOf(at) <= days[1]);
 const readAddress = (at: string) => {
@@ -174,8 +173,8 @@ function totals(at: string, id: string) {
   return [...parts, parts.includes(null) ? null : sum(parts.map(part => part ?? 0))];
 }
 const TOTAL_HEAD = [...MODULES.map(module => `${module} (초)`), '합계 (초)'];
-const totalRows = (at: string, write: (value: number) => string, only?: string): Row[] => ETCH.filter(({ id }) => !only || id === only)
-  .map(({ id }) => [id, ...totals(at, id).map(value => value === null ? '미측정' : write(value))]);
+const totalRows = (at: string, only?: string): Row[] => ETCH.filter(({ id }) => !only || id === only)
+  .map(({ id }) => [id, ...totals(at, id).map(value => value === null ? '미측정' : onScreen(value))]);
 const UNJUDGED = 'Recipe 미구분 — 판정 불가';
 export const hwTruth: Truth = {
   facts: (at, state = {}): Facts => {
@@ -193,8 +192,8 @@ export const hwTruth: Truth = {
   chartRows: at => ({ head: ['구간', place(at).motion, '합계'], rows: ETCH.map(({ id }) => { const [row] = equipmentRows(at, { mark: id }); const seconds = onScreen(row?.seconds ?? NaN); return [id, seconds, seconds]; }) }),
   sources: (at, mark) => ({ head: ['EquipmentID', '하위 항목', `${place(at).motion} (초)`, '합계 (초)'], paged: true,
     rows: ['H1', 'H2', 'H3', 'H4'].flatMap(item => equipmentRows(at, { mark }).map(({ seconds }): Row => [mark, item, onScreen(seconds), onScreen(seconds)])) }),
-  sheet: (at, mark) => ({ head: ['EquipmentID', ...TOTAL_HEAD], rows: totalRows(at, onScreen, mark), paged: true }),
-  file: at => ({ head: ['EquipmentID', ...TOTAL_HEAD.slice(0, -1), '판정', '합계 (초)'], rows: totalRows(at, inFile).map(row => [...row.slice(0, -1), UNJUDGED, row.at(-1) ?? null]) }),
+  sheet: (at, mark) => ({ head: ['EquipmentID', ...TOTAL_HEAD], rows: totalRows(at, mark), paged: true }),
+  file: at => ({ head: ['EquipmentID', ...TOTAL_HEAD.slice(0, -1), '판정', '합계 (초)'], rows: totalRows(at).map(row => [...row.slice(0, -1), UNJUDGED, row.at(-1) ?? null]) }),
   averageOfAverages: (at, days) => equipmentRows(at, { days }, (runs, motion) => mean(group(runs, run => dayOf(run.at)).map(([, daily]) => average(daily, motion)))).map(equipmentCells),
   peers: (at, mark) => {
     const { module, motion } = place(at);

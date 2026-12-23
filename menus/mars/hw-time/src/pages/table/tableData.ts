@@ -44,8 +44,8 @@ export const columnSizeOf = (level: number) => level === 0
   ? { equipmentId: 128, subItem: 88, value: 124, total: 124 } as const
   : { equipmentId: 112, subItem: 88, value: 100, total: 112 } as const;
 
-/** What an export file carries for a value: two decimals like the screen (no float noise), `미측정` for a missing one. */
-export const exportNumber = (value: number | null | undefined, lang: 'ko' | 'en'): number | string => value === null || value === undefined ? missingText(lang) : Number(value.toFixed(2));
+/** What an export file carries for a value: the number the cell shows, read back from `formatSeconds` so both round by one rule (#4570), `미측정` for a missing one. `+ 0` turns `-0` into `0`. */
+export const exportNumber = (value: number | null | undefined, lang: 'ko' | 'en'): number | string => value === null || value === undefined ? missingText(lang) : Number(formatSeconds(value, lang).replaceAll(',', '')) + 0;
 
 export function valueText(value: number | null | undefined, lang: 'ko' | 'en'): string {
   return value === null || value === undefined ? missingText(lang) : formatSeconds(value, lang);

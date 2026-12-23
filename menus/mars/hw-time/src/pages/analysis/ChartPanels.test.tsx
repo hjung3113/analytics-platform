@@ -6,6 +6,7 @@ import { usePlatform } from '@ap/kernel';
 import { createFakeSavedViewStore, memoryStorage, testSavedView, useSavedViews, type SavedViews } from '@ap/kernel/testing';
 import { MOTION_EQUIPMENT_KEY } from '../../endpoints';
 import { answer, fixtureMatrix, openPanelPicker, renderOverview, requests } from './test-support';
+import { drawn } from '../../shared/test-support';
 
 await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).mockEchartsCanvas(); });
 
@@ -237,5 +238,5 @@ it.each([['bar', bar], ['line', line]] as const)('recovers the filtered Motion f
   const band = within(screen.getByRole('group', { name: '필터로 가려진 결과' }));
   expect(band.getByText('Pump이 표시 조건에서 빠져 있음')).toBeTruthy();
   fireEvent.click(band.getByRole('button', { name: '필터에서 다시 표시' }));
-  expect(await body.findByTestId('hw-chart-1')).toBeTruthy();
+  expect(await drawn(() => body.getByTestId('hw-chart-1'))).toBeTruthy();
 });
