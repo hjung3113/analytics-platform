@@ -127,6 +127,8 @@ export function createNavigationGuard() {
     hasDirty: () => entries.size > 0,
     /** True when a dirty registrant would be left by `change`. */
     shouldBlock: (change: AddressChange): boolean => entries.size > 0 && blockersFor(change).length > 0,
+    /** Only input in the side screen is asked about. */
+    asksSideOnly: (change: AddressChange): boolean => blockersFor(change).every(({ screen }) => screen === 'side'),
     pending: (): boolean => request !== null,
     /** Opens (or replaces) the pending request for `change`; `proceed` replays the move after the person confirmed. Returns null when nobody blocks. */
     request(info: { change: AddressChange; destination: Text | null; via: LeaveRequest['via']; proceed: () => void }): LeaveRequest | null {

@@ -1,13 +1,22 @@
+import type { Pair } from '@ap/contracts';
+import type { PaneScreen } from './PaneProviders';
 import { originPosition, type OriginRecord } from './return-origin';
 
 export type OriginMemo = { record: OriginRecord; url: string; owner: object };
-export type EntryMemo = { index: number; record?: OriginRecord; url?: string; owner?: object; selectionUrl?: string };
+/** A selection the undo shortcut can take back: the address it made and, in a host with tabs, where the first screen was before it. */
+export type SelectionStep = { url: string; before?: SelectionOrigin };
+/** `idx` and `side` tell whether one Back step gives just this; if not, undo writes it. `earlier`: the selection that was shown there. */
+export type SelectionOrigin = { idx: number; url: string; hidden: Pair[]; side: readonly PaneScreen[]; earlier?: SelectionStep };
+/** `sideStep`: the entry was pushed by a change of only the screens beside the first one. */
+export type EntryMemo = {
+  index: number; record?: OriginRecord; url?: string; owner?: object; selectionUrl?: string; selectionBefore?: SelectionOrigin; sideStep?: true;
+};
 export type Invalidation = 'boundary' | 'scope' | 'selection';
 
 export function createEntryMemos() {
   const entries = new Map<string, EntryMemo>();
   function update(key: string, memo: EntryMemo) {
-    if (memo.record === undefined && memo.selectionUrl === undefined) entries.delete(key);
+    if (memo.record === undefined && memo.selectionUrl === undefined && memo.sideStep === undefined) entries.delete(key);
     else entries.set(key, memo);
   }
   return {
@@ -21,9 +30,22 @@ export function createEntryMemos() {
       update(key, { index: idx, ...entries.get(key), ...(origin ?? { record: undefined, url: undefined, owner: undefined }) });
     },
     selection: (seg: string | null, idx: number) => entries.get(originPosition(seg, idx))?.selectionUrl,
-    setSelection(seg: string | null, idx: number, url: string) {
+    selectionStep(seg: string | null, idx: number): SelectionStep | undefined {
+      const memo = entries.get(originPosition(seg, idx));
+      return memo?.selectionUrl === undefined ? undefined : { url: memo.selectionUrl, before: memo.selectionBefore };
+    },
+    setSelection(seg: string | null, idx: number, url: string, before?: SelectionOrigin) {
       const key = originPosition(seg, idx);
-      update(key, { index: idx, ...entries.get(key), selectionUrl: url });
+      update(key, { index: idx, ...entries.get(key), selectionUrl: url, selectionBefore: before });
+    },
+    setSideStep(seg: string | null, idx: number, on: boolean) {
+      const key = originPosition(seg, idx);
+      update(key, { index: idx, ...entries.get(key), sideStep: on ? true : undefined });
+    },
+    /** Every step between the two positions changed only the side screens. */
+    onlySideSteps(seg: string | null, a: number, b: number): boolean {
+      for (let at = Math.min(a, b) + 1; at <= Math.max(a, b); at++) if (!entries.get(originPosition(seg, at))?.sideStep) return false;
+      return a !== b;
     },
     invalidate(reason: Invalidation | { owner: object }, after?: number) {
       if (reason === 'scope' || typeof reason === 'object') {
@@ -40,7 +62,7 @@ export function createEntryMemos() {
           break;
         case 'selection':
           for (const [key, memo] of entries) {
-            if (after === undefined || memo.index > after) update(key, { ...memo, selectionUrl: undefined });
+            if (after === undefined || memo.index > after) update(key, { ...memo, selectionUrl: undefined, selectionBefore: undefined });
           }
           break;
       }

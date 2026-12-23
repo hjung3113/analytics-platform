@@ -5,7 +5,7 @@ import { stripDetailExpansion } from '../links/detail-expansion';
 import { withPagePreset, type Registry, type RouteMatch } from '../registry/registry';
 import type { MyMenuPick } from '../saved-view/my-menus';
 import type { CommitOptions } from './contexts';
-import type { Invalidation, OriginMemo } from './entry-memos';
+import type { Invalidation, OriginMemo, SelectionOrigin, SelectionStep } from './entry-memos';
 import type { Arrival, MainAddressEntry, MainTraversal, ReadArrival, ShareNotice } from './main-address';
 import { readHistoryIdx, readHistorySeg, withHistoryIdx, type AddressChange } from './navigationGuard';
 import type { PaneScreen } from './PaneProviders';
@@ -24,16 +24,28 @@ export type MainCommitOptions = Omit<CommitOptions, 'kind'> & {
   via?: MainUsageVia | null;
   /** The tab and side screens asked for; absent keeps the current entry's (ADR-0190). */
   tab?: TabStamp;
-  /** The side screens asked for, beside whatever the first screen shows when the write lands: its address is not part of the request. */
-  side?: readonly PaneScreen[];
+  side?: SideRequest;
+  /** Undo written as a new step: the selection that is shown again, if there was one (`SelectionOrigin.earlier`). */
+  undo?: { earlier?: SelectionStep };
+  /** `failed-pop`: the Back it replaces changed only the side screens. */
+  sideOnly?: boolean;
+  /** Runs once when the write is allowed, right before it. */
+  onAdmit?: () => void;
   /** Originating writer generation check, re-evaluated at final acceptance (including after guard callbacks). */
   authority?: () => boolean;
 };
+/** The tab, by its screen key, and the screen beside its first one that a side write was made on. */
+export type SideOrigin = { screenKey: string; side: PaneScreen | null };
+/**
+ * A write of the side screens (ADR-0190). It belongs to the screen it was made on: once `from` is not what is shown, it is refused, also
+ * when the host's `run` changed that. The first screen's address is not part of it: it lands beside whatever that one shows.
+ */
+export type SideRequest = { screens: readonly PaneScreen[]; from: SideOrigin };
 type WriteMode = 'push' | 'replace';
 export type WriteRequest = { next: string; how: WriteMode; options: MainCommitOptions };
 export type BrowserEntry = { url: string | null; state: unknown };
 export type HistoryWrite =
-  | { kind: 'push'; url: string; state?: unknown }
+  | { kind: 'push'; url: string; keepFragment?: boolean; state?: unknown }
   | { kind: 'replace'; url: string; keepFragment?: boolean; state?: unknown };
 export type Focus =
   | { kind: 'advance'; url: string; focus?: PageFocus }
@@ -42,7 +54,8 @@ export type MemoChange =
   | { kind: 'invalidate'; reason: Invalidation; after?: number }
   | { kind: 'prune-forward-origin'; index: number }
   | { kind: 'origin'; idx: number; seg: string | null; origin: OriginMemo | undefined }
-  | { kind: 'selection'; idx: number; seg: string | null; url: string };
+  | { kind: 'selection'; idx: number; seg: string | null; url: string; before?: SelectionOrigin }
+  | { kind: 'side-step'; idx: number; seg: string | null; on: boolean };
 export type Acceptance = {
   /** Its `stamp` is not used: the store holds what the browser's entry says. */
   entry: MainAddressEntry;
@@ -84,7 +97,7 @@ export function writeHref({ next, options }: WriteRequest, liveUrl: string) {
 
 export function prepareWrite(entry: MainAddressEntry, request: WriteRequest, raw: string, env: WriteEnvironment): WriteTarget {
   const { options, how } = request;
-  const stamp = options.tab ?? stampFor(entry.stamp, options.side, env.menuFor(raw) !== undefined);
+  const stamp = stampFor(entry.stamp, options, env.menuFor(raw) !== undefined);
   const keys = env.hiddenKeysFor(raw);
   const { url, hidden: split } = splitHidden(raw, keys);
   let hidden = split;
@@ -94,7 +107,8 @@ export function prepareWrite(entry: MainAddressEntry, request: WriteRequest, raw
     hidden = validateHidden(options.restoreHidden, keys, env.menuFor(raw)?.repeatedPageKeys);
   }
   // A failed replay is still the Back it replaces.
-  const quiet = options.kind === 'failed-pop' ? undefined : quietChange(entry, stamp, url, hidden);
+  const failedPop = options.sideOnly ? 'side' : undefined;
+  const quiet = options.kind === 'failed-pop' ? failedPop : quietChange(entry, stamp, url, hidden);
   let focus: Focus = { kind: 'advance', url, focus: options.focus };
   if (quiet) focus = { kind: quiet === 'tab' ? 'activate' : 'materialize', url };
   else if (options.kind === 'redirect') focus = { kind: 'redirect', url };
@@ -104,16 +118,25 @@ export function prepareWrite(entry: MainAddressEntry, request: WriteRequest, raw
 }
 
 /** An address without a menu (the board, a share link) has no screen beside it. */
-function stampFor(stamp: TabStamp | undefined, side: readonly PaneScreen[] | undefined, hasMenu: boolean): TabStamp | undefined {
-  if (!stamp) return;
-  if (side) return { ...stamp, side };
-  return hasMenu || stamp.side.length === 0 ? stamp : { ...stamp, side: [] };
+function stampFor(shown: TabStamp | undefined, { tab, side }: MainCommitOptions, hasMenu: boolean): TabStamp | undefined {
+  const stamp = tab ?? (shown && side ? { ...shown, side: side.screens } : shown);
+  return !stamp || hasMenu || stamp.side.length === 0 ? stamp : { ...stamp, side: [] };
 }
 
 function quietChange(entry: MainAddressEntry, next: TabStamp | undefined, url: string, hidden: readonly Pair[]): WriteTarget['quiet'] {
   if (!changesStamp(entry.stamp, next)) return;
   if (next?.tab !== entry.stamp?.tab) return 'tab';
   if (url === entry.arrival.url && sameHidden(hidden, entry.arrival.hidden)) return 'side';
+}
+
+/**
+ * Back or Forward that left the first screen where it was. A replace can make two such steps equal, so their lists alone do not tell:
+ * `sideSteps` says every step in between was one.
+ */
+function isSideMove(entry: MainAddressEntry, to: Position & { stamp?: TabStamp }, arrived: ReadArrival, sideSteps: boolean) {
+  if (to.idx === null || to.seg !== entry.seg || !to.stamp || to.stamp.tab !== entry.stamp?.tab) return false;
+  return arrived.url === entry.arrival.url && sameHidden(arrived.hidden, entry.arrival.hidden)
+    && (sideSteps || !sameSide(to.stamp.side, entry.stamp.side));
 }
 
 export function isSameWrite(entry: MainAddressEntry, request: WriteRequest, target: WriteTarget, from: string) {
@@ -136,7 +159,8 @@ export type WriteAdmission = Refused | Held | (WritePosition & {
   browser: BrowserEntry;
   stamping: boolean;
   newSegment: string | null;
-  selectionUrl?: string;
+  /** The undoable selection of the entry being left. */
+  selection?: SelectionStep;
 });
 export type Plan =
   | { kind: 'none' }
@@ -145,6 +169,8 @@ export type Plan =
   | {
     kind: 'ready';
     calls: HistoryWrite[];
+    /** The request's `onAdmit`, run right before the write. */
+    onAdmit?: () => void;
     /** The request's `onWritten`, run once the write is accepted. */
     onWritten?: () => void;
     focus?: Focus;
@@ -163,6 +189,7 @@ export type Plan =
     restoreHidden: Pair[];
     focus: PageFocus | undefined;
     tab?: TabStamp;
+    sideOnly?: boolean;
   }
   | { kind: 'undo'; event: KeyboardEvent }
   | { kind: 'rewrite'; call: HistoryWrite; redirect?: string };
@@ -173,8 +200,8 @@ export function planWrite(entry: MainAddressEntry, request: WriteRequest, admiss
   const { target, browser, stamping } = admission;
   const history = planHistory(entry, request, target, browser, admission);
   return {
-    kind: 'ready', calls: history.calls, memos: history.memos, onWritten: request.options.onWritten,
-    focus: request.options.kind === 'failed-pop' ? undefined : target.focus,
+    kind: 'ready', calls: history.calls, memos: history.memos, onAdmit: request.options.onAdmit, onWritten: request.options.onWritten,
+    focus: request.options.kind === 'failed-pop' && !target.quiet ? undefined : target.focus,
     scroll: request.how === 'push' && !target.quiet,
     // The location adapter may normalize the written URL or state.
     nextEntry: (written, env) => planWritten(entry, request, target, history, browser.url ?? '', written, { ...env, stamping }),
@@ -184,14 +211,17 @@ export function planWrite(entry: MainAddressEntry, request: WriteRequest, admiss
 function planHistory(entry: MainAddressEntry, request: WriteRequest, target: WriteTarget, browser: BrowserEntry, env: WritePosition & {
   stamping: boolean;
   newSegment: string | null;
-  selectionUrl?: string;
+  selection?: SelectionStep;
 }) {
   const { url, hidden, declaresHidden, stamp } = target;
   const { options, how } = request;
   const { here, hereSeg } = env;
   const sameSegment = hereSeg === entry.seg;
   const sameEntry = browser.url === entry.arrival.url && here === entry.idx && sameSegment;
-  const keepStep = how === 'replace' && options.preserveSelectionUndo && here !== null && sameSegment && env.selectionUrl === browser.url;
+  // Only the side screens change: the first one keeps its fragment and its last selection stays undoable.
+  const sideOnly = target.quiet === 'side';
+  const selection = here !== null && sameSegment && env.selection?.url === browser.url ? env.selection : undefined;
+  const keepStep = selection !== undefined && (sideOnly || (how === 'replace' && options.preserveSelectionUndo === true));
   const calls: HistoryWrite[] = [];
   const memos: MemoChange[] = [];
   if (here === null || !sameSegment || (how === 'replace' && !keepStep)) memos.push({ kind: 'invalidate', reason: 'selection' });
@@ -201,7 +231,7 @@ function planHistory(entry: MainAddressEntry, request: WriteRequest, target: Wri
   let seg = entry.seg;
   if (how === 'replace') {
     const state = withTabStamp(declaresHidden ? withHiddenState(browser.state, hidden) : undefined, stamp);
-    const keepFragment = options.keepFragment === true || options.kind === 'redirect' || options.kind === 'materialize' || options.kind === 'address-open';
+    const keepFragment = sideOnly || options.keepFragment === true || options.kind === 'redirect' || options.kind === 'materialize' || options.kind === 'address-open';
     calls.push({ kind: 'replace', url, keepFragment,
       state: here === null ? state : withHistoryIdx(state, here, hereSeg) });
   } else {
@@ -213,10 +243,10 @@ function planHistory(entry: MainAddressEntry, request: WriteRequest, target: Wri
       if (here === null && browser.url !== null) {
         calls.push({ kind: 'replace', url: browser.url, keepFragment: true, state: withHistoryIdx(withTabStamp(browser.state, entry.stamp), base, seg) });
       }
-      calls.push({ kind: 'push', url, state: withHistoryIdx(state, idx, seg) });
-    } else calls.push({ kind: 'push', url, state });
+      calls.push({ kind: 'push', url, keepFragment: sideOnly, state: withHistoryIdx(state, idx, seg) });
+    } else calls.push({ kind: 'push', url, keepFragment: sideOnly, state });
   }
-  return { calls, memos, idx, seg, here, hereSeg, sameSegment, sameEntry, keepStep };
+  return { calls, memos, idx, seg, here, hereSeg, sameSegment, sameEntry, selection, keepStep };
 }
 
 type WrittenEnvironment = ArrivalEnvironment & { registry: Registry; currentGeneration: boolean };
@@ -227,7 +257,7 @@ function planWritten(
 ): Acceptance {
   const { options, how } = request;
   const { originProofs } = env;
-  const { idx, seg, here, hereSeg, sameSegment, sameEntry, keepStep } = history;
+  const { idx, seg, here, hereSeg, sameSegment, sameEntry, selection, keepStep } = history;
   const url = written.url ?? '';
   const index = readHistoryIdx(written.state);
   const segment = readHistorySeg(written.state);
@@ -255,10 +285,14 @@ function planWritten(
   if (wroteEntry) memos.push({
     kind: 'origin', idx: index, seg: segment, origin: record ? { record, url, owner: originProofs } : undefined,
   });
-  if (how === 'push' && env.stamping && idx !== null && options.analysisSelection) {
-    memos.push({ kind: 'selection', idx, seg, url: target.url });
+  if (how === 'push' && env.stamping && idx !== null) {
+    if (target.stamp) memos.push({ kind: 'side-step', idx, seg, on: target.quiet === 'side' });
+    if (options.analysisSelection) {
+      const before = entry.stamp && { idx: idx - 1, url: arrival.url, hidden: arrival.hidden, side: entry.stamp.side, earlier: selection };
+      memos.push({ kind: 'selection', idx, seg, url: target.url, before });
+    } else if (options.undo?.earlier) memos.push({ kind: 'selection', idx, seg, url: target.url, before: options.undo.earlier.before });
   }
-  if (keepStep && here !== null) memos.push({ kind: 'selection', idx: here, seg: hereSeg, url });
+  if (keepStep && idx !== null) memos.push({ kind: 'selection', idx, seg, url, before: selection?.before });
   // The first screen did not move: its arrival, visit and origin stay, and only the entry is new.
   if (target.quiet === 'side') return { entry: { ...entry, idx, seg }, memos, move: { kind: 'write', keepsPick: true } };
 
@@ -317,17 +351,19 @@ export function popChange(entry: MainAddressEntry, browser: BrowserPop): Address
   return { from: entry.arrival.url, to: browser.url, hiddenKeys: browser.hiddenKeys, ...(tabChanged && { tabChanged }), side: besideChange(entry.stamp, browser.stamp) };
 }
 
-export function planPop(entry: MainAddressEntry, browser: BrowserPop, env: { blocked: boolean; hasGo: boolean }): Plan {
+export function planPop(entry: MainAddressEntry, browser: BrowserPop, env: { blocked: boolean; hasGo: boolean; sideSteps?: boolean }): Plan {
   const { idx, seg, url, state, hiddenKeys } = browser;
   if (!env.blocked) return { kind: 'arrive', idx };
   if (idx !== null && seg === entry.seg && entry.idx !== null && idx !== entry.idx && env.hasGo) {
     const change = popChange(entry, browser);
+    const arrived = readArrival(url, state, hiddenKeys);
     return {
       kind: 'compensate', delta: idx - entry.idx, originIndex: entry.idx, destinationIndex: idx, change, raw: url,
       // Destination state must be captured before traversing away (R2-2).
-      restoreHidden: readArrival(url, state, hiddenKeys).hidden,
+      restoreHidden: arrived.hidden,
       focus: popFocus(change.from, change.to),
       tab: browser.stamp,
+      ...(isSideMove(entry, browser, arrived, env.sideSteps === true) && { sideOnly: true }),
     };
   }
   return { kind: 'arrive', idx, report: 'NavGuardUncompensable' };
@@ -346,11 +382,10 @@ export function planRewrite(entry: MainAddressEntry, operation: RewriteOperation
   return { kind: 'rewrite', call: { kind: 'replace', url, keepFragment: true, state: withTabStamp(state, entry.stamp) } };
 }
 
-export function planPopArrival(entry: MainAddressEntry, browser: Position & { stamp?: TabStamp }, arrived: ReadArrival, record: OriginRecord | undefined, env: ArrivalEnvironment): Acceptance {
+export function planPopArrival(entry: MainAddressEntry, browser: Position & { stamp?: TabStamp }, arrived: ReadArrival, record: OriginRecord | undefined, env: ArrivalEnvironment & { sideSteps?: boolean }): Acceptance {
   const { url } = arrived;
-  const { stamp } = browser;
-  // Back or Forward over a side screen change: the first screen is where it was, so its arrival and visit stay.
-  if (stamp && quietChange(entry, stamp, url, arrived.hidden) === 'side' && browser.idx !== null && browser.seg === entry.seg) {
+  // The first screen is where it was, so its arrival and visit stay.
+  if (isSideMove(entry, browser, arrived, env.sideSteps === true)) {
     return { entry: { ...entry, idx: browser.idx }, memos: [], move: { kind: 'stamp' } };
   }
   const from = env.originProofs.address(entry.arrival.url);

@@ -20,8 +20,11 @@ export function readTabStamp(state: unknown): TabStamp | undefined {
   if (!isRecord(state)) return;
   const field = state[TAB_STATE_KEY];
   if (!isRecord(field) || field.v !== TAB_STATE_VERSION || typeof field.owner !== 'string' || typeof field.tab !== 'string' || field.tab === '') return;
-  if (!Array.isArray(field.side) || !field.side.every(isSideScreen)) return;
-  return { owner: field.owner, tab: field.tab, side: field.side };
+  if (!Array.isArray(field.side)) return;
+  // The copy turns a hole into undefined, which `every` would skip.
+  const side: unknown[] = [...field.side];
+  if (!side.every(isSideScreen)) return;
+  return { owner: field.owner, tab: field.tab, side };
 }
 
 /** `state` with the stamp set; without a stamp, `state` as given. */
@@ -34,6 +37,7 @@ const sideKey = (side: readonly PaneScreen[]) => JSON.stringify(side.map(screen 
   [screen.menuId, Object.entries(screen.params).sort(([a], [b]) => a.localeCompare(b)), screen.query]));
 /** The screen drawn beside the first one. A stamp holds a list; one is drawn (#4523). */
 export const besideOf = (stamp: TabStamp | undefined): PaneScreen | null => stamp?.side[0] ?? null;
+export const sameBeside = (a: PaneScreen | null, b: PaneScreen | null) => sameSide(a ? [a] : [], b ? [b] : []);
 export const sameSide = (a: readonly PaneScreen[], b: readonly PaneScreen[]) => sideKey(a) === sideKey(b);
 /** What a move between two entries does to the screen beside the first one; undefined where it stays. */
 export function besideChange(from: TabStamp | undefined, to: TabStamp | undefined): { from: PaneScreen | null; to: PaneScreen | null } | undefined {

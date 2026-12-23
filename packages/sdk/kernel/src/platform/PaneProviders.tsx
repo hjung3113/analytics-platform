@@ -7,7 +7,7 @@ import { paneHref } from '../context/paneContext';
 import { createDraftStore, type DraftStore } from '../query/draft-state';
 import { withPagePreset } from '../registry/registry';
 import { useMainTab } from './useMainTab';
-import { AppContext, SideScreenContext, type CommitOptions, type ScreenNavigationOptions, type ScreenSource } from './contexts';
+import { AppContext, MainTabContext, SideScreenContext, type CommitOptions, type ScreenNavigationOptions, type ScreenSource } from './contexts';
 import { useControlledScreen } from './useScreenState';
 import { useControlledEntry, type AddressEntry } from './visit';
 
@@ -81,10 +81,14 @@ export function PaneScreenProvider({ onChange, ...pane }: Omit<PaneProps, 'write
  * a destination that cannot be drawn in a pane.
  */
 export function SideScreenProvider({ paneLabel, onLeave, children }: { paneLabel?: string; onLeave: (href: string) => void; children: ReactNode }) {
-  const { screenKey, side, setSide } = useMainTab();
-  const write = useCallback<PaneWrite>((next, how, { kind, run, admit, onWritten }) => setSide(next, {
-    replace: how === 'replace', kind, onWritten, run: () => { if (run && !run()) return false; admit(); return true; },
-  }), [setSide]);
+  const { screenKey, side } = useMainTab();
+  const writeSide = useContext(MainTabContext)?.writeSide;
+  // The screen the pane's next write is made on: the drawn one, then each it wrote since. A host write in between leaves the pane behind.
+  const from = useRef({ screenKey, side });
+  useInsertionEffect(() => { from.current = { screenKey, side }; }, [screenKey, side]);
+  const write = useCallback<PaneWrite>((next, how, { kind, run, admit, onWritten }) => writeSide?.(from.current, next, {
+    replace: how === 'replace', kind, run, onWritten, onAdmit: () => { from.current = { ...from.current, side: next }; admit(); },
+  }) ?? false, [writeSide]);
   if (!side) return null;
   return <SideScreenContext.Provider value={true}>
     <PaneScreenBody key={screenKey} paneId={`side:${screenKey}`} paneLabel={paneLabel} screen={side} write={write} onLeave={onLeave}>{children}</PaneScreenBody>
@@ -184,7 +188,7 @@ function PaneScreenBody({ paneId, paneLabel, screen, write, onLeave, countUsage 
       const next = { menuId: matched.menu.id, params: matched.params, query };
       const proposalUrl = paneHref(registry, next);
       // The parent owns pathname changes. Only proposals for the rendered pathname compose.
-      const written = write(next, how, { admit: () => {
+      const written = write(next, how, { run: options?.run, onWritten: options?.onWritten, admit: () => {
         if (proposalUrl.split('?')[0] === renderedPath) current.url = proposalUrl;
         navigation.advance(path + query, options?.focus);
       } });

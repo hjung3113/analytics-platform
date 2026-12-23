@@ -79,14 +79,19 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   // A render draws one session, so its screen key is that person's. Asking whose entries count now would answer nobody
   // in the middle of a session change and draw the screen under another key for one pass. Without tabs every entry is the one screen.
   const screenKey = useCallback(() => (mainTabs ? mainAddress.screenKey(tabOwner) : ''), [mainTabs, mainAddress, tabOwner]);
-  const tabs = useMemo<MainTabs | null>(() => mainTabs ? {
-    subscribe: mainAddress.subscribe, screenKey,
-    activate: (tab, href, side = []) => commit(href, 'push', { tab: { owner: tabOwner.id, tab, side } }),
-    side: () => mainAddress.side(tabOwner),
-    setSide: (screen, { replace, ...options } = {}) => commit(mainAddress.get().arrival.url, replace ? 'replace' : 'push', {
-      ...options, side: screen ? [screen] : [], via: null, keepFragment: replace, preserveSelectionUndo: replace,
-    }),
-  } : null, [mainTabs, mainAddress, screenKey, commit, tabOwner]);
+  const tabs = useMemo<MainTabs | null>(() => {
+    if (!mainTabs) return null;
+    const side = () => mainAddress.side(tabOwner);
+    const writeSide: MainTabs['writeSide'] = (from, screen, { replace, ...options } = {}) => commit(mainAddress.get().arrival.url, replace ? 'replace' : 'push', {
+      ...options, side: { screens: screen ? [screen] : [], from }, via: null,
+    });
+    return {
+      subscribe: mainAddress.subscribe, screenKey,
+      activate: (tab, href, side = []) => commit(href, 'push', { tab: { owner: tabOwner.id, tab, side } }),
+      side, writeSide,
+      setSide: (screen, options) => writeSide({ screenKey: screenKey(), side: side() }, screen, options),
+    };
+  }, [mainTabs, mainAddress, screenKey, commit, tabOwner]);
   const [drafts] = useState(createTabDrafts);
   const draftStore = useCallback(() => drafts.of(screenKey()), [drafts, screenKey]);
   const draftView = useMemo(() => drafts.view(screenKey), [drafts, screenKey]);

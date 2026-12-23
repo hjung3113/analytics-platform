@@ -307,7 +307,7 @@ export function createAddressStateLocation(options: Options) {
     const state = options?.state;
     const path = addressPath(href);
     if (isBoardPath(path) || isSharePath(path) || !isAddressStateHref(href)) {
-      if (kind === 'push') base.push(href, state);
+      if (kind === 'push') base.push(href, state, options);
       else base.replace(href, options);
       return;
     }
@@ -315,7 +315,7 @@ export function createAddressStateLocation(options: Options) {
     const visible = path + '?' + ADDRESS_STATE_KEY + '=' + id;
     const sameVisible = base.read() === visible;
     const stamped = { ...(isRecord(state) ? state : {}), apAddr: { v: 1, href }, apAddrOwner: owner };
-    if (kind === 'push') base.push(visible, stamped);
+    if (kind === 'push') base.push(visible, stamped, options);
     else base.replace(visible, { ...options, state: stamped });
     // The same visible address may be restamped when bootstrapping guarded history.
     if (sameVisible || !admits(policy, href)) return;
@@ -334,7 +334,7 @@ export function createAddressStateLocation(options: Options) {
 
   const location: PlatformLocation = {
     read: () => read(livePolicy()),
-    push: (href, state) => write('push', href, { state }),
+    push: (href, state, options) => write('push', href, { ...options, state }),
     replace: (href, options) => write('replace', href, options),
     ...(base.readState && { readState: () => base.readState?.() }),
     ...(base.go && { go: (delta: number) => base.go?.(delta) }),
