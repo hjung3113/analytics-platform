@@ -10,10 +10,11 @@ import {
   type Acceptance, type Focus, type HistoryWrite, type MainCommitOptions, type MemoChange, type OriginAddress,
   type OriginProofs, type Plan, type RewriteOperation, type Traversal, type WriteAdmission, type WriteEnvironment, type WriteRequest,
 } from './main-address-plan';
-import { readHistoryIdx, readHistorySeg } from './navigationGuard';
+import { pathOf, readHistoryIdx, readHistorySeg, type AddressChange } from './navigationGuard';
 import type { OriginRecord } from './return-origin';
 import { windowTabId } from './tab-id';
-import { readTabStamp, withTabStamp, type TabStamp } from './tab-stamp';
+import type { PaneScreen } from './PaneProviders';
+import { besideChange, besideOf, readTabStamp, sameSide, withTabStamp, type TabStamp } from './tab-stamp';
 import type { HostPlatform } from './types';
 
 export type ShareNotice = { value: NonNullable<HostPlatform['arrivalNotice']>; pathname: string; gen: string };
@@ -156,7 +157,10 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   }
 
   function holdStamp(state: unknown) {
-    entry = { ...entry, stamp: readTabStamp(state) };
+    const stamp = readTabStamp(state);
+    const held = entry.stamp;
+    // History gives a new copy of an unchanged list at each write; one value keeps the side screen's readers from redrawing.
+    entry = { ...entry, stamp: stamp && held && sameSide(stamp.side, held.side) ? { ...stamp, side: held.side } : stamp };
   }
 
   /** Every history call of the main screen. A write leaves in memory the stamp the browser's entry has after it. */
@@ -186,14 +190,15 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     const { options, how } = request;
     if (options.authority && !options.authority()) return { kind: 'refused', cancelFocus: false, report: false };
     if (addressState && !addressState.isCurrent(addressPolicy)) return { kind: 'refused', cancelFocus: false, report: false };
-    const raw = writeHref(request, options.kind === 'redirect' ? location.read() ?? '' : '');
+    const asks = () => options.side ? entry.arrival.url : writeHref(request, options.kind === 'redirect' ? location.read() ?? '' : '');
+    const raw = asks();
     // The single path-only check for each write (#1875). returnTo uses its own stricter validator.
     if (!isAppPath(raw)) return { kind: 'refused', cancelFocus: options.kind !== 'materialize', report: true };
     if (addressState && !addressState.allowsWrite(addressPolicy, raw)) return { kind: 'refused', cancelFocus: false, report: false };
     const from = seen();
     const asked = prepareWrite(from, request, raw, env);
     const { url, quiet, guarded } = asked;
-    const change = { from: location.read() ?? '', to: url, ...(quiet === 'tab' && { tabChanged: true }) };
+    const change = { from: options.side ? url : location.read() ?? '', to: url, ...(quiet === 'tab' && { tabChanged: true }), side: besideChange(from.stamp, asked.stamp) };
     if (isSameWrite(from, request, asked, change.from)) {
       return { kind: 'refused', cancelFocus: options.kind !== 'materialize', report: false };
     }
@@ -206,7 +211,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     if (options.authority && !options.authority()) return { kind: 'refused', cancelFocus: false, report: false };
     // It can also commit another Registry or address mode, so what the write means and whether it is allowed are asked again.
     const now = environment ?? env;
-    const target = options.run ? prepareWrite(seen(), request, raw, now) : asked;
+    const target = options.run ? prepareWrite(seen(), request, options.side ? asks() : raw, now) : asked;
     if (now.addressState && !now.addressState.allowsWrite(now.addressPolicy, target.url)) return { kind: 'refused', cancelFocus: false, report: false };
     const stamping = now.location.readState !== undefined;
     const state = now.location.readState?.();
@@ -223,6 +228,12 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     };
   }
 
+  /** The menu a held move goes to: the side screen's where the first one stays. */
+  function destination({ from, to, side }: AddressChange, raw: string, env: AddressEnvironment) {
+    const menu = side && pathOf(from) === pathOf(to) ? env.registry.menus.find(({ id }) => id === side.to?.menuId) : env.menuFor(raw);
+    return menu?.label ?? null;
+  }
+
   /** `startedBy`: whose origins the operation began under; a write records none when that owner was replaced on the way. */
   function perform(plan: Plan, env: AddressEnvironment, startedBy = env.originProofs): boolean {
     const { guard, usageNav, pageNavigation, location } = env;
@@ -236,7 +247,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         if (!guard.pending()) {
           const { request } = plan;
           const via = request.options.via !== undefined ? request.options.via : usageNav.current.via;
-          guard.request({ change: plan.change, destination: env.menuFor(plan.raw)?.label ?? null, via, proceed: () => {
+          guard.request({ change: plan.change, destination: destination(plan.change, plan.raw, env), via, proceed: () => {
             dispatch({ kind: 'write', request: { ...request, next: plan.raw, options: { ...request.options, kind: 'confirmed-leave', via } } });
           } });
         }
@@ -284,7 +295,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
           report('NavGuardHistoryError');
           return perform({ kind: 'arrive', idx: destinationIndex }, env);
         }
-        guard.request({ change, destination: env.menuFor(raw)?.label ?? null, via: 'history', proceed: () => {
+        guard.request({ change, destination: destination(change, raw, env), via: 'history', proceed: () => {
           if (!authority()) return;
           traversal = trackTraversal(traversal, { replaying: destinationIndex });
           try { executeHistory(location, { kind: 'go', delta }); } catch {
@@ -409,6 +420,8 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     publishVia,
     /** What keys the screen drawn for `owner`: the tab id of an entry of theirs, empty on their home tab and for any other entry. */
     screenKey: (owner: TabOwner) => (entry.stamp?.owner === owner.id && entry.stamp.tab !== homeTab(owner) ? entry.stamp.tab : ''),
+    /** The screen drawn beside the first one for `owner`; another person's entry has none. */
+    side: (owner: TabOwner): PaneScreen | null => (entry.stamp?.owner === owner.id ? besideOf(entry.stamp) : null),
     forgetSelection() {
       memos.invalidate('selection');
       if (traversal.kind === 'undo') traversal = { kind: 'idle' };

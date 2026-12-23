@@ -8,8 +8,9 @@ import type { CommitOptions } from './contexts';
 import type { Invalidation, OriginMemo } from './entry-memos';
 import type { Arrival, MainAddressEntry, MainTraversal, ReadArrival, ShareNotice } from './main-address';
 import { readHistoryIdx, readHistorySeg, withHistoryIdx, type AddressChange } from './navigationGuard';
+import type { PaneScreen } from './PaneProviders';
 import { recordOrigin, type createOriginProofs, type OriginRecord } from './return-origin';
-import { sameSide, withTabStamp, type TabStamp } from './tab-stamp';
+import { besideChange, sameSide, withTabStamp, type TabStamp } from './tab-stamp';
 import { continuesVisit } from './visit';
 
 export type OriginProofs = ReturnType<typeof createOriginProofs>;
@@ -23,6 +24,8 @@ export type MainCommitOptions = Omit<CommitOptions, 'kind'> & {
   via?: MainUsageVia | null;
   /** The tab and side screens asked for; absent keeps the current entry's (ADR-0190). */
   tab?: TabStamp;
+  /** The side screens asked for, beside whatever the first screen shows when the write lands: its address is not part of the request. */
+  side?: readonly PaneScreen[];
   /** Originating writer generation check, re-evaluated at final acceptance (including after guard callbacks). */
   authority?: () => boolean;
 };
@@ -81,11 +84,12 @@ export function writeHref({ next, options }: WriteRequest, liveUrl: string) {
 
 export function prepareWrite(entry: MainAddressEntry, request: WriteRequest, raw: string, env: WriteEnvironment): WriteTarget {
   const { options, how } = request;
-  const stamp = options.tab ?? entry.stamp;
+  const stamp = options.tab ?? stampFor(entry.stamp, options.side, env.menuFor(raw) !== undefined);
   const keys = env.hiddenKeysFor(raw);
   const { url, hidden: split } = splitHidden(raw, keys);
   let hidden = split;
-  if (!env.addressStateMode && options.kind === 'redirect') hidden = entry.arrival.hidden;
+  if (options.side) hidden = entry.arrival.hidden;
+  else if (!env.addressStateMode && options.kind === 'redirect') hidden = entry.arrival.hidden;
   else if (keys.length > 0 && hidden.length === 0 && options.restoreHidden) {
     hidden = validateHidden(options.restoreHidden, keys, env.menuFor(raw)?.repeatedPageKeys);
   }
@@ -97,6 +101,13 @@ export function prepareWrite(entry: MainAddressEntry, request: WriteRequest, raw
   else if (options.kind === 'materialize') focus = { kind: 'materialize', url };
   const guarded = (how === 'push' || options.guard === true) && (options.kind === undefined || options.kind === 'navigate');
   return { url, hidden, declaresHidden: keys.length > 0, focus, guarded, stamp, quiet };
+}
+
+/** An address without a menu (the board, a share link) has no screen beside it. */
+function stampFor(stamp: TabStamp | undefined, side: readonly PaneScreen[] | undefined, hasMenu: boolean): TabStamp | undefined {
+  if (!stamp) return;
+  if (side) return { ...stamp, side };
+  return hasMenu || stamp.side.length === 0 ? stamp : { ...stamp, side: [] };
 }
 
 function quietChange(entry: MainAddressEntry, next: TabStamp | undefined, url: string, hidden: readonly Pair[]): WriteTarget['quiet'] {
@@ -303,7 +314,7 @@ export function settlePop(entry: Position, position: Position, traversal: Traver
 
 export function popChange(entry: MainAddressEntry, browser: BrowserPop): AddressChange {
   const tabChanged = browser.stamp !== undefined && entry.stamp !== undefined && browser.stamp.tab !== entry.stamp.tab;
-  return { from: entry.arrival.url, to: browser.url, hiddenKeys: browser.hiddenKeys, ...(tabChanged && { tabChanged }) };
+  return { from: entry.arrival.url, to: browser.url, hiddenKeys: browser.hiddenKeys, ...(tabChanged && { tabChanged }), side: besideChange(entry.stamp, browser.stamp) };
 }
 
 export function planPop(entry: MainAddressEntry, browser: BrowserPop, env: { blocked: boolean; hasGo: boolean }): Plan {

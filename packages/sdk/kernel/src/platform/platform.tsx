@@ -3,7 +3,7 @@ export { RETURN_CONTEXT_LABELS, UNDO_WINDOW_MS } from './types';
 export type { AccessRequestSlot, AccessRequestState, AnalysisActionsProps, AnalysisActionsSlot, DroppedSelection, FeatureEntry, FeatureSlot, HomeTodoSlot, HostPlatform, ObjectLink, ObjectLinkOptions, ObjectSelectionLink, ObjectSelectionLinkOptions, LinkOptions, LinkResolution, SelectionLinkResolution, MenuPlatform, NavCountsSlot, NotificationsSlot, PlannedSpace, PlatformSlots, Recent, ReturnContextKey, ReturnOrigin, ScopeControlSlot, ScopeState, SpaceNavSectionSlot, Toast, ToastAction, ToastOptions, UndeclaredMenu, UndeclaredMenusSlot, VocAvailability, VocComposeContext, VocComposeContextItem, VocComposeProps, VocComposeSlot } from './types';
 export type { OverlayState } from './contexts';
 export { PlatformProvider } from './PlatformProvider';
-export { PaneQueryDraftProvider, PaneScreenProvider, type PaneScreen } from './PaneProviders';
+export { PaneQueryDraftProvider, PaneScreenProvider, SideScreenProvider, type PaneScreen } from './PaneProviders';
 export { PlatformLink, useEquipmentAxes, useHostPlatform, useHostPlatformOptional, useOverlayState, usePlatform, usePlatformOptional, useQueryEngine, useScopeValidationId, useUnsavedGuard, useLeaveRequest, useRecentLinks, useRecentVisits, useSelectionPortCache, useToastList } from './hooks';
 
 export { useSessionDraft } from './useSessionDraft';

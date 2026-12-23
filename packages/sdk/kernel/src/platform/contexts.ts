@@ -82,8 +82,14 @@ export type MainTabs = {
   subscribe: (listener: () => void) => () => void;
   screenKey: () => string;
   activate: (tab: string, href: string, side?: readonly PaneScreen[]) => boolean;
+  /** The screen beside the first one, as the shown entry says; null where there is none. The caller admits it before drawing it. */
+  side: () => PaneScreen | null;
+  setSide: (screen: PaneScreen | null, options?: SideWriteOptions) => boolean;
 };
+export type SideWriteOptions = Pick<CommitOptions, 'run' | 'onWritten'> & { replace?: boolean; kind?: 'scope-change' };
 export const MainTabContext = createContext<MainTabs | null>(null);
+/** True inside the screen beside the main one, whose unsaved input is asked about like the main screen's. */
+export const SideScreenContext = createContext(false);
 /** The accepted Back/Forward arrival, stable through repairs of its history entry. */
 export type SavedViewTraversal = { departureMenuId: string | null; departureScopeId: string | null };
 export const LentPanelPlatformContext = createContext<HostPlatform | null>(null);

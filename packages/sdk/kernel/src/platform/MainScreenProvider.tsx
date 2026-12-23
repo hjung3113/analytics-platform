@@ -82,6 +82,10 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   const tabs = useMemo<MainTabs | null>(() => mainTabs ? {
     subscribe: mainAddress.subscribe, screenKey,
     activate: (tab, href, side = []) => commit(href, 'push', { tab: { owner: tabOwner.id, tab, side } }),
+    side: () => mainAddress.side(tabOwner),
+    setSide: (screen, { replace, ...options } = {}) => commit(mainAddress.get().arrival.url, replace ? 'replace' : 'push', {
+      ...options, side: screen ? [screen] : [], via: null, keepFragment: replace, preserveSelectionUndo: replace,
+    }),
   } : null, [mainTabs, mainAddress, screenKey, commit, tabOwner]);
   const [drafts] = useState(createTabDrafts);
   const draftStore = useCallback(() => drafts.of(screenKey()), [drafts, screenKey]);

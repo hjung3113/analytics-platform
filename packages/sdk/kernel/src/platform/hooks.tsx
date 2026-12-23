@@ -5,7 +5,7 @@ import type { MenuEntry } from '../registry/registry';
 import type { EquipmentAxisDescriptor, MainUsageVia } from '@ap/contracts';
 import type { HostPlatform, MenuPlatform, Recent, Toast } from './types';
 import type { LeaveRequest, UnsavedGuardOptions } from './navigationGuard';
-import { AppContext, IsolatedReadContext, LentPanelPlatformContext, OverlayContext, RecentContext, ToastsContext, type OverlayState } from './contexts';
+import { AppContext, IsolatedReadContext, LentPanelPlatformContext, OverlayContext, RecentContext, SideScreenContext, ToastsContext, type OverlayState } from './contexts';
 import { equipmentSelectionChange, equipmentSelectionNoticeKey, EquipmentSelectionNotice } from './equipment-selection-notice';
 import { LINK_PRELOAD_DELAY_MS, linkPreloadTarget, startMenuDownload, type Timeout } from './link-preload';
 import { useI18n } from '../i18n';
@@ -194,25 +194,28 @@ export function useSelectionPortCache(): PortCache {
 /**
  * Declares unsaved edits (ADR-0115). While `dirty` is true, leaving the menu (or the whole address with `leaves: 'address'`, or a change of the page keys named by `leaves: { pageKeys }`) by a link, `navigate`,
  * the browser Back/Forward or a reload asks first; the shell shows the dialog. Same-pathname writes never ask unless the chosen mode watches what they change (`'address'`, `{ pageKeys }`); `replace`, Scope or session changes never ask.
- * Inside a pane, only document reload/tab close asks; main/pane navigation never blocks or discards pane edits.
+ * Inside a board pane, only document reload/tab close asks; main/pane navigation never blocks or discards pane edits. In the screen beside the
+ * main one (`SideScreenProvider`) the same rules hold for that screen's own address: closing or replacing it, its menu moves and a tab switch ask.
  * Unregisters when `dirty` turns false or the component unmounts. A no-op outside a provider.
  */
 export function useUnsavedGuard(dirty: boolean, options?: UnsavedGuardOptions): () => void {
   const guard = useContext(AppContext)?.internal.guard;
-  const unloadOnly = usePanePresent();
+  const inPane = usePanePresent();
+  const beside = useContext(SideScreenContext);
+  const screen = beside ? 'side' : inPane ? 'pane' : 'main';
   const lent = useContext(LentPanelPlatformContext) !== null;
   const latest = useRef<UnsavedGuardOptions>(options ?? {});
   const unregister = useRef<(() => void) | null>(null);
   useLayoutEffect(() => { latest.current = options ?? {}; });
   useEffect(() => {
     if (!dirty || !guard || lent) return;
-    const release = guard.register(() => latest.current, { unloadOnly });
+    const release = guard.register(() => latest.current, screen);
     unregister.current = release;
     return () => {
       release();
       unregister.current = null;
     };
-  }, [dirty, guard, unloadOnly, lent]);
+  }, [dirty, guard, screen, lent]);
   return useCallback(() => {
     unregister.current?.();
     unregister.current = null;

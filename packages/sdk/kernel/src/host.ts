@@ -3,7 +3,7 @@ export { clearAddressStateCache, retireAddressStateSession } from './context/add
  * Host entry `@ap/kernel/host` (ADR-0076): the full platform value and the shell-only Providers and helpers.
  * Only the shell, the platform components and the app import it (lint gate); menus use `usePlatform()` from `@ap/kernel`; host modules read only their injected `ModuleHost` (ADR-0053).
  */
-export { PaneScreenProvider, PaneQueryDraftProvider, useHostPlatform, useHostPlatformOptional, useOverlayState, useToastList, useLeaveRequest, type HostPlatform, type OverlayState, type PaneScreen } from './platform/platform';
+export { PaneScreenProvider, PaneQueryDraftProvider, SideScreenProvider, useHostPlatform, useHostPlatformOptional, useOverlayState, useToastList, useLeaveRequest, type HostPlatform, type OverlayState, type PaneScreen } from './platform/platform';
 export { hierarchyOwner, hierarchyReadOnline, useHierarchyRefreshSubscription } from './platform/hierarchy-refresh';
 export { queryRecoveryEvidence } from './query/recovery-evidence';
 export { hasRequiredContextAlternative, TARGET_CONTEXT_KEYS } from './query/condition-preset';

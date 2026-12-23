@@ -32,4 +32,10 @@ export function withTabStamp(state: unknown, stamp: TabStamp | undefined): unkno
 
 const sideKey = (side: readonly PaneScreen[]) => JSON.stringify(side.map(screen =>
   [screen.menuId, Object.entries(screen.params).sort(([a], [b]) => a.localeCompare(b)), screen.query]));
+/** The screen drawn beside the first one. A stamp holds a list; one is drawn (#4523). */
+export const besideOf = (stamp: TabStamp | undefined): PaneScreen | null => stamp?.side[0] ?? null;
 export const sameSide = (a: readonly PaneScreen[], b: readonly PaneScreen[]) => sideKey(a) === sideKey(b);
+/** What a move between two entries does to the screen beside the first one; undefined where it stays. */
+export function besideChange(from: TabStamp | undefined, to: TabStamp | undefined): { from: PaneScreen | null; to: PaneScreen | null } | undefined {
+  if (from && to && !sameSide(from.side, to.side)) return { from: besideOf(from), to: besideOf(to) };
+}

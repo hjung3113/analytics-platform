@@ -1,8 +1,9 @@
 import { useContext, useSyncExternalStore } from 'react';
-import { MainTabContext } from './contexts';
+import { MainTabContext, type SideWriteOptions } from './contexts';
 
 const noSubscribe = () => () => {};
 const noTab = () => '';
+export type { SideWriteOptions };
 
 /**
  * What tells the main screen of one live tab from another's (ADR-0190): empty on the tab this document opened on and in a host without
@@ -17,9 +18,13 @@ export function useTabKey(): string {
 /**
  * The main screen's live tab, in a host that passes `mainTabs` to `PlatformProvider`; it throws in any other.
  * `activate` brings a tab to `href` as one Back step: no origin, no arrival focus, no scroll. False when nothing was written.
+ * `side` is the screen beside the first one, read from the history entry: admit it before drawing it in `SideScreenProvider`.
+ * `setSide` opens, replaces or (null) closes it as one Back step at the same address. False when nothing was written, also while the
+ * person is asked about unsaved input in the side screen; `replace` never asks.
  */
 export function useMainTab() {
   const tabs = useContext(MainTabContext);
   if (!tabs) throw new Error('useMainTab needs a PlatformProvider with mainTabs');
-  return { screenKey: useTabKey(), activate: tabs.activate };
+  const side = useSyncExternalStore(tabs.subscribe, tabs.side);
+  return { screenKey: useTabKey(), activate: tabs.activate, side, setSide: tabs.setSide };
 }
