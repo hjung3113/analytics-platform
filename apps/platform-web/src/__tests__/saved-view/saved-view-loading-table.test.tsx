@@ -31,10 +31,10 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
-async function openWhilePreferencesLoad() {
+async function openWhilePreferencesLoad(tableIds = ['table']) {
   const store = createFakeSavedViewStore([testSavedView({
     id: 'A', name: 'A', kind: 'menu-view', menuId: 'hw-time', menuSchemaVersion: 1, savedScopeId: 'MEM', context, page: [], chartOptions: {}, layout: null,
-    panels: { version: 1, instances: [{ id: 'table', source: { kind: 'declared', panel: 'table' }, inputs: [], outputs: [] }] }, tables: saved,
+    panels: { version: 1, instances: tableIds.map(id => ({ id, source: { kind: 'declared', panel: 'table' }, inputs: [], outputs: [] })) }, tables: saved,
   })]);
   const { adapter: assembled } = await createAssembly({ registry }) as Assembly;
   const preferences = testAdapter();
@@ -67,8 +67,8 @@ async function openWhilePreferencesLoad() {
   }));
   await inBar('저장된 뷰: A');
   // The row count: the table has its answer, so its header stays.
-  await screen.findByText(/^\d+건 · /);
-  expect(screen.getByRole('columnheader', { name: /EquipmentID/ })).toBeInstanceOf(HTMLElement);
+  await waitFor(() => expect(screen.getAllByText(/^\d+건 · /)).toHaveLength(tableIds.length));
+  expect(screen.getAllByRole('columnheader', { name: /EquipmentID/ })).toHaveLength(tableIds.length);
   expect(screen.queryByText(LABEL)).toBeNull();
   const tables = () => { const view = store.rows.get('A'); return view?.kind === 'menu-view' ? { version: view.version, tables: view.tables } : undefined; };
   /** The read completes and the table takes the opened view's groups. */
@@ -88,7 +88,7 @@ async function openWhilePreferencesLoad() {
 
 const MADE = '만든 묶음';
 async function makeGroup() {
-  fireEvent.click(screen.getByRole('button', { name: '컬럼' }));
+  fireEvent.click(screen.getAllByRole('button', { name: '컬럼' })[0]!);
   fireEvent.click(await screen.findByRole('button', { name: '묶음 만들기' }));
   fireEvent.change(await screen.findByRole('textbox', { name: '묶음 이름' }), { target: { value: MADE } });
   for (const name of [/^EquipmentID.* 선택$/, /^판정.* 선택$/]) fireEvent.click(screen.getByRole('checkbox', { name }));
@@ -127,8 +127,8 @@ it('HW Time: a direct save while the table preferences load keeps the stored col
 
 const made = { [KEY]: { groups: { basis: '[[],[]]', items: [expect.objectContaining({ label: MADE, members: ['equipmentId', 'judgement'] })] } } };
 
-it('HW Time: a group made while the table preferences load is stored over the view', async () => {
-  const { tables, saveMenu } = await openWhilePreferencesLoad();
+it.each([['the only table', ['table']], ['the first of two raw tables', ['table', 'table-2']]])('HW Time: a group made in %s while the table preferences load is stored over the view', async (_, tableIds) => {
+  const { tables, saveMenu } = await openWhilePreferencesLoad(tableIds);
   await makeGroup();
   await closeColumns();
   await saveMenu('새 뷰로 저장');

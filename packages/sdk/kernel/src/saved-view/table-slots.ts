@@ -75,11 +75,11 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
         if (reason !== undefined) yield reason;
       }
     },
-    /** What a save stores. A slot that is neither ready nor edited by the user since the view opened has no value yet: it is left out and the stored entry stays (#4592). */
+    /** What a save stores: per key, the last registration that has a value, i.e. is ready or was edited by the user since the view opened. With none, the key is left out and the stored entry stays (#4592). */
     capture<T>(field: string): Record<string, T> {
       return Object.fromEntries([...(fields.get(field) ?? [])].flatMap(([key, entries]) => {
-        const entry = entries.at(-1);
-        return entry && (entry.ready !== false || (entry.edit && !endedEdits.has(entry.edit))) ? [[key, entry.value as T]] : [];
+        const entry = entries.filter(({ ready, edit }) => ready !== false || (edit && !endedEdits.has(edit))).at(-1);
+        return entry ? [[key, entry.value as T]] : [];
       }));
     },
     captureSlot<T>(field: string, key: string) {

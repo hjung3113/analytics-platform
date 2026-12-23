@@ -37,7 +37,8 @@ export function useSavedViewTableState(preferenceKey: string, options: { value: 
     };
     sync(); const unsubscribe = supports.subscribe(sync);
     return () => { unsubscribe(); release?.(); };
-  }, [participates, menu, slots, supports, preferenceKey]);
+    // An edit registers again, so of two tables with one key the one the user edited last is the last registration.
+  }, [participates, menu, slots, supports, preferenceKey, options.edit]);
   useLayoutEffect(() => {
     if (participates) slots?.retry('tables', preferenceKey);
   }, [participates, slots, preferenceKey, options.basis, options.ready]);
