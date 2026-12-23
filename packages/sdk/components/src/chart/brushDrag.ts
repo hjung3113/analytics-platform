@@ -51,9 +51,9 @@ function forgetPress(chart: ECharts, view: Window) {
   }, on);
 }
 
-const cancellations = new WeakMap<ECharts, () => void>();
-/** Tells when a drag of this engine is cancelled here: no release of its pointer has to follow. */
-export const onDragCancelled = (chart: ECharts, listener: () => void) => { cancellations.set(chart, listener); };
+const drags = new WeakMap<ECharts, () => void>();
+/** Ends the drag held on this engine, if any: a redraw that replaced its Brush took the drag from the engine. */
+export const endBrushDrag = (chart: ECharts) => { drags.get(chart)?.(); };
 
 /** Drops the engine's drag without a `brushEnd` and leaves Brush ready for the next press. */
 function dropEngineDrag(chart: ECharts, brush: unknown, brushType: BrushType) {
@@ -117,7 +117,6 @@ export function useBrushDrag(chart: RefObject<ECharts | null>, setup: BrushSetup
       onCancel?.();
       forgetPress(held.chart, held.view);
       if (intact(held)) dropEngineDrag(held.chart, brush, brushType);
-      cancellations.get(held.chart)?.();
     };
     /** Cancels the held drag, if any. */
     const cancel = () => { if (gesture.current?.state === 'held') drop(); };
@@ -146,11 +145,13 @@ export function useBrushDrag(chart: RefObject<ECharts | null>, setup: BrushSetup
           event: nativeEvent, state: 'held', chart: instance, view, model: brushModel(instance),
           stop: () => {
             listener.abort();
+            drags.delete(instance);
             zr?.off?.('mouseup', leave);
             if (surface?.hasPointerCapture?.(pointerId)) surface.releasePointerCapture(pointerId);
           },
         };
         gesture.current = held;
+        drags.set(instance, drop);
         // The engine ends its drag on this same event.
         zr?.on?.('mouseup', leave);
         // An engine that closes takes its drag with it, also when the chart around it stays.

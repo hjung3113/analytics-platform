@@ -76,7 +76,7 @@ describe('chart text after a web font arrives (#3658)', () => {
     expect(axisTexts(container, 'Moun'), 'loaded face draws every label whole').toEqual(categories);
   });
 
-  it('moves no running Brush or zoom of a drawn chart for a font arrival, and measures its labels when the Brush ends (#3672)', async () => {
+  it('ends a running Brush without a range for a font arrival, keeps zoom and selection, and measures its labels at once (#3591, #3672)', async () => {
     const loadFont = simulateWebFont();
     const categories = ['Quiet-001', 'Quiet-002', 'Quiet-003'];
     const { container, getByRole } = render(<EChartImpl ariaLabel="quiet" option={{
@@ -100,7 +100,6 @@ describe('chart text after a web font arrives (#3658)', () => {
       expect(dataZoom).toMatchObject([{ start: 20, end: 80 }]);
       expect(series).toMatchObject([{ selectedMap: { 'Quiet-002': true } }]);
     };
-    const setOption = vi.spyOn(chart, 'setOption');
     const generation = getChartFontGeneration();
     pointer('mousedown', 120);
     pointer('mousemove', 150);
@@ -108,13 +107,11 @@ describe('chart text after a web font arrives (#3658)', () => {
     await loadFont();
 
     expect(getChartFontGeneration()).toBe(generation + 1);
-    expect(setOption).not.toHaveBeenCalled();
+    expect(axisTexts(container, 'Quie'), 'loaded face draws every label whole').toEqual(categories);
     kept();
     pointer('mousemove', 180);
     pointer('mouseup', 180);
-    expect(ranges).toEqual([[120, 180]]);
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
-    expect(axisTexts(container, 'Quie'), 'loaded face draws every label whole').toEqual(categories);
+    expect(ranges).toEqual([]);
     kept();
   });
 

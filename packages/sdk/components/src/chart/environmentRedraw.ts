@@ -1,24 +1,20 @@
 import { format, util, type ECharts, type EChartsCoreOption } from 'echarts/core';
-import { onDragCancelled } from './brushDrag';
 import { isOptionObject, sameDrawing } from './chartDrawing';
 import { chartFontFamily } from './chartMarks';
-import { engineClosing, inEnginePass } from './engineClose';
+import { inEnginePass } from './engineClose';
 
 /**
- * What a redraw for a new theme or an arrived web font keeps (#3591, #3672): the person's selection and brushed areas are carried through
- * it, a pointer gesture is waited for, and an open tooltip stays on its mark. Data, size and `restore` do not come here.
+ * What a redraw for a new theme or an arrived web font keeps (#3591, #3672): the person's selection and finished Brush areas are carried
+ * through it. A running drag and an open tooltip end with it. Data, size and `restore` do not come here.
  */
 
 type ItemData = {
   count: () => number;
   getName: (index: number) => string;
-  get: (dimension: string | undefined, index: number) => unknown;
-  mapDimension: (axis: string) => string | undefined;
-  indexOfRawIndex: (index: number) => number;
+  getId: (index: number) => string;
 };
 type SeriesState = {
   id: string;
-  seriesIndex: number;
   option: { selectedMap?: 'all' | Record<string, boolean> };
   getData: () => ItemData;
   getRawData: () => ItemData;
@@ -29,23 +25,25 @@ type Area = Record<string, unknown>;
 type BrushState = {
   id: string;
   areas: Area[];
+  /** The cursor it is armed with. */
+  brushOption: Area;
   option: Record<string, unknown>;
   get: (key: string) => unknown;
   getModel: (key: string) => { getItemStyle: () => object };
   setAreas: (areas: Area[]) => void;
+  setBrushOption: (cursor: Area) => void;
 };
-type AxisState = { id: string; componentIndex: number; get: (key: string) => unknown; axis?: { grid?: { model?: { id: string } } } };
+type AxisState = { id: string; componentIndex: number; get: (key: string) => unknown; axis?: { grid?: Grid } };
+type Grid = { model?: { id: string }; getCartesians: () => { getAxis: (dimension: 'x' | 'y') => { model: AxisState } }[] };
 type Models = {
   eachRawSeries?: (visit: (series: SeriesState) => void) => void;
-  eachComponent?: {
-    (key: 'brush', visit: (brush: BrushState) => void): void;
-    (key: 'xAxis' | 'yAxis', visit: (axis: AxisState) => void): void;
-  };
+  eachComponent?: (key: 'brush', visit: (brush: BrushState) => void) => void;
+  queryComponents: (query: { mainType: string; index?: unknown; id?: unknown; name?: unknown }) => AxisState[];
 };
 /** What was selected, by the names only one item had. */
 type Selection = { live: object | string; items: Map<string, boolean> };
-type Drawn = { area: Area; axes: string[] | undefined };
-export type PersonState = { selections: Map<string, Selection>; brushes: Map<string, { finder: unknown; areas: Drawn[] }> };
+type Drawn = { area: Area; axes: string | undefined };
+export type PersonState = { selections: Map<string, Selection>; brushes: Map<string, { finder: unknown; cursor: Area | undefined; areas: Drawn[] }> };
 
 /** ECharts starts a generated component id, which only counts positions, with a NUL. */
 const GENERATED = '\0';
@@ -56,35 +54,53 @@ const seriesOf = (model: unknown): SeriesState[] => {
   return all;
 };
 
-const seriesEntries = (option: EChartsCoreOption): unknown[] => [(option.baseOption ?? option).series, ...(option.media ?? []).map(entry => entry.option?.series)].flat();
+type Media = NonNullable<EChartsCoreOption['media']>;
+/** The branches the engine takes: it skips an empty place. */
+export const mediaEntries = (media: unknown): Media => (Array.isArray(media) ? (media as (Media[number] | null | undefined)[]).filter(entry => !!entry) : []);
+
+const seriesEntries = (option: EChartsCoreOption): unknown[] => [(option.baseOption ?? option).series, ...mediaEntries(option.media).map(entry => entry.option?.series)].flat();
 /** What an option says about the selection of one series. A changed declaration wins over what the person selected before. */
 const selectionDeclaration = (option: EChartsCoreOption, id: string) => seriesEntries(option).filter(isOptionObject).filter(entry => String(entry.id) === id)
   .map(({ selectedMode, selectedMap, data }) => [selectedMode, selectedMap, Array.isArray(data) ? data.flatMap((item, index) => (isOptionObject(item) && item.selected !== undefined ? [[item.name ?? index, item.selected]] : [])) : []]);
 
-/** The place of each item by its name, and -1 for a name that several have. An unnamed item, which the engine keys by its id or place, is left out. */
+/**
+ * The place of each named item, and -1 for one whose name another item has too. The engine records a selection under the name, or under
+ * the id of an item without one, so such an id counts as well.
+ */
 function namedItems(data: ItemData) {
   const places = new Map<string, number>();
+  const taken = new Set<string>();
   for (let index = 0; index < data.count(); index++) {
     const name = data.getName(index);
-    if (name) places.set(name, places.has(name) ? -1 : index);
+    const key = name || data.getId(index);
+    if (name) places.set(name, taken.has(key) ? -1 : index);
+    else if (places.has(key)) places.set(key, -1);
+    taken.add(key);
   }
   return places;
 }
 
-/** The axes an area is bound to by the grid it was drawn in, or nothing for an area in pixels. */
-function areaAxes(model: unknown, { panelId, brushType }: Area): string[] | undefined {
-  if (panelId == null) return undefined;
-  const axes: string[] = [];
-  for (const key of ['xAxis', 'yAxis'] as const) {
-    if (brushType === (key === 'xAxis' ? 'lineY' : 'lineX')) continue;
-    (model as Models).eachComponent?.(key, axis => { if (`grid--${axis.axis?.grid?.model?.id}` === panelId) axes.push(JSON.stringify([key, axis.componentIndex, axis.id, axis.get('type')])); });
-  }
-  return axes;
-}
+const FINDER = /^(?:xAxis|yAxis|grid|geo)(?:Index|Id|Name)$/;
 /** Which axes a Brush works on, as declared. */
-const brushFinder = ({ option }: BrushState) => Object.entries(option).filter(([key]) => /^(?:xAxis|yAxis|grid|geo)(?:Index|Id|Name)$/.test(key));
+const brushFinder = ({ option }: BrushState) => Object.fromEntries(Object.entries(option).filter(([key]) => FINDER.test(key)));
 
-/** An area as the person drew it. The look the Brush gave it is left out, so the redraw gives it the new one. */
+/** The axes of one kind that a Brush declares. The engine has its own answer only after the models are processed. */
+function brushedAxes(model: Models, option: BrushState['option'], mainType: 'xAxis' | 'yAxis') {
+  const [index, id, name] = ['Index', 'Id', 'Name'].map(key => option[mainType + key]);
+  if ((index ?? id ?? name) == null || index === 'none' || index === false) return [];
+  return model.queryComponents(index === 'all' ? { mainType } : { mainType, index, id, name });
+}
+/** The axes on which the engine places an area of this Brush in the grid it was drawn in, or nothing when it finds none. */
+function areaAxes(model: unknown, { option }: BrushState, { panelId, brushType }: Area): string | undefined {
+  const [xAxes, yAxes] = [brushedAxes(model as Models, option, 'xAxis'), brushedAxes(model as Models, option, 'yAxis')];
+  const grid = [...xAxes, ...yAxes].map(axis => axis.axis?.grid).find(each => `grid--${each?.model?.id}` === panelId);
+  const place = grid?.getCartesians().find(each => xAxes.includes(each.getAxis('x').model) || yAxes.includes(each.getAxis('y').model));
+  if (!place) return undefined;
+  const axes = (['x', 'y'] as const).filter(dimension => brushType !== (dimension === 'x' ? 'lineY' : 'lineX'));
+  return JSON.stringify(axes.map(dimension => { const { model: axis } = place.getAxis(dimension); return [dimension, axis.componentIndex, axis.id, axis.get('type')]; }));
+}
+
+/** An area, or the cursor for the next one, as the person drew it. The look the Brush gave it is left out, so the redraw gives it the new one. */
 function drawnArea(brush: BrushState, area: Area): Area {
   const look: Record<string, unknown> = { brushStyle: brush.getModel('brushStyle').getItemStyle() };
   for (const key of ['transformable', 'removeOnClick', 'z']) look[key] = brush.get(key);
@@ -95,7 +111,7 @@ function drawnArea(brush: BrushState, area: Area): Area {
  * Reads the person's state from the live models, which also hold what a `media` branch added through `onReady` made of it. A series
  * without an id gives no selection: its place could be another series' after the redraw.
  */
-export function readPersonState(model: unknown, { previous, next, gesture }: { previous: EChartsCoreOption; next: EChartsCoreOption; gesture: boolean }): PersonState | undefined {
+export function readPersonState(model: unknown, { previous, next, finished }: { previous: EChartsCoreOption; next: EChartsCoreOption; finished: (brush: object) => Area[] | undefined }): PersonState | undefined {
   const selections: PersonState['selections'] = new Map();
   for (const series of seriesOf(model)) {
     const { id, option: { selectedMap } } = series;
@@ -105,9 +121,11 @@ export function readPersonState(model: unknown, { previous, next, gesture }: { p
     selections.set(id, { live: selectedMap, items });
   }
   const brushes: PersonState['brushes'] = new Map();
-  // New data can apply during a drag. The area under the pointer is not the person's yet.
-  if (!gesture) (model as Models | undefined)?.eachComponent?.('brush', brush => {
-    if (brush.areas.length > 0) brushes.set(brush.id, { finder: brushFinder(brush), areas: brush.areas.map(area => ({ area: drawnArea(brush, area), axes: areaAxes(model, area) })) });
+  (model as Models | undefined)?.eachComponent?.('brush', brush => {
+    // An area still being drawn or moved is not the person's yet.
+    const areas = finished(brush) ?? brush.areas;
+    const cursor = brush.brushOption.brushType ? drawnArea(brush, brush.brushOption) : undefined;
+    if (cursor || areas.length > 0) brushes.set(brush.id, { finder: brushFinder(brush), cursor, areas: areas.map(area => ({ area: drawnArea(brush, area), axes: areaAxes(model, brush, area) })) });
   });
   return selections.size > 0 || brushes.size > 0 ? { selections, brushes } : undefined;
 }
@@ -143,12 +161,14 @@ export function writePersonState(model: unknown, { selections, brushes }: Person
   if (brushes.size > 0) (model as Models).eachComponent?.('brush', brush => {
     const kept = brushes.get(brush.id);
     if (!kept) return;
-    // The engine throws on an area whose grid its Brush no longer works on.
+    if (kept.cursor) brush.setBrushOption(kept.cursor);
+    // The engine throws on an area it finds no axes for, and puts it on another axis when its Brush looks elsewhere.
     const same = sameDrawing(kept.finder, brushFinder(brush));
-    brush.setAreas(kept.areas.filter(({ area, axes }) => {
-      const now = same && axes ? areaAxes(model, area) : [];
-      return same && (!axes || (axes.length > 0 && axes.every(axis => now?.includes(axis))));
-    }).map(({ area }) => area));
+    brush.setAreas(kept.areas.flatMap(({ area, axes }) => {
+      // In pixels. A finder of its own would tie it to the axes.
+      if (area.panelId == null && area.coordRange == null) return [Object.fromEntries(Object.entries(area).filter(([key]) => !FINDER.test(key)))];
+      return same && axes !== undefined && axes === areaAxes(model, brush, area) ? [area] : [];
+    }));
   });
 }
 
@@ -199,7 +219,6 @@ export function textWidthsChanged(instance: ECharts): boolean {
   return false;
 }
 
-type Media = NonNullable<EChartsCoreOption['media']>;
 /** The engine keeps the entries with a condition and the default apart, and replaces only what a call brings. */
 const MEDIA_SLOTS = [(entry: Media[number]) => !!entry.query, (entry: Media[number]) => !entry.query] as const;
 
@@ -218,8 +237,8 @@ export function watchMedia(instance: ECharts) {
       // The engine drops an option it is given during its own pass.
       if (!instance.isDisposed?.() && !inEnginePass(instance)) {
         if (mode === true || (isOptionObject(mode) && mode.notMerge)) slots = [];
-        if (Array.isArray(media)) MEDIA_SLOTS.forEach((belongs, slot) => {
-          const entries = (media as Media).filter(entry => entry.option && belongs(entry));
+        if (media) MEDIA_SLOTS.forEach((belongs, slot) => {
+          const entries = mediaEntries(media).filter(entry => entry.option && belongs(entry));
           if (entries.length > 0) slots[slot] = { from: composed?.media === media ? composed.from[slot] : media, entries: util.clone(entries) };
         });
       }
@@ -230,115 +249,27 @@ export function watchMedia(instance: ECharts) {
   return (applied: EChartsCoreOption, next: EChartsCoreOption) => {
     const foreign = slots.map(slot => (slot && slot.from !== applied.media ? slot : undefined));
     if (!foreign.some(Boolean)) return undefined;
-    const media = MEDIA_SLOTS.flatMap((belongs, slot) => foreign[slot]?.entries ?? (next.media ?? []).filter(belongs));
+    const media = MEDIA_SLOTS.flatMap((belongs, slot) => foreign[slot]?.entries ?? mediaEntries(next.media).filter(belongs));
     composed = { media, from: MEDIA_SLOTS.map((_, slot) => foreign[slot]?.from ?? next.media) };
     return media;
   };
 }
 
-type Press = { button: number | undefined; pointer: PointerEvent | undefined; listener: AbortController };
-
 /**
- * Follows the press the engine hears until its own pointer is up, wherever that is, or until the browser or the chart takes the drag away.
- * `onEnd` runs once, after every handler of that release, so the engine and the consumer finish the gesture on the scene it began on.
+ * Knows which areas of a Brush were finished before the drag that is running, by the model that holds them: a rebuilt one starts anew.
+ * `$from` marks what a drag sends, in this chart and in the ones connected to it.
  */
-export function watchGesture(instance: ECharts, onEnd: () => void) {
-  const zr = instance.getZr?.();
-  const closing = engineClosing(instance);
-  let press: Press | null = null;
-  let ending: ReturnType<typeof setTimeout> | undefined;
-  /** The last pointer that went down on the chart. The mouse or touch event the engine hears follows it. */
-  let down: PointerEvent | undefined;
-  /** Forgets the gesture without a word. */
-  const drop = () => {
-    clearTimeout(ending);
-    ending = undefined;
-    press?.listener.abort();
-    press = null;
-  };
-  const end = () => { if (press) ending ??= setTimeout(() => { drop(); onEnd(); }); };
-  instance.getDom?.()?.addEventListener('pointerdown', event => { down = event; }, { capture: true, signal: closing });
-  zr?.on?.('mousedown', input => {
-    if (closing.aborted) return;
-    const { button } = (input as { event?: MouseEvent }).event ?? {};
-    const pointer = down;
-    if (press && ending === undefined) {
-      const owner = press.pointer;
-      // The first button of the first pointer owns the gesture; another one that joins changes nothing.
-      if (button !== press.button || (owner && pointer && owner !== pointer && !(pointer.isPrimary && pointer.pointerType === owner.pointerType))) return;
-    }
-    drop();
-    const listener = new AbortController();
-    press = { button, pointer, listener };
-    const view = instance.getDom().ownerDocument.defaultView;
-    const on = { capture: true, signal: listener.signal };
-    const mine = (event: PointerEvent) => !pointer || event.pointerId === pointer.pointerId;
-    // A button joins and leaves a mouse that is down without a `pointerdown` or `pointerup` of its own.
-    const isUp = ({ pointerType, buttons }: PointerEvent) => pointerType === 'mouse' && (buttons & ([1, 4, 2][button ?? 0] ?? 1)) === 0;
-    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) view?.addEventListener(type, event => { if (mine(event)) end(); }, on);
-    view?.addEventListener('pointermove', event => { if (mine(event) && isUp(event)) end(); }, on);
-    view?.addEventListener('mouseup', event => { if (event.button === button) end(); }, on);
-    if (!pointer) {
-      view?.addEventListener('touchend', event => { if (!event.touches?.length) end(); }, on);
-      view?.addEventListener('touchcancel', end, on);
-    }
-    // The release went to another window.
-    view?.addEventListener('blur', event => { if (event.target === event.currentTarget) end(); }, on);
+export function watchBrush(instance: ECharts) {
+  const finished = new WeakMap<object, Area[]>();
+  const drawing = new WeakSet<object>();
+  const each = (visit: (brush: BrushState) => void) => { (instance as unknown as { getModel?: () => Models | undefined }).getModel?.()?.eachComponent?.('brush', visit); };
+  const finish = (brush: BrushState) => { drawing.delete(brush); finished.set(brush, brush.areas); };
+  // Ahead of the drag, also for areas that a silent action set.
+  instance.getZr?.()?.on?.('mousedown', () => { each(brush => { if (!drawing.has(brush)) finish(brush); }); });
+  instance.on('brush', params => {
+    const { $from } = params as { $from?: string };
+    each(brush => { if ($from === undefined) finish(brush); else if (brush.id === $from) drawing.add(brush); });
   });
-  // A release that reached the engine alone, without a pointer to tell whose it is.
-  zr?.on?.('mouseup', input => { if (press && !press.pointer && (input as { event?: MouseEvent }).event?.button === press.button) end(); });
-  onDragCancelled(instance, end);
-  closing.addEventListener('abort', drop);
-  return { running: () => press !== null, end, drop };
-}
-
-type AxisValue = { axisDim: string; axisType: string; value: unknown };
-type TipPayload = { seriesIndex?: number; dataIndex?: number; dataByCoordSys?: { dataByAxis?: AxisValue[] }[] };
-type Tip = { id: string; data: ItemData; index: number; axis: AxisValue | undefined };
-
-/** The place in `now` of the item that `index` was in `before`: the one with its name, or with its value on the axis the tooltip is for. */
-function sameItem({ data: before, index, axis }: Tip, now: ItemData): number | undefined {
-  const name = before.getName(index);
-  if (name) return namedItems(before).get(name) === index ? namedItems(now).get(name) : undefined;
-  if (!axis || axis.axisType.endsWith('.category')) return undefined;
-  const placesOf = (data: ItemData, value: unknown) => Array.from({ length: data.count() }, (_, place) => place).filter(place => data.get(data.mapDimension(axis.axisDim), place) === value);
-  const places = placesOf(now, before.get(before.mapDimension(axis.axisDim), index));
-  return places.length === 1 ? places[0] : undefined;
-}
-
-/**
- * Follows the open tooltip. Called ahead of the redraw, it closes the tooltip without a word, so the engine does not open it again at the old
- * pixel. The returned function opens it on the same mark or axis value, without a word, or tells that it closed.
- */
-export function watchTooltip(instance: ECharts) {
-  let tip: Tip | null = null;
-  let shown = false;
-  /** Whether the pointer is on a mark beside the data, such as a limit line, whose index counts something else. */
-  let beside = false;
-  const models = () => seriesOf((instance as unknown as { getModel?: () => unknown }).getModel?.());
-  instance.on('mouseover', params => { beside = params.componentType !== 'series' || params.dataType === 'edge'; });
-  instance.on('mouseout', () => { beside = false; });
-  instance.on('showtip', params => {
-    const { seriesIndex, dataIndex, dataByCoordSys } = params as TipPayload;
-    const series = models().find(each => each.seriesIndex === seriesIndex);
-    shown = true;
-    tip = series && dataIndex !== undefined && !series.id.startsWith(GENERATED) ? { id: series.id, data: series.getRawData(), index: dataIndex, axis: dataByCoordSys?.[0]?.dataByAxis?.[0] } : null;
-  });
-  instance.on('hidetip', () => { shown = false; tip = null; });
-  const silent = { silent: true };
-  return () => {
-    if (!shown) return undefined;
-    const kept = beside ? null : tip;
-    instance.dispatchAction({ type: 'hideTip', escapeConnect: true }, silent);
-    return () => {
-      // Closed by a consumer during the redraw.
-      if (!shown || instance.isDisposed()) return;
-      const series = kept && models().find(({ id }) => id === kept.id);
-      const data = series?.getRawData();
-      const index = kept && data && sameItem(kept, data);
-      if (!series || !data || index === null || index === undefined || series.getData().indexOfRawIndex(index) < 0) { instance.dispatchAction({ type: 'hideTip', escapeConnect: true }); return; }
-      tip = { ...kept, data, index };
-      instance.dispatchAction({ type: 'showTip', seriesIndex: series.seriesIndex, dataIndex: index, escapeConnect: true }, silent);
-    };
-  };
+  instance.on('brushEnd', () => { each(finish); });
+  return (brush: object) => (drawing.has(brush) ? finished.get(brush) ?? [] : undefined);
 }

@@ -157,120 +157,55 @@ describe('a redraw for a new theme or an arrived font keeps what the person did 
       expect(events).toEqual([]);
     });
 
-    it.each(SHAPES)('lets a running Brush drag end where it was drawn, then redraws once: %s', async (_name, chartOption) => {
-      const { chart, draws } = mount(chartOption);
+    it.each(SHAPES)('ends a running Brush drag at once and without an event, and leaves the next one: %s', async (_name, chartOption) => {
+      const { chart, draws } = mount(chartOption, { brushCursor: { brushType: 'lineX', brushMode: 'single' } });
       const ranges = brushEnds(chart);
       const to = await startDrag(chart);
-      await change();
-      expect(draws()).toBe(0);
+      const events: string[] = [];
+      for (const name of ['brushselected', 'brush', 'brushEnd']) chart.on(name, () => { events.push(name); });
       const plot = px(chart, 0);
-      pointer(chart, 'mousemove', to);
-      pointer(chart, 'mouseup', to);
-      expect(ranges).toEqual([[37, 53]]);
-      await settle(50);
+      await change();
       expect(draws()).toBe(1);
       expect(px(chart, 0)).not.toBe(plot);
-      expect(state(chart).areas).toEqual([[37, 53]]);
+      expect(state(chart).areas).toEqual([]);
+      pointer(chart, 'mousemove', to);
+      pointer(chart, 'mouseup', to);
       await settle(150);
+      expect(events).toEqual([]);
       expect(draws(), 'never twice').toBe(1);
+      for (const [type, at] of [['mousedown', 60], ['mousemove', 66], ['mouseup', 72]] as const) pointer(chart, type, px(chart, at));
+      expect(ranges).toEqual([[60, 72]]);
     });
 
-    it('waits for a pan and keeps its range', async () => {
+    it('ends a pan and keeps the range it had reached', async () => {
       const { chart, draws } = mount(option());
       act1(chart, { type: 'dataZoom', start: 40, end: 60 });
       await settle();
       pointer(chart, 'mousedown', 200);
       pointer(chart, 'mousemove', 180);
-      await change();
-      expect(draws()).toBe(0);
-      pointer(chart, 'mousemove', 150);
       await settle(120);
       const { zoom } = state(chart);
       expect(zoom).not.toEqual([40, 60]);
-      pointer(chart, 'mouseup', 150);
-      await settle(50);
+      await change();
       expect(draws()).toBe(1);
+      pointer(chart, 'mousemove', 150);
+      pointer(chart, 'mouseup', 150);
+      await settle(120);
       expect(state(chart).zoom).toEqual(zoom);
     });
 
-    it.each(['pointercancel', 'lostpointercapture', 'touchcancel', 'blur'])('redraws once after %s takes the pointer away', async type => {
-      const { chart, draws } = mount(option());
-      await startDrag(chart);
-      await change();
-      expect(draws()).toBe(0);
-      await act(async () => { (type === 'blur' ? window : chart.getDom()).dispatchEvent(new Event(type, { bubbles: type !== 'blur' })); });
-      await settle(50);
-      expect(draws()).toBe(1);
-      await settle(150);
-      expect(draws()).toBe(1);
-    });
-
-    it('waits through Escape for the release, then redraws once', async () => {
-      const { chart, draws } = mount(option());
-      const to = await startDrag(chart);
-      await change();
-      fireEvent.keyDown(chart.getDom(), { key: 'Escape' });
-      await settle(50);
-      expect(draws()).toBe(0);
-      pointer(chart, 'mouseup', to);
-      await settle(50);
-      expect(draws()).toBe(1);
-    });
-
-    it('redraws once when the chart is shown again after it was hidden in the drag', async () => {
-      const { chart, draws, show } = mount(option());
-      await startDrag(chart);
-      await change();
-      show(false);
-      await settle(50);
-      expect(draws()).toBe(0);
-      show(true);
-      await settle(50);
-      expect(draws()).toBe(1);
-      show(false);
-      show(true);
-      await settle(50);
-      expect(draws()).toBe(1);
-    });
-
-    it('draws nothing after an unmount in the drag', async () => {
-      const { chart, draws, unmount } = mount(option());
-      await startDrag(chart);
-      await change();
-      unmount();
-      await act(async () => { window.dispatchEvent(new MouseEvent('mouseup', { button: 0 })); });
-      await settle(50);
-      expect(chart.isDisposed()).toBe(true);
-      expect(draws()).toBe(0);
-    });
-
-    it.each(['getDataURL', 'renderToCanvas'] as const)('takes a picture by %s in the drag without ending it or drawing what waits', async method => {
-      const { chart, draws } = mount(option());
-      const ranges = brushEnds(chart);
-      const to = await startDrag(chart);
-      await change();
-      // The SVG renderer has no canvas to copy. What the chart draws first is under test.
-      try { chart[method]({}); } catch { /* no canvas */ }
-      expect(draws()).toBe(0);
-      pointer(chart, 'mousemove', to);
-      pointer(chart, 'mouseup', to);
-      expect(ranges).toEqual([[37, 53]]);
-      await settle(50);
-      expect(draws()).toBe(1);
-    });
-
-    it.each(['item', 'axis'])('keeps an open tooltip of the %s trigger on its mark', async trigger => {
-      const { chart, container } = mount(option({ tooltip: { trigger, animation: false, transitionDuration: 0, formatter: (point: unknown) => `tip ${([point].flat()[0] as { name: string }).name}` } }));
+    it.each(['item', 'axis'])('closes an open tooltip of the %s trigger without a word', async trigger => {
+      const { chart, container } = mount(option({ tooltip: { trigger, animation: false, transitionDuration: 0, hideDelay: 0, formatter: (point: unknown) => `tip ${([point].flat()[0] as { name: string }).name}` } }));
       act1(chart, { type: 'showTip', seriesIndex: 0, dataIndex: 1 });
       await settle(50);
-      const tip = () => Array.from(container.querySelectorAll<HTMLElement>('[data-chart-tooltip] > div'), node => [node.textContent, node.style.visibility !== 'hidden']);
-      expect(tip()).toEqual([['tip b', true]]);
-      const shown: unknown[] = [];
-      chart.on('showtip', event => { shown.push(event); });
+      const tip = () => Array.from(container.querySelectorAll<HTMLElement>('[data-chart-tooltip] > div')).filter(node => node.style.visibility !== 'hidden' && node.style.display !== 'none').map(node => node.textContent).filter(Boolean);
+      expect(tip()).toEqual(['tip b']);
+      const events: unknown[] = [];
+      for (const name of ['showtip', 'hidetip']) chart.on(name, event => { events.push(event); });
       await change();
       await settle(100);
-      expect(tip()).toEqual([['tip b', true]]);
-      expect(shown, 'not announced again').toEqual([]);
+      expect(tip()).toEqual([]);
+      expect(events).toEqual([]);
     });
 
     it('clears a selection that only a position names, instead of moving it to another mark', async () => {
@@ -303,52 +238,21 @@ describe('a redraw for a new theme or an arrived font keeps what the person did 
     });
   });
 
-  it('keeps the state and the drag of a chart that builds its option again for the theme', async () => {
-    const settled = mount(option({ graphic: [] }), { Component: Rebuilt });
-    await arrange(settled.chart);
+  it('keeps the state of a chart that builds its option again for the theme', async () => {
+    const { chart } = mount(option({ graphic: [] }), { Component: Rebuilt });
+    await arrange(chart);
     await changeTheme();
-    expect(state(settled.chart)).toEqual(ARRANGED);
-    settled.unmount();
-    document.documentElement.removeAttribute('data-theme');
-
-    const { chart, draws } = mount(option({ graphic: [] }), { Component: Rebuilt });
-    const ranges = brushEnds(chart);
-    const to = await startDrag(chart);
-    await changeTheme();
-    pointer(chart, 'mousemove', to);
-    pointer(chart, 'mouseup', to);
-    await settle(50);
-    expect(ranges).toEqual([[37, 53]]);
-    expect(draws()).toBe(1);
+    expect(state(chart)).toEqual(ARRANGED);
   });
 
-  it.each([['theme first', [changeTheme, loadFont]], ['font first', [loadFont, changeTheme]]] as const)('redraws once for a theme and a font in one drag: %s', async (_name, changes) => {
+  it.each([['theme first', [changeTheme, loadFont]], ['font first', [loadFont, changeTheme]]] as const)('draws the last theme and the last font: %s', async (_name, changes) => {
     const { chart, draws } = mount(option());
-    const ranges = brushEnds(chart);
-    const to = await startDrag(chart);
     for (const change of changes) await change();
-    expect(draws()).toBe(0);
-    pointer(chart, 'mousemove', to);
-    pointer(chart, 'mouseup', to);
-    await settle(150);
-    expect(ranges).toEqual([[37, 53]]);
-    expect(draws()).toBe(1);
+    expect(draws()).toBe(2);
     const label = Array.from(chart.getDom().querySelectorAll<SVGTextElement>('svg text')).find(text => text.textContent === '1,000,000');
     assert(label);
     expect(label.style.fontSize).toBe('24px');
     expect(px(chart, 0), 'room for the arrived width').toBeGreaterThan(9 * 24 * LOADED);
-  });
-
-  it('applies new data at once in a drag and still draws the waiting theme once', async () => {
-    const { chart, draws, show } = mount(option());
-    await startDrag(chart);
-    await changeTheme();
-    show(true, option({ series: [{ ...SERIES, data: SERIES.data.slice(0, 2) }] }));
-    await settle();
-    expect(draws()).toBe(1);
-    pointer(chart, 'mouseup', px(chart, 53));
-    await settle(150);
-    expect(draws()).toBe(1);
   });
 
   it('applies no option for a font that changes no width', async () => {

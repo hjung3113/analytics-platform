@@ -3,13 +3,14 @@ import * as echarts from 'echarts/core';
 import { SVGRenderer } from 'echarts/renderers';
 import type { EChartsCoreOption } from 'echarts/core';
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ComponentProps } from 'react';
+import { useEffect, useState, type ComponentProps } from 'react';
 import { I18nProvider } from '@ap/kernel';
 import { useThemeRevision } from '@ap/ui/theme';
+import { AnalysisChart, type ChartSpec } from '../AnalysisChart';
 import { AnalysisChartFrame } from '../AnalysisChartFrame';
 import EChartImpl from '../EChartImpl';
+import { chartPointKey } from '../chartStatus';
 import { getChartFontGeneration } from '../chartTextMeasure';
-import { commitDockPanelGeometry, deferDockPanelReveal } from '../../dock/panelGeometry';
 import { WorkspacePanelVisibleContext } from '../../workspace/panelContext';
 
 // The hard cases of `EChartImpl.environmentRedraw.test.tsx`. Own file for the same reason: `setPlatformAPI` cannot be undone.
@@ -88,8 +89,8 @@ function Rebuilt({ option: base, ...props }: ComponentProps<typeof EChartImpl>) 
   const revision = useThemeRevision();
   return <EChartImpl {...props} option={{ ...base, title: { show: false, text: `${revision}` } }} />;
 }
-function mount(chartOption: EChartsCoreOption, { Component = EChartImpl, ...props }: Partial<ComponentProps<typeof EChartImpl>> & { Component?: typeof EChartImpl | typeof Rebuilt } = {}) {
-  const tree = (next: EChartsCoreOption, visible: boolean) => <WorkspacePanelVisibleContext.Provider value={visible}><style>{STYLE}</style><div data-dock-panel=""><Component option={next} ariaLabel="plot" {...props} /></div></WorkspacePanelVisibleContext.Provider>;
+function mount(chartOption: EChartsCoreOption, { Component = EChartImpl, ...props }: Partial<ComponentProps<typeof EChartImpl>> & { Component?: typeof EChartImpl } = {}) {
+  const tree = (next: EChartsCoreOption, visible: boolean) => <WorkspacePanelVisibleContext.Provider value={visible}><style>{STYLE}</style><Component option={next} ariaLabel="plot" {...props} /></WorkspacePanelVisibleContext.Provider>;
   const utils = render(tree(chartOption, true));
   const chart = echarts.getInstanceByDom(utils.container.querySelector<HTMLElement>('[role="img"]')!);
   assert(chart);
@@ -154,6 +155,17 @@ describe('a selection goes only to the same mark (C1)', () => {
     select(chart, 0);
     expect(selected(chart)).toEqual(['new']);
     await themeWith(option({ series: [series({ data: [{ name: 'new', value: [20, 2] }] })] }));
+    expect(selectedColours(chart)).toBe(0);
+  });
+
+  it.each([
+    ['on the new side', [A, B, C], [A, B, C, { id: 'b', value: [90, 5] }]],
+    ['on the old side', [A, B, C, { id: 'b', value: [90, 5] }], [A, B, C]],
+  ])('clears it when an unnamed item has the name as its id %s', async (_name, before, after) => {
+    const { chart, themeWith } = mount(rebuilt({ series: [series({ data: before })] }));
+    select(chart, 1);
+    expect(selected(chart)).toEqual(['b']);
+    await themeWith(rebuilt({ series: [series({ data: after })] }));
     expect(selectedColours(chart)).toBe(0);
   });
 
@@ -224,213 +236,413 @@ describe('a brushed area goes only to the axes it was drawn on (C2)', () => {
     expect(areas(chart)).toMatchObject([{ coordRange: [30, 50] }]);
     expect(areas(chart, 1)).toMatchObject([{ range: [[20, 30], [30, 50]] }]);
   });
-});
 
-describe('a redraw that waits always gets its end (C3)', () => {
-  type Press = { pointerId?: number; pointerType?: string; button?: number; buttons?: number; isPrimary?: boolean; target?: EventTarget };
-  beforeEach(() => {
-    vi.stubGlobal('PointerEvent', class extends MouseEvent {
-      pointerId: number; pointerType: string; isPrimary: boolean;
-      constructor(type: string, init: PointerEventInit = {}) { super(type, init); this.pointerId = init.pointerId ?? 0; this.pointerType = init.pointerType ?? ''; this.isPrimary = init.isPrimary ?? false; }
-    });
-    return () => { vi.unstubAllGlobals(); };
-  });
-  const engineHears = (input: 'mouse' | 'pointer' | 'touch') => { Object.assign(echarts.env, { pointerEventsSupported: input === 'pointer', touchEventsSupported: input === 'touch' }); };
-  /** One input as the browser sends it. Only the chart's surface hears it from inside. */
-  const send = (chart: Chart, type: string, x: number, { target, ...init }: Press = {}) => {
-    const event = { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: 100, pointerId: 1, pointerType: 'mouse', isPrimary: true, ...init };
-    const at = target ?? chart.getDom().querySelector('svg')!;
-    act(() => {
-      if (type.startsWith('touch')) at.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { touches: [], targetTouches: [{ clientX: x, clientY: 100 }], changedTouches: [{ clientX: x, clientY: 100 }] }));
-      else at.dispatchEvent(type.startsWith('pointer') || type === 'lostpointercapture' ? new PointerEvent(type, event) : new MouseEvent(type, event));
-    });
-  };
-  type Kind = 'Brush' | 'pan';
-  const zoom = (chart: Chart) => (chart.getOption().dataZoom as [{ start: number; end: number }]).map(({ start, end }) => [start, end])[0];
-  /** A press and a move that start a Brush drag or a pan, with a theme that waits for it. */
-  const waiting = async (hears: 'mouse' | 'pointer' | 'touch', kind: Kind = 'Brush') => {
-    const pointerType = hears === 'touch' ? 'touch' : 'mouse';
-    engineHears(hears);
-    const page = mount(rebuilt());
-    const { chart } = page;
-    if (kind === 'Brush') await arm(chart);
-    else act1(chart, { type: 'dataZoom', start: 40, end: 60 });
-    await settle();
-    const ranges = brushEnds(chart);
-    const [from, to] = kind === 'Brush' ? [px(chart, 37), px(chart, 45)] : [200, 170];
-    const both = (step: 'down' | 'move' | 'up', x: number, press: Press = {}) => {
-      send(chart, `pointer${step}`, x, { pointerType, buttons: step === 'up' ? 0 : 1, ...press });
-      if (hears === 'mouse') send(chart, `mouse${step}`, x, { buttons: step === 'up' ? 0 : 1, ...press });
-      if (hears === 'touch') send(chart, `touch${{ down: 'start', move: 'move', up: 'end' }[step]}`, x, press);
-    };
-    both('down', from);
-    both('move', to);
-    if (kind === 'pan') {
-      await settle(120);
-      expect(zoom(chart), 'the engine pans').not.toEqual([40, 60]);
-    }
-    await changeTheme();
-    expect(page.draws()).toBe(0);
-    return { ...page, ranges, both };
-  };
-  const drawnOnce = async (draws: () => number) => {
-    await settle(50);
-    expect(draws()).toBe(1);
-    await settle(100);
-    expect(draws(), 'never twice').toBe(1);
-  };
-
-  const KINDS = ['Brush', 'pan'] as const;
-  it.each(KINDS.flatMap(kind => (['mouse', 'pointer'] as const).map(hears => [kind, hears] as const)))('redraws after a release of a %s outside the chart, in an engine that hears %s events', async (kind, hears) => {
-    const { chart, draws, ranges, both } = await waiting(hears, kind);
-    both('up', px(chart, 53), { target: document.body });
-    // Without a layout in jsdom, the engine reads a point outside its element as the left edge.
-    expect(ranges).toEqual(kind === 'Brush' ? [[0, 37]] : []);
-    await drawnOnce(draws);
+  it('keeps an area in pixels when its Brush gets an axis', async () => {
+    const { chart, themeWith } = mount(rebuilt({ brush: { id: 'b' } }));
+    await brush(chart, { brushType: 'rect', xAxisIndex: 0, range: [[20, 30], [30, 50]] });
+    await themeWith(rebuilt({ brush: { id: 'b', xAxisIndex: 0 } }));
+    expect(areas(chart)).toMatchObject([{ range: [[20, 30], [30, 50]] }]);
   });
 
-  it.each(KINDS)('redraws after a release of a %s in the chart', async kind => {
-    const { draws, both } = await waiting('mouse', kind);
-    both('up', 180);
-    await drawnOnce(draws);
+  it('keeps an area when the Brush names the same axes in another order', async () => {
+    const { chart, themeWith } = mount(rebuilt({ brush: { id: 'b', xAxisIndex: 0, yAxisIndex: 0 } }));
+    await brush(chart, LINE);
+    await themeWith(rebuilt({ brush: { id: 'b', yAxisIndex: 0, xAxisIndex: 0 } }));
+    expect(areas(chart)).toMatchObject([{ coordRange: [30, 50] }]);
   });
 
-  it.each(KINDS.flatMap(kind => (['blur', 'pointermove'] as const).map(type => [kind, type] as const)))('redraws after a release of a %s outside the window, told by %s', async (kind, type) => {
-    const { chart, draws } = await waiting('mouse', kind);
-    if (type === 'blur') act(() => { window.dispatchEvent(new Event('blur')); });
-    else send(chart, type, 180, { buttons: 0 });
-    await drawnOnce(draws);
+  it('clears it when the name the Brush looks for is gone from the axis', async () => {
+    const named = (name: string) => rebuilt({ xAxis: { ...axis, id: 'x', name }, brush: { id: 'b', xAxisName: 'old' } });
+    const { chart, themeWith } = mount(named('old'));
+    await brush(chart, LINE);
+    expect(areas(chart)).toMatchObject([{ coordRange: [30, 50] }]);
+    await themeWith(named('new'));
+    expect(areas(chart)).toEqual([]);
   });
 
-  it.each(KINDS)('waits through Escape for the release of a %s, which a chart outside a Frame does not cancel', async kind => {
-    const { chart, draws, both } = await waiting('mouse', kind);
-    fireEvent.keyDown(chart.getDom(), { key: 'Escape' });
-    await settle(50);
-    expect(draws()).toBe(0);
-    both('up', 180);
-    await drawnOnce(draws);
-  });
-
-  it.each(KINDS)('redraws a chart hidden in a %s when it is shown again', async kind => {
-    const { draws, show } = await waiting('mouse', kind);
-    show(false);
-    await settle(50);
-    expect(draws()).toBe(0);
-    show(true);
-    await drawnOnce(draws);
-  });
-
-  it.each(KINDS)('redraws with the dock when a %s ends while the dock holds the chart', async kind => {
-    const { container, draws, both } = await waiting('mouse', kind);
-    const dock = container.querySelector('[data-dock-panel]')!;
-    deferDockPanelReveal(dock, true);
-    both('up', 180);
-    await settle(50);
-    expect(draws()).toBe(0);
-    deferDockPanelReveal(dock, false);
-    act(() => { commitDockPanelGeometry([dock]); });
-    await drawnOnce(draws);
-  });
-
-  it.each(KINDS.flatMap(kind => (['closed', 'unmounted'] as const).map(end => [kind, end] as const)))('draws nothing after the chart of a %s is %s', async (kind, end) => {
-    const { chart, draws, unmount } = await waiting('mouse', kind);
-    if (end === 'closed') act(() => { chart.dispose(); });
-    else unmount();
-    act(() => { window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, pointerType: 'mouse' })); window.dispatchEvent(new MouseEvent('mouseup', { button: 0 })); });
-    await settle(50);
-    expect(chart.isDisposed()).toBe(true);
-    expect(draws()).toBe(0);
-  });
-
-  it('waits for the pointer that began, not for another one', async () => {
-    const { chart, draws, both } = await waiting('touch');
-    both('down', 200, { pointerId: 2, isPrimary: false });
-    both('up', 200, { pointerId: 2, isPrimary: false });
-    await settle(50);
-    expect(draws(), 'the first finger is still down').toBe(0);
-    both('up', px(chart, 53));
-    await drawnOnce(draws);
-  });
-
-  it('redraws after the button that began is up, whatever other button is still down', async () => {
-    const { chart, draws, ranges } = await waiting('mouse');
-    send(chart, 'pointermove', px(chart, 45), { button: 2, buttons: 3 });
-    send(chart, 'mousedown', px(chart, 45), { button: 2, buttons: 3 });
-    await settle(20);
-    expect(draws()).toBe(0);
-    send(chart, 'pointermove', px(chart, 53), { buttons: 2 });
-    send(chart, 'mouseup', px(chart, 53), { buttons: 2 });
-    expect(ranges).toHaveLength(1);
-    await drawnOnce(draws);
-  });
-
-  it.each(KINDS.flatMap(kind => ['pointercancel', 'lostpointercapture'].map(type => [kind, type] as const)))('redraws a %s after %s of its pointer, and not of another one', async (kind, type) => {
-    const { chart, draws } = await waiting('mouse', kind);
-    send(chart, type, 0, { pointerId: 2 });
-    await settle(20);
-    expect(draws()).toBe(0);
-    send(chart, type, 0);
-    await drawnOnce(draws);
-  });
-
-  it.each(KINDS)('redraws a %s after `restore`, which ends the drag, while the pointer rests', async kind => {
-    const { chart, draws, both } = await waiting('mouse', kind);
-    const plot = px(chart, 0);
-    act1(chart, { type: 'restore' });
-    await settle(50);
-    // One application of `restore` itself, and the waiting one.
-    expect(draws()).toBe(2);
-    expect(px(chart, 0)).not.toBe(plot);
-    both('up', 200);
-    await settle(50);
-    expect(draws()).toBe(2);
-  });
-
-  it('redraws after Escape cancels the drag of a Frame, while the pointer rests', async () => {
-    engineHears('mouse');
-    // As in a browser, the capture ends with a word only at the next pointer event, which never comes.
-    Object.assign(Element.prototype, { setPointerCapture() {}, releasePointerCapture() {}, hasPointerCapture: () => true });
-    try {
-      render(<I18nProvider><style>{STYLE}</style><AnalysisChartFrame chartId="c" title="Chart" unit="s" xType="category"
-        series={[{ id: 'a', name: 'A', unit: 's', color: 'chart-blue', kind: 'bar', points: [['A', 1], ['B', 2], ['C', 3]] }]} /></I18nProvider>);
-      const image = await screen.findByRole('img', { name: /^Chart/ });
-      const chart = await waitFor(() => { const instance = echarts.getInstanceByDom(image); assert(instance); expect(instance.getOption()?.series).toBeDefined(); return instance; });
-      fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
-      await settle(50);
-      const spy = vi.spyOn(chart, 'setOption');
-      const draws = () => spy.mock.calls.filter(([, mode]) => !(mode as { silent?: boolean } | undefined)?.silent).length;
-      for (const [kind, x] of [['down', 150], ['move', 220]] as const) { send(chart, `pointer${kind}`, x, { buttons: 1 }); send(chart, `mouse${kind}`, x, { buttons: 1 }); }
-      await changeTheme();
-      expect(draws()).toBe(0);
-      fireEvent.keyDown(window, { key: 'Escape' });
-      await drawnOnce(draws);
-    } finally {
-      for (const name of ['setPointerCapture', 'hasPointerCapture', 'releasePointerCapture']) Reflect.deleteProperty(Element.prototype, name);
-    }
-  });
-});
-
-describe('a second arrival leaves the waiting redraw waiting (C4)', () => {
-  const equalFont = () => loadFont(FALLBACK);
   it.each([
-    ['a theme, then a font of equal width', EChartImpl, [changeTheme, equalFont]],
-    ['a theme, then a wider font, for an option built again', Rebuilt, [changeTheme, loadFont]],
-    ['a theme, then a font of equal width, for an option built again', Rebuilt, [changeTheme, equalFont]],
-    ['a font, then one with the old widths', EChartImpl, [loadFont, equalFont]],
-    ['a font, a theme and a font', EChartImpl, [loadFont, changeTheme, equalFont]],
-  ] as const)('%s', async (_name, Component, changes) => {
-    const { chart, draws } = mount(rebuilt(), { Component });
+    ['another grid', [0, 1]],
+    ['another axis of the same grid', [0, 0]],
+  ])('clears it without a throw when the name the Brush looks for moves to %s', async (_name, grids) => {
+    const swapped = (swap: boolean) => rebuilt({
+      grid: [{ id: 'g1', left: 8, right: 8, top: 10, height: 100 }, { id: 'g2', left: 8, right: 8, top: 125, height: 100 }].slice(0, Math.max(...grids) + 1),
+      xAxis: grids.map((gridIndex, n) => ({ ...axis, id: `x${n}`, gridIndex, name: (n === 0) === swap ? 'other' : 'target' })),
+      yAxis: [{ type: 'value', gridIndex: 0 }, { type: 'value', gridIndex: 1 }].slice(0, Math.max(...grids) + 1),
+      series: grids.map((yAxisIndex, xAxisIndex) => series({ id: `s${xAxisIndex}`, xAxisIndex, yAxisIndex })),
+      brush: { id: 'b', xAxisName: 'target' },
+    });
+    const { chart, themeWith } = mount(swapped(false));
+    await brush(chart, LINE);
+    expect(areas(chart)).toMatchObject([{ panelId: 'grid--g1', coordRange: [30, 50] }]);
+    await themeWith(swapped(true));
+    expect(areas(chart)).toEqual([]);
+  });
+});
+
+const zoom = (chart: Chart) => (chart.getOption().dataZoom as [{ start: number; end: number }]).map(({ start, end }) => [start, end])[0];
+/** One input as Edge sends it: the engine hears pointer events. */
+const send = (chart: Chart, type: string, x: number, buttons = 1) => {
+  act(() => { chart.getDom().querySelector('svg')!.dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons, clientX: x, clientY: 100 }), { pointerType: 'mouse', pointerId: 1, isPrimary: true })); });
+};
+
+describe('a redraw takes a running drag from the engine (C3, C4)', () => {
+  const brushCursor = { brushType: 'lineX', brushMode: 'single' } as const;
+  beforeEach(() => { Object.assign(echarts.env, { pointerEventsSupported: true, touchEventsSupported: false }); });
+
+  it.each([['keeps', option], ['rebuilds', rebuilt]] as const)('commits nothing at the release of a Brush whose component the engine otherwise %s', async (_name, shape) => {
+    const { chart, draws } = mount(shape(), { brushCursor });
+    const ranges = brushEnds(chart);
+    send(chart, 'pointerdown', px(chart, 37));
+    send(chart, 'pointermove', px(chart, 45));
+    expect(areas(chart)).toHaveLength(1);
+    await changeTheme();
+    expect(draws(), 'at once').toBe(1);
+    expect(areas(chart)).toEqual([]);
+    send(chart, 'pointermove', px(chart, 53));
+    send(chart, 'pointerup', px(chart, 53), 0);
+    expect(ranges).toEqual([]);
+    expect(areas(chart)).toEqual([]);
+    for (const [type, at] of [['pointerdown', 60], ['pointermove', 66], ['pointerup', 72]] as const) send(chart, type, px(chart, at));
+    expect(ranges, 'the next drag').toEqual([[60, 72]]);
+  });
+
+  it.each([['keeps', option], ['rebuilds', rebuilt]] as const)('leaves a pan at the range it had reached when the engine otherwise %s its zoom', async (_name, shape) => {
+    const { chart, draws } = mount(shape());
+    act1(chart, { type: 'dataZoom', start: 40, end: 60 });
+    await settle();
+    send(chart, 'pointerdown', 220);
+    send(chart, 'pointermove', 210);
+    await settle(120);
+    const reached = zoom(chart);
+    expect(reached).not.toEqual([40, 60]);
+    let moves = 0;
+    chart.on('datazoom', () => { moves += 1; });
+    await changeTheme();
+    expect(draws(), 'at once').toBe(1);
+    send(chart, 'pointermove', 180);
+    await settle(120);
+    send(chart, 'pointerup', 180, 0);
+    await settle(120);
+    expect(zoom(chart)).toEqual(reached);
+    expect(moves).toBe(0);
+    send(chart, 'pointerdown', 220);
+    send(chart, 'pointermove', 200);
+    await settle(120);
+    expect(zoom(chart), 'the next pan').not.toEqual(reached);
+  });
+
+  it('commits nothing when new data follows the theme before the release', async () => {
+    const { chart, draws, show } = mount(option(), { brushCursor });
     const ranges = brushEnds(chart);
     const to = await startDrag(chart);
-    for (const change of changes) {
-      await change();
-      expect(draws()).toBe(0);
+    await changeTheme();
+    show(true, option({ series: [series({ data: [A, B] })] }));
+    await settle();
+    expect(draws()).toBe(2);
+    pointer(chart, 'mouseup', to);
+    expect(ranges).toEqual([]);
+    expect(areas(chart)).toEqual([]);
+  });
+
+  it('keeps the finished areas of a Brush that has several, without the one still drawn', async () => {
+    const { chart } = mount(option({ brush: { xAxisIndex: 0, brushMode: 'multiple' } }), { brushCursor: { brushType: 'lineX', brushMode: 'multiple' } as never });
+    for (const [type, at] of [['mousedown', 10], ['mousemove', 20], ['mouseup', 20], ['mousedown', 60], ['mousemove', 70]] as const) pointer(chart, type, px(chart, at));
+    expect(areas(chart)).toHaveLength(2);
+    await changeTheme();
+    expect(areas(chart)?.map(({ coordRange }) => (coordRange as number[]).map(Math.round))).toEqual([[10, 20]]);
+  });
+
+  it('gives an area that was being moved its place from before', async () => {
+    const { chart } = mount(option(), { brushCursor });
+    act1(chart, { type: 'brush', areas: [{ brushType: 'lineX', xAxisIndex: 0, coordRange: [30, 50] }] });
+    await settle();
+    for (const [type, at] of [['mousedown', 40], ['mousemove', 60]] as const) pointer(chart, type, px(chart, at));
+    expect(areas(chart)).not.toMatchObject([{ coordRange: [30, 50] }]);
+    await changeTheme();
+    expect(areas(chart)).toMatchObject([{ coordRange: [30, 50] }]);
+    const events: string[] = [];
+    for (const name of ['brush', 'brushEnd', 'brushselected']) chart.on(name, () => { events.push(name); });
+    for (const [type, at] of [['mousemove', 70], ['mouseup', 70]] as const) pointer(chart, type, px(chart, at));
+    expect(events, 'the engine still holds the taken-away area').toEqual([]);
+    expect(areas(chart)).toMatchObject([{ coordRange: [30, 50] }]);
+  });
+
+  it.each([['keeps', option], ['rebuilds', rebuilt]] as const)('leaves a Brush that an action armed ready, when the engine otherwise %s it', async (_name, shape) => {
+    const { chart } = mount(shape());
+    const ranges = brushEnds(chart);
+    const to = await startDrag(chart);
+    await changeTheme();
+    pointer(chart, 'mouseup', to);
+    expect(ranges).toEqual([]);
+    for (const [type, at] of [['mousedown', 60], ['mousemove', 66], ['mouseup', 72]] as const) pointer(chart, type, px(chart, at));
+    expect(ranges).toEqual([[60, 72]]);
+  });
+
+  it('takes the area being drawn from a connected chart too', async () => {
+    const [one, other] = [mount(option(), { brushCursor }), mount(option(), { brushCursor })];
+    echarts.connect([one.chart, other.chart].map(instance => { instance.group = 'drag'; return instance; }));
+    const ranges = brushEnds(other.chart);
+    const to = await startDrag(one.chart);
+    expect(areas(other.chart)).toHaveLength(1);
+    await changeTheme();
+    pointer(one.chart, 'mouseup', to);
+    await settle(50);
+    echarts.disconnect('drag');
+    expect(ranges).toEqual([]);
+    expect([areas(one.chart), areas(other.chart)]).toEqual([[], []]);
+  });
+
+  it('keeps the areas when new data is drawn between the theme and the option built for it', async () => {
+    /** Another shape for the new theme only, so its own redraw is a full one. */
+    function Late({ option: base, ...props }: ComponentProps<typeof EChartImpl>) {
+      const revision = useThemeRevision();
+      const [first] = useState(revision);
+      return <EChartImpl {...props} option={revision === first ? base : { ...base, graphic: [] }} />;
     }
+    const { chart, draws, show } = mount(option(), { Component: Late });
+    act1(chart, { type: 'brush', areas: [{ brushType: 'lineX', xAxisIndex: 0, coordRange: [30, 50] }] });
+    await settle();
+    document.documentElement.setAttribute('data-theme', 'redraw-test');
+    show(true, option({ series: [series({ data: [A, B] })] }));
+    expect(draws(), 'the data alone').toBe(1);
+    await settle();
+    expect(draws()).toBe(2);
+    expect(areas(chart)).toMatchObject([{ coordRange: [30, 50] }]);
+  });
+
+  it('draws at once and ends the drag of a chart that keeps its marks', async () => {
+    const { chart, draws } = mount(option({ dataZoom: [] }), { brushCursor, markContinuity: true });
+    const ranges = brushEnds(chart);
+    const to = await startDrag(chart);
+    await act(async () => { document.documentElement.setAttribute('data-theme', 'redraw-test'); });
+    expect(draws()).toBe(1);
+    pointer(chart, 'mouseup', to);
+    expect(ranges).toEqual([]);
+  });
+
+  it('keeps a zoom that a silent action set', async () => {
+    const { chart } = mount(option({ dataZoom: [{ id: 'zoom', type: 'inside', xAxisIndex: 0 }] }));
+    act(() => { chart.dispatchAction({ type: 'dataZoom', start: 20, end: 80 }, { silent: true }); });
+    await changeTheme();
+    expect(zoom(chart)).toEqual([20, 80]);
+  });
+});
+
+describe('a drag goes on through a redraw that is not for a new theme or width', () => {
+  const brushCursor = { brushType: 'lineX', brushMode: 'single' } as const;
+  it.each([
+    ['the same theme set again', async () => { await act(async () => { document.documentElement.setAttribute('data-theme', document.documentElement.getAttribute('data-theme')!); }); }, 0],
+    ['a font of equal width', async () => { await loadFont(FALLBACK); }, 0],
+    ['an option built again for a font of equal width', async (show: (next: EChartsCoreOption) => void) => { await loadFont(FALLBACK); show(option({ series: [series({ symbolSize: 11 })] })); }, 1],
+    ['new data', async (show: (next: EChartsCoreOption) => void) => { show(option({ series: [series({ data: [A, B] })] })); }, 1],
+  ] as const)('%s', async (_name, change, applied) => {
+    document.documentElement.setAttribute('data-theme', 'before');
+    const { chart, draws, show } = mount(option(), { brushCursor });
+    const ranges = brushEnds(chart);
+    const to = await startDrag(chart);
+    await change(next => { show(true, next); });
+    await settle();
+    expect(draws()).toBe(applied);
     pointer(chart, 'mousemove', to);
     pointer(chart, 'mouseup', to);
     expect(ranges).toEqual([[37, 53]]);
-    await settle(100);
-    expect(draws()).toBe(1);
+  });
+});
+
+describe('the drag of a Frame', () => {
+  const hold = new Set<number>();
+  beforeEach(() => {
+    hold.clear();
+    vi.stubGlobal('PointerEvent', class extends MouseEvent {
+      pointerId = 1; pointerType = 'mouse'; isPrimary = true;
+    });
+    Object.assign(echarts.env, { pointerEventsSupported: false, touchEventsSupported: false });
+    Object.assign(Element.prototype, { setPointerCapture: (id: number) => { hold.add(id); }, releasePointerCapture: (id: number) => { hold.delete(id); }, hasPointerCapture: (id: number) => hold.has(id) });
+    return () => {
+      vi.unstubAllGlobals();
+      for (const name of ['setPointerCapture', 'hasPointerCapture', 'releasePointerCapture']) Reflect.deleteProperty(Element.prototype, name);
+    };
+  });
+  const CATEGORY = { xType: 'category', series: [{ id: 'a', name: 'A', unit: 's', color: 'chart-blue', kind: 'bar', points: [['A', 1], ['B', 2], ['C', 3]] }] } as const;
+
+  const mountFrame = async (Frame: typeof AnalysisChartFrame = AnalysisChartFrame) => {
+    const outputs: unknown[] = [];
+    render(<I18nProvider><style>{STYLE}</style><Frame chartId="c" title="Chart" unit="s" {...CATEGORY as unknown as Pick<ComponentProps<typeof AnalysisChartFrame>, 'xType' | 'series'>}
+      selectionActions={selection => { outputs.push(selection); return []; }} /></I18nProvider>);
+    const image = await screen.findByRole('img', { name: /^Chart/ });
+    const chart = await waitFor(() => { const instance = echarts.getInstanceByDom(image); assert(instance); expect(instance.getOption()?.series).toBeDefined(); return instance; });
+    fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
+    await settle(50);
+    outputs.length = 0;
+    const ranges: unknown[] = [];
+    chart.on('brushEnd', event => { ranges.push(event); });
+    const move = (step: 'down' | 'move' | 'up', x: number) => {
+      const init = { bubbles: true, cancelable: true, button: 0, buttons: step === 'up' ? 0 : 1, clientX: x, clientY: 100 };
+      const svg = chart.getDom().querySelector('svg')!;
+      act(() => { svg.dispatchEvent(new PointerEvent(`pointer${step}`, init)); svg.dispatchEvent(new MouseEvent(`mouse${step}`, init)); });
+    };
+    move('down', 150);
+    move('move', 220);
+    expect(areas(chart)).toHaveLength(1);
+    expect(hold.size).toBe(1);
+    return { chart, ranges, move, analyses: () => outputs.filter(Boolean) };
+  };
+
+  it('ends with the redraw for a theme: its release confirms no range, and the next one does', async () => {
+    const { ranges, move, analyses } = await mountFrame();
+    await changeTheme();
+    expect(hold.size, 'the Frame let the pointer go').toBe(0);
+    expect(fireEvent.keyDown(window, { key: 'Escape' }), 'Escape is not taken for a drag').toBe(true);
+    move('move', 240);
+    move('up', 240);
+    await settle(50);
+    expect(ranges).toEqual([]);
+    expect(analyses()).toEqual([]);
+    move('down', 150);
+    move('move', 240);
+    move('up', 240);
+    await settle(50);
+    expect(ranges, 'the next drag').toHaveLength(1);
+    expect(analyses().length, 'and its analysis').toBeGreaterThan(0);
+  });
+
+  /** Records each `brushselected` under the new theme, whatever it does to the chart. The theme follows the last move in the same task. */
+  const lateEvents = (chart: Chart) => {
+    const late: unknown[] = [];
+    chart.on('brushselected', event => { if (document.documentElement.hasAttribute('data-theme')) late.push(event); });
+    return late;
+  };
+
+  it('changes nothing with the `brushselected` that its last move had already timed when the theme cut it', async () => {
+    type Marks = NonNullable<ComponentProps<typeof AnalysisChartFrame>['markSelection']>;
+    let marks: Omit<Marks, 'onChange'> = { pointKeys: [chartPointKey({ seriesId: 'a', x: 'B' })], range: null };
+    const callback = vi.fn<(name: string) => void>();
+    const analyse = vi.fn<(input: unknown) => void>();
+    function Host(props: ComponentProps<typeof AnalysisChartFrame>) {
+      const [state, setState] = useState(marks);
+      useEffect(() => { marks = state; }, [state]);
+      return <AnalysisChartFrame {...props} nextAnalysis markSelection={{ ...state, onChange: patch => { callback('markSelection'); setState(current => ({ ...current, ...patch })); } }}
+        onVisibleSeriesChange={() => { callback('onVisibleSeriesChange'); }} onPointClick={() => { callback('onPointClick'); }}
+        pointActivation={{ on: 'dblclick', onActivate: () => { callback('pointActivation'); } }}
+        selectionActions={selection => <button type="button" onClick={() => { analyse(selection); }}>analyse</button>} />;
+    }
+    const { chart, ranges, move } = await mountFrame(Host as typeof AnalysisChartFrame);
+    move('up', 220);
+    act1(chart, { type: 'dataZoom', start: 10, end: 90 });
+    await settle(200);
+    /** What the person has, with the input that the next analysis takes. */
+    const state = () => {
+      analyse.mockClear();
+      fireEvent.click(screen.getByRole('button', { name: 'analyse' }));
+      return { ...marks, zoom: zoom(chart), input: analyse.mock.calls };
+    };
+    const before = state();
+    expect(before).toEqual({ pointKeys: [chartPointKey({ seriesId: 'a', x: 'B' })], range: { from: 'B', to: 'C' }, zoom: [10, 90], input: [[{ from: 'B', to: 'C' }]] });
+    callback.mockClear();
+    ranges.length = 0;
+    const late = lateEvents(chart);
+
+    move('down', 60);
+    move('move', 150);
+    expect(areas(chart)).toHaveLength(1);
+    await changeTheme();
+    expect(areas(chart)).toEqual([]);
+    await waitFor(() => { expect(late, 'the late event').toHaveLength(1); });
+    await settle(50);
+    expect(state(), 'after the late event').toEqual(before);
+    expect(areas(chart), 'after the late event').toEqual([]);
+    move('up', 150);
+    await settle(200);
+    expect(state(), 'after the release').toEqual(before);
+    expect(areas(chart)).toEqual([]);
+    expect(ranges).toEqual([]);
+    expect(late).toHaveLength(1);
+    expect(callback.mock.calls).toEqual([]);
+  });
+
+  it('nor does it in a plain chart, which holds the selection of the engine', async () => {
+    const { chart } = mount(option({ brush: { xAxisIndex: 0, throttleType: 'debounce', throttleDelay: 120 } }), { brushCursor: { brushType: 'lineX', brushMode: 'single' } });
+    select(chart, 1);
+    act1(chart, { type: 'dataZoom', start: 10, end: 90 });
+    await settle(200);
+    const late = lateEvents(chart);
+    const events: string[] = [];
+    for (const name of ['brushEnd', 'selectchanged', 'datazoom']) chart.on(name, () => { events.push(name); });
+    const to = px(chart, 60);
+    pointer(chart, 'mousedown', px(chart, 30));
+    pointer(chart, 'mousemove', to);
+    expect(areas(chart)).toHaveLength(1);
+    await changeTheme();
+    await waitFor(() => { expect(late, 'the late event').toHaveLength(1); });
+    expect(areas(chart), 'after the late event').toEqual([]);
+    pointer(chart, 'mouseup', to);
+    await settle(200);
+    expect(selected(chart)).toEqual(['b']);
+    expect(zoom(chart)).toEqual([10, 90]);
+    expect(areas(chart)).toEqual([]);
+    expect(events).toEqual([]);
+  });
+
+  it('goes on through a font, for which the Frame only fits its names again', async () => {
+    const { ranges, move } = await mountFrame();
+    await loadFont();
+    expect(hold.size).toBe(1);
+    move('move', 240);
+    move('up', 240);
+    expect(ranges).toHaveLength(1);
+    expect(hold.size).toBe(0);
+  });
+});
+
+describe('the Brush of an AnalysisChart that a theme cut', () => {
+  const point = (id: string, at: number) => ({ id, label: id, x: at, y: at });
+  const cell = (x: string, value: number) => ({ x, y: 'Y', value });
+  // The last two keep the others off the edges of the plot.
+  const SCATTER: ChartSpec = { kind: 'scatter', xUnit: 's', xLabel: 'X', yLabel: 'Y', points: [point('a', 2), point('b', 5), point('c', 8), point('low', 0), point('high', 10)] };
+  const HEATMAP: ChartSpec = { kind: 'heatmap', xLabels: ['a', 'b', 'c'], yLabels: ['Y'], cells: [cell('a', 1), cell('b', 2), cell('c', 3)] };
+
+  it.each([
+    ['scatter', SCATTER, [2, 2], [8, 8], ['scatter', 'row', 'c']],
+    ['heat map', HEATMAP, [0, 0], [2, 0], ['c', 'Y']],
+  ] as const)('gives none of its marks to a click or to the next Brush: %s', async (_name, spec, first, last, key) => {
+    const onChange = vi.fn<(keys: readonly string[]) => void>();
+    render(<I18nProvider><style>{STYLE}</style><AnalysisChart chartId="c" title="Chart" unit="s" spec={spec} markSelection={{ keys: [], onChange }} /></I18nProvider>);
+    const image = await screen.findByRole('img', { name: 'Chart' });
+    const chart = await waitFor(() => { const instance = echarts.getInstanceByDom(image); assert(instance); expect(instance.getOption()?.series).toBeDefined(); return instance; });
+    fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
+    await settle(50);
+    /** One input at a distance in pixels from a mark. */
+    const move = (type: 'mousedown' | 'mousemove' | 'mouseup', mark: readonly [number, number], [dx, dy]: readonly [number, number]) => {
+      const [x, y] = chart.convertToPixel({ gridIndex: 0 }, [...mark]) as [number, number];
+      // The chart takes the press on its way down, before the engine hears it.
+      if (type === 'mousedown') fireEvent.pointerDown(image, { button: 0, clientX: x + dx, clientY: y + dy });
+      pointer(chart, type, x + dx, y + dy);
+    };
+    const [from, to, beside] = [[-15, 15], [15, -15], [30, 0]] as const;
+    const marks: unknown[] = [];
+    chart.on('brushselected', event => { marks.push((event as unknown as { batch: { selected: { dataIndex: number[] }[] }[] }).batch[0]!.selected.flatMap(({ dataIndex }) => dataIndex)); });
+
+    move('mousedown', first, from);
+    move('mousemove', first, to);
+    await settle(50);
+    expect(marks.at(-1), 'the first Brush holds the first mark').toEqual([0]);
+    await changeTheme();
+    expect(areas(chart)).toEqual([]);
+    move('mouseup', first, to);
+    await settle(50);
+    expect(onChange.mock.calls, 'the release of the cut Brush').toEqual([]);
+
+    move('mousedown', first, beside);
+    move('mouseup', first, beside);
+    await settle(50);
+    expect(onChange.mock.calls.flatMap(([keys]) => keys), 'the click').toEqual([]);
+    onChange.mockClear();
+
+    move('mousedown', last, from);
+    move('mousemove', last, to);
+    move('mouseup', last, to);
+    await settle(50);
+    expect(onChange.mock.calls, 'the second Brush, only with its own mark').toEqual([[[JSON.stringify(key)]]]);
   });
 });
 
@@ -460,76 +672,59 @@ describe('a declared Brush cursor is armed again without a word (C5)', () => {
   });
 });
 
-describe('an open tooltip stays on its mark or closes (C6)', () => {
+describe('an open tooltip closes without a word (C6)', () => {
   const EVENTS = ['showtip', 'hidetip', 'mousemove', 'mouseover', 'mouseout', 'updateAxisPointer'];
   const tooltip = (extra: object = {}) => ({ trigger: 'item', transitionDuration: 0, hideDelay: 0, formatter: (point: unknown) => { const { name, value } = [point].flat()[0] as { name: string; value: number[] }; return `tip ${name || value[0]}`; }, ...extra });
   const tip = (container: HTMLElement) => { const box = container.querySelector<HTMLElement>('[data-chart-tooltip] > div'); return box && box.style.visibility !== 'hidden' && box.style.display !== 'none' ? box.textContent || null : null; };
-  const listen = (chart: Chart) => { const events: string[] = []; for (const name of EVENTS) chart.on(name, () => { events.push(name); }); return events; };
   const hover = async (chart: Chart, value: [number, number]) => {
     const [x, y] = chart.convertToPixel({ gridIndex: 0 }, value) as [number, number];
     pointer(chart, 'mousemove', x, y);
     await settle(70);
   };
 
-  it.each([[10, 'rebuilds', rebuilt, {}], [120, 'rebuilds', rebuilt, {}], [10, 'keeps', option, { id: 'tip' }], [120, 'keeps', option, { id: 'tip' }]] as const)('keeps it on the hovered mark of %s px without an event when the engine %s its tooltip', async (symbolSize, _name, shape, id) => {
-    const { chart, container } = mount(shape({ tooltip: tooltip(id), series: [series({ symbolSize })] }));
-    await hover(chart, [10, 1]);
-    expect(tip(container)).toBe('tip a');
-    const events = listen(chart);
+  it.each([
+    ['of a mark, in an engine that rebuilds it', rebuilt, {}],
+    ['of a mark, in an engine that keeps it', option, { id: 'tip' }],
+    ['of an axis', option, { id: 'tip', trigger: 'axis' }],
+  ] as const)('%s, also for a connected chart, and opens with the next move', async (_name, shape, extra) => {
+    const other = mount(shape({ tooltip: tooltip(extra), series: [series({ symbolSize: 40 })] }));
+    const { chart, container } = mount(shape({ tooltip: tooltip(extra), series: [series({ symbolSize: 40 })] }));
+    await hover(chart, [40, 5]);
+    expect(tip(container)).toBe('tip b');
+    echarts.connect([chart, other.chart].map(instance => { instance.group = 'tip'; return instance; }));
+    const events: string[] = [];
+    for (const name of EVENTS) for (const instance of [chart, other.chart]) instance.on(name, () => { events.push(name); });
     await changeTheme();
     await settle(150);
-    expect(tip(container)).toBe('tip a');
+    echarts.disconnect('tip');
+    expect(tip(container)).toBeNull();
     expect(events).toEqual([]);
-  });
-
-  it('keeps it on the same value of an axis whose items have no name', async () => {
-    const data = [[10, 1], [40, 5], [70, 9]];
-    const line = { id: 'line', type: 'line' };
-    const { chart, container, themeWith } = mount(rebuilt({ tooltip: tooltip({ trigger: 'axis' }), series: [{ ...line, data }] }));
     await hover(chart, [40, 5]);
-    expect(tip(container)).toBe('tip 40');
-    const events = listen(chart);
-    await themeWith(rebuilt({ tooltip: tooltip({ trigger: 'axis' }), series: [{ ...line, data: [[5, 1], ...data] }] }));
-    await settle(150);
-    expect(tip(container)).toBe('tip 40');
-    expect(events).toEqual([]);
+    expect(tip(container)).toBe('tip b');
   });
 
-  it.each([
-    ['goes', [A, C]],
-    ['shares its name', [A, B, C, { name: 'b', value: [90, 5] }]],
-  ])('closes it when its mark %s', async (_name, data) => {
+  it('when its mark goes', async () => {
     const { chart, container, themeWith } = mount(rebuilt({ tooltip: tooltip({ triggerOn: 'none' }) }));
     act1(chart, { type: 'showTip', seriesIndex: 0, dataIndex: 1 });
     await settle(50);
     expect(tip(container)).toBe('tip b');
-    await themeWith(rebuilt({ tooltip: tooltip({ triggerOn: 'none' }), series: [series({ data })] }));
-    await settle(150);
+    const events: string[] = [];
+    chart.on('hidetip', () => { events.push('hidetip'); });
+    await themeWith(rebuilt({ tooltip: tooltip({ triggerOn: 'none' }), series: [series({ data: [A, C] })] }));
     expect(tip(container)).toBeNull();
+    expect(events).toEqual([]);
   });
 
-  it('closes it on a line or a point beside the data, whose number counts something else', async () => {
-    const { chart, container } = mount(rebuilt({ tooltip: tooltip(), series: [series({ markLine: { symbol: 'none', lineStyle: { width: 20 }, data: [{ name: 'limit', xAxis: 55 }] } })] }));
-    await hover(chart, [55, 500000]);
-    expect(tip(container)).toMatch(/^tip limit/);
+  it('and stays closed after a silent action closed it', async () => {
+    const { chart, container } = mount(rebuilt({ tooltip: tooltip({ triggerOn: 'none' }) }));
+    act1(chart, { type: 'showTip', seriesIndex: 0, dataIndex: 1 });
+    await settle();
+    act(() => { chart.dispatchAction({ type: 'hideTip' }, { silent: true }); });
+    await settle();
+    expect(tip(container)).toBeNull();
     await changeTheme();
-    await settle(150);
+    await settle(50);
     expect(tip(container)).toBeNull();
-  });
-
-  it('leaves it closed after the pointer left or a consumer hid it during the redraw', async () => {
-    for (const leave of [(chart: Chart) => { chart.dispatchAction({ type: 'hideTip' }); }, (chart: Chart) => { setTimeout(() => { chart.getZr().handler.dispatch('mouseout', { zrX: -1, zrY: -1 }); }); }]) {
-      const { chart, container, unmount } = mount(rebuilt({ tooltip: tooltip(), series: [series({ symbolSize: 120 })] }));
-      await hover(chart, [10, 1]);
-      expect(tip(container)).toBe('tip a');
-      const once = () => { chart.off('rendered', once); leave(chart); };
-      chart.on('rendered', once);
-      await changeTheme();
-      await settle(150);
-      expect(tip(container)).toBeNull();
-      unmount();
-      document.documentElement.removeAttribute('data-theme');
-    }
   });
 });
 
@@ -564,6 +759,29 @@ describe('a `media` branch of a consumer comes through as the engine took it (C7
     await act(async () => { document.documentElement.removeAttribute('data-theme'); });
     await themeWith(branch('newer'));
     expect(component(chart, 'xAxis')?.name, 'and of the one after').toBe('newer');
+  });
+
+  it('takes the list with the empty places that the engine skips, from a consumer and from the option', async () => {
+    const holes = (top: number) => ({ media: [null, undefined, { query: { minWidth: 1 } }, { query: { minWidth: 1 }, option: { grid: { top } } }] }) as unknown as EChartsCoreOption;
+    const { chart } = mount(option(), { onReady: instance => { instance.setOption(holes(37)); } });
+    expect(gridTop(chart)).toBe(37);
+    await changeTheme();
+    expect(gridTop(chart)).toBe(37);
+    document.documentElement.removeAttribute('data-theme');
+    const own = mount(option(holes(41)));
+    act1(own.chart, { type: 'dataZoom', start: 20, end: 80 });
+    await changeTheme();
+    expect(gridTop(own.chart)).toBe(41);
+    expect(zoom(own.chart)).toEqual([20, 80]);
+  });
+
+  it('confirms the accepted ordinary option gap with onReady media (#3672)', async () => {
+    const { show, chart } = mount(option(), { onReady: instance => { instance.setOption(media({ grid: { top: 12 } })); } });
+    expect(chart.getOption().xAxis).toHaveLength(1);
+    show(true, option({ series: [series({ data: [A, B] })] }));
+    await settle();
+    expect(chart.getOption().xAxis).toEqual([]);
+    expect(chart.getOption().series).toEqual([]);
   });
 });
 
