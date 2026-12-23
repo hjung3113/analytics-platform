@@ -2650,6 +2650,83 @@ describe('knowledge draft handoff (#1474c, confirmed A)', () => {
       expect(within(dialog).queryByText(conflictTitle)).toBeNull();
       expect(listRequests()).toBe(3);
     });
+    const alertOf = (dialog: HTMLElement) => within(dialog).getByText(conflictTitle).closest<HTMLElement>('[role="alert"]')!;
+    const draftList = (dialog: HTMLElement) => within(dialog).getByRole('region', { name: '내 초안 목록' });
+    /** Settles only the held answer, then lets the dialog's focus trap run. Returns every element that took focus meanwhile. */
+    async function focusedDuring(change: () => void) {
+      const focused: EventTarget[] = [];
+      const record = (event: FocusEvent) => { focused.push(event.target!); };
+      document.addEventListener('focusin', record);
+      await act(async () => change());
+      await act(async () => { await new Promise(resolve => setTimeout(resolve)); });
+      document.removeEventListener('focusin', record);
+      return focused;
+    }
+    function heldList() {
+      let release!: (value: ApiResponse<unknown>) => void;
+      return { reply: new Promise<ApiResponse<unknown>>(resolve => { release = resolve; }), release: (value: ApiResponse<unknown>) => release(value) };
+    }
+    const terminalAnswers = [
+      { name: 'good', answer: ok({ rows: [{ ...draftRow, version: '8' }] }) },
+      ...refusedReads.map(([outcome]) => ({ name: outcome, answer: { ...ok(null), outcome } })),
+    ];
+
+    it.each(['error', 'timeout'] as const)('shows the list Retry as the only recovery action on a retryable %s', async outcome => {
+      const held = heldList();
+      answerLists(ok({ rows: [draftRow] }), { ...detailFailure, outcome }, held.reply);
+      const dialog = await conflicted();
+      const panel = within(dialog);
+      expect(panel.getByRole('button', { name: '목록 다시 확인' })).toBeTruthy();
+      reload(dialog);
+      const again = await panel.findByRole('button', { name: '다시 시도' });
+      expect(panel.getByText(conflictTitle)).toBeTruthy();
+      expect(panel.queryByRole('button', { name: '목록 다시 확인' })).toBeNull();
+      fireEvent.click(again);
+      await waitFor(() => expect(listRequests()).toBe(3));
+      expect((panel.getByRole('button', { name: '목록 다시 확인' }) as HTMLButtonElement).disabled).toBe(true);
+      expect(panel.queryByRole('button', { name: '다시 시도' })).toBeNull();
+      await act(async () => held.release(ok({ rows: [draftRow] })));
+    });
+    it.each(terminalAnswers)('moves focus from the removed conflict to the draft list on a $name answer', async ({ answer }) => {
+      const held = heldList();
+      answerLists(ok({ rows: [draftRow] }), held.reply);
+      const dialog = await conflicted();
+      reload(dialog);
+      await waitFor(() => expect(listRequests()).toBe(2));
+      expect(document.activeElement).toBe(alertOf(dialog));
+      const focused = await focusedDuring(() => held.release(answer));
+      expect(within(dialog).queryByText(conflictTitle)).toBeNull();
+      expect(document.activeElement).toBe(draftList(dialog));
+      expect(focused).toEqual([draftList(dialog)]);
+    });
+    it.each(terminalAnswers)('leaves focus on a tab when a $name answer removes the conflict', async ({ answer }) => {
+      const held = heldList();
+      answerLists(ok({ rows: [draftRow] }), held.reply);
+      const dialog = await conflicted();
+      reload(dialog);
+      await waitFor(() => expect(listRequests()).toBe(2));
+      const append = within(dialog).getByRole('tab', { name: '내 초안에 덧붙이기' });
+      append.focus();
+      const focused = await focusedDuring(() => held.release(answer));
+      expect(within(dialog).queryByText(conflictTitle)).toBeNull();
+      expect(document.activeElement).toBe(append);
+      expect(focused).toEqual([]);
+    });
+    it('moves focus from the activated list Retry to the draft list and keeps it there', async () => {
+      const held = heldList();
+      answerLists(ok({ rows: [draftRow] }), detailFailure, held.reply);
+      const dialog = await conflicted();
+      reload(dialog);
+      const again = await within(dialog).findByRole('button', { name: '다시 시도' });
+      again.focus();
+      const focused = await focusedDuring(() => fireEvent.click(again));
+      expect(listRequests()).toBe(3);
+      expect(again.isConnected).toBe(false);
+      expect(document.activeElement).toBe(draftList(dialog));
+      expect(focused).toEqual([draftList(dialog)]);
+      expect(await focusedDuring(() => held.release(ok({ rows: [draftRow] })))).toEqual([]);
+      expect(document.activeElement).toBe(draftList(dialog));
+    });
   });
   it('keeps the same request ready to send after an unknown answer without checking the evidence again (#3930)', async () => {
     write.mockResolvedValueOnce({ ...sent, outcome: 'unknown', data: null });

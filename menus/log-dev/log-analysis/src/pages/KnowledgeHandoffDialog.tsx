@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { OutcomeView } from '@ap/components';
 import { isAnswered, type ActionResult, type ApiResponse } from '@ap/contracts';
 import { formatListTime, useI18n, useMenuAction, useMessages, useUnsavedGuard } from '@ap/kernel';
@@ -111,6 +111,15 @@ export function KnowledgeHandoffDialog({ investigation, lineDraft, detailRefresh
   const observationRef = useRef<HTMLTextAreaElement>(null);
   const alertRef = useRef<HTMLParagraphElement>(null);
   const conflictRef = useRef<HTMLDivElement>(null);
+  const draftListRef = useRef<HTMLElement>(null);
+  // React runs this cleanup before it removes the callout, while the callout still holds focus. An effect would run after the removal, with focus already on the body.
+  const conflictCallout = useCallback((callout: HTMLDivElement) => {
+    conflictRef.current = callout;
+    return () => {
+      conflictRef.current = null;
+      if (callout.contains(document.activeElement)) draftListRef.current?.focus();
+    };
+  }, []);
   const [conflicts, setConflicts] = useState(NO_CONFLICTS);
   const draftAnswer = drafts.cancelled ? null : drafts.response;
   const [seenDraftAnswer, setSeenDraftAnswer] = useState(draftAnswer);
@@ -163,6 +172,8 @@ export function KnowledgeHandoffDialog({ investigation, lineDraft, detailRefresh
   const rows = !handoffOrReceiverRefused && draftAnswer?.outcome === 'ok' ? draftAnswer.data?.rows ?? [] : [];
   const selected = rows.find(row => row.draftId === draftId);
   const canReloadDrafts = listRereadable(draftAnswer);
+  // A failed list offers its own Retry, so the conflict does not repeat it.
+  const conflictReload = drafts.loading || (draftAnswer !== null && isAnswered(draftAnswer.outcome));
   const appendConflict = conflicts.append;
   const appendConflicted = appendConflict !== undefined && (!selected || (selected.draftId === appendConflict.draftId && selected.version === appendConflict.version));
   // On a list that cannot be read again, its own state is the guidance.
@@ -254,7 +265,10 @@ export function KnowledgeHandoffDialog({ investigation, lineDraft, detailRefresh
     || (!retry && (!!reason || (mode === 'append' && appendConflicted)));
   function reloadDrafts() {
     if (!canReloadDrafts) return;
-    conflictRef.current?.focus();
+    // The pressed button is about to be disabled or removed. The list's own Retry is inside the list; the other one is in the callout.
+    const list = draftListRef.current;
+    if (list?.contains(document.activeElement)) list.focus();
+    else conflictRef.current?.focus();
     setDraftId('');
     drafts.retry();
   }
@@ -297,10 +311,10 @@ export function KnowledgeHandoffDialog({ investigation, lineDraft, detailRefresh
           <div className="grid content-start gap-1.5"><FieldLabel htmlFor={`${uid}-observation`} required>{t('knowledgeObservationLabel')}</FieldLabel><Textarea ref={observationRef} id={`${uid}-observation`} required aria-required="true" aria-invalid={!!fieldErrors.observation} aria-describedby={`${uid}-observation-hint${fieldErrors.observation ? ` ${uid}-observation-error` : ''}`} rows={3} maxLength={20000} disabled={locked || mode !== 'create'} value={form.observation} onChange={e => edit({ observation: e.target.value })} placeholder={t('knowledgeObservationPlaceholder')} /><p id={`${uid}-observation-hint`} className="sr-only">{t('knowledgeObservationHint')}</p>{fieldErrors.observation && <p id={`${uid}-observation-error`} className="text-xs text-text-danger-label">{t(fieldErrors.observation.key, fieldErrors.observation.params)}</p>}</div>
           <p className="flex flex-wrap items-center gap-2 text-xs text-text-secondary">{t('knowledgeTypeLabel')} <StatusBadge tone="neutral">{t('knowledgeTypeNeedsCheck')}</StatusBadge><span>{t('knowledgeVisibilityNote')}</span></p>
         </div></TabsContent>
-        <TabsContent value="append"><section className="grid gap-3 text-sm" aria-label={t('knowledgeMyDraftsAria')}>
+        <TabsContent value="append"><section ref={draftListRef} tabIndex={-1} className="grid gap-3 text-sm" aria-label={t('knowledgeMyDraftsAria')}>
           {(!draftNotice || draftAnswer.outcome === 'empty') && <p className="text-xs text-text-secondary">{t(rows.length === 1 ? 'knowledgeMyDraftsSummaryOne' : 'knowledgeMyDraftsSummary', { count: rows.length })}</p>}
           {drafts.loading && <Skeleton className="h-16" />}
-          {draftNotice && <OutcomeView compact response={draftAnswer} onRetry={drafts.retry} emptyText={t('knowledgeNoDrafts')}>{() => null}</OutcomeView>}
+          {draftNotice && <OutcomeView compact response={draftAnswer} onRetry={reloadDrafts} emptyText={t('knowledgeNoDrafts')}>{() => null}</OutcomeView>}
           {!drafts.loading && !draftNotice && !rows.length && <p>{t('knowledgeNoDrafts')}</p>}
           <RadioGroup aria-label={t('knowledgeSelectDraftAria')} disabled={locked} value={draftId} onValueChange={value => { setDraftId(value); setErrorRefs([]); setFieldErrors({}); }}>{rows.map(row => <div key={row.draftId} className="flex items-start gap-2 border-b border-border-subtle py-2"><RadioGroupItem id={`${uid}-${row.draftId}`} value={row.draftId} aria-invalid={!!fieldErrors.draft} aria-describedby={`${uid}-${row.draftId}-meta${fieldErrors.draft ? ` ${uid}-draft-error` : ''}`} /><Label htmlFor={`${uid}-${row.draftId}`} className="min-w-0 flex-1"><span className="block text-sm">{row.title}</span><span id={`${uid}-${row.draftId}-meta`} className="mt-1 flex flex-wrap items-center gap-2 text-xs text-text-secondary"><span>{row.ownerLabel}</span><StatusBadge tone={row.status === 'changes_requested' ? 'warning' : 'neutral'}>{STATUS_KEYS[row.status] ? t(STATUS_KEYS[row.status]) : row.status}</StatusBadge><span>{t('knowledgeDraftEvidenceCount', { count: row.evidenceCount })}</span><span>{t('knowledgeDraftLastUpdated', { time: formatListTime(row.updatedAt) })}</span></span></Label></div>)}</RadioGroup>
           {fieldErrors.draft && <p id={`${uid}-draft-error`} className="text-xs text-text-danger-label">{t(fieldErrors.draft.key, fieldErrors.draft.params)}</p>}
@@ -311,7 +325,7 @@ export function KnowledgeHandoffDialog({ investigation, lineDraft, detailRefresh
       {visibleReason && <p id={`${uid}-reason`} className="text-xs text-text-secondary">{t(visibleReason.key, visibleReason.params)}</p>}
       {!reason && !handoffOrReceiverRefused && <p className="text-xs text-text-secondary">{mode === 'create' ? t(eligible.length === 1 ? 'knowledgeCreateReadyOne' : 'knowledgeCreateReady', { count: eligible.length }) : t('knowledgeAppendReady')}</p>}
       {error && <p ref={alertRef} role="alert" tabIndex={-1} className={errorOnFields && Object.keys(fieldErrors).length > 0 ? 'sr-only' : 'text-sm text-text-danger-label'}>{error}</p>}
-      {conflictShown && <div ref={conflictRef} role="alert" tabIndex={-1}><Callout tone="amber" title={t('knowledgeConflictTitle')} action={(drafts.loading || canReloadDrafts) && <Button type="button" size="sm" variant="secondary" disabled={pending || drafts.loading} onClick={reloadDrafts}>{t('knowledgeReloadList')}</Button>}>{t('knowledgeConflictBody')}</Callout></div>}
+      {conflictShown && <div ref={conflictCallout} role="alert" tabIndex={-1}><Callout tone="amber" title={t('knowledgeConflictTitle')} action={conflictReload && <Button type="button" size="sm" variant="secondary" disabled={pending || drafts.loading} onClick={reloadDrafts}>{t('knowledgeReloadList')}</Button>}>{t('knowledgeConflictBody')}</Callout></div>}
       </div>
     </div>
     <DialogFooter><Button type="button" variant="ghost" disabled={closeBlocked} onClick={close}>{kt('cancel')}</Button><Button type="submit" disabled={submitBlocked} aria-describedby={submitDescription}>{pending ? t('handoffSending') : retry ? t('roundInvestigationRetry') : mode === 'create' ? t('knowledgeSubmitCreate') : t('knowledgeTabAppend')}</Button></DialogFooter>
