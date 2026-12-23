@@ -2748,6 +2748,24 @@ describe('knowledge draft handoff (#1474c, confirmed A)', () => {
       expect(await focusedDuring(() => held.release(ok({ rows: [draftRow] })))).toEqual([]);
       expect(document.activeElement).toBe(draftList(dialog));
     });
+    // Safari does not focus a clicked button, so the click arrives while focus is still elsewhere.
+    it.each(['다시 시도', '목록 다시 확인'])('leaves focus on a tab when «%s» is clicked without taking focus', async name => {
+      const held = heldList();
+      const fromList = name === '다시 시도';
+      answerLists(ok({ rows: [draftRow] }), ...(fromList ? [detailFailure] : []), held.reply);
+      const dialog = await conflicted();
+      await waitFor(() => expect(document.activeElement).toBe(alertOf(dialog)));
+      if (fromList) reload(dialog);
+      const button = await within(dialog).findByRole('button', { name });
+      const append = within(dialog).getByRole('tab', { name: '내 초안에 덧붙이기' });
+      append.focus();
+      const before = listRequests();
+      const focused = await focusedDuring(() => fireEvent.click(button));
+      expect(listRequests()).toBe(before + 1);
+      expect(document.activeElement).toBe(append);
+      expect(focused).toEqual([]);
+      await act(async () => held.release(ok({ rows: [draftRow] })));
+    });
   });
   it('keeps the same request ready to send after an unknown answer without checking the evidence again (#3930)', async () => {
     write.mockResolvedValueOnce({ ...sent, outcome: 'unknown', data: null });

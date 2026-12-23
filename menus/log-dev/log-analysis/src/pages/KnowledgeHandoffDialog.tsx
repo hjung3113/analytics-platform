@@ -272,10 +272,8 @@ export function KnowledgeHandoffDialog({ investigation, lineDraft, detailRefresh
     || (!retry && (!!reason || (mode === 'append' && appendConflicted)));
   function reloadDrafts() {
     if (!canReloadDrafts) return;
-    // The pressed button is about to be disabled or removed. The list's own Retry is inside the list; the other one is in the callout.
-    const list = draftListRef.current;
-    if (list?.contains(document.activeElement)) list.focus();
-    else conflictRef.current?.focus();
+    // The read removes the list's rows and Retry and disables the callout's button. Focus moves only out of the region that holds it.
+    for (const region of [draftListRef.current, conflictRef.current]) if (region?.contains(document.activeElement)) region.focus();
     setDraftId('');
     drafts.retry();
   }
