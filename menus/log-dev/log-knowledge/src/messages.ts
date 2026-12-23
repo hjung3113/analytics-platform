@@ -979,6 +979,11 @@ export const importMessages = {
     ko: `현재 상태를 확인하지 못했습니다. 아래는 마지막으로 확인한 값(${status.ko})이며, 직전 요청에서 행이 더 반영됐을 수 있습니다.`,
     en: `Could not confirm current progress. Showing the last confirmed snapshot (${status.en}); the last request may have applied more rows.`,
   }),
+  resultLastConfirmed: (status: Text): Text => ({
+    ko: `현재 상태를 확인하지 못했습니다. 아래는 마지막으로 확인한 값(${status.ko})입니다.`,
+    en: `Could not confirm the current state. Showing the last confirmed result (${status.en}).`,
+  }),
+  moreRowsMayBeApplied: { ko: '직전 요청에서 행이 더 반영됐을 수 있습니다.', en: 'The last request may have applied more rows.' },
   countsUnconfirmed: { ko: '현재 반영 수와 작업 상태를 확인하지 못했습니다.', en: 'Could not confirm the current counts or job status.' },
   noServerAnswer: { ko: '서버에서 답을 받지 못했습니다. 잠시 후 다시 시도하세요.', en: 'The server did not answer. Try again shortly.' },
   missingHeaders: { ko: '필요한 머리글이 없습니다.', en: 'Required headers are missing.' },
