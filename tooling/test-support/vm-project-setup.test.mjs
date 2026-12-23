@@ -4,15 +4,17 @@
 // 2. the globals of the `vmForks` project are compared with plain Node and with the isolated jsdom project;
 // 3. the process guard names the file that leaves the shared process changed, also when no hook of that file runs, and
 //    puts the process back before the next file;
-// 4. a directory named like a test file stops Vitest at startup, with and without the switch.
+// 4. a directory named like a test file stops Vitest at startup, with and without the switch;
+// 5. a package that is not in VM_PACKAGES cannot set the switch.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { splitNodeAndJsdomProjects } from './vitest-projects.mjs';
+import { splitNodeAndJsdomProjects, VM_PACKAGES } from './vitest-projects.mjs';
 import { UNRESTORED_MEMBERS, UNRESTORED_NODE_GLOBALS } from './vm-missing-globals.mjs';
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
@@ -22,8 +24,8 @@ const splitterUrl = pathToFileURL(path.join(testDir, 'vitest-projects.mjs')).hre
 const JSDOM_PACKAGES = ['packages/sdk/components', 'packages/feature/screens'];
 
 /** Runs `body(dir)` in a throwaway package that has these files, the splitter's config and one workspace package's jsdom. */
-function withFixture({ files, options = { jsdomVm: true }, owner = JSDOM_PACKAGES[0], inOrder = false }, body) {
-  const dir = mkdtempSync(path.join(testDir, '.vm-selftest-'));
+function withFixture({ files, options = { jsdomVm: true }, owner = JSDOM_PACKAGES[0], inOrder = false, parent = testDir }, body) {
+  const dir = mkdtempSync(path.join(parent, '.vm-selftest-'));
   const modules = path.join(repoRoot, owner, 'node_modules');
   try {
     mkdirSync(path.join(dir, 'node_modules'));
@@ -284,21 +286,18 @@ test('the scan for reads of a global finds every form it names', () => {
 const RUNS_IN_VM = ['packages/sdk/*', 'packages/feature/*'];
 
 /**
- * The packages of `dirs` whose code runs in a `vmForks` project: those whose Vitest config names `jsdomVm`, in any form, and
- * their workspace dependencies. A development dependency counts for the package itself, without the packages of `tooling/`.
- * `read(file)` gives the text of a file, or undefined when there is none.
+ * The folders of the packages `roots` and of the workspace packages they load. A development dependency counts for a root
+ * only, and never a package of `tooling/`. `read(file)` gives the text of a file, or undefined when there is none.
  */
-function packagesInVm(dirs, read) {
+function withDependencies(roots, dirs, read) {
   const packages = new Map();
   for (const dir of dirs) {
     const text = read(`${dir}/package.json`);
     if (text) packages.set(JSON.parse(text).name, { dir, ...JSON.parse(text) });
   }
-  const configs = ['vite', 'vitest'].flatMap((name) => ['ts', 'mts', 'js', 'mjs'].map((type) => `${name}.config.${type}`));
-  const setsSwitch = ({ dir }) => configs.some((config) => /\bjsdomVm\b/.test(read(`${dir}/${config}`) ?? ''));
   const dependencies = (from, ...kinds) =>
     kinds.flatMap((kind) => Object.keys(from[kind] ?? {})).flatMap((name) => packages.get(name) ?? []).filter(({ dir }) => !dir.startsWith('tooling/'));
-  const using = [...packages.values()].filter(setsSwitch);
+  const using = [...packages.values()].filter(({ dir }) => roots.includes(dir));
   const all = new Set(using);
   for (const one of using) for (const next of dependencies(one, 'devDependencies')) all.add(next);
   // A Set also visits what is added while it is read.
@@ -309,31 +308,38 @@ function packagesInVm(dirs, read) {
 test('every package whose code runs in the VM project is in the scan for reads', () => {
   const list = /^packages:\n((?:[ \t]+[^\n]*\n|\n)*)/m.exec(readFileSync(path.join(repoRoot, 'pnpm-workspace.yaml'), 'utf8'))[1];
   const dirs = globSync([...list.matchAll(/^\s+- ['"]?([^'"\s]+)/gm)].map((match) => match[1]), { cwd: repoRoot });
-  const running = packagesInVm(dirs, (file) => (existsSync(path.join(repoRoot, file)) ? readFileSync(path.join(repoRoot, file), 'utf8') : undefined));
-  for (const dir of ['packages/sdk/components', 'packages/feature/screens', 'packages/feature/shared', 'packages/sdk/contracts']) assert.ok(running.includes(dir), dir);
+  const running = withDependencies(VM_PACKAGES, dirs, (file) => (existsSync(path.join(repoRoot, file)) ? readFileSync(path.join(repoRoot, file), 'utf8') : undefined));
+  for (const dir of [...VM_PACKAGES, 'packages/feature/shared', 'packages/sdk/contracts']) assert.ok(running.includes(dir), dir);
   const scanned = new Set(globSync(RUNS_IN_VM, { cwd: repoRoot }));
   assert.deepEqual(running.filter((dir) => !scanned.has(dir)), [], 'add the folder to RUNS_IN_VM');
 });
 
-test('the list of packages in the VM project follows any form of the switch, and dependencies', () => {
+test('the packages of the VM project come with their dependencies', () => {
   const files = {
-    'tooling/book/package.json': { name: 'book', dependencies: { a: 'workspace:*', react: '1' } },
-    'tooling/book/vitest.config.ts': 'splitNodeAndJsdomProjects({ jsdomVm: /* reuse */ true })',
-    'packages/a/package.json': { name: 'a', peerDependencies: { b: 'workspace:*' }, devDependencies: { d: 'workspace:*' } },
+    'packages/a/package.json': { name: 'a', peerDependencies: { b: 'workspace:*', react: '1' }, devDependencies: { e: 'workspace:*' } },
     'packages/b/package.json': { name: 'b', dependencies: { a: 'workspace:*' } },
-    'packages/c/package.json': { name: 'c', devDependencies: { d: 'workspace:*', lint: 'workspace:*' } },
-    'packages/c/vite.config.mjs': 'const jsdomVm = true; export default splitNodeAndJsdomProjects({ jsdomVm });',
+    'packages/c/package.json': { name: 'c', dependencies: { a: 'workspace:*' }, devDependencies: { d: 'workspace:*', lint: 'workspace:*' } },
     'packages/d/package.json': { name: 'd' },
-    'packages/e/package.json': { name: 'e', dependencies: { d: 'workspace:*' } },
-    'packages/e/vitest.config.ts': 'splitNodeAndJsdomProjects({})',
+    'packages/e/package.json': { name: 'e' },
     'tooling/lint/package.json': { name: 'lint' },
   };
-  const list = (...without) => {
-    const read = (file) => (without.includes(file) || !(file in files) ? undefined : typeof files[file] === 'string' ? files[file] : JSON.stringify(files[file]));
-    return packagesInVm(['tooling/book', 'packages/a', 'packages/b', 'packages/c', 'packages/d', 'packages/e', 'packages/empty', 'tooling/lint'], read);
-  };
-  assert.deepEqual(list(), ['packages/a', 'packages/b', 'packages/c', 'packages/d', 'tooling/book']);
-  assert.deepEqual(list('packages/c/vite.config.mjs'), ['packages/a', 'packages/b', 'tooling/book']);
+  const dirs = ['packages/a', 'packages/b', 'packages/c', 'packages/d', 'packages/e', 'packages/empty', 'tooling/lint'];
+  const read = (file) => (file in files ? JSON.stringify(files[file]) : undefined);
+  assert.deepEqual(withDependencies(['packages/c'], dirs, read), ['packages/a', 'packages/b', 'packages/c', 'packages/d']);
+  assert.deepEqual(withDependencies([], dirs, read), []);
+});
+
+test('Vitest stops at startup when a package outside VM_PACKAGES sets the switch, also in a config of another name', () => {
+  const run = (options) =>
+    withFixture({ files: { 'a.test.mjs': PASSING }, options, parent: realpathSync(tmpdir()) }, (dir) => {
+      renameSync(path.join(dir, 'vitest.config.mjs'), path.join(dir, 'other.config.mjs'));
+      return vitest(dir, ['run', '--config', 'other.config.mjs']);
+    });
+  const enabled = run({ jsdomVm: true });
+  assert.notEqual(enabled.status, 0, enabled.output);
+  assert.match(enabled.output, /sets jsdomVm and is not in VM_PACKAGES/);
+  const disabled = run({ jsdomVm: false });
+  assert.equal(disabled.status, 0, disabled.output);
 });
 
 test('no product source reads a global that is listed as not restored', () => {
