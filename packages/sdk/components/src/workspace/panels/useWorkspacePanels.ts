@@ -4,7 +4,8 @@ import { formatText, useI18n, usePlatform, useQueryContext, useSavedViewPanels }
 import { COMPONENTS_MESSAGES } from '../../messages';
 import type { AnalysisPanelDraft } from '../PanelAdd';
 import type { PanelWorkspaceProps } from '../PanelWorkspace';
-import { apply, project, settle, type OpenPanel, type PanelEvent, type PanelNow, type PanelRefusal, type PanelSlotRules, type PanelState } from './model';
+import { apply, settle, type PanelEvent, type PanelNow, type PanelRefusal, type PanelSlotRules, type PanelState, type RevealOptions } from './model';
+import { project, settingsOf, type OpenPanel, type PanelSelection, type PanelSettings } from './projection';
 
 export type PanelStatus = 'ready' | 'pending' | 'denied';
 export interface WorkspacePanelsOptions<F> {
@@ -16,6 +17,12 @@ export interface WorkspacePanelsOptions<F> {
   titles?: Readonly<Record<string, Text>>;
   /** Reads what the panels need. A hook: `item` gives the item an open panel shows, and `status` says whether that panel can draw it. */
   useFacts?: (item: (panel: string) => string | null) => { facts: F; status: Readonly<Record<string, PanelStatus | undefined>> };
+  /** Whether a panel can draw now, for a menu without `useFacts`. */
+  status?: Readonly<Record<string, PanelStatus | undefined>>;
+  /** Declared panels this step keeps but does not draw. */
+  away?: readonly string[];
+  /** Runs once a close the user asked for has happened; `cleared` are the panel's own page keys that had a value. */
+  onClosed?: (panel: OpenPanel, cleared: readonly string[]) => void;
   /** Moves focus after a panel closed in its own place. A selection this focus makes is not taken as the user's. */
   focusReturn?: () => void;
   /** Why the panels on screen cannot be saved now, such as a settings draft that was refused. */
@@ -28,8 +35,19 @@ export interface WorkspacePanels<F> {
   open: readonly OpenPanel[];
   /** What a save would write, with the records no panel draws. `null`: nothing. */
   graph: MenuViewPanels | null;
-  /** Why a panel, by declared key, or a made chart cannot be added now. */
-  refused: { chart: Text | undefined; panels: Readonly<Record<string, Text | undefined>> };
+  /** Why a panel, by declared key, or a made chart cannot be added now, and whether a hold in a slot or an edit would be refused. */
+  refused: {
+    chart: Text | undefined;
+    panels: Readonly<Record<string, Text | undefined>>;
+    hold(slot: string, held: Readonly<Record<string, AnalysisSelection>>): PanelRefusal | null;
+    edit(instance: PanelInstance, options?: { connections?: boolean }): PanelRefusal | null;
+  };
+  /** The panels as the selection reads them, with who publishes now. */
+  selection: PanelSelection;
+  /** What a settings drawer edits. `null`: no such panel. */
+  settings(slot: string): PanelSettings | null;
+  /** Pins in the address that open no panel here; the hook takes them out of the address. */
+  missingPins: readonly string[];
   facts: F;
   /** Say this above the workspace: the opened view's panels could not be read, and no save has replaced them yet. */
   notice: Text | null;
@@ -37,11 +55,16 @@ export interface WorkspacePanels<F> {
   openItem(panel: string, item: string, options?: { linked?: boolean }): void;
   /** The selection moved: an open panel follows it, replacing the address. `linked: false` is an item the panel cannot show. */
   pick(panel: string, item: string, linked: boolean): void;
-  add(panel: string, held?: Readonly<Record<string, AnalysisSelection>>, options?: { pin?: boolean }): void;
+  /** With `held` it holds them; `mode: 'follow'` opens a following one, beside a held one if needed. Returns the slot it brought forward. */
+  add(panel: string, held?: Readonly<Record<string, AnalysisSelection>>, options?: { pin?: boolean; mode?: 'follow' }): string | undefined;
   /** Adds a chart made from settings. A pinned one stays through drill and query. */
-  addChart(instance: PanelInstance, options?: { pin?: boolean }): void;
+  addChart(instance: PanelInstance, options?: { pin?: boolean }): string | undefined;
   close(slot: string, purge?: Purge): void;
   hold(slot: string, held: Readonly<Record<string, AnalysisSelection>>): void;
+  /** Keeps a panel the address opened as the user's. */
+  retain(slot: string): void;
+  /** Brings a slot forward, after the panels already coming forward. */
+  show(slot: string, options?: RevealOptions): void;
   follow(slot: string): void;
   pin(slot: string, pinned: boolean): void;
   edit(instance: PanelInstance, options?: { connections?: boolean }): void;
@@ -50,6 +73,10 @@ export interface WorkspacePanels<F> {
     reveal: PanelWorkspaceProps['revealRequest'];
     addition: PanelWorkspaceProps['analysisPanelAddition'];
     removed: PanelWorkspaceProps['removedPanels'];
+    /** With `away`: the slots kept in the dock without being drawn. */
+    away?: readonly string[];
+    /** With `layoutPerView`: the stored layout of this Scope and view. */
+    scope?: string;
   };
 }
 
@@ -79,7 +106,7 @@ interface Live { state: Held & { panels: PanelState }; now: PanelNow; alive: boo
 export function useWorkspacePanels(rules: PanelSlotRules, options?: WorkspacePanelsOptions<undefined> & { useFacts?: undefined }): WorkspacePanels<undefined>;
 export function useWorkspacePanels<F>(rules: PanelSlotRules, options: WorkspacePanelsOptions<F> & { useFacts: NonNullable<WorkspacePanelsOptions<F>['useFacts']> }): WorkspacePanels<F>;
 export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePanelsOptions<unknown> = {}): WorkspacePanels<unknown> {
-  const { depth, hold, titles = {}, useFacts = noFacts, focusReturn, saveBlocked } = options;
+  const { depth, hold, titles = {}, useFacts = noFacts, status: ownStatus, away, onClosed, focusReturn, saveBlocked } = options;
   const { session, revision, global, pageParams, setPage, toast } = usePlatform();
   const { tx } = useI18n();
   const context = useQueryContext();
@@ -88,21 +115,21 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
   const [held, setHeld] = useState<Held>(() => ({ panels: null, at: '', turn: {}, focus: null }));
 
   const base: PanelNow = {
-    owner: JSON.stringify([session.user.id, revision, global.scopeId]), depth, query: JSON.stringify(context), arriving,
+    owner: JSON.stringify([session.user.id, revision, global.scopeId]), depth, query: JSON.stringify(context), arriving, ...(ownStatus && { status: ownStatus }), ...(away && { away }),
     page: Object.fromEntries(pageKeysOf(rules).map(key => [key, pageParams(key)])),
   };
   const first = settle(rules, held.panels, base);
   const shown = project(rules, first, base).open;
   const item = (panel: string) => shown.find(open => open.panel === panel)?.item ?? null;
   const { facts, status } = useFacts(item);
-  const now: PanelNow = { ...base, status, ...(hold && { hold }) };
+  const now: PanelNow = { ...base, status: { ...ownStatus, ...status }, ...(hold && { hold }) };
   const panels = settle(rules, first, now);
   const at = JSON.stringify([now.owner, now.depth, now.query, now.page]);
   const moved = held.at !== at;
   const state = panels === held.panels && !moved ? { ...held, panels }
     : { panels, at, turn: moved ? {} : held.turn, focus: held.panels?.owner === now.owner ? held.focus : null };
   if (panels !== held.panels || moved) setHeld(state);
-  const { open, graph, offers, reveal } = project(rules, panels, now);
+  const { open, graph, offers, reveal, selection: selected, pins, away: awaySlots } = project(rules, panels, now);
 
   const live = useRef<Live | null>(null);
   useLayoutEffect(() => { live.current = { state, now, alive: true, returning: live.current?.returning ?? false }; });
@@ -122,12 +149,16 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
       return;
     }
     const { write } = result;
+    // Read before the write: afterwards the panel and its keys are gone.
+    const closed = event.kind === 'close' ? open.find(panel => panel.slot === event.slot) : undefined;
+    const cleared = (rules.panels.find(({ key }) => key === closed?.panel)?.clears ?? []).filter(key => write?.patch[key] === null);
     let opened: string | undefined;
     const finish = (next: PanelState) => purge(() => {
       const focus = event.kind === 'close' && !rules.panels.some(({ beside }) => beside === event.slot) ? event.slot : null;
       // Following a selection is not a new turn: two selections of one render both count.
       if (live.current) commit(live.current, next, event.kind === 'select' ? undefined : { focus });
       opened = next.reveal.queue[0]?.slot;
+      if (closed) onClosed?.(closed, cleared);
     });
     if (!write) { finish(result.state); return opened; }
     // The unsaved-edit guard can answer much later: the write goes only if the same gesture would still write the same thing.
@@ -182,39 +213,68 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per closed panel; `commit` and `focusReturn` are read as they are then.
   }, [focus, leaving]);
   const { seq, queue } = panels.reveal;
-  const another = queue[1] !== undefined && queue[1].waits === undefined;
+  /**
+   * The request a mounted workspace has taken. It is spent: a workspace mounted later does not take it again, and the next of a pair may follow.
+   * What the address asks for as the page opens is spent from the start, so the stored layout decides which panel is in front.
+   */
+  const [spent, setSpent] = useState(seq);
+  const another = spent === seq && queue[1] !== undefined && queue[1].waits === undefined;
   useEffect(() => {
     if (another) receive({ kind: 'revealed' });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per request: the next panel of a pair comes forward after this one.
   }, [seq, another]);
 
-  const panelId = reveal?.panelId, restoreHidden = reveal?.restoreHidden;
-  const revealRequest = useMemo(() => panelId === undefined ? null : { panelId, seq, ...(restoreHidden && { restoreHidden }) }, [panelId, seq, restoreHidden]);
+  const missing = JSON.stringify(pins.write?.patch ?? null);
+  useEffect(() => {
+    if (pins.write) setPage(pins.write.patch, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one write per address whose pins open nothing.
+  }, [missing]);
+
+  const selectionKey = JSON.stringify([selected, [...selected.publishers]]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `selectionKey` is the value identity of `selected`: readers of the selection redraw only with it.
+  const selection = useMemo(() => selected, [selectionKey]);
+  const { panelId, restoreHidden, focus: focused, exitMaximize } = reveal ?? {};
+  const revealRequest = useMemo(() => panelId === undefined ? null : { panelId, seq, ...(restoreHidden && { restoreHidden }), ...(focused && { focus: focused }), ...(exitMaximize && { exitMaximize }),
+    ...(spent !== seq && { onHandled: () => setSpent(seq) }) }, [panelId, seq, restoreHidden, focused, exitMaximize, spent]);
   const offered = rules.panels.flatMap(({ key, source, beside }) => {
     const title = titles[key], offer = offers.panels[key];
     return title && offer?.hold ? [{ key, source: source as AnalysisPanelDraft['source'], item: { id: key, title, again: offer.follow ? 'follow' as const : 'hold' as const, slots: beside === undefined ? [key] : [key, beside] } }] : [];
   });
   const heldNow = Object.fromEntries(Object.entries(hold ?? {}).flatMap(([key, value]) => value ? [[key, value]] : []));
 
+  const refusal = (event: PanelEvent) => {
+    const result = apply(rules, panels, now, event);
+    return 'refused' in result ? result.refused : null;
+  };
+
   return {
-    open, graph, facts, item,
-    refused: { chart: reasonOf(offers.chart), panels: Object.fromEntries(Object.entries(offers.panels).map(([key, { add }]) => [key, reasonOf(add)])) },
+    open, graph, facts, item, selection, missingPins: pins.missing,
+    settings: slot => settingsOf(rules, panels, now, slot),
+    refused: {
+      hold: (slot, value) => refusal({ kind: 'hold', slot, held: value }),
+      edit: (instance, { connections } = {}) => refusal({ kind: 'edit', instance, ...(connections && { connections }) }),
+      chart: reasonOf(offers.chart), panels: Object.fromEntries(Object.entries(offers.panels).map(([key, { add }]) => [key, reasonOf(add)])),
+    },
     notice: panels.notice && rules.declaration.unreadable !== 'panel' ? COMPONENTS_MESSAGES.workspacePanelsUnreadable : null,
     openItem: (panel, id, { linked = true } = {}) => { run({ kind: 'openItem', panel, item: id, linked }); },
     pick: (panel, id, linked) => {
       if (live.current?.returning || live.current?.state.focus !== null) return;
       run({ kind: 'select', panel, item: id, linked });
     },
-    add: (panel, value, { pin } = {}) => { run(value ? { kind: 'add', panel, mode: 'hold', held: value } : { kind: 'add', panel, ...(pin && { pin }) }); },
-    addChart: (instance, { pin } = {}) => { run({ kind: 'chart', instance, ...(pin && { pinned: true }) }); },
+    add: (panel, value, { pin, mode } = {}) => run(value ? { kind: 'add', panel, mode: 'hold', held: value } : { kind: 'add', panel, ...(mode && { mode }), ...(pin && { pin }) }),
+    addChart: (instance, { pin } = {}) => run({ kind: 'chart', instance, ...(pin && { pinned: true }) }),
     close: (slot, purge) => { run({ kind: 'close', slot }, purge); },
     hold: (slot, value) => { run({ kind: 'hold', slot, held: value }); },
+    retain: slot => { run({ kind: 'retain', slot }); },
+    show: (slot, options) => { receive({ kind: 'show', slot, ...(options && { options }) }); },
     follow: slot => { run({ kind: 'follow', slot }); },
     pin: (slot, pinned) => { run({ kind: pinned ? 'pin' : 'unpin', slot }); },
     edit: (instance, { connections } = {}) => { run({ kind: 'edit', instance, ...(connections && { connections }) }); },
     workspace: {
       reveal: revealRequest,
       removed: panels.dropped.ids.length ? panels.dropped : null,
+      ...(away && { away: awaySlots }),
+      ...(rules.declaration.layoutPerView && { scope: JSON.stringify([global.scopeId, panels.viewId]) }),
       addition: offered.length ? {
         items: offered.map(panel => panel.item),
         hold: true,

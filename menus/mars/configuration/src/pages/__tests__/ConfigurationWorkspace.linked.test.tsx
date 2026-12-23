@@ -378,6 +378,18 @@ describe('ConfigurationWorkspace linked and held panels', () => {
     expect(views.selected?.view.name).toBe('SameItem');
   });
 
+  it('opens a linked page on the front tab of the stored layout', async () => {
+    seedOriginalPlacement();
+    const stored = JSON.parse(storage.getItem(PREF_KEY)!);
+    stored.layout.rows = [{ node: { type: 'group', panels: ['matrix', 'trend'], active: 'matrix' } }];
+    storage.setItem(PREF_KEY, JSON.stringify(stored));
+    await mountPage(LINKED_URL);
+    const selected = (id: string) => host.querySelector(`[role="tab"][data-tab-panel-id="${id}"]`)?.getAttribute('aria-selected');
+    await vi.waitFor(() => expect(selected('trend')).toBeDefined());
+    await settleQueries();
+    expect([selected('matrix'), selected('trend')]).toEqual(['true', 'false']);
+  });
+
   it('G14: hidden Trend reopened through the drawer preserves Matrix identity across item changes and Trend identity across population changes', async () => {
     await mountPage(LINKED_URL);
     await vi.waitFor(() => expect(slot('trend')).not.toBeNull());

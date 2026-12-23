@@ -7,8 +7,7 @@ import { createFakeSavedViewStore, memoryStorage, testSavedView, useSavedViews, 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MOTION_EQUIPMENT_KEY } from '../../../endpoints';
 import { TREND_RANGE_OUTPUT } from '../../../panels';
-import { answer, renderOverview, requests } from '../test-support';
-import { HELD_SOURCE_ID, heldOutput, instanceSlot } from '../heldPanels';
+import { answer, HELD_SOURCE_ID, heldOutput, instanceSlot, renderOverview, requests } from '../test-support';
 
 const equipment = 'PHOTO0105';
 const following = 'PHOTO0103';
@@ -199,7 +198,7 @@ it('refuses drag and menu when adding the held source would exceed 24 saved inst
   expect((await save('At the limit')).panels?.instances).toEqual(largest);
 });
 
-it('refuses a hold when the table already has 16 non-equipment inputs', async () => {
+it('refuses a hold on a table that lists 16 inputs it does not declare (#4493 Q7)', async () => {
   const publisher: PanelInstance = {
     id: 'motion-chart', source: { kind: 'declared', panel: 'moduleMotions' }, inputs: [],
     outputs: [{ key: 'other', dimension: 'other', shape: 'set' }],
@@ -210,7 +209,7 @@ it('refuses a hold when the table already has 16 non-equipment inputs', async ()
   const original = [fullTable, publisher];
   await mount(original, [...page, ['pins', 'table']]);
   await dragTo('원본 표');
-  const reason = '패널 입력은 최대 16개까지 저장할 수 있습니다.';
+  const reason = '이 선택을 붙잡으면 패널 구성을 저장할 수 없습니다.';
   expect(target('table')?.getAttribute('data-selection-drop-state')).toBe('rejected');
   expect(target('table')?.textContent).toBe(reason);
   pointer(window, 'pointerup', 150);

@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { usePlatform } from '@ap/kernel';
 import { createFakeSavedViewStore, memoryStorage, testSavedView, useSavedViews } from '@ap/kernel/testing';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { openPanelPicker, renderOverview, settle } from '../test-support';
+import type { HwTimeRuns } from '../../../endpoints';
+import { answer, openPanelPicker, renderOverview, settle } from '../test-support';
 
 const step = '&moduleType=PM&drillMotion=Chuck&drillModule=PM1';
 const view = (id: string) => testSavedView({
@@ -30,6 +31,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   window.history.replaceState(null, '', '/');
 });
@@ -188,4 +190,71 @@ it('does not save the Runs choice: the saved view opens its table with own rows'
   await press('Open copy');
   await waitFor(() => expect(current()).not.toBe('ready:B'));
   expect(tables()).toEqual({ table: 'own rows' });
+});
+
+it.each([
+  { open: 'following', remove: 'remove table', left: {} },
+  { open: 'pinned', remove: 'remove table', left: {} },
+  { open: 'both', remove: 'remove table', left: { [heldSlot]: 'own rows' } },
+] as const)('deleting the table that shows Runs opens nothing in its place, and a later table shows its own rows: $open', async ({ open: arrangement, remove, left }) => {
+  await openTables(arrangement);
+  await showRuns();
+  await press(remove);
+  expect(tables()).toEqual(left);
+  await addTable({ pin: false });
+  // Beside a held table the toolbar row says «이미 있음» and opens nothing.
+  expect(tables()).toEqual(arrangement === 'both' ? left : { table: 'own rows' });
+});
+
+it('says «이미 있음» on the «원본 표» row beside a held table and opens no other', async () => {
+  await openTables('held');
+  const before = tables();
+  const row = within(await openPanelPicker()).getByRole('option', { name: /원본 표/ });
+  expect(row.textContent).toContain('이미 있음');
+  fireEvent.click(row);
+  await settle();
+  expect(tables()).toEqual(before);
+  expect(new URLSearchParams(location.search).getAll('pins')).toEqual([]);
+});
+
+it('starts a new date range store when another saved view is opened', async () => {
+  const frames = vi.spyOn(await import('@ap/components'), 'AnalysisChartFrame');
+  await renderOverview(step, request => {
+    const response = answer(request);
+    if (request.endpoint !== 'hwTime.runs') return response;
+    const data = response.data as HwTimeRuns;
+    return { ...response, data: { ...data, daily: [...data.daily, ...data.daily.map(row => ({ ...row, at: '2026-09-20T00:00:00' }))] } };
+  }, { savedViews: createFakeSavedViewStore([view('A'), view('B')]), children: <Views /> });
+  await waitFor(() => expect(current()).toContain('ready'));
+  await open('A');
+  const summary = () => screen.getByRole('region', { name: '분석 선택 요약' }).textContent;
+  const whole = summary();
+  act(() => frames.mock.calls.filter(([props]) => props.chartId === 'hw-overview-runs-trend')
+    .at(-1)?.[0].directRange?.onChange({ from: '09-19', to: '09-19' }));
+  await settle();
+  const ranged = summary();
+  expect(ranged).not.toBe(whole);
+  await open('B');
+  expect(summary()).toBe(whole);
+});
+
+it.each(['remove table', 'Motion: Chuck'])('opens no table after going back to own rows, then «%s»', async gesture => {
+  await openTables('following');
+  await showRuns();
+  await showOwnRows();
+  await press(gesture);
+  expect(tables()).toEqual({});
+  if (gesture !== 'remove table') fireEvent.click(within(screen.getByRole('tree')).getByText('PM1', { exact: true }));
+  await settle();
+  expect(tables()).toEqual({});
+});
+
+it.each([
+  { open: 'following', change: 'hold table', moved: { table: 'runs', [heldSlot]: 'own rows' } },
+  { open: 'none', change: 'add', moved: { table: 'runs' } },
+] as const)('keeps one table showing Runs when another opens: $open', async ({ open: arrangement, change, moved }) => {
+  await openTables(arrangement);
+  await showRuns();
+  await (change === 'add' ? addTable({ pin: false }) : press(change));
+  expect(tables()).toEqual(moved);
 });

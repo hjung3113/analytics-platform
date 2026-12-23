@@ -42,21 +42,11 @@ function decodeMark(raw: string): FrameMark | undefined {
   }
 }
 
+/** The chart a raw frame mark belongs to. */
+export const frameMarkTarget = (raw: string) => raw.length > MAX_MARK_LENGTH ? undefined : decodeMark(raw)?.[0];
+
 function readMarks(values: readonly string[]) {
   return frameMarksOverLimit(values) ? [] : [...new Set(values)].map(decodeMark).filter(mark => mark !== undefined);
-}
-
-export function hasFrameMarks(values: readonly string[], target: string) {
-  return readMarks(values).some(mark => mark[0] === target);
-}
-
-export function withoutFrameMarks(values: readonly string[], ownsTarget: (target: string) => boolean) {
-  if (frameMarksOverLimit(values)) return;
-  const retained = values.filter(raw => {
-    const mark = decodeMark(raw);
-    return !mark || !ownsTarget(mark[0]);
-  });
-  if (retained.length < values.length) return retained;
 }
 
 export function useFrameMarks(target: string | undefined, onWritten?: () => void): Binding | undefined {

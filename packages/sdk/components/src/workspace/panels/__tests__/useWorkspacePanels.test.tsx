@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The hook only: what holds, writes, saves and returns focus around `model.ts`. Which panel opens or closes is `model.test.ts`.
-import { act } from 'react';
+import { act, useEffect } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,6 +8,7 @@ import { contextCapabilities, defineEndpoint, groupId, menuPermission, NO_FEATUR
 import { createRegistry, I18nProvider, PlatformProvider, usePlatform, useUnsavedGuard } from '@ap/kernel';
 import { createFakeSavedViewStore, memoryStorage, testAdapter, testMenu, testSavedView, testSession, testSpace, useLeaveRequest, useSavedViews, useToastsForTest, type SavedViews } from '@ap/kernel/testing';
 import { panelSlots, type PanelSlotRules } from '../model';
+import type { OpenPanel } from '../projection';
 import { useWorkspacePanels, type PanelStatus, type WorkspacePanels } from '../useWorkspacePanels';
 
 /** A trend by item, and a lent pair that inherits the item: the shape of Configuration. */
@@ -46,7 +47,7 @@ const registry = createRegistry({
   menus: [menu],
 });
 
-interface Props { rules?: PanelSlotRules; status?: PanelStatus; hold?: Record<string, AnalysisSelection | null>; dirty?: boolean; depth?: number }
+interface Props { rules?: PanelSlotRules; status?: PanelStatus; hold?: Record<string, AnalysisSelection | null>; dirty?: boolean; depth?: number; away?: readonly string[]; workspace?: boolean; onClosed?: (panel: OpenPanel, cleared: readonly string[]) => void }
 let host: HTMLDivElement;
 let root: Root;
 let panels: WorkspacePanels<PanelStatus>;
@@ -56,16 +57,19 @@ let toasts: ReturnType<typeof useToastsForTest>;
 let leave: ReturnType<typeof useLeaveRequest>;
 let focusReturn: ReturnType<typeof vi.fn<() => void>>;
 
-function Harness({ rules = LINKED, status = 'ready', hold = { time: RANGE }, dirty = false, depth }: Props) {
+function Harness({ rules = LINKED, status = 'ready', hold = { time: RANGE }, dirty = false, depth, away, onClosed, workspace = true }: Props) {
   platform = usePlatform();
   views = useSavedViews();
   leave = useLeaveRequest();
   toasts = useToastsForTest();
   useUnsavedGuard(dirty, { leaves: 'address' });
   panels = useWorkspacePanels(rules, {
-    hold, depth, focusReturn, titles: { orig: { ko: '원본', en: 'Original' } },
+    hold, depth, focusReturn, away, onClosed, titles: { orig: { ko: '원본', en: 'Original' } },
     useFacts: () => ({ facts: status, status: { orig: status } }),
   });
+  // Stands for a mounted `PanelWorkspace`, which takes every request it is given.
+  const { reveal } = panels.workspace;
+  useEffect(() => { if (workspace) reveal?.onHandled?.(); }, [workspace, reveal]);
   return null;
 }
 const BASE = '/mars/demo?v=1&scopeId=MEM&from=2026-11-01T00%3A00%3A00&to=2026-11-02T00%3A00%3A00';
@@ -349,6 +353,20 @@ describe('the workspace props', () => {
     expect(panels.workspace.reveal).toBe(shown);
   });
 
+  it('offers a request until a workspace takes it, the last one too, and the second of a pair waits for that', async () => {
+    const render = await mount('', { rules: PINNED, hold: { day: DAYS } });
+    const reveal = () => { const { panelId, seq, onHandled } = panels.workspace.reveal!; return { panelId, seq, waiting: onHandled !== undefined }; };
+    await act(async () => { panels.add('table'); });
+    await render({ workspace: false });
+    await act(async () => { panels.add('table', { day: DAYS }); });
+    const { seq } = reveal();
+    expect(reveal()).toEqual({ panelId: 'saved-instance-table-held', seq, waiting: true });
+    await render({ workspace: true });
+    expect(reveal()).toEqual({ panelId: 'table', seq: seq + 1, waiting: false });
+    await render({ workspace: false });
+    expect(reveal()).toEqual({ panelId: 'table', seq: seq + 1, waiting: false });
+  });
+
   it('brings both panels of a new pair forward, one after the other', async () => {
     await mount('', { rules: PINNED, hold: { day: DAYS } });
     await act(async () => panels.add('table'));
@@ -513,5 +531,82 @@ describe('saved views', () => {
     await act(async () => panels.edit({ ...stored, inputs }, { connections: true }));
     expect(panels.open[0]!.instance.inputs).toEqual([]);
     expect(toasts.map(({ text }) => text)).toEqual(['패널 입력은 최대 16개까지 저장할 수 있습니다.']);
+  });
+});
+
+describe('a menu that lays its own panels out', () => {
+  const VIEWS = panelSlots({ ...PINNED.declaration, layoutPerView: true, toleratedPins: ['later'] });
+  const CLEARING = panelSlots({ ...LINKED.declaration, panels: { ...LINKED.declaration.panels, trend: { address: { item: 'local' }, clears: ['pins'] } } });
+
+  it('`scope` is the Scope and view pair stored layouts are kept under, byte for byte', async () => {
+    await mount('', { rules: VIEWS }, createFakeSavedViewStore([viewOf({ version: 1, instances: [plain('bars')] })]));
+    expect(panels.workspace.scope).toBe('["MEM",null]');
+    await open('view');
+    expect(panels.workspace.scope).toBe('["MEM","view"]');
+    await act(async () => platform.setGlobal({ to: '2026-11-06T00:00:00' }));
+    expect(panels.workspace.scope).toBe('["MEM",null]');
+    expect([slots(), panels.workspace.removed]).toEqual([[], null]);
+  });
+
+  it('declares no scope or away slots for a menu that asks for neither', async () => {
+    await mount('', { rules: PINNED });
+    expect(Object.keys(panels.workspace)).toEqual(['reveal', 'removed', 'addition']);
+  });
+
+  it('`onClosed` runs once, only after the write is accepted, and never for a drill', async () => {
+    const onClosed = vi.fn<NonNullable<Props['onClosed']>>();
+    const render = await mount('&local=a&pins=x', { rules: CLEARING, dirty: true, onClosed });
+    await act(async () => panels.close('trend'));
+    await act(async () => leave!.cancel());
+    expect(onClosed).not.toHaveBeenCalled();
+    await act(async () => panels.close('trend'));
+    expect(onClosed).not.toHaveBeenCalled();
+    await act(async () => leave!.confirm());
+    expect(onClosed.mock.calls.map(([panel, cleared]) => [panel.slot, cleared])).toEqual([['trend', ['pins']]]);
+    await render({ rules: PINNED, dirty: false, depth: 2 });
+    await act(async () => { panels.add('table'); });
+    await render({ depth: 3 });
+    expect(slots()).toEqual([]);
+    expect(onClosed).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes a pin that opens nothing out of the address in one replace, and leaves a tolerated one', async () => {
+    const view = viewOf({ version: 1, instances: [plain('gone')] }, { page: [['pins', 'gone'], ['pins', 'later'], ['pins', 'bars']] });
+    await mount('', { rules: VIEWS }, createFakeSavedViewStore([view]));
+    const setPage = vi.spyOn(window.history, 'replaceState');
+    await open('view');
+    expect(new URLSearchParams(window.location.search).getAll('pins')).toEqual(['later', 'bars']);
+    expect(setPage.mock.calls.filter(([, , url]) => String(url).includes('pins=later') && !String(url).includes('pins=gone'))).toHaveLength(1);
+    expect(panels.missingPins).toEqual([]);
+  });
+
+  it('`show` waits for a pair coming forward', async () => {
+    await mount('', { rules: PINNED, hold: { day: DAYS } });
+    await act(async () => { panels.add('table'); });
+    const order: (string | undefined)[] = [];
+    const { add, show } = panels;
+    await act(async () => {
+      flushSync(() => { add('table', { day: DAYS }); show('tree'); });
+      order.push(panels.workspace.reveal?.panelId);
+    });
+    expect(panels.workspace.reveal?.panelId).toBe('tree');
+    expect(order).not.toEqual(['tree']);
+  });
+
+  it('answers what a hold or an edit would do, and which slot an add opened, without doing it', async () => {
+    await mount('', { rules: PINNED, hold: { day: DAYS }, away: ['bars'] });
+    let slot: string | undefined;
+    await act(async () => { slot = panels.add('table'); });
+    expect(slot).toBe('table');
+    expect(panels.refused.hold('table', { day: DAYS })).toBeNull();
+    expect(panels.refused.hold('bars', { day: DAYS })).toBe('unknown');
+    const inputs = Array.from({ length: PANEL_INSTANCE_INPUTS_MAX + 1 }, (_, index) => ({ key: `k${index}`, mode: 'hold' as const, from: 'held-source.day', value: DAYS }));
+    expect(panels.refused.edit({ ...plain('table'), inputs }, { connections: true })).toBe('inputs');
+    expect([slots(), toasts, panels.workspace.away]).toEqual([['table'], [], []]);
+    await act(async () => platform.setPage({ pins: ['bars'] }));
+    expect([slots(), panels.workspace.away]).toEqual([['table'], ['bars']]);
+    await act(async () => platform.setPage({ pins: ['table'] }));
+    await act(async () => panels.retain('table'));
+    expect(panels.graph?.instances.map(({ id }) => id)).toContain('table');
   });
 });
