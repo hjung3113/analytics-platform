@@ -187,29 +187,31 @@ describe('P3 a mark in a cell of a heatmap takes no number from another cell', (
     }
     cleanup();
   }
-  it('with no mark, a mark on two cells and on each cell', async () => {
+  /** Without a mark a cell keeps 1px free on each side of its number. The first case below holds the chart to this, and the next two build on it. */
+  const plainFits = ([width, height]: readonly [number, number]) => paintedWidth('100') <= width - 2 && 12 <= height - 2;
+  it('with no mark', async () => {
     const plain = new Map<string, number>();
     await sweep(grid([]), where => {
       const { numbers } = read();
-      const size = cell();
-      // Without a mark a cell keeps 1px free on each side of its number.
-      expect(numbers.size, where).toBe(paintedWidth('100') <= size[0] - 2 && 12 <= size[1] - 2 ? EVERY.length : 0);
+      expect(numbers.size, where).toBe(plainFits(cell()) ? EVERY.length : 0);
       plain.set(where, numbers.size);
     });
     expect(new Set(plain.values())).toEqual(new Set([0, EVERY.length]));
     expect(plain.get('680x310, letters x 1')).toBe(EVERY.length);
+  });
+  it.each<[string, readonly number[]]>([['two cells', [9, 44]], ['each cell', EVERY]])('with a mark on %s', async (_, marked) => {
     const forms = new Set<string>();
-    for (const marked of [[9, 44], EVERY]) await sweep(grid(marked), where => {
+    await sweep(grid(marked), where => {
       const { numbers, marks } = read();
       const size = cell();
       const unmarked = EVERY.filter(i => !marked.includes(i));
-      expect(unmarked.filter(i => numbers.has(i)), where).toHaveLength(plain.get(where) ? unmarked.length : 0);
+      expect(unmarked.filter(i => numbers.has(i)), where).toHaveLength(plainFits(size) ? unmarked.length : 0);
       expect(unmarked.filter(i => marks.has(i)), where).toEqual([]);
       for (const i of marked) {
         const [number, mark] = [numbers.get(i), marks.get(i)];
         const form = formOf(number, mark);
         const badge = holds([paintedWidth('■') + 6, 14], size);
-        expect(plain.get(where) ? formsOf(size) : [...badge === 'no' ? [] : ['mark'], ...badge === 'yes' ? [] : ['none']], `${where}, cell ${size.map(px => px.toFixed(1)).join('x')}`).toContain(form);
+        expect(plainFits(size) ? formsOf(size) : [...badge === 'no' ? [] : ['mark'], ...badge === 'yes' ? [] : ['none']], `${where}, cell ${size.map(px => px.toFixed(1)).join('x')}`).toContain(form);
         forms.add(form);
         for (const text of [number, mark]) if (text) expect(text.width, where).toBeLessThanOrEqual(size[0]);
       }
@@ -220,7 +222,7 @@ describe('P3 a mark in a cell of a heatmap takes no number from another cell', (
     await sweep(grid([9, 44], { statusDisplay: 'border' }), where => {
       const { numbers, marks } = read();
       const size = cell();
-      const fit = paintedWidth('100') <= size[0] - 2 && 12 <= size[1] - 2 ? holds([paintedWidth('100'), 12], size) : 'no';
+      const fit = plainFits(size) ? holds([paintedWidth('100'), 12], size) : 'no';
       expect(marks.size, where).toBe(0);
       if (fit !== 'either') expect([9, 44].filter(i => numbers.has(i)), where).toHaveLength(fit === 'yes' ? 2 : 0);
     });

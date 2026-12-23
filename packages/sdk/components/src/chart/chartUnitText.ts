@@ -3,10 +3,14 @@
 /** The one place that trims a unit and puts it on one line: a blank unit is no unit. */
 export const bareUnit = (unit: string | undefined) => unit?.trim().replace(/\s+/gu, ' ') ?? '';
 
+/** Where `said` begins at the end of a text, or -1. Any white space of the text stands for a space of `said`: a menu may keep the letters of a unit together with another one. */
+const startOfEnding = (text: string, said: string) => text.search(new RegExp(`${said.replace(/[\\^$.*+?()[\]{}|/]/gu, '\\$&').replaceAll(' ', '\\s+')}$`, 'u'));
+
 /** A label without the unit that a menu has written at its end in the way of `withUnit`. */
 export function bareLabel(label: string, unit: string | undefined): string {
-  const [text, said] = [label.trimEnd(), `(${bareUnit(unit)})`];
-  return bareUnit(unit) && text.endsWith(said) ? text.slice(0, -said.length).trimEnd() : label;
+  const [text, bare] = [label.trimEnd(), bareUnit(unit)];
+  const at = bare ? startOfEnding(text, `(${bare})`) : -1;
+  return at < 0 ? label : text.slice(0, at).trimEnd();
 }
 /** An axis name or a column header with its unit, once. */
 export const withUnit = (label: string, unit: string | undefined) => bareUnit(unit) && bareLabel(label, unit) === label ? `${label} (${bareUnit(unit)})` : label;
@@ -15,8 +19,8 @@ const LATIN_LETTER = /\p{Script=Latin}/u;
 /** Whether a menu's format has written the unit already. `5 ms` ends in the letter `s` and not in the unit `s`. */
 function saysUnit(value: string, unit: string): boolean {
   const text = value.trimEnd();
-  if (!text.endsWith(unit)) return false;
-  return !(LATIN_LETTER.test(unit.charAt(0)) && LATIN_LETTER.test(text.charAt(text.length - unit.length - 1)));
+  const at = startOfEnding(text, unit);
+  return at >= 0 && !(LATIN_LETTER.test(unit.charAt(0)) && LATIN_LETTER.test(text.charAt(at - 1)));
 }
 
 /** A value in a reading, with its unit once. Nothing else appends a unit. `gap` stands between the two. */

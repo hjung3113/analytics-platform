@@ -9,7 +9,7 @@ import { WorkspacePanelVisibleContext } from '../../workspace/panelContext';
 import { AnalysisChart, type AnalysisChartProps } from '../AnalysisChart';
 import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } from '../AnalysisChartFrame';
 import { setChartTextMeasurer } from '../chartTextMeasure';
-import { valueWithUnit } from '../chartUnitText';
+import { valueWithUnit, withUnit } from '../chartUnitText';
 import { SmallMultiplesGrid } from '../SmallMultiplesGrid';
 
 /** The size of the panel, as the browser would lay it out. */
@@ -602,6 +602,17 @@ describe('what the last check found', () => {
       cleanup();
     }
     expect(valueWithUnit('5', 'q\nz')).toBe('5 q z');
+  });
+
+  it('says a unit once when its letters are kept together by another space, and leaves the text of the menu as it is', () => {
+    const unit = 'kg\u00a0CO₂';
+    expect([withUnit(`Mass\u00a0A (${unit})`, unit), withUnit(`Mass (${unit})`, 'kg CO₂'), withUnit('Mass (kg CO₂)', unit), withUnit('Mass', unit)])
+      .toEqual([`Mass\u00a0A (${unit})`, `Mass (${unit})`, 'Mass (kg CO₂)', 'Mass (kg CO₂)']);
+    expect([valueWithUnit(`30\u00a0${unit}`, unit), valueWithUnit('30 kg  CO₂', unit), valueWithUnit('30 kgCO₂', unit)])
+      .toEqual([`30\u00a0${unit}`, '30 kg  CO₂', '30 kgCO₂ kg CO₂']);
+    const signs = ['m-2', 'g/m²', '$', 'm^2 (net)', 'a.u.'];
+    expect(signs.map(sign => [withUnit(`Flux (${sign})`, sign), valueWithUnit(`5 ${sign}`, sign), valueWithUnit('5 aXuX', sign)]))
+      .toEqual(signs.map(sign => [`Flux (${sign})`, `5 ${sign}`, `5 aXuX ${sign}`]));
   });
   it('a unit with no room for a letter is not drawn outside the canvas', async () => {
     letter = 14;
