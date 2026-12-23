@@ -4,8 +4,10 @@ import {
   type PanelInstance, type PanelInstanceInput, type PanelInstanceOutput,
 } from '@ap/contracts';
 import { apply, panelSlots, settle, unsavedOf, type PanelApplied, type PanelEvent, type PanelNow, type PanelSlotDeclaration, type PanelSlotRules, type PanelState } from '../model';
-import { project, settingsOf } from '../projection';
+import { project, settingsOf, type SettingsFacts } from '../projection';
 
+/** A page and a Registry that say nothing of a panel's inputs. */
+const UNDECLARED: SettingsFacts = { uses: () => ({}), read: () => null };
 // The three declarations of the design (#4493), section 6. A mark is read as its raw page value.
 const frame = (raw: string) => (JSON.parse(raw) as string[])[0]!;
 const CONFIGURATION = {
@@ -964,6 +966,12 @@ describe('W14: a whole graph that cannot be read', () => {
     expect(settle(hwTime, state, at({}, { owner: 'u2:1:MEM' })).notice).toBeNull();
   });
 
+  it.each([['a drill', { depth: 2 }], ['a query change', { query: 'q2' }]])('%s closes panels but keeps the mark, with the panels changed or not', (_name, move) => {
+    const untouched = opened(hwTime, 'unreadable', at());
+    const changed = run(hwTime, untouched, at(), { kind: 'add', panel: 'pareto' }).state;
+    expect([untouched, changed].map(state => settle(hwTime, state, at({}, move)).notice)).toEqual(['unreadable', 'replaced']);
+  });
+
   it('closing a panel only the address opened changes the conditions, so the stored graph is still not replaced', () => {
     const closed = act(configuration, opened(configuration, 'unreadable', now), now, { kind: 'close', slot: ORIGINAL });
     expect([closed.write, closed.state.notice, saved(configuration, closed.state, closed.now)]).toEqual([{ patch: { hwTrendItem: 'off' } }, 'unreadable', null]);
@@ -1333,13 +1341,15 @@ describe('what a menu that draws its own role panels reads from the model', () =
     expect(selection.slot).toBe('moduleMotions');
   });
 
-  it('settings: the panel as if the user had it, and the source a new connection names', () => {
+  it('settings: a panel its address opened, the source a new connection names, and what the rules do not keep', () => {
     const now = at({ pins: ['table'] }), state = settle(role, null, now);
-    expect(settingsOf(role, state, now, 'table')).toMatchObject({ panel: { id: 'table' }, sources: { motionEquipment: 'held-source.motionEquipment' } });
+    const settings = (at: PanelNow, slot: string) => settingsOf(role, state, at, slot, UNDECLARED);
+    expect(settings(now, 'table')).toMatchObject({ panel: { id: 'table' }, connections: [{ key: 'motionEquipment', use: 'ignore', to: { filter: { ...follow('held-source.motionEquipment'), use: 'filter' } } }] });
     // The address opened it, so it has no connection of its own to edit yet.
-    expect(settingsOf(role, state, now, 'table')?.panel.inputs).toEqual([]);
-    expect(settingsOf(role, state, module(), 'current')?.sources).toEqual({ motionEquipment: 'current.motionEquipment' });
-    expect(settingsOf(role, state, now, 'tree')).toBeNull();
+    expect(settings(now, 'table')?.panel.inputs).toEqual([]);
+    expect(settings(module(), 'table')?.connections[0]?.to.filter).toEqual({ ...follow('current.motionEquipment'), use: 'filter' });
+    expect(settings(module(), 'current')).toEqual({ panel: instance('current', 'moduleMotions'), connections: [] });
+    expect(settings(now, 'tree')).toBeNull();
     expect(saved(role, state, now)).toBeNull();
   });
 
@@ -1578,9 +1588,10 @@ describe('names a save writes (#4493)', () => {
       seen.add(event.kind);
     };
     const connect = (slot: string): PanelEvent | null => {
-      const settings = settingsOf(rules, state, now, slot), from = Object.values(settings?.sources ?? {})[0];
+      const settings = settingsOf(rules, state, now, slot, UNDECLARED), to = settings?.connections[0]?.to, from = to?.filter?.from;
       if (!settings || !from || !Object.keys(rules.panels.find(({ source }) => settings.panel.source.kind === 'declared' && source === settings.panel.source.panel)?.inputs ?? {}).length) return null;
-      const input = pick([null, follow(from), hold(from, Object.values(held(pick([1, 2])))[0]!)]);
+      // An input that reads the page by itself follows by having no connection.
+      const input = pick([null, to?.follow === null ? null : follow(from), hold(from, Object.values(held(pick([1, 2])))[0]!)]);
       return { kind: 'edit', instance: { ...settings.panel, inputs: input ? [input] : [] }, connections: true };
     };
     let view = project(rules, state, now);
@@ -1617,7 +1628,7 @@ describe('names a save writes (#4493)', () => {
     'HW Time': { table: /^table(-held|-2)?$/, trend: /^trend$/, moduleMotions: /^(moduleMotions|current|held-source(-\d+)?)$/, donut: /^donut$/, pareto: /^pareto$/ },
     Configuration: { matrix: /^matrix$/, trend: /^trend$/, [LENT]: /^hw-time-trend(-comparison)?$/ },
   };
-  const GESTURES = { 'HW Time': ['add', 'hold', 'follow', 'close', 'pin', 'unpin', 'retain', 'edit', 'chart', 'openItem', 'select'], Configuration: ['add', 'hold', 'follow', 'close', 'retain', 'chart', 'openItem', 'select'] };
+  const GESTURES = { 'HW Time': ['add', 'hold', 'follow', 'close', 'pin', 'unpin', 'retain', 'edit', 'chart', 'openItem', 'select'], Configuration: ['add', 'hold', 'follow', 'close', 'retain', 'edit', 'chart', 'openItem', 'select'] };
 
   const upTo = (last: number) => Array.from({ length: last }, (_, index) => index + 1);
   // The last three are named because a hold that keeps a closed chart's name numbers the chart only about once in 7,000 seeds, too rare for a run from 1.

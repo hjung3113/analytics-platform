@@ -2,9 +2,11 @@
 // this package, so the chart dependency and renderer boundary resolve from here. Import only from test files; the boundary lint rejects
 // production imports. Call each function inside `vi.hoisted(async () => (await import('@ap/components/testing/engines')).fn())`,
 // before the test's static imports run. This module must never import the chart or dock implementation: the engine would load before the mock.
-import { useLayoutEffect, type ComponentProps } from 'react';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { createContext, useContext, useLayoutEffect, type ComponentProps } from 'react';
 import type { DockSurface } from './dock/DockSurface';
-import { vi, type Mock } from 'vitest';
+import type { PanelWorkspace } from './workspace/PanelWorkspace';
+import { beforeAll, vi, type Mock } from 'vitest';
 
 export type CanvasProbe = { init: Mock<(...args: unknown[]) => void>; dispose: Mock<() => void>; options: unknown[] };
 /** An engine event handler as the chart registered it with `on(name, handler)`. */
@@ -121,4 +123,33 @@ export function probeDockEngine(): DockEngineProbe {
     return { ...actual, DockSurface: ProbedDockSurface };
   });
   return probe;
+}
+
+/**
+ * Lets a test that replaces `PanelWorkspace` on `@ap/components` (`vi.mock`, `vi.spyOn`) also reach the one `DeclaredWorkspace` draws, which it
+ * imports inside this package (#4493). The replacement is looked up while rendering; when it draws the real workspace itself, it gets the real one.
+ * Without a replacement nothing changes. Call it from a Vitest setup file or inside `vi.hoisted`.
+ */
+export function shareWorkspaceMock(): void {
+  // Vitest gives the original module to an import that starts inside a mock's own factory, and this package loads inside the one of `@ap/components`.
+  const outsideFactories = AsyncLocalStorage.snapshot();
+  let entry: { PanelWorkspace: typeof PanelWorkspace } | undefined;
+  let loaded = false;
+  const readEntry = async () => { entry = await outsideFactories(() => import('./index')); };
+  // A file that imports `@ap/components` before the module that mocks it has read the original one.
+  beforeAll(async () => { if (loaded) await readEntry(); });
+  vi.doMock('./workspace/PanelWorkspace', async importOriginal => {
+    const actual = await importOriginal<{ PanelWorkspace: typeof PanelWorkspace }>();
+    const Replaced = createContext(false);
+    loaded = true;
+    // Not awaited: the entry imports this module, so waiting for it here would never end.
+    void readEntry();
+    function SharedPanelWorkspace(props: ComponentProps<typeof PanelWorkspace>) {
+      const replaced = useContext(Replaced);
+      const Current = entry?.PanelWorkspace;
+      if (replaced || !Current || Current === SharedPanelWorkspace) return <actual.PanelWorkspace {...props} />;
+      return <Replaced value={true}><Current {...props} /></Replaced>;
+    }
+    return { ...actual, PanelWorkspace: SharedPanelWorkspace };
+  });
 }

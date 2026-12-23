@@ -188,8 +188,8 @@ describe('declared panels', () => {
     await choice('지역 비중', '이 패널 만든 방법');
     expect(await screen.findByRole('region', { name: '이 패널 만든 방법' })).toHaveTextContent('regionShareGrain');
     await press('패널 추가');
-    expect(await screen.findByRole('option')).toHaveAttribute('aria-disabled', 'true');
-    expect(screen.getByRole('option', { name: '지역 비중' })).toHaveAccessibleDescription('이미 있음');
+    expect(await screen.findByRole('option', { name: '지역 비중' })).toHaveAccessibleDescription('이미 있음');
+    expect(screen.getByRole('option')).not.toHaveAttribute('aria-disabled');
     expect((await saved())?.instances.map(({ id }) => id)).toEqual(['regionShare']);
   });
 
