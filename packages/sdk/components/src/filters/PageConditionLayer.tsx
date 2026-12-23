@@ -26,7 +26,7 @@ export type PageConditionLayerProps = PageConditionCategoriesProps & {
 /** Mounted while the layer is open, so an opening after the download draws the editor in its first commit. */
 function Editor({ onDrawn, onRetry, ...categories }: PageConditionCategoriesProps & { onDrawn: () => void; onRetry: () => void }) {
   const { t } = useI18n();
-  const { Component, failed, attempt, onError, retry } = useLazyChunk(pageConditionChunk);
+  const { Component, failed, attempt, onError, retry } = useLazyChunk(pageConditionChunk, pageConditionChunk.opened);
   if (failed) return <StateMessage tone="danger" icon={<ServerCrash className="size-4" aria-hidden />} title={t('stateError')}
     action={<Button size="sm" variant="secondary" onClick={() => { onRetry(); retry(); }}><RotateCw className="size-3.5" aria-hidden />{t('retry')}</Button>} />;
   return <ChunkLoadBoundary key={attempt} onError={onError}><Suspense fallback={<LoadingBlock rows={4} height={160} />}>
@@ -47,7 +47,7 @@ export function PageConditionLayer({ id, open, onClose, globalSummary, onEditCon
   const title = useRef<HTMLHeadingElement>(null);
   const height = useVisibleAreaHeight(region, open);
   const downloadAhead = useDownloadAhead();
-  useEffect(() => { if (!open) downloadAhead?.(() => [pageConditionChunk.preload()]); }, [open, downloadAhead]);
+  useEffect(() => { downloadAhead?.(pageConditionChunk.ahead); }, [downloadAhead]);
   const focusCategory = useCallback(() => {
     const category = Array.from(content.current?.querySelectorAll<HTMLElement>('[data-page-condition]') ?? []).find(node => node.dataset.pageCondition === focusCategoryId);
     const heading = category?.querySelector<HTMLElement>('[role="heading"]');
@@ -58,7 +58,8 @@ export function PageConditionLayer({ id, open, onClose, globalSummary, onEditCon
   const holds = useRef(false);
   const holdFocus = useCallback(() => {
     title.current?.focus({ preventScroll: true });
-    holds.current = true;
+    // The page may send focus on as the title receives it.
+    holds.current = document.activeElement === title.current;
   }, []);
   useLayoutEffect(() => {
     if (open && !focusCategory()) holdFocus();
