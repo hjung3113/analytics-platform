@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
+import { useState } from 'react';
 import { userEvent, within } from 'storybook/test';
 import { AnalysisChart, AnalysisChartFrame, type AnalysisChartFrameProps } from '@ap/components';
 import { ALARM_SERIES, HEAT_CELLS, UTIL_PREVIOUS, UTIL_SERIES } from '../equipment';
@@ -91,8 +92,13 @@ const UNIT_LAYOUTS = {
   standard: { chrome: 'standard' }, full: { chrome: 'full' }, side: { chrome: 'standard', legendPlacement: 'side' }, bottom: { chrome: 'standard', legendPlacement: 'bottom' }, row: { chrome: 'full', legend: false },
 } as const;
 const unitPane = (layout: string, state: string, chart: React.ReactNode) => <div key={`${layout} ${state}`} data-unit-layout={layout} data-unit-state={state} className="h-80 w-96">{chart}</div>;
-const unitFrame = (layout: string, state: string, more: Pick<AnalysisChartFrameProps, 'chrome' | 'legend' | 'legendPlacement' | 'unit' | 'series'>) => unitPane(layout, state, <AnalysisChartFrame
-  chartId={`sb-unit-${layout}-${state}`} title="설비별 처리량" xType="category" size="fill" visibleSeriesIds={(state === 'hidden' ? [UNIT_SERIES] : [UNIT_SERIES, OTHER_SERIES]).map(({ id }) => id)} {...more} />);
+type UnitFrameProps = Pick<AnalysisChartFrameProps, 'chrome' | 'legend' | 'legendPlacement' | 'unit' | 'series'>;
+/** Starts with the series its state shows, and the legend changes them from there. */
+function UnitFrame({ layout, state, more }: { layout: string; state: string; more: UnitFrameProps }) {
+  const [visible, setVisible] = useState(() => (state === 'hidden' ? [UNIT_SERIES] : [UNIT_SERIES, OTHER_SERIES]).map(({ id }) => id));
+  return <AnalysisChartFrame chartId={`sb-unit-${layout}-${state}`} title="설비별 처리량" xType="category" size="fill" visibleSeriesIds={visible} onVisibleSeriesChange={setVisible} {...more} />;
+}
+const unitFrame = (layout: string, state: string, more: UnitFrameProps) => unitPane(layout, state, <UnitFrame layout={layout} state={state} more={more} />);
 /** 축에 자리가 없는 단위를 범례 앞 한 줄에 적은 상태. 단위가 길거나 시리즈를 숨겨도 같은 크기의 칸에서 그림의 높이가 같다. */
 export const UnitLine: Story = {
   render: () => <div className="flex flex-wrap gap-4">

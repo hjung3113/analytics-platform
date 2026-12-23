@@ -1,7 +1,8 @@
 /** The expected values of the three subjects, worked out from raw rows. See `Truth` in `subject.ts`. */
 import { EQUIPMENT } from '@ap/mock-server';
 import { generateSyntheticDataset } from '@ap/server-conformance/datasets';
-import type { Drawn, Facts, Mark, Row, State, Truth } from './subject';
+import type { Said, Saying } from './screen';
+import type { Counts, Drawn, Facts, Mark, Row, State, Truth } from './subject';
 
 const group = <T>(rows: readonly T[], key: (row: T) => string): [string, T[]][] =>
   [...new Set(rows.map(key))].sort().map(name => [name, rows.filter(row => key(row) === name)]);
@@ -36,15 +37,17 @@ const ratioRow = (name: string, runs: readonly RunFact[]): Row => {
   return [name, units, Math.round(sum(runs.map(run => run.seconds ?? 0)) / units * 100) / 100];
 };
 const RUN_HEAD = ['실행', '대상', '시작', '수량', '걸린 시간'];
+/** A chart with what its picture has to say. A unit stands once: on the value axis that measures it, or on the unit line of a picture without one. */
+const saying = <T extends Drawn | Counts>(says: Said, fact: T): Saying<T> => ({ ...fact, says });
 /** What a sample's chart as a table says. */
 const asRows = ({ marks }: Drawn, value: string) => ({ head: ['구간', value], rows: marks.map(([, name, number]): Row => [name, number]) });
 /** A sample's charts with the marks of `panel` from the largest value down. Equal ones keep the order of their names. */
 const largestFirst = (charts: Facts['charts'], panel: string): Facts['charts'] => Object.fromEntries(Object.entries(charts)
   .map(([id, drawn]) => [id, id === panel ? { ...drawn, marks: [...drawn.marks].sort(([, , a], [, , b]) => (b ?? 0) - (a ?? 0)) } : drawn]));
 /** A made chart over a sample: one bar per part, or one line per part with every day, 0 where the part has nothing. */
-const madeOf = <T extends { at: string }>(kind: 'bar' | 'line', rows: readonly T[], part: (row: T) => string, value: (rows: readonly T[]) => number, measure: string): Drawn => ({
-  type: kind, marks: group(rows, part).flatMap(([name, own]): Mark[] => kind === 'bar' ? [[`${measure} (ea)`, name, value(own)]]
-    : group(rows, row => dayOf(row.at)).map(([day]) => [`${name} (ea)`, day, value(own.filter(row => dayOf(row.at) === day))])),
+const madeOf = <T extends { at: string }>(kind: 'bar' | 'line', rows: readonly T[], part: (row: T) => string, value: (rows: readonly T[]) => number, measure: string): Drawn => saying({ y: 'ea' }, {
+  type: kind, marks: group(rows, part).flatMap(([name, own]): Mark[] => kind === 'bar' ? [[measure, name, value(own)]]
+    : group(rows, row => dayOf(row.at)).map(([day]) => [name, day, value(own.filter(row => dayOf(row.at) === day))])),
 });
 const ended = (runs: readonly RunFact[]) => runs.filter(run => run.seconds !== null);
 export const intervalTruth: Truth = {
@@ -52,7 +55,7 @@ export const intervalTruth: Truth = {
     const { keys } = readAddress(at);
     // The chart and the ratio table do not read the picked subject. The chart does not read the picked days either.
     const drawn = intervalRuns(at, { without: state.without });
-    const line = (by: (run: RunFact) => string): Drawn => ({ type: 'line', marks: group(drawn, by).map(([name, runs]): Mark => ['수량 (ea)', name, sum(runs.map(run => run.quantity))]) });
+    const line = (by: (run: RunFact) => string): Drawn => saying({ y: 'ea' }, { type: 'line', marks: group(drawn, by).map(([name, runs]): Mark => ['수량', name, sum(runs.map(run => run.quantity))]) });
     const step = keys.get('subjectBasis') === 'day' ? (run: RunFact) => dayOf(run.at) : keys.has('subject') ? (run: RunFact) => run.id : (run: RunFact) => run.subject;
     return {
       tables: {
@@ -89,12 +92,12 @@ export const resourceTruth: Truth = {
   facts: (at, state = {}) => {
     const { keys } = readAddress(at);
     const drawn = resourceUses(at, { without: state.without });
-    const counted = (by: (use: typeof USES[number]) => string) => group(drawn, by).map(([name, uses]): Mark => ['사용 건수 (ea)', name, uses.length]);
+    const counted = (by: (use: typeof USES[number]) => string) => group(drawn, by).map(([name, uses]): Mark => ['사용 건수', name, uses.length]);
     const days = counted(use => dayOf(use.at));
-    const parts = () => keys.has('resource') ? drawn.map((use): Mark => ['물건 수 (ea)', use.id, use.objects.length]) : counted(use => use.resource);
+    const parts = () => keys.has('resource') ? drawn.map((use): Mark => ['물건 수', use.id, use.objects.length]) : counted(use => use.resource);
     return {
       tables: { events: { head: USE_HEAD, rows: resourceUses(at, state).map(useCells), paged: true } },
-      charts: { 'by-resource': { type: 'line', marks: keys.get('resourceBasis') === 'day' ? days : parts() }, 'by-day': { type: 'line', marks: days } },
+      charts: { 'by-resource': saying({ y: 'ea' }, { type: 'line', marks: keys.get('resourceBasis') === 'day' ? days : parts() }), 'by-day': saying({ y: 'ea' }, { type: 'line', marks: days }) },
     };
   },
   chartRows: at => asRows(resourceTruth.facts(at).charts['by-resource'] as Drawn, '사용 건수 (ea)'),
@@ -164,14 +167,14 @@ function mainChart(at: string, without?: string): [panel: string, chart: Drawn] 
   const { type, motion, module, byDay } = place(at);
   const own = (name: string, id: string) => hwRuns(at, name).filter(run => run.id === id);
   // Without a type: each type as the average of its Modules.
-  if (!type) return ['current', { type: 'bar', marks: [...Object.entries(TYPES).flatMap(([name, { modules }]) => ETCH.map(({ id }): Mark => [`${name} (초)`, id, mean(modules.map(item => moduleSeconds(own(item, id))))])),
-    ...LK_SECONDS.map((seconds, index): Mark => ['LK (초)', ETCH[index]?.id ?? '', seconds])] }];
-  if (motion && module) return ['default-trend', { type: 'line', marks: group(hwRuns(at, module), run => run.id)
-    .flatMap(([id, runs]) => group(runs, run => dayOf(run.at)).map(([day, daily]): Mark => [`${id} (초)`, day.slice(5), average(daily, motion)])) }];
-  // A heat map of days: the engine draws its cells as a scatter.
-  if (motion && byDay) return ['current', { type: 'scatter', marks: group(MODULES.flatMap(name => hwRuns(at, name)), run => `${run.id} · ${dayOf(run.at)}`).map(([cell, runs]) => ['', cell, average(runs, motion)]) }];
-  return ['current', { type: 'bar', marks: (motion ? [motion] : MOTIONS).flatMap(name => ETCH.flatMap(({ id }) => MODULES.filter(item => item !== without).map((item): Mark =>
-    [motion ? `(${name})` : `${name} (초)`, `${id} · ${item}`, motionsOf('PM', item).includes(name) ? average(own(item, id), name) : null]))) }];
+  if (!type) return ['current', saying({ x: '초' }, { type: 'bar', marks: [...Object.entries(TYPES).flatMap(([name, { modules }]) => ETCH.map(({ id }): Mark => [name, id, mean(modules.map(item => moduleSeconds(own(item, id))))])),
+    ...LK_SECONDS.map((seconds, index): Mark => ['LK', ETCH[index]?.id ?? '', seconds])] })];
+  if (motion && module) return ['default-trend', saying({ y: '초' }, { type: 'line', marks: group(hwRuns(at, module), run => run.id)
+    .flatMap(([id, runs]) => group(runs, run => dayOf(run.at)).map(([day, daily]): Mark => [id, day.slice(5), average(daily, motion)])) })];
+  // A heat map of days: the engine draws its cells as a scatter. It has no value axis, so its unit line says the unit.
+  if (motion && byDay) return ['current', saying({ line: '단위: 초' }, { type: 'scatter', marks: group(MODULES.flatMap(name => hwRuns(at, name)), run => `${run.id} · ${dayOf(run.at)}`).map(([cell, runs]): Mark => ['', cell, average(runs, motion)]) })];
+  return ['current', saying({ x: '초' }, { type: 'bar', marks: (motion ? [motion] : MOTIONS).flatMap(name => ETCH.flatMap(({ id }) => MODULES.filter(item => item !== without).map((item): Mark =>
+    [motion ? `(${name})` : name, `${id} · ${item}`, motionsOf('PM', item).includes(name) ? average(own(item, id), name) : null]))) })];
 }
 /** The totals of one equipment: each Module holds four parts with the same averages. */
 function totals(at: string, id: string) {
@@ -192,8 +195,8 @@ export const hwTruth: Truth = {
     return {
       tables: { 'motion-equipment': { head: ['설비', '건수', '평균 (초)', '전체 대비 (초)'], rows: rows.map(equipmentCells) } },
       // The averages as bars are behind the step chart when a mark is picked there, and in front when days are.
-      charts: { [panel]: chart, ...(state.days && { 'motion-breakdown': { type: 'bar', marks: rows.map(({ id, seconds }): Mark => ['(평균)', id, seconds]) } }) },
-      counts: { 'motion-distribution': { name: '개수', values: hwRuns(at, module).filter(run => within(run.at, state.days) && (!state.mark || run.id === state.mark)).map(run => run.seconds[motion] ?? NaN) } },
+      charts: { [panel]: chart, ...(state.days && { 'motion-breakdown': saying({ x: '초' }, { type: 'bar', marks: rows.map(({ id, seconds }): Mark => ['(평균)', id, seconds]) }) }) },
+      counts: { 'motion-distribution': saying({ x: '회차별 (초)', y: '개수' }, { name: '개수', values: hwRuns(at, module).filter(run => within(run.at, state.days) && (!state.mark || run.id === state.mark)).map(run => run.seconds[motion] ?? NaN) }) },
     };
   },
   chartRows: at => ({ head: ['구간', `${place(at).motion} (초)`, '합계 (초)'], rows: ETCH.map(({ id }) => { const [row] = equipmentRows(at, { mark: id }); const seconds = onScreen(row?.seconds ?? NaN); return [id, seconds, seconds]; }) }),
@@ -206,8 +209,9 @@ export const hwTruth: Truth = {
     const { module, motion } = place(at);
     const runs = hwRuns(at, module);
     const own = average(runs.filter(run => run.id === mark), motion);
-    return { type: 'scatter', lines: [[`선택값 ${onScreen(own)} 초`, 'y', own]], marks: [...runs.filter(run => run.id === mark), ...runs.filter(run => run.id !== mark)]
-      .map(run => [run.id === mark ? '선택 설비의 실행' : '다른 설비의 실행', run.id, Number((run.seconds[motion] ?? NaN).toFixed(6))]) };
+    // Each axis names what it measures. The equipment across has no unit.
+    return saying({ x: '설비', y: '실행 시간 (초)' }, { type: 'scatter', lines: [[`선택값 ${onScreen(own)} 초`, 'y', own]], marks: [...runs.filter(run => run.id === mark), ...runs.filter(run => run.id !== mark)]
+      .map((run): Mark => [run.id === mark ? '선택 설비의 실행' : '다른 설비의 실행', run.id, Number((run.seconds[motion] ?? NaN).toFixed(6))]) });
   },
   detail: (at, id) => {
     const parts = totals(at, id);
@@ -217,18 +221,18 @@ export const hwTruth: Truth = {
     // The published rule of the days: each of the four parts of the equipment varies on its own, and the last day is the total.
     const onDay = (left: number) => left === 0 ? whole : sum([0, 1, 2, 3].map(part => whole / 4 * (1 + (((seed + part) * 37 + (7 - left) * 53) % 301 - 150) / 1000)));
     return { lists: MODULES.map((module, index) => `${module}${onScreen(parts[index] ?? NaN)} 초`), charts: [
-      { type: 'bar', marks: MODULES.map((module, index) => [`(${module})`, id, parts[index] ?? null]) },
-      { type: 'line', marks: days.map((day, index) => [`${id} (초)`, day, onDay(days.length - 1 - index)]) },
+      saying({ x: '초' }, { type: 'bar', marks: MODULES.map((module, index): Mark => [`(${module})`, id, parts[index] ?? null]) }),
+      saying({ y: '초' }, { type: 'line', marks: days.map((day, index): Mark => [id, day, onDay(days.length - 1 - index)]) }),
     ] };
   },
-  made: (at, kind) => ({ type: kind, marks: group(hwRuns(at, place(at).module), run => run.id).flatMap(([id, runs]): Mark[] => kind === 'bar'
-    ? [['Module 평균 동작시간 (초)', id, moduleSeconds(runs)]]
-    : group(runs, run => dayOf(run.at)).map(([day, daily]) => [`${id} (초)`, day, moduleSeconds(daily)])) }),
+  made: (at, kind) => saying({ y: '초' }, { type: kind, marks: group(hwRuns(at, place(at).module), run => run.id).flatMap(([id, runs]): Mark[] => kind === 'bar'
+    ? [['Module 평균 동작시간', id, moduleSeconds(runs)]]
+    : group(runs, run => dayOf(run.at)).map(([day, daily]): Mark => [id, day, moduleSeconds(daily)])) }),
   ordered: at => {
     const total = (id: string, module?: string) => sum((module ? [module] : MODULES).map(name => moduleSeconds(hwRuns(at, name).filter(run => run.id === id))));
     const rank = new Map(ETCH.flatMap(({ id }) => MODULES.map(module => ({ id, module })))
       .sort((a, b) => total(b.id) - total(a.id) || total(b.id, b.module) - total(a.id, a.module)).map(({ id, module }, index) => [`${id} · ${module}`, index]));
-    const [panel, { type, marks }] = mainChart(at);
-    return { [panel]: { type, marks: MOTIONS.flatMap(motion => marks.filter(([series]) => series === `${motion} (초)`).sort(([, a], [, b]) => (rank.get(a) ?? 0) - (rank.get(b) ?? 0))) } };
+    const [panel, chart] = mainChart(at);
+    return { [panel]: { ...chart, marks: MOTIONS.flatMap(motion => chart.marks.filter(([series]) => series === motion).sort(([, a], [, b]) => (rank.get(a) ?? 0) - (rank.get(b) ?? 0))) } };
   },
 };

@@ -18,7 +18,7 @@
 import { expect } from 'vitest';
 import { download, hasRead, readsSoFar, replace, settle, until, type MountOptions } from './test-support';
 import type { DataNeed, Drawn, Row, Subject } from './subject';
-import { all, BUTTONS, drawnBy, LAYERS, only, plainRows, read, type Screen } from './screen';
+import { all, BUTTONS, drawnBy, LAYERS, only, plainRows, read, type Saying, type Screen } from './screen';
 
 export type Run = {
   subject: Subject;
@@ -114,8 +114,8 @@ async function makeChart({ screen, names, truth }: Run, kind: 'bar' | 'line') {
   openTab(screen, title);
   return { id, title, chart };
 }
-/** Reads a made chart as its own table: every drawn value under its series. A stacked chart says that its values are the parts, not the sums. */
-async function readsAsTable(screen: Screen, id: string, { type, marks }: Drawn, stacked = false) {
+/** Reads a made chart as its own table: every drawn value under its series and the unit of the value axis. A stacked chart says that its values are the parts, not the sums. */
+async function readsAsTable(screen: Screen, id: string, { type, marks, says }: Saying<Drawn>, stacked = false) {
   const series = [...new Set(marks.map(([name]) => name))];
   // A made chart writes one decimal, and a day as its first minute.
   const cell = (value: number | null | undefined) => value === null || value === undefined ? '—' : value.toFixed(1);
@@ -123,7 +123,7 @@ async function readsAsTable(screen: Screen, id: string, { type, marks }: Drawn, 
     ...series.map(name => cell(marks.find(mark => mark[0] === name && mark[1] === at)?.[2]))]);
   expect(rows.length).toBeGreaterThan(0);
   await screen.pressOn(id, '표로 보기');
-  await screen.showsSheet('the made chart as a table', () => screen.panel(id), { head: [type === 'line' ? '시각' : '구간', ...series.map(name => stacked ? name.replace(/( \([^)]*\))$/, ' (원래 값)$1') : name)], rows });
+  await screen.showsSheet('the made chart as a table', () => screen.panel(id), { head: [type === 'line' ? '시각' : '구간', ...series.map(name => `${name}${stacked ? ' (원래 값)' : ''} (${says?.y})`)], rows });
 }
 /** Opens the settings of a made line chart and returns its stack choice. */
 async function openStack(screen: Screen, title: string) {
