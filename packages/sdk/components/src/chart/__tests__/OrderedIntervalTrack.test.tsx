@@ -825,6 +825,31 @@ it.each([false, true])('keeps marker captions clear of the ticks and the density
   expect(Math.max(...captions) + 3).toBeLessThan(strip);
   expect(Math.min(...captions) - 10).toBeGreaterThan(Math.max(...ticks) + 3);
 });
+it.each([
+  { timeLabels: false, ticks: [13], captions: [28, 44], strip: 48, gapCaption: 72, height: 76 },
+  { timeLabels: true, ticks: [13, 28], captions: [44, 60], strip: 64, gapCaption: 88, height: 92 },
+])('sets every row of the axis with a gap caption, time labels $timeLabels (#4656)', ({ timeLabels, ticks, captions, strip, gapCaption, height }) => {
+  const { container } = mount({
+    items: [...items, { id: 'point', kind: 'point', laneKey: 'a', orderStart: 41, state: 'ok', label: 'Point' }],
+    markers: [
+      { kind: 'boundary', label: 'File B', order: 40 },
+      { kind: 'inversion', label: 'Clock reversal', order: 42 },
+    ],
+    partialGaps: [{ orderStart: 60, orderEnd: 80 }],
+    formatTime: () => '12:00',
+  });
+  if (timeLabels) {
+    context.fillRect.mockClear();
+    context.fillText.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: '시간 라벨' }));
+  }
+  const baselines = (...texts: string[]) => [...new Set(context.fillText.mock.calls.filter(([text]) => texts.includes(String(text))).map(call => Number(call[2])))].sort((a, b) => a - b);
+  expect(container.querySelector('canvas')!.style.height).toBe(`${height}px`);
+  expect(baselines('50', '12:00')).toEqual(ticks);
+  expect(baselines('File B', '↶ Clock reversal')).toEqual(captions);
+  expect(baselines('미수신')).toEqual([gapCaption]);
+  expect(context.fillRect.mock.calls.some(([, y, , h]) => y === strip && h === 8)).toBe(true);
+});
 it.each([false, true])('leaves out a marker caption that would touch its neighbour and keeps it in the table, time labels %s (#4658)', (timeLabels) => {
   mount({
     markers: [
