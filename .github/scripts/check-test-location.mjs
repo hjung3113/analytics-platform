@@ -6,12 +6,16 @@
 // - packages/eqv/<package>/test/: the EQV packages came with a `test/` folder per package, which already keeps tests out of the source folders.
 // PR CI runs it against the PR base (a main push would only turn main red after the merge). Node builtins only.
 //
+// It also fails when any tracked directory in that scope is named like a test file (`x.test.ts/`). The Vitest project splitter
+// (tooling/test-support/vitest-projects.mjs) assigns files by name patterns that would drop every test inside it without a word (#4451).
+//
 // Usage: node .github/scripts/check-test-location.mjs --base <commit> | --self-test
-// Exit status: 0 = clean, 1 = at least one misplaced test, 2 = usage or git error.
+// Exit status: 0 = clean, 1 = at least one misplaced test or such a directory, 2 = usage or git error.
 import { spawnSync } from 'node:child_process';
 
 const RULE = 'docs/adr/0090-repo-structure-by-branch.md';
 const TEST_FILE = /\.test\.[cm]?[jt]sx?$/;
+const TEST_NAMED_DIRECTORY = /^(?:.*\/)?[^/]*\.(?:test|spec)\.[cm]?[jt]sx?(?=\/)/;
 const SCOPE = ['packages/', 'menus/', 'platform/', 'apps/'];
 const EXEMPT = [/^apps\/platform-e2e\//, /^packages\/eqv\/[^/]+\/test\//];
 
@@ -26,13 +30,18 @@ export function misplaced(added) {
     });
 }
 
+/** The directories named like a test file that hold one of these paths. */
+export function testNamedDirectories(paths) {
+  return [...new Set(paths.filter(path => SCOPE.some(root => path.startsWith(root))).map(path => TEST_NAMED_DIRECTORY.exec(path)?.[0]).filter(Boolean))];
+}
+
 /** Paths `git diff --name-status -M` lists as added (`A`); renames (`R…`) and copies keep their history and are not additions. */
 export function addedPaths(nameStatus) {
   return nameStatus.split('\n').map(line => line.split('\t')).filter(([status, path]) => status === 'A' && path).map(([, path]) => path);
 }
 
 function git(args) {
-  const result = spawnSync('git', args, { encoding: 'utf8' });
+  const result = spawnSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr.trim()}`);
   return result.stdout;
 }
@@ -51,6 +60,12 @@ function selfTest() {
   }
   const listed = addedPaths('A\tmenus/a.test.ts\nR100\tmenus/old.test.ts\tmenus/__tests__/old.test.ts\nM\tmenus/b.test.ts\nC90\tx\ty\n');
   if (JSON.stringify(listed) !== JSON.stringify(['menus/a.test.ts'])) throw new Error(`addedPaths gave ${JSON.stringify(listed)}`);
+  const directories = testNamedDirectories([
+    'packages/a/src/__tests__/x.test.ts/fixture.json', 'packages/a/src/__tests__/x.isolated.spec.tsx/b.test.ts', 'packages/a/src/__tests__/x.isolated.spec.tsx/c.test.ts',
+    'packages/a/src/__tests__/x.test.ts', 'packages/a/src/__tests__/x.test.ts-snapshots/a.png', 'packages/a/src/sub.js/a.test.ts', 'tooling/x.test.mjs/a.ts',
+  ]);
+  const expectedDirectories = ['packages/a/src/__tests__/x.test.ts', 'packages/a/src/__tests__/x.isolated.spec.tsx'];
+  if (JSON.stringify(directories) !== JSON.stringify(expectedDirectories)) throw new Error(`testNamedDirectories gave ${JSON.stringify(directories)}`);
   console.log('check-test-location self-test passed');
 }
 
@@ -59,15 +74,21 @@ function main(argv) {
   const base = argv[0] === '--base' ? argv[1] : undefined;
   if (!base) { console.error('usage: check-test-location.mjs --base <commit> | --self-test'); return 2; }
   let found;
+  let directories;
   try {
     const from = git(['merge-base', base, 'HEAD']).trim();
     found = misplaced(addedPaths(git(['diff', '--name-status', '-M', from, 'HEAD'])));
+    directories = testNamedDirectories(git(['ls-tree', '-r', '-z', '--name-only', '--full-tree', 'HEAD']).split('\0'));
   } catch (error) {
     console.error(String(error.message ?? error));
     return 2;
   }
-  if (!found.length) { console.log('check-test-location: no new test outside __tests__/'); return 0; }
-  console.error(`New tests go in the __tests__/ folder of the feature folder they test (${RULE}). Move:`);
+  if (directories.length) {
+    console.error('A directory named like a test file hides the tests inside it from Vitest. Rename:');
+    for (const directory of directories) console.error(`  ${directory}/`);
+  }
+  if (!found.length && !directories.length) { console.log('check-test-location: no new test outside __tests__/, no directory named like a test file'); return 0; }
+  if (found.length) console.error(`New tests go in the __tests__/ folder of the feature folder they test (${RULE}). Move:`);
   for (const { path, target } of found) console.error(`  ${path} -> ${target}`);
   return 1;
 }

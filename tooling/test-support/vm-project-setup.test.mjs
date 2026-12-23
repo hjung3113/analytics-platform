@@ -2,7 +2,8 @@
 // Every case runs real Vitest suites through the splitter:
 // 1. every test file lands in exactly one of the three projects, and nothing changes without the switch;
 // 2. the globals of the `vmForks` project are compared with plain Node and with the isolated jsdom project;
-// 3. the process guard fails exactly the file that leaves the shared process changed.
+// 3. the process guard names the file that leaves the shared process changed, also when no hook of that file runs, and
+//    puts the process back before the next file.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -20,7 +21,7 @@ const splitterUrl = pathToFileURL(path.join(testDir, 'vitest-projects.mjs')).hre
 const JSDOM_PACKAGES = ['packages/sdk/components', 'packages/feature/screens'];
 
 /** Runs `body(dir)` in a throwaway package that has these files, the splitter's config and one workspace package's jsdom. */
-function withFixture({ files, options = { jsdomVm: true }, owner = JSDOM_PACKAGES[0] }, body) {
+function withFixture({ files, options = { jsdomVm: true }, owner = JSDOM_PACKAGES[0], inOrder = false }, body) {
   const dir = mkdtempSync(path.join(testDir, '.vm-selftest-'));
   const modules = path.join(repoRoot, owner, 'node_modules');
   try {
@@ -29,8 +30,10 @@ function withFixture({ files, options = { jsdomVm: true }, owner = JSDOM_PACKAGE
     const all = {
       'vitest.config.mjs': `
 import { splitNodeAndJsdomProjects } from ${JSON.stringify(splitterUrl)};
-export default { test: { projects: splitNodeAndJsdomProjects(${JSON.stringify(options)}) } };
+${inOrder ? "import sequencer from './sequencer.mjs';" : ''}
+export default { test: { ${inOrder ? 'sequence: { sequencer }, ' : ''}projects: splitNodeAndJsdomProjects(${JSON.stringify(options)}) } };
 `,
+      ...(inOrder ? { 'sequencer.mjs': SEQUENCER } : {}),
       ...files,
     };
     for (const [file, text] of Object.entries(all)) {
@@ -49,6 +52,14 @@ function vitest(dir, args) {
   const child = spawnSync(process.execPath, [path.join(dir, 'node_modules/vitest/vitest.mjs'), ...args, '--no-cache'], { cwd: dir, env, encoding: 'utf8' });
   return { status: child.status, stdout: child.stdout, output: `${child.stdout}\n${child.stderr}` };
 }
+
+// Files run one after the other in the order of their names.
+const SEQUENCER = `
+import { BaseSequencer } from 'vitest/node';
+export default class extends BaseSequencer {
+  async sort(files) { return [...files].sort((a, b) => (a.moduleId < b.moduleId ? -1 : 1)); }
+}
+`;
 
 function runSuite(fixture) {
   return withFixture(fixture, (dir) => {
@@ -103,26 +114,40 @@ test('without the switch the jsdom project gets no pool, setup file or alias', (
 const INVENTORY = `
 const SKIP = new Set(['globalThis', 'global', 'window', 'self', 'top', 'parent', 'frames', 'document', 'process']);
 const LANGUAGE = new Set([...Object.getOwnPropertyNames(Object.prototype), ...Object.getOwnPropertyNames(Function.prototype), 'prepareStackTrace']);
-export function inventory() {
+export function inventory(root = globalThis) {
   const globals = [];
   const members = [];
   const names = new Set();
   // The window of a VM context inherits some globals (\`dispatchEvent\`).
-  for (let o = globalThis; o; o = Object.getPrototypeOf(o)) for (const name of Object.getOwnPropertyNames(o)) names.add(name);
+  for (let o = root; o; o = Object.getPrototypeOf(o)) for (const name of Object.getOwnPropertyNames(o)) names.add(name);
   for (const name of names) {
     if (LANGUAGE.has(name)) continue;
     let value;
-    try { value = globalThis[name]; } catch { continue; }
+    try { value = root[name]; } catch { continue; }
     if (value === undefined) continue;
     globals.push(name);
     if (SKIP.has(name) || Object(value) !== value) continue;
     for (let o = value; o; o = Object.getPrototypeOf(o)) {
-      for (const key of Object.getOwnPropertyNames(o)) if (!LANGUAGE.has(key)) members.push(name + '.' + key);
+      for (const key of Object.getOwnPropertyNames(o)) {
+        if (LANGUAGE.has(key)) continue;
+        let kind = 'unreadable';
+        try { kind = typeof value[key]; } catch {}
+        members.push([name + '.' + key, kind]);
+      }
     }
   }
   return { globals, members };
 }
 `;
+
+/** Members that the isolated project has with a value and the VM project lacks, or has as another kind of value. */
+function membersThatDiffer(today, vm) {
+  const here = new Map(vm.members);
+  const globals = new Set(vm.globals);
+  return [...new Map(today.members)]
+    .filter(([name, kind]) => globals.has(name.split('.')[0]) && kind !== 'undefined' && here.get(name) !== kind)
+    .map(([name]) => name);
+}
 
 for (const owner of JSDOM_PACKAGES) {
   test(`no Node global is missing from the vmForks jsdom project without a reason (jsdom of ${owner})`, () => {
@@ -145,28 +170,55 @@ it('writes', ({ task }) => writeFileSync(task.file.projectName + '.json', JSON.s
       const plain = spawnSync(process.execPath, ['node.mjs'], { cwd: dir, encoding: 'utf8' });
       return { node: JSON.parse(plain.stdout), today: read('jsdom-isolated'), vm: read('jsdom') };
     });
-    const has = { globals: new Set(vm.globals), members: new Set(vm.members) };
+    const has = new Set(vm.globals);
 
     // `today`: what a file in a process of its own sees, which is Node plus what Vitest and jsdom add.
-    const missingGlobals = new Set([...node.globals, ...today.globals].filter((name) => !has.globals.has(name)));
+    const missingGlobals = new Set([...node.globals, ...today.globals].filter((name) => !has.has(name)));
     assert.ok(node.globals.length > 100, 'the plain Node inventory is not empty');
     assert.deepEqual(
       [...missingGlobals].filter((name) => !(name in UNRESTORED_NODE_GLOBALS)),
       [],
       'code that checks for one of these silently takes its fallback: restore it in vm-project-setup.mjs, or list it with a reason in vm-missing-globals.mjs',
     );
-    const missingMembers = today.members.filter((name) => !has.members.has(name) && !missingGlobals.has(name.split('.')[0]));
     assert.deepEqual(
-      [...new Set(missingMembers)].filter((name) => !(name in UNRESTORED_MEMBERS)),
+      membersThatDiffer(today, vm).filter((name) => !(name in UNRESTORED_MEMBERS)),
       [],
-      'the isolated jsdom project has these members: restore them in vm-project-setup.mjs, or list them with a reason in vm-missing-globals.mjs',
+      'the isolated jsdom project has these members, with another kind of value or none here: restore them in vm-project-setup.mjs, or list them with a reason in vm-missing-globals.mjs',
     );
   });
 }
 
+test('a member that exists without a usable value counts as missing', async () => {
+  const { inventory } = await import(`data:text/javascript,${encodeURIComponent(INVENTORY)}`);
+  const project = (performance) => inventory({ performance });
+  const today = project({ mark() {}, now() {}, slot: undefined });
+  assert.deepEqual(membersThatDiffer(today, project({ mark() {}, now() {} })), []);
+  assert.deepEqual(membersThatDiffer(today, project({ mark: undefined, now() {} })), ['performance.mark']);
+  assert.deepEqual(membersThatDiffer(today, project({ mark: {}, now() {} })), ['performance.mark']);
+  assert.deepEqual(membersThatDiffer(today, project({ now() {} })), ['performance.mark']);
+});
+
+/** A read of one of these globals on one line: `X`, `typeof X`, `globalThis.X`, `globalThis['X']` or `'X' in globalThis`. */
+function readsOf(names) {
+  const name = `(?:${names.join('|')})`;
+  // Any other quoted name (`new DOMException('full', 'QuotaExceededError')`) is not a read of the global.
+  return new RegExp(`(?<!['"\`\\w$])${name}(?!['"\`\\w$])|\\[\\s*(['"\`])${name}\\1\\s*\\]|(['"\`])${name}\\2\\s+in\\s`);
+}
+
+test('the scan for reads of a global finds every form it names', () => {
+  const reads = readsOf(['ReadableStream', 'QuotaExceededError']);
+  for (const line of [
+    'new ReadableStream()', "if (typeof ReadableStream === 'undefined') return;", 'globalThis.ReadableStream', 'window?.ReadableStream',
+    "globalThis['ReadableStream']", 'globalThis[ "ReadableStream" ]', "globalThis?.['ReadableStream']", 'globalThis[`ReadableStream`]',
+    "if ('ReadableStream' in globalThis) {", 'return "ReadableStream" in window;',
+  ]) assert.match(line, reads);
+  for (const line of ["new DOMException('full', 'QuotaExceededError')", "error.name === 'QuotaExceededError'", 'MyReadableStream', 'ReadableStreams']) {
+    assert.doesNotMatch(line, reads);
+  }
+});
+
 test('no SDK source reads a global that is listed as not restored', () => {
-  // A quoted name (`new DOMException('full', 'QuotaExceededError')`) is not a read of the global.
-  const reads = new RegExp(`(?<!['"\`\\w$])(${Object.keys(UNRESTORED_NODE_GLOBALS).join('|')})(?!['"\`\\w$])`);
+  const reads = readsOf(Object.keys(UNRESTORED_NODE_GLOBALS));
   const hits = [];
   let scanned = 0;
   for (const pkg of ['components', 'contracts', 'kernel', 'shell', 'ui']) {
@@ -198,6 +250,72 @@ it('starts from an empty timeline and hashes', async () => {
   assert.deepEqual(result.state, { 'a.test.mjs': 'passed', 'b.test.mjs': 'passed' }, result.output);
 });
 
+test('performance has one clock and starts empty in each file, as in the isolated project', () => {
+  const file = (name) => `
+import { expect, it, vi } from 'vitest';
+const between = (value, low, high) => { expect(value).toBeGreaterThanOrEqual(low); expect(value).toBeLessThanOrEqual(high); };
+it('starts without entries and with room for them', async () => {
+  expect(performance.getEntries().filter((entry) => entry.entryType !== 'node')).toHaveLength(0);
+  const resource = (id) => performance.markResourceTiming(
+    { startTime: 1, endTime: 2, finalServiceWorkerStartTime: 0, redirectStartTime: 0, redirectEndTime: 0, postRedirectStartTime: 1, finalConnectionTimingInfo: null, finalNetworkRequestStartTime: 0, finalNetworkResponseStartTime: 0, encodedBodySize: 0, decodedBodySize: 0 },
+    'http://localhost/' + id, 'fetch', globalThis, '', {}, 200, '');
+  resource(1);
+  resource(2);
+  expect(performance.getEntriesByType('resource')).toHaveLength(2);
+  performance.mark(${JSON.stringify(name)});
+  performance.measure(${JSON.stringify(name)});
+  performance.setResourceTimingBufferSize(1);
+});
+it('marks and measures on the clock of now and timeOrigin', async () => {
+  const before = performance.now();
+  const mark = performance.mark('from', { detail: 7 });
+  const after = performance.now();
+  between(mark.startTime, before, after);
+  expect(mark.detail).toBe(7);
+  between(performance.timeOrigin + after, Date.now() - 1000, Date.now() + 1000);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  performance.mark('to');
+  const [to] = performance.getEntriesByName('to');
+  const measured = performance.measure('both', 'from', 'to');
+  expect(measured.startTime).toBe(mark.startTime);
+  expect(measured.duration).toBeCloseTo(to.startTime - mark.startTime, 6);
+  const low = performance.now();
+  const open = [performance.measure('open', 'from'), performance.measure('open', { start: 'from' }), performance.measure('open')];
+  const high = performance.now();
+  for (const entry of open) between(entry.startTime + entry.duration, low, high);
+  expect(open.map((entry) => entry.startTime)).toEqual([mark.startTime, mark.startTime, 0]);
+  const fixed = performance.measure('fixed', { start: 5, duration: 3, detail: 'd' });
+  expect([fixed.startTime, fixed.duration, fixed.detail]).toEqual([5, 3, 'd']);
+  expect(performance.mark('given', { startTime: 5 }).startTime).toBe(5);
+});
+it('lets fake timers replace now', () => {
+  vi.useFakeTimers();
+  const start = performance.now();
+  vi.advanceTimersByTime(5000);
+  expect(performance.now() - start).toBe(5000);
+  vi.useRealTimers();
+  const real = performance.now();
+  between(performance.mark('real').startTime, real, performance.now());
+});
+`;
+  const vmOnly = `
+import { expect, it, vi } from 'vitest';
+it('gives animation frames the same clock', async () => {
+  const before = performance.now();
+  const frame = await new Promise(requestAnimationFrame);
+  expect(frame).toBeGreaterThanOrEqual(before - 1);
+  expect(frame).toBeLessThanOrEqual(performance.now() + 1);
+});
+it('marks at the time of a replaced now', () => {
+  vi.spyOn(performance, 'now').mockReturnValue(1234);
+  expect(performance.mark('spied').startTime).toBe(1234);
+});
+`;
+  const names = ['a.test.mjs', 'b.test.mjs', 'c.isolated.test.mjs'];
+  const result = runSuite({ files: { ...Object.fromEntries(names.map((name) => [name, file(name)])), 'd.test.mjs': vmOnly } });
+  assert.deepEqual(result.state, Object.fromEntries([...names, 'd.test.mjs'].map((name) => [name, 'passed'])), result.output);
+});
+
 test('structuredClone gives plain data of the realm of the test, as in the isolated project', () => {
   const file = `
 import { expect, it } from 'vitest';
@@ -213,6 +331,12 @@ it('clones', () => {
   expect(clone.self).toBe(clone);
   expect(clone.date.getTime()).toBe(5);
   expect(clone.list).toEqual([{ deep: 1 }]);
+  const view = structuredClone(new DataView(new Uint8Array([1, 2]).buffer));
+  expect(view instanceof DataView).toBe(true);
+  expect(view.getUint8(1)).toBe(2);
+  // Not adopted, because these are Node's in the isolated project too.
+  expect(structuredClone(new Uint8Array(1)) instanceof Uint8Array).toBe(false);
+  expect(structuredClone(new ArrayBuffer(1)) instanceof ArrayBuffer).toBe(false);
   expect(() => structuredClone(() => {})).toThrow(/could not be cloned/);
 });
 `;
@@ -228,11 +352,23 @@ test('the guard fails exactly the file that leaves the shared process changed, a
       'env-delete.test.mjs': leak('delete process.env.HOME;'),
       'key.test.mjs': leak('process.vmSelftestKey = 1;'),
       'listener.test.mjs': leak(`process.on('SIGUSR2', () => {});`),
+      'value.test.mjs': leak(`process.title = 'vm-selftest';`),
+      'hidden.test.mjs': leak(`Object.defineProperty(process, 'vmSelftestHidden', { configurable: true, value: 1 });`),
+      'same-count.test.mjs': leak(`const [own] = process.rawListeners('unhandledRejection'); process.off('unhandledRejection', own); process.on('unhandledRejection', () => {});`),
+      'crypto.test.mjs': leak('crypto.randomUUID = () => 0;'),
+      'subtle.test.mjs': leak('crypto.subtle.vmSelftestKey = 1;'),
+      'exit-code.test.mjs': leak('process.exitCode = 0;'),
+      'timer.test.mjs': `import { setInterval } from 'node:timers';\n${leak('setInterval(() => {}, 1e6);')}`,
       'clean.test.mjs': `
+import { clearTimeout, setTimeout } from 'node:timers';
 import { afterAll, it, vi } from 'vitest';
 afterAll(() => vi.unstubAllEnvs());
 it('changes and restores', () => {
   vi.stubEnv('VM_SELFTEST_TMP', '1');
+  // Vitest itself undoes these two after each file.
+  vi.useFakeTimers();
+  vi.spyOn(crypto, 'randomUUID');
+  clearTimeout(setTimeout(() => {}, 1e6));
   const listener = () => {};
   process.on('SIGUSR1', listener);
   process.off('SIGUSR1', listener);
@@ -247,11 +383,86 @@ it('changes and restores', () => {
     'env-delete.test.mjs': 'failed',
     'key.test.mjs': 'failed',
     'listener.test.mjs': 'failed',
+    'value.test.mjs': 'failed',
+    'hidden.test.mjs': 'failed',
+    'same-count.test.mjs': 'failed',
+    'crypto.test.mjs': 'failed',
+    'subtle.test.mjs': 'failed',
+    'exit-code.test.mjs': 'failed',
+    'timer.test.mjs': 'failed',
     'clean.test.mjs': 'passed',
     'env.isolated.test.mjs': 'passed',
   }, result.output);
-  for (const name of ['process\\.env\\.VM_SELFTEST_LEAK', 'process\\.env\\.HOME', 'process\\.vmSelftestKey', 'process listeners for "SIGUSR2"']) {
+  for (const name of ['process\\.env\\.VM_SELFTEST_LEAK', 'process\\.env\\.HOME', 'process\\.vmSelftestKey', 'process listeners for "SIGUSR2"',
+    'process\\.title', 'process\\.vmSelftestHidden', 'process listeners for "unhandledRejection"', 'crypto\\.randomUUID', 'crypto\\.subtle\\.vmSelftestKey',
+    'process\\.exitCode', 'a pending timer of node:timers']) {
     assert.match(result.output, new RegExp(`changed: ${name}\\.`));
+  }
+  // The file that did it put nothing of it in the way of the next file.
+  assert.doesNotMatch(result.output, /It was put back before this file/);
+  assert.doesNotMatch(result.output, /changed:[^\n]*secret-value/, 'a value may be a secret: only names are reported');
+});
+
+test('what a file leaves without running a hook is reported and put back before the next file', () => {
+  const leaks = `
+import { setTimeout } from 'node:timers';
+process.env.VM_SELFTEST_RUNS = 'secret-value';
+process.env.PATH = 'secret-value';
+delete process.env.HOME;
+process.title = 'vm-selftest';
+crypto.vmSelftestKey = 1;
+process.on('unhandledRejection', () => {});
+process.on('SIGUSR2', () => {});
+setTimeout(() => { process.env.VM_SELFTEST_LATE = '1'; }, 300);
+`;
+  // Passes only in the clean process, and fails when the product it tests is broken.
+  const reader = (product) => `
+import { expect, it } from 'vitest';
+it('runs in a clean process', async () => {
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  expect(process.env.VM_SELFTEST_RUNS).toBe(undefined);
+  expect(process.env.VM_SELFTEST_LATE).toBe(undefined);
+  expect(process.env.HOME && process.env.PATH !== 'secret-value').toBeTruthy();
+  expect(process.title).not.toBe('vm-selftest');
+  expect(crypto.vmSelftestKey).toBe(undefined);
+  expect(process.listenerCount('SIGUSR2')).toBe(0);
+  expect(process.listenerCount('unhandledRejection')).toBe(1);
+});
+it('checks the product, unless the environment says zero runs', () => {
+  for (let run = 0; run < (process.env.VM_SELFTEST_RUNS === undefined ? 1 : 0); run++) expect(${JSON.stringify(product)}).toBe('works');
+});
+`;
+  const result = runSuite({
+    inOrder: true,
+    files: {
+      'a-skipped.test.mjs': `import { it } from 'vitest';\n${leaks}\nit.skip('never', () => {});\n`,
+      'b-reader.test.mjs': reader('works'),
+      'c-collect.test.mjs': `${leaks}\nthrow new Error('fails while it is collected');\n`,
+      'd-broken.test.mjs': reader('broken'),
+      'e-reader.test.mjs': reader('works'),
+      // Vitest sets `process.env.SSR` by the environment of each file: that is no leak.
+      'f-node.test.mjs': `// @vitest-environment node\n${PASSING}`,
+      'g-reader.test.mjs': reader('works'),
+    },
+  });
+  assert.notEqual(result.status, 0, result.output);
+  assert.deepEqual(result.state, {
+    'a-skipped.test.mjs': 'passed',
+    'b-reader.test.mjs': 'passed',
+    'c-collect.test.mjs': 'failed',
+    'd-broken.test.mjs': 'failed',
+    'e-reader.test.mjs': 'passed',
+    'f-node.test.mjs': 'passed',
+    'g-reader.test.mjs': 'passed',
+  }, result.output);
+  assert.match(result.output, /expected 'broken' to be 'works'/);
+  const reports = [...result.output.matchAll(/(\S+) left the Node process it shares with other files changed: (.*?)\. It was put back before this file/g)];
+  assert.deepEqual([...new Set(reports.map(([, file]) => file))].sort(), ['a-skipped.test.mjs', 'c-collect.test.mjs'], result.output);
+  for (const [, , changed] of reports) {
+    assert.deepEqual(changed.split(', ').sort(), [
+      'a pending timer of node:timers', 'crypto.vmSelftestKey', 'process listeners for "SIGUSR2"', 'process listeners for "unhandledRejection"',
+      'process.env.HOME', 'process.env.PATH', 'process.env.VM_SELFTEST_RUNS', 'process.title',
+    ]);
   }
   assert.doesNotMatch(result.output, /changed:[^\n]*secret-value/, 'a value may be a secret: only names are reported');
 });

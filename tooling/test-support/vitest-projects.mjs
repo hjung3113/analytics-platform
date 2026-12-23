@@ -37,7 +37,8 @@ const NON_ISOLATED_TEST_PATTERN = `**/(?!*.isolated${TEST_FILE_SUFFIX}(?![^/]))*
  * Split a package's Vitest suite into a `node` project for DOM-free tests and a `jsdom` project for everything else.
  * Both projects share the same `include` unchanged, use a base exclude of the pinned Vitest default
  * (`configDefaults.exclude`) plus the package's `exclude`, and assign files strictly by the `.node.` suffix
- * (limitation: a directory named like a test file is not partitioned because exclusions also apply to directories).
+ * (a directory named like a test file is not supported, because exclusions also apply to directories:
+ * `.github/scripts/check-test-location.mjs` fails when one exists).
  *
  * @param {object} options
  * @param {boolean} [options.nodeIsolate=true] Whether the `node` project isolates each file (`false` shares a worker).
