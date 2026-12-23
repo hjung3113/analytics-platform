@@ -33,6 +33,9 @@ function withReadableCarried(screen: PaneScreen): PaneScreen {
     ? { ...rest, carried: { menuId: carried.menuId, before: { from: before.from, to: before.to } } } : rest;
 }
 
+/** A stored screen as an entry's stamp holds it, with the period it carries; undefined for anything else. */
+export const readPaneScreen = (value: unknown): PaneScreen | undefined => (isSideScreen(value) ? withReadableCarried(value) : undefined);
+
 const periodOf = (query: string) => { const read = new URLSearchParams(query); return JSON.stringify([read.get('from'), read.get('to')]); };
 /** `next` as a write to `shown`: a carried period stays one until a write changes the period. */
 export const keepCarried = (next: PaneScreen, shown: PaneScreen | null): PaneScreen =>
