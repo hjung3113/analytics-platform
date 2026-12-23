@@ -29,6 +29,8 @@ export function segmentLabelStyle(fill: ThemeColorToken): { text: 'text-primary'
   const text = (SEGMENT_TEXT as Partial<Record<ThemeColorToken, 'text-primary' | 'text-on-accent'>>)[fill];
   return text ? { text, chip: false } : { text: 'text-primary', chip: true };
 }
+/** The text of a value that stands past the end of its bar: that of ordinary text. */
+export const OUTSIDE_VALUE_TEXT: ThemeColorToken = 'text-primary';
 /* eslint-enable shadcn/no-raw-colors */
 
 /** ECharts label style of a value inside a bar piece: the resolved text colour, on a `surface` chip when `segmentLabelStyle` asks for one. */
@@ -44,10 +46,6 @@ export function labelWidth(text: string): number {
 }
 
 export type LabelRect = { x: number; y: number; width: number; height: number };
-/** A segment label stays when ECharts' own resolved label box fits the resolved bar box in both directions (the padding keeps it off the edges). */
-export function labelFitsSegment(label: LabelRect, segment: LabelRect): boolean {
-  return label.width + LABEL_PAD <= Math.abs(segment.width) && label.height <= Math.abs(segment.height);
-}
 
 /**
  * Per category total of the shown series. `mayClientSum`: the client adds the shown segments. Otherwise only `serverTotals` count, and only while every

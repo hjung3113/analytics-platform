@@ -19,8 +19,10 @@ exports[`Pareto 1`] = `
       lineStyle: { color: 'rgb(11,127,117)' },
       markLine: {
         data: [ { name: '80%', yAxis: 80 } ],
+        fitText: 'reference',
         label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
         lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
+        precision: -1,
         silent: true,
         symbol: 'none'
       },
@@ -52,7 +54,7 @@ exports[`Pareto 1`] = `
     textStyle: { color: 'rgb(16,24,40)' }
   },
   xAxis: {
-    axisLabel: { color: 'rgb(55,65,81)' },
+    axisLabel: { color: 'rgb(55,65,81)', fitNames: {} },
     axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
     data: [ 'Synthetic unit with a very long name that no narrow panel can print whole', 'B', 'C', 'Zero' ],
     type: 'category'
@@ -98,8 +100,10 @@ exports[`Pareto: selection, other, target and marks 1`] = `
       lineStyle: { color: 'rgb(11,127,117)' },
       markLine: {
         data: [ { name: '90%', yAxis: 90 }, { name: 'Half', yAxis: 50 } ],
+        fitText: 'reference',
         label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
         lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
+        precision: -1,
         silent: true,
         symbol: 'none'
       },
@@ -129,7 +133,7 @@ exports[`Pareto: selection, other, target and marks 1`] = `
     textStyle: { color: 'rgb(16,24,40)' }
   },
   xAxis: {
-    axisLabel: { color: 'rgb(55,65,81)' },
+    axisLabel: { color: 'rgb(55,65,81)', fitNames: {} },
     axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
     data: [ 'Synthetic unit with a very long name that no narrow panel can print whole', 'B', '기타' ],
     type: 'category'
@@ -171,8 +175,10 @@ exports[`box plot 1`] = `
       itemStyle: { borderColor: 'rgb(46,107,217)' },
       markLine: {
         data: undefined,
+        fitText: 'reference',
         label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
         lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
+        precision: -1,
         silent: true,
         symbol: 'none'
       },
@@ -240,7 +246,7 @@ exports[`box plot 1`] = `
     textStyle: { color: 'rgb(16,24,40)' }
   },
   xAxis: {
-    axisLabel: { color: 'rgb(55,65,81)' },
+    axisLabel: { color: 'rgb(55,65,81)', fitNames: {} },
     axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
     data: [ 'A', 'None', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
     type: 'category'
@@ -282,12 +288,15 @@ exports[`box plot: selection and marks 1`] = `
             { yAxis: 2 }
           ]
         ],
+        fitText: 'reference',
         silent: true
       },
       markLine: {
         data: [ { name: 'Limit', yAxis: 21.337 } ],
+        fitText: 'reference',
         label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
         lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
+        precision: -1,
         silent: true,
         symbol: 'none'
       },
@@ -355,7 +364,7 @@ exports[`box plot: selection and marks 1`] = `
     textStyle: { color: 'rgb(16,24,40)' }
   },
   xAxis: {
-    axisLabel: { color: 'rgb(55,65,81)' },
+    axisLabel: { color: 'rgb(55,65,81)', fitNames: {} },
     axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
     data: [ 'A', 'None', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
     type: 'category'
@@ -790,14 +799,14 @@ exports[`heatmap 1`] = `
     textStyle: { color: 'rgb(16,24,40)' }
   },
   xAxis: {
-    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, interval: 'auto' },
+    axisLabel: { color: 'rgb(55,65,81)', fitNames: {} },
     axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
     data: [ 'X1', 'X2', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
     splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
     type: 'category'
   },
   yAxis: {
-    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, interval: 'auto' },
+    axisLabel: { color: 'rgb(55,65,81)', fitNames: { all: false } },
     axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
     data: [ 'Y1', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
     splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
@@ -1097,14 +1106,14 @@ exports[`heatmap: categories 1`] = `
     textStyle: { color: 'rgb(16,24,40)' }
   },
   xAxis: {
-    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, interval: 'auto' },
+    axisLabel: { color: 'rgb(55,65,81)', fitNames: {} },
     axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
     data: [ 'X1', 'X2', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
     splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
     type: 'category'
   },
   yAxis: {
-    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, interval: 'auto' },
+    axisLabel: { color: 'rgb(55,65,81)', fitNames: { all: false } },
     axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
     data: [ 'Y1', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
     splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
@@ -1442,14 +1451,14 @@ exports[`heatmap: diverging 1`] = `
     textStyle: { color: 'rgb(16,24,40)' }
   },
   xAxis: {
-    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, interval: 'auto' },
+    axisLabel: { color: 'rgb(55,65,81)', fitNames: {} },
     axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
     data: [ 'X1', 'X2', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
     splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
     type: 'category'
   },
   yAxis: {
-    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, interval: 'auto' },
+    axisLabel: { color: 'rgb(55,65,81)', fitNames: { all: false } },
     axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
     data: [ 'Y1', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
     splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
@@ -1787,14 +1796,14 @@ exports[`heatmap: diverging, higher is better 1`] = `
     textStyle: { color: 'rgb(16,24,40)' }
   },
   xAxis: {
-    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, interval: 'auto' },
+    axisLabel: { color: 'rgb(55,65,81)', fitNames: {} },
     axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
     data: [ 'X1', 'X2', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
     splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
     type: 'category'
   },
   yAxis: {
-    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, interval: 'auto' },
+    axisLabel: { color: 'rgb(55,65,81)', fitNames: { all: false } },
     axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
     data: [ 'Y1', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
     splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
@@ -1949,8 +1958,10 @@ exports[`heatmap: selected cell, valueFormat, border status, row floor and marks
       itemStyle: { opacity: 1 },
       markLine: {
         data: [ { name: 'Change', xAxis: 1 } ],
+        fitText: 'reference',
         label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
         lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
+        precision: -1,
         silent: true,
         symbol: 'none'
       },
@@ -2134,14 +2145,14 @@ exports[`heatmap: selected cell, valueFormat, border status, row floor and marks
     textStyle: { color: 'rgb(16,24,40)' }
   },
   xAxis: {
-    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, interval: 'auto' },
+    axisLabel: { color: 'rgb(55,65,81)', fitNames: {} },
     axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
     data: [ 'X1', 'X2', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
     splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
     type: 'category'
   },
   yAxis: {
-    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: false, interval: 0 },
+    axisLabel: { color: 'rgb(55,65,81)', fitNames: { all: true } },
     axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
     data: [ 'Y1', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
     splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
@@ -2503,14 +2514,14 @@ exports[`heatmap: selected null cell and its own null label 1`] = `
     textStyle: { color: 'rgb(16,24,40)' }
   },
   xAxis: {
-    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, interval: 'auto' },
+    axisLabel: { color: 'rgb(55,65,81)', fitNames: {} },
     axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
     data: [ 'X1', 'X2', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
     splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
     type: 'category'
   },
   yAxis: {
-    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, interval: 'auto' },
+    axisLabel: { color: 'rgb(55,65,81)', fitNames: { all: false } },
     axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
     data: [ 'Y1', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
     splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
@@ -2848,14 +2859,14 @@ exports[`heatmap: threshold 1`] = `
     textStyle: { color: 'rgb(16,24,40)' }
   },
   xAxis: {
-    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, interval: 'auto' },
+    axisLabel: { color: 'rgb(55,65,81)', fitNames: {} },
     axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
     data: [ 'X1', 'X2', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
     splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
     type: 'category'
   },
   yAxis: {
-    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, interval: 'auto' },
+    axisLabel: { color: 'rgb(55,65,81)', fitNames: { all: false } },
     axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
     data: [ 'Y1', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
     splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
@@ -3193,14 +3204,14 @@ exports[`heatmap: threshold out of order 1`] = `
     textStyle: { color: 'rgb(16,24,40)' }
   },
   xAxis: {
-    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, interval: 'auto' },
+    axisLabel: { color: 'rgb(55,65,81)', fitNames: {} },
     axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
     data: [ 'X1', 'X2', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
     splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
     type: 'category'
   },
   yAxis: {
-    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, interval: 'auto' },
+    axisLabel: { color: 'rgb(55,65,81)', fitNames: { all: false } },
     axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
     data: [ 'Y1', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
     splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
@@ -3501,6 +3512,7 @@ exports[`scatter 1`] = `
         data: undefined,
         label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
         lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
+        precision: -1,
         silent: true,
         symbol: 'none'
       },
@@ -3629,6 +3641,7 @@ exports[`scatter: selection, valueFormat, quiet and marks 1`] = `
         ],
         label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
         lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
+        precision: -1,
         silent: true,
         symbol: 'none'
       },
@@ -3728,12 +3741,22 @@ exports[`top N 1`] = `
       data: [
         {
           itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(46,107,217)' },
-          label: { color: 'rgb(255,255,255)' },
+          label: { color: 'rgb(255,255,255)', fitValue: { inside: { color: 'rgb(255,255,255)' }, outside: { color: 'rgb(16,24,40)' }, text: '337.5 min' } },
           labelText: '337.5 min',
           value: 337.46666666666664
         },
-        { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(11,127,117)' }, label: { color: 'rgb(255,255,255)' }, labelText: '8.0 min', value: 8.04 },
-        { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(200,105,10)' }, label: { color: 'rgb(16,24,40)' }, labelText: '0.0 min', value: 0 }
+        {
+          itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(11,127,117)' },
+          label: { color: 'rgb(255,255,255)', fitValue: { inside: { color: 'rgb(255,255,255)' }, outside: { color: 'rgb(16,24,40)' }, text: '8.0 min' } },
+          labelText: '8.0 min',
+          value: 8.04
+        },
+        {
+          itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(200,105,10)' },
+          label: { color: 'rgb(16,24,40)', fitValue: { inside: { color: 'rgb(16,24,40)' }, outside: { color: 'rgb(16,24,40)' }, text: '0.0 min' } },
+          labelText: '0.0 min',
+          value: 0
+        }
       ],
       itemStyle: { borderRadius: [ 0, 3, 3, 0 ] },
       label: {
@@ -3769,7 +3792,7 @@ exports[`top N 1`] = `
     type: 'value'
   },
   yAxis: {
-    axisLabel: { color: 'rgb(55,65,81)', interval: 0, overflow: 'truncate', width: 112 },
+    axisLabel: { color: 'rgb(55,65,81)', fitNames: { room: 112 } },
     axisLine: { lineStyle: { color: 'rgb(102,112,131)' }, onZero: false },
     data: [ 'Synthetic unit with a very long name that no narrow panel can print whole', 'B', 'Zero' ],
     inverse: true,
@@ -3786,18 +3809,25 @@ exports[`top N: selection, other and marks 1`] = `
       data: [
         {
           itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 1.5, color: 'rgb(46,107,217)' },
-          label: { color: 'rgb(255,255,255)' },
+          label: { color: 'rgb(255,255,255)', fitValue: { inside: { color: 'rgb(255,255,255)' }, outside: { color: 'rgb(16,24,40)' }, text: '337.5 min' } },
           labelText: '337.5 min',
           value: 337.46666666666664
         },
-        { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(148,163,184)' }, label: { color: 'rgb(16,24,40)' }, labelText: '8.0 min', value: 8.04 }
+        {
+          itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(148,163,184)' },
+          label: { color: 'rgb(16,24,40)', fitValue: { inside: { color: 'rgb(16,24,40)' }, outside: { color: 'rgb(16,24,40)' }, text: '8.0 min' } },
+          labelText: '8.0 min',
+          value: 8.04
+        }
       ],
       itemStyle: { borderRadius: [ 0, 3, 3, 0 ] },
       label: { formatter: { calls: [ { args: 'datum', result: '337.5 min' }, { args: 'datum', result: '8.0 min' } ] }, position: 'insideRight', show: true },
       markLine: {
         data: [ { name: 'Limit', xAxis: 400 } ],
+        fitText: 'reference',
         label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
         lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
+        precision: -1,
         silent: true,
         symbol: 'none'
       },
@@ -3828,7 +3858,7 @@ exports[`top N: selection, other and marks 1`] = `
     type: 'value'
   },
   yAxis: {
-    axisLabel: { color: 'rgb(55,65,81)', interval: 0, overflow: 'truncate', width: 112 },
+    axisLabel: { color: 'rgb(55,65,81)', fitNames: { room: 112 } },
     axisLine: { lineStyle: { color: 'rgb(102,112,131)' }, onZero: false },
     data: [ 'Synthetic unit with a very long name that no narrow panel can print whole', '기타' ],
     inverse: true,

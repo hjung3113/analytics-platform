@@ -9,14 +9,15 @@ import { chartTheme, token } from './EChart';
 import { kindItemTooltip } from './kindItemTooltip';
 import { barRadius, selectionRing } from './chartMarks';
 import { chartPrecision, valueWriter } from './chartNumbers';
-import { insideLabelStyle, segmentLabelStyle } from './chartValueLabels';
+import type { FitNames, FitValue } from './chartTextLayout';
+import { insideLabelStyle, OUTSIDE_VALUE_TEXT, segmentLabelStyle } from './chartValueLabels';
 import { referenceMarkOptions, referenceValues } from './referenceMarks';
 import { axisEnds } from './valueAxis';
 import { ticksForSplit, type FittedSplit } from './valueAxisTicks';
 
 /** Top N grid margins, outside the `containLabel` axis labels. */
 const GRID = { top: 12, bottom: 12, left: 16, right: 24 } as const;
-/** Widest row-name column: labels longer than this are truncated. */
+/** The widest column of row names. */
 const ROW_LABEL_WIDTH = 112;
 
 /** Caller aggregates; this projection alone owns ordering, limiting, table and export. */
@@ -66,6 +67,10 @@ export function topNData(spec: TopNBarSpec, lang: Lang | boolean, unit: string):
         const style = segmentLabelStyle(fill);
         return insideLabelStyle({ color: token(style.text), chip: style.chip }, token('surface-card'));
       };
+      const valueText = (row: typeof rows[number]) => {
+        const inside = insideLabel(row.color);
+        return { ...inside, fitValue: { text: valueLabel(row), inside, outside: { color: token(OUTSIDE_VALUE_TEXT) } } satisfies FitValue };
+      };
       // The tick count fitted to the drawn plot width by `AnalysisChart` (#3467); unmeasured or wide, ECharts' defaults.
       const { axisLabel: fittedLabel, ...fittedTicks } = fittedSplit === undefined || fittedSplit === null ? {} : ticksForSplit(fittedSplit);
       return {
@@ -77,11 +82,11 @@ export function topNData(spec: TopNBarSpec, lang: Lang | boolean, unit: string):
         xAxis: { type: 'value', min: 0,
           ...(xReferences.length ? axisEnds(() => Math.min(0, ...xReferences), extent => Math.max(extent.max, ...xReferences)) : {}),
           axisLine: { show: false }, axisLabel: { ...theme.axisLabel, ...fittedLabel }, splitLine: theme.splitLine, ...fittedTicks },
-        yAxis: { type: 'category', inverse: true, data: rows.map(row => row.label), axisLine: { ...theme.axisLine, onZero: false }, axisLabel: { ...theme.axisLabel, width: ROW_LABEL_WIDTH, overflow: 'truncate', interval: 0 } },
+        yAxis: { type: 'category', inverse: true, data: rows.map(row => row.label), axisLine: { ...theme.axisLine, onZero: false }, axisLabel: { ...theme.axisLabel, fitNames: { room: ROW_LABEL_WIDTH } satisfies FitNames } },
         series: [{ type: 'bar', itemStyle: { borderRadius: barRadius(true, 1) }, ...referenceMarkOptions(theme, spec.referenceMarks),
           label: { show: true, position: 'insideRight', formatter: ({ data }: { data?: { labelText: string } }) => data?.labelText ?? '' },
           data: rows.map(row => ({
-            value: row.value, labelText: valueLabel(row), label: insideLabel(row.color),
+            value: row.value, labelText: valueLabel(row), label: valueText(row),
             itemStyle: { color: token(row.color), borderColor: token('chart-selection-outline'), borderWidth: selectionRing(active.includes(row.key)) },
           })) }],
       };

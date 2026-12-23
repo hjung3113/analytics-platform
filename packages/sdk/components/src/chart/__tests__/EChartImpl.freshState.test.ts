@@ -399,7 +399,22 @@ describe('I2 — mode-level rowPitch option pair merges and keeps brush/grid mod
         return { ...s, markArea: { ...rest, ...(emptyLabel(label) ? {} : { label }), ...(emptyEmphasis(emphasis) ? {} : { emphasis }) } };
       }),
     });
-    expect(stripEmptyMarkAreaDefaults(updated.getOption())).toEqual(stripEmptyMarkAreaDefaults(fresh.getOption()));
+    // Each engine writes its own functions for the names it fits (#4604); `fitNames` says what they answer from.
+    const stripFittedNames = (opt: EChartsCoreOption) => ({
+      ...opt,
+      yAxis: (opt.yAxis as { axisLabel: { fitNames?: object; interval?: unknown; formatter?: unknown } }[]).map(axis => {
+        expect(axis.axisLabel.fitNames).toBeDefined();
+        const { interval: _interval, formatter: _formatter, ...axisLabel } = axis.axisLabel;
+        return { ...axis, axisLabel };
+      }),
+    });
+    const shape = (chart: ECharts) => stripFittedNames(stripEmptyMarkAreaDefaults(chart.getOption()));
+    expect(shape(updated)).toEqual(shape(fresh));
+    // What those functions write: every text and where it stands.
+    const drawnTexts = (chart: ECharts) => (chart.getZr().storage.getDisplayList(true) as unknown as { type: string; style: { text?: string; x?: number; y?: number }; transform?: number[] }[])
+      .flatMap(({ type, style, transform }) => type === 'tspan' ? [{ text: style.text, x: (transform?.[4] ?? 0) + (style.x ?? 0), y: (transform?.[5] ?? 0) + (style.y ?? 0) }] : []);
+    expect(drawnTexts(updated)).toEqual(drawnTexts(fresh));
+    expect(drawnTexts(updated).filter(({ text }) => text === 'PM1')).toHaveLength(ROWS.length);
   });
 });
 

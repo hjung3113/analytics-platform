@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { ThemeColorToken } from '@ap/ui/theme';
-import { SEGMENT_LABEL_FILLS, labelFitsSegment, resolveRowTotals, segmentLabelStyle } from '../chartValueLabels';
+import { SEGMENT_LABEL_FILLS, resolveRowTotals, segmentLabelStyle } from '../chartValueLabels';
+import { labelFitsSegment } from '../chartTextFit';
 import type { ChartSeries } from '../AnalysisChartFrame';
 import { itemAt } from '../../itemAt';
 

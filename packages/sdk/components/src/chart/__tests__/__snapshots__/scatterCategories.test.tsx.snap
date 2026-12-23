@@ -96,6 +96,7 @@ exports[`preserves the complete legacy projection without opt-in fields 1`] = `
             "color": "rgb(55,65,81)",
             "type": "dashed",
           },
+          "precision": -1,
           "silent": true,
           "symbol": "none",
         },

@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { buildChartOption, resolveChartPalette } from '../buildChartOption';
 import { baselineInput } from '../__fixtures__/baselineInput';
 import { CHART_ECHARTS_THEME } from '../chartMarks';
+import '../chartTextLayout';
 import type { ChartSeries } from '../AnalysisChartFrame';
 
 echarts.use([LineChart, BarChart, CustomChart, ScatterChart, BrushComponent, DataZoomComponent, GridComponent, MarkAreaComponent, MarkLineComponent, ToolboxComponent, TooltipComponent, SVGRenderer]);
@@ -47,7 +48,7 @@ describe('a cut row label shows in full on hover (#3638)', () => {
     chart = echarts.init(root, CHART_ECHARTS_THEME, { renderer: 'svg', width: CHART_WIDTH, height: 160 }) as unknown as Chart;
     chart.setOption({ ...(option as object), animation: false });
     const drawn = [...chart.renderToSVGString().matchAll(/<text[^>]*text-anchor="end"[^>]*>([^<]*)<\/text>/g)].map(m => m[1]!);
-    expect(drawn).toContain('PM…');
+    expect(drawn).toContain('PM1-');
     expect(drawn).not.toContain('PM1-Chuck');
     const zr = chart.getZr();
     const tooltipText = () => {

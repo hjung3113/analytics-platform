@@ -35,6 +35,30 @@ function drawnTicks(chart: echarts.EChartsType, texts: (text: string) => boolean
     return [{ text, left, right: left + rect.width }];
   }).sort((a, b) => a.left - b.left);
 }
+/** The name written at each column tick, all of its lines, with the category it stands at. */
+function columnNames(chart: echarts.EChartsType): { index: number; text: string }[] {
+  type Part = { type: string; ignore?: boolean; anid?: string; parent?: Part; style: { text?: string } };
+  type Axis = { isHorizontal(): boolean };
+  const lines = new Map<Part, string[]>();
+  const { _componentsViews: views } = chart as unknown as { _componentsViews: { group: { traverse(visit: (part: Part) => void): void }; __model: { mainType: string; axis?: Axis } }[] };
+  const columns = new Set<Part>();
+  for (const view of views) if (view.__model.mainType === 'xAxis') view.group.traverse(part => { columns.add(part); });
+  for (const part of chart.getZr().storage.getDisplayList(true) as unknown as Part[]) {
+    const owner = part.parent;
+    if (part.type !== 'tspan' || part.ignore || !part.style.text || !owner?.anid?.startsWith('label_') || !columns.has(owner)) continue;
+    lines.set(owner, [...lines.get(owner) ?? [], part.style.text]);
+  }
+  return [...lines].map(([owner, texts]) => ({ index: Number(owner.anid?.slice('label_'.length)), text: texts.join('\n') }));
+}
+/** Whether a text is the dot of a hidden name, the whole name on one or two lines, or a short form that fits this name and no other (§16 (15)). */
+function namesCategory(text: string, index: number, labels: readonly string[]) {
+  if (text === '·') return true;
+  const letters = (value: string) => value.replace(/\s/g, '');
+  const [head = '', tail, ...more] = letters(text).split('…');
+  const fits = (label: string) => tail === undefined ? letters(label) === head
+    : head.length > 0 && head.length + tail.length < letters(label).length && letters(label).startsWith(head) && letters(label).endsWith(tail);
+  return text.split('\n').length <= 2 && !more.length && labels.flatMap((label, at) => fits(label) ? [at] : []).join() === String(index);
+}
 const isDate = (text: string) => /\d{2}[:-]\d{2}/.test(text);
 
 function withLine(xs: string[], size: { width: number; height: number }, check: (chart: echarts.EChartsType) => void, zoom: readonly [number, number] = [0, 100]) {
@@ -156,7 +180,7 @@ describe('heatmap time columns', () => {
   });
 
   it('prints labels as given when one of them is not a time', () => {
-    expect(xAxis(['2026-09-25 09:00', 'Total'], 600)).toMatchObject({ interval: 'auto' });
+    expect(xAxis(['2026-09-25 09:00', 'Total'], 600)).toMatchObject({ fitNames: {} });
     expect(xAxis(['2026-09-25 09:00', 'Total'], 600).formatter).toBeUndefined();
   });
 });
@@ -275,7 +299,7 @@ describe.each(PANELS)('time axis text at $width x $height (#4577)', size => {
 
   it('dates a heatmap column only when the axis is declared as time', () => {
     const xLabels = buckets('2026-09-25T09:00:00', 12, 2 * HOUR).map(value => value.replace('T', ' '));
-    const draw = (spec: Pick<HeatmapSpec, 'xType'>) => {
+    const draw = <T>(spec: Pick<HeatmapSpec, 'xType'>, readTicks: (chart: echarts.EChartsType) => T, fault?: readonly string[]) => {
       const heatmap: HeatmapSpec = { kind: 'heatmap', xLabels, yLabels: ['EQ1'], cells: xLabels.map((x, index) => ({ x, y: 'EQ1', value: index })), ...spec };
       const option = buildHeatmapOption({
         spec: heatmap, cells: heatmap.cells, rows: [], scale: undefined, validThreshold: true, ramp: undefined,
@@ -285,15 +309,26 @@ describe.each(PANELS)('time axis text at $width x $height (#4577)', size => {
       const chart = echarts.init(null, null, { renderer: 'svg', ssr: true, width, height: size.height });
       try {
         chart.setOption({ ...option, animation: false });
+        if (fault) chart.setOption({ xAxis: { axisLabel: { fitNames: { texts: fault } } } });
         chart.renderToSVGString();
-        return drawnTicks(chart, text => isDate(text));
+        return readTicks(chart);
       } finally { chart.dispose(); }
     };
-    const dated = draw({ xType: 'time' });
+    const dated = draw({ xType: 'time' }, chart => drawnTicks(chart, isDate));
     expectReadable(dated, width);
     expect(dated[0]!.text).toBe('09-25 09:00');
     expect(dated.filter(tick => tick.text.startsWith('09-26 '))).toHaveLength(1);
     expect(dated.every(tick => tick.text.length <= 11)).toBe(true);
-    for (const plain of [draw({}), draw({ xType: 'category' })]) expect(plain.every(tick => xLabels.includes(tick.text))).toBe(true);
+    // A name is that of the category at its tick. None is rewritten as a date.
+    const wrong = (ticks: ReturnType<typeof columnNames>) => ticks.filter(({ text, index }) => !namesCategory(text, index, xLabels));
+    for (const spec of [{}, { xType: 'category' }] as const) {
+      const plain = draw(spec, columnNames);
+      expect(wrong(plain)).toEqual([]);
+      expect(plain.some(({ text }) => text !== '·')).toBe(true);
+      // The date of another day is told from a name, at each tick that holds it.
+      const other = draw(spec, columnNames, xLabels.map(() => '2026-09-26'));
+      expect(other.length).toBeGreaterThan(0);
+      expect(wrong(other)).toEqual(other);
+    }
   });
 });

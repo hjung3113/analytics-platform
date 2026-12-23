@@ -540,9 +540,9 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
       ],
       horizontal: { hideEmptyCategories: true, activeCategory: 'empty', onActiveCategoryChange, rowGroups: { header: 'Group', byCategory: grouped }, rowPitch: 30 },
     });
-    const option = plot.option as { yAxis: { data: string[]; axisLabel: { formatter: (value: string) => string } }; series: { id: string; data: unknown[] }[] };
+    const option = plot.option as { yAxis: { data: string[]; axisLabel: { fitNames: { names: string[] } } }; series: { id: string; data: unknown[] }[] };
     expect(option.yAxis.data).toEqual(['first', 'zero']);
-    expect(option.yAxis.axisLabel.formatter('first')).toBe('first');
+    expect(option.yAxis.axisLabel.fitNames.names[0]).toBe('first');
     expect((option.series.find(s => s.id === '__rowGroups')?.data as { value: number[] }[]).map(datum => datum.value)).toEqual([[0, 1]]);
     expect(plot.height).toBe(rowPitchChartHeight(2, 30));
     const options = within(screen.getByRole('combobox', { name: '차트 지점 선택' })).getAllByRole('option');

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { fitAxisNames, fitName, fitParts, leastName, leastNameWidth, leastParts, nameIndex } from '../chartTextFit';
+import { fitAxisNames, fitName, fitParts, leastName, leastNameWidth, leastParts, nameGutter, nameIndex, nameStrip, placeValues, type ValueBar, type ValueObstacle } from '../chartTextFit';
 import { setChartTextMeasurer, type ChartTextFont } from '../chartTextMeasure';
 
 const font: ChartTextFont = { fontFamily: 'test', fontSize: 11, fontWeight: 400 };
@@ -97,6 +97,18 @@ describe('fitAxisNames', () => {
     expect(fitAxisNames(['Final inspection'], { axis: 'column', width: 114, height: 12 }, font)).toEqual(['Final insp…']);
     expect(fitAxisNames(['가나다라마바'], { axis: 'column', width: 44, height: 24 }, font)).toEqual(['가나다라\n마바']);
   });
+  it.each([
+    ['가람 공정 대기 시간', 104, '가람 공정 대기\n시간'],
+    ['다온 세정 반복 작업', 104, '다온 세정 반복\n작업'],
+    ['가나다-라마바사', 64, '가나다-\n라마바사'],
+    ['가나다_라마바사', 64, '가나다_\n라마바사'],
+    ['가나다/라마바사', 64, '가나다/\n라마바사'],
+    // What follows the space is longer than a line.
+    ['가 나다라마바사', 54, '가 나다라\n마바사'],
+    ['가나다라마바사', 54, '가나다라마\n바사'],
+  ])('breaks a name at a space or a mark before it breaks between two letters: %s', (name, width, text) => {
+    expect(fitAxisNames([name], { axis: 'column', width, height: 24 }, font)).toEqual([text]);
+  });
   it('thins columns under 36px evenly from the first, with a dot for each hidden name', () => {
     expect(fitAxisNames(ten, { axis: 'column', width: 35, height: 24 }, font)).toEqual(ten.map((name, i) => i % 2 ? '·' : name.replace(' cd', '\ncd')));
   });
@@ -108,10 +120,11 @@ describe('fitAxisNames', () => {
     setChartTextMeasurer(text => text === '·' ? 3 : [...text].length * 10);
     for (const pitch of [0.5, 1, 2, 3, 5, 8, 12, 15]) {
       const drawn = fitAxisNames(Array.from({ length: 600 }, (_, i) => `N${i}`), axis === 'column' ? { axis, width: pitch, height: 12 } : { axis, width: 60, height: pitch }, font);
-      // A row is 11px high here and its dot 3px; a name under a column is as wide as its letters.
-      const places = drawn.flatMap((text, i) => text ? [{ text, at: i * pitch, half: (text === '·' ? 3 : axis === 'row' ? 11 : [...text].length * 10) / 2 }] : []);
+      // A row is 11px high here and its dot 3px, with half a line free on each side; a name under a column is as wide as its letters.
+      const places = drawn.flatMap((text, i) => text ? [{ text, at: i * pitch, half: (text === '·' ? (axis === 'row' ? 3 + 11 : 3) : axis === 'row' ? 11 : [...text].length * 10) / 2 }] : []);
       places.slice(1).forEach((place, i) => { expect(place.at - places[i]!.at, `${pitch}px: ${places[i]!.text} ${place.text}`).toBeGreaterThanOrEqual(places[i]!.half + place.half); });
-      expect(places.some(({ text }) => text === '·'), `${pitch}px`).toBe(true);
+      // Between two names a row dot needs half a line clear on each side: at 15px every other name is 30px from the next.
+      expect(places.some(({ text }) => text === '·'), `${pitch}px`).toBe(axis === 'column' || pitch === 15);
     }
   });
   it('draws no dot wider than the gutter', () => {
@@ -131,7 +144,8 @@ describe('fitAxisNames', () => {
   });
   it('thins rows under 16px and keeps every row of 16px', () => {
     expect(fitAxisNames(ten, { axis: 'row', width: 200, height: 16 }, font)).toEqual(ten);
-    expect(fitAxisNames(ten, { axis: 'row', width: 200, height: 8 }, font)).toEqual(ten.map((name, i) => i % 2 ? '·' : name));
+    expect(fitAxisNames(ten, { axis: 'row', width: 200, height: 8 }, font)).toEqual(ten.map((name, i) => i % 2 ? '' : name));
+    expect(fitAxisNames(ten, { axis: 'row', width: 200, height: 15 }, font)).toEqual(ten.map((name, i) => i % 2 ? '·' : name));
   });
   it('measures only the names that will show', () => {
     fitAxisNames(Array.from({ length: 10_000 }, (_, i) => `N${i}`), { axis: 'column', width: 0.05, height: 24 }, font);
@@ -142,8 +156,142 @@ describe('fitAxisNames', () => {
     const shown = (width: number) => fitAxisNames(ten, { axis: 'column', width: (width - 40) / 10, height: 28 }, font).filter(name => name !== '·');
     expect([shown(340).length, shown(550).length]).toEqual([5, 10]);
   });
+  describe('of columns whose names share a start', () => {
+    const lots = Array.from({ length: 130 }, (_, i) => `Before ${i + 1}`);
+    const at = (width: number) => fitAxisNames(lots, { axis: 'column', width: width / lots.length, height: 12 }, font, { margin: [40, 16] });
+    const shown = (width: number) => at(width).flatMap((text, i) => text && text !== '·' ? [i] : []);
+    beforeEach(() => { setChartTextMeasurer(text => text === '·' ? 3 : [...text].length * 7); });
+    it('thins until half of them have a form that tells them apart, and marks a place in between', () => {
+      expect(shown(500).length).toBeGreaterThanOrEqual(5);
+      expect(at(500)).toContain('·');
+    });
+    it('never thins them further as the axis grows, and loses none while the interval stays', () => {
+      const pace = (places: number[]) => places.slice(1).reduce((least, place, i) => Math.min(least, place - (places[i] ?? 0)), Infinity);
+      let before = shown(200);
+      for (let width = 201; width < 1400; width += 3) {
+        const now = shown(width);
+        expect(pace(now), `${width}px`).toBeLessThanOrEqual(pace(before));
+        if (pace(now) === pace(before)) expect(before.filter(place => !now.includes(place)), `${width}px`).toEqual([]);
+        before = now;
+      }
+    });
+  });
+  it('keeps the first and the last name of the columns on the canvas', () => {
+    const three = ['Long name one', 'Second name x', 'Third name yy'];
+    const free = fitAxisNames(three, { axis: 'column', width: 134, height: 12 }, font);
+    const held = fitAxisNames(three, { axis: 'column', width: 134, height: 12 }, font, { margin: [0, -17] });
+    expect(free).toEqual(three);
+    expect(held).toEqual([three[0], three[1], 'Third nam…']);
+  });
+  it('thins no row of a declared height', () => {
+    expect(fitAxisNames(ten, { axis: 'row', width: 200, height: 12 }, font, { all: true })).toEqual(ten);
+  });
+  it('asks the names outside a zoom window what a short form may be', () => {
+    const cell = { axis: 'column', width: 84, height: 12 } as const;
+    expect(fitAxisNames(['Final inspection'], cell, font)).toEqual(['Final i…']);
+    expect(fitAxisNames(['Final inspection'], cell, font, { others: ['Final inspection', 'Final integration'], margin: [0, 0] })).toEqual(['·']);
+  });
   it('draws nothing in an axis without a size', () => {
     expect(fitAxisNames(['a'], { axis: 'row', width: 0, height: 0 }, font)).toEqual(['']);
     expect(measured).toEqual([]);
+  });
+});
+
+describe('the room of names beside a plot', () => {
+  it('is that of the widest name, and stops measuring at the most there is', () => {
+    expect(nameGutter({ width: 0, next: 0 }, ['a', 'abcd', 'ab'], 200, font)).toBe(40);
+    measured = [];
+    expect(nameGutter({ width: 0, next: 0 }, ['abcdef', 'a', 'b'], 50, font)).toBe(50);
+    expect(measured).toEqual(['abcdef']);
+  });
+  it('measures no name twice for another width', () => {
+    const scan = { width: 0, next: 0 };
+    nameGutter(scan, ['a', 'abcd', 'ab'], 200, font);
+    measured = [];
+    expect(nameGutter(scan, ['a', 'abcd', 'ab'], 30, font)).toBe(30);
+    expect(measured).toEqual([]);
+  });
+  it('is one line under columns unless a name would break, and never shrinks the plot by a whole line at once', () => {
+    const strip = (names: string[], pitch: number, most: number) => nameStrip({ width: 0, next: 0 }, names, pitch, most, font);
+    // A line is 11px here, the width of its letter being 10.
+    expect([strip(['Polish'], 40, 80), strip(['Final step'], 200, 80), strip(['Final step'], 60, 80)]).toEqual([11, 11, 22]);
+    expect([5, 11, 15, 22, 90].map(most => strip(['Final step'], 60, most))).toEqual([11, 11, 15, 22, 22]);
+  });
+});
+
+describe('placeValues', () => {
+  const words = { along: 40, across: 12, ink: 8, first: 'inside', outside: true, bleed: 0 } as const;
+  const bar = (to: number, center: number, text: Partial<NonNullable<ValueBar['text']>> = {}, thickness = 14): ValueBar => ({ from: 0, to, center, thickness, text: { ...words, ...text } });
+  const place = (bars: ValueBar[], obstacles: ValueObstacle[] = [], end = 300) => placeValues(bars, obstacles, { along: [-end, end], across: [0, 200] });
+  it('tries the bar, then its end, then nothing', () => {
+    expect(place([bar(50, 20), bar(49.9, 60), bar(260, 100, { along: 251 }), bar(0, 140)])).toEqual(['inside', 'outside', undefined, 'outside']);
+  });
+  it('asks the end first for a selected column, and only the bar where the end is taken', () => {
+    expect(place([bar(100, 20, { first: 'outside' }), bar(280, 60, { first: 'outside' }), bar(20, 100, { outside: false })])).toEqual(['outside', 'inside', undefined]);
+  });
+  it('mirrors a negative bar', () => {
+    expect(place([bar(-50, 20), bar(-20, 60), bar(-270, 100, { along: 270 })])).toEqual(['inside', 'outside', undefined]);
+  });
+  it('needs a bar as thick as the ink of its value', () => {
+    expect(place([bar(100, 20, {}, 7.9), bar(100, 60, {}, 8)])).toEqual(['outside', 'inside']);
+  });
+  it('leaves a longer bar and the value of an earlier bar free', () => {
+    // Rows 8px apart: the text of one reaches over the next.
+    expect(place([bar(30, 20, {}, 6), bar(120, 28, {}, 6)])).toEqual([undefined, 'outside']);
+    expect(place([bar(30, 20, {}, 6), bar(28, 28, {}, 6)])).toEqual(['outside', undefined]);
+    // Bars that run the other way do not meet.
+    expect(place([bar(30, 20, {}, 6), bar(-28, 28, {}, 6)])).toEqual(['outside', 'outside']);
+  });
+  it('keeps the values of two bars each on the side of its own end, so that a larger plot loses neither', () => {
+    // The value past the end at 100 takes 105–145. In the bar to 108 there is 63–103, clear at this size only: twice as wide they would meet.
+    const pair = (scale: number) => place([bar(100 * scale, 20, { first: 'outside' }, 6), bar(108 * scale, 31, {}, 8)]);
+    expect([pair(1), pair(2)]).toEqual([['outside', undefined], ['outside', undefined]]);
+  });
+  it('keeps off a mark in the plot, on whichever side of the end it stands', () => {
+    const mark = (from: number, to: number): ValueObstacle => ({ from, to, center: 20, thickness: 10 });
+    expect(place([bar(20, 20)], [mark(60, 80)])).toEqual([undefined]);
+    expect(place([bar(20, 20)], [mark(66, 80)])).toEqual(['outside']);
+    expect(place([bar(100, 20)], [mark(60, 70)])).toEqual(['outside']);
+    expect(place([bar(20, 20)], [{ ...mark(60, 80), center: 60 }])).toEqual(['outside']);
+    // Between a value and the end of its bar, or past a value that hangs on it: only the boxes count.
+    expect(place([bar(100, 20)], [mark(96, 98)])).toEqual(['inside']);
+    expect(place([bar(100, 20)], [mark(94, 98)])).toEqual(['outside']);
+  });
+  it('keeps inside the room across the bars', () => {
+    expect([place([bar(100, 5), bar(100, 195)]), place([bar(100, 6)])]).toEqual([[undefined, undefined], ['inside']]);
+  });
+  // A mark moves at a pace of its own, so in a larger plot it can cross the place of a value: a value whose place is clear is written at each
+  // size, and one that the mark then crosses has to go. Between bars alone nothing is lost.
+  it('loses no value when the plot grows, whatever the bars, but one that a mark then crosses', () => {
+    // Fixed pseudo-random numbers: the same cases in every run.
+    let seed = 4604;
+    const next = () => { seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648; return seed / 2_147_483_648; };
+    for (let round = 0; round < 150; round += 1) {
+      const count = 1 + Math.floor(next() * 8);
+      const values = Array.from({ length: count }, () => next() * 1.6 - 0.6);
+      const widths = values.map(() => 10 + next() * 60);
+      const first = next() < 0.5 ? 'inside' : 'outside';
+      const mark = { value: next(), width: 10 + next() * 40 };
+      const drawn = (along: number, across: number, marked: boolean) => placeValues(
+        values.map((value, i) => bar(value * along, (i + 0.5) * across / count, { along: widths[i] ?? 0, first }, across / count * 0.6)),
+        marked ? [{ from: mark.value * along + 5, to: mark.value * along + 5 + mark.width, center: 11, thickness: 12 }] : [],
+        { along: [-0.6 * along, along], across: [0, across] },
+      );
+      /** Whether the mark meets the row of a value and what its two places span. */
+      const crossed = (i: number, along: number, across: number) => {
+        const [end, reach, from] = [(values[i] ?? 0) * along, 5 + (widths[i] ?? 0), mark.value * along + 5];
+        return Math.abs((i + 0.5) * across / count - 11) < 12 && from < end + reach && from + mark.width > end - reach;
+      };
+      for (const marked of [false, true]) {
+        let [wide, high] = [drawn(80, 160, marked), drawn(200, 40, marked)];
+        for (let step = 1; step < 40; step += 1) {
+          const [along, across] = [80 + step * 12, 40 + step * 6];
+          const [wider, higher] = [drawn(along, 160, marked), drawn(200, across, marked)];
+          expect(wide.filter((was, i) => was && !wider[i] && !(marked && crossed(i, along, 160))), `round ${round}, wider ${step}, marked ${marked}`).toEqual([]);
+          expect(high.filter((was, i) => was && !higher[i] && !(marked && crossed(i, 200, across))), `round ${round}, higher ${step}, marked ${marked}`).toEqual([]);
+          [wide, high] = [wider, higher];
+        }
+      }
+    }
   });
 });

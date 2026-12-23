@@ -41,6 +41,7 @@ import { AnalysisChartPart, ChartHeading, ChartTrustFooter, ChartLegendLabel, Ch
 import { DeclaredQueryPanelContext, useEmbeddedChrome, useInWorkspacePanel, WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { useHeldDrawing, useSameValue } from './chartDrawing';
 import { useChartFontGeneration } from './chartTextMeasure';
+import { usePanelShown } from './usePanelShown';
 import type { ChartRowGroups } from './chartRowGroups';
 import { HEATMAP_CATEGORY_TOKENS } from './heatmapCategories';
 import { type ChartReferenceOptions } from './referenceMarks';
@@ -257,6 +258,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   const panel = useInWorkspacePanel();
   const declaredPanel = useContext(DeclaredQueryPanelContext);
   const panelVisible = useContext(WorkspacePanelVisibleContext);
+  const panelShown = usePanelShown();
   const preview = usePanelPreview();
   const chrome = p.chrome ?? (panel || preview ? 'standard' : 'full');
   const compactChrome = chrome !== 'full';
@@ -492,8 +494,8 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     size: { viewSize: number[]; contentSize: number[] }) => heatmapTooltipPosition(chart.current, point, size), []);
   const plotShown = expanded && !empty;
   const { builtOption, formatTooltip } = useMemo(() => {
-    // A plot that is not drawn paints no text.
-    if (!plotShown) return { builtOption: {}, formatTooltip: () => '' };
+    // A plot that is not drawn, as in a pane that was never shown, paints no text.
+    if (!plotShown || !panelShown) return { builtOption: {}, formatTooltip: () => '' };
     void themeRevision; void fontGeneration;
     const option: EChartsCoreOption = extended ? extended.option(active, topN ? topNSplit : undefined) : spec.kind === 'heatmap'
       ? buildHeatmapOption({ spec, columnTimes, cells, rows, scale, validThreshold, ramp, plotSize, heatmapGrid, rowFloor, effectiveControlledKey, isOutlinedKey, valueText })
@@ -510,7 +512,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   // The option does not read the height: the engine follows it through its own size (`height` prop), so a height that settles after
   // the first draw does not rebuild the option (#4426).
   // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional triggers, see comment above
-  }, [plotShown, spec, columnTimes, cells, rows, extended, active, activeSet, controlledCell, effectiveControlledKey, isOutlinedKey, plotSize, topNSplit, topN, valueText, shareOf, size, lang, rowFloor, themeRevision, fontGeneration, heatmapGrid, scale, validThreshold, ramp, positionTooltip]);
+  }, [plotShown, panelShown, spec, columnTimes, cells, rows, extended, active, activeSet, controlledCell, effectiveControlledKey, isOutlinedKey, plotSize, topNSplit, topN, valueText, shareOf, size, lang, rowFloor, themeRevision, fontGeneration, heatmapGrid, scale, validThreshold, ramp, positionTooltip]);
   useLayoutEffect(() => { liveTooltip.current = formatTooltip; }, [formatTooltip]);
   const option = useHeldDrawing(builtOption, declaredPanel !== null, `${lang}:${fontGeneration}`);
   /** Reads the layout Top N and the heatmap fit to: the drawn grid rect. A Top N measurement taken at the width already stored is skipped. */

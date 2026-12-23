@@ -17,7 +17,7 @@ vi.mock('../EChartImpl', () => ({ default: FakePlot }));
 
 type PlottedSeries = { id?: string; type?: string; markArea?: unknown; data?: unknown[] };
 let plotProps: EChartProps | null = null;
-const plotOption = () => plotProps!.option as unknown as { dataZoom?: unknown[]; grid: { containLabel?: boolean; top: number; bottom: number; left: number }; series: PlottedSeries[]; yAxis: { axisLabel: { formatter?: (v: string) => string } } };
+const plotOption = () => plotProps!.option as unknown as { dataZoom?: unknown[]; grid: { containLabel?: boolean; top: number; bottom: number; left: number }; series: PlottedSeries[]; yAxis: { data: string[]; axisLabel: { rich?: { active?: { fontWeight?: string | number } }; fitNames: { names?: string[]; bold?: { row: string | null } } } } };
 
 /** Stand-in plot: one button per bar plays a click on that row; one plays a Brush over the first two rows. */
 function FakePlot(props: EChartProps) {
@@ -73,15 +73,16 @@ describe('controlled activeCategory (#690b)', () => {
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'bar-R2' }));
     expect(highlighted()).toEqual([]);
-    expect(plotOption().yAxis.axisLabel.formatter).toBeUndefined();
+    expect(plotOption().yAxis.axisLabel.fitNames.bold?.row ?? null).toBeNull();
+    expect(plotOption().yAxis.axisLabel.rich).toBeUndefined();
   });
 
   it('marks the active row by border and bold label, not colour alone, and names it in the selection summary', async () => {
     mount({ horizontal: { activeCategory: 'R2' } });
     await screen.findByRole('img');
     expect(bars('R2')).toEqual([expect.objectContaining({ itemStyle: expect.objectContaining({ borderWidth: 2 }) }), expect.objectContaining({ itemStyle: expect.objectContaining({ borderWidth: 2 }) })]);
-    expect(plotOption().yAxis.axisLabel.formatter!('R2')).toBe('{active|R2}');
-    expect(plotOption().yAxis.axisLabel.formatter!('R1')).toBe('R1');
+    expect(plotOption().yAxis).toMatchObject({ data: expect.arrayContaining(['R1', 'R2']), axisLabel: { rich: { active: { fontWeight: 'bold' } }, fitNames: { bold: { row: 'R2' } } } });
+    expect(plotOption().yAxis.axisLabel.fitNames.names).toBeUndefined();
     expect(screen.getByRole('region', { name: '선택 요약' }).textContent).toContain('활성 행: R2');
   });
 
@@ -314,13 +315,13 @@ describe('active row that is already set moves the selected point (#690i UX-5)',
 });
 
 describe('category labels without rowPitch (#690i UX-4)', () => {
-  const axisLabel = () => (plotOption().yAxis as unknown as { axisLabel: { interval: unknown } }).axisLabel;
+  const axisLabel = () => (plotOption().yAxis as unknown as { axisLabel: { fitNames: { all?: boolean } } }).axisLabel;
   it('thins labels out automatically; a row pitch keeps every label', async () => {
     const view = mount();
     await screen.findByRole('img');
-    expect(axisLabel().interval).toBe('auto');
+    expect(axisLabel().fitNames.all).toBeUndefined();
     view.update({ horizontal: { rowPitch: 30 } });
-    expect(axisLabel().interval).toBe(0);
+    expect(axisLabel().fitNames.all).toBe(true);
   });
 
   it('reveals the active row again when rowPitch appears while a row is active', async () => {
