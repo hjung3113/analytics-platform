@@ -1,4 +1,5 @@
 import { chartTextLineHeight, measureChartText, type ChartTextFont, type TextWidthOf } from './chartTextMeasure';
+import { withUnit } from './chartUnitText';
 
 /**
  * The one rule for chart text that has less room than it needs (chart contract §16 (15)). A value is whole or absent. In order: name, value
@@ -108,6 +109,16 @@ export function fitName(name: string, width: number, others: OtherNames, font: C
   return namesNothing(head + tail) || ambiguous(name, others, head, tail) ? '' : `${head}${ELLIPSIS}${tail}`;
 }
 
+/** The name in the middle of an axis, and the unit that is said with it; '' = none, or one that stands on the unit line. */
+export type FitTitle = { name: string; unit: string };
+/** Such a name in `width`: whole, else the name loses letters and never the unit, else the unit alone. */
+export function fitTitle({ name, unit }: FitTitle, width: number, font: ChartTextFont): string {
+  const whole = withUnit(name, unit);
+  if (fitsLine(whole, width, font)) return whole;
+  const head = fitName(name, width - (widthOf(whole, font) - widthOf(name, font)), [], font);
+  return head ? withUnit(head, unit) : unit;
+}
+
 /** The first three letters of a name with an ellipsis, or the whole of one that has no more: the least there is of it, whatever else is called so. */
 export function leastName(name: string): string {
   const start = new RegExp(`^(?:\\s*\\S){0,${LEAST_LETTERS}}`, 'u').exec(name)?.[0] ?? '';
@@ -193,6 +204,29 @@ function wrapName(name: string, width: number, font: ChartTextFont): string {
     if (count && widthOf(rest, font) <= width) return `${letters.slice(0, count).join('').trimEnd()}\n${rest}`;
   }
   return '';
+}
+
+/** A text on as many lines as it takes, broken at a space or a mark, else between two letters. None is lost: a letter wider than `width` has a line of its own. */
+export function wrapText(text: string, width: number, font: ChartTextFont): string[] {
+  const lines: string[] = [];
+  let letters = [...text.trim()];
+  while (letters.length && !fitsLine(letters.join(''), width, font)) {
+    const most = Math.max(1, longestFit(1, letters.length - 1, kept => letters.slice(0, kept).join('').trimEnd(), width, font));
+    let count = most;
+    while (count > 0 && !breaksBetween(letters[count - 1] ?? '', letters[count] ?? '')) count -= 1;
+    lines.push(letters.slice(0, count || most).join('').trimEnd());
+    letters = [...letters.slice(count || most).join('').trimStart()];
+  }
+  return letters.length ? [...lines, letters.join('')] : lines;
+}
+
+/** A value as it would stand in its cell, and px the cell keeps free on each side. */
+export type CellValue = Size & { padding: number };
+/** Whether every cell of a grid writes its value: all do, or none, so that a missing one never reads as a cell without data. The widest and the highest decide. */
+export function cellValuesFit(values: Iterable<CellValue>, cell: Size): boolean {
+  let [width, height] = [0, 0];
+  for (const value of values) { width = Math.max(width, value.width + 2 * value.padding); height = Math.max(height, value.height + 2 * value.padding); }
+  return width <= cell.width && height <= cell.height;
 }
 
 /** The place of one name on an axis. `column`: names stand side by side, `width` apart, in a strip of `height`. `row`: one above the other, `height` apart, in a gutter of `width`. */

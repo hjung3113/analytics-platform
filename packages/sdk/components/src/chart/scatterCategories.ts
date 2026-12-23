@@ -6,7 +6,7 @@ import { legendColor, rowKey, writtenOnce, type KindProjection } from './analysi
 import { chartGroupFont } from './chartMarks';
 import { referenceText } from './chartNumbers';
 import { measureChartText } from './chartTextMeasure';
-import { valueWithUnit, withUnit } from './chartUnit';
+import { centredAxisName, valueWithUnit, withUnit } from './chartUnit';
 import { BOUND_DASH, boundItemsText, boundLabelsOf, normalizeBound, type Bound } from './chartBounds';
 import { referenceValues, scatterReferenceMarks } from './referenceMarks';
 import { chartDiagnostic } from './chartRows';
@@ -158,7 +158,7 @@ export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, proje
     const { point, bound, categoryLabel, categoryGroup } = itemAt(accepted, index); const row = base.rowTexts?.(index, as) ?? [...itemAt(base.tableValues, index)];
     if (categories) row[3] = categoryLabel;
     if (groups) row.splice(3, 0, categoryGroup);
-    if (categories?.bounds) row.push(...[bound.lower, bound.upper].map(value => value === undefined ? '' : formatBound(value)));
+    if (categories?.bounds) row.push(...[bound.lower, bound.upper].map(value => value === undefined ? '' : as === 'reading' ? valueWithUnit(formatBound(value), unit) : formatBound(value)));
     if (statuses.length) row.push(statusText(point.status));
     return row;
   };
@@ -211,7 +211,8 @@ export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, proje
     // Per-point detail lives in rows (keyboard table, point selector, selection summary); the visible summary stays an aggregate.
     summary: [summary, ...statuses.map(status => `${statusGlyph(status)} ${status.label}: ${points.filter(point => point.status && statusKey(point.status) === statusKey(status)).length}`)].join(' · '),
     seriesKeys: [...base.seriesKeys, ...statusOutlines.map(() => []), ...(groups ? [[]] : []), ...(separateBoundLines ? [[]] : [])],
-    unitAxes: base.unitAxes,
+    // Categories on the x axis have no unit.
+    unitAxes: () => (base.unitAxes?.() ?? []).slice(0, cells ? 1 : undefined),
     option: (active, fittedSplit, axisNames) => {
       const original = base.option(active, fittedSplit, axisNames);
       const chosen = new Set(active);
@@ -268,7 +269,7 @@ export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, proje
         // Explicit intervals start at the fixed minimum in ECharts 6.1. Half-cell ticks include integer centres.
         min: -HALF_CELL, max: Math.max(0, cells.order.length - 1) + HALF_CELL, interval: HALF_CELL,
         axisTick: { show: false }, splitLine: { show: false },
-        name: spec.xLabel, nameGap: groups ? 64 : 32,
+        ...centredAxisName(spec.xLabel, undefined), ...(groups ? { nameGap: 64 } : {}),
         axisLabel: { ...theme.axisLabel, hideOverlap: true, showMinLabel: false, showMaxLabel: false, formatter: (value: number) => Number.isInteger(value) && cells.order[value] !== undefined ? rowLabel(groups, cells.order[value]) : '' },
       } : original.xAxis as XAXisComponentOption;
       return {

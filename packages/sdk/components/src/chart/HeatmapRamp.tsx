@@ -111,7 +111,7 @@ export function HeatmapRamp({ scale, format = String, pivot, inline }: {
   }, [displayedCuts, pivot, pivotStep, fontGeneration]);
 
   return <div ref={band} role="group" aria-label={accessibleName} title={accessibleName}
-    className={cn('relative min-w-0 pb-4', inline ? 'w-96 max-w-full' : 'w-full')}>
+    className={cn('relative min-w-0 pb-4', inline ? 'flex-1' : 'w-full')}>
     <div aria-hidden className="flex h-2 overflow-hidden rounded">
       {steps.map(({ color, from, to }) =>
         // eslint-disable-next-line shadcn/no-inline-styles -- the ramp uses the exact resolved fill and numeric interval of each step

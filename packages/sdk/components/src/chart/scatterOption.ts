@@ -12,7 +12,7 @@ import { scatterExtras } from './scatterCategories';
 import { QUIET_SCATTER } from './scatterDensity';
 import { kindItemTooltip } from './kindItemTooltip';
 import { referenceBandData, referenceLineOption, referenceValues, scatterReferenceMarks } from './referenceMarks';
-import { valueWithUnit, withUnit } from './chartUnit';
+import { centredAxisName, centredUnitAxis, valueWithUnit, withUnit } from './chartUnit';
 import { valueAxisLabel } from './valueAxis';
 
 const GRID_LEFT = 48;
@@ -89,8 +89,8 @@ export function scatterData(spec: ScatterSpec, lang: Lang, unit: string): KindPr
     csvHeaders: headers, headers, rowTexts, legend,
     get tableValues() { return tableValues(); },
     seriesKeys,
-    unitAxes: () => [{ unit, label: spec.yLabel, room: AXIS_NAME_ROOM }],
-    option: (active, _split, [yName = spec.yLabel] = []) => {
+    unitAxes: () => [{ unit, label: spec.yLabel, room: AXIS_NAME_ROOM }, centredUnitAxis(spec.xLabel, spec.xUnit)],
+    option: (active, _split, [yName = spec.yLabel, xName] = []) => {
       const theme = chartTheme();
       const chosen = new Set(active);
       const bands = referenceBandData(theme, marks);
@@ -100,7 +100,7 @@ export function scatterData(spec: ScatterSpec, lang: Lang, unit: string): KindPr
           return point && [point.label ?? point.id, `${itemAt(groups, p.seriesIndex).label}: ${spec.xLabel} ${xText(point.x)}`, `${spec.yLabel} ${yText(point.y)}`];
         }),
         grid: { top: 32, bottom: 56, left: GRID_LEFT, right: 40, containLabel: true },
-        xAxis: { type: 'value', ...axisRange('x'), name: withUnit(spec.xLabel, spec.xUnit), nameLocation: 'middle', nameGap: 32, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, showMinLabel: false, showMaxLabel: false }, splitLine: theme.splitLine },
+        xAxis: { type: 'value', ...axisRange('x'), ...centredAxisName(spec.xLabel, spec.xUnit, xName), axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, showMinLabel: false, showMaxLabel: false }, splitLine: theme.splitLine },
         yAxis: { type: 'value', ...axisRange('y'), name: yName, axisLine: theme.axisLine, axisLabel: valueAxisLabel({ ...theme.axisLabel, showMinLabel: false, showMaxLabel: false }), splitLine: theme.splitLine },
         ...brushOptions(),
         series: plotted.map((group, i) => ({ type: 'scatter', symbol: itemAt(legend, i).symbol, emphasis: { focus: 'none' },

@@ -7,6 +7,7 @@ import { releaseFocusLater } from '../state/releaseFocusLater';
 import type { AnalysisChartFrameProps, ChartPoint, ChartSeries } from './AnalysisChartFrame';
 import { boundText, type BoundProjection } from './chartBounds';
 import type { SeriesExtremes } from './chartLanes';
+import { valueWithUnit } from './chartUnit';
 import type { ChartRowGroups } from './chartRowGroups';
 import type { ChartStatus } from './chartStatus';
 import { ChartStatusText } from './ChartStatusText';
@@ -102,7 +103,7 @@ export function FrameSummary({
     {bounds && selectedPoint && !previousIds.has(selectedPoint.seriesId) && boundText(bounds, selectedPoint.x, formatBound) && <p className={quietSummary ? 'sr-only' : 'mb-1'}>{m('chartCurrentBounds', { bounds: boundText(bounds, selectedPoint.x, formatBound) })}</p>}
     {selectedSeries && equalIds?.has(selectedSeries.id) && <p className="mb-1 tabular">{selectedSeries.name}: {allEqualText}</p>}
     {selectedSeries && selectedExtremes && <p className="mb-1 tabular">
-      {selectedSeries.name}: {m('chartMin')} {selectedExtremes.min.x} {fmtOf(selectedSeries)(selectedExtremes.min.value)} · {m('chartMax')} {selectedExtremes.max.x} {fmtOf(selectedSeries)(selectedExtremes.max.value)} {unitOf(selectedSeries)}
+      {selectedSeries.name}: {m('chartMin')} {selectedExtremes.min.x} {fmtOf(selectedSeries)(selectedExtremes.min.value)} · {m('chartMax')} {selectedExtremes.max.x} {valueWithUnit(fmtOf(selectedSeries)(selectedExtremes.max.value), unitOf(selectedSeries))}
     </p>}
     {selection && <div data-reveal-x className="flex flex-wrap items-start gap-2 py-0.5">
       {/* Its basis is the longest item's full line: the stats move to a second line first, then the actions, then a line wraps in place (#4522). */}
@@ -111,7 +112,7 @@ export function FrameSummary({
           ? <><span className="whitespace-nowrap">{fmt(selection.from)} –</span> <span className="whitespace-nowrap">{fmt(selection.to)}</span></>
           : `${labelOf(selection.from)} – ${labelOf(selection.to)}`}</span>
         {selectionCounts.length > 0 && <SelectionStats label={t('selectedRange')}>
-          {selectionCounts.map(c => <span key={c.s.id} className={cn(SUMMARY_TEXT, 'text-text-secondary')}>{c.s.name}: n={c.n}{c.avg !== null && c.max !== null && ` · avg ${averageOf(c.s)(c.avg)} · max ${fmtOf(c.s)(c.max)}`} {unitOf(c.s)}</span>)}
+          {selectionCounts.map(c => <span key={c.s.id} className={cn(SUMMARY_TEXT, 'text-text-secondary')}>{c.s.name}: n={c.n}{c.avg !== null && c.max !== null && ` · avg ${averageOf(c.s)(c.avg)} · max ${valueWithUnit(fmtOf(c.s)(c.max), unitOf(c.s))}`}</span>)}
           {selectionCounts.every(c => c.n === 0) && <span className="text-text-secondary">{m('chartNoValuesInRange')}</span>}
         </SelectionStats>}
       </div>

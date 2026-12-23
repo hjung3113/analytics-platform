@@ -1855,7 +1855,7 @@ exports[`heatmap: selected cell, valueFormat, border status, row floor and marks
               calls: [
                 { args: null, result: '~0.00' },
                 { args: [ 120, 60 ], result: '~0.00' },
-                { args: [ 40, 24 ], result: '~0.00' },
+                { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -3302,6 +3302,7 @@ exports[`histogram 1`] = `
   xAxis: {
     axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true },
     axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    fitTitle: { name: 'Synthetic unit with a very long name that no narrow panel can print whole', unit: 's' },
     max: 7.5,
     min: -2,
     name: 'Synthetic unit with a very long name that no narrow panel can print whole (s)',
@@ -3462,6 +3463,7 @@ exports[`histogram: selection, continuity, shared maximum and marks 1`] = `
     animation: false,
     axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true },
     axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    fitTitle: { name: 'Synthetic unit with a very long name that no narrow panel can print whole', unit: 's' },
     max: 7.5,
     min: -3.2,
     name: 'Synthetic unit with a very long name that no narrow panel can print whole (s)',
@@ -3561,6 +3563,7 @@ exports[`scatter 1`] = `
   xAxis: {
     axisLabel: { color: 'rgb(55,65,81)', showMaxLabel: false, showMinLabel: false },
     axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    fitTitle: { name: 'Width', unit: 'mm' },
     max: {
       calls: [
         { args: [ { max: 9.37, min: 2 } ], result: 9.738499999999998 },
@@ -3693,6 +3696,7 @@ exports[`scatter: selection, valueFormat, quiet and marks 1`] = `
   xAxis: {
     axisLabel: { color: 'rgb(55,65,81)', showMaxLabel: false, showMinLabel: false },
     axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    fitTitle: { name: 'Width', unit: 'mm' },
     max: {
       calls: [
         { args: [ { max: 9.37, min: 2 } ], result: 9.738499999999998 },
@@ -3785,11 +3789,6 @@ exports[`top N 1`] = `
     axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true },
     axisLine: { show: false },
     min: 0,
-    name: 'min',
-    nameGap: 8,
-    nameLocation: 'start',
-    nameMoveOverlap: false,
-    nameTextStyle: { align: 'right', padding: [ 8, 0, 0, 0 ], verticalAlign: 'top' },
     splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
     splitNumber: 4,
     type: 'value'
@@ -3857,7 +3856,7 @@ exports[`top N: selection, other and marks 1`] = `
     axisLine: { show: false },
     min: 0,
     name: 'min',
-    nameGap: 8,
+    nameGap: 13,
     nameLocation: 'start',
     nameMoveOverlap: false,
     nameTextStyle: { align: 'right', padding: [ 8, 0, 0, 0 ], verticalAlign: 'top' },

@@ -10,7 +10,7 @@ import type { ChartReferenceMark } from '../referenceMarks';
 import { topNData } from '../topNBar';
 import type { ChartSeries } from '../AnalysisChartFrame';
 import { itemAt } from '../../itemAt';
-import { draw, engineFor, measured, overlaps, read, rooted, installTestMeasure, within, type Box, type DrawnText, type Drawing } from './drawnText';
+import { draw, engineFor, measured, overlaps, read, rooted, installTestMeasure, widthOf, within, type Box, type DrawnText, type Drawing } from './drawnText';
 
 installTestMeasure();
 beforeEach(() => { measured.length = 0; });
@@ -208,15 +208,16 @@ describe('the selected value of a plain bar', () => {
 
 describe('a panel that grows', () => {
   /** Reads the values drawn at each step of a growing size, and expects none to be lost. */
-  function sweep(option: () => EChartsCoreOption, sizes: (readonly [number, number])[], drawnOf: (drawing: Drawing) => string[]) {
+  function sweep(option: () => EChartsCoreOption, sizes: (readonly [number, number])[], drawnOf: (drawing: Drawing) => string[], mayLose: (text: string, drawing: Drawing) => boolean = () => false) {
     const chart = engineFor(...itemAt(sizes, 0));
     try {
       chart.setOption(rooted(option()));
       let before: string[] = [];
       for (const [width, height] of sizes) {
         chart.resize({ width, height });
-        const now = drawnOf(read(chart));
-        expect(before.filter(text => !now.includes(text)), `lost at ${width}x${height}`).toEqual([]);
+        const drawing = read(chart);
+        const now = drawnOf(drawing);
+        expect(before.filter(text => !now.includes(text) && !mayLose(text, drawing)), `lost at ${width}x${height}`).toEqual([]);
         before = now;
       }
       return before;
@@ -226,10 +227,17 @@ describe('a panel that grows', () => {
   const heights = Array.from({ length: 60 }, (_, i) => 90 + i * 5);
   const marks: ChartReferenceMark[] = [{ type: 'line', axis: 'x', value: 40, label: 'Limit' }, { type: 'line', axis: 'x', value: 88, label: 'Target' }];
   const texts = (drawing: Drawing) => valuesOf(drawing).map(({ text }) => text);
-  it.each([['plain', []], ['with limits', marks]] as const)('keeps each value of Top N that was written: %s', (_, referenceMarks) => {
-    // The menu writes the unit in its own format, so each value is as wide as it was with the unit of the chart (#4605).
-    const option = () => topN(names(10), VALUES, { referenceMarks: [...referenceMarks], valueFormat: value => `${value.toFixed(1)} %` });
-    for (const height of [170, 200, 320]) expect(sweep(option, widths.map(width => [width, height]), texts).length).toBeGreaterThan(0);
+  // The bare number a chart writes by itself, and a menu's format that is as wide as a value with its unit (#4605).
+  const withPercent = (value: number) => `${value.toFixed(1)} %`;
+  it.each([['plain', [], undefined], ['with limits', marks, undefined], ['plain, in the format of a menu', [], withPercent], ['with limits, in the format of a menu', marks, withPercent]] as const)('keeps each value of Top N that was written: %s', (_, referenceMarks, valueFormat) => {
+    const option = () => topN(names(10), VALUES, { referenceMarks: [...referenceMarks], valueFormat });
+    // The one loss §16 (15) names: in the wider panel a limit runs through the place past the bar, and the bar is too short to hold the value.
+    const crossed = (text: string, { plot, bars }: Drawing) => {
+      const bar = itemAt(bars, VALUES.indexOf(Number.parseFloat(text)));
+      const [from, width, scale] = [right(bar) + 5, widthOf(text), itemAt(bars, 0).width / itemAt(VALUES, 0)];
+      return bar.width < width + 10 && referenceMarks.some(mark => { const line = mark.type === 'line' ? plot.x + scale * Number(mark.value) : -Infinity; return line > from - 1 && line < from + width + 1; });
+    };
+    for (const height of [170, 200, 320]) expect(sweep(option, widths.map(width => [width, height]), texts, crossed).length).toBeGreaterThan(0);
     for (const width of [260, 340, 550]) expect(sweep(option, heights.map(height => [width, height]), texts).length).toBeGreaterThan(0);
   });
   it.each([true, false])('keeps each selected value that was written, horizontal=%s', horizontal => {

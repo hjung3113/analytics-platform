@@ -17,7 +17,7 @@ it('offers a keyboard table and CSV with status but no selection, brush or drill
   const user = userEvent.setup();
   screen.getByRole('button', { name: '표로 보기' }).focus();
   await user.keyboard('{Enter}');
-  expect(screen.getByRole('table')).toHaveTextContent('672100%■ Exceeded · Above bound');
+  expect(screen.getByRole('table')).toHaveTextContent('672100■ Exceeded · Above bound');
   expect(screen.queryByRole('checkbox')).toBeNull();
   expect(screen.queryByRole('button', { name: '구간 선택' })).toBeNull();
   expect(screen.queryByRole('button', { name: '상세' })).toBeNull();

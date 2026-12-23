@@ -96,7 +96,7 @@ describe('Panel chart chrome', () => {
     }
     expect(screen.getByRole('heading', { name: 'Kind' })).toHaveClass('sr-only');
     const region = screen.getByRole('region', { name: 'Kind' });
-    expect(document.getElementById(region.getAttribute('aria-describedby')!)).toHaveClass('sr-only');
+    expect(document.getElementById(region.getAttribute('aria-describedby')!.split(' ')[0]!)).toHaveClass('sr-only');
     expect(screen.getByRole('group', { name: '범례' })).toBeVisible();
     // Every kind keeps Show as table and Export on the icon toolbar, like Top N and the Frame (#2736).
     expect(within(toolbar).getByRole('button', { name: '내보내기' })).toBeVisible();

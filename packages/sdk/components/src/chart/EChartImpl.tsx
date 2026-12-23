@@ -788,20 +788,21 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       if (latest.current.visible) refreshReducedPaint(instance);
       else motionRefresh.current = true;
     });
-    const getDataURL = instance.getDataURL;
-    if (getDataURL) instance.getDataURL = function (opts) {
-      if (catchingUp || (latest.current.visible && !fittingDock.current && !pendingSize.current && !pendingOption.current && !hasPendingOption(instance))) {
-        return getDataURL.call(this, opts);
-      }
+    /** Draws what is still waiting before a picture is taken of the chart. */
+    const caughtUp = <T,>(take: () => T): T => {
+      if (catchingUp || (latest.current.visible && !fittingDock.current && !pendingSize.current && !pendingOption.current && !hasPendingOption(instance))) return take();
       catchingUp = true;
       try {
         // Inside its own pass the engine refuses an option, so a draw would only lose the queued one. The copy takes the scene as it is.
         if (!inEnginePass(instance)) latest.current.draw({ capture: true });
-        return getDataURL.call(this, opts);
+        return take();
       } finally {
         catchingUp = false;
       }
     };
+    const { getDataURL, renderToCanvas } = instance;
+    if (getDataURL) instance.getDataURL = function (opts) { return caughtUp(() => getDataURL.call(this, opts)); };
+    if (renderToCanvas) instance.renderToCanvas = function (opts) { return caughtUp(() => renderToCanvas.call(this, opts)); };
     latest.current.onInit?.(instance);
     return () => {
       unsubscribe();

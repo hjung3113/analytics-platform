@@ -13,7 +13,7 @@ import type { FitNames, FitValue } from './chartTextLayout';
 import { insideLabelStyle, OUTSIDE_VALUE_TEXT, segmentLabelStyle } from './chartValueLabels';
 import { referenceMarkOptions, referenceValues } from './referenceMarks';
 import { axisEnds } from './valueAxis';
-import { rankedUnitAxis, rowValueAxisName, valueWithUnit, withUnit } from './chartUnit';
+import { bareUnit, rankedUnitAxis, rowValueAxisName, valueWithUnit, withUnit } from './chartUnit';
 import { ticksForSplit, type FittedSplit } from './valueAxisTicks';
 
 /** Top N grid margins, outside the `containLabel` axis labels. */
@@ -54,10 +54,10 @@ export function topNData(spec: TopNBarSpec, lang: Lang | boolean, unit: string):
   const tableValues = writtenOnce(() => rows.map(row => [row.groupLabel ?? row.label, valueLabel(row)]));
   const xReferences = referenceValues(spec.referenceMarks, 'x', { bandExtent: 'required' });
   const headers = [formatText(COMPONENTS_MESSAGES.chartHeaderName, resolved), withUnit(formatText(COMPONENTS_MESSAGES.chartHeaderValue, resolved), unit)];
-  const unitAxis = writtenOnce(() => rankedUnitAxis({ unit, left: GRID.left, names: rows.map(row => row.label), negative: xReferences.some(value => value < 0) }));
+  const unitAxis = writtenOnce(() => rankedUnitAxis({ unit, left: GRID.left, names: rows.map(row => row.label), min: Math.min(0, ...xReferences) }));
   return {
     rows, total: rows.reduce((n, row) => n + row.value, 0), empty: !rows.length,
-    summary: [formatText(COMPONENTS_MESSAGES.chartTopNSummary, resolved, { count: rows.length }), unit].filter(Boolean).join(' · '),
+    summary: [formatText(COMPONENTS_MESSAGES.chartTopNSummary, resolved, { count: rows.length }), bareUnit(unit)].filter(Boolean).join(' · '),
     headers,
     numericColumns: [1],
     get tableValues() { return tableValues(); },

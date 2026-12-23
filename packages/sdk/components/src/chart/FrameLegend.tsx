@@ -64,7 +64,7 @@ export function FrameLegend({
         // eslint-disable-next-line shadcn/no-inline-styles -- swatch color is the series token resolved at runtime
         ? <span aria-hidden className={cn('inline-block size-3 border-2', standard && 'shrink-0')} style={{ backgroundColor: token(s.color), borderColor: stroke, borderRadius: CHART_MARKS.legendSwatchRadius }} />
         : <svg aria-hidden width="32" height="14" className={standard ? 'shrink-0' : undefined}><line x1="0" y1="7" x2="32" y2="7" stroke={stroke} strokeWidth="2" strokeDasharray={svgDasharray(linePattern(s, previous))} /></svg>}
-      {standard ? <ChartLegendLabel name={s.name}>{legendText}</ChartLegendLabel> : legendText}
+      {standard ? <ChartLegendLabel name={legendText} /> : legendText}
     </Item>;
   }
 
