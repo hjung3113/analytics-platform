@@ -161,6 +161,9 @@ it.each([
   await launch(id);
   const box = await card(id).findByRole('checkbox', { name: /^선택 SYN · B/ });
   await waitFor(() => expect(box).toBeChecked());
+  // A screen reader meets the unit header and, in the row of the checked point, that point and its value.
+  expect(within(box.closest('table')!).getByRole('columnheader', { name: '값 (s)' })).toBeInTheDocument();
+  for (const name of ['B', values.B]) expect(within(box.closest('tr')!).getByRole('cell', { name })).toBeInTheDocument();
   // The header of the value column says the unit once, no other header does, and the cells under it are bare (#4605).
   const [head = [], ...rows] = [...box.closest('table')!.rows].map(row => [...row.cells].map(cell => cell.textContent));
   const [x, y, value] = ['x', 'y', '값 (s)'].map(name => head.indexOf(name));

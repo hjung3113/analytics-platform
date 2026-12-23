@@ -65,8 +65,13 @@ type Series = { id?: string; name?: string; type?: string; stack?: string; data?
 /** One drawing of the engine, with the texts of the legend and of the unit line beside it. */
 type Drawing = { xAxis?: Axis; yAxis?: Axis; tooltip?: unknown; series?: Series[]; legend?: string[]; unitLine?: string };
 const numberOf = (item: unknown): unknown => item !== null && typeof item === 'object' && 'value' in item ? item.value : item;
+/** A name belongs to an axis of numbers. On any other axis, such as one of dates, it is read with the kind of that axis. */
+const nameOn = ({ type, name }: Axis = {}) => name && (type === 'value' ? name : `${name} [${type} axis]`);
 /** The unit stands in one of these places, so none is read as another: a unit in the wrong place, said twice or not at all is another text here. */
-const saidBy = ({ xAxis, yAxis, unitLine }: Drawing): Said => ({ ...(xAxis?.name && { x: xAxis.name }), ...(yAxis?.name && { y: yAxis.name }), ...(unitLine && { line: unitLine }) });
+const saidBy = ({ xAxis, yAxis, unitLine }: Drawing): Said => {
+  const [x, y] = [nameOn(xAxis), nameOn(yAxis)];
+  return { ...(x && { x }), ...(y && { y }), ...(unitLine && { line: unitLine }) };
+};
 /**
  * Every value of a chart, the kind of its series, its reference lines and what it says beside them, without the helper series the chart adds
  * for labels. A series has the name its legend shows. One that no legend names has its own name in brackets.
