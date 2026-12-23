@@ -653,6 +653,89 @@ it.each([
   expect(screen.getByRole('button', { name: '페이지 머리 펼치기' })).toBeVisible();
 });
 
+const pressEscape = (user: UserEvent) => user.keyboard('{Escape}');
+const pressOutside = (user: UserEvent) => user.click(screen.getByRole('button', { name: '화면 밖 버튼' }));
+const pressRowButton = (user: UserEvent) => user.click(lineTrigger());
+const pressCollapse = (user: UserEvent) => user.click(screen.getByRole('button', { name: '페이지 머리 접기' }));
+type UpdatePage = ReturnType<typeof renderHeadPage>;
+
+it.each([
+  { by: 'Escape', close: pressEscape },
+  { by: 'an outside click', close: pressOutside },
+  { by: 'the «페이지 조건» button', close: pressRowButton },
+])('folds a page head that was pinned and unpinned into a popover and closed with $by (#4615)', async ({ close }) => {
+  const user = userEvent.setup();
+  const update = renderHeadPage();
+  await user.click(screen.getByRole('button', { name: '페이지 머리 펼치기' }));
+  update(false, { folded: true });
+  await user.click(screen.getByRole('button', { name: '편집기 고정' }));
+  await user.click(screen.getByRole('button', { name: '편집기 고정 해제' }));
+  expect(await screen.findByRole('dialog', { name: pageEditorName })).toBeVisible();
+
+  await close(user);
+  expect(lineTrigger()).toHaveAttribute('aria-expanded', 'false');
+  expect(localStorage.getItem(headKey)).toBe('true');
+  update(false);
+  expect(screen.getByRole('button', { name: '페이지 머리 펼치기' })).toBeVisible();
+});
+
+/** Each ends on the folded row with the editor open, without the person having opened the head. */
+const openPinnedOnLine = async (user: UserEvent, update: UpdatePage) => {
+  update(true, { folded: true });
+  await user.click(lineTrigger());
+  await user.click(screen.getByRole('button', { name: '편집기 고정' }));
+  update(false, { folded: true });
+  screen.getByRole('textbox', { name: '메모' }).focus();
+};
+const openPopoverOnLine = async (user: UserEvent, update: UpdatePage) => {
+  update(true, { folded: true });
+  await user.click(lineTrigger());
+  update(false, { folded: true });
+};
+const openPopoverOnRow = async (user: UserEvent, update: UpdatePage) => {
+  update(false, { folded: true });
+  await user.click(lineTrigger());
+};
+const openRetainedFromRow = async (user: UserEvent, update: UpdatePage) => {
+  await openPopoverOnRow(user, update);
+  await user.type(screen.getByRole('textbox', { name: '메모' }), 'x');
+  update(true, { folded: true });
+  update(false, { folded: true });
+};
+/** The head's mark ends with its own editor: the next editor comes from the line. */
+const openPinnedOnLineAfterClosingHead = async (user: UserEvent, update: UpdatePage) => {
+  await user.click(screen.getByRole('button', { name: '페이지 머리 접기' }));
+  await user.click(screen.getByRole('button', { name: '페이지 머리 펼치기' }));
+  update(true, { folded: true });
+  await user.click(screen.getByRole('button', { name: '닫기' }));
+  await openPinnedOnLine(user, update);
+};
+it.each([
+  { origin: 'the line, pinned', open: openPinnedOnLine, by: 'Escape', close: pressEscape },
+  { origin: 'the line, pinned', open: openPinnedOnLine, by: 'the «페이지 조건» button', close: pressRowButton },
+  { origin: 'the line, pinned', open: openPinnedOnLine, by: '«페이지 머리 접기»', close: pressCollapse },
+  { origin: 'the line, pinned after the head was closed there', open: openPinnedOnLineAfterClosingHead, by: 'Escape', close: pressEscape },
+  { origin: 'the line, as a popover', open: openPopoverOnLine, by: 'Escape', close: pressEscape },
+  { origin: 'the folded row, as a popover', open: openPopoverOnRow, by: 'Escape', close: pressEscape },
+  { origin: 'the folded row, as a popover', open: openPopoverOnRow, by: 'an outside click', close: pressOutside },
+  { origin: 'the folded row, as a popover', open: openPopoverOnRow, by: 'the «페이지 조건» button', close: pressRowButton },
+  { origin: 'the folded row, retained', open: openRetainedFromRow, by: 'Escape', close: pressEscape },
+  { origin: 'the folded row, retained', open: openRetainedFromRow, by: 'the «페이지 조건» button', close: pressRowButton },
+  { origin: 'the folded row, retained', open: openRetainedFromRow, by: '«페이지 머리 접기»', close: pressCollapse },
+])('leaves the stored open choice alone when an editor from $origin closes with $by on the folded row (#4615)', async ({ open, close }) => {
+  localStorage.setItem(headKey, 'false');
+  const user = userEvent.setup();
+  const update = renderHeadPage();
+  await open(user, update);
+  expect(lineTrigger()).toHaveAttribute('aria-expanded', 'true');
+
+  await close(user);
+  expect(lineTrigger()).toHaveAttribute('aria-expanded', 'false');
+  expect(localStorage.getItem(headKey)).toBe('false');
+  update(false);
+  expect(screen.getByRole('button', { name: '페이지 머리 접기' })).toBeVisible();
+});
+
 it('moves focus from the pin of a pinned page head to the pin of the conditions line (#4615)', async () => {
   const user = userEvent.setup();
   const update = renderHeadPage();
