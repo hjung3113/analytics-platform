@@ -13,6 +13,7 @@ import { ItemActivity, useItemComments, type ItemActivityAttachments, type ItemA
 import { ItemProperties, type PropertiesWrite } from './ItemProperties';
 import { SubjectChips } from './ItemSubjects';
 import { isRevisionParam, itemNoLabel, revisionOf } from './itemModel';
+import { isLostRead } from '../lostRead';
 
 /** `assess` is the former assessment drawer's linkable value (#3808): it opens the 검증 상태 control and leaves the address. */
 const DRAWERS = ['revise', 'assess', 'derive'] as const;
@@ -95,7 +96,7 @@ function WriteDrawerOwner({
   const latestQuery = useMenuQuery(itemDetailEndpoint, { itemId } satisfies ItemDetailParams, kind === 'revise' && !!detail && !shownLatest);
   const latestAnswer = latestQuery.response;
   const fresh = latestAnswer?.outcome === 'ok' ? latestAnswer.data : null;
-  const canRetainLatest = !latestAnswer || latestAnswer.outcome === 'error' || latestAnswer.outcome === 'timeout';
+  const canRetainLatest = !latestAnswer || (FAILED_READS.includes(latestAnswer.outcome) && !isLostRead(latestAnswer));
   // A failed re-read after a conflict keeps the form (and its draft) on the last good latest instead of unmounting it.
   // One source per render (the shown detail when it is the latest, else the re-read), so the two can never alternate in an update loop.
   const source = detail ? shownLatest ?? fresh : null;
@@ -238,10 +239,10 @@ function ItemDetailScreen({ params }: PageProps) {
   // The last good detail of this exact read target (#2109): after a failed re-read it stays on screen, marked as failed, so the typed
   // rationale of an open state control survives; the revise drawer takes it only after its own reload.
   const [lastGood, setLastGood] = useState<{ revisionNo: number | null; response: ApiResponse<ItemDetailData | null>; detail: ItemDetailData } | null>(null);
-  const refused = query.response?.outcome === 'forbidden' || query.response?.outcome === 'too_large';
+  const refused = isLostRead(query.response);
   if (live && query.response && !previous && !keys.invalid && (lastGood?.detail !== live || lastGood.revisionNo !== revisionNo)) setLastGood({ revisionNo, response: query.response, detail: live });
   else if (refused && lastGood) setLastGood(null);
-  const failedAnswer = query.response !== null && FAILED_READS.includes(query.response.outcome) ? query.response : null;
+  const failedAnswer = query.response !== null && !refused && FAILED_READS.includes(query.response.outcome) ? query.response : null;
   const kept = !live && (query.response === null || failedAnswer) && lastGood?.revisionNo === revisionNo && lastGood.detail.item.id === itemId ? lastGood : null;
   const keptShown = failedAnswer ? kept : null;
   const view = keptShown ? { ...query, status: 'done' as const, response: keptShown.response } : query;
