@@ -40,17 +40,22 @@ describe('another person signs in before the action runs', () => {
     await waitFor(() => { expect(names()).not.toEqual(['메뉴 a', '*메뉴 b']); });
   });
 
-  it('«실행 취소» of a closed tab', async () => {
+  it.each(['a', 'b'])('«실행 취소» of the closed tab %s', async id => {
     const view = await start('/mars/a?v=1');
     await open('b');
-    await click(card('메뉴 b').parentElement!.querySelector<HTMLElement>('[data-tab-close]')!);
+    await click(card(`메뉴 ${id}`).parentElement!.querySelector<HTMLElement>('[data-tab-close]')!);
     const undo = screen.getByRole('button', { name: '실행 취소' });
     const props = Object.entries(undo).find(([key]) => key.startsWith('__reactProps'))![1] as { onClick: (event: object) => void };
+    const left = `메뉴 ${id === 'a' ? 'b' : 'a'}`;
     view.rerender(app(otherPerson));
     await settle();
     // Its toast goes with the session; the action it held is still the first person’s.
     await act(async () => { props.onClick({ currentTarget: undo, preventDefault() {}, stopPropagation() {} }); });
     await settle();
-    expect([title(), cards()]).toEqual(['메뉴 a', []]);
+    expect([title(), cards()]).toEqual([left, []]);
+    // Their list is as they left it.
+    view.rerender(app());
+    await settle();
+    expect([title(), cards(), screen.queryByRole('button', { name: /^최근 닫은 탭/ }) !== null]).toEqual([left, [], true]);
   });
 });

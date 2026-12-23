@@ -141,6 +141,16 @@ describe('the tab strip (#4523)', () => {
     expect([names(), title()]).toEqual([['메뉴 a', '*메뉴 b', '메뉴 c'], '메뉴 b']);
   });
 
+  it('closes two tabs before it is drawn again, and brings neither back', async () => {
+    await start('/mars/a?v=1');
+    await open('b');
+    await open('c');
+    const closers = cards().slice(0, 2).map(tab => tab.parentElement!.querySelector<HTMLElement>('[data-tab-close]')!);
+    act(() => { for (const closer of closers) closer.click(); });
+    await settle();
+    expect([strip(), title(), stored().length]).toEqual([null, '메뉴 c', 1]);
+  });
+
   it.each([['머무르기', ['메뉴 a', '*메뉴 b'], '메뉴 b'], ['변경 버리고 이동', [], '메뉴 a']])('asks before unsaved input goes with a closed tab: %s', async (answer, left, shown) => {
     await start('/mars/a?v=1');
     await open('b');
