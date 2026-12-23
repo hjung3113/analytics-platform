@@ -313,10 +313,15 @@ describe('every text clears every other text on its canvas', () => {
     expect(owners.filter(({ role }) => role === 'K')).toHaveLength(2);
     expect(covered(owners)).toBe(0);
   });
-  it('moves a status only to a clear place, and leaves it where the engine drew it when there is none', () => {
-    const stays: number[] = [];
+  // One case for each stack: 46 widths, each drawn twice, in one case for all three came close to the time limit of a test on CI (#4658).
+  it.each([
+    ['two short pieces', tiny([1, 1])],
+    ['two short pieces and their total', tiny([1, 1], { ...totals })],
     // The status of the longer piece leans over the edge by a few px only: when it stays there, the other one has to keep off it.
-    for (let width = 70; width <= 340; width += 6) for (const option of [tiny([1, 1]), tiny([1, 1], { ...totals }), tiny([1, 45])]) {
+    ['a short and a long piece', tiny([1, 45])],
+  ] as const)('moves a status only to a clear place, and leaves it where the engine drew it when there is none: %s', (_, option) => {
+    const stays: number[] = [];
+    for (let width = 70; width <= 340; width += 6) {
       const [drawn, moved] = [ownersOf(unplaced(option(width)), [width, 170]), ownersOf(option(width), [width, 170])];
       const [from, to] = [drawn, moved].map(owners => owners.filter(({ role }) => role === 'K')) as [Owner[], Owner[]];
       expect(to).toHaveLength(from.length);
