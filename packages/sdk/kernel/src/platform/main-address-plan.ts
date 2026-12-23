@@ -25,6 +25,8 @@ export type MainCommitOptions = Omit<CommitOptions, 'kind'> & {
   /** The tab and side screens asked for; absent keeps the current entry's (ADR-0190). */
   tab?: TabStamp;
   side?: readonly PaneScreen[];
+  /** `side` opens a screen or replaces the one there; an edit made in it does not. */
+  opens?: boolean;
   /** Undo written as a new step: the selection that is shown again, if there was one. */
   undo?: { earlier?: SelectionStep };
   /** Originating writer generation check, re-evaluated at final acceptance (including after guard callbacks). */

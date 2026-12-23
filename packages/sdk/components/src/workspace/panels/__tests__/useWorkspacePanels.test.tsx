@@ -33,13 +33,14 @@ const permission = menuPermission('analytics:view');
 const endpoint = defineEndpoint<Record<string, never>, string>({
   id: 'demo.main', menuId: 'demo', permission, requiresScope: true, paramKeys: {}, kinds: [], mergeTimeDomain: false, context: { time: 'apply' },
 });
-const pageKeys = ['local', 'ovr', 'pins'];
+const pageKeys = ['local', 'ovr', 'pins', 'day'];
 const menu = testMenu({
   id: 'demo', path: '/demo', group: groupId('demo'), permission, requiresScope: true,
   context: contextCapabilities(endpoint.context), query: { mode: 'apply', autoApplyDefault: true },
-  features: { ...NO_FEATURES, savedView: true }, pageKeys, repeatedPageKeys: ['pins'],
+  features: { ...NO_FEATURES, savedView: true }, pageKeys, repeatedPageKeys: ['pins'], contextResetKeys: ['day'],
   savedViewSupport: { menuId: 'demo', menuSchemaVersion: 1, contextKeys: ['time'], pageKeys },
-  panels: [{ id: 'pub', title: { ko: '발행', en: 'Publisher' }, grain: 'item', endpoints: [endpoint], displayInputs: {}, outputs: [], queryInputs: { context: ['scopeId', 'time'], page: [] } }],
+  panels: [{ id: 'pub', title: { ko: '발행', en: 'Publisher' }, grain: 'item', endpoints: [endpoint], displayInputs: {}, outputs: [{ key: 'day', action: 'select', selection: { dimension: 'date', shape: 'range', label: { ko: '날짜', en: 'Date' } } }], queryInputs: { context: ['scopeId', 'time'], page: [] } },
+    { id: 'table', title: { ko: '표', en: 'Table' }, grain: 'item', endpoints: [endpoint], queryInputs: { context: ['scopeId', 'time'], page: [] }, displayInputs: { page: [{ key: 'day', selection: 'highlight' }] }, outputs: [] }],
 });
 const registry = createRegistry({
   permissions: [permission], spaces: [testSpace({ homeMenuId: 'demo' })],
@@ -47,7 +48,7 @@ const registry = createRegistry({
   menus: [menu],
 });
 
-interface Props { rules?: PanelSlotRules; status?: PanelStatus; hold?: Record<string, AnalysisSelection | null>; dirty?: boolean; depth?: number; away?: readonly string[]; workspace?: boolean; onClosed?: (panel: OpenPanel, cleared: readonly string[]) => void }
+interface Props { rules?: PanelSlotRules; status?: PanelStatus; hold?: Record<string, AnalysisSelection | null>; dirty?: boolean; depth?: number; away?: readonly string[]; saveBlocked?: { ko: string; en: string } | undefined; workspace?: boolean; onClosed?: (panel: OpenPanel, cleared: readonly string[]) => void }
 let host: HTMLDivElement;
 let root: Root;
 let panels: WorkspacePanels<PanelStatus>;
@@ -57,14 +58,14 @@ let toasts: ReturnType<typeof useToastsForTest>;
 let leave: ReturnType<typeof useLeaveRequest>;
 let focusReturn: ReturnType<typeof vi.fn<() => void>>;
 
-function Harness({ rules = LINKED, status = 'ready', hold = { time: RANGE }, dirty = false, depth, away, onClosed, workspace = true }: Props) {
+function Harness({ rules = LINKED, status = 'ready', hold = { time: RANGE }, dirty = false, depth, away, saveBlocked, onClosed, workspace = true }: Props) {
   platform = usePlatform();
   views = useSavedViews();
   leave = useLeaveRequest();
   toasts = useToastsForTest();
   useUnsavedGuard(dirty, { leaves: 'address' });
   panels = useWorkspacePanels(rules, {
-    hold, depth, focusReturn, away, onClosed, titles: { orig: { ko: '원본', en: 'Original' } },
+    hold, depth, focusReturn, away, saveBlocked, onClosed, titles: { orig: { ko: '원본', en: 'Original' } },
     useFacts: () => ({ facts: status, status: { orig: status } }),
   });
   // Stands for a mounted `PanelWorkspace`, which takes every request it is given.
@@ -398,6 +399,43 @@ describe('saved views', () => {
     expect(panels.notice?.ko).toBe(UNREADABLE);
   });
 
+  it('a refused settings edit counts where the address alone opened the panels, with and without a view, until it is gone (#4638)', async () => {
+    const render = await mount('', {}, createFakeSavedViewStore([viewOf(null, { page: [['local', 'a']] })]));
+    expect(panels.graph).toBeNull();
+    const block = (reason?: { ko: string; en: string }) => render({ saveBlocked: reason });
+    await block({ ko: '고르세요', en: 'Choose' });
+    expect(views.unsavedPanels).toBe('costly');
+    await open('view');
+    await block();
+    expect([panels.graph, views.unsavedPanels, views.state.modified]).toEqual([null, null, false]);
+    await block({ ko: '고르세요', en: 'Choose' });
+    expect([views.unsavedPanels, views.state.modified, views.saveBlocked.length]).toEqual(['costly', true, 1]);
+    await block();
+    expect([views.unsavedPanels, views.state.modified]).toEqual([null, false]);
+  });
+
+  it('a held copy is unsaved until the view is saved over, saved as another or opened again (#4638)', async () => {
+    await mount('', {}, createFakeSavedViewStore([viewOf(null, { page: [['local', 'a']] })]));
+    await open('view');
+    const hold = () => act(async () => { addHeld(); });
+    await hold();
+    expect(views.unsavedPanels).toBe('easy');
+    await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
+    expect(views.unsavedPanels).toBeNull();
+    // The save keeps the view's id, so nothing but the mark tells the panel is stored once the selection goes.
+    await act(async () => views.clearSelection());
+    expect([slots(), views.unsavedPanels]).toEqual([['trend', 'orig', 'copy*'], null]);
+  });
+
+  it('a connection chosen as the panel already declares it is no change; another one is, until it is back (#4638)', async () => {
+    const follow = (use?: 'filter' | 'highlight'): PanelInstance => ({ ...plain('table'), inputs: [{ key: 'day', from: 'held-source.day', mode: 'follow', ...(use && { use }) }] });
+    const source: PanelInstance = { ...plain('held-source', 'bars'), outputs: [{ key: 'day', dimension: 'date', shape: 'range' }] };
+    await mount('', { rules: PINNED, hold: { day: DAYS } }, createFakeSavedViewStore([viewOf({ version: 1, instances: [follow(), source] })]));
+    await open('view');
+    const choose = async (use: 'filter' | 'highlight') => { await act(async () => { panels.edit(follow(use), { connections: true }); }); return views.unsavedPanels; };
+    expect([await choose('filter'), await choose('highlight')]).toEqual(['costly', null]);
+  });
+
   it('keeps the unreadable notice through an edit and a refused save, until the replacement is saved', async () => {
     const store = createFakeSavedViewStore([brokenView()]);
     await mount('', {}, store);
@@ -505,8 +543,11 @@ describe('saved views', () => {
     await act(async () => panels.add('table', { day: DAYS }));
     const full = panels.open.length;
     expect(views.saveBlocked).toEqual([]);
+    const { unsavedPanels } = views;
     // The table follows the bars now that they are open, so a save has to list them too.
     await act(async () => platform.setPage({ pins: ['bars'] }));
+    // The limit blocks the save, but nobody made anything: it is no refused edit (#4638).
+    expect([unsavedPanels, views.unsavedPanels]).toEqual(['easy', 'easy']);
     expect(panels.open).toHaveLength(full + 1);
     expect(views.saveBlocked).toEqual([{ ko: '저장 한도 24개. 패널 ⋯에서 삭제하세요.', en: 'Limit: 24 saved panels. Choose Delete from a panel’s ⋯ menu.' }]);
     await act(async () => { expect(await views.saveAs({ name: 'over', kind: 'menu-view' })).toMatchObject({ ok: false, code: 'blocked' }); });

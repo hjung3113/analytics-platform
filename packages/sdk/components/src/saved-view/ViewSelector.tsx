@@ -29,6 +29,8 @@ export type ViewSelectorProps = {
   state: ViewSelectorState;
   /** Switching would lose changes. Defaults to `state !== 'clean'`; pass it when the shown state hides a draft or an edit. */
   discardsChanges?: boolean;
+  /** The changes include panels that only a menu view stores, so with a condition set open the question offers a new view instead of saving into the set. */
+  discardsPanels?: boolean;
   /** Temporarily disable choosing a view and restoring the saved copy. */
   selectionDisabled?: boolean;
   loading?: boolean;
@@ -202,7 +204,10 @@ export function ViewSelector(props: ViewSelectorProps) {
   const canEdit = current?.capabilities.canEdit ?? false;
   const canCopy = current?.capabilities.canCopy ?? false;
   const showNew = !current || canCopy;
-  const offeredSave: SwitchSave['mode'] = current && canEdit && props.onSave ? 'current' : showNew && props.onSaveAs ? (current ? 'copy' : 'new') : null;
+  const asNew = showNew && props.onSaveAs ? 'new' : null;
+  // A condition set stores no panels, so only a new view keeps them.
+  const offeredSave: SwitchSave['mode'] = props.discardsPanels && current?.view.kind === 'condition-set' ? asNew
+    : current && canEdit && props.onSave ? 'current' : asNew && current ? 'copy' : asNew;
   const pendingSave = pending?.save ? pending.save.mode : offeredSave;
   const newLabel = current && !canEdit && canCopy ? m('svSaveCopy') : m('svSaveNew');
   const deleting = views.find((item): item is Entry => !item.denied && item.view.id === deleteId);
