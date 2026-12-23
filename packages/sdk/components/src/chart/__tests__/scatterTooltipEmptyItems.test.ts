@@ -50,7 +50,7 @@ describe('scatter point tooltip hides items that have no value (#3500, Frame #24
 
   it('keeps the table and CSV cells of a missing bound empty', () => {
     const projection = scatterData(category(POINTS, BOUNDS), 'ko', 's');
-    const columns = projection.headers.flatMap((header, i) => header === BOUND_LABELS.lower || header === BOUND_LABELS.upper ? [i] : []);
+    const columns = projection.headers.flatMap((header, i) => header === `${BOUND_LABELS.lower} (s)` || header === `${BOUND_LABELS.upper} (s)` ? [i] : []);
     expect(projection.tableValues.map(row => columns.map(i => row[i]))).toEqual([['1', '8'], ['', '3'], ['', ''], ['0', '']]);
     expect(projection.csvValues.map(row => columns.map(i => row[i]))).toEqual([[1, 8], ['', 3], ['', ''], [0, '']]);
   });

@@ -85,6 +85,8 @@ it('reserves right gutter width from the full and partial label strings', () => 
     return widths.get(text) ?? 10;
   });
   const option = build({ unit: '초', totalUnit: true });
+  // The last text is the axis name, measured for its room (#4605).
+  expect(measured.pop()?.text).toBe('초');
   expect(measured.map(({ text }) => text)).toEqual(labels(option));
   const sizeAndFamily = `${chartMarkFontSize()}px ${chartFontFamily()}`;
   expect(measured.map(({ font }) => font)).toEqual([`bold ${sizeAndFamily}`, `italic 400 ${sizeAndFamily}`]);
@@ -100,6 +102,7 @@ it('measures drawn row labels with the display font and reserves room for the wi
   });
   const option = build({ stacked: false, valueLabels: undefined, rowLabels: { name: 'Runs and share', byCategory } });
   const font = `bold ${chartMarkFontSize()}px ${chartFontFamily()}`;
+  expect(measured.shift()?.text).toBe('s');
   expect(measured).toEqual([{ text: '800 · 8%', font }, { text: '200 · 20%', font }]);
   expect(gridRight(option)).toBeGreaterThanOrEqual(20 + 105 + 4);
 });

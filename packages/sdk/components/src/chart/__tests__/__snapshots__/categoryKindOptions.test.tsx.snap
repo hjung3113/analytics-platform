@@ -73,7 +73,6 @@ exports[`Pareto 1`] = `
       axisLine: { show: false },
       max: 100,
       min: 0,
-      name: '%',
       position: 'right',
       splitLine: { show: false },
       type: 'value'
@@ -152,7 +151,6 @@ exports[`Pareto: selection, other, target and marks 1`] = `
       axisLine: { show: false },
       max: 100,
       min: 0,
-      name: '%',
       position: 'right',
       splitLine: { show: false },
       type: 'value'
@@ -513,9 +511,9 @@ exports[`heatmap 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '0.0 min' },
-                { args: [ 120, 60 ], result: '0.0 min' },
-                { args: [ 40, 24 ], result: '' },
+                { args: null, result: '0.0' },
+                { args: [ 120, 60 ], result: '0.0' },
+                { args: [ 40, 24 ], result: '0.0' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -524,7 +522,7 @@ exports[`heatmap 1`] = `
             show: true,
             textBorderWidth: 0
           },
-          labelText: '0.0 min',
+          labelText: '0.0',
           value: [ 1, 0, 0 ]
         },
         {
@@ -534,9 +532,9 @@ exports[`heatmap 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '-12.3 min' },
-                { args: [ 120, 60 ], result: '-12.3 min' },
-                { args: [ 40, 24 ], result: '' },
+                { args: null, result: '-12.3' },
+                { args: [ 120, 60 ], result: '-12.3' },
+                { args: [ 40, 24 ], result: '-12.3' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -545,7 +543,7 @@ exports[`heatmap 1`] = `
             show: true,
             textBorderWidth: 0
           },
-          labelText: '-12.3 min',
+          labelText: '-12.3',
           value: [ 2, 0, -12.345 ]
         },
         {
@@ -555,8 +553,8 @@ exports[`heatmap 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '48.5 min\\n{statusGap| }\\n{status|◆}' },
-                { args: [ 120, 60 ], result: '48.5 min\\n{statusGap| }\\n{status|◆}' },
+                { args: null, result: '48.5\\n{statusGap| }\\n{status|◆}' },
+                { args: [ 120, 60 ], result: '48.5\\n{statusGap| }\\n{status|◆}' },
                 { args: [ 40, 24 ], result: '{status|◆}' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -578,7 +576,7 @@ exports[`heatmap 1`] = `
             show: true,
             textBorderWidth: 0
           },
-          labelText: '48.5 min',
+          labelText: '48.5',
           value: [ 0, 1, 48.5 ]
         },
         {
@@ -621,8 +619,8 @@ exports[`heatmap 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '17.3 min\\n{statusGap| }\\n{status|■}' },
-                { args: [ 120, 60 ], result: '17.3 min\\n{statusGap| }\\n{status|■}' },
+                { args: null, result: '17.3\\n{statusGap| }\\n{status|■}' },
+                { args: [ 120, 60 ], result: '17.3\\n{statusGap| }\\n{status|■}' },
                 { args: [ 40, 24 ], result: '{status|■}' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -644,7 +642,7 @@ exports[`heatmap 1`] = `
             show: true,
             textBorderWidth: 0
           },
-          labelText: '17.3 min',
+          labelText: '17.3',
           value: [ 2, 1, 17.25 ]
         }
       ],
@@ -858,9 +856,9 @@ exports[`heatmap: categories 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '0.0 min' },
-                { args: [ 120, 60 ], result: '0.0 min' },
-                { args: [ 40, 24 ], result: '' },
+                { args: null, result: '0.0' },
+                { args: [ 120, 60 ], result: '0.0' },
+                { args: [ 40, 24 ], result: '0.0' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -869,7 +867,7 @@ exports[`heatmap: categories 1`] = `
             show: true,
             textBorderWidth: 0
           },
-          labelText: '0.0 min',
+          labelText: '0.0',
           value: [ 1, 0, 0 ]
         },
         {
@@ -879,9 +877,9 @@ exports[`heatmap: categories 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '-12.3 min' },
-                { args: [ 120, 60 ], result: '-12.3 min' },
-                { args: [ 40, 24 ], result: '' },
+                { args: null, result: '-12.3' },
+                { args: [ 120, 60 ], result: '-12.3' },
+                { args: [ 40, 24 ], result: '-12.3' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -890,7 +888,7 @@ exports[`heatmap: categories 1`] = `
             show: true,
             textBorderWidth: 0
           },
-          labelText: '-12.3 min',
+          labelText: '-12.3',
           value: [ 2, 0, -12.345 ]
         },
         {
@@ -900,8 +898,8 @@ exports[`heatmap: categories 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '48.5 min\\n{statusGap| }\\n{status|◆}' },
-                { args: [ 120, 60 ], result: '48.5 min\\n{statusGap| }\\n{status|◆}' },
+                { args: null, result: '48.5\\n{statusGap| }\\n{status|◆}' },
+                { args: [ 120, 60 ], result: '48.5\\n{statusGap| }\\n{status|◆}' },
                 { args: [ 40, 24 ], result: '{status|◆}' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -923,7 +921,7 @@ exports[`heatmap: categories 1`] = `
             show: true,
             textBorderWidth: 0
           },
-          labelText: '48.5 min',
+          labelText: '48.5',
           value: [ 0, 1, 48.5 ]
         },
         {
@@ -966,8 +964,8 @@ exports[`heatmap: categories 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '17.3 min\\n{statusGap| }\\n{status|■}' },
-                { args: [ 120, 60 ], result: '17.3 min\\n{statusGap| }\\n{status|■}' },
+                { args: null, result: '17.3\\n{statusGap| }\\n{status|■}' },
+                { args: [ 120, 60 ], result: '17.3\\n{statusGap| }\\n{status|■}' },
                 { args: [ 40, 24 ], result: '{status|■}' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -989,7 +987,7 @@ exports[`heatmap: categories 1`] = `
             show: true,
             textBorderWidth: 0
           },
-          labelText: '17.3 min',
+          labelText: '17.3',
           value: [ 2, 1, 17.25 ]
         }
       ],
@@ -1165,9 +1163,9 @@ exports[`heatmap: diverging 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '0.0 min' },
-                { args: [ 120, 60 ], result: '0.0 min' },
-                { args: [ 40, 24 ], result: '' },
+                { args: null, result: '0.0' },
+                { args: [ 120, 60 ], result: '0.0' },
+                { args: [ 40, 24 ], result: '0.0' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -1176,7 +1174,7 @@ exports[`heatmap: diverging 1`] = `
             show: true,
             textBorderWidth: 0
           },
-          labelText: '0.0 min',
+          labelText: '0.0',
           value: [ 1, 0, 0 ]
         },
         {
@@ -1186,9 +1184,9 @@ exports[`heatmap: diverging 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '-12.3 min' },
-                { args: [ 120, 60 ], result: '-12.3 min' },
-                { args: [ 40, 24 ], result: '' },
+                { args: null, result: '-12.3' },
+                { args: [ 120, 60 ], result: '-12.3' },
+                { args: [ 40, 24 ], result: '-12.3' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -1197,7 +1195,7 @@ exports[`heatmap: diverging 1`] = `
             show: true,
             textBorderWidth: 0
           },
-          labelText: '-12.3 min',
+          labelText: '-12.3',
           value: [ 2, 0, -12.345 ]
         },
         {
@@ -1207,8 +1205,8 @@ exports[`heatmap: diverging 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '48.5 min\\n{statusGap| }\\n{status|◆}' },
-                { args: [ 120, 60 ], result: '48.5 min\\n{statusGap| }\\n{status|◆}' },
+                { args: null, result: '48.5\\n{statusGap| }\\n{status|◆}' },
+                { args: [ 120, 60 ], result: '48.5\\n{statusGap| }\\n{status|◆}' },
                 { args: [ 40, 24 ], result: '{status|◆}' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -1230,7 +1228,7 @@ exports[`heatmap: diverging 1`] = `
             show: true,
             textBorderWidth: 0
           },
-          labelText: '48.5 min',
+          labelText: '48.5',
           value: [ 0, 1, 48.5 ]
         },
         {
@@ -1273,8 +1271,8 @@ exports[`heatmap: diverging 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '17.3 min\\n{statusGap| }\\n{status|■}' },
-                { args: [ 120, 60 ], result: '17.3 min\\n{statusGap| }\\n{status|■}' },
+                { args: null, result: '17.3\\n{statusGap| }\\n{status|■}' },
+                { args: [ 120, 60 ], result: '17.3\\n{statusGap| }\\n{status|■}' },
                 { args: [ 40, 24 ], result: '{status|■}' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -1296,7 +1294,7 @@ exports[`heatmap: diverging 1`] = `
             show: true,
             textBorderWidth: 0
           },
-          labelText: '17.3 min',
+          labelText: '17.3',
           value: [ 2, 1, 17.25 ]
         }
       ],
@@ -1510,9 +1508,9 @@ exports[`heatmap: diverging, higher is better 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '0.0 min' },
-                { args: [ 120, 60 ], result: '0.0 min' },
-                { args: [ 40, 24 ], result: '' },
+                { args: null, result: '0.0' },
+                { args: [ 120, 60 ], result: '0.0' },
+                { args: [ 40, 24 ], result: '0.0' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -1521,7 +1519,7 @@ exports[`heatmap: diverging, higher is better 1`] = `
             show: true,
             textBorderWidth: 0
           },
-          labelText: '0.0 min',
+          labelText: '0.0',
           value: [ 1, 0, 0 ]
         },
         {
@@ -1531,9 +1529,9 @@ exports[`heatmap: diverging, higher is better 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '-12.3 min' },
-                { args: [ 120, 60 ], result: '-12.3 min' },
-                { args: [ 40, 24 ], result: '' },
+                { args: null, result: '-12.3' },
+                { args: [ 120, 60 ], result: '-12.3' },
+                { args: [ 40, 24 ], result: '-12.3' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -1542,7 +1540,7 @@ exports[`heatmap: diverging, higher is better 1`] = `
             show: true,
             textBorderWidth: 0
           },
-          labelText: '-12.3 min',
+          labelText: '-12.3',
           value: [ 2, 0, -12.345 ]
         },
         {
@@ -1552,8 +1550,8 @@ exports[`heatmap: diverging, higher is better 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '48.5 min\\n{statusGap| }\\n{status|◆}' },
-                { args: [ 120, 60 ], result: '48.5 min\\n{statusGap| }\\n{status|◆}' },
+                { args: null, result: '48.5\\n{statusGap| }\\n{status|◆}' },
+                { args: [ 120, 60 ], result: '48.5\\n{statusGap| }\\n{status|◆}' },
                 { args: [ 40, 24 ], result: '{status|◆}' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -1575,7 +1573,7 @@ exports[`heatmap: diverging, higher is better 1`] = `
             show: true,
             textBorderWidth: 0
           },
-          labelText: '48.5 min',
+          labelText: '48.5',
           value: [ 0, 1, 48.5 ]
         },
         {
@@ -1618,8 +1616,8 @@ exports[`heatmap: diverging, higher is better 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '17.3 min\\n{statusGap| }\\n{status|■}' },
-                { args: [ 120, 60 ], result: '17.3 min\\n{statusGap| }\\n{status|■}' },
+                { args: null, result: '17.3\\n{statusGap| }\\n{status|■}' },
+                { args: [ 120, 60 ], result: '17.3\\n{statusGap| }\\n{status|■}' },
                 { args: [ 40, 24 ], result: '{status|■}' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -1641,7 +1639,7 @@ exports[`heatmap: diverging, higher is better 1`] = `
             show: true,
             textBorderWidth: 0
           },
-          labelText: '17.3 min',
+          labelText: '17.3',
           value: [ 2, 1, 17.25 ]
         }
       ],
@@ -1855,9 +1853,9 @@ exports[`heatmap: selected cell, valueFormat, border status, row floor and marks
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '~0.00 min' },
-                { args: [ 120, 60 ], result: '~0.00 min' },
-                { args: [ 40, 24 ], result: '' },
+                { args: null, result: '~0.00' },
+                { args: [ 120, 60 ], result: '~0.00' },
+                { args: [ 40, 24 ], result: '~0.00' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -1866,7 +1864,7 @@ exports[`heatmap: selected cell, valueFormat, border status, row floor and marks
             show: true,
             textBorderWidth: 0
           },
-          labelText: '~0.00 min',
+          labelText: '~0.00',
           value: [ 1, 0, 0 ]
         },
         {
@@ -1876,8 +1874,8 @@ exports[`heatmap: selected cell, valueFormat, border status, row floor and marks
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '~-12.35 min' },
-                { args: [ 120, 60 ], result: '~-12.35 min' },
+                { args: null, result: '~-12.35' },
+                { args: [ 120, 60 ], result: '~-12.35' },
                 { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -1887,7 +1885,7 @@ exports[`heatmap: selected cell, valueFormat, border status, row floor and marks
             show: true,
             textBorderWidth: 0
           },
-          labelText: '~-12.35 min',
+          labelText: '~-12.35',
           value: [ 2, 0, -12.345 ]
         },
         {
@@ -1897,8 +1895,8 @@ exports[`heatmap: selected cell, valueFormat, border status, row floor and marks
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '~48.50 min' },
-                { args: [ 120, 60 ], result: '~48.50 min' },
+                { args: null, result: '~48.50' },
+                { args: [ 120, 60 ], result: '~48.50' },
                 { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -1908,7 +1906,7 @@ exports[`heatmap: selected cell, valueFormat, border status, row floor and marks
             show: true,
             textBorderWidth: 0
           },
-          labelText: '~48.50 min',
+          labelText: '~48.50',
           value: [ 0, 1, 48.5 ]
         },
         {
@@ -1939,8 +1937,8 @@ exports[`heatmap: selected cell, valueFormat, border status, row floor and marks
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '~17.25 min' },
-                { args: [ 120, 60 ], result: '~17.25 min' },
+                { args: null, result: '~17.25' },
+                { args: [ 120, 60 ], result: '~17.25' },
                 { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -1950,7 +1948,7 @@ exports[`heatmap: selected cell, valueFormat, border status, row floor and marks
             show: true,
             textBorderWidth: 0
           },
-          labelText: '~17.25 min',
+          labelText: '~17.25',
           value: [ 2, 1, 17.25 ]
         }
       ],
@@ -2204,9 +2202,9 @@ exports[`heatmap: selected null cell and its own null label 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '0.0 min' },
-                { args: [ 120, 60 ], result: '0.0 min' },
-                { args: [ 40, 24 ], result: '' },
+                { args: null, result: '0.0' },
+                { args: [ 120, 60 ], result: '0.0' },
+                { args: [ 40, 24 ], result: '0.0' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -2215,7 +2213,7 @@ exports[`heatmap: selected null cell and its own null label 1`] = `
             show: true,
             textBorderWidth: 0
           },
-          labelText: '0.0 min',
+          labelText: '0.0',
           value: [ 1, 0, 0 ]
         },
         {
@@ -2225,9 +2223,9 @@ exports[`heatmap: selected null cell and its own null label 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '-12.3 min' },
-                { args: [ 120, 60 ], result: '-12.3 min' },
-                { args: [ 40, 24 ], result: '' },
+                { args: null, result: '-12.3' },
+                { args: [ 120, 60 ], result: '-12.3' },
+                { args: [ 40, 24 ], result: '-12.3' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -2236,7 +2234,7 @@ exports[`heatmap: selected null cell and its own null label 1`] = `
             show: true,
             textBorderWidth: 0
           },
-          labelText: '-12.3 min',
+          labelText: '-12.3',
           value: [ 2, 0, -12.345 ]
         },
         {
@@ -2246,8 +2244,8 @@ exports[`heatmap: selected null cell and its own null label 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '48.5 min\\n{statusGap| }\\n{status|◆}' },
-                { args: [ 120, 60 ], result: '48.5 min\\n{statusGap| }\\n{status|◆}' },
+                { args: null, result: '48.5\\n{statusGap| }\\n{status|◆}' },
+                { args: [ 120, 60 ], result: '48.5\\n{statusGap| }\\n{status|◆}' },
                 { args: [ 40, 24 ], result: '{status|◆}' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -2269,7 +2267,7 @@ exports[`heatmap: selected null cell and its own null label 1`] = `
             show: true,
             textBorderWidth: 0
           },
-          labelText: '48.5 min',
+          labelText: '48.5',
           value: [ 0, 1, 48.5 ]
         },
         {
@@ -2312,8 +2310,8 @@ exports[`heatmap: selected null cell and its own null label 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '17.3 min\\n{statusGap| }\\n{status|■}' },
-                { args: [ 120, 60 ], result: '17.3 min\\n{statusGap| }\\n{status|■}' },
+                { args: null, result: '17.3\\n{statusGap| }\\n{status|■}' },
+                { args: [ 120, 60 ], result: '17.3\\n{statusGap| }\\n{status|■}' },
                 { args: [ 40, 24 ], result: '{status|■}' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -2335,7 +2333,7 @@ exports[`heatmap: selected null cell and its own null label 1`] = `
             show: true,
             textBorderWidth: 0
           },
-          labelText: '17.3 min',
+          labelText: '17.3',
           value: [ 2, 1, 17.25 ]
         }
       ],
@@ -2573,9 +2571,9 @@ exports[`heatmap: threshold 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '0.0 min' },
-                { args: [ 120, 60 ], result: '0.0 min' },
-                { args: [ 40, 24 ], result: '' },
+                { args: null, result: '0.0' },
+                { args: [ 120, 60 ], result: '0.0' },
+                { args: [ 40, 24 ], result: '0.0' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -2584,7 +2582,7 @@ exports[`heatmap: threshold 1`] = `
             show: true,
             textBorderWidth: 0
           },
-          labelText: '0.0 min',
+          labelText: '0.0',
           value: [ 1, 0, 0 ]
         },
         {
@@ -2594,9 +2592,9 @@ exports[`heatmap: threshold 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '-12.3 min' },
-                { args: [ 120, 60 ], result: '-12.3 min' },
-                { args: [ 40, 24 ], result: '' },
+                { args: null, result: '-12.3' },
+                { args: [ 120, 60 ], result: '-12.3' },
+                { args: [ 40, 24 ], result: '-12.3' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -2605,7 +2603,7 @@ exports[`heatmap: threshold 1`] = `
             show: true,
             textBorderWidth: 0
           },
-          labelText: '-12.3 min',
+          labelText: '-12.3',
           value: [ 2, 0, -12.345 ]
         },
         {
@@ -2615,8 +2613,8 @@ exports[`heatmap: threshold 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '48.5 min\\n{statusGap| }\\n{status|◆}' },
-                { args: [ 120, 60 ], result: '48.5 min\\n{statusGap| }\\n{status|◆}' },
+                { args: null, result: '48.5\\n{statusGap| }\\n{status|◆}' },
+                { args: [ 120, 60 ], result: '48.5\\n{statusGap| }\\n{status|◆}' },
                 { args: [ 40, 24 ], result: '{status|◆}' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -2638,7 +2636,7 @@ exports[`heatmap: threshold 1`] = `
             show: true,
             textBorderWidth: 0
           },
-          labelText: '48.5 min',
+          labelText: '48.5',
           value: [ 0, 1, 48.5 ]
         },
         {
@@ -2681,8 +2679,8 @@ exports[`heatmap: threshold 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '17.3 min\\n{statusGap| }\\n{status|■}' },
-                { args: [ 120, 60 ], result: '17.3 min\\n{statusGap| }\\n{status|■}' },
+                { args: null, result: '17.3\\n{statusGap| }\\n{status|■}' },
+                { args: [ 120, 60 ], result: '17.3\\n{statusGap| }\\n{status|■}' },
                 { args: [ 40, 24 ], result: '{status|■}' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -2704,7 +2702,7 @@ exports[`heatmap: threshold 1`] = `
             show: true,
             textBorderWidth: 0
           },
-          labelText: '17.3 min',
+          labelText: '17.3',
           value: [ 2, 1, 17.25 ]
         }
       ],
@@ -2918,9 +2916,9 @@ exports[`heatmap: threshold out of order 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '0.0 min' },
-                { args: [ 120, 60 ], result: '0.0 min' },
-                { args: [ 40, 24 ], result: '' },
+                { args: null, result: '0.0' },
+                { args: [ 120, 60 ], result: '0.0' },
+                { args: [ 40, 24 ], result: '0.0' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -2929,7 +2927,7 @@ exports[`heatmap: threshold out of order 1`] = `
             show: true,
             textBorderWidth: 0
           },
-          labelText: '0.0 min',
+          labelText: '0.0',
           value: [ 1, 0, 0 ]
         },
         {
@@ -2939,9 +2937,9 @@ exports[`heatmap: threshold out of order 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '-12.3 min' },
-                { args: [ 120, 60 ], result: '-12.3 min' },
-                { args: [ 40, 24 ], result: '' },
+                { args: null, result: '-12.3' },
+                { args: [ 120, 60 ], result: '-12.3' },
+                { args: [ 40, 24 ], result: '-12.3' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -2950,7 +2948,7 @@ exports[`heatmap: threshold out of order 1`] = `
             show: true,
             textBorderWidth: 0
           },
-          labelText: '-12.3 min',
+          labelText: '-12.3',
           value: [ 2, 0, -12.345 ]
         },
         {
@@ -2960,8 +2958,8 @@ exports[`heatmap: threshold out of order 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '48.5 min\\n{statusGap| }\\n{status|◆}' },
-                { args: [ 120, 60 ], result: '48.5 min\\n{statusGap| }\\n{status|◆}' },
+                { args: null, result: '48.5\\n{statusGap| }\\n{status|◆}' },
+                { args: [ 120, 60 ], result: '48.5\\n{statusGap| }\\n{status|◆}' },
                 { args: [ 40, 24 ], result: '{status|◆}' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -2983,7 +2981,7 @@ exports[`heatmap: threshold out of order 1`] = `
             show: true,
             textBorderWidth: 0
           },
-          labelText: '48.5 min',
+          labelText: '48.5',
           value: [ 0, 1, 48.5 ]
         },
         {
@@ -3026,8 +3024,8 @@ exports[`heatmap: threshold out of order 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '17.3 min\\n{statusGap| }\\n{status|■}' },
-                { args: [ 120, 60 ], result: '17.3 min\\n{statusGap| }\\n{status|■}' },
+                { args: null, result: '17.3\\n{statusGap| }\\n{status|■}' },
+                { args: [ 120, 60 ], result: '17.3\\n{statusGap| }\\n{status|■}' },
                 { args: [ 40, 24 ], result: '{status|■}' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -3049,7 +3047,7 @@ exports[`heatmap: threshold out of order 1`] = `
             show: true,
             textBorderWidth: 0
           },
-          labelText: '17.3 min',
+          labelText: '17.3',
           value: [ 2, 1, 17.25 ]
         }
       ],
@@ -3741,26 +3739,26 @@ exports[`top N 1`] = `
       data: [
         {
           itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(46,107,217)' },
-          label: { color: 'rgb(255,255,255)', fitValue: { inside: { color: 'rgb(255,255,255)' }, outside: { color: 'rgb(16,24,40)' }, text: '337.5 min' } },
-          labelText: '337.5 min',
+          label: { color: 'rgb(255,255,255)', fitValue: { inside: { color: 'rgb(255,255,255)' }, outside: { color: 'rgb(16,24,40)' }, text: '337.5' } },
+          labelText: '337.5',
           value: 337.46666666666664
         },
         {
           itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(11,127,117)' },
-          label: { color: 'rgb(255,255,255)', fitValue: { inside: { color: 'rgb(255,255,255)' }, outside: { color: 'rgb(16,24,40)' }, text: '8.0 min' } },
-          labelText: '8.0 min',
+          label: { color: 'rgb(255,255,255)', fitValue: { inside: { color: 'rgb(255,255,255)' }, outside: { color: 'rgb(16,24,40)' }, text: '8.0' } },
+          labelText: '8.0',
           value: 8.04
         },
         {
           itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(200,105,10)' },
-          label: { color: 'rgb(16,24,40)', fitValue: { inside: { color: 'rgb(16,24,40)' }, outside: { color: 'rgb(16,24,40)' }, text: '0.0 min' } },
-          labelText: '0.0 min',
+          label: { color: 'rgb(16,24,40)', fitValue: { inside: { color: 'rgb(16,24,40)' }, outside: { color: 'rgb(16,24,40)' }, text: '0.0' } },
+          labelText: '0.0',
           value: 0
         }
       ],
       itemStyle: { borderRadius: [ 0, 3, 3, 0 ] },
       label: {
-        formatter: { calls: [ { args: 'datum', result: '337.5 min' }, { args: 'datum', result: '8.0 min' }, { args: 'datum', result: '0.0 min' } ] },
+        formatter: { calls: [ { args: 'datum', result: '337.5' }, { args: 'datum', result: '8.0' }, { args: 'datum', result: '0.0' } ] },
         position: 'insideRight',
         show: true
       },
@@ -3787,6 +3785,11 @@ exports[`top N 1`] = `
     axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true },
     axisLine: { show: false },
     min: 0,
+    name: 'min',
+    nameGap: 8,
+    nameLocation: 'start',
+    nameMoveOverlap: false,
+    nameTextStyle: { align: 'right', padding: [ 8, 0, 0, 0 ], verticalAlign: 'top' },
     splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
     splitNumber: 4,
     type: 'value'
@@ -3809,19 +3812,19 @@ exports[`top N: selection, other and marks 1`] = `
       data: [
         {
           itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 1.5, color: 'rgb(46,107,217)' },
-          label: { color: 'rgb(255,255,255)', fitValue: { inside: { color: 'rgb(255,255,255)' }, outside: { color: 'rgb(16,24,40)' }, text: '337.5 min' } },
-          labelText: '337.5 min',
+          label: { color: 'rgb(255,255,255)', fitValue: { inside: { color: 'rgb(255,255,255)' }, outside: { color: 'rgb(16,24,40)' }, text: '337.5' } },
+          labelText: '337.5',
           value: 337.46666666666664
         },
         {
           itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(148,163,184)' },
-          label: { color: 'rgb(16,24,40)', fitValue: { inside: { color: 'rgb(16,24,40)' }, outside: { color: 'rgb(16,24,40)' }, text: '8.0 min' } },
-          labelText: '8.0 min',
+          label: { color: 'rgb(16,24,40)', fitValue: { inside: { color: 'rgb(16,24,40)' }, outside: { color: 'rgb(16,24,40)' }, text: '8.0' } },
+          labelText: '8.0',
           value: 8.04
         }
       ],
       itemStyle: { borderRadius: [ 0, 3, 3, 0 ] },
-      label: { formatter: { calls: [ { args: 'datum', result: '337.5 min' }, { args: 'datum', result: '8.0 min' } ] }, position: 'insideRight', show: true },
+      label: { formatter: { calls: [ { args: 'datum', result: '337.5' }, { args: 'datum', result: '8.0' } ] }, position: 'insideRight', show: true },
       markLine: {
         data: [ { name: 'Limit', xAxis: 400 } ],
         fitText: 'reference',
@@ -3853,6 +3856,11 @@ exports[`top N: selection, other and marks 1`] = `
     axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true },
     axisLine: { show: false },
     min: 0,
+    name: 'min',
+    nameGap: 8,
+    nameLocation: 'start',
+    nameMoveOverlap: false,
+    nameTextStyle: { align: 'right', padding: [ 8, 0, 0, 0 ], verticalAlign: 'top' },
     splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
     splitNumber: 4,
     type: 'value'

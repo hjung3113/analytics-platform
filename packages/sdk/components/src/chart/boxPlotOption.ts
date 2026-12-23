@@ -9,7 +9,12 @@ import { itemAt } from '../itemAt';
 import { tooltipValueSegments } from './chartLabelData';
 import { kindItemTooltip } from './kindItemTooltip';
 import { isFiniteReferenceMark, referenceBandData, referenceLineOption, referenceValues, type ChartReferenceMark } from './referenceMarks';
+import { valueWithUnit, withUnit } from './chartUnit';
 import { axisEnds, valueAxisLabel } from './valueAxis';
+
+const GRID_LEFT = 24;
+/** The name is centred on the axis: from there it has the margin and the gap before the numbers on its left, and as much on its right. */
+const AXIS_NAME_ROOM = 2 * (GRID_LEFT + 8);
 
 function validStats(stats: BoxStats, mode: BoxPlotSpec['whisker']) {
   const { min, q1, median, q3, max, outliers = [], n } = stats;
@@ -29,11 +34,13 @@ export function boxPlotData(spec: BoxPlotSpec, lang: Lang, unit: string): KindPr
   const rows = groups.map(g => ({ key: rowKey('boxPlot', g.id), label: g.label, value: g.stats?.median ?? null, drill: spec.onGroupClick ? () => spec.onGroupClick?.(g.id) : undefined }));
   const statistics = groups.flatMap(({ stats }) => stats ? [stats.min, stats.q1, stats.median, stats.q3, stats.max, ...(stats.outliers ?? [])] : []);
   const number = valueWriter(spec.valueFormat, chartPrecision(statistics), lang);
-  const text = (v?: number) => v === undefined ? unknown : `${number(v)} ${unit}`;
+  const cell = (v: number) => number(v);
+  const reading = (v: number) => valueWithUnit(number(v), unit);
   const noneLabel = formatText(COMPONENTS_MESSAGES.chartNone, lang);
-  const tableRow = (g: typeof groups[number]) => [g.label, ...[g.stats?.min, g.stats?.q1, g.stats?.median, g.stats?.q3, g.stats?.max].map(text), g.stats?.n === undefined ? unknown : valueText(g.stats.n, WHOLE, lang), g.stats ? (g.stats.outliers ?? []).map(text).join('; ') || noneLabel : unknown];
-  const tableValues = writtenOnce(() => groups.map(tableRow));
-  const headers = [formatText(COMPONENTS_MESSAGES.chartGroup, lang), 'Min', 'Q1', formatText(COMPONENTS_MESSAGES.chartMedian, lang), 'Q3', 'Max', 'n', formatText(COMPONENTS_MESSAGES.chartOutliers, lang)];
+  const rowTexts = (g: typeof groups[number], text: (v: number) => string) => [g.label, ...[g.stats?.min, g.stats?.q1, g.stats?.median, g.stats?.q3, g.stats?.max].map(v => v === undefined ? unknown : text(v)), g.stats?.n === undefined ? unknown : valueText(g.stats.n, WHOLE, lang), g.stats ? (g.stats.outliers ?? []).map(text).join('; ') || noneLabel : unknown];
+  const tableValues = writtenOnce(() => groups.map(g => rowTexts(g, cell)));
+  const names = [formatText(COMPONENTS_MESSAGES.chartGroup, lang), 'Min', 'Q1', formatText(COMPONENTS_MESSAGES.chartMedian, lang), 'Q3', 'Max', 'n', formatText(COMPONENTS_MESSAGES.chartOutliers, lang)];
+  const headers = names.map((name, i) => i > 0 && i !== 6 ? withUnit(name, unit) : name);
   const outliers = groups.flatMap((g, i) => (g.stats?.outliers ?? []).map(value => ({ group: i, value })));
   const medians = groups.flatMap((g, group) => g.stats ? [{ group, value: g.stats.median }] : []);
   const unknownGroups = groups.flatMap((g, i) => g.stats ? [] : [i]);
@@ -43,30 +50,30 @@ export function boxPlotData(spec: BoxPlotSpec, lang: Lang, unit: string): KindPr
     rows, total: 0, empty: !groups.some(g => g.stats),
     headers, wrapColumns: [7],
     get tableValues() { return tableValues(); },
-    csvHeaders: headers.map((header, i) => i > 0 && i !== 6 ? `${header} (${unit})` : header),
+    csvHeaders: headers,
     csvValues: groups.map(g => [g.label, ...[g.stats?.min, g.stats?.q1, g.stats?.median, g.stats?.q3, g.stats?.max].map(value => value ?? unknown), g.stats?.n ?? unknown, g.stats ? JSON.stringify(g.stats.outliers ?? []) : unknown]),
-    summary: formatText(spec.whisker === 'tukey' ? COMPONENTS_MESSAGES.chartBoxSummaryTukey : COMPONENTS_MESSAGES.chartBoxSummaryMinMax, lang, {
+    summary: [formatText(spec.whisker === 'tukey' ? COMPONENTS_MESSAGES.chartBoxSummaryTukey : COMPONENTS_MESSAGES.chartBoxSummaryMinMax, lang, {
       groups: groups.length,
       unknown: groups.filter(g => !g.stats).length,
-      unit,
-    }),
+    }), unit].filter(Boolean).join(' · '),
     legend: groups.map((g, i) => { const fill = itemAt(fills, i % 4); return { label: g.label, color: g.stats ? fill : 'chart-no-data', stroke: g.stats ? strokeToken(fill) : 'chart-no-data-pattern', unknown: !g.stats, symbol: 'rect' }; }),
     seriesKeys: [rows.map((r, i) => itemAt(groups, i).stats ? r.key : undefined), outliers.map(o => itemAt(rows, o.group).key), medians.map(m => itemAt(rows, m.group).key)],
-    option: active => {
+    unitAxes: () => [{ unit, room: AXIS_NAME_ROOM }],
+    option: (active, _split, [unitName = ''] = []) => {
       const theme = chartTheme();
       const chosen = new Set(active);
       const bands = referenceBandData(theme, marks);
       return {
-        grid: { top: 24, bottom: 24, left: 24, right: 24, containLabel: true },
+        grid: { top: 24, bottom: 24, left: GRID_LEFT, right: 24, containLabel: true },
         tooltip: kindItemTooltip<{ seriesIndex: number; dataIndex: number }>(p => {
           let index: number | undefined = p.dataIndex;
           if (p.seriesIndex === 1) index = outliers[p.dataIndex]?.group;
           else if (p.seriesIndex === 2) index = medians[p.dataIndex]?.group;
           const group = index === undefined ? undefined : groups[index];
-          return group && tooltipValueSegments(headers, tableRow(group));
+          return group && tooltipValueSegments(names, rowTexts(group, reading));
         }),
         xAxis: { type: 'category', data: groups.map(g => g.label), axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, fitNames: {} } },
-        yAxis: [{ type: 'value', name: unit, axisLine: theme.axisLine, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine,
+        yAxis: [{ type: 'value', name: unitName, axisLine: theme.axisLine, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine,
           ...(yReferences.length ? axisEnds(extent => Math.min(0, extent.min, ...yReferences), extent => Math.max(0, extent.max, ...yReferences)) : {}),
         }, { type: 'value', show: false, min: 0, max: 1 }],
         series: [

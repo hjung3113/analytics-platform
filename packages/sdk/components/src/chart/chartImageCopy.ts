@@ -3,6 +3,7 @@ import { formatText, type Lang } from '@ap/kernel';
 import { readColorToken } from '@ap/ui/theme';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { downloadBlob } from '../table/download';
+import { chartAxisTextStyle, rowAxisFont } from './chartMarks';
 import { chartTheme } from './EChart';
 
 export type ImageCopyOutcome = 'copied' | 'downloaded' | 'failed';
@@ -107,10 +108,35 @@ export function dataUrlToBlob(dataUrl: string): Blob {
   return new Blob([out], { type });
 }
 
-/** The chart as PNG at 2× on the current surface colour; the toolbox is left out. */
-export function echartImageBlob(instance: ECharts | null): Blob {
+const IMAGE_RATIO = 2;
+/** The unit line over the picture, in CSS px: the row it takes and its distance from the left edge. */
+const UNIT_ROW = { height: 24, left: 16 } as const;
+
+/** The chart as PNG at 2× on the current surface colour; the toolbox is left out. `unitLine` is the text the page shows beside the canvas, painted over the plot. */
+export function echartImageBlob(instance: ECharts | null): Blob;
+export function echartImageBlob(instance: ECharts | null, unitLine: string): Blob | Promise<Blob>;
+export function echartImageBlob(instance: ECharts | null, unitLine = ''): Blob | Promise<Blob> {
   if (!instance || instance.isDisposed?.()) throw new Error('chart is not ready');
-  return dataUrlToBlob(instance.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: readColorToken('surface-card'), excludeComponents: ['toolbox'] }));
+  const plot = dataUrlToBlob(instance.getDataURL({ type: 'png', pixelRatio: IMAGE_RATIO, backgroundColor: readColorToken('surface-card'), excludeComponents: ['toolbox'] }));
+  return unitLine ? withUnitLine(plot, unitLine) : plot;
+}
+
+async function withUnitLine(plot: Blob, text: string): Promise<Blob> {
+  const image = await createImageBitmap(plot);
+  const out = document.createElement('canvas');
+  const [row, left] = [UNIT_ROW.height * IMAGE_RATIO, UNIT_ROW.left * IMAGE_RATIO];
+  out.width = image.width; out.height = image.height + row;
+  const ctx = out.getContext('2d');
+  if (!ctx) throw new Error('no canvas context');
+  ctx.fillStyle = readColorToken('surface-card'); ctx.fillRect(0, 0, out.width, out.height);
+  const { fontSize, fontFamily, fontWeight } = rowAxisFont();
+  ctx.font = `${fontWeight} ${fontSize * IMAGE_RATIO}px ${fontFamily}`;
+  ctx.fillStyle = chartAxisTextStyle().color; ctx.textBaseline = 'middle';
+  // A line longer than the picture is narrowed, not cut.
+  ctx.fillText(text, left, row / 2, out.width - 2 * left);
+  ctx.drawImage(image, 0, row);
+  image.close();
+  return canvasBlob(out);
 }
 
 const canvasBlob = (canvas: HTMLCanvasElement) => new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => (blob ? resolve(blob) : reject(new Error('empty canvas'))), 'image/png'));

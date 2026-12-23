@@ -81,7 +81,7 @@ const ready = () => screen.findByRole('img');
 describe('AnalysisChart sankey', () => {
   it('draws a node per step and item, repeats in the colour of the item and named by visit', async () => {
     standalone(rework); await ready();
-    expect(words(series().data[nodeAt('허브', 1)]?.label.formatter ?? '')).toBe('허브  185 건 · 66.1%');
+    expect(words(series().data[nodeAt('허브', 1)]?.label.formatter ?? '')).toBe('허브  185 · 66.1%');
     const again = series().data[nodeAt('허브 · 2번째', 3)];
     expect(again?.itemStyle.color).toBe(series().data[nodeAt('허브', 1)]?.itemStyle.color);
     expect(screen.getByText(/서로 다른 경로 3개/)).toBeVisible();
@@ -212,7 +212,7 @@ describe('AnalysisChart sankey', () => {
   });
 
   it('brings the whole label of the item the keyboard reached into view', async () => {
-    standalone({ kind: 'sankey', items, paths: [{ steps: Array.from({ length: 12 }, (_, i) => (i % 2 ? 'a' : 'b')), value: 3 }], maxSteps: 12 }); await ready();
+    standalone({ kind: 'sankey', items, paths: [{ steps: Array.from({ length: 12 }, (_, i) => (i % 2 ? 'a' : 'b')), value: 3_000 }], maxSteps: 12 }); await ready();
     const box = plotBox();
     Object.defineProperty(box, 'clientWidth', { configurable: true, value: 300 });
     act(() => { box.focus(); });
@@ -247,17 +247,17 @@ describe('AnalysisChart sankey parts', () => {
     fire('click', node('가람'));
     fireEvent.click(within(summary()).getByRole('button', { name: 'Slot별로 나누기' }));
     const parts = series().data.filter(d => (d as unknown as { depth: number }).depth === 0);
-    expect(parts.map(d => words(d.label.formatter))).toEqual(['Slot 1  30 건 · 30%', 'Slot 2  50 건 · 50%', '미지정  20 건 · 20%']);
+    expect(parts.map(d => words(d.label.formatter))).toEqual(['Slot 1  30 · 30%', 'Slot 2  50 · 50%', '미지정  20 · 20%']);
     expect(new Set(parts.map(d => d.itemStyle.color)).size).toBe(1);
     // The other item with parts is not split.
-    expect(words(series().data[nodeAt('나루')]?.label.formatter ?? '')).toContain('100 건');
+    expect(words(series().data[nodeAt('나루')]?.label.formatter ?? '')).toContain('100');
     fire('click', node('Slot 2'));
     expect(onSelectedChange).toHaveBeenLastCalledWith({ kind: 'item', item: 'a', step: 1, part: '2' });
     fire('click', node('미지정'));
     expect(onSelectedChange).toHaveBeenLastCalledWith({ kind: 'item', item: 'a', step: 1, part: null });
     fireEvent.click(within(summary()).getByRole('button', { name: '합치기' }));
     expect(onSelectedChange).toHaveBeenLastCalledWith({ kind: 'item', item: 'a', step: 1 });
-    expect(words(series().data[nodeAt('가람')]?.label.formatter ?? '')).toContain('100 건');
+    expect(words(series().data[nodeAt('가람')]?.label.formatter ?? '')).toContain('100');
   });
 
   it('starts split where the menu says and Reset returns there', async () => {

@@ -10,11 +10,12 @@ import type { RowTotal } from './chartValueLabels';
 import type { useFramePointSelection } from './useFramePoints';
 import { addsToSelection } from '../selectionGesture';
 import type { useCategoryVisibility } from './projectCategoryVisibility';
+import { withUnit } from './chartUnit';
 import { itemAt } from '../itemAt';
 
 type TableProjection = ReturnType<typeof useCategoryVisibility>['table'];
 export function FrameTable({
-  rows, titleId, rowGroups, xType, fmt, visible, columnName, totals, totalName, bounds, statusEnabled,
+  rows, titleId, rowGroups, xType, fmt, visible, columnName, totals, totalName, unit, bounds, statusEnabled,
   categoryValueMarks, rowLabels, categoryTableLabel, tableFormat, emptyLabels, formatTotal, formatBound, missingText, statusParts, formatMark, m, pointSelection,
 }: {
   rows: readonly (readonly [string, readonly (number | string | null)[]])[];
@@ -26,6 +27,8 @@ export function FrameTable({
   columnName: (series: ChartSeries) => string;
   totals: TableProjection['totals'];
   totalName: string;
+  /** The unit of the value axis, for the columns that are no series. */
+  unit: string;
   bounds: BoundProjection | undefined;
   statusEnabled: boolean;
   categoryValueMarks: TableProjection['categoryValueMarks'];
@@ -45,8 +48,8 @@ export function FrameTable({
 }) {
   return <div className="mx-4 mb-2 max-h-56 overflow-auto rounded-md border border-border-subtle">
     <table aria-labelledby={titleId} className="t-body w-full tabular">
-      <thead className="sticky top-0 bg-surface-sunken"><tr>{rowGroups && <th className="t-table-header px-3 py-1.5 text-left text-text-secondary">{rowGroups.header}</th>}<th className="t-table-header px-3 py-1.5 text-left text-text-secondary">{xType === 'time' ? m('chartAxisTime') : m('chartAxisCategory')}</th>{visible.map(s => <th key={s.id} className="t-table-header px-3 py-1.5 text-right text-text-secondary">{columnName(s)}</th>)}{totals && totals.size > 0 && <th className="t-table-header px-3 py-1.5 text-right text-text-secondary">{totalName}</th>}{bounds && [bounds.labels.lower, bounds.labels.upper].map((label, index) => <th key={`bound-${index}`} className="t-table-header px-3 py-1.5 text-right text-text-secondary">{label}</th>)}{statusEnabled && <th className="t-table-header px-3 py-1.5 text-left text-text-secondary">{m('chartHeaderStatus')}</th>}
-        {categoryValueMarks && <th scope="col" className="t-table-header px-3 py-1.5 text-right text-text-secondary">{categoryValueMarks.label}</th>}
+      <thead className="sticky top-0 bg-surface-sunken"><tr>{rowGroups && <th className="t-table-header px-3 py-1.5 text-left text-text-secondary">{rowGroups.header}</th>}<th className="t-table-header px-3 py-1.5 text-left text-text-secondary">{xType === 'time' ? m('chartAxisTime') : m('chartAxisCategory')}</th>{visible.map(s => <th key={s.id} className="t-table-header px-3 py-1.5 text-right text-text-secondary">{columnName(s)}</th>)}{totals && totals.size > 0 && <th className="t-table-header px-3 py-1.5 text-right text-text-secondary">{withUnit(totalName, unit)}</th>}{bounds && [bounds.labels.lower, bounds.labels.upper].map((label, index) => <th key={`bound-${index}`} className="t-table-header px-3 py-1.5 text-right text-text-secondary">{withUnit(label, unit)}</th>)}{statusEnabled && <th className="t-table-header px-3 py-1.5 text-left text-text-secondary">{m('chartHeaderStatus')}</th>}
+        {categoryValueMarks && <th scope="col" className="t-table-header px-3 py-1.5 text-right text-text-secondary">{withUnit(categoryValueMarks.label, unit)}</th>}
         {rowLabels && <th scope="col" className="t-table-header px-3 py-1.5 text-right text-text-secondary">{rowLabels.name}</th>}
       </tr></thead>
       <tbody>{rows.map(([x, values]) => <tr key={x} className="border-t border-border-subtle">

@@ -16,6 +16,8 @@ import type { AnalysisChartProps } from './AnalysisChart';
 import { downloadChartCsv } from './analysisChartCsv';
 import { chartDiagnostic } from './chartRows';
 import { AnalysisChartPart, ChartHeading, ChartLegendLayout, ChartTrustFooter } from './analysisChartFrameParts';
+import { ChartUnitLine } from './ChartUnitLine';
+import { placeUnits } from './chartUnit';
 import { KindLegend } from './KindLegend';
 import type { KindProjection } from './analysisChartShared';
 import { IntervalTable, type IntervalTableColumn } from './canvasChartTable';
@@ -363,6 +365,8 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
   const summary = [facts, !empty && m(stepped ? 'notAddable' : 'notAddableMoves')].filter(Boolean).join(' · ');
   const legend = useMemo(() => legendItems(graph, spec, colorOf, c('chartOther')), [graph, spec, colorOf, c]);
   const showLegend = !(empty && p.emptyContent != null) && legend.length > 0;
+  // No value axis: the whole picture says its unit once, at the head of the legend.
+  const unitLine = useMemo(() => empty ? '' : placeUnits([{ unit: p.unit, room: 0 }], lang).line, [empty, p.unit, lang]);
   const noteLines = notes.map(note => <p key={note}>{note}</p>);
 
   const stepsLeft = graph.columns.length > firstSteps ? { shown: Math.min(steps ?? firstSteps, lastStep), all: lastStep } : null;
@@ -385,7 +389,7 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
         <Button ref={stepsToggle} type="button" size="toolbar" variant={chartToolVariant(false)} onClick={toggleSteps}><span className="t-chart-tool">{stepsName}</span></Button>
       </div>);
 
-  const capture = () => echartImageBlob(chart.current);
+  const capture = () => echartImageBlob(chart.current, unitLine);
   useDockChartHead(titleId, { mounted: !preview, acceptsHead: false });
   const toolSize = compactChrome ? 'icon-xs' : 'toolbar';
   const toolbar = <ChartInteractionToolbar chartTitleId={titleId} compact={compactChrome} reserveCorner={section !== null}
@@ -445,7 +449,7 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
     <AnalysisChartPart enabled={section !== null}>
       {preview ? <h3 id={titleId} className="sr-only">{p.title}</h3> : <>{toolbar}
         {/* The swatch stands 2px inside its box; this puts its edge on the edge of the title. */}
-        {showLegend && chrome === 'full' && <div className="-ml-0.5"><KindLegend compact={compact} items={legend} label={c('chartLegend')} /></div>}
+        {showLegend && chrome === 'full' && <div className="-ml-0.5"><KindLegend compact={compact} items={legend} unitLine={unitLine} label={c('chartLegend')} /></div>}
         {!compactChrome && <div id={summaryId} className="px-4 py-2 text-xs text-text-secondary"><p>{summary}</p>{noteLines}</div>}
       </>}
       {compactChrome ? <>
@@ -455,7 +459,8 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
       </> : <ImageActionStatus text={exportGate.status} />}
     </AnalysisChartPart>
     <AnalysisChartPart enabled={section !== null} body bounded={chrome === 'standard' && size === 'fill'}>
-      <ChartLegendLayout enabled={showLegend && chrome === 'standard'} fill={size === 'fill'} placement={p.legendPlacement} legend={<KindLegend compact singleLine items={legend} />} caption={p.legendCaption}>
+      {(chrome === 'minimal' || (chrome === 'full' && (preview || !showLegend))) && <ChartUnitLine text={unitLine} compact={compact} row />}
+      <ChartLegendLayout enabled={chrome === 'standard' && (showLegend || !!unitLine)} keys={showLegend} fill={size === 'fill'} placement={p.legendPlacement} legend={<><ChartUnitLine text={unitLine} />{showLegend && <KindLegend compact singleLine items={legend} />}</>} caption={showLegend && p.legendCaption}>
         {empty ? p.emptyContent ?? <p className="px-4 py-3 text-text-secondary">{p.emptyText ?? c('chartNoData')}</p>
           : <div ref={attachPlot} role="group" aria-label={m('keys', { title })} tabIndex={0}
             onPointerDownCapture={() => { pointer.current = true; pressed.current = null; setRinged(false); }} onPointerUp={() => { pointer.current = false; }}
@@ -488,7 +493,7 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
       <span data-testid="sankey-reading" aria-live="polite" className="sr-only">{focusedReading}</span>
       {!preview && !empty && region()}
       {table && tables.map(([kind, name, labels]) => <IntervalTable key={kind} title={name} page={pages[kind]} onPage={page => { setPages({ ...pages, [kind]: page }); }}
-        columns={[...labels, { label: p.unit, numeric: true, nowrap: true }, { label: m('columnShare'), numeric: true, nowrap: true }, { label: c('chartSelect') }]}
+        columns={[...labels, { label: text.valueHeader, numeric: true, nowrap: true }, { label: m('columnShare'), numeric: true, nowrap: true }, { label: c('chartSelect') }]}
         count={rows[kind].length} rows={(from, to) => rows[kind].slice(from, to).map(tableRow)} />)}
       <ChartTrustFooter trust={p.trust} assessments={p.assessments} />
     </AnalysisChartPart>

@@ -112,8 +112,8 @@ describe('one number text per Frame (#4578)', () => {
 
   it('a percent stack writes every share alike and says once that thirds miss 100%', async () => {
     await mount({ ...STACK, stacked: undefined, stackMode: 'percent', series: [bar('a', [1, 1]), bar('b', [1, 1]), bar('c', [1, 2])] });
-    expect(segment('a', 100 / 3)).toBe('33.3%');
-    expect(segment('c', 50)).toBe('50.0%');
+    expect(segment('a', 100 / 3)).toBe('33.3');
+    expect(segment('c', 50)).toBe('50.0');
     expect(screen.getAllByText(NOTE)).toHaveLength(1);
     const table = openTable();
     expect(cells(table)).toEqual([['33.3', '33.3', '33.3'], ['25.0', '25.0', '50.0']]);
@@ -146,7 +146,7 @@ describe('one number text per Frame (#4578)', () => {
     expect(cells(table)).toEqual([['25', '25', '50']]);
     view.update({ visibleSeriesIds: ['b', 'c'] });
     expect(cells(table)).toEqual([['33', '67']]);
-    expect(segment('c', 200 / 3)).toBe('67%');
+    expect(segment('c', 200 / 3)).toBe('67');
   });
 
   it('a percent stack that turns positive when a series is hidden has fixed share digits', async () => {
@@ -157,7 +157,7 @@ describe('one number text per Frame (#4578)', () => {
 
   it('a share just under the whole says so and needs no note', async () => {
     await mount({ ...STACK, stacked: undefined, stackMode: 'percent', series: [bar('a', [9998]), bar('b', [2])] });
-    expect(segment('a', 99.98)).toBe('>99.9%');
+    expect(segment('a', 99.98)).toBe('>99.9');
     expect(cells(openTable())).toEqual([['>99.9', '<0.1']]);
     expect(screen.queryByText(NOTE)).toBeNull();
   });

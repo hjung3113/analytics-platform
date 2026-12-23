@@ -140,14 +140,14 @@ describe('AnalysisChartFrame right axis (#1657)', () => {
       const series = option().series.find(s => s.id === id) as Plotted & { data: { label?: { text: string } }[] };
       return series.data[0]?.label?.text;
     });
-    expect(selectedLabels()).toEqual(['10 s', '50 %']);
+    expect(selectedLabels()).toEqual(['10', '50']);
 
     view.rerender(tree(''));
     expect(plotProps!.option).toBe(installed);
 
     view.rerender(tree('!'));
     expect(plotProps!.option).not.toBe(installed);
-    expect(selectedLabels()).toEqual(['10! s', '50! %']);
+    expect(selectedLabels()).toEqual(['10!', '50!']);
   });
 
   it('keeps the option when only a value hidden behind a selected bar\'s status glyph changes its text', async () => {
@@ -207,7 +207,7 @@ describe('AnalysisChartFrame right axis (#1657)', () => {
     view.unmount();
     mount({ series: [itemAt(SERIES, 0)] });
     fireEvent.click(await screen.findByRole('button', { name: '표로 보기' }));
-    expect(within(screen.getByRole('table')).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['시각', 'Time']);
+    expect(within(screen.getByRole('table')).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['시각', 'Time (s)']);
   });
 
   it('exports CSV headers with units while active, and plain names when not', async () => {
@@ -225,7 +225,7 @@ describe('AnalysisChartFrame right axis (#1657)', () => {
       fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
       const [withUnits, plain] = await Promise.all(blobs.map(text));
       expect(withUnits).toContain('x,Time (s),Rate (%)');
-      expect(plain).toContain('x,Time,Rate');
+      expect(plain).toContain('x,Time (s),Rate (%)');
     } finally { URL.createObjectURL = create; URL.revokeObjectURL = revoke; }
   });
 
