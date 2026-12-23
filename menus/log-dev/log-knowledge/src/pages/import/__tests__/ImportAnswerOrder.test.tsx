@@ -405,3 +405,132 @@ describe('keyboard focus in the rows table', () => {
     expect(document.activeElement === button('바깥')).toBe(true);
   });
 });
+
+/**
+ * Both answers arrive in one turn: the refusal of a question asked later, and the `ok` a caller is still carrying to where it uses it.
+ * `ticks`: how many promise steps the refusal comes behind the `ok` (negative: before it). A plan passes more steps than a single page,
+ * so the refusal has to come some steps behind to land between the plan's arrival and its use.
+ */
+const sameTurn = (ok: Held<Detail>, refused: Held<Detail>, ticks: number) => act(async () => {
+  const done: Promise<void>[] = [];
+  const [first, second] = ticks < 0 ? [() => refused.release(FORBIDDEN), () => ok.release(current())] : [() => ok.release(current()), () => refused.release(FORBIDDEN)];
+  done.push(first());
+  for (let tick = 0; tick < Math.abs(ticks) - (ticks < 0 ? 1 : 0); tick += 1) await Promise.resolve();
+  done.push(second());
+  await Promise.all(done);
+});
+
+describe('a refusal between an answer and its use', () => {
+  /** The Leave dialog is open first, so that its read can be asked after the one under test. Nothing else in the wizard asks then. */
+  const leaveRead = async (at = 0) => { await press('그만두기'); return asked(STATE, at); };
+  const refusedInLeave = async () => {
+    expect(await screen.findByText(importMessages.cancelExitFailed.ko, {}, slow)).toBeTruthy();
+    await press('계속하기');
+    expect(screen.getByText(REFUSED)).toBeTruthy();
+  };
+
+  it.each([['the read first', 0], ['the refusal first', -1]] as const)('Leave: an export page refused with the read before the cancel sends no cancel (%s)', async (_name, ticks) => {
+    const onExit = await toPlan();
+    holdSizes = [WHOLE, STATE];
+    const first = await startExport();
+    await openLeave();
+    const before = await leaveRead();
+    await first.release(envelope({ outcome: 'ok', data: { job: { id: 'job-1', status, planVersion: 1, rowVersion: 1, mapping: null, headers: [] }, rows, total: 3, applyCounts: counts } }));
+    const second = await asked(WHOLE, 1);
+    await sameTurn(before, second, ticks);
+    expect(writes).toEqual([]);
+    expect(onExit).not.toHaveBeenCalled();
+    expect(screen.getByText(REFUSED)).toBeTruthy();
+    expect(summary()).toBeNull();
+    expect(await screen.findByText(importMessages.cancelExitFailed.ko, {}, slow)).toBeTruthy();
+    holdSizes = [];
+    await press('그만두기');
+    await waitFor(() => expect(onExit).toHaveBeenCalledTimes(1), slow);
+    expect(writes).toEqual(['importCancel']);
+  });
+
+  it.each([['the read first', 0], ['the refusal first', -1]] as const)('the read after Apply: the refusal wins and the reported counts stay (%s)', async (_name, ticks) => {
+    await toApply();
+    applied = () => {
+      status = 'partial_failure'; counts = { ...NO_COUNTS, applied: 1, failed: 1 };
+      return answer({ data: { outcome: 'progress', jobId: 'job-1', status, planVersion: 1, remaining: 0, counts } });
+    };
+    holdSizes = [STATE];
+    const apply = button('적용')!;
+    await openLeave();
+    fireEvent.click(apply);
+    const after = await asked(STATE);
+    const refused = await leaveRead(1);
+    counts = { ...NO_COUNTS, applied: 7, failed: 1 };
+    await sameTurn(after, refused, ticks);
+    await refusedInLeave();
+    expect(summary()?.textContent ?? 'none').toContain('반영1');
+    expect(summary()?.textContent ?? 'none').toContain('실패1');
+    expect(screen.getByText(/마지막으로 확인한 값/)).toBeTruthy();
+    expect(screen.queryByText('적용 결과 행')).toBeNull();
+    expect(button('실패 행 다시 적용')).toBeNull();
+    expect(writes.filter(name => name === 'importCancel')).toEqual([]);
+  });
+
+  /** The steps a refusal can come behind and still be there before the plan is used: 3 lands right before the use, 4 comes after it. */
+  const TICKS = [-1, 0, 1, 2, 3] as const;
+
+  it.each(TICKS)('the read before Apply: no Apply is sent (%i steps)', async ticks => {
+    await toApply();
+    writes = [];
+    holdSizes = [WHOLE, STATE];
+    const apply = button('적용')!;
+    await openLeave();
+    fireEvent.click(apply);
+    const before = await asked(WHOLE);
+    const refused = await leaveRead();
+    await sameTurn(before, refused, ticks);
+    expect(writes).toEqual([]);
+    await refusedInLeave();
+    expect(button('적용')).toBeNull();
+    expect(button('이어서 하기')).toBeTruthy();
+  });
+
+  it.each(TICKS)('the read after a paste: no check is sent on it (%i steps)', async ticks => {
+    holdSizes = [WHOLE, STATE];
+    await paste();
+    const staged = await asked(WHOLE);
+    await openLeave();
+    const refused = await leaveRead();
+    await sameTurn(staged, refused, ticks);
+    expect(writes).toEqual(['importPaste']);
+    await refusedInLeave();
+    expect(button('이어서 하기')).toBeTruthy();
+  });
+
+  it.each(TICKS)('the read after a recheck: the step does not move (%i steps)', async ticks => {
+    await toPlan();
+    checked = 'validated';
+    holdSizes = [WHOLE, STATE];
+    await press('다시 검사');
+    const whole = await asked(WHOLE);
+    await openLeave();
+    const refused = await leaveRead();
+    await sameTurn(whole, refused, ticks);
+    await refusedInLeave();
+    withdrawn();
+    expect(screen.getByRole('heading', { level: 3 }).textContent).toMatch(/^2\./);
+  });
+
+  it.each(TICKS)('«이어서 하기»: the step does not move (%i steps)', async ticks => {
+    await toPlan();
+    holdSizes = [WHOLE, STATE];
+    await press('다시 검사');
+    await (await asked(WHOLE)).release(FORBIDDEN);
+    withdrawn();
+    status = 'validated';
+    await press('이어서 하기');
+    const whole = await asked(WHOLE, 1);
+    await openLeave();
+    const refused = await leaveRead();
+    await sameTurn(whole, refused, ticks);
+    await refusedInLeave();
+    withdrawn();
+    expect(screen.getByRole('heading', { level: 3 }).textContent).toMatch(/^2\./);
+  });
+});

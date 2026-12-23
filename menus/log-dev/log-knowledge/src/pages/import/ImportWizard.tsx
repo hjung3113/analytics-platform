@@ -213,20 +213,24 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
     setResume(current => ({ jobId, ...(current?.failed ? { failed: true } : {}) }));
   }, []);
 
-  /** Whether the answer to question `asked` about this job may still change the screen: nothing there comes from a later question. */
-  const newer = useCallback((jobId: string, asked: number) => jobId === activeJob.current && asked > order.current.mark, []);
+  /**
+   * Whether the answer to question `asked` about this job still counts: nothing on the screen comes from, or was withdrawn by, a later question.
+   * Ask it right where the answer is used, never before an `await`: a refusal may arrive in between.
+   */
+  const stands = useCallback((jobId: string, asked: number) => jobId === activeJob.current && asked >= order.current.mark, []);
+  /** The same question for a whole job that was read. */
+  const usable = useCallback((loaded: Plan | { ok: false }): loaded is Plan => loaded.ok && stands(loaded.detail.job.id, loaded.asked), [stands]);
 
   /**
    * The one way to read a job. A lost answer that counts withdraws the plan, whoever asked. Any other answer moves nothing here: the caller
-   * decides with `used`, and a rows table or an export keeps its page to itself.
+   * checks `asked` with `stands` where it uses the answer, and a rows table or an export keeps its page to itself.
    */
-  const ask = useCallback(async (params: ImportDetailParams, signal?: AbortSignal): Promise<{ response: ApiResponse<ImportDetail>; used: boolean }> => {
+  const ask = useCallback(async (params: ImportDetailParams, signal?: AbortSignal): Promise<{ response: ApiResponse<ImportDetail>; asked: number }> => {
     const asked = ++order.current.sent;
     const response = await fetchDetail(params, signal);
-    const used = newer(params.jobId, asked);
-    if (used && isLostRead(response)) { order.current.mark = asked; withdraw(params.jobId, response); }
-    return { response, used };
-  }, [newer, fetchDetail, withdraw]);
+    if (isLostRead(response) && stands(params.jobId, asked)) { order.current.mark = asked; withdraw(params.jobId, response); }
+    return { response, asked };
+  }, [stands, fetchDetail, withdraw]);
   const askForRows = useCallback(async (params: ImportDetailParams, signal?: AbortSignal) => (await ask(params, signal)).response, [ask]);
 
   /** Reads the whole job. Its age is that of its first request. A failed read keeps its answer to show. */
@@ -238,7 +242,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
       answers.push(response);
       return response;
     });
-    if (!newer(jobId, asked)) return { ok: false };
+    if (!stands(jobId, asked)) return { ok: false };
     if (!all.ok) {
       const last = answers.at(-1);
       if (last) { setReadFailure({ jobId, response: last }); setResume(current => current && { ...current, saved: false }); }
@@ -250,7 +254,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
     setReadFailure(null); setResume(null); setPlan(next);
     setSnapshot(observed ? { kind: 'current', ...observed } : lastConfirmed(receipt.current));
     return next;
-  }, [ask, newer]);
+  }, [ask, stands]);
 
   /** Lets go of the job; the input stays. */
   function dropJob() {
@@ -268,10 +272,10 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
       return false;
     }
     const next = await read(current.detail.job.id);
-    if (!next.ok) return false;
+    if (!usable(next)) return false;
     setError(null); setEnd(null); setPhase('ready'); setStep(next.detail.job.status === 'validated' ? 4 : 2);
     return true;
-  }, [read, validate]);
+  }, [read, usable, validate]);
 
   const submit = async () => {
     if (busy || resume !== null) return;
@@ -300,7 +304,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
       activeJob.current = res.data.jobId;
       setResume({ jobId: res.data.jobId });
       const staged = await read(res.data.jobId);
-      if (staged.ok) await check(staged);
+      if (usable(staged)) await check(staged);
     } catch {
       // The SDK rejects with AbortError when the screen goes away or the session changes mid-check; the saved draft keeps the job id.
       if (mounted.current) setError({ text: importMessages.checkIncomplete });
@@ -333,17 +337,17 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
     running.current = true;
     const reviewed = plan.detail.job;
     const before = { phase, end, progress };
-    /** What this apply's own calls reported, and the counts of the read before it with that read's number. */
+    /** What this apply's own calls reported, and the read before it. */
     let reported: ObservedApply | null = null;
-    let preflight: { mark: number; observed: ObservedApply | null } | null = null;
+    let preflight: Plan | null = null;
     // The counts to show when no later read gives any. Those of the read before the apply hold only while nothing replaced or withdrew them.
-    const confirmed = (): ObservedApply | null => reported ?? (preflight?.mark === order.current.mark ? preflight.observed : null) ?? receipt.current;
+    const confirmed = (): ObservedApply | null => reported ?? (preflight && usable(preflight) ? observedFromDetail(preflight.detail) : null) ?? receipt.current;
     setError(null); setReadFailure(null); setEnd(null); setPhase('running'); setProgress(null);
     const restore = () => { setEnd(before.end); setProgress(before.progress); setPhase(before.phase); };
     try {
       const fresh = await read(reviewed.id);
       if (!mounted.current) return;
-      if (!fresh.ok) {
+      if (!usable(fresh)) {
         // Never fall back to the first Apply or "nothing saved" after rows were applied: the earlier outcome stays, without the plan if it was lost.
         restore();
         return;
@@ -354,7 +358,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
         if (place(fresh) === 'placed') setError({ text: importMessages.jobChanged });
         return;
       }
-      preflight = { mark: fresh.asked, observed: observedFromDetail(fresh.detail) };
+      preflight = fresh;
       const outcome = await runApplyLoop({
         step: expectedPlanVersion => apply.run({ jobId: reviewed.id, expectedPlanVersion }) as Promise<ActionResult<ImportApplyResult>>,
         planVersion,
@@ -366,9 +370,9 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
         shouldStop: () => !mounted.current,
       });
       if (!mounted.current) return;
-      const { response: after, used } = await ask({ jobId: reviewed.id, page: 0, pageSize: 1 });
+      const { response: after, asked } = await ask({ jobId: reviewed.id, page: 0, pageSize: 1 });
       if (!mounted.current) return;
-      const readable = used && !isLostRead(after);
+      const readable = stands(reviewed.id, asked) && !isLostRead(after);
       const state = readable && isAnswered(after.outcome) ? after.data : null;
       if (readable && !state) setReadFailure({ jobId: reviewed.id, response: after });
       setSnapshot(readable ? resolveApplySnapshot(after, outcome, confirmed()) : lastConfirmed(confirmed(), true));
@@ -392,9 +396,9 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
   }
   /** `proceed` is asked right before the cancel is sent; false sends none. */
   async function cancelJobById(jobId: string, proceed = () => true): Promise<CancelOutcome> {
-    const { response: latest, used } = await ask({ jobId, page: 0, pageSize: 1 });
+    const { response: latest, asked } = await ask({ jobId, page: 0, pageSize: 1 });
     // Something newer is known about the job than this answer: nothing is sent on it.
-    if (!used || !proceed()) return 'failed';
+    if (!stands(jobId, asked) || !proceed()) return 'failed';
     if (latest.outcome === 'forbidden') return 'forbidden';
     if (latest.outcome === 'error' && latest.message === 'not_found') return 'not_found';
     if (latest.outcome !== 'ok' || !latest.data) return 'failed';
@@ -461,7 +465,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
     setError(null); setWorking(kernelText('loading'));
     try {
       const loaded = await read(jobId);
-      if (!loaded.ok) return;
+      if (!usable(loaded)) return;
       if (reopening && loaded.detail.job.status === 'mapped') await check(loaded);
       else if (place(loaded) === 'ended' && reopening) resetInput();
     } finally { setWorking(null); }
