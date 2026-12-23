@@ -1,7 +1,7 @@
 import { Ban, FileQuestion, Link2Off, Loader2 } from 'lucide-react';
 import { Suspense, isValidElement, memo, useCallback, useRef, type ReactNode } from 'react';
 import { PlatformLink, contractErrorSentence, routeParamNames, useI18n, useMessages, type MenuEntry, type AccessRequestState } from '@ap/kernel';
-import { createScreenModule, isImplementedMenu, menuAccess, screenModuleFor, ScreenContentLoading, useScreenModule, useArrivalFocus, useHostPlatform, useHostPlatformSelector, useShareArrival, useTabKey, type HostPlatform } from '@ap/kernel/host';
+import { BoardFailureScope, createScreenModule, isImplementedMenu, menuAccess, screenModuleFor, ScreenContentLoading, useScreenModule, useArrivalFocus, useHostPlatform, useHostPlatformSelector, useShareArrival, useTabKey, type HostPlatform } from '@ap/kernel/host';
 import { PlatformPageBodyBoundary, StateMessage, focusPageFallback, useAccessRequestState } from '@ap/components';
 import { Button, PermissionBlockedPanel, shortcutLabel } from '@ap/ui';
 import type { Permission } from '@ap/contracts';
@@ -10,9 +10,9 @@ import { ScreenLoading } from '../frame/ScreenLoading';
 import { screenPartFromModule, ScreenPartBody } from '../frame/screenPart';
 import { declareStartDownloads } from '../frame/startDownloads';
 import { contextBarModule, GlobalContextBar, loadContextBar, menuUsesContextBar } from '../context/LazyGlobalContextBar';
-import { ShellBoundary } from '../frame/ShellBoundary';
+import { RegionRetry, ShellBoundary } from '../frame/ShellBoundary';
 import { SHELL_MESSAGES } from '../messages';
-import { RouteErrorBoundary } from './RouteErrorBoundary';
+import { RouteErrorBoundary, RouteErrorView } from './RouteErrorBoundary';
 import { useBoardDisplay, useBoardPresentationSync } from '../board/boardPresentation';
 import { useSessionKey } from '../frame/sessionKey';
 
@@ -47,10 +47,10 @@ const RouteOutletBody = memo(function RouteOutletBody() {
   // has its own: a lazy screen that suspends under a shared boundary makes React hide the mounted board sibling and re-run its layout effects (ECharts disposed).
   return <>
     {!maximized && <Suspense fallback={<><ScreenLoading /><ScreenContentLoading /></>}><ScreenOutlet key={tabKey} /></Suspense>}
-    {/* A stale board chunk (or a board render throw) shows a retry in place of the open or windowed board; only a really minimized board draws nothing. The rail and the screen stay (#1876). */}
-    {mounted && <ShellBoundary fallback={maximized || floating ? undefined : null}><Suspense fallback={maximized ? <ScreenLoading /> : null}><ScreenPartBody module={boardModule} pending={maximized ? <ScreenLoading /> : null}>
+    {/* A stale board chunk (or a board render throw) shows the trace number and a retry in place of the open or windowed board; only a really minimized board draws nothing. The rail and the screen stay (#1876). */}
+    {mounted && <BoardFailureScope value><ShellBoundary fallback={({ retry, correlationId }) => maximized ? <RouteErrorView correlationId={correlationId} onRetry={retry} /> : floating ? <RegionRetry correlationId={correlationId} onRetry={retry} /> : null}><Suspense fallback={maximized ? <ScreenLoading /> : null}><ScreenPartBody module={boardModule} pending={maximized ? <ScreenLoading /> : null}>
       {({ BoardHost }) => <BoardHost Outlet={ScreenOutlet} display={maximized ? 'maximized' : floating ? 'window' : 'minimized'} />}
-    </ScreenPartBody></Suspense></ShellBoundary>}
+    </ScreenPartBody></Suspense></ShellBoundary></BoardFailureScope>}
   </>;
 });
 
@@ -62,10 +62,11 @@ declareStartDownloads(RouteOutlet, menu => [
 /**
  * Renders whatever the nearest screen state points at — the matched menu page, or the kernel's not-found / contract-error /
  * permission / planned states (docs/06 §17, §19). Inside a board pane (`PaneScreenProvider`, ADR-0049) it runs the same gate
- * chain for that pane's menu, so a denied pane shows its own permission state.
+ * chain for that pane's menu, so a denied pane shows its own permission state. Every menu screen is mounted here, so here a failure becomes
+ * that screen's, also inside the board (#4641).
  */
 export function ScreenOutlet(): React.JSX.Element | null {
-  return <ScreenOutletBody />;
+  return <BoardFailureScope value={false}><ScreenOutletBody /></BoardFailureScope>;
 }
 
 const ScreenOutletBody = memo(function ScreenOutletBody() {
