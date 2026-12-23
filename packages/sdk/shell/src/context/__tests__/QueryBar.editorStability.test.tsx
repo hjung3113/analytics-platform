@@ -398,3 +398,62 @@ it.each([
   expect(dialog()).toBe(surface);
   expect(surface).toBeVisible();
 });
+
+// A browser sends no click when the pressed button is detached or moves away before the release, so the layout must wait for the press (#4611).
+it.each([
+  { input: 'pointer', tool: 'saved view', name: /^저장된 뷰:/, opened: () => screen.getByRole('searchbox', { name: '뷰 이름 검색' }) },
+  { input: 'pointer', tool: 'history', name: '최근 조건', opened: () => screen.getByRole('dialog', { name: '최근 조건' }) },
+  { input: 'Space', tool: 'saved view', name: /^저장된 뷰:/, opened: () => screen.getByRole('searchbox', { name: '뷰 이름 검색' }) },
+])('finishes a $input press on the $tool button before late workspace registration moves it', async ({ input, name, opened }) => {
+  mountHwTime(<DelayedWorkspacePage delayMs={WORKSPACE_DELAY_MS} />, { tools: true });
+  await advance(0);
+  await openEditor();
+  const button = screen.getByRole('button', { name });
+  const surface = button.closest('section');
+  expect(surface).not.toBeNull();
+  if (input === 'pointer') pointerDown(button);
+  else fireEvent.keyDown(button, { key: ' ' });
+
+  await advance(WORKSPACE_DELAY_MS);
+  expect(document.querySelector('[data-workspace-query-row]')).toBeNull();
+  expect(button.closest('section')).toBe(surface);
+
+  if (input === 'pointer') fireEvent(button, new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+  else fireEvent.keyUp(button, { key: ' ' });
+  // The browser sends the click in the task of the release: the bar must still be where it was.
+  expect(button.closest('section')).toBe(surface);
+  fireEvent.click(button);
+  const list = opened();
+  await advance(1);
+  expect(document.querySelector('[data-context-editor-retained]')).toContainElement(button);
+  expect(opened()).toBe(list);
+  expect(list).toBeVisible();
+});
+
+it('keeps the reasons row, and so the buttons under it, in place until a press ends (#4611)', async () => {
+  let finishCheck!: () => void;
+  mountHwTime(<DelayedWorkspacePage delayMs={WORKSPACE_DELAY_MS} />, { tools: true, scopeCheck: new Promise<void>(resolve => { finishCheck = resolve; }) });
+  await advance(0);
+  await openEditor();
+  const checking = () => screen.queryByText('Scope 권한을 확인하고 있습니다.');
+  expect(checking()).toBeVisible();
+  pointerDown(screen.getByRole('button', { name: /^저장된 뷰:/ }));
+  finishCheck();
+  await advance(1);
+  expect(checking()).toBeVisible();
+  fireEvent(document.body, new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+  await advance(1);
+  expect(checking()).toBeNull();
+});
+
+it.each(['pointercancel', 'contextmenu', 'blur'])('lets the workspace layout in when %s ends a press without a release', async type => {
+  mountHwTime(<DelayedWorkspacePage delayMs={WORKSPACE_DELAY_MS} />, { tools: true });
+  await advance(0);
+  await openEditor();
+  pointerDown(screen.getByRole('button', { name: /^저장된 뷰:/ }));
+  await advance(WORKSPACE_DELAY_MS);
+  expect(document.querySelector('[data-workspace-query-row]')).toBeNull();
+  fireEvent(window, new Event(type));
+  await advance(1);
+  expect(document.querySelector('[data-context-editor-retained]')).not.toBeNull();
+});

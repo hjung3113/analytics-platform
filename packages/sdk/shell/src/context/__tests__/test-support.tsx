@@ -35,7 +35,7 @@ export function DelayedWorkspacePage({ delayMs }: { delayMs: number }) {
   return <PlatformPage layout="fill">{ready ? <Workspace /> : <div role="status">loading</div>}</PlatformPage>;
 }
 
-export function mountHwTime(page: ReactNode, { defaultExpanded = false, accessRequest, scopes, tools = false }: { defaultExpanded?: boolean; accessRequest?: AccessRequestSlot; scopes?: readonly ScopeOption[]; tools?: boolean } = {}) {
+export function mountHwTime(page: ReactNode, { defaultExpanded = false, accessRequest, scopes, tools = false, scopeCheck }: { scopeCheck?: Promise<void>; defaultExpanded?: boolean; accessRequest?: AccessRequestSlot; scopes?: readonly ScopeOption[]; tools?: boolean } = {}) {
   const registry = createRegistry({
     spaces: [testSpace({ homeMenuId: 'hw-time' })],
     groups: [{ id: groupId('hwTime'), space: spaceId('mars'), label: { ko: '동작시간분석', en: 'HW Time' }, icon: House }],
@@ -69,7 +69,7 @@ export function mountHwTime(page: ReactNode, { defaultExpanded = false, accessRe
     : testSession(['platform:view'], scopes ? { scopes } : undefined);
   const adapter = testAdapter({
     session: () => session,
-    validateScope: async () => ({ status: 'valid', grantedRooms: ['PHOTO', 'ETCH'] }),
+    validateScope: async () => { await scopeCheck; return { status: 'valid', grantedRooms: ['PHOTO', 'ETCH'] }; },
     listEquipmentFacts: async () => EQUIPMENT_FACTS,
   });
   const savedViews = tools ? createFakeSavedViewStore() : undefined;

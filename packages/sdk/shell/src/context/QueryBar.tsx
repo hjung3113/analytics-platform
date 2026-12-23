@@ -18,6 +18,7 @@ import { SavedViewControl } from '../saved-view/SavedViewControl';
 import { QueryBarTools, type QueryBarTool } from './queryBarTools';
 import { CONDITION_CHIP } from './contextChip';
 import { scopeSelectorEvents } from './scopeSelectorEvents';
+import { usePressHold } from './usePressHold';
 
 export type QueryBarProps = {
   label?: { visible: string; region: string };
@@ -28,6 +29,9 @@ export type QueryBarProps = {
 };
 
 type WorkspaceEditorSurface = 'popover' | 'retained' | 'pinned';
+
+/** What arrives while the screen opens and moves the bar's controls: the workspace layout and the row of reasons. */
+type BarLayout = { workspace: boolean; reasons: { nodes: ReactNode; applying: string | null; shown: boolean; quiet: boolean } };
 
 function isQueryApplying({ route, global, queryDraft, queryPolicy }: HostPlatform) {
   const scopeChosen = !route?.menu.requiresScope || global.scopeId !== null;
@@ -72,7 +76,10 @@ function useStableSlot(slot: ReactNode, restoreFocus: boolean) {
   return { adopt, portal: host && slot ? createPortal(slot, host) : null, present: host !== null };
 }
 
-function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: QueryBarProps & { workspace: boolean; pinText: { pin: string; unpin: string } }) {
+function QueryBarSession({ label, historySlot, viewSlot, workspace: registered, pinText }: QueryBarProps & { workspace: boolean; pinText: { pin: string; unpin: string } }) {
+  const { held, pressHandlers } = usePressHold<BarLayout>();
+  // A workspace that registers during a press waits for its click. One that leaves is let go at once: its line is already gone.
+  const workspace = registered && held?.workspace !== false;
   const builtInView = isValidElement(viewSlot) && viewSlot.type === SavedViewControl;
   const builtInHistory = isValidElement(historySlot) && historySlot.type === QueryHistoryControl;
   const { route, global, scope, screenMode, equipmentAxes, session, queryPolicy, metricInit, queryHistoryStore } = useHostPlatformSelector(({ route, global, scope, screenMode, equipmentAxes, session, queryPolicy, metricInit, queryHistoryStore }) => ({ route, global, scope, screenMode, equipmentAxes, session, queryPolicy, metricInit, queryHistoryStore }), 'shallow');
@@ -314,12 +321,14 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const liveReasonNodes = reasons.map(r => (!workspace || expanded) && conditionEditorKeys.includes(r.key)
     ? <Button key={r.key} type="button" variant="outline" size="toolbar" onClick={event => requestEditor({ key: r.key, opener: event.currentTarget })}>{r.reason}</Button>
     : <p key={r.key}>{r.reason}</p>);
+  const reasonsRow = held?.reasons ?? { nodes: liveReasonNodes, applying: applyingReason, shown: hasIssues, quiet };
+  const press = pressHandlers({ workspace, reasons: reasonsRow });
   const diagnostics = diagnosticsHost && createPortal(
-    <Alert id={reasonId} role={undefined} className={!hasIssues ? 'contents' : quiet ? 'sr-only' : undefined}>
+    <Alert id={reasonId} role={undefined} className={!reasonsRow.shown ? 'contents' : reasonsRow.quiet ? 'sr-only' : undefined}>
       <AlertDescription>
         <div className="flex flex-wrap items-center gap-1 break-keep">
-          <div role="status" className="flex flex-wrap items-center gap-1 empty:absolute">{liveReasonNodes}</div>
-          {applyingReason && <p>{applyingReason}</p>}
+          <div role="status" className="flex flex-wrap items-center gap-1 empty:absolute">{reasonsRow.nodes}</div>
+          {reasonsRow.applying && <p>{reasonsRow.applying}</p>}
         </div>
       </AlertDescription>
     </Alert>, diagnosticsHost);
@@ -444,7 +453,8 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   </>;
   // The editor and tool hosts move separately in the DOM. Their portals share one React capture boundary.
   const editorPortals = board ? <>{toolPortals}{diagnostics}</> : <div key="editor-portals" className="contents"
-    onFocusCapture={expanded ? recordInteraction : undefined} onPointerDownCapture={expanded ? recordInteraction : undefined}
+    onFocusCapture={expanded ? recordInteraction : undefined}
+    onPointerDownCapture={event => { press.onPointerDownCapture(event); if (expanded) recordInteraction(event); }} onKeyDownCapture={press.onKeyDownCapture}
     onKeyDown={event => { if (inlineEditor.current) closeInlineOnEscape(event, inlineEditor.current); }}>
     {editorPortal}
     {toolPortals}
@@ -479,7 +489,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
       {actions}
     </>;
     return <>
-      <section role="region" aria-label={region} data-query-bar data-query-bar-collapsed data-canvas-band
+      <section role="region" aria-label={region} data-query-bar data-query-bar-collapsed data-canvas-band {...press}
         className={cn('sticky z-20 min-w-0 bg-surface-band', shareStickyTop ?? 'top-12.5')}>
         <Popover modal={false} open={popoverOpen} onOpenChange={open => { if (!open) toggle(false); }}>
           <WorkspaceQueryBarRow line={{
@@ -527,17 +537,17 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
         </Popover>
       </section>
       <div ref={setPagePinTarget} className="empty:hidden" />
-      {!expanded && <div ref={adoptDiagnostics} className={applyingReason ? `${inset} pb-2` : 'sr-only'} />}
+      {!expanded && <div ref={adoptDiagnostics} className={reasonsRow.applying ? `${inset} pb-2` : 'sr-only'} />}
       {inline && expanded && <section ref={inlineEditor} role="region" aria-label={region} id={editorId}
         data-context-editor-pinned={pinned ? '' : undefined} data-context-editor-retained={pinned ? undefined : ''}
-        className={`border-b border-border-chrome bg-surface-band py-2 ${inset}`} onKeyDown={closeInlineOnEscape}>{editorBody}</section>}
+        className={`border-b border-border-chrome bg-surface-band py-2 ${inset}`} {...press} onKeyDown={closeInlineOnEscape}>{editorBody}</section>}
       {editorPortals}
       {foldedActionsPortal}
     </>;
   }
   const foldedText = `${editing ? m('queryEditing') : m('queryAppliedConditions')} · ${foldedSummary}`;
   const sticky = !board && !expanded;
-  return <><section role="region" aria-label={label?.region ?? m('queryConditionsTitle')} data-query-bar data-canvas-band data-query-bar-collapsed={sticky ? '' : undefined} className={cn('min-w-0 border-b border-border-chrome bg-surface-band', sticky && ['sticky z-20', shareStickyTop ?? 'top-[50px]'])}>
+  return <><section role="region" aria-label={label?.region ?? m('queryConditionsTitle')} data-query-bar data-canvas-band {...press} data-query-bar-collapsed={sticky ? '' : undefined} className={cn('min-w-0 border-b border-border-chrome bg-surface-band', sticky && ['sticky z-20', shareStickyTop ?? 'top-[50px]'])}>
     <div className={board ? `flex h-12 min-w-0 items-center gap-2 overflow-x-auto ${inset}` : `flex min-h-12 min-w-0 items-center gap-2 ${expanded ? 'flex-wrap' : ''} ${inset}`}>
       {board ? <Popover open={expanded} onOpenChange={toggle}><PopoverTrigger asChild>{trigger}</PopoverTrigger><PopoverContent align="start" side="bottom" className="max-h-[var(--radix-popover-content-available-height)] w-[min(64rem,var(--radix-popover-content-available-width))] overflow-y-auto" onOpenAutoFocus={event => { event.preventDefault(); focusEditor(focusOnOpen.current ?? 'first'); }} onCloseAutoFocus={event => { event.preventDefault(); disclosure.current?.focus(); }}>{content}</PopoverContent></Popover> : trigger}
       {!expanded && <div ref={setFoldedLane} className="relative flex min-w-0 flex-1 items-center">
@@ -552,9 +562,9 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
       {!expanded && foldedActionsSlot}
       {expanded && <ShareControl compact={false} align="start" />}
     </div>
-    {!board && !expanded && <WorkspaceQueryBarRow />}
+    {!board && !expanded && !registered && <WorkspaceQueryBarRow />}
     {!board && expanded && <div ref={adoptEditor} className="contents" />}
-    {(!board || !expanded) && <div ref={adoptDiagnostics} className={hasIssues && !quiet ? `${inset} pb-2` : undefined} />}
+    {(!board || !expanded) && <div ref={adoptDiagnostics} className={reasonsRow.shown && !reasonsRow.quiet ? `${inset} pb-2` : undefined} />}
     {!board && expanded && <div className={`${inset} pb-3`}>{actions}</div>}
   </section>
     {editorPortals}
