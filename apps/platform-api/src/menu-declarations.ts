@@ -56,7 +56,8 @@ export interface MenuDeclarationSetup {
 }
 
 /** Reads the bundle and the snapshot and compares them (#1900, ADR-0156). It opens no file either of them names. */
-export async function readMenuDeclarations(bundleFile: string, snapshotFile: string) {
+export async function readMenuDeclarations(bundleFile: string, snapshotFile: string | undefined) {
+  if (snapshotFile === undefined) throw new DeclarationBundleError(['MENU_DECLARATIONS_SNAPSHOT_FILE is required when MENU_DECLARATIONS_FILE is set']);
   const snapshot = await loadMenuSnapshot(snapshotFile);
   return { snapshot, bundle: await loadDeclarationBundle(bundleFile, bundleSnapshotCheck(snapshot)) };
 }
@@ -75,10 +76,8 @@ export async function loadMenuDeclarationSetup(
   // #1900 (ADR-0156): the bundle must match the menu declarations the app build wrote. No snapshot, no boot; endpoint
   // rows are filled from the snapshot before any other check (node 1900b), and the comparison's problems join the
   // bundle's own in one refusal.
-  const snapshotFile = config.MENU_DECLARATIONS_SNAPSHOT_FILE;
-  if (snapshotFile === undefined) throw new DeclarationBundleError(['MENU_DECLARATIONS_SNAPSHOT_FILE is required when MENU_DECLARATIONS_FILE is set']);
   // Validate before reading any secret. No partially validated target can reach a connector.
-  const { snapshot, bundle } = await readMenuDeclarations(file, snapshotFile);
+  const { snapshot, bundle } = await readMenuDeclarations(file, config.MENU_DECLARATIONS_SNAPSHOT_FILE);
   const menuSpaces = new Map(snapshot.menus.flatMap(({ id, space }) => space === '' ? [] : [[id, space] as const]));
   const scopeCatalog = bundle.scopeCatalog;
   if (scopeCatalog && config.MENU_SCOPE_GRANT_SERVICE_URL !== undefined) {

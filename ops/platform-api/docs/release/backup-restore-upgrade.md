@@ -181,8 +181,9 @@ deployment settings intact. Keep each release's bundle beside its snapshot, for 
 bundle in place. Before the service is stopped, the target snapshot, the target bundle and the target backend image must
 match: every endpoint in the snapshot is served by that image or has an `endpoints` row and an `endpointOwners` row in the
 bundle (or its id is listed in the bundle's `unimplementedEndpoints`). `upgrade.sh` checks this before it stops the running
-backend. It needs `python3` on the host. Select the target path in `MENU_DECLARATIONS_SNAPSHOT_FILE` in the deployment env
-file before running `upgrade.sh`. Clear any exported override when using the env file to select the release.
+backend. With a bundle set it needs `python3` on the host; without one it needs nothing. Select the target path in
+`MENU_DECLARATIONS_SNAPSHOT_FILE` in the deployment env file before running `upgrade.sh`. Clear any exported override when
+using the env file to select the release.
 
 **Prepare the endpoint decisions before the stop.** `upgrade.sh` runs the target backend image once over the selected bundle
 and snapshot while the old backend still serves. When the server would refuse them, the script stops there, prints the
@@ -191,10 +192,17 @@ JSON array of all the missing ids. Decide each one: give it an `endpoints` row a
 `unimplementedEndpoints` only when it is absent on purpose (requests for it are answered with `endpoint_not_implemented`).
 Then run `upgrade.sh` again.
 
-The check container has no network and gets only these two files, read-only. It does not judge the database, the OIDC
-discovery, the storage, the upstreams, the credential files the bundle names, the identity key or the Scope settings. The
-new backend can still refuse to start for one of those. "The menu check could not run" means that nothing was judged, for
-example because the target image is older than this check; the script stops before the service is stopped then too.
+The two paths, the volumes and the user come from the `backend` service as `docker compose config` resolves it, so exported
+values and an override file (`BK_COMPOSE_OVERRIDE`) count as they do at the start. `MENU_RUNTIME_UID` and
+`MENU_RUNTIME_GID` have no part in it. The container has no network, gets no environment, and mounts read-only the backend
+volumes these two paths pass through, usually `MENU_ASSEMBLY_DIR` alone. Such a directory may hold other files; the check
+opens only these two. A path that reaches another volume only through a symbolic link is not found there, and neither is a
+file from Compose `configs` or `secrets` or one readable only through `group_add`: the check refuses them.
+
+It does not judge the database, the OIDC discovery, the storage, the upstreams, the credential files the bundle names, the
+identity key or the Scope settings. The new backend can still refuse to start for one of those. "The menu check could not
+run" means that nothing was judged: Compose cannot resolve the configuration, `python3` is missing, or the target image is
+older than this check. The script stops before the service is stopped then too.
 
 For rollback, select the previous snapshot and the previous bundle in the env file together with the previous backend, migrate and web images
 (or the previous restore pins). The previous image may refuse the new snapshot or bundle: a server

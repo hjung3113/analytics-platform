@@ -38,7 +38,9 @@ const shippedAuditEvents = [...logAuditEvents, ...equipmentVisualizationAuditEve
 
 /** The shipped product menus, apart from the other seams: they need no server config, so the upgrade check builds them alone. */
 export function shippedMenuContributions(opts: LogServerOptions = {}): MenuContributionFactory {
-  return (deps) => builtInMenuContributions({ ...logMenuDependencies(opts, deps), uploads: deps.attachments });
+  return (deps) => [
+    ...builtInMenuContributions({ ...logMenuDependencies(opts, deps), uploads: deps.attachments }),
+  ];
 }
 
 /** The server inputs the shipped assembly supplies, each for its own seam of the core builder. It leaves none out. */

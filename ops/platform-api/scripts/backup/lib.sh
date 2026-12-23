@@ -160,6 +160,87 @@ bk_dc_hint() { # bk_dc_hint [pin file]: the compose command an operator runs for
   [ -z "${1:-}" ] || cmd="$cmd -f $(printf '%q' "$1")"
   printf '%s\n' "$cmd"
 }
+# Judges the menu declaration bundle and snapshot of the backend service in <backend image>, with the code its server
+# starts with (#4655). Silent success when the service has no bundle; 1 with the reason on stderr otherwise. What the
+# backend reads (paths, volumes, user) comes only from the configuration Compose resolved, never from the env file. That
+# configuration holds secrets: it stays in a variable and a pipe, and the stderr of `config` is dropped (it can quote a line).
+# The container has no network, a read-only root and no environment of the service. It gets, read-only, the volumes the two
+# paths pass through; a path no volume holds is what the image has there.
+bk_menu_check() { # bk_menu_check <backend image>
+  local image="$1" config option bundle='' snapshot='' rc=0
+  local -a options=(--rm --pull never --network none --read-only --memory 512m)
+  local cannot='the menu check could not run' set_re='"MENU_DECLARATIONS_FILE"[[:space:]]*:[[:space:]]*"[^"]'
+  if ! config="$(bk_dc config --format json 2>/dev/null)" || [[ "$config" != '{'* ]]; then
+    bk_log "$cannot: docker compose could not resolve the configuration. See why with: $(bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}") config --quiet"
+    return 1
+  fi
+  # No service names a bundle: nothing to judge, and no python3 needed.
+  [[ "$config" =~ $set_re ]] || return 0
+  command -v python3 >/dev/null 2>&1 || { bk_log "$cannot: python3 is required when MENU_DECLARATIONS_FILE is set"; return 1; }
+  {
+    if ! { IFS= read -r -d '' bundle && IFS= read -r -d '' snapshot; }; then
+      bk_log "$cannot: the backend service in the resolved configuration cannot be reproduced for it"
+      return 1
+    fi
+    while IFS= read -r -d '' option; do options+=("$option"); done
+  } < <(printf '%s' "$config" | python3 -I -c "$BK_MENU_CHECK_INPUT")
+  [ -n "$bundle" ] || return 0
+  docker run "${options[@]}" --entrypoint node "$image" dist/cli/menu-declarations-check.js "$bundle" "$snapshot" >&2 || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    3) bk_log "$image refuses this menu bundle and snapshot and would not start with them (its message is above). When it refuses the snapshot, rebuild and stage the snapshot of the target release (MENU_DECLARATIONS_SNAPSHOT_FILE)." ;;
+    *) bk_log "$cannot in $image (exit $rc): the bundle and its endpoints were not judged" ;;
+  esac
+  return 1
+}
+# Resolved configuration on stdin -> NUL-terminated words: bundle path, snapshot path (both empty when there is no bundle),
+# then `docker run` options. Prints nothing when it fails.
+BK_MENU_CHECK_INPUT='
+import json, sys
+
+def text(value):  # `config` writes a literal $ as $$
+    return "" if value is None else str(value).replace("$$", "$")
+
+def passed(path):  # every directory the path names on its way, and the file
+    seen, parts = set(), []
+    for part in path.split("/"):
+        if part == "..":
+            del parts[-1:]
+        elif part not in ("", "."):
+            parts.append(part)
+        seen.add("/" + "/".join(parts))
+    return seen
+
+def field(key, value):  # one quoted CSV field of --mount
+    return "\"%s=%s\"" % (key, value.replace("\"", "\"\""))
+
+try:
+    config = json.load(sys.stdin)
+    backend = config["services"]["backend"]
+    environment = backend.get("environment") or {}
+    bundle = text(environment.get("MENU_DECLARATIONS_FILE"))
+    snapshot = text(environment.get("MENU_DECLARATIONS_SNAPSHOT_FILE")) if bundle else ""
+    words = [bundle, snapshot]
+    if bundle and backend.get("user"):
+        words += ["--user", text(backend["user"])]
+    needed = passed(bundle) | passed(snapshot) if bundle else set()
+    for volume in backend.get("volumes") or []:
+        target = text(volume["target"])
+        if (target.rstrip("/") or "/") not in needed:
+            continue
+        source = text(volume["source"])
+        if volume["type"] == "bind":
+            kind = "type=bind,readonly"
+        elif volume["type"] == "volume" and not (volume.get("volume") or {}).get("subpath"):
+            kind = "type=volume,readonly,volume-nocopy"
+            source = text(config["volumes"][source]["name"])
+        else:
+            sys.exit(1)
+        words += ["--mount", ",".join([kind, field("source", source), field("target", target)])]
+except (ValueError, KeyError, TypeError, AttributeError):
+    sys.exit(1)
+sys.stdout.buffer.write(b"".join(word.encode() + b"\0" for word in words))
+'
 # Image pin file (restore.sh writes it, upgrade.sh keeps it current): immutable ids for every service that runs one of the three images.
 bk_write_pins() { # bk_write_pins <file> <backend-id> <migrate-id> <web-id> <origin comment>
   local file="$1" svc

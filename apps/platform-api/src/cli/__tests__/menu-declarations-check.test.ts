@@ -51,13 +51,17 @@ it('does not refuse what only the installation can judge, and opens no connectio
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it('answers the script: schemaVersion on stdout, and different exit codes for a refusal and a wrong call', async () => {
+it('answers the script: only the message of the server, and different exit codes for a refusal and a wrong call', async () => {
   const entry = fileURLToPath(new URL('../menu-declarations-check.ts', import.meta.url));
   const run = (...args: string[]) => spawnSync(process.execPath, ['--import', 'tsx', entry, ...args], { encoding: 'utf8', env: { PATH: process.env.PATH } });
   const refused = run(...await files(['sample.demo.x']));
-  expect([refused.status, refused.stdout], refused.stderr).toEqual([REFUSED_EXIT_CODE, '2\n']);
+  expect([refused.status, refused.stdout], refused.stderr).toEqual([REFUSED_EXIT_CODE, '']);
   expect(refused.stderr).toMatch(/this server does not serve.*\["sample\.demo\.x"\]\n$/);
   const accepted = run(...await files([]));
-  expect([accepted.status, accepted.stdout, accepted.stderr]).toEqual([0, '2\n', '']);
+  expect([accepted.status, accepted.stdout, accepted.stderr]).toEqual([0, '', '']);
   expect(run('one-file-only').status).toBe(2);
+  // upgrade.sh passes an unset snapshot path as an empty argument: the server refuses that configuration, it is no wrong call.
+  const noSnapshot = run((await files([]))[0], '');
+  expect([noSnapshot.status, noSnapshot.stdout], noSnapshot.stderr).toEqual([REFUSED_EXIT_CODE, '']);
+  expect(noSnapshot.stderr).toContain('MENU_DECLARATIONS_SNAPSHOT_FILE is required when MENU_DECLARATIONS_FILE is set');
 }, 60_000);
