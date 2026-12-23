@@ -61,7 +61,7 @@ function runnableTitles(path: string): ReadonlySet<string> {
   const names = new Set<string>();
 
   // All linked cases use literal titles in unconditional tests or plain describe blocks.
-  const register: ts.Visitor = node => {
+  const register = (node: ts.Node): void => {
     if (ts.isSourceFile(node) || ts.isBlock(node)) {
       node.statements.forEach(register);
     } else if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
