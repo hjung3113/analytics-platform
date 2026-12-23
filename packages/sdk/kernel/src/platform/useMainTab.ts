@@ -1,12 +1,13 @@
 import { useCallback, useContext, useSyncExternalStore } from 'react';
-import { MainTabContext, type SideWriteOptions } from './contexts';
+import { MainTabContext, type SideWriteOptions, type TabOpenOptions, type TabWriteOptions } from './contexts';
 import type { PaneScreen } from './PaneProviders';
 
 const noSubscribe = () => () => {};
 const noTab = () => '';
 const noSide = () => null;
 const noOpenings = () => 0;
-export type { SideWriteOptions };
+const notSeveral = () => false;
+export type { SideWriteOptions, TabOpenOptions, TabWriteOptions };
 
 /**
  * What tells the main screen of one live tab from another's (ADR-0190): empty on the tab this document opened on and in a host without
@@ -20,7 +21,14 @@ export function useTabKey(): string {
 
 /**
  * The main screen's live tab, in a host that passes `mainTabs` to `PlatformProvider`; it throws in any other.
- * `activate` brings a tab to `href` as one Back step: no origin, no arrival focus, no scroll. False when nothing was written.
+ * `tab` is the id of the shown live tab.
+ * `activate` brings a tab to `href` as one Back step: no origin, no arrival focus, no scroll. With `replace` the shown entry becomes that
+ * tab's, which closes the shown one; older entries of the closed tab stay and still show it. `open` opens `href` in a tab of a new id,
+ * where the person arrives as by a link. Each asks about unsaved input in both screens first. False when nothing was written; `onWritten`
+ * runs once it is, also after the question. Neither takes the id of the shown tab: that writes nothing and asks nothing, since `setSide`
+ * changes what is beside it and `navigate` its address.
+ * `setSeveral` says whether the person has several tabs, and `several` gives it back, also after a reload. While they have, a document
+ * opened at an address the shown tab did not show, such as a pasted link, starts a tab of its own.
  * `side` is the screen beside the first one, read from the history entry: admit it before drawing it in `SideScreenProvider`.
  * `setSide` opens, replaces or (null) closes it as one Back step at the same address. False when nothing was written, also while the
  * person is asked about unsaved input in the side screen; `replace` never asks. It belongs to the tab it was drawn for: kept past that
@@ -40,7 +48,9 @@ export function useMainTabOptional() {
   const screenKey = useTabKey();
   const side = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.side ?? noSide);
   const sideOpenings = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.sideOpenings ?? noOpenings);
+  const tab = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.tab ?? noTab);
+  const several = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.several ?? notSeveral);
   const setSide = useCallback((screen: PaneScreen | null, { replace, onWritten }: SideWriteOptions = {}) => writeSide?.(screenKey, screen, { kind: 'navigate', replace, onWritten, opens: screen !== null && !replace }) ?? false,
     [writeSide, screenKey]);
-  return tabs && { screenKey, activate: tabs.activate, side, sideOpenings, setSide };
+  return tabs && { screenKey, tab, several, setSeveral: tabs.setSeveral, open: tabs.open, activate: tabs.activate, side, sideOpenings, setSide };
 }

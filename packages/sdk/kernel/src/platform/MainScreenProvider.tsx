@@ -76,11 +76,20 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   // in the middle of a session change and draw the screen under another key for one pass. Without tabs every entry is the one screen.
   const screenKey = useCallback((entry?: Address) => (mainTabs ? mainAddress.screenKey(tabOwner, entry) : ''), [mainTabs, mainAddress, tabOwner]);
   const sideOpenings = useRef(0);
+  /** The shown screen's own, as of the call: opening a tab leaves it as its links do. */
+  const departBy = useRef<MainScreenState['state']['departBy']>(next => ({ next }));
   const tabs = useMemo<MainTabs | null>(() => {
     if (!mainTabs) return null;
     return {
       subscribe: mainAddress.subscribe, screenKey: () => screenKey(),
-      activate: (tab, href, side = []) => commit(href, 'push', { tab: { owner: tabOwner.id, tab, side } }),
+      tab: () => mainAddress.shownTab(tabOwner),
+      several: () => mainAddress.hasSeveral(tabOwner),
+      setSeveral: several => { if (isCurrentGeneration()) mainAddress.setSeveral(tabOwner, several); },
+      activate: (tab, href, side = [], { replace, onWritten } = {}) => commit(href, replace ? 'replace' : 'push', { tab: { owner: tabOwner.id, tab, side }, guard: true, onWritten }),
+      open: (tab, href, { side = [], focus = 'page', via, onWritten } = {}) => {
+        const { next, restoreHidden, onWritten: remember } = departBy.current(href);
+        return commit(next, 'push', { tab: { owner: tabOwner.id, tab, side }, arrives: true, focus, via, restoreHidden, onWritten: () => { remember?.(); onWritten?.(); } });
+      },
       side: () => mainAddress.side(tabOwner),
       sideOpenings: () => sideOpenings.current,
       writeSide: (key, screen, { replace, authority, opens, onWritten, ...options }) => commit(mainAddress.get().arrival.url, replace ? 'replace' : 'push', {
@@ -101,6 +110,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   }), [app, mainAddress, originProofs, traversalOwner, pendingAddressFor, commit, readAddress, readVisitKey, openPick, draftStore, screenKey,
     addressInput, guard, readPick, subscribePick, runtime]);
   const source = useScreenSubscription(definition);
+  useInsertionEffect(() => { departBy.current = href => source.readDerived().state.departBy(href); }, [source]);
   const rendered = useSyncExternalStore(source.store.subscribe, source.readDerived, source.readDerived);
   const [, refresh] = useReducer((revision: number) => revision + 1, 0);
   useLayoutEffect(() => {

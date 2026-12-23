@@ -325,7 +325,8 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
     const menu = matchRoute(pathOf(address))?.menu.id;
     return menu === undefined ? null : { user: userId, deployment: app.pub.location.absoluteUrl('/'), menu };
   });
-  const navigate = derive<HostPlatform['navigate']>('navigate', [go, mode, visibleUrl, hidden, safeReturnTo, page, returnOwner, readAddress, addressStateMode], () => (next, options) => {
+  /** What a link that leaves this screen for `next` writes, and what is kept for the way back once it is written. */
+  const departBy = derive('departBy', [mode, visibleUrl, hidden, safeReturnTo, page, returnOwner, readAddress, addressStateMode], () => (next: string): { next: string; restoreHidden?: readonly Pair[]; onWritten?: () => void } => {
     let restoreHidden: readonly Pair[] | undefined;
     let onWritten: (() => void) | undefined;
     if (mode === 'main' && !addressStateMode) {
@@ -343,13 +344,11 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
       if (origin !== null && origin === next) { const owner = returnOwner(origin); if (owner !== null) restoreHidden = readReturnHidden(origin, owner); }
     }
     if (next.split('?')[0] !== readAddress()?.url.split('?')[0]) next = stripDetailExpansion(next);
-    const goOptions = {
-      ...options,
-      ...(mode === 'main' ? { via: options?.via ?? null } : {}),
-      ...(restoreHidden && restoreHidden.length > 0 ? { restoreHidden } : {}),
-      ...(onWritten ? { onWritten } : {}),
-    };
-    return go(next, goOptions);
+    return { next, ...(restoreHidden && restoreHidden.length > 0 ? { restoreHidden } : {}), ...(onWritten ? { onWritten } : {}) };
+  });
+  const navigate = derive<HostPlatform['navigate']>('navigate', [go, mode, departBy], () => (href, options) => {
+    const { next, ...departure } = departBy(href);
+    return go(next, { ...options, ...(mode === 'main' ? { via: options?.via ?? null } : {}), ...departure });
   });
 
   // A deliberate global-Context change drops the manifest's contextResetKeys (e.g. the result-set page index)
@@ -621,7 +620,7 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
     detailExpanded, setDetailExpanded, url: visibleUrl, appliedUrl, pathname, route, platformScreen, arrivalNotice, pageNavigation, contractError: routeContractError, metricInit, global, page, extras, pageParam, pageParams, pageParamsNow, navigate, setGlobal, setPage, resetContext, linkTo, resolveLink, objectLinks, resolveSelectionLink, objectSelectionLinks, reportError, reportShellError, returnTarget, returnOrigin,
     currentSpace, scope: scopeView, scopeGeneration, scopeValidationId, retryScope, screenMode: mode, paneId, paneLabel, analysisSelectionAvailability, returnCarry: origin?.carried,
   }));
-  return { cells: memo.cells, reducer, screen, sidebarSpace, resolveEntryLink, entry, entryKey, materializeDefault, draft,
+  return { cells: memo.cells, reducer, screen, departBy, sidebarSpace, resolveEntryLink, entry, entryKey, materializeDefault, draft,
     reconciliation: { setBasisNotice, source, commit, chartChannels, readChartChannels, readSameScreen, parsed, extras, rawPage,
       url, search, rejectedLevelKey, rejectedBasis, canAutoApply, write } };
 }

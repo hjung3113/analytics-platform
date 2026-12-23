@@ -17,7 +17,7 @@ const entry = (id: string, extra: object = {}) => ({
 const registry = createRegistry({
   spaces: [testSpace({ homeMenuId: 'first' })],
   groups: [{ id: groupId('g'), label: { ko: '그룹', en: 'G' }, icon: House, space: spaceId('mars') }],
-  menus: [entry('first', { primary: true }), entry('second'), entry('third'), entry('hiding', { hiddenPageKeys: ['t'] }), entry('plain', { features }),
+  menus: [entry('first', { primary: true }), entry('second'), entry('third'), entry('hiding', { hiddenPageKeys: ['t'] }), entry('detail', { pageKeys: ['q', 't', 'returnTo'], hiddenPageKeys: ['t'] }), entry('plain', { features }),
     entry('selecting', { repeatedPageKeys: ['q'], contextResetKeys: ['q'], panels: [{ id: 'source', title: { ko: '추세', en: 'Trend' }, queryInputs: {}, displayInputs: {}, grain: 'daily', endpoints: [],
       outputs: [{ key: 'q', action: 'pick', selection: { shape: 'set', dimension: 'equipment' } }] }] })],
 });
@@ -354,6 +354,72 @@ describe('unsaved input in the side screen (#4523)', () => {
     act(() => { expect(tabs.setSide(third, { replace: true })).toBe(true); });
     expect([leave, tabs.side, tabs.sideOpenings]).toEqual([null, third, sideOpenings]);
   });
+});
+
+/** `setSide` alone writes what is beside the shown tab, and `navigate` its address, so naming that tab writes nothing. */
+const unavailable = async () => ({ ok: false, reason: 'unavailable' }) as const;
+describe.each<[string, Host]>([['full addresses', {}], ['short addresses', { addressMode: 'state', addressStates: { put: unavailable, open: unavailable } }]])('the shown tab named by a tab command with %s (#4523)', (_mode, host) => {
+  type Command = (tab: string, href: string, side: PaneScreen[], onWritten: () => void) => boolean;
+  const commands: [string, Command][] = [
+    ['activate', (tab, href, side, onWritten) => tabs.activate(tab, href, side, { onWritten })],
+    ['activate in place', (tab, href, side, onWritten) => tabs.activate(tab, href, side, { replace: true, onWritten })],
+    ['open', (tab, href, side, onWritten) => tabs.open(tab, href, { side, onWritten })],
+  ];
+  const hrefs: [string, () => string][] = [['its address', () => left().url], ['the address in the address bar', here], ['another address', () => '/mars/first?v=1&q=y'], ['another menu', () => '/mars/second']];
+
+  it.each(commands.flatMap(([name, command]) => hrefs.map(([where, href]) => [name, where, command, href] as const)))('writes nothing and asks nothing for `%s` at %s', (_name, _where, command, href) => {
+    open('/mars/first?v=1&q=x', third, host);
+    dirty('left');
+    dirty('right');
+    act(() => { left().pageNavigation.requestReturn(left().url); });
+    const { visit } = left(), onWritten = vi.fn();
+    const look = () => [here(), left().url, window.history.length, window.history.state as unknown, tabs.side, tabs.sideOpenings, shown.left!.draft, shown.right!.draft, leave];
+    const before = look();
+    for (const side of [[third], [second], []]) act(() => { expect(command(tabs.tab, href(), side, onWritten)).toBe(false); });
+    expect([look(), visit.isCurrent(), discarded.mock.calls, onWritten.mock.calls]).toEqual([before, true, [], []]);
+    expect(left().pageNavigation.consume(left().pathname)).toBe('return');
+  });
+
+  it.each(commands)('leaves the tab as it is when the discard already brought it forward (%s)', (_name, command) => {
+    open('/mars/first?v=1', third, host);
+    dirty('right');
+    let brought: boolean | undefined;
+    guardOptions = { onDiscard: () => { flushSync(() => shown.right!.setDraft('')); brought = tabs.activate('b', '/mars/second'); } };
+    const onWritten = vi.fn();
+    act(() => { expect(command('b', '/mars/third', [second], onWritten)).toBe(false); });
+    act(() => leave!.confirm());
+    expect([brought, tabs.tab, left().url, tabs.side, onWritten.mock.calls]).toEqual([true, 'b', '/mars/second', null, []]);
+  });
+
+  // The board has no menu, but its entry is still the tab's: a host that brings the tab's screens back has the two ways of the shown tab.
+  it('shows the screens of the shown tab again over an address without a menu as one Back step', async () => {
+    window.history.replaceState(null, '', '/board');
+    load(host);
+    const { length } = window.history, { tab } = tabs;
+    act(() => { left().navigate('/mars/first?v=1&q=x'); expect(tabs.setSide(third, { replace: true })).toBe(true); });
+    expect([tabs.tab, left().url, tabs.side, window.history.length]).toEqual([tab, '/mars/first?v=1&q=x', third, length + 1]);
+    await go(-1);
+    expect([here(), tabs.side]).toEqual(['/board', null]);
+  });
+});
+
+it.each([['a side write', () => tabs.setSide(second)], ['another tab', () => tabs.activate('b', '/mars/second')], ['a link', () => left().navigate('/mars/second')], ['Back', () => window.history.back()]])('drops nothing for an answer given after the session was replaced, before it is drawn (%s) (#4523)', async (_name, move) => {
+  let current = session;
+  const listeners = new Set<() => void>();
+  window.history.replaceState(null, '', '/mars/first?v=1');
+  load({ adapter: testAdapter({ session: () => current, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } }) });
+  act(() => { tabs.setSide(third); });
+  dirty('left');
+  dirty('right');
+  await settle(() => { move(); });
+  const { confirm } = leave!, before = [here(), window.history.length];
+  act(() => {
+    current = testSession(['platform:view'], { user: { id: 'other' } });
+    listeners.forEach(listener => listener());
+    confirm();
+    expect(discarded.mock.calls).toEqual([]);
+  });
+  expect([here(), window.history.length]).toEqual(before);
 });
 
 const undo = () => settle(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, cancelable: true })); });

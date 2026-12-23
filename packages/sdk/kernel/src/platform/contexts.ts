@@ -81,7 +81,14 @@ export const AppContext = createContext<AppValue | null>(null);
 export type MainTabs = {
   subscribe: (listener: () => void) => () => void;
   screenKey: () => string;
-  activate: (tab: string, href: string, side?: readonly PaneScreen[]) => boolean;
+  /** The id of the live tab that is shown. */
+  tab: () => string;
+  /** The person has several tabs, as `setSeveral` said last, also before a reload. */
+  several: () => boolean;
+  setSeveral: (several: boolean) => void;
+  /** `activate` and `open` take another tab than the shown one; for that one they write nothing. */
+  activate: (tab: string, href: string, side?: readonly PaneScreen[], options?: TabWriteOptions) => boolean;
+  open: (tab: string, href: string, options?: TabOpenOptions) => boolean;
   /** The screen beside the first one, as the shown entry says; null where there is none. The caller admits it before drawing it. */
   side: () => PaneScreen | null;
   /** How many times a screen was opened beside the first one or in place of the one there, a new range for the same menu included. An edit made in it, or Back, is no opening. */
@@ -91,6 +98,8 @@ export type MainTabs = {
 };
 /** What a pane says of each of its writes: one that only fills in defaults is no move (#4523). */
 export type PaneWriteKind = NonNullable<CommitOptions['kind']>;
+export type TabWriteOptions = Pick<CommitOptions, 'onWritten'> & { replace?: boolean };
+export type TabOpenOptions = Pick<CommitOptions, 'onWritten'> & Pick<ScreenNavigationOptions, 'focus' | 'via'> & { side?: readonly PaneScreen[] };
 export type SideWriteOptions = Pick<CommitOptions, 'onWritten'> & { replace?: boolean };
 export const MainTabContext = createContext<MainTabs | null>(null);
 /** True inside the screen beside the main one, whose unsaved input is asked about like the main screen's. */

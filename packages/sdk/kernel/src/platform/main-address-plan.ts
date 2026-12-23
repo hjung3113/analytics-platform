@@ -24,6 +24,8 @@ export type MainCommitOptions = Omit<CommitOptions, 'kind'> & {
   via?: MainUsageVia | null;
   /** The tab and side screens asked for; absent keeps the current entry's (ADR-0190). */
   tab?: TabStamp;
+  /** With another `tab`: the person arrives there, as by a link. Absent, that tab is only brought forward. */
+  arrives?: boolean;
   side?: readonly PaneScreen[];
   /** `side` opens a screen or replaces the one there; an edit made in it does not. */
   opens?: boolean;
@@ -60,8 +62,11 @@ export type Acceptance = {
   /** `stamp`: only the screens beside the first one changed, so nothing arrives and nothing of the first one is touched. */
   move: { kind: 'write'; pick?: MyMenuPick; keepsPick: boolean; via?: MainUsageVia | null } | { kind: 'traversal'; focus: Focus } | { kind: 'stamp' };
 };
-/** `changes`: what a write that is no arrival changes (ADR-0190) — it brings another tab forward, or changes only the side screens. */
-export type WriteTarget = { url: string; hidden: Pair[]; declaresHidden: boolean; focus: Focus; guarded: boolean; stamp?: TabStamp; changes?: 'tab' | 'side' };
+/**
+ * `changes`: what a write that is no arrival changes (ADR-0190) — it brings another tab forward, or changes only the side screens.
+ * `tabChanged`: another tab is shown, whether the person arrives there or not: another screen, whatever its address.
+ */
+export type WriteTarget = { url: string; hidden: Pair[]; declaresHidden: boolean; focus: Focus; guarded: boolean; stamp?: TabStamp; tabChanged: boolean; changes?: 'tab' | 'side' };
 export type WriteEnvironment = {
   addressStateMode: boolean;
   hiddenKeysFor: (raw: string) => readonly string[];
@@ -92,6 +97,11 @@ export function writeHref({ next, options }: WriteRequest, liveUrl: string) {
   return pathname(next) + withPagePreset(q === -1 ? '' : liveUrl.slice(q), options.redirectPage);
 }
 
+/** Another tab is brought forward, opened or arrived at. The shown one has `navigate` for its address and `setSide` for what is beside it, so a tab command that names it is no write. */
+export function namesShownTab({ stamp }: MainAddressEntry, { options }: WriteRequest) {
+  return options.tab !== undefined && options.kind !== 'failed-pop' && options.tab.tab === stamp?.tab;
+}
+
 export function prepareWrite(entry: MainAddressEntry, request: WriteRequest, raw: string, env: WriteEnvironment): WriteTarget {
   const { options, how } = request;
   const stamp = stampFor(entry.stamp, options, env.menuFor(raw) !== undefined);
@@ -103,27 +113,22 @@ export function prepareWrite(entry: MainAddressEntry, request: WriteRequest, raw
   else if (keys.length > 0 && hidden.length === 0 && options.restoreHidden) {
     hidden = validateHidden(options.restoreHidden, keys, env.menuFor(raw)?.repeatedPageKeys);
   }
-  const changes = tabOrSide(entry, options, stamp, url, hidden);
+  const tabChanged = entry.stamp !== undefined && stamp !== undefined && stamp.tab !== entry.stamp.tab;
+  let changes: WriteTarget['changes'];
+  if (options.side) changes = 'side';
+  else if (tabChanged && !options.arrives && options.kind !== 'failed-pop') changes = 'tab';
   let focus: Focus = { kind: 'advance', url, focus: options.focus };
   if (changes === 'tab') focus = { kind: 'activate', url };
   else if (options.kind === 'redirect') focus = { kind: 'redirect', url };
   else if (options.kind === 'materialize') focus = { kind: 'materialize', url };
   const guarded = (how === 'push' || options.guard === true) && (options.kind === undefined || options.kind === 'navigate');
-  return { url, hidden, declaresHidden: keys.length > 0, focus, guarded, stamp, changes };
+  return { url, hidden, declaresHidden: keys.length > 0, focus, guarded, stamp, tabChanged, changes };
 }
 
 /** An address without a menu (the board, a share link) has no screen beside it. */
 function stampFor(shown: TabStamp | undefined, { tab, side }: MainCommitOptions, hasMenu: boolean): TabStamp | undefined {
   const stamp = tab ?? (shown && side ? { ...shown, side } : shown);
   return !stamp || hasMenu || stamp.side.length === 0 ? stamp : { ...stamp, side: [] };
-}
-
-function tabOrSide(entry: MainAddressEntry, options: MainCommitOptions, next: TabStamp | undefined, url: string, hidden: readonly Pair[]): WriteTarget['changes'] {
-  if (options.side) return 'side';
-  // A failed replay opens its destination as any arrival does.
-  if (options.kind === 'failed-pop' || !changesStamp(entry.stamp, next)) return;
-  if (next?.tab !== entry.stamp?.tab) return 'tab';
-  if (url === entry.arrival.url && sameHidden(hidden, entry.arrival.hidden)) return 'side';
 }
 
 /** Back or Forward that stays on the first screen's step in the same tab: an entry without a stamp belongs to another tab in each document. An older version can rewrite an entry and keep no step, so what it shows is compared too. */
@@ -319,12 +324,12 @@ function planWritten(
   if (!shareNotice && previous?.gen === env.gen && arrivalRewrite && previous.pathname === pathname(departure)) {
     shareNotice = { ...previous, pathname: pathname(url) };
   }
-  const presentationOnly = how === 'replace' && sameHidden(target.hidden, arrival.hidden)
+  const presentationOnly = how === 'replace' && !target.tabChanged && sameHidden(target.hidden, arrival.hidden)
     && stripDetailExpansion(departure) === stripDetailExpansion(url);
   const rePresents = arrivalRewrite || presentationOnly;
   let traversal: MainTraversal | undefined;
   if (options.kind === 'address-open' || rePresents) traversal = arrival.traversal;
-  const continues = options.kind !== 'failed-pop' && !target.changes && continuesVisit(from, to, arrival.url, url);
+  const continues = options.kind !== 'failed-pop' && !target.changes && !target.tabChanged && continuesVisit(from, to, arrival.url, url);
   const visitKey = continues ? arrival.visitKey : env.generation;
 
   const next = {
