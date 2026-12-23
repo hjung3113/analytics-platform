@@ -130,7 +130,7 @@ describe('declarations_stale', () => {
   });
 });
 
-// Narrows the answer to requests another declaration could accept; remove this block to go back to «any differing digest».
+// Narrows the answer to bodies of the shared request shape that this declaration refuses first; remove this block to go back to «any differing digest».
 describe('declarations_stale only where the declaration decides (#4459, proposal)', () => {
   it.each([
     ['malformed body', { ...query, extra: 1 }, 'Malformed menu query'],
@@ -192,13 +192,14 @@ describe('declarations_stale only where the declaration decides (#4459, proposal
     ['a Context key outside the wire contract', {}, { ...query, context: { typo: 1 } }, 'test.rows does not apply context typo'],
     ['an unknown param beside a Context key outside the wire contract', {}, { ...narrowed, context: { typo: 1 } }, 'test.rows does not apply context typo'],
     ['a wrong value under a Context key it does not apply', {}, { ...query, context: { lotIds: 7 } }, 'test.rows does not apply context lotIds'],
-    ['half of a Context pair', {}, { ...query, context: { from: time.from } }, 'test.rows does not apply context from'],
-    ['a null period it does not apply', {}, { ...query, context: { from: null, to: null } }, 'test.rows does not apply context from'],
     ['a missing Context key beside params that are not an object', { context: { metric: 'apply' as const } }, { ...query, params: [] }, 'test.rows needs context metricId'],
     ['an unknown endpoint beside a wrong Context value', {}, { ...query, endpoint: 'sample.demo.x', context: { lotIds: 7 } }, 'Unknown endpoint'],
     ['an unknown endpoint beside params that are not an object', {}, { ...query, endpoint: 'sample.demo.x', params: null }, 'Unknown endpoint'],
     ['a null required value beside params that are not an object', { context: { metric: 'apply' as const }, requiredContext: ['metric' as const] }, { ...query, context: metric, params: [] }, 'test.rows: required context metric is missing'],
     ['a required period that does not increase', { context: { time: 'apply' as const }, requiredContext: ['time' as const] }, { ...query, context: { from: time.to, to: time.from } }, 'test.rows: required context time is not an increasing period'],
+    ['a required period that does not increase, before an unknown param', { context: { time: 'apply' as const }, requiredContext: ['time' as const] }, { ...narrowed, context: { from: time.to, to: time.from } }, 'test.rows: required context time is not an increasing period'],
+    ['a null applied period, before an unknown param', { context: { time: 'apply' as const } }, { ...narrowed, context: { from: null, to: null } }, 'test.rows: time needs from and to'],
+    ['a metricVersion without its metricId, before an unknown param', { context: { metric: 'apply' as const } }, { ...narrowed, context: { metricId: null, metricVersion: '1' } }, 'test.rows: metricVersion needs metricId'],
   ])('keeps the answer to a query with %s', async (_name, endpoint, payload, message) => {
     const { query: send } = await build({ endpoint });
     expect((await send(payload, WEB)).body).toMatchObject({ outcome: 'error', message });
@@ -212,6 +213,21 @@ describe('declarations_stale only where the declaration decides (#4459, proposal
     const payload = { ...query, context: metric };
     expect((await send(payload, WEB)).body.message).toBe(STALE);
     expect((await send(payload)).body.message).toMatch(/^test\.rows: required context/);
+  });
+
+  // Rules between Context fields are not part of the shared shape: the versions differ and this declaration refuses the body first.
+  it.each([
+    ['a Site-bound Context key without its Scope', {}, { lotIds: ['LOT-1'] }, 'test.rows does not apply context lotIds'],
+    ['half of a Context pair it does not apply', {}, { from: time.from }, 'test.rows does not apply context from'],
+    ['half of a Context pair it applies', { context: { time: 'apply' as const } }, { from: time.from }, 'test.rows needs context to'],
+    ['a null period it does not apply', {}, { from: null, to: null }, 'test.rows does not apply context from'],
+    ['membershipBasis without its partner', {}, { membershipBasis: 'asOf' }, 'test.rows does not apply context membershipBasis'],
+    ['a missing required value before a period that does not increase', { context: { metric: 'apply' as const, time: 'apply' as const }, requiredContext: ['metric' as const, 'time' as const] }, { ...metric, from: time.to, to: time.from }, 'test.rows: required context metric is missing'],
+  ])('answers a query with %s', async (_name, endpoint, context, message) => {
+    const { query: send } = await build({ endpoint });
+    const payload = { ...query, context, params: {} };
+    expect((await send(payload, WEB)).body.message).toBe(STALE);
+    expect((await send(payload)).body.message).toBe(message);
   });
 
   const none = {};

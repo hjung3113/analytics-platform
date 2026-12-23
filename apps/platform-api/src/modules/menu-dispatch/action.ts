@@ -75,8 +75,8 @@ export type ActionShape =
     }
   | ({ ok: false; message: string } & DeclarationFailure);
 
-/** Whether some declaration could accept this body (#4459): the write envelope with every value of its wire type. */
-const fitsSomeDeclaration = ({ action, context, input, idempotencyKey, ...rest }: Record<string, unknown>): boolean =>
+/** Whether the body meets the shared request shape (#4459): only envelope keys, each of its wire type, and a valid idempotency key. */
+const meetsSharedActionShape = ({ action, context, input, idempotencyKey, ...rest }: Record<string, unknown>): boolean =>
   typeof action === 'string'
   && Object.keys(rest).every((key) => key === 'expectedVersion')
   && isPlain(context) && Object.entries(context).every(([key, value]) => key === 'scopeId' && (value === null || typeof value === 'string'))
@@ -87,8 +87,8 @@ const fitsSomeDeclaration = ({ action, context, input, idempotencyKey, ...rest }
 /** Step 1: request shape. DB-free. */
 export function judgeActionShape(body: unknown, registry: MenuDispatchRegistry): ActionShape {
   if (!isPlain(body)) return { ok: false, message: 'Malformed menu action' };
-  // A body some declaration could accept fails only because of this one.
-  const shapeFail = (message: string): ActionShape => ({ ok: false, message, ...(fitsSomeDeclaration(body) ? { undeclared: true as const } : {}) });
+  // Every refusal of a body that meets the shared shape comes from this server's declaration.
+  const shapeFail = (message: string): ActionShape => ({ ok: false, message, ...(meetsSharedActionShape(body) ? { undeclared: true as const } : {}) });
   const declaration = typeof body.action === 'string' ? registry.action(body.action) : undefined;
   if (!declaration) return shapeFail('Unknown action');
   const { spec } = declaration;

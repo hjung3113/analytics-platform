@@ -207,6 +207,8 @@ readiness on the migrated database. Check that rollback leaves the migration jou
 
 `upgrade.sh local` (images already tagged `:local`) does not need `:<tag>` images. It warns when `platform-release-web:local`
 is older than `platform-release-backend:local` or missing: rebuild the web image first unless a stale bundle is intended.
+With a declaration bundle, an older web image needs the same match before the stop: the selected snapshot, the bundle and the
+`:local` backend image, as in **Declaration-backed release inputs** above.
 The nested backup still records the containers' images, so preloaded `:local` tags do not mislabel the data.
 
 1. Compares the applied migrations of the database (`drizzle.__drizzle_migrations`, count and hashes) with the migrations of the

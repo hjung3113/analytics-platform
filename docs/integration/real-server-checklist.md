@@ -57,7 +57,7 @@
 
 서버는 요청이 아니라 자기 선언 사본(엔드포인트 id → `EndpointSpec` + 핸들러)으로 판정한다. 순서도 계약이다(앞 단계가 뒤 단계보다 우선).
 
-**선언 버전(코어 서버, `menuQuery`·`menuAction` 공통):** 인증(동작은 CSRF까지) 뒤 `X-Platform-Declarations`의 digest가 서버 스냅샷과 다르고 **(제안 — 소유자 확인 전)** 요청을 서버 선언으로 판정할 수 없으면(모르는 엔드포인트·동작, 선언에 없는 키, 빠진 적용 Context 키·`expectedVersion`, 이 선언만 요구하는 Context의 `null`) HTTP 200 `error`와 `declarations_stale: web <digest>, server <digest>`로 답한다. 판정할 수 있는 요청, 헤더가 없거나 형식이 틀린 요청은 아래 순서 그대로다([ADR-0156](../adr/0156-core-server-checks-the-bundle-against-a-built-menu-snapshot.md) 결정 9).
+**선언 버전(코어 서버, `menuQuery`·`menuAction` 공통):** 인증(동작은 CSRF까지) 뒤 `X-Platform-Declarations`의 digest가 서버 스냅샷과 다르고 **(제안 — 소유자 확인 전)** 본문이 공통 요청 모양(조회는 plain object인 `context`·`params`와 `menuQueryContextSchema`에 맞는 Context 키·값, 동작은 요청 키·값 형식과 유효한 `idempotencyKey`)에 맞으며 아래 순서에서 처음 나온 거부가 서버 선언에서 온 것이면(모르는 엔드포인트·동작, 선언에 없는 키, 빠진 적용 Context 키, 남거나 빠진 `expectedVersion`, 이 선언이 필수로 정한 Context의 빈 값) HTTP 200 `error`와 `declarations_stale: web <digest>, server <digest>`로 답한다. 값 자체의 거부가 먼저인 요청, 판정할 수 있는 요청, 헤더가 없거나 형식이 틀린 요청은 아래 순서 그대로다([ADR-0156](../adr/0156-core-server-checks-the-bundle-against-a-built-menu-snapshot.md) 결정 9).
 
 1. **요청 모양** → 어긋나면 `error`: 최상위 키는 `endpoint`·`context`·`params`뿐, 등록된 엔드포인트, GlobalContext 필드만, `paramKeys` 밖 params 키 없음, 선언이 적용하지 않는 Context 키 없음(Q3), 적용 키 누락 없음(Q9), Condition은 null 또는 축이 하나 이상인 plain object이며 각 축 값은 비공백 문자열의 비어 있지 않은 배열, IdSet은 null 또는 비공백 문자열 배열, `membershipBasis`는 null 또는 `asOf`이고 `asOf`에는 Condition 또는 PRC 그룹 필요, `time` 적용이면 `from`·`to`가 non-null 문자열, `metric` 적용이면 `metricVersion`은 `metricId` 없이 오지 않음.
 2. **params 값** → 엔드포인트의 값 검증(예: 계열에 없는 `metricVersion`)이 거부하면 `error`. 잘못된 요청이지 빈 결과가 아니다.

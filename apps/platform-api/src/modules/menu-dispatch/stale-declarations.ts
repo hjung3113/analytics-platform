@@ -1,7 +1,7 @@
 // Declaration version check (#4459, ADR-0156): the web sends the digest of the menu declaration snapshot it was built with. When the
-// digests differ and this server's declaration cannot judge the request, the answer is `declarations_stale` instead of a misleading
-// declaration error; a request it can judge is served. Both menu ports decide with `staleDeclarationsMessage`, so the trigger lives
-// in one place.
+// digests differ, the body meets the shared request shape and the first refusal comes from this server's declaration, the answer is
+// `declarations_stale` instead of a misleading declaration error; every other request keeps its answer. Both menu ports
+// decide with `staleDeclarationsMessage`, so the trigger lives in one place.
 
 /** Request header, lowercase as Fastify exposes it (`X-Platform-Declarations`). */
 export const DECLARATIONS_HEADER = 'x-platform-declarations';
@@ -22,7 +22,7 @@ export function declarationsMismatch(header: unknown, server: string | undefined
   return { web: header, server };
 }
 
-/** A refusal, marked where it is judged: `undeclared` = this server's declaration refuses the request but another one could accept it. */
+/** A refusal, marked where it is judged: `undeclared` = this server's declaration refuses a body that meets the shared request shape. */
 export interface DeclarationFailure {
   readonly undeclared?: true;
 }
