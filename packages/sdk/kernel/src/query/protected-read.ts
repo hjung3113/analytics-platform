@@ -53,6 +53,7 @@ export function useProtectedRead<P, T>(spec: EndpointSpec<P, T>, params: NoInfer
   const projected = projectMenuContext(spec, platform, { detached: true, lent });
   const query = useProtectedPlatformQuery(signal => fetch(params, signal), {
     enabled: gateOpen, pageInputs: [spec.id, projected, lent?.instanceId ?? null, params, readKey, watch],
+    endpointMenuId: spec.menuId,
   });
   const retry = useScreenReadRetry(query.refetch, gateOpen);
   const { completedAt, cancel, cancelled } = query;

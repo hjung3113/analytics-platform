@@ -5,6 +5,14 @@ import { useHostPlatform, useQueryEngine } from '../platform/platform';
 import { useActivationRead } from './activation-read';
 import { errorEnvelope, type PlatformQueryOptions, type QueryState } from './query';
 
+export type ProtectedPlatformQueryOptions = PlatformQueryOptions & {
+  /**
+   * The menu whose endpoint `run` reads. A refusal of another menu's endpoint then leaves the screen's sidebar hierarchy
+   * alone (contract §5.4). Omitted, a refusal counts as the screen's own.
+   */
+  endpointMenuId?: string;
+};
+
 /**
  * Protected single-read lifecycle (contract §17/§19) backed by the internal effect-based activation core
  * (ADR-0086 exception: private, never shared or reused across instances or QueryClient cache entries).
@@ -30,9 +38,9 @@ import { errorEnvelope, type PlatformQueryOptions, type QueryState } from './que
  */
 export function useProtectedPlatformQuery<T>(
   run: (signal: AbortSignal) => Promise<ApiResponse<T>>,
-  options: PlatformQueryOptions = {},
+  options: ProtectedPlatformQueryOptions = {},
 ): QueryState<T> {
-  const { pageInputs = null, enabled = true, identity = 'context', refreshEpoch = 0 } = options;
+  const { pageInputs = null, enabled = true, identity = 'context', refreshEpoch = 0, endpointMenuId } = options;
   const { global, route } = useHostPlatform();
   const { gen } = useQueryEngine();
   const identityHash = jsonHash([gen, identity === 'session' ? null : serializeGlobal(global), pageInputs]);
@@ -46,7 +54,7 @@ export function useProtectedPlatformQuery<T>(
     onError: error => ({ response: errorEnvelope(error), requestRoute }),
   });
 
-  const refusalPending = useScreenRefusalPending(read.answer?.response ?? null, read.activation, undefined, read.answer?.requestRoute);
+  const refusalPending = useScreenRefusalPending(read.answer?.response ?? null, read.activation, endpointMenuId, read.answer?.requestRoute);
   const answer = refusalPending ? null : read.answer;
   const status = read.cancelled || answer !== null ? 'done' : 'loading';
 
