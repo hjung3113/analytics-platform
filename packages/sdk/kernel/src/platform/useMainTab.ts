@@ -35,6 +35,7 @@ export function useTabKey(): string {
  * person is asked about unsaved input in the side screen; `replace` never asks. It belongs to the tab it was drawn for: kept past that
  * tab, it writes nothing. `sideOpenings` grows with each opening or replacement by `setSide` or `useOpenBeside`, so a host can bring
  * the person there; a `replace` write, an edit in the side screen and Back leave it.
+ * `forget` says that a tab was closed: what the person saw in it is gone, also when it is opened again.
  */
 export function useMainTab() {
   const tab = useMainTabOptional();
@@ -53,5 +54,5 @@ export function useMainTabOptional() {
   const several = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.several ?? notSeveral);
   const setSide = useCallback((screen: PaneScreen | null, { replace, onWritten }: SideWriteOptions = {}) => writeSide?.(screenKey, screen, { kind: 'navigate', replace, onWritten, opens: screen !== null && !replace }) ?? false,
     [writeSide, screenKey]);
-  return tabs && { screenKey, tab, several, setSeveral: tabs.setSeveral, open: tabs.open, activate: tabs.activate, side, sideOpenings, setSide };
+  return tabs && { screenKey, tab, several, setSeveral: tabs.setSeveral, open: tabs.open, activate: tabs.activate, forget: tabs.forget, side, sideOpenings, setSide };
 }
