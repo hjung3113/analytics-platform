@@ -58,7 +58,7 @@ describe('ExecutionDetail return origin (#2008 KER-2)', () => {
     render(<I18nProvider><PlatformProvider equipmentAxes={TEST_AXES} adapter={adapter} registry={restrictedRegistry}><ExecutionDetail params={{ equipmentId: 'EQ1' }} /></PlatformProvider></I18nProvider>);
     await screen.findByTestId('occurrence-key');
     fireEvent.click(screen.getByRole('button', { name: '더보기' }));
-    expect(screen.getByText(/현재 조회 조건으로 사이클타임 분석을 엽니다/)).toBeTruthy();
+    expect(screen.getByText('현재 조회 조건으로 사이클타임 분석을 엽니다.')).toBeTruthy();
   });
 });
 
@@ -104,7 +104,7 @@ describe('ExecutionDetail compact identity band (#2302)', () => {
     renderAt(`&entityType=job&anchor=2456001${returnTo}`);
     await screen.findByTestId('occurrence-key');
     fireEvent.click(screen.getByRole('button', { name: '더보기' }));
-    const guidance = screen.queryByText(/현재 조회 조건으로 사이클타임 분석을 엽니다/);
+    const guidance = screen.queryByText('현재 조회 조건으로 사이클타임 분석을 엽니다.');
     expect(Boolean(guidance)).toBe(!restored);
     if (guidance) expect(within(guidance.parentElement!).getByRole('link', { name: /사이클타임/ })).toBeTruthy();
   });
