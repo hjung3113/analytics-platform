@@ -150,7 +150,6 @@ function RecentScreenItems({ describe, stepValue, opening }: RecentScreensProps 
   return recent.screens.map(screen => {
     const { view, selection, period = formatPeriod(screen.global.from, screen.global.to, lang), target } = describe(screen);
     const reason = target === 'missing' ? m('drillRecentMissing') : screen.older ? m('drillRecentOlder') : screen.basisRejected ? m('drillRecentBasis') : target === 'checking' ? m('drillRecentChecking') : null;
-    const detail = [selection, period].filter(Boolean).join(' · ');
     return <DropdownMenuItem key={screen.id} aria-current={screen.current ? 'page' : undefined} aria-disabled={reason ? true : undefined}
       onSelect={event => {
         const picked = opening.current;
@@ -160,7 +159,8 @@ function RecentScreenItems({ describe, stepValue, opening }: RecentScreensProps 
       <span className="flex min-w-0 flex-col gap-0.5 whitespace-normal break-words">
         <span>{[screen.trail.map(stepValue).join(' › ') || t('all'), view].filter(Boolean).join(' › ')}{' '}
           <span className="ml-2 t-caption text-text-secondary">{m(screen.current ? 'drillRecentCurrent' : 'drillRecentViewed')}</span></span>
-        {detail && <span className="t-caption text-text-secondary">{detail}</span>}
+        {(selection || period) && <span className="t-caption text-text-secondary">{selection}{selection && period && ' · '}
+          {period && <span className="inline-block max-w-full">{period}</span>}</span>}
         {reason && <span className="t-caption text-text-secondary">{reason}</span>}
       </span>
     </DropdownMenuItem>;
