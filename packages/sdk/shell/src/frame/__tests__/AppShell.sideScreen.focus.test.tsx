@@ -3,7 +3,7 @@ import { House } from 'lucide-react';
 import { useState, type ComponentType, type LazyExoticComponent } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { contextCapabilities, groupId, spaceId } from '@ap/contracts';
-import { PlatformPage, RecoverButton, useInPlaceDetail } from '@ap/components';
+import { DetailDrawer, PlatformPage, RecoverButton, useInPlaceDetail } from '@ap/components';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { useMainTab } from '@ap/kernel/host';
 import { memoryStorage, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
@@ -23,14 +23,22 @@ function Rejected() {
     {detail && <input aria-label="new place" ref={element => { element?.focus(); }} />}
   </PlatformPage>;
 }
-let answer: (keys: string[]) => void = () => {};
+let answer: (keys: string[] | null) => void = () => {};
 /** A list whose rows open a detail in place. */
 function List() {
-  const [keys, setKeys] = useState(['a']);
+  const [keys, setKeys] = useState<string[] | null>(['a']);
   answer = setKeys;
-  const detail = useInPlaceDetail<string>({ rows: { list: keys }, enabled: true });
-  return <PlatformPage>{keys.map(key => <button key={key} type="button" {...detail.control('list', key, key)}>{`row ${key}`}</button>)}
+  const detail = useInPlaceDetail<string>({ rows: keys && { list: keys }, enabled: true });
+  return <PlatformPage>{keys?.map(key => <button key={key} type="button" {...detail.control('list', key, key)}>{`row ${key}`}</button>)}
     {detail.selected !== null && <button type="button" onClick={detail.close}>close detail</button>}</PlatformPage>;
+}
+/** A list whose row opens the docked drawer; the consumer names no return target. */
+function Drawer() {
+  const [keys, setKeys] = useState<string[] | null>(['a']);
+  const [open, setOpen] = useState(false);
+  answer = setKeys;
+  return <PlatformPage>{keys?.map(key => <button key={key} type="button" onClick={() => { setOpen(true); }}>{`row ${key}`}</button>)}
+    {open && <DetailDrawer title="detail" onClose={() => { setOpen(false); }} tabs={[{ id: 'a', label: 'A', content: 'body' }]} />}</PlatformPage>;
 }
 const entry = (id: string, component: () => React.JSX.Element, extra: object = {}) => ({
   id, path: `/mars/${id}`, group: groupId('g'), label: { ko: `메뉴 ${id}`, en: id }, description: { ko: '', en: '' }, icon: House, component: component as unknown as LazyExoticComponent<ComponentType<{ params: Record<string, string> }>>,
@@ -40,7 +48,7 @@ const entry = (id: string, component: () => React.JSX.Element, extra: object = {
 const registry = createRegistry({
   spaces: [testSpace({ homeMenuId: 'home' })],
   groups: [{ id: groupId('g'), label: { ko: '그룹', en: 'G' }, icon: House, space: spaceId('mars') }],
-  menus: [entry('home', () => <PlatformPage>home</PlatformPage>, { primary: true }), entry('rejected', Rejected), entry('list', List)],
+  menus: [entry('home', () => <PlatformPage>home</PlatformPage>, { primary: true }), entry('rejected', Rejected), entry('list', List), entry('drawer', Drawer)],
 });
 const session = testSession(['platform:view']);
 let tab: ReturnType<typeof useMainTab>;
@@ -89,4 +97,46 @@ it.each(['main', 'side'] as const)('gives the focus to the page title on the %s 
   act(() => { answer([]); });
   press(within(card).getByRole('button', { name: 'close detail' }));
   expect(document.activeElement).toBe(within(card).getByRole('heading', { name: '메뉴 list' }));
+});
+
+const other = (place: 'main' | 'side') => place === 'main' ? side() : main();
+const late = (['main', 'side'] as const).flatMap(place => (['place', 'page body'] as const).map(at => ({ place, at })));
+it.each(late)('a detail of the $place screen, closed while its list reads again, leaves the focus on the $at of the other screen', async ({ place, at }) => {
+  const card = await show('list', place);
+  if (place === 'main') await act(async () => { tab.setSide({ menuId: 'home', params: {}, query: '?v=1' }); });
+  press(await within(card).findByRole('button', { name: 'row a' }));
+  act(() => { answer(null); });
+  press(within(card).getByRole('button', { name: 'close detail' }));
+  await waitFor(() => { expect(other(place).querySelector('[data-platform-page-content]')).not.toBeNull(); });
+  const chosen = at === 'place' ? other(place) : other(place).querySelector<HTMLElement>('[data-platform-page-content]')!;
+  act(() => { chosen.focus(); });
+  expect(document.activeElement).toBe(chosen);
+  act(() => { answer([]); });
+  expect(document.activeElement).toBe(chosen);
+});
+
+const openDrawer = async (card: HTMLElement, opener: 'focused' | 'not focused') => {
+  const row = await within(card).findByRole('button', { name: 'row a' });
+  // Safari does not focus a button that is clicked.
+  if (opener === 'focused') press(row); else { (document.activeElement as HTMLElement).blur(); fireEvent.click(row); }
+  const close = await screen.findByRole('button', { name: '상세 닫기' });
+  await waitFor(() => { expect(document.activeElement).toBe(close); });
+  return close;
+};
+const drawers = (['main', 'side'] as const).flatMap(place => (['focused', 'not focused'] as const).map(opener => ({ place, opener })));
+it.each(drawers)('a drawer of the $place screen gives the focus back to that screen when its row is gone (row $opener)', async ({ place, opener }) => {
+  const card = await show('drawer', place);
+  const close = await openDrawer(card, opener);
+  act(() => { answer([]); });
+  fireEvent.click(close);
+  await waitFor(() => { expect(screen.queryByRole('button', { name: '상세 닫기' })).toBeNull(); });
+  expect(document.activeElement).toBe(card);
+});
+
+it.each(['stays', 'is gone'] as const)('gives the focus to the first screen when the side screen closes under its drawer and the row %s', async row => {
+  await openDrawer(await show('drawer', 'side'), 'focused');
+  if (row === 'is gone') act(() => { answer([]); });
+  await act(async () => { tab.setSide(null); });
+  expect(document.querySelector('[data-side-screen]')).toBeNull();
+  expect(document.activeElement).toBe(main());
 });

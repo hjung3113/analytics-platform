@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { capturePageFocusReturn, drillScopeOf, focusPageFallback, paneRootById, paneRootOf } from '../pageFocus';
+import { capturePageFocusReturn, drillDestinationOf, drillScopeOf, focusPageFallback, paneRootById, paneRootOf } from '../pageFocus';
 
 afterEach(() => { document.body.replaceChildren(); });
 
@@ -38,6 +38,15 @@ describe('pane roots', () => {
 it('keeps the steps of a path bar without a page to its board pane', () => {
   document.body.innerHTML = '<main><div data-platform-page></div><section data-pane-id="p" id="pane"><nav><button>step</button></nav></section></main>';
   expect(drillScopeOf(document.querySelector('button'))?.id).toBe('pane');
+});
+
+it.each([
+  ['the title PlatformPage marks, before an h1', '<h1>lead</h1><h2 data-platform-page-title id="title">page</h2>'],
+  ['the h1 of a page its host draws', '<h1 id="title">page</h1>'],
+])('lands a drill without steps on %s', (_case, head) => {
+  document.body.innerHTML = `<h1>outside</h1><div data-platform-page>${head}</div>`;
+  expect(drillDestinationOf(document)?.id).toBe('title');
+  expect(drillDestinationOf(document.querySelector('[data-platform-page]')!)?.id).toBe('title');
 });
 
 describe('a button beside the content of a side page', () => {

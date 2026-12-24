@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from 'react';
+import { pageTitleOf } from './pageFocus';
 
 /** Row keys per list on the page, in display order (the table row ids); null while the lists read. */
 export type InPlaceDetailRows = Readonly<Record<string, readonly string[]>>;
@@ -45,10 +46,12 @@ function returnKey(opened: Opened<unknown>, keys: readonly string[]): string | n
     ?? null;
 }
 
-/** Focus nobody owns: the closed detail's content is gone, or it was parked on the page container or the place of its screen. */
-function focusIsParked(): boolean {
+/** Focus nobody owns: the closed detail's content is gone, or it was parked on the page container or the place of the screen `target` is in. On another screen a person put it there. */
+function focusIsParked(target: HTMLElement): boolean {
   const active = document.activeElement;
-  return !active || active === document.body || !active.isConnected || active.matches('main, [data-side-screen], [data-platform-page-content]');
+  if (!active || active === document.body || !active.isConnected) return true;
+  if (active.matches('[data-platform-page-content]')) return (active.closest('[data-platform-page]') ?? active).contains(target);
+  return active.matches('main, [data-side-screen]') && active.contains(target);
 }
 
 /**
@@ -56,9 +59,9 @@ function focusIsParked(): boolean {
  * never a URL key; the consumer mounts its detail once for the page's lifetime and passes `selected`, so state the detail
  * owns survives close and reopen. On close, and after each list answer while a detail is open, the return target is the
  * opening control, else the next row of the same list as it was when opened, else the previous row, else the page title
- * (`[data-platform-page-title]`, also when the list body was replaced by a denial). Rows a virtual table mounts after the
+ * (`pageTitleOf`, also when the list body was replaced by a denial). Rows a virtual table mounts after the
  * answer take the target when they mount, and a close during a re-read moves focus once the rows are back. Focus moves only
- * while nobody holds it.
+ * while nobody holds it, and never out of another screen.
  */
 export function useInPlaceDetail<S>({ rows, enabled, refresh }: InPlaceDetailOptions): InPlaceDetail<S> {
   const returnFocusRef = useRef<HTMLElement | null>(null);
@@ -76,7 +79,7 @@ export function useInPlaceDetail<S>({ rows, enabled, refresh }: InPlaceDetailOpt
 
   const land = useCallback((target: HTMLElement, focus: boolean) => {
     returnFocusRef.current = target;
-    if (focus && focusIsParked()) target.focus({ preventScroll: true });
+    if (focus && focusIsParked(target)) target.focus({ preventScroll: true });
   }, []);
 
   useLayoutEffect(() => {
@@ -87,7 +90,7 @@ export function useInPlaceDetail<S>({ rows, enabled, refresh }: InPlaceDetailOpt
     awaited.current = null;
     const key = returnKey(subject, rows[subject.list] ?? []);
     if (key === null) {
-      const heading = subject.page?.isConnected ? subject.page.querySelector<HTMLElement>('[data-platform-page-title]') : null;
+      const heading = subject.page?.isConnected ? pageTitleOf(subject.page) : null;
       if (heading) land(heading, focus);
       return;
     }

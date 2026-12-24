@@ -18,10 +18,12 @@ function LateRows({ children }: { children: React.ReactNode }) {
   return mounted ? <>{children}</> : null;
 }
 
-function Page({ rows, enabled = true, refresh, late = false, shown = rows }: {
+function Page({ rows, enabled = true, refresh, late = false, shown = rows, sideTitle }: {
   rows: InPlaceDetailRows | null; enabled?: boolean; refresh?: () => void; late?: boolean;
   /** The lists the page draws; `{}` stands for a branch that replaced them (a denial). */
   shown?: InPlaceDetailRows | null;
+  /** The title as `PlatformPage` draws it on a side screen: a marked `h2`. */
+  sideTitle?: string;
 }) {
   const state = useInPlaceDetail<string>({ rows, enabled, ...(refresh ? { refresh } : {}) });
   useLayoutEffect(() => { probe.detail = state; });
@@ -34,7 +36,7 @@ function Page({ rows, enabled = true, refresh, late = false, shown = rows }: {
   )) : <p>loading</p>;
   return (
     <div data-platform-page>
-      <h1 data-platform-page-title tabIndex={0}>Queue</h1>
+      {sideTitle ? <><h1>Lead</h1><h2 data-platform-page-title tabIndex={0}>{sideTitle}</h2></> : <h1 tabIndex={0}>Queue</h1>}
       <button type="button">Elsewhere</button>
       {late ? <LateRows key={JSON.stringify(shown)}>{lists}</LateRows> : lists}
       {state.selected ? <div role="dialog"><button type="button" onClick={state.close}>Close</button></div> : null}
@@ -217,6 +219,15 @@ describe('useInPlaceDetail', () => {
     closeDetail();
 
     expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Queue' }));
+  });
+
+  it('takes the title PlatformPage marks before any h1 of the page', () => {
+    const view = render(<Page rows={{ queue: ['a'] }} sideTitle="Side queue" />);
+    click(link('queue', 'a')!);
+    view.rerender(<Page rows={{ queue: [] }} sideTitle="Side queue" />);
+    closeDetail();
+
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Side queue' }));
   });
 
   it('refresh is stable, calls the latest function and keeps the selection', () => {

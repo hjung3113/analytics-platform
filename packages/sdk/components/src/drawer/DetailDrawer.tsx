@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom';
 import { buildQuery, shortId } from '@ap/contracts';
 import { invalidValueSentence, PlatformLink, useI18n, useMessages } from '@ap/kernel';
 import { RecoverButton } from '../state/RecoverButton';
-import { buildShareLink, useHostPlatformSelectorOptional } from '@ap/kernel/host';
+import { buildShareLink, useHostPlatformSelectorOptional, useScreenPlace } from '@ap/kernel/host';
 import { Button, DetailPanelFullscreenContext, DetailPanelHeader, DetailPanelHeaderActions, DetailPanelReadingColumn, useDetailPanelEscape, Tabs, TabsContent, TabsList, TabsTrigger, TransientOverlayScope, useDetailPanelSlot, useSurfacePaused, cn } from '@ap/ui';
 import type { DetailPanelHeaderProps } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
@@ -181,6 +181,7 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
   const returnFocusLatest = useRef(returnFocus);
   useInsertionEffect(() => { returnFocusLatest.current = returnFocus; });
   const paneId = useHostPlatformSelectorOptional(platform => platform.paneId);
+  const place = useScreenPlace();
   const paneLabel = useHostPlatformSelectorOptional(platform => platform.paneLabel);
   useEffect(() => {
     if (isInList !== false || missing || pausedNow || concealed || superseded.current || autoClosed.current) return;
@@ -221,7 +222,7 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
         focusInitialClose(destination.close);
         if (document.activeElement === destination.close) return;
       }
-      const fallback = canHoldFocus(openerFallback) ? openerFallback : detailFocusFallback(null, paneId, canHoldFocus);
+      const fallback = canHoldFocus(openerFallback) ? openerFallback : detailFocusFallback(null, paneId, place, canHoldFocus);
       fallback?.focus({ preventScroll: true });
     };
     const closeButton = close.current;
@@ -267,12 +268,12 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
         return;
       }
       restoreFocus();
-      if (opener && document.activeElement === opener) {
-        // A sibling can remove the opener later in this commit, after this cleanup focused it.
+      if (place === 'side' || (opener && document.activeElement === opener)) {
+        // A sibling can remove the opener later in this commit, after this cleanup focused it; a side screen that closes removes its card too.
         queueMicrotask(restoreIfUnclaimed);
       }
     };
-  }, [host, pageNavigation, paneId, superseded, firstOpener, paused, focusOnOpen, returnFocusRef, listFocusRef]);
+  }, [host, pageNavigation, paneId, place, superseded, firstOpener, paused, focusOnOpen, returnFocusRef, listFocusRef]);
   useLayoutEffect(() => {
     // A pointerdown outside the panel is the user choosing a focus destination (often body).
     const onPointerDown = (e: PointerEvent) => {
