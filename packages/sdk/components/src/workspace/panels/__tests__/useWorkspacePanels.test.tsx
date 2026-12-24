@@ -600,6 +600,41 @@ describe('a menu that lays its own panels out', () => {
     expect([slots(), panels.workspace.removed]).toEqual([[], null]);
   });
 
+  it('`scopeFrom` is the scope before a new save, and nothing else gives one (#4680)', async () => {
+    const scoped = () => [panels.workspace.scope, panels.workspace.scopeFrom];
+    await mount('', { rules: VIEWS }, createFakeSavedViewStore([viewOf(null)]));
+    await open('view');
+    expect(scoped()).toEqual(['["MEM","view"]', undefined]);
+    await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
+    expect(scoped()).toEqual(['["MEM","view"]', undefined]);
+    await savedPanels();
+    const made = JSON.stringify(['MEM', views.selected!.view.id]);
+    expect(scoped()).toEqual([made, '["MEM","view"]']);
+    await open('view');
+    expect(scoped()).toEqual(['["MEM","view"]', undefined]);
+    await act(async () => views.clearSelection());
+    expect(scoped()).toEqual(['["MEM",null]', undefined]);
+    await savedPanels();
+    expect(panels.workspace.scopeFrom).toBe('["MEM",null]');
+    await act(async () => platform.setGlobal({ scopeId: 'MEM2' }));
+    expect(panels.workspace.scopeFrom).toBeUndefined();
+  });
+
+  it.each<[string, () => Promise<unknown>, string]>([
+    ['another view opens', () => open('view'), '["MEM","view"]'],
+    ['the Scope changes', () => act(async () => platform.setGlobal({ scopeId: 'MEM2' })), '["MEM2",null]'],
+  ])('a save that lands after %s gives no `scopeFrom` (#4680)', async (_name, move, scope) => {
+    const store = createFakeSavedViewStore([viewOf(null)]);
+    await mount('', { rules: VIEWS }, store);
+    let answer!: () => void;
+    store.saveHold = new Promise<void>(resolve => { answer = resolve; });
+    let pending!: Promise<unknown>;
+    await act(async () => { pending = views.saveAs({ name: 'late', kind: 'menu-view' }); });
+    await move();
+    await act(async () => { answer(); await pending; });
+    expect([panels.workspace.scope, panels.workspace.scopeFrom]).toEqual([scope, undefined]);
+  });
+
   it('declares no scope or away slots for a menu that asks for neither', async () => {
     await mount('', { rules: PINNED });
     expect(Object.keys(panels.workspace)).toEqual(['reveal', 'removed', 'addition']);

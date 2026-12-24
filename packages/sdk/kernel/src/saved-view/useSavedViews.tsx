@@ -698,8 +698,8 @@ function useSavedViewController(
     /** Whether the menu view this start saved still holds the panels. Null until one is saved. */
     let holds: (() => boolean) | null = null;
     const landed = ({ kind }: SavedViewEntry['view']) => { if (kind === 'menu-view' && panels !== undefined) holds = () => false; };
-    const bind = (viewId: string | null) => {
-      panelSlots?.changeViewId(PANELS_SLOT, PANELS_SLOT, viewId, panels);
+    const bind = (viewId: string | null, created = false) => {
+      panelSlots?.changeViewId(PANELS_SLOT, PANELS_SLOT, viewId, panels, created);
       const by = holder();
       holds = () => holder() === by;
     };
@@ -711,8 +711,8 @@ function useSavedViewController(
       return { at: live.current.gen, unmoved: () => intent.current === mine && opens.current === openedAt && live.current.host.appliedUrl === appliedUrl && (panelCapture?.isCurrent() ?? true) };
     };
     // The panels this save took, not the ones on screen now, are in the view.
-    const bindPanels = ({ kind, id }: RestorableEntry['view'] | SavedViewEntry['view']) => {
-      if (kind === 'menu-view') bind(id);
+    const bindPanels = ({ kind, id }: RestorableEntry['view'] | SavedViewEntry['view'], created?: boolean) => {
+      if (kind === 'menu-view') bind(id, created);
       else panelSlots?.changeViewId(PANELS_SLOT, PANELS_SLOT, null);
     };
     // The stored copy the overwrite goes over. Only a reported conflict replaces it, once, with the one the reread list holds.
@@ -755,7 +755,7 @@ function useSavedViewController(
           if (unmoved() && (input.isCurrent?.() ?? true)) {
             const { view } = result.value;
             isNewest(view);
-            bindPanels(view);
+            bindPanels(view, true);
             setFresh({ gen: at, entry: result.value });
             deliverSelection({ kind: 'select', id: view.id });
           }

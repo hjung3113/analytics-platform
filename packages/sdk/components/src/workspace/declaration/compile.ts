@@ -115,6 +115,7 @@ export type WorkspaceSettings<F extends OptionsRender = () => ReactNode> = {
   readonly away?: PanelWorkspaceProps['awayPanels'];
   readonly removed?: PanelWorkspaceProps['removedPanels'];
   readonly scope?: PanelWorkspaceProps['persistenceScope'];
+  readonly scopeFrom?: PanelWorkspaceProps['persistenceScopeFrom'];
   readonly toolbar?: PanelWorkspaceProps['toolbarActions'];
 };
 
@@ -272,6 +273,7 @@ export function compileWorkspace(value: WorkspaceSettings & CheckedWorkspaceRole
       awayPanels: value.away,
       removedPanels: value.removed,
       persistenceScope: value.scope,
+      persistenceScopeFrom: value.scopeFrom,
       panelRecipe: value.recipe,
       toolbarActions: value.toolbar,
     }),

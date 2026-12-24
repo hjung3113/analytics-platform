@@ -916,6 +916,32 @@ describe('W6–W9, W14, W15, P14: saved graphs', () => {
     expect(apply(hwTime, bound, now, { kind: 'bound', viewId: 'A', stored })).toEqual({ state: bound });
   });
 
+  describe('`madeFrom` names the view before a new save only while the new view is selected (#4680)', () => {
+    const now = at();
+    const bind = (state: PanelState, viewId: string | null, created?: boolean) =>
+      act(hwTime, state, now, { kind: 'bound', viewId, ...(created !== undefined && { stored: saved(hwTime, state, now), created }) }).state;
+    const start = opened(hwTime, null, now);
+    const made = bind(bind(start, 'A', true), 'B', true);
+
+    it('is the view before it, or none', () => {
+      expect([bind(start, 'A', true).madeFrom, made.madeFrom]).toEqual([{ viewId: start.viewId }, { viewId: 'A' }]);
+    });
+
+    it('stays when the new view is saved over, and through a drill', () => {
+      expect(bind(made, 'B', false).madeFrom).toEqual({ viewId: 'A' });
+      expect(settle(hwTime, made, at({}, { depth: 2 })).madeFrom).toEqual({ viewId: 'A' });
+    });
+
+    it.each<[string, () => PanelState]>([
+      ['a save over another view', () => bind(made, 'A', false)],
+      ['the selection is cleared', () => bind(made, null)],
+      ['another view opens', () => act(hwTime, made, now, { kind: 'open', outcome: null, viewId: 'A' }).state],
+      ['the new view opens again', () => act(hwTime, made, now, { kind: 'open', outcome: null, viewId: 'B' }).state],
+      ['other conditions', () => settle(hwTime, made, at({}, { query: 'q2' }))],
+      ['another Scope', () => settle(hwTime, made, at({}, { owner: 'u1:1:MEM2' }))],
+    ])('goes when %s', (_name, next) => { expect(next().madeFrom).toBeUndefined(); });
+  });
+
   it('P11, P14: a made chart opens in its own place and a new shape redraws it there, without keeping it through a drill', () => {
     const now = at();
     const made = act(orders, settle(orders, null, now), now, { kind: 'chart', instance: chart('chart-1') });

@@ -172,6 +172,53 @@ test.describe('HW Time saved views and shared conditions', () => {
     await evidence(page, testInfo, '4061-saved-view-restores-workbench');
   });
 
+  test('a new view keeps the changed arrangement and the view before it keeps its own (#4680)', async ({ page }, testInfo) => {
+    await signInAs(page, 'engineer');
+    await page.goto('/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-12-03T00:00:00&to=2026-12-11T00:00:00&pins=distribution');
+    const workspace = page.getByRole('region', { name: 'HW Time 분석 영역', exact: true });
+    const sash = workspace.locator('[data-dock-separator][aria-orientation="vertical"]').first();
+    const width = () => sash.getAttribute('aria-valuenow');
+    const tab = (id: string) => workspace.locator(`[data-tab-panel-id="${id}"]`);
+    const arrangement = async (expected: { width: string | null; hidden: number }) => {
+      await expect(sash).toHaveAttribute('aria-valuenow', expected.width!);
+      // HW Time draws the button only while a panel is hidden.
+      await expect(page.getByRole('button', { name: expected.hidden ? `숨긴 패널 ${expected.hidden}` : /^숨긴 패널/, exact: true })).toHaveCount(expected.hidden ? 1 : 0);
+      await expect(tab('distribution')).toHaveCount(expected.hidden ? 0 : 1);
+    };
+    await expect(tab('distribution')).toBeVisible();
+    await savePrivate(page, 'E2E HW Time before');
+    await closeQueryEditor(page);
+    const before = { width: await width(), hidden: 0 };
+
+    await sash.focus();
+    for (let step = 0; step < 3; step += 1) await page.keyboard.press('ArrowRight');
+    await expect(sash).not.toHaveAttribute('aria-valuenow', before.width!);
+    const resized = { width: await width(), hidden: 0 };
+    await savePrivate(page, 'E2E HW Time wide');
+    await closeQueryEditor(page);
+    await arrangement(resized);
+
+    await tab('distribution').press('Shift+F10');
+    await page.getByRole('menuitem', { name: '숨기기', exact: true }).click();
+    await expect(tab('distribution')).toHaveCount(0);
+    const rearranged = { width: await width(), hidden: 1 };
+    await savePrivate(page, 'E2E HW Time arranged');
+    await closeQueryEditor(page);
+    await arrangement(rearranged);
+    await evidence(page, testInfo, '4680-new-view-keeps-arrangement');
+
+    // The view before the save has the arrangement it had, and the new one opens with its own again, after a reload too.
+    await pickView(page, 'E2E HW Time before');
+    await expect(trigger(page)).toHaveAccessibleName('저장된 뷰: E2E HW Time before');
+    await closeQueryEditor(page);
+    await arrangement(resized);
+    await page.reload();
+    await pickView(page, 'E2E HW Time arranged');
+    await expect(trigger(page)).toHaveAccessibleName('저장된 뷰: E2E HW Time arranged');
+    await closeQueryEditor(page);
+    await arrangement(rearranged);
+  });
+
   test('restores source-table column groups and shares the applied conditions', async ({ page }) => {
     const TWO_DAYS = 'from=2026-09-24T09:00:00&to=2026-09-26T09:00:00';
     await signInAs(page, 'engineer');

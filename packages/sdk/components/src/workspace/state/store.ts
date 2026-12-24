@@ -85,6 +85,8 @@ function getOrCreatePaneState(owner: PaneOwner | undefined, key: string | null):
 
 type WorkspaceRecord = Readonly<{
   input: unknown;
+  /** The value is this scope's own, not the unscoped one it starts from. */
+  own: boolean;
   at: number;
 }>;
 
@@ -340,7 +342,7 @@ export function readWorkspaceRecord(
   scope: Scope,
 ): WorkspaceRecord {
   const at = clock;
-  if (!keys) return { input: null, at };
+  if (!keys) return { input: null, own: false, at };
   const target = resolveTarget(storage);
   const entry = registry.get(keys.current);
   const refused = entry?.target === target ? entry : undefined;
@@ -360,9 +362,9 @@ export function readWorkspaceRecord(
     const basePending = entry?.pending.get(null);
     const value = scopedValue
       ?? (basePending ? serializePreference(basePending.state) : currentBase(target, keys, refused));
-    return { input: value === null ? null : JSON.parse(value) as unknown, at };
+    return { input: value === null ? null : JSON.parse(value) as unknown, own: scopedValue !== undefined, at };
   } catch {
-    return { input: null, at };
+    return { input: null, own: false, at };
   }
 }
 

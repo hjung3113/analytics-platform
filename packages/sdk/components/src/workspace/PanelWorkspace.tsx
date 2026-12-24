@@ -34,8 +34,8 @@ import { standaloneWorkspaceKeys, storedWorkspaceDeletesPanels, workspaceStorage
 import { applyCommand } from './state/commands';
 import { readWorkspace, normalizeWorkspace } from './state/read';
 import { layoutForDisplay } from './state/rows';
-import { applyWorkspaceCommands, openScope, reconcileWorkspaceDeclaration, settleOpeningRows } from './state/scope';
-import { readWorkspaceRecord, type PaneView } from './state/store';
+import { applyWorkspaceCommands, openScope, reconcileWorkspaceDeclaration, settleOpeningRows, type LocalEdit } from './state/scope';
+import { readWorkspaceRecord, type PaneView, type Scope } from './state/store';
 import { useWorkspacePreference } from './useWorkspacePreference';
 import { compactStateOf, type CompactArrangement, type CompactEdit } from './compactEdit';
 import { projectFitDrop } from './fitDrop';
@@ -259,6 +259,12 @@ export type PanelWorkspaceProps = {
    */
   persistenceScope?: string;
   /**
+   * The scope that `persistenceScope` was made from, while it names a view the user has just saved as new. Moving between the two then keeps the
+   * arrangement on screen and stores it for the new scope; the old scope keeps its own. A record the new scope already has wins. Leave it out for
+   * every other scope change. `useWorkspacePanels` gives it with `layoutPerView`.
+   */
+  persistenceScopeFrom?: string;
+  /**
    * Opt-in (#2416): the menu's own workspace actions, e.g. `PanelAddMenu`. Drawn at the end of the workspace toolbar, right-aligned before the
    * height-mode `⋯`; inside a command host (the board), where the toolbar is not drawn, they get a right-aligned row above the panels.
    * Absent = output unchanged.
@@ -377,7 +383,37 @@ type WorkspacePersistence = {
   storage: PanelWorkspaceStorage | undefined;
 };
 
-function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: given, initialPreset, defaultLayoutRevision, compactPreset, compactLayout, stackPreset, label, compactBelow = DEFAULT_COMPACT_BELOW, initialMode, revealRequest, removedPanels, toolbarActions, analysisPanelAddition, panelMenuItems, panelAddDrag, panelRecipe, edges = DEFAULT_EDGES, persistenceScope, keys, storage, dragScope, canHoldSelection }: PanelWorkspaceProps & WorkspacePersistence & { primaryId: string; dragScope: object; canHoldSelection: boolean }) {
+/**
+ * Opens `scope` for a pane, on mount (`shown` is null) and when the scope changes. `from` names the scope a new view was saved from (#4680): while
+ * the new one has no record, the arrangement of `from` goes along, as the pane shows it or, on mount, as it is stored. It is owed to the new scope
+ * as an edit, and an untouched arrangement still writes nothing. `carried`: the pane keeps what it shows.
+ */
+function enterScope(
+  { keys, storage, scope, from }: WorkspacePersistence & { scope: Scope; from: Scope | undefined },
+  shown: PaneView | null,
+  ctx: Ctx,
+  current: Pick<PaneView, 'declaration' | 'removedSeq'>,
+): { view: PaneView; carried: boolean } {
+  let record = readWorkspaceRecord(keys, storage, scope);
+  let edit: LocalEdit | null = null;
+  if (from !== undefined && from !== scope && !record.own) {
+    if (shown?.opening.scope === from) {
+      const touched = shown.edit !== null || shown.opening.opened.hasStoredState;
+      return { carried: true, view: {
+        ...shown, opening: { ...shown.opening, scope, at: record.at }, edit: touched ? { consumed: false } : null, removedSeq: current.removedSeq,
+      } };
+    }
+    const source = shown ? null : readWorkspaceRecord(keys, storage, from);
+    if (source?.own) {
+      record = source;
+      edit = { consumed: false };
+    }
+  }
+  const opened = openScope(ctx, record.input);
+  return { carried: false, view: { rev: 0, opening: { scope, opened, at: record.at }, state: opened.state, caps: null, edit, ...current } };
+}
+
+function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: given, initialPreset, defaultLayoutRevision, compactPreset, compactLayout, stackPreset, label, compactBelow = DEFAULT_COMPACT_BELOW, initialMode, revealRequest, removedPanels, toolbarActions, analysisPanelAddition, panelMenuItems, panelAddDrag, panelRecipe, edges = DEFAULT_EDGES, persistenceScope, persistenceScopeFrom, keys, storage, dragScope, canHoldSelection }: PanelWorkspaceProps & WorkspacePersistence & { primaryId: string; dragScope: object; canHoldSelection: boolean }) {
   const readOnly = useReadOnlyPreviewTabs() !== null;
   const densePage = useCompactPageDensity();
   const { tx } = useI18n();
@@ -428,19 +464,8 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     panels.map(panel => [panel.id, panel.minHeight, panel.minWidth, panel.preferredHeight, panel.preserveStackRowHeight]), presets.map(preset => [preset.id, preset.layout])]);
   const declaration = { identity: panelIdentity, ids: spec.panelIds, defaultLayoutRevision };
   const removedSeq = validRemovedSeq(removedPanels);
-  const [view, setView] = useState<PaneView>(() => {
-    const record = read();
-    const opened = openScope(ctx, record.input);
-    return {
-      rev: 0,
-      opening: { scope: scopeKey, opened, at: record.at },
-      state: opened.state,
-      caps: null,
-      edit: null,
-      declaration,
-      removedSeq,
-    };
-  });
+  const enter = (shown: PaneView | null) => enterScope({ keys, storage, scope: scopeKey, from: persistenceScope === undefined ? undefined : persistenceScopeFrom }, shown, ctx, { declaration, removedSeq });
+  const [view, setView] = useState<PaneView>(() => enter(null).view);
   const { opening, state: storedState, edit, caps } = view;
   const seenPanels = view.declaration;
   const seenRemovedSeq = view.removedSeq;
@@ -484,18 +509,9 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const scopeChanged = opening.scope !== scopeKey;
   const removing = removedSeq !== null && removedSeq !== seenRemovedSeq;
   if (scopeChanged) {
-    const record = read();
-    const opened = openScope(ctx, record.input);
-    setView({
-      rev: 0,
-      opening: { scope: scopeKey, opened, at: record.at },
-      state: opened.state,
-      caps: null,
-      edit: null,
-      declaration,
-      removedSeq,
-    });
-    setCompactEdit(null);
+    const { view: entered, carried } = enter(view);
+    setView(entered);
+    if (!carried) setCompactEdit(null);
     setMaximized(null);
     setPeek(null);
   } else if (removing || seenPanels.identity !== panelIdentity) {

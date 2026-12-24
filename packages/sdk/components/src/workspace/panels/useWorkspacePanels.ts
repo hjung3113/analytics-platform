@@ -88,6 +88,8 @@ export interface WorkspacePanels<F, P extends PanelRules = PanelRules> {
     away?: readonly string[];
     /** With `layoutPerView`: the stored layout of this Scope and view. */
     scope?: string;
+    /** With `scope`, while its view is one a save has just made: the scope whose arrangement goes along. */
+    scopeFrom?: string;
   };
 }
 
@@ -223,7 +225,7 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
       receive({ kind: 'open', outcome, viewId: viewId ?? null }, { focus: null });
       startOpening(() => {});
     },
-    onViewIdChange: (viewId, stored) => receive({ kind: 'bound', viewId, ...(stored !== undefined && { stored }) }),
+    onViewIdChange: (viewId, stored, created) => receive({ kind: 'bound', viewId, ...(stored !== undefined && { stored }), ...(created && { created }) }),
   });
 
   const { focus } = state;
@@ -264,6 +266,7 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
     const title = titles[key], offer = offers.panels[key];
     return title && offer?.hold ? [{ key, source: source as AnalysisPanelDraft['source'], item: { id: key, title, again: offer.follow ? 'follow' as const : 'hold' as const, slots: beside === undefined ? [key] : [key, beside] } }] : [];
   });
+  const layoutScope = (viewId: string | null) => JSON.stringify([global.scopeId, viewId]);
   const heldNow = Object.fromEntries(Object.entries(hold ?? {}).flatMap(([key, value]) => value ? [[key, value]] : []));
 
   const refusal = (event: PanelEvent) => {
@@ -301,7 +304,7 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
       reveal: revealRequest,
       removed: panels.dropped.ids.length ? panels.dropped : null,
       ...(away && { away: awaySlots }),
-      ...(rules.declaration.layoutPerView && { scope: JSON.stringify([global.scopeId, panels.viewId]) }),
+      ...(rules.declaration.layoutPerView && { scope: layoutScope(panels.viewId), ...(panels.madeFrom && { scopeFrom: layoutScope(panels.madeFrom.viewId) }) }),
       addition: offered.length ? {
         items: offered.map(panel => panel.item),
         hold: true,

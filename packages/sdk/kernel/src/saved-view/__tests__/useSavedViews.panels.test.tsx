@@ -1044,6 +1044,19 @@ it.each(['a new view', 'the open view'] as const)('a save as %s hands back the p
   expect(openId()).not.toBeNull();
 });
 
+it('only a save that made the view says so (#4680)', async () => {
+  const made = vi.fn();
+  function Made() { useSavedViewPanels({ value: edited, onOpen: () => {}, onViewIdChange: (viewId, _stored, created) => made(viewId, created) }); return null; }
+  await mount({ registrations: 0, children: <Made /> });
+  await act(async () => { await views.select('saved'); });
+  made.mockClear();
+  await act(async () => { await views.saveToSelected(); });
+  await act(async () => { await views.saveAs({ name: 'copy', kind: 'menu-view' }); });
+  const copy = openId();
+  act(() => views.clearSelection());
+  expect(made.mock.calls).toEqual([['saved', false], [copy, true], [null, undefined]]);
+});
+
 it('a save as a condition set and a cleared selection hand back no panels; a view that is gone hands back that nothing holds them (#4638)', async () => {
   const store = await mount({ registrations: 0, children: <ShownPanels /> });
   bound.mockClear();
