@@ -1,7 +1,8 @@
 import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
 import { createContext, useCallback, useContext, useRef, type ReactNode, type RefObject } from 'react';
 import { RETURN_CONTEXT_LABELS, PlatformLink, type ReturnOrigin, invalidValueSentence, useDrill, useI18n, useMessages, usePlatform, type DrillNavigationOptions, type DrillTrailStep } from '@ap/kernel';
-import { useHostPlatformSelector } from '@ap/kernel/host';
+import { useHostPlatformSelector, useRecentScreens, type RecentScreenRow, type RecentScreens } from '@ap/kernel/host';
+import { formatPeriod } from '@ap/contracts';
 import {
   Button, cn,
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
@@ -17,8 +18,22 @@ export type DrillSibling = { value: string; hint?: string };
 /** Sibling lists keyed by drill level. Omit a key, or pass an empty list, to hide its menu. */
 export type DrillSiblings = Readonly<Record<string, readonly DrillSibling[]>>;
 
+/** What the menu says of a screen the person saw: the words of its own domain, and whether its current data still has it. */
+export type DrillRecentScreen = {
+  /** Name of the view of the step (`drill.viewKeys`), after the steps. */
+  view?: string;
+  /** What was selected in it. */
+  selection?: string;
+  /** Its period; the query period when left out. */
+  period?: string;
+  /** The current result lacks it, or has not come yet. The row then says so and does not open. */
+  target?: 'missing' | 'checking';
+};
+
 export type DrillPathProps = {
   siblings?: DrillSiblings;
+  /** Puts «최근 본 화면» left of the path, at level 0 too. Called for each screen the person saw in this place, `page` with the page pairs it had. */
+  recentScreens?: (screen: RecentScreenRow) => DrillRecentScreen;
   /** Options for the path bar’s own write, computed on activation from the destination path. */
   stepOptions?: (trail: readonly DrillTrailStep[]) => DrillNavigationOptions | undefined;
   /** One line beside the path bar, hidden at level 0. A string is ellipsized and its full text goes into `title`; a ReactNode keeps its own title. */
@@ -105,8 +120,43 @@ function DrillStep({ name, step, stepValueText, current, options, onSelectStep, 
   </span>;
 }
 
+function RecentScreensMenu({ recent, describe, stepValue }: {
+  recent: RecentScreens; describe: NonNullable<DrillPathProps['recentScreens']>; stepValue: (step: DrillTrailStep) => string;
+}) {
+  const m = useMessages(COMPONENTS_MESSAGES);
+  const { t, lang } = useI18n();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const moved = useRef(false);
+  const row = (screen: RecentScreenRow) => {
+    const { view, selection, period = formatPeriod(screen.global.from, screen.global.to, lang), target } = describe(screen);
+    const reason = target === 'missing' ? m('drillRecentMissing') : screen.older ? m('drillRecentOlder') : target === 'checking' ? m('drillRecentChecking') : null;
+    const detail = [selection, period].filter(Boolean).join(' · ');
+    return <DropdownMenuItem key={screen.id} aria-current={screen.current ? 'page' : undefined} aria-disabled={reason ? true : undefined}
+      onSelect={event => {
+        if (reason) event.preventDefault();
+        else recent.open(screen.id, { onWritten: () => { moved.current = true; } });
+      }}>
+      <span className="flex min-w-0 flex-col gap-0.5 whitespace-normal break-words">
+        <span>{[screen.trail.map(stepValue).join(' › ') || t('all'), view].filter(Boolean).join(' › ')}{' '}
+          <span className="ml-2 t-caption text-text-secondary">{m(screen.current ? 'drillRecentCurrent' : 'drillRecentViewed')}</span></span>
+        {detail && <span className="t-caption text-text-secondary">{detail}</span>}
+        {reason && <span className="t-caption text-text-secondary">{reason}</span>}
+      </span>
+    </DropdownMenuItem>;
+  };
+  return <DropdownMenu>
+    <DropdownMenuTrigger asChild>
+      <Button ref={trigger} type="button" size="toolbar" variant="ghost" className="shrink-0">{m('drillRecent')}<ChevronDown className="size-3.5" aria-hidden /></Button>
+    </DropdownMenuTrigger>
+    <DropdownMenuContent aria-label={m('drillRecent')} align="start" className="min-w-44 max-h-(--radix-dropdown-menu-content-available-height) max-w-sm overflow-y-auto"
+      onCloseAutoFocus={event => { if (moved.current) { event.preventDefault(); moved.current = false; focusDrillDestination(trigger.current); } }}>
+      {recent.screens.map(row)}
+    </DropdownMenuContent>
+  </DropdownMenu>;
+}
+
 /**
- * Path bar for the current menu's drill (06 §12.7, ADR-0025). Nothing at depth 0.
+ * Path bar for the current menu's drill (06 §12.7, ADR-0025). Nothing at depth 0 without `recentScreens`.
  * Five or more chips (depth 4+) collapse to All, a middle-step menu, and the last two chips.
  */
 export function DrillPath(props: DrillPathProps): import("react").JSX.Element | null {
@@ -114,8 +164,10 @@ export function DrillPath(props: DrillPathProps): import("react").JSX.Element | 
 }
 
 function DrillPathRow(props: DrillPathProps & { edgeSlot?: Pick<ReturnType<typeof useWorkspaceEdgeSlotHost>, 'hasChips' | 'setHost'> }) {
-  const { siblings, summary, edgeSlot, stepOptions } = props;
+  const { siblings, summary, edgeSlot, stepOptions, recentScreens } = props;
   const drill = useDrill();
+  const recent = useRecentScreens();
+  const hasRecent = recentScreens !== undefined && recent.screens.length > 0;
   const { route } = usePlatform();
   const { t, tx, lang } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
@@ -124,8 +176,9 @@ function DrillPathRow(props: DrillPathProps & { edgeSlot?: Pick<ReturnType<typeo
   const hasPath = drill.depth > 0;
   const hasSummary = hasPath && !(summary === undefined || summary === null || summary === false);
   const hasChips = edgeSlot?.hasChips === true;
-  const wrapSummary = hasPath && 'summary' in props;
-  if (!edgeSlot && !hasPath) return null;
+  const hasRow = hasPath || hasRecent;
+  const wrapSummary = hasRow && 'summary' in props;
+  if (!edgeSlot && !hasRow) return null;
 
   const collapsed = drill.trail.length >= 4;
   const hidden = collapsed ? drill.trail.slice(0, drill.trail.length - 2) : [];
@@ -153,7 +206,7 @@ function DrillPathRow(props: DrillPathProps & { edgeSlot?: Pick<ReturnType<typeo
       }} scopeRef={nav} />;
   };
 
-  const navigation = <nav ref={nav} hidden={!hasPath} aria-label={m('drillPathNav')}
+  const path = <nav ref={nav} hidden={!hasPath} aria-label={m('drillPathNav')}
     className={cn(hasPath ? 'flex' : 'hidden', 'flex-wrap items-center gap-1 text-xs', (hasSummary || hasChips) && 'min-w-0')}>
     <button type="button" onClick={() => goTo(0)} className="rounded-md px-2 py-1 text-text-secondary hover:bg-surface-sunken">{t('all')}</button>
     {hidden.length > 0 && <>
@@ -177,9 +230,14 @@ function DrillPathRow(props: DrillPathProps & { edgeSlot?: Pick<ReturnType<typeo
       </span>;
     })}
   </nav>;
+  // The option, not the record, decides the wrapper: a record that empties must not remount the path.
+  const navigation = recentScreens ? <div className="flex min-w-0 items-center gap-1">
+    {hasRecent && <RecentScreensMenu recent={recent} describe={recentScreens} stepValue={stepValue} />}
+    {path}
+  </div> : path;
   const summaryLine = hasSummary && <div title={typeof summary === 'string' ? summary : undefined}
     className={cn('min-w-0 flex-1 truncate text-xs text-text-secondary', !hasChips && 'basis-48')}>{summary}</div>;
-  if (edgeSlot) return <div hidden={!hasPath && !hasChips}
+  if (edgeSlot) return <div hidden={!hasRow && !hasChips}
     className={cn('min-w-0', wrapSummary && 'flex flex-wrap items-center gap-x-3 gap-y-1', !wrapSummary && hasChips && 'flex items-center gap-2')}>
     {navigation}
     <div hidden={!hasSummary && !hasChips} data-drill-path-end={hasChips ? '' : undefined}
@@ -204,11 +262,11 @@ function DrillPathRow(props: DrillPathProps & { edgeSlot?: Pick<ReturnType<typeo
  * The Registry throws if a drill level key is missing from the menu's `contextResetKeys`.
  */
 export function DrillLayout(props: DrillLayoutProps) {
-  const { siblings, notFound, children, fill, stepOptions } = props;
+  const { siblings, notFound, children, fill, stepOptions, recentScreens } = props;
   // Preserve the summary layout even while the consumer is waiting for data.
   const pathProps: DrillPathProps = 'summary' in props ? { siblings, summary: props.summary } : { siblings };
   const slot = useWorkspaceEdgeSlotHost();
-  const path = <DrillPathRow {...pathProps} stepOptions={stepOptions} edgeSlot={slot} />;
+  const path = <DrillPathRow {...pathProps} stepOptions={stepOptions} recentScreens={recentScreens} edgeSlot={slot} />;
   const drill = useDrill();
   const { invalid } = drill;
   const { lang } = useI18n();

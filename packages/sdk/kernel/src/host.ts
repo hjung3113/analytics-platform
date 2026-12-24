@@ -23,6 +23,7 @@ export { useModuleHost, type ModuleShellPorts } from './registry/module-host';
 export { BOARD_PATH, isImplementedMenu, placeableMenus } from './registry/registry';
 export { hasDotSegment } from './context/location';
 export { drillHistorySummary } from './context/drillValueLabel';
+export { useRecentScreens, type RecentScreenRow, type RecentScreens } from './context/recentScreens';
 export { useShareArrival, type ShareArrivalState } from './platform/useShareArrival';
 export { buildShareLink, NAVIGATION_URL_MAX_LENGTH, SHARE_LINK_MAX_LENGTH, type ShareLinkFailure, type ShareLinkKind, type ShareLinkResult } from './context/shareLink';
 export { paneHref, withPaneContext } from './context/paneContext';

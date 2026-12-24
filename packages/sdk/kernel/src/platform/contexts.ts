@@ -18,6 +18,7 @@ import type { createAnalysisSelectionAvailability } from '../context/analysisSel
 import type { AddressStatePolicy } from '../context/address-state-location';
 import type { DownloadAhead } from './link-preload';
 import type { PaneScreen } from './PaneProviders';
+import type { RecentScreensStore, ScreenRecent } from '../context/recentScreens';
 
 /** Fields of the screen state: what a menu page reads about the screen it is shown on (the main screen or one board pane). */
 export type ScreenFields = 'visit' | 'detailExpanded' | 'setDetailExpanded' | 'queryHistory' | 'queryDraft' | 'queryPolicy' | 'url' | 'appliedUrl' | 'pathname' | 'route' | 'platformScreen' | 'arrivalNotice' | 'contractError' | 'metricInit' | 'global' | 'page' | 'extras' | 'pageParam' | 'pageParams' | 'pageNavigation' | 'navigate' | 'setGlobal' | 'setPage' | 'resetContext' | 'linkTo' | 'resolveLink' | 'objectLinks' | 'resolveSelectionLink' | 'objectSelectionLinks' | 'reportError' | 'reportShellError' | 'returnTarget' | 'returnOrigin' | 'scope' | 'scopeGeneration' | 'retryScope' | 'currentSpace';
@@ -30,6 +31,8 @@ export type ScreenState = Pick<HostPlatform, ScreenFields | 'screenMode' | 'pane
   /** Event-time page values for kernel writers. Null means the source screen was left. */
   pageParamsNow: (key: string) => string[] | null;
   returnCarry?: CarriedSelection;
+  /** «최근 본 화면» of the place this screen is drawn in; read it with `useRecentScreens`. */
+  recent: ScreenRecent;
   /** Identifies the validation that authorized this screen's current Scope. */
   scopeValidationId: number | null;
   analysisSelectionAvailability: ReturnType<typeof createAnalysisSelectionAvailability>;
@@ -93,6 +96,10 @@ export type MainTabs = {
   side: () => PaneScreen | null;
   /** How many times a screen was opened beside the first one or in place of the one there, a new range for the same menu included. An edit made in it, or Back, is no opening. */
   sideOpenings: () => number;
+  /** The record of what was seen in the side screen of the tab of `screenKey`. */
+  sideRecent: (screenKey: string) => RecentScreensStore;
+  /** `tab` was closed: what was seen in it and beside it is gone, also when it comes back. */
+  forget: (tab: string) => void;
   /** Writes the side screen while the tab of `screenKey` is shown and `authority`, asked at each point where it counts, still allows it. `opens`: counted in `sideOpenings` once written, and it leaves the screen there when the address changes, also in the same menu. */
   writeSide: (screenKey: string, screen: PaneScreen | null, options: SideWriteOptions & Pick<CommitOptions, 'run' | 'amends'> & { kind: PaneWriteKind; authority?: () => boolean; opens?: boolean }) => boolean;
 };
@@ -176,6 +183,8 @@ export type ScreenSource = ScreenAddress & {
   origin?: OriginRecord;
   mintCarry?: (href: string, carried: CarriedSelection, scopeId: string | null) => CarryProof;
   draftStore?: DraftStore;
+  /** Where the owner of the place keeps what was seen in it; absent, it lives as long as the provider. */
+  recentStore?: RecentScreensStore;
   availability?: ScreenState['analysisSelectionAvailability'];
   mode: 'main' | 'pane';
   paneId: string | null;

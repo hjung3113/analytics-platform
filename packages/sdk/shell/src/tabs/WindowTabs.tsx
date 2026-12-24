@@ -152,7 +152,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, railHo
     const name = nameOf(id);
     const undo = forPerson((back: boolean) => { actions.current.act({ do: 'reopen', id, show: back }, { callerGone: true }); });
     const wasShown = id === shown.tab;
-    act({ do: 'close', id }, { onDone: () => { toast(text.closed(name), { action: { label: text.undo, onAction: () => { undo(wasShown); } }, durationMs: UNDO_WINDOW_MS }); } });
+    act({ do: 'close', id }, { onDone: () => { main.forget(id); toast(text.closed(name), { action: { label: text.undo, onAction: () => { undo(wasShown); } }, durationMs: UNDO_WINDOW_MS }); } });
   };
 
   useLayoutEffect(() => {
