@@ -2341,28 +2341,44 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
       });
     }
 
-    test('a result that cannot be written after the swap: exit 1, the new pin file and the copy stay, the lock is released', () => {
-      const maint = tmp();
-      const dir = tmp();
-      const errLog = join(dir, 'stderr.log');
-      const setup = join(dir, 'setup.sh');
-      // stderr is a log file with a size limit; the final mv fills it, so every later write to it fails.
-      writeFileSync(setup, `unset BASH_ENV\ntrap '' XFSZ\nulimit -f 1024\nexec 2>>'${errLog}'\n`);
-      const fill = `/bin/mv "$@"; head -c 2000000 /dev/zero >>'${errLog}'; exit 0`;
-      const r = replaceLive(
-        { BASH_ENV: setup, BACKUP_MAINTENANCE_DIR: maint },
-        { earlierPins: EARLIER, extraBin: fakeTool('mv', '.yml.new-', fill) },
-      );
-      const written = readFileSync(errLog, 'utf8').replaceAll('\0', '');
-      assert.match(written, /ok: \/health\/ready 200/);
-      assert.doesNotMatch(written, /RESTORE VERIFIED|RESTORE FAILED/);
-      assert.equal(r.code, 1, written);
-      assert.match(readFileSync(r.pinFile, 'utf8'), /image: sha256:b\n/);
-      assert.equal(r.pinFiles.length, 2, r.pinFiles.join(','));
-      const pre = r.pinFiles.find((f) => f.includes('.pre-'));
-      assert.equal(readFileSync(join(dirname(r.pinFile), pre), 'utf8'), EARLIER);
-      assert.deepEqual(readdirSync(maint), [], 'lock released');
-    });
+    // Both signals keep their default action here, which ends the script: node resets them for a child it starts.
+    for (const [name, stderr, afterSwap] of [
+      [
+        'a log file at its size limit (SIGXFSZ)',
+        (log) => `ulimit -c 0 -f 1024\nexec 2>>'${log}'`,
+        // Ignored in this stub only: if it died of the signal, the script would report that to the full log before its trap.
+        (log) => `trap '' XFSZ; head -c 2000000 /dev/zero >>'${log}'`,
+      ],
+      [
+        'a pipe whose reader has ended (SIGPIPE)',
+        (log) => `exec 2> >(exec sed '/^swapped$/q' >'${log}')`,
+        // Go on only when a write fails, so the reader is gone for certain.
+        () =>
+          `trap '' PIPE; echo swapped >&2; for i in {1..100}; do echo >&2 || exit 0; sleep 0.05; done; exit 1`,
+      ],
+    ]) {
+      test(`a result that cannot be written after the swap, ${name}: exit 1, the new pin file and the copy stay, the lock is released`, () => {
+        const maint = tmp();
+        const dir = tmp();
+        const errLog = join(dir, 'stderr.log');
+        const setup = join(dir, 'setup.sh');
+        writeFileSync(setup, `unset BASH_ENV\n${stderr(errLog)}\n`);
+        const body = `/bin/mv "$@"; ${afterSwap(errLog)}; exit 0`;
+        const r = replaceLive(
+          { BASH_ENV: setup, BACKUP_MAINTENANCE_DIR: maint },
+          { earlierPins: EARLIER, extraBin: fakeTool('mv', '.yml.new-', body) },
+        );
+        const written = readFileSync(errLog, 'utf8').replaceAll('\0', '');
+        assert.match(written, /ok: \/health\/ready 200/);
+        assert.doesNotMatch(written, /RESTORE VERIFIED|RESTORE FAILED/);
+        assert.equal(r.code, 1, written);
+        assert.match(readFileSync(r.pinFile, 'utf8'), /image: sha256:b\n/);
+        assert.equal(r.pinFiles.length, 2, r.pinFiles.join(','));
+        const pre = r.pinFiles.find((f) => f.includes('.pre-'));
+        assert.equal(readFileSync(join(dirname(r.pinFile), pre), 'utf8'), EARLIER);
+        assert.deepEqual(readdirSync(maint), [], 'lock released');
+      });
+    }
 
     test('success without an earlier pin file: no copy; the way back moves the new one away and names the images it needs', () => {
       const r = replaceLive();

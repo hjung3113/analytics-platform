@@ -29,7 +29,8 @@
 # file (kept; the switch-over command uses it with -f), so the launched images are the checked ones. Until the restore is
 # verified they are in <pin file>.new-<UTC timestamp>; one mv at the end is the commit point. A pin file the installation
 # already had stays untouched on failure and is kept as <pin file>.pre-<UTC timestamp> on success. Exception: if it cannot
-# be read after a failed mv, the script says so and keeps that copy to compare with.
+# be read after a failed mv, the script says so and keeps that copy to compare with. If the output was lost or cut off, the
+# pin file may already be the new one: see «Way back» in docs/release/backup-restore-upgrade.md.
 #
 # Verification starts the backend with NOTIFICATION_EMAIL_CHANNEL=mock and blank SMTP_* (temporary override, not the kept
 # pin file); the switch-over start uses the operator's real settings. A missing backend/migrate/web image is always refused.
@@ -54,7 +55,7 @@ REPLACE_LIVE=0
 ENV_FILE="${BACKUP_ENV_FILE:-$OPS_ROOT/.env.production}"
 COMPOSE_FILE="${BACKUP_COMPOSE_FILE:-$OPS_ROOT/docker-compose.production.yml}"
 
-usage() { sed -n '3,40p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; }
+usage() { sed -n '3,41p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; }
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --help|-h) usage; exit 0 ;;
@@ -405,6 +406,9 @@ if ! mv -f -- "$PINS_NEW" "$PINS_FILE"; then
 fi
 trap - EXIT
 trap : INT TERM HUP
+# By default a write to a closed pipe (PIPE) or to a log at its size limit (XFSZ) ends the script here, before the cleanup and
+# the lock release. Ignored, the write returns an error instead.
+trap '' PIPE XFSZ
 set +e # the restore is done: every step below is tried, whatever happened to the one before
 bk_log "RESTORE VERIFIED into project '$PROJECT' (volumes $PG_VOL, $MINIO_VOL). Stack is stopped."
 bk_log "WARNING: this restore brings back the state of $BACKUP_CREATED_AT. $ACTIVE_API_TOKENS API token(s) are active in it. Before switching traffic, re-apply every API token revocation, capability grant/deny change and role change made after $BACKUP_CREATED_AT (restore never revokes anything itself)."
@@ -426,8 +430,8 @@ if [ "$IS_LIVE" -eq 1 ]; then
   bk_log '  and start the old one:'
   bk_log "  $LIVE_VOLUMES $(bk_dc_hint "$back_pins") up -d --force-recreate"
 fi
-# If stderr cannot be written, the operator did not get the result above: exit 1, but still clean up and release the lock;
-# the new pin file and the copy of the earlier one stay. This one line stands for the whole result.
+# Exit 1 reports that this last line could not be written. It stands for the result above, whose lines are not checked one by
+# one. The cleanup and the lock release still run; the new pin file and the copy of the earlier one stay.
 result_rc=0
 bk_log 'Cleaning up.' || result_rc=1
 # Cleanup, after the whole result: an error here is a warning and does not change the exit code. The temporary pin file is

@@ -151,6 +151,21 @@ The old volumes need the images that ran on them:
 - Without an earlier pin file (failed or successful run) the start uses whatever `platform-release-{backend,migrate,web}:local`
   name now. These tags must name the images that ran before: retag them first if they were changed for the restore.
 
+**Output lost or cut off.** If the output of a `--replace-live` run is lost, or ends without `RESTORE VERIFIED`, `RESTORE FAILED`
+or an early refusal (`REFUSING`, before anything was stopped), do not judge by the exit code: the pin file may already be the new
+one. Go back without the printed commands:
+
+1. Stop the stack: `docker compose --env-file .env.production -f docker-compose.production.yml -p platform-api stop`.
+2. Look next to the compose file for a `docker-compose.restore-<project>.yml.pre-<UTC timestamp>` of this run (not older than its start).
+   - There is one: put it back with `mv -f` over `docker-compose.restore-<project>.yml`. It is the earlier pin file, whether or not
+     the new one was already in place.
+   - There is none: an earlier pin file, if there was one, is still in place. If the installation had none before the run, move a
+     pin file that is there now away and check the `:local` tags as described above.
+3. Start with the volume names the installation used before the run (the script changes neither `.env.production` nor the
+   shell), with both `-f` files if there is a pin file now, and with `up -d --force-recreate`.
+
+If the maintenance lock was left, use the stale-lock procedure (see «One maintenance lock» above).
+
 A restore into a new project whose name already had a pin file also keeps that file as `.pre-<UTC timestamp>` and prints where
 it is. It prints no way back, because no live stack was replaced.
 
