@@ -167,6 +167,7 @@ PINS_FILE="$(dirname "$COMPOSE_FILE")/docker-compose.restore-$PROJECT.yml"
 HAS_PINS=0
 PINS_NEW=''
 PINS_PRE=''
+PINS_UNREAD=''
 LOCAL_IMAGES_NOTE='There was no pin file before, so the platform-release-{backend,migrate,web}:local tags must name the images that ran before: retag them first if they were changed for this restore.'
 fail_hint() {
   local rc=$? live_pins='' target_stopped=1 f
@@ -184,14 +185,16 @@ fail_hint() {
         bk_log "WARNING: could not stop the target project '$PROJECT'; stop it yourself: $(bk_dc_hint) stop"
       fi
     fi
-    # Only files of this run: this trap never runs after the mv, so the pin file itself is still the earlier one (or none).
+    # Only files of this run: this trap never runs after a confirmed swap, so the pin file itself is still the earlier one
+    # (or none). If it could not be read after a failed mv, the copy is kept (PINS_UNREAD).
     for f in "$PINS_NEW" "$PINS_PRE"; do
       [ -z "$f" ] || rm -f -- "$f" || bk_log "WARNING: could not remove $f"
     done
     bk_log "RESTORE FAILED (exit $rc). The source backup and the live volumes were not modified."
     if [ "$HAS_PINS" -eq 1 ]; then
       live_pins="$PINS_FILE"
-      bk_log "The pin file $PINS_FILE is unchanged (it still names the images from before this restore)."
+      if [ -z "$PINS_UNREAD" ]; then bk_log "The pin file $PINS_FILE is unchanged (it still names the images from before this restore)."
+      else bk_log "WARNING: the pin file $PINS_FILE could not be read after the failed mv. Before you use it, make sure it has the content of $PINS_UNREAD (the copy from before this restore)."; fi
     fi
     if [ "$LIVE_STOP_TRIED" -eq 1 ]; then
       [ "$target_stopped" -eq 1 ] || bk_log 'Before you start the live stack, make sure the target is stopped (see the WARNING above).'
@@ -380,19 +383,26 @@ bk_log 'ok: /health/ready 200'
 bk_dc stop >/dev/null
 
 # 12. Switch the pin file, last. INT/TERM/HUP are held off until it is known whether the swap happened, so the output always
-# matches the file: a failed cp or mv ends in fail_hint with the earlier pin file in place; after the mv nothing reports a
-# failed restore, and a signal only ends a hung child.
+# matches the file: a failed cp or mv ends in fail_hint with the earlier pin file in place; after a confirmed swap nothing
+# reports a failed restore: the result is printed first, then the cleanup only warns, and a signal only ends a hung child.
+pins_text="$(cat -- "$PINS_NEW")" || bk_die "could not read the new pin file $PINS_NEW"
 trap '' INT TERM HUP
 if [ "$HAS_PINS" -eq 1 ]; then
   PINS_PRE="$PINS_FILE.pre-$TS"
   cp -p -- "$PINS_FILE" "$PINS_PRE" || bk_die "could not keep a copy of the pin file $PINS_FILE"
 fi
-# A temporary file that is gone means the rename happened, whatever mv returned.
-mv -f -- "$PINS_NEW" "$PINS_FILE" || [ ! -e "$PINS_NEW" ] || bk_die "could not put the new pin file in place: $PINS_FILE"
+if ! mv -f -- "$PINS_NEW" "$PINS_FILE"; then
+  # mv can fail after the rename: only the content at the destination tells. A path that cannot be read is no proof.
+  if ! pins_now="$(cat -- "$PINS_FILE" 2>/dev/null)"; then
+    PINS_UNREAD="$PINS_PRE" # empty without an earlier pin file
+    PINS_PRE=''
+    bk_die "could not put the new pin file in place: $PINS_FILE"
+  fi
+  [ "$pins_now" = "$pins_text" ] || bk_die "could not put the new pin file in place: $PINS_FILE"
+fi
 trap - EXIT
 trap : INT TERM HUP
-rm -rf -- "${TMP:?}" || bk_log "WARNING: could not remove $TMP"
-bk_lock_release
+set +e # the restore is done: every step below is tried, whatever happened to the one before
 bk_log "RESTORE VERIFIED into project '$PROJECT' (volumes $PG_VOL, $MINIO_VOL). Stack is stopped."
 bk_log "WARNING: this restore brings back the state of $BACKUP_CREATED_AT. $ACTIVE_API_TOKENS API token(s) are active in it. Before switching traffic, re-apply every API token revocation, capability grant/deny change and role change made after $BACKUP_CREATED_AT (restore never revokes anything itself)."
 bk_log "Switch traffic: stop the old stack's edge/backend, then start this one with the SAME env plus"
@@ -413,3 +423,14 @@ if [ "$IS_LIVE" -eq 1 ]; then
   bk_log '  and start the old one:'
   bk_log "  $LIVE_VOLUMES $(bk_dc_hint "$back_pins") up -d --force-recreate"
 fi
+# Cleanup, after the whole result: an error here is a warning. The temporary pin file is only left if mv failed after all.
+for f in "$PINS_NEW" "$TMP"; do
+  rm -rf -- "${f:?}" || bk_log "WARNING: could not remove $f"
+done
+bk_lock_release
+# The release reports no error, so look at the lock itself; a directory that cannot be searched does not show it is gone.
+lock="$(bk_lock_path)"
+if [ -e "$lock" ] || [ ! -d "$(dirname "$lock")/." ]; then
+  bk_log "WARNING: the maintenance lock $lock may be left. It blocks the next backup, upgrade or restore of this project: only if you checked that none is running, remove it with: rm -rf $(printf '%q' "$lock")"
+fi
+exit 0

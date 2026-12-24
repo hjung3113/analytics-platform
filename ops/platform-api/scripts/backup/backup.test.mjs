@@ -2210,6 +2210,14 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
       ['success', {}],
       ['a signal at the copy is held off', signalled('cp', '.yml.pre-')],
       ['a signal at the final mv is held off', signalled('mv', '.yml.new-')],
+      [
+        'the final mv renames and then returns an error',
+        { extraBin: fakeTool('mv', '.yml.new-', '/bin/mv "$@"; exit 46') },
+      ],
+      [
+        'the final mv puts the content in place, leaves the temporary file and returns an error',
+        { extraBin: fakeTool('mv', '.yml.new-', '/bin/cp -- "$3" "$4"; exit 1') },
+      ],
     ]) {
       test(`${name}: the pin file names the verified images, the earlier one is kept and the way back restores it`, () => {
         const r = replaceLive({}, { earlierPins: EARLIER, ...opts });
@@ -2229,6 +2237,107 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
         assertWayBack(r, ` -f ${r.pinFile}`);
         assert.equal(r.callsWithoutPins, '');
         assert.match(r.targetCalls.at(-1), / stop$/);
+      });
+    }
+
+    // The swap is judged by the file at its destination, not by what is left of the temporary one.
+    for (const earlierPins of [EARLIER, undefined]) {
+      const suffix = earlierPins ? 'with an earlier pin file' : 'without an earlier pin file';
+      const assertNotSwapped = (r) => {
+        assert.equal(r.code, 1, r.err);
+        assert.match(r.err, /REFUSING: could not put the new pin file in place/);
+        assert.match(r.err, /RESTORE FAILED/);
+        assert.doesNotMatch(r.err, /RESTORE VERIFIED|Switch traffic/);
+        assertWayBack(r, earlierPins ? ` -f ${r.pinFile}` : '');
+      };
+
+      test(`the temporary pin file is gone but was not put in place, ${suffix}: a failure`, () => {
+        const r = replaceLive(
+          {},
+          { earlierPins, extraBin: fakeTool('mv', '.yml.new-', '/bin/rm -f -- "$3"; exit 1') },
+        );
+        assertNotSwapped(r);
+        assert.deepEqual(r.pinFiles, earlierPins ? [PIN] : []);
+        if (earlierPins) assert.equal(readFileSync(r.pinFile, 'utf8'), EARLIER);
+      });
+
+      // Root searches every directory: the permission proves nothing there (the test above covers the decision).
+      test(
+        `the directory of the pin file cannot be searched at the final mv, ${suffix}: a failure`,
+        { skip: process.getuid?.() === 0 },
+        () => {
+          const composeDir = tmp();
+          let r;
+          try {
+            r = replaceLive(
+              {},
+              {
+                earlierPins,
+                composeDir,
+                extraBin: fakeTool('mv', '.yml.new-', `chmod 600 '${composeDir}'`),
+              },
+            );
+          } finally {
+            chmodSync(composeDir, 0o700);
+          }
+          assertNotSwapped(r);
+          assert.match(r.err, /WARNING: could not remove \S+\.yml\.new-\d{8}T\d{6}Z/);
+          assert.equal(existsSync(r.pinFile), Boolean(earlierPins));
+          if (earlierPins) assert.equal(readFileSync(r.pinFile, 'utf8'), EARLIER);
+        },
+      );
+    }
+
+    test(
+      'a pin file that cannot be read after a failed mv is not called unchanged, and its copy is kept',
+      { skip: process.getuid?.() === 0 },
+      () => {
+        const r = replaceLive(
+          {},
+          {
+            earlierPins: EARLIER,
+            extraBin: fakeTool('mv', '.yml.new-', '/bin/mv "$@"; chmod 000 "$4"; exit 1'),
+          },
+        );
+        assert.equal(r.code, 1, r.err);
+        assert.doesNotMatch(r.err, /RESTORE VERIFIED|is unchanged \(it still names/);
+        const pre = r.pinFiles.find((f) => f.includes('.pre-'));
+        assert.ok(pre, `no copy of the earlier pin file: ${r.pinFiles}`);
+        const prePath = join(dirname(r.pinFile), pre);
+        assert.equal(readFileSync(prePath, 'utf8'), EARLIER);
+        assert.ok(r.err.includes('could not be read') && r.err.includes(prePath), r.err);
+      },
+    );
+
+    for (const [name, body, detached] of [
+      ['fails', 'exit 1', false],
+      ['hangs until Ctrl-C', HANG_UNTIL_CTRL_C, true],
+    ]) {
+      test(`a removal of the lock owner that ${name} after the swap: the whole result, then a warning with the lock path`, () => {
+        const maint = tmp();
+        const r = replaceLive(
+          { BACKUP_MAINTENANCE_DIR: maint },
+          {
+            earlierPins: EARLIER,
+            extraBin: fakeTool('rm', 'platform-api.lock/owner', body),
+            detached,
+          },
+        );
+        assert.equal(r.code, 0, r.err);
+        assert.match(r.err, /RESTORE VERIFIED/);
+        assert.match(r.err, /WARNING: this restore brings back the state of/);
+        assert.match(r.err, SWITCH_OVER);
+        const pre = r.pinFiles.find((f) => f.includes('.pre-'));
+        const prePath = join(dirname(r.pinFile), pre);
+        assert.equal(readFileSync(prePath, 'utf8'), EARLIER);
+        assert.match(readFileSync(r.pinFile, 'utf8'), /image: sha256:b\n/);
+        assert.ok(r.err.includes(`earlier pin file is kept: ${prePath}\n`), r.err);
+        assert.ok(r.err.includes(`\n[restore]   mv -f ${prePath} ${r.pinFile}\n`), r.err);
+        assertWayBack(r, ` -f ${r.pinFile}`);
+        const lock = join(maint, 'platform-api.lock');
+        assert.ok(existsSync(join(lock, 'owner')), 'the stub kept the lock');
+        const warned = r.err.indexOf(`WARNING: the maintenance lock ${lock} `);
+        assert.ok(warned > r.err.indexOf(wayBackLines(r)[0]), r.err);
       });
     }
 

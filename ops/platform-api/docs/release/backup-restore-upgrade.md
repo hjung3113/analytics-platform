@@ -102,7 +102,7 @@ with `RESTORE_IMAGE_MISMATCH_OK=1`: the edge is pinned too, and an unpinned edge
 The checked image ids are pinned in `docker-compose.restore-<project>.yml`, written next to the compose file
 (`backend`, `minio-bootstrap`, `migrate`, `cutover`, `set-role-passwords`, `bootstrap`, `set-actor-role`, `edge`; `pull_policy: never`).
 Every target call uses it, so the image that starts is the one that was checked. **Keep the file**: it is part of the restored
-installation. Until the restore is verified the ids are in a temporary `<pin file>.new-<UTC timestamp>`, which a failed restore deletes.
+installation. Until the restore is verified the ids are in a temporary `<pin file>.new-<UTC timestamp>`, which a failed restore tries to delete; if it cannot, it warns with the path of the file.
 
 What it does, in order: verify the backup files; start an empty Postgres (no `init.sql`; docker compose 2.24+ for the
 override); apply `globals.sql` and stop on the first error (only the `postgres` role lines are skipped); create database
