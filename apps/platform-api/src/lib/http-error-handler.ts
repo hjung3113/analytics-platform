@@ -15,7 +15,10 @@ export function registerHttpErrorHandler(app: FastifyInstance): void {
     // (closed ErrorCode union from @ap/feature-shared) so an unknown code like
     // `internal.something_new` falls through to the generic 500 branch
     // below instead of being silently widened by a regex+`as never` cast.
-    const rawCode = (err as { code?: string }).code;
+    // `throw` takes any value, so `err` may be no Error: only its named fields are read. A thrown null fails on the next
+    // line and Fastify answers 500 with that TypeError's text (fixed by core-transport-answers.test.ts).
+    const thrown = err as { code?: unknown; message?: unknown };
+    const rawCode = thrown.code;
     if (typeof rawCode === 'string') {
       const parsed = errorCodeSchema.safeParse(rawCode);
       if (parsed.success) {
@@ -37,7 +40,7 @@ export function registerHttpErrorHandler(app: FastifyInstance): void {
         }
         const envelope: Record<string, unknown> = {
           code: parsed.data,
-          message: err.message,
+          message: thrown.message,
           detail: cleanDetail,
         };
         if (hoisted !== undefined) envelope.requestable_permission = hoisted;
@@ -59,7 +62,7 @@ export function registerHttpErrorHandler(app: FastifyInstance): void {
         : [];
       return reply.code(422).send({
         code: 'validation.failed',
-        message: err.message,
+        message: thrown.message,
         detail: { fields: fieldsFromZodIssues(issues) },
       });
     }

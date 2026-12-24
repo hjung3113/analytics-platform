@@ -9,7 +9,7 @@
 // fallback in `createCoreFastifyApp` (src/composition/core-transport.ts), which keeps byte-for-byte
 // behavior for callers that don't pass a logger (route tests).
 
-import { pino } from 'pino';
+import { type DestinationStream, type Logger, pino } from 'pino';
 
 import type { AppConfig } from '../config.js';
 import { redactSensitiveQuery } from './redact-url.js';
@@ -52,8 +52,8 @@ export function createRootLogger(
   config: Pick<AppConfig, 'NODE_ENV'>,
   // Test seam (lib/__tests__/redact-url.test.ts): redirects the default
   // stdout destination into an in-memory stream. Production callers omit it.
-  destination?: pino.DestinationStream,
-): pino.Logger {
+  destination?: DestinationStream,
+): Logger {
   return pino(
     {
       level: config.NODE_ENV === 'test' ? 'silent' : 'info',
