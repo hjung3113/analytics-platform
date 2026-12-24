@@ -61,7 +61,7 @@ export function removePanels(
   layout: Layout,
   ids: ReadonlySet<string>,
   creditOf?: CreditOf,
-  { activeFallback = 'adjacent' }: { activeFallback?: 'first' | 'adjacent' } = {},
+  { activeFallback = 'adjacent' }: { activeFallback?: 'first' | 'adjacent' | 'left' } = {},
 ): { layout: Layout | null; slots: Slot[]; rebased: boolean } {
   const slots: Slot[] = [];
   let rebased = false;
@@ -78,7 +78,8 @@ export function removePanels(
       if (first === undefined) return null;
       const previous = node.panels.indexOf(node.active);
       const next = node.panels.slice(0, previous).reduce((count, id) => count + Number(!ids.has(id)), 0);
-      const fallbackIndex = activeFallback === 'first' ? 0 : Math.min(next, panels.length - 1);
+      // `next` is the nearest remaining tab on the right of the front one, and the one before it the nearest on the left. With none there it is the first.
+      const fallbackIndex = activeFallback === 'first' ? 0 : activeFallback === 'left' ? next - 1 : Math.min(next, panels.length - 1);
       const active = panels.includes(node.active) ? node.active : panels[fallbackIndex] ?? first;
       const remaining: FreeGroup = { type: 'group', panels, active };
       for (const [index, id] of node.panels.entries()) {
