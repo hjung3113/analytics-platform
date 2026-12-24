@@ -117,8 +117,9 @@ export function calendarPeriod(anchor: string | null, preset: CalendarPeriodPres
 }
 
 /** Calendar summary showing the last included day for date-grain ranges, e.g. `2026-09-19 → 2026-09-25 (7일)` (06 §6.3).
- * Each end is the calendar date `YYYY-MM-DD` — the date part of `formatWallClock` — so different years never read alike (#4386). */
-export function formatPeriod(from: string | null, to: string | null, lang: 'ko' | 'en'): string {
+ * Each end is the calendar date `YYYY-MM-DD` — the date part of `formatWallClock` — so different years never read alike (#4386).
+ * `short` leaves the year and the number of days out, for a label whose full text is one step away. */
+export function formatPeriod(from: string | null, to: string | null, lang: 'ko' | 'en', { short = false }: { short?: boolean } = {}): string {
   const start = from === null ? null : parseDateTime(from, 'from');
   const end = to === null ? null : parseDateTime(to, 'to');
   // The parser stores naive calendar digits on the UTC axis; keep display arithmetic on that axis.
@@ -128,7 +129,7 @@ export function formatPeriod(from: string | null, to: string | null, lang: 'ko' 
     end.setUTCDate(end.getUTCDate() + 1);
   }
   const days = start && end ? (end.getTime() - start.getTime()) / (HOURS_PER_DAY * 3_600_000) : 0;
-  const span = days > 0 ? ` (${days}${lang === 'ko' ? '일' : 'd'})` : '';
+  const span = days > 0 && !short ? ` (${days}${lang === 'ko' ? '일' : 'd'})` : '';
   if (end && to?.endsWith(MIDNIGHT) && (from === null || (from.endsWith(MIDNIGHT) && days > 0))) {
     end.setUTCDate(end.getUTCDate() - 1);
   }
@@ -137,16 +138,17 @@ export function formatPeriod(from: string | null, to: string | null, lang: 'ko' 
     const year = String(date.getUTCFullYear()).padStart(4, '0');
     const month = String(date.getUTCMonth() + 1).padStart(2, '0');
     const day = String(date.getUTCDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
+    return short ? `${month}-${day}` : `${year}-${month}-${day}`;
   };
   return `${dateLabel(start)} → ${dateLabel(end)}${span}`;
 }
 
 /**
  * A period with its hours: whole days as `formatPeriod`, a shorter range as `2026-09-24 07:00~22:00`, over midnight with both dates.
+ * `precision: 'second'` keeps the seconds, to tell apart two ranges of the same minutes.
  * `short` leaves the year and the number of days out, for a label whose full text is one step away.
  */
-export function formatExactPeriod(from: string, to: string, lang: 'ko' | 'en', { short = false }: { short?: boolean } = {}): string {
+export function formatExactPeriod(from: string, to: string, lang: 'ko' | 'en', { short = false, precision = 'minute' }: { short?: boolean; precision?: 'minute' | 'second' } = {}): string {
   const days = from.endsWith(MIDNIGHT) && to.endsWith(MIDNIGHT) && from < to;
   if (days && !short) return formatPeriod(from, to, lang);
   const cut = (value: string) => (short ? value.slice(5) : value);
@@ -154,7 +156,7 @@ export function formatExactPeriod(from: string, to: string, lang: 'ko' | 'en', {
     const [first, last] = [from.slice(0, 10), shift(to, -HOURS_PER_DAY).slice(0, 10)];
     return first === last ? cut(first) : `${cut(first)} → ${cut(last)}`;
   }
-  const [start, end] = [formatWallClock(from, 'minute'), formatWallClock(to, 'minute')];
+  const [start, end] = [formatWallClock(from, precision), formatWallClock(to, precision)];
   return start.slice(0, 10) === end.slice(0, 10) ? `${cut(start)}~${end.slice(11)}` : `${cut(start)} ~ ${cut(end)}`;
 }
 

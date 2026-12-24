@@ -229,6 +229,8 @@ export const SHELL_MESSAGES = {
   mainScreen: { ko: '본 화면 {menu}', en: 'Main screen {menu}' },
   sideScreen: { ko: '옆 화면 {menu}', en: 'Side screen {menu}' },
   sideScreenClose: { ko: '옆 화면 닫기', en: 'Close side screen' },
+  menuRowActions: { ko: '{menu} 메뉴 동작', en: 'Actions for {menu}' },
+  openInNewTab: { ko: '새 탭으로 열기', en: 'Open in a new tab' },
   sideScreenResize: { ko: '두 화면 너비 조절', en: 'Resize the two screens' },
   carriedPeriod: { ko: '선택', en: 'Selected' },
   carriedPeriodFrom: { ko: '{menu}에서 선택한 구간 {range}', en: 'Range {range} selected in {menu}' },

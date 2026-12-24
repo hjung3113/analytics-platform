@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createPageNavigation } from '../pageNavigation';
 
 describe('detail focus claim (#356)', () => {
@@ -70,6 +70,14 @@ describe('detail focus claim (#356)', () => {
 
 describe('return focus through a legacy-form returnTo (ADR-0093)', () => {
   const canonicalHref = (href: string) => href.replace(/^\/source(?=[?]|$)/, '/mars/source');
+
+  it('gives the shown page focus on request, once, and tells the screens that wait for it', () => {
+    const navigation = createPageNavigation('/equipment?v=1&focus=EQ1');
+    const told = vi.fn();
+    navigation.subscribe(told);
+    navigation.requestPage();
+    expect([told.mock.calls.length, navigation.consume('/equipment'), navigation.consume('/equipment')]).toEqual([1, 'page', null]);
+  });
 
   it('requests the return focus when the legacy href names the current canonical address', () => {
     const navigation = createPageNavigation('/mars/source?v=1', undefined, canonicalHref);

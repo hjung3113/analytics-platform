@@ -1,12 +1,12 @@
 import type { PaneScreen } from '@ap/kernel/host';
-import { MAX_SHEETS, newSheet, removeSheet, setActiveSheet, setLayout, type Board, type RemovedSheet, type Sheet } from '../board/boardModel';
+import { MAX_SHEETS, newSheet, removeSheet, setActiveSheet, setLayout, setTree, type Board, type RemovedSheet, type Sheet } from '../board/boardModel';
 
 /**
  * The live tabs of a window (ADR-0190), in the board's model: a tab is one sheet, its first pane the first screen and its second the
  * screen beside it. The sheet's id is the tab's id. An empty name stands for the title of the menu shown first.
  * What the shown tab displays belongs to the history entry, so the list only copies it (`showTab`); of the other tabs it is the owner.
- * A pane's `previous` is the last screen of another menu that gave way to it; the first pane has a closed side screen there too, so the
- * panes tell whether the tab ever held a menu other than the one it shows.
+ * A pane's `previous` is the last screen of another menu that gave way to it. A side screen that closes is kept there for the first pane,
+ * when that has none.
  */
 export type LiveTabs = { board: Board; closed: readonly ClosedTab[] };
 /** The last tabs closed, newest first, each with the place it had. */
@@ -47,16 +47,31 @@ const sameSheets = (a: Board, b: Board) => a.activeSheetId === b.activeSheetId &
  */
 export function showTab(tabs: LiveTabs, { tab, screens }: ShownTab): LiveTabs {
   if (screens.length === 0) return tabs;
-  const { board, closed } = tabs;
+  const { board } = tabs;
   if (board.sheets.some(sheet => sheet.id === tab)) {
     const next = withScreens(setActiveSheet(board, tab), tab, screens);
     return sameSheets(next, board) ? tabs : { ...tabs, board: next };
   }
-  const back = closed.find(({ sheet }) => sheet.id === tab);
-  const at = back ? Math.min(back.index, board.sheets.length) : board.sheets.length;
-  const sheets = [...board.sheets.slice(0, at), back?.sheet ?? blankTab(tab), ...board.sheets.slice(at)];
-  return { board: withScreens({ ...board, activeSheetId: tab, sheets }, tab, screens), closed: back ? closed.filter(one => one !== back) : closed };
+  const back = returnTab(tabs, tab);
+  const { sheets } = back.board;
+  const open = back === tabs ? [...sheets, blankTab(tab)] : sheets;
+  return { ...back, board: withScreens({ ...board, activeSheetId: tab, sheets: open }, tab, screens) };
 }
+
+/** A closed tab put back in its place without showing it; the same list for an id that is not closed. */
+export function returnTab(tabs: LiveTabs, id: string): LiveTabs {
+  const back = tabs.closed.find(({ sheet }) => sheet.id === id);
+  if (!back) return tabs;
+  const at = Math.min(back.index, tabs.board.sheets.length);
+  return { board: { ...tabs.board, sheets: [...tabs.board.sheets.slice(0, at), back.sheet, ...tabs.board.sheets.slice(at)] }, closed: tabs.closed.filter(one => one !== back) };
+}
+
+/** The width of a tab's first screen in percent of the two, and the same tab with another one. */
+export const shareOf = ({ tree }: Sheet): number => (tree.type === 'branch' && tree.sizes.length === 2 ? tree.sizes[0] : 50);
+export const withShare = (tabs: LiveTabs, id: string, share: number): LiveTabs => onTabs(tabs, board => {
+  const tree = board.sheets.find(sheet => sheet.id === id)?.tree;
+  return tree?.type === 'branch' ? setTree(board, id, { ...tree, sizes: [share, 100 - share] }) : board;
+});
 
 /** The list a person with one tab starts from when a second one opens. `held` is what an earlier list left: its other tabs count no more, its closed ones do. */
 export function startTabs(held: LiveTabs | null, shown: ShownTab): LiveTabs {
@@ -72,26 +87,4 @@ export function closeTab(tabs: LiveTabs, id: string): { tabs: LiveTabs; next: Sh
   if (!result) return null;
   const { board, removed: { sheet, index } } = result;
   return { tabs: { board, closed: [{ sheet, index }, ...tabs.closed].slice(0, MAX_CLOSED) }, next: board.sheets[Math.min(index, board.sheets.length - 1)] };
-}
-
-/** `tab`: it is open there, as the first screen or only beside it. `here`: the shown tab has nothing to lose. `full`: no more tabs may be opened. */
-export type MenuTarget = { kind: 'tab'; tab: string; place: 'first' | 'side' } | { kind: 'here' | 'new' | 'full' };
-
-/**
- * Where a bare click on a menu goes from `tab`, the one the entry shows, which counts before the others. The click takes that tab over while
- * the list's record of it, open or closed, holds no menu but `startMenuId`, the one a window starts on. A visit to the board or a share
- * address leaves no record, so it does not count: the list has no address to lose there, and Back still returns to it.
- */
-export function menuTarget({ board, closed }: LiveTabs, tab: string, menuId: string, startMenuId: string): MenuTarget {
-  const active = board.sheets.find(sheet => sheet.id === tab);
-  const order = [...(active ? [active] : []), ...board.sheets.filter(sheet => sheet !== active)];
-  for (const [index, place] of (['first', 'side'] as const).entries()) {
-    const open = order.find(sheet => sheet.panes[index]?.screen?.menuId === menuId);
-    if (open) return { kind: 'tab', tab: open.id, place };
-  }
-  const record = active ?? closed.find(({ sheet }) => sheet.id === tab)?.sheet;
-  const used = record?.panes.some(pane => [pane.screen, pane.previous].some(screen => screen && screen.menuId !== startMenuId));
-  if (active && !used) return { kind: 'here' };
-  if (board.sheets.length >= MAX_LIVE_TABS) return { kind: 'full' };
-  return { kind: used ? 'new' : 'here' };
 }
