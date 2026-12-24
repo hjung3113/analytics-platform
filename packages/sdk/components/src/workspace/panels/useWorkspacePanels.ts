@@ -130,8 +130,8 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
 
   const menuId = route?.menu.id;
   const uses = useMemo(() => Object.fromEntries((menuId === undefined ? [] : registry.panels(menuId)).map(({ id, queryInputs, displayInputs }) =>
-    // The first declaration of a key decides, as in the settings drawer.
-    [id, Object.fromEntries([...queryInputs.page ?? [], ...displayInputs.page ?? []].reverse().map(({ key, selection }) => [key, selection]))])), [registry, menuId]);
+    // A key listed both as a filter and as a highlight filters.
+    [id, Object.fromEntries((['highlight', 'filter'] as const).flatMap(use => [...queryInputs.page ?? [], ...displayInputs.page ?? []].flatMap(({ key, selection }) => selection === use ? [[key, use] as const] : [])))])), [registry, menuId]);
   const base: PanelNow = {
     owner: JSON.stringify([session.user.id, revision, global.scopeId]), depth, query: JSON.stringify(context), arriving, uses, ...(ownStatus && { status: ownStatus }), ...(away && { away }),
     page: Object.fromEntries(pageKeysOf(rules).map(key => [key, pageParams(key)])),

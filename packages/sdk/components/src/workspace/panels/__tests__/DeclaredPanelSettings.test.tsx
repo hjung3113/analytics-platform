@@ -46,16 +46,16 @@ const REGISTRY = createRegistry({
 const TITLES = { stores: '매장별 주문', totals: '합계', regions: '지역', days: '날짜별 주문', map: '매장 지도', areas: '구역', both: '매장과 구역', dates: '날짜', plan: '배치도' } as const;
 type Reader = 'days' | 'map';
 type Source = 'stores' | 'totals' | 'regions';
-/** `other`: how the second reader connects. `closed`: the default publisher is a panel nobody opened. */
+/** Every reader of the key names `from`, as the declaration must. `closed`: the default publisher is a panel nobody opened. */
 const rulesOf = (reader: Reader, from: Source, closed = false) => {
-  const read = { dimension: 'storeId', shape: 'set' } as const;
+  const read = { dimension: 'storeId', shape: 'set', ...(from !== 'stores' && { from }) } as const;
   const other = reader === 'days' ? 'map' : 'days';
   return panelSlots({
     source: { panel: 'stores', reserved: 'held-source' }, keep: { query: 'all' },
     // One reader before and one after the edited one: neither decides what it is connected to.
     panels: {
-      stores: closed ? {} : { role: true }, totals: { role: true }, regions: { inputs: { [KEY]: read } },
-      [reader]: { inputs: { [KEY]: { ...read, ...(from !== 'stores' && { from }) } } }, [other]: { inputs: { [KEY]: read } },
+      stores: closed ? {} : { role: true }, totals: { role: true }, regions: from === 'regions' ? {} : { inputs: { [KEY]: read } },
+      [reader]: { inputs: { [KEY]: read } }, [other]: { inputs: { [KEY]: read } },
     },
   });
 };
@@ -129,8 +129,7 @@ describe.each([['days', FILTER, HIGHLIGHT], ['map', HIGHLIGHT, FILTER]] as const
       await mount(rulesOf(reader, from), []);
       await act(async () => { panels.add(reader); });
       await openSettings(TITLES[reader]);
-      // «지역» is closed and the other reader names «매장별 주문», the one publisher the page keeps for the key: the body reads that one.
-      expect(group()).toHaveTextContent(title === null ? `받는 선택 · ${TITLES.stores} · ${LABEL}` : line);
+      expect(group()).toHaveTextContent(line);
       expect(checked()).toEqual([declared, FOLLOW]);
       await choose(other);
       expect(stored(reader)).toEqual([{ ...connection, mode: 'follow', use: USE[other] }]);

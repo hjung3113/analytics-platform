@@ -16,7 +16,7 @@ import { PanelWorkspace } from '../PanelWorkspace';
 import { DeclaredPanelSettings } from './DeclaredPanelSettings';
 import { PanelReason, type MadeChartPanel } from './MadeChartFrame';
 import type { PanelRules, PanelSlotRules } from './model';
-import type { OpenPanel } from './projection';
+import { readsPage, type OpenPanel } from './projection';
 import { useWorkspacePanels, type WorkspacePanels } from './useWorkspacePanels';
 
 /** One owner per ability: the workspace keeps the state, or the menu gives both `value` and `onChange` and the workspace keeps nothing. */
@@ -166,7 +166,7 @@ function OwnPanels({ rules, depth, ...declaration }: Panelled & { readonly rules
   return <AnalysisSelectionInstances instances={chartInstances.length ? chartInstances : undefined}>
     <div className="flex min-h-0 flex-1 flex-col gap-2">
       {panels.notice && <StateMessage compact tone="warning" icon={<TriangleAlert className="size-4" aria-hidden />} title={tx(panels.notice)} />}
-      <PanelledWorkspace {...declaration} panels={panels} />
+      <PanelledWorkspace {...declaration} panels={{ ...panels, open: readsPage(panels.open) }} />
     </div>
   </AnalysisSelectionInstances>;
 }
@@ -251,7 +251,8 @@ function PanelledWorkspace({ panels, bodies, add, charts, settings: declaredSett
   const items: readonly PanelAddItem[] = !add ? [] : add !== true ? add.items.map(item => ({ ...item, disabledReason: item.disabledReason ?? panels.refused.panels[item.id] }))
     : rules.panels.flatMap(({ key, role }) => {
       const body = Object.hasOwn(bodies, key) ? bodies[key] : undefined;
-      if (!body || role === true || (role !== undefined && role.depth === panels.depth)) return [];
+      // What its depth draws is there already, unless it is away.
+      if (!body || role === true || (role !== undefined && role.depth === panels.depth && !panels.workspace.away?.includes(role.slot ?? key))) return [];
       return [{ id: key, title: typeof body === 'function' ? registered(key)?.title ?? asText(key) : body.title, disabledReason: panels.refused.panels[key] }];
     });
 

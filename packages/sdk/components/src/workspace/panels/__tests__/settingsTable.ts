@@ -16,10 +16,14 @@ export const RULES = {
     table: { beside: 'table-held', inputs: { store: STORE } }, map: { inputs: { store: STORE } }, plain: { inputs: { store: STORE } }, wide: {}, bars: {},
     trend: { beside: 'trend-held', role: { depth: 4, slot: 'chart' }, inputs: { store: STORE } },
   } }),
-  /** Two inputs on two publishers, which also read each other, and a reader that names a third. */
+  /** Two inputs on two publishers, which also read each other. */
   two: panelSlots({ source: { panel: 'sales', reserved: 'held-source' }, keep, panels: {
-    sales: { role: true, inputs: { day: { ...DAY, from: 'days' } } }, days: { role: true, inputs: { store: STORE } }, regions: {},
-    both: { beside: 'both-held', inputs: { store: STORE, day: { ...DAY, from: 'days' } } }, near: { inputs: { store: { ...STORE, from: 'regions' } } },
+    sales: { role: true, inputs: { day: { ...DAY, from: 'days' } } }, days: { role: true, inputs: { store: STORE } },
+    both: { beside: 'both-held', inputs: { store: STORE, day: { ...DAY, from: 'days' } } },
+  } }),
+  /** A reader that names another publisher than the source, beside a reader of another key. */
+  named: panelSlots({ source: { panel: 'sales', reserved: 'held-source' }, keep, panels: {
+    regions: {}, sales: { role: true }, days: { role: true }, near: { inputs: { store: { ...STORE, from: 'regions' } } }, calendar: { inputs: { day: { ...DAY, from: 'days' } } },
   } }),
   /** The source is saved with every view, and a trend without a connection reads the page. */
   page: panelSlots({ source: { role: 'matrix', saved: 'always' }, keep, panels: {
@@ -28,7 +32,7 @@ export const RULES = {
   /** A pair of a panel another menu lends. */
   lent: panelSlots({ source: { panel: 'bars', reserved: 'held-source' }, keep, panels: { bars: {}, borrowed: { source: 'lender/trend', beside: 'borrowed-held', inputs: { store: STORE } } } }),
   /** A publisher its readers name moves into the slot of its depth. */
-  moved: panelSlots({ source: { panel: 'sales', reserved: 'held-source' }, keep, panels: { sales: { role: true }, bars: { role: { depth: 4, slot: 'chart' } }, table: { inputs: { store: { ...STORE, from: 'bars' } } } } }),
+  moved: panelSlots({ source: { panel: 'sales', reserved: 'held-source' }, keep, panels: { bars: { role: { depth: 4, slot: 'chart' } }, sales: { role: true }, table: { inputs: { store: { ...STORE, from: 'bars' } } } } }),
   /** The readers name another publisher than the source that is saved with every view. */
   aside: panelSlots({ source: { role: 'matrix', saved: 'always' }, keep, panels: { bars: {}, list: { inputs: { store: { ...STORE, from: 'bars' } } } } }),
 } satisfies Record<string, PanelSlotRules>;
@@ -39,8 +43,9 @@ type Declared = { readonly title: string; readonly reads?: Readonly<Record<strin
 export const REGISTERED: Readonly<Record<string, Declared>> = {
   bars: { title: '매장별 주문', publishes: ['store'] }, sales: { title: '매출', reads: { day: 'filter' }, publishes: ['store'] }, days: { title: '날짜별 주문', reads: { store: 'filter' }, publishes: ['day'] },
   matrix: { title: '주문 행렬', publishes: ['store', 'day'] }, regions: { title: '지역', publishes: ['store'] },
-  table: { title: '주문 표', reads: { store: 'filter' } }, both: { title: '매장과 날짜', reads: { store: 'filter', day: 'filter' } }, map: { title: '매장 지도', reads: { store: 'highlight' } }, plain: { title: '메모' }, wide: { title: '요약', reads: { store: 'filter' } },
+  table: { title: '주문 표', reads: { store: 'filter' } }, both: { title: '매장과 날짜', reads: { store: 'filter', day: 'filter' } }, map: { title: '매장 지도', reads: { store: 'highlight' }, publishes: ['day'] }, plain: { title: '메모' }, wide: { title: '요약', reads: { store: 'filter' } },
   trend: { title: '추세', reads: { store: 'filter' } }, near: { title: '가까운 매장', reads: { store: 'filter' } },
+  plan: { title: '배치도', reads: { day: 'filter' }, publishes: ['store'] },
   list: { title: '목록', reads: { store: 'filter' } }, span: { title: '기간 추세', reads: { day: 'filter' } }, calendar: { title: '달력', reads: { day: 'filter' } },
 };
 /** The page while every case runs. */
@@ -105,7 +110,7 @@ export const CASES: readonly SettingsCase[] = [
   { name: 'follows a publisher that cannot read its data', menu: 'drill', now: { status: { bars: 'denied' } }, graph: [source('bars', 'bars'), table(follow('bars.store'))], slot: 'table', rows: [`bars.store < bars | ${FOLLOWS}`] },
   { name: 'follows the second of two publishers', menu: 'drill', graph: [source('bars', 'bars'), source('bars-2', 'bars'), table(follow('bars-2.store'))], slot: 'table', rows: [`bars-2.store < saved-instance-bars-2 | ${FOLLOWS}`] },
   // ---- how it receives
-  { name: 'declares a highlight and follows', menu: 'drill', graph: [instance('bars')], add: ['map'], slot: 'map', rows: [`bars.store < bars | highlight follow | filter=F/filter highlight=F/highlight ${REMOVE} follow=F hold=H/highlight:S1`] },
+  { name: 'declares a highlight and follows', menu: 'drill', graph: [instance('bars')], add: ['map'], slot: 'map', rows: [`bars.store < bars | highlight follow | filter=F/filter highlight=F/highlight ${REMOVE} follow=F/highlight hold=H/highlight:S1`] },
   { name: 'declares a highlight and holds', menu: 'drill', graph: [source('bars', 'bars'), instance('map', 'map', [hold('bars.store')])], slot: 'map', rows: [`bars.store < bars | highlight hold S9 | filter=H/filter:S9 highlight=H/highlight:S9 ${REMOVE} follow=F hold=H:S9`] },
   { name: 'stores a highlight and follows', menu: 'drill', graph: [source('bars', 'bars'), table(follow('bars.store', 'highlight'))], slot: 'table', rows: [`bars.store < bars | highlight follow | filter=F/filter highlight=F/highlight ${REMOVE} follow=F/highlight hold=H/highlight:S1`] },
   { name: 'stores a filter over a declared highlight and holds', menu: 'drill', graph: [source('bars', 'bars'), instance('map', 'map', [hold('bars.store', 'filter')])], slot: 'map', rows: [`bars.store < bars | filter hold S9 | filter=H/filter:S9 highlight=H/highlight:S9 ${REMOVE} follow=F/filter hold=H/filter:S9`] },
@@ -128,10 +133,10 @@ export const CASES: readonly SettingsCase[] = [
   { name: 'a role the rules do not name', menu: 'page', slot: 'matrix', rows: [] },
   // ---- inputs that name their publisher
   { name: 'two inputs on two publishers', menu: 'two', add: ['both'], slot: 'both', rows: [`sales.store < sales | ${TAKES}`, `days.day < days | ${TAKES.replace('S1', 'D1–D2')}`] },
-  { name: 'names a publisher that is closed', menu: 'two', add: ['near'], slot: 'near', rows: [`held-source.store < – | ${TAKES}`] },
-  { name: 'names a publisher that is open', menu: 'two', graph: [instance('regions')], add: ['near'], slot: 'near', rows: [`regions.store < regions | ${TAKES}`] },
-  { name: 'I: names a publisher that opened later', menu: 'two', graph: [instance('regions'), instance('near', 'near', [follow('held-source.store')]), source('held-source', 'sales')], slot: 'near', rows: [`held-source.store < regions | ${TAKES}`] },
-  { name: 'ignores the publisher it names', menu: 'two', graph: [instance('regions'), instance('near')], slot: 'near', rows: [`regions.store < regions | ${IGNORES}`] },
+  { name: 'names a publisher that is closed', menu: 'named', add: ['near'], slot: 'near', rows: [`held-source.store < – | ${TAKES}`] },
+  { name: 'names a publisher that is open', menu: 'named', graph: [instance('regions')], add: ['near'], slot: 'near', rows: [`regions.store < regions | ${TAKES}`] },
+  { name: 'I: names a publisher that opened later', menu: 'named', graph: [instance('regions'), instance('near', 'near', [follow('held-source.store')]), source('held-source', 'sales')], slot: 'near', rows: [`held-source.store < regions | ${TAKES}`] },
+  { name: 'ignores the publisher it names', menu: 'named', graph: [instance('regions'), instance('near')], slot: 'near', rows: [`regions.store < regions | ${IGNORES}`] },
   // ---- a source that is always saved
   { name: 'E: reads the role that is always saved', menu: 'page', add: ['list'], slot: 'list', rows: [`matrix.store < matrix | ${TAKES}`] },
   { name: 'E: ignores the role that is always saved', menu: 'page', graph: [source('matrix', 'matrix'), instance('list')], slot: 'list', rows: [`matrix.store < matrix | ${IGNORES}`] },
@@ -142,6 +147,9 @@ export const CASES: readonly SettingsCase[] = [
   { name: 'holds what it took from the source that stood for its publisher', menu: 'aside', graph: [source('matrix', 'matrix'), instance('list', 'list', [hold('matrix.store')])], slot: 'list', rows: [`matrix.store < – | ${HOLDS}`] },
   // ---- a publisher its depth draws
   { name: 'names a publisher its depth draws', menu: 'moved', now: deep, graph: [source('bars', 'bars'), table(follow('bars.store'))], slot: 'table', rows: [`bars.store < chart | ${TAKES}`] },
+  { name: 'names a publisher only its depth draws', menu: 'moved', now: deep, add: ['table'], slot: 'table', rows: [`held-source.store < chart | ${TAKES}`] },
+  { name: 'names a publisher its depth would draw, which is away', menu: 'moved', now: { ...deep, away: ['bars'] }, add: ['table'], slot: 'table', rows: [`held-source.store < – | ${TAKES}`] },
+  { name: 'names a publisher its depth draws, which cannot read its data', menu: 'moved', now: { ...deep, status: { bars: 'denied' } }, add: ['table'], slot: 'table', rows: [`held-source.store < – | ${TAKES}`] },
   { name: 'the same publisher at another depth', menu: 'moved', graph: [source('bars', 'bars'), table(follow('bars.store'))], slot: 'table', rows: [`bars.store < bars | ${TAKES}`] },
   { name: 'stored the record of a publisher its depth draws', menu: 'moved', now: deep, graph: [instance('bars'), table(follow('held-source.store')), source('held-source', 'sales')], slot: 'table', rows: [`held-source.store < chart | ${TAKES}`] },
   { name: 'holds what it took from a publisher its depth draws', menu: 'moved', now: deep, graph: [source('bars', 'bars'), table(hold('bars.store'))], slot: 'table', rows: [`bars.store < chart | ${HOLDS}`] },
@@ -161,5 +169,5 @@ export const CASES: readonly SettingsCase[] = [
 export const FOREIGN: readonly SettingsCase[] = [
   { name: 'reads an output of another dimension', menu: 'drill', graph: [instance('bars', 'bars', [], [{ ...OUTPUTS.store, dimension: 'other' }]), table(follow('bars.store'))], slot: 'table', rows: [`bars.store < – | filter follow | ${REMOVE}`] },
   { name: 'reads a key its rule does not have', menu: 'drill', graph: [source('bars', 'bars', 'day'), table(follow('bars.day'))], slot: 'table', rows: [`bars.store < bars | ${IGNORES}`, `bars.day < – | filter follow | ${REMOVE}`] },
-  { name: 'reads a key only another panel has a rule for', menu: 'two', graph: [source('days', 'days', 'day'), instance('near', 'near', [follow('days.day')])], slot: 'near', rows: [`held-source.store < – | ${IGNORES}`, `days.day < – | filter follow | ${REMOVE}`] },
+  { name: 'reads a key only another panel has a rule for', menu: 'named', graph: [source('days', 'days', 'day'), instance('near', 'near', [follow('days.day')])], slot: 'near', rows: [`held-source.store < – | ${IGNORES}`, `days.day < – | filter follow | ${REMOVE}`] },
 ];

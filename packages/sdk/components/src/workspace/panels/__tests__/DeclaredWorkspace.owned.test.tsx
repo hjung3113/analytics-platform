@@ -452,6 +452,27 @@ describe('«새 패널» with the menu\'s items offers what the panels allow', (
     expect(modes()).toBe(never);
   });
 
+  it.each<[string, Declared['add']]>([
+    ['the declared list', true], ['a list of the menu', { items: [{ id: 'regions', title: text('지역 비중') }] }],
+  ])('a panel its depth would draw is added while it is away, as any other away panel: %s', async (_name, add) => {
+    function Away() {
+      const [away, setAway] = useState<string[]>(['regions']);
+      hook = useWorkspacePanels(RULES, { depth: 1, away });
+      return <AnalysisSelectionInstances instances={hook.selection.instances} publishers={hook.selection.publishers}><button type="button" onClick={() => setAway([])}>돌아오기</button>{own({ add, panels: hook })}</AnalysisSelectionInstances>;
+    }
+    await mount(<Away />);
+    await press('패널 추가');
+    await userEvent.click(await screen.findByRole('option', { name: '지역 비중' }));
+    expect(hook.open).toEqual([]);
+    expect(hook.graph?.instances.map(({ id }) => id)).toEqual(['regions']);
+    // The slot its depth draws is not on screen, so nothing brings it forward or changes the pin the picker added.
+    expect(hook.workspace.reveal?.panelId).not.toBe('default-regions');
+    await go(() => { hook.pin('default-regions', false); });
+    expect(platform.pageParams('pins')).toEqual(['regions']);
+    await press('돌아오기');
+    expect(hook.open.map(({ slot, instance }) => [slot, instance.id])).toEqual([['default-regions', 'regions']]);
+  });
+
   it('`again: false` offers a hold beside a following one, and nothing once that hold is open', async () => {
     await show(<Asked again={false} />, [day('days', 'follow')]);
     expect(modes()).toBe('hold');

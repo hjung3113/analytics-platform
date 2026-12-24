@@ -53,7 +53,7 @@ function OrdersWorkspace({ depth, sort }: { depth: number; sort: string }) {
   return <AnalysisSelectionInstances instances={panels.selection.instances} publishers={panels.selection.publishers}>
     {panels.notice && <p role="status">{tx(panels.notice)}</p>}
     <DeclaredWorkspace {...ORDERS} panels={panels} settings={{ subject: JSON.stringify([depth, sort]) }} explain
-      bodies={{ days: panel => ({ title: panel.mode === 'hold' ? text('붙잡은 날짜', 'Held days') : text('날짜', 'Days'), render: () => <DaysTable /> }) }}
+      bodies={{ days: panel => ({ title: panel.mode === 'hold' ? text('붙잡은 날짜', 'Held days') : text('날짜', 'Days'), render: () => <DaysTable reads={panel.reads} /> }) }}
       reason={panel => panel.problem === 'missing' ? <p role="status">{panel.panel}</p> : undefined} />
   </AnalysisSelectionInstances>;
 }
