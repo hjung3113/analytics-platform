@@ -669,19 +669,41 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     await expect.poll(() => query(page).get('drillModule')).toBe('PM1');
   });
 
-  test('the point menu lists the next drill step before trend, and trend opens without drilling', async ({ page }) => {
+  test('the point menu lists the next screens and the drill step before trend, and trend opens without drilling', async ({ page }) => {
     await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}&moduleType=PM`);
     const trendTools = await selectPoint(page, MOTION_ROW);
     await trendTools.getByRole('button', { name: '지점 동작' }).click();
     const trendAction = page.getByRole('menuitem', { name: 'HTM 추세 열기', exact: true });
     const actions = page.getByRole('menu').filter({ has: trendAction }).getByRole('menuitem');
-    await expect(actions.nth(0)).toHaveAccessibleName('Chuck로 내려가기');
-    await expect(actions.nth(1)).toHaveAccessibleName('HTM 추세 열기');
+    await expect(actions.nth(0)).toHaveAccessibleName('모듈 상세');
+    await expect(actions.nth(1)).toHaveAccessibleName('회차 원본');
+    await expect(actions.nth(2)).toHaveAccessibleName('Chuck로 내려가기');
+    await expect(actions.nth(3)).toHaveAccessibleName('HTM 추세 열기');
     await trendAction.click();
     if (await trendTools.isVisible()) await page.keyboard.press('Escape');
     await expect(panel(page, 'trend').getByRole('img', { name: /^추세:/ })).toBeVisible();
     expect(query(page).get('drillMotion')).toBeNull();
     expect(query(page).get('drillModule')).toBeNull();
+  });
+
+  test('a point opens its source runs with the focus, and «최근 본 화면» goes back with the checks', async ({ page }) => {
+    await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}&moduleType=PM&module=PM1`);
+    const tools = await selectPoint(page, MOTION_ROW);
+    await tools.getByRole('button', { name: '지점 동작' }).click();
+    await page.getByRole('menuitem', { name: '회차 원본', exact: true }).click();
+    const runs = page.getByRole('region', { name: '회차 원본', exact: true });
+    await expect(runs).toBeVisible();
+    await expect.poll(() => query(page).get('tableView')).toBe('runs');
+    await expect.poll(() => page.evaluate(() => document.activeElement?.closest('[data-panel-id], [role="tabpanel"], [role="tab"]') !== null)).toBe(true);
+
+    await page.getByRole('button', { name: '최근 본 화면' }).click();
+    const row = page.getByRole('menuitem', { name: /^PM 본 화면/ });
+    await expect(row).toContainText('선택한 Module: PM1');
+    await row.click();
+    await expect(runs).toBeHidden();
+    expect(query(page).get('drillModule')).toBeNull();
+    await page.goBack();
+    await expect(runs).toBeVisible();
   });
 
   test('equipment comparison opens in two actions and uses the pointer and keyboard targets', async ({ page }, testInfo) => {

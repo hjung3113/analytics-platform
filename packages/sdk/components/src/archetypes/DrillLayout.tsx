@@ -32,7 +32,7 @@ export type DrillRecentScreen = {
 
 export type DrillPathProps = {
   siblings?: DrillSiblings;
-  /** Puts «최근 본 화면» left of the path, at level 0 too. Called for each screen the person saw in this place, `page` with the page pairs it had. */
+  /** Puts «최근 본 화면» left of the path, at level 0 too, once there is another screen to go back to. Called for each screen the person saw in this place, `page` with the page pairs it had. */
   recentScreens?: (screen: RecentScreenRow) => DrillRecentScreen;
   /** Options for the path bar’s own write, computed on activation from the destination path. */
   stepOptions?: (trail: readonly DrillTrailStep[]) => DrillNavigationOptions | undefined;

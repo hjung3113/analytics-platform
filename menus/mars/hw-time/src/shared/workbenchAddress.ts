@@ -4,6 +4,9 @@ export const COMPARE_SOURCE_KEY = 'compareSource';
 export const COMPARE_ACTIVE_KEY = 'compareActive';
 export const DISTRIBUTION_LINK_KEY = 'distributionLink';
 export const DISTRIBUTION_DETACHED = 'detached';
+/** Which rows the raw table shows. Absent = its own rows. A view of the step (`drill.viewKeys`), so the source runs are a screen Back and «최근 본 화면» return to. */
+export const TABLE_VIEW_KEY = 'tableView';
+export const TABLE_VIEW_RUNS = 'runs';
 export const WORKBENCH_PAGE_KEYS = [COMPARE_SOURCE_KEY, COMPARE_ACTIVE_KEY, DISTRIBUTION_LINK_KEY] as const;
 
 export type EquipmentComparisonTarget = { equipmentId: string; params: HwTimeRunParams };
