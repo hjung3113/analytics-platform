@@ -249,7 +249,7 @@ export type MenuMeta = {
   drill?: {
     levels: readonly DrillLevel[];
     resetKeys?: readonly string[];
-    /** Other `pageKeys` entries whose value shows another view of the same step (e.g. its source rows). «최근 본 화면» lists each view as a screen of its own. */
+    /** Other `pageKeys` entries whose value shows another view of the same step (e.g. its source rows). «최근 본 화면» lists each view as a screen of its own. A `setPage` of these keys alone keeps the scroll place. */
     viewKeys?: readonly string[];
     /** Availability of a declared alternative for the candidate page and applied Context. The server also checks every request. */
     isBasisAvailable?: (levelKey: string, basisId: string, context: GlobalContext, can: (permission: Permission | ModuleScopedId) => boolean, page: readonly Pair[]) => boolean;

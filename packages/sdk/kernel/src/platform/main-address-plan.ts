@@ -205,7 +205,7 @@ export function planWrite(entry: MainAddressEntry, request: WriteRequest, admiss
   return {
     kind: 'ready', calls: history.calls, memos: history.memos, onWritten: request.options.onWritten,
     focus: request.options.kind === 'failed-pop' ? undefined : target.focus,
-    scroll: request.how === 'push' && !target.changes, shows: showsAfter(request, history),
+    scroll: request.how === 'push' && !target.changes && !request.options.keepsScroll, shows: showsAfter(request, history),
     // The location adapter may normalize the written URL or state.
     nextEntry: (written, env) => planWritten(entry, request, target, history, browser.url ?? '', written, { ...env, stamping }),
   };
