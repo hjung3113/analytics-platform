@@ -88,7 +88,8 @@ export function hiddenBars(rows: BarRows, filter: HwTimeFilter): FilterExclusion
     }
     return excludedChecks(type.id, { modules: [...modules], motions: [...motions] }, filter.selectionFor(type.id)) ?? [];
   });
-  // Asks what the notice's own button leaves, so no button can leave the bars empty.
+  // Asks what the notice's own button leaves: with those checks the projection must have a measured value. The legend's on/off state is
+  // the person's own choice on the chart: it is not read here and the button keeps it.
   return exclusions.length && drawsBar(chartRows({ ...rows, selection: filter.selectionAfterRestoring(exclusions) })) ? exclusions : [];
 }
 

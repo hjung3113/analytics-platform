@@ -83,6 +83,27 @@ it.each([
   expect(body.queryByText(/표시 조건에서 빠져 있음/)).toBeNull();
 });
 
+it('brings a Motion back to the legend as the person left it: off, and able to be turned on', async () => {
+  const onlyChuck = (request: MenuQuery) => ['Dechuck', 'Pump', 'Vent', 'Transfer'].reduce((respond, motion) => {
+    if (request.endpoint !== 'hwTime.matrix') return respond;
+    const data = respond.data as HwTimeMatrix;
+    return { ...respond, data: { ...data, cells: data.cells.map(cell => ({ ...cell, motions: { ...cell.motions, [motion]: { ...cell.motions[motion], value: null } } })) } };
+  }, answer(request));
+  await renderOverview('&moduleType=PM', onlyChuck, { realChart: 'hw-current' });
+  const body = await panel('current');
+  const legend = (checked: boolean) => body.getByRole('checkbox', { name: /^Chuck\b/, checked });
+  fireEvent.click(legend(true));
+  await waitFor(() => expect(legend(false)).toBeTruthy());
+  fireEvent.click(within(screen.getByRole('tree', { name: '계층' })).getByRole('checkbox', { name: 'Chuck' }));
+  const text = 'Chuck이 표시 조건에서 빠져 있음';
+  expect(await body.findByText(text)).toBeTruthy();
+  recover(body, text);
+  await waitFor(() => expect(legend(false)).toBeTruthy());
+  expect(body.queryByText(text)).toBeNull();
+  fireEvent.click(legend(false));
+  await waitFor(() => expect(legend(true)).toBeTruthy());
+});
+
 it('keeps the bars while a check of the step is still on', async () => {
   await renderOverview('&moduleType=TR&motion=TR/Pick');
   const body = await panel('current');
