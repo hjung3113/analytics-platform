@@ -5,9 +5,9 @@
 import { removePanels } from '../../dock/engine/edit';
 import { allot, rebase, sumWeights } from '../../dock/engine/shares';
 import { panelOrder, type FreeBranch, type FreeGroup, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
+import { layoutPanelOrder } from './layoutPanels';
 import { sameStructure } from './placement';
 import { layoutRows } from './rows';
-import { layoutPanelOrder } from './stage';
 import type { Command, OtherMode, WorkspaceState } from './types';
 
 /** `layout` without `ids`; `null` when nothing is left. */

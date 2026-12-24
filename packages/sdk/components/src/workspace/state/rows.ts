@@ -41,7 +41,7 @@ export function clampRow(px: number, node: FreeNode, ctx: Ctx): number {
   return keepRowPx(Math.min(px, ctx.viewport?.visible ?? Infinity), node, ctx.spec);
 }
 
-function keepRowPx(px: number, node: FreeNode, spec: WorkspaceSpec): number {
+export function keepRowPx(px: number, node: FreeNode, spec: WorkspaceSpec): number {
   return Math.max(rowMinimum(node, spec), Math.min(px, MAX_STORED_ROW_PX));
 }
 

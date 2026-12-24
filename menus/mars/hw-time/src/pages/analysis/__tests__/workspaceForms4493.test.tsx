@@ -100,8 +100,7 @@ it.each([
   ['from a start with a trend tab', '&trend=PM2/Pump', [
     { groups: ['tree', 'current+trend'], shares: ['column 20'] },
     classic, classic,
-    { groups: ['tree', 'previous', 'current', 'default-trend', 'motion-breakdown', 'motion-distribution', 'motion-equipment'],
-      shares: ['row 60', 'row 29', 'column 42', 'column 34', 'column 50', 'column 50'] },
+    { groups: linkedGroups, shares: linkedShares },
     classic, classic,
     { groups: ['tree', 'current+trend'], shares: ['column 20'] },
   ]],
@@ -162,20 +161,17 @@ it('returns to the untouched form on each side of a linked drill', async () => {
 it('keeps a stored edit through linked → classic → linked, and after a reload', async () => {
   await mount(step4);
   await command('motion-equipment', '구간 분포 묶음으로 옮기기');
-  expect(layout()).toEqual({
+  const edited = {
     groups: ['tree+previous', 'motion-breakdown+current', 'motion-distribution+motion-equipment', 'default-trend'],
     shares: ['row 60', 'column 44', 'column 52'],
-  });
+  };
+  expect(layout()).toEqual(edited);
   await drill('Chuck');
   expect(layout()).toEqual({ groups: ['tree+previous', 'current'], shares: ['column 29'] });
   await drill('PM1');
-  const returned = {
-    groups: ['tree+previous', 'current', 'motion-equipment', 'default-trend', 'motion-breakdown', 'motion-distribution'],
-    shares: ['row 60', 'row 29', 'column 44', 'column 52', 'column 50'],
-  };
-  expect(layout()).toEqual(returned);
+  expect(layout()).toEqual(edited);
   await reload(step4);
-  expect(layout()).toEqual(returned);
+  expect(layout()).toEqual(edited);
 });
 
 it('shows the compact layout while an equipment is focused, then the stored layout unchanged', async () => {
