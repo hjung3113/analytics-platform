@@ -27,12 +27,12 @@ const unknownFailure = reply({ outcome: 'error' });
 const slow = { timeout: 8000 };
 vi.setConfig({ testTimeout: 30_000 });
 
-let rows: ConceptMappingRow[], suggestions: ConceptSuggestion[], planning: ApiResponse<never> | null, recovery: ApiResponse<never> | null, holdRecovery: Promise<void> | null, conceptReads: number, restore: () => void;
+let rows: ConceptMappingRow[], suggestions: ConceptSuggestion[], planning: ApiResponse<never> | null, recovery: ApiResponse<never> | null, listReads: number, holdRecovery: Promise<void> | null, conceptReads: number, restore: () => void;
 /** The pair a proposal saves; unset, every write answers a conflict. */
 let savedPair: ConceptMappingRow[] | null, writes: string[];
 beforeEach(() => {
   rows = [row('a'), row('b', { modelId: other, modelName: 'B-10' })];
-  suggestions = []; planning = null; recovery = null; holdRecovery = null; conceptReads = 0; savedPair = null; writes = [];
+  suggestions = []; planning = null; recovery = null; holdRecovery = null; conceptReads = 0; listReads = 0; savedPair = null; writes = [];
   restore = stubCompactTableGeometry();
   HTMLElement.prototype.scrollIntoView = vi.fn();
 });
@@ -44,6 +44,7 @@ async function mount(name: string | RegExp) {
   const mappings = async ({ params }: MenuQuery) => {
     const { pageSize, reviewState, conceptId } = params as { pageSize?: number; reviewState?: string; conceptId?: string };
     if (pageSize === 50 && planning) return planning;
+    if (reviewState === 'proposed' && pageSize !== 50) listReads++;
     // The card's own re-check, and the section's read of the same concept, ask for every review state at once.
     if (pageSize === 200 && !reviewState) { conceptReads++; await holdRecovery; if (recovery) return recovery; }
     if (savedPair && conceptId === 'saved') return reply({ data: { rows: savedPair, total: savedPair.length } });
@@ -109,6 +110,49 @@ describe('a conflict re-check', () => {
     expect((card.getByRole('button', { name: '거절하기' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it('carries nothing copied in the name or description of a withdrawn stored card', async () => {
+    const card = await conflict(lost);
+    const article = screen.getByRole('article');
+    expect(article.getAttribute('aria-label')).toBe('검토');
+    expect(article.hasAttribute('aria-description')).toBe(false);
+    recovery = null;
+    fireEvent.click(await reload(card));
+    await waitFor(() => expect(article.getAttribute('aria-label')).toBe('검토 a'), slow);
+    expect(article.getAttribute('aria-description')).toBe('a');
+  });
+
+  it.each([
+    ['is missing', () => reply({ data: { rows: [rows[1]], total: 1 } })],
+    ['is missing from an empty answer', () => reply({ outcome: 'empty' })],
+    ['is already decided', () => reply({ data: { rows: [row('a', { reviewState: 'confirmed' }), rows[1]!], total: 2 } })],
+  ] as const)('stays withdrawn when its row %s, says so and reads the list again', async (_name, answer) => {
+    const card = await conflict(lost);
+    const before = listReads;
+    recovery = answer();
+    fireEvent.click(await reload(card));
+    expect(await screen.findByText('이 제안은 이미 처리됐거나 사라졌습니다.', {}, slow)).toBeTruthy();
+    expect(card.queryByText('로봇 이동')).toBeNull();
+    await waitFor(() => expect(listReads).toBeGreaterThan(before), slow);
+  });
+
+  it('moves focus from the control that went to the way on, or to the section heading without one', async () => {
+    const card = await mount('검토 a');
+    fireEvent.click(card.getByRole('button', { name: '거절' }));
+    fireEvent.change(card.getByLabelText(/거절 사유/), { target: { value: '조건 다름' } });
+    fireEvent.click(card.getByRole('button', { name: '거절하기' }));
+    const button = await reload(card);
+    await waitFor(() => expect(conceptReads).toBe(2), slow);
+    button.focus();
+    recovery = lost;
+    fireEvent.click(button);
+    await card.findByText('데이터를 불러오지 못했습니다', {}, slow);
+    expect(document.activeElement).toBe(await reload(card));
+    recovery = reply({ outcome: 'forbidden' });
+    fireEvent.click(await reload(card));
+    await card.findByText('이 Scope에 접근 권한이 없습니다', {}, slow);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: '개념 매핑 검토' })), slow);
+  });
+
   it.each([['with Retry', passing, '다시 시도'], ['without recovery', unknownFailure, '최신 불러오기']] as const)('keeps the content on an error that may pass (%s)', async (_name, response, control) => {
     const card = await conflict(response);
     expect(card.getByText('로봇 이동')).toBeTruthy();
@@ -122,8 +166,11 @@ it('withdraws a computed pair when the read before its proposal is lost, and off
   suggestions = [suggestion];
   planning = lost;
   const card = await mount(/검토 ROBOT\/MOVE/);
-  fireEvent.click(card.getByRole('button', { name: '같은 개념으로 확정' }));
+  const confirm = card.getByRole('button', { name: '같은 개념으로 확정' });
+  confirm.focus();
+  fireEvent.click(confirm);
   await card.findByText('데이터를 불러오지 못했습니다', {}, slow);
+  expect(document.activeElement).toBe(await reload(card));
   expect(card.queryByText('로봇 이송')).toBeNull();
   expect(screen.getByRole('article').getAttribute('aria-label')).toBe('검토');
   planning = null;
@@ -175,6 +222,24 @@ describe('the read right after a saved proposal', () => {
     await waitFor(() => expect(writes).toEqual(['logKnowledge.conceptPropose', 'logKnowledge.conceptConfirm', 'logKnowledge.conceptConfirm']), slow);
   });
 
+  it.each([
+    ['one is missing', () => [savedPair![0]!], '검토 대상을 찾을 수 없습니다. 목록을 다시 확인하세요.'],
+    ['one is already decided', () => [savedPair![0]!, { ...savedPair![1]!, reviewState: 'rejected' as const }], '이 제안은 이미 처리됐거나 사라졌습니다.'],
+  ] as const)('stays withdrawn when of the pair %s, says so and reads the list again', async (_name, pair, said) => {
+    const card = await propose(lost);
+    const before = listReads;
+    recovery = reply({ data: { rows: pair(), total: pair().length } });
+    // The saved pair is no suggestion any more.
+    suggestions = [];
+    fireEvent.click(await reload(card));
+    expect(await screen.findByText(said, {}, slow)).toBeTruthy();
+    expect(screen.queryByText('로봇 이송')).toBeNull();
+    await waitFor(() => expect(listReads).toBeGreaterThan(before), slow);
+    await waitFor(() => expect(screen.queryByRole('article')).toBeNull(), slow);
+    expect(screen.queryByText('로봇 이송')).toBeNull();
+    expect(screen.getByText(said)).toBeTruthy();
+  });
+
   it.each([['with Retry', passing], ['without recovery', unknownFailure]] as const)('keeps the pair on an error that may pass (%s)', async (_name, answer) => {
     const card = await propose(answer);
     expect(card.getByText('로봇 이송')).toBeTruthy();
@@ -185,22 +250,28 @@ describe('the read right after a saved proposal', () => {
 
 describe('the list the cards come from', () => {
   type Mappings = QueryState<{ rows: ConceptMappingRow[]; total: number }>;
-  const query = (response: ApiResponse<never> | null) => ({ response, status: response ? 'done' : 'loading', missing: [], completedAt: null, refetch: () => {} }) as unknown as Mappings;
+  const listRefetch = vi.fn(), suggestRefetch = vi.fn(), historyRefetch = vi.fn();
+  beforeEach(() => { listRefetch.mockClear(); suggestRefetch.mockClear(); historyRefetch.mockClear(); });
+  const query = (response: ApiResponse<never> | null, refetch: () => void = () => {}) => ({ response, status: response ? 'done' : 'loading', missing: [], completedAt: null, refetch }) as unknown as Mappings;
   const readable = () => reply({ data: { rows, total: rows.length } });
   /** The section alone, so that each answer of the list is given by hand. `write` is what every write answers. */
-  function section(write = 'forbidden') {
+  function section(write = 'forbidden', past = reply({ outcome: 'empty' })) {
     window.history.replaceState(null, '', `/logDev/log-knowledge-spec/${modelId}?v=1&scopeId=MEM&tab=concept`);
-    const sessionOf = (id: string) => testSession(['platform:view', 'knowledge:spec-publish', 'knowledge:item-publish'], { user: { id } }), empty = query(reply({ outcome: 'empty' }));
+    const sessionOf = (id: string) => testSession(['platform:view', 'knowledge:spec-publish', 'knowledge:item-publish'], { user: { id } }), history = [query(past, historyRefetch), query(reply({ outcome: 'empty' }))];
     let session = sessionOf('person-1');
     const listeners = new Set<() => void>();
     const adapter = testAdapter({
       session: () => session,
       subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
-      menuQuery: async req => req.endpoint === 'logKnowledge.conceptMappings' ? readable() : reply({ outcome: 'empty' }),
+      menuQuery: async req => {
+        if (req.endpoint !== 'logKnowledge.conceptMappings') return reply({ outcome: 'empty' });
+        conceptReads++;
+        return recovery ?? readable();
+      },
       menuAction: async req => { writes.push(req.action); return { outcome: write, data: null, version: null, fieldErrors: [] } as unknown as ActionResponse<never>; },
     });
-    const tree = (response: ApiResponse<never> | null, model: string, suggest: ApiResponse<never> | null) => treeWith({ registry, slot: true, adapter, ui: <ConceptReview modelId={model} current={null} mappings={query(response)}
-      suggestions={query(suggest) as never} reload={() => {}} historyQueries={[empty, empty]} page={0} onPage={() => {}} historyPage={0} onHistoryPage={() => {}} /> });
+    const tree = (response: ApiResponse<never> | null, model: string, suggest: ApiResponse<never> | null) => treeWith({ registry, slot: true, adapter, ui: <ConceptReview modelId={model} current={null} mappings={query(response, listRefetch)}
+      suggestions={query(suggest, suggestRefetch) as never} reload={() => {}} historyQueries={history} page={0} onPage={() => {}} historyPage={0} onHistoryPage={() => {}} /> });
     const suggested = () => reply(suggestions.length ? { data: { rows: suggestions, total: suggestions.length } } : { outcome: 'empty' });
     const view = render(tree(readable(), modelId, suggested()));
     const show = (response: ApiResponse<never> | null, model = modelId) => view.rerender(tree(response, model, suggested()));
@@ -232,6 +303,63 @@ describe('the list the cards come from', () => {
     show(null);
     show(answer);
     expect(await cardOf()).toBe(card);
+  });
+
+  const RELOAD = '최신 불러오기';
+  const FINAL = [['error without recovery', unknownFailure], ['error that will not pass', lost], ['timeout without recovery', reply({ outcome: 'timeout' })]] as const;
+  it.each(FINAL)('reads the list again on «최신 불러오기» after a %s, and the draft can go on', async (_name, answer) => {
+    const show = section();
+    type(await cardOf());
+    show(answer);
+    fireEvent.click(await screen.findByRole('button', { name: RELOAD }));
+    expect(listRefetch).toHaveBeenCalledTimes(1);
+    show(readable());
+    const back = await cardOf();
+    expect(reasonIn(back)?.value).toBe('조건 다름');
+    expect(screen.queryByRole('button', { name: RELOAD })).toBeNull();
+  });
+  it.each(FINAL)('reads the members of a concept again after a %s', async (_name, answer) => {
+    recovery = answer;
+    rows = [rows[0]!];
+    section();
+    const button = await screen.findByRole('button', { name: RELOAD }, slow);
+    expect(screen.queryByRole('article')).toBeNull();
+    recovery = null;
+    const before = conceptReads;
+    fireEvent.click(button);
+    expect(await cardOf()).toBeTruthy();
+    expect(conceptReads).toBe(before + 1);
+    expect(listRefetch).not.toHaveBeenCalled();
+  });
+  it('reads suggestions and history again the same way', async () => {
+    const show = section('forbidden', unknownFailure);
+    await cardOf();
+    fireEvent.click(screen.getByRole('button', { name: RELOAD }));
+    expect(historyRefetch).toHaveBeenCalledTimes(1);
+    show.suggest(unknownFailure);
+    fireEvent.click(screen.getAllByRole('button', { name: RELOAD })[0]!);
+    expect(suggestRefetch).toHaveBeenCalledTimes(1);
+  });
+  it.each([['forbidden', reply({ outcome: 'forbidden' })], ['too_large', reply({ outcome: 'too_large' })], ['error with Retry', passing]] as const)('offers no second way on after %s', async (_name, answer) => {
+    const show = section();
+    await cardOf();
+    show(answer);
+    expect(screen.queryByRole('button', { name: RELOAD })).toBeNull();
+  });
+
+  it.each([['«최신 불러오기»', lost, () => screen.getByRole('button', { name: RELOAD })], ['the section heading', reply({ outcome: 'forbidden' }), () => screen.getByRole('heading', { name: '개념 매핑 검토' })]] as const)('moves focus in a card that leaves with the list to %s', async (_name, answer, target) => {
+    const show = section();
+    within(await cardOf()).getByRole('button', { name: '거절' }).focus();
+    show(answer);
+    expect(document.activeElement).toBe(target());
+  });
+
+  it('moves focus in a suggestion card that leaves with the suggestions to their own «최신 불러오기»', async () => {
+    rows = []; suggestions = [suggestion];
+    const show = section();
+    within(await screen.findByRole('article', { name: /검토 ROBOT/ }, slow)).getByRole('button', { name: '거절' }).focus();
+    show.suggest(lost);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: RELOAD }));
   });
 
   const REASON = /거절 사유/;

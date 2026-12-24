@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The state choice a publisher had open when the Item was refused (#4702): it comes back open once the Item can be read, and only then.
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { testAdapter, testSession } from '@ap/kernel/testing';
@@ -21,22 +21,22 @@ const REFUSED = '이 Scope에 접근 권한이 없습니다', TRIGGER = '검증 
 const slow = { timeout: 8000 };
 vi.setConfig({ testTimeout: 30_000 });
 
-let refused: boolean, verificationState: string, writes: MenuAction[], restore = () => {};
+let refused: boolean, latest: number, verificationState: string, writes: MenuAction[], restore = () => {};
 const listeners = new Set<() => void>();
 const reply = (data: unknown, outcome = 'ok') => ({ outcome, data, assessments: [], trust: null, correlationId: 'test' }) as ApiResponse<never>;
-function detailOf(id: string): ItemDetailData {
+function detailOf(id: string, revisionNo = latest): ItemDetailData {
   const title = '챔버 압력 로그 지연';
   return {
     relations: [], subjects: [], assessments: [], links: [], files: [],
     item: {
       id, itemNo: 1, title, typeCode: 'anomaly', owner: { kind: 'model', modelId: '00000003-0000-4000-8000-000000000008', modelName: 'Alpha 100' },
-      verificationState, processingState: 'open', publicationState: 'published', latestRevisionNo: 1, updatedAt: AT, version: '1', createdBy: 'actor-1', createdAt: AT,
+      verificationState, processingState: 'open', publicationState: 'published', latestRevisionNo: latest, updatedAt: AT, version: '1', createdBy: 'actor-1', createdAt: AT,
     } as ItemDetailData['item'],
     revision: {
-      revisionNo: 1, title, typeCode: 'anomaly', observation: '관찰 내용', expected: null, analysisOpinion: null, improvement: null, evidence: [], changeNote: null,
+      revisionNo, title, typeCode: 'anomaly', observation: '관찰 내용', expected: null, analysisOpinion: null, improvement: null, evidence: [], changeNote: null,
       publishedBy: 'actor-1', publishedAt: AT,
     },
-    revisions: [{ revisionNo: 1, title, publishedBy: 'actor-1', publishedAt: AT, changeNote: null }],
+    revisions: Array.from({ length: latest }, (_, index) => ({ revisionNo: latest - index, title, publishedBy: 'actor-1', publishedAt: AT, changeNote: null })),
   };
 }
 const adapter = testAdapter({
@@ -44,12 +44,12 @@ const adapter = testAdapter({
   subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
   menuQuery: async req => {
     if (req.endpoint !== 'logKnowledge.itemDetail') return reply({ rows: [], total: 0 });
-    return refused ? reply(null, 'forbidden') : reply(detailOf((req.params as { itemId: string }).itemId));
+    return refused ? reply(null, 'forbidden') : reply(detailOf((req.params as { itemId: string }).itemId, (req.params as { revisionNo?: number }).revisionNo));
   },
   // The write is refused as out of date, so the screen reads the Item again.
   menuAction: async req => { writes.push(req); return { outcome: 'conflict', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'test' } as ActionResponse<never>; },
 });
-beforeEach(() => { session = sessionOf('actor-1'); refused = false; verificationState = 'observed'; writes = []; restore = stubCompactTableGeometry(); });
+beforeEach(() => { session = sessionOf('actor-1'); refused = false; latest = 1; verificationState = 'observed'; writes = []; restore = stubCompactTableGeometry(); });
 afterEach(() => { cleanup(); restore(); listeners.clear(); });
 
 const ui = (itemId: string) => treeWith({ registry, adapter, ui: <ItemFormHost><ItemDetail params={{ itemId }} /></ItemFormHost>, slot: true, slotLabel: '상세 패널' });
@@ -221,4 +221,65 @@ it('drops the choice with a change of Item', async () => {
   view.rerender(ui(ITEM_ID));
   await screen.findByText('관찰 내용', {}, slow);
   await expectClosed();
+});
+
+it('closes an open form when the Scope changes while the Item stays readable, on both axes', async () => {
+  await open();
+  pick('검증됨');
+  fireEvent.change(reason(), { target: { value: 'MEM에서 쓴 사유' } });
+  fireEvent.click(screen.getByRole('button', { name: '처리 상태 변경' }));
+  fireEvent.click(within(screen.getByRole('group', { name: '처리 상태 변경' })).getByRole('radio', { name: '조사 중' }));
+  visit('&scopeId=XIA');
+  await waitFor(() => expect(screen.queryByRole('group', { name: TRIGGER })).toBeNull(), slow);
+  expect(screen.queryByRole('group', { name: '처리 상태 변경' })).toBeNull();
+  expect(screen.queryByDisplayValue('MEM에서 쓴 사유')).toBeNull();
+  fireEvent.click(await trigger());
+  pick('검증됨');
+  expect(reason().value).toBe('');
+  expect(writes).toHaveLength(0);
+});
+
+describe('an Item that is first readable again at an older Revision', () => {
+  const back = async () => { visit('&scopeId=MEM&rev=2'); return trigger(); };
+  async function lostThenOlder() {
+    await open();
+    pick('검증됨');
+    fireEvent.change(reason(), { target: { value: '직접 쓴 사유' } });
+    await refuse();
+    latest = 2;
+    await readable('&scopeId=MEM&rev=1');
+    expect(screen.queryByRole('button', { name: TRIGGER })).toBeNull();
+    expect(screen.queryByDisplayValue('직접 쓴 사유')).toBeNull();
+  }
+
+  it('opens the panel with state and rationale at the latest Revision and takes no focus', async () => {
+    await lostThenOlder();
+    const focused = document.activeElement;
+    await back();
+    await expectRestored('직접 쓴 사유');
+    expect(document.activeElement).toBe(focused);
+  });
+
+  it('does not bring back a choice that became the current state meanwhile', async () => {
+    verificationState = 'observed';
+    await open();
+    pick('검증됨');
+    await refuse();
+    latest = 2; verificationState = 'verified';
+    await readable('&scopeId=MEM&rev=1');
+    verificationState = 'observed';
+    await back();
+    await expectClosed();
+  });
+
+  it('does not bring back a restored choice discarded in the leave question', async () => {
+    await lostThenOlder();
+    await back();
+    await expectRestored('직접 쓴 사유');
+    fireEvent.click(screen.getByRole('button', { name: /^r1/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '버리기' }, slow));
+    await waitFor(() => expect(screen.queryByRole('button', { name: TRIGGER })).toBeNull(), slow);
+    await back();
+    await expectClosed();
+  });
 });

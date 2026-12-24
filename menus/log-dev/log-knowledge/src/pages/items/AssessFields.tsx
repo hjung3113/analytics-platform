@@ -81,6 +81,10 @@ export function AssessControl({ axis, item, disabledReason, reloading, onConflic
     lastShown.current = shown;
     if (left || reached) setChoices?.(({ [axis]: _left, ...rest }) => rest);
   }, [shown, reached, axis, setChoices]);
+  // The control takes a kept choice at its mount only. One that mounted while no write may start (an older Revision) mounts once more when
+  // writes open. Later closures keep the same control, since leaving its panel has dropped the choice.
+  const [waiting, setWaiting] = useState(kept !== undefined && disabledReason !== undefined);
+  if (waiting && disabledReason === undefined) setWaiting(false);
   const fieldsOf = (state: string) => function renderFields(api: StatusChangeFields) {
     return <AssessFields api={api} refusal={refusal} state={state} onText={keepText} onShown={setShown} />;
   };
@@ -123,7 +127,7 @@ export function AssessControl({ axis, item, disabledReason, reloading, onConflic
     }
   }
 
-  return <StatusChangeControl current={{ label: `${tx(itemBadgeMessages.axis[axis])} · ${stateLabel(axis, current, lang)}`, tone: TONE[axis][current] ?? 'neutral' }}
+  return <StatusChangeControl key={waiting ? 'waiting' : 'open'} current={{ label: `${tx(itemBadgeMessages.axis[axis])} · ${stateLabel(axis, current, lang)}`, tone: TONE[axis][current] ?? 'neutral' }}
     triggerLabel={tx(TRIGGER[axis])} targets={targets} onSubmit={submit} disabled={disabledReason !== undefined} disabledReason={disabledReason}
     messages={{ conflict: tx(UNWRITTEN_TEXT[unwritten]) }} defaultOpen={autoOpen} defaultSelection={kept && { targetId: kept.state, values: { [RATIONALE]: kept.rationale } }} confirmDiscard />;
 }

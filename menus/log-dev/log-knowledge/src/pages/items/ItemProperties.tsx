@@ -1,5 +1,5 @@
 import { itemBadgeMessages, itemMessages } from '../../messages';
-import { useI18n } from '@ap/kernel';
+import { useI18n, useQueryContext } from '@ap/kernel';
 import { FieldList, FieldRow } from '@ap/ui';
 import type { AssessmentDimension, ItemDetail } from '../../endpoints';
 import { AssessControl, type AssessChoices } from './AssessFields';
@@ -23,12 +23,14 @@ export type PropertiesWrite = {
  */
 export function ItemProperties({ detail, write, choices }: { detail: ItemDetail; write: PropertiesWrite | null; choices?: AssessChoices }) {
   const { tx } = useI18n();
+  const { scopeId } = useQueryContext();
   const { item, revision } = detail;
   // An assessment judges the Item as its latest Revision states it: an older Revision is reading only.
   const assessReason = write?.waitingReason ?? (revision.revisionNo === item.latestRevisionNo ? undefined : tx(itemMessages.assessLatestOnly));
   const current: Record<AssessmentDimension, string> = { verification: item.verificationState, processing: item.processingState };
+  // A state change belongs to this Item, person and Scope. The page keys the first two; a Scope move starts the control anew.
   const state = (axis: AssessmentDimension) => write
-    ? <AssessControl axis={axis} item={item} disabledReason={assessReason} reloading={write.reloading} onConflict={write.onConflict} choices={choices} autoOpen={axis === 'verification' && write.openVerification} />
+    ? <AssessControl key={scopeId ?? undefined} axis={axis} item={item} disabledReason={assessReason} reloading={write.reloading} onConflict={write.onConflict} choices={choices} autoOpen={axis === 'verification' && write.openVerification} />
     : <StateBadge axis={axis} value={current[axis]} />;
   return <FieldList>
     <FieldRow layout="property" label={tx(itemMessages.owner)}><OwnerChip owner={item.owner} /></FieldRow>
