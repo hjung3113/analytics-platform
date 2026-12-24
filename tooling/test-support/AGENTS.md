@@ -1,6 +1,11 @@
 # tooling/test-support/ — shared files a package's tests and configs read
 
-`vitest-projects.mjs` splits a jsdom-default package's Vitest suite; `node-project-setup.mjs` runs first in the split `node` project and `vm-project-setup.mjs` first in a `vmForks` jsdom project. Shared rules are in [`tooling/AGENTS.md`](../AGENTS.md).
+`vitest-projects.mjs` splits a jsdom-default package's Vitest suite; `node-project-setup.mjs` runs first in the split `node` project and `vm-project-setup.mjs` first in a `vmForks` jsdom project. `late-timers-setup.mjs` runs in every package with jsdom tests. Shared rules are in [`tooling/AGENTS.md`](../AGENTS.md).
+
+## late-timers-setup.mjs (#4716)
+
+- A package with jsdom tests puts it first in `setupFiles` and in its Turbo `test` inputs; `splitNodeAndJsdomProjects` adds it itself. A file then ends only after the 0 ms timers its cleanup left (Radix FocusScope sets one). Never hide such an error with `dangerouslyIgnoreUnhandledErrors`.
+- Self-test, in the `ci.yml` static step: `node --test tooling/test-support/late-timers-setup.test.mjs`. It fails on a package that leaves the file out.
 
 ## vitest-projects.mjs & node-project-setup.mjs (#4451)
 
@@ -11,7 +16,7 @@
 - Presence checks (`'X' in globalThis`) do not read the getter and cannot be trapped; any test gating on a browser global's presence belongs in jsdom (`.test.ts`), not `.node.test.ts`.
 - `nodeIsolate: false` shares a worker across `node` files; the trap is re-installed per file and unhandled rejections remain attributed to the offending file. Enable `nodeIsolate: false` / `isolate: false` only after three shuffled one-worker runs pass (`VITEST_MAX_WORKERS=1 VITEST_MAX_FORKS=1 VITEST_MAX_THREADS=1` with `--maxWorkers=1 --sequence.shuffle --sequence.seed=...`, because `~/.zshenv` `VITEST_MAX_*` caps can override `--maxWorkers=1`). `nodeSetupFiles` run after the trap.
 - `tooling/eslint/src/relative-escape.js` allows `vitest.config.*` files to import `vitest-projects.mjs`. Any package using it must hash `tooling/test-support/vitest-projects.mjs`, `node-project-setup.mjs`, and `browser-globals.mjs` in its Turbo `test` inputs and `vitest-projects.d.mts` in `typecheck` (root `tasks.*` and the package overrides in `turbo.json`); `check-turbo-cross-reads.mjs` fails otherwise.
-- Trap self-test, in the `ci.yml` static step: `node --test tooling/test-support/node-project-setup.test.mjs` (recomputes `BROWSER_GLOBALS` and `NAVIGATOR_MEMBERS` against committed Node exclusions, runs direct-process fixtures asserting both throws and unhandled rejections, and runs real Vitest suites through `splitNodeAndJsdomProjects` reading pass/fail/skip state from the JSON reporter — covering caught storage reads, caught reads with a test `unhandledRejection` listener, caught module-load reads including `it.skipIf`-skipped files with a clean shared-worker sibling, fake timers, `DOMParser` and `navigator.onLine` checks, jsdom directives, shared-worker isolation, and library-frame pass-through).
+- Trap self-test, in the `ci.yml` static step: `node --test tooling/test-support/node-project-setup.test.mjs`; its header lists the cases.
 
 ## `jsdomVm`: the jsdom project in reused processes (#4451)
 

@@ -19,6 +19,7 @@ import { UNRESTORED_MEMBERS, UNRESTORED_NODE_GLOBALS } from './vm-missing-global
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(testDir, '..', '..');
+const LATE_TIMERS_SETUP = path.join(testDir, 'late-timers-setup.mjs');
 const splitterUrl = pathToFileURL(path.join(testDir, 'vitest-projects.mjs')).href;
 // The two jsdom versions in the workspace.
 const JSDOM_PACKAGES = ['packages/sdk/components', 'packages/feature/screens'];
@@ -105,11 +106,11 @@ test('every test file lands in exactly one project, chosen by its name', () => {
   assert.deepEqual(list({}), lines((file) => (projectOf[file] === 'node' ? 'node' : 'jsdom')));
 });
 
-test('without the switch the jsdom project gets no pool, setup file or alias', () => {
+test('without the switch the jsdom project gets no pool, VM setup file or alias', () => {
   const [, jsdom, ...rest] = splitNodeAndJsdomProjects({ jsdom: { setupFiles: ['./setup.ts'] } });
   assert.deepEqual(rest, []);
   assert.deepEqual(Object.keys(jsdom), ['extends', 'plugins', 'test']);
-  assert.deepEqual(jsdom.test.setupFiles, ['./setup.ts']);
+  assert.deepEqual(jsdom.test.setupFiles, [LATE_TIMERS_SETUP, './setup.ts']);
   assert.equal('pool' in jsdom.test, false);
 });
 
