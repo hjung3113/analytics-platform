@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { capturePageFocusReturn, drillScopeOf, focusPageFallback, paneRootById, paneRootOf } from '../pageFocus';
+import { capturePageFocusReturn, drillDestinationOf, drillScopeOf, focusPageFallback, paneRootById, paneRootOf } from '../pageFocus';
 
 afterEach(() => { document.body.replaceChildren(); });
 
@@ -40,26 +40,34 @@ it('keeps the steps of a path bar without a page to its board pane', () => {
   expect(drillScopeOf(document.querySelector('button'))?.id).toBe('pane');
 });
 
+it.each([
+  ['the title PlatformPage marks, before an h1', '<h1>lead</h1><h2 data-platform-page-title id="title">page</h2>'],
+  ['the h1 of a page its host draws', '<h1 id="title">page</h1>'],
+])('lands a drill without steps on %s', (_case, head) => {
+  document.body.innerHTML = `<h1>outside</h1><div data-platform-page>${head}</div>`;
+  expect(drillDestinationOf(document)?.id).toBe('title');
+  expect(drillDestinationOf(document.querySelector('[data-platform-page]')!)?.id).toBe('title');
+});
+
 describe('a button beside the content of a side page', () => {
   const beside = () => {
-    document.body.innerHTML = `<main id="platform-main" tabindex="-1"></main><section data-side-screen tabindex="-1">
-      <div data-platform-page><div><button>act</button></div><div data-platform-page-content tabindex="-1" id="content"></div></div></section>`;
+    document.body.innerHTML = `<main id="platform-main" tabindex="-1"></main><section data-side-screen tabindex="-1" id="card">
+      <div data-platform-page><div><button>act</button></div><div data-platform-page-content tabindex="-1"></div></div></section>`;
     const button = document.querySelector('button')!;
     button.focus();
     return button;
   };
 
-  it('keeps the focus on Reset while it stays', () => {
-    const reset = beside();
-    focusPageFallback(reset);
-    expect(document.activeElement).toBe(reset);
+  it('gives the focus to the card before Reset acts, as main takes it on the main screen', () => {
+    focusPageFallback(beside());
+    expect(document.activeElement?.id).toBe('card');
   });
 
-  it('gives the focus to the page content once a picker is gone', () => {
+  it('gives the focus to the card once a picker is gone', () => {
     const picker = beside();
     const restore = capturePageFocusReturn(picker);
     picker.remove();
     restore();
-    expect(document.activeElement?.id).toBe('content');
+    expect(document.activeElement?.id).toBe('card');
   });
 });

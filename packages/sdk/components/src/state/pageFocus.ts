@@ -1,4 +1,4 @@
-import type { PageNavigation } from '@ap/kernel/host';
+import type { PageNavigation, useScreenPlace } from '@ap/kernel/host';
 
 export const PANE_ROOT_SELECTOR = '[data-pane-id]';
 
@@ -11,9 +11,14 @@ export function drillScopeOf(source: HTMLElement | null): HTMLElement | null {
   return paneRootOf(source) ?? source?.closest<HTMLElement>('[data-platform-page]') ?? source?.closest<HTMLElement>('[data-side-screen]') ?? null;
 }
 
-/** Where a drill lands: the current step, else the title `PlatformPage` draws, an `h1` on the main screen and an `h2` on the side one. */
+/** The title of a page: the one `PlatformPage` marks, an `h1` on the main screen and an `h2` on the side one, else the `h1` of a page its host draws. */
+export function pageTitleOf(scope: ParentNode): HTMLElement | null {
+  return scope.querySelector<HTMLElement>('[data-platform-page-title]') ?? scope.querySelector<HTMLElement>('[data-platform-page] h1');
+}
+
+/** Where a drill lands: the current step, else the page title. */
 export function drillDestinationOf(scope: ParentNode): HTMLElement | null {
-  return scope.querySelector<HTMLElement>('[aria-current="step"]') ?? scope.querySelector<HTMLElement>('[data-platform-page-title]');
+  return scope.querySelector<HTMLElement>('[aria-current="step"]') ?? pageTitleOf(scope);
 }
 
 export function paneRootById(id: string): HTMLElement | null {
@@ -23,11 +28,17 @@ export function paneRootById(id: string): HTMLElement | null {
 export function detailFocusFallback(
   opener: HTMLElement | null,
   paneId: string | null,
+  place: ReturnType<typeof useScreenPlace>,
   available: (element: HTMLElement | null) => element is HTMLElement,
 ): HTMLElement | null {
   if (available(opener)) return opener;
   const main = document.getElementById('platform-main');
-  if (paneId === null) return available(main) ? main : null;
+  if (place === 'side') {
+    // The shell draws one side screen at a time.
+    const card = document.querySelector<HTMLElement>('[data-side-screen][tabindex]');
+    if (available(card)) return card;
+  }
+  if (paneId === null || place === 'side') return available(main) ? main : null;
 
   const paneRoot = paneRootById(paneId);
   if (available(paneRoot)) return paneRoot;
@@ -36,10 +47,13 @@ export function detailFocusFallback(
     ?? (available(main) ? main : null);
 }
 
-// A disappearing action returns focus to its pane root (a board pane, ADR-0049), else main, or page content outside a shell (06 §26).
+/** The place a screen is drawn in: `main`, or the card of the side screen beside it. It outlives every page shown there. */
+export const SCREEN_PLACE_SELECTOR = 'main[tabindex], [data-side-screen][tabindex]';
+
+// A disappearing action returns focus to its pane root (a board pane, ADR-0049), else the place of its screen, or page content outside a shell (06 §26).
 export function pageFallbackTarget(source: HTMLElement | null): HTMLElement | null {
   return source?.closest<HTMLElement>(`${PANE_ROOT_SELECTOR}[tabindex]`)
-    ?? source?.closest<HTMLElement>('main[tabindex]')
+    ?? source?.closest<HTMLElement>(SCREEN_PLACE_SELECTOR)
     ?? source?.closest<HTMLElement>('[data-platform-page-content]')
     ?? source?.querySelector<HTMLElement>('[data-platform-page-content]')
     ?? null;

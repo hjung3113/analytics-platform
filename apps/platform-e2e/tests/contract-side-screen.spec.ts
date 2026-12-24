@@ -37,3 +37,23 @@ test('차트에서 고른 구간으로 연 옆 화면은 반을 쓰고, 주소�
   await expect(clearRange(page)).toBeVisible();
   expect(page.url()).toBe(address);
 });
+
+test('옆 화면의 «조건 초기화»가 페이지와 함께 사라져도 포커스는 옆 화면에 남는다', async ({ page }) => {
+  await page.goto(SOURCE);
+  await page.getByRole('button', { name: '옆에 열기', exact: true }).first().click();
+  await page.getByRole('menuitem', { name: /사이클타임 상세/ }).click();
+  await expect(side(page)).toBeFocused();
+  // The side screen lives in the history entry, so a broken address of it comes only from there.
+  await page.evaluate(() => {
+    const state = window.history.state as { apTab: { side: { query: string }[] } };
+    for (const screen of state.apTab.side) screen.query = screen.query.replace(/from=[^&]*/, 'from=broken');
+    window.history.replaceState(state, '');
+  });
+  await page.reload();
+  const rejected = side(page).getByRole('alert');
+  await rejected.getByRole('button', { name: '조건 초기화', exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await expect(side(page).getByRole('heading', { name: '사이클타임 상세', exact: true })).toBeVisible();
+  await expect(rejected).toHaveCount(0);
+  await expect(side(page)).toBeFocused();
+});
