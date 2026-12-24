@@ -26,7 +26,8 @@ export function useTabKey(): string {
  * tab's, which closes the shown one; older entries of the closed tab stay and still show it. `open` opens `href` in a tab of a new id,
  * where the person arrives as by a link. Each asks about unsaved input in both screens first. False when nothing was written; `onWritten`
  * runs once it is, also after the question. Neither takes the id of the shown tab: that writes nothing and asks nothing, since `setSide`
- * changes what is beside it and `navigate` its address.
+ * changes what is beside it and `navigate` its address. Only at an address without a menu, such as the board, `activate` takes it too and
+ * brings its screens back.
  * `setSeveral` says whether the person has several tabs, and `several` gives it back, also after a reload. While they have, a document
  * opened at an address the shown tab did not show, such as a pasted link, starts a tab of its own.
  * `side` is the screen beside the first one, read from the history entry: admit it before drawing it in `SideScreenProvider`.

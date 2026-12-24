@@ -120,6 +120,16 @@ describe('the live tabs of a window (#4523)', () => {
     expect(reload().result.current.tabs).toEqual(many);
   });
 
+  it('leaves no older list behind when a write fails', () => {
+    const first = renderHook(() => useLiveTabs(OWNER));
+    act(() => { first.result.current.update(() => list); });
+    expect(sessionStorage.getItem(liveTabsKey(OWNER))).not.toBeNull();
+    const write = vi.spyOn(sessionStorage, 'setItem').mockImplementation(() => { throw new Error('full'); });
+    act(() => { first.result.current.update(doc => doc && { ...doc, closed: [] }); });
+    write.mockRestore();
+    expect(sessionStorage.getItem(liveTabsKey(OWNER))).toBeNull();
+  });
+
   it('lives as long as the document where sessionStorage cannot be written, and is kept when it is cleared', () => {
     const write = vi.spyOn(sessionStorage, 'setItem').mockImplementation(() => { throw new Error('unavailable'); });
     const first = renderHook(() => useLiveTabs(OWNER));

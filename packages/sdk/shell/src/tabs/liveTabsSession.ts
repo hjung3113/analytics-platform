@@ -44,7 +44,11 @@ const sessions = createDocumentSessions<LiveTabs | null>({
   },
   save(storage, owner, tabs) {
     if (!tabs) return 'saved';
-    try { storage.setItem(liveTabsKey(owner), JSON.stringify({ v: VERSION, ...tabs })); return 'saved'; } catch { return 'failed'; }
+    try { storage.setItem(liveTabsKey(owner), JSON.stringify({ v: VERSION, ...tabs })); return 'saved'; } catch {
+      // An older list would bring back tabs that were closed since. Without one the next document goes on with the shown tab.
+      try { sessionStorage.removeItem(liveTabsKey(owner)); } catch { /* storage is blocked: nothing is read from it either */ }
+      return 'failed';
+    }
   },
 });
 

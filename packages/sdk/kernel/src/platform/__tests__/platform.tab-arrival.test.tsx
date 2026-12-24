@@ -146,6 +146,19 @@ describe.each([['full addresses', {}], ['short addresses', { addressMode: 'state
     expect([shows().tab, arrived]).toEqual(['b', null]);
   });
 
+  it('brings both screens of the shown tab back from an address without a menu in one step, where nothing arrives', async () => {
+    link('/mars/other');
+    act(() => { platform.navigate('/board'); });
+    const { length } = window.history, scrollTo = vi.fn(), beside = { menuId: 'other', params: {}, query: '' };
+    document.body.appendChild(Object.assign(document.createElement('div'), { id: 'platform-main', scrollTo }));
+    act(() => { expect(tabs.activate('a', '/mars/editor?v=1&q=x', [beside])).toBe(true); });
+    expect([shows(), tabs.side, window.history.length]).toEqual([{ path: '/mars/editor', q: 'x', tab: 'a' }, beside, length + 1]);
+    expect([scrollTo.mock.calls.length, platform.pageNavigation.consume('/mars/editor')]).toEqual([0, null]);
+    act(() => { expect(tabs.activate('a', '/mars/other')).toBe(false); });
+    await back();
+    expect([window.location.pathname, tabs.tab]).toEqual(['/board', 'a']);
+  });
+
   it.each([
     ['opening', (onWritten: () => void) => tabs.open('b', '/mars/editor?v=1&q=x', { onWritten })],
     ['closing', (onWritten: () => void) => tabs.activate('b', '/mars/editor?v=1&q=x', [], { replace: true, onWritten })],

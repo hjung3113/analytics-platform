@@ -171,7 +171,7 @@ export function tabHistoryModel({ start, person, homes, tabs, hides, old }: {
       if (select && picked(first) !== picked(from.first)) first.undo = { epoch, before: from.first };
       if (undo) first.undo = undo.undo;
       const recorded = from.first.menu === 'detail' ? from.first.origin === origins : how === 'push' && !entry().unread && linkedFrom !== undefined && visible(linkedFrom) === visible(from.first);
-      if (first.menu === 'detail' && (to.tab === from.tab || arrives) && recorded) first.origin = origins;
+      if (first.menu === 'detail' && (request.tab === undefined || arrives) && recorded) first.origin = origins;
       if (how === 'replace') {
         if (preserve && canUndo(from.first)) { first.undo = from.first.undo; forgetForward(); }
         else epoch++;
