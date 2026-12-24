@@ -701,8 +701,8 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
   /** The temporary table that shows its own rows after its runs, with no raw table open. */
   const [ownRowsOpen, setOwnRowsOpen] = useState(false);
   if (runsInAddress && ownRowsOpen) setOwnRowsOpen(false);
-  /** Each time the person asks for the runs. The table then takes the focus, also after a move to another step. */
-  const [runsRequest, setRunsRequest] = useState(0);
+  /** The step whose runs the person asked for: a new object each time, so asking again counts. The page that follows takes it. */
+  const [runsRequest, setRunsRequest] = useState<{ step: string } | null>(null);
   const [rangeDrop, setRangeDrop] = useState<{ departure: MenuPlatform['page']; arrival?: MenuPlatform['page'] } | null>(null);
   const [owner, setOwner] = useState(workspaceOwner);
   if (owner !== workspaceOwner) {
@@ -755,7 +755,8 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
   if (rangeDrop && page !== rangeDrop.departure && !rangeDrop.arrival) setRangeDrop({ ...rangeDrop, arrival: page });
   else if (rangeDrop?.arrival && page !== rangeDrop.arrival) setRangeDrop(null);
   const reportRangeDrop = useStableCallback(() => setRangeDrop({ departure: page }));
-  const { from, to } = useQueryContext();
+  const context = useQueryContext();
+  const { from, to } = context;
   const comparisons = new Map<string, EquipmentComparisonTab>();
   for (const target of from && to ? props.comparisonTargets : []) {
     const { equipmentId, params } = target;
@@ -822,18 +823,12 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
     const page = patch && runsInAddress && next.module ? { ...patch, [TABLE_VIEW_KEY]: TABLE_VIEW_RUNS } : patch;
     return { page, onWritten: dropped ? reportRangeDrop : undefined };
   }, [filter.types, typeId, motionId, moduleId, target, brushValue, runsInAddress, reportRangeDrop]);
-  /** The table goes back to its own rows without a history step: the panel that showed the runs was deleted, or a saved view was opened. */
+  /** The table goes back to its own rows without a history step: the panel that showed the runs was deleted. */
   const endRuns = () => {
     setOwnRowsOpen(false);
     if (runsInAddress) setPage({ [TABLE_VIEW_KEY]: null }, { replace: true });
   };
-  // A view with the same conditions and step keeps the address keys it does not store, so the runs are taken out once its own address is written.
-  const [viewsOpened, setViewsOpened] = useState(0);
-  useSavedViewOpened(() => setViewsOpened(count => count + 1));
-  useEffect(() => {
-    if (viewsOpened) endRuns();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per opened view
-  }, [viewsOpened]);
+  useSavedViewOpened(() => setOwnRowsOpen(false));
   const closed = useStableCallback<Parameters<Mounted['closed']>, void>((panel, cleared) => {
     if (panel.slot === primaryTable) endRuns();
     if (panel.panel !== 'trend' || panel.item === null || trendPanels.length > 1 || !cleared.length) return;
@@ -884,18 +879,24 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
   const temporaryTable = !primaryTable && (runsInAddress ? hasTarget : ownRowsOpen);
   const runTableSlot = primaryTable ?? 'run-source';
   const showingRuns = runsInAddress && motionLink !== undefined;
-  // The address that brings the runs brings their table to the front. Only the person's own request moves the focus and the layout.
+  const currentId = [typeId, motionId, moduleId].filter(Boolean).join('/') || null;
+  /** One screen of runs, as «최근 본 화면» tells screens apart: conditions, step values and basis. A trend target or a selection is not another one. */
+  const runsScreen = runsInAddress ? JSON.stringify([context, currentId, pageParam(MOTION_BASIS_KEY)]) : null;
+  const shownRuns = useRef<string | null>(null);
   const handledRequest = useRef(runsRequest);
+  // Every arrival and every request shows the table, wherever the person left it. Only a request for the step on screen moves the focus.
   useEffect(() => {
-    if (!showingRuns) return;
-    const asked = handledRequest.current !== runsRequest;
+    const asked = runsRequest !== handledRequest.current && runsRequest?.step === currentId;
+    // The first page after a request takes it, whatever it shows, so it cannot take the focus on a later arrival.
     handledRequest.current = runsRequest;
-    panels.show(runTableSlot, asked ? { focus: true, restoreHidden: true, exitMaximize: true } : undefined);
+    if (runsScreen === null) shownRuns.current = null;
+    if (!showingRuns || (!asked && shownRuns.current === runsScreen)) return;
+    shownRuns.current = runsScreen;
+    panels.show(runTableSlot, { restoreHidden: true, exitMaximize: true, ...(asked && { focus: true }) });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per arrival and request: a table opened later must not take the front again.
-  }, [showingRuns, runsRequest, workspaceOwner, step, target]);
+  }, [showingRuns, runsScreen, runsRequest]);
   const stackRawTable = ((step === 4 || linked) && tables.length > 0) || temporaryTable;
   const linkedTableStack = linked && stackRawTable;
-  const currentId = [typeId, motionId, moduleId].filter(Boolean).join('/') || null;
   const sourceQuery = typeId && step === 4 ? queries[typeId] : undefined;
   const sourceResponse = sourceQuery?.showingPrevious ? null : sourceQuery?.response;
   const source = typeId && sourceResponse && isAnswered(sourceResponse.outcome)
@@ -982,11 +983,17 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
   };
   const selectionNote = (reason: NoticeReason) => <SelectionNotice
     reason={reason} link={motionLink} equipment={!!equipment} requestedRange={!!brushRange} />;
-  const requestRuns = () => setRunsRequest(count => count + 1);
-  const openRuns = () => {
-    if (runsInAddress) requestRuns();
-    else setPage({ [TABLE_VIEW_KEY]: TABLE_VIEW_RUNS }, { onWritten: requestRuns });
+  /** Goes to a page and then runs `arrived`, also when the address already holds every value: that writes no history step. */
+  const goTo = (patch: Record<string, string | string[] | null>, arrived: () => void) => {
+    const held = Object.entries(patch).every(([key, value]) => {
+      const now = pageParams(key);
+      const next = value === null ? [] : [value].flat();
+      return now.length === next.length && next.every((item, index) => item === now[index]);
+    });
+    if (held) arrived();
+    else setPage(patch, { onWritten: arrived });
   };
+  const openRuns = () => goTo({ [TABLE_VIEW_KEY]: TABLE_VIEW_RUNS }, () => setRunsRequest({ step: currentId ?? '' }));
   const openOwnRows = () => setPage({ [TABLE_VIEW_KEY]: null }, { onWritten: () => {
     // A table shows its own rows without a choice.
     setOwnRowsOpen(tables.length === 0);
@@ -996,13 +1003,13 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
     const { moduleType, drillMotion, drillModule } = params;
     const sameTarget = resolved?.type.id === moduleType && resolved.motionId === drillMotion && resolved.moduleId === drillModule;
     const dropsRange = !!brushValue && !sameTarget;
-    setPage({ ...params, [MOTION_BASIS_KEY]: moduleType === typeId && drillMotion === motionId ? pageParam(MOTION_BASIS_KEY) : null,
+    goTo({ ...params, [MOTION_BASIS_KEY]: moduleType === typeId && drillMotion === motionId ? pageParam(MOTION_BASIS_KEY) : null,
       row: equipmentId, focus: null, trend: null, [TREND_RANGE_OUTPUT.key]: sameTarget ? brushValue : null,
       [MOTION_EQUIPMENT_KEY]: [equipmentId], [TABLE_VIEW_KEY]: view === 'runs' ? TABLE_VIEW_RUNS : null,
-    }, { onWritten: () => {
+    }, () => {
       if (dropsRange) reportRangeDrop();
-      if (view === 'runs') requestRuns();
-    } });
+      if (view === 'runs') setRunsRequest({ step: [moduleType, drillMotion, drillModule].join('/') });
+    });
   };
   const barInputs = { queries, typeId, motionId, moduleId, filter, values: props.values, onOpenTrend, onDrill, drillOptions, onCompareEquipment: compareEquipment, onOpenPoint: openPoint };
   const runSource = () => motionLink && <RunSourceTable link={motionLink} query={motionQuery} params={selectedParams} onBack={openOwnRows} />;

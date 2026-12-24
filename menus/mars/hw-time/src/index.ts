@@ -36,7 +36,7 @@ export const manifests: MenuEntry[] = [
     requiresScope: true, context: contextCapabilities(HW_TIME_CONTEXT), pageType: 'analysis',
     query: { mode: 'apply', autoApplyDefault: true, applyPeriodOnLegacyEntry: true, required: { anyContext: HW_TIME_TARGET_KEYS } },
     savedViewSupport: SAVED_VIEW_SUPPORT,
-    savedViewResetKeys: [...CHART_MARK_PAGE_KEYS, TABLE_VIEW_KEY],
+    savedViewResetKeys: CHART_MARK_PAGE_KEYS,
     features: { ...NO_FEATURES, board: true, export: true },
     pageKeys: [...PAGE_KEYS, 'returnTo', MOTION_EQUIPMENT_KEY, TREND_RANGE_OUTPUT.key, ...CHART_MARK_PAGE_KEYS, TABLE_VIEW_KEY],
     repeatedPageKeys: [...HW_TIME_FILTER_REPEATED_KEYS, 'pins', MOTION_EQUIPMENT_KEY, ...CHART_MARK_PAGE_KEYS, COMPARE_SOURCE_KEY],

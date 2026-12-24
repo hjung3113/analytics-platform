@@ -80,7 +80,9 @@ it.each([
   ['distribution link', { distributionLink: 'detached' }, '구간 분포 연결 해제됨'],
   ['trend range', { drillMotion: 'Chuck', drillModule: 'PM1', trendRange: '09-19/09-19' }, '추세 구간: 09-19 '],
   ['open equipment details', { focus: 'PHOTO0103' }, '설비 상세: PHOTO0103'],
-  ['comparison', { compareSource: ['PHOTO0103/PM/PM1/Chuck', 'PHOTO0105/PM/PM1/Chuck'] }, '설비 비교: 2'],
+  ['comparisons, named as on their tabs', { compareSource: ['PHOTO0103/PM/PM1/Chuck', 'PHOTO0105/PM/PM1/Chuck'] }, '설비 비교: PHOTO0103 · PM1 · Chuck, PHOTO0105 · PM1 · Chuck'],
+  ['three comparisons, counted', { compareSource: ['PHOTO0103/PM/PM1/Chuck', 'PHOTO0105/PM/PM1/Chuck', 'PHOTO0106/PM/PM1/Chuck'] }, '설비 비교: 3개'],
+  ['comparisons that open: one value given twice and one that cannot be read', { compareSource: ['PHOTO0103/PM/PM1/Chuck', 'PHOTO0103/PM/PM1/Chuck', 'broken'] }, '설비 비교: PHOTO0103 · PM1 · Chuck'],
 ] as const)('says in the row what comes back with it: %s', async (_name, patch, text) => {
   await open('&moduleType=PM');
   await put(patch as Parameters<typeof write>[0], { replace: true });

@@ -15,6 +15,10 @@ export function comparisonSubjectId({ equipmentId, params }: EquipmentComparison
   return [equipmentId, params.moduleType, params.drillModule, params.drillMotion].join('/');
 }
 
+/** The name of a comparison, on its tab and in a row of «최근 본 화면». */
+export const comparisonLabel = ({ equipmentId, params }: EquipmentComparisonTarget) =>
+  `${equipmentId} · ${params.drillModule} · ${params.drillMotion}`;
+
 export function readComparisonTarget(raw: string): EquipmentComparisonTarget | undefined {
   const parts = raw.split('/');
   const [equipmentId, moduleType, drillModule, drillMotion] = parts;

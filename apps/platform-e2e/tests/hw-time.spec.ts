@@ -694,7 +694,25 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     const runs = page.getByRole('region', { name: '회차 원본', exact: true });
     await expect(runs).toBeVisible();
     await expect.poll(() => query(page).get('tableView')).toBe('runs');
-    await expect.poll(() => page.evaluate(() => document.activeElement?.closest('[data-panel-id], [role="tabpanel"], [role="tab"]') !== null)).toBe(true);
+    const runsTab = workspace(page).locator('[role="tab"][data-tab-panel-id="run-source"]');
+    const focusOnRuns = () => page.evaluate(() => !!document.activeElement?.closest('[role="tab"][data-tab-panel-id="run-source"], [data-dock-panel="run-source"]'));
+    await expect(panel(page, 'run-source')).toBeVisible();
+    await expect.poll(focusOnRuns).toBe(true);
+    // The person's own sizes stay when the hidden table comes back.
+    const separator = workspace(page).locator('[data-dock-row-separator]').first();
+    const size = await separator.getAttribute('aria-valuenow');
+    await separator.focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(separator).not.toHaveAttribute('aria-valuenow', size!);
+    const place = async () => {
+      const [neighbour, root] = await Promise.all([panel(page, 'current').boundingBox(), workspace(page).boundingBox()]);
+      return [neighbour!.x - root!.x, neighbour!.y - root!.y, neighbour!.width, neighbour!.height].map(Math.round);
+    };
+    const kept = await place();
+    await runsTab.focus();
+    await page.keyboard.press('Shift+F10');
+    await page.getByRole('menuitem', { name: '숨기기', exact: true }).click();
+    await expect(runs).toBeHidden();
 
     await page.getByRole('button', { name: '최근 본 화면' }).click();
     const row = page.getByRole('menuitem', { name: /^PM 본 화면/ });
@@ -703,7 +721,10 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     await expect(runs).toBeHidden();
     expect(query(page).get('drillModule')).toBeNull();
     await page.goBack();
-    await expect(runs).toBeVisible();
+    await expect(panel(page, 'run-source').getByRole('region', { name: '회차 원본', exact: true })).toBeVisible();
+    await expect(runsTab).toHaveAttribute('aria-selected', 'true');
+    expect(await focusOnRuns()).toBe(false);
+    await expect.poll(place).toEqual(kept);
   });
 
   test('equipment comparison opens in two actions and uses the pointer and keyboard targets', async ({ page }, testInfo) => {
