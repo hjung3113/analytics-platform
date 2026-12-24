@@ -348,16 +348,17 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
     return { next, ...(restoreHidden && restoreHidden.length > 0 ? { restoreHidden } : {}), ...(onWritten ? { onWritten } : {}) };
   });
   const { recentStore } = source;
-  const place = platformScreen ?? JSON.stringify([routeMenu?.id, route && Object.entries(route.params).sort(), global.scopeId]);
-  const recentOwner = derive<RecentOwner>('recentOwner', [session, place], () => ({ session, place }));
-  /** What a deliberate move adds to «최근 본 화면» once it is written: the screen it left, if the address that was accepted shows another step or view. A replace corrects the shown screen. */
+  // Only a screen of a menu takes the place: the full-screen board, or a share address on its way to a screen, leaves the record as it is.
+  const place = route && JSON.stringify([route.menu.id, Object.entries(route.params).sort(), global.scopeId]);
+  const recentOwner = derive<RecentOwner | null>('recentOwner', [session, place], () => (place === null ? null : { session, place }));
+  /** What a deliberate move adds to «최근 본 화면» once it is written: the screen it left, if the address that was accepted shows another step or view under the same conditions. A replace corrects the shown screen. */
   const leaving = derive('leaving', [recentStore, recentOwner, routeMenu, routeContractError, readWriteBase], () => (options: { replace?: boolean } | undefined, onWritten: (() => void) | undefined) => {
     const screenNow = () => { const now = readWriteBase(); return now && recentScreenOf(routeMenu, now.global, now.page); };
-    const left = !recentStore || options?.replace || routeContractError ? null : screenNow();
-    if (!recentStore || !left) return onWritten;
+    const left = options?.replace || routeContractError ? null : screenNow();
+    if (!recentStore || !recentOwner || !left) return onWritten;
     return () => {
-      const step = screenNow()?.step;
-      if (step !== undefined && step !== left.step) recentStore.leave(recentOwner, left);
+      const now = screenNow();
+      if (now && now.step !== left.step && now.conditions === left.conditions) recentStore.leave(recentOwner, left);
       onWritten?.();
     };
   });
@@ -430,9 +431,13 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
     write(pathname + buildQuery(global, [...kept, ...added], extras.filter(keeps)), { ...options, analysisSelection, preserveSelectionUndo, onWritten: leaving(options, options?.onWritten) });
   });
   const setPage = derive<ScreenState['setPage']>('setPage', [writePage], () => (input, options) => { writePage(input, options); });
-  const recent = derive<ScreenRecent | null>('recent', [recentStore, recentOwner, routeMenu, routeContractError, global, page, can, chartChannels, readWriteBase, writePage], () => {
-    if (!recentStore) return null;
-    const reads = (key: string) => routeMenu?.pageKeys.includes(key) === true || chartChannels?.has(key) === true;
+  const recent = derive<ScreenRecent | null>('recent', [recentStore, recentOwner, routeMenu, routeContractError, global, page, can, readChartChannels, readWriteBase, writePage], () => {
+    if (!recentStore || !recentOwner) return null;
+    const reads = (key: string) => routeMenu?.pageKeys.includes(key) === true || readChartChannels()?.has(key) === true;
+    const refuses = (patch: ReturnType<typeof recentScreenPatch>) => {
+      const { kept, added } = composePagePatch(routeMenu ?? undefined, page, patch);
+      return firstDrillProblem(drill, [...kept, ...added], global, can)?.kind === 'basis';
+    };
     /** The row `id` names now and the write that opens it, or null when there is nothing to open. */
     const opening = (id: string) => {
       const current = readWriteBase();
@@ -442,14 +447,14 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
     };
     return {
       store: recentStore, owner: recentOwner, shown: routeContractError ? null : recentScreenOf(routeMenu, global, page),
-      basisRejected: screen => {
-        const { kept, added } = composePagePatch(routeMenu ?? undefined, page, recentScreenPatch(screen, page, reads));
-        return firstDrillProblem(drill, [...kept, ...added], global, can)?.kind === 'basis';
-      },
+      basisRejected: screen => refuses(recentScreenPatch(screen, page, reads)),
       open: (id, options) => {
         const patch = opening(id);
-        // A key this record had as the menu's and nothing reads any more is of a chart that is gone. The question about unsaved input can hold the write, so the record is asked again.
-        if (patch) writePage(patch, { focus: 'drill', onWritten: options?.onWritten, canWrite: () => opening(id) !== null }, ([key]) => !recentStore.hadKey(key));
+        if (!patch) return;
+        // The question about unsaved input can hold the write. It goes on only if the row would open by the same write now.
+        const same = () => { const now = opening(id); return now !== null && !refuses(now) && JSON.stringify(now) === JSON.stringify(patch); };
+        // A key this record had as the menu's and nothing reads any more is of a chart that is gone.
+        writePage(patch, { focus: 'drill', onWritten: options?.onWritten, canWrite: same }, ([key]) => !recentStore.hadKey(key));
       },
     };
   });
@@ -720,10 +725,9 @@ export function useScreenEffects(app: AppValue, runtime: ScreenRuntime, state: R
   }, [chartChannels, analysisSelectionAvailability, appliedUrl, source.countsUsage, readSameScreen, readChartChannels, parsed, extras, pathname, global, rawPage, write]);
 
   useScreenDraftEffects(draft, active);
-  // A share or short address is on its way to a screen, maybe this one, and takes no place.
   const recentStore = screen.recent?.store;
   const recentOwner = screen.recent?.owner;
-  useLayoutEffect(() => { if (recentOwner && platformScreen !== 'share') recentStore?.own(recentOwner); }, [recentStore, recentOwner, platformScreen]);
+  useLayoutEffect(() => { if (recentOwner) recentStore?.own(recentOwner); }, [recentStore, recentOwner]);
 
   // Materialize the default period for time-applying menus (§6.3/§6.4: absolute from/to written into the address)
   // and the server-confirmed metric version in ONE replace computed from the same parsed snapshot. A pane's `onChange` is a

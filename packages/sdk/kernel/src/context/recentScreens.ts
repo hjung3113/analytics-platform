@@ -112,6 +112,12 @@ export type RecentScreens = {
   open: (id: string, options?: { onWritten?: () => void }) => void;
 };
 
+/** Whether `useRecentScreens` has a row, for the button that opens the list. It computes none. */
+export function useHasRecentScreens(): boolean {
+  const lent = use(LentPanelPlatformContext);
+  return useScreenMetadata(screen => !lent && screen?.recent?.shown != null) === true;
+}
+
 const noStore = { subscribe: () => () => {}, read: () => NONE };
 
 /** The screens of this menu the person saw in this place (a tab or its side screen). Empty for a menu without `drill`, in a board pane and in a lent panel. */

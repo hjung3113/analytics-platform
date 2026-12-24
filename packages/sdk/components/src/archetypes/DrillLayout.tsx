@@ -1,7 +1,7 @@
 import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
 import { createContext, useCallback, useContext, useRef, type ReactNode, type RefObject } from 'react';
 import { RETURN_CONTEXT_LABELS, PlatformLink, type ReturnOrigin, invalidValueSentence, useDrill, useI18n, useMessages, usePlatform, type DrillNavigationOptions, type DrillTrailStep } from '@ap/kernel';
-import { useHostPlatformSelector, useRecentScreens, type RecentScreenRow } from '@ap/kernel/host';
+import { useHasRecentScreens, useHostPlatformSelector, useRecentScreens, type RecentScreenRow } from '@ap/kernel/host';
 import { formatPeriod } from '@ap/contracts';
 import {
   Button, cn,
@@ -47,7 +47,7 @@ export type DrillLayoutProps = DrillPathProps & {
   fill?: boolean;
 };
 
-// Looked up inside the pane (ADR-0049) or page that owns `source`, else the document: a sibling pane, main or the side screen must not take the focus.
+// Looked up inside the pane (ADR-0049), page or side screen that owns `source`, else the document: a sibling pane, main or the side screen must not take the focus.
 function focusDrillDestination(source: HTMLElement | null) {
   const scope = drillScopeOf(source);
   const target = drillDestinationOf(scope ?? document);
@@ -182,7 +182,7 @@ function DrillPathRow(props: DrillPathRowProps) {
 }
 
 function RecentPathRow(props: DrillPathRowProps) {
-  return <PathRow {...props} hasRecent={useRecentScreens().screens.length > 0} />;
+  return <PathRow {...props} hasRecent={useHasRecentScreens()} />;
 }
 
 function PathRow(props: DrillPathRowProps & { hasRecent?: boolean }) {

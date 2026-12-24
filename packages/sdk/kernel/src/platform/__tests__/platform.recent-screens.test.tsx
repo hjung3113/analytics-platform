@@ -56,8 +56,11 @@ const chart: PanelInstance = {
 const CHART_KEY = 'chart.selection';
 /** The steps at which the person's own chart stands. */
 let chartAt = (_type: string | undefined) => false;
+let redraw = () => {};
 function Frame() {
   const type = useHostPlatform().pageParam('type') ?? undefined;
+  const [, count] = useState(0);
+  redraw = () => { count(n => n + 1); };
   tabs = useMainTab();
   leave = useLeaveRequest();
   return <><AnalysisSelectionInstances instances={chartAt(type) ? [chart] : []}>{null}</AnalysisSelectionInstances><Probe name="main" /><SideScreenProvider onLeave={vi.fn()}><Probe name="side" /></SideScreenProvider></>;
@@ -132,6 +135,14 @@ describe('a row is added when the person leaves a screen', () => {
     act(() => { main().platform.setPage({ q: 'x' }); });
     act(() => { main().platform.setPage({ by: MAKER }); });
     expect(seen()).toEqual([]);
+  });
+
+  it('and not by a write or a link that changes a condition together with the step', () => {
+    open(at('cond', '&type=PM&q=x'));
+    act(() => { main().platform.setPage({ q: 'y', type: null }); });
+    expect([pairs().get('q'), pairs().get('type'), seen()]).toEqual(['y', null, []]);
+    act(() => { main().platform.navigate(at('cond', '&type=TR&q=y').replace('2026-09-01', '2026-09-02')); });
+    expect([pairs().get('type'), seen()]).toEqual(['TR', []]);
   });
 
   it('and not when the browser dropped the write', () => {
@@ -252,6 +263,26 @@ describe('picking a row', () => {
     expect(pairs().get('type')).toBe('TR');
   });
 
+  it.each([
+    ['its basis is refused', '&type=PM&module=1&basis=shift', () => { refused.add('shift'); }],
+    ['its chart is removed', '&type=PM', () => { chartAt = () => false; }],
+  ])('writes nothing when %s while the question about unsaved input is open', async (_, more, change) => {
+    chartAt = () => true;
+    open(at('a', more));
+    act(() => { main().platform.setPage({ [CHART_KEY]: ['u1'] }); });
+    drill('type', 'TR');
+    act(() => { main().platform.setPage({ [CHART_KEY]: null }); });
+    act(() => { main().edit(true); });
+    const written = vi.fn();
+    act(() => { main().recent.open(main().recent.screens[1]!.id, { onWritten: written }); });
+    const address = here();
+    change();
+    await act(async () => { redraw(); });
+    act(() => { leave!.confirm(); });
+    await act(async () => {});
+    expect([here(), pairs().get('type'), written.mock.calls.length]).toEqual([address, 'TR', 0]);
+  });
+
   it('says which row has a basis the person may no longer use, and does not open it', () => {
     open(at('a', '&type=PM&module=1&basis=shift'));
     act(() => { main().drill.enter('module', '1', { basis: 'day' }); });
@@ -360,6 +391,15 @@ describe('the record', () => {
     expect(seen()).toEqual(['all']);
     act(() => { tabs.activate('t2', at('a', '&type=AL')); });
     expect(seen()).toEqual(['TR', 'all']);
+  });
+
+  it.each([['the full-screen board', '/board'], ['an address of no menu', '/mars/nowhere']])('is there again after %s in the same tab', async (_, address) => {
+    open();
+    visit();
+    act(() => { main().platform.navigate(address); });
+    expect([window.location.pathname, main().recent.screens]).toEqual([address, []]);
+    await travel(-1);
+    expect([pairs().get('type'), seen()]).toEqual(['PM', ['all']]);
   });
 
   it('is empty in a tab that was closed and is opened again', () => {

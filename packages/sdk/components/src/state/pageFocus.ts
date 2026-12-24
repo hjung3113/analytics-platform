@@ -6,9 +6,9 @@ export function paneRootOf(el: HTMLElement | null): HTMLElement | null {
   return el?.closest<HTMLElement>(PANE_ROOT_SELECTOR) ?? null;
 }
 
-/** The part of the document whose steps are `source`'s own: its board pane, else its page. The main and the side screen are both pages of one document. */
+/** The part of the document whose steps are `source`'s own: its board pane, else its page, else the side screen around a path bar that stands without a page. */
 export function drillScopeOf(source: HTMLElement | null): HTMLElement | null {
-  return paneRootOf(source) ?? source?.closest<HTMLElement>('[data-platform-page]') ?? null;
+  return paneRootOf(source) ?? source?.closest<HTMLElement>('[data-platform-page]') ?? source?.closest<HTMLElement>('[data-side-screen]') ?? null;
 }
 
 export function drillDestinationOf(scope: ParentNode): HTMLElement | null {
@@ -35,12 +35,13 @@ export function detailFocusFallback(
     ?? (available(main) ? main : null);
 }
 
-// A disappearing action returns focus to its pane root (a board pane, ADR-0049), else main, or page content outside a shell (06 §26).
+// A disappearing action returns focus to its pane root (a board pane, ADR-0049), else main, or page content outside a shell (06 §26), or the side screen where neither is.
 export function pageFallbackTarget(source: HTMLElement | null): HTMLElement | null {
   return source?.closest<HTMLElement>(`${PANE_ROOT_SELECTOR}[tabindex]`)
     ?? source?.closest<HTMLElement>('main[tabindex]')
     ?? source?.closest<HTMLElement>('[data-platform-page-content]')
     ?? source?.querySelector<HTMLElement>('[data-platform-page-content]')
+    ?? source?.closest<HTMLElement>('[data-side-screen][tabindex]')
     ?? null;
 }
 

@@ -11,6 +11,8 @@ import { DrillLayout, DrillPath, type DrillLayoutProps } from '../DrillLayout';
 
 /** The bases the menu refuses now. */
 const refused = new Set<string>();
+/** The step values whose label was asked for. */
+const labelled: string[] = [];
 /** «최근 본 화면» left of the path (06 §12.7, #4381): what is listed is the Kernel's record; what a row says of its domain is the menu's. */
 const step = (key: string, ko: string) => ({ key, label: { ko, en: key } });
 const registry = createRegistry({
@@ -22,7 +24,7 @@ const registry = createRegistry({
     features: { export: false, savedView: false, annotate: false, compare: false },
     pageKeys: ['type', 'module', 'basis', 'source', 'picked'], repeatedPageKeys: ['picked'], contextResetKeys: ['type', 'module', 'basis'],
     drill: {
-      levels: [step('type', '타입'), { ...step('module', '모듈'), basisKey: 'basis', bases: [{ id: 'day', label: () => '일별' }], valueLabel: value => `${value}호` }],
+      levels: [step('type', '타입'), { ...step('module', '모듈'), basisKey: 'basis', bases: [{ id: 'day', label: () => '일별' }], valueLabel: value => { labelled.push(value); return `${value}호`; } }],
       resetKeys: ['source', 'picked'], viewKeys: ['source'], isBasisAvailable: (_, id) => !refused.has(id),
     },
   }],
@@ -74,6 +76,17 @@ describe('«최근 본 화면»', () => {
     const button = trigger();
     setPage({ type: 'PM' });
     expect(trigger()).toBe(button);
+  });
+
+  it('computes no row while the list is closed', async () => {
+    mount();
+    setPage({ type: 'PM', module: '1' });
+    setPage({ type: 'TR', module: null });
+    labelled.length = 0;
+    setPage({ picked: ['x'] });
+    expect(labelled).toEqual([]);
+    await open();
+    expect(labelled).toContain('1');
   });
 
   it('lists the shown screen first, each with its steps, selection and period', async () => {
@@ -148,26 +161,30 @@ describe('«최근 본 화면»', () => {
     expect([pairs().get('type'), screen.queryByRole('menu') !== null]).toEqual(['TR', true]);
   });
 
-  it('moves focus in the side screen it was picked in, not to the step of the main one', async () => {
+  it.each([
+    ['a page', false, '&type=PM', '타입: PM'],
+    ['a path of its own', true, '&type=PM', '타입: PM'],
+    ['a path of its own, back at the summary', true, '', null],
+  ])('moves focus in the side screen it was picked in with %s, not to the step of the main one', async (_, alone, more, target) => {
     let tabs: ReturnType<typeof useMainTab>;
     let side: MenuPlatform;
     function Body({ side: isSide }: { side?: boolean }) {
       const own = usePlatform();
       if (isSide) side = own; else platform = own;
-      return <PlatformPage><DrillLayout recentScreens={describeRow}>본문</DrillLayout></PlatformPage>;
+      return isSide && alone ? <DrillPath recentScreens={describeRow} /> : <PlatformPage><DrillLayout recentScreens={describeRow}>본문</DrillLayout></PlatformPage>;
     }
     function Split() {
       tabs = useMainTab();
-      return <><main tabIndex={-1}><Body /></main><SideScreenProvider onLeave={vi.fn()}><section data-side-screen data-testid="side"><Body side /></section></SideScreenProvider></>;
+      return <><main tabIndex={-1}><Body /></main><SideScreenProvider onLeave={vi.fn()}><section data-side-screen tabIndex={-1} data-testid="side"><Body side /></section></SideScreenProvider></>;
     }
     window.history.replaceState(null, '', `/mars/a?v=1&${PERIOD}&type=MAIN`);
     render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} mainTabs><Split /></PlatformProvider></I18nProvider>);
-    act(() => { tabs.setSide({ menuId: 'a', params: {}, query: `?v=1&${PERIOD}&type=PM` }); });
+    act(() => { tabs.setSide({ menuId: 'a', params: {}, query: `?v=1&${PERIOD}${more}` }); });
     act(() => { side.setPage({ type: 'TR' }); });
     const card = within(screen.getByTestId('side'));
     fireEvent.keyDown(card.getByRole('button', { name: '최근 본 화면' }), { key: 'Enter' });
-    fireEvent.click(await screen.findByRole('menuitem', { name: /^PM/ }));
-    await waitFor(() => { expect(document.activeElement).toBe(card.getByRole('button', { name: '타입: PM' })); });
+    fireEvent.click((await screen.findAllByRole('menuitem'))[1]!);
+    await waitFor(() => { expect(document.activeElement).toBe(target ? card.getByRole('button', { name: target }) : screen.getByTestId('side')); });
   });
 
   it('leaves the next closing of the list alone when a pick was written after its own list had closed', async () => {
