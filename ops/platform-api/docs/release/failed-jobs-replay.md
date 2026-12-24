@@ -36,9 +36,12 @@ is refused with exit 2: those queues are not proven replay-safe. Exit codes:
 
 ## What a failed job stores
 
-`pgboss.job.output` holds the handler's error. For a database error it holds only a fixed message (`database query
-failed`), the error type, the SQLSTATE and the constraint, schema, table and column names, never the statement, its
-values or PostgreSQL's own message: read those in the PostgreSQL server log. No command of this runbook reads `output`.
+`pgboss.job.output` holds the error the job's own code threw. For a database error that is exactly `name` (`Error`),
+`message` (`database query failed`), `type` (the error class) and, where present, `code` (the SQLSTATE or transport code),
+`constraint`, `schema`, `table` and `column`. There is no stack, statement, value or server message. The PostgreSQL server
+log has the statement and the server's message as far as the server logged them, but not the bind values: the shipped
+configuration hides them (`log_parameter_max_length_on_error=0`). Rows stored by earlier releases and pg-boss's own
+time-outs look different. No command of this runbook reads `output`.
 
 ## 7-day deletion window
 

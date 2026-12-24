@@ -13,30 +13,39 @@ export interface PgErrorFields {
 
 /** What the driver threw: the error without Drizzle's query wrapper (whose message holds the parameters). */
 export function driverError(error: unknown): unknown {
+  const seen = new Set<unknown>();
   let current = error;
-  while (current instanceof DrizzleQueryError && current.cause !== undefined) current = current.cause;
+  while (current instanceof DrizzleQueryError && current.cause !== undefined && !seen.has(current)) {
+    seen.add(current);
+    current = current.cause;
+  }
   return current;
 }
 
 /** Every SQLSTATE PostgreSQL defines has a digit; Node's transport codes of the same length (`EPIPE`) have none. */
 const isSqlstate = (code: unknown): code is string => typeof code === 'string' && /^(?=.*\d)[0-9A-Z]{5}$/.test(code);
 
-/** The caught value and everything it holds in `cause` and in `AggregateError.errors`, outermost first. */
-function* errorsIn(error: unknown, seen = new Set<unknown>()): Generator<object> {
-  if (typeof error !== 'object' || error === null || seen.has(error)) return;
-  seen.add(error);
-  yield error;
-  const { cause, errors } = error as { cause?: unknown; errors?: unknown };
-  yield* errorsIn(cause, seen);
-  if (Array.isArray(errors)) for (const one of errors) yield* errorsIn(one, seen);
-}
-
-/** The outermost database error the caught value is or contains. */
-export function databaseErrorIn(error: unknown): object | undefined {
-  for (const one of errorsIn(error)) {
-    if (one instanceof pg.DatabaseError || one instanceof DrizzleQueryError || isSqlstate((one as { code?: unknown }).code)) return one;
+/** The first match among the caught value and all it holds in `cause` and `AggregateError.errors`, outermost first. */
+function firstIn(error: unknown, matches: (one: object) => boolean): object | undefined {
+  const seen = new Set<unknown>();
+  const rest = [error];
+  while (rest.length > 0) {
+    const one = rest.pop();
+    if (typeof one !== 'object' || one === null || seen.has(one)) continue;
+    if (matches(one)) return one;
+    seen.add(one);
+    const { cause, errors } = one as { cause?: unknown; errors?: unknown };
+    if (Array.isArray(errors)) for (const each of errors.toReversed()) rest.push(each);
+    rest.push(cause);
   }
   return undefined;
+}
+
+const isAnswer = (one: object): boolean => one instanceof pg.DatabaseError;
+
+/** The outermost error made by `pg` or Drizzle. The class decides: any error can carry a code shaped like a SQLSTATE. */
+export function databaseErrorIn(error: unknown): object | undefined {
+  return firstIn(error, (one) => isAnswer(one) || one instanceof DrizzleQueryError);
 }
 
 export interface DatabaseErrorFields {
@@ -58,8 +67,7 @@ export interface DatabaseErrorFields {
 export function databaseErrorFields(error: unknown): DatabaseErrorFields | null {
   const outermost = databaseErrorIn(error);
   if (!outermost) return null;
-  const answered = [...errorsIn(error)].find((one) => isSqlstate((one as { code?: unknown }).code));
-  const source = (answered ?? driverError(outermost)) as Record<string, unknown>;
+  const source = (firstIn(error, isAnswer) ?? driverError(outermost)) as Record<string, unknown>;
   const fields: DatabaseErrorFields = { type: (error as object).constructor?.name ?? 'Object' };
   for (const name of ['code', 'constraint', 'schema', 'table', 'column'] as const) {
     const value = source[name];
