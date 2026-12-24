@@ -6,7 +6,7 @@ import { badgeCountText } from '@ap/components';
 import { type MenuEntry, PlatformLink, useI18n, useMessages, useRecentVisits } from '@ap/kernel';
 import { isImplementedMenu, useHostPlatformSelector, useScreenPlace } from '@ap/kernel/host';
 import { navRowVariants, NavCurrentMarker, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
-import { isPlainClick, useMenuPick } from '../tabs/menuTabs';
+import { isPlainClick, useMenuPick } from '../tabs/menuPick';
 import { useRunOnClose } from '../tabs/useRunOnClose';
 import { MyMenusSection } from './MyMenusSection';
 import { ScopeSelector } from '../context/ScopeSelector';

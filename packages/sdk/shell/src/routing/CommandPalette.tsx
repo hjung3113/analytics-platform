@@ -4,7 +4,7 @@ import { type MenuEntry, useI18n, useMessages, useRecentVisits } from '@ap/kerne
 import { isImplementedMenu, useHostPlatform, useLeaveRequest, useOverlayState } from '@ap/kernel/host';
 import type { Text } from '@ap/contracts';
 import { usePlatformMenu } from '../frame/platformMenu';
-import { useMenuPick } from '../tabs/menuTabs';
+import { useMenuPick } from '../tabs/menuPick';
 import { SHELL_MESSAGES } from '../messages';
 import { isNearMiss, MATCH_NAME, matchRank, queryWords, type PaletteTarget } from './paletteMatch';
 import { cn, Dialog, DialogClose, DialogContent, DialogTitle, useImeEnterGuard } from '@ap/ui';
