@@ -207,20 +207,20 @@ test('a PR that can change the app bundle builds the real bundle; main keeps the
 // The runtime cycle gate of the static report also runs on a PR that changes SDK code; both callers fail on a cycle and only warn when the tool cannot run.
 test('SDK runtime cycles fail a PR that changes the SDK, and main; a tool failure fails neither', () => {
   const { jobs } = parse(workflow);
+  assert.equal(jobs['static-report'].if, "${{ github.event_name != 'pull_request' }}");
   const dir = mkdtempSync(join(tmpdir(), 'sdk-cycles-'));
   const script = 'tooling/scripts/static-report.mjs';
-  const callers = { 'platform-static': `${script} --runtime-cycles`, 'static-report': `${script} --out ${dir}/static-report` };
-  assert.equal(jobs['static-report'].if, "${{ github.event_name != 'pull_request' }}");
+  const callers = { 'platform-static': [script, '--runtime-cycles'], 'static-report': [script, '--out', `${dir}/static-report`] };
   try {
-    // A stand-in `node` writes down each call and exits with the status given for the self-test or for the report.
-    writeFileSync(join(dir, 'node'), '#!/bin/sh\necho "$*" >> "$CALLS"\ncase "$*" in *self-test) exit "$SELF_TEST_EXIT";; esac\nexit "$REPORT_EXIT"\n', { mode: 0o755 });
+    // A stand-in `node` writes down each call, one argument a line and an empty line after it, and exits with the status given for the self-test or for the report.
+    writeFileSync(join(dir, 'node'), '#!/bin/sh\nprintf "%s\\n" "$@" "" >> "$CALLS"\ncase "$*" in *self-test) exit "$SELF_TEST_EXIT";; esac\nexit "$REPORT_EXIT"\n', { mode: 0o755 });
     for (const [job, report] of Object.entries(callers)) {
       const steps = jobs[job].steps.filter((step) => step.run?.includes('static-report.mjs'));
       assert.equal(steps.length, 1, job);
       assert.equal(steps[0].if, job === 'platform-static'
         ? "${{ env.DOCS_ONLY != 'true' && github.event_name == 'pull_request' && (needs.changes.result == 'success' && needs.changes.outputs.sdk || '') != 'false' }}" : undefined);
       assert.equal(steps[0]['continue-on-error'], undefined);
-      const selfTest = `${script} --self-test`;
+      const selfTest = [script, '--self-test'];
       for (const [selfTestExit, reportExit, expected, calls] of [
         [0, 0, 0, [selfTest, report]], [0, 1, 0, [selfTest, report]], [0, 2, 2, [selfTest, report]], [0, 3, 3, [selfTest, report]], [1, 0, 1, [selfTest]],
       ]) {
@@ -230,7 +230,7 @@ test('SDK runtime cycles fail a PR that changes the SDK, and main; a tool failur
           env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, CALLS: log, SELF_TEST_EXIT: String(selfTestExit), REPORT_EXIT: String(reportExit) } });
         const label = `${job}: self-test ${selfTestExit}, report ${reportExit}`;
         assert.equal(run.status, expected, label);
-        assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), calls, label);
+        assert.deepEqual(readFileSync(log, 'utf8').trimEnd().split('\n\n').map((call) => call.split('\n')), calls, label);
         assert.equal(run.stdout.includes('::warning::'), reportExit === 1, label);
       }
     }
