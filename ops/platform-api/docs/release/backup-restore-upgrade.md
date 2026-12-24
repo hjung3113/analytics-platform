@@ -165,7 +165,8 @@ web image's own, each origin with its reason in the script).
 
 The same workflow rehearses an image-only rollback. It installs the previous stable release, upgrades with `upgrade.sh`,
 then starts the previous backend and edge on the upgraded database. All three stages must return 200 from
-`GET /health/ready`, and the migration journal must stay unchanged during rollback. With both linux/amd64 image sets
+`GET /health/ready`, and the migration journal must stay unchanged during rollback. When the upgrade moved the job queue
+schema version, the rehearsal sets it back as described under [Job queue schema version](#job-queue-schema-version). With both linux/amd64 image sets
 already loaded, run `bash scripts/release/rollback-round-trip-check.sh --prev-tag <previous-tag> --tag <new-tag>` from
 `ops/platform-api`. Use a disposable Docker host with the same tools as the offline check and free
 `platform-release-{backend,migrate,web}:local` tags. The rehearsal reserves those tags until cleanup.
@@ -232,6 +233,33 @@ with the image rollback). The rename is the commit point. On any failure before 
 pin file nothing of this applies.
 
 No down migrations exist. The script never runs a fixture seed or `bootstrap`.
+
+### Job queue schema version
+
+The job queue library (pg-boss) checks `pgboss.version` when the backend starts. An older schema than its own always stops
+the start with `pg-boss database requires migrations`. pg-boss 12.18 also refuses a newer one; 12.43 accepts it with a
+warning in the log. A migration that moves the job queue schema only adds to it, so the 12.18 backend runs on the new
+tables, but the version number has to be put back by hand first. `upgrade.sh` prints the statement with the installation's own values whenever its migration moved the version.
+
+| Migration | Version before | Version after |
+| --- | --- | --- |
+| `0183_pgboss_schema_49` | 30 | 49 |
+
+*Start the previous backend image on the migrated database.* Stop the backend, run the statement inside the postgres
+container as `postgres`, then start the previous images:
+
+    docker compose -p <project> --env-file <env> -f <compose> stop backend
+    docker compose -p <project> --env-file <env> -f <compose> exec -T postgres \
+      psql -U postgres -d platform -c 'update pgboss.version set version = 30'
+
+Jobs, queues and schedules stay as they are; the previous backend continues with the pending ones. Never change the number
+while a backend runs: a running backend does not notice, but it cannot restart.
+
+*Upgrade that database again.* The migration journal already holds the migration, so the migrate job does nothing and does
+not restore the number. Stop the backend, run the same statement with the version **after** (`49`), then run `upgrade.sh`. If
+the upgrade already ran and the backend is not ready, run the statement and restart the backend.
+
+A database restored from a backup taken before the upgrade needs none of this: its version matches the previous images.
 
 **Migration failure: decide.** First inspect what was committed: `select id, hash, created_at from drizzle.__drizzle_migrations
 order by id desc limit 5` (inside the postgres container). Migrations are applied in order; a failed one is not recorded. Then:

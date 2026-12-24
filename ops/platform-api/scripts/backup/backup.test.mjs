@@ -420,6 +420,7 @@ case "$*" in
 *" stop backend"*) if [ -n "\${STUB_BLOCK_DIR:-}" ]; then : >"\$STUB_BLOCK_DIR/reached"; while [ ! -e "\$STUB_BLOCK_DIR/release" ]; do sleep 0.05; done; fi; exit 0 ;;
 *"exec -T minio printenv MINIO_ROOT_USER"*) echo minioadmin; exit 0 ;;
 *"exec -T minio printenv MINIO_ROOT_PASSWORD"*) echo ${SECRET}; exit 0 ;;
+*"select version from pgboss.version"*) if grep -q 'run --rm --no-deps migrate' "${logFile}"; then echo "\${STUB_QUEUE_AFTER:-30}"; else echo 30; fi; exit 0 ;;
 *"datname='platform'"*) echo '1 0 2 0'; exit 0 ;;
 *to_regclass*) printf 'core.workspaces\\ndrizzle.__drizzle_migrations\\n'; exit 0 ;;
 *"union all"*) printf 'core.workspaces|1\\ndrizzle.__drizzle_migrations|2\\n'; exit 0 ;;
@@ -494,6 +495,17 @@ describe('upgrade.sh ordering (stub docker)', () => {
     assert.ok(firstStart > migrate, `no backend start before the migrate succeeded:\n${r.log}`);
     assert.doesNotMatch(r.log, new RegExp(SECRET));
     assert.doesNotMatch(r.out + r.err, new RegExp(SECRET));
+  });
+  test('a job queue schema the migration moved: the going-back output names the statement for the previous backend', () => {
+    const statement = 'update pgboss.version set version = 30';
+    for (const env of [{}, { STUB_READY_RC: '1' }]) {
+      const moved = go({ ...env, STUB_QUEUE_AFTER: '49' });
+      assert.equal(moved.code, env.STUB_READY_RC ? 1 : 0, moved.err);
+      assert.equal(moved.err.split(statement).length - 1, 1, moved.err);
+      assert.ok(moved.err.includes(dcCmd(moved.envFile, 'stop backend')), moved.err);
+      assert.ok(!moved.calls.some((c) => c.includes(statement)), 'the upgrade only prints it');
+      assert.ok(!go(env).err.includes('pgboss'), 'nothing to say when the version did not move');
+    }
   });
   function menuEnv(schemaVersion) {
     const assembly = tmp();

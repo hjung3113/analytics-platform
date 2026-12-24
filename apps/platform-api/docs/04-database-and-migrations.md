@@ -1253,6 +1253,35 @@ assertion compares the registry with live non-system schemas (excluding infrastr
 `pgboss` and `drizzle`). Every intentional restriction belongs in `EXPECTED_GRANTS`;
 new tables otherwise require full DML and cannot silently escape the drift check.
 
+## pg-boss schema
+
+The `pgboss` schema belongs to our migrations, not to the running library. `createBoss` (`src/lib/jobs.ts`) starts pg-boss
+with `migrate: false`, `createSchema: false`, `persistQueueStats: false` and `reindex: false`, because `platform_app` has no
+right to create, change or drop anything there. pg-boss refuses to start on a schema older than its own. 12.18 also refuses
+a newer one; 12.43 accepts it and logs a warning.
+
+| Migration | Library | Schema version |
+| --- | --- | --- |
+| `0002_pgboss_v12` | 12.18 | 30 |
+| `0183_pgboss_schema_49` | 12.43 | 49 |
+
+- **A library update that expects a newer schema needs a migration.** `src/db/__tests__/pgboss-schema.integration.test.ts`
+  fails until it exists: it compares the version, then the whole catalog with a fresh install by the installed package. The
+  allowed differences are listed by name in that test.
+- **Write it** with `drizzle-kit generate --custom` and the text of `getMigrationPlans` from the installed package. Take out
+  the transaction statements and `CONCURRENTLY`, and run in the file every index build that pg-boss would queue in
+  `pgboss.bam`: our server never works that table.
+- **`pgboss.create_queue` is our `SECURITY DEFINER` wrapper** (0007, 0008) over `_create_queue_unsafe`. It refuses partitioned
+  queues. pg-boss replaces `create_queue` in its own migrations, so send a new body to `_create_queue_unsafe`.
+- **Grants:** give `platform_app` only what the library uses with our options. 0183 gives DML on `instance`, `SELECT` and
+  `DELETE` on `job_dependency`, `EXECUTE` on `job_now()`, and nothing on `queue_stats`. Flows (`flow()`, `redrive()`), queue
+  history and `delete_queue` need a grant before use.
+- **Only add.** The previous backend runs on the new schema after a rollback. For a 12.18 backend the version number is put
+  back by hand first:
+  [Job queue schema version](../../../ops/platform-api/docs/release/backup-restore-upgrade.md#job-queue-schema-version).
+- **Locks:** index builds inside the migration block the `job` table. For 0183 on a local PostgreSQL 16: 0.5 s with
+  100,000 finished jobs, 5.3 s with 1,000,000. `upgrade.sh` stops the backend first; do not run the migration beside one.
+
 ### Session credential hashing
 
 Migration `0137_session_cookie_hash` deletes all existing sessions before the hashed-cookie backend starts. The text primary key remains unchanged in shape: it now holds the SHA-256 hex digest of the raw random cookie, never the credential itself. No table references this key. Stop request-serving backend processes during the migration and restart with the new image; every user signs in again once. On rollback to a raw-cookie backend, clear sessions again rather than restoring credential rows.

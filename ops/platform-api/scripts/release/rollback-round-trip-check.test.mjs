@@ -10,6 +10,22 @@ const script = fileURLToPath(new URL('./rollback-round-trip-check.sh', import.me
 const valid = ['--prev-tag', 'prev', '--tag', 'next'];
 const fakeDocker = `#!/bin/sh
 printf '%s\\n' "$*" >> "$DOCKER_LOG"
+case "$SCENARIO" in full-*)
+  # Enough of a stack for the whole rehearsal. The migrate job moves the job queue schema from 30 to 49.
+  case "$*" in
+    *"select version from pgboss.version"*)
+      if [ "$SCENARIO" = full-queue-schema ] && grep -q "run --rm --no-deps migrate" "$DOCKER_LOG"; then echo 49; else echo 30; fi
+      exit 0 ;;
+    *"datname='platform'"*) echo '1 0 2 0'; exit 0 ;;
+    *to_regclass*) printf 'core.workspaces\\ndrizzle.__drizzle_migrations\\n'; exit 0 ;;
+    *"union all"*) printf 'core.workspaces|1\\ndrizzle.__drizzle_migrations|1\\n'; exit 0 ;;
+    *"select id, hash, created_at"*) echo '1|fixture-hash|1'; exit 0 ;;
+    *"printenv MINIO_ROOT_"*) echo fixture; exit 0 ;;
+    *"pg_dump"*) echo dump; exit 0 ;;
+    "image ls"*":pre-*") name="\${*##*reference=}"
+      sed -n "s/^tag sha256:fixture \\(\${name%:*}:pre-.*\\)$/\\1/p" "$DOCKER_LOG"; exit 0 ;;
+  esac ;;
+esac
 case "$1 $2" in
   "image inspect")
     case "$*" in *"platform-release-web:next") [ "$SCENARIO" != missing ] || exit 1 ;; esac
@@ -122,4 +138,25 @@ test('cleanup never removes a :pre-* tag that existed before the run, and always
   for (const name of ['backend', 'migrate', 'web']) {
     assert.ok(removed.includes(`image rm --no-prune platform-release-${name}:local`), removed);
   }
+});
+
+const readiness = (call) => call.includes('/health/ready');
+const setsQueueVersion = (call) => call.includes('update pgboss.version');
+
+test('the rollback puts a job queue schema version the upgrade moved back before it starts the previous backend', () => {
+  const result = run(valid, 'full-queue-schema');
+  assert.equal(result.status, 0, result.stderr);
+  const update = result.calls.findIndex(setsQueueVersion);
+  assert.match(result.calls[update] ?? '', /update pgboss\.version set version = 30$/);
+  assert.equal(result.calls.filter(setsQueueVersion).length, 1);
+  const stop = result.calls.findLastIndex((call) => / stop backend$/.test(call));
+  const start = result.calls.findIndex((call) => / --force-recreate .*backend edge$/.test(call));
+  assert.ok(stop < update && update < start, result.calls.join('\n'));
+  assert.ok(result.calls.slice(0, stop).filter(readiness).length >= 2, 'stopped after the upgrade');
+});
+
+test('the rollback leaves an unchanged job queue schema version alone', () => {
+  const result = run(valid, 'full-same-queue-schema');
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.calls.filter(setsQueueVersion), []);
 });

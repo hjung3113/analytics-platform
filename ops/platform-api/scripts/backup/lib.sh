@@ -317,3 +317,4 @@ bk_image_hashes() { # bk_image_hashes <image>
   done <<<"$tags"
 }
 bk_db_hashes() { bk_psql -d platform -c 'select hash from drizzle.__drizzle_migrations order by id'; }
+bk_queue_version() { bk_psql -d platform -c 'select version from pgboss.version'; }

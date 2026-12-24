@@ -28,10 +28,11 @@ const row = (column: string, value: string) =>
     message('D', `\0\x01\0\0\0${String.fromCharCode(value.length)}${value}`),
   ]);
 const bossVersion = /version\(version\) VALUES \('(\d+)'\)/.exec(getConstructionPlans('pgboss'))?.[1] ?? '';
-/** What pg-boss checks when it starts: its schema is installed, in the version it expects. */
+/** What pg-boss checks when it starts: its schema is installed, in the version it expects, and the database name. */
 const bossStartup: [RegExp, Buffer][] = [
   [/to_regclass\('pgboss\.version'\)/, row('name', 'pgboss.version')],
   [/select version from pgboss\.version/i, row('version', bossVersion)],
+  [/select current_database\(\)/i, row('name', 'none')],
 ];
 
 const servers: Server[] = [];

@@ -87,6 +87,11 @@ journal() {
     -c 'select id, hash, created_at from drizzle.__drizzle_migrations order by id'
 }
 
+queue_version() {
+  "${compose[@]}" exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d platform -At \
+    -c 'select version from pgboss.version'
+}
+
 step='first install'
 disposable_stack_configure local
 disposable_stack_pull
@@ -98,6 +103,9 @@ disposable_stack_install
 step='first install readiness'
 disposable_stack_ready
 echo "rollback-round-trip-check: first install ($prev_tag) returned 200"
+
+prev_queue_version="$(queue_version)"
+[[ "$prev_queue_version" =~ ^[0-9]+$ ]] || die 'first install readiness: no job queue schema version'
 
 step=upgrade
 pre_before="$(pre_tags)"
@@ -125,6 +133,14 @@ done
 while IFS= read -r image; do
   docker tag "$image" "${image%:*}:local"
 done <<<"$rollback_set"
+# pg-boss 12.18 refuses to start on a schema newer than its own. This is the one statement the runbook names
+# (backup-restore-upgrade.md, Job queue schema version), run with the backend stopped.
+if [ "$(queue_version)" != "$prev_queue_version" ]; then
+  "${compose[@]}" stop backend
+  "${compose[@]}" exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d platform \
+    -c "update pgboss.version set version = $prev_queue_version"
+  echo "rollback-round-trip-check: job queue schema version set back to $prev_queue_version"
+fi
 # Keep both data services and the completed N+1 migration job in place.
 "${compose[@]}" up -d --pull never --no-build --no-deps --force-recreate --wait --wait-timeout 240 backend edge
 step='rollback readiness'
