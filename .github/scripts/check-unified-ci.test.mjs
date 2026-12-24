@@ -243,10 +243,10 @@ function checkTestShards(yaml) {
 test('Platform test shards cover every package once', () => {
   checkTestShards(workflow);
   // Keep the exclusion list mirrored but add a directory whose package is already selected by name.
-  const overlap = workflow.replaceAll('./packages/sdk/*', './packages/sdk/* --filter=./packages/feature/screens')
-    .replace('--filter=!./packages/sdk/* --filter=./packages/feature/screens',
-      '--filter=!./packages/sdk/* --filter=!./packages/feature/screens');
-  assert.throws(() => checkTestShards(overlap), /@ap\/feature-screens.*shards 1, 2/);
+  const overlap = workflow.replaceAll('./menus/mars/*', './menus/mars/* --filter=./packages/feature/screens')
+    .replace('--filter=!./menus/mars/* --filter=./packages/feature/screens',
+      '--filter=!./menus/mars/* --filter=!./packages/feature/screens');
+  assert.throws(() => checkTestShards(overlap), /@ap\/feature-screens.*shards 1, 3/);
 });
 
 // Model just the workflow forms used here. Reject unsupported expressions or matrix forms.

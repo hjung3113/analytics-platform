@@ -432,11 +432,11 @@ jobs:
           key: turbo-${{ runner.os }}-node${{ hashFiles('.nvmrc') }}-typecheck-${{ github.sha }}
 
   # `pnpm test` beside Platform static. #166: turbo concurrency is capped at 2 in turbo.json (vitest workers × parallel packages oversubscribe a runner or a 16 GB Mac).
-  # Four shards (#3082): a fifth would pass the PR runner budget in .github/ci-budget.json. #4683, package seconds at 2 workers in
-  # cold runs of 2026-12-24: the SDK takes ~1,540 s, ~920 s of it @ap/components. Two packages at once would leave that one running
-  # alone on 2 workers, so shard 2 runs one package at a time on 4. platform-web (~670 s) runs beside feature-screens in shard 1, the
-  # mars and log-dev menus (~1,150-1,650 s) are shard 3, and shard 4 (~1,000 s) is every other package, written only as exclusions.
-  # New packages follow the same directory rules; the unified CI test checks that each package is in one shard.
+  # Four shards (#3082): a fifth would pass the PR runner budget in .github/ci-budget.json. #4683, cold runs of 2026-12-24: the packages
+  # that take longest (@ap/components, platform-web, feature-screens) slow each other down when two run at once, so shards 1 and 2 run
+  # one package at a time on 4 workers: 12-15 and 9-13 minutes, against 20-27 for the slowest shard before. The mars and log-dev menus
+  # are shard 3 (~12). Shard 4 (~10) is every other package, written only as exclusions: @ap/shell, the tools menus, and a new SDK
+  # package until it is named here. The unified CI test checks that each package is in one shard.
   # `needs.platform-test.result` is success only when every shard succeeds, so the required aggregate is unchanged.
   platform-test:
     name: Platform test (${{ matrix.label }})
@@ -450,10 +450,10 @@ jobs:
       matrix:
         include:
           # `packages` = packages turbo runs at once, `workers` = vitest workers of each; the product is the runner's 4 vCPUs (reason below).
-          - { shard: 1, label: feature-screens + platform-web, filter: "--filter=@ap/feature-screens --filter=@ap/platform-web", packages: '2', workers: '2' }
-          - { shard: 2, label: sdk, filter: "--filter=./packages/sdk/*", packages: '1', workers: '4' }
+          - { shard: 1, label: feature-screens + platform-web, filter: "--filter=@ap/feature-screens --filter=@ap/platform-web", packages: '1', workers: '4' }
+          - { shard: 2, label: sdk without shell, filter: "--filter=@ap/components --filter=@ap/ui --filter=@ap/kernel --filter=@ap/contracts --filter=@ap/contract-schemas", packages: '1', workers: '4' }
           - { shard: 3, label: mars + log-dev menus, filter: "--filter=./menus/mars/* --filter=./menus/log-dev/*", packages: '2', workers: '2' }
-          - { shard: 4, label: remaining packages, filter: "--filter=!@ap/platform-api --filter=!@ap/feature-screens --filter=!@ap/platform-web --filter=!./packages/sdk/* --filter=!./menus/mars/* --filter=!./menus/log-dev/*", packages: '2', workers: '2' }
+          - { shard: 4, label: remaining packages, filter: "--filter=!@ap/platform-api --filter=!@ap/feature-screens --filter=!@ap/platform-web --filter=!@ap/components --filter=!@ap/ui --filter=!@ap/kernel --filter=!@ap/contracts --filter=!@ap/contract-schemas --filter=!./menus/mars/* --filter=!./menus/log-dev/*", packages: '2', workers: '2' }
     env:
       DOCS_ONLY: ${{ (needs.changes.result == 'success' && needs.changes.outputs.code || '') == 'false' }}
       TURBO_FORCE: ${{ (needs.changes.result == 'success' && needs.changes.outputs.full || '') != 'false' }}
