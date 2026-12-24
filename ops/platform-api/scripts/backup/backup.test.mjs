@@ -2043,6 +2043,7 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
       const r = restoreRun({ ...confirm, ...env }, live);
       assert.equal(r.code, 1, r.err);
       assert.match(r.err, /REFUSING: could not read the volume names .* Nothing was stopped/);
+      assert.match(r.err, /`release-postgres-data` and `release-minio-data`/);
       assert.equal(
         r.calls.findIndex((c) => c.endsWith(' stop') || anyStart(c)),
         -1,
@@ -2079,7 +2080,16 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
     const names = { STUB_LIVE_PG: 'old-pg', STUB_LIVE_MINIO: 'old-minio' };
     const failed = restoreRun({ ...names, STUB_PGRESTORE_RC: '1' });
     assert.doesNotMatch(failed.err, /--force-recreate|old-pg/);
-    assert.match(failed.err, / down; docker volume rm restored_postgres restored_minio$/m);
+    // Pasted into a shell, the volumes go only after a successful `down`, and no placeholder is left to fill in.
+    assert.match(
+      failed.err,
+      /^\[restore\] {3}docker compose -p restored --env-file \S+\/env -f \S+\/docker-compose\.production\.yml down && docker volume rm restored_postgres restored_minio$/m,
+    );
+    const running = restoreRun({ ...names, STUB_STOP_RC: '1' });
+    assert.match(
+      running.err,
+      /stop it yourself: docker compose -p restored --env-file \S+\/env -f \S+\/docker-compose\.production\.yml stop$/m,
+    );
     const ok = restoreRun(names);
     assert.doesNotMatch(ok.err, /old-pg/);
     assert.match(

@@ -108,7 +108,7 @@ src_volumes="$(bk_dc config 2>/dev/null | awk '
   END { print name["release-postgres-data:"] "|" name["release-minio-data:"] }')" || src_volumes=''
 src_pg="${src_volumes%%|*}"
 src_minio="${src_volumes#*|}"
-{ [ -n "$src_pg" ] && [ -n "$src_minio" ]; } || bk_die "could not read the volume names of the live stack from docker compose (>= 2.24 is required). Nothing was stopped or started. To see the cause: $(bk_dc_hint) config --quiet"
+{ [ -n "$src_pg" ] && [ -n "$src_minio" ]; } || bk_die "could not read the volume names of the live stack from docker compose (>= 2.24 is required, and $COMPOSE_FILE must define the volumes \`release-postgres-data\` and \`release-minio-data\`). Nothing was stopped or started. To see the cause: $(bk_dc_hint) config --quiet"
 LIVE_VOLUMES="RELEASE_POSTGRES_VOLUME=$(printf '%q' "$src_pg") RELEASE_MINIO_VOLUME=$(printf '%q' "$src_minio")"
 TARGET_VOLUMES="RELEASE_POSTGRES_VOLUME=$PG_VOL RELEASE_MINIO_VOLUME=$MINIO_VOL"
 for src in "$src_pg" "$src_minio" feedbackops-release-1060_release-postgres-data feedbackops-release-1060_release-minio-data; do
@@ -169,7 +169,7 @@ fail_hint() {
       # Stop (never remove) the target before the override file goes away: no mutable service keeps running on
       # unverified data; the data stays in the volumes for inspection.
       if bk_dc stop >/dev/null 2>&1; then bk_log "target project '$PROJECT' stopped (data stays in its volumes)"
-      else bk_log "WARNING: could not stop the target project '$PROJECT'; stop it yourself: docker compose -p $PROJECT --env-file <env> -f <compose> stop"; fi
+      else bk_log "WARNING: could not stop the target project '$PROJECT'; stop it yourself: $(bk_dc_hint) stop"; fi
     fi
     [ -z "${PINS_FILE:-}" ] || rm -f -- "$PINS_FILE"
     bk_log "RESTORE FAILED (exit $rc). The source backup and the live volumes were not modified."
@@ -182,7 +182,7 @@ fail_hint() {
       bk_log "Failed-restore branch: read the error above, fix the cause, then restore into a NEW --project name; remove the failed target only after inspecting it:"
       # With --replace-live a `down` of this project name would take the restarted live stack down.
       if [ "$IS_LIVE" -eq 1 ]; then bk_log "  once the live stack runs again: docker volume rm $PG_VOL $MINIO_VOL"
-      else bk_log "  docker compose -p $PROJECT --env-file <env> -f <compose> down; docker volume rm $PG_VOL $MINIO_VOL"; fi
+      else bk_log "  $(bk_dc_hint) down && docker volume rm $PG_VOL $MINIO_VOL"; fi
     else
       bk_log 'This run did not start the target and created no volumes. Read the error above, fix the cause, then run the restore again.'
     fi

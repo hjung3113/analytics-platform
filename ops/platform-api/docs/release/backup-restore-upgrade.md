@@ -144,8 +144,8 @@ and in the shell if it exports the two variables.
 **Failed restore.** The script stops at the first failing step, prints the reason, stops the target's containers (nothing
 keeps running on unverified data) and, if the target was started, keeps the half-built target volumes for inspection. The source backup and the live volumes are unchanged, so the live stack keeps running (or, after
 `--replace-live`, start it again with the printed command, see «Way back» above; it is also printed when stopping the live stack failed or was interrupted). Fix the cause (damaged file → use the previous backup; password or
-env problem → fix `.env.production`) and restore into a new `--project` name. Remove a failed target only after inspecting it:
-`docker compose -p <target> down; docker volume rm <target>_postgres <target>_minio`. After `--replace-live` never run that `down`,
+env problem → fix `.env.production`) and restore into a new `--project` name. If the script warns that it could not stop the target, stop it with the printed
+command first. Remove a failed target only after inspecting it, with the printed `down && docker volume rm` command. After `--replace-live` never run that `down`,
 because the live stack has the same project name: once the live stack runs again, only `docker volume rm` the two target volumes.
 
 ## Upgrade
