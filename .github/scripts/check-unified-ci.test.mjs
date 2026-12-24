@@ -208,11 +208,11 @@ test('a PR that can change the app bundle builds the real bundle; main keeps the
 // must exclude exactly what the other shards include plus @ap/platform-api (the integration job runs that suite).
 function checkTestShards(yaml) {
   const job = parse(yaml).jobs['platform-test'];
-  const shards = job.strategy.matrix.include.map(({ shard, filter, workers }) => ({
+  const shards = job.strategy.matrix.include.map(({ shard, filter, packages, workers }) => ({
     shard, filters: filter.trim().split(/\s+/).map(f => {
       assert.match(f, /^--filter=!?((?:@[\w.-]+\/)?[\w.-]+|\.\/[\w./-]+(?:\/\*)?)$/);
       return f.slice('--filter='.length);
-    }), workers: Number(workers),
+    }), packages: Number(packages), workers: Number(workers),
   }));
   assert.deepEqual(shards.map(s => s.shard), [1, 2, 3, 4]);
   const included = shards.slice(0, -1).flatMap(s => s.filters);
@@ -232,8 +232,11 @@ function checkTestShards(yaml) {
       : filters.some(matches)).map(({ shard }) => shard);
     assert.equal(memberships.length, name === '@ap/platform-api' ? 0 : 1, `${name} matches shards ${memberships.join(', ')}`);
   }
-  // One package alone may use every vCPU; shards running two packages at once keep 2 workers each (4 vCPUs).
-  for (const s of shards) assert.ok(s.workers * (s.filters.length === 1 && !s.filters[0].includes('*') ? 1 : 2) <= 4, `shard ${s.shard} workers`);
+  // Packages at once × workers of each = the runner's 4 vCPUs, and turbo gets that package count (#4683).
+  for (const s of shards) assert.equal(s.packages * s.workers, 4, `shard ${s.shard} workers`);
+  assert.equal(job.env.VITEST_MAX_WORKERS, '${{ matrix.workers }}');
+  const runs = job.steps.find(step => step.name?.startsWith('Test (shard')).run.split('\n').filter(line => line.includes('turbo run test'));
+  assert.ok(runs.length > 0 && runs.every(line => line.includes(' --concurrency=${{ matrix.packages }} $SHARD_FILTER')), 'every test command sets the package count');
   assert.match(job.steps.find(step => step.uses?.startsWith('actions/cache/restore@')).with.key, /^turbo-\$\{\{ runner\.os \}\}-node\$\{\{ hashFiles\('\.nvmrc'\) \}\}-test-\$\{\{ matrix\.shard \}\}-/);
 }
 

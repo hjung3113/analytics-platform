@@ -432,10 +432,11 @@ jobs:
           key: turbo-${{ runner.os }}-node${{ hashFiles('.nvmrc') }}-typecheck-${{ github.sha }}
 
   # `pnpm test` beside Platform static. #166: turbo concurrency is capped at 2 in turbo.json (vitest workers × parallel packages oversubscribe a runner or a 16 GB Mac).
-  # Shards 1 and 2 keep feature-screens and SDK + platform-web. #3082: in run 45762264462, the old remainder
-  # took 727 s; 42 package durations totalled 1,511.69 s. Shard 3 takes the mars, log-dev and tools menu
-  # directories (742.95 s of package work, ~371 s at concurrency 2); shard 4 excludes shards 1–3 and the API
-  # (768.74 s, ~384 s). New packages follow the same directory rules; the unified CI test checks the exclusions.
+  # Four shards (#3082): a fifth would pass the PR runner budget in .github/ci-budget.json. #4683, package seconds at 2 workers in
+  # cold runs of 2026-12-24: the SDK takes ~1,540 s, ~920 s of it @ap/components. Two packages at once would leave that one running
+  # alone on 2 workers, so shard 2 runs one package at a time on 4. platform-web (~670 s) runs beside feature-screens in shard 1, the
+  # mars and log-dev menus (~1,150-1,650 s) are shard 3, and shard 4 (~1,000 s) is every other package, written only as exclusions.
+  # New packages follow the same directory rules; the unified CI test checks that each package is in one shard.
   # `needs.platform-test.result` is success only when every shard succeeds, so the required aggregate is unchanged.
   platform-test:
     name: Platform test (${{ matrix.label }})
@@ -448,19 +449,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Alone on its runner, the package may use every vCPU (same total-workers rule as below).
-          - { shard: 1, label: feature-screens, filter: "--filter=@ap/feature-screens", workers: '4' }
-          - { shard: 2, label: sdk + platform-web, filter: "--filter=./packages/sdk/* --filter=@ap/platform-web", workers: '2' }
-          - { shard: 3, label: mars + log-dev + tools menus, filter: "--filter=./menus/mars/* --filter=./menus/log-dev/* --filter=./menus/tools/*", workers: '2' }
-          - { shard: 4, label: remaining packages, filter: "--filter=!@ap/platform-api --filter=!@ap/feature-screens --filter=!./packages/sdk/* --filter=!@ap/platform-web --filter=!./menus/mars/* --filter=!./menus/log-dev/* --filter=!./menus/tools/*", workers: '2' }
+          # `packages` = packages turbo runs at once, `workers` = vitest workers of each; the product is the runner's 4 vCPUs (reason below).
+          - { shard: 1, label: feature-screens + platform-web, filter: "--filter=@ap/feature-screens --filter=@ap/platform-web", packages: '2', workers: '2' }
+          - { shard: 2, label: sdk, filter: "--filter=./packages/sdk/*", packages: '1', workers: '4' }
+          - { shard: 3, label: mars + log-dev menus, filter: "--filter=./menus/mars/* --filter=./menus/log-dev/*", packages: '2', workers: '2' }
+          - { shard: 4, label: remaining packages, filter: "--filter=!@ap/platform-api --filter=!@ap/feature-screens --filter=!@ap/platform-web --filter=!./packages/sdk/* --filter=!./menus/mars/* --filter=!./menus/log-dev/*", packages: '2', workers: '2' }
     env:
       DOCS_ONLY: ${{ (needs.changes.result == 'success' && needs.changes.outputs.code || '') == 'false' }}
       TURBO_FORCE: ${{ (needs.changes.result == 'success' && needs.changes.outputs.full || '') != 'false' }}
-      # Total vitest workers = runner vCPUs: turbo runs 2 packages at once (turbo.json concurrency) × 2 workers = 4 on the 4-vCPU
+      # Total vitest workers = runner vCPUs: packages at once (`matrix.packages`) × `matrix.workers` = 4 on the 4-vCPU
       # ubuntu-latest. Uncapped, each package starts ncpu-1 workers (6 on 4 vCPUs) that compete for CPU, and a jsdom test that takes
       # about 1 s alone takes 3-4 s, so tests near vitest's 5 s default time out in some runs (#1559: measured 1.3-1.8 s max per test
       # with the cap vs 2.6-3.5 s without, for a 10-15 % longer package run). Same values as ~/.zshenv; the 5 s timeout stays as is.
-      # Shard 1 runs one package, so its cap is 4 (one package × 4 workers = 4 vCPUs).
       VITEST_MAX_WORKERS: ${{ matrix.workers }}
     steps:
       - uses: actions/checkout@v7
@@ -496,9 +496,9 @@ jobs:
           set -f
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             set -o pipefail
-            pnpm exec turbo run test $SHARD_FILTER 2>&1 | tee "$RUNNER_TEMP/main-vitest.log"
+            pnpm exec turbo run test $SHARD_FILTER --concurrency=${{ matrix.packages }} 2>&1 | tee "$RUNNER_TEMP/main-vitest.log"
           else
-            pnpm exec turbo run test $SHARD_FILTER
+            pnpm exec turbo run test $SHARD_FILTER --concurrency=${{ matrix.packages }}
           fi
       - name: Record main test failures
         if: ${{ failure() && github.event_name == 'push' }}
