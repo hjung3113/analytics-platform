@@ -283,8 +283,11 @@ test.describe('Configuration Context round trip with HW Time (#3485)', () => {
     await expect(hwTime).toBeVisible();
     // A menu that is still open in a tab comes back with the conditions of that tab (06 §7). Only a new tab takes over these.
     const strip = page.getByRole('tablist', { name: '열린 탭', exact: true });
-    await strip.getByRole('tab', { name: /^Configuration/ }).press('Delete');
-    await expect(strip).toHaveCount(0);
+    const closeTab = async (name: RegExp) => {
+      await strip.getByRole('tab', { name }).press('Delete');
+      await expect(strip).toHaveCount(0);
+    };
+    await closeTab(/^Configuration/);
     const bar = queryBar(page);
     const editor = queryEditor(page, bar);
     const target = editor.getByRole('button', { name: /^대상 (설비|확인 중|고정)/ });
@@ -326,6 +329,7 @@ test.describe('Configuration Context round trip with HW Time (#3485)', () => {
     await expect(grid(page).getByRole('columnheader', { name: `${units[1]} 기준`, exact: true })).toBeVisible();
     await evidence(page, testInfo, 'configuration-context-reference');
 
+    await closeTab(/^HW Time/);
     await hwTime.click();
     await expect(page).toHaveURL(/\/mars\/hw-time\?/);
     expect(readTargets()).toEqual(targets);
