@@ -3809,7 +3809,7 @@ it.each(['위로 접기', '숨기기', '삭제'])('hands focus off when a second
 });
 
 it('describes and blocks keyboard deletion of a kept chart in the merged layout actions', async () => {
-  const reason = { ko: '다른 패널이 이 값을 붙잡고 있습니다', en: 'Another panel holds this value' };
+  const reason = { ko: '다른 패널이 이 값을 유지하고 있습니다', en: 'Another panel holds this value' };
   const { tab, user, layoutActions } = await openMergedChartActions({ reason });
   const command = within(layoutActions).getByRole('button', { name: '삭제' });
   expect(command).toHaveAttribute('aria-disabled', 'true');

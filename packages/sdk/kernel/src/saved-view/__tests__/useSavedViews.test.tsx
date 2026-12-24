@@ -2332,7 +2332,7 @@ const heldPanels: MenuViewPanels = { version: 1, instances: [
 ] };
 const followingPanels: MenuViewPanels = { ...heldPanels, instances: [heldPanels.instances[0]!, { ...heldPanels.instances[1]!, inputs: [{ key: 'room', from: 'src.room', mode: 'follow' }] }] };
 const menuView = (over: Parameters<typeof viewOf>[0]) => viewOf({ kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1, context: period, page: [], chartOptions: {}, layout: null, savedScopeId: 'MEM', panels: heldPanels, ...over });
-const HELD_VIEW = menuView({ id: 'h1', name: '붙잡은 뷰' });
+const HELD_VIEW = menuView({ id: 'h1', name: '선택 유지 뷰' });
 let screenPanels: MenuViewPanels | null = null;
 let setScreen: (value: MenuViewPanels | null) => void = () => {};
 let holdsNow: (() => boolean) | undefined;

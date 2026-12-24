@@ -17,7 +17,7 @@ const TEXT = {
     paneConditionsHelp: '선택한 칸의 화면과 적용된 조건을 담은 링크를 복사합니다. 보드 배치와 편집 중인 변경은 빠집니다.',
     paneConditionsDone: '선택한 칸의 화면과 적용된 조건을 담은 링크를 복사했습니다. 보드 배치와 편집 중인 변경은 빠집니다.',
     paneShortDone: '선택한 칸의 화면 링크입니다.',
-    conditionsDone: '현재 적용된 조건의 링크를 복사했습니다. 편집 중인 변경은 제외됩니다.', held: '붙잡은 패널은 저장해야 전달됩니다.', menuDone: '조건 없는 메뉴 주소를 복사했습니다.',
+    conditionsDone: '현재 적용된 조건의 링크를 복사했습니다. 편집 중인 변경은 제외됩니다.', held: '선택 유지 중인 패널은 저장해야 전달됩니다.', menuDone: '조건 없는 메뉴 주소를 복사했습니다.',
     conditionsFailed: '현재 조건 링크를 복사하지 못했습니다.', menuFailed: '메뉴 주소를 복사하지 못했습니다.',
     address: '주소 복사', addressHelp: '현재 화면의 적용 주소를 복사합니다.', addressDone: '주소를 복사했습니다.',
     addressFailed: '주소를 복사하지 못했습니다.', addressPending: '주소를 저장하는 중입니다…',

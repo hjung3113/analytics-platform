@@ -70,8 +70,8 @@ export default function ExecutionDetail({ params }: PageProps) {
           </div>
           <FieldList layout="inline">
             <FieldRow label="EquipmentID" mono>{equipmentId}</FieldRow>
-            <FieldRow label="entityType" mono>{entityType ?? '—'}</FieldRow>
-            <FieldRow label="anchor" mono>{anchor ?? '—'}</FieldRow>
+            <FieldRow label={m('executionDetailExecutionKind')} mono>{entityType ?? '—'}</FieldRow>
+            <FieldRow label={m('executionDetailExecutionKey')} mono>{anchor ?? '—'}</FieldRow>
             <FieldRow label={m('executionDetailStartTime')} mono>{startedAt ? formatWallClock(startedAt) : '—'}</FieldRow>
           </FieldList>
         </div>

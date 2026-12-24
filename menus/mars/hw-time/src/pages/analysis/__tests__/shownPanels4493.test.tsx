@@ -90,7 +90,7 @@ it.each([['a held table', 'follow'], ['a following table', 'hold']] as const)('o
   const front = await screen.findByRole('tab', { name: '현재 단계' });
   if (front.getAttribute('aria-selected') !== 'true') { front.focus(); fireEvent.keyDown(front, { key: 'Enter' }); await settle(); }
   fireEvent.click(within(await screen.findByRole('group', { name: '다음 분석' })).getByRole('button', { name: '새 패널' }));
-  fireEvent.click(within(await screen.findByRole('dialog', { name: '새 패널' })).getByRole('option', { name: wanted === 'hold' ? '원본 표 · 붙잡기' : '원본 표' }));
+  fireEvent.click(within(await screen.findByRole('dialog', { name: '새 패널' })).getByRole('option', { name: wanted === 'hold' ? '원본 표 · 선택 유지' : '원본 표' }));
   await settle();
   const added = slots().filter(slot => !before.includes(slot));
   expect(added).toHaveLength(1);

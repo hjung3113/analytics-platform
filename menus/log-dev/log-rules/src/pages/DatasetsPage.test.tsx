@@ -172,7 +172,7 @@ describe('MEN-8 dataset menu assertions', () => {
     fireEvent.click(within(drawer).getByRole('button', { name: '결과 검토 라벨 남기기' }));
     await waitFor(() => expect(within(drawer).getByRole('status').textContent).toContain('결과 검토 라벨을 남겼습니다.'));
     close();
-    await waitFor(() => expect(table.textContent).toContain('needs_review'));
+    await waitFor(() => expect(table.textContent).toContain('검토 필요'));
     expect(table.textContent).toContain('NOT_CHECKED');
   });
   it('uses the small button variant for the regression request in the page head', async () => {

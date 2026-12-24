@@ -245,7 +245,7 @@ describe('PanelWorkspace panel badge: hidden panels', () => {
 
 describe('panel keep (#2862)', () => {
   it.each([
-    ['a reason', { ko: '이 차트에서 붙잡은 패널이 있습니다', en: 'A panel holds this chart’s selection' }],
+    ['a reason', { ko: '이 차트의 선택을 유지 중인 패널이 있습니다', en: 'A panel holds this chart’s selection' }],
     ['a blank reason', { ko: '', en: '' }],
   ])('keeps «숨기기» in the menu but disabled with %s, and the panel stays (R C4)', async (_case, reason) => {
     render(ui({ panels: PANELS.map(panel => panel.id === 'selector' ? { ...panel, keep: { reason } } : panel) }));

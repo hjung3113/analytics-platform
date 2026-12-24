@@ -114,7 +114,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); window
 
 const instance = (id: string, source: string, inputs: PanelInstanceInput[] = [], publishes = false): PanelInstance =>
   ({ id, source: { kind: 'declared', panel: source }, inputs, outputs: publishes ? [{ key: KEY, dimension: 'storeId', shape: 'set' }] : [] });
-const FILTER = '거르기', HIGHLIGHT = '강조만', IGNORE = '무시', FOLLOW = '따라가기', HOLD = '붙잡기';
+const FILTER = '거르기', HIGHLIGHT = '강조만', IGNORE = '무시', FOLLOW = '따라가기', HOLD = '선택 유지';
 const USE = { [FILTER]: 'filter', [HIGHLIGHT]: 'highlight' } as const;
 /** The record a closed source is listed as, and the title each source shows. */
 const LISTED = { stores: ['stores', 'stores', '매장별 주문'], totals: ['totals', 'totals', '합계'], regions: ['held-source', 'stores', null] } as const;

@@ -28,7 +28,7 @@ export type AnalysisPanelAddition = {
    * that tab instead of the item id's. Without it, any value `onAdd` returns is ignored.
    */
   returnsOpened?: boolean;
-  /** Offers «붙잡기» beside each panel of «새 패널». The menu keeps the held inputs and wraps that panel in `HeldAnalysisSelections` (#2862). */
+  /** Offers «선택 유지» beside each panel of «새 패널». The menu keeps the held inputs and wraps that panel in `HeldAnalysisSelections` (#2862). */
   hold?: boolean;
   /**
    * Shows «새 패널» in the workspace toolbar using inputs the caller already resolved. The caller checks availability and permission
@@ -108,7 +108,7 @@ export type PanelAddItem = {
    * placed when one of them is in view; when none is in view but one is collapsed or floating, it is not offered. Default `[id]`.
    */
   slots?: readonly string[];
-  /** «새 패널» only: the page keys whose value this panel can hold. For another key the row offers no «붙잡기». Default: every key. */
+  /** «새 패널» only: the page keys whose value this panel can hold. For another key the row offers no «선택 유지». Default: every key. */
   holds?: readonly string[];
 };
 

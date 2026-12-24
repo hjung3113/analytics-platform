@@ -170,7 +170,7 @@ async function addHeldTrend() {
   const add = buttons().find(node => node.textContent === '새 패널');
   expect(add).toBeDefined();
   await act(async () => add!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
-  await act(async () => document.querySelector<HTMLElement>('[role="menuitem"][aria-label="HW Time · 붙잡기"]')!.click());
+  await act(async () => document.querySelector<HTMLElement>('[role="menuitem"][aria-label="HW Time · 선택 유지"]')!.click());
   await vi.waitFor(() => expect(slot(COPY)).not.toBeNull());
 }
 const panelIds = () => [...host.querySelectorAll<HTMLElement>('[data-dock-panel]')].map(node => node.getAttribute('data-dock-panel'));
@@ -630,7 +630,7 @@ describe('G13 Configuration slot states', () => {
     await act(async () => { expect(await views.select(badCopy.id)).toMatchObject({ ok: true }); });
     await settleQueries();
     await vi.waitFor(() => expect(slot(COPY)).not.toBeNull());
-    expect(slot(COPY)?.textContent).toContain('붙잡은 기간을 열 수 없습니다.');
+    expect(slot(COPY)?.textContent).toContain('유지하던 기간을 열 수 없습니다.');
     // badCopy omits the original slot from its saved graph, so selecting it closes LIVE.
     expect(slot(LIVE)).toBeNull();
     expect(sourceRequests(requests).length).toBe(callsBefore);

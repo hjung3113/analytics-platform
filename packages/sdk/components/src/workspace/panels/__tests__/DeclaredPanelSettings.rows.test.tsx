@@ -133,19 +133,19 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
-const WORDS = { filter: '거르기', highlight: '강조만', ignore: '무시', follow: '따라가기', hold: '붙잡기' } as const;
+const WORDS = { filter: '거르기', highlight: '강조만', ignore: '무시', follow: '따라가기', hold: '선택 유지' } as const;
 type Word = keyof typeof WORDS;
 const CHOICES = Object.keys(WORDS) as Word[];
 /** What the drawer says for a row of the table: the line, what is chosen, what can be chosen and the held value. */
 const said = (row: string) => {
   const [line, chosen, choices] = row.split(' | ') as [string, string, string], [from, publisher] = line.split(' < ') as [string, string], [use, mode, held] = chosen.split(' ') as [Word, Word, string?];
   const label = LABELS[from.split('.')[1]!]!, offered = choices.split(' ').map(choice => choice.split('=')[0]);
-  return { line: `받는 선택 · ${publisher === '–' ? '' : `${publisher} · `}${label}`, chosen: [WORDS[use], WORDS[mode]], offered: CHOICES.filter(choice => offered.includes(choice)).map(choice => WORDS[choice]), held: held ? `붙잡은 값 · ${held.replace('–', ' – ')}` : null };
+  return { line: `받는 선택 · ${publisher === '–' ? '' : `${publisher} · `}${label}`, chosen: [WORDS[use], WORDS[mode]], offered: CHOICES.filter(choice => offered.includes(choice)).map(choice => WORDS[choice]), held: held ? `유지 중인 값 · ${held.replace('–', ' – ')}` : null };
 };
 const read = (row: HTMLElement) => {
   const radios = within(row).getAllByRole('radio'), names = (list: HTMLElement[]) => list.map(item => item.textContent);
   const lines = [...row.querySelectorAll('p')].map(line => line.textContent);
-  return { line: lines[0], chosen: names(radios.filter(item => item.getAttribute('aria-checked') === 'true')), offered: names(radios.filter(item => !(item as HTMLButtonElement).disabled)), held: lines.find(line => line?.startsWith('붙잡은 값')) ?? null };
+  return { line: lines[0], chosen: names(radios.filter(item => item.getAttribute('aria-checked') === 'true')), offered: names(radios.filter(item => !(item as HTMLButtonElement).disabled)), held: lines.find(line => line?.startsWith('유지 중인 값')) ?? null };
 };
 /** The panel a slot shows, by its declared name. */
 const nameOf = (menu: Menu, slot: string) => ({ chart: 'trend', current: 'bars' })[slot] ?? slot.replace(/^saved-instance-/, '').replace(/-held$/, '') as string;
@@ -272,7 +272,7 @@ async function walk({ rules, drawn }: Crossed, start: number, steps: readonly St
     await openSettings('table');
     expect(named(), `the row, ${where}`).toBe(expected);
     // The drawer offers to hold a value exactly while the body reads one.
-    expect((radio(LABELS.store!, '붙잡기') as HTMLButtonElement).disabled, `the hold, ${where}`).toBe(value === NOTHING);
+    expect((radio(LABELS.store!, '선택 유지') as HTMLButtonElement).disabled, `the hold, ${where}`).toBe(value === NOTHING);
   };
   for (const [index, [kind, expected, value]] of steps.entries()) {
     const where = `step ${index + 1}: ${kind}`;
@@ -294,11 +294,11 @@ async function walk({ rules, drawn }: Crossed, start: number, steps: readonly St
   // A hold names the panel its reference still names, and nobody when it took the value through a record.
   const record = rules.record.always ? rules.panels.some(({ inputs }) => inputs.store?.from) && input!.from.startsWith('matrix.') : input!.from.startsWith(`${reserved}.`);
   if (expected !== null || record) {
-    await choose(LABELS.store!, '붙잡기');
+    await choose(LABELS.store!, '선택 유지');
     expect(named(), `held after ${last}`).toBe(record ? null : expected);
     await choose(LABELS.store!, '따라가기');
     expect(named(), `followed again after ${last}`).toBe(expected);
-  } else expect(radio(LABELS.store!, '붙잡기')).toBeDisabled();
+  } else expect(radio(LABELS.store!, '선택 유지')).toBeDisabled();
   // An ignored row names the panel the body reads once it is connected again.
   await choose(LABELS.store!, '무시');
   const ignored = named();
@@ -360,7 +360,7 @@ describe('a body of a menu that only declares reads what its drawer shows', () =
     await openSettings('table');
     expect(named()).toBeNull();
     expect(radio(LABELS.store!, '거르기')).toBeChecked();
-    expect(radio(LABELS.store!, '붙잡기')).toBeDisabled();
+    expect(radio(LABELS.store!, '선택 유지')).toBeDisabled();
     const saved = await act(() => views.saveAs({ name: 'cross-key', kind: 'menu-view' }));
     expect(saved.ok && saved.value.view.kind === 'menu-view' && JSON.stringify(saved.value.view.panels)).toBe(JSON.stringify({ version: 1, instances: graph }));
   });
@@ -384,7 +384,7 @@ describe('a body of a menu that only declares reads what its drawer shows', () =
     await openSettings('both');
     const after = async (choice: string) => { await choose(LABELS.store!, choice); return received('both'); };
     expect(await after('강조만')).toBe('받음: day filter, store highlight / 못 읽음: 없음');
-    expect(await after('붙잡기')).toBe('받음: day filter, store highlight / 못 읽음: 없음');
+    expect(await after('선택 유지')).toBe('받음: day filter, store highlight / 못 읽음: 없음');
     expect(await after('무시')).toBe('받음: day filter / 못 읽음: 없음');
     // The connection is the reader's own: a save lists only what the rule connects.
     expect(await stored('both')).toEqual([]);
@@ -534,7 +534,7 @@ describe('a body of a menu that only declares reads what its drawer shows', () =
     expect(await received('mixed')).toBe('받음: store filter, store highlight / 못 읽음: 없음');
     await openSettings('mixed');
     expect(radio(LABELS.store!, '거르기')).toBeChecked();
-    await choose(LABELS.store!, '붙잡기');
+    await choose(LABELS.store!, '선택 유지');
     expect(await received('mixed')).toBe('받음: store filter, store highlight / 못 읽음: 없음');
   });
 
@@ -561,7 +561,7 @@ describe('a body of a menu that only declares reads what its drawer shows', () =
     expect(await kept('page')).toBe('follow highlight');
     await choice('거르기');
     expect(await kept('page')).toBe('follow filter');
-    await choice('붙잡기');
+    await choice('선택 유지');
     expect(await kept(only ? 'page' : 'panel')).toBe('hold -');
     await choice('따라가기');
     expect(await kept('page')).toBe('follow -');

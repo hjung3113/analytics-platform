@@ -105,12 +105,12 @@ describe('ManagedSystemScopePicker', () => {
       />,
     );
     const trigger = screen.getByRole('button', { name: '전체 시스템' });
-    const reason = screen.getByText('이 화면은 모든 시스템을 함께 봅니다');
+    const reason = screen.getByText('전체 시스템을 보는 화면이라 선택 불가');
     expect(trigger).toBeDisabled();
     expect(within(trigger).getByText('전체 시스템')).toBeVisible();
     expect(reason).toBeVisible();
     expect(trigger).toHaveAttribute('aria-describedby', reason.id);
-    expect(trigger).toHaveAccessibleDescription('이 화면은 모든 시스템을 함께 봅니다');
+    expect(trigger).toHaveAccessibleDescription('전체 시스템을 보는 화면이라 선택 불가');
   });
 
   it('reports the id or undefined and keeps no value of its own', () => {
