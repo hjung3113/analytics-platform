@@ -20,14 +20,14 @@ function carryOut(state: TabsState, move: TabMove, menu: string, { callerGone = 
 }
 
 /** The state that a line of the table writes; the id of a tab is `t` and its place. */
-function given({ tabs: text, closed, closedAt, noList }: State): TabsState {
+function given({ tabs: text, closed, closedAt, outside, noList }: State): TabsState {
   const read = text.split('|').map((one, at) => ({ id: `t${at + 1}`, at: one.startsWith('*'), entry: one.startsWith('~'), screens: one.replace(/[*~]/, '').split('+').map(menu => screen(menu)) }));
   const [first, ...rest] = read;
   let list = rest.reduce((doc, { id, screens }) => showTab(doc, { tab: id, screens }), startTabs(null, { tab: first.id, screens: first.screens }));
   if (closed) list = { ...list, closed: closed.split(',').map((one, at) => { const [menu, index] = one.split('@'); return { sheet: startTabs(null, { tab: `closed${at + 1}`, screens: [screen(menu)] }).board.sheets[0], index: Number(index) }; }) };
   const on = read.find(one => one.at || one.entry);
   const last = on ? { tab: on.id, screens: on.screens } : null;
-  const shown = on?.at ? last! : { tab: closedAt ? 'closed1' : on!.id, screens: [] };
+  const shown = on?.at ? last! : { tab: closedAt ? 'closed1' : outside ? 'outside' : on!.id, screens: [] };
   return { tabs: noList ? null : showTab(list, shown), shown, last };
 }
 function asked(action: Action): TabAction {
@@ -70,6 +70,7 @@ describe('the record of a tab, the limit and a list that changed', () => {
   const full = tabs(...Array.from({ length: MAX_LIVE_TABS }, (_, i) => `t${i}`));
   const start = at(split, 'start', screen('start'));
   const fullAtStart = at(full, 't0', screen('start'));
+  // What a menu's name and «이어서» lead to. «새 탭» always opens one, up to the limit.
   it.each<[string, TabsState, 'here' | 'open' | 'full', 'open' | 'here' | 'full']>([
     ['a start screen', start, 'here', 'open'],
     ['a start screen reached from another menu', at(split, 'b', screen('start')), 'open', 'open'],
@@ -87,9 +88,9 @@ describe('the record of a tab, the limit and a list that changed', () => {
     ['a start screen at the limit', at(tabs('start', ...Array.from({ length: MAX_LIVE_TABS - 1 }, (_, i) => `t${i}`)), 'start', screen('start')), 'here', 'full'],
     ['a used tab at its start screen at the limit', fullAtStart, 'full', 'full'],
     ['a tab the list does not hold, at the limit', at(full, 'pasted'), 'full', 'full'],
-  ])('a menu that is not open, from %s', (_name, state, pick, other) => {
+  ])('a menu that is not open, from %s', (_name, state, pick, resume) => {
     const to = (action: TabAction) => { const move = planMove(state, action, facts); return move.full ? 'full' : move.write.do; };
-    expect([to({ do: 'pick', menuId: 'new' }), to({ do: 'resume', address: '/new' }), to({ do: 'new' })]).toEqual([pick, other, other]);
+    expect([to({ do: 'pick', menuId: 'new' }), to({ do: 'resume', address: '/new' }), to({ do: 'new' })]).toEqual([pick, resume, (state.tabs?.board.sheets.length ?? 0) >= MAX_LIVE_TABS ? 'full' : 'open']);
   });
 
   it('follows a tab that was moved', () => {
@@ -176,7 +177,8 @@ describe('generated walks', () => {
           else if (!there) expect(end.focus, say).toEqual(end.tabs && end.tabs.board.sheets.length > 1 ? { card: best.id } : 'title');
         } else {
           expect(['here', 'open'].includes(write.do) || answer.full, say).toBe(true);
-          // Only a tab that no menu was ever in gives way, and to «이어서» or «새 탭» only one without any screen.
+          if (action.do === 'new') expect(write.do, say).not.toBe('here');
+          // Only a tab that no menu was ever in gives way, and to «이어서» only one without any screen.
           const was = [...past, ...(state.last ? [state.last] : [])].filter(({ tab }) => tab === shown.tab).flatMap(({ screens }) => screens.map(({ menuId }) => menuId));
           if (write.do === 'here' && was.length > 0) expect(action.do === 'pick' && sheets.concat(state.tabs?.closed.map(one => one.sheet) ?? []).filter(({ id }) => id === shown.tab).every(({ panes }) => panes.every(({ screen: at }) => at?.menuId === facts.startMenuId)), say).toBe(true);
         }
@@ -201,7 +203,7 @@ describe('generated walks', () => {
   it('keeps every rule', () => {
     const seen = new Set<string>();
     for (let seed = 1; seed <= 600; seed += 1) walk(seed, seen);
-    expect([...seen].sort()).toEqual(['close none', 'close swap', 'duplicate full', 'duplicate none', 'duplicate show', 'new full', 'new here', 'new open', 'pick full', 'pick here', 'pick none', 'pick open', 'pick show',
+    expect([...seen].sort()).toEqual(['close none', 'close swap', 'duplicate full', 'duplicate none', 'duplicate show', 'new full', 'new open', 'pick full', 'pick here', 'pick none', 'pick open', 'pick show',
       'reopen full', 'reopen none', 'reopen show', 'resume full', 'resume here', 'resume none', 'resume open', 'resume show', 'show none', 'show show'].sort());
   });
 });

@@ -4,9 +4,9 @@
  *
  * Tabs are written in the order of their cards: `a|*b+c` is a tab with menu a and the shown one with b and c beside it. `~` marks the tab that an
  * entry of no menu, such as the board, belongs to; such an entry may also belong to a closed tab (`closedAt`). `closed` lists the closed tabs, the
- * newest first, with the place each one had.
+ * newest first, with the place each one had. Where no tab is marked, the entry belongs to a tab that the list does not hold (`outside`).
  */
-export type State = { tabs: string; closed?: string; closedAt?: string; noList?: boolean };
+export type State = { tabs: string; closed?: string; closedAt?: string; outside?: true; noList?: boolean };
 export const STATES = {
   'one tab': { tabs: '*a', noList: true },
   'two tabs': { tabs: 'a|*b' },
@@ -21,6 +21,7 @@ export const STATES = {
   'the board from a tab with two screens': { tabs: 'a|~b+c' },
   'the board from the only tab': { tabs: '~a', noList: true },
   'the board from a tab closed since': { tabs: 'a|c', closed: 'b@1', closedAt: 'b' },
+  'the board opened anew at its address': { tabs: 'a|b', outside: true },
 } satisfies Record<string, State>;
 
 export type Action =
@@ -100,5 +101,11 @@ export const TABLE: Row[] = [
   ['the board from a tab closed since', { do: 'show', tab: 2 }, 'show', 'a|*c', 'card 2'],
   ['the board from a tab closed since', { do: 'close', tab: 2 }, 'none', 'a', 'title'],
   ['the board from a tab closed since', { do: 'duplicate', tab: 1 }, 'show', 'a|c|*a', 'card 3'],
+
+  // Only a menu picked by its name may take the entry's own tab.
+  ['the board opened anew at its address', { do: 'new', menu: 'a' }, 'open', 'a|b|*a', 'title'],
+  ['the board opened anew at its address', { do: 'new', menu: 'c' }, 'open', 'a|b|*c', 'title'],
+  ['the board opened anew at its address', { do: 'pick', menu: 'c' }, 'here', 'a|b|*c', 'title'],
+  ['the board opened anew at its address', { do: 'pick', menu: 'a' }, 'show', '*a|b', 'caller'],
 ];
 export const nameOf = ([state, action, write]: Row) => `${state}: ${Object.values(action).filter(value => value !== true).join(' ')}${'row' in action ? ' in the sidebar' : ''} → ${write}`;

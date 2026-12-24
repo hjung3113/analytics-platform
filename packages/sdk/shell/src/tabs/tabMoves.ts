@@ -81,10 +81,11 @@ function planPick(state: TabsState, action: Extract<TabAction, { do: 'pick' | 'r
     return action.do === 'pick' ? { write: { do: 'here' }, list: same, focus: 'caller' } : stay('caller');
   }
   // A tab whose record, open or closed, holds no screen has nothing to keep, and one that only ever showed the start screen gives way to a menu.
+  // «새 탭» is always a tab of its own.
   // A visit to the board or a share address leaves no record: the list has no address to lose there, and Back still returns to it.
   const open = tabOf(now, shown.tab);
   const record = (open ?? now.closed.find(({ sheet }) => sheet.id === shown.tab)?.sheet)?.panes.flatMap(({ screen, previous }) => [screen, previous].flatMap(one => one ?? [])) ?? [];
-  const gives = action.do === 'pick' ? record.every(({ menuId }) => menuId === facts.startMenuId) : record.length === 0;
+  const gives = action.do === 'pick' ? record.every(({ menuId }) => menuId === facts.startMenuId) : action.do === 'resume' && record.length === 0;
   if (gives && open) return { write: { do: 'here' }, list: same, focus: 'caller' };
   if (now.board.sheets.length >= MAX_LIVE_TABS) return { ...stay('caller'), full: true };
   return gives ? { write: { do: 'here' }, list: same, focus: 'caller' } : { write: { do: 'open' }, list: held => held ?? now, focus: 'caller' };

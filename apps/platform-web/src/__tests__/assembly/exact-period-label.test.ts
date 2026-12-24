@@ -13,6 +13,12 @@ describe('a period label that keeps its hours', () => {
     expect(formatExactPeriod(from, to, 'ko')).toBe(full);
     expect(formatExactPeriod(from, to, 'ko', { short: true })).toBe(short);
   });
+
+  it('keeps the seconds where it is asked to', () => {
+    const [from, to] = ['2026-09-24T07:00:11', '2026-09-24T22:00:00'];
+    expect([false, true].map(short => formatExactPeriod(from, to, 'ko', { short, precision: 'second' }))).toEqual(['2026-09-24 07:00:11~22:00:00', '09-24 07:00:11~22:00:00']);
+    expect(formatExactPeriod('2026-09-24T00:00:00', '2026-09-27T00:00:00', 'ko', { precision: 'second' })).toBe('2026-09-24 → 2026-09-26 (3일)');
+  });
 });
 
 describe('a period label in days', () => {

@@ -12,9 +12,10 @@ type Words = { lang: Lang; tx: (text: { ko: string; en: string }) => string; unk
 
 /**
  * `id`: its two ends, which tell one period from another. `texts`: the ways to write it, the shortest first: in the words of the query bar (06 §6.3)
- * without and with the year, then the same two with the hours, for periods of the same days.
+ * without and with the year, then the same two with the hours, for periods of the same days, and with the seconds.
+ * The ones with the year are in the odd places.
  */
-type Period = { id: string; texts: readonly [short: string, full: string, shortHours: string, fullHours: string] };
+type Period = { id: string; texts: readonly string[] };
 /** The period of a tab's first screen. */
 function periodOf(registry: Registry, sheet: Sheet, lang: Lang): Period | null {
   const [screen] = screensOf(sheet);
@@ -23,10 +24,9 @@ function periodOf(registry: Registry, sheet: Sheet, lang: Lang): Period | null {
   if (context.time !== 'apply') return null;
   try {
     const { from, to } = parseQuery(screen.query, pageKeys, { repeated: repeatedPageKeys }).global;
-    if (!from) return null;
-    const days = [formatPeriod(from, to, lang, { short: true }), formatPeriod(from, to, lang)] as const;
-    const hours = to ? [formatExactPeriod(from, to, lang, { short: true }), formatExactPeriod(from, to, lang)] as const : days;
-    return { id: `${from} ${to ?? ''}`, texts: [...days, ...hours] };
+    if (!from || !to) return null;
+    const exact = (precision: 'minute' | 'second') => [true, false].map(short => formatExactPeriod(from, to, lang, { short, precision }));
+    return { id: `${from} ${to}`, texts: [formatPeriod(from, to, lang, { short: true }), formatPeriod(from, to, lang), ...exact('minute'), ...exact('second')] };
   } catch { return null; }
 }
 
@@ -57,10 +57,11 @@ export function tabNames(registry: Registry, sheets: readonly Sheet[], copies: M
     const number = copy > 1 ? `(${copy})` : null;
     /** No other period of a twin reads the same that way. */
     const tells = (text: string, at: number) => !twins.some(other => other.period?.id !== period?.id && other.period?.texts[at] === text);
-    const [, full, , fullHours] = period?.texts ?? [];
+    const texts = period?.texts ?? [];
+    const full = texts.find((text, at) => at % 2 === 1 && tells(text, at));
     names.set(sheet.id, {
-      parts, copy: number, period: twins.length > alike.length ? period?.texts.find(tells) ?? fullHours ?? null : null,
-      full: [title, number, full && `· ${tells(full, 1) ? full : fullHours}`].filter(Boolean).join(' '),
+      parts, copy: number, period: twins.length > alike.length ? texts.find(tells) ?? null : null,
+      full: [title, number, full && `· ${full}`].filter(Boolean).join(' '),
     });
   }
   return names;

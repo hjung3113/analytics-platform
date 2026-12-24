@@ -145,9 +145,10 @@ export function formatPeriod(from: string | null, to: string | null, lang: 'ko' 
 
 /**
  * A period with its hours: whole days as `formatPeriod`, a shorter range as `2026-09-24 07:00~22:00`, over midnight with both dates.
+ * `precision: 'second'` keeps the seconds, to tell apart two ranges of the same minutes.
  * `short` leaves the year and the number of days out, for a label whose full text is one step away.
  */
-export function formatExactPeriod(from: string, to: string, lang: 'ko' | 'en', { short = false }: { short?: boolean } = {}): string {
+export function formatExactPeriod(from: string, to: string, lang: 'ko' | 'en', { short = false, precision = 'minute' }: { short?: boolean; precision?: 'minute' | 'second' } = {}): string {
   const days = from.endsWith(MIDNIGHT) && to.endsWith(MIDNIGHT) && from < to;
   if (days && !short) return formatPeriod(from, to, lang);
   const cut = (value: string) => (short ? value.slice(5) : value);
@@ -155,7 +156,7 @@ export function formatExactPeriod(from: string, to: string, lang: 'ko' | 'en', {
     const [first, last] = [from.slice(0, 10), shift(to, -HOURS_PER_DAY).slice(0, 10)];
     return first === last ? cut(first) : `${cut(first)} → ${cut(last)}`;
   }
-  const [start, end] = [formatWallClock(from, 'minute'), formatWallClock(to, 'minute')];
+  const [start, end] = [formatWallClock(from, precision), formatWallClock(to, precision)];
   return start.slice(0, 10) === end.slice(0, 10) ? `${cut(start)}~${end.slice(11)}` : `${cut(start)} ~ ${cut(end)}`;
 }
 

@@ -300,6 +300,10 @@ describe('the tab strip (#4523)', () => {
     await act(async () => { host.setGlobal({ from: '2026-09-25T10:00:00', to: '2026-09-26T09:00:00' }); });
     expect(names()).toEqual(['메뉴 a09-25 09:00 ~ 09-26 09:00', '*메뉴 a09-25 10:00 ~ 09-26 09:00']);
     expect(full()).toEqual(['메뉴 a · 2026-09-25 09:00 ~ 2026-09-26 09:00', '메뉴 a · 2026-09-25 10:00 ~ 2026-09-26 09:00']);
+    // And the same minutes read the same without the seconds.
+    await act(async () => { host.setGlobal({ from: '2026-09-25T09:00:22', to: '2026-09-26T09:00:00' }); });
+    expect(names()).toEqual(['메뉴 a09-25 09:00:00 ~ 09-26 09:00:00', '*메뉴 a09-25 09:00:22 ~ 09-26 09:00:00']);
+    expect(full()).toEqual(['메뉴 a · 2026-09-25 09:00:00 ~ 2026-09-26 09:00:00', '메뉴 a · 2026-09-25 09:00:22 ~ 2026-09-26 09:00:00']);
     // The same period is a copy, told by its number.
     await act(async () => { host.setGlobal({ from: '2026-09-25T09:00:00', to: '2026-09-26T09:00:00' }); });
     expect(names()).toEqual(['메뉴 a', '*메뉴 a(2)']);

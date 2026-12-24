@@ -1,6 +1,7 @@
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cards, click, eachTabsApp, go, host, main, open, row, search, settle, start, strip } from './test-support';
+import { cards, click, eachTabsApp, go, host, main, mount, open, row, search, settle, start, strip } from './test-support';
+import { resetLiveTabsForTests } from '../liveTabsSession';
 import { nameOf, STATES, TABLE, type Action, type Focus } from './tabTable';
 
 /** The table of the tab moves in the assembled shell (#4523): what is on screen, how many Back steps it took and where focus is. */
@@ -30,6 +31,15 @@ const GIVEN: Record<keyof typeof STATES, () => Promise<unknown>> = {
     await start('/mars/a?v=1'); await open('b'); await board(); await click(cards()[0]); await open('c'); await click(closer(2));
     await go(() => { window.history.go(-2); });
   },
+  'the board opened anew at its address': async () => {
+    await start('/mars/a?v=1'); await open('b');
+    cleanup(); resetLiveTabsForTests();
+    window.history.pushState(null, '', '/board');
+    mount();
+    await screen.findByRole('heading', { level: 1, name: '분석 보드' });
+    await waitFor(() => { expect(cards()).toHaveLength(2); });
+    await settle();
+  },
 };
 
 const rail = () => document.querySelector<HTMLElement>('nav[aria-label="시스템 레일"]')!;
@@ -54,7 +64,14 @@ async function perform(action: Action): Promise<HTMLElement> {
       return button;
     }
     case 'new': {
-      const button = screen.getByRole('button', { name: `메뉴 ${action.menu} 메뉴 동작` });
+      const button = screen.queryByRole('button', { name: `메뉴 ${action.menu} 메뉴 동작` });
+      // The board has no sidebar with the menus of a system: there the strip has «새 탭».
+      if (!button) {
+        const add = screen.getByRole('button', { name: '새 탭' });
+        await press(add);
+        await click(await screen.findByRole('option', { name: new RegExp(`메뉴 ${action.menu}(?!-)`) }));
+        return add;
+      }
       act(() => { button.focus(); });
       fireEvent.keyDown(button, { key: 'Enter' });
       await click(await screen.findByRole('menuitem', { name: '새 탭으로 열기' }));
@@ -92,11 +109,13 @@ const position = () => (window.history.state as { apIdx?: number } | null)?.apId
 describe('each action from each state (#4523)', () => {
   it.each(TABLE.map(row => ({ name: nameOf(row), row })))('$name', async ({ row: [state, action, write, after, focus] }) => {
     await GIVEN[state]();
-    const from = { at: position(), length: window.history.length };
+    const from = { tab: main.tab, at: position(), length: window.history.length };
     const caller = await perform(action);
     await waitFor(() => { expect(onScreen()).toBe(withoutBoardMark(after)); expect(where(caller)).toBe(focus); });
     await settle();
     expect([onScreen(), where(caller)]).toEqual([withoutBoardMark(after), focus]);
+    // The names do not tell a new tab from the entry's own one.
+    if (write === 'here' || write === 'open') expect(main.tab === from.tab).toBe(write === 'here');
     // A menu picked at its own start with nothing to change writes no entry either.
     const same = write === 'here' && STATES[state].tabs.split('|').includes(after.split('|').find(tab => tab.startsWith('*'))!);
     expect(from.at === undefined ? window.history.length - from.length : position()! - from.at).toBe(write === 'none' || write === 'swap' || same ? 0 : 1);
