@@ -1,8 +1,6 @@
 import type { Text } from '@ap/contracts';
 import { CUSTOM_GROUP_LABELS } from '@ap/kernel';
 
-/** A made chart whose rows do not fit it. */
-export const CHART_PANEL_CANNOT_DRAW = { ko: '받은 데이터로 이 차트를 그릴 수 없습니다: {field}', en: 'This chart cannot be drawn from the data received: {field}' } as const satisfies Text;
 export const OUTCOME_OPEN_CONDITIONS = { ko: '조건 열기', en: 'Open conditions' } as const satisfies Text;
 
 /** Component SDK UI copy (docs/06 §23): domain values and identifiers stay untranslated. */
@@ -997,7 +995,7 @@ export const COMPONENTS_MESSAGES = {
   chartPanelMeasure: { ko: '지표', en: 'Measure' },
   chartPanelBreakdown: { ko: '기준', en: 'Breakdown' },
   chartPanelAdd: { ko: '더하기', en: 'Add' },
-  chartPanelCannotDraw: CHART_PANEL_CANNOT_DRAW,
+  chartPanelCannotDraw: { ko: '받은 데이터로 이 차트를 그릴 수 없습니다: {field}', en: 'This chart cannot be drawn from the data received: {field}' },
   panelPinnedKey: { ko: '고정 패널', en: 'Pinned panels' },
   panelPin: { ko: '{title} 고정', en: 'Pin {title}' },
   panelPinned: { ko: '{title} 고정됨', en: '{title} pinned' },

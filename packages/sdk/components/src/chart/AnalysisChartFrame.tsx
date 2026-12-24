@@ -1297,7 +1297,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       ...(rowLabels ? [rowLabels.byCategory.get(x) ?? ''] : []),
     ]);
     downloadChartCsv({ ...p, unit, context: global }, header, body);
-    notify(m(host.inPlatform ? 'chartExportedVisibleCsv' : 'chartExportedVisibleCsvStandalone', { chartId: p.chartId }));
+    notify(m(host.inPlatform ? 'chartExportedVisibleCsv' : 'chartExportedVisibleCsvStandalone', { chartId: safeFileName(p.chartId) }));
   }
 
   const oneHour = global.to ? presetWindow(1, timeBounds, global.to) : null;

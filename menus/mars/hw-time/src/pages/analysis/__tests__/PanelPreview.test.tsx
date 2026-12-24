@@ -60,7 +60,7 @@ it('isolates a same-key heatmap answer and refusal from a mounted daily line', a
   fireEvent.click(builder.getByRole('radio', { name: 'Motion 평균 동작시간' }));
   fireEvent.click(builder.getByRole('radio', { name: '설비' }));
   fireEvent.click(builder.getByRole('button', { name: '더하기' }));
-  const line = await screen.findByTestId('hw-chart-1');
+  const line = await screen.findByTestId('made:hw-time:chart-1:motionSeconds:equipment');
   const panel = line.closest('[aria-busy]');
   const lineBefore = panel?.textContent;
   expect(line.textContent).toContain('"points":[["2026-09-19T00:00:00",4]]');
@@ -84,7 +84,7 @@ it('isolates a same-key heatmap answer and refusal from a mounted daily line', a
   await waitFor(() => expect(aside.getByText('이 Scope에 접근 권한이 없습니다')).toBeTruthy());
   expect(aside.queryByTestId('hw-equipment-days')).toBeNull();
   expect.soft(panel?.textContent).toBe(lineBefore);
-  expect(screen.getByTestId('hw-chart-1')).toBe(line);
+  expect(screen.getByTestId('made:hw-time:chart-1:motionSeconds:equipment')).toBe(line);
   expect(keyReads).toHaveLength(3);
 });
 

@@ -338,6 +338,17 @@ describe('made charts', () => {
     expect(await screen.findByText('추세 west')).toBeInTheDocument();
   });
 
+  it('a value the menu marks as not to be picked is drawn and left out of the picks', async () => {
+    await mount(<DeclaredWorkspace {...declaredWorkspace({ ...abilities, charts: { body: (chart: MadeChartPanel) => <MadeChartFrame chart={chart} rows={ROWS.bar} isPointSelectable={({ x }) => x !== 'south'} /> } })} />);
+    await makeChart('막대');
+    await show(TITLE);
+    await userEvent.click(await screen.findByRole('button', { name: '표로 보기' }));
+    expect(await screen.findByRole('row', { name: /south/ })).toHaveTextContent('30');
+    await userEvent.click(await screen.findByRole('button', { name: / 더보기$/ }));
+    await press('이 지점만 선택');
+    await waitFor(() => expect(platform.pageParams('chart-1.selection')).toEqual(['west']));
+  });
+
   it.each([
     ['no rows', [], '조건에 맞는 결과가 없습니다'],
     ['rows that do not fit', [{ storeId: 'south', date: 'yesterday', quantity: 1 }], '받은 데이터로 이 차트를 그릴 수 없습니다: 날짜'],
