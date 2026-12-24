@@ -158,10 +158,11 @@ pin file is in place; the files next to the compose file do. If the output is co
 1. Make sure no backup, upgrade or restore of this project is running, and wait for one that is. If the lock directory is there, its
    owner file names the holder; remove a stale lock only as described in «One maintenance lock» above.
 2. Stop the stack: `docker compose --env-file .env.production -f docker-compose.production.yml -p platform-api stop`.
-3. Look for `docker-compose.restore-<project>.yml.new-<UTC timestamp>` and `….pre-<UTC timestamp>` of this run. Go by the time in the
-   name, which is not earlier than the start of the run; the modification time of the copy is older.
-   - `.new-` is there: the pin file was not replaced. Leave it as it is, do not use the `.pre-` copy (it may be incomplete), and
-     remove the `.new-` file.
+3. Look for `docker-compose.restore-<project>.yml.new-<UTC timestamp>` and `….pre-<UTC timestamp>` of this run: the time in the name lies
+   between its start and its end (the modification time of the copy is older). If another restore or upgrade of this project ran after it, that
+   later run decides the pin file: go by its output instead.
+   - `.new-` is there: the pin file was not replaced. Leave it as it is and do not use the `.pre-` copy, which may be incomplete.
+     Remove both files of this run, the `.pre-` copy first.
    - Only `.pre-` is there: the pin file was replaced. Put the copy back with `mv -f` over `docker-compose.restore-<project>.yml`.
    - Neither is there: an earlier pin file, if there was one, is still in place. If the installation had none before the run, move a
      pin file that is there now away and check the `:local` tags as described above.
