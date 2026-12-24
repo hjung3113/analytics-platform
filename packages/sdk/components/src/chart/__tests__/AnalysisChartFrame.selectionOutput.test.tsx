@@ -2003,6 +2003,21 @@ describe('directRange reconciles with shared markSelection ranges', () => {
     expect(writes()).toBe(0);
   });
 
+  it('drops a first rail press on the one day already picked when the next press is somewhere else', async () => {
+    const { host, directChange, writes } = await mountDirect({ range: 'a/a' });
+    const press = (index: number) => { pointer(grip(host, 'sweep'), 'pointerdown', x(index)); pointer(window, 'pointerup', x(index)); };
+    press(0);
+    pointer(document.body, 'pointerdown', 400);
+    pointer(window, 'pointerup', 400);
+    press(2);
+    expect(writes()).toBe(0);
+    expect(search()).toBe('a/a');
+    expect(directChange.mock.calls).toEqual([[{ from: 'c', to: 'c' }, 'drag']]);
+    press(1);
+    expect(search()).toBe('b/c');
+    expect(writes()).toBe(1);
+  });
+
   it.each(['key up', 'blur'])('writes a held, repeating handle key once on %s', async end => {
     const { host, directChange, writes } = await mountDirect({ range: 'a/c' });
     const start = grip(host, 'start');

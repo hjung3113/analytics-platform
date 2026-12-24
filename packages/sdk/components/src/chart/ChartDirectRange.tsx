@@ -221,7 +221,8 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange,
     function leaveRail(event: PointerEvent) {
       const onRail = event.target instanceof Element && overlay?.contains(event.target)
         && event.target.closest<HTMLElement>('[data-range-grip]')?.dataset.rangeGrip === 'sweep';
-      if (held.current && anchorClick !== null && !onRail) cancelGesture();
+      // A first press on the range already shown previews nothing but still waits, so `held` cannot answer this.
+      if (live.current.onSettle && anchorClick !== null && !onRail) cancelGesture();
     }
     function down(event: PointerEvent) {
       suppressClick = false;
