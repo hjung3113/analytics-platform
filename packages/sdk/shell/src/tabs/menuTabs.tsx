@@ -23,7 +23,8 @@ function KeepLastScreens({ last }: { last: RefObject<ShownTab | null> }) {
 
 /**
  * The live tabs of a shell: `value` for `MenuTabsProvider` (null in a host without them), the `strip` above the screens and the `share` of the
- * first one. `strip` draws nothing while the person has one tab, and an empty row of its height while its code is on the way.
+ * first one. `strip` takes whether two screens stand over each other. It draws nothing while the person has one tab, and an empty row of its
+ * height while its code is on the way.
  */
 export function useMenuTabs({ hidden, onSide }: { hidden: boolean; onSide: () => void }) {
   const main = useMainTabOptional();
@@ -85,9 +86,9 @@ export function useMenuTabs({ hidden, onSide }: { hidden: boolean; onSide: () =>
     setAsked(true);
   }, [setShare, forPerson]);
 
-  const strip: ReactNode = enabled && <><KeepLastScreens key={owner} last={last} />{(several || asked || ready) && <ShellBoundary fallback={<GiveUp onGiveUp={runWaiting} />}>
+  const strip = (stacked: boolean): ReactNode => enabled && <><KeepLastScreens key={owner} last={last} />{(several || asked || ready) && <ShellBoundary fallback={<GiveUp onGiveUp={runWaiting} />}>
     <ScreenPartBody module={liveTabsModule} pending={several && !hidden && <div aria-hidden className={STRIP_HEIGHT} />}>
-      {({ LiveTabs }) => <LiveTabs key={owner} owner={owner} last={last} attach={attach} inPlace={inPlace} hidden={hidden} railHost={railHost} onShare={setShare} onSide={onSide} />}
+      {({ LiveTabs }) => <LiveTabs key={owner} owner={owner} last={last} attach={attach} inPlace={inPlace} hidden={hidden} stacked={stacked} railHost={railHost} onShare={setShare} onSide={onSide} />}
     </ScreenPartBody>
   </ShellBoundary>}</>;
   return { value, strip, share, resize };

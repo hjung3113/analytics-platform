@@ -229,27 +229,30 @@ describe('the tab strip (#4523)', () => {
     await waitFor(() => { expect(names()).toEqual(['메뉴 a', '*메뉴 b']); });
   });
 
-  it('shows a tab from its top, by a click, by Back and from the board, and leaves a move inside a tab to Kernel', async () => {
+  it('shows a tab where it was left, by a click, by Back and from the board, and leaves a move inside a tab to Kernel', async () => {
     await start('/mars/a?v=1');
     await act(async () => { main.setSide({ menuId: 'c', params: {}, query: '?v=1' }); });
     await search('b');
     await waitFor(() => { expect(cards()).toHaveLength(2); });
+    // Without a width the two screens of the first tab stand over each other, so all three scroll.
     const scrollers = () => ['#platform-main', '[data-side-scroll]', '[data-board-window-area]'].flatMap(selector => document.querySelector(selector) ?? []);
-    const down = () => { for (const element of scrollers()) element.scrollTop = 300; };
+    const down = (to: number) => { for (const element of scrollers()) { fireEvent.wheel(element); element.scrollTop = to; fireEvent.scroll(element); } };
     const tops = () => scrollers().map(({ scrollTop }) => scrollTop);
-    down();
+    const first = () => tops()[0];
+    down(300);
     await click(cards()[0]);
     expect(tops()).toEqual([0, 0, 0]);
-    down();
+    down(200);
     await go(() => { window.history.back(); });
-    expect([title(), tops()]).toEqual(['메뉴 b', [0, 0]]);
-    down();
+    expect([title(), first()]).toEqual(['메뉴 b', 300]);
     await act(async () => { host.navigate('/mars/b?v=1&part=x', { replace: true }); });
-    expect(tops()).toEqual([300, 300]);
+    expect(first()).toBe(300);
     await act(async () => { host.navigate('/board'); });
-    down();
+    down(0);
     await click(cards()[1]);
-    expect([title(), tops()]).toEqual(['메뉴 b', [0, 0]]);
+    expect([title(), first()]).toEqual(['메뉴 b', 300]);
+    await click(cards()[0]);
+    expect(tops()).toEqual([200, 200, 200]);
   });
 
   it('is one Tab stop, also on the board visited from a tab that is closed by now', async () => {

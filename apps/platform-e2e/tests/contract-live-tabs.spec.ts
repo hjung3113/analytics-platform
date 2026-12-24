@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { PRODUCTIVITY } from './contract-helpers';
 import { expect, test } from './origin-guard';
 import { evidence, mainHeading, query } from './support';
@@ -61,6 +61,9 @@ const openBeside = async (page: Page) => {
   await expect(side(page)).toBeFocused();
 };
 
+/** Nothing in `area` is on its way any more, so a place reached now is one that lasts. */
+const loaded = (area: Locator) => expect(area.locator('[aria-busy="true"]')).toHaveCount(0);
+
 test('나란히 본 폭은 탭마다 따로이고 새로 고침 뒤에도 남는다', async ({ page }, testInfo) => {
   await openBeside(page);
   const half = await width(page, '#platform-main');
@@ -85,7 +88,7 @@ test('나란히 본 폭은 탭마다 따로이고 새로 고침 뒤에도 남는
   await expect.poll(async () => close(await width(page, '#platform-main'))).toBe(true);
 });
 
-test('메뉴 검색은 다른 탭의 옆 화면으로 데려가고, 위아래로 쌓인 두 화면도 맨 위에서 시작한다', async ({ page }) => {
+test('메뉴 검색은 다른 탭의 옆 화면으로 데려가고, 위아래로 쌓인 두 화면은 떠날 때의 자리로 돌아온다', async ({ page }) => {
   await openBeside(page);
   await search(page, '생산성 개요');
   await expectShown(page, '생산성 개요', 2);
@@ -109,10 +112,9 @@ test('메뉴 검색은 다른 탭의 옆 화면으로 데려가고, 위아래로
   await expect(side(page)).toHaveCount(0);
   await tabs(page).first().click();
   await expect(side(page)).toBeVisible();
-  // The browser gives an area that scrolls again its old position.
   await stacks();
-  await area.evaluate(() => new Promise(resolve => { requestAnimationFrame(() => { requestAnimationFrame(resolve); }); }));
-  expect(await top()).toBe(0);
+  await loaded(page.locator('[data-board-window-area]'));
+  await expect.poll(top).toBe(150);
 });
 
 test('입력하던 탭을 닫으면 먼저 묻고, 머무르면 입력이 그대로 있다', async ({ page }, testInfo) => {
@@ -160,24 +162,42 @@ test('메뉴와 목록에서 고른 탭은 그것이 닫힌 뒤 한 번만 포�
   await expect(strip(page).getByRole('tab', { selected: true })).toBeFocused();
 });
 
-test('다른 탭으로 가면 뒤로 가기로도 맨 위에서 시작한다', async ({ page }) => {
+test('다른 탭으로 가면 탭으로도 뒤로 가기로도 떠날 때의 자리로 돌아오고, 처음 여는 탭은 맨 위에서 시작한다', async ({ page }) => {
   await page.goto(PRODUCTIVITY);
   await expect(mainHeading(page)).toHaveText('생산성 개요');
   const main = page.locator('#platform-main');
   const top = () => main.evaluate(element => element.scrollTop);
   const scrollTo = async (value: number) => {
+    await loaded(main);
     await expect.poll(() => main.evaluate(element => element.scrollHeight - element.clientHeight)).toBeGreaterThanOrEqual(value);
-    await main.evaluate((element, to) => { element.scrollTop = to; }, value);
+    // The browser can move the page along while it settles, so the position has to last before the tab is left.
+    await expect(async () => {
+      await main.evaluate((element, to) => { element.scrollTop = to; }, value);
+      await page.waitForTimeout(400);
+      expect(await top()).toBe(value);
+    }).toPass();
+  };
+  const expectAt = async (value: number) => {
+    await loaded(main);
     await expect.poll(top).toBe(value);
   };
+  await scrollTo(100);
   await menu(page, '사이클타임 상세').click();
   await expectShown(page, '사이클타임 상세', 2);
+  await expectAt(0);
   await scrollTo(300);
+
   await tabs(page).first().click();
   await expectShown(page, '생산성 개요', 2);
-  await expect.poll(top).toBe(0);
-  await scrollTo(100);
+  await expectAt(100);
+  await tabs(page).nth(1).click();
+  await expectShown(page, '사이클타임 상세', 2);
+  await expectAt(300);
+
+  await page.goBack();
+  await expectShown(page, '생산성 개요', 2);
+  await expectAt(100);
   await page.goBack();
   await expectShown(page, '사이클타임 상세', 2);
-  await expect.poll(top).toBe(0);
+  await expectAt(300);
 });

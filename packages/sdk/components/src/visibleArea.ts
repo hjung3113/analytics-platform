@@ -303,7 +303,7 @@ export type FollowEnd = { reason: 'reached' | 'gaveWay' | 'expired' | 'input' | 
  * the follow goes on as the room grows. `onEnd` runs once when the follow ends by itself, with the reason (`FollowEnd`); never after the
  * returned stop.
  */
-type ScrollFollowOptions = {
+export type ScrollFollowOptions = {
   until: FollowLimit; takeOverFrom?: 'start' | 'frame' | 'owner'; canWrite?: () => boolean; waitWhile?: () => boolean; keepInView?: () => HTMLElement | null;
   onEnd?: (end: FollowEnd) => void;
 };
