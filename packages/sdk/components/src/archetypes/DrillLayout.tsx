@@ -50,7 +50,7 @@ export type DrillLayoutProps = DrillPathProps & {
 // Looked up inside the pane (ADR-0049), page or side screen that owns `source`, else the document: a sibling pane, main or the side screen must not take the focus.
 function focusDrillDestination(source: HTMLElement | null) {
   const scope = drillScopeOf(source);
-  // A side screen without a step to show, such as a path bar of its own at level 0, takes the focus itself.
+  // A side screen with neither a step nor a page title, a path bar of its own at level 0, takes the focus itself.
   const target = drillDestinationOf(scope ?? document) ?? scope?.closest<HTMLElement>('[data-side-screen]');
   if (target) target.focus({ preventScroll: true });
   else if (scope) focusPageFallback(source);

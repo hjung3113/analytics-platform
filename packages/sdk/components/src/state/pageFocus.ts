@@ -11,8 +11,9 @@ export function drillScopeOf(source: HTMLElement | null): HTMLElement | null {
   return paneRootOf(source) ?? source?.closest<HTMLElement>('[data-platform-page]') ?? source?.closest<HTMLElement>('[data-side-screen]') ?? null;
 }
 
+/** Where a drill lands: the current step, else the title `PlatformPage` draws, an `h1` on the main screen and an `h2` on the side one. */
 export function drillDestinationOf(scope: ParentNode): HTMLElement | null {
-  return scope.querySelector<HTMLElement>('[aria-current="step"]') ?? scope.querySelector<HTMLElement>('[data-platform-page] h1');
+  return scope.querySelector<HTMLElement>('[aria-current="step"]') ?? scope.querySelector<HTMLElement>('[data-platform-page-title]');
 }
 
 export function paneRootById(id: string): HTMLElement | null {

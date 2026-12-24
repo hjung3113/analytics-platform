@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { capturePageFocusReturn, focusPageFallback, paneRootById, paneRootOf } from '../pageFocus';
+import { capturePageFocusReturn, drillScopeOf, focusPageFallback, paneRootById, paneRootOf } from '../pageFocus';
 
 afterEach(() => { document.body.replaceChildren(); });
 
@@ -33,6 +33,11 @@ describe('pane roots', () => {
     focusPageFallback(child);
     expect(document.activeElement).toBe(pane);
   });
+});
+
+it('keeps the steps of a path bar without a page to its board pane', () => {
+  document.body.innerHTML = '<main><div data-platform-page></div><section data-pane-id="p" id="pane"><nav><button>step</button></nav></section></main>';
+  expect(drillScopeOf(document.querySelector('button'))?.id).toBe('pane');
 });
 
 describe('a button beside the content of a side page', () => {

@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { contextCapabilities, groupId, spaceId } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, usePlatform, useUnsavedGuard, type MenuPlatform } from '@ap/kernel';
-import { SideScreenProvider, useLeaveRequest, useMainTab } from '@ap/kernel/host';
+import { PaneScreenProvider, SideScreenProvider, useLeaveRequest, useMainTab, type PaneScreen } from '@ap/kernel/host';
 import { memoryStorage, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { PlatformPage } from '../PlatformPage';
 import { DrillLayout, DrillPath, type DrillLayoutProps } from '../DrillLayout';
@@ -102,7 +102,7 @@ describe('«최근 본 화면»', () => {
     expect(list.getAllByRole('menuitem').map(item => item.getAttribute('aria-current'))).toEqual(['page', null, null, null]);
   });
 
-  it('opens a row as one Back step and moves focus to its step, as a drill does', async () => {
+  it('opens a row as one Back step', async () => {
     mount();
     setPage({ type: 'PM' });
     setPage({ picked: ['x', 'y'] });
@@ -111,7 +111,6 @@ describe('«최근 본 화면»', () => {
     const list = await open();
     fireEvent.click(list.getByRole('menuitem', { name: /^PM/ }));
     expect([pairs().get('type'), pairs().getAll('picked'), window.history.length]).toEqual(['PM', ['x', 'y'], length + 1]);
-    await waitFor(() => { expect(document.activeElement).toBe(screen.getByRole('button', { name: '타입: PM' })); });
   });
 
   it('keeps focus on the button when the list closes without a pick', async () => {
@@ -161,30 +160,47 @@ describe('«최근 본 화면»', () => {
     expect([pairs().get('type'), screen.queryByRole('menu') !== null]).toEqual(['TR', true]);
   });
 
+  /** Every place a drill can stand in, with a step to show and at level 0. The main screen is at a step of its own beside the other places, and comes first in the document. */
   it.each([
-    ['a page', false, '&type=PM', '타입: PM'],
-    ['a path of its own', true, '&type=PM', '타입: PM'],
-    ['a path of its own, back at the summary', true, '', null],
-  ])('moves focus in the side screen it was picked in with %s, not to the step of the main one', async (_, alone, more, target) => {
+    ['a page of the main screen', 'main', 'step'], ['a page of the main screen', 'main', 'title'],
+    ['a page of the side screen', 'side', 'step'], ['a page of the side screen', 'side', 'title'],
+    ['a path of its own in the side screen', 'path', 'step'], ['a path of its own in the side screen', 'path', 'place'],
+    ['a board pane', 'pane', 'step'], ['a board pane', 'pane', 'place'],
+  ] as const)('keeps focus in %s (%s): its %s', async (_, place, target) => {
+    const start = target === 'step' ? '&type=PM' : '';
     let tabs: ReturnType<typeof useMainTab>;
-    let side: MenuPlatform;
-    function Body({ side: isSide }: { side?: boolean }) {
-      const own = usePlatform();
-      if (isSide) side = own; else platform = own;
-      return isSide && alone ? <DrillPath recentScreens={describeRow} /> : <PlatformPage><DrillLayout recentScreens={describeRow}>본문</DrillLayout></PlatformPage>;
+    let own: MenuPlatform;
+    function Body({ here, alone }: { here: boolean; alone?: boolean }) {
+      const screenOf = usePlatform();
+      if (here) own = screenOf;
+      return alone ? <DrillPath recentScreens={describeRow} /> : <PlatformPage><DrillLayout recentScreens={describeRow}>
+        <button onClick={() => { screenOf.setPage({ type: 'PM' }, { focus: 'drill' }); }}>들어가기</button></DrillLayout></PlatformPage>;
+    }
+    function Board() {
+      const [pane, setPane] = useState<PaneScreen>({ menuId: 'a', params: {}, query: `?v=1&${PERIOD}${target === 'step' ? '' : '&type=PM'}` });
+      return <div data-pane-id="p" data-testid="pane" tabIndex={-1}><PaneScreenProvider paneId="p" screen={pane} onChange={setPane} onLeave={vi.fn()}><Body here /></PaneScreenProvider></div>;
     }
     function Split() {
       tabs = useMainTab();
-      return <><main tabIndex={-1}><Body /></main><SideScreenProvider onLeave={vi.fn()}><section data-side-screen tabIndex={-1} data-testid="side"><Body side /></section></SideScreenProvider></>;
+      return <><main tabIndex={-1} data-testid="main"><Body here={place === 'main'} />{place === 'pane' && <Board />}</main>
+        <SideScreenProvider onLeave={vi.fn()}><section data-side-screen tabIndex={-1} data-testid="side"><Body here={place === 'side' || place === 'path'} alone={place === 'path'} /></section></SideScreenProvider></>;
     }
-    window.history.replaceState(null, '', `/mars/a?v=1&${PERIOD}&type=MAIN`);
+    window.history.replaceState(null, '', `/mars/a?v=1&${PERIOD}${place === 'main' ? start : '&type=MAIN'}`);
     render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} mainTabs><Split /></PlatformProvider></I18nProvider>);
-    act(() => { tabs.setSide({ menuId: 'a', params: {}, query: `?v=1&${PERIOD}${more}` }); });
-    act(() => { side.setPage({ type: 'TR' }); });
-    const card = within(screen.getByTestId('side'));
-    fireEvent.keyDown(card.getByRole('button', { name: '최근 본 화면' }), { key: 'Enter' });
-    fireEvent.click((await screen.findAllByRole('menuitem'))[1]!);
-    await waitFor(() => { expect(document.activeElement).toBe(target ? card.getByRole('button', { name: target }) : screen.getByTestId('side')); });
+    if (place === 'side' || place === 'path') act(() => { tabs.setSide({ menuId: 'a', params: {}, query: `?v=1&${PERIOD}${start}` }); });
+    const root = screen.getByTestId(place === 'path' ? 'side' : place);
+    if (place === 'pane') {
+      const button = within(root).getByRole('button', { name: target === 'step' ? '들어가기' : '전체' });
+      button.focus();
+      fireEvent.click(button);
+    } else {
+      act(() => { own.setPage({ type: 'TR' }); });
+      fireEvent.keyDown(within(root).getByRole('button', { name: '최근 본 화면' }), { key: 'Enter' });
+      fireEvent.click((await screen.findAllByRole('menuitem'))[1]!);
+    }
+    await waitFor(() => {
+      expect(document.activeElement).toBe(target === 'step' ? within(root).getByRole('button', { name: '타입: PM' }) : target === 'title' ? within(root).getByRole('heading', { name: '메뉴' }) : root);
+    });
   });
 
   it('leaves the next closing of the list alone when a pick was written after its own list had closed', async () => {
