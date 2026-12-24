@@ -1,13 +1,16 @@
 import { useCallback, useLayoutEffect, useRef } from 'react';
 import { followScrollOffset } from '@ap/components';
+import { buildQuery, parseQuery, type Pair } from '@ap/contracts';
 import { motionScroll } from '@ap/ui';
 import type { ShownTab } from './liveTabs';
 
 /** What scrolls in the content area, shared by all tabs: the first screen, the one beside it, and both together, only while they are stacked. */
 const PORTS = { main: '#platform-main', side: '[data-side-scroll]', both: '[data-board-window-area]' };
 type Port = keyof typeof PORTS;
-/** How far each scrollport stood. `both` is missing until the screens were stacked. */
-type Place = Partial<Record<Port, number>>;
+/** How far a scrollport stood. `due`: it was not back there yet, so where it stands now is not where the person left it. */
+type Spot = { top: number; due: boolean };
+/** `both` is missing until the screens were stacked. */
+type Place = Partial<Record<Port, Spot>>;
 /**
  * What a scrollport does as a screen is shown: goes to its place (`return`), to the top (`top`), or is left to Kernel and the browser (`stay`).
  * `restack`: the screens were stacked after they were shown. `again`: React runs the effect once more for the same screens (StrictMode).
@@ -17,62 +20,86 @@ type Arrival = 'return' | 'top' | 'stay' | 'restack' | 'again';
 
 /** How long a place is tried for once nothing loads any more. */
 const FOLLOW_MS = 1000;
-/** What starts a scroll by the person. */
-const PERSON_SCROLLS = ['wheel', 'touchstart', 'keydown', 'pointerdown'];
+const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
+/** How soon after the person's wheel, finger, key or scrollbar click a scrollport starts to move, if it does. */
+const FOLLOWS_INPUT_MS = 150;
 
-/** The conditions of a query, however the address writes them: Kernel encodes an address anew when it takes hidden keys out of it. */
+const byName = (pairs: Pair[]): Pair[] => {
+  const all = new URLSearchParams(pairs);
+  all.sort();
+  return [...all];
+};
+/**
+ * The conditions of a query, however the address writes them: the global Context as Kernel reads and writes it, then the page's keys by
+ * name, each with its values in their order. An address Kernel cannot read counts as it is written.
+ */
 const conditionsOf = (query: string) => {
-  const pairs = new URLSearchParams(query);
-  pairs.sort();
-  return pairs.toString();
+  try {
+    const { global, extras } = parseQuery(query);
+    return buildQuery(global, byName(extras));
+  } catch {
+    return JSON.stringify(byName([...new URLSearchParams(query)]));
+  }
 };
 /** The tab and its screens with their whole conditions; null at an address of no menu. */
 const keyOf = ({ tab, screens }: ShownTab) => (screens.length === 0 ? null
   : JSON.stringify([tab, ...screens.map(({ menuId, params, query, carried }) => [menuId, params, conditionsOf(query), carried])]));
+
+/** Tells whether the person moves `element` now. A press inside it, or a key or a wheel that moved nothing, does not. */
+function watchPerson(element: HTMLElement) {
+  let until = 0;
+  const soon = () => { until = performance.now() + FOLLOWS_INPUT_MS; };
+  const inputs: { [Type in 'wheel' | 'touchmove' | 'keydown' | 'pointerdown' | 'pointerup']: (event: HTMLElementEventMap[Type]) => void } = {
+    wheel: soon,
+    touchmove: soon,
+    keydown: ({ key }) => { if (SCROLL_KEYS.has(key)) soon(); },
+    // A press on a scrollbar has the scrollport itself as its target, and moves it for as long as it is held.
+    pointerdown: ({ target }) => { until = target === element ? Infinity : 0; },
+    pointerup: () => { if (until === Infinity) soon(); },
+  };
+  const types = Object.keys(inputs) as (keyof typeof inputs)[];
+  for (const type of types) element.addEventListener(type, inputs[type] as EventListener, { capture: true, passive: true });
+  return {
+    scrolls: () => performance.now() <= until,
+    stop: () => { for (const type of types) element.removeEventListener(type, inputs[type] as EventListener, true); },
+  };
+}
 
 /** Brings one scrollport to its place and writes down in `place` where it stands from then on. Gives what ends both. */
 function keepPlace(port: Port, place: Place, arrival: Arrival): () => void {
   const element = document.querySelector<HTMLElement>(PORTS[port]);
   if (!element) return () => {};
   const kept = place[port];
-  const note = () => { place[port] = element.scrollTop; };
-  // What the page or the browser does on the way to the place is not where the person left the tab.
-  let noting = true;
-  const onScroll = () => { if (noting) note(); };
-  const noteAgain = () => {
-    noting = true;
-    for (const type of PERSON_SCROLLS) element.removeEventListener(type, noteAgain, true);
-  };
+  const note = () => { place[port] = { top: element.scrollTop, due: false }; };
   let stop = () => {};
   // The top needs no content to load, so a page that is stacked late is not held there against its own scroll.
-  if (kept !== undefined && (arrival === 'return' || (arrival === 'restack' && kept > 0))) {
-    noting = false;
-    stop = followScrollOffset(element, kept, {
+  if (kept && (arrival === 'return' || (arrival === 'restack' && kept.top > 0) || (arrival === 'again' && kept.due))) {
+    kept.due = true;
+    stop = followScrollOffset(element, kept.top, {
       until: { ms: FOLLOW_MS },
       waitWhile: () => element.querySelector('[aria-busy="true"]') !== null,
-      onEnd: ({ reason }) => {
-        // The page is shorter than the place for now: it stays the place until the person scrolls.
-        if (reason === 'expired') for (const type of PERSON_SCROLLS) element.addEventListener(type, noteAgain, { capture: true, passive: true });
-        else noting = true;
-      },
+      // Too short for its place, or the person pressed something before it was there: it stays the place until the person scrolls.
+      onEnd: () => { kept.due = Math.abs(element.scrollTop - kept.top) > 1; },
     });
-  } else if (arrival !== 'again' || kept === undefined) {
-    if (arrival !== 'stay' && arrival !== 'again' && (arrival !== 'restack' || kept !== undefined)) motionScroll(element, () => { element.scrollTop = 0; });
+  } else if (arrival !== 'again' || !kept) {
+    if (arrival !== 'stay' && arrival !== 'again' && (arrival !== 'restack' || kept)) motionScroll(element, () => { element.scrollTop = 0; });
     note();
   }
+  const person = watchPerson(element);
+  const onScroll = () => { if (!place[port]?.due || person.scrolls()) note(); };
   element.addEventListener('scroll', onScroll);
   return () => {
     stop();
-    noteAgain();
+    person.stop();
     element.removeEventListener('scroll', onScroll);
   };
 }
 
 /**
  * Remembers where each tab was left, and brings it back there. The places live as long as the list is drawn. A place belongs to the tab and
- * the whole conditions of its screens. Only another tab than the one drawn before goes to its place, or the same tab that the list itself
- * brought back from an address of no menu (`onReturn`). By any other way from there it starts at its top, and a move inside a tab is
- * Kernel's and the browser's.
+ * the whole conditions of its screens. Another tab than the one drawn before goes to its place. From an address of no menu a tab does so only
+ * when the list itself brought it back (`onReturn`), and by any other way it starts at its top. A move inside a tab is Kernel's and the
+ * browser's.
  */
 export function useTabScroll(shown: ShownTab, stacked: boolean): { onReturn: (tab: string) => void } {
   const { tab } = shown;
@@ -96,11 +123,11 @@ export function useTabScroll(shown: ShownTab, stacked: boolean): { onReturn: (ta
     drawn.current = { tab, key, away: false };
     if (shownKey === key && !away) arrival.current = 'again';
     else if (before === tab && !away) arrival.current = 'stay';
-    else arrival.current = known && (before !== tab || byList) ? 'return' : 'top';
+    else arrival.current = known && (!away || byList) ? 'return' : 'top';
     const place = known ?? {};
     places.current.set(key, place);
     // Also while the screens stand side by side: once they are stacked, they start at the top of both.
-    if (arrival.current === 'top') place.both = 0;
+    if (arrival.current === 'top') place.both = { top: 0, due: false };
     const ends = [keepPlace('main', place, arrival.current), keepPlace('side', place, arrival.current)];
     return () => { for (const end of ends) end(); };
   }, [tab, key]);

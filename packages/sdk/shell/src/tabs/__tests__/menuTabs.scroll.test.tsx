@@ -1,4 +1,5 @@
 import { act, fireEvent, waitFor } from '@testing-library/react';
+import { Activity } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app, card, cards, click, eachTabsApp, go, host, main, open, otherPerson, row, search, settle, start, title } from './test-support';
 
@@ -88,12 +89,22 @@ describe('another tab (#4523)', () => {
     ['Forward', async () => { await back(); frames(); await go(() => { window.history.forward(); }); }, '메뉴 b', 300],
     ['closing the shown one', () => click(closer('메뉴 b')), '메뉴 a', 100],
     ['the undo of a close', async () => { await click(closer('메뉴 b')); frames(); await click([...document.querySelectorAll<HTMLElement>('[data-toast-item] button')].find(one => one.textContent === '실행 취소')!); }, '메뉴 b', 300],
-    ['Back over the board', async () => { await click(card('메뉴 a')); await navigate('/board'); await go(() => { window.history.go(-2); }); }, '메뉴 b', 300],
   ])('comes back where it was left, by %s', async (_way, move, name, offset) => {
     await twoTabs();
     expect(top()).toBe(300);
     await move();
     expect([title(), top()]).toEqual([name, offset]);
+  });
+
+  it.each<[string, () => Promise<unknown>, number]>([
+    ['its card', () => click(card('메뉴 b')), 300],
+    ['a jump back in the history', () => go(() => { window.history.go(-2); }), 0],
+  ])('comes from the board by %s, as the shown one does', async (_way, move, offset) => {
+    await twoTabs();
+    await click(card('메뉴 a'));
+    await navigate('/board');
+    await move();
+    expect([title(), top()]).toEqual(['메뉴 b', offset]);
   });
 
   it('starts at its top when it was never shown, and is not held there', async () => {
@@ -188,15 +199,24 @@ describe('a place belongs to the whole conditions of the screens', () => {
     expect(top(selector)).toBe(40);
   });
 
-  it('and not to how the address writes them', async () => {
+  const PERIOD = 'from=2026-09-25T09:00:00&to=2026-09-26T09:00:00';
+  it.each<[string, string, string, number]>([
+    ['not to how the address writes them', `v=1&${PERIOD}&part=x`, `part=x&v=1&${PERIOD.replaceAll(':', '%3A')}`, 300],
+    ['not to the order of a Context set', `v=1&${PERIOD}&lineNames=L1&lineNames=L2`, `v=1&${PERIOD}&lineNames=L2&lineNames=L1`, 300],
+    ['also to the order of a page key’s values', `v=1&${PERIOD}&tag=x&tag=y`, `v=1&${PERIOD}&tag=y&tag=x`, 0],
+    ['also to values Kernel cannot read', 'v=1&from=x&part=x', 'v=1&from=y&part=x', 0],
+  ])('and %s', async (_what, left, asked, offset) => {
     await start('/mars/a?v=1');
     await open('b');
     const { tab } = main;
-    await navigate('/mars/b?v=1&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00&part=x');
+    await navigate(`/mars/b?${left}`);
+    scroll(300);
+    await act(async () => { main.setSide({ menuId: 'c', params: {}, query: `?${left}` }); });
+    scroll(200, SIDE);
     scroll(300);
     await click(cards()[0]);
-    await act(async () => { main.activate(tab, '/mars/b?part=x&v=1&from=2026-09-25T09%3A00%3A00&to=2026-09-26T09%3A00%3A00'); });
-    expect([title(), top()]).toEqual(['메뉴 b', 300]);
+    await act(async () => { main.activate(tab, `/mars/b?${asked}`, [{ menuId: 'c', params: {}, query: `?${asked}` }]); });
+    expect([top(), top(SIDE)]).toEqual([offset, offset && 200]);
   });
 });
 
@@ -241,6 +261,68 @@ describe('while its content loads', () => {
     await click(card('메뉴 b'));
     frames();
     expect(top()).toBe(offset);
+  });
+
+  const press = (type: 'pointerDown' | 'pointerUp', target: Element = port(MAIN)) => { fireEvent[type](target); };
+  const inputs: [string, () => void, number][] = [
+    ['a press on its content', () => { press('pointerDown', document.querySelector('h1')!); }, 300],
+    ['a key that scrolls nothing', () => { fireEvent.keyDown(port(MAIN), { key: 'a' }); }, 300],
+    ['a wheel at its end, long before', () => { fireEvent.wheel(port(MAIN)); frames(20); }, 300],
+    ['the scrollbar, let go long before', () => { press('pointerDown'); press('pointerUp'); frames(20); }, 300],
+    ['a wheel', () => { fireEvent.wheel(port(MAIN)); }, 20],
+    ['a scroll key', () => { fireEvent.keyDown(port(MAIN), { key: 'PageUp' }); }, 20],
+    ['a finger', () => { fireEvent.touchStart(port(MAIN)); fireEvent.touchMove(port(MAIN)); }, 20],
+    ['the scrollbar, held for long', () => { press('pointerDown'); frames(20); }, 20],
+    ['a click beside the scrollbar’s thumb', () => { press('pointerDown'); press('pointerUp'); }, 20],
+  ];
+  it.each([
+    ...inputs.map(([what, input, offset]) => ['that turned out too short', what, input, offset] as const),
+    ...inputs.map(([what, input, offset]) => ['still on its way', what, input, offset] as const),
+  ])('%s, a move after %s counts only as the person’s own', async (when, _what, input, offset) => {
+    const content = await returning(50);
+    if (when === 'that turned out too short') { content.arrive(); frames(80); }
+    input();
+    drift(20);
+    content.arrive();
+    await click(card('메뉴 a'));
+    content.grow(900);
+    await click(card('메뉴 b'));
+    frames();
+    expect(top()).toBe(offset);
+  });
+
+  it.each<[string, (content: ReturnType<typeof loading>) => void]>([
+    ['its content came', content => { content.arrive(); frames(); }],
+    ['the person pressed something there', () => { press('pointerDown', document.querySelector('h1')!); }],
+  ])('writes down what the page does again once it stands there and %s', async (_what, settled) => {
+    const content = await returning(900);
+    settled(content);
+    drift(345);
+    content.arrive();
+    await click(card('메뉴 a'));
+    await click(card('메뉴 b'));
+    frames();
+    expect(top()).toBe(345);
+  });
+
+  it('goes on to its place when the shell is hidden and shown on the way', async () => {
+    const { rerender } = await start('/mars/a?v=1');
+    const shell = (mode: 'visible' | 'hidden') => <Activity mode={mode}>{app()}</Activity>;
+    rerender(shell('visible'));
+    await settle();
+    await open('b');
+    scroll(300);
+    await click(card('메뉴 a'));
+    const content = loading(50);
+    await click(card('메뉴 b'));
+    rerender(shell('hidden'));
+    await settle();
+    rerender(shell('visible'));
+    await settle();
+    content.grow(900);
+    content.arrive();
+    frames();
+    expect(top()).toBe(300);
   });
 
   it('lets go for the person', async () => {
