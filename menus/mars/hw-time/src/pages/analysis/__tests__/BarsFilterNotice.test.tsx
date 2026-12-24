@@ -3,7 +3,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import type { MenuQuery } from '@ap/contracts';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { HwTimeMatrix, HwTimeModuleType } from '../../../endpoints';
-import { answer, fixtureMatrix, renderOverview } from '../test-support';
+import { answer, renderOverview } from '../test-support';
 
 await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).mockEchartsCanvas(); });
 afterEach(() => { cleanup(); window.history.replaceState(null, '', '/'); });
@@ -22,12 +22,12 @@ const reading = (value: number | null, motion: string, module?: string) => (requ
 };
 /** Two types that name their Modules alike; each has a measured value on another one of them. */
 const sharedModules = (request: MenuQuery) => {
-  const response = answer(request);
   const modules = ['Shared1', 'Shared2'];
   const types: HwTimeModuleType[] = ['TA', 'TB'].map(id => ({ id, modules, motions: ['Chuck'], modulesByMotion: { Chuck: modules } }));
-  if (request.endpoint === 'hwTime.hierarchy') return { ...response, data: types };
-  if (request.endpoint !== 'hwTime.matrix') return response;
-  const base = fixtureMatrix('PM');
+  if (request.endpoint === 'hwTime.hierarchy') return { ...answer(request), data: types };
+  if (request.endpoint !== 'hwTime.matrix') return answer(request);
+  const response = answer({ ...request, params: { moduleType: 'PM' } });
+  const base = response.data as HwTimeMatrix;
   const measured = (request.params as { moduleType: string }).moduleType === 'TA' ? 'Shared1' : 'Shared2';
   const cells = base.cells.map(cell => {
     const moduleId = cell.moduleId.replace('PM', 'Shared');
