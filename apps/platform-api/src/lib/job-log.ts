@@ -14,7 +14,7 @@
 import type { Job } from 'pg-boss';
 import type pino from 'pino';
 
-import { driverError } from './pg-unique-violation.js';
+import { databaseErrorFields, driverError } from './pg-unique-violation.js';
 
 /** The `(msg, meta)` logger shape used by job deps (same shape as before). */
 export interface JobLog {
@@ -50,10 +50,19 @@ export function toJobLog(logger: pino.Logger): JobLog {
 export function errorFields(err: unknown): { err_name: string; err_code?: string | number } {
   const thrown = driverError(err);
   const name = thrown instanceof Error ? thrown.name : typeof thrown;
-  const rawCode = (thrown as { code?: unknown } | null | undefined)?.code;
+  const rawCode = (thrown as { code?: unknown } | null | undefined)?.code ?? databaseErrorFields(err)?.code;
   return typeof rawCode === 'string' || typeof rawCode === 'number'
     ? { err_name: name, err_code: rawCode }
     : { err_name: name };
+}
+
+/**
+ * What pg-boss may store of a failure. It writes the message and own fields of what it catches, with `cause` and
+ * `errors`, to the job's `output`, so a database error is replaced by a new one that holds only the allowed fields.
+ */
+function storableError(err: unknown): unknown {
+  const fields = databaseErrorFields(err);
+  return fields ? Object.assign(new Error('database query failed'), fields) : err;
 }
 
 /**
@@ -97,7 +106,7 @@ function retryCountOf(job: Job<unknown>): number | undefined {
  * carries `retry_count > 0`), and after the batch handler resolves (or
  * throws) every job gets `job.success` / `job.failure` with `duration_ms`.
  * Failure lines add `err_name` and — only when the error carries a
- * string/number `code` — `err_code`. The error is always rethrown.
+ * string/number `code` — `err_code`. The handler's failure is always thrown on (`storableError`), so the job fails.
  *
  * `extraFields` (optional) lets a queue add allowlisted id fields from its
  * payload (e.g. `task_id`); it must never return payload bodies.
@@ -139,9 +148,7 @@ export function withJobLogging<T>(
           ...projected,
         });
       }
-      // pg-boss stores what it catches (message and own fields) as the job's output: hand it the driver's error, without
-      // Drizzle's copy of the statement and its parameters.
-      throw driverError(err);
+      throw storableError(err);
     }
     const durationMs = Date.now() - startedAt;
     for (const job of jobs) {

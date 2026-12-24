@@ -2,9 +2,13 @@
 // the bounded projections (errorFields / warningFields), never as raw objects:
 // driver errors and warnings can embed DSNs, SQL and parameters (#406).
 
+import { randomUUID } from 'node:crypto';
+
+import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import type { JobLog } from '../job-log.js';
+import { type DbHandle, createDb } from '../../db/client.js';
+import { type JobLog, JOB_WORK_OPTIONS, withJobLogging } from '../job-log.js';
 import { initBoss, shutdownBoss } from '../jobs.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
@@ -14,13 +18,19 @@ const runIntegration = Boolean(APP_URL && WORKSPACE_ID);
 describe.skipIf(!runIntegration)('initBoss event logging (#406)', () => {
   const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() } satisfies JobLog;
   let boss: Awaited<ReturnType<typeof initBoss>>;
+  let db: DbHandle;
+  const queue = `synthetic.failure.${randomUUID()}`;
 
   beforeAll(async () => {
+    db = createDb(process.env.DATABASE_URL_MIGRATE ?? '');
     boss = await initBoss({ connectionString: APP_URL, log });
   });
 
   afterAll(async () => {
     await shutdownBoss(boss);
+    await db.pool.query('delete from pgboss.job where name = $1', [queue]);
+    await db.pool.query('delete from pgboss.queue where name = $1', [queue]);
+    await db.close();
   });
 
   it('logs pg-boss errors as err_name/err_code only', () => {
@@ -40,4 +50,23 @@ describe.skipIf(!runIntegration)('initBoss event logging (#406)', () => {
     expect(log.warn).toHaveBeenCalledWith('pg-boss warning', {});
     expect(JSON.stringify(log.warn.mock.calls)).not.toContain('s3cr3t');
   });
+
+  it('retries a job whose query failed, then stores the failure without the statement and the values', async () => {
+    const missing = randomUUID();
+    await boss.createQueue(queue);
+    let runs = 0;
+    await boss.work(queue, { ...JOB_WORK_OPTIONS, pollingIntervalSeconds: 0.5 }, withJobLogging(log, queue, async () => {
+      runs += 1;
+      await db.db.execute(sql`insert into core.actors (workspace_id, external_id, email, display_name, role_level, actor_type)
+        values (${missing}, 'synthetic', 'synthetic@example.com', 'Synthetic', 'user', 'internal_member')`);
+    }));
+    const id = await boss.send(queue, {}, { retryLimit: 1, retryDelay: 0 });
+    const read = async () => (await db.pool.query('select state::text, retry_count, output from pgboss.job where id = $1', [id])).rows[0];
+    await vi.waitFor(async () => expect(await read()).toMatchObject({ state: 'failed', retry_count: 1 }), { timeout: 15_000, interval: 250 });
+
+    expect(runs).toBe(2);
+    const { output } = await read();
+    expect(output).toMatchObject({ message: 'database query failed', code: '23503', schema: 'core', table: 'actors', constraint: expect.any(String) });
+    expect(JSON.stringify(output)).not.toMatch(new RegExp(`${missing}|insert into|synthetic@`));
+  }, 20_000);
 });

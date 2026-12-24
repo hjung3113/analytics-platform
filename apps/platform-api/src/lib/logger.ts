@@ -9,11 +9,10 @@
 // fallback in `createCoreFastifyApp` (src/composition/core-transport.ts), which keeps byte-for-byte
 // behavior for callers that don't pass a logger (route tests).
 
-import { DrizzleQueryError } from 'drizzle-orm/errors';
-import pg from 'pg';
 import { type DestinationStream, type Logger, pino, stdSerializers } from 'pino';
 
 import type { AppConfig } from '../config.js';
+import { databaseErrorFields, databaseErrorIn } from './pg-unique-violation.js';
 import { redactSensitiveQuery } from './redact-url.js';
 
 /** Request-header lines that carry secrets (session cookie, bearer token, idempotency key). */
@@ -51,28 +50,20 @@ export function reqLogSerializer(req: {
 }
 
 /** The stack without its first line(s): those repeat the message. */
-function framesOf(error: Error): string {
+function framesOf(error: unknown): string {
+  if (!(error instanceof Error)) return '';
   const at = error.stack?.indexOf(error.message) ?? -1;
   return at < 0 ? '' : (error.stack ?? '').slice(at + error.message.length).trim();
 }
 
 /**
- * Pino `err` serializer. A failed query is logged by its SQLSTATE and the names the server gives (constraint, table,
- * column) plus the call site. Its texts stay out: Drizzle's message and own fields hold the statement with its
- * parameters, and PostgreSQL's message and detail quote the values (`Key (name)=(…) already exists`). Every other error
- * keeps pino's default shape. Wired into both logger constructions, like `reqLogSerializer`.
+ * Pino `err` serializer. A database error is logged by its allowed fields (`databaseErrorFields`) plus the call site.
+ * Every other error keeps pino's default shape. Wired into both logger constructions, like `reqLogSerializer`.
  */
 export function errLogSerializer(err: Error): { type: string; message: string; stack: string; [key: string]: unknown } {
-  let current: unknown = err;
-  let wrapper: Error | undefined;
-  for (let depth = 0; depth < 8 && current instanceof Error; depth += 1) {
-    if (current instanceof pg.DatabaseError || current instanceof DrizzleQueryError) wrapper ??= current;
-    if (wrapper && !(current instanceof DrizzleQueryError)) break;
-    current = current.cause;
-  }
-  if (!wrapper) return stdSerializers.err(err);
-  const { code, constraint, schema, table, column } = (current ?? {}) as Record<string, unknown>;
-  return { type: err.constructor.name, message: 'database query failed', code, constraint, schema, table, column, stack: framesOf(wrapper) };
+  const fields = databaseErrorFields(err);
+  if (!fields) return stdSerializers.err(err);
+  return { ...fields, message: 'database query failed', stack: framesOf(databaseErrorIn(err)) };
 }
 
 export function createRootLogger(

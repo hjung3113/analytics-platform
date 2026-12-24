@@ -20,10 +20,12 @@
 
 import { and, eq, isNull, sql } from 'drizzle-orm';
 
+import { reportedByQuery } from '../cli/pool.js';
 import { loadConfig } from '../config.js';
 import { type DbHandle, createDb } from '../db/client.js';
 import { actors, analyticsAreas, managedSystems, workspaces } from '../db/schema/core.js';
 import { permissionGrants } from '../db/schema/permission.js';
+import { databaseFailureLine } from '../lib/db-failure-line.js';
 import { runBootstrapSeed } from './bootstrap.js';
 import { seedKnowledgeCatalog } from './knowledge-fixtures.js';
 import { seedKnowledgeItems } from './knowledge-item-fixtures.js';
@@ -389,9 +391,12 @@ if (isMain) {
     console.error('DATABASE_URL is required to run the seed.');
     process.exit(1);
   }
-  const handle = createDb(config.DATABASE_URL);
+  const handle = createDb(config.DATABASE_URL, { onPoolError: reportedByQuery });
   try {
-    const _result = await runSeed(handle);
+    await runSeed(handle);
+  } catch (error) {
+    console.error(databaseFailureLine('seed', error) ?? error);
+    process.exitCode = 1;
   } finally {
     await handle.close();
   }
