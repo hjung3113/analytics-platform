@@ -533,10 +533,12 @@ function reduceCommand(state: WorkspaceState, command: Command, ctx: Ctx, onRowM
       next = move(state, { ids: [command.panelId], target: command.target }, ctx, { onRowMove });
       break;
     case 'moveBelow': {
-      const rows = layoutRows(state.layout);
-      const source = locatePanel(state.layout, command.panelId);
-      if (!source) return state;
-      const whole = panelOrder(rows[source.row]?.node ?? source.group).length === 1;
+      // A floating panel stands in no row and is docked in the new one.
+      if (!locatePanel(state.layout, command.panelId) && intentOf(state, command.panelId)?.place.at !== 'float') return state;
+      // Only a row of its own goes down as it is, with its height. A row shared with a panel that is absent on this step stays.
+      const all = wholeOf(state);
+      const source = locatePanel(all, command.panelId);
+      const whole = !!source && panelOrder(layoutRows(all)[source.row]?.node ?? source.group).length === 1;
       // Counted without the panel: the row it leaves may become several.
       const rest = removePanels(state.layout, new Set([command.panelId])).layout;
       next = move(state, { ids: [command.panelId], target: { rowAt: rest ? layoutRows(rest).length : 0 } }, ctx, { whole, onRowMove });

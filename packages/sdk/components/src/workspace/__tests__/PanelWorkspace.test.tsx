@@ -3302,6 +3302,19 @@ describe('PanelWorkspace: edges, peek and float (#2435)', () => {
     expect(document.querySelector('[data-dock-narrow]')).toHaveAttribute('data-dock-narrow', String(expectedGroups === 1));
     expect(written()).toEqual([]);
   });
+  it('docks a floating tab dropped on the bottom band as the last row (#4700)', async () => {
+    mountWorkspace({ initialMode: 'stack' }); await ready();
+    await chooseFromMenu('선택기 동작', '띄우기');
+    await waitFor(() => expect(floating('selector')).not.toBeNull());
+    const tab = floating('selector')!.querySelector('[data-tab-panel-id="selector"]')!;
+    fireEvent.dragStart(tab);
+    const strip = document.querySelector('[data-dock-drop-below]')!;
+    expect(fireEvent.dragOver(strip)).toBe(false);
+    fireEvent.drop(strip);
+    await waitFor(() => expect(floating('selector')).toBeNull());
+    const rows = (dockProps.current!.layout as { children: { panels?: string[] }[] }).children;
+    expect(rows.at(-1)?.panels).toEqual(['selector']);
+  });
   it.each(['pin', 'close'] as const)('direct floating %s cannot steal focus from the next group menu', async action => {
     mountWorkspace(); await ready();
     await chooseFromMenu('선택기 동작', '띄우기');

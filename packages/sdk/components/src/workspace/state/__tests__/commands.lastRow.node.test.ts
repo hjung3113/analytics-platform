@@ -38,6 +38,49 @@ describe('a panel moved to a new last row', () => {
     expect(order(applyCommand(start, moveBelow, context(['a', 'b', 'x'])).layout)).toBe('(a) // (b) // (x)');
   });
 
+  it.each<[string, string[] | undefined, string]>([
+    ['without steps', undefined, '300 (a) // 500 (b) // 360 (x)'],
+    ['with steps, no panel absent', [], '300 (a) // 500 (b) // 360 (x)'],
+    ['with steps, the last row absent', ['z'], '300 (a) // 500 (b) // 360 (x)'],
+  ])('docks a floating panel there: %s', (_, away, expected) => {
+    const rows: Rows = [[300, group('a')], [500, row([50, 50], group('x'), group('b'))], ...(away?.length ? [[410, group('z')] as Rows[number]] : [])];
+    const ids = panelsOf(stack(rows));
+    const ctx = context(ids, away);
+    const start = away ? visit(stage(state(rows), context(ids, [])), ctx) : state(rows);
+    const floated = applyCommand(start, { type: 'float', panelId: 'x', box: { x: 40, y: 40, width: 420, height: 300 } }, ctx);
+    expect([order(floated.layout), floated.panels?.x?.place.at]).toEqual(['(a) // (b)', 'float']);
+    const moved = applyCommand(floated, moveBelow, ctx);
+    expect(draw(moved.layout)).toBe(expected);
+    expect(moved.panels?.x?.place.at ?? 'free').toBe('free');
+    expect(draw(reload(moved, ctx).layout)).toBe(expected);
+    if (away?.length) expect(order(wholeOf(moved))).toBe('(a) // (b) // (z) // (x)');
+  });
+
+  // Alone is alone in the whole layout: with an absent panel beside it the panel gets a new row, as it does on the step that shows both.
+  it.each<[string, FreeNode, string, string]>([
+    ['a tab group with an absent tab', group('x', 'z'), '300 (a) // 410 (b) // 360 (x)', '300 (a) // 520 (z) // 410 (b) // 360 (x)'],
+    ['a row beside an absent panel', row([50, 50], group('x'), group('z')), '300 (a) // 410 (b) // 360 (x)', '300 (a) // 520 (z) // 410 (b) // 360 (x)'],
+    ['control: a row of its own', group('x'), '300 (a) // 410 (b) // 520 (x)', '300 (a) // 410 (b) // 520 (x)'],
+  ])('the height of a panel that leaves %s', (_, node, screen, whole) => {
+    const rows: Rows = [[300, group('a')], [520, node], [410, group('b')]];
+    const ids = panelsOf(stack(rows));
+    const [full, step] = [context(ids, []), context(ids, ['z'])];
+    const start = visit(stage(state(rows), full), step);
+    expect(draw(start.layout)).toBe('300 (a) // 520 (x) // 410 (b)');
+    const moved = applyCommand(start, moveBelow, step);
+    expect([draw(moved.layout), draw(wholeOf(moved))]).toEqual([screen, whole]);
+    expect(draw(reload(moved, step).layout)).toBe(screen);
+    expect(draw(visit(moved, full).layout)).toBe(whole);
+    expect(draw(visit(reload(moved, step), full).layout)).toBe(whole);
+  });
+
+  it('leaves a hidden panel hidden', () => {
+    const start = state([[300, group('a')], [500, row([50, 50], group('x'), group('b'))]]);
+    const ctx = context(['a', 'b', 'x']);
+    const hidden = applyCommand(start, { type: 'hide', panelId: 'x' }, ctx);
+    expect(applyCommand(hidden, moveBelow, ctx)).toBe(hidden);
+  });
+
   describe('in a workspace with steps', () => {
     // While a panel is absent the screen is read from the whole layout, which already counts the last row right.
     it.each<[string, string[], Rows, string, string]>([
