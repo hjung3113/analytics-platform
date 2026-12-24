@@ -8,12 +8,13 @@ import { moveSheet, newSheet, type Sheet } from '../board/boardModel';
 import { useForPerson } from './forPerson';
 import { MAX_LIVE_TABS, onTabs, screensOf, shareOf, showTab, startTabs, withShare, type ShownTab } from './liveTabs';
 import { useLiveTabs } from './liveTabsSession';
-import { useShownTab, type LiveTabsHandle, type MenuPick, type PickOutcome } from './menuTabs';
+import type { LiveTabsHandle, MenuPick, PickOutcome } from './menuPick';
 import { TabList } from './TabList';
 import { landMove, planMove, type FocusSpot, type MenuFacts, type TabAction } from './tabMoves';
 import { tabNames } from './tabNames';
 import { tabsText } from './text';
 import { TabStrip } from './TabStrip';
+import { useShownTab } from './useShownTab';
 
 /** What scrolls in the content area: the first screen, the one beside it, and both together where they are stacked. */
 const SCROLLERS = ['#platform-main', '[data-side-scroll]', '[data-board-window-area]'];

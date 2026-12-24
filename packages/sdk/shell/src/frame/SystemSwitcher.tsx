@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, type RefObject } from 'react';
 import { badgeCountText } from '@ap/components';
 import { PlatformLink, useI18n } from '@ap/kernel';
 import { useHostPlatform, useHostPlatformSelector, useOverlayState } from '@ap/kernel/host';
-import { isPlainClick, useMenuPick, type MenuPick } from '../tabs/menuTabs';
+import { isPlainClick, useMenuPick, type MenuPick } from '../tabs/menuPick';
 import { usePlatformMenu } from './platformMenu';
 import { MenuUnread } from './unread';
 import { undeclaredOnlySpaces, UndeclaredBoundary } from './undeclared';

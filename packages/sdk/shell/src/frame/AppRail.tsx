@@ -14,7 +14,7 @@ import { ShellBoundary } from './ShellBoundary';
 import { firstOpenableMenu, useSystemSections } from './systemSections';
 import { VocDrawerContext } from '../voc/VocDrawer';
 import { SIDEBAR_ID } from './AppSidebar';
-import { useMenuPick } from '../tabs/menuTabs';
+import { useMenuPick } from '../tabs/menuPick';
 
 /**
  * The sidebar the rail opens and closes (#2727): `collapsed` leaves the rail alone; `platform` = the global screens' sidebar, opened by one «홈» button.
