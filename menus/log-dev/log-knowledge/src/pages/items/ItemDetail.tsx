@@ -7,7 +7,8 @@ import { ActorName, DetailDrawer, DetailRegions, FileAttachmentRegion, OutcomeVi
 import { Button, Callout } from '@ap/ui';
 import { isUuid, ITEM_PUBLISH_PERMISSION, itemAttachFiles, itemAttachmentPreviewEndpoint, itemComment, itemDeleteFile, itemDetailEndpoint, type ItemDetail as ItemDetailData, type ItemDetailParams } from '../../endpoints';
 import { ArchiveAction } from './ArchiveAction';
-import { itemWriteDraftKey, ItemWriteDrawer, useItemRationaleDraft, useItemWriteDraft, type ItemWriteTarget, type RationaleDraft } from './ItemWriteDrawer';
+import { useAssessChoices, type AssessChoices } from './AssessFields';
+import { itemWriteDraftKey, ItemWriteDrawer, useItemWriteDraft, type ItemWriteTarget } from './ItemWriteDrawer';
 import { EvidenceList, ItemBodyBlocks, LinkList, RevisionList, Section } from './ItemDetailParts';
 import { ItemActivity, useItemComments, type ItemActivityAttachments, type ItemActivityFiles } from './ItemActivity';
 import { ItemProperties, type PropertiesWrite } from './ItemProperties';
@@ -155,9 +156,9 @@ type ItemDetailRegionsProps = {
   canAttach: boolean; canDelete: boolean; canComment: boolean; waitingReason: string | undefined; refetch: () => void; input: ItemInput;
 };
 
-/** What the person typed on the Item and has not sent: the comment with its cited rows, and the rationale of a state change. */
+/** What the person typed on the Item and has not sent: the comment with its cited rows, and the open choice of a state change with its rationale. */
 type ItemInput = {
-  comments: ReturnType<typeof useItemComments>; rationales: RationaleDraft;
+  comments: ReturnType<typeof useItemComments>; choices: AssessChoices;
   draft: FileCitationDraft | null; updateDraft: Dispatch<SetStateAction<FileCitationDraft | null>>;
 };
 
@@ -165,8 +166,8 @@ type ItemInput = {
 function ItemInputOwner({ itemId, ready, children }: { itemId: string; ready: boolean; children: (input: ItemInput) => ReactNode }) {
   const [draft, updateDraft] = useState<FileCitationDraft | null>(null);
   const comments = useItemComments(itemId, () => updateDraft(null));
-  const rationales = useItemRationaleDraft(itemId, ready);
-  return children({ comments, rationales, draft, updateDraft });
+  const choices = useAssessChoices(itemId, ready);
+  return children({ comments, choices, draft, updateDraft });
 }
 
 /** Activity keeps its own lifetime while borrowing the current attachment owner's citation and preview bindings. */
@@ -194,7 +195,7 @@ function ItemDetailRegions({ write, input, ...props }: ItemDetailRegionsProps) {
   return <DetailRegions regions={{
     body: <ItemAttachmentOwner key={scopeId ?? undefined} {...props} draft={draft} updateDraft={updateDraft}
       commentLocked={comments.locked} publish={attachments.publish} />,
-    properties: <ItemProperties detail={detail} write={write} rationales={input.rationales} />,
+    properties: <ItemProperties detail={detail} write={write} choices={input.choices} />,
     activity: <ItemActivity item={detail.item} hasFiles={detail.files.length > 0} attachments={attachments} comments={comments} />,
   }} />;
 }
