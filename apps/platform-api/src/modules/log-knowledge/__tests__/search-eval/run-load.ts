@@ -17,12 +17,13 @@ import { performance } from 'node:perf_hooks';
 
 import { sql } from 'drizzle-orm';
 
+import { reportedByQuery } from '../../../../cli/pool.js';
 import { createDb } from '../../../../db/client.js';
 import { visibleItemSql } from '../../repositories/access-visibility.js';
 import { rowsOf } from '../../repositories/search-sql.js';
 import { type SearchInput, runSearch, runSuggest } from '../../repositories/search-read.js';
 import { explainSearch } from './explain.js';
-import { driverError } from '../../../../lib/pg-unique-violation.js';
+import { databaseFailureLine, databaseFailureText } from '../../../../lib/db-failure-line.js';
 import { classifyFailure, type FailureClass, summarizeFailures } from './failure-class.js';
 import { guardDatabase } from './guard.js';
 import { indexWorkspace, removeWorkspace } from './load-corpus.js';
@@ -92,8 +93,8 @@ async function main(): Promise<number> {
   const coverages = (process.env.SEARCH_LOAD_COVERAGE ?? '0,5,30').split(',').map(Number);
   const out = process.env.SEARCH_EVAL_OUT ?? join(tmpdir(), 'search-eval');
   mkdirSync(out, { recursive: true });
-  const app = createDb(appUrl, { budgets: { poolMax: Number(process.env.SEARCH_LOAD_POOL ?? concurrency + 2), acquireTimeoutMs: 60_000, statementTimeoutMs: 60_000, lockTimeoutMs: 5000, idleInTransactionTimeoutMs: 60_000 } });
-  const migrate = createDb(migrateUrl);
+  const app = createDb(appUrl, { onPoolError: reportedByQuery, budgets: { poolMax: Number(process.env.SEARCH_LOAD_POOL ?? concurrency + 2), acquireTimeoutMs: 60_000, statementTimeoutMs: 60_000, lockTimeoutMs: 5000, idleInTransactionTimeoutMs: 60_000 } });
+  const migrate = createDb(migrateUrl, { onPoolError: reportedByQuery });
   const q = (text: string, params: unknown[] = []) => migrate.pool.query(text, params);
   const log = (m: string) => console.info(`[${new Date().toISOString()}] ${m}`);
   try {
@@ -226,9 +227,8 @@ async function main(): Promise<number> {
             try {
               const res = await runSearch(app.db, viewerRef, item.input);
               if (!res.ok) failure = { cls: classifyFailure(res), message: res.message };
-            } catch (thrown) {
-              const error = driverError(thrown);
-              failure = { cls: classifyFailure(error), message: error instanceof Error ? error.message : String(error) };
+            } catch (error) {
+              failure = { cls: classifyFailure(error), message: databaseFailureText(error) ?? (error instanceof Error ? error.message : String(error)) };
             }
             const ms = performance.now() - s;
             if (i >= 100) {
@@ -307,7 +307,7 @@ async function main(): Promise<number> {
 main().then(
   (code) => process.exit(code),
   (error: unknown) => {
-    console.error(error);
+    console.error(databaseFailureLine('search:load', error) ?? error);
     process.exit(2);
   },
 );

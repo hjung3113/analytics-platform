@@ -120,6 +120,7 @@ describe('a failed query keeps its parameters out of the log line and the answer
     ...loggers.flatMap((logger) => [
       { ...logger, wrapped: 'as thrown', wrap: (e: unknown) => e },
       { ...logger, wrapped: 'as the cause of another error', wrap: (e: unknown) => new Error('command failed', { cause: e }) },
+      { ...logger, wrapped: 'inside an AggregateError', wrap: (e: unknown) => new AggregateError([new Error('first'), e], 'commands failed') },
     ]),
   ])('$name, $wrapped', async ({ open, wrap }) => {
     const { logger, lines, close } = await open();

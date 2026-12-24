@@ -1,9 +1,9 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import pg from 'pg';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { installPlatformTransport } from '../../modules/platform-port/transport.js';
-import { dbTimeoutKind } from '../db-timeout.js';
+import { dbTimeoutKind, replyIfDbTimeout } from '../db-timeout.js';
 import { registerHttpErrorHandler } from '../http-error-handler.js';
 
 const pgError = (code: string) =>
@@ -22,6 +22,20 @@ describe('dbTimeoutKind', () => {
     ['57014', null],
   ])('%s → %s', (err, kind) => {
     expect(dbTimeoutKind(err)).toBe(kind);
+  });
+});
+
+describe('the SQLSTATE in the log', () => {
+  const acquire = (cause: Error) => new Error('Connection terminated due to connection timeout', { cause });
+  it.each([
+    ['none for a pool timeout caused by a transport error', acquire(pgError('EPIPE')), { kind: 'pool_acquire' }],
+    ['none for a pool timeout caused by another server error', acquire(pgError('57P03')), { kind: 'pool_acquire' }],
+    ['of the error that decided the kind', new Error('x', { cause: pgError('55P03') }), { kind: 'lock', sqlstate: '55P03' }],
+  ])('is %s', async (_name, error, fields) => {
+    const warn = vi.fn();
+    const reply = { code: () => reply, send: () => reply };
+    replyIfDbTimeout(error, { log: { warn } } as never, reply as never);
+    expect(warn).toHaveBeenCalledWith(fields, 'db time budget exceeded');
   });
 });
 
