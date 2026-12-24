@@ -587,7 +587,7 @@ export function AnalysisWorkspace() {
   };
   return <HwTimeFilterContext value={filter}><AnalysisSelectionInstances instances={panels.selection.instances} publishers={panels.selection.publishers}>
     {markNotice}
-    <DrillLayout fill stepOptions={stepOptions} recentScreens={screen => describeRecentScreen(screen, lang, hierarchy.status === 'done' ? types : undefined)}>
+    <DrillLayout fill stepOptions={stepOptions} recentScreens={screen => describeRecentScreen(screen, lang, types, hierarchy.status === 'done')}>
       {!invalidDrill && firstType !== undefined && <DetailOpenContext value={detailOpened}>
         <MatrixSource type={firstType} types={typeIds} required={requiredMatrices}>{queries => <Workspace {...{ workspaceOwner, step, queries, filter, typeId, motionId, moduleId, options, trend, panels, catalog, dayPanel, marks, comparisonTargets, register }} values={state.values} onChange={state.setValues} />}</MatrixSource>
       </DetailOpenContext>}

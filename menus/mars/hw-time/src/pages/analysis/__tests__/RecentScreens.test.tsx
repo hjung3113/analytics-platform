@@ -140,24 +140,30 @@ it('returns with Back to the checks that were on before a row was opened', async
   expect([values('moduleType'), values('module')]).toEqual([['TR'], ['TR1']]);
 });
 
-it('closes a row while the result is read again, and when the new one no longer has its Module', async () => {
+// The hierarchy on screen stays while it is read again: only whether a step is still there has to wait for the answer.
+it('closes a row while the result is read again, and when the new one no longer has its Module; the checks of a row count all along', async () => {
   let answered!: () => void;
   let refreshing = false;
   function Refresh() {
     const hierarchy = useMenuQuery(hwTimeOverview.hierarchy, {});
     return <button onClick={() => hierarchy.refetch()}>Refresh hierarchy</button>;
   }
-  await renderOverview(module, request => {
+  await renderOverview('&module=PM2&compareSource=PHOTO0103/PM/PM1/Chuck&compareSource=PHOTO0105/PM/PM2/Chuck', request => {
     const response = answer(request);
     if (!refreshing || request.endpoint !== hwTimeOverview.hierarchy.id) return response;
     return new Promise(resolve => { answered = () => resolve({ ...response, data: (response.data as { id: string }[]).filter(type => type.id !== 'PM') }); });
   }, { children: <><Writer /><Refresh /></> });
+  await put({ moduleType: 'PM', drillMotion: 'Chuck', drillModule: 'PM1', module: null, compareSource: null });
   await put({ moduleType: 'TR', drillMotion: 'Pick', drillModule: 'TR1' });
+  const overview = async () => { const row = (await list())[2]!; return [row.getAttribute('aria-disabled'), row.textContent!.split('설비 비교: ')[1]]; };
+  const named = [null, expect.stringMatching(/^PHOTO0105 · PM2 · Chuck(?!,)/)];
+  expect(await overview()).toEqual(named);
   refreshing = true;
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh hierarchy' }));
+  fireEvent.click(screen.getByText('Refresh hierarchy'));
   await settle();
   const state = async () => { const row = (await list())[1]!; return [row.getAttribute('aria-disabled'), row.textContent]; };
-  expect(await state()).toEqual(['true', expect.stringContaining('확인')]);
+  expect(await state()).toEqual(['true', expect.stringContaining('조회 결과 확인 중')]);
+  expect(await overview()).toEqual(named);
   answered();
   await settle();
   expect(await state()).toEqual(['true', expect.stringMatching(/PM › Chuck › PM1.*없/)]);

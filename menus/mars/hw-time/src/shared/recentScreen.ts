@@ -18,14 +18,14 @@ const LISTED_MAX = 2;
  * that changes which data the screen shows: equipment, checks, verdict, date, trend target and range, the distribution link, comparisons and the open detail.
  * Left out, because they change no data: bar order, grouping and marks (`bars*`, `align`), chart marks and the active row, table sort and page, pins,
  * the active comparison tab, and `split`, whose one value is the default.
- * `types` is the answered hierarchy of the conditions on screen; without it no step can be judged yet.
+ * `types` is the hierarchy on screen, which stays while it is read again. Only when it is `settled` can a step be judged.
  */
-export function describeRecentScreen({ page, trail }: RecentScreen, lang: 'ko' | 'en', types: readonly HwTimeModuleType[] | undefined): DrillRecentScreen {
+export function describeRecentScreen({ page, trail }: RecentScreen, lang: 'ko' | 'en', types: readonly HwTimeModuleType[], settled: boolean): DrillRecentScreen {
   const values = (key: string) => page.filter(([k]) => k === key).map(([, value]) => value);
   const listed = (ids: readonly string[]) => ids.length > LISTED_MAX ? formatText(R.count, lang, { count: ids.length }) : ids.join(', ');
   const item = (label: Text, value: string | undefined) => value ? [`${label[lang]}: ${value}`] : [];
   const equipment = [...new Set(values(MOTION_EQUIPMENT_KEY))];
-  const comparisons = admittedComparisons(values(COMPARE_SOURCE_KEY), types && checksOfPage(types, page)).map(comparisonLabel);
+  const comparisons = admittedComparisons(values(COMPARE_SOURCE_KEY), checksOfPage(types, page)).map(comparisonLabel);
   const trendRange = values(TREND_RANGE_OUTPUT.key)[0]?.split('/');
   const selection = [
     ...equipment.length > LISTED_MAX ? [formatText(HW_TIME_RUN_SOURCE_MESSAGES.equipment, lang, { count: equipment.length })] : equipment.length ? [equipment.join(', ')] : [],
@@ -39,13 +39,13 @@ export function describeRecentScreen({ page, trail }: RecentScreen, lang: 'ko' |
   return {
     view: values(TABLE_VIEW_KEY)[0] === TABLE_VIEW_RUNS ? HW_TIME_RUN_SOURCE_MESSAGES.source[lang] : undefined,
     selection: selection.join(' · ') || undefined,
-    target: targetOf(trail.map(step => step.value), types),
+    target: targetOf(trail.map(step => step.value), types, settled),
   };
 }
 
-function targetOf([typeId, motionId, moduleId]: readonly string[], types: readonly HwTimeModuleType[] | undefined): DrillRecentScreen['target'] {
+function targetOf([typeId, motionId, moduleId]: readonly string[], types: readonly HwTimeModuleType[], settled: boolean): DrillRecentScreen['target'] {
   if (!typeId) return;
-  if (!types) return 'checking';
+  if (!settled) return 'checking';
   const type = types.find(({ id }) => id === typeId);
   const found = type && (!motionId || type.motions.includes(motionId)) && (!moduleId || modulesForMotion(type, motionId ?? '').includes(moduleId));
   return found ? undefined : 'missing';

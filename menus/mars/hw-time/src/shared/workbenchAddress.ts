@@ -28,12 +28,12 @@ export function readComparisonTarget(raw: string): EquipmentComparisonTarget | u
   return { equipmentId, params: { moduleType, drillModule, drillMotion } };
 }
 
-/** The comparisons an address opens under its checks, in order. Whether one was measured needs a read. Without the checks every readable one counts. */
-export function admittedComparisons(raws: readonly string[], selectionFor?: HwTimeFilter['selectionFor']): EquipmentComparisonTarget[] {
+/** The comparisons an address opens under its checks, in order. Whether one was measured needs a read. */
+export function admittedComparisons(raws: readonly string[], selectionFor: HwTimeFilter['selectionFor']): EquipmentComparisonTarget[] {
   return [...new Set(raws)].flatMap(raw => {
     const target = readComparisonTarget(raw);
     if (!target) return [];
     const { moduleType, drillModule, drillMotion } = target.params;
-    return !selectionFor || selectionFor(moduleType).motionsByModule.get(drillModule)?.includes(drillMotion) ? [target] : [];
+    return selectionFor(moduleType).motionsByModule.get(drillModule)?.includes(drillMotion) ? [target] : [];
   });
 }
