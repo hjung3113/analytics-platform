@@ -23,7 +23,7 @@ export function followInput(sourceId: string, key: string, use?: PanelInstanceIn
   return { key, from: panelOutputRef(sourceId, key), mode: 'follow', ...(use ? { use } : {}) };
 }
 
-/** 붙잡기: keep `value`, the selection `sourceId`'s output `key` had when it was held. */
+/** 선택 유지: keep `value`, the selection `sourceId`'s output `key` had when it was held. */
 export function holdInput(sourceId: string, key: string, value: AnalysisSelection, use?: PanelInstanceInput['use']): PanelInstanceInput {
   return { key, from: panelOutputRef(sourceId, key), mode: 'hold', value, ...(use ? { use } : {}) };
 }

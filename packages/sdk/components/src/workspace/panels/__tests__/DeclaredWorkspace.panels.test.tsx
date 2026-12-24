@@ -281,7 +281,7 @@ describe('a panel that holds, and the panel it holds from', () => {
       await actions('지역 비중');
       const item = screen.getByRole('menuitem', { name });
       expect(item).toHaveAttribute('aria-disabled', 'true');
-      expect(item).toHaveAccessibleDescription('이 차트에서 붙잡은 패널이 있습니다');
+      expect(item).toHaveAccessibleDescription('이 차트의 선택을 유지 중인 패널이 있습니다');
       await userEvent.click(item);
       await userEvent.keyboard('{Escape}');
       expect(tab('지역 비중')).not.toBeNull();

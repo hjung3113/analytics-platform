@@ -926,7 +926,7 @@ describe('Next analysis chip actions', () => {
   });
 
   it.each([
-    ['수신 패널 · 붙잡기', 'hold'],
+    ['수신 패널 · 선택 유지', 'hold'],
     ['수신 패널', undefined],
   ] as const)('offers follow and hold when the workspace holds, and adds %s (#2862)', async (name, mode) => {
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM&equipment=a');
@@ -985,7 +985,7 @@ describe('Next analysis chip actions', () => {
   };
   it.each([
     ['no `again` (as before)', true, undefined, []],
-    ['`again: hold`', true, 'hold', ['수신 패널 · 붙잡기']],
+    ['`again: hold`', true, 'hold', ['수신 패널 · 선택 유지']],
     ['`again: follow`', true, 'follow', ['수신 패널']],
     ['`again: hold` without the addition `hold`', false, 'hold', []],
     ['`again: follow` without the addition `hold`', false, 'follow', ['수신 패널']],
@@ -1044,14 +1044,14 @@ describe('Next analysis chip actions', () => {
     await screen.findByRole('menuitem', { name: '둘째 수신 패널' });
     const names = screen.getAllByRole('menuitem').map(item => item.textContent ?? '').filter(text => text.startsWith('수신 패널'))
       .map(text => text.replace(/(선택을 따라감|지금 선택으로 고정)$/, ''));
-    expect(names).toEqual(['수신 패널', '수신 패널 · 붙잡기']);
+    expect(names).toEqual(['수신 패널', '수신 패널 · 선택 유지']);
   });
 
   it.each([
-    ['holds the picked key', ['equipment'], undefined, ['수신 패널', '수신 패널 · 붙잡기', '둘째 수신 패널', '둘째 수신 패널 · 붙잡기']],
-    ['holds another key only', ['region'], undefined, ['수신 패널', '둘째 수신 패널', '둘째 수신 패널 · 붙잡기']],
-    ['is placed and could only be held again', ['region'], 'hold', ['둘째 수신 패널', '둘째 수신 패널 · 붙잡기']],
-  ] as const)('offers «붙잡기» by what the panel can hold: it %s (#4493)', async (_name, holds, again, expected) => {
+    ['holds the picked key', ['equipment'], undefined, ['수신 패널', '수신 패널 · 선택 유지', '둘째 수신 패널', '둘째 수신 패널 · 선택 유지']],
+    ['holds another key only', ['region'], undefined, ['수신 패널', '둘째 수신 패널', '둘째 수신 패널 · 선택 유지']],
+    ['is placed and could only be held again', ['region'], 'hold', ['둘째 수신 패널', '둘째 수신 패널 · 선택 유지']],
+  ] as const)('offers «선택 유지» by what the panel can hold: it %s (#4493)', async (_name, holds, again, expected) => {
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM&equipment=a');
     render(addingPage(true, true, again, again && 'bars', { holds, returnsOpened: false }));
     const user = userEvent.setup();
@@ -1062,10 +1062,10 @@ describe('Next analysis chip actions', () => {
       .filter(name => name.includes('수신 패널'))).toEqual(expected);
   });
 
-  it('moves focus to the added panel tab after «붙잡기» too, by the panel id of the held choice (#2862 R C5)', async () => {
+  it('moves focus to the added panel tab after «선택 유지» too, by the panel id of the held choice (#2862 R C5)', async () => {
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM&equipment=a');
     render(addingPage(false, true));
-    await addFromRow('수신 패널 · 붙잡기');
+    await addFromRow('수신 패널 · 선택 유지');
     await waitFor(() => expect(tabOf('receiver')).toHaveFocus());
   });
 
@@ -1343,7 +1343,7 @@ describe('Categorized panel picker from a selection (#2744)', () => {
   it.each(entries)('adds from %s with the exact selection draft', async entry => {
     const { user, onAdd, opener } = await mountPicker(entry, true, true);
     const column = within(picker().getByRole('group', { name: /^기타/ }));
-    await user.click(column.getByRole('option', { name: '수신 패널 · 붙잡기' }));
+    await user.click(column.getByRole('option', { name: '수신 패널 · 선택 유지' }));
     expect(onAdd).toHaveBeenCalledExactlyOnceWith({ source: 'home/receiver', inputs: { equipment: { shape: 'set', values: ['a'] } }, mode: 'hold' });
     await waitFor(() => expect(opener).toHaveFocus());
   });

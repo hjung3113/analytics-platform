@@ -38,9 +38,9 @@ it('shows a full preview reason, transfers focus to the hierarchy, and keeps the
   const dialog = within(await openPanelPicker());
   expect(dialog.getByRole('option', { name: '판정 비율 도넛' }).textContent).toContain('이미 있음');
   const row = dialog.getByRole('option', { name: /히스토그램/ });
-  expect(row.textContent).toContain('Module 타입, Motion, Module을 차례로 고르면 볼 수 있음');
+  expect(row.textContent).toContain('Module 타입 → Motion → Module 선택 시 표시');
   fireEvent.pointerOver(row);
-  expect(dialog.getByRole('complementary').textContent).toContain('Module 타입, Motion, Module을 차례로 고르면 볼 수 있음');
+  expect(dialog.getByRole('complementary').textContent).toContain('Module 타입 → Motion → Module 선택 시 표시');
   fireEvent.click(dialog.getByRole('button', { name: 'Module 타입 고르기' }));
   await waitFor(() => expect(screen.getByRole('tree').contains(document.activeElement)).toBe(true));
   expect(screen.queryByRole('dialog', { name: '패널 추가' })).toBeNull();

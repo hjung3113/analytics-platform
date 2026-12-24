@@ -295,7 +295,7 @@ describe('HW Time saved view panels', () => {
       fireEvent.keyDown(chartTab, { key: 'Enter' });
     }
     activateCurrent();
-    await newTable('원본 표 · 붙잡기');
+    await newTable('원본 표 · 선택 유지');
     activateCurrent();
     await newTable('원본 표');
     const tableId = () => screen.getByRole('tab', { name: '원본 표' }).dataset.tabPanelId;
@@ -324,7 +324,7 @@ describe('HW Time saved view panels', () => {
     expect.soft(visible('원본 표')).toBe(true);
     await open('D');
     expect(visible('원본 표')).toBe(false);
-    expect(visible('원본 표 · 붙잡음')).toBe(true);
+    expect(visible('원본 표 · 선택 유지 중')).toBe(true);
   });
 
   it('keeps B’s stored hide through a deferred open with a different alias set (#3080 C7)', async () => {
@@ -538,12 +538,12 @@ describe('HW Time saved view panels', () => {
     const view = held ? saved({ page: stepFourPage, panels: { version: 1, instances: [makeInstance('table'), heldTable('held-copy'), equipmentSource()] } }) : aliasView('saved');
     await real(createFakeSavedViewStore([view]));
     await open('saved');
-    await command(held ? '원본 표 · 붙잡음' : donutTitle, '이 패널 만든 방법');
+    await command(held ? '원본 표 · 선택 유지 중' : donutTitle, '이 패널 만든 방법');
     const body = await screen.findByRole('region', { name: '패널 설명 본문' });
     const pin = within(body).getByText('고정').closest('li')?.textContent;
     // The alias answers the donut's pin (#4493 D8); a held table takes none (D5). The recipe says what the panel has.
     if (held) expect(pin).toContain('미사용'); else expect(pin).not.toContain('미사용');
-    expect(screen.queryAllByRole('button', { name: `${held ? '원본 표 · 붙잡음' : donutTitle} 고정` })).toHaveLength(held ? 0 : 1);
+    expect(screen.queryAllByRole('button', { name: `${held ? '원본 표 · 선택 유지 중' : donutTitle} 고정` })).toHaveLength(held ? 0 : 1);
   });
 
   it('saves two added panels and restores their order after reopening and reloading', async () => {
@@ -635,8 +635,8 @@ describe('HW Time saved view panels', () => {
     await mount(createFakeSavedViewStore([saved({ page, panels: { version: 1, instances } })]), '&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=PHOTO0103');
     await open('saved');
     await waitFor(() => expect(config().ids).toEqual(expect.arrayContaining(['table', 'saved-instance-kept'])));
-    expect(screen.getByRole('tab', { name: 'saved-instance-kept' }).getAttribute('aria-description')).toContain('붙잡음 · 설비 1대');
-    expect(screen.getByRole('tab', { name: 'table' }).getAttribute('aria-description') ?? '').not.toContain('붙잡음');
+    expect(screen.getByRole('tab', { name: 'saved-instance-kept' }).getAttribute('aria-description')).toContain('선택 유지 중 · 설비 1대');
+    expect(screen.getByRole('tab', { name: 'table' }).getAttribute('aria-description') ?? '').not.toContain('선택 유지 중');
     await waitFor(() => {
       const equipment = new Set(tableReads().map(read => (read.params as { motionEquipment?: string[] }).motionEquipment?.join()));
       expect(equipment).toEqual(new Set(['PHOTO0103', 'PHOTO0105']));
@@ -649,8 +649,8 @@ describe('HW Time saved view panels', () => {
     const instances = [heldTable('table'), equipmentSource('module')];
     await mount(createFakeSavedViewStore([saved({ panels: { version: 1, instances } })]), '&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=PHOTO0103');
     await open('saved');
-    expect(await screen.findByText('붙잡은 설비 선택을 적용할 수 없습니다.')).toBeTruthy();
-    expect(screen.getByRole('tab', { name: 'table' }).getAttribute('aria-description')).toBe('붙잡은 설비 선택을 적용할 수 없습니다.');
+    expect(await screen.findByText('유지하던 설비 선택을 적용할 수 없습니다.')).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'table' }).getAttribute('aria-description')).toBe('유지하던 설비 선택을 적용할 수 없습니다.');
     expect(tableReads()).toEqual([]);
     expect(screen.queryByRole('table', { name: 'HW Time 동작시간 표' })).toBeNull();
     const result = await act(() => views.saveAs({ name: 'Other', kind: 'menu-view' }));
@@ -683,7 +683,7 @@ describe('HW Time saved view panels', () => {
     expect([config().titles.table, config().titles['saved-instance-table-2']]).toEqual(['원본 표', '원본 표 2']);
     fireEvent.click(screen.getByRole('button', { name: 'hold table' }));
     await settle();
-    expect([config().titles.table, config().titles['saved-instance-table-2']]).toEqual(['원본 표', '원본 표 · 붙잡음']);
+    expect([config().titles.table, config().titles['saved-instance-table-2']]).toEqual(['원본 표', '원본 표 · 선택 유지 중']);
     expect(config().ids.filter((id: string) => id === 'table' || id.startsWith('saved-instance-') || id.startsWith('table-'))).toHaveLength(2);
   });
 
@@ -866,7 +866,7 @@ describe('HW Time saved view panels', () => {
     const store = createFakeSavedViewStore([saved({
       page: stepFourPage, panels: { version: 1, instances: [source, table, extraDonut] },
     })]);
-    const panelSlots = () => [screen.getAllByRole('tab').find(tab => tab.getAttribute('aria-description')?.includes('붙잡음'))?.textContent,
+    const panelSlots = () => [screen.getAllByRole('tab').find(tab => tab.getAttribute('aria-description')?.includes('선택 유지 중'))?.textContent,
       screen.getByTestId('hw-verdict-donut').closest('section[aria-label^="panel "]')?.getAttribute('aria-label')];
     await mount(store);
     await open('saved');

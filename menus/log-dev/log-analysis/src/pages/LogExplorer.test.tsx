@@ -175,7 +175,7 @@ describe('confirmed list + right drawer (#1473, synthetic)', () => {
     expect(within(dialog).getByText(/행 10,000/)).toBeTruthy();
     fireEvent.change(within(dialog).getByLabelText('파일 순서 → 줄 번호 기준 첫 N행'), { target: { value: '10001' } });
     expect(within(dialog).getByRole('alert').textContent).toContain('1–10,000행');
-    expect(within(dialog).getByText(/현재 어댑터는 내보내기 미지원 · 연결·내보내기 권한 필요/)).toBeTruthy();
+    expect(within(dialog).getByText(/이 환경에서는 내보내기를 지원하지 않습니다\. 연결과 내보내기 권한이 필요합니다\./)).toBeTruthy();
     expect((within(dialog).getByRole('button', { name: '내보내기' }) as HTMLButtonElement).disabled).toBe(true);
   });
   it('shows an unsupported sequence without displaying a fabricated track result', async () => {
@@ -908,7 +908,7 @@ describe('Round evidence handoff dialog (#1474, confirmed prototype A)', () => {
     const dialog = await screen.findByRole('alertdialog', { name: /차수에 근거 위치/ });
     expect(within(dialog).getByText('차수에 근거 위치 1개 넘기기')).toBeTruthy();
     expect(within(dialog).getByText('근거 위치 참조만 전달 · 공식 FAIL·기술 지식은 별도 확정')).toBeTruthy();
-    expect(within(dialog).getByText('fileRef · line · fileSha256만 전달 · 본문 없음')).toBeTruthy();
+    expect(within(dialog).getByText('파일 참조 · 줄 번호 · 파일 해시만 전달 · 본문 없음')).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: '참조 전달' }));
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
     expect(write.mock.calls[0]![0]).toMatchObject({ action: 'logExplorer.evidenceHandoff', expectedVersion: '1', input: { id, refs: [ref], target: { kind: 'round', roundId: '14740000-0000-4000-8000-000000000001' } } });

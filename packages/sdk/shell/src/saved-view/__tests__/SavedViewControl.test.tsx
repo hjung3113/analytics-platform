@@ -1794,7 +1794,7 @@ describe('a view saved in another Scope (#2175)', () => {
     expect(dialog.textContent).not.toMatch(/lineNames|prcGroups|membershipBasis/);
   });
 
-  const heldView = (keys: string[], context: Record<string, unknown>) => viewOf({ id: 'p1', name: '붙잡은 뷰', kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1, page: [], chartOptions: {}, layout: null, savedScopeId: 'MEM',
+  const heldView = (keys: string[], context: Record<string, unknown>) => viewOf({ id: 'p1', name: '선택 유지 뷰', kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1, page: [], chartOptions: {}, layout: null, savedScopeId: 'MEM',
     context: { from: '2026-09-25T09:00:00', to: '2026-09-26T09:00:00', ...context },
     panels: { version: 1, instances: [
       { id: 'src', source: { kind: 'declared', panel: 'src' }, inputs: [], outputs: keys.map(key => ({ key, dimension: key, shape: 'set' })) },
@@ -1811,11 +1811,11 @@ describe('a view saved in another Scope (#2175)', () => {
     const user = userEvent.setup();
     mount(createFakeViewStore([heldView(['room', 'constructor'], { roomNames: ['PHOTO'] })]), `/?scopeId=FDRY&${period}`);
     await user.click(await screen.findByRole('button', { name: /^저장된 뷰:/ }));
-    await pick(user, '붙잡은 뷰');
+    await pick(user, '선택 유지 뷰');
     expect((await screen.findByText(/다른 Scope라 제외:/)).textContent).toContain('다른 Scope라 제외: 공정, room, constructor');
     const dialog = await overwrite(user);
     expect(dialog).toContain('저장해 둔 공정 값이 지워지고');
-    expect(dialog).toContain('이전 Scope에서 붙잡은 패널 값(room, constructor)은 지워지고, 지금 패널의 입력 방식이 저장됩니다.');
+    expect(dialog).toContain('이전 Scope에서 유지하던 패널 값(room, constructor)은 지워지고, 지금 패널의 입력 방식이 저장됩니다.');
   });
 
   it('names a held panel set by the label its menu declares, and the key only when none is declared (#3139)', async () => {
@@ -1833,10 +1833,10 @@ describe('a view saved in another Scope (#2175)', () => {
     window.history.replaceState(null, '', `/?scopeId=FDRY&${period}`);
     render(<I18nProvider><PlatformProvider registry={labelled} adapter={testAdapter({ session: () => session })} savedViews={createFakeViewStore([heldView(['room', 'constructor'], { roomNames: ['PHOTO'] })])}><Probe /><GlobalContextBar /></PlatformProvider></I18nProvider>);
     await user.click(await screen.findByRole('button', { name: /^저장된 뷰:/ }));
-    await pick(user, '붙잡은 뷰');
+    await pick(user, '선택 유지 뷰');
     expect((await screen.findByText(/다른 Scope라 제외:/)).textContent).toContain('다른 Scope라 제외: 공정, 설비, constructor');
     const dialog = await overwrite(user);
-    expect(dialog).toContain('이전 Scope에서 붙잡은 패널 값(설비, constructor)은 지워지고');
+    expect(dialog).toContain('이전 Scope에서 유지하던 패널 값(설비, constructor)은 지워지고');
     expect(dialog).not.toContain('room');
   });
 
@@ -1844,7 +1844,7 @@ describe('a view saved in another Scope (#2175)', () => {
     const user = userEvent.setup();
     mount(createFakeViewStore([heldView(['roomNames'], { roomNames: ['PHOTO'] })]), `/?scopeId=FDRY&${period}`);
     await user.click(await screen.findByRole('button', { name: /^저장된 뷰:/ }));
-    await pick(user, '붙잡은 뷰');
+    await pick(user, '선택 유지 뷰');
     const note = (await screen.findByText(/다른 Scope라 제외:/)).textContent ?? '';
     expect(note.match(/roomNames/g)).toHaveLength(1);
     expect(note).not.toMatch(/공정, 공정|roomNames, roomNames/);
@@ -1854,9 +1854,9 @@ describe('a view saved in another Scope (#2175)', () => {
     const user = userEvent.setup();
     mount(createFakeViewStore([heldView(['room'], {})]), `/?scopeId=FDRY&${period}`);
     await user.click(await screen.findByRole('button', { name: /^저장된 뷰:/ }));
-    await pick(user, '붙잡은 뷰');
+    await pick(user, '선택 유지 뷰');
     const dialog = await overwrite(user);
-    expect(dialog).toContain('현재와 다른 Scope에서 저장한 뷰입니다. 현재 Scope로 저장하면 그곳에서 붙잡은 패널 값(room)이 지워지고, 지금 패널의 입력 방식이 저장됩니다.');
+    expect(dialog).toContain('현재와 다른 Scope에서 저장한 뷰입니다. 현재 Scope로 저장하면 그곳에서 유지하던 패널 값(room)이 지워지고, 지금 패널의 입력 방식이 저장됩니다.');
     expect(dialog).toContain('«새 뷰로 저장»');
     expect(dialog).not.toContain('현재 Scope의 값으로 바뀝니다');
   });

@@ -15,7 +15,7 @@ const context = { roomNames: ['PHOTO'], from: '2026-09-19T09:00:00', to: '2026-0
 const page: [string, string][] = [['moduleType', 'PM'], ['drillMotion', 'Pump'], ['drillModule', 'PM1'], [MOTION_EQUIPMENT_KEY, equipment]];
 const range = '09-19/09-20';
 const table = (id = 'table'): PanelInstance => ({ id, source: { kind: 'declared', panel: 'table' }, inputs: [], outputs: [] });
-const action = '분석 선택 붙잡기';
+const action = '분석 선택 유지';
 const holdEquipment = `${action} · 설비 ${equipment}`;
 const target = (id: string) => document.querySelector(`[data-selection-drop-panel="${id}"]`);
 let views: SavedViews;
@@ -116,13 +116,13 @@ it('holds the pointed-at second following table in place and saves it held', asy
   await dragTo('원본 표 2');
   expect(target(instanceSlot(secondTable))?.getAttribute('data-selection-drop-state')).toBe('hovered');
   pointer(window, 'pointerup', 150);
-  expect(await screen.findByRole('tab', { name: '원본 표 · 붙잡음' })).toBeTruthy();
+  expect(await screen.findByRole('tab', { name: '원본 표 · 선택 유지 중' })).toBeTruthy();
   expect(screen.getByRole('tab', { name: '원본 표' })).toBeTruthy();
   const held = await save('Held by drop');
   expect(held.panels?.instances).toEqual([firstTable, heldSecond, motionChart, heldSource]);
   const source = document.querySelector(`[data-tab-panel-id="${instanceSlot(motionChart)}"]`) as HTMLElement;
   fireEvent.keyDown(source, { key: 'F10', shiftKey: true });
-  expectDisabled(await screen.findByRole('menuitem', { name: '숨기기' }), '이 차트에서 붙잡은 패널이 있습니다');
+  expectDisabled(await screen.findByRole('menuitem', { name: '숨기기' }), '이 차트의 선택을 유지 중인 패널이 있습니다');
   fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
   await open('saved');
   expect(await screen.findByRole('tab', { name: '원본 표 2' })).toBeTruthy();
@@ -130,14 +130,14 @@ it('holds the pointed-at second following table in place and saves it held', asy
 
 it('restores the held table from a saved view, keeps it across a selection change and lets it follow again', async () => {
   await mount([firstTable, heldSecond, motionChart, heldSource]);
-  expect(await screen.findByRole('tab', { name: '원본 표 · 붙잡음' })).toBeTruthy();
+  expect(await screen.findByRole('tab', { name: '원본 표 · 선택 유지 중' })).toBeTruthy();
   requests.length = 0;
   fireEvent.click(screen.getByRole('button', { name: 'Change equipment' }));
   await waitFor(() => expect(requests.some(request => request.endpoint === 'hwTime.levelRows'
     && (request.params as { motionEquipment?: string[] }).motionEquipment?.includes(following))).toBe(true));
   const afterSelection = await save('Held after changing the selection');
   expect(afterSelection.panels?.instances).toEqual([firstTable, heldSecond, motionChart, heldSource]);
-  fireEvent.click(await item('원본 표 · 붙잡음', '따라가기로 바꾸기'));
+  fireEvent.click(await item('원본 표 · 선택 유지 중', '따라가기로 바꾸기'));
   expect(await screen.findByRole('tab', { name: '원본 표 2' })).toBeTruthy();
   expect((await save('Following again')).panels?.instances.find(instance => instance.id === secondTable.id)?.inputs).toEqual([
     { key: MOTION_EQUIPMENT_KEY, from: `${HELD_SOURCE_ID}.${MOTION_EQUIPMENT_KEY}`, mode: 'follow' },
@@ -147,7 +147,7 @@ it('restores the held table from a saved view, keeps it across a selection chang
 it('gives the keyboard menu and the drop identical saved panels, including a table shown only by a pin', async () => {
   await mount([], [...page, ['pins', 'table']]);
   fireEvent.click(await item('원본 표'));
-  expect(await screen.findByRole('tab', { name: '원본 표 · 붙잡음' })).toBeTruthy();
+  expect(await screen.findByRole('tab', { name: '원본 표 · 선택 유지 중' })).toBeTruthy();
   expect(screen.queryByRole('tab', { name: '원본 표' })).toBeNull();
   const fromMenu = await save('Held from menu');
   expect(fromMenu.page).not.toContainEqual(['pins', 'table']);
@@ -155,14 +155,14 @@ it('gives the keyboard menu and the drop identical saved panels, including a tab
   fireEvent.click(screen.getByRole('button', { name: 'Select equipment' }));
   await dragTo('원본 표');
   pointer(window, 'pointerup', 150);
-  expect(await screen.findByRole('tab', { name: '원본 표 · 붙잡음' })).toBeTruthy();
+  expect(await screen.findByRole('tab', { name: '원본 표 · 선택 유지 중' })).toBeTruthy();
   const fromDrop = await save('Held by drop');
   expect(fromDrop.panels).toEqual(fromMenu.panels);
   expect(fromDrop.page).not.toContainEqual(['pins', 'table']);
   await open('saved');
   await screen.findByRole('tab', { name: '원본 표' });
   await open(fromDrop.id);
-  expect(await screen.findAllByRole('tab', { name: '원본 표 · 붙잡음' })).toHaveLength(1);
+  expect(await screen.findAllByRole('tab', { name: '원본 표 · 선택 유지 중' })).toHaveLength(1);
   expect(screen.queryByRole('tab', { name: '원본 표' })).toBeNull();
   expect(screen.queryByRole('tab', { name: '원본 표 2' })).toBeNull();
 });
@@ -175,11 +175,11 @@ it('shows the panel rejection and refuses a chip of a different dimension', asyn
   fireEvent.keyDown(previous, { key: 'Enter' });
   await waitFor(() => expect(previous.getAttribute('aria-selected')).toBe('true'));
   await dragTo('원본 표', TREND_RANGE_OUTPUT.key);
-  expect(target('table')?.textContent).toBe('설비 선택만 붙잡을 수 있습니다.');
+  expect(target('table')?.textContent).toBe('설비 선택만 유지할 수 있습니다.');
   expect(target('previous')?.textContent).toBe('분석 선택을 받을 수 없는 패널');
   pointer(window, 'pointerup', 150);
   const blocked = await item('원본 표', `${action} · 날짜 09-19 – 09-20`);
-  expectDisabled(blocked, '설비 선택만 붙잡을 수 있습니다.');
+  expectDisabled(blocked, '설비 선택만 유지할 수 있습니다.');
   expect((await save('Unchanged')).panels?.instances).toEqual([table()]);
 });
 
@@ -209,7 +209,7 @@ it('refuses a hold on a table that lists 16 inputs it does not declare (#4493 Q7
   const original = [fullTable, publisher];
   await mount(original, [...page, ['pins', 'table']]);
   await dragTo('원본 표');
-  const reason = '이 선택을 붙잡으면 패널 구성을 저장할 수 없습니다.';
+  const reason = '이 선택을 유지하면 패널 구성을 저장할 수 없습니다.';
   expect(target('table')?.getAttribute('data-selection-drop-state')).toBe('rejected');
   expect(target('table')?.textContent).toBe(reason);
   pointer(window, 'pointerup', 150);

@@ -23,7 +23,7 @@ const source = chart('held-source', EQUIPMENT_SELECTION_DIMENSION);
 const old = chart('held-source-2', 'module');
 const broken = (id: string, mode: Mode) => table(id, mode, 'held-source-2');
 
-const FOLLOW = '원본 표', HOLD = '원본 표 · 붙잡기';
+const FOLLOW = '원본 표', HOLD = '원본 표 · 선택 유지';
 it.each<[string, PanelInstance[], string[]]>([
   ['no table', [], [FOLLOW, HOLD]],
   ['a following table', [table('table', 'follow'), source], [HOLD]],
@@ -47,7 +47,7 @@ it.each<[string, PanelInstance[], string[]]>([
 // A hidden table is not in view, so it is offered in both modes, whatever it stores.
 it.each<Mode>(['follow', 'hold'])('«새 패널» with a hidden table that is stored to %s', async mode => {
   await openTables([table('table', mode), source]);
-  const name = mode === 'hold' ? '원본 표 · 붙잡음' : '원본 표';
+  const name = mode === 'hold' ? '원본 표 · 선택 유지 중' : '원본 표';
   fireEvent.keyDown(await screen.findByRole('tab', { name }), { key: 'F10', shiftKey: true });
   fireEvent.click(await screen.findByRole('menuitem', { name: '숨기기' }));
   await waitFor(() => expect(screen.queryByRole('tab', { name })).toBeNull());

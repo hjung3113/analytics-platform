@@ -443,7 +443,7 @@ export const ABILITIES: readonly Ability[] = [
       const { screen, names, names: { mark }, truth } = run;
       await pick(run);
       const before = screen.panels;
-      const hold = /붙잡기$/;
+      const hold = /선택 유지$/;
       return {
         offered: async () => {
           const add = screen.find(BUTTONS, '새 패널', screen.next);

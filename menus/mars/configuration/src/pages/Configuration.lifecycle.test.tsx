@@ -1064,7 +1064,7 @@ it('keeps two borrowed HW Time periods, saves and restores the hold, and lets th
   expect(add).toBeDefined();
   await act(async () => add!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
   const hold = await vi.waitFor(() => {
-    const item = document.querySelector<HTMLElement>('[role="menuitem"][aria-label="HW Time · 붙잡기"]');
+    const item = document.querySelector<HTMLElement>('[role="menuitem"][aria-label="HW Time · 선택 유지"]');
     expect(item).not.toBeNull();
     return item!;
   });
@@ -1072,7 +1072,7 @@ it('keeps two borrowed HW Time periods, saves and restores the hold, and lets th
   await settleQueries();
   await vi.waitFor(() => expect(periods()).toEqual([original.from, original.from]));
   expect(window.location.href).toBe(before);
-  expect(host.textContent).toContain('붙잡음');
+  expect(host.textContent).toContain('선택 유지 중');
 
   await act(async () => {
     url.searchParams.set('from', later.from);
@@ -1143,7 +1143,7 @@ async function addHeldTrend() {
   const add = workspaceButton('새 패널');
   expect(add).toBeDefined();
   await act(async () => add!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
-  await act(async () => document.querySelector<HTMLElement>('[role="menuitem"][aria-label="HW Time · 붙잡기"]')!.click());
+  await act(async () => document.querySelector<HTMLElement>('[role="menuitem"][aria-label="HW Time · 선택 유지"]')!.click());
 }
 async function moveToLivePeriod() {
   await act(async () => {
@@ -1328,7 +1328,7 @@ it('blocks an unreadable comparison query and reopens both slots after following
   await act(async () => { expect(await views().select(broken.id)).toMatchObject({ ok: true }); });
   await vi.waitFor(() => {
     expectSlotRequest(liveSlot, livePeriod);
-    expect(hwTimeSlot(copySlot)?.textContent).toContain('붙잡은 기간을 열 수 없습니다.');
+    expect(hwTimeSlot(copySlot)?.textContent).toContain('유지하던 기간을 열 수 없습니다.');
   });
   expect(trendRequests()).toHaveLength(1);
   await clickWorkspaceButton('따라가기로 바꾸기');

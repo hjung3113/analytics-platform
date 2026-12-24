@@ -24,7 +24,7 @@ const USES = ['filter', 'highlight'] as const;
 it.each<[string, PanelInstanceInput, string[], PanelInstanceInput[]]>([
   ['follow', follow, ['강조만'], [{ ...follow, use: 'highlight' }]],
   ['follow', follow, ['강조만', '거르기'], [{ ...follow, use: 'filter' }]],
-  ['follow', follow, ['붙잡기'], [hold]],
+  ['follow', follow, ['선택 유지'], [hold]],
   ['follow', follow, ['무시'], []],
   ['follow', follow, ['무시', '거르기'], [{ ...follow, from: `current.${KEY}`, use: 'filter' }]],
   ['hold', hold, ['강조만'], [{ ...hold, use: 'highlight' }]],
@@ -32,7 +32,7 @@ it.each<[string, PanelInstanceInput, string[], PanelInstanceInput[]]>([
   ['hold', hold, ['따라가기'], [follow]],
   ['hold', hold, ['무시'], []],
   ...USES.flatMap((use): [string, PanelInstanceInput, string[], PanelInstanceInput[]][] => [
-    [`follow, ${use}`, { ...follow, use }, ['붙잡기'], [use === 'filter' ? hold : { ...hold, use }]],
+    [`follow, ${use}`, { ...follow, use }, ['선택 유지'], [use === 'filter' ? hold : { ...hold, use }]],
     [`hold, ${use}`, { ...hold, use }, ['따라가기'], [{ ...follow, use }]],
   ]),
 ])('«%s» %#: %j then %j', async (_name, input, choices, expected) => {

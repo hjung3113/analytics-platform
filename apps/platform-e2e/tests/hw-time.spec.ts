@@ -859,8 +859,8 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     await page.getByRole('button', { name: '패널 추가', exact: true }).click();
     const heatmap = page.getByRole('dialog', { name: '패널 추가' }).getByRole('option', { name: /설비 × Module 히트맵/ });
     await expect(heatmap).toHaveAttribute('aria-disabled', 'true');
-    await expect(heatmap).toContainText('Module 타입을 고르면 볼 수 있음');
-    await expect(heatmap).toHaveAccessibleDescription(/Module 타입을 고르면 볼 수 있음/);
+    await expect(heatmap).toContainText('Module 타입 선택 시 표시');
+    await expect(heatmap).toHaveAccessibleDescription(/Module 타입 선택 시 표시/);
   });
 
   test('malformed drill is rejected before any data read', async ({ page }) => {

@@ -30,9 +30,9 @@ export const HW_TIME_STEPPED_LABELS = {
   motionTable: { ko: 'HTM 판정 표', en: 'HTM judgement table' },
   moduleMotions: { ko: '{module} · Motion별', en: '{module} · By Motion' },
   table: { ko: '원본 표', en: 'Source table' },
-  needsType: { ko: 'Module 타입을 고르면 볼 수 있음', en: 'Choose a Module type to view' },
-  needsModule: { ko: 'Module을 고르면 볼 수 있음', en: 'Choose a Module to view' },
-  needsPoint: { ko: 'Module과 Motion 또는 막대 지점을 고르면 볼 수 있음', en: 'Choose Module and Motion, or a bar point to view' },
+  needsType: { ko: 'Module 타입 선택 시 표시', en: 'Choose a Module type to view' },
+  needsModule: { ko: 'Module 선택 시 표시', en: 'Choose a Module to view' },
+  needsPoint: { ko: 'Module과 Motion 또는 막대 지점 선택 시 표시', en: 'Choose Module and Motion, or a bar point to view' },
   needsStep4: { ko: 'Module 단계에서 볼 수 있음', en: 'Available at the Module step' },
 } as const;
 
