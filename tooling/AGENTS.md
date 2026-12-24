@@ -72,7 +72,7 @@ Scripts: `&&` chains ending in `[prefix] vitest run [flags]`; loaded config matc
 
 ## scripts/static-report.mjs (CI job `static-report`)
 
-- knip counts (unused files, exports, types, dependencies; root `knip.json`) and madge SDK import-cycle counts. The report runs on main push and manual runs only; never move knip onto PRs (#2181).
+- knip counts (unused files, exports, types, dependencies; root `knip.json`) and madge SDK import-cycle counts, with and without type-only imports. The report runs on main push and manual runs only; never move knip onto PRs (#2181).
 - Gate: runtime cycles (type imports excluded) above `RUNTIME_CYCLE_LIMIT` exit 3 and fail CI, on main and, as `--runtime-cycles`, on a PR that changes the SDK bundle. Lower the constant in the PR that removes a cycle; raising it needs the owner. A tool or network failure (exit 1) only warns.
 - The tool versions are pinned in the script and run through `pnpm dlx`, not `package.json`. Knip evaluates workspace configs: a config that throws without an env var gets a stub in `KNIP_ENV`, never a real value.
 

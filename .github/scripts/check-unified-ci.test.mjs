@@ -207,24 +207,31 @@ test('a PR that can change the app bundle builds the real bundle; main keeps the
 // The runtime cycle gate of the static report also runs on a PR that changes SDK code; both callers fail on a cycle and only warn when the tool cannot run.
 test('SDK runtime cycles fail a PR that changes the SDK, and main; a tool failure fails neither', () => {
   const { jobs } = parse(workflow);
-  const callers = ['platform-static', 'static-report'].map((job) => {
-    const steps = jobs[job].steps.filter((step) => step.run?.includes('static-report.mjs'));
-    assert.equal(steps.length, 1, job);
-    return steps[0];
-  });
-  assert.equal(callers[0].if, "${{ env.DOCS_ONLY != 'true' && github.event_name == 'pull_request' && (needs.changes.result == 'success' && needs.changes.outputs.sdk || '') != 'false' }}");
-  assert.match(callers[0].run, /static-report\.mjs --runtime-cycles \|\|/);
-  assert.equal(jobs['static-report'].if, "${{ github.event_name != 'pull_request' }}");
-  // Each step runs with a stand-in `node` whose exit status is the script's verdict (its self-test call passes).
   const dir = mkdtempSync(join(tmpdir(), 'sdk-cycles-'));
+  const script = 'tooling/scripts/static-report.mjs';
+  const callers = { 'platform-static': `${script} --runtime-cycles`, 'static-report': `${script} --out ${dir}/static-report` };
+  assert.equal(jobs['static-report'].if, "${{ github.event_name != 'pull_request' }}");
   try {
-    writeFileSync(join(dir, 'node'), '#!/bin/sh\ncase "$*" in *self-test) exit 0;; esac\nexit "$REPORT_EXIT"\n', { mode: 0o755 });
-    for (const step of callers) {
-      assert.equal(step['continue-on-error'], undefined);
-      for (const [verdict, expected] of [[0, 0], [1, 0], [2, 2], [3, 3]]) {
-        const run = spawnSync('bash', ['-e', '-c', step.run], { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, REPORT_EXIT: String(verdict), RUNNER_TEMP: dir } });
-        assert.equal(run.status, expected, `verdict ${verdict}`);
-        assert.equal(run.stdout.includes('::warning::'), verdict === 1);
+    // A stand-in `node` writes down each call and exits with the status given for the self-test or for the report.
+    writeFileSync(join(dir, 'node'), '#!/bin/sh\necho "$*" >> "$CALLS"\ncase "$*" in *self-test) exit "$SELF_TEST_EXIT";; esac\nexit "$REPORT_EXIT"\n', { mode: 0o755 });
+    for (const [job, report] of Object.entries(callers)) {
+      const steps = jobs[job].steps.filter((step) => step.run?.includes('static-report.mjs'));
+      assert.equal(steps.length, 1, job);
+      assert.equal(steps[0].if, job === 'platform-static'
+        ? "${{ env.DOCS_ONLY != 'true' && github.event_name == 'pull_request' && (needs.changes.result == 'success' && needs.changes.outputs.sdk || '') != 'false' }}" : undefined);
+      assert.equal(steps[0]['continue-on-error'], undefined);
+      const selfTest = `${script} --self-test`;
+      for (const [selfTestExit, reportExit, expected, calls] of [
+        [0, 0, 0, [selfTest, report]], [0, 1, 0, [selfTest, report]], [0, 2, 2, [selfTest, report]], [0, 3, 3, [selfTest, report]], [1, 0, 1, [selfTest]],
+      ]) {
+        const log = join(dir, 'calls');
+        writeFileSync(log, '');
+        const run = spawnSync('bash', ['-e', '-c', steps[0].run], { encoding: 'utf8',
+          env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, CALLS: log, SELF_TEST_EXIT: String(selfTestExit), REPORT_EXIT: String(reportExit) } });
+        const label = `${job}: self-test ${selfTestExit}, report ${reportExit}`;
+        assert.equal(run.status, expected, label);
+        assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), calls, label);
+        assert.equal(run.stdout.includes('::warning::'), reportExit === 1, label);
       }
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
