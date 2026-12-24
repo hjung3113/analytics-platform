@@ -55,6 +55,8 @@ export type ApiResponse<T> = {
  * again will not help (`retryable: false` on an `error` or `timeout`). A client that holds values of an earlier answer of the same read
  * withdraws them, and shows none again until the read answers (`isAnswered`). A failure without that explicit `false` may still pass, so
  * it is not lost, and neither is a read without an answer (`null`) (#4702).
+ * The Kernel's `QueryState.previousResult` is not such a copied value: the panel shows it greyed with its time and blocks actions on it, and
+ * only refused access, a closed gate or a request that was not sent clears it.
  */
 export const isLostRead = (response: Pick<ApiResponse<unknown>, 'outcome' | 'recovery'> | null): boolean => {
   switch (response?.outcome) {
