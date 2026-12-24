@@ -1,7 +1,7 @@
 import { catalogMessages, commonMessages, fileMessages, itemMessages } from '../../messages';
 import { SearchX } from 'lucide-react';
 import { useEffect, useLayoutEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
-import type { ApiResponse } from '@ap/contracts';
+import { isLostRead, type ApiResponse } from '@ap/contracts';
 import { formatSummaryTime, PeopleNamesScope, PlatformLink, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, useQueryContext, type PageProps } from '@ap/kernel';
 import { ActorName, DetailDrawer, DetailRegions, FileAttachmentRegion, OutcomeView, PageKeyWarning, PlatformPage, QueryView, ReturnLink, StateMessage, useFileAttachments, usePageKeyRules, type FileCitationDraft } from '@ap/components';
 import { Button, Callout } from '@ap/ui';
@@ -13,7 +13,6 @@ import { ItemActivity, useItemComments, type ItemActivityAttachments, type ItemA
 import { ItemProperties, type PropertiesWrite } from './ItemProperties';
 import { SubjectChips } from './ItemSubjects';
 import { isRevisionParam, itemNoLabel, revisionOf } from './itemModel';
-import { isLostRead } from '../lostRead';
 import { pageHeading, useFocusKeeper } from '../useFocusKeeper';
 
 /** `assess` is the former assessment drawer's linkable value (#3808): it opens the 검증 상태 control and leaves the address. */

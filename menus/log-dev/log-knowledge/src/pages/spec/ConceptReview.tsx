@@ -10,7 +10,7 @@ import { canConfirm, canReject, CONCEPT_RELATION_LABEL, filterByTarget, proposed
 import { Pager, SpecField } from './SpecControls';
 import { eventsOf, eventIdentity, type Spec } from './specModel';
 import { useConceptActions } from './useConceptData';
-import { shortId, isAnswered, type ApiResponse, type Text } from '@ap/contracts';
+import { shortId, isAnswered, isLostRead, type ApiResponse, type Text } from '@ap/contracts';
 
 type DefinitionState = ReturnType<typeof useSubjectPickerSpec>;
 /** One query observer per model in the section, shared by every definition card. */
@@ -38,22 +38,23 @@ function Definition({ modelName, targetKey, name, spec, query }: { modelName: st
     {!spec && !query?.response ? <p role="status" className="text-sm">{tx(specMessages.loadingDefinition)}</p> : query?.response && query.response.outcome !== 'ok' ? <OutcomeView compact response={query.response} onRetry={query.refetch} emptyText={tx(specMessages.noTriggerRule)}>{() => null}</OutcomeView> : <p className="text-sm">{event?.triggerRule ?? tx(specMessages.noTriggerRule)}</p>}
   </div>;
 }
-type RejectionDraft = { open: boolean; reason: string };
-const emptyDraft: RejectionDraft = { open: false, reason: '' };
+/** `refused`: the server refused this reason once, so it also outlives paging away. */
+type RejectionDraft = { open: boolean; reason: string; refused: boolean };
+const emptyDraft: RejectionDraft = { open: false, reason: '', refused: false };
 type CardProps = { modelId: string; current: Spec | null; all: ConceptMappingRow[]; reload: () => void; definitions: Map<string, DefinitionState>; onComplete: (id: string, action: 'confirm' | 'reject') => void; cardId: string; headingRef?: ((element: HTMLHeadingElement | null) => void) | undefined; draft: RejectionDraft; onDraft: (draft: RejectionDraft) => void; onRefusal: (message: Text) => void; checking: boolean } & (
   | { row: ConceptMappingRow; suggestion?: undefined }
   | { row?: undefined; suggestion: ConceptSuggestion }
 );
-function ReviewCard({ modelId, current, row, suggestion, all, reload, definitions, onComplete, cardId, headingRef, draft: rejectionDraft, onDraft, onRefusal, checking }: CardProps) {
+function ReviewCard({ modelId, current, row, suggestion, all, reload, definitions, onComplete, cardId, headingRef, draft: rejection, onDraft, onRefusal, checking }: CardProps) {
   const { t, tx } = useI18n(), { can } = usePlatform(), uid = useId(), actions = useConceptActions(), read = useMenuFetch(conceptMappingsEndpoint);
-  const [rejecting, setRejecting] = useState(rejectionDraft.open);
-  const [reason, setReason] = useState(rejectionDraft.reason);
   const [errors, setErrors] = useState<Text[]>([]), [conflict, setConflict] = useState(false), [busy, setBusy] = useState(false);
   // A computed proposal is persisted once before review; retry never creates it twice.
   const [staged, setStaged] = useState<ConceptProposeResult | null>(null);
   const [materialized, setMaterialized] = useState<ConceptMappingRow[] | null>(null), [freshRow, setFreshRow] = useState<ConceptMappingRow | null>(null);
   const [recheck, setRecheck] = useState<{ response: ApiResponse<unknown>; recovery: boolean } | null>(null);
   const [recoveryNeeded, setRecoveryNeeded] = useState(false);
+  // Set by a lost read and cleared only by a readable answer: a later read that is pending or may still pass brings no copied content back.
+  const [readRefused, setReadRefused] = useState(false);
   const rejectButton = useRef<HTMLButtonElement>(null);
   const active = freshRow ?? row, source = active ?? suggestion?.source;
   if (!source) return null;
@@ -62,7 +63,6 @@ function ReviewCard({ modelId, current, row, suggestion, all, reload, definition
   const partners = active ? all.filter(r => r.conceptId === active.conceptId && r.modelId !== modelId) : [];
   const score = active?.similarityScore ?? suggestion?.score, basis = active?.similarityBasis ?? suggestion?.basis;
   const allowed = can(SPEC_PUBLISH_PERMISSION), pending = busy || actions.pending || checking;
-  const readRefused = recheck?.response.outcome === 'forbidden' || recheck?.response.outcome === 'too_large';
   function stop(outcome: Exclude<ReturnType<typeof reviewOutcome>, { kind: 'done' }>, fallback: Text, showRefusal: (message: Text) => void) {
     switch (outcome.kind) {
       case 'conflict': setConflict(true); return;
@@ -74,11 +74,15 @@ function ReviewCard({ modelId, current, row, suggestion, all, reload, definition
         showRefusal(outcome.message);
     }
   }
+  function failRead(response: ApiResponse<unknown>, recovery: boolean) {
+    setRecheck({ response, recovery });
+    if (isLostRead(response)) { setReadRefused(true); setFreshRow(null); setMaterialized(null); }
+  }
   async function decide(action: 'confirm' | 'reject') {
-    const draft = reviewDraft(action, reason);
+    const draft = reviewDraft(action, rejection.reason);
     if (!draft.ok) { setErrors([draft.error === 'required' ? specMessages.conceptRejectionReasonRequired : specMessages.conceptRejectionReasonTooLong]); return; }
     const showRefusal = (message: Text) => {
-      if (action === 'reject') onDraft({ open: true, reason });
+      if (action === 'reject') onDraft({ ...rejection, refused: true });
       onRefusal(message);
     };
     setBusy(true); setErrors([]); setRecheck(null);
@@ -93,7 +97,7 @@ function ReviewCard({ modelId, current, row, suggestion, all, reload, definition
             for (const reviewState of OPEN_STATES) {
               for (let page = 0; ; page++) {
                 const response = await read.fetch({ modelId: target.modelId, kind: suggestion.kind, reviewState, page, pageSize: TARGET_READ_PAGE_SIZE });
-                if (response.outcome !== 'ok') { setRecheck({ response, recovery: false }); return; }
+                if (response.outcome !== 'ok') { failRead(response, false); return; }
                 if (!response.data) { setErrors([specMessages.couldNotReload]); return; }
                 memberships.push(...response.data.rows.filter(r => r.targetKey === target.targetKey));
                 if ((page + 1) * TARGET_READ_PAGE_SIZE >= response.data.total || !response.data.rows.length) break;
@@ -115,7 +119,7 @@ function ReviewCard({ modelId, current, row, suggestion, all, reload, definition
         }
         if (saved) {
           const loaded = await read.fetch({ conceptId: saved.conceptId, page: 0, pageSize: 200 });
-          if (loaded.outcome !== 'ok' || !loaded.data) { setErrors([specMessages.proposalSavedReviewStale]); setRecoveryNeeded(true); return; }
+          if (loaded.outcome !== 'ok' || !loaded.data) { setErrors([specMessages.proposalSavedReviewStale]); setRecoveryNeeded(true); if (isLostRead(loaded)) failRead(loaded, true); return; }
           const { mappingId, pairMappingId } = saved;
           reviewRows = loaded.data.rows.filter(r => r.id === mappingId || r.id === pairMappingId); setMaterialized(reviewRows);
         }
@@ -139,13 +143,10 @@ function ReviewCard({ modelId, current, row, suggestion, all, reload, definition
     setBusy(true);
     try {
       const response = await read.fetch({ ...(active ? { conceptId: active.conceptId } : staged ? { conceptId: staged.conceptId } : {}), page: 0, pageSize: 200 });
-      if (response.outcome !== 'ok') {
-        setRecheck({ response, recovery: true });
-        if (response.outcome === 'forbidden' || response.outcome === 'too_large') { setFreshRow(null); setMaterialized(null); }
-        return;
-      }
+      if (response.outcome !== 'ok') { failRead(response, true); return; }
       setRecheck(null);
       if (!response.data) { setErrors([specMessages.couldNotReload]); return; }
+      setReadRefused(false);
       if (active) { const next = recoverConflict(active, response.data.rows); if (next.status === 'retry') setFreshRow(next.row); else { setErrors([specMessages.proposalAlreadyReviewedOrGone]); reload(); return; } }
       else if (staged) {
         const fresh = response.data.rows.filter(r => r.id === staged.mappingId || r.id === staged.pairMappingId);
@@ -159,7 +160,15 @@ function ReviewCard({ modelId, current, row, suggestion, all, reload, definition
   }
   const waiting = !active || active.reviewState === 'proposed';
   const mustReload = conflict || recoveryNeeded;
-  return <article aria-description={row?.id} aria-label={`${tx(specMessages.review)} ${suggestion ? `${key} · ${suggestion.candidate.modelName} · ${suggestion.candidate.targetKey}` : shortId(row.id)}`} aria-busy={pending || undefined} className="grid gap-3 border-b border-border-subtle py-4">
+  // A failed re-check without its own Retry leaves this control as the way on. A refusal offers neither, except after a saved proposal:
+  // that one still has to be read before it can be reviewed.
+  const failure = recheck?.response, canReload = failure
+    ? failure.outcome === 'error' || failure.outcome === 'timeout' ? failure.recovery?.retryable !== true && (mustReload || readRefused) : recoveryNeeded
+    : mustReload || readRefused;
+  // The name of a suggestion is copied content too, so a withdrawn card goes without it.
+  const subject = !suggestion ? shortId(row.id) : readRefused ? null : `${key} · ${suggestion.candidate.modelName} · ${suggestion.candidate.targetKey}`;
+  const cardName = [tx(specMessages.review), subject].filter(Boolean).join(' ');
+  return <article aria-description={row?.id} aria-label={cardName} aria-busy={pending || undefined} className="grid gap-3 border-b border-border-subtle py-4">
     {!readRefused && <>
     <div className="flex flex-wrap items-center gap-2"><StatusBadge tone={waiting ? 'warning' : active?.reviewState === 'confirmed' ? 'success' : 'neutral'}>{waiting ? tx(specMessages.proposalAwaitingHumanReview) : active?.reviewState === 'confirmed' ? tx(specMessages.confirmed) : tx(specMessages.rejected)}</StatusBadge><h4 ref={headingRef} tabIndex={-1} className="text-lg font-semibold">{active?.conceptLabel ?? suggestion?.source.name}</h4><span className="text-sm">{tx(relationLabel)}</span>{active?.targetState === 'target_gone' && <StatusBadge tone="warning">{tx(commonMessages.targetGone)}</StatusBadge>}</div>
     <div className="grid grid-cols-2 gap-3"><Definition modelName={active?.modelName ?? all.find(r => r.modelId === modelId)?.modelName ?? tx(specMessages.currentModel)} targetKey={key} name={active?.targetName ?? suggestion?.source.name ?? null} spec={definitions.get(modelId)?.response?.data ?? current} query={definitions.get(modelId)} />
@@ -171,15 +180,15 @@ function ReviewCard({ modelId, current, row, suggestion, all, reload, definition
       : tx(specMessages.humanProposalExplanation)}{basis?.field_overlap != null && ` · ${tx(specMessages.fieldOverlap)} ${Math.round(basis.field_overlap * 100)}%`}</p>
     {active?.rejectReason && <p className="text-sm">{active.rejectReason}</p>}
     </>}
-    <div role="alert" aria-live="assertive" className={mustReload ? 'flex flex-wrap items-center gap-2 text-sm text-text-warning-label' : 'sr-only'}><span>{conflict ? tx(specMessages.conceptWriteConflict) : ''}</span>{mustReload && !recheck && <Button size="sm" variant="secondary" disabled={pending} onClick={() => void recover()}>{tx(specMessages.reloadLatest)}</Button>}</div>
+    <div role="alert" aria-live="assertive" className={mustReload || canReload ? 'flex flex-wrap items-center gap-2 text-sm text-text-warning-label' : 'sr-only'}><span>{conflict ? tx(specMessages.conceptWriteConflict) : ''}</span>{canReload && <Button size="sm" variant="secondary" disabled={pending} onClick={() => void recover()}>{tx(specMessages.reloadLatest)}</Button>}</div>
     {recheck && <OutcomeView compact response={recheck.response} onRetry={() => {
       if (pending) return;
       if (recheck.recovery) void recover();
       else { setRecheck(null); reload(); }
     }}>{() => null}</OutcomeView>}
     <p role="alert" aria-live="assertive" className={errors.length ? 'text-sm text-text-danger-label' : 'sr-only'}>{errors.map(tx).join(' ')}</p>
-    {waiting && allowed && <><div className="flex gap-2">{!readRefused && (!active || canConfirm(active)) && <Button size="sm" variant="secondary" disabled={pending || mustReload || !actions.ready} onClick={() => void decide('confirm')}>{tx(specMessages.confirmRelation(relationLabel))}</Button>}{!readRefused && (!active || canReject(active)) && <Button ref={rejectButton} size="sm" variant="secondary" disabled={pending || mustReload || !actions.ready} onClick={() => setRejecting(true)}>{tx(specMessages.reject)}</Button>}</div>
-      {rejecting && <div className="grid gap-2"><SpecField id={`${uid}-reason`} label={tx(specMessages.rejectionReason)} value={reason} onChange={setReason} required requiredText={t('requiredMark')} multiline disabled={pending} /><div className="flex gap-2"><Button size="sm" variant="secondary" disabled={pending || mustReload || readRefused} onClick={() => void decide('reject')}>{tx(specMessages.rejectProposal)}</Button><Button size="sm" variant="ghost" disabled={pending} onClick={() => { setRejecting(false); setReason(''); onDraft(emptyDraft); rejectButton.current?.focus(); }}>{t('cancel')}</Button></div></div>}
+    {waiting && allowed && <><div className="flex gap-2">{!readRefused && (!active || canConfirm(active)) && <Button size="sm" variant="secondary" disabled={pending || mustReload || !actions.ready} onClick={() => void decide('confirm')}>{tx(specMessages.confirmRelation(relationLabel))}</Button>}{!readRefused && (!active || canReject(active)) && <Button ref={rejectButton} size="sm" variant="secondary" disabled={pending || mustReload || !actions.ready} onClick={() => onDraft({ ...rejection, open: true })}>{tx(specMessages.reject)}</Button>}</div>
+      {rejection.open && <div className="grid gap-2"><SpecField id={`${uid}-reason`} label={tx(specMessages.rejectionReason)} value={rejection.reason} onChange={reason => onDraft({ ...rejection, reason })} required requiredText={t('requiredMark')} multiline disabled={pending} /><div className="flex gap-2"><Button size="sm" variant="secondary" disabled={pending || mustReload || readRefused} onClick={() => void decide('reject')}>{tx(specMessages.rejectProposal)}</Button><Button size="sm" variant="ghost" disabled={pending} onClick={() => { onDraft(emptyDraft); rejectButton.current?.focus(); }}>{t('cancel')}</Button></div></div>}
     </>}
   </article>;
 }
@@ -190,7 +199,9 @@ export function ConceptReview({ modelId, current, mappings, suggestions, reload,
   const [definitions, setDefinitions] = useState<Map<string, DefinitionState>>(new Map());
   const onLoad = useCallback((id: string, query: DefinitionState) => setDefinitions(old => old.get(id)?.response === query.response && old.get(id)?.refetch === query.refetch ? old : new Map(old).set(id, query)), []);
   const [message, setMessage] = useState<Text | null>(null);
+  // The only holder of what a person types into a rejection form, so it outlives a card that a lost read takes away.
   const [drafts, setDrafts] = useState(new Map<string, RejectionDraft>());
+  const turnPage = (next: number) => { setDrafts(previous => new Map([...previous].filter(([, draft]) => draft.refused))); onPage(next); };
   const onRefusal = (reason: Text) => { setMessage(reason); reload(); };
   const checking = mappings.status !== 'done' || responseIsUnverified(mappings.response);
   const draftProps = (id: string) => {
@@ -204,10 +215,11 @@ export function ConceptReview({ modelId, current, mappings, suggestions, reload,
   };
   const headings = useRef(new Map<string, HTMLHeadingElement>()), sectionHeading = useRef<HTMLHeadingElement>(null), focusAfter = useRef<{ id: string; index: number } | null>(null);
   const event = pageParam('event'), response = mappings.response, suggest = suggestions.response;
-  // Keep card instances while refreshing so rejection drafts survive conflict recovery and failed reads.
+  // Keep card instances while refreshing so conflict recovery and focus survive reads that may still pass. A lost read empties
+  // `kept`, so no later pending or failed read brings the earlier rows back.
   const [kept, setKept] = useState<ConceptMappingRow[]>([]);
   const live = response?.outcome === 'ok' ? response.data?.rows : undefined;
-  const canKeep = !response || response.outcome === 'error' || response.outcome === 'timeout';
+  const canKeep = !response || ((response.outcome === 'error' || response.outcome === 'timeout') && !isLostRead(response));
   const prior = canKeep ? kept : [];
   if (live && live !== kept) setKept(live);
   else if (!live && !canKeep && kept.length) setKept([]);
@@ -281,7 +293,7 @@ export function ConceptReview({ modelId, current, mappings, suggestions, reload,
       <ReviewCard key={id} modelId={modelId} current={current} all={all} reload={reload} definitions={definitions} onComplete={onComplete} cardId={id}
         headingRef={element => { if (element) headings.current.set(id, element); else headings.current.delete(id); }}
         onRefusal={onRefusal} checking={checking || (!!target.suggestion && suggestions.status !== 'done')} {...draftProps(id)} {...target} />)}
-    {queueTotal > 10 && <Pager page={page} size={10} total={queueTotal} onChange={onPage} />}
+    {queueTotal > 10 && <Pager page={page} size={10} total={queueTotal} onChange={turnPage} />}
     {response && !failed && <section aria-label={tx(specMessages.reviewHistory)} className="grid gap-3">
       <h3 className="mt-3 text-sm font-semibold">{tx(specMessages.reviewHistory)}</h3>
       {historyFailures.map(({ index, response, refetch }) => <OutcomeView key={index} compact response={response} onRetry={refetch}>{() => null}</OutcomeView>)}
