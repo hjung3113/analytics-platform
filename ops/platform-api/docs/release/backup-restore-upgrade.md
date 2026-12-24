@@ -129,8 +129,8 @@ The script prints the manifest's backup time (`createdAt`) and the count of acti
 `.env.production`. Stop the old stack's `edge` (and `backend`), then start the restored stack on the published port (the
 script prints both commands with its own values):
 
-    docker compose -p <project> --env-file <env> -f <compose> -f <pin file> up -d --no-deps --wait postgres minio
-    docker compose -p <project> --env-file <env> -f <compose> -f <pin file> up -d --no-deps backend edge
+    docker compose -p <project> --env-file <env> -f <compose> -f <pin file> up -d --no-deps --wait postgres minio && \
+      docker compose -p <project> --env-file <env> -f <compose> -f <pin file> up -d --no-deps backend edge
 
 `--no-deps` leaves out the two one-shot jobs. The restore has already compared the journal with the migrate image, so
 `migrate` has nothing to apply, and it has already run `minio-bootstrap` on the new volume.
