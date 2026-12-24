@@ -1,0 +1,151 @@
+import { useCallback, useLayoutEffect, useRef } from 'react';
+import { followScrollOffset } from '@ap/components';
+import { buildQuery, parseQuery, type Pair } from '@ap/contracts';
+import { motionScroll } from '@ap/ui';
+import type { ShownTab } from './liveTabs';
+
+/** What scrolls in the content area, shared by all tabs: the first screen, the one beside it, and both together, only while they are stacked. */
+const PORTS = { main: '#platform-main', side: '[data-side-scroll]', both: '[data-board-window-area]' };
+type Port = keyof typeof PORTS;
+/** How far a scrollport stood. `due`: it was not back there yet, so where it stands now is not where the person left it. */
+type Spot = { top: number; due: boolean };
+/** `both` is missing until the screens were stacked. */
+type Place = Partial<Record<Port, Spot>>;
+/**
+ * What a scrollport does as a screen is shown: goes to its place (`return`), to the top (`top`), or is left to Kernel and the browser (`stay`).
+ * `restack`: the screens were stacked after they were shown. `again`: React runs the effect once more for the same screens (StrictMode).
+ * Kernel can have moved the page for the next ones by then, so what was written down counts.
+ */
+type Arrival = 'return' | 'top' | 'stay' | 'restack' | 'again';
+
+/** How long a place is tried for once nothing loads any more. */
+const FOLLOW_MS = 1000;
+const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
+
+const byName = (pairs: Pair[]): Pair[] => {
+  const all = new URLSearchParams(pairs);
+  all.sort();
+  return [...all];
+};
+/**
+ * The conditions of a query, however the address writes them: the global Context as Kernel reads and writes it, then the page's keys by
+ * name, each with its values in their order. An address Kernel cannot read counts as it is written.
+ */
+const conditionsOf = (query: string) => {
+  try {
+    const { global, extras } = parseQuery(query);
+    return buildQuery(global, byName(extras));
+  } catch {
+    return JSON.stringify(byName([...new URLSearchParams(query)]));
+  }
+};
+/** The tab and its screens with their whole conditions; null at an address of no menu. */
+const keyOf = ({ tab, screens }: ShownTab) => (screens.length === 0 ? null
+  : JSON.stringify([tab, ...screens.map(({ menuId, params, query, carried }) => [menuId, params, conditionsOf(query), carried])]));
+
+/** Calls `onGesture` for what the person scrolls `element` with, whether it moves or not: a wheel, a finger, a scroll key, its own scrollbar. */
+function onScrollGesture(element: HTMLElement, onGesture: () => void): () => void {
+  const key = ({ key, target }: KeyboardEvent) => {
+    const edits = target instanceof HTMLElement && (target.isContentEditable || target.matches('input, textarea, select'));
+    if (SCROLL_KEYS.has(key) && !edits) onGesture();
+  };
+  // A press on a scrollbar has the scrollport itself as its target, between the box of its content and its border, which is as wide on each side.
+  const press = ({ target, button, offsetX, offsetY }: PointerEvent) => {
+    const { clientWidth, clientHeight, clientLeft, clientTop, offsetWidth, offsetHeight } = element;
+    const onRail = (offsetX >= clientWidth && offsetX < offsetWidth - 2 * clientLeft) || (offsetY >= clientHeight && offsetY < offsetHeight - 2 * clientTop);
+    if (target === element && button === 0 && onRail) onGesture();
+  };
+  const how = { capture: true, passive: true };
+  element.addEventListener('wheel', onGesture, how);
+  element.addEventListener('touchmove', onGesture, how);
+  element.addEventListener('keydown', key, how);
+  element.addEventListener('pointerdown', press, how);
+  return () => {
+    element.removeEventListener('wheel', onGesture, how);
+    element.removeEventListener('touchmove', onGesture, how);
+    element.removeEventListener('keydown', key, how);
+    element.removeEventListener('pointerdown', press, how);
+  };
+}
+
+/** Brings one scrollport to its place and writes down in `place` where it stands from then on. Gives what ends both. */
+function keepPlace(port: Port, place: Place, arrival: Arrival): () => void {
+  const element = document.querySelector<HTMLElement>(PORTS[port]);
+  if (!element) return () => {};
+  const kept = place[port];
+  const note = () => { place[port] = { top: element.scrollTop, due: false }; };
+  let stop = () => {};
+  // The top needs no content to load, so a page that is stacked late is not held there against its own scroll.
+  if (kept && (arrival === 'return' || (arrival === 'restack' && kept.top > 0) || (arrival === 'again' && kept.due))) {
+    kept.due = true;
+    stop = followScrollOffset(element, kept.top, {
+      until: { ms: FOLLOW_MS },
+      waitWhile: () => element.querySelector('[aria-busy="true"]') !== null,
+      // Too short for its place, or the person pressed something before it was there: it stays the place until a scroll gesture.
+      onEnd: () => { kept.due = Math.abs(element.scrollTop - kept.top) > 1; },
+    });
+  } else if (arrival !== 'again' || !kept) {
+    if (arrival !== 'stay' && arrival !== 'again' && (arrival !== 'restack' || kept)) motionScroll(element, () => { element.scrollTop = 0; });
+    note();
+  }
+  // The first gesture gives the place up for where the scrollport stands now, and from then on every scroll is written down.
+  const stopWatching = onScrollGesture(element, () => {
+    if (!place[port]?.due) return;
+    stop();
+    note();
+  });
+  const onScroll = () => { if (!place[port]?.due) note(); };
+  element.addEventListener('scroll', onScroll);
+  return () => {
+    stop();
+    stopWatching();
+    element.removeEventListener('scroll', onScroll);
+  };
+}
+
+/**
+ * Remembers where each tab was left, and brings it back there. The places live as long as the list is drawn. A place belongs to the tab and
+ * the whole conditions of its screens. Another tab than the one drawn before goes to its place. From an address of no menu a tab does so only
+ * when the list itself brought it back (`onReturn`), and by any other way it starts at its top. A move inside a tab is Kernel's and the
+ * browser's.
+ */
+export function useTabScroll(shown: ShownTab, stacked: boolean): { onReturn: (tab: string) => void } {
+  const { tab } = shown;
+  const key = keyOf(shown);
+  const places = useRef(new Map<string, Place>());
+  /** The tab and the screens drawn last, and whether an address of no menu was shown since. */
+  const drawn = useRef<{ tab: string; key: string | null; away: boolean }>({ tab, key: null, away: key === null });
+  const returned = useRef<string | null>(null);
+  const arrival = useRef<Arrival>('stay');
+
+  // Clean-ups run before any effect of the commit, so nothing of the new key is read or written while a follow of the old one goes on.
+  useLayoutEffect(() => {
+    const byList = returned.current === tab;
+    returned.current = null;
+    if (key === null) {
+      drawn.current.away = true;
+      return;
+    }
+    const known = places.current.get(key);
+    const { tab: before, key: shownKey, away } = drawn.current;
+    drawn.current = { tab, key, away: false };
+    if (shownKey === key && !away) arrival.current = 'again';
+    else if (before === tab && !away) arrival.current = 'stay';
+    else arrival.current = known && (!away || byList) ? 'return' : 'top';
+    const place = known ?? {};
+    places.current.set(key, place);
+    // Also while the screens stand side by side: once they are stacked, they start at the top of both.
+    if (arrival.current === 'top') place.both = { top: 0, due: false };
+    const ends = [keepPlace('main', place, arrival.current), keepPlace('side', place, arrival.current)];
+    return () => { for (const end of ends) end(); };
+  }, [tab, key]);
+  // Apart from the two inner ones, whose way to their place goes on when the layout changes.
+  useLayoutEffect(() => {
+    const how = arrival.current;
+    arrival.current = 'restack';
+    const place = key === null ? undefined : places.current.get(key);
+    if (stacked && place) return keepPlace('both', place, how);
+  }, [key, stacked]);
+
+  return { onReturn: useCallback((id: string) => { returned.current = id; }, []) };
+}

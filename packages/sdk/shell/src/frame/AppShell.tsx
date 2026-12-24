@@ -255,7 +255,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
       activeCopy={copy && 'href' in copy ? (slot.approved ? 'approved' : 'proposal') : undefined} onClose={() => closeReview(slot.id)} />}
     <div className={review ? 'flex min-h-0 flex-1' : 'contents'}>
     <div data-shell-content className="flex min-w-0 flex-1 flex-col">
-      {menuTabs.strip}
+      {menuTabs.strip(split && halves.stacked)}
       {/* The board window's area (893d2): a positioned box around main only, so a window is placed against main, not against its scrolling content, and never covers the rail, sidebar, or the chip row. It is `relative`, so every `absolute` element inside main (sr-only text, …) now has it as containing block: `contain: paint` clips what overflows it (as the root's clipping did before) without an `overflow` clip, which `contract-components` (PageFilterBar 접힘 요약) reads as a clipped ancestor of text. */}
       <div ref={mainArea} data-board-window-area style={{ '--split-basis': halves.basis, '--stacked-min-height': `${STACKED_PANE_MIN_HEIGHT}px` } as CSSProperties}
         className={cn('relative min-h-0 min-w-0 flex-1 [contain:paint]', split && SPLIT_AREA, split && halves.stacked && 'flex-col overflow-y-auto')}>
