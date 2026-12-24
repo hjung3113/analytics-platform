@@ -236,7 +236,7 @@ function checkTestShards(yaml) {
   for (const s of shards) assert.equal(s.packages * s.workers, 4, `shard ${s.shard} workers`);
   assert.equal(job.env.VITEST_MAX_WORKERS, '${{ matrix.workers }}');
   const runs = job.steps.find(step => step.name?.startsWith('Test (shard')).run.split('\n').filter(line => line.includes('turbo run test'));
-  assert.ok(runs.length > 0 && runs.every(line => line.includes(' --concurrency=${{ matrix.packages }} $SHARD_FILTER')), 'every test command sets the package count');
+  assert.ok(runs.length > 0 && runs.every(line => line.includes(' $SHARD_FILTER --concurrency=${{ matrix.packages }}')), 'every test command sets the package count');
   assert.match(job.steps.find(step => step.uses?.startsWith('actions/cache/restore@')).with.key, /^turbo-\$\{\{ runner\.os \}\}-node\$\{\{ hashFiles\('\.nvmrc'\) \}\}-test-\$\{\{ matrix\.shard \}\}-/);
 }
 
