@@ -31,7 +31,7 @@ it.each([
   ['step 1 without any Module', '&module=~none', 'current', 'hw-current', /^PM1 · PM2 .*LK2이 표시 조건에서 빠져 있음$/, 'PM'],
   ['step 2 without a Motion of its type', '&moduleType=TR&motion=PM/Chuck', 'current', 'hw-current', 'Extend · Pick · Place · Rotate이 표시 조건에서 빠져 있음', 'Pick'],
   ['step 3 without its Motion', '&moduleType=PM&drillMotion=Pump&motion=PM/Chuck', 'current', 'hw-current', 'Pump이 표시 조건에서 빠져 있음', 'Pump'],
-  ['step 4 without its Module', '&moduleType=PM&drillMotion=Pump&drillModule=PM1&module=PM2', 'current', 'hw-current', 'PM1이 표시 조건에서 빠져 있음', 'Pump'],
+  ['step 4 without its Module', '&moduleType=PM&drillMotion=Pump&drillModule=PM1&module=TR1', 'current', 'hw-current', 'PM1이 표시 조건에서 빠져 있음', 'Pump'],
   ['the previous step', '&moduleType=PM&drillMotion=Pump&module=TR1', 'previous', 'hw-previous', 'PM1 · PM2이 표시 조건에서 빠져 있음', 'Chuck'],
   ['every Motion of a Module', '&moduleType=PM&drillMotion=Pump&drillModule=PM1&module=PM2&pins=moduleMotions', 'moduleMotions', 'hw-module-motions', 'PM1이 표시 조건에서 빠져 있음', 'Chuck'],
 ])('explains and restores bars hidden by the checks: %s', async (_name, page, id, chart, text, series) => {
@@ -46,6 +46,7 @@ it.each([
 
 it.each([
   ['step 2, where the only checked Motion has no measurement', '&moduleType=PM&motion=PM/Pump', reading(null, 'Pump'), 'Chuck · Dechuck · Transfer · Vent이 표시 조건에서 빠져 있음', ['Chuck', 'Dechuck', 'Vent', 'Transfer']],
+  ['step 2, where an unchecked Motion has no measurement', '&moduleType=PM&motion=TR/Pick', reading(null, 'Vent'), 'Chuck · Dechuck · Pump · Transfer이 표시 조건에서 빠져 있음', ['Chuck', 'Dechuck', 'Pump', 'Transfer']],
   ['step 1, where the only checked Motion has no measurement', '&motion=PM/Pump', reading(null, 'Pump'), 'Extend · Pick · Place · Rotate · DoorClose · DoorOpen · Vent이 표시 조건에서 빠져 있음', ['TR', 'LK']],
   ['step 1, where one Module lacks one Motion', '&module=~none&motion=~none', reading(null, 'Chuck', 'PM2'), /^PM1 · Chuck .*이 표시 조건에서 빠져 있음$/, ['PM', 'TR', 'LK']],
 ])('names only checks that bring a bar back: %s', async (_name, page, respond, text, bars) => {
