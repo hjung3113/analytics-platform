@@ -62,19 +62,33 @@ describe('«최근 본 화면»', () => {
     expect(screen.getByRole('navigation', { name: '드릴 경로' }).previousElementSibling).toBeNull();
   });
 
-  it('stands left of the path, and at the summary too', () => {
+  it('takes no room until there is another screen to go back to', () => {
     mount();
-    const button = trigger();
+    const button = () => screen.queryByRole('button', { name: '최근 본 화면' });
+    expect(button()).toBeNull();
+    setPage({ picked: ['x'] });
+    expect(button()).toBeNull();
     setPage({ type: 'PM' });
+    expect(button()).not.toBeNull();
+  });
+
+  it('stands left of the path, and at the summary too, without mounting the path again', () => {
+    mount(undefined, '&type=PM');
+    const path = screen.getByRole('navigation', { name: '드릴 경로' });
+    setPage({ type: 'TR' });
+    const button = trigger();
+    expect(screen.getByRole('navigation', { name: '드릴 경로' })).toBe(path);
+    expect(path.previousElementSibling).toBe(button);
+    setPage({ type: null });
     expect(trigger()).toBe(button);
-    expect(screen.getByRole('navigation', { name: '드릴 경로' }).previousElementSibling).toBe(button);
   });
 
   it('keeps its button in a path of its own that has a summary', () => {
     function Alone() { platform = usePlatform(); return <DrillPath recentScreens={describeRow} summary="요약" />; }
     mount(<Alone />);
-    const button = trigger();
     setPage({ type: 'PM' });
+    const button = trigger();
+    setPage({ type: null });
     expect(trigger()).toBe(button);
   });
 

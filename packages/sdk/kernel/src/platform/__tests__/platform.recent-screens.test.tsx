@@ -1,7 +1,7 @@
 import { act, cleanup, render } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { StrictMode, useState } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { contextCapabilities, groupId, spaceId, type PanelInstance, type Session } from '@ap/contracts';
 import { AnalysisSelectionInstances } from '../../context/analysisSelection';
 import { I18nProvider, PlatformProvider, createRegistry, useDrill, useUnsavedGuard, type DrillState } from '../../index';
@@ -177,6 +177,52 @@ describe('a row is added when the person leaves a screen', () => {
     for (let i = 1; i <= 12; i++) drill('type', `T${i}`);
     expect(main().recent.screens).toHaveLength(10);
     expect(seen()).toEqual(['T11', 'T10', 'T9', 'T8', 'T7', 'T6', 'T5', 'T4', 'T3']);
+  });
+});
+
+describe('the scroll place of the main screen', () => {
+  const scrolled = () => {
+    const place = document.body.appendChild(Object.assign(document.createElement('div'), { id: 'platform-main' }));
+    onTestFinished(() => { place.remove(); });
+    return place.scrollTo = vi.fn();
+  };
+
+  it('stays when setPage only opens or closes another view of the same step', () => {
+    open(at('a', '&type=PM'));
+    const scrollTo = scrolled();
+    act(() => { main().platform.setPage({ source: 'runs' }); });
+    act(() => { main().platform.setPage({ source: null }); });
+    expect([seen(), scrollTo.mock.calls]).toEqual([['PM'], []]);
+  });
+
+  it('stays when the write also names page keys that keep their values', () => {
+    open(at('a', '&picked=x&picked=y&row=r&module=1&type=PM'));
+    const scrollTo = scrolled();
+    const same = { type: 'PM', module: '1', basis: null, row: 'r', picked: ['x', 'y'] };
+    act(() => { main().platform.setPage({ ...same, source: 'runs' }); });
+    expect(pairs().get('source')).toBe('runs');
+    act(() => { main().platform.setPage({ ...same, source: null }); });
+    expect([seen(), scrollTo.mock.calls]).toEqual([['PM/1'], []]);
+  });
+
+  it.each([
+    ['another value', { row: 's' }],
+    ['a value taken out', { row: null }],
+    ['a list with one value less', { picked: ['x'] }],
+  ])('goes to the top when a key named with the view changes: %s', (_, change) => {
+    open(at('a', '&type=PM&picked=x&picked=y&row=r'));
+    const scrollTo = scrolled();
+    act(() => { main().platform.setPage({ type: 'PM', source: 'runs', ...change }); });
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+  });
+
+  it('goes to the top when the step or another page key changes with the view', () => {
+    open(at('a', '&type=PM'));
+    const scrollTo = scrolled();
+    act(() => { main().platform.setPage({ source: 'runs', module: '1' }); });
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+    act(() => { main().platform.setPage({ source: null, row: 'x' }); });
+    expect(scrollTo).toHaveBeenCalledTimes(2);
   });
 });
 

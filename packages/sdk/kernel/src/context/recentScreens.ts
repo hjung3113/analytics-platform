@@ -112,10 +112,12 @@ export type RecentScreens = {
   open: (id: string, options?: { onWritten?: () => void }) => void;
 };
 
-/** Whether `useRecentScreens` has a row, for the button that opens the list. It computes none. */
+/** Whether `useRecentScreens` has a row other than the shown screen, for the button that opens the list. It computes none. */
 export function useHasRecentScreens(): boolean {
   const lent = use(LentPanelPlatformContext);
-  return useScreenMetadata(screen => !lent && screen?.recent?.shown != null) === true;
+  const recent = useScreenMetadata(screen => (lent ? null : screen?.recent ?? null));
+  const shown = recent?.shown?.id;
+  return useSyncExternalStore((recent?.store ?? noStore).subscribe, () => recent != null && shown !== undefined && recent.store.read(recent.owner).some(({ id }) => id !== shown));
 }
 
 const noStore = { subscribe: () => () => {}, read: () => NONE };

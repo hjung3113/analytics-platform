@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import type { Pair } from '@ap/contracts';
 import { invalidValueSentence, useI18n, usePlatform } from '@ap/kernel';
 import { type HwTimeModuleType, type HwTimePanelParams } from '../endpoints';
 import { HW_TIME_LABELS as HW_TIME_MESSAGES } from '../manifestLabels';
@@ -133,10 +134,9 @@ export function useHwTimeFilter(types: readonly HwTimeModuleType[]): HwTimeFilte
 
 const NO_CHECKS = { modules: [], motions: [], motionsByModule: new Map<string, readonly string[]>() };
 
-function projectFilter(types: readonly HwTimeModuleType[], rawType: string | null, parsed: { module: Parsed; motion: Parsed }, setPage: ReturnType<typeof usePlatform>['setPage']): Omit<HwTimeFilter, 'invalid' | 'recover'> {
+function projectChecks(types: readonly HwTimeModuleType[], parsed: { module: Parsed; motion: Parsed }) {
   const moduleIds = [...new Set(types.flatMap(type => type.modules))];
   const motionKeys = types.flatMap(type => type.motions.map(motion => motionKey(type.id, motion)));
-  const moduleType = rawType ? types.find(type => type.id === rawType) : types[0];
   const moduleSet = new Set(parsed.module.all ? moduleIds : parsed.module.selected);
   const motionSet = new Set(parsed.motion.all ? motionKeys : parsed.motion.selected);
   const selections = new Map(types.map(type => {
@@ -144,7 +144,18 @@ function projectFilter(types: readonly HwTimeModuleType[], rawType: string | nul
       motions: type.motions.filter(motion => motionSet.has(motionKey(type.id, motion))) };
     return [type.id, { ...checks, motionsByModule: checkedMotionsByModule(type, checks) }] as const;
   }));
-  const selectionFor = (typeId: string) => selections.get(typeId) ?? NO_CHECKS;
+  return { moduleIds, motionKeys, moduleSet, motionSet, selectionFor: (typeId: string) => selections.get(typeId) ?? NO_CHECKS };
+}
+
+/** The checks of any page, on screen or not. */
+export const checksOfPage = (types: readonly HwTimeModuleType[], page: readonly Pair[]): HwTimeFilter['selectionFor'] => {
+  const parsed = (key: string) => parseSelection(page.filter(([k]) => k === key).map(([, value]) => value));
+  return projectChecks(types, { module: parsed(HW_TIME_FILTER_KEYS.module), motion: parsed(HW_TIME_FILTER_KEYS.motion) }).selectionFor;
+};
+
+function projectFilter(types: readonly HwTimeModuleType[], rawType: string | null, parsed: { module: Parsed; motion: Parsed }, setPage: ReturnType<typeof usePlatform>['setPage']): Omit<HwTimeFilter, 'invalid' | 'recover'> {
+  const { moduleIds, motionKeys, moduleSet, motionSet, selectionFor } = projectChecks(types, parsed);
+  const moduleType = rawType ? types.find(type => type.id === rawType) : types[0];
   const { modules, motions } = selectionFor(moduleType?.id ?? '');
   const unusable = [...parsed.module.selected.filter(v => !moduleIds.includes(v)), ...parsed.motion.selected.filter(v => !motionKeys.includes(v))];
 
