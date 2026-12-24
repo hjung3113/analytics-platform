@@ -4,8 +4,8 @@
 
 ## late-timers-setup.mjs (#4716)
 
-- A package with jsdom tests puts it first in `setupFiles` and in its Turbo `test` inputs; `splitNodeAndJsdomProjects` adds it itself. A file then ends only after the 0 ms timers its cleanup left (Radix FocusScope sets one). Never hide such an error with `dangerouslyIgnoreUnhandledErrors`.
-- Self-test, in the `ci.yml` static step: `node --test tooling/test-support/late-timers-setup.test.mjs`. It fails on a package that leaves the file out.
+- A package with jsdom tests has it first in `setupFiles` and in its Turbo inputs; `splitNodeAndJsdomProjects` adds it. In the default hook order a file then ends after the 0 ms timers of its `afterEach` and `afterAll` (Radix sets one). A cleanup returned from a file-level `beforeAll` is later: do not unmount there. No `dangerouslyIgnoreUnhandledErrors`.
+- Self-test, in the `ci.yml` static step: `node --test tooling/test-support/late-timers-setup.test.mjs`. Its header says what it checks.
 
 ## vitest-projects.mjs & node-project-setup.mjs (#4451)
 

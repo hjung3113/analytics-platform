@@ -28,6 +28,8 @@ const JSDOM_PACKAGES = ['packages/sdk/components', 'packages/feature/screens'];
 function withFixture({ files, options = { jsdomVm: true }, owner = JSDOM_PACKAGES[0], inOrder = false, parent = testDir }, body) {
   const dir = mkdtempSync(path.join(parent, '.vm-selftest-'));
   const modules = path.join(repoRoot, owner, 'node_modules');
+  // Vite serves files of the package's own workspace only: a package outside this one also needs the shared setup files.
+  const fsAllow = parent === testDir ? '' : `server: { fs: { allow: ['.', ${JSON.stringify(testDir)}] } }, `;
   try {
     mkdirSync(path.join(dir, 'node_modules'));
     for (const name of ['jsdom', 'vitest']) symlinkSync(path.join(modules, name), path.join(dir, 'node_modules', name), 'dir');
@@ -35,7 +37,7 @@ function withFixture({ files, options = { jsdomVm: true }, owner = JSDOM_PACKAGE
       'vitest.config.mjs': `
 import { splitNodeAndJsdomProjects } from ${JSON.stringify(splitterUrl)};
 ${inOrder ? "import sequencer from './sequencer.mjs';" : ''}
-export default { test: { ${inOrder ? 'sequence: { sequencer }, ' : ''}projects: splitNodeAndJsdomProjects(${JSON.stringify(options)}) } };
+export default { ${fsAllow}test: { ${inOrder ? 'sequence: { sequencer }, ' : ''}projects: splitNodeAndJsdomProjects(${JSON.stringify(options)}) } };
 `,
       ...(inOrder ? { 'sequencer.mjs': SEQUENCER } : {}),
       ...files,
