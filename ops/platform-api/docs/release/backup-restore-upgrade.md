@@ -102,7 +102,7 @@ with `RESTORE_IMAGE_MISMATCH_OK=1`: the edge is pinned too, and an unpinned edge
 The checked image ids are pinned in `docker-compose.restore-<project>.yml`, written next to the compose file
 (`backend`, `minio-bootstrap`, `migrate`, `cutover`, `set-role-passwords`, `bootstrap`, `set-actor-role`, `edge`; `pull_policy: never`).
 Every target call uses it, so the image that starts is the one that was checked. **Keep the file**: it is part of the restored
-installation; a failed restore deletes it.
+installation. Until the restore is verified the ids are in a temporary `<pin file>.new-<UTC timestamp>`, which a failed restore deletes.
 
 What it does, in order: verify the backup files; start an empty Postgres (no `init.sql`; docker compose 2.24+ for the
 override); apply `globals.sql` and stop on the first error (only the `postgres` role lines are skipped); create database
@@ -133,19 +133,32 @@ Stop the old stack's `edge` (and `backend`), then start the restored stack on th
 (the script prints the exact command). It names both volumes and recreates the containers, so it also works again after a way back. **Later-start rule: if `docker-compose.restore-<project>.yml` exists, every compose command for that project uses both `-f` files; `upgrade.sh` keeps the pin file current.** The pin file is installation state: git-ignored, and backed up together with `.env.production`. To keep the
 project name `platform-api` instead, run the restore with `--project platform-api --replace-live` and
 `RESTORE_CONFIRM=platform-api`: the live containers are stopped first, the live volumes stay untouched, and
-the script prints the command that goes back to them (see «Way back» below).
+the script prints the command that goes back to them (see «Way back» below). A pin file the installation already had is
+replaced only after verification and kept as `docker-compose.restore-<project>.yml.pre-<UTC timestamp>` (the script prints the path).
 
 **Way back after `--replace-live`.** After a failed or a successful run, use the command the script prints: it sets the old
-`RELEASE_*` values (the volume names compose resolved before the restore), leaves out the pin file of this restore and recreates the containers (`--force-recreate`). The `RELEASE_*`
+`RELEASE_*` values (the volume names compose resolved before the restore), uses the pin file the installation had before (none if there was none) and recreates the containers (`--force-recreate`). The `RELEASE_*`
 values alone are not enough on compose older than 2.32, because the existing containers stay on the restored volumes. If
 you already put the two printed lines into `.env.production`, put the old values back there too,
 and in the shell if it exports the two variables.
+
+The old volumes need the images that ran on them:
+
+- After a failed run the earlier pin file is unchanged; there is nothing to do.
+- After a successful run, stop the stack, then put the earlier pin file back with the printed `mv` before the start command.
+  If there was no earlier pin file, move the new one away instead.
+- Without an earlier pin file (failed or successful run) the start uses whatever `platform-release-{backend,migrate,web}:local`
+  name now. These tags must name the images that ran before: retag them first if they were changed for the restore.
+
+A restore into a new project whose name already had a pin file also keeps that file as `.pre-<UTC timestamp>` and prints where
+it is. It prints no way back, because no live stack was replaced.
 
 **Failed restore.** The script stops at the first failing step, prints the reason, stops the target's containers (nothing
 keeps running on unverified data) and, if the target was started, keeps the half-built target volumes for inspection. The source backup and the live volumes are unchanged, so the live stack keeps running (or, after
 `--replace-live`, start it again with the printed command, see «Way back» above; it is also printed when stopping the live stack failed or was interrupted). Fix the cause (damaged file → use the previous backup; password or
 env problem → fix `.env.production`) and restore into a new `--project` name. If the script warns that it could not stop the target, stop it with the printed
-command first. Remove a failed target only after inspecting it, with the printed `down && docker volume rm` command. After `--replace-live` never run that `down`,
+command first, before you start the live stack. Ctrl-C during the cleanup ends a hung `docker` call; the script still prints its text and releases the lock.
+Remove a failed target only after inspecting it, with the printed `down && docker volume rm` command. After `--replace-live` never run that `down`,
 because the live stack has the same project name: once the live stack runs again, only `docker volume rm` the two target volumes.
 
 ## Upgrade

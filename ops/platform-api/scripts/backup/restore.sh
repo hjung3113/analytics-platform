@@ -26,7 +26,9 @@
 # has images.verified false) the restore is refused unless RESTORE_IMAGE_MISMATCH_OK=1. Either way the read-only journal
 # comparison (restored ledger vs the migrate image) ALWAYS runs before any backend starts, and zero pending/divergent
 # migrations is required. The checked images are pinned by id in docker-compose.restore-<project>.yml next to the compose
-# file (kept; the switch-over command uses it with -f), so the launched images are the checked ones.
+# file (kept; the switch-over command uses it with -f), so the launched images are the checked ones. Until the restore is
+# verified they are in <pin file>.new-<UTC timestamp>; one mv at the end is the commit point. A pin file the installation
+# already had stays untouched on failure and is kept as <pin file>.pre-<UTC timestamp> on success.
 #
 # Verification starts the backend with NOTIFICATION_EMAIL_CHANNEL=mock and blank SMTP_* (temporary override, not the kept
 # pin file); the switch-over start uses the operator's real settings. A missing backend/migrate/web image is always refused.
@@ -51,7 +53,7 @@ REPLACE_LIVE=0
 ENV_FILE="${BACKUP_ENV_FILE:-$OPS_ROOT/.env.production}"
 COMPOSE_FILE="${BACKUP_COMPOSE_FILE:-$OPS_ROOT/docker-compose.production.yml}"
 
-usage() { sed -n '3,42p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; }
+usage() { sed -n '3,40p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; }
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --help|-h) usage; exit 0 ;;
@@ -161,21 +163,41 @@ fi
 
 LIVE_STOP_TRIED=0
 TARGET_STARTED=0
+PINS_FILE="$(dirname "$COMPOSE_FILE")/docker-compose.restore-$PROJECT.yml"
+HAS_PINS=0
+PINS_NEW=''
+PINS_PRE=''
+LOCAL_IMAGES_NOTE='There was no pin file before, so the platform-release-{backend,migrate,web}:local tags must name the images that ran before: retag them first if they were changed for this restore.'
 fail_hint() {
-  local rc=$?
+  local rc=$? live_pins='' target_stopped=1 f
+  # A signal does not end the cleanup, but it does end a hung child: a handler, unlike '', is not inherited.
+  trap : INT TERM HUP
   trap - EXIT ERR
+  set +e # every step below is tried, whatever happened to the one before
   if [ "$rc" -ne 0 ]; then
     if [ "$TARGET_STARTED" -eq 1 ]; then
       # Stop (never remove) the target before the override file goes away: no mutable service keeps running on
       # unverified data; the data stays in the volumes for inspection.
       if bk_dc stop >/dev/null 2>&1; then bk_log "target project '$PROJECT' stopped (data stays in its volumes)"
-      else bk_log "WARNING: could not stop the target project '$PROJECT'; stop it yourself: $(bk_dc_hint) stop"; fi
+      else
+        target_stopped=0
+        bk_log "WARNING: could not stop the target project '$PROJECT'; stop it yourself: $(bk_dc_hint) stop"
+      fi
     fi
-    [ -z "${PINS_FILE:-}" ] || rm -f -- "$PINS_FILE"
+    # Only files of this run: this trap never runs after the mv, so the pin file itself is still the earlier one (or none).
+    for f in "$PINS_NEW" "$PINS_PRE"; do
+      [ -z "$f" ] || rm -f -- "$f" || bk_log "WARNING: could not remove $f"
+    done
     bk_log "RESTORE FAILED (exit $rc). The source backup and the live volumes were not modified."
+    if [ "$HAS_PINS" -eq 1 ]; then
+      live_pins="$PINS_FILE"
+      bk_log "The pin file $PINS_FILE is unchanged (it still names the images from before this restore)."
+    fi
     if [ "$LIVE_STOP_TRIED" -eq 1 ]; then
+      [ "$target_stopped" -eq 1 ] || bk_log 'Before you start the live stack, make sure the target is stopped (see the WARNING above).'
+      [ "$HAS_PINS" -eq 1 ] || bk_log "$LOCAL_IMAGES_NOTE"
       bk_log "A stop of the live project '$PROJECT' was tried for --replace-live: some or all of its containers may be stopped; its volumes are unchanged. Start it again on them with:"
-      bk_log "  $LIVE_VOLUMES $(bk_dc_hint) up -d --force-recreate"
+      bk_log "  $LIVE_VOLUMES $(bk_dc_hint "$live_pins") up -d --force-recreate"
     fi
     if [ "$TARGET_STARTED" -eq 1 ]; then
       bk_log "Target project '$PROJECT' keeps its half-built volumes for inspection: $PG_VOL, $MINIO_VOL."
@@ -187,7 +209,7 @@ fail_hint() {
       bk_log 'This run did not start the target and created no volumes. Read the error above, fix the cause, then run the restore again.'
     fi
   fi
-  [ -z "${TMP:-}" ] || rm -rf -- "${TMP:?}"
+  [ -z "${TMP:-}" ] || rm -rf -- "${TMP:?}" || bk_log "WARNING: could not remove $TMP"
   bk_lock_release
   exit "$rc"
 }
@@ -198,16 +220,21 @@ trap fail_hint EXIT
 # The maintenance lock of the TARGET project is taken for every restore (not only --replace-live): the pin file
 # docker-compose.restore-<project>.yml is shared state with upgrade.sh, which decides on it under the same lock. A refused
 # concurrent run exits here (3) before any file naming the project is written, so it cannot touch the holder's pin or
-# override files. The cleanup trap above removes only files this invocation wrote (PINS_FILE is set after the lock).
+# override files. The cleanup trap above removes only files this invocation wrote (their names are set after the lock).
 # For --replace-live the live stack is replaced: no backup or upgrade may run (or start) on it until this restore has finished.
 bk_lock_acquire restore
+if [ -e "$PINS_FILE" ] || [ -L "$PINS_FILE" ]; then
+  [ -f "$PINS_FILE" ] || bk_die "$PINS_FILE exists and is not a regular file; the pin file of this project belongs there. Nothing was stopped or started."
+fi
 bk_require_mc_image
 umask 077
 TMP="$BACKUP_DIR/../.restore-tmp-$PROJECT-$$"
 mkdir -p "$TMP" && chmod 700 "$TMP"
-PINS_FILE="$(dirname "$COMPOSE_FILE")/docker-compose.restore-$PROJECT.yml"
-bk_write_pins "$PINS_FILE" "$PIN_BACKEND" "$PIN_MIGRATE" "$PIN_WEB" "Written by restore.sh for project $PROJECT from $BACKUP_DIR."
-BK_COMPOSE_PINS="$PINS_FILE"
+[ ! -f "$PINS_FILE" ] || HAS_PINS=1
+TS="$(date -u +%Y%m%dT%H%M%SZ)"
+PINS_NEW="$PINS_FILE.new-$TS"
+bk_write_pins "$PINS_NEW" "$PIN_BACKEND" "$PIN_MIGRATE" "$PIN_WEB" "Written by restore.sh for project $PROJECT from $BACKUP_DIR."
+BK_COMPOSE_PINS="$PINS_NEW"
 BK_COMPOSE_OVERRIDE="$TMP/no-init.override.yml"
 cat >"$BK_COMPOSE_OVERRIDE" <<'YAML'
 # Restore target: the cluster is built from globals.sql + pg_restore, so init.sql must NOT be mounted.
@@ -351,16 +378,38 @@ bk_log 'ok: /health/ready 200'
 
 # 11. Leave the restored stack stopped, with its data.
 bk_dc stop >/dev/null
+
+# 12. Switch the pin file, last. INT/TERM/HUP are held off until it is known whether the swap happened, so the output always
+# matches the file: a failed cp or mv ends in fail_hint with the earlier pin file in place; after the mv nothing reports a
+# failed restore, and a signal only ends a hung child.
+trap '' INT TERM HUP
+if [ "$HAS_PINS" -eq 1 ]; then
+  PINS_PRE="$PINS_FILE.pre-$TS"
+  cp -p -- "$PINS_FILE" "$PINS_PRE" || bk_die "could not keep a copy of the pin file $PINS_FILE"
+fi
+# A temporary file that is gone means the rename happened, whatever mv returned.
+mv -f -- "$PINS_NEW" "$PINS_FILE" || [ ! -e "$PINS_NEW" ] || bk_die "could not put the new pin file in place: $PINS_FILE"
+trap - EXIT
+trap : INT TERM HUP
+rm -rf -- "${TMP:?}" || bk_log "WARNING: could not remove $TMP"
+bk_lock_release
 bk_log "RESTORE VERIFIED into project '$PROJECT' (volumes $PG_VOL, $MINIO_VOL). Stack is stopped."
 bk_log "WARNING: this restore brings back the state of $BACKUP_CREATED_AT. $ACTIVE_API_TOKENS API token(s) are active in it. Before switching traffic, re-apply every API token revocation, capability grant/deny change and role change made after $BACKUP_CREATED_AT (restore never revokes anything itself)."
 bk_log "Switch traffic: stop the old stack's edge/backend, then start this one with the SAME env plus"
 bk_log "  $TARGET_VOLUMES (put both lines in $ENV_FILE; values exported in the shell win over that file: change or unset them too),"
 bk_log "  and run (keep $PINS_FILE: it pins the verified images; use it on every start of this project; upgrade.sh keeps it current):"
 bk_log "  $TARGET_VOLUMES $(bk_dc_hint "$PINS_FILE") up -d --force-recreate"
+[ "$HAS_PINS" -eq 0 ] || bk_log "The earlier pin file is kept: $PINS_PRE"
 if [ "$IS_LIVE" -eq 1 ]; then
-  bk_log "Way back to the old volumes (without the pin file of this restore):"
-  bk_log "  $LIVE_VOLUMES $(bk_dc_hint) up -d --force-recreate"
+  bk_log 'Way back to the old volumes: first stop this stack, then'
+  back_pins=''
+  if [ "$HAS_PINS" -eq 1 ]; then
+    back_pins="$PINS_FILE"
+    bk_log '  put the earlier pin file back:'
+    bk_log "  mv -f $(printf '%q' "$PINS_PRE") $(printf '%q' "$PINS_FILE")"
+  else
+    bk_log "  move the pin file $PINS_FILE away. $LOCAL_IMAGES_NOTE"
+  fi
+  bk_log '  and start the old one:'
+  bk_log "  $LIVE_VOLUMES $(bk_dc_hint "$back_pins") up -d --force-recreate"
 fi
-trap - EXIT
-rm -rf -- "${TMP:?}"
-bk_lock_release
