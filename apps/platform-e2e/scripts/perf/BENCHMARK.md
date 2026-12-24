@@ -52,7 +52,7 @@ Owning guide: [AGENTS.md](../../AGENTS.md). Design §7. Every benchmark change m
 
 - The same-build spread is a maximum over the rounds, so one disturbed round can set it and adding rounds never narrows it. Beside `inside`, read the median difference, in how many rounds the trial was higher (from the raw pairs), and the recorded host load. A spread as large as the change being looked for cannot rule that change out: two copies of one main build have differed by more than 1 s in a repeat open of HW Time at CPU 6×.
 
-- `tabs.menu.*` and `tabs.strip.*` both come back to a menu that another menu was opened over, so the first compares builds from before and after the tab strip and the second compares the two gestures within one build. Never select `tabs.strip.*` for a build without the strip.
+- `tabs.menu.*` and `tabs.strip.*` both come back to a menu that another menu was opened over, so the first compares builds from before and after the tab strip and the second compares the two gestures within one build. Never select `tabs.strip.*` for a build without the strip. Compare their `seen`, not `done`: the strip unmarks the arrival tab 1.2 s after the input, and when the data comes late that change falls within the quiet time and moves `done` to it.
 
 ## Files
 
