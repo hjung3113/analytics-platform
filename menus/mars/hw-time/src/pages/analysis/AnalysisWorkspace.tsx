@@ -21,7 +21,7 @@ import { HwTimeFilterContext } from '../../shared/HwTimeFilterContext';
 import { isHierarchyId, isHwTimeHierarchy, modulesForMotion, NO_TYPES, resolveTrendTarget, typeForTrend } from '../../shared/hierarchy';
 import { useHwTimeDrillRules } from '../../shared/useHwTimeDrillRules';
 import { describeRecentScreen } from '../../shared/recentScreen';
-import { COMPARE_ACTIVE_KEY, COMPARE_SOURCE_KEY, comparisonSubjectId, DISTRIBUTION_DETACHED, DISTRIBUTION_LINK_KEY, readComparisonTarget, TABLE_VIEW_KEY, TABLE_VIEW_RUNS, type EquipmentComparisonTarget } from '../../shared/workbenchAddress';
+import { admittedComparisons, COMPARE_ACTIVE_KEY, COMPARE_SOURCE_KEY, comparisonSubjectId, DISTRIBUTION_DETACHED, DISTRIBUTION_LINK_KEY, readComparisonTarget, TABLE_VIEW_KEY, TABLE_VIEW_RUNS, type EquipmentComparisonTarget } from '../../shared/workbenchAddress';
 import RawTablePanel, { useRawTableColumns } from '../table/RawTablePanel';
 import { TableRowDetailDrawer, type TableRowDetail } from '../table/TableRowDetailDrawer';
 import { drillParams, levelOf, levelRowsOf } from '../table/tableData';
@@ -31,6 +31,7 @@ import { DistributionPanel } from './DistributionPanel';
 import { EquipmentComparisonPanel, type EquipmentComparisonTab } from './EquipmentComparisonPanel';
 import { MOTION_ANSWER_PANELS, MotionAnswer, type MotionAnswerId, type MotionDaysQuery } from './MotionRangePanels';
 import { NoticedBody, SelectionNotice, SelectionSummary, type NoticeReason } from './SelectionSummary';
+import { arriveAtRuns, NO_RUNS, runsScreenId, type RunsRequest } from './runsArrival';
 import { RunSourceTable } from './RunSourceTable';
 import { createMotionRangeSelection, motionRangeDrillPatch, NO_INPUTS, useMotionRangeSelection, useTrendBrush, useTrendRangeDates, type MotionDrillPath, type MotionRangeLink } from './motionRangeSelection';
 import { HW_TIME_FILTER_KEYS } from '../../shared/useHwTimeFilter';
@@ -573,12 +574,7 @@ export function AnalysisWorkspace() {
   const firstType = typeIds[0];
   const required = step <= 2 ? typeIds : typeId === null ? [] : [typeId];
   // Validate applicability before enabling any additional matrix request for a restored tab.
-  const comparisonTargets = [...new Set(pageParams(COMPARE_SOURCE_KEY))].flatMap(raw => {
-    const target = readComparisonTarget(raw);
-    if (!target) return [];
-    const { moduleType, drillModule, drillMotion } = target.params;
-    return filter.selectionFor(moduleType).motionsByModule.get(drillModule)?.includes(drillMotion) ? [target] : [];
-  });
+  const comparisonTargets = admittedComparisons(pageParams(COMPARE_SOURCE_KEY), filter.selectionFor);
   const requiredMatrices = [...new Set([...required, ...comparisonTargets.map(target => target.params.moduleType)])];
   const stepOptions = (trail: readonly DrillTrailStep[]): DrillNavigationOptions => {
     const next = { type: trail[0]?.value ?? null, motion: trail[1]?.value ?? null, module: trail[2]?.value ?? null };
@@ -701,8 +697,8 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
   /** The temporary table that shows its own rows after its runs, with no raw table open. */
   const [ownRowsOpen, setOwnRowsOpen] = useState(false);
   if (runsInAddress && ownRowsOpen) setOwnRowsOpen(false);
-  /** The step whose runs the person asked for: a new object each time, so asking again counts. The page that follows takes it. */
-  const [runsRequest, setRunsRequest] = useState<{ step: string } | null>(null);
+  /** The page that follows takes it (`arriveAtRuns`). */
+  const [runsRequest, setRunsRequest] = useState<RunsRequest | null>(null);
   const [rangeDrop, setRangeDrop] = useState<{ departure: MenuPlatform['page']; arrival?: MenuPlatform['page'] } | null>(null);
   const [owner, setOwner] = useState(workspaceOwner);
   if (owner !== workspaceOwner) {
@@ -880,21 +876,15 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
   const runTableSlot = primaryTable ?? 'run-source';
   const showingRuns = runsInAddress && motionLink !== undefined;
   const currentId = [typeId, motionId, moduleId].filter(Boolean).join('/') || null;
-  /** One screen of runs, as «최근 본 화면» tells screens apart: conditions, step values and basis. A trend target or a selection is not another one. */
-  const runsScreen = runsInAddress ? JSON.stringify([context, currentId, pageParam(MOTION_BASIS_KEY)]) : null;
-  const shownRuns = useRef<string | null>(null);
-  const handledRequest = useRef(runsRequest);
-  // Every arrival and every request shows the table, wherever the person left it. Only a request for the step on screen moves the focus.
+  const shownPath: MotionDrillPath = { type: typeId, motion: motionId, module: moduleId };
+  const runsScreen = runsInAddress ? runsScreenId(context, shownPath, pageParam(MOTION_BASIS_KEY)) : null;
+  const runsArrival = useRef(NO_RUNS);
   useEffect(() => {
-    const asked = runsRequest !== handledRequest.current && runsRequest?.step === currentId;
-    // The first page after a request takes it, whatever it shows, so it cannot take the focus on a later arrival.
-    handledRequest.current = runsRequest;
-    if (runsScreen === null) shownRuns.current = null;
-    if (!showingRuns || (!asked && shownRuns.current === runsScreen)) return;
-    shownRuns.current = runsScreen;
-    panels.show(runTableSlot, { restoreHidden: true, exitMaximize: true, ...(asked && { focus: true }) });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per arrival and request: a table opened later must not take the front again.
-  }, [showingRuns, runsScreen, runsRequest]);
+    const { next, act } = arriveAtRuns(runsArrival.current, { screen: runsScreen, page, canRender: showingRuns, request: runsRequest });
+    runsArrival.current = next;
+    if (act) panels.show(runTableSlot, { restoreHidden: true, exitMaximize: true, ...(act === 'focus' && { focus: true }) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per committed page and request: a table opened later must not take the front again.
+  }, [runsScreen, page, showingRuns, runsRequest]);
   const stackRawTable = ((step === 4 || linked) && tables.length > 0) || temporaryTable;
   const linkedTableStack = linked && stackRawTable;
   const sourceQuery = typeId && step === 4 ? queries[typeId] : undefined;
@@ -993,7 +983,8 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
     if (held) arrived();
     else setPage(patch, { onWritten: arrived });
   };
-  const openRuns = () => goTo({ [TABLE_VIEW_KEY]: TABLE_VIEW_RUNS }, () => setRunsRequest({ step: currentId ?? '' }));
+  const askForRuns = (path: MotionDrillPath, basis: string | null) => setRunsRequest({ screen: runsScreenId(context, path, basis) });
+  const openRuns = () => goTo({ [TABLE_VIEW_KEY]: TABLE_VIEW_RUNS }, () => askForRuns(shownPath, pageParam(MOTION_BASIS_KEY)));
   const openOwnRows = () => setPage({ [TABLE_VIEW_KEY]: null }, { onWritten: () => {
     // A table shows its own rows without a choice.
     setOwnRowsOpen(tables.length === 0);
@@ -1003,12 +994,13 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
     const { moduleType, drillMotion, drillModule } = params;
     const sameTarget = resolved?.type.id === moduleType && resolved.motionId === drillMotion && resolved.moduleId === drillModule;
     const dropsRange = !!brushValue && !sameTarget;
-    goTo({ ...params, [MOTION_BASIS_KEY]: moduleType === typeId && drillMotion === motionId ? pageParam(MOTION_BASIS_KEY) : null,
+    const basis = moduleType === typeId && drillMotion === motionId ? pageParam(MOTION_BASIS_KEY) : null;
+    goTo({ ...params, [MOTION_BASIS_KEY]: basis,
       row: equipmentId, focus: null, trend: null, [TREND_RANGE_OUTPUT.key]: sameTarget ? brushValue : null,
       [MOTION_EQUIPMENT_KEY]: [equipmentId], [TABLE_VIEW_KEY]: view === 'runs' ? TABLE_VIEW_RUNS : null,
     }, () => {
       if (dropsRange) reportRangeDrop();
-      if (view === 'runs') setRunsRequest({ step: [moduleType, drillMotion, drillModule].join('/') });
+      if (view === 'runs') askForRuns({ type: moduleType, motion: drillMotion, module: drillModule }, basis);
     });
   };
   const barInputs = { queries, typeId, motionId, moduleId, filter, values: props.values, onOpenTrend, onDrill, drillOptions, onCompareEquipment: compareEquipment, onOpenPoint: openPoint };

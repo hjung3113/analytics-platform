@@ -5,7 +5,8 @@ import { HW_TIME_RANGE_MESSAGES, HW_TIME_RECENT_MESSAGES as R, HW_TIME_RUN_SOURC
 import { TREND_RANGE_OUTPUT } from '../panels';
 import { modulesForMotion } from './hierarchy';
 import { hwTimeHistorySummary } from './historySummary';
-import { COMPARE_SOURCE_KEY, comparisonLabel, DISTRIBUTION_DETACHED, DISTRIBUTION_LINK_KEY, readComparisonTarget, TABLE_VIEW_KEY, TABLE_VIEW_RUNS } from './workbenchAddress';
+import { checksOfPage } from './useHwTimeFilter';
+import { admittedComparisons, COMPARE_SOURCE_KEY, comparisonLabel, DISTRIBUTION_DETACHED, DISTRIBUTION_LINK_KEY, TABLE_VIEW_KEY, TABLE_VIEW_RUNS } from './workbenchAddress';
 
 type RecentScreen = Parameters<NonNullable<DrillPathProps['recentScreens']>>[0];
 
@@ -24,7 +25,7 @@ export function describeRecentScreen({ page, trail }: RecentScreen, lang: 'ko' |
   const listed = (ids: readonly string[]) => ids.length > LISTED_MAX ? formatText(R.count, lang, { count: ids.length }) : ids.join(', ');
   const item = (label: Text, value: string | undefined) => value ? [`${label[lang]}: ${value}`] : [];
   const equipment = [...new Set(values(MOTION_EQUIPMENT_KEY))];
-  const comparisons = [...new Set(values(COMPARE_SOURCE_KEY))].flatMap(raw => readComparisonTarget(raw) ?? []).map(comparisonLabel);
+  const comparisons = admittedComparisons(values(COMPARE_SOURCE_KEY), types && checksOfPage(types, page)).map(comparisonLabel);
   const trendRange = values(TREND_RANGE_OUTPUT.key)[0]?.split('/');
   const selection = [
     ...equipment.length > LISTED_MAX ? [formatText(HW_TIME_RUN_SOURCE_MESSAGES.equipment, lang, { count: equipment.length })] : equipment.length ? [equipment.join(', ')] : [],

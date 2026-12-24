@@ -1,4 +1,5 @@
 import { HW_TIME_EQUIPMENT_ID_PATTERN, isHwTimeHierarchyId, type HwTimeRunParams } from '../endpoints';
+import type { HwTimeFilter } from './useHwTimeFilter';
 
 export const COMPARE_SOURCE_KEY = 'compareSource';
 export const COMPARE_ACTIVE_KEY = 'compareActive';
@@ -25,4 +26,14 @@ export function readComparisonTarget(raw: string): EquipmentComparisonTarget | u
   if (parts.length !== 4 || !equipmentId || !moduleType || !drillModule || !drillMotion
     || !HW_TIME_EQUIPMENT_ID_PATTERN.test(equipmentId) || ![moduleType, drillModule, drillMotion].every(isHwTimeHierarchyId)) return;
   return { equipmentId, params: { moduleType, drillModule, drillMotion } };
+}
+
+/** The comparisons an address opens under its checks, in order. Whether one was measured needs a read. Without the checks every readable one counts. */
+export function admittedComparisons(raws: readonly string[], selectionFor?: HwTimeFilter['selectionFor']): EquipmentComparisonTarget[] {
+  return [...new Set(raws)].flatMap(raw => {
+    const target = readComparisonTarget(raw);
+    if (!target) return [];
+    const { moduleType, drillModule, drillMotion } = target.params;
+    return !selectionFor || selectionFor(moduleType).motionsByModule.get(drillModule)?.includes(drillMotion) ? [target] : [];
+  });
 }

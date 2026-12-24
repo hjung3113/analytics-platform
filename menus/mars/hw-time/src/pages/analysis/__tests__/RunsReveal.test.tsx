@@ -153,6 +153,25 @@ describe.each([
     expect([seen(), groups()]).toEqual([asked, placed]);
   });
 
+  it('is shown by Back from a Module whose check is off', async () => {
+    await open(`${search}&module=PM1`);
+    await showRuns();
+    await command(slot, '숨기기');
+    act(() => write({ drillModule: 'PM2', [TABLE_VIEW_KEY]: TABLE_VIEW_RUNS }));
+    await settle();
+    expect(runsIn(slot)).not.toBe('shown');
+    act(() => { window.history.back(); });
+    await waitFor(() => expect(new URLSearchParams(location.search).get('drillModule')).toBe('PM1'));
+    await settle();
+    expect([view(), seen()]).toEqual(['runs', arrived]);
+  });
+
+  it('takes the focus when it is asked for on the overview, where the address has no step', async () => {
+    await open(`&trend=PM1/Chuck${search.replace(module, '')}`);
+    await showRuns();
+    expect([view(), seen()]).toEqual(['runs', asked]);
+  });
+
   it('leaves no request behind: a step up written with it takes it, and Back then moves no focus', async () => {
     await open(search);
     await toFront('current');

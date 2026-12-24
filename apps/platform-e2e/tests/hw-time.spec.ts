@@ -720,11 +720,17 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     await row.click();
     await expect(runs).toBeHidden();
     expect(query(page).get('drillModule')).toBeNull();
+    // Back never takes the focus, not even for a moment: every focus is recorded, not only the last one.
+    await page.evaluate(() => {
+      const runsPart = '[role="tab"][data-tab-panel-id="run-source"], [data-dock-panel="run-source"]';
+      document.addEventListener('focusin', event => { if ((event.target as Element).closest(runsPart)) document.documentElement.dataset.runsFocused = ''; });
+    });
     await page.goBack();
     await expect(panel(page, 'run-source').getByRole('region', { name: '회차 원본', exact: true })).toBeVisible();
     await expect(runsTab).toHaveAttribute('aria-selected', 'true');
-    expect(await focusOnRuns()).toBe(false);
     await expect.poll(place).toEqual(kept);
+    expect(await focusOnRuns()).toBe(false);
+    expect(await page.evaluate(() => 'runsFocused' in document.documentElement.dataset)).toBe(false);
   });
 
   test('equipment comparison opens in two actions and uses the pointer and keyboard targets', async ({ page }, testInfo) => {

@@ -90,6 +90,27 @@ it.each([
   expect((await rows())[1]).toContain(text);
 });
 
+// A tab needs its Module and Motion checked. The row uses the checks it brings back, not the ones on screen.
+it.each([
+  ['one of two', { module: ['PM2'] }, ['PHOTO0105 · PM2 · Chuck']],
+  ['none', { motion: ['PM/Pump'] }, []],
+  ['both', {}, ['PHOTO0103 · PM1 · Chuck', 'PHOTO0105 · PM2 · Chuck']],
+] as const)('names the comparisons whose tabs its own checks bring back: %s', async (_name, checks, names) => {
+  const expectTabs = () => {
+    const tablist = screen.queryByRole('tablist', { name: '다른 설비와 비교' });
+    expect(tablist ? within(tablist).getAllByRole('tab') : []).toEqual(names.map(name => within(tablist!).getByRole('tab', { name })));
+  };
+  await open('&moduleType=PM&compareSource=PHOTO0103/PM/PM1/Chuck&compareSource=PHOTO0105/PM/PM2/Chuck');
+  await put(checks as unknown as Parameters<typeof write>[0], { replace: true });
+  expectTabs();
+  await put({ moduleType: 'TR', module: null, motion: null });
+  const row = (await rows())[1];
+  if (names.length) expect(row).toContain(`설비 비교: ${names.join(', ')}`);
+  else expect(row).not.toContain('설비 비교');
+  await pick(1);
+  expectTabs();
+});
+
 it('adds nothing for a screen that shows everything', async () => {
   await open('&moduleType=PM');
   await put({ moduleType: 'TR' });
