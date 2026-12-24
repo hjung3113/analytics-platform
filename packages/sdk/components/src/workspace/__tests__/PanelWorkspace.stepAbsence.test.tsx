@@ -212,3 +212,51 @@ it('reopens a v2 A preference saved without a distribution entry', async () => {
   expect(screen.getByRole('button', { name: '숨긴 패널 0' })).toBeDisabled();
   expect(storage.getItem(`${key}:v2`)).toBe(JSON.stringify(saved));
 });
+
+it('shows a hidden panel as the main result, and hides it again where it is not', async () => {
+  const { workspace, flush } = setup();
+  const classic = render(workspace(false, { awayPanels: [] }));
+  await screen.findByRole('tab', { name: 'Distribution' });
+  await chooseDistribution('숨기기');
+  await waitFor(() => { expect(screen.queryByRole('tab', { name: 'Distribution' })).toBeNull(); });
+  const hidden = flush()?.panels?.distribution;
+  expect(hidden).toBeDefined();
+
+  const asMain = { awayPanels: [], panels: [{ ...distribution, primary: true }, table, panel('main', 'Main')] };
+  classic.rerender(workspace(false, asMain));
+  await screen.findByRole('tab', { name: 'Distribution' });
+  expect(screen.getByRole('button', { name: '숨긴 패널 0' })).toBeDisabled();
+  expect(flush()?.panels?.distribution).toEqual(hidden);
+
+  classic.rerender(workspace(false, { awayPanels: [] }));
+  await waitFor(() => { expect(screen.queryByRole('tab', { name: 'Distribution' })).toBeNull(); });
+  expect(screen.getByRole('button', { name: '숨긴 패널 1' })).toBeEnabled();
+});
+
+it('keeps a panel hidden at the full step, and its place, across a visit to the other step with a reload', async () => {
+  const { workspace, flush } = setup();
+  const presets = [{ id: 'step', label: title('Step'), layout: { type: 'branch' as const, dir: 'row' as const, sizes: [2, 1], children: [group('main', 'table'), group('distribution', 'answer')] } }];
+  const full = { panels: [main, distribution, table, answer], awayPanels: [], presets };
+  const other = { panels: [main, table], awayPanels: ['distribution', 'answer'], presets };
+  const first = render(workspace(false, full));
+  await screen.findByRole('tab', { name: 'Distribution' });
+  const before = groupsOnScreen();
+  await chooseDistribution('숨기기');
+  await waitFor(() => { expect(screen.queryByRole('tab', { name: 'Distribution' })).toBeNull(); });
+  // An empty list still says that the workspace has steps, so the place of the hidden panel is kept here already.
+  expect(JSON.stringify(flush()?.wholeLayout)).toContain('"distribution"');
+
+  first.rerender(workspace(false, other));
+  await waitFor(() => { expect(screen.queryByRole('tab', { name: 'Answer' })).toBeNull(); });
+  flush();
+  cleanup();
+  const again = render(workspace(false, other));
+  await screen.findByRole('tab', { name: 'Table' });
+  again.rerender(workspace(false, full));
+  await screen.findByRole('tab', { name: 'Answer' });
+  expect(screen.queryByRole('tab', { name: 'Distribution' })).toBeNull();
+  await userEvent.click(screen.getByRole('button', { name: '숨긴 패널 1' }));
+  await userEvent.click(await screen.findByRole('menuitem', { name: /Distribution/ }));
+  await screen.findByRole('tab', { name: 'Distribution' });
+  expect(groupsOnScreen()).toEqual(before);
+});

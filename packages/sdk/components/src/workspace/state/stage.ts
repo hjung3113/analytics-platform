@@ -1,48 +1,21 @@
-import { flattenOf, insert, removePanels, type Share } from '../../dock/engine/edit';
+import { itemAt } from '../../itemAt';
+import { activate, flattenOf, insert, removePanels, type Share } from '../../dock/engine/edit';
 import { CAP, FULL, rebase, sumWeights } from '../../dock/engine/shares';
-import { isColumn, locate, locatePanel, panelOrder, type FreeBranch, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
+import { isColumn, locate, locatePanel, nodeAt, panelOrder, type FreeBranch, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
+import { intentOf, layoutPanelOrder } from './layoutPanels';
+import { namesOf } from './lending';
 import { captureDepartures, comparePlacementTargets, departureLimit, matchesPlacement, placementTarget, restorePlacement } from './placement';
 import { normalizeTree } from '../../dock/engine/normalize';
 import { presetNeighbour, presetOf, presetRoot, singleGroup } from './preset';
 import { allocateStackRows, applyRowMinimums, carryRows, layoutRows, NEW_ROW_HEIGHT, sharedDeclaration, unsizeSharedRows } from './rows';
-import type { Ctx, PanelIntent, PlacementMemory, RowHeightOrigin, SharedRow, WorkspaceSpec, WorkspaceState } from './types';
+import { alreadyShown, carryWhole, project, wholeOf, withWhole, without } from './wholeLayout';
+import type { Ctx, PlacementMemory, RowHeightOrigin, SharedRow, WorkspaceSpec, WorkspaceState } from './types';
 
 const half: Share = { ofTarget: FULL / 2 };
-
-export function layoutPanelOrder(layout: Layout): string[] {
-  return layout.mode === 'fit' ? panelOrder(layout.root) : layout.rows.flatMap(({ node }) => panelOrder(node));
-}
-
-export function intentOf(state: WorkspaceState, id: string): PanelIntent | undefined {
-  return state.panels && Object.hasOwn(state.panels, id) ? state.panels[id] : undefined;
-}
 
 function absentLayout(previous: Layout, primary: string): Layout {
   const node = singleGroup(primary);
   return previous.mode === 'fit' ? { mode: 'fit', root: node } : { mode: 'stack', rows: [{ node }] };
-}
-
-function credit(state: WorkspaceState, spec: WorkspaceSpec, departed: FreeNode, parent: FreeBranch, gone: ReadonlySet<string>): number | undefined {
-  if (state.layout.mode === 'stack' && parent.dir === 'column') return undefined;
-  const ids = panelOrder(departed);
-  const id = ids.filter((panelId) => state.memory?.marked?.includes(panelId)).at(-1) ?? ids.at(-1);
-  if (id === undefined) return undefined;
-  const split = spec.panelSplits?.[id];
-  const index = parent.children.indexOf(departed);
-  const marked = state.memory?.marked?.includes(id);
-  const declared = parent.dir === 'row' && split && 'before' in split ? [split.before] : [];
-  const receivers = state.memory?.receivers;
-  const explicit = receivers && Object.hasOwn(receivers, id) ? receivers[id] : undefined;
-  if (!marked && !(explicit ?? declared).length) return undefined;
-  const living = parent.children.map((node) => panelOrder(node).some((panelId) => !gone.has(panelId)));
-  const target = parent.children.findIndex((node, at) => living[at] && (explicit ?? declared).some((anchor) => locate(node, anchor)));
-  if (target >= 0) return target;
-  if (!marked) return undefined;
-  for (let distance = 1; distance < living.length; distance++) {
-    if (living[index + distance]) return index + distance;
-    if (living[index - distance]) return index - distance;
-  }
-  return undefined;
 }
 
 function rowShare(id: string, spec: WorkspaceSpec): Share {
@@ -104,6 +77,28 @@ function applySharedArrival(
   return { layout: insert(without, node, { rowAt: at, px }, memory?.share ? { exact: memory.share } : half).layout, reserved };
 }
 
+/**
+ * Add `arrivals` to the row the user already has some of the declared members in. The row, its order and the ratios between those members stay, so
+ * the layout without the arrivals is still the whole one.
+ */
+function joinSharedRow(layout: Layout, declaration: SharedRow, arrivals: readonly string[], placed: ReadonlySet<string>): Layout | undefined {
+  const rows = layoutRows(layout);
+  const index = rows.findIndex(({ node }) => sharedDeclaration(node, [declaration]) && panelOrder(node).some(id => placed.has(id)));
+  const old = rows[index]?.node;
+  if (!old) return undefined;
+  const tracks = old.type === 'branch' ? old.children.map((node, at) => ({ node, weight: itemAt(old.sizes, at) })) : [{ node: old, weight: FULL }];
+  const weight = Math.max(1, Math.round(sumWeights(tracks.map(track => track.weight)) / tracks.length));
+  for (const id of declaration.panels.filter(panelId => arrivals.includes(panelId))) {
+    const earlier = declaration.panels.slice(0, declaration.panels.indexOf(id));
+    const at = tracks.reduce((last, { node }, position) => panelOrder(node).some(other => earlier.includes(other)) ? position + 1 : last, 0);
+    tracks.splice(at, 0, { node: singleGroup(id), weight });
+  }
+  const sizes = tracks.map(track => track.weight);
+  const node: StackRow['node'] = { type: 'branch', dir: 'row', sizes: sumWeights(sizes) > CAP ? rebase(sizes) : sizes, children: tracks.map(track => track.node) };
+  if (layout.mode === 'stack') return { mode: 'stack', rows: layout.rows.map((row, at) => at === index ? { ...row, node } : row) };
+  return { mode: 'fit', root: isColumn(layout.root) ? { ...layout.root, children: layout.root.children.map((child, at) => at === index ? node : child) } : node };
+}
+
 function gcd(left: bigint, right: bigint): bigint {
   while (right !== 0n) [left, right] = [right, left % right];
   return left;
@@ -152,15 +147,128 @@ function fitSharedRows(layout: Layout, declarations: readonly SharedRow[], state
   return { mode: 'fit', root: { ...root, sizes, children: combined.map(({ node }) => node) } };
 }
 
+/** The user hid, floated or collapsed this panel. */
+function isPutAway(state: WorkspaceState, id: string): boolean {
+  return (intentOf(state, id)?.place.at ?? 'free') !== 'free';
+}
+
+/** Without steps: the track that takes the space of `departed`: the one it was taken from, or for a panel the user moved the nearest. */
+function credit(state: WorkspaceState, spec: WorkspaceSpec, departed: FreeNode, parent: FreeBranch, gone: ReadonlySet<string>): number | undefined {
+  if (state.layout.mode === 'stack' && parent.dir === 'column') return undefined;
+  const ids = panelOrder(departed);
+  const id = ids.filter((panelId) => state.memory?.marked?.includes(panelId)).at(-1) ?? ids.at(-1);
+  if (id === undefined) return undefined;
+  const split = spec.panelSplits?.[id];
+  const index = parent.children.indexOf(departed);
+  const marked = state.memory?.marked?.includes(id);
+  const declared = parent.dir === 'row' && split && 'before' in split ? [split.before] : [];
+  const receivers = state.memory?.receivers;
+  const explicit = receivers && Object.hasOwn(receivers, id) ? receivers[id] : undefined;
+  if (!marked && !(explicit ?? declared).length) return undefined;
+  const living = parent.children.map((node) => panelOrder(node).some((panelId) => !gone.has(panelId)));
+  const target = parent.children.findIndex((node, at) => living[at] && (explicit ?? declared).some((anchor) => locate(node, anchor)));
+  if (target >= 0) return target;
+  if (!marked) return undefined;
+  for (let distance = 1; distance < living.length; distance++) {
+    if (living[index + distance]) return index + distance;
+    if (living[index - distance]) return index - distance;
+  }
+  return undefined;
+}
+
 function removeDeparted(state: WorkspaceState, spec: WorkspaceSpec, known: ReadonlySet<string>) {
   const before = layoutPanelOrder(state.layout);
-  const departed = before.filter((id) => !known.has(id) || (id !== spec.primaryId && (intentOf(state, id)?.place.at ?? 'free') !== 'free'));
+  // With steps, the whole layout keeps the places (`openStep`).
+  const departed = spec.awayIds ? [] : before.filter(id => !known.has(id) || (id !== spec.primaryId && isPutAway(state, id)));
   if (!departed.length) return { layout: state.layout, slots: [], before };
   const gone = new Set(departed);
   return {
     ...removePanels(state.layout, gone, (departed, parent) => credit(state, spec, departed, parent, gone), { activeFallback: 'first' }),
     before,
   };
+}
+
+/**
+ * Put arrivals nobody placed where the preset has them: in their group, or beside the nearest split that has a panel of `from`. Only the space
+ * of that neighbour is divided, and `receivers` gives it back when they leave. Members of a shared row the preset keeps apart wait for that row,
+ * and a panel that declares another row says nothing about the place of the panels the preset groups it with.
+ */
+function placeByPreset(from: Layout, ids: ReadonlySet<string>, spec: WorkspaceSpec, preset: FreeNode) {
+  const { sharedRows = [], below, primaryId, presetIds = [] } = spec;
+  let layout = from;
+  const receivers: Record<string, string[]> = {};
+  for (const id of panelOrder(preset).filter(panelId => ids.has(panelId))) {
+    const found = locate(preset, id);
+    if (!found) continue;
+    const { group, path } = found;
+    // A panel declared as a tab of the preset waits for its group, also when that group arrives with a shared row.
+    if (id !== primaryId && presetIds.includes(id) && group.panels.some(other => other !== id
+      && (locatePanel(layout, other) || (ids.has(other) && !presetIds.includes(other))))) continue;
+    const shared = sharedRows.find(({ panels }) => panels.includes(id));
+    const parent = nodeAt(preset, path.slice(0, -1));
+    const beside = parent?.type === 'branch' && parent.dir === 'row' ? parent : group;
+    if (shared && panelOrder(beside).every(panelId => shared.panels.includes(panelId))) continue;
+    const stands = (panelId: string) => panelId !== id && !below?.includes(panelId)
+      && sharedRows.every(other => other === shared || !other.panels.includes(panelId)) && locatePanel(layout, panelId) !== undefined;
+    const peer = group.panels.find(stands);
+    if (peer !== undefined) {
+      const tabIndex = (locatePanel(layout, peer)?.group.panels.indexOf(peer) ?? 0) + Number(group.panels.indexOf(peer) < group.panels.indexOf(id));
+      layout = insert(layout, singleGroup(id), { panelId: peer, position: 'center' }, half, { tabIndex }).layout;
+      if (id === primaryId) layout = activate(layout, id);
+      if (receivers[peer]) receivers[id] = receivers[peer];
+      continue;
+    }
+    // A declared split names the neighbour that gives the space.
+    if (id !== primaryId && spec.panelSplits?.[id]) continue;
+    for (let depth = path.length - 1; depth >= 0; depth--) {
+      const split = nodeAt(preset, path.slice(0, depth));
+      // A member of a shared row goes above or below others only with its row.
+      if (split?.type !== 'branch' || (shared && split.dir === 'column')) continue;
+      const index = itemAt(path, depth);
+      const anchors = split.children.map((node, at) => at === index ? undefined : panelOrder(node).find(stands));
+      const held = [...anchors.keys()].filter(at => anchors[at] !== undefined);
+      const before = held.filter(at => at < index).at(-1);
+      const at = before ?? held[0];
+      const panelId = at === undefined ? undefined : anchors[at];
+      if (at === undefined || panelId === undefined) continue;
+      const neighbours = locatePanel(layout, panelId)?.group.panels ?? [];
+      // The tracks between this one and the next present one arrive after it and take their part of its share.
+      const w = sumWeights(split.sizes.slice(index, before === undefined ? index + 1 : held.find(other => other > index)));
+      const [start, end] = split.dir === 'row' ? ['left', 'right'] as const : ['top', 'bottom'] as const;
+      layout = insert(layout, singleGroup(id), { panelId, position: before === undefined ? start : end },
+        { exact: { w, of: w + itemAt(split.sizes, at) } }).layout;
+      receivers[id] = receivers[panelId] ?? neighbours.filter(member => !ids.has(member));
+      break;
+    }
+  }
+  return { layout, receivers };
+}
+
+/**
+ * The panels of `held` that neither this step nor another one has, and whose place is given up. One the user placed keeps it until it is deleted
+ * (#3451): the menu may add it again. As many are kept as there are departure records without steps, and the ones that just left are the newest.
+ */
+function forgotten(state: WorkspaceState, spec: WorkspaceSpec, held: ReadonlySet<string>): Set<string> {
+  const dropped = new Set([...held].filter(id => !spec.panelIds.includes(id) && !spec.awayIds?.has(id)));
+  if (!spec.awayIds || !dropped.size) return dropped;
+  const onScreen = new Set(layoutPanelOrder(state.layout));
+  const placed = state.memory?.marked?.filter(id => dropped.has(id)) ?? [];
+  for (const id of [...placed.filter(id => !onScreen.has(id)), ...placed.filter(id => onScreen.has(id))].slice(-departureLimit)) dropped.delete(id);
+  return dropped;
+}
+
+/** The layout this step starts from, before any panel arrives, and the whole it is a part of. */
+function openStep(state: WorkspaceState, spec: WorkspaceSpec, removed: Layout, isShown: (id: string) => boolean): { layout: Layout; whole: Layout | null } {
+  const current = wholeOf(state);
+  if (!spec.awayIds && !state.wholeLayout) return { layout: removed, whole: null };
+  const held = new Set(layoutPanelOrder(current));
+  const dropped = forgotten(state, spec, held);
+  const whole = without(current, { ids: dropped, namesOf: (id, parent) => namesOf(state, spec, id, parent) });
+  if (!whole) return { layout: absentLayout(removed, spec.primaryId), whole };
+  const shown = new Set([...held].filter(isShown));
+  const present = layoutPanelOrder(state.layout);
+  const same = present.length === shown.size && present.every(id => shown.has(id));
+  return { layout: same ? state.layout : project(whole, shown, state, spec) ?? absentLayout(removed, spec.primaryId), whole };
 }
 
 // Live staging and stored restoration both reconcile through this boundary.
@@ -186,13 +294,14 @@ export function reconcileStage(
 ): WorkspaceState {
   const { spec } = ctx;
   const removal = removeDeparted(state, spec, known);
-  let layout = removal.layout ?? absentLayout(state.layout, spec.primaryId);
+  const isShown = (id: string) => id === spec.primaryId || (known.has(id) && !isPutAway(state, id));
+  const opened = openStep(state, spec, removal.layout ?? absentLayout(state.layout, spec.primaryId), isShown);
+  let { layout } = opened;
   const marked = state.memory?.marked;
   const oldRecords = state.memory?.departures;
-  const captureMarks = spec.awayIds ? [...marked ?? [], ...spec.awayIds] : marked ?? [];
-  let departures = removal.slots.length ? captureDepartures(removal, oldRecords ?? [], captureMarks, state.layout) : oldRecords;
+  let departures = removal.slots.length ? captureDepartures(removal, oldRecords ?? [], marked ?? [], state.layout) : oldRecords;
   const present = new Set(layout === state.layout ? removal.before : layoutPanelOrder(layout));
-  const arrivals = spec.panelIds.filter((id) => !present.has(id) && (id === spec.primaryId || (intentOf(state, id)?.place.at ?? 'free') === 'free'));
+  const arrivals = spec.panelIds.filter((id) => !present.has(id) && isShown(id));
   const restored = new Set<string>();
   const fallback = new Set<string>();
   // Resolve the historical plan before any restored panel changes a witness.
@@ -227,13 +336,27 @@ export function reconcileStage(
     if (marked.includes(id) && !restored.has(id)) fallback.add(id);
   }
   const awaiting = new Set(arrivals.filter((id) => !restored.has(id)));
+  let presetReceivers: Record<string, string[]> = {};
+  if (spec.awayIds) {
+    // The main result opens there even when the place it once had is gone. Others with a declared row below go there.
+    const unplaced = new Set([...awaiting].filter(id => id === spec.primaryId || (!fallback.has(id) && !spec.below?.includes(id))));
+    fallback.delete(spec.primaryId);
+    if (unplaced.size) {
+      ({ layout, receivers: presetReceivers } = placeByPreset(layout, unplaced, spec, presetRoot(presetOf(spec, state.preset), spec.panelIds, spec.primaryId)));
+      for (const id of layoutPanelOrder(layout)) awaiting.delete(id);
+    }
+  }
   // A primary that declares a shared row arrives with that row, not as a tab of the first group.
   const primaryJoinsRow = awaiting.has(spec.primaryId) && !fallback.has(spec.primaryId)
     && !!spec.sharedRows?.some(row => row.panels.includes(spec.primaryId));
   if (!primaryJoinsRow && !locatePanel(layout, spec.primaryId)) {
     const [first] = layoutPanelOrder(layout);
-    layout = first === undefined ? absentLayout(layout, spec.primaryId)
-      : insert(layout, singleGroup(spec.primaryId), { panelId: first, position: 'center' }, half, { tabIndex: 0 }).layout;
+    if (first === undefined) layout = absentLayout(layout, spec.primaryId);
+    else if (spec.awayIds) {
+      // With steps it can be here for this step only, so it joins no group of the user.
+      presetReceivers[spec.primaryId] = presetReceivers[first] ?? locatePanel(layout, first)?.group.panels ?? [];
+      layout = insert(layout, singleGroup(spec.primaryId), { panelId: first, position: 'left' }, half).layout;
+    } else layout = insert(layout, singleGroup(spec.primaryId), { panelId: first, position: 'center' }, half, { tabIndex: 0 }).layout;
     awaiting.delete(spec.primaryId);
   }
 
@@ -244,20 +367,27 @@ export function reconcileStage(
   }
   let fittedSharedArrival = false;
   const arrivedShared = new Set<string>();
+  const placed = new Set(opened.whole ? layoutPanelOrder(opened.whole) : []);
   const sharedRows = spec.sharedRows ?? [];
   for (const declaration of sharedRows) {
     const { panels: memberIds } = declaration;
     const newMembers = memberIds.filter((id) => awaiting.has(id) && !fallback.has(id));
     if (!newMembers.length) continue;
-    const { layout: placed, reserved } = applySharedArrival(layout, declaration, newMembers, state, spec, sharedRows, restored);
+    const joined = spec.awayIds && joinSharedRow(layout, declaration, newMembers, placed);
+    if (joined) {
+      layout = joined;
+      for (const id of newMembers) awaiting.delete(id);
+      continue;
+    }
+    const { layout: arranged, reserved } = applySharedArrival(layout, declaration, newMembers, state, spec, sharedRows, restored);
     if (!reserved) for (const id of newMembers) arrivedShared.add(id);
-    fittedSharedArrival ||= placed !== layout && placed.mode === 'fit';
-    layout = placed;
+    fittedSharedArrival ||= arranged !== layout && arranged.mode === 'fit';
+    layout = arranged;
     for (const id of newMembers) awaiting.delete(id);
   }
 
   if (fittedSharedArrival && sharedRows.length > 1) {
-    const declarations = sharedRows.filter(({ panels }) => !panels.some(id => restored.has(id) || marked?.includes(id)));
+    const declarations = sharedRows.filter(({ panels }) => !panels.some(id => restored.has(id) || marked?.includes(id) || placed.has(id)));
     layout = fitSharedRows(layout, declarations, state);
   }
   // Settle row lineage before the split pass. Ordinary tabs can preserve a row's membership,
@@ -283,10 +413,13 @@ export function reconcileStage(
     const current = locatePanel(layout, panelId);
     if (!current) break;
     layout = insert(layout, singleGroup(id), { panelId, position: 'center' }, half, { tabIndex: current.group.panels.length }).layout;
+    if (presetReceivers[panelId]) presetReceivers[id] = presetReceivers[panelId];
   }
-  layout = carryRows(state.layout, layout, spec);
+  // With steps, the screen of another step says nothing about the height of a row nobody placed.
+  layout = carryRows(spec.awayIds ? opened.layout : state.layout, layout, spec);
   let departed = false;
-  if (!ordinary.length && layout.mode === 'stack' && state.layout.mode === 'stack') {
+  // With steps, the rows left have their heights from the whole layout.
+  if (!spec.awayIds && !ordinary.length && layout.mode === 'stack' && state.layout.mode === 'stack') {
     const current = new Set([...layoutPanelOrder(layout), ...awaiting]);
     departed = removal.before.some((id) => !current.has(id));
   }
@@ -299,14 +432,9 @@ export function reconcileStage(
     layout = insert(layout, singleGroup(id), { panelId: split.before, position: 'left' }, { ofTarget: split.share }).layout;
   }
   if (departures?.length && (removal.layout !== state.layout || arrivals.length)) {
-    // A newly declared shared row can fill the step while a saved standalone row is away.
-    const withoutNewSharedRows = arrivedShared.size && layout.mode === 'stack' ? { ...layout,
-      rows: layout.rows.filter(({ node }) => !panelOrder(node).every(id => arrivedShared.has(id))),
-    } : layout;
     // A return in this transition frees a slot before the oldest still-away entry can be evicted.
-    const kept = departures.filter(record => !present.has(record.panelId) && !arrivals.includes(record.panelId)
-      && (matchesPlacement(layout, record) || (spec.awayIds?.has(record.panelId) && record.slot.rowsAfter && withoutNewSharedRows !== layout
-        && matchesPlacement(withoutNewSharedRows, record))));
+    // With steps, only an older version wrote them, and the screen of one step does not say that a place is gone.
+    const kept = departures.filter(record => !present.has(record.panelId) && !arrivals.includes(record.panelId) && (spec.awayIds || matchesPlacement(layout, record)));
     if (kept.length > departureLimit) {
       const historical = kept.filter(({ slot }) => !flattenOf(slot)).slice(-departureLimit);
       const remaining = departureLimit - historical.length;
@@ -320,18 +448,26 @@ export function reconcileStage(
   const keptMarks = fallback.size && marked ? marked.filter(id => !fallback.has(id)) : marked;
   const oldReceivers = oldMemory?.receivers;
   let receivers = oldReceivers;
-  if (oldReceivers && fallback.size) {
+  // With steps every arrival is placed anew, so what it took its space from at an earlier visit no longer holds.
+  const anew = spec.awayIds ? new Set(arrivals.filter(id => fallback.has(id) || !presetReceivers[id])) : fallback;
+  if (oldReceivers && anew.size) {
     const entries = Object.entries(oldReceivers);
-    const kept = entries.filter(([id]) => !fallback.has(id));
+    const kept = entries.filter(([id]) => !anew.has(id));
     if (kept.length !== entries.length) receivers = kept.length ? Object.fromEntries(kept) : undefined;
   }
+  if (Object.entries(presetReceivers).some(([id, ids]) => ids.join('\n') !== receivers?.[id]?.join('\n'))) receivers = { ...receivers, ...presetReceivers };
   const memory = canonicalPlacementMemory(departures === oldRecords && keptMarks === marked && receivers === oldReceivers
     ? oldMemory : { marked: keptMarks, departures, receivers });
 
-  const final = applyRowMinimums({ ...sized, layout }, spec);
-  if (final.layout === state.layout && final.preferredSeen === state.preferredSeen && memory === oldMemory) {
-    return state;
-  }
-  const { memory: _previous, ...base } = final;
-  return { ...base, ...(memory ? { memory } : {}) };
+  const staged = applyRowMinimums({ ...sized, layout }, spec);
+  // A panel nobody placed is opened again at every stage. When that gives the arrangement on screen, the screen stays, with its front tabs.
+  const final = spec.awayIds && staged.layout !== state.layout && alreadyShown(staged.layout, state.layout) ? { ...staged, layout: state.layout } : staged;
+  const { memory: _memory, wholeLayout: _whole, ...base } = final;
+  const shown: WorkspaceState = { ...base, ...(memory ? { memory } : {}), ...(spec.awayIds && opened.whole ? { wholeLayout: opened.whole } : {}) };
+  // A step is no edit, so the whole stays. Only an arrival whose own record or mark says where it was enters it.
+  const recorded = arrivals.some(id => restored.has(id) || marked?.includes(id));
+  const next = !spec.awayIds || !opened.whole ? shown
+    : recorded ? carryWhole(shown, shown, spec) : withWhole(shown, opened.whole);
+  return final.layout === state.layout && final.preferredSeen === state.preferredSeen && memory === oldMemory && next.wholeLayout === state.wholeLayout
+    ? state : next;
 }

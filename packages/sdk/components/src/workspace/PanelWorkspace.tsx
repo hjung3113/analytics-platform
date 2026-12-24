@@ -415,7 +415,8 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     return [[id, value] as const];
   }));
   const panelIds = panels.map(panel => panel.id);
-  const away = awayPanels?.length ? new Set(awayPanels.filter(id => !panelIds.includes(id))) : undefined;
+  // An empty list still says that this workspace has steps.
+  const away = awayPanels && new Set(awayPanels.filter(id => !panelIds.includes(id)));
   const spec: WorkspaceSpec = { panelIds, awayIds: away, primaryId, presets, initialPreset, rowMinimum, initialMode, stackPreset, below, presetIds, panelSplits: splitUnits, sharedRows, preferredHeights: declaredHeights, rowPreferred, preserveStackRowHeight };
   const titleOf = (id: string) => { const panel = panels.find(candidate => candidate.id === id); return panel ? tx(panel.title) : id; };
   /** The panel's badge with its description localised. */
@@ -551,10 +552,9 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const state = compact ? (compactState ?? derived) : stored;
   const docked = useMemo(() => dockRoot(state.layout), [state.layout]);
   const shown = panelOrder(docked);
-  const hiddenIds = spec.panelIds.filter(id => {
-    const intent = state.panels?.[id];
-    return intent !== undefined && intent.place.at !== 'free';
-  });
+  // The main result is always docked. What the user chose for it as an ordinary panel waits until it is one again.
+  const intentFor = (id: string) => id === spec.primaryId ? undefined : state.panels?.[id];
+  const hiddenIds = spec.panelIds.filter(id => (intentFor(id)?.place.at ?? 'free') !== 'free');
 
   const [maximizeChrome, setMaximizeChrome] = useState<number | null>(null);
   const maximizedId = !scopeChanged && maximized !== null && shown.includes(maximized) ? maximized : null;
@@ -726,7 +726,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       return;
     }
     const addedWithReveal = !previouslyCommittedPanels.current.includes(revealId);
-    const hidden = state.panels?.[revealId]?.place.at === 'hidden';
+    const hidden = revealId !== primaryId && state.panels?.[revealId]?.place.at === 'hidden';
     const restoring = restoreHidden === true && hidden;
     const targetGroup = locate(docked, revealId)?.group;
     if (!restoring && !targetGroup) return;
@@ -737,7 +737,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       shouldExitMaximize = restoring || explicitlyRevealing || !targetGroup?.panels.includes(maximizedId);
     }
     revealPanel(revealId, { show: restoring, exitMaximize: shouldExitMaximize, focus: revealFocus === true, seq: revealSeq });
-  }, [revealSeq, revealId, restoreHidden, exitMaximize, revealFocus, onRevealHandled, knownIds, maximizedId, state, docked, revealPanel]);
+  }, [revealSeq, revealId, restoreHidden, exitMaximize, revealFocus, onRevealHandled, knownIds, primaryId, maximizedId, state, docked, revealPanel]);
   useEffect(() => { previouslyCommittedPanels.current = seenPanels.ids; }, [seenPanels.ids]);
   const setMode = useCallback((mode: 'fit' | 'stack') => {
     if (live.current.narrow) return;
@@ -798,10 +798,10 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     };
   }, [narrow, visible, readViewport]);
 
-  const isFloating = (id: string) => state.panels?.[id]?.place.at === 'float'
+  const isFloating = (id: string) => intentFor(id)?.place.at === 'float'
     && panels.some(panel => panel.id === id && panel.float !== false);
   const rememberedEdge = (id: string) => {
-    const edge = state.panels?.[id]?.edge;
+    const edge = intentFor(id)?.edge;
     return edge === 'left' || edge === 'top' ? edge : null;
   };
   // A remembered edge that `edges` currently disables is a projection only: the saved edge stays, and the panel joins the hidden list (#3594).

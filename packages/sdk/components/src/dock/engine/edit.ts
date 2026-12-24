@@ -36,6 +36,13 @@ export type Target =
   | { root: Edge }
   | { below: number; px?: number };
 
+/**
+ * A part of a layout: a whole row (in Fit the whole), or the `tracks` from one index up to another, but not all, of the split at `path` in it.
+ * The commands have no such target. It places a panel nobody placed (`withPlacesOf`).
+ */
+export type Part = { row: number; path: readonly []; tracks?: undefined } | { row: number; path: readonly number[]; tracks: readonly [number, number] };
+type PartTarget = { part: Part; position: Edge };
+
 export type Share =
   | { ofTarget: number }
   | { ofBranch: number }
@@ -271,7 +278,7 @@ function insertAt<T>(items: T[], index: number, ...added: T[]): T[] {
 export function insert(
   layout: Layout,
   group: FreeNode,
-  target: Target | RestoreTarget,
+  target: Target | PartTarget | RestoreTarget,
   share: Share,
   at?: { tabIndex: number },
 ): EditResult {
@@ -285,11 +292,12 @@ export function insert(
     const index = 'below' in target ? target.below : target.rowAt;
     return { layout: { mode: 'stack', rows: insertAt(layout.rows, index, row) }, rebased };
   }
-  const match = 'panelId' in target ? locatePanel(layout, target.panelId) : undefined;
-  if ('panelId' in target && !match) return { layout, rebased };
+  const found = 'panelId' in target ? locatePanel(layout, target.panelId) : undefined;
+  if ('panelId' in target && !found) return { layout, rebased };
+  const match = 'part' in target ? target.part : found;
   const position = 'rowAt' in target ? 'bottom' : 'root' in target ? target.root : target.position;
-  if (position === 'center' && match && group.type === 'group') {
-    const { group: old, row, path } = match;
+  if (position === 'center' && found && group.type === 'group') {
+    const { group: old, row, path } = found;
     const tabIndex = at?.tabIndex ?? old.panels.length;
     return {
       layout: updateLayout(layout, row, (root) => replaceNode(root, path, () => ({
@@ -299,7 +307,8 @@ export function insert(
     };
   }
 
-  if (layout.mode === 'stack' && (position === 'top' || position === 'bottom') && (match?.path.length ?? 0) === 0) {
+  const tracks = 'part' in target ? target.part.tracks : undefined;
+  if (layout.mode === 'stack' && (position === 'top' || position === 'bottom') && !tracks && (match?.path.length ?? 0) === 0) {
     const row = match?.row ?? (position === 'top' ? 0 : layout.rows.length - 1);
     return insert(layout, group, { below: position === 'top' ? row : row + 1 }, share);
   }
@@ -349,8 +358,31 @@ export function insert(
     return { type: 'branch', dir, sizes, children };
   }
 
+  function joined(parent: FreeBranch, index: number, child: FreeNode): FreeBranch {
+    if (child.type !== 'branch' || child.dir !== parent.dir) return parent;
+    const flattened = flattenChild(parent, index, child);
+    rebased ||= flattened.rebased;
+    return flattened.branch;
+  }
+
+  /** The tracks give the space together, and keep their ratios. */
+  function besideTracks(branch: FreeBranch, [from, to]: readonly [number, number]): FreeBranch {
+    const sizes = branch.sizes.slice(from, to);
+    const children = branch.children.slice(from, to);
+    const [first] = children;
+    if (!first) return branch;
+    const part = children.length === 1 ? first : { ...branch, sizes, children };
+    const unit = joined(wrap(part), before ? 1 : 0, part);
+    return joined({
+      ...branch,
+      sizes: [...branch.sizes.slice(0, from), sumWeights(sizes), ...branch.sizes.slice(to)],
+      children: [...branch.children.slice(0, from), unit, ...branch.children.slice(to)],
+    }, from, unit);
+  }
+
   const next = updateLayout(layout, match?.row ?? 0, (root) => {
     const path = match?.path ?? [];
+    if (tracks) return replaceNode(root, path, (node) => node.type === 'branch' ? besideTracks(node, tracks) : node);
     if (path.length === 0) {
       if (root.type === 'branch' && root.dir === dir) {
         const index = 'rowAt' in target ? target.rowAt : before ? 0 : root.children.length;

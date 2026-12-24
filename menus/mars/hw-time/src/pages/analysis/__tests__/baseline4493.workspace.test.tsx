@@ -308,10 +308,10 @@ it('T08 preserves the trend-radio round trip and surviving dock edits across a l
   fireEvent.click(within(tree()).getAllByText('PM1', { exact: true })[0]!);
   await screen.findByTestId('hw-motion-breakdown', {}, { timeout: 5000 });
   await settle();
-  // Main today: the surviving hidden edit and `tree` split are preserved (`previous` stays hidden and `tree` stays alone),
-  // while the split radio resets and `default-trend` precedes the re-added answer tabs.
+  // The surviving hidden edit and `tree` split are preserved (`previous` stays hidden and `tree` stays alone), and the panels of the
+  // linked step are back where they were. The split radio resets.
   expect([dock().getAttribute('data-workspace-mode'), stack().getAttribute('aria-checked'), search().get('drillModule'), tabs()])
-    .toEqual(['fit', 'true', 'PM1', ['tree', 'current', 'default-trend', 'motion-breakdown', 'motion-distribution', 'motion-equipment']]);
+    .toEqual(['fit', 'true', 'PM1', editedLinked]);
   expect(dockPane('previous')).toBeNull();
   expect(groupTabs('tree')).toEqual(['tree']);
   expect(treeSep().getAttribute('aria-valuenow')).toBe(editedTreeShare);

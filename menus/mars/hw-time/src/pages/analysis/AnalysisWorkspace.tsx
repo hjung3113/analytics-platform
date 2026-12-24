@@ -1194,6 +1194,8 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
     ) },
   }) : declaredWorkspace({
     ...shared, form: 'classic', primary: 'current', compact: { below: 0 },
+    // This step does not have these panels, so the arrangement made where it does waits for them.
+    away: [...shared.away, ...Object.keys(MOTION_ANSWER_PANELS), ...(step > 1 ? [] : ['previous']), ...(step < 4 ? [DEFAULT_TREND_SLOT] : [])],
     roles: freshRoles({ tree: hierarchy, previous: conditional(previous, step > 1), current, 'run-source': runSourceTable, [DEFAULT_TREND_SLOT]: trendPlace }),
     // The left hierarchy is about 220px in the approved 1440px desktop capture.
     layout: preset('step', HW_TIME_WORKSPACE_MESSAGES.defaultLayout, column(
