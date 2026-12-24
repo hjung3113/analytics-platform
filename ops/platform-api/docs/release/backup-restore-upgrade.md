@@ -144,7 +144,8 @@ and in the shell if it exports the two variables.
 
 The old volumes need the images that ran on them:
 
-- After a failed run the earlier pin file is unchanged; there is nothing to do.
+- After a failed run the earlier pin file is unchanged; there is nothing to do. Exception: if the script warns that it could not
+  read the pin file, compare it with the printed `.pre-` copy before using it and put the copy back if they differ.
 - After a successful run, stop the stack, then put the earlier pin file back with the printed `mv` before the start command.
   If there was no earlier pin file, move the new one away instead.
 - Without an earlier pin file (failed or successful run) the start uses whatever `platform-release-{backend,migrate,web}:local`

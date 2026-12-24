@@ -28,7 +28,8 @@
 # migrations is required. The checked images are pinned by id in docker-compose.restore-<project>.yml next to the compose
 # file (kept; the switch-over command uses it with -f), so the launched images are the checked ones. Until the restore is
 # verified they are in <pin file>.new-<UTC timestamp>; one mv at the end is the commit point. A pin file the installation
-# already had stays untouched on failure and is kept as <pin file>.pre-<UTC timestamp> on success.
+# already had stays untouched on failure and is kept as <pin file>.pre-<UTC timestamp> on success. Exception: if it cannot
+# be read after a failed mv, the script says so and keeps that copy to compare with.
 #
 # Verification starts the backend with NOTIFICATION_EMAIL_CHANNEL=mock and blank SMTP_* (temporary override, not the kept
 # pin file); the switch-over start uses the operator's real settings. A missing backend/migrate/web image is always refused.
@@ -186,7 +187,7 @@ fail_hint() {
       fi
     fi
     # Only files of this run: this trap never runs after a confirmed swap, so the pin file itself is still the earlier one
-    # (or none). If it could not be read after a failed mv, the copy is kept (PINS_UNREAD).
+    # (or none). Exception: if it could not be read after a failed mv it may be the new one, so the copy is kept (PINS_UNREAD).
     for f in "$PINS_NEW" "$PINS_PRE"; do
       [ -z "$f" ] || rm -f -- "$f" || bk_log "WARNING: could not remove $f"
     done
@@ -383,8 +384,10 @@ bk_log 'ok: /health/ready 200'
 bk_dc stop >/dev/null
 
 # 12. Switch the pin file, last. INT/TERM/HUP are held off until it is known whether the swap happened, so the output always
-# matches the file: a failed cp or mv ends in fail_hint with the earlier pin file in place; after a confirmed swap nothing
-# reports a failed restore: the result is printed first, then the cleanup only warns, and a signal only ends a hung child.
+# matches the file: a failed cp or mv ends in fail_hint with the earlier pin file in place, except that a pin file that
+# cannot be read after a failed mv may be the new one (fail_hint then says to compare it with the kept copy). After a
+# confirmed swap nothing reports a failed restore: the result is printed first, then the cleanup only warns, and a signal
+# only ends a hung child. Only a result that could not be written still makes the exit code 1 (see the cleanup).
 pins_text="$(cat -- "$PINS_NEW")" || bk_die "could not read the new pin file $PINS_NEW"
 trap '' INT TERM HUP
 if [ "$HAS_PINS" -eq 1 ]; then
@@ -423,7 +426,12 @@ if [ "$IS_LIVE" -eq 1 ]; then
   bk_log '  and start the old one:'
   bk_log "  $LIVE_VOLUMES $(bk_dc_hint "$back_pins") up -d --force-recreate"
 fi
-# Cleanup, after the whole result: an error here is a warning. The temporary pin file is only left if mv failed after all.
+# If stderr cannot be written, the operator did not get the result above: exit 1, but still clean up and release the lock;
+# the new pin file and the copy of the earlier one stay. This one line stands for the whole result.
+result_rc=0
+bk_log 'Cleaning up.' || result_rc=1
+# Cleanup, after the whole result: an error here is a warning and does not change the exit code. The temporary pin file is
+# only left if mv failed after all.
 for f in "$PINS_NEW" "$TMP"; do
   rm -rf -- "${f:?}" || bk_log "WARNING: could not remove $f"
 done
@@ -433,4 +441,4 @@ lock="$(bk_lock_path)"
 if [ -e "$lock" ] || [ ! -d "$(dirname "$lock")/." ]; then
   bk_log "WARNING: the maintenance lock $lock may be left. It blocks the next backup, upgrade or restore of this project: only if you checked that none is running, remove it with: rm -rf $(printf '%q' "$lock")"
 fi
-exit 0
+exit "$result_rc"
