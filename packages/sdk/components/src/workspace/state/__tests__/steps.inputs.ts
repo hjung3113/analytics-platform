@@ -265,28 +265,31 @@ export const without = (layout: Layout, ids: ReadonlySet<string>) => removePanel
 /** Every way a person gives a panel a place: by the menu, or by dragging a tab or, with «group», a whole tab group. */
 export const placementKinds = ['menu side', 'menu tab', 'menu last row', 'menu edge', 'drop side', 'drop tab', 'drop tab position', 'drop edge', 'drop last row', 'drop group'] as const;
 const groupOf = (layout: Layout, id: string) => locatePanel(layout, id)?.group.panels ?? [];
-type Placing = { panels: string[]; target: Target; tabIndex?: number };
+/** `whole` is a drag of the group itself, by its handle, also when it shows one tab. */
+type Placing = { panels: string[]; whole: boolean; target: Target; tabIndex?: number };
 const lastRow = { rowAt: 99 };
 function randomPlacing(kind: typeof placementKinds[number], layout: Layout, random: Random): Placing | undefined {
   const open = panelsOf(layout);
   const pick = <T>(items: readonly T[]) => items[random(items.length)];
   const panel = itemAt(open, random(open.length));
-  const panels = kind === 'drop group' ? groupOf(layout, panel) : [panel];
+  const whole = kind === 'drop group';
+  const panels = whole ? groupOf(layout, panel) : [panel];
+  const how = whole ? itemAt(['side', 'tab', 'tab position', 'edge'], random(4)) : kind;
   const side = itemAt(['left', 'right', 'top', 'bottom'] as const, random(4));
   const beside = pick(open.filter(id => !panels.includes(id)));
-  if (kind.endsWith('last row')) return kind === 'menu last row' || layout.mode === 'stack' ? { panels, target: lastRow } : undefined;
-  if (kind.endsWith('edge')) return { panels, target: { root: side } };
+  if (how.endsWith('last row')) return kind === 'menu last row' || layout.mode === 'stack' ? { panels, whole, target: lastRow } : undefined;
+  if (how.endsWith('edge')) return { panels, whole, target: { root: side } };
   if (beside === undefined) return undefined;
-  if (kind.endsWith('tab')) return { panels, target: { panelId: beside, position: 'center' } };
-  if (kind !== 'drop tab position') return { panels, target: { panelId: beside, position: side } };
-  return { panels, target: { panelId: beside, position: 'center' }, tabIndex: random(groupOf(layout, beside).filter(id => !panels.includes(id)).length + 1) };
+  if (how.endsWith('tab')) return { panels, whole, target: { panelId: beside, position: 'center' } };
+  if (!how.endsWith('tab position')) return { panels, whole, target: { panelId: beside, position: side } };
+  return { panels, whole, target: { panelId: beside, position: 'center' }, tabIndex: random(groupOf(layout, beside).filter(id => !panels.includes(id)).length + 1) };
 }
 /** The command as a person gives it. «아래 새 줄로 옮기기» and the bottom band count the rows on screen. */
-function placingCommand(kind: string, { panels, target, tabIndex }: Placing, rows: number): Command {
+function placingCommand(kind: string, { panels, whole, target, tabIndex }: Placing, rows: number): Command {
   const named = target === lastRow ? kind.startsWith('drop') ? { below: rows } : { rowAt: rows } : target;
   if (kind === 'menu last row') return { type: 'moveBelow', panelId: itemAt(panels, 0) };
   return kind.startsWith('menu') ? { type: 'move', panelId: itemAt(panels, 0), target: named }
-    : { type: 'engineEdit', edit: { kind: 'drop', panels, whole: panels.length > 1, target: named, ...(tabIndex === undefined ? {} : { tabIndex }) } };
+    : { type: 'engineEdit', edit: { kind: 'drop', panels, whole, target: named, ...(tabIndex === undefined ? {} : { tabIndex }) } };
 }
 
 /** `layout` after the command alone: a workspace without steps, which has no other arrangement to carry anything into. */
@@ -302,6 +305,7 @@ function byDock(layout: Layout, command: Command, primaryId: string): Layout {
  * - an outer edge: the same edge. In Stack a side edge is that of the first row on screen, so of the row that holds it.
  * - in Stack, above or below a panel that is a row by itself: a row of its own, above or below the row that holds the panel. Between two rows of
  *   one column it is that place in the column.
+ * A group dragged by its handle is the group as it is in `whole`: `placing` then names all of its tabs, in their order there.
  */
 function samePlace(screen: Layout, whole: Layout, kind: string, placing: Placing, primaryId: string): Layout {
   const { panels, target, tabIndex } = placing;
@@ -317,7 +321,7 @@ function samePlace(screen: Layout, whole: Layout, kind: string, placing: Placing
   const holding = (id: string) => rest.rows.findIndex(({ node }) => panelOrder(node).includes(id));
   if ('root' in target && (target.root === 'left' || target.root === 'right')) {
     const at = holding(itemAt(panelsOf(seen), 0));
-    const alone = run({ mode: 'stack', rows: [itemAt(rest.rows, at), { node: { ...group(...panels) } }] });
+    const alone = run({ mode: 'stack', rows: [itemAt(rest.rows, at), { node: { ...group(...panels), active: panels.find(id => id === frontOf(whole, id)) ?? itemAt(panels, 0) } }] });
     return { mode: 'stack', rows: [...rest.rows.slice(0, at), ...(alone.mode === 'stack' ? alone.rows : []), ...rest.rows.slice(at + 1)] };
   }
   if ('panelId' in target && (target.position === 'top' || target.position === 'bottom')) {
@@ -331,7 +335,7 @@ function samePlace(screen: Layout, whole: Layout, kind: string, placing: Placing
 }
 
 /** A command that places panels while others are absent. `all` is the arrangement it ran on, `opened` and `expected` that of the full step after it. */
-export type Placement = { name: string; kind: typeof placementKinds[number]; visitors: string[]; before: WorkspaceState; after: WorkspaceState; still: boolean; all: Layout; opened: Layout; expected: Layout };
+export type Placement = { name: string; kind: typeof placementKinds[number]; visitors: string[]; before: WorkspaceState; after: WorkspaceState; still: boolean; whole: boolean; absent: number; all: Layout; opened: Layout; expected: Layout };
 export function placementsOf({ name, before, here: { ctx } }: Turn): Placement[] {
   const old = wholeOf(before);
   const visitors = panelsOf(before.layout).filter(id => !panelsOf(old).includes(id));
@@ -348,8 +352,42 @@ export function placementsOf({ name, before, here: { ctx } }: Turn): Placement[]
     if (after === before) return [];
     const still = alike(before.layout, byDock(before.layout, command, ctx.spec.primaryId), { sizes: false, lead: () => true });
     const { panels: _putAway, ...open } = after;
+    const panels = placing.whole ? groupOf(all, itemAt(placing.panels, 0)) : placing.panels;
     const ids = panelsOf(all);
     const opened = stage(open, { viewport: null, spec: { ...ctx.spec, panelIds: ids, awayIds: new Set() } }).layout;
-    return [{ name: `${name.split(' {')[0]} ${JSON.stringify(command)}`, kind, visitors, before, after, still, all, opened, expected: still ? all : samePlace(before.layout, all, kind, placing, ctx.spec.primaryId) }];
+    return [{ name: `${name.split(' {')[0]} ${JSON.stringify(command)}`, kind, visitors, before, after, still, whole: placing.whole, absent: panels.length - placing.panels.length,
+      all, opened, expected: still ? all : samePlace(before.layout, all, kind, { ...placing, panels }, ctx.spec.primaryId) }];
   });
+}
+
+/** The smallest part of `layout` that holds all of `ids`. */
+function smallest(layout: Layout, ids: readonly string[]): FreeNode | undefined {
+  const holds = (node: FreeNode) => ids.every(id => panelOrder(node).includes(id));
+  let part = nodesOf(layout).find(holds);
+  while (part?.type === 'branch') {
+    const inner: FreeNode | undefined = part.children.find(holds);
+    if (!inner) break;
+    part = inner;
+  }
+  return part;
+}
+/**
+ * The visitor that `all` holds inside a split of `whole`, though the screen does not show it among the panels of that split. Such a split shows less
+ * on `screen` than it has, so a visitor beside what is left of it may seem to be in it. After its last track, or before its first, it is not in it.
+ * A split that another visitor joined there shows others too, so the next one may stand between its tracks. The splits in it are still looked at.
+ */
+export function opensSplit(whole: Layout, screen: Layout, all: Layout, visitors: readonly string[]): string | undefined {
+  const splits = (node: FreeNode): FreeNode[] => node.type === 'group' ? [] : [node, ...node.children.flatMap(splits)];
+  const open = panelsOf(screen);
+  return nodesOf(whole).flatMap(splits).flatMap(split => {
+    const own = panelOrder(split);
+    const left = own.filter(id => open.includes(id));
+    if (!left.length || left.length === own.length) return [];
+    const [seen, now] = [smallest(screen, left), smallest(all, own)];
+    const tracks = now?.type === 'branch' ? now.children.map(panelOrder) : [];
+    const held = tracks.map(ids => ids.some(id => own.includes(id)));
+    if (held[0] === false || held.at(-1) === false) return [];
+    const inside = tracks.flat();
+    return visitors.filter(id => inside.includes(id) && seen && !panelOrder(seen).includes(id));
+  })[0];
 }

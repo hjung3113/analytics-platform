@@ -1,10 +1,11 @@
+import { itemAt } from '../../itemAt';
 import { activate, flattenOf, insert, removePanels, resizeBranchBoundary, resizeLayout, type Share } from '../../dock/engine/edit';
 import { FULL, allot, sumWeights } from '../../dock/engine/shares';
 import { isColumn, locate, locatePanel, nodeAt, panelOrder, readingOrder, type Layout } from '../../dock/engine/tree';
 import { discardHiddenLayout, keepUnchangedHiddenLayout, sameHiddenLayout, stillHidden } from './hiddenLayout';
 import { intentOf, layoutPanelOrder } from './layoutPanels';
 import { withoutNames } from './lending';
-import { recordPlacement, recordUserEdit, stillEntered, withoutDeleted } from './otherMode';
+import { mark, recordUserEdit, stillEntered, withoutDeleted } from './otherMode';
 import { presetNeighbour, presetOf, presetRoot, singleGroup } from './preset';
 import { normalizeWorkspace } from './read';
 import { allocateStackRows, applyRowMinimums, carryAutomaticRows, carryRows, clampRow, enteringStackWeights, fitFromStack, fitRows, layoutRows, layoutWithRowPx, rowMemberIds, sharedDeclaration, sizeSharedSplit, withDeclaredPreferencesSeen, type RowMove } from './rows';
@@ -123,20 +124,6 @@ function show(state: WorkspaceState, id: string, ctx: Ctx, { pin }: { pin: boole
   return { ...next, layout: pin ? pinLayout(state, id, ctx) : matchedShow(state, id, ctx) };
 }
 
-function mark(state: WorkspaceState, ids: string[], recipient: string[]): WorkspaceState {
-  const { receivers, ...memory } = state.memory ?? {};
-  const next = new Map(Object.entries(receivers ?? {}));
-  for (const id of ids) {
-    if (recipient.length) next.set(id, recipient);
-    else next.delete(id);
-  }
-  const otherMode = state.otherMode && recordPlacement(state.otherMode, ids);
-  return { ...state, ...(otherMode ? { otherMode } : {}), memory: {
-    ...memory, marked: [...new Set([...(memory.marked ?? []), ...ids])],
-    ...(next.size ? { receivers: Object.fromEntries(next) } : {}),
-  } };
-}
-
 function activatePanel(state: WorkspaceState, panelId: string): WorkspaceState {
   const layout = activate(state.layout, panelId);
   return layout === state.layout ? state : { ...state, layout };
@@ -173,13 +160,12 @@ function move(state: WorkspaceState, { ids, target, tabIndex, native }: Placemen
       next = setIntent(next, id, edge ? { place: { at: 'free' }, edge } : undefined);
     }
   }
-  const recipient = 'panelId' in target ? [target.panelId] : [];
   if (!ctx.spec.awayIds && next.memory?.departures?.length) {
     const original = next.memory.departures;
     const departures = original.filter(record => matchesPlacement(next.layout, record));
     if (departures.length !== original.length) next = { ...next, memory: { ...next.memory, departures } };
   }
-  return mark(next, ids, recipient);
+  return mark(next, ids, target);
 }
 
 function arrangePreset(state: WorkspaceState, id: string, mode: Layout['mode'], ctx: Ctx): WorkspaceState {
@@ -467,17 +453,22 @@ function applyStepCommand(state: WorkspaceState, command: Command, ctx: Ctx, onR
   if (next === seen) return state;
   // These say themselves what the whole is; every other command is an edit of the screen.
   const replaced = command.type === 'mode' || command.type === 'preset' || command.type === 'reset' || command.type === 'delete';
-  const placement = placementOf(command, seen.layout);
+  const placement = placementOf(command, seen);
   return withOwnFronts(carryWhole(replaced ? next : seen, next, ctx.spec, placement, placed => normalizeWorkspace(placed, ctx)), ctx.spec);
 }
 
-/** The place a command gives, as it is named on the screen `layout`. */
-function placementOf(command: Command, layout: Layout): Placement | undefined {
+/**
+ * The place a command gives, as it is named on the screen of `state`, and the panels that get it. A group dragged by its handle is the group as it is in
+ * the whole, with its absent tabs, their order and its front tab, also when it shows one tab. A floating frame stands in no group and is its panel alone.
+ */
+function placementOf(command: Command, state: WorkspaceState): Placement | undefined {
   if (command.type === 'move' || command.type === 'split') return { ids: [command.panelId], target: command.target };
-  if (command.type === 'moveBelow') return { ids: [command.panelId], target: { rowAt: layoutRows(layout).length } };
+  if (command.type === 'moveBelow') return { ids: [command.panelId], target: { rowAt: layoutRows(state.layout).length } };
   if (command.type !== 'engineEdit' || command.edit.kind !== 'drop') return undefined;
-  const { panels: ids, target, tabIndex } = command.edit;
-  return { ids, target, tabIndex, native: true };
+  const { panels, whole, target, tabIndex } = command.edit;
+  const first = itemAt(panels, 0);
+  const own = whole && locatePanel(state.layout, first) ? locatePanel(wholeOf(state), first)?.group : undefined;
+  return { ids: own?.panels ?? panels, front: own?.active, target, tabIndex, native: true };
 }
 
 export function applyCommand(state: WorkspaceState, command: Command, ctx: Ctx, onRowMove?: (move: RowMove) => void): WorkspaceState {

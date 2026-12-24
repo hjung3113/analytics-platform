@@ -3,6 +3,8 @@
 // - A panel that leaves the screen changes nothing here, so it comes back as it was left.
 // - A command that gives a panel a place runs here with the same target (`placeInWhole`), and the screen is this layout without the absent panels, at
 //   the sizes the dock gave it on screen. A command that moves nothing on screen moves nothing here.
+// - A command that moves a whole group moves the group as it is here: with its absent tabs, their order and its front tab. A command that names one
+//   panel moves that panel. A tab placed after the last visible one goes right after it. A new outer track shares equally after a native drop.
 // - Every other edit keeps the places. Its sizes, tab order and front tabs are carried in (`carryWhole`). What the screen did by itself (space lent, a
 //   tab in front of an absent one) is no edit.
 // - The screen is `whole` without the absent panels, except that the main result of a step may come to the front of its group there.
@@ -19,6 +21,7 @@ import { CAP, FULL, allot, sumWeights } from '../../dock/engine/shares';
 import { locate, locatePanel, nodeAt, panelOrder, readingOrder, type FreeBranch, type FreeGroup, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
 import { intentOf, layoutPanelOrder } from './layoutPanels';
 import { lendsTo, lent, namesOf, takersOf, withNames, withoutNames, type Absence } from './lending';
+import { mark } from './otherMode';
 import { sameStructure } from './placement';
 import { NEW_ROW_HEIGHT, fitFromStack, keepRowPx, layoutRows } from './rows';
 import type { WorkspaceSpec, WorkspaceState } from './types';
@@ -110,10 +113,12 @@ export function withOwnFronts(state: WorkspaceState, spec: WorkspaceSpec): Works
 
 /**
  * `next` with the front tabs of `whole`, except where the command from `before` to `after` put another tab in front. It did not when the tab that was
- * in front only left the group: the one that stands in for it is no choice.
+ * in front only left the group: the one that stands in for it is no choice. A group that was moved arrives with its own front tab, whatever stood
+ * in front of it on screen.
  */
-function carryFronts(next: Layout, whole: Layout, before: Layout, after: Layout, moved: readonly string[]): Layout {
+function carryFronts(next: Layout, whole: Layout, before: Layout, after: Layout, { ids: moved, front: arrived }: Pick<Placement, 'ids' | 'front'>): Layout {
   return withFronts(next, group => {
+    if (arrived !== undefined && group.panels.includes(arrived)) return arrived;
     const own = frontIn(whole, group, moved);
     const shown = group.panels.find(id => locatePanel(after, id));
     const front = shown && frontOf(after, shown);
@@ -253,8 +258,11 @@ function withFirstHeights(whole: Layout, view: Layout, absent: Absence): Layout 
   return rows.every((row, index) => row === whole.rows[index]) ? whole : { mode: 'stack', rows };
 }
 
-/** A command that gives `ids` a place, as the person named it on screen. `native` is a drop, after which the dock shares the split out equally. */
-export type Placement = { ids: string[]; target: Target; tabIndex?: number; native?: boolean };
+/**
+ * A command that gives `ids` a place, as the person named it on screen. `front` is the tab in front of them when they are a group of the whole that moves
+ * as one. `native` is a drop, after which the dock shares the split out equally.
+ */
+export type Placement = { ids: string[]; front?: string; target: Target; tabIndex?: number; native?: boolean };
 type Place = { target: Target; at?: { tabIndex: number } };
 
 /** `group` at the place, by the dock's own command. `before` is `rest` with the panels of the group where they were. */
@@ -408,7 +416,9 @@ export function carryWhole(before: WorkspaceState, after: WorkspaceState, spec: 
   const given = sameSplits(before.layout, after.layout, { ignoreTabOrder: false }) ? undefined : placement;
   const shown = new Set(layoutPanelOrder(after.layout));
   const placed = given && placeInWhole(whole, before.layout, given);
-  let state = given && placed ? withNames(withoutNames(after, whole, given.ids), spec, placed.layout, { ...given, target: placed.beside }) : after;
+  // The command marked the panels on screen. The absent tabs of a group moved too, so all are marked here.
+  let state = given && placed ? withNames(withoutNames(mark(after, given.ids, given.target), whole, given.ids), spec, placed.layout,
+    { ...given, target: placed.beside }) : after;
   let next: Layout;
   // Without absent panels the screen is the whole.
   if (placed && layoutPanelOrder(whole).some(id => !shown.has(id))) {
@@ -422,7 +432,7 @@ export function carryWhole(before: WorkspaceState, after: WorkspaceState, spec: 
       if (state.layout !== layout) next = fitLayout(next, state.layout, layout, gone, spec);
     }
   } else next = carryView(whole, after.layout, state, spec, before.layout);
-  const fronted = carryFronts(next, whole, before.layout, state.layout, given?.ids ?? []);
+  const fronted = carryFronts(next, whole, before.layout, state.layout, given ?? { ids: [] });
   return withWhole(withHeights(state, fronted, spec), fronted);
 }
 

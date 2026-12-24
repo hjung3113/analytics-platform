@@ -1,10 +1,11 @@
 // #4493: a workspace whose steps have other panels keeps one arrangement. These are the rules a person relies on, over generated steps and edits.
 import { describe, expect, it } from 'vitest';
+import type { Target } from '../../../dock/engine/edit';
 import { FULL } from '../../../dock/engine/shares';
 import { locatePanel, panelOrder, type FreeNode, type Layout } from '../../../dock/engine/tree';
 import { applyCommand } from '../commands';
 import type { Command, Ctx, WorkspaceState } from '../types';
-import { alike, box, column, difference, draw, frontOf, group, layoutOf, leads, neighbours, nodesOf, panelsOf, placementKinds, placementsOf, play, randomFrom, randomTree, reload, row,rowsOf, shuffled, stage, tabPairs, unlike, visit, wholeOf, without, type Lead, type Turn } from './steps.inputs';
+import { alike, box, column, difference, draw, frontOf, group, layoutOf, leads, neighbours, nodesOf, opensSplit, panelsOf, placementKinds, placementsOf, play, randomFrom, randomTree, reload, row,rowsOf, shuffled, stage, tabPairs, unlike, visit, wholeOf, without, type Lead, type Turn } from './steps.inputs';
 
 // 504: the first height of a new row, where the whole gives the screen more rows than the dock did. 1717: a row nobody placed keeps no height from another step. 3174: a raised height is not stored. 3645: a track grows from next to nothing.
 // 4112: a first height is kept. 4171: a height only the whole has. 5464: weights so coarse that half of one is rounded. 7865: tabs of a mode left long ago. 7898: a main result beside another
@@ -99,9 +100,30 @@ describe('a command that gives a panel a place, at a step that lacks others', ()
     expect(own.filter(({ visitors }) => visitors.length).length).toBeGreaterThan(10);
   });
 
+  it('a group dragged by its handle arrives with its absent tabs and with the tab that is in front of it in the whole', () => {
+    const own = placements.filter(({ whole }) => whole);
+    const faults = own.flatMap(({ name, before, after, expected }) => alike(wholeOf(after), expected, { sizes: false }) ? []
+      : [`${name}: ${show(before)} => ${show(after)}, not ${draw(expected, { fronts: true })}`]);
+    expect(faults.slice(0, 5), `${faults.length} of ${own.length}: ${faults.slice(0, 3).join('\n')}`).toEqual([]);
+    const moved = own.filter(({ still, absent }) => !still && absent > 0);
+    expect(moved.length).toBeGreaterThan(50);
+    expect(moved.filter(({ name }) => /"panels":\["\w+"\]/u.test(name)).length).toBeGreaterThan(20);
+  });
+
   it('takes in the panels nobody placed where they stand, and moves no other', () => {
     none(placements.flatMap(({ name, before, all, visitors }) => visitors.length && (unlike(all, before.layout) === 'groups' || !sameStructure(without(all, new Set(visitors)), wholeOf(before)))
       ? [`${name}: ${show(before)} is ${draw(all)}`] : []));
+  });
+
+  it('takes them in beside a split a person made, and not inside it', () => {
+    const [p, a, hidden, visitor] = ['p', 'a', 'hidden', 'visitor'].map(id => group(id)) as [FreeNode, FreeNode, FreeNode, FreeNode];
+    const [whole, seen, right, wrong] = [row([1, 1], p, column([1, 1], a, hidden)), row([1, 1, 1], p, a, visitor), row([1, 1, 1], p, column([1, 1], a, hidden), visitor),
+      row([1, 1], p, column([1, 1], row([1, 1], a, visitor), hidden))].map(root => layoutOf('fit', root)) as [Layout, Layout, Layout, Layout];
+    expect([right, wrong].map(all => opensSplit(whole, seen, all, ['visitor']))).toEqual([undefined, 'visitor']);
+    none(placements.flatMap(({ name, before, all, visitors }) => {
+      const inside = visitors.length ? opensSplit(wholeOf(before), before.layout, all, visitors) : undefined;
+      return inside ? [`${name}, ${inside}: ${show(before)} is ${draw(all)}`] : [];
+    }));
   });
 });
 
@@ -422,6 +444,63 @@ it('takes only the dropped tab out of its group, not the absent one beside it', 
   expect(tabPairs(dropped.layout)).toEqual(['a+c']);
   expect(tabPairs(wholeOf(dropped))).toEqual(['a+c']);
   expect(panelsOf(wholeOf(dropped))).toContain('b');
+});
+
+describe('a tab group dragged by its handle at a step that lacks some of its tabs', () => {
+  const [full, fewer] = [context(), context(['b'])];
+  const drop = (panels: string[], whole: boolean, target: Target): Command => ({ type: 'engineEdit', edit: { kind: 'drop', panels, whole, target } });
+  const text = (layout: Layout) => draw(layout, { sizes: false, fronts: true });
+  const start = (root: FreeNode, front: string, mode: Layout['mode'] = 'fit') => applyCommand(stage(state(layoutOf(mode, root)), full), { type: 'activate', panelId: front }, full);
+
+  describe.each(['fit', 'stack'] as const)('%s', mode => {
+    it.each<[string, string[], string]>([['several', ['p', 'a'], 'p'], ['one', ['a'], 'c']])('that shows %s of them moves with all, as at the full step', (_, visible, rest) => {
+      const tabs = visible.length > 1 ? ['p', 'b', 'a'] : ['b', 'a'];
+      const others = visible.length > 1 ? [group('c'), group('d')] : [group('p', 'c'), group('d')];
+      const arranged = start(row([40, 30, 30], group(...tabs), ...others), 'b', mode);
+      for (const target of [{ panelId: 'd', position: 'center' }, { panelId: 'd', position: 'right' }, { root: 'right' }] as const) {
+        const moved = applyCommand(visit(arranged, fewer), drop(visible, true, target), fewer);
+        const expected = applyCommand(arranged, drop(tabs, true, target), full);
+        expect(frontOf(expected.layout, 'b')).toBe('b');
+        for (const back of [stage(moved, full), visit(reload(moved, fewer), full)]) expect(text(back.layout)).toBe(text(expected.layout));
+        // One tab dragged by itself leaves the others where they are.
+        const alone = applyCommand(visit(arranged, fewer), drop(['a'], false, target), fewer);
+        expect(text(visit(alone, full).layout)).toBe(text(applyCommand(arranged, drop(['a'], false, target), full).layout));
+        expect(tabPairs(visit(alone, full).layout)).not.toContain('a+b');
+      }
+      expect(panelsOf(arranged.layout)).toContain(rest);
+    });
+  });
+
+  it('keeps its own front tab also when the main result of the step stands in front of it', () => {
+    // Nobody placed `d`, the main result of this step, which is declared in the group of `c` and comes to the front there by itself.
+    const arranged = start(row([50, 50], group('p', 'a'), group('c', 'b')), 'c');
+    const leading = context(['b'], 'd');
+    leading.spec.presets = [{ id: 'base', layout: row([50, 50], group('p', 'a'), group('c', 'd')) }];
+    const visited = visit(arranged, leading);
+    expect(text(visited.layout)).toBe('row[(p* a) | (c d*)]');
+    const moved = applyCommand(visited, drop(['c', 'd'], true, { panelId: 'a', position: 'left' }), leading);
+    expect(text(moved.layout)).toBe('row[(c d*) | (p* a)]');
+    expect(frontOf(wholeOf(moved), 'c')).toBe('c');
+  });
+
+  it('lends the space of all its tabs where it stands now', () => {
+    // `b` took its space from `p` and has a tab mate now; the group then goes beside `d`, and `a` leaves it.
+    const taken = applyCommand(start(row([50, 25, 25], group('p', 'a', 'b'), group('c'), group('d')), 'p'), { type: 'move', panelId: 'b', target: { panelId: 'p', position: 'right' } }, full);
+    const arranged = applyCommand(taken, { type: 'move', panelId: 'a', target: { panelId: 'b', position: 'center' } }, full);
+    const run = (ctx: Ctx, tabs: string[]) => [drop(tabs, true, { panelId: 'd', position: 'right' }), drop(['a'], false, { panelId: 'c', position: 'center' })]
+      .reduce((current, command) => applyCommand(current, command, ctx), visit(arranged, ctx));
+    const [here, there] = [run(fewer, ['a']), run(full, ['b', 'a'])];
+    expect(here.memory?.receivers?.b).toEqual(there.memory?.receivers?.b);
+    expect(here.memory?.receivers?.b).toEqual(['d']);
+  });
+
+  it('is the panel alone when it is a floating frame, which stands in no group', () => {
+    const floated = applyCommand(start(row([50, 50], group('p', 'a', 'b'), group('c', 'd')), 'p'), { type: 'float', panelId: 'a', box }, full);
+    for (const ctx of [full, fewer]) {
+      const moved = applyCommand(visit(floated, ctx), drop(['a'], true, { panelId: 'c', position: 'center' }), ctx);
+      expect(text(visit(moved, full).layout)).toBe('row[(p* b) | (c d a*)]');
+    }
+  });
 });
 
 describe.each([['the same main result', false], ['another main result, hidden or floated here', true]] as const)('with %s', (_, other) => {

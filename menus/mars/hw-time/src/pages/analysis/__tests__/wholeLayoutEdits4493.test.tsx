@@ -249,3 +249,81 @@ it('gives the space of the distribution that step 3 lacks to both panels it was 
   await open(step4);
   expect(layout()).toEqual(placed);
 }, 60_000);
+
+/** Drag a tab, or with `whole` its group by the handle, into the group of `target`. jsdom has no geometry, so the target gets one. */
+async function dropInto(id: string, target: string, { whole }: { whole: boolean }) {
+  const frameOf = (panel: string) => tab(panel)!.closest<HTMLElement>('[data-dock-group]')!;
+  const source = whole ? frameOf(id).querySelector<HTMLElement>('.dv-void-container')! : tab(id)!;
+  const content = frameOf(target).querySelector<HTMLElement>(':scope > .dv-content-container')!;
+  const box = vi.spyOn(content, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, 300));
+  fireEvent.dragStart(source);
+  fireEvent(content, new MouseEvent('drop', { bubbles: true, cancelable: true, clientX: 300, clientY: 150 }));
+  fireEvent.dragEnd(source);
+  box.mockRestore();
+  await settle();
+}
+/** Step 4 from step 3, so that Back and Forward go between them: a drill in the hierarchy would bring its tab to the front. */
+async function arrangeAtStep4(name: string, arrange: () => Promise<void>) {
+  fireEvent(window, new Event('pagehide'));
+  cleanup();
+  storage.clear();
+  await open(step3);
+  await toStep4();
+  await arrange();
+  await mode(name);
+}
+async function goToStep(step: 3 | 4) {
+  act(() => { if (step === 3) window.history.back(); else window.history.forward(); });
+  await waitFor(() => { expect(tab('motion-breakdown') === null).toBe(step === 3); });
+  await settle();
+}
+/** «계층», «현재 단계» and «구간 분포» in one group with the last in front, and «앞 단계» at its right. */
+async function threeInOneGroup() {
+  fireEvent.keyDown(tab('tree')!, { key: 'Enter' });
+  await settle();
+  await command('current', '계층 묶음으로 옮기기');
+  await command('previous', '오른쪽으로 나누기');
+  await command('motion-distribution', '현재 단계 묶음으로 옮기기');
+}
+/** «계층» and «현재 단계» in one group, and at its right «앞 단계» and «구간 분포» with the last in front. */
+async function twoGroupsOfTwo() {
+  fireEvent.keyDown(tab('tree')!, { key: 'Enter' });
+  await settle();
+  await command('current', '계층 묶음으로 옮기기');
+  await command('previous', '오른쪽으로 나누기');
+  await command('motion-distribution', '앞 단계 묶음으로 옮기기');
+}
+describe.each(['화면 맞춤', '아래로 쌓기'])('%s: a group dragged by its handle at step 3 stands at step 4 as when it is dragged there', name => {
+  it.each<[string, string, () => Promise<void>, [string, string], string[], string]>([
+    ['live, with two of its three tabs on screen', 'live', threeInOneGroup, ['current', 'previous'], ['tree+current*', 'previous*'], 'previous+tree+current+motion-distribution*'],
+    ['reloaded, with two of its three tabs on screen', 'reloaded', threeInOneGroup, ['current', 'previous'], ['tree+current*', 'previous*'], 'previous+tree+current+motion-distribution*'],
+    ['live, with one of its two tabs on screen', 'live', twoGroupsOfTwo, ['previous', 'tree'], ['tree+current*', 'previous*'], 'tree+current+previous+motion-distribution*'],
+    ['reloaded, with one of its two tabs on screen', 'reloaded', twoGroupsOfTwo, ['previous', 'tree'], ['tree+current*', 'previous*'], 'tree+current+previous+motion-distribution*'],
+  ])('%s', async (_, how, arrange, [id, target], there, group) => {
+    await arrangeAtStep4(name, arrange);
+    await dropInto(id, target, { whole: true });
+    const expected = groups({ fronts: true });
+    expect(expected).toContain(group);
+
+    await arrangeAtStep4(name, arrange);
+    await goToStep(3);
+    if (how === 'reloaded') await open(step3);
+    expect(groups({ fronts: true })).toEqual(there);
+    await dropInto(id, target, { whole: true });
+    expect(groups()).toHaveLength(1);
+    if (how === 'reloaded') {
+      await open(step3);
+      await open(step4);
+    } else await goToStep(4);
+    expect(groups({ fronts: true })).toEqual(expected);
+  }, 90_000);
+});
+
+// In «화면 맞춤» a tab is moved by the pointer, which jsdom cannot measure; the rule is the same there (`stepVisits.node.test.ts`).
+it('a tab dragged by itself at step 3 leaves the absent tab of its group where it is', async () => {
+  await arrangeAtStep4('아래로 쌓기', twoGroupsOfTwo);
+  await goToStep(3);
+  await dropInto('previous', 'tree', { whole: false });
+  await goToStep(4);
+  expect(groups().slice(0, 2)).toEqual(['tree+current+previous', 'motion-distribution']);
+}, 60_000);

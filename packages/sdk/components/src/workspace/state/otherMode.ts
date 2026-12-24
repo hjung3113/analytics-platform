@@ -2,7 +2,7 @@
 // `layout` is the mode the user left. `entered` is the mode they switched to as it was written; only its structure is read, to tell
 // whether the user has since rearranged it. A user's edit is recorded into `layout` at the command (`recordUserEdit`), so an automatic
 // change (a hide crediting a neighbour, row minimums, an arrival) can never overwrite a kept size.
-import { removePanels } from '../../dock/engine/edit';
+import { removePanels, type Target } from '../../dock/engine/edit';
 import { allot, rebase, sumWeights } from '../../dock/engine/shares';
 import { panelOrder, type FreeBranch, type FreeGroup, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
 import { layoutPanelOrder } from './layoutPanels';
@@ -41,6 +41,22 @@ export function recordPlacement(kept: OtherMode, ids: readonly string[]): OtherM
   const then = new Set(layoutPanelOrder(kept.entered));
   const placed = [...new Set([...kept.placed ?? [], ...ids.filter(id => !then.has(id))])];
   return placed.length === (kept.placed?.length ?? 0) ? kept : { ...kept, placed };
+}
+
+/** Note that a command gave `ids` the place `target`: beside or with a panel they took their space from it. */
+export function mark(state: WorkspaceState, ids: readonly string[], target: Target): WorkspaceState {
+  const { receivers, ...memory } = state.memory ?? {};
+  const recipient = 'panelId' in target ? [target.panelId] : [];
+  const next = new Map(Object.entries(receivers ?? {}));
+  for (const id of ids) {
+    if (recipient.length) next.set(id, recipient);
+    else next.delete(id);
+  }
+  const otherMode = state.otherMode && recordPlacement(state.otherMode, ids);
+  return { ...state, ...(otherMode ? { otherMode } : {}), memory: {
+    ...memory, marked: [...new Set([...(memory.marked ?? []), ...ids])],
+    ...(next.size ? { receivers: Object.fromEntries(next) } : {}),
+  } };
 }
 
 /** Drop a permanently deleted panel from the record; a layout left empty drops it whole. */
