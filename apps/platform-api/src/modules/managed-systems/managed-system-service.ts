@@ -25,7 +25,6 @@ import {
   type SpaceLinksResponse,
 } from '@ap/feature-shared/core';
 import { and, asc, count, eq, isNull, sql } from 'drizzle-orm';
-import type { DatabaseError } from 'pg';
 
 import type { Db } from '../../db/client.js';
 import { actors, managedSystems } from '../../db/schema/core.js';
@@ -49,6 +48,7 @@ import {
   validateResponsibilityDefault,
 } from './responsibility-target.js';
 import { isoInstantSql } from '../../lib/pg-timestamp.js';
+import { isUniqueViolation } from '../../lib/pg-unique-violation.js';
 
 // FO ADR-0017 slug shape: lower-kebab, must start with a letter.
 export const MS_SLUG_REGEX = /^[a-z][a-z0-9-]*$/;
@@ -247,8 +247,7 @@ export function createManagedSystemService(deps: ManagedSystemServiceDeps) {
           }
           inserted = row;
         } catch (err) {
-          const pgErr = err as DatabaseError;
-          if (pgErr?.code === '23505') {
+          if (isUniqueViolation(err)) {
             throw new HttpError('conflict.duplicate_slug', 'slug already in use', {
               fields: [{ path: ['slug'], code: 'duplicate_slug' }],
             });

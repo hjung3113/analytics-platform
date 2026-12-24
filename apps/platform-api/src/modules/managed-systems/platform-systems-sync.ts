@@ -15,7 +15,6 @@
 import { readFile } from 'node:fs/promises';
 
 import { and, eq, isNull, notInArray, sql } from 'drizzle-orm';
-import type { DatabaseError } from 'pg';
 
 import { type PlatformSystem, platformSystemsFileSchema } from '@ap/feature-shared/core';
 
@@ -24,6 +23,7 @@ import { actors, managedSystems, workspaces } from '../../db/schema/core.js';
 import { spaceLinks } from '../../db/schema/space-links.js';
 import type { Tx } from '../../db/tx.js';
 import type { JobLog } from '../../lib/job-log.js';
+import { isUniqueViolation } from '../../lib/pg-unique-violation.js';
 import type { AuditService } from '../core/audit/audit-service.js';
 import { MS_SLUG_REGEX } from './managed-system-service.js';
 import {
@@ -174,7 +174,7 @@ export function createPlatformSystemsSync(deps: PlatformSystemsSyncDeps) {
         return row;
       });
     } catch (err) {
-      if ((err as DatabaseError)?.code === '23505') return null;
+      if (isUniqueViolation(err)) return null;
       throw err;
     }
   }

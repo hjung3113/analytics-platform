@@ -22,6 +22,7 @@ import { visibleItemSql } from '../../repositories/access-visibility.js';
 import { rowsOf } from '../../repositories/search-sql.js';
 import { type SearchInput, runSearch, runSuggest } from '../../repositories/search-read.js';
 import { explainSearch } from './explain.js';
+import { driverError } from '../../../../lib/pg-unique-violation.js';
 import { classifyFailure, type FailureClass, summarizeFailures } from './failure-class.js';
 import { guardDatabase } from './guard.js';
 import { indexWorkspace, removeWorkspace } from './load-corpus.js';
@@ -225,7 +226,8 @@ async function main(): Promise<number> {
             try {
               const res = await runSearch(app.db, viewerRef, item.input);
               if (!res.ok) failure = { cls: classifyFailure(res), message: res.message };
-            } catch (error) {
+            } catch (thrown) {
+              const error = driverError(thrown);
               failure = { cls: classifyFailure(error), message: error instanceof Error ? error.message : String(error) };
             }
             const ms = performance.now() - s;

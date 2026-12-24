@@ -2,6 +2,7 @@ import type { PgTransactionConfig } from 'drizzle-orm/pg-core';
 import type pg from 'pg';
 import { describe, expect, it, vi } from 'vitest';
 
+import { driverError } from '../../lib/pg-unique-violation.js';
 import { createDb, dbOnClient, transactionOnPool } from '../client.js';
 
 function syntheticClient(failures: ReadonlyMap<string, Error> = new Map()) {
@@ -38,7 +39,7 @@ describe('createDb transactions', () => {
     const work = vi.fn(async () => 'value');
 
     await withPool(client, async ({ db }) => {
-      await expect(db.transaction(work)).rejects.toBe(failure);
+      expect(await db.transaction(work).catch(driverError)).toBe(failure);
       expect(work).not.toHaveBeenCalled();
       expect(commands()).toEqual(['begin']);
       expect(release.mock.calls).toEqual([[true]]);
@@ -97,7 +98,7 @@ describe('createDb transactions', () => {
       const work = async () => {
         if (terminal === 'rollback') throw failure;
       };
-      await expect(db.transaction(work)).rejects.toBe(failure);
+      expect(await db.transaction(work).catch(driverError)).toBe(failure);
       expect(commands()).toEqual(terminal === 'commit' ? ['begin', 'commit', 'rollback'] : ['begin', 'rollback']);
       expect(release.mock.calls).toEqual([[true]]);
     });

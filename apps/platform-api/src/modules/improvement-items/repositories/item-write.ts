@@ -15,6 +15,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { actors } from '../../../db/schema/core.js';
 import { improvementItemEvents, improvementItemTargets, improvementItems } from '../../../db/schema/improvement.js';
 import type { Tx } from '../../../db/tx.js';
+import { pgError } from '../../../lib/pg-unique-violation.js';
 import type { FieldError } from '../../menu-dispatch/types.js';
 
 export type ItemWriteRow = typeof improvementItems.$inferSelect;
@@ -175,19 +176,6 @@ export async function insertEvent(
     changes: v.changes,
     reason: v.reason ?? null,
   });
-}
-
-/** The pg error behind a driver or drizzle wrapper. */
-function pgError(error: unknown): { code?: string; constraint?: string } | null {
-  let current: unknown = error;
-  for (let depth = 0; depth < 4 && current && typeof current === 'object'; depth += 1) {
-    const e = current as { code?: unknown; constraint?: unknown; cause?: unknown };
-    if (typeof e.code === 'string' && /^[0-9A-Z]{5}$/.test(e.code)) {
-      return { code: e.code, ...(typeof e.constraint === 'string' ? { constraint: e.constraint } : {}) };
-    }
-    current = e.cause;
-  }
-  return null;
 }
 
 /** A violated constraint, by NAME only. The guard trigger's own 23514 has no constraint name and is never mapped. */
