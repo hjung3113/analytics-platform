@@ -2,7 +2,7 @@
 // Only commands and stored records are used, so the properties read what a person can see.
 import { itemAt } from '../../../itemAt';
 import { removePanels } from '../../../dock/engine/edit';
-import { panelOrder, type FreeNode, type Layout } from '../../../dock/engine/tree';
+import { locatePanel, nodeAt, panelOrder, type FreeNode, type Layout } from '../../../dock/engine/tree';
 import { applyCommand } from '../commands';
 import { readWorkspace } from '../read';
 import type { Command, Ctx, WorkspaceState } from '../types';
@@ -23,25 +23,108 @@ export const reload = (state: WorkspaceState, ctx: Ctx) => readWorkspace(JSON.pa
 export const visit = (state: WorkspaceState, ctx: Ctx) => reload(stage(state, ctx), ctx);
 
 const total = (sizes: readonly number[]) => sizes.reduce((sum, size) => sum + size, 0);
-/** «(a* b)» is a tab group with `a` in front; shares are percentages and rows are pixels. */
-export function draw(layout: Layout | null, { sizes = true, digits = 1 } = {}): string {
-  const node = (part: FreeNode): string => part.type === 'group' ? `(${part.panels.join(' ')})`
+/** «(a b)» is a tab group, with `fronts` «(a* b)» when `a` is in front; shares are percentages and rows are pixels. */
+export function draw(layout: Layout | null, { sizes = true, digits = 1, fronts = false } = {}): string {
+  const node = (part: FreeNode): string => part.type === 'group' ? `(${part.panels.map(id => fronts && id === part.active ? `${id}*` : id).join(' ')})`
     : `${part.dir}[${part.children.map((child, at) => `${sizes ? `${(itemAt(part.sizes, at) / total(part.sizes) * 100).toFixed(digits)} ` : ''}${node(child)}`).join(' | ')}]`;
   if (!layout) return '-';
   return layout.mode === 'fit' ? node(layout.root) : layout.rows.map(({ node: part, px }) => `${sizes ? `${px ?? 'auto'} ` : ''}${node(part)}`).join(' // ');
 }
 
-/** The same groups in the same order and, with `sizes`, the same shares: the same share may be stored at another scale. */
-export function alike(left: Layout | null, right: Layout | null, { sizes = true } = {}): boolean {
-  if (!left || !right) return left === right;
-  const same = (a: FreeNode, b: FreeNode): boolean => {
-    if (a.type === 'group') return b.type === 'group' && a.panels.join() === b.panels.join();
-    return b.type === 'branch' && a.dir === b.dir && a.children.length === b.children.length && a.children.every((child, at) => same(child, itemAt(b.children, at))
-      && (!sizes || Math.abs(itemAt(a.sizes, at) / total(a.sizes) - itemAt(b.sizes, at) / total(b.sizes)) < 1e-4));
+/** Whether a tab may be in front in `right` though another one is in `left`. */
+export type Lead = (front:{ left: string; right: string; panels: readonly string[] }) => boolean;
+type Compare = { sizes?: boolean; lead?: Lead };
+/**
+ * What differs between two layouts, or nothing. The groups and their order come first, then every split track by track, every row that has a height
+ * in both (a row gets one the first time it is measured), and the tab in front of every group.
+ */
+export function difference(left: Layout | null, right: Layout | null, { sizes = true, lead = () => false }: Compare = {}): 'groups' | 'share' | 'height' | 'front' | undefined {
+  if (!left || !right) return left === right ? undefined : 'groups';
+  if (draw(left, { sizes: false }) !== draw(right, { sizes: false }) || left.mode !== right.mode) return 'groups';
+  const inside = (a: FreeNode, b: FreeNode): 'share' | 'front' | undefined => {
+    if (a.type === 'group' || b.type === 'group') return a.type === 'group' && b.type === 'group' && a.active !== b.active && !lead({ left: a.active, right: b.active, panels: b.panels }) ? 'front' : undefined;
+    // The same share may be stored at another scale.
+    if (sizes && a.sizes.some((size, at) => Math.abs(size / total(a.sizes) - itemAt(b.sizes, at) / total(b.sizes)) >= 1e-4)) return 'share';
+    return a.children.map((child, at) => inside(child, itemAt(b.children, at))).find(Boolean);
   };
-  const [mine, theirs] = [nodesOf(left), nodesOf(right)];
-  return left.mode === right.mode && mine.length === theirs.length && mine.every((node, at) => same(node, itemAt(theirs, at)))
-    && (!sizes || left.mode === 'fit' || right.mode === 'fit' || left.rows.every(({ px = 0 }, at) => Math.abs(px - (itemAt(right.rows, at).px ?? 0)) <= 1));
+  const height = sizes && left.mode === 'stack' && right.mode === 'stack' && left.rows.some(({ px }, at) => Math.abs((px ?? itemAt(right.rows, at).px ?? 0) - (itemAt(right.rows, at).px ?? px ?? 0)) > 1);
+  return height ? 'height' : nodesOf(left).map((node, at) => inside(node, itemAt(nodesOf(right), at))).find(Boolean);
+}
+export const alike = (left: Layout | null, right: Layout | null, options?: Compare) => !difference(left, right, options);
+
+/** The tab in front of the group of `id`. */
+export const frontOf = (layout: Layout, id: string) => locatePanel(layout, id)?.group.active;
+/**
+ * The only tabs that lead without a person's choice. The main result leads when it arrives at a step, and when the front tab of its group is not
+ * there. In any other group whose front tab is not there, the first one leads. `chosen` is the arrangement a person made, with the tabs they chose.
+ */
+export const leads = (chosen: Layout, main: string) => (id: string, panels: readonly string[]) =>
+  id === frontOf(chosen, id) || id === main || (panels[0] === id && !panels.includes(frontOf(chosen, id) ?? ''));
+/** The arrangement with the places of all panels. */
+export const wholeOf = ({ wholeLayout, layout }: WorkspaceState) => wholeLayout ?? layout;
+/** The rows with their splits and groups, whichever height mode lays them out. */
+export const rowsOf = (layout: Layout) => nodesOf(layout).flatMap(node => node.type === 'branch' && node.dir === 'column' ? node.children : [node])
+  .map(node => draw({ mode: 'fit', root: node }, { sizes: false })).join(' // ');
+/** The panels of the nearest tracks on both sides of `id`, which may lend it space or take its own. `gone` are not on screen. */
+export function neighbours(layout: Layout, id: string, gone: (id: string) => boolean): string[] {
+  const found = locatePanel(layout, id);
+  if (!found) return [];
+  const root = itemAt(nodesOf(layout), layout.mode === 'fit' ? 0 : found.row);
+  const beside: string[] = [];
+  for (let depth = found.path.length; depth > 0; depth--) {
+    const parent = nodeAt(root, found.path.slice(0, depth - 1));
+    if (parent?.type !== 'branch') break;
+    const at = itemAt(found.path, depth - 1);
+    const tracks = parent.children.map(child => panelOrder(child).filter(other => other !== id && !gone(other)));
+    if (itemAt(tracks, at).length) break;
+    beside.push(...tracks.slice(0, at).filter(ids => ids.length).at(-1) ?? [], ...tracks.slice(at + 1).find(ids => ids.length) ?? []);
+  }
+  return beside;
+}
+
+/**
+ * What `layout` shows otherwise than `whole` without the panels that are not on screen, or nothing. It uses none of the code under test: the splits
+ * and groups that are left are those of the screen, and a shown track weighs its own part and that of the absent ones beside it, whichever lend to it.
+ */
+export function unlike(whole: Layout, layout: Layout): 'groups' | 'share' | undefined {
+  const held = panelsOf(whole);
+  const visitors = new Set(panelsOf(layout).filter(id => !held.includes(id)));
+  const view = visitors.size ? without(layout, visitors) : layout;
+  if (!view) return undefined;
+  const shown = panelsOf(view);
+  /** What is left of a node; a split in a split of the same direction joins it. */
+  const left = (node: FreeNode): FreeNode | undefined => {
+    if (node.type === 'group') {
+      const panels = node.panels.filter(id => shown.includes(id));
+      return panels.length ? group(...panels) : undefined;
+    }
+    const children = node.children.flatMap(child => {
+      const part = left(child);
+      return part?.type === 'branch' && part.dir === node.dir ? part.children : part ? [part] : [];
+    });
+    return children.length > 1 ? branch(node.dir, children.map(() => 1), ...children) : children[0];
+  };
+  const parts = nodesOf(whole).flatMap(node => left(node) ?? []);
+  const rows = (nodes: FreeNode[]) => nodes.flatMap(node => view.mode === 'stack' && node.type === 'branch' && node.dir === 'column' ? node.children : [node]);
+  const text = (nodes: FreeNode[]) => nodes.map(node => draw({ mode: 'fit', root: node }, { sizes: false })).join(' // ');
+  if (text(rows(parts)) !== text(nodesOf(view))) return 'groups';
+  // A visitor took its space from its neighbours, so only a screen without one has the exact shares.
+  if (visitors.size) return undefined;
+  const all = (node: FreeNode): FreeNode[] => node.type === 'group' ? [] : [node, ...node.children.flatMap(all)];
+  const drawn = nodesOf(view).flatMap(all);
+  const weighs = (node: FreeNode): boolean => {
+    if (node.type === 'group') return true;
+    const tracks = node.children.map((child, at) => ({ part: left(child), weight: itemAt(node.sizes, at) }));
+    const living = tracks.flatMap(({ part, weight }) => part ? [{ part, weight }] : []);
+    const screen = drawn.find(each => each.type === 'branch' && each.dir === node.dir && text(each.children) === text(living.map(({ part }) => part)));
+    // Its tracks are not one split on screen when some joined another, and a lone one has no share.
+    if (living.length < 2 || screen?.type !== 'branch') return true;
+    const lent = (sums: number[], [next, ...rest]: number[]): boolean => next === undefined
+      ? sums.every((sum, at) => Math.abs(sum / total(sums) - itemAt(screen.sizes, at) / total(screen.sizes)) < 1e-3)
+      : lent(sums, rest) || sums.some((_, at) => lent(sums.map((sum, to) => to === at ? sum + next : sum), rest));
+    return lent(living.map(({ weight }) => weight), tracks.flatMap(({ part, weight }) => part ? [] : [weight]));
+  };
+  return nodesOf(whole).flatMap(all).every(weighs) ? undefined : 'share';
 }
 
 export function randomFrom(seed: number) {
@@ -111,8 +194,8 @@ export type Turn = {
   seen: WorkspaceState;
   /** Panels a person or a preset has placed so far: any other opens at its declared place on each visit. */
   placed: ReadonlySet<string>;
-  /** Tab pairs that have been on screen so far. */
-  pairs: ReadonlySet<string>;
+  /** Tab pairs of the arrangement before the command and after it. It takes in what is on screen at a command; a visit alone adds none. */
+  joined: ReadonlySet<string>; joinedAfter: ReadonlySet<string>;
 };
 
 /** Every two panels of `layout` that share a tab group. */
@@ -122,16 +205,36 @@ export function tabPairs(layout: Layout): string[] {
   return nodesOf(layout).flatMap(walk);
 }
 
+/** The pairs after a command. A panel the person moved leaves its group and joins all of the new one, also those that are not on screen. */
+function joinedBy(joined: ReadonlySet<string>, before: Layout, after: Layout, command: Command | undefined): ReadonlySet<string> {
+  if (command?.type === 'preset' || command?.type === 'reset') return new Set(tabPairs(after));
+  // A move to where the panel already is takes it out of no group.
+  const moved = (command?.type === 'move' || command?.type === 'moveBelow') && rowsOf(before) !== rowsOf(after) ? command.panelId : undefined;
+  const groups: Set<string>[] = [];
+  for (const pair of [...[...joined, ...tabPairs(before)].filter(each => moved === undefined || !each.split('+').includes(moved)), ...tabPairs(after)]) {
+    const ids = pair.split('+');
+    const met = groups.filter(each => ids.some(id => each.has(id)));
+    for (const each of met) groups.splice(groups.indexOf(each), 1);
+    groups.push(new Set([...ids, ...met.flatMap(each => [...each])]));
+  }
+  return new Set(groups.flatMap(ids => tabPairs({ mode: 'fit', root: group(...ids) })));
+}
+
 export function play(seed: number): Turn[] {
   const random = randomFrom(seed);
   const all = Array.from({ length: 4 + random(5) }, (_, index) => `x${index}`);
   const viewport = random(3) === 0 ? { visible: 700, fitBaseline: 600, oneRow: 300 } : null;
   const steps = [0, 1, 2].map(() => randomStep(all, viewport, random));
+  // Some panels ask for a height, so an edit gives the automatic rows the height they have on screen.
+  if (seed % 4 === 0) for (const { ctx } of steps) {
+    ctx.viewport = { visible: 700, fitBaseline: 600, oneRow: 300 };
+    ctx.spec.rowPreferred = node => 260 + 20 * panelOrder(node).length;
+  }
   const first = layoutOf(random(2) ? 'fit' : 'stack', randomTree(shuffled(all, random), random, 'column'));
   let at = 0;
   let state = stage({ version: 2, preset: 'base', layout: first }, itemAt(steps, 0).ctx);
   let placed: ReadonlySet<string> = new Set(all);
-  let pairs: ReadonlySet<string> = new Set(tabPairs(first));
+  let joined: ReadonlySet<string> = new Set(tabPairs(first));
   const turns: Turn[] = [];
   for (let turn = 0; turn < 8; turn++) {
     const [here, there] = [itemAt(steps, at), itemAt(steps, (at + 1 + random(2)) % 3)];
@@ -139,9 +242,10 @@ export function play(seed: number): Turn[] {
     const visited = visit(before, there.ctx);
     const command = randomCommand(before, here.ctx, random);
     state = command ? applyCommand(before, command, here.ctx) : before;
-    pairs = new Set([...pairs, ...[before, visited, state].flatMap(({ layout }) => tabPairs(layout))]);
+    const joinedAfter = state === before ? joined : joinedBy(joined, before.layout, state.layout, command);
     turns.push({ name: `seed ${seed} turn ${turn} ${JSON.stringify(command)}`, here, there, steps, before, visited, live: stage(visited, here.ctx), back: reload(visited, here.ctx),
-      command, after: state, seen: reload(state, there.ctx), placed, pairs });
+      command, after: state, seen: reload(state, there.ctx), placed, joined, joinedAfter });
+    joined = joinedAfter;
     if (state === before) continue;
     if (command?.type === 'preset' || command?.type === 'reset') placed = new Set();
     placed = new Set([...placed, ...panelsOf(state.layout)]);

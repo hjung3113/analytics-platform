@@ -8,7 +8,7 @@ import { presetNeighbour, presetOf, presetRoot, singleGroup } from './preset';
 import { normalizeWorkspace } from './read';
 import { allocateStackRows, applyRowMinimums, carryAutomaticRows, carryRows, clampRow, enteringStackWeights, fitFromStack, fitRows, layoutRows, layoutWithRowPx, rowMemberIds, sharedDeclaration, sizeSharedSplit, withDeclaredPreferencesSeen, type RowMove } from './rows';
 import { matchesPlacement, projectDeparturesToStack, restorePlacement, sameStructure } from './placement';
-import { carryWhole, project, wholeOf, withPlacesOf } from './wholeLayout';
+import { carryWhole, keepFronts, screenWith, wholeOf, withOwnFronts, withPlacesOf } from './wholeLayout';
 import type { Box, Command, Ctx, Edge, PanelIntent, WorkspaceSpec, WorkspaceState } from './types';
 
 const half: Share = { ofTarget: FULL / 2 };
@@ -26,8 +26,9 @@ function leave(state: WorkspaceState, id: string, intent: PanelIntent, spec: Wor
   if (!locatePanel(state.layout, id)) return setIntent(state, id, { ...existing, ...intent });
   if (spec.awayIds) {
     // Its place stays in the whole layout, so it needs no slot of its own.
-    const layout = project(wholeOf(state), new Set(layoutPanelOrder(state.layout).filter(other => other !== id)), state, spec);
-    return layout ? setIntent({ ...state, layout }, id, intent) : state;
+    const next = setIntent(state, id, intent);
+    const layout = screenWith(next, new Set(layoutPanelOrder(state.layout).filter(other => other !== id)), spec);
+    return layout ? { ...next, layout } : state;
   }
   const { layout, slots } = removePanels(state.layout, new Set([id]));
   const slot = slots.find((candidate) => candidate.panels.includes(id));
@@ -106,8 +107,7 @@ function show(state: WorkspaceState, id: string, ctx: Ctx, { pin }: { pin: boole
   const edge = intent.edge;
   const declaration = ctx.spec.sharedRows?.find(({ panels }) => panels.includes(id));
   const next = setIntent(state, id, edge ? { place: { at: 'free' }, edge, ...(intent.slot ? { slot: intent.slot } : {}) } : undefined);
-  const whole = wholeOf(state);
-  const placed = ctx.spec.awayIds && locatePanel(whole, id) && project(whole, new Set([...layoutPanelOrder(state.layout), id]), state, ctx.spec);
+  const placed = ctx.spec.awayIds && locatePanel(wholeOf(state), id) && screenWith(next, new Set([...layoutPanelOrder(state.layout), id]), ctx.spec);
   if (placed) return { ...next, layout: activate(placed, id) };
   const returningHiddenRow = !pin && intent.place.at === 'hidden' && declaration;
   if ((ctx.spec.features?.returnTo === 'slot' || returningHiddenRow) && intent.slot) {
@@ -226,10 +226,8 @@ function restoreOtherMode(state: WorkspaceState, ctx: Ctx): WorkspaceState | und
   const kept = state.otherMode;
   if (!kept || !stillEntered(wholeOf(state), kept)) return undefined;
   const { spec } = ctx;
-  const layout = spec.awayIds ? project(kept.layout, new Set(layoutPanelOrder(state.layout)), state, spec) : kept.layout;
-  if (!layout) return undefined;
   const base = { ...state, preset: kept.preset };
-  let next = layout.mode === 'stack' ? projectDeparturesToStack(base, layout) : { ...base, layout };
+  let next = kept.layout.mode === 'stack' ? projectDeparturesToStack(base, kept.layout) : { ...base, layout: kept.layout };
   const declared = new Set([
     ...spec.below ?? [], ...(spec.sharedRows ?? []).flatMap(row => row.panels), ...Object.keys(spec.panelSplits ?? {}),
   ]);
@@ -247,20 +245,31 @@ function switchMode(state: WorkspaceState, mode: Layout['mode'], ctx: Ctx): Work
   return { ...next, otherMode: { preset: state.preset, layout: state.layout, entered: next.layout } };
 }
 
-/** With steps, both modes keep the places of all panels: `layout` and `entered` of the record then also hold the ones not on screen. */
+/**
+ * With steps the whole layout changes its mode, and the screen is read from it: `layout` and `entered` of the record then also hold the panels not on
+ * screen. A panel nobody placed is not in it. The stage step places it again in the new mode, as at a visit.
+ */
 function switchWholeMode(state: WorkspaceState, mode: Layout['mode'], ctx: Ctx): WorkspaceState {
-  const whole = wholeOf(state);
+  const { spec } = ctx;
   const { wholeLayout: _whole, ...left } = state;
-  const restored = restoreOtherMode(state, ctx);
-  const { wholeLayout: _left, ...switched } = restored ?? changeMode(left, mode, ctx);
-  const root = whole.mode === 'fit' ? whole.root : fitFromStack(whole.rows);
-  const converted: Layout = mode === 'fit' ? { mode, root } : { mode, rows: fitRows(root) };
-  const base = restored && state.otherMode ? withPlacesOf(state.otherMode.layout, whole) : converted;
-  const held = new Set(layoutPanelOrder(base));
-  const next = restore({ ...switched, layout: carryAutomaticRows(state, switched.layout, ctx) });
-  const settled = normalizeWorkspace(carryWhole({ ...switched, wholeLayout: base }, next, ctx.spec, layoutPanelOrder(next.layout).filter(id => !held.has(id))), ctx);
-  const entered = wholeOf(settled);
-  return { ...settled, otherMode: { preset: state.preset, layout: withPlacesOf(whole, entered), entered } };
+  const whole = wholeOf(state);
+  const kept = state.otherMode && stillEntered(whole, state.otherMode) ? state.otherMode : undefined;
+  const wholeLayout = kept && keepFronts(withPlacesOf(kept.layout, whole), whole);
+  let next: WorkspaceState;
+  if (kept && wholeLayout) {
+    const base = { ...left, preset: kept.preset, wholeLayout };
+    // The stage step reads the screen from it.
+    next = wholeLayout.mode === 'stack' ? projectDeparturesToStack(base, wholeLayout) : { ...base, layout: wholeLayout };
+  } else {
+    const root = whole.mode === 'fit' ? whole.root : fitFromStack(whole.rows);
+    const converted: Layout = mode === 'fit' ? { mode, root } : { mode, rows: fitRows(root) };
+    const switched = changeMode(left, mode, ctx);
+    next = carryWhole({ ...state, wholeLayout: converted }, switched, spec);
+  }
+  const settled = normalizeWorkspace(restore(next), ctx);
+  const shown = { ...settled, layout: keepFronts(settled.layout, state.layout) };
+  const switched = carryWhole(shown, shown, spec);
+  return { ...switched, otherMode: { preset: state.preset, layout: wholeOf(carryWhole(state, state, spec)), entered: wholeOf(switched) } };
 }
 
 function resizeRow(state: WorkspaceState, index: number, px: number, ctx: Ctx): WorkspaceState {
@@ -336,11 +345,14 @@ function restore(state: WorkspaceState): WorkspaceState {
   return normal;
 }
 
-/** `moved` are the panels whose place the user changed. */
-function finishEdit(state: WorkspaceState, next: WorkspaceState, ctx: Ctx, moved?: readonly string[]): WorkspaceState {
+function finishEdit(state: WorkspaceState, next: WorkspaceState, ctx: Ctx): WorkspaceState {
   if (next === state) return state;
   const layout = carryAutomaticRows(state, next.layout, ctx);
-  return normalizeWorkspace(carryWhole(state, restore(layout === next.layout ? next : { ...next, layout }), ctx.spec, moved), ctx);
+  const edited = restore(layout === next.layout ? next : { ...next, layout });
+  if (!ctx.spec.awayIds) return normalizeWorkspace(edited, ctx);
+  // The whole does not know this edit yet (`applyStepCommand`), so nothing may be read from it.
+  const { wholeLayout: _whole, ...screen } = edited;
+  return normalizeWorkspace(screen, ctx);
 }
 
 function hide(state: WorkspaceState, id: string, ctx: Ctx): WorkspaceState {
@@ -454,11 +466,18 @@ function applyStepCommand(state: WorkspaceState, command: Command, ctx: Ctx, onR
     return reduceCommand(state, command, ctx, onRowMove);
   }
   // The first command of the user takes in the panels nobody placed, where they stand.
-  const seen = state.wholeLayout ? carryWhole(state, state, ctx.spec) : state;
+  const seen = state.wholeLayout && command.type !== 'mode' ? carryWhole(state, state, ctx.spec) : state;
   const next = recordUserEdit(seen, reduceCommand(seen, command, ctx, onRowMove), command);
   if (next === seen) return state;
-  // A panel this command opened is placed as well, and a front tab changes without `finishEdit`.
-  return next.wholeLayout ? carryWhole(next, next, ctx.spec) : next;
+  // These say themselves what the whole is; every other command is an edit of the screen.
+  const replaced = command.type === 'mode' || command.type === 'preset' || command.type === 'reset' || command.type === 'delete';
+  return withOwnFronts(carryWhole(replaced ? next : seen, next, ctx.spec, movedBy(command)), ctx.spec);
+}
+
+/** The panels whose place the user changed. */
+function movedBy(command: Command): readonly string[] {
+  if (command.type === 'move' || command.type === 'split' || command.type === 'moveBelow') return [command.panelId];
+  return command.type === 'engineEdit' && command.edit.kind === 'drop' ? command.edit.panels : [];
 }
 
 export function applyCommand(state: WorkspaceState, command: Command, ctx: Ctx, onRowMove?: (move: RowMove) => void): WorkspaceState {
@@ -482,7 +501,6 @@ function reduceCommand(state: WorkspaceState, command: Command, ctx: Ctx, onRowM
   const id = 'panelId' in command ? command.panelId : undefined;
   const primary = id === ctx.spec.primaryId;
   let next: WorkspaceState;
-  let moved: readonly string[] | undefined;
   switch (command.type) {
     case 'hide': return hide(state, command.panelId, ctx);
     case 'activate': return activatePanel(state, command.panelId);
@@ -520,7 +538,6 @@ function reduceCommand(state: WorkspaceState, command: Command, ctx: Ctx, onRowM
     }
     case 'move': case 'split':
       if (!command.added && !ctx.spec.panelIds.includes(command.panelId)) return state;
-      moved = [command.panelId];
       next = move(state, [command.panelId], command.target, ctx, undefined, { onRowMove });
       break;
     case 'moveBelow': {
@@ -528,7 +545,6 @@ function reduceCommand(state: WorkspaceState, command: Command, ctx: Ctx, onRowM
       const source = locatePanel(state.layout, command.panelId);
       if (!source) return state;
       const whole = panelOrder(rows[source.row]?.node ?? source.group).length === 1;
-      moved = [command.panelId];
       next = move(state, [command.panelId], { rowAt: rows.length }, ctx, undefined, { whole, onRowMove });
       break;
     }
@@ -538,7 +554,6 @@ function reduceCommand(state: WorkspaceState, command: Command, ctx: Ctx, onRowM
       switch (edit.kind) {
         case 'activate': return activatePanel(state, edit.panelId);
         case 'drop':
-          moved = edit.panels;
           next = move(state, edit.panels, edit.target, ctx, edit.tabIndex, { whole: edit.whole, nativeDrop: true, onRowMove });
           break;
         case 'float': {
@@ -629,5 +644,5 @@ function reduceCommand(state: WorkspaceState, command: Command, ctx: Ctx, onRowM
       break;
     }
   }
-  return finishEdit(state, next, ctx, moved);
+  return finishEdit(state, next, ctx);
 }

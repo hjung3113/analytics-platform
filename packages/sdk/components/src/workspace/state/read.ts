@@ -6,7 +6,7 @@ import { migrate } from './migrate';
 import { presetOf, presetRoot } from './preset';
 import { allocateStackRows, enteringStackWeights, fitRows, withDeclaredPreferencesSeen } from './rows';
 import { reconcileStage } from './stage';
-import { agreesWithLayout, withoutDroppedPutAway } from './wholeLayout';
+import { agreesWithLayout, wholeOf, withOwnFronts, withoutDroppedPutAway, withWhole } from './wholeLayout';
 import type { Ctx, RowHeightOrigin, WorkspaceSpec, WorkspaceState } from './types';
 
 function repairedLayout(layout: Layout): Layout | null {
@@ -81,11 +81,13 @@ export function normalizeWorkspace(
     const { panels: _old, ...base } = repaired;
     repaired = panels ? { ...base, panels } : base;
   }
-  const staged = reconcileStage(repaired, ctx, known, origin);
+  const staged = withOwnFronts(reconcileStage(repaired, ctx, known, origin), spec);
   // The primary comes to the front when the layout did not hold it (new, returning or put away) or when the front tab
   // of its group left here. Otherwise the user's tab stays.
   const front = locatePanel(seen ?? layout, spec.primaryId)?.group.active;
-  const selectedTab = front && locatePanel(staged.layout, front) ? staged : { ...staged, layout: activate(staged.layout, spec.primaryId) };
+  const promoted = front && locatePanel(staged.layout, front) ? staged : { ...staged, layout: activate(staged.layout, spec.primaryId) };
+  // With steps, it comes to the front on this screen only.
+  const selectedTab = spec.awayIds && promoted.layout !== staged.layout ? withWhole(promoted, wholeOf(staged)) : promoted;
   const next = keepUnchangedHiddenLayout(state.layout, selectedTab, spec);
   if (!next.maximized || next.layout === state.layout) return next;
   const { maximized: _snapshot, ...normal } = next;

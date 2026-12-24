@@ -1,67 +1,202 @@
 // #4493: a workspace whose steps have other panels keeps one arrangement. These are the rules a person relies on, over generated steps and edits.
 import { describe, expect, it } from 'vitest';
 import { FULL } from '../../../dock/engine/shares';
-import type { FreeNode } from '../../../dock/engine/tree';
+import { locatePanel, panelOrder, type FreeNode, type Layout } from '../../../dock/engine/tree';
 import { applyCommand } from '../commands';
 import type { Command, Ctx, WorkspaceState } from '../types';
-import { agreesWithLayout } from '../wholeLayout';
-import { alike, box, column, draw, group, layoutOf, panelsOf, play, randomFrom, randomTree, reload, row, shuffled, stage, tabPairs, visit, without, type Turn } from './steps.inputs';
+import { alike, box, column, difference, draw, frontOf, group, layoutOf, leads, neighbours, nodesOf, panelsOf, play, randomFrom, randomTree, reload, row,rowsOf, shuffled, stage, tabPairs, unlike, visit, wholeOf, without, type Lead, type Turn } from './steps.inputs';
 
-// At 1717 a row of a panel nobody placed would keep the height it has on the screen of another step.
-const turns = [...Array.from({ length: 400 }, (_, index) => play(index + 1)), play(1717)].flat();
+// 1717: a row nobody placed keeps no height from another step. 3174: a raised height is not stored. 3645: a track grows from next to nothing.
+// 4112: a first height is kept. 4171: a height only the whole has. 7865: tabs of a mode left long ago. 7898: a main result beside another
+// unplaced panel. 9917: a height for one row of a column.
+const turns = [...Array.from({ length: 400 }, (_, index) => index + 1), 1717, 3174, 3645, 4112, 4171, 7865, 7898, 9917].flatMap(play);
 /** The first few turns that break a rule; none is the pass. */
 const broken = (rule: (turn: Turn) => string | false | undefined) => turns.flatMap(turn => {
   const fault = rule(turn);
   return fault ? [`${turn.name}: ${fault}`] : [];
 });
 const none = (faults: string[]) => expect(faults.slice(0, 5), `${faults.length} of ${turns.length}: ${faults.slice(0, 3).join('\n')}`).toEqual([]);
-/** A row gets its height the first time a person sizes one, so until then it has none to keep. */
-const unmeasured = ({ layout, wholeLayout }: WorkspaceState) => [layout, wholeLayout].some(each => each?.mode === 'stack' && each.rows.some(({ px }) => px === undefined));
-const rearranges = (command: Command | undefined) => !command || command.type === 'preset' || command.type === 'reset' || command.type === 'mode';
 const isFree = (state: WorkspaceState, id: string) => (state.panels?.[id]?.place.at ?? 'free') === 'free';
+const mainOf = ({ ctx }: Turn['here']) => ctx.spec.primaryId;
+const show = ({ layout, wholeLayout }: WorkspaceState) => `${draw(layout, { fronts: true })}${wholeLayout ? ` of ${draw(wholeLayout, { fronts: true })}` : ''}`;
+/** Whether a row is taller on screen than the height it keeps. */
+const raised = (whole: Layout, layout: Layout) => whole.mode === 'stack' && layout.mode === 'stack' && whole.rows.some(({ px }, at) => px !== undefined && px < layout.rows[at]!.px!);
+/** What differs on screen between two states of one step, except a tab that leads by itself in both. */
+function differs(left: WorkspaceState, right: WorkspaceState, main: string, also: Lead = () => false) {
+  const [mine, theirs] = [leads(wholeOf(left), main), leads(wholeOf(right), main)];
+  const what = difference(left.layout, right.layout, { lead: front => also(front) || (mine(front.left, front.panels) && theirs(front.right, front.panels)) });
+  return what && `${what}: ${show(left)} <> ${show(right)}`;
+}
+
+/** How often P2 found something to compare, so that its exceptions cannot empty it. */
+const compared = { shares: 0, heights: 0, fronts: 0 };
+/** What a command changed at another step besides the place of the panel it names and the tracks beside that panel or the resized border. */
+function changedElsewhere({ command, before, after, visited, seen, placed, there }: Turn): string | undefined {
+  if (after === before || !command || command.type === 'preset' || command.type === 'reset' || command.type === 'mode') return undefined;
+  const [then, now] = [panelsOf(visited.layout), panelsOf(seen.layout)];
+  const free = new Set([...'panelId' in command && command.type !== 'activate' ? [command.panelId] : [],
+    ...then.filter(id => !placed.has(id) || !now.includes(id)), ...now.filter(id => !then.includes(id))]);
+  const [old, next] = [without(visited.layout, free), without(seen.layout, free)];
+  if (!old || !next) return undefined;
+  if (!alike(old, next, { sizes: false, lead: () => true })) return 'groups';
+
+  const [chosen, choice] = [wholeOf(before), wholeOf(seen)];
+  for (const id of panelsOf(next)) {
+    const [left, right] = [frontOf(visited.layout, id)!, frontOf(seen.layout, id)!];
+    compared.fronts++;
+    // The person clicked it, or opened, moved or took away the front panel itself.
+    if (left === right || free.has(left) || free.has(right) || (command.type === 'activate' && command.panelId === right)) continue;
+    const [was, is] = [frontOf(chosen, id)!, frontOf(choice, id)!];
+    if ((was !== is && !free.has(was) && !free.has(is) && !(command.type === 'activate' && command.panelId === is)) || !leads(choice, mainOf(there))(right, locatePanel(seen.layout, id)!.group.panels)) return `front of ${id}`;
+  }
+
+  const states = [before, visited, after, seen];
+  const edit = command.type === 'engineEdit' && command.edit.kind === 'resizeBoundary' ? command.edit : undefined;
+  const resized = command.type === 'resizeRow' ? [nodesOf(before.layout)[command.index]!].map(panelOrder)
+    : edit ? nodesOf(before.layout).flatMap(node => node.type === 'branch' ? node.children.slice(edit.index, edit.index + 2).map(panelOrder) : [])
+      // A panel that is the last track already gets the height of a new one.
+      : command.type === 'moveBelow' && rowsOf(before.layout) === rowsOf(after.layout) ? [[command.panelId]] : [];
+  // A resized panel that the other step lacks lends its new size to the panels beside it there, and one nobody placed is taken in beside others.
+  const lending = [...free, ...resized.flat().filter(id => !panelsOf(next).includes(id)), ...panelsOf(before.layout).filter(id => !placed.has(id))];
+  const beside = new Set(lending.flatMap(id => states.flatMap(({ layout, wholeLayout, memory }) => [...memory?.receivers?.[id] ?? [],
+    ...[layout, wholeLayout].flatMap(each => each ? [(other: string) => free.has(other), (other: string) => !panelsOf(next).includes(other)].flatMap(gone => neighbours(each, id, gone)) : [])])));
+  // A panel that is not where the border was moved follows the nearest one that is.
+  const loose = (ids: string[]) => ids.some(id => beside.has(id) || (resized.length > 0 && !panelsOf(after.layout).includes(id)));
+  const apart = (ids: string[]) => ids.some(id => resized.some(side => side.includes(id))) && !resized.some(side => ids.every(id => side.includes(id)));
+  const share = (left: FreeNode, right: FreeNode): string | undefined => {
+    if (left.type === 'group' || right.type === 'group') return undefined;
+    const tracks = left.children.map(panelOrder);
+    for (const [one, mine] of tracks.entries()) for (const [other, theirs] of tracks.entries()) {
+      if (other <= one || loose(mine) || loose(theirs) || apart([...mine, ...theirs])) continue;
+      compared.shares++;
+      const ratio = (sizes: number[]) => sizes[one]! / (sizes[one]! + sizes[other]!);
+      if (Math.abs(ratio(left.sizes) - ratio(right.sizes)) > 1e-3) return `share of ${mine.join()} to ${theirs.join()}`;
+    }
+    return left.children.map((child, at) => share(child, right.children[at]!)).find(Boolean);
+  };
+  const wrong = nodesOf(old).map((node, at) => share(node, nodesOf(next)[at]!)).find(Boolean);
+  if (wrong || old.mode === 'fit' || next.mode === 'fit') return wrong;
+  const rowmates = ({ layout }: WorkspaceState, id: string) => panelOrder(nodesOf(layout)[locatePanel(layout, id)!.row]!);
+  return old.rows.map(({ node, px }, at) => {
+    const [ids, height] = [panelOrder(node), next.rows[at]!.px];
+    if (px === undefined || height === undefined || loose(ids) || ids.some(id => resized.some(side => side.includes(id)) || [visited, seen].some(state => rowmates(state, id).some(other => free.has(other))))) return undefined;
+    compared.heights++;
+    return Math.abs(px - height) > 1 ? `height of ${ids.join()}` : undefined;
+  }).find(Boolean);
+}
 
 describe('generated steps and edits', () => {
   it('P1 a visit to another step and back changes nothing', () => {
-    none(broken(({ before, visited, back }) => {
+    none(broken(({ here, there, before, after, back }) => {
       if (JSON.stringify(back.panels) !== JSON.stringify(before.panels)) return `put away ${JSON.stringify(before.panels)} became ${JSON.stringify(back.panels)}`;
-      return !alike(back.layout, before.layout, { sizes: !unmeasured(before) }) && `${draw(before.layout)} -> ${draw(visited.layout)} -> ${draw(back.layout)}`;
+      const whole = difference(wholeOf(before), wholeOf(back));
+      // `difference` passes over a row without a height. A step opens before its viewport is measured, so a height that is lost there shows here.
+      // Without a command, and beside a panel nobody placed, the heights are only measured.
+      const opened = visit(visit(after, { ...there.ctx, viewport: null }), { ...here.ctx, viewport: null });
+      const [had, has] = [after, opened].map(({ layout }) => layout.mode === 'stack' ? layout.rows.map(({ px }) => px !== undefined) : []);
+      if (after !== before && panelsOf(after.layout).every(id => panelsOf(wholeOf(after)).includes(id)) && had!.some((height, at) => height && !has![at])) return `a height is lost: ${show(after)} <> ${show(opened)}`;
+      return differs(before, back, mainOf(here)) ?? (whole && `the arrangement, ${whole}: ${show(before)} <> ${show(back)}`);
     }));
   });
 
-  it('P2 an edit changes, at another step, only the place of the edited panel', () => {
-    none(broken(({ command, before, after, visited, seen, placed }) => {
-      if (rearranges(command) || after === before) return undefined;
-      const [then, now] = [panelsOf(visited.layout), panelsOf(seen.layout)];
-      const edited = command && 'panelId' in command && command.type !== 'activate' ? [command.panelId] : [];
-      const free = new Set([...edited, ...then.filter(id => !placed.has(id) || !now.includes(id)), ...now.filter(id => !then.includes(id))]);
-      return !alike(without(visited.layout, free), without(seen.layout, free), { sizes: false }) && `${draw(before.layout)} => ${draw(after.layout)}, there ${draw(visited.layout)} => ${draw(seen.layout)}`;
+  it('P2 an edit changes, at another step, only what the person changed: groups, shares, heights and front tabs', () => {
+    none(broken(turn => {
+      const wrong = changedElsewhere(turn);
+      return wrong && `${wrong}: ${show(turn.before)} => ${show(turn.after)}, there ${show(turn.visited)} => ${show(turn.seen)}`;
+    }));
+    expect(compared.shares).toBeGreaterThan(200);
+    expect(compared.heights).toBeGreaterThan(200);
+    expect(compared.fronts).toBeGreaterThan(2000);
+  });
+
+  it.each([{ type: 'preset', id: 'base' }, { type: 'reset' }] satisfies Command[])('P2 $type leaves nothing of the arrangement before it, at any step', command => {
+    none(broken(({ after, here, there }) => {
+      const { sharedRows: _sharedRows, preferredSeen: _preferredSeen, ...old } = after;
+      const blank: WorkspaceState = { version: 2, preset: 'base', layout: layoutOf(after.layout.mode, group(mainOf(here))), ...(after.panels ? { panels: after.panels } : {}) };
+      const [arranged, fresh] = [old, blank].map(state => applyCommand(state, command, here.ctx)) as [WorkspaceState, WorkspaceState];
+      const wrong = difference(arranged.layout, fresh.layout) ?? difference(visit(arranged, there.ctx).layout, visit(fresh, there.ctx).layout);
+      return wrong && `${wrong}: ${show(arranged)} <> ${show(fresh)}`;
     }));
   });
 
-  it('P3 two panels share a tab group only where a person or a preset put them together', () => {
-    none(broken(({ command, before, after, there, steps, visited, seen, placed, pairs }) => {
-      if (rearranges(command) || after === before) return undefined;
-      const [far, near, preset] = [visited.layout, after.layout, { mode: 'fit' as const, root: there.preset }].map(layout => new Set(tabPairs(layout))) as [Set<string>, Set<string>, Set<string>];
-      const known = new Set([...pairs, ...steps.flatMap(step => tabPairs({ mode: 'fit', root: step.preset }))]);
-      const together = (set: ReadonlySet<string>, left: string, right: string) => set.has(left < right ? `${left}+${right}` : `${right}+${left}`);
-      const edited = command && 'panelId' in command ? command.panelId : undefined;
-      const peers = edited === undefined ? [] : [...new Set(panelsOf(near.size ? after.layout : before.layout))].filter(id => id !== edited && together(near, edited, id));
-      const strange = tabPairs(seen.layout).filter(pair => {
-        if (known.has(pair) || far.has(pair)) return false;
-        const ends = pair.split('+');
-        // A panel nobody placed stands with a neighbour: the one the first command took it in beside, the one its preset names, or the main result.
-        const joins = (id: string, other: string) => !placed.has(id) && panelsOf(seen.layout).some(peer => peer !== id
-          && (together(near, id, peer) || together(known, id, peer) || peer === there.ctx.spec.primaryId) && (peer === other || !placed.has(other) || together(far, peer, other) || together(known, peer, other)));
-        if (joins(ends[0]!, ends[1]!) || joins(ends[1]!, ends[0]!)) return false;
-        // The edited panel is with all of the group it joined, and with the panels nobody placed that the preset groups with one of that group.
-        return !ends.some((id, at) => {
-          const other = ends[1 - at]!;
-          return id === edited && peers.some(peer => together(far, peer, other) || together(known, peer, other))
-            || edited !== undefined && peers.includes(id) && !placed.has(other) && together(preset, edited, other);
-        });
-      });
-      return strange.length > 0 && `${strange.join()}: ${draw(after.layout)}, there ${draw(visited.layout)} => ${draw(seen.layout)}`;
+  it.each([['what a person arranged', false], ['panels nobody placed', true]])('P2 a switch of the height mode, and back at another step, moves nothing: %s', (_, preset) => {
+    none(broken(({ here, there, before, after }) => {
+      if (after === before) return undefined;
+      const start = preset ? applyCommand(after, { type: 'preset', id: 'base' }, here.ctx) : after;
+      const { mode } = start.layout;
+      const switched = applyCommand(start, { type: 'mode', mode: mode === 'fit' ? 'stack' : 'fit' }, here.ctx);
+      const arrived = visit(switched, there.ctx);
+      const back = applyCommand(arrived, { type: 'mode', mode }, there.ctx);
+      for (const [from, to] of [[start, switched], [arrived, back]] as const) {
+        if (rowsOf(from.layout) !== rowsOf(to.layout)) return `groups: ${show(from)} => ${show(to)}`;
+        const front = panelsOf(from.layout).find(id => frontOf(from.layout, id) !== frontOf(to.layout, id));
+        if (front) return `front of ${front}: ${show(from)} => ${show(to)}`;
+      }
+      return differs(start, applyCommand(switched, { type: 'mode', mode }, here.ctx), mainOf(here)) ?? differs(visit(start, there.ctx), back, mainOf(there));
     }));
+  });
+
+  it('P3 two panels share a tab group only where the preset of this step, a person or an existing group has them together', () => {
+    none(broken(({ command, before, after, here, there, visited, seen, placed, joined, joinedAfter }) => {
+      const strange = (step: Turn['here'], { layout }: WorkspaceState, known: ReadonlySet<string>, arranged: ReadonlySet<string>) => {
+        const declared = tabPairs({ mode: 'fit', root: step.preset });
+        const together = tabPairs(layout);
+        const joins = (id: string, pairs: string[]) => pairs.filter(pair => pair.split('+').includes(id));
+        // One nobody placed opens in the group of a panel that the preset of this step has with it, and so beside the others there. When the preset
+        // names none that is on screen, the contract opens it in the group of the main result. One that declares another row is not followed.
+        const follows = (id: string, other: string) => panelsOf(layout).includes(other) && (step.ctx.spec.sharedRows ?? []).every(({ panels }) => !panels.includes(other) || panels.includes(id));
+        const opened = (id: string) => !arranged.has(id) && (joins(id, declared).some(pair => together.includes(pair))
+          || (joins(id, together).some(pair => pair.split('+').includes(mainOf(step))) && !joins(id, declared).some(pair => pair.split('+').every(each => each === id || follows(id, each)))));
+        return together.filter(pair => !known.has(pair) && !pair.split('+').some(opened));
+      };
+      const anew = command?.type === 'preset' || command?.type === 'reset';
+      const wrong = [...strange(here, before, joined, placed),
+        ...command?.type === 'mode' ? tabPairs(after.layout).filter(pair => !tabPairs(before.layout).includes(pair)) : [],
+        ...strange(there, seen, joinedAfter, after === before ? placed : new Set([...anew ? [] : placed, ...panelsOf(after.layout)]))];
+      return wrong.length > 0 && `${wrong.join()}: ${show(before)} => ${show(after)}, there ${show(visited)} => ${show(seen)}`;
+    }));
+  });
+
+  it('P9 a panel hidden or floated and opened again, also after a native drop, changes nothing for the others at any step', () => {
+    let trips = 0;
+    none(broken(({ here, there, before, after, name }) => {
+      if (after === before) return undefined;
+      const random = randomFrom([...name].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 1_000_003, 7));
+      const pick = <T>(items: readonly T[]) => items[random(items.length)];
+      const [panel, target, position] = [pick(panelsOf(after.layout))!, pick(panelsOf(after.layout))!, pick(['left', 'right', 'top', 'bottom', 'center'] as const)!];
+      const dropped = panel === target ? after : applyCommand(after, { type: 'engineEdit', edit: { kind: 'drop', panels: [panel], whole: false, target: { panelId: target, position } } }, here.ctx);
+      for (const start of new Set([after, dropped])) {
+        const panelId = pick(panelsOf(start.layout).filter(id => id !== mainOf(here)));
+        if (panelId === undefined) continue;
+        const opened: Lead = ({ left, right }) => left === panelId || right === panelId;
+        for (const [away, open] of [[{ type: 'hide', panelId }, { type: 'show', panelId }], [{ type: 'float', panelId, box }, { type: 'dock', panelId }]] satisfies [Command, Command][]) {
+          trips++;
+          const gone = applyCommand(start, away, here.ctx);
+          const again = applyCommand(gone, open, here.ctx);
+          const front = panelsOf(gone.layout).find(id => ![start, again].some(({ layout }) => frontOf(layout, id) === panelId) && frontOf(start.layout, id) !== frontOf(again.layout, id));
+          const wrong = front ? `front of ${front}: ${show(start)} <> ${show(again)}`
+            : differs(start, again, mainOf(here), opened) ?? differs(visit(start, there.ctx), visit(again, there.ctx), mainOf(there), opened);
+          if (wrong) return `${away.type} ${panelId}, ${wrong}`;
+        }
+      }
+      return undefined;
+    }));
+    expect(trips).toBeGreaterThan(3000);
+  });
+
+  it('P10 a panel deleted at one step is gone from the arrangement, and nothing else changes at any step', () => {
+    let deleted = 0;
+    none(broken(({ here, there, before, after }) => {
+      const panelId = panelsOf(after.layout).find(id => id !== mainOf(here) && id !== mainOf(there));
+      if (after === before || panelId === undefined) return undefined;
+      deleted++;
+      const gone = applyCommand(after, { type: 'delete', panelId }, here.ctx);
+      const seen = visit(gone, there.ctx);
+      const wrong = [wholeOf(gone), gone.layout, seen.layout].some(layout => panelsOf(layout).includes(panelId)) ? 'the panel is still there'
+        : unlike(wholeOf(gone), gone.layout) ?? unlike(wholeOf(seen), seen.layout) ?? differs(gone, visit(gone, here.ctx), mainOf(here));
+      return wrong && `${panelId}, ${wrong}: ${show(after)} => ${show(gone)}, there ${show(seen)}`;
+    }));
+    expect(deleted).toBeGreaterThan(1000);
   });
 
   it('P4 shows each declared panel that is not put away, and the main result, once', () => {
@@ -75,16 +210,17 @@ describe('generated steps and edits', () => {
     }));
   });
 
-  it('P5 the whole layout shows what the screen shows, whichever step reads it, and only another set of panels stores it', () => {
+  it('P5 the whole layout shows what the screen shows, and is stored only when it says more than the screen', () => {
     none(broken(turn => {
       const { here, there } = turn;
-      for (const [state, step, other] of [[turn.before, here, there], [turn.visited, there, here], [turn.after, here, there], [turn.seen, there, here]] as const) {
+      for (const [state, step] of [[turn.before, here], [turn.visited, there], [turn.after, here], [turn.seen, there]] as const) {
         const { wholeLayout: whole, layout } = state;
         if (stage(state, step.ctx) !== state) return 'a second stage changed the state';
         if (!whole) continue;
-        const [shown, held] = [new Set(panelsOf(layout)), panelsOf(whole)];
-        if (held.length === shown.size && held.every(id => shown.has(id))) return 'the same panels are stored twice';
-        if (![step, other].every(({ ctx }) => agreesWithLayout(whole, state, ctx.spec))) return `${draw(whole)} is not ${draw(layout)}`;
+        const [shown, held] = [panelsOf(layout), panelsOf(whole)];
+        if (held.length === shown.length && held.every(id => shown.includes(id) && frontOf(layout, id) === frontOf(whole, id)) && !raised(whole, layout)) return 'the same layout is stored twice';
+        const wrong = unlike(whole, layout);
+        if (wrong) return `${wrong}: ${draw(whole)} is not ${draw(layout)}`;
       }
       return undefined;
     }));
@@ -109,8 +245,15 @@ describe('generated steps and edits', () => {
     expect(checked).toBeGreaterThan(400);
   });
 
-  it('P6 opens the same with and without a reload', () => {
-    none(broken(({ live, back }) => !alike(live.layout, back.layout, { sizes: !unmeasured(live) && !unmeasured(back) }) && `${draw(live.layout)} <> ${draw(back.layout)}`));
+  it('P6 opens the same with and without a reload, which keeps the places of the panels that are away', () => {
+    none(broken(({ here, there, live, back, before, after }) => {
+      for (const [state, { ctx }] of [[stage(before, there.ctx), there], [after, here]] as const) {
+        const again = reload(state, ctx);
+        const wrong = difference(wholeOf(state), wholeOf(again));
+        if (wrong) return `the arrangement, ${wrong}: ${show(state)} <> ${show(again)}`;
+      }
+      return differs(live, back, mainOf(here));
+    }));
   });
 });
 
@@ -128,7 +271,7 @@ it('P7 a row that only the minimum of another step made taller keeps its own hei
     // An edit there that leaves the rows alone must not store what the screen measured either.
     const panelId = panelsOf(visited.layout)[random(panelsOf(visited.layout).length)]!;
     const edited = applyCommand(visited, { type: 'activate', panelId }, there);
-    for (const end of [visited, edited]) expect(alike(visit(end, here).layout, start.layout), `seed ${seed} ${draw(start.layout)} -> ${draw(visit(end, here).layout)}`).toBe(true);
+    for (const end of [visited, edited]) expect(alike(visit(end, here).layout, start.layout, { lead: () => true }),`seed ${seed} ${draw(start.layout)} -> ${draw(visit(end, here).layout)}`).toBe(true);
   }
 });
 
@@ -168,10 +311,67 @@ describe('a page whose last step adds a row of answers', () => {
     expect(draw(back.layout)).toBe(draw(without(left.layout, new Set(['past']))));
   });
 
+  const splitOff = { panelId: 'units', position: 'right' } as const;
+  const awayAndBack: [Command, Command][] = [
+    [{ type: 'hide', panelId: 'spread' }, { type: 'show', panelId: 'spread' }],
+    [{ type: 'float', panelId: 'spread', box }, { type: 'dock', panelId: 'spread' }],
+  ];
+  it.each([
+    ['the menu', { type: 'move', panelId: 'spread', target: splitOff }],
+    ['a native drop', { type: 'engineEdit', edit: { kind: 'drop', panels: ['spread'], whole: false, target: splitOff } }],
+  ].flatMap(([how, split]) => awayAndBack.map(([away, open]) => [away.type, how, split, away, open] as [string, string, Command, Command, Command])))(
+    'keeps every width when an answer is %s and opened again after a split by %s', (_, __, split, away, open) => {
+      const placed = applyCommand(start(), split, last);
+      const back = applyCommand(applyCommand(placed, away, last), open, last);
+      expect(draw(back.layout)).toBe(draw(placed.layout));
+      expect(draw(visit(back, last).layout)).toBe(draw(placed.layout));
+    });
+
+  it('keeps the tab chosen at the last step in front when a border is moved at the earlier one', () => {
+    const together: Command[] = ['now', 'spread'].map(panelId => ({ type: 'move', panelId, target: { panelId: 'tree', position: 'center' } }));
+    const { left, back } = trip([{ type: 'move', panelId: 'past', target: { panelId: 'tree', position: 'right' } }, ...together], [{ type: 'engineEdit', edit: { kind: 'resizeBoundary', path: { row: 0, path: [] }, index: 0, delta: 40_000, minimums: [1, 1] } }]);
+    expect(frontOf(left.layout, 'tree')).toBe('spread');
+    expect(frontOf(visit(left, earlier).layout, 'tree')).toBe('now');
+    expect(draw(back.layout, { sizes: false, fronts: true })).toBe(draw(left.layout, { sizes: false, fronts: true }));
+  });
+
+  it('keeps every group when the first height mode returns at a step whose answers arrived after the switch', () => {
+    const { sharedRows: _sharedRows, ...spec } = last.spec;
+    const answering: Ctx = { ...last, spec };
+    const switched = applyCommand(applyCommand(start(), { type: 'preset', id: 'base' }, earlier), { type: 'mode', mode: 'stack' }, earlier);
+    const seen = visit(switched, answering);
+    expect(rowsOf(applyCommand(seen, { type: 'mode', mode: 'fit' }, answering).layout)).toBe(rowsOf(seen.layout));
+  });
+
   it('keeps two answers in one group when a panel is hidden at the earlier step', () => {
     const { back } = trip([join], [{ type: 'hide', panelId: 'past' }]);
     expect(draw(back.layout, { digits: 0 })).toMatch(/^column\[60 row\[\d+ \(tree\) \| \d+ \(breakdown now\) \| \d+ \(units spread\)\] \| 40 \(trend\)\]$/u);
   });
+});
+
+it('keeps the places of the other panels at a reload after a panel nobody placed moved from beside one of them to a shared row', () => {
+  const step = (panelIds: string[], beside: string, sharedRows: { id: string; panels: string[] }[]): Ctx => ({ viewport: null, spec: {
+    ...context(everyPanel.filter(id => !panelIds.includes(id))).spec, presets: [{ id: 'base', layout: row([50, 50], group('p'), group(beside)) }], sharedRows } });
+  const start = state({ mode: 'fit', root: column([50, 50], group('a'), group('b')) }, ['a', 'b']);
+  const beside = visit(start, step(['p', 'a'], 'a', []));
+  expect(beside.memory?.receivers).toEqual({ p: ['a'] });
+  expect(draw(wholeOf(visit(beside, step(['p', 'a', 'b'], 'c', [{ id: 'own', panels: ['p'] }]))))).toBe(draw(start.layout));
+});
+
+it.each<[string, Command]>([['hidden', { type: 'hide', panelId: 'b' }], ['floated', { type: 'float', panelId: 'b', box }]])('keeps the first heights the other rows got when a panel was %s', (_, command) => {
+  // A step opens before its viewport is measured, so nothing gives the rows a height again.
+  const step = (away: string[], viewport: Ctx['viewport'] = null): Ctx => ({ viewport, spec: { ...context([...away, 'c', 'd']).spec, rowPreferred: () => 300 } });
+  const start = applyCommand(state({ mode: 'stack', rows: ['p', 'a', 'b'].map(id => ({ node: group(id) })) }), command, step([], { visible: 900, fitBaseline: 740, oneRow: 400 }));
+  expect(start.layout.mode === 'stack' && start.layout.rows.map(({ px }) => typeof px)).toEqual(['number', 'number']);
+  expect(visit(visit(start, step(['a'])), step([])).layout).toEqual(start.layout);
+});
+
+it('takes only the dropped tab out of its group, not the absent one beside it', () => {
+  const start = stage(state({ mode: 'fit', root: row([30, 30, 40], group('p'), group('a', 'b'), group('c')) }), context(['b', 'd']));
+  const dropped = applyCommand(start, { type: 'engineEdit', edit: { kind: 'drop', panels: ['a'], whole: false, target: { panelId: 'c', position: 'center' } } }, context(['b', 'd']));
+  expect(tabPairs(dropped.layout)).toEqual(['a+c']);
+  expect(tabPairs(wholeOf(dropped))).toEqual(['a+c']);
+  expect(panelsOf(wholeOf(dropped))).toContain('b');
 });
 
 describe.each([['the same main result', false], ['another main result, hidden or floated here', true]] as const)('with %s', (_, other) => {

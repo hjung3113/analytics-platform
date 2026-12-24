@@ -1,15 +1,17 @@
 // The places of all panels of a workspace whose steps lack some of them (`awayIds`, #4493). `state.layout` is what is on screen;
 // `state.wholeLayout` also holds the panels that are not: the step lacks them, or the user hid, floated or collapsed them.
 // - A panel that leaves the screen changes nothing here, so it comes back as it was left.
-// - An edit on screen is carried in (`carryWhole`); `whole` without the absent panels is then `layout` again.
+// - An edit on screen is carried in (`carryWhole`) as the difference between the screen before and after it, both read under the same hidden,
+//   floated and collapsed panels. What the screen did by itself (space lent, a tab in front of an absent one) is no difference.
+// - The screen is `whole` without the absent panels, except that the main result of a step may come to the front of its group there.
 // - A panel on screen that `whole` does not hold is one nobody placed. It opens at its declared place at every visit, until the first
 //   command of the user takes it in where it stands.
 // - Row heights that only a minimum or a measurement raised are shown and not carried.
 import { itemAt, lastAt } from '../../itemAt';
-import { removePanels } from '../../dock/engine/edit';
+import { activate, removePanels } from '../../dock/engine/edit';
 import { normalizeTree } from '../../dock/engine/normalize';
 import { CAP, FULL, allot, rebase, refine, sumWeights } from '../../dock/engine/shares';
-import { isStackRowNode, locate, panelOrder, type FreeBranch, type FreeGroup, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
+import { locate, locatePanel, panelOrder, readingOrder, type FreeBranch, type FreeGroup, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
 import { intentOf, layoutPanelOrder } from './layoutPanels';
 import { sameStructure } from './placement';
 import { NEW_ROW_HEIGHT, fitRows, keepRowPx, layoutRows } from './rows';
@@ -89,9 +91,61 @@ export function project(whole: Layout, shown: Ids, state: WorkspaceState, spec: 
   return without(whole, absenceIn(whole, shown, state, spec));
 }
 
+const frontOf = (layout: Layout, id: string) => locatePanel(layout, id)?.group.active;
+
+/** `layout` with the front tab `choose` names for each group; without one the group keeps its own. */
+function withFronts(layout: Layout, choose: (group: FreeGroup) => string | undefined): Layout {
+  const groups = nodesOf(layout).flatMap(readingOrder);
+  return groups.reduce((next, group) => activate(next, choose(group) ?? group.active), layout);
+}
+
+/** The panel of `group` that is in front in `from`, other than one of `except`. */
+function frontIn(from: Layout, { panels, active }: FreeGroup, except: readonly string[] = []): string | undefined {
+  const fronts = panels.filter(id => !except.includes(id) && frontOf(from, id) === id);
+  return fronts.includes(active) ? active : fronts[0];
+}
+
+/** `into` with the tabs in front that are in front in `from`, also where the main result came to the front by itself. */
+export const keepFronts = (into: Layout, from: Layout): Layout => withFronts(into, group => frontIn(from, group));
+
+/** The screen of `state` with only `shown` on it, read from the whole layout; the tabs in front on screen stay there. */
+export function screenWith(state: WorkspaceState, shown: Ids, spec: WorkspaceSpec): Layout | null {
+  const layout = project(wholeOf(state), shown, state, spec);
+  return layout && keepFronts(layout, state.layout);
+}
+
+/**
+ * `state` with the front tabs its whole layout gives the screen: the one in front there, or the first while that one is absent. Only the main result
+ * of this step may stand in front instead, and a group of panels nobody placed has its own.
+ */
+export function withOwnFronts(state: WorkspaceState, spec: WorkspaceSpec): WorkspaceState {
+  const { wholeLayout: whole } = state;
+  if (!spec.awayIds || !whole) return state;
+  const layout = withFronts(state.layout, group => group.active === spec.primaryId || !group.panels.some(id => locatePanel(whole, id)) ? undefined
+    : frontIn(whole, group) ?? group.panels[0]);
+  return layout === state.layout ? state : withWhole({ ...state, layout }, whole);
+}
+
+/**
+ * `next` with the front tabs of `whole`, except where the command from `before` to `after` put another tab in front. It did not when the tab that was
+ * in front only left the group: the one that stands in for it is no choice.
+ */
+function carryFronts(next: Layout, whole: Layout, before: Layout, after: Layout, moved: readonly string[]): Layout {
+  return withFronts(next, group => {
+    const own = frontIn(whole, group, moved);
+    const shown = group.panels.find(id => locatePanel(after, id));
+    const front = shown && frontOf(after, shown);
+    if (front === undefined) return own;
+    const old = frontOf(before, front);
+    const chosen = moved.includes(front) || (old !== front && (old === undefined || frontOf(after, old) === front));
+    return own === undefined || chosen ? front : own;
+  });
+}
+
+/** The same splits, sizes and groups. Front tabs are carried on their own (`carryFronts`). */
 function sameNode(left: FreeNode, right: FreeNode): boolean {
   if (left === right) return true;
-  if (left.type === 'group') return right.type === 'group' && left.active === right.active && left.panels.length === right.panels.length
+  if (left.type === 'group') return right.type === 'group' && left.panels.length === right.panels.length
     && left.panels.every((id, index) => id === right.panels[index]);
   return right.type === 'branch' && left.dir === right.dir && left.children.length === right.children.length
     && left.sizes.every((size, index) => size === right.sizes[index]) && left.children.every((child, index) => sameNode(child, itemAt(right.children, index)));
@@ -106,17 +160,14 @@ function sameSplits(left: Layout | null, right: Layout): boolean {
   return mine.length === theirs.length && mine.every((node, index) => sameStructure(node, itemAt(theirs, index), { ignoreTabOrder: true }));
 }
 
-/** `node` with the sizes, front tabs and tab order of `view`, which is its shown part. An absent track keeps its ratio to the shown one beside it. */
+/** `node` with the sizes and tab order of `view`, which is its shown part. An absent track keeps its ratio to the shown one beside it. */
 function fitNode(node: FreeNode, view: FreeNode, absent: Absence): FreeNode {
   if (!panelOrder(node).some(id => absent.ids.has(id))) return sameNode(node, view) ? node : view;
   if (node.type === 'group') {
     if (view.type !== 'group') return node;
     let at = 0;
     const panels = node.panels.map(id => absent.ids.has(id) ? id : view.panels[at++] ?? id);
-    // An absent front tab stays in front until the user picks another than the one that stands in for it.
-    const front = absent.ids.has(node.active) ? view.panels[0] : node.active;
-    const active = view.active === front ? node.active : view.active;
-    return active === node.active && panels.every((id, index) => id === node.panels[index]) ? node : { type: 'group', panels, active };
+    return panels.every((id, index) => id === node.panels[index]) ? node : { ...node, panels };
   }
   const parts = node.children.map(child => shownPart(child, absent));
   const living = parts.flatMap((part, index) => part ? [{ index, part }] : []);
@@ -165,21 +216,23 @@ function fitSizes(node: FreeBranch, tracks: readonly { index: number; weight: nu
   const asked = allot(sumWeights(members.map(indices => weightOf(sizes, indices))), wanted);
   for (const [at, indices] of members.entries()) {
     const scale = itemAt(asked, at) / weightOf(sizes, indices);
-    for (const index of itemAt(followers, at)) sizes[index] = Math.max(1, Math.round(itemAt(sizes, index) * scale));
+    // Beside a track that was next to nothing the scale has no bound, and `rebase` is exact only for weights up to `CAP`.
+    for (const index of itemAt(followers, at)) sizes[index] = Math.min(CAP, Math.max(1, Math.round(itemAt(sizes, index) * scale)));
     const weights = allot(Math.max(indices.length, itemAt(asked, at)), indices.map(index => itemAt(sizes, index)));
     indices.forEach((index, member) => { sizes[index] = Math.max(1, itemAt(weights, member)); });
   }
   return sumWeights(sizes) > CAP ? rebase(sizes) : sizes;
 }
 
-/** `whole` with the sizes, front tabs and tab order of `view`, which has the same splits and groups. */
-function fitLayout(whole: Layout, view: Layout, absent: Absence, spec: WorkspaceSpec): Layout {
+/** `whole` with the sizes and tab order of `view`, which has the same splits and groups. A row as tall as in `was` keeps its own height. */
+function fitLayout(whole: Layout, view: Layout, was: Layout | undefined, absent: Absence, spec: WorkspaceSpec): Layout {
   if (!absent.ids.size) return view;
   if (whole.mode === 'fit') {
     const root = view.mode === 'fit' ? fitNode(whole.root, view.root, absent) : whole.root;
     return root === whole.root ? whole : { mode: 'fit', root };
   }
   const viewRows = layoutRows(view);
+  const wasRows = was?.mode === 'stack' ? was.rows : [];
   let from = 0;
   const rows = whole.rows.map((row): StackRow => {
     const part = shownPart(row.node, absent);
@@ -189,12 +242,35 @@ function fitLayout(whole: Layout, view: Layout, absent: Absence, spec: Workspace
     const own = viewRows.slice(from, from + (split?.children.length ?? 1));
     from += own.length;
     const parts = split?.sizes ?? [1];
-    const kept = row.px !== undefined && allot(row.px, parts).every((px, at) => itemAt(own, at).px === px || itemAt(own, at).px === keepRowPx(px, itemAt(own, at).node, spec));
+    const old = row.px === undefined ? undefined : allot(row.px, parts);
+    // The first height a row gets is its own, also when it was measured. As the rows of a column on screen it gets none.
+    const unchanged = own.map(({ node, px }, at) => (split || old) && wasRows.some(other => other.px === px && samePanels(other.node, node))
+      || (old !== undefined && (px === old[at] || px === keepRowPx(itemAt(old, at), node, spec))));
+    const kept = !unchanged.includes(false);
     // A row just made beside rows with a height has none yet. It counts as a new row, so the others keep theirs.
-    const heights = kept || own.every(({ px }) => px === undefined) ? undefined : own.map(({ px }) => px ?? NEW_ROW_HEIGHT);
+    const heights = kept || own.every(({ px }) => px === undefined) ? undefined
+      : own.map(({ px }, at) => (unchanged[at] ? old?.[at] : undefined) ?? px ?? NEW_ROW_HEIGHT);
     const node = fitNode(row.node, split ? { ...split, sizes: heights ?? parts, children: own.map(({ node: child }) => child) } : itemAt(own, 0).node, absent) as StackRow['node'];
     const px = heights ? sumWeights(heights) : kept ? row.px : undefined;
     return node === row.node && px === row.px ? row : { node, ...(px === undefined ? {} : { px }) };
+  });
+  return rows.every((row, index) => row === whole.rows[index]) ? whole : { mode: 'stack', rows };
+}
+
+const samePanels = (left: FreeNode, right: FreeNode) => {
+  const [mine, theirs] = [panelOrder(left), panelOrder(right)];
+  return mine.length === theirs.length && mine.every(id => theirs.includes(id));
+};
+const heightOf = (layout: Layout | null, node: FreeNode): number | undefined =>
+  layout?.mode === 'stack' ? layout.rows.find(row => samePanels(row.node, node))?.px : undefined;
+
+/** `whole` with the height a row has in `view` where it has none of its own. A row that stands in `view` as the rows of its column gets none. */
+function withFirstHeights(whole: Layout, view: Layout, absent: Absence): Layout {
+  if (whole.mode !== 'stack') return whole;
+  const rows = whole.rows.map((row): StackRow => {
+    const part = row.px === undefined ? shownPart(row.node, absent) : null;
+    const px = part ? heightOf(view, part) : undefined;
+    return px === undefined ? row : { ...row, px };
   });
   return rows.every((row, index) => row === whole.rows[index]) ? whole : { mode: 'stack', rows };
 }
@@ -319,20 +395,23 @@ function stacked(upper: Layout, lower: Layout): Layout {
   return root ? { mode: 'fit', root } : lower;
 }
 
-/** `whole` after its shown part became `view`. `moved` are the panels whose place the user changed. */
-export function carryView(whole: Layout, view: Layout, moved: readonly string[], state: WorkspaceState, spec: WorkspaceSpec): Layout {
+/** `whole` after its shown part became `view` from `was`, apart from the front tabs. `moved` are the panels whose place the user changed. */
+export function carryView(whole: Layout, view: Layout, moved: readonly string[], state: WorkspaceState, spec: WorkspaceSpec, was = view): Layout {
   const shown = new Set(layoutPanelOrder(view));
   const known = new Set(layoutPanelOrder(whole));
+  const placed = new Set([...moved, ...[...shown].filter(id => !known.has(id))]);
+  const old = layoutPanelOrder(was);
   const absent = absenceIn(whole, shown, state, spec);
+  // Panels were only put away or opened, so the screen was read from `whole` (`screenWith`). Only a first height may be new.
+  if (!placed.size && (old.length !== shown.size || old.some(id => !shown.has(id)))) return withFirstHeights(whole, view, absent);
   if (!absent.ids.size) return view;
   /** `next` with the sizes of `view`, when it looks like `view` on screen. */
-  const settled = (next: Layout): Layout | undefined => {
+  const settled = (next: Layout, from?: Layout): Layout | undefined => {
     const gone = absenceIn(next, shown, state, spec);
-    return sameSplits(without(next, gone), view) ? fitLayout(next, view, gone, spec) : undefined;
+    return sameSplits(without(next, gone), view) ? fitLayout(next, view, from, gone, spec) : undefined;
   };
-  const placed = new Set([...moved, ...[...shown].filter(id => !known.has(id))]);
   if ([...shown].every(id => known.has(id))) {
-    const same = settled(whole);
+    const same = settled(whole, was);
     if (same) return same;
   }
   const rest = removePanels(whole, placed).layout;
@@ -347,20 +426,35 @@ export function carryView(whole: Layout, view: Layout, moved: readonly string[],
   return settled(withPlacesOf(view, whole)) ?? view;
 }
 
-/** `state` with `whole`, which is stored only while it holds other panels than the screen. */
+/** `state` with `whole`, which is stored only while it says more than the screen: other panels, another tab in front than the main result, or a height a minimum raised. */
 export function withWhole(state: WorkspaceState, whole: Layout): WorkspaceState {
   const { wholeLayout, ...rest } = state;
-  const shown = new Set(layoutPanelOrder(state.layout));
   const held = layoutPanelOrder(whole);
-  if (held.length === shown.size && held.every(id => shown.has(id))) return wholeLayout ? rest : state;
+  const heights = state.layout.mode === 'stack' ? state.layout.rows.map(({ px }) => px) : [];
+  if (held.length === layoutPanelOrder(state.layout).length && held.every(id => frontOf(state.layout, id) === frontOf(whole, id))
+    && (whole.mode === 'fit' || whole.rows.every(({ px }, index) => px === undefined || px === heights[index]))) return wholeLayout ? rest : state;
   return wholeLayout === whole ? state : { ...rest, wholeLayout: whole };
 }
 
-/** Carry the change of the screen from `before` to `after` into the whole. */
+/** Carry the change of the screen from `before` to `after` into the whole, and nothing else. `moved` are the panels whose place the user changed. */
 export function carryWhole(before: WorkspaceState, after: WorkspaceState, spec: WorkspaceSpec, moved: readonly string[] = []): WorkspaceState {
   if (!spec.awayIds) return after;
   const whole = wholeOf(before);
-  return withWhole(after, whole.mode === after.layout.mode ? carryView(whole, after.layout, moved, after, spec) : after.layout);
+  if (whole.mode !== after.layout.mode) return withWhole(after, after.layout);
+  const next = carryFronts(carryView(whole, after.layout, moved, after, spec, before.layout), whole, before.layout, after.layout, moved);
+  return withWhole(withHeights(after, next, spec), next);
+}
+
+/** `state` with the height `whole` gives a row that has none on screen yet: beside an absent panel, a height for one row of a column is one for all. */
+function withHeights(state: WorkspaceState, whole: Layout, spec: WorkspaceSpec): WorkspaceState {
+  const { layout } = state;
+  if (layout.mode !== 'stack' || layout === whole || layout.rows.every(({ px }) => px !== undefined)) return state;
+  const given = project(whole, new Set(layoutPanelOrder(layout)), state, spec);
+  const rows = layout.rows.map((row): StackRow => {
+    const px = row.px ?? heightOf(given, row.node);
+    return px === row.px || px === undefined ? row : { ...row, px };
+  });
+  return rows.every((row, index) => row === layout.rows[index]) ? state : { ...state, layout: { mode: 'stack', rows } };
 }
 
 /**

@@ -330,7 +330,7 @@ export function reconcileStage(
     if (first === undefined) layout = absentLayout(layout, spec.primaryId);
     else if (spec.awayIds) {
       // With steps it can be here for this step only, so it joins no group of the user.
-      presetReceivers[spec.primaryId] = locatePanel(layout, first)?.group.panels ?? [];
+      presetReceivers[spec.primaryId] = presetReceivers[first] ?? locatePanel(layout, first)?.group.panels ?? [];
       layout = insert(layout, singleGroup(spec.primaryId), { panelId: first, position: 'left' }, half).layout;
     } else layout = insert(layout, singleGroup(spec.primaryId), { panelId: first, position: 'center' }, half, { tabIndex: 0 }).layout;
     awaiting.delete(spec.primaryId);
@@ -424,9 +424,11 @@ export function reconcileStage(
   const keptMarks = fallback.size && marked ? marked.filter(id => !fallback.has(id)) : marked;
   const oldReceivers = oldMemory?.receivers;
   let receivers = oldReceivers;
-  if (oldReceivers && fallback.size) {
+  // With steps every arrival is placed anew, so what it took its space from at an earlier visit no longer holds.
+  const anew = spec.awayIds ? new Set(arrivals.filter(id => fallback.has(id) || !presetReceivers[id])) : fallback;
+  if (oldReceivers && anew.size) {
     const entries = Object.entries(oldReceivers);
-    const kept = entries.filter(([id]) => !fallback.has(id));
+    const kept = entries.filter(([id]) => !anew.has(id));
     if (kept.length !== entries.length) receivers = kept.length ? Object.fromEntries(kept) : undefined;
   }
   if (Object.entries(presetReceivers).some(([id, ids]) => ids.join('\n') !== receivers?.[id]?.join('\n'))) receivers = { ...receivers, ...presetReceivers };
