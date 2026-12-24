@@ -2359,6 +2359,20 @@ describe('PanelWorkspace: revealRequest (#690)', () => {
         }
       });
 
+      it('makes a panel dropped on the bottom band the last row when the row it leaves becomes two rows (#4700)', async () => {
+        const split: PanelWorkspaceProps['presets'][number] = {
+          id: 'split', label: { ko: '나눔', en: 'Split' },
+          layout: { type: 'branch', dir: 'row', sizes: [1, 1], children: [group(['selector']), { type: 'branch', dir: 'column', sizes: [1, 1], children: [group(['trend']), group(['detail'])] }] },
+        };
+        mountWorkspace({ panels: makePanels('none'), presets: [split], initialPreset: 'split', initialMode: 'stack' });
+        await ready();
+        expect(dockProps.current!.layout).toMatchObject({ dir: 'row', children: [{ panels: ['selector'] }, { dir: 'column' }] });
+        act(() => { dockProps.current!.onEdit({ kind: 'drop', panels: ['selector'], whole: false, target: { below: 1 } }); });
+        await waitFor(() => { expect(dockProps.current!.layout).toMatchObject({ dir: 'column' }); });
+        const rows = (dockProps.current!.layout as { children: { panels?: string[] }[] }).children;
+        expect(rows.map(row => row.panels)).toEqual([['trend'], ['detail'], ['selector']]);
+      });
+
       it.each(['scope', 'scrollport'] as const)('retires a row placement when the mounted workspace changes %s', async boundary => {
         const layoutCase = cases[0]!;
         const renderAt = (changed: boolean) => shell(
