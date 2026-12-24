@@ -73,9 +73,17 @@ const reload = (card: Card) => waitFor(() => {
   return button;
 }, slow);
 
+/** No attribute in `area`, itself included, carries a mapping id, a model id or a target key. */
+function expectNoCopiedAttribute(area: Element, ...mappingIds: string[]) {
+  const copied = [...mappingIds, modelId, other, 'ROBOT/MOVE'];
+  const found = [area, ...area.querySelectorAll('*')].flatMap(element => [...element.attributes])
+    .filter(({ value }) => copied.some(text => value.includes(text))).map(({ name, value }) => `${name}=${value}`);
+  expect(found).toEqual([]);
+}
+
 describe('a conflict re-check', () => {
-  async function conflict(first: ApiResponse<never>) {
-    const card = await mount('검토 a');
+  async function conflict(first: ApiResponse<never>, name: string | RegExp = '검토 a') {
+    const card = await mount(name);
     fireEvent.click(card.getByRole('button', { name: '거절' }));
     fireEvent.change(card.getByLabelText(/거절 사유/), { target: { value: '조건 다름' } });
     fireEvent.click(card.getByRole('button', { name: '거절하기' }));
@@ -119,6 +127,12 @@ describe('a conflict re-check', () => {
     fireEvent.click(await reload(card));
     await waitFor(() => expect(article.getAttribute('aria-label')).toBe('검토 a'), slow);
     expect(article.getAttribute('aria-description')).toBe('a');
+  });
+
+  it('carries no copied id or key in any attribute of a withdrawn stored card', async () => {
+    rows = [row('mapping-1'), rows[1]!];
+    await conflict(lost, /검토 mapping/);
+    expectNoCopiedAttribute(screen.getByRole('article'), 'mapping-1');
   });
 
   it.each([
@@ -173,6 +187,7 @@ it('withdraws a computed pair when the read before its proposal is lost, and off
   expect(document.activeElement).toBe(await reload(card));
   expect(card.queryByText('로봇 이송')).toBeNull();
   expect(screen.getByRole('article').getAttribute('aria-label')).toBe('검토');
+  expectNoCopiedAttribute(screen.getByRole('article'));
   planning = null;
   fireEvent.click(await reload(card));
   // The section asks for its suggestions again, so the card may be a new one.
@@ -206,6 +221,7 @@ describe('the read right after a saved proposal', () => {
     expect(card.queryByRole('button', { name: '같은 개념으로 확정' })).toBeNull();
     // The name of a withdrawn card carries nothing copied either.
     expect(screen.getByRole('article').getAttribute('aria-label')).toBe('검토');
+    expectNoCopiedAttribute(screen.getByRole('article'), 'saved-a', 'saved-b');
 
     // Lost once more: the way on stays.
     fireEvent.click(await reload(card));
@@ -330,6 +346,20 @@ describe('the list the cards come from', () => {
     expect(await cardOf()).toBeTruthy();
     expect(conceptReads).toBe(before + 1);
     expect(listRefetch).not.toHaveBeenCalled();
+  });
+  it('moves focus in a card whose members can no longer be read to their own way on, which carries no copied id or key', async () => {
+    rows = [row('mapping-1'), rows[1]!];
+    section('conflict', unknownFailure);
+    const card = await screen.findByRole('article', { name: /검토 mapping/ }, slow);
+    type(card);
+    const button = within(card).getByRole('button', { name: '거절하기' });
+    button.focus();
+    recovery = lost;
+    fireEvent.click(button);
+    await waitFor(() => expect(screen.queryByRole('article')).toBeNull(), slow);
+    const place = document.querySelector('[data-review-card]')!;
+    await waitFor(() => expect(document.activeElement).toBe(within(place as HTMLElement).getByRole('button', { name: RELOAD })), slow);
+    expectNoCopiedAttribute(place, 'mapping-1');
   });
   it('reads suggestions and history again the same way', async () => {
     const show = section('forbidden', unknownFailure);

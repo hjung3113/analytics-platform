@@ -17,6 +17,9 @@ import { shortId, isAnswered, isLostRead, type ApiResponse, type Text } from '@a
 const lacksRetry = ({ outcome, recovery }: ApiResponse<unknown>) => (outcome === 'error' || outcome === 'timeout') && recovery?.retryable !== true;
 /** How the id of a suggestion's card starts; a stored card has its mapping's id. */
 const SUGGESTION_ID = '["suggestion"';
+/** Which card an element marked `data-review-card` is. The id names copied content, so it stays out of the markup; a card that left the page keeps its entry. */
+const cardIds = new WeakMap<Element, string>();
+const holdCardId = (id: string) => (element: Element | null) => { if (element) cardIds.set(element, id); };
 /** The control inside `area` that reads again what could not be read. */
 const readAgain = (area: Element) => area.querySelector<HTMLElement>('[data-review-reload]:enabled, [data-outcome-retry]');
 /** A failed read of the section with its way on. */
@@ -197,7 +200,7 @@ function ReviewCard({ modelId, current, row, suggestion, all, reload, definition
   // What names a card is copied content too, so a withdrawn card goes without it.
   const subject = readRefused ? null : !suggestion ? shortId(row.id) : `${key} · ${suggestion.candidate.modelName} · ${suggestion.candidate.targetKey}`;
   const cardName = [tx(specMessages.review), subject].filter(Boolean).join(' ');
-  return <article {...keepFocus} data-review-card={cardId} aria-description={readRefused ? undefined : row?.id} aria-label={cardName} aria-busy={pending || undefined} className="grid gap-3 border-b border-border-subtle py-4">
+  return <article {...keepFocus} ref={holdCardId(cardId)} data-review-card="" aria-description={readRefused ? undefined : row?.id} aria-label={cardName} aria-busy={pending || undefined} className="grid gap-3 border-b border-border-subtle py-4">
     {!readRefused && <>
     <div className="flex flex-wrap items-center gap-2"><StatusBadge tone={waiting ? 'warning' : active?.reviewState === 'confirmed' ? 'success' : 'neutral'}>{waiting ? tx(specMessages.proposalAwaitingHumanReview) : active?.reviewState === 'confirmed' ? tx(specMessages.confirmed) : tx(specMessages.rejected)}</StatusBadge><h4 ref={headingRef} tabIndex={-1} className="text-lg font-semibold">{active?.conceptLabel ?? suggestion?.source.name}</h4><span className="text-sm">{tx(relationLabel)}</span>{active?.targetState === 'target_gone' && <StatusBadge tone="warning">{tx(commonMessages.targetGone)}</StatusBadge>}</div>
     <div className="grid grid-cols-2 gap-3"><Definition modelName={active?.modelName ?? all.find(r => r.modelId === modelId)?.modelName ?? tx(specMessages.currentModel)} targetKey={key} name={active?.targetName ?? suggestion?.source.name ?? null} spec={definitions.get(modelId)?.response?.data ?? current} query={definitions.get(modelId)} />
@@ -278,7 +281,7 @@ export function ConceptReview({ modelId, current, mappings, suggestions, reload,
   const membershipGate = (row: ConceptMappingRow, key: string) => {
     const membership = members.get(row.conceptId);
     return membership
-      ? <div key={key} data-review-card={key}><ReadFailure response={membership.response} onRetry={membership.refetch} /></div>
+      ? <div key={key} ref={holdCardId(key)} data-review-card=""><ReadFailure response={membership.response} onRetry={membership.refetch} /></div>
       : <p key={key} role="status">{tx(specMessages.loadingDefinition)}</p>;
   };
   const historyFailures = historyQueries.flatMap((q, index) => q.response && !isAnswered(q.response.outcome)
@@ -301,8 +304,8 @@ export function ConceptReview({ modelId, current, mappings, suggestions, reload,
   const keepFocus = useFocusKeeper(mappings.status !== 'done', (area, control) => {
     if (focusAfter.current) return null;
     if (control.isConnected) return nearbyControl(area, control) ?? sectionHeading.current;
-    const id = control.closest<HTMLElement>('[data-review-card]')?.dataset['reviewCard'];
-    const place = [...area.querySelectorAll<HTMLElement>('[data-review-card]')].find(card => card.dataset['reviewCard'] === id)
+    const left = control.closest('[data-review-card]'), id = left ? cardIds.get(left) : undefined;
+    const place = [...area.querySelectorAll('[data-review-card]')].find(card => cardIds.get(card) === id)
       ?? listFailure.current ?? (id?.startsWith(SUGGESTION_ID) ? suggestFailure.current : null);
     return (place && readAgain(place)) ?? sectionHeading.current;
   });
