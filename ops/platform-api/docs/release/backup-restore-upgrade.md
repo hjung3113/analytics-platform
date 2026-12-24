@@ -123,26 +123,30 @@ uses the operator's real settings** from `.env.production`. It never runs
 
 The script prints the manifest's backup time (`createdAt`) and the count of active API tokens (unrevoked, with no expiry or an expiry still in the future), followed by a warning to reconcile access before switching traffic. Restore never revokes tokens automatically.
 
-**Reconcile access before traffic.** Re-revoke API tokens and re-apply every capability grant/deny and role change made after the printed backup time, before traffic goes to the restored stack. Revocations after the backup and their audit rows are not in the dump; tokens without `expires_at` never expire. Use the original stack's records or operator records to identify those changes; the restored audit trail cannot supply them. Start only the restored database for this operator work, using the printed volume settings and both compose files, before starting the serving backend/edge.
+**Reconcile access before traffic.** Re-revoke API tokens and re-apply every capability grant/deny and role change made after the printed backup time, before traffic goes to the restored stack. Revocations after the backup and their audit rows are not in the dump; tokens without `expires_at` never expire. Use the original stack's records or operator records to identify those changes; the restored audit trail cannot supply them. Start only the restored database for this operator work, before starting the serving backend/edge, with both compose files and the two target values in front of the command:
+`RELEASE_POSTGRES_VOLUME=platform-restore_postgres RELEASE_MINIO_VOLUME=platform-restore_minio docker compose --env-file .env.production -f docker-compose.production.yml -f docker-compose.restore-platform-restore.yml -p platform-restore up -d --force-recreate --no-deps --wait postgres`.
 
 **Switch traffic.** Put the two printed lines `RELEASE_POSTGRES_VOLUME=…` and `RELEASE_MINIO_VOLUME=…` into
-`.env.production`. Stop the old stack's `edge` (and `backend`), then start the restored stack on the published port:
-`docker compose --env-file .env.production -f docker-compose.production.yml -f docker-compose.restore-platform-restore.yml -p platform-restore up -d`
-(the script prints the exact command). **Later-start rule: if `docker-compose.restore-<project>.yml` exists, every compose command for that project uses both `-f` files; `upgrade.sh` keeps the pin file current.** The pin file is installation state: git-ignored, and backed up together with `.env.production`. To keep the
+`.env.production`, and change or unset the same variables where the shell exports them: an exported value wins over the file.
+Stop the old stack's `edge` (and `backend`), then start the restored stack on the published port:
+`RELEASE_POSTGRES_VOLUME=platform-restore_postgres RELEASE_MINIO_VOLUME=platform-restore_minio docker compose --env-file .env.production -f docker-compose.production.yml -f docker-compose.restore-platform-restore.yml -p platform-restore up -d --force-recreate`
+(the script prints the exact command). It names both volumes and recreates the containers, so it also works again after a way back. **Later-start rule: if `docker-compose.restore-<project>.yml` exists, every compose command for that project uses both `-f` files; `upgrade.sh` keeps the pin file current.** The pin file is installation state: git-ignored, and backed up together with `.env.production`. To keep the
 project name `platform-api` instead, run the restore with `--project platform-api --replace-live` and
 `RESTORE_CONFIRM=platform-api`: the live containers are stopped first, the live volumes stay untouched, and
 the script prints the command that goes back to them (see «Way back» below).
 
 **Way back after `--replace-live`.** After a failed or a successful run, use the command the script prints: it sets the old
-`RELEASE_*` values, leaves out the pin file of this restore and recreates the containers (`--force-recreate`). The `RELEASE_*`
+`RELEASE_*` values (the volume names compose resolved before the restore), leaves out the pin file of this restore and recreates the containers (`--force-recreate`). The `RELEASE_*`
 values alone are not enough on compose older than 2.32, because the existing containers stay on the restored volumes. If
-you already put the two printed lines into `.env.production`, put the old values back there too.
+you already put the two printed lines into `.env.production`, put the old values back there too,
+and in the shell if it exports the two variables.
 
 **Failed restore.** The script stops at the first failing step, prints the reason, stops the target's containers (nothing
-keeps running on unverified data) and keeps the half-built target volumes for inspection. The source backup and the live volumes are unchanged, so the live stack keeps running (or, after
-`--replace-live`, start it again with the printed command, see «Way back» above). Fix the cause (damaged file → use the previous backup; password or
+keeps running on unverified data) and, if the target was started, keeps the half-built target volumes for inspection. The source backup and the live volumes are unchanged, so the live stack keeps running (or, after
+`--replace-live`, start it again with the printed command, see «Way back» above; it is also printed when stopping the live stack failed or was interrupted). Fix the cause (damaged file → use the previous backup; password or
 env problem → fix `.env.production`) and restore into a new `--project` name. Remove a failed target only after inspecting it:
-`docker compose -p <target> down; docker volume rm <target>_postgres <target>_minio`.
+`docker compose -p <target> down; docker volume rm <target>_postgres <target>_minio`. After `--replace-live` never run that `down`,
+because the live stack has the same project name: once the live stack runs again, only `docker volume rm` the two target volumes.
 
 ## Upgrade
 
