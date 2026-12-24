@@ -5,7 +5,7 @@ import { Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, Dropdo
 import type { Sheet } from '../board/boardModel';
 import { useElementWidth } from '../board/layout';
 import { useTabRow } from '../board/useTabRow';
-import { useMenuPick } from './menuTabs';
+import { useMenuPick } from './menuPick';
 import { stopOf } from './tabMoves';
 import type { TabName } from './tabNames';
 import type { TabsText } from './text';
