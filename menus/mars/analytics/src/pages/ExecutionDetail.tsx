@@ -167,7 +167,7 @@ function OccurrenceBody({ execution, segments, lang }: { execution: { room: stri
     </Panel>
 
     <Panel title={m('executionDetailLineage')} subtitle={m('executionDetailAnExampleLogicalPathTheSourcePath')}>
-      <p className="t-mono text-xs text-text-secondary">occurrence_directory → mart.productivity_hourly → execution-detail</p>
+      <p className="text-xs text-text-secondary">{m('executionDetailLineagePath')}</p>
       <p className="mt-2 text-xs text-text-muted">{m('executionDetailTheKeyAnchorIsOpaqueAndIs', { anchor: String(execution.anchor) })}</p>
     </Panel>
   </div>;

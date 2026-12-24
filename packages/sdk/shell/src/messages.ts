@@ -29,7 +29,7 @@ export const SHELL_MESSAGES = {
   targetGroupReasonOther: { ko: '쓸 수 없음', en: 'Unavailable' },
   customGroupBlockedNote: { ko: '커스텀 조회 그룹 {id}: {reason}. 대상에서 빼거나 다른 그룹을 고르세요.', en: 'Custom query group {id}: {reason}. Remove it from the target or pick another group.' },
   targetGroupSaveDisabled: { ko: '커스텀 조회 그룹을 고른 조건은 고정으로만 저장', en: 'A rule with custom query groups can only be saved as fixed IDs.' },
-  targetGroupRoomAxisSaveDisabled: { ko: '공정을 고른 조건은 고정으로만 저장', en: 'A rule with a process can only be saved as fixed IDs.' },
+  targetGroupRoomAxisSaveDisabled: { ko: '‘{axis}’ 선택이 있는 조건은 고정으로만 저장', en: 'A rule with “{axis}” can only be saved as fixed IDs.' },
   targetGroupAllOff: { ko: '분류마다 값을 하나 이상 골라 주세요.', en: 'Pick at least one value in each facet.' },
   targetGroupSaveAction: { ko: '그룹으로 저장', en: 'Save as group' },
   targetGroupName: { ko: '이름', en: 'Name' },

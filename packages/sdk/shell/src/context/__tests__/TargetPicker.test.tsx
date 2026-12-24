@@ -372,7 +372,7 @@ it.each([null, ['PHOTO']])('blocks rule saving for an injected roomNames axis wi
   const dialog = await screen.findByRole('dialog', { name: '대상' });
   await within(dialog).findByRole('table');
   expect(within(dialog).getByRole('button', { name: '그룹으로 저장' })).toBeDisabled();
-  expect(within(dialog).getByRole('note')).toHaveTextContent('공정을 고른 조건은 고정으로만 저장');
+  expect(within(dialog).getByRole('note')).toHaveTextContent('‘주입 축’ 선택이 있는 조건은 고정으로만 저장');
   fireEvent.click(within(dialog).getByRole('checkbox', { name: 'E1 선택' }));
   expect(within(dialog).getByRole('button', { name: '그룹으로 저장' })).toBeEnabled();
   fireEvent.click(within(dialog).getByRole('button', { name: '그룹으로 저장' }));

@@ -307,7 +307,7 @@ export const HW_TIME_RUN_SOURCE_MESSAGES = {
   trend: { ko: '추세에서 다른 설비와 날짜를 고를 수 있도록 조회 기간 전체를 보여 줍니다.', en: 'The trend keeps the full query period so you can select other equipment and dates.' },
   summary: { ko: '조회 기간 전체의 집계를 비교합니다.', en: 'This comparison uses aggregates for the full query period.' },
   sourceRange: { ko: '설비별 집계는 조회 기간 전체에서 계산합니다.', en: 'Equipment aggregates use the full query period.' },
-  held: { ko: '유지 중인 설비를 보여 줍니다.', en: 'This table uses the held equipment selection.' },
+  held: { ko: '이전에 선택한 설비를 보여 줍니다.', en: 'This table uses the held equipment selection.' },
   scatter: { ko: '회차 산점도는 조회 조건에 맞는 표본을 보여 줍니다.', en: 'The scatter shows sampled runs under the query conditions.' },
   detached: { ko: '구간 분포의 연결이 해제돼 있습니다.', en: 'The range distribution is unlinked.' },
   conditions: { ko: '이 패널은 조회 조건을 따릅니다.', en: 'This panel uses the query conditions.' },

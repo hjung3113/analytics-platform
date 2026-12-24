@@ -58,7 +58,7 @@ describe('ExecutionDetail return origin (#2008 KER-2)', () => {
     render(<I18nProvider><PlatformProvider equipmentAxes={TEST_AXES} adapter={adapter} registry={restrictedRegistry}><ExecutionDetail params={{ equipmentId: 'EQ1' }} /></PlatformProvider></I18nProvider>);
     await screen.findByTestId('occurrence-key');
     fireEvent.click(screen.getByRole('button', { name: '더보기' }));
-    expect(screen.getByText(/돌아갈 화면 정보가 없어 현재 조회 조건으로 사이클타임 분석을 엽니다/)).toBeTruthy();
+    expect(screen.getByText(/현재 조회 조건으로 사이클타임 분석을 엽니다/)).toBeTruthy();
   });
 });
 
@@ -104,7 +104,7 @@ describe('ExecutionDetail compact identity band (#2302)', () => {
     renderAt(`&entityType=job&anchor=2456001${returnTo}`);
     await screen.findByTestId('occurrence-key');
     fireEvent.click(screen.getByRole('button', { name: '더보기' }));
-    const guidance = screen.queryByText(/돌아갈 화면 정보가 없어 현재 조회 조건으로 사이클타임 분석을 엽니다/);
+    const guidance = screen.queryByText(/현재 조회 조건으로 사이클타임 분석을 엽니다/);
     expect(Boolean(guidance)).toBe(!restored);
     if (guidance) expect(within(guidance.parentElement!).getByRole('link', { name: /사이클타임/ })).toBeTruthy();
   });
@@ -122,7 +122,7 @@ describe('ExecutionDetail compact identity band (#2302)', () => {
     const tip = within(band).getByRole('button', { name: '설명' });
     const description = document.getElementById(tip.getAttribute('aria-describedby')!)!;
     expect(description.className).toContain('sr-only');
-    expect(description.textContent).toContain('조회 조건은 모두 참고 정보입니다');
+    expect(description.textContent).toContain('출발한 화면의 기간과 대상 조건은 실행 구간을 자르지 않습니다');
     expect(description.textContent).toContain('Lot은 검색 보조');
   });
 });
