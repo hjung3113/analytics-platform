@@ -4,6 +4,7 @@ import {
   type PanelInstance, type PanelInstanceInput, type PanelInstanceOutput,
 } from '@ap/contracts';
 import { apply, panelSlots, settle, unsavedOf, type PanelApplied, type PanelEvent, type PanelNow, type PanelRule, type PanelSlotDeclaration, type PanelSlotRules, type PanelState } from '../model';
+import type { CapturedLayout } from '../../layoutHandover';
 import { project, settingsOf, type SettingsFacts } from '../projection';
 
 /** A page and a Registry that say nothing of a panel's inputs. */
@@ -916,20 +917,31 @@ describe('W6–W9, W14, W15, P14: saved graphs', () => {
     expect(apply(hwTime, bound, now, { kind: 'bound', viewId: 'A', stored })).toEqual({ state: bound });
   });
 
-  describe('`madeFrom` names the view before a new save only while the new view is selected (#4680)', () => {
+  describe('`handover` waits for the layout of a new view only while that view is selected (#4680)', () => {
     const now = at();
-    const bind = (state: PanelState, viewId: string | null, created?: boolean) =>
-      act(hwTime, state, now, { kind: 'bound', viewId, ...(created !== undefined && { stored: saved(hwTime, state, now), created }) }).state;
+    const bind = (state: PanelState, viewId: string | null, handover?: CapturedLayout | false) =>
+      act(hwTime, state, now, { kind: 'bound', viewId, ...(handover !== undefined && { stored: saved(hwTime, state, now) }), ...(handover && { handover }) }).state;
+    const layout = (from: string): CapturedLayout => ({ from, stored: { getItem: () => null, setItem: () => {} } });
+    const first = layout('none'), second = layout('A');
     const start = opened(hwTime, null, now);
-    const made = bind(bind(start, 'A', true), 'B', true);
+    const made = bind(bind(start, 'A', first), 'B', second);
 
-    it('is the view before it, or none', () => {
-      expect([bind(start, 'A', true).madeFrom, made.madeFrom]).toEqual([{ viewId: start.viewId }, { viewId: 'A' }]);
+    it('is what the last new save captured', () => {
+      expect(bind(start, 'A', first).handover).toBe(first);
+      expect(made.handover).toBe(second);
     });
 
     it('stays when the new view is saved over, and through a drill', () => {
-      expect(bind(made, 'B', false).madeFrom).toEqual({ viewId: 'A' });
-      expect(settle(hwTime, made, at({}, { depth: 2 })).madeFrom).toEqual({ viewId: 'A' });
+      expect(bind(made, 'B', false).handover).toBe(second);
+      expect(settle(hwTime, made, at({}, { depth: 2 })).handover).toBe(second);
+    });
+
+    it('is taken once, and an answer for an earlier value leaves the later one', () => {
+      const take = (handover: CapturedLayout) => act(hwTime, made, now, { kind: 'taken', handover }).state;
+      expect(take(first)).toBe(made);
+      const taken = take(second);
+      expect(taken.handover).toBeUndefined();
+      expect(bind(taken, 'B', false).handover).toBeUndefined();
     });
 
     it.each<[string, () => PanelState]>([
@@ -939,7 +951,7 @@ describe('W6–W9, W14, W15, P14: saved graphs', () => {
       ['the new view opens again', () => act(hwTime, made, now, { kind: 'open', outcome: null, viewId: 'B' }).state],
       ['other conditions', () => settle(hwTime, made, at({}, { query: 'q2' }))],
       ['another Scope', () => settle(hwTime, made, at({}, { owner: 'u1:1:MEM2' }))],
-    ])('goes when %s', (_name, next) => { expect(next().madeFrom).toBeUndefined(); });
+    ])('goes when %s', (_name, next) => { expect(next().handover).toBeUndefined(); });
   });
 
   it('P11, P14: a made chart opens in its own place and a new shape redraws it there, without keeping it through a drill', () => {
@@ -1525,6 +1537,7 @@ describe('every event changes only what its row names', () => {
     select: [['another trend', { kind: 'select', panel: 'trend', item: 'M1/b', linked: true }, { page: { ...page, trend: ['M1/b'] } }]],
     show: [['the made chart', { kind: 'show', slot: 'saved-instance-chart-1' }, {}]],
     revealed: [['what came forward', { kind: 'revealed' }, {}]],
+    taken: [['no layout waits', { kind: 'taken', handover: { from: 'none', stored: { getItem: () => null, setItem: () => {} } } }, {}]],
     bound: [
       ['a save', save, { notice: null }],
       ['a Save As', { kind: 'bound', viewId: 'B' }, { notice: null, viewId: 'B' }],

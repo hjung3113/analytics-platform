@@ -195,3 +195,88 @@ it('saving over the open view and clearing the selection carry nothing', async (
   expect(arrangement().hidden).toBe(plain.hidden);
   expect(record(null)).toBeUndefined();
 });
+
+describe('the arrangement is handed over once, when the new view first opens', () => {
+  const BASE = INDEX.replace(/:scopes$/, '');
+  const DONUT_ID = 'donut';
+  const index = (): [string, string][] => JSON.parse(storage.getItem(INDEX) ?? '[]');
+  const write = (entries: readonly [string, string][]) => { act(() => { storage.setItem(INDEX, JSON.stringify(entries)); }); };
+  const drawn = () => arrangement().groups.flat().some(tab => tab.replace('*', '') === DONUT_ID);
+  /** The record of a view whose donut is hidden, as HW Time writes it. */
+  async function hiddenRecord() {
+    await mount(saved('A'));
+    await open('A');
+    await command(DONUT, '숨기기');
+    const value = record('A')!;
+    cleanup();
+    storage.clear();
+    window.history.replaceState(null, '', '/');
+    return value;
+  }
+  /** A row the address cannot name takes the workspace away; the page and the selected view stay. */
+  async function unmountWorkspace() {
+    await act(async () => setPage({ row: '///' }));
+    await settle();
+    expect(document.querySelector('[data-panel-workspace]')).toBeNull();
+  }
+  async function mountWorkspace() {
+    await act(async () => setPage({ row: null }));
+    await settle();
+    await waitFor(() => expect(document.querySelector('[data-panel-workspace]')).not.toBeNull());
+  }
+
+  it('a workspace that comes back takes nothing another tab did to the source since', async () => {
+    const hidden = await hiddenRecord();
+    await mount(saved('A'));
+    await open('A');
+    const id = await saveNew('mine');
+    const mine = arrangement();
+    write([[JSON.stringify(['MEM', 'A']), hidden]]);
+    await unmountWorkspace();
+    await mountWorkspace();
+    expect(views.selected?.view.id).toBe(id);
+    expect(arrangement()).toEqual(mine);
+    expect(record(id)).toBeUndefined();
+  });
+
+  it('an untouched layout from the unscoped preference gives the new view no record', async () => {
+    const hidden = await hiddenRecord();
+    storage.setItem(BASE, hidden);
+    const others = JSON.stringify([['["MEM","other"]', hidden]]);
+    storage.setItem(INDEX, others);
+    await mount(saved('A'));
+    await open('A');
+    const mine = arrangement();
+    expect(drawn()).toBe(false);
+    await saveNew('mine');
+    expect(arrangement()).toEqual(mine);
+    fireEvent(window, new Event('pagehide'));
+    expect(storage.getItem(INDEX)).toBe(others);
+  });
+
+  it('an unreadable record of the new view shows the declared layout and stays as it is', async () => {
+    await mount(saved('A'));
+    await open('A');
+    const declared = arrangement();
+    await command(DONUT, '숨기기');
+    record('A');
+    // The fixture store counts on from its one seeded view.
+    write([[JSON.stringify(['MEM', 'v2']), '{'], ...index()]);
+    expect(await saveNew('mine')).toBe('v2');
+    expect(arrangement()).toEqual(declared);
+    expect(record('v2')).toBe('{');
+  });
+
+  it('a workspace that is away while the save is confirmed still opens the new view with the arrangement', async () => {
+    await mount(saved('A'));
+    await open('A');
+    await command(DONUT, '숨기기');
+    const mine = arrangement();
+    await unmountWorkspace();
+    const id = await saveNew('mine');
+    expect(record(id)).toBeUndefined();
+    await mountWorkspace();
+    expect(arrangement()).toEqual(mine);
+    expect(record(id)).toBe(record('A'));
+  });
+});

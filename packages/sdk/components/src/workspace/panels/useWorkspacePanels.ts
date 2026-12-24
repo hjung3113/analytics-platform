@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { PANEL_INSTANCE_INPUTS_MAX, PANEL_INSTANCES_MAX, type AnalysisSelection, type MenuViewPanels, type PanelInstance, type Text } from '@ap/contracts';
 import { formatText, parseAnalysisSelection, useI18n, usePlatform, useQueryContext, useSavedViewPanels } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../../messages';
 import type { AnalysisPanelDraft } from '../PanelAdd';
 import type { PanelWorkspaceProps } from '../PanelWorkspace';
+import { captureLayout, type LayoutHandover } from '../layoutHandover';
 import { apply, settle, unsavedOf, type PanelEvent, type PanelNow, type PanelRefusal, type PanelRules, type PanelSlotRules, type PanelState, type RevealOptions } from './model';
 import { project, settingsOf, type OpenPanel, type PanelOffer, type PanelSelection, type PanelSettings } from './projection';
 
@@ -88,8 +89,8 @@ export interface WorkspacePanels<F, P extends PanelRules = PanelRules> {
     away?: readonly string[];
     /** With `layoutPerView`: the stored layout of this Scope and view. */
     scope?: string;
-    /** With `scope`, while its view is one a save has just made: the scope whose arrangement goes along. */
-    scopeFrom?: string;
+    /** With `scope`: carries the arrangement at a new save into the view it made, once. */
+    handover?: LayoutHandover;
   };
 }
 
@@ -209,6 +210,13 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
     if ('state' in result) commit(current, result.state, change);
   };
 
+  const layoutScope = (viewId: string | null) => JSON.stringify([global.scopeId, viewId]);
+  const readLayout = useRef<Parameters<LayoutHandover['attach']>[0] | null>(null);
+  const attachLayout = useCallback<LayoutHandover['attach']>(read => {
+    readLayout.current = read;
+    return () => { if (readLayout.current === read) readLayout.current = null; };
+  }, []);
+
   useSavedViewPanels({
     // A refused edit no graph can hold still differs from the opened view. It is never stored: its reason blocks the save.
     value: refusedEdit ? unsavedDraft(graph ?? { version: 1, instances: [] }) : graph,
@@ -225,7 +233,11 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
       receive({ kind: 'open', outcome, viewId: viewId ?? null }, { focus: null });
       startOpening(() => {});
     },
-    onViewIdChange: (viewId, stored, created) => receive({ kind: 'bound', viewId, ...(stored !== undefined && { stored }), ...(created && { created }) }),
+    onViewIdChange: (viewId, stored, created) => {
+      const before = (live.current?.state.panels ?? panels).viewId;
+      const handover = created && rules.declaration.layoutPerView ? captureLayout(readLayout.current, layoutScope(before)) : undefined;
+      receive({ kind: 'bound', viewId, ...(stored !== undefined && { stored }), ...(handover && { handover }) });
+    },
   });
 
   const { focus } = state;
@@ -266,7 +278,6 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
     const title = titles[key], offer = offers.panels[key];
     return title && offer?.hold ? [{ key, source: source as AnalysisPanelDraft['source'], item: { id: key, title, again: offer.follow ? 'follow' as const : 'hold' as const, slots: beside === undefined ? [key] : [key, beside] } }] : [];
   });
-  const layoutScope = (viewId: string | null) => JSON.stringify([global.scopeId, viewId]);
   const heldNow = Object.fromEntries(Object.entries(hold ?? {}).flatMap(([key, value]) => value ? [[key, value]] : []));
 
   const refusal = (event: PanelEvent) => {
@@ -304,7 +315,7 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
       reveal: revealRequest,
       removed: panels.dropped.ids.length ? panels.dropped : null,
       ...(away && { away: awaySlots }),
-      ...(rules.declaration.layoutPerView && { scope: layoutScope(panels.viewId), ...(panels.madeFrom && { scopeFrom: layoutScope(panels.madeFrom.viewId) }) }),
+      ...(rules.declaration.layoutPerView && { scope: layoutScope(panels.viewId), handover: { attach: attachLayout, captured: panels.handover, onTaken: handover => receive({ kind: 'taken', handover }) } }),
       addition: offered.length ? {
         items: offered.map(panel => panel.item),
         hold: true,

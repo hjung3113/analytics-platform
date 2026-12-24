@@ -96,12 +96,13 @@ it('passes panel and workspace fields through under their PanelWorkspace names',
   const away = ['later'];
   const removed = { ids: ['gone'], seq: 1 };
   const recipe = () => undefined;
+  const handover = { attach: () => () => {}, onTaken: () => {} };
   const declare = (mode?: 'fit' | 'stack') => workspace({
     ...base, roles: { main: role('main', fields) }, layout: tabs('main'), ...(mode && { mode }),
-    form: 'classic', away, removed, scope: 'view-1', scopeFrom: 'view-0', recipe, toolbar: 'actions',
+    form: 'classic', away, removed, scope: 'view-1', handover, recipe, toolbar: 'actions',
   });
   expect(declare().panels[0]).toEqual({ id: 'main', title: text('main'), render, primary: true, ...fields });
-  expect(declare()).toMatchObject({ awayPanels: away, removedPanels: removed, persistenceScope: 'view-1', persistenceScopeFrom: 'view-0', panelRecipe: recipe, toolbarActions: 'actions' });
+  expect(declare()).toMatchObject({ awayPanels: away, removedPanels: removed, persistenceScope: 'view-1', persistenceHandover: handover, panelRecipe: recipe, toolbarActions: 'actions' });
   expect([declare(), declare('stack'), declare('fit')].map(props => props.defaultLayoutRevision)).toEqual(['classic:stack', 'classic:stack', 'classic:fit']);
 });
 

@@ -97,6 +97,11 @@ const viewOf = (graph: MenuViewPanels | null, over: { id?: string; to?: string; 
 });
 const plain = (id: string, panel = id): PanelInstance => ({ id, source: { kind: 'declared', panel }, inputs: [], outputs: [] });
 const open = (id: string) => act(async () => { expect(await views.select(id)).toMatchObject({ ok: true }); });
+/** The scope whose layout waits for the new view. No workspace is mounted here, so the hook captured the stored one. */
+function handedFrom() {
+  const captured = panels.workspace.handover?.captured;
+  return captured && 'from' in captured ? captured.from : undefined;
+}
 async function savedPanels() {
   let graph: MenuViewPanels | null | undefined;
   await act(async () => {
@@ -600,8 +605,8 @@ describe('a menu that lays its own panels out', () => {
     expect([slots(), panels.workspace.removed]).toEqual([[], null]);
   });
 
-  it('`scopeFrom` is the scope before a new save, and nothing else gives one (#4680)', async () => {
-    const scoped = () => [panels.workspace.scope, panels.workspace.scopeFrom];
+  it('only a new save hands a layout over, and it is the one of the scope before it (#4680)', async () => {
+    const scoped = () => [panels.workspace.scope, handedFrom()];
     await mount('', { rules: VIEWS }, createFakeSavedViewStore([viewOf(null)]));
     await open('view');
     expect(scoped()).toEqual(['["MEM","view"]', undefined]);
@@ -615,15 +620,21 @@ describe('a menu that lays its own panels out', () => {
     await act(async () => views.clearSelection());
     expect(scoped()).toEqual(['["MEM",null]', undefined]);
     await savedPanels();
-    expect(panels.workspace.scopeFrom).toBe('["MEM",null]');
+    expect(handedFrom()).toBe('["MEM",null]');
+    const { captured, onTaken } = panels.workspace.handover!;
+    await act(async () => onTaken(captured!));
+    expect(handedFrom()).toBeUndefined();
+    const source = panels.workspace.scope;
+    await savedPanels();
+    expect(handedFrom()).toBe(source);
     await act(async () => platform.setGlobal({ scopeId: 'MEM2' }));
-    expect(panels.workspace.scopeFrom).toBeUndefined();
+    expect(handedFrom()).toBeUndefined();
   });
 
   it.each<[string, () => Promise<unknown>, string]>([
     ['another view opens', () => open('view'), '["MEM","view"]'],
     ['the Scope changes', () => act(async () => platform.setGlobal({ scopeId: 'MEM2' })), '["MEM2",null]'],
-  ])('a save that lands after %s gives no `scopeFrom` (#4680)', async (_name, move, scope) => {
+  ])('a save that lands after %s hands nothing over (#4680)', async (_name, move, scope) => {
     const store = createFakeSavedViewStore([viewOf(null)]);
     await mount('', { rules: VIEWS }, store);
     let answer!: () => void;
@@ -632,7 +643,7 @@ describe('a menu that lays its own panels out', () => {
     await act(async () => { pending = views.saveAs({ name: 'late', kind: 'menu-view' }); });
     await move();
     await act(async () => { answer(); await pending; });
-    expect([panels.workspace.scope, panels.workspace.scopeFrom]).toEqual([scope, undefined]);
+    expect([panels.workspace.scope, handedFrom()]).toEqual([scope, undefined]);
   });
 
   it('declares no scope or away slots for a menu that asks for neither', async () => {

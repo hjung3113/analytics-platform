@@ -207,11 +207,16 @@ test.describe('HW Time saved views and shared conditions', () => {
     await arrangement(rearranged);
     await evidence(page, testInfo, '4680-new-view-keeps-arrangement');
 
-    // The view before the save has the arrangement it had, and the new one opens with its own again, after a reload too.
+    // The views before the saves have the arrangement they had, and the new one opens with its own again, after a reload too.
     await pickView(page, 'E2E HW Time before');
     await expect(trigger(page)).toHaveAccessibleName('저장된 뷰: E2E HW Time before');
     await closeQueryEditor(page);
     await arrangement(resized);
+    // The view the last save started from: the panel was hidden while it was open.
+    await pickView(page, 'E2E HW Time wide');
+    await expect(trigger(page)).toHaveAccessibleName('저장된 뷰: E2E HW Time wide');
+    await closeQueryEditor(page);
+    await arrangement(rearranged);
     await page.reload();
     await pickView(page, 'E2E HW Time arranged');
     await expect(trigger(page)).toHaveAccessibleName('저장된 뷰: E2E HW Time arranged');

@@ -3,6 +3,7 @@ import {
   type AnalysisSelection, type MenuViewPanels, type PanelInstance, type PanelInstanceInput, type PanelInstanceOutput,
 } from '@ap/contracts';
 import { followInput, followInstead, freePanelId, holdInput, holdsSelection, resolveHeldInputs, type HeldAnalysisSelection, type SavedViewPanelsOutcome, type UnsavedPanels } from '@ap/kernel';
+import type { CapturedLayout } from '../layoutHandover';
 
 /**
  * Which panels of a workspace are open and what each one reads (#4493). Pure: no React, DOM or storage.
@@ -114,8 +115,8 @@ export interface PanelState {
   /** A connection was edited, so drill and query keep every panel. */
   readonly kept: boolean;
   readonly viewId: string | null;
-  /** Set while `viewId` is a view a save has just made: the view selected before it, whose layout goes along (#4680). */
-  readonly madeFrom?: { readonly viewId: string | null } | undefined;
+  /** What a new save hands to the layout of `viewId`, until a workspace has opened it (#4680). */
+  readonly handover?: CapturedLayout | undefined;
   /** The view whose panels `inView` are. It stays when only the selection goes, so it can differ from `viewId` (#4638). */
   readonly heldBy: string | null;
   /** Ties a save answer to this arrangement; an edit keeps it. */
@@ -137,8 +138,10 @@ export type PanelEvent =
   | { readonly kind: 'edit'; readonly instance: PanelInstance; readonly connections?: boolean }
   | { readonly kind: 'chart'; readonly instance: PanelInstance; readonly pinned?: boolean }
   | { readonly kind: 'open'; readonly outcome: SavedViewPanelsOutcome; readonly viewId: string | null }
-  /** `viewId` is the selected view. `stored` is the graph a save wrote, as it was at the press, or `null` when nothing holds the panels any more. Left out, what holds them stays. `created`: the save made this view. */
-  | { readonly kind: 'bound'; readonly viewId: string | null; readonly stored?: MenuViewPanels | null; readonly created?: boolean }
+  /** `viewId` is the selected view. `stored` is the graph a save wrote, as it was at the press, or `null` when nothing holds the panels any more. Left out, what holds them stays. `handover`: the save made this view, and this was the layout then. */
+  | { readonly kind: 'bound'; readonly viewId: string | null; readonly stored?: MenuViewPanels | null; readonly handover?: CapturedLayout | undefined }
+  /** A workspace has opened the layout of the new view with this value. */
+  | { readonly kind: 'taken'; readonly handover: CapturedLayout }
   | { readonly kind: 'show'; readonly slot: string; readonly options?: RevealOptions }
   | { readonly kind: 'revealed' };
 export type PanelRefusal = 'unknown' | 'unchanged' | 'unreadable' | 'notReady' | 'value' | 'pair' | 'instances' | 'inputs' | 'cycle' | 'invalid';
@@ -456,7 +459,7 @@ export function settle(rules: PanelSlotRules, state: PanelState | null, now: Pan
   if (entries !== next.entries) next = { ...next, entries };
   if (keep !== 'all' && queried && rules.declaration.layoutPerView && next.viewId !== null) {
     // Other conditions leave the layout of the opened view, so what they close keeps its place there.
-    next = { ...next, viewId: null, madeFrom: undefined, dropped: { ...next.dropped, ids: [] } };
+    next = { ...next, viewId: null, handover: undefined, dropped: { ...next.dropped, ids: [] } };
   } else if (keep !== 'all' || next.dropped.ids.length) {
     // A place waits to be taken out until a workspace is mounted, and a panel that is open again has a new one.
     const open = slotsOf(rules, entries), { ids, seq } = next.dropped;
@@ -744,19 +747,20 @@ export function apply(rules: PanelSlotRules, given: PanelState | null, now: Pane
       return { state: { ...fresh(now, state), reveal: { ...reveal, queue: [] }, viewId, heldBy: viewId, notice: outcome === 'unreadable' ? outcome : null, entries: instances.map(instance => ({ instance, by: 'user', ...(viewId !== null && { inView: instance }) })) } };
     }
     case 'bound': {
-      const { viewId, stored, created } = event;
-      const madeFrom = created ? { viewId: state.viewId } : viewId === state.viewId ? state.madeFrom : undefined;
+      const { viewId, stored } = event;
+      const handover = event.handover ?? (viewId === state.viewId ? state.handover : undefined);
       const dropped = viewId === state.viewId ? state.dropped : { ...state.dropped, ids: [] };
       const held = (list: Entries): Entries => stored === undefined ? list : heldAs(rules, list, stored, now);
       const heldBy = stored === undefined ? state.heldBy : viewId ?? (stored && state.heldBy);
-      if (state.notice !== 'replaced') return { state: viewId === state.viewId && stored === undefined ? state : { ...state, viewId, madeFrom, heldBy, notice: viewId === state.viewId ? state.notice : null, dropped, entries: held(entries) } };
+      if (state.notice !== 'replaced') return { state: viewId === state.viewId && stored === undefined ? state : { ...state, viewId, handover, heldBy, notice: viewId === state.viewId ? state.notice : null, dropped, entries: held(entries) } };
       // The save wrote these panels in place of the unreadable ones. Nothing changes on screen: what the address opened and the save wrote is the user's now.
       const written = graphOf(rules, state, now)?.instances.map((instance): PanelEntry => {
         const entry = entries.find(({ instance: { id } }) => id === instance.id);
         return entry?.by === 'user' ? entry : entry ? byUser(rules, entry.instance) : { instance, by: 'user' };
       });
-      return { state: { ...state, viewId, madeFrom, heldBy, notice: null, dropped, entries: byAddress(rules, held(written ?? []), now) } };
+      return { state: { ...state, viewId, handover, heldBy, notice: null, dropped, entries: byAddress(rules, held(written ?? []), now) } };
     }
+    case 'taken': return { state: state.handover === event.handover ? { ...state, handover: undefined } : state };
     case 'show': {
       // After the panels still coming forward, and before one that waits for its item.
       const { queue } = reveal, next: Reveal = { slot: event.slot, ...event.options };
