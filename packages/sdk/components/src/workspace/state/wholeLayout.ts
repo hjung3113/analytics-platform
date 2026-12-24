@@ -7,7 +7,9 @@
 //   panel moves that panel. A tab placed after the last visible one goes right after it. A new outer track shares equally after a native drop.
 // - Every other edit keeps the places. Its sizes, tab order and front tabs are carried in (`carryWhole`). What the screen did by itself (space lent, a
 //   tab in front of an absent one) is no edit.
-// - The screen is `whole` without the absent panels, except that the main result of a step may come to the front of its group there.
+// - The screen is `whole` without the absent panels, except that the main result of a step may come to the front of its group there. For an absent front
+//   tab the nearest visible one to its left in `whole` stands in, or else the nearest to its right (`without`). That is no choice of the user. A panel
+//   nobody placed counts where the first command takes it in, so that command changes no front tab.
 // - A panel on screen that `whole` does not hold is one nobody placed. It opens at its declared place at every visit, until the first command of the
 //   user takes it in. It enters beside everything that its neighbour on screen stands for: the widest part of the whole that shows only that
 //   neighbour there (`widestPart`), so it opens no split a person made. In Stack that part never goes past the row that holds the neighbour; in Fit
@@ -45,12 +47,12 @@ function absenceIn(whole: Layout, shown: Ids, state: WorkspaceState, spec: Works
   return { ids, namesOf: (id, parent) => lendsTo(state, spec, id, parent) };
 }
 
-/** `layout` without the absent panels, whose space goes to the panels that had it (`lending.ts`). */
+/** `layout` without the absent panels, whose space goes to the panels that had it (`lending.ts`), and with a tab that stands in for an absent front one. */
 export function without(layout: Layout, absent: Absence): Layout | null {
   if (!layoutPanelOrder(layout).some(id => absent.ids.has(id))) return layout;
   const full: Layout = layout.mode === 'fit' ? { mode: 'fit', root: lent(layout.root, absent) }
     : { mode: 'stack', rows: layout.rows.map(row => ({ ...row, node: lent(row.node, absent) as StackRow['node'] })) };
-  return removePanels(full, absent.ids, undefined, { activeFallback: 'first' }).layout;
+  return removePanels(full, absent.ids, undefined, { activeFallback: 'left' }).layout;
 }
 
 function shownPart(node: FreeNode, absent: Absence): FreeNode | null {
@@ -100,14 +102,15 @@ export function screenWith(state: WorkspaceState, shown: Ids, spec: WorkspaceSpe
 }
 
 /**
- * `state` with the front tabs its whole layout gives the screen: the one in front there, or the first while that one is absent. Only the main result
- * of this step may stand in front instead, and a group of panels nobody placed has its own.
+ * `state` with the front tabs its whole layout gives the screen. Only the main result of this step may stand in front instead. A group of only panels
+ * nobody placed keeps its own: the whole says nothing about it, and `withPlacesOf` would give it its first tab.
  */
 export function withOwnFronts(state: WorkspaceState, spec: WorkspaceSpec): WorkspaceState {
   const { wholeLayout: whole } = state;
   if (!spec.awayIds || !whole) return state;
-  const layout = withFronts(state.layout, group => group.active === spec.primaryId || !group.panels.some(id => locatePanel(whole, id)) ? undefined
-    : frontIn(whole, group) ?? group.panels[0]);
+  const own = project(withPlacesOf(whole, state.layout), new Set(layoutPanelOrder(state.layout)), state, spec);
+  const layout = own ? withFronts(state.layout, group => group.active === spec.primaryId || !group.panels.some(id => locatePanel(whole, id)) ? undefined
+    : frontIn(own, group)) : state.layout;
   return layout === state.layout ? state : withWhole({ ...state, layout }, whole);
 }
 

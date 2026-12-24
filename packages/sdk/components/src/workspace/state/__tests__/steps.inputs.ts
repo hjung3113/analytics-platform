@@ -56,10 +56,23 @@ export const alike = (left: Layout | null, right: Layout | null, options?: Compa
 export const frontOf = (layout: Layout, id: string) => locatePanel(layout, id)?.group.active;
 /**
  * The only tabs that lead without a person's choice. The main result leads when it arrives at a step, and when the front tab of its group is not
- * there. In any other group whose front tab is not there, the first one leads. `chosen` is the arrangement a person made, with the tabs they chose.
+ * there. In any other group whose front tab is not there, the nearest tab on its left leads, or else on its right. `chosen` is the arrangement a
+ * person made, with the tabs they chose and their order. A tab it does not hold counts right before the one that follows it on screen, or else right
+ * after the one before it. In a group it does not hold, the first one leads.
  */
-export const leads = (chosen: Layout, main: string) => (id: string, panels: readonly string[]) =>
-  id === frontOf(chosen, id) || id === main || (panels[0] === id && !panels.includes(frontOf(chosen, id) ?? ''));
+export const leads = (chosen: Layout, main: string) => (id: string, panels: readonly string[]) => {
+  const held = panels.map(each => locatePanel(chosen, each)?.group).find(Boolean);
+  if (id === held?.active || id === main) return true;
+  if (!held) return panels[0] === id;
+  const tabs = [...held.panels];
+  for (const [at, each] of panels.entries()) {
+    if (tabs.includes(each)) continue;
+    const next = panels.slice(at + 1).find(other => tabs.includes(other));
+    tabs.splice(next === undefined ? tabs.indexOf(itemAt(panels, at - 1)) + 1 : tabs.indexOf(next), 0, each);
+  }
+  const [front, there] = [tabs.indexOf(held.active), (each: string) => panels.includes(each)];
+  return !there(held.active) && id === (tabs.slice(0, front).filter(there).at(-1) ?? tabs.slice(front).find(there));
+};
 /** The arrangement with the places of all panels. */
 export const wholeOf = ({ wholeLayout, layout }: WorkspaceState) => wholeLayout ?? layout;
 /** The rows with their splits and groups, whichever height mode lays them out. */
