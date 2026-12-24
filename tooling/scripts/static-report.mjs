@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 // #2181: a report, with one gate: the runtime cycle count may not rise above RUNTIME_CYCLE_LIMIT (exit 3). Counts what knip finds unused (files, exports, types, dependencies) across the workspace and what
 // madge finds circular inside the SDK (packages/sdk), once with type-only imports and once without (the runtime cycles).
-// CI runs it on main pushes and manual runs only (the `static-report` job); a PR never waits on it.
+// CI runs the whole report on main pushes and manual runs only (the `static-report` job). A PR that changes SDK code runs `--runtime-cycles`, the gate alone.
 // Knip stays report-only under #2181.
 // Separate from tooling/scripts/quality-report.mjs (#3219), which lists source patterns for review rounds.
 //
 //   node tooling/scripts/static-report.mjs [--out <dir>]   writes knip.json, cycles.json, cycles-runtime.json and summary.md to <dir>
 //                                                         (default: a temp dir), prints the summary, appends it to $GITHUB_STEP_SUMMARY
+//   node tooling/scripts/static-report.mjs --runtime-cycles   only the gate: prints the runtime cycles when they are above the limit; writes no file
 //   node tooling/scripts/static-report.mjs --self-test
-// Exit status: 0 = report written, 1 = a tool could not run or its output was not JSON, 2 = usage, 3 = report written but the
-// runtime (type imports excluded) cycle count is above RUNTIME_CYCLE_LIMIT. Only 3 fails the CI job (owner 2026-12-07).
+// Exit status: 0 = done, 1 = a tool could not run or its output was not JSON, 2 = usage, 3 = the runtime (type imports excluded)
+// cycle count is above RUNTIME_CYCLE_LIMIT. CI passes 1 with a warning (owner 2026-12-07).
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -86,10 +87,28 @@ function runJson(args, env) {
   }
 }
 
+/** The gate alone: the runtime cycles, each on one line when there are too many. `run` is replaced by the self-test. */
+function runtimeCyclesOnly(run = runJson, log = console) {
+  try {
+    const cycles = run([MADGE, ...MADGE_ARGS], RUNTIME_ONLY);
+    if (!overRuntimeLimit(cycles)) {
+      log.log(`static-report: ${cycles.length} runtime cycles in packages/sdk, limit ${RUNTIME_CYCLE_LIMIT}`);
+      return 0;
+    }
+    log.error(`static-report: ${cycles.length} runtime cycles in packages/sdk, limit ${RUNTIME_CYCLE_LIMIT}:`);
+    for (const cycle of cycles) log.error(`  ${[...cycle, cycle[0]].join(' → ')}`);
+    return 3;
+  } catch (error) {
+    log.error(`static-report: ${error.message}`);
+    return 1;
+  }
+}
+
 function main(args) {
+  if (args.length === 1 && args[0] === '--runtime-cycles') return runtimeCyclesOnly();
   const outIndex = args.indexOf('--out');
   if (args.length !== (outIndex === -1 ? 0 : 2) || (outIndex !== -1 && !args[outIndex + 1])) {
-    console.error('usage: static-report.mjs [--out <dir>] | --self-test');
+    console.error('usage: static-report.mjs [--out <dir>] | --runtime-cycles | --self-test');
     return 2;
   }
   const out = outIndex === -1 ? mkdtempSync(join(tmpdir(), 'static-report-')) : args[outIndex + 1];
@@ -137,6 +156,12 @@ function selfTest() {
   check('summary: at the limit is not over it', summary({ knip, cycles: [], runtimeCycles: runtimeAtLimit }).includes('OVER THE LIMIT'), false);
   check('verdict: the limit passes, one above fails (exit 3)', [overRuntimeLimit(runtimeAtLimit), overRuntimeLimit([...runtimeAtLimit, ['ui/a.ts', 'ui/b.ts']])], [false, true]);
   check('summary: one above the limit says so', summary({ knip, cycles: [], runtimeCycles: [...runtimeAtLimit, ['ui/a.ts', 'ui/b.ts']] }).includes('OVER THE LIMIT'), true);
+  const lines = [];
+  const log = { log: (line) => lines.push(line), error: (line) => lines.push(line) };
+  const failing = () => { throw new Error('madge printed no JSON'); };
+  check('gate alone: at the limit 0, above it 3, a tool failure 1',
+    [() => runtimeAtLimit, () => [...runtimeAtLimit, ['ui/a.ts', 'ui/b.ts']], failing].map((run) => runtimeCyclesOnly(run, log)), [0, 3, 1]);
+  check('gate alone: names the files of a cycle', lines.includes('  ui/a.ts → ui/b.ts → ui/a.ts'), true);
   check('env stubs: database targets pass the throwaway-database shape (localhost:5439, platform_<name>)', [KNIP_ENV.DATABASE_URL, KNIP_ENV.DATABASE_URL_MIGRATE].every((url) => /^postgres:\/\/platform_(app|migrate):stub@localhost:5439\/platform_[a-z_]+$/.test(url)), true);
   if (bad) { console.error(`static-report self-test: ${bad} failing`); return 1; }
   console.log('static-report self-test passed');
