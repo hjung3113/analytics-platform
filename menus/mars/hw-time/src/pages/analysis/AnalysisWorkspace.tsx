@@ -37,7 +37,7 @@ import { createMotionRangeSelection, motionRangeDrillPatch, NO_INPUTS, useMotion
 import { HW_TIME_FILTER_KEYS } from '../../shared/useHwTimeFilter';
 import { useStableCallback } from '../../shared/useStableCallback';
 import { BoundHistoryPanel, EquipmentDaysPanel, ParetoPanel, VerdictDonut } from './NewPanels';
-import { heatmapValues, hiddenMatrixPopulation, VERDICT_CATEGORIES, verdictEmphasis } from './newPanelData';
+import { drawsBar, heatmapValues, hiddenBars, hiddenMatrixPopulation, VERDICT_CATEGORIES, verdictEmphasis } from './newPanelData';
 import { CATALOG_IDS, DEFAULT_TREND_SLOT, HW_TIME_WORKSPACE_KEY, chartRows, panelCatalog, projectBarData, rowLabel, stepOf, workspaceOptions, type CatalogId, type Step, hierarchyChoice, pointMotions, unavailableHierarchyInput, type HierarchyInput } from './stepped';
 import { panelDeclarations, panelRunTarget, projectDisplayInputs, projectQueryInputs, workspacePanelContext } from './panelDeclaration';
 
@@ -352,8 +352,8 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
     }),
     columns: sourceColumns, getRowId: sourceRowId, maxRows: HW_TIME_MAX_ROWS.level, closeOnSuperseded: true,
   } : undefined;
-  const exclusions = hiddenMatrixPopulation(depth === 1 || !typeId ? matrices : { [typeId]: data }, filter, depth < 3 || allMotions ? null : motionId, depth === 4 ? moduleId : null);
-  // The frame's tools sit in the panel head, so a chart without bars leaves together with them.
+  const exclusions = drawsBar(shaped) ? [] : hiddenBars({ depth, matrices, typeId, motionId, moduleId, allMotions }, filter);
+  // The frame's tools sit in the panel head, so a chart the checks emptied leaves together with them.
   if (exclusions.length) return <FilteredPanelNotice exclusions={exclusions} />;
   return <div className="flex h-full min-h-0 flex-col">
     <AnalysisChartFrame chartId={chartId} title={title[lang]} summary="quiet" tooltipMode="item"

@@ -2,14 +2,30 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { MenuQuery } from '@ap/contracts';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { HwTimeMatrix } from '../../../endpoints';
 import { answer, renderOverview } from '../test-support';
 
 await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).mockEchartsCanvas(); });
 afterEach(() => { cleanup(); window.history.replaceState(null, '', '/'); });
 
 const panel = async (id: string) => within(await screen.findByRole('region', { name: `panel ${id}` }));
-const seriesOf = (node: HTMLElement) => (JSON.parse(node.textContent!) as { series: { id: string }[] }).series.map(item => item.id);
-const recover = { name: '필터에서 다시 표시' };
+/** The series with a measured value. A series without one draws no bar. */
+const barsOf = (node: HTMLElement) => (JSON.parse(node.textContent!) as { series: { id: string; points: [string, number | null][] }[] }).series
+  .filter(item => item.points.some(([, value]) => value !== null)).map(item => item.id);
+/** Answers with the given value for a Module–Motion pair of every equipment. */
+const reading = (value: number | null, motion: string, module?: string) => (request: MenuQuery) => {
+  const response = answer(request);
+  if (request.endpoint !== 'hwTime.matrix') return response;
+  const data = response.data as HwTimeMatrix;
+  return { ...response, data: { ...data, cells: data.cells.map(cell => (module && cell.moduleId !== module) || !cell.motions[motion] ? cell
+    : { ...cell, motions: { ...cell.motions, [motion]: { ...cell.motions[motion], value } } }) } };
+};
+/** Panels hidden by checks share the actions above the workspace once there are two of them. */
+const recover = (body: Awaited<ReturnType<typeof panel>>, text: string | RegExp) => {
+  const action = { name: '필터에서 다시 표시' };
+  const band = () => within(screen.getAllByRole('group', { name: '필터로 가려진 결과' }).find(node => within(node).queryByText(text))!);
+  fireEvent.click(body.queryByRole('button', action) ?? band().getByRole('button', action));
+};
 
 it.each([
   ['step 1 without any Module', '&module=~none', 'current', 'hw-current', /^PM1 · PM2 .*LK2이 표시 조건에서 빠져 있음$/, 'PM'],
@@ -23,16 +39,37 @@ it.each([
   const body = await panel(id);
   expect(await body.findByText(text)).toBeTruthy();
   expect(body.queryByTestId(chart)).toBeNull();
-  // Panels hidden by the same checks share one action above the workspace.
-  fireEvent.click(body.queryByRole('button', recover) ?? screen.getByRole('button', recover));
-  await waitFor(() => expect(seriesOf(body.getByTestId(chart))).toContain(series));
+  recover(body, text);
+  await waitFor(() => expect(barsOf(body.getByTestId(chart))).toContain(series));
   expect(body.queryByText(text)).toBeNull();
+});
+
+it.each([
+  ['step 2, where the only checked Motion has no measurement', '&moduleType=PM&motion=PM/Pump', reading(null, 'Pump'), 'Chuck · Dechuck · Transfer · Vent이 표시 조건에서 빠져 있음', ['Chuck', 'Dechuck', 'Vent', 'Transfer']],
+  ['step 1, where the only checked Motion has no measurement', '&motion=PM/Pump', reading(null, 'Pump'), 'Extend · Pick · Place · Rotate · DoorClose · DoorOpen · Vent이 표시 조건에서 빠져 있음', ['TR', 'LK']],
+  ['step 1, where one Module lacks one Motion', '&module=~none&motion=~none', reading(null, 'Chuck', 'PM2'), /^PM1 · Chuck .*이 표시 조건에서 빠져 있음$/, ['PM', 'TR', 'LK']],
+])('names only checks that bring a bar back: %s', async (_name, page, respond, text, bars) => {
+  await renderOverview(page, respond, { waitForData: false });
+  const body = await panel('current');
+  expect(await body.findByText(text)).toBeTruthy();
+  recover(body, text);
+  await waitFor(() => expect(barsOf(body.getByTestId('hw-current'))).toEqual(bars));
+});
+
+it.each([
+  ['a drilled Motion without any measurement', '&moduleType=PM&drillMotion=Pump&motion=PM/Chuck', reading(null, 'Pump')],
+  ['a checked Motion measured as zero', '&moduleType=PM&motion=PM/Pump', reading(0, 'Pump')],
+])('keeps the chart when the checks hide no other bar: %s', async (_name, page, respond) => {
+  await renderOverview(page, respond);
+  const body = await panel('current');
+  expect(body.getByTestId('hw-current')).toBeTruthy();
+  expect(body.queryByText(/표시 조건에서 빠져 있음/)).toBeNull();
 });
 
 it('keeps the bars while a check of the step is still on', async () => {
   await renderOverview('&moduleType=TR&motion=TR/Pick');
   const body = await panel('current');
-  expect(seriesOf(body.getByTestId('hw-current'))).toEqual(['Pick']);
+  expect(barsOf(body.getByTestId('hw-current'))).toEqual(['Pick']);
   expect(body.queryByText(/표시 조건에서 빠져 있음/)).toBeNull();
 });
 
