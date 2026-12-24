@@ -266,10 +266,10 @@ describe('while its content loads', () => {
     expect(top()).toBe(offset);
   });
 
-  /** A press at `x` from the left edge of a scrollport 400 wide, whose content is 385 wide and leaves the rest to the scrollbar. */
-  const press = (x: number, { target = port(MAIN), button = 0 }: { target?: Element; button?: number } = {}) => {
-    vi.spyOn(port(MAIN), 'clientWidth', 'get').mockReturnValue(385);
-    vi.spyOn(port(MAIN), 'clientHeight', 'get').mockReturnValue(500);
+  /** A press at `x` from inside the left border of a scrollport whose content is 385 wide, with a scrollbar `rail` wide and a border of 1 around. */
+  const press = (x: number, { target = port(MAIN), button = 0, rail = 15 }: { target?: Element; button?: number; rail?: number } = {}) => {
+    const box = { clientWidth: 385, clientHeight: 500, clientLeft: 1, clientTop: 1, offsetWidth: 385 + rail + 2, offsetHeight: 502 };
+    for (const [side, length] of Object.entries(box)) Object.defineProperty(port(MAIN), side, { configurable: true, value: length });
     const down = createEvent.pointerDown(target);
     Object.defineProperties(down, { button: { value: button }, offsetX: { value: x }, offsetY: { value: 10 } });
     fireEvent(target, down);
@@ -281,11 +281,19 @@ describe('while its content loads', () => {
     ['a press on the bare scrollport', () => { press(100); }, 300],
     ['a press on the bare scrollport, released', () => { press(100); release(); }, 300],
     ['a press on the scrollbar with another button', () => { press(390, { button: 2 }); }, 300],
+    ['a press on its border', () => { press(400); }, 300],
+    ['a press on its border where the scrollbar takes no room', () => { press(385, { rail: 0 }); }, 300],
     ['a key that scrolls nothing', () => { key('a'); }, 300],
     ['a scroll key inside a field', () => { key('ArrowDown', screen.getByLabelText('b note')); }, 300],
+    ['a scroll key inside text that can be edited', () => {
+      const text = document.querySelector('h1')!;
+      Object.defineProperty(text, 'isContentEditable', { value: true });
+      key('ArrowDown', text);
+    }, 300],
     ['a wheel', () => { fireEvent.wheel(port(MAIN)); }, 20],
     ['a scroll key', () => { key('PageUp'); }, 20],
     ['a finger', () => { fireEvent.touchStart(port(MAIN)); fireEvent.touchMove(port(MAIN)); }, 20],
+    ['a finger that was down before', () => { fireEvent.touchMove(port(MAIN)); }, 20],
     ['a press on the scrollbar', () => { press(390); }, 20],
     ['a drag of the scrollbar held for long', () => { press(390); frames(60); }, 20],
     ['a press on the scrollbar, released', () => { press(390); release(); }, 20],
@@ -298,12 +306,25 @@ describe('while its content loads', () => {
     if (when === 'that turned out too short') { content.arrive(); frames(80); }
     input();
     drift(20);
+    frames();
+    expect(top()).toBe(20);
     content.arrive();
     await click(card('메뉴 a'));
     content.grow(900);
     await click(card('메뉴 b'));
     frames();
     expect(top()).toBe(offset);
+  });
+  it.each(['that turned out too short', 'still on its way'])('%s, stands where a wheel at its end left it', async when => {
+    const content = await returning(50);
+    if (when === 'that turned out too short') { content.arrive(); frames(80); }
+    fireEvent.wheel(port(MAIN));
+    content.arrive();
+    await click(card('메뉴 a'));
+    content.grow(900);
+    await click(card('메뉴 b'));
+    frames();
+    expect(top()).toBe(50);
   });
 
   it.each<[string, (content: ReturnType<typeof loading>) => void]>([

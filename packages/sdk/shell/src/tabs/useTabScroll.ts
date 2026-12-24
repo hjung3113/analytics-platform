@@ -21,7 +21,6 @@ type Arrival = 'return' | 'top' | 'stay' | 'restack' | 'again';
 /** How long a place is tried for once nothing loads any more. */
 const FOLLOW_MS = 1000;
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
-const EDITABLE = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
 
 const byName = (pairs: Pair[]): Pair[] => {
   const all = new URLSearchParams(pairs);
@@ -46,10 +45,15 @@ const keyOf = ({ tab, screens }: ShownTab) => (screens.length === 0 ? null
 
 /** Calls `onGesture` for what the person scrolls `element` with, whether it moves or not: a wheel, a finger, a scroll key, its own scrollbar. */
 function onScrollGesture(element: HTMLElement, onGesture: () => void): () => void {
-  const key = ({ key, target }: KeyboardEvent) => { if (SCROLL_KEYS.has(key) && !(target instanceof Element && target.closest(EDITABLE))) onGesture(); };
-  // A press on a scrollbar has the scrollport itself as its target, beyond the box of its content.
+  const key = ({ key, target }: KeyboardEvent) => {
+    const edits = target instanceof HTMLElement && (target.isContentEditable || target.matches('input, textarea, select'));
+    if (SCROLL_KEYS.has(key) && !edits) onGesture();
+  };
+  // A press on a scrollbar has the scrollport itself as its target, between the box of its content and its border, which is as wide on each side.
   const press = ({ target, button, offsetX, offsetY }: PointerEvent) => {
-    if (target === element && button === 0 && (offsetX >= element.clientWidth || offsetY >= element.clientHeight)) onGesture();
+    const { clientWidth, clientHeight, clientLeft, clientTop, offsetWidth, offsetHeight } = element;
+    const onRail = (offsetX >= clientWidth && offsetX < offsetWidth - 2 * clientLeft) || (offsetY >= clientHeight && offsetY < offsetHeight - 2 * clientTop);
+    if (target === element && button === 0 && onRail) onGesture();
   };
   const how = { capture: true, passive: true };
   element.addEventListener('wheel', onGesture, how);
@@ -84,8 +88,12 @@ function keepPlace(port: Port, place: Place, arrival: Arrival): () => void {
     if (arrival !== 'stay' && arrival !== 'again' && (arrival !== 'restack' || kept)) motionScroll(element, () => { element.scrollTop = 0; });
     note();
   }
-  // After the follow, whose own listener ends it at the same event: from the first gesture on, every scroll is written down.
-  const stopWatching = onScrollGesture(element, () => { const spot = place[port]; if (spot) spot.due = false; });
+  // The first gesture gives the place up for where the scrollport stands now, and from then on every scroll is written down.
+  const stopWatching = onScrollGesture(element, () => {
+    if (!place[port]?.due) return;
+    stop();
+    note();
+  });
   const onScroll = () => { if (!place[port]?.due) note(); };
   element.addEventListener('scroll', onScroll);
   return () => {
