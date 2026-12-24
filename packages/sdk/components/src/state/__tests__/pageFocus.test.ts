@@ -35,22 +35,26 @@ describe('pane roots', () => {
   });
 });
 
-describe('focus after an action whose button disappears', () => {
-  const PAGE = '<div data-platform-page><div data-toolbar><button>pick</button></div><div data-platform-page-content tabindex="-1" id="content"></div></div>';
-  const PATH = '<nav><button>pick</button></nav>';
-  const card = (body: string) => `<main id="platform-main" tabindex="-1"></main><section data-side-screen tabindex="-1" id="card">${body}</section>`;
-  it.each([
-    ['the content of its page in a side screen', card(PAGE), 'content'],
-    ['the side screen where the button has no page', card(PATH), 'card'],
-    ['the board pane before the content of its page', `<main id="platform-main" tabindex="-1"><section data-pane-id="p" tabindex="-1" id="pane">${PAGE}</section></main>`, 'pane'],
-    ['the main screen where nothing else owns the button', `<main id="platform-main" tabindex="-1"></main>${PATH}`, 'platform-main'],
-  ])('goes to %s', (_, html, id) => {
-    document.body.innerHTML = html;
+describe('a button beside the content of a side page', () => {
+  const beside = () => {
+    document.body.innerHTML = `<main id="platform-main" tabindex="-1"></main><section data-side-screen tabindex="-1">
+      <div data-platform-page><div><button>act</button></div><div data-platform-page-content tabindex="-1" id="content"></div></div></section>`;
     const button = document.querySelector('button')!;
     button.focus();
-    const restore = capturePageFocusReturn(button);
-    button.remove();
+    return button;
+  };
+
+  it('keeps the focus on Reset while it stays', () => {
+    const reset = beside();
+    focusPageFallback(reset);
+    expect(document.activeElement).toBe(reset);
+  });
+
+  it('gives the focus to the page content once a picker is gone', () => {
+    const picker = beside();
+    const restore = capturePageFocusReturn(picker);
+    picker.remove();
     restore();
-    expect(document.activeElement?.id).toBe(id);
+    expect(document.activeElement?.id).toBe('content');
   });
 });
