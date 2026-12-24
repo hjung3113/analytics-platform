@@ -1,6 +1,6 @@
 # 남은 일 한눈에 보기
 
-> 마지막 갱신 2026-12-23(앱 v0.67.4, SDK sdk-v0.68.0 발행). 원본은 GitHub 이슈·마일스톤이고 이 보드는 그 요약이다. 팀장이 릴리스 문서 PR에서 한 번 고치고, 슬라이스 중간 진행은 `board.py` 출력으로 본다([팀장 가이드의 Slice close](../.agents/conductor/lead.md#slice-close)). 물어 와야 할 질문과 미결 범위는 [inputs.md](inputs.md), 이슈로 올리지 않은 아이디어는 [backlog.md](backlog.md), MVP 때 미룬 기능 항목은 [post-mvp-feature-backlog.md](post-mvp-feature-backlog.md).
+> 마지막 갱신 2026-12-25(앱 v0.68.0 릴리스 문서 준비, 태그 전. 마지막 발행은 앱 v0.67.4, SDK sdk-v0.68.0). 원본은 GitHub 이슈·마일스톤이고 이 보드는 그 요약이다. 팀장이 릴리스 문서 PR에서 한 번 고치고, 슬라이스 중간 진행은 `board.py` 출력으로 본다([팀장 가이드의 Slice close](../.agents/conductor/lead.md#slice-close)). 물어 와야 할 질문과 미결 범위는 [inputs.md](inputs.md), 이슈로 올리지 않은 아이디어는 [backlog.md](backlog.md), MVP 때 미룬 기능 항목은 [post-mvp-feature-backlog.md](post-mvp-feature-backlog.md).
 
 ## 지금 어디까지
 
@@ -40,7 +40,9 @@
 
 **`v0.67.4`(2026-12-23 발행, SDK 발행 없음).** 이미 나간 결함을 고쳤다. 저장한 뷰와 보기가 다른 화면의 내용으로 덮이거나 열 묶음·분석 영역을 잃지 않고([#4592](https://github.com/hjung3113/analytics-platform/issues/4592), [#4612](https://github.com/hjung3113/analytics-platform/issues/4612), [#4584](https://github.com/hjung3113/analytics-platform/issues/4584), [#4599](https://github.com/hjung3113/analytics-platform/issues/4599)), HW Time 원본 표에서 내보낸 초 값이 화면과 같은 규칙으로 반올림된다([#4570](https://github.com/hjung3113/analytics-platform/issues/4570)). 표를 불러오는 중에 열 묶음이 맞지 않는 두 경우는 [백로그](backlog.md)에 남겼다. 같은 main의 v0.68.0 범위 병합도 들어 있다: 차트의 숫자·날짜·글자 자리(#4578, #4577, #4576), 구간 끌기 취소(#4531), 다시 로그인한 뒤 화면 유지(#4342), 더 작은 시작 파일(#4550). 시험 시간은 CI 작업 시간 합계로 API 통합 시험 43%, 브라우저 시험 17%가 줄었지만 −50% 목표에는 이르지 못해 [#4451](https://github.com/hjung3113/analytics-platform/issues/4451)을 다음 패치로 이어 간다. [범위·병합 결과](releases/v0.67.4.md).
 
-**`sdk-v0.68.0`(2026-12-23 발행, 앱 `v0.68.0`보다 먼저).** 사내 메뉴가 생키 차트([#4525](https://github.com/hjung3113/analytics-platform/issues/4525))를 쓸 수 있게 `sdk-v0.67.1` 이후 쌓인 SDK 변경을 냈다. 앱 `v0.68.0`은 진행 중이다. [소비 조건](releases/v0.68.0.md#sdk-먼저-발행), [SDK 변경 기록](../packages/sdk/CHANGELOG.md).
+**`sdk-v0.68.0`(2026-12-23 발행, 앱 `v0.68.0`보다 먼저).** 사내 메뉴가 생키 차트([#4525](https://github.com/hjung3113/analytics-platform/issues/4525))를 쓸 수 있게 `sdk-v0.67.1` 이후 쌓인 SDK 변경을 냈다. 그 뒤에 병합한 SDK 변경은 다음 SDK `0.69.0`으로 낸다. [소비 조건](releases/v0.68.0.md#sdk-먼저-발행), [SDK 변경 기록](../packages/sdk/CHANGELOG.md).
+
+**`v0.68.0`(태그 전, 릴리스 문서 준비).** 메뉴를 앱 안 탭으로 열고 차트에서 고른 구간으로 다른 메뉴를 옆에 연다. HW Time에서 최근 본 화면으로 돌아가고, 단계를 오가도 패널 배치가 남는다. 저장하지 않은 차트와 설정은 사라지기 전에 묻는다. 차트의 단위와 이름이 겹치거나 잘리던 결함도 고쳤다. 열어 둔 범위 이슈는 #4381, #4484, #4485, #4493, #4523, #4557, #4560, #4694, #3591, #3672다. [범위·병합 결과](releases/v0.68.0.md).
 
 끝난 릴리스(`v0.62.0` 이전)와 끝난 갈래(FeedbackOps 합류·구조·용어 정리·소개 사이트·플랫폼 API 토큰)의 문단은 [release-history.md](release-history.md)에 있다.
 
