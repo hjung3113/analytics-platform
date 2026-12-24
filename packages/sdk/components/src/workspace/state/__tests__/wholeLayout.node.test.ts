@@ -1,11 +1,11 @@
 // #4493: `wholeLayout` holds the places of the panels that are not on screen. When it is trusted, what an older version may have done to the
 // record meanwhile, and what is left when nothing fits.
 import { describe, expect, it } from 'vitest';
-import type { Layout } from '../../../dock/engine/tree';
+import type { FreeNode, Layout } from '../../../dock/engine/tree';
 import { applyCommand } from '../commands';
 import type { Command, Ctx, WorkspaceState } from '../types';
-import { carryView } from '../wholeLayout';
-import { box, column, draw, group, layoutOf, panelsOf, reload, row, stage, visit } from './steps.inputs';
+import { carryView, withPlacesOf } from '../wholeLayout';
+import { box, column, draw, frontOf, group, layoutOf, panelsOf, reload, row, stage, visit } from './steps.inputs';
 
 const ids = ['p', 'a', 'b', 'c'];
 const context = (away: readonly string[] = []): Ctx => ({ viewport: null, spec: {
@@ -25,6 +25,17 @@ it('is stored only while the screen holds other panels', () => {
   expect(start('fit')).not.toHaveProperty('wholeLayout');
   expect(draw(stored().wholeLayout!)).toBe(draw(start('fit').layout));
   expect(visit(stored(), full)).not.toHaveProperty('wholeLayout');
+});
+
+it('a tab pick does not keep the height that only a higher minimum gives a row, also while no panel is absent', () => {
+  const higher: Ctx = { ...full, spec: { ...full.spec, rowMinimum: () => 500 } };
+  const height = ({ layout }: WorkspaceState) => layout.mode === 'stack' && layout.rows[0]!.px;
+  const tabs = applyCommand(start('stack'), { type: 'move', panelId: 'a', target: { panelId: 'p', position: 'center' } }, full);
+  const chosen = applyCommand(tabs, { type: 'resizeRow', index: 0, px: 350 }, full);
+  const raised = visit(chosen, higher);
+  const picked = applyCommand(raised, { type: 'activate', panelId: frontOf(raised.layout, 'p') === 'p' ? 'a' : 'p' }, higher);
+  expect(picked).not.toBe(raised);
+  expect([chosen, raised, picked, visit(picked, fewer)].map(height)).toEqual([350, 500, 500, 350]);
 });
 
 describe('an older version read and wrote the record meanwhile', () => {
@@ -91,21 +102,52 @@ describe('an edit that leaves nothing of the arrangement', () => {
   it('opens an absent panel beside its old neighbour in the new one', () => {
     // No panel is named as moved, so neither the old splits nor moving some panels gives the screen.
     const view: Layout = { mode: 'fit', root: column([50, 50], group('a'), row([50, 50], group('b'), group('p'))) };
-    expect(draw(carryView(whole, view, [], state, full.spec))).toBe('column[50.0 (a) | 50.0 row[33.3 (b) | 33.3 (c) | 33.3 (p)]]');
+    expect(draw(carryView(whole, view, state, full.spec))).toBe('column[50.0 (a) | 50.0 row[33.3 (b) | 33.3 (c) | 33.3 (p)]]');
   });
 
   it('shows the screen alone when the absent panels fit nowhere, and they open at their declared place', () => {
     // A row in a row is no normal form, so what is left after taking out an absent panel never equals it.
     const view: Layout = { mode: 'fit', root: row([50, 50], group('b'), row([50, 50], group('p'), group('a'))) };
-    expect(carryView(whole, view, [], state, full.spec)).toBe(view);
+    expect(carryView(whole, view, state, full.spec)).toBe(view);
     expect(panelsOf(stage({ ...state, layout: view }, full).layout).sort()).toEqual([...ids].sort());
   });
 
   it('puts two arrangements without a common panel below each other', () => {
     const absent: Layout = { mode: 'fit', root: row([30, 70], group('b'), group('c')) };
     const view: Layout = { mode: 'fit', root: group('p', 'a') };
-    expect(draw(carryView(absent, view, [], state, fewer.spec))).toBe('column[50.0 row[30.0 (b) | 70.0 (c)] | 50.0 (p a)]');
+    expect(draw(carryView(absent, view, state, fewer.spec))).toBe('column[50.0 row[30.0 (b) | 70.0 (c)] | 50.0 (p a)]');
   });
+});
+
+const [p, x, y, z] = ['p', 'a', 'b', 'c'].map(id => group(id)) as [FreeNode, FreeNode, FreeNode, FreeNode];
+const other = group('d');
+it.each<[string, Layout['mode'], FreeNode, FreeNode, string]>([
+  ['beside its neighbour and what was put below that', 'fit', row([40, 60], p, column([50, 50], x, z)), row([40, 30, 30], p, x, y), 'row[40.0 (p) | 30.0 column[50.0 (a) | 50.0 (c)] | 30.0 (b)]'],
+  ['beside its neighbour alone, where the column shows another panel too', 'fit', column([20, 30, 50], x, z, other), column([50, 50], row([50, 50], x, y), other),
+    'column[20.0 row[50.0 (a) | 50.0 (b)] | 30.0 (c) | 50.0 (d)]'],
+  ['beside a split that is itself inside a split', 'fit', column([20, 20, 30, 30], p, x, z, other), column([20, 50, 30], p, row([30, 70], y, column([40, 60], x, z)), other),
+    'column[20.0 (p) | 50.0 row[30.0 (b) | 70.0 column[40.0 (a) | 60.0 (c)]] | 30.0 (d)]'],
+  ['below everything its neighbour stands for', 'fit', row([40, 60], p, column([40, 60], x, z)), row([40, 60], p, column([50, 50], x, y)), 'row[40.0 (p) | 60.0 column[20.0 (a) | 30.0 (c) | 50.0 (b)]]'],
+  ['the whole width, where nothing else is shown', 'fit', column([40, 60], x, z), row([70, 30], x, y), 'row[70.0 column[40.0 (a) | 60.0 (c)] | 30.0 (b)]'],
+  ['the whole row of its neighbour, and never past it', 'stack', column([1, 1], row([50, 50], column([50, 50], x, z), p), other), column([1, 1], row([50, 50], x, y), other),
+    '300 row[25.0 column[50.0 (a) | 50.0 (c)] | 25.0 (p) | 50.0 (b)] // 350 (d)'],
+  ['below its neighbour alone in a row that shows another panel too', 'stack', row([50, 50], x, other), row([50, 50], column([40, 60], x, y), other), '400 row[50.0 column[40.0 (a) | 60.0 (b)] | 50.0 (d)]'],
+  ['below the last row of a neighbour that stands in several', 'stack', column([1, 1], x, y), column([1, 1], row([50, 50], x, y), z), '300 (a) // 350 (b) // auto (c)'],
+  ['below all of its neighbour, where another panel stands between', 'fit', row([40, 60], column([50, 50], x, other), y), column([40, 30, 30], row([50, 50], x, y), z, other),
+    'column[57.1 row[40.0 column[50.0 (a) | 50.0 (d)] | 60.0 (b)] | 42.9 (c)]'],
+  ['beside all of its neighbour in a column, where another panel stands between', 'fit', column([30, 70], p, row([40, 60], column([50, 50], x, other), y)), column([30, 40, 30], p, row([80, 20], column([50, 50], x, y), z), other),
+    'column[30.0 (p) | 70.0 row[32.0 column[50.0 (a) | 50.0 (d)] | 48.0 (b) | 20.0 (c)]]'],
+  ['below some tracks of a row, where another panel stands between', 'fit', row([40, 40, 20], column([50, 50], x, other), y, p), row([60, 20, 20], column([60, 40], row([50, 50], x, y), z), other, p),
+    'row[80.0 column[60.0 row[50.0 column[50.0 (a) | 50.0 (d)] | 50.0 (b)] | 40.0 (c)] | 20.0 (p)]'],
+  ['a row right below its neighbour, before a row that is absent', 'stack', column([1, 1, 1], x, z, other), column([1, 1, 1], x, y, other), '300 (a) // auto (b) // 350 (c) // 400 (d)'],
+  ['a row of its own, counted on screen', 'stack', column([1, 1, 1], p, x, z), column([1, 1, 1], x, y, z), '300 (p) // 350 (a) // auto (b) // 400 (c)'],
+  ['a row of its own between two rows of one column', 'stack', row([50, 50], p, column([50, 50], x, z)), column([1, 1, 1], x, y, z), '400 row[50.0 (p) | 50.0 column[23.1 (a) | 26.9 (b) | 50.0 (c)]]'],
+  ['a track with its share', 'fit', x, row([25, 75], x, y), 'row[25.0 (a) | 75.0 (b)]'],
+  ['a row between others, with its share of the one above', 'fit', column([4000, 6000], x, z), column([20, 30, 50], x, y, z), 'column[16.0 (a) | 24.0 (b) | 60.0 (c)]'],
+  ['an outer column beside a split', 'fit', column([40, 60], x, z), row([30, 70], y, column([40, 60], x, z)), 'row[30.0 (b) | 70.0 column[40.0 (a) | 60.0 (c)]]'],
+  ['a column before the panels inside it', 'fit', p, row([20, 80], p, column([30, 70], x, row([50, 50], y, z))), 'row[20.0 (p) | 80.0 column[30.0 (a) | 70.0 row[50.0 (b) | 50.0 (c)]]]'],
+])('gives a panel the place it has in the other arrangement: %s', (_, mode, into, from, expected) => {
+  expect(draw(withPlacesOf(layoutOf(mode, into), layoutOf(mode, from)))).toBe(expected);
 });
 
 it.each([[1, 1, 1], [30, 30, 40], [400, 300, 300]])('carries a small resize at stored weights %i, %i, %i', (...sizes) => {
@@ -129,6 +171,22 @@ it('takes a panel in where «show» opened it', () => {
   const hidden = applyCommand(stage({ version: 2, preset: 'base', layout: { mode: 'fit', root: group('p', 'a') } }, ctx), { type: 'hide', panelId: 'b' }, ctx);
   const shown = applyCommand(hidden, { type: 'show', panelId: 'b' }, ctx);
   expect(panelsOf(shown.wholeLayout ?? shown.layout)).toContain('b');
+});
+
+describe('the first command takes in a panel nobody placed', () => {
+  /** `b` is declared right of `p`. A person put `c` below `p`, and this step lacks it. */
+  const ctx: Ctx = { viewport: null, spec: { ...context(['c']).spec, panelIds: ['p', 'a', 'b'], presets: [{ id: 'base', layout: row([50, 50], group('p'), group('b')) }] } };
+  it.each<[string, Layout, string]>([
+    ['in Fit beside the split of its neighbour', { mode: 'fit', root: row([50, 50], group('a'), column([50, 50], group('p'), group('c'))) }, 'row[(a) | column[(p) | (c)] | (b)]'],
+    ['in Stack beside that split, in the same row', { mode: 'stack', rows: [{ node: row([50, 50], column([50, 50], group('p'), group('c')), group('a')) as never }] }, 'row[column[(p) | (c)] | (b) | (a)]'],
+    ['in Stack in the row of its neighbour, and not beside the row below', { mode: 'stack', rows: ['p', 'c', 'a'].map(id => ({ node: group(id) })) }, 'row[(p) | (b)] // (c) // (a)'],
+  ])('%s', (_, layout, expected) => {
+    const visited = stage({ version: 2, preset: 'base', layout }, ctx);
+    expect(panelsOf(visited.wholeLayout!)).not.toContain('b');
+    const edited = applyCommand(visited, { type: 'resizeEdge', edge: 'left', px: 123 }, ctx);
+    expect(draw(edited.layout)).toBe(draw(visited.layout));
+    expect(draw(edited.wholeLayout!, { sizes: false })).toBe(expected);
+  });
 });
 
 describe('the other records of a workspace with steps', () => {

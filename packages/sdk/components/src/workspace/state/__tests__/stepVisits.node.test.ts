@@ -4,12 +4,12 @@ import { FULL } from '../../../dock/engine/shares';
 import { locatePanel, panelOrder, type FreeNode, type Layout } from '../../../dock/engine/tree';
 import { applyCommand } from '../commands';
 import type { Command, Ctx, WorkspaceState } from '../types';
-import { alike, box, column, difference, draw, frontOf, group, layoutOf, leads, neighbours, nodesOf, panelsOf, play, randomFrom, randomTree, reload, row,rowsOf, shuffled, stage, tabPairs, unlike, visit, wholeOf, without, type Lead, type Turn } from './steps.inputs';
+import { alike, box, column, difference, draw, frontOf, group, layoutOf, leads, neighbours, nodesOf, panelsOf, placementKinds, placementsOf, play, randomFrom, randomTree, reload, row,rowsOf, shuffled, stage, tabPairs, unlike, visit, wholeOf, without, type Lead, type Turn } from './steps.inputs';
 
-// 1717: a row nobody placed keeps no height from another step. 3174: a raised height is not stored. 3645: a track grows from next to nothing.
+// 504: the first height of a new row, where the whole gives the screen more rows than the dock did. 1717: a row nobody placed keeps no height from another step. 3174: a raised height is not stored. 3645: a track grows from next to nothing.
 // 4112: a first height is kept. 4171: a height only the whole has. 7865: tabs of a mode left long ago. 7898: a main result beside another
 // unplaced panel. 9917: a height for one row of a column.
-const turns = [...Array.from({ length: 400 }, (_, index) => index + 1), 1717, 3174, 3645, 4112, 4171, 7865, 7898, 9917].flatMap(play);
+const turns = [...Array.from({ length: 400 }, (_, index) => index + 1), 504, 1717, 3174, 3645, 4112, 4171, 7865, 7898, 9917].flatMap(play);
 /** The first few turns that break a rule; none is the pass. */
 const broken = (rule: (turn: Turn) => string | false | undefined) => turns.flatMap(turn => {
   const fault = rule(turn);
@@ -85,6 +85,26 @@ function changedElsewhere({ command, before, after, visited, seen, placed, there
   }).find(Boolean);
 }
 
+const placements = turns.slice(0, 1200).flatMap(placementsOf);
+/** The splits, the groups and their tab order. */
+const sameStructure = (left: Layout | null, right: Layout | null) => alike(left, right, { sizes: false, lead: () => true });
+
+describe('a command that gives a panel a place, at a step that lacks others', () => {
+  it.each(placementKinds)('%s: gives the full step what the same command gives there, and nothing where nothing moved on screen', kind => {
+    const own = placements.filter(placement => placement.kind === kind);
+    const faults = own.flatMap(({ name, before, after, still, all, opened, expected }) => sameStructure(opened, expected) ? []
+      : [`${name}${still ? ', which moves nothing' : ''}: ${show(before)} => ${draw(after.layout)}; ${draw(all)} => ${draw(opened)}, not ${draw(expected)}`]);
+    expect(faults.slice(0, 5), `${faults.length} of ${own.length}: ${faults.slice(0, 3).join('\n')}`).toEqual([]);
+    expect(own.filter(({ still }) => !still).length).toBeGreaterThan(100);
+    expect(own.filter(({ visitors }) => visitors.length).length).toBeGreaterThan(10);
+  });
+
+  it('takes in the panels nobody placed where they stand, and moves no other', () => {
+    none(placements.flatMap(({ name, before, all, visitors }) => visitors.length && (unlike(all, before.layout) === 'groups' || !sameStructure(without(all, new Set(visitors)), wholeOf(before)))
+      ? [`${name}: ${show(before)} is ${draw(all)}`] : []));
+  });
+});
+
 describe('generated steps and edits', () => {
   it('P1 a visit to another step and back changes nothing', () => {
     none(broken(({ here, there, before, after, back }) => {
@@ -107,6 +127,18 @@ describe('generated steps and edits', () => {
     expect(compared.shares).toBeGreaterThan(200);
     expect(compared.heights).toBeGreaterThan(200);
     expect(compared.fronts).toBeGreaterThan(2000);
+  });
+
+  // Here P2 is stricter than the dock: the space a panel frees or takes changes the share or the height of one that is not beside it, also when the
+  // same command runs with no panel absent. Each is named with its turn, so that P2 itself allows nothing more.
+  it.each([[1345, 3], [3743, 7], [4356, 3], [5287, 5], [6840, 3], [6840, 6], [7837, 4], [10296, 4], [12020, 1], [12164, 6], [12273, 7]])('P2 seed %i turn %i changes what the dock changes without absent panels', (seed, at) => {
+    const turn = play(seed)[at]!;
+    const { command, before, here, there, seen } = turn;
+    const ctx = { ...here.ctx, spec: { ...here.ctx.spec, panelIds: panelsOf(wholeOf(before)), awayIds: new Set<string>() } };
+    const { panels: _panels, wholeLayout: _wholeLayout, ...open } = before;
+    const alone = visit(applyCommand({ ...open, layout: wholeOf(before) }, command!, ctx), there.ctx);
+    expect(changedElsewhere(turn)).toBeTruthy();
+    expect(difference(seen.layout, alone.layout), `${show(seen)} <> ${show(alone)}`).toBeUndefined();
   });
 
   it.each([{ type: 'preset', id: 'base' }, { type: 'reset' }] satisfies Command[])('P2 $type leaves nothing of the arrangement before it, at any step', command => {
@@ -326,6 +358,24 @@ describe('a page whose last step adds a row of answers', () => {
       expect(draw(back.layout)).toBe(draw(placed.layout));
       expect(draw(visit(back, last).layout)).toBe(draw(placed.layout));
     });
+
+  const beside = (panelId: string, target: string, position: 'center' | 'left' | 'right' | 'bottom'): Command => ({ type: 'move', panelId, target: { panelId: target, position } });
+  /** «now» beside «trend» with «spread» below it: the earlier step shows a part of that row only. */
+  const partOfRow: Command[] = [{ type: 'mode', mode: 'stack' }, beside('now', 'trend', 'center'), beside('now', 'trend', 'right'), beside('spread', 'now', 'center'), beside('spread', 'now', 'bottom')];
+  /** «tree» at the right of «trend», below a row of answers the earlier step lacks. */
+  const belowAnswers: Command[] = [{ type: 'mode', mode: 'stack' }, beside('tree', 'trend', 'right'), { type: 'moveBelow', panelId: 'past' }, { type: 'moveBelow', panelId: 'now' }];
+  const ownRow = ['(tree) // (now) // (past)', 'row[(tree) | (breakdown) | (units)] // row[(trend) | column[(now) | (spread)]] // (past)'] as const;
+  it.each<[string, Command[], Command[], string, string]>([
+    ['a new last row', partOfRow, [{ type: 'moveBelow', panelId: 'past' }], ...ownRow],
+    ['below a panel that is a row by itself', partOfRow, [beside('past', 'now', 'center'), beside('past', 'now', 'bottom')], ...ownRow],
+    ['the left edge', belowAnswers, [{ type: 'engineEdit', edit: { kind: 'drop', panels: ['now'], whole: true, target: { root: 'left' } } }],
+      'row[(now) | (tree)] // (past)', 'row[(breakdown) | (spread) | (units)] // row[(now) | (trend) | (tree)] // (past)'],
+  ])('a panel placed at %s of the earlier step has the same place at the last, also after a reload', (_, at, meanwhile, screen, whole) => {
+    const { back } = trip(at, meanwhile);
+    expect(draw(back.layout, { sizes: false })).toBe(whole);
+    expect(draw(visit(back, earlier).layout, { sizes: false })).toBe(screen);
+    expect(draw(reload(reload(JSON.parse(JSON.stringify(back)) as WorkspaceState, earlier), last).layout, { sizes: false })).toBe(whole);
+  });
 
   it('keeps the tab chosen at the last step in front when a border is moved at the earlier one', () => {
     const together: Command[] = ['now', 'spread'].map(panelId => ({ type: 'move', panelId, target: { panelId: 'tree', position: 'center' } }));

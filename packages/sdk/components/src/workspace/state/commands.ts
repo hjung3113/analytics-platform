@@ -1,4 +1,4 @@
-import { activate, flattenOf, insert, insertDrop, removePanels, resizeBranchBoundary, resizeLayout, type Share, type Target } from '../../dock/engine/edit';
+import { activate, flattenOf, insert, removePanels, resizeBranchBoundary, resizeLayout, type Share } from '../../dock/engine/edit';
 import { FULL, allot, sumWeights } from '../../dock/engine/shares';
 import { isColumn, locate, locatePanel, nodeAt, panelOrder, readingOrder, type Layout } from '../../dock/engine/tree';
 import { discardHiddenLayout, keepUnchangedHiddenLayout, sameHiddenLayout, stillHidden } from './hiddenLayout';
@@ -8,10 +8,8 @@ import { presetNeighbour, presetOf, presetRoot, singleGroup } from './preset';
 import { normalizeWorkspace } from './read';
 import { allocateStackRows, applyRowMinimums, carryAutomaticRows, carryRows, clampRow, enteringStackWeights, fitFromStack, fitRows, layoutRows, layoutWithRowPx, rowMemberIds, sharedDeclaration, sizeSharedSplit, withDeclaredPreferencesSeen, type RowMove } from './rows';
 import { matchesPlacement, projectDeparturesToStack, restorePlacement, sameStructure } from './placement';
-import { carryWhole, keepFronts, screenWith, wholeOf, withOwnFronts, withPlacesOf } from './wholeLayout';
+import { carryWhole, half, insertAtPlace, keepFronts, screenWith, wholeOf, withOwnFronts, withPlacesOf, type Placement } from './wholeLayout';
 import type { Box, Command, Ctx, Edge, PanelIntent, WorkspaceSpec, WorkspaceState } from './types';
-
-const half: Share = { ofTarget: FULL / 2 };
 
 function setIntent(state: WorkspaceState, id: string, intent: PanelIntent | undefined): WorkspaceState {
   const panels = new Map(Object.entries(state.panels ?? {}));
@@ -143,8 +141,8 @@ function activatePanel(state: WorkspaceState, panelId: string): WorkspaceState {
   return layout === state.layout ? state : { ...state, layout };
 }
 
-function move(state: WorkspaceState, ids: string[], target: Target, ctx: Ctx, tabIndex?: number,
-  { whole = false, nativeDrop = false, onRowMove }: { whole?: boolean; nativeDrop?: boolean; onRowMove?: (move: RowMove) => void } = {},
+function move(state: WorkspaceState, { ids, target, tabIndex, native }: Placement, ctx: Ctx,
+  { whole = false, onRowMove }: { whole?: boolean; onRowMove?: (move: RowMove) => void } = {},
 ): WorkspaceState {
   const first = ids[0];
   if (first === undefined) return state;
@@ -161,10 +159,7 @@ function move(state: WorkspaceState, ids: string[], target: Target, ctx: Ctx, ta
   const group = { type: 'group' as const, panels: ids, active: source && ids.includes(source.group.active) ? source.group.active : first };
   const removed = removePanels(measured, new Set(ids));
   if (!removed.layout) return state;
-  const at = tabIndex === undefined ? undefined : { tabIndex };
-  const placed = nativeDrop
-    ? insertDrop(measured, removed.layout, group, target, at)
-    : insert(removed.layout, group, target, half, at).layout;
+  const placed = insertAtPlace(measured, removed.layout, group, { target, ...(tabIndex === undefined ? {} : { at: { tabIndex } }) }, native);
   if (placed === removed.layout) return state;
   const created = whole ? undefined : first;
   onRowMove?.({ panels: ids, created });
@@ -471,13 +466,17 @@ function applyStepCommand(state: WorkspaceState, command: Command, ctx: Ctx, onR
   if (next === seen) return state;
   // These say themselves what the whole is; every other command is an edit of the screen.
   const replaced = command.type === 'mode' || command.type === 'preset' || command.type === 'reset' || command.type === 'delete';
-  return withOwnFronts(carryWhole(replaced ? next : seen, next, ctx.spec, movedBy(command)), ctx.spec);
+  const placement = placementOf(command, seen.layout);
+  return withOwnFronts(carryWhole(replaced ? next : seen, next, ctx.spec, placement, placed => normalizeWorkspace(placed, ctx)), ctx.spec);
 }
 
-/** The panels whose place the user changed. */
-function movedBy(command: Command): readonly string[] {
-  if (command.type === 'move' || command.type === 'split' || command.type === 'moveBelow') return [command.panelId];
-  return command.type === 'engineEdit' && command.edit.kind === 'drop' ? command.edit.panels : [];
+/** The place a command gives, as it is named on the screen `layout`. */
+function placementOf(command: Command, layout: Layout): Placement | undefined {
+  if (command.type === 'move' || command.type === 'split') return { ids: [command.panelId], target: command.target };
+  if (command.type === 'moveBelow') return { ids: [command.panelId], target: { rowAt: layoutRows(layout).length } };
+  if (command.type !== 'engineEdit' || command.edit.kind !== 'drop') return undefined;
+  const { panels: ids, target, tabIndex } = command.edit;
+  return { ids, target, tabIndex, native: true };
 }
 
 export function applyCommand(state: WorkspaceState, command: Command, ctx: Ctx, onRowMove?: (move: RowMove) => void): WorkspaceState {
@@ -538,14 +537,14 @@ function reduceCommand(state: WorkspaceState, command: Command, ctx: Ctx, onRowM
     }
     case 'move': case 'split':
       if (!command.added && !ctx.spec.panelIds.includes(command.panelId)) return state;
-      next = move(state, [command.panelId], command.target, ctx, undefined, { onRowMove });
+      next = move(state, { ids: [command.panelId], target: command.target }, ctx, { onRowMove });
       break;
     case 'moveBelow': {
       const rows = layoutRows(state.layout);
       const source = locatePanel(state.layout, command.panelId);
       if (!source) return state;
       const whole = panelOrder(rows[source.row]?.node ?? source.group).length === 1;
-      next = move(state, [command.panelId], { rowAt: rows.length }, ctx, undefined, { whole, onRowMove });
+      next = move(state, { ids: [command.panelId], target: { rowAt: rows.length } }, ctx, { whole, onRowMove });
       break;
     }
     case 'resizeRow': next = resizeRow(state, command.index, command.px, ctx); break;
@@ -554,7 +553,7 @@ function reduceCommand(state: WorkspaceState, command: Command, ctx: Ctx, onRowM
       switch (edit.kind) {
         case 'activate': return activatePanel(state, edit.panelId);
         case 'drop':
-          next = move(state, edit.panels, edit.target, ctx, edit.tabIndex, { whole: edit.whole, nativeDrop: true, onRowMove });
+          next = move(state, { ids: edit.panels, target: edit.target, tabIndex: edit.tabIndex, native: true }, ctx, { whole: edit.whole, onRowMove });
           break;
         case 'float': {
           const { panelId, ...box } = edit.panel;

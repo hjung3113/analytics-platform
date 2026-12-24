@@ -2,7 +2,7 @@
 // #4493: an edit changes the kept arrangement by what the person changed, and nothing else. What only the screen of a step did (space lent to
 // the neighbours of a hidden panel, a tab in front by itself, the place of a panel nobody placed) is not stored with the next edit.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MenuQuery } from '@ap/contracts';
 import { memoryStorage } from '@ap/kernel/testing';
 import type { HwTimeMotionDays } from '../../../endpoints';
@@ -45,6 +45,14 @@ const isFront = (id: string) => tab(id)!.getAttribute('aria-selected') === 'true
 const groups = ({ fronts = false } = {}) => [...dock().querySelectorAll('[role="tablist"]')].map(list => [...list.querySelectorAll<HTMLElement>('[data-tab-panel-id]')]
   .map(({ dataset: { tabPanelId: id } }) => `${id}${fronts && isFront(id!) ? '*' : ''}`).join('+'));
 const separators = () => [...dock().querySelectorAll<HTMLElement>('[role="separator"]')];
+/** The rows in Stack mode: the height of each, and where each tab group stands, such as `1/row/0 tree` for the left part of the second row. */
+const rows = () => ({
+  heights: [...dock().querySelectorAll('[data-dock-row-separator]')].map(line => Number(line.getAttribute('aria-valuenow'))),
+  places: [...dock().querySelectorAll<HTMLElement>('[data-dock-group]')].map(({ dataset: { dockGroup } }) => {
+    const [path, panels] = JSON.parse(dockGroup!) as [string, string[]];
+    return `${path.replace('row/', '')} ${panels.join('+')}`;
+  }),
+});
 /** The widths of every split in the stored arrangement, in percent. A border in Stack mode tells no share in jsdom, which measures nothing. */
 function storedWidths(): number[][] {
   const [state] = Array.from({ length: storage.length }, (_, index) => storage.getItem(storage.key(index)!)!).filter(value => value.includes('preferredSeen'))
@@ -169,3 +177,55 @@ it.each(['live', 'reloaded'])('a panel added after a height mode switch stands b
   await mode('화면 맞춤');
   expect(groups()).toEqual(seen);
 }, 60_000);
+
+/** Step 4 with «현재 단계» beside «HTM 추세» and «구간 분포» below it, so that step 3 shows a part of that row only. */
+async function partOfTrendRow() {
+  await command('current', 'HTM 추세 묶음으로 옮기기');
+  await command('current', '오른쪽으로 나누기');
+  await command('motion-distribution', '현재 단계 묶음으로 옮기기');
+  await command('motion-distribution', '아래로 나누기');
+}
+/** Step 4 with «계층» at the right of «HTM 추세», below a row that step 3 lacks. */
+async function belowTheAnswers() {
+  await command('tree', 'HTM 추세 묶음으로 옮기기');
+  await command('tree', '오른쪽으로 나누기');
+  await command('previous', '아래 새 줄로 옮기기');
+  await command('current', '아래 새 줄로 옮기기');
+}
+async function dropAtLeftEdge(id: string) {
+  const root = tab(id)!.closest<HTMLElement>('[data-dock-layout]')!;
+  const box = vi.spyOn(root, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 900, 600));
+  fireEvent.dragStart(tab(id)!);
+  fireEvent(tab('tree')!.closest('[data-dock-group]')!.querySelector(':scope > .dv-content-container')!, new MouseEvent('drop', { bubbles: true, cancelable: true, clientX: 1, clientY: 300 }));
+  fireEvent.dragEnd(tab(id)!);
+  box.mockRestore();
+  await settle();
+}
+describe.each(['live', 'reloaded'])('a panel placed at step 3 stands at step 4 where the same command puts it there, %s', how => {
+  const ownRow = [
+    { heights: [680, 400, 680], places: ['0 tree', '1 current', '2 previous'] },
+    { heights: [680, 400, 680], places: ['0/row/0 tree', '0/row/1 motion-breakdown', '0/row/2 motion-equipment', '1/row/0 default-trend', '1/row/1/column/0 current', '1/row/1/column/1 motion-distribution', '2 previous'] },
+  ] satisfies [ReturnType<typeof rows>, ReturnType<typeof rows>];
+  it.each<[string, () => Promise<void>, () => Promise<void>, ReturnType<typeof rows>, ReturnType<typeof rows>]>([
+    ['a new last row', partOfTrendRow, () => command('previous', '아래 새 줄로 옮기기'), ...ownRow],
+    ['a split below a panel that is a row by itself', partOfTrendRow, async () => {
+      await command('previous', /Chuck .* 묶음으로 옮기기/u);
+      await command('previous', '아래로 나누기');
+    }, ...ownRow],
+    ['the left edge', belowTheAnswers, () => dropAtLeftEdge('current'), { heights: [400, 680], places: ['0/row/0 current', '0/row/1 tree', '1 previous'] },
+      { heights: [680, 400, 680], places: ['0/row/0 motion-breakdown', '0/row/1 motion-distribution', '0/row/2 motion-equipment', '1/row/0 current', '1/row/1 default-trend', '1/row/2 tree', '2 previous'] }],
+  ])('%s', async (_, arrange, place, there, here) => {
+    await open(step4);
+    await mode('아래로 쌓기');
+    await arrange();
+    if (how === 'live') await toStep3();
+    else await open(step3);
+    await place();
+    expect(rows()).toEqual(there);
+    if (how === 'live') await toStep4();
+    else await open(step4);
+    expect(rows()).toEqual(here);
+    await open(step3);
+    expect(rows()).toEqual(there);
+  }, 60_000);
+});

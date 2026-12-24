@@ -1,7 +1,7 @@
 // Random steps of one stored workspace (#4493): each step has other panels, another main result and another preset, and a person edits at any of them.
 // Only commands and stored records are used, so the properties read what a person can see.
 import { itemAt } from '../../../itemAt';
-import { removePanels } from '../../../dock/engine/edit';
+import { removePanels, type Target } from '../../../dock/engine/edit';
 import { locatePanel, nodeAt, panelOrder, type FreeNode, type Layout } from '../../../dock/engine/tree';
 import { applyCommand } from '../commands';
 import { readWorkspace } from '../read';
@@ -258,3 +258,95 @@ export function play(seed: number): Turn[] {
 }
 
 export const without = (layout: Layout, ids: ReadonlySet<string>) => removePanels(layout, ids).layout;
+
+/** Every way a person gives a panel a place: by the menu, or by dragging a tab or, with «group», a whole tab group. */
+export const placementKinds = ['menu side', 'menu tab', 'menu last row', 'menu edge', 'drop side', 'drop tab', 'drop tab position', 'drop edge', 'drop last row', 'drop group'] as const;
+const groupOf = (layout: Layout, id: string) => locatePanel(layout, id)?.group.panels ?? [];
+type Placing = { panels: string[]; target: Target; tabIndex?: number };
+const lastRow = { rowAt: 99 };
+function randomPlacing(kind: typeof placementKinds[number], layout: Layout, random: Random): Placing | undefined {
+  const open = panelsOf(layout);
+  const pick = <T>(items: readonly T[]) => items[random(items.length)];
+  const panel = itemAt(open, random(open.length));
+  const panels = kind === 'drop group' ? groupOf(layout, panel) : [panel];
+  const side = itemAt(['left', 'right', 'top', 'bottom'] as const, random(4));
+  const beside = pick(open.filter(id => !panels.includes(id)));
+  if (kind.endsWith('last row')) return kind === 'menu last row' || layout.mode === 'stack' ? { panels, target: lastRow } : undefined;
+  if (kind.endsWith('edge')) return { panels, target: { root: side } };
+  if (beside === undefined) return undefined;
+  if (kind.endsWith('tab')) return { panels, target: { panelId: beside, position: 'center' } };
+  if (kind !== 'drop tab position') return { panels, target: { panelId: beside, position: side } };
+  return { panels, target: { panelId: beside, position: 'center' }, tabIndex: random(groupOf(layout, beside).filter(id => !panels.includes(id)).length + 1) };
+}
+/** The command as a person gives it. «아래 새 줄로 옮기기» and the bottom band count the rows on screen. */
+function placingCommand(kind: string, { panels, target, tabIndex }: Placing, rows: number): Command {
+  const named = target === lastRow ? kind.startsWith('drop') ? { below: rows } : { rowAt: rows } : target;
+  if (kind === 'menu last row') return { type: 'moveBelow', panelId: itemAt(panels, 0) };
+  return kind.startsWith('menu') ? { type: 'move', panelId: itemAt(panels, 0), target: named }
+    : { type: 'engineEdit', edit: { kind: 'drop', panels, whole: panels.length > 1, target: named, ...(tabIndex === undefined ? {} : { tabIndex }) } };
+}
+
+/** `layout` after the command alone: a workspace without steps, which has no other arrangement to carry anything into. */
+function byDock(layout: Layout, command: Command, primaryId: string): Layout {
+  const ids = panelsOf(layout);
+  return applyCommand({ version: 2, preset: 'base', layout }, command, { viewport: null, spec: { panelIds: ids, primaryId: ids.includes(primaryId) ? primaryId : itemAt(ids, 0), initialPreset: 'base', presets: [{ id: 'base', layout: group(...ids) }] } }).layout;
+}
+/**
+ * The dock's own result when the person first opens every panel and then names the same place. The same place is
+ * - beside a panel, or in its group: that panel. A tab position is before the same visible tab, or right after the last one.
+ * - the last row: the last of all rows. It is named past the end, because the dock counts the rows before the panel leaves its own. When that row
+ *   then becomes several, `moveBelow` misses the last one, also without steps (#4493, its own change).
+ * - an outer edge: the same edge. In Stack a side edge is that of the first row on screen, so of the row that holds it.
+ * - in Stack, above or below a panel that is a row by itself: a row of its own, above or below the row that holds the panel. Between two rows of
+ *   one column it is that place in the column.
+ */
+function samePlace(screen: Layout, whole: Layout, kind: string, placing: Placing, primaryId: string): Layout {
+  const { panels, target, tabIndex } = placing;
+  const run = (layout: Layout, named: Partial<Placing> = {}) => byDock(layout, placingCommand(kind === 'menu last row' ? 'menu' : kind, { ...placing, ...named }, 99), primaryId);
+  const [seen, rest] = [screen, whole].map(layout => without(layout, new Set(panels)));
+  if (!seen || !rest) return whole;
+  if ('panelId' in target && tabIndex !== undefined) {
+    const [tabs, all] = [seen, rest].map(layout => groupOf(layout, target.panelId)) as [string[], string[]];
+    const next = tabs[tabIndex];
+    return run(whole, { tabIndex: next === undefined ? all.indexOf(itemAt(tabs, tabs.length - 1)) + 1 : all.indexOf(next) });
+  }
+  if (seen.mode === 'fit' || rest.mode === 'fit') return run(whole);
+  const holding = (id: string) => rest.rows.findIndex(({ node }) => panelOrder(node).includes(id));
+  if ('root' in target && (target.root === 'left' || target.root === 'right')) {
+    const at = holding(itemAt(panelsOf(seen), 0));
+    const alone = run({ mode: 'stack', rows: [itemAt(rest.rows, at), { node: { ...group(...panels) } }] });
+    return { mode: 'stack', rows: [...rest.rows.slice(0, at), ...(alone.mode === 'stack' ? alone.rows : []), ...rest.rows.slice(at + 1)] };
+  }
+  if ('panelId' in target && (target.position === 'top' || target.position === 'bottom')) {
+    const above = target.position === 'top';
+    const own = seen.rows.findIndex(({ node }) => panelOrder(node).includes(target.panelId));
+    const beside = seen.rows[own + (above ? -1 : 1)];
+    const row = holding(target.panelId);
+    if (itemAt(seen.rows, own).node.type === 'group' && !(beside && holding(itemAt(panelOrder(beside.node), 0)) === row)) return run(whole, { target: { below: above ? row : row + 1 } });
+  }
+  return run(whole);
+}
+
+/** A command that places panels while others are absent. `all` is the arrangement it ran on, `opened` and `expected` that of the full step after it. */
+export type Placement = { name: string; kind: typeof placementKinds[number]; visitors: string[]; before: WorkspaceState; after: WorkspaceState; still: boolean; all: Layout; opened: Layout; expected: Layout };
+export function placementsOf({ name, before, here: { ctx } }: Turn): Placement[] {
+  const old = wholeOf(before);
+  const visitors = panelsOf(before.layout).filter(id => !panelsOf(old).includes(id));
+  // Any command takes in the panels nobody placed.
+  const all = visitors.length ? wholeOf(applyCommand(before, { type: 'resizeEdge', edge: 'left', px: 123 }, ctx)) : old;
+  if (panelsOf(all).length === panelsOf(before.layout).length) return [];
+  const random = randomFrom([...name].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 1_000_003, 7));
+  return placementKinds.flatMap(kind => {
+    const placing = randomPlacing(kind, before.layout, random);
+    if (!placing) return [];
+    const command = placingCommand(kind, placing, nodesOf(before.layout).length);
+    const after = applyCommand(before, command, ctx);
+    // Such as a tab that is in front of that group already. Then nothing takes in the panels nobody placed either.
+    if (after === before) return [];
+    const still = alike(before.layout, byDock(before.layout, command, ctx.spec.primaryId), { sizes: false, lead: () => true });
+    const { panels: _putAway, ...open } = after;
+    const ids = panelsOf(all);
+    const opened = stage(open, { viewport: null, spec: { ...ctx.spec, panelIds: ids, awayIds: new Set() } }).layout;
+    return [{ name: `${name.split(' {')[0]} ${JSON.stringify(command)}`, kind, visitors, before, after, still, all, opened, expected: still ? all : samePlace(before.layout, all, kind, placing, ctx.spec.primaryId) }];
+  });
+}

@@ -443,7 +443,7 @@ export function reconcileStage(
   // A step is no edit, so the whole stays. Only an arrival whose own record or mark says where it was enters it.
   const recorded = arrivals.some(id => restored.has(id) || marked?.includes(id));
   const next = !spec.awayIds || !opened.whole ? shown
-    : recorded ? carryWhole(shown, shown, spec, arrivals) : withWhole(shown, opened.whole);
+    : recorded ? carryWhole(shown, shown, spec) : withWhole(shown, opened.whole);
   return final.layout === state.layout && final.preferredSeen === state.preferredSeen && memory === oldMemory && next.wholeLayout === state.wholeLayout
     ? state : next;
 }

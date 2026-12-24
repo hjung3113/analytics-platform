@@ -1,22 +1,26 @@
 // The places of all panels of a workspace whose steps lack some of them (`awayIds`, #4493). `state.layout` is what is on screen;
 // `state.wholeLayout` also holds the panels that are not: the step lacks them, or the user hid, floated or collapsed them.
 // - A panel that leaves the screen changes nothing here, so it comes back as it was left.
-// - An edit on screen is carried in (`carryWhole`) as the difference between the screen before and after it, both read under the same hidden,
-//   floated and collapsed panels. What the screen did by itself (space lent, a tab in front of an absent one) is no difference.
+// - A command that gives a panel a place runs here with the same target (`placeInWhole`), and the screen is this layout without the absent panels, at
+//   the sizes the dock gave it on screen. A command that moves nothing on screen moves nothing here.
+// - Every other edit keeps the places. Its sizes, tab order and front tabs are carried in (`carryWhole`). What the screen did by itself (space lent, a
+//   tab in front of an absent one) is no edit.
 // - The screen is `whole` without the absent panels, except that the main result of a step may come to the front of its group there.
-// - A panel on screen that `whole` does not hold is one nobody placed. It opens at its declared place at every visit, until the first
-//   command of the user takes it in where it stands.
+// - A panel on screen that `whole` does not hold is one nobody placed. It opens at its declared place at every visit, until the first command of the
+//   user takes it in. It enters beside everything that its neighbour on screen stands for: the widest part of the whole that shows only that
+//   neighbour there (`widestPart`), so it opens no split a person made. In Stack that part never goes past the row that holds the neighbour; in Fit
+//   it may reach the whole width or height. A height mode the user returns to takes in its newer panels in the same way (`withPlacesOf`).
 // - Row heights that only a minimum or a measurement raised are shown and not carried.
 import { itemAt, lastAt } from '../../itemAt';
-import { activate, removePanels } from '../../dock/engine/edit';
-import { normalizeTree } from '../../dock/engine/normalize';
+import { activate, insert, insertDrop, removePanels, type Part, type Share, type Target } from '../../dock/engine/edit';
 import { CAP, FULL, allot, rebase, refine, sumWeights } from '../../dock/engine/shares';
-import { locate, locatePanel, panelOrder, readingOrder, type FreeBranch, type FreeGroup, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
+import { locate, locatePanel, nodeAt, panelOrder, readingOrder, type FreeBranch, type FreeGroup, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
 import { intentOf, layoutPanelOrder } from './layoutPanels';
 import { sameStructure } from './placement';
-import { NEW_ROW_HEIGHT, fitRows, keepRowPx, layoutRows } from './rows';
+import { NEW_ROW_HEIGHT, fitFromStack, keepRowPx, layoutRows } from './rows';
 import type { WorkspaceSpec, WorkspaceState } from './types';
 
+export const half: Share = { ofTarget: FULL / 2 };
 type Ids = ReadonlySet<string>;
 /** The absent panels of a layout, and the track beside each that takes its space meanwhile. */
 type Absence = { ids: Ids; creditOf: (departed: FreeNode, parent: FreeBranch) => number | undefined };
@@ -153,11 +157,11 @@ function sameNode(left: FreeNode, right: FreeNode): boolean {
 
 const nodesOf = (layout: Layout): FreeNode[] => layout.mode === 'fit' ? [layout.root] : layout.rows.map(({ node }) => node);
 
-/** The same splits and tab groups. Sizes, tab order and front tabs are not compared. */
-function sameSplits(left: Layout | null, right: Layout): boolean {
+/** The same splits and tab groups. Sizes, front tabs and, unless asked for, tab order are not compared. */
+function sameSplits(left: Layout | null, right: Layout, { ignoreTabOrder } = { ignoreTabOrder: true }): boolean {
   if (left?.mode !== right.mode) return false;
   const [mine, theirs] = [nodesOf(left), nodesOf(right)];
-  return mine.length === theirs.length && mine.every((node, index) => sameStructure(node, itemAt(theirs, index), { ignoreTabOrder: true }));
+  return mine.length === theirs.length && mine.every((node, index) => sameStructure(node, itemAt(theirs, index), { ignoreTabOrder }));
 }
 
 /** `node` with the sizes and tab order of `view`, which is its shown part. An absent track keeps its ratio to the shown one beside it. */
@@ -226,7 +230,6 @@ function fitSizes(node: FreeBranch, tracks: readonly { index: number; weight: nu
 
 /** `whole` with the sizes and tab order of `view`, which has the same splits and groups. A row as tall as in `was` keeps its own height. */
 function fitLayout(whole: Layout, view: Layout, was: Layout | undefined, absent: Absence, spec: WorkspaceSpec): Layout {
-  if (!absent.ids.size) return view;
   if (whole.mode === 'fit') {
     const root = view.mode === 'fit' ? fitNode(whole.root, view.root, absent) : whole.root;
     return root === whole.root ? whole : { mode: 'fit', root };
@@ -275,155 +278,133 @@ function withFirstHeights(whole: Layout, view: Layout, absent: Absence): Layout 
   return rows.every((row, index) => row === whole.rows[index]) ? whole : { mode: 'stack', rows };
 }
 
-const spliced = <T>(items: readonly T[], at: number, removed: number, item: T): T[] => [...items.slice(0, at), item, ...items.slice(at + removed)];
+/** A command that gives `ids` a place, as the person named it on screen. `native` is a drop, after which the dock shares the split out equally. */
+export type Placement = { ids: string[]; target: Target; tabIndex?: number; native?: boolean };
+type Place = { target: Target; at?: { tabIndex: number } };
 
-/** `branch` with `unit` as a new track beside `index`, taking `share` of it. */
-function splitTrack(branch: FreeBranch, index: number, before: boolean, unit: FreeNode, share: number): FreeBranch {
-  const sizes = itemAt(branch.sizes, index) < 2 ? refine(branch.sizes, 2) : [...branch.sizes];
-  const size = itemAt(sizes, index);
-  const taken = Math.min(size - 1, Math.max(1, Math.round(size * share)));
-  sizes[index] = size - taken;
-  const at = before ? index : index + 1;
-  const next = spliced(sizes, at, 0, taken);
-  return { ...branch, sizes: sumWeights(next) > CAP ? rebase(next) : next, children: spliced(branch.children, at, 0, unit) };
+/** `group` at the place, by the dock's own command. `before` is `rest` with the panels of the group where they were. */
+export const insertAtPlace = (before: Layout, rest: Layout, group: FreeGroup, { target, at }: Place, native = false): Layout =>
+  native ? insertDrop(before, rest, group, target, at) : insert(rest, group, target, half, at).layout;
+
+/** The position in the group of `panelId` in `rest` of the one named `tabIndex` among `tabs`: before the same tab, or right after the last one. */
+function tabIn(rest: Layout, panelId: string, tabs: readonly string[], tabIndex: number): number {
+  const all = locatePanel(rest, panelId)?.group.panels ?? [];
+  const next = tabs.slice(tabIndex).find(id => all.includes(id));
+  return next === undefined ? all.indexOf(lastAt(tabs.filter(id => all.includes(id)))) + 1 : all.indexOf(next);
 }
 
-/** A split of `node` and `unit`, which takes `share` of it. */
-function splitNode(node: FreeNode, unit: FreeNode, dir: FreeBranch['dir'], before: boolean, share: number): FreeBranch {
-  const taken = Math.min(FULL - 1, Math.max(1, Math.round(FULL * share)));
-  return { type: 'branch', dir, sizes: before ? [taken, FULL - taken] : [FULL - taken, taken], children: before ? [unit, node] : [node, unit] };
-}
-
-type Track = { parent: FreeBranch; index: number };
-/** The tracks from the root down to the smallest part of `root` that holds all of `ids`. */
-function tracksTo(root: FreeNode, ids: readonly string[]): Track[] {
-  const tracks: Track[] = [];
-  for (let node = root; node.type === 'branch';) {
-    const parent: FreeBranch = node;
-    const index = parent.children.findIndex(child => ids.every(id => locate(child, id)));
-    if (index < 0) break;
-    tracks.push({ parent, index });
-    node = itemAt(parent.children, index);
-  }
-  return tracks;
-}
-
-type Side = { dir: FreeBranch['dir']; before: boolean; share: number };
 /**
- * Put `unit` beside the smallest part of `root` that holds the panels `anchor`. `seen` are the panels the side was read from: a wider part is
- * as good while it holds no other of them, so a split of that direction there takes `unit` as a track of its own.
+ * The place named on `screen`, in the terms of `rest`: more panels, and like `screen` without the panels that get the place. A panel and an outer
+ * edge are the same in both. A row or a tab is counted on screen, so it is found again from the one that follows there. A row of its own stays one
+ * in `rest`, unless it is between two rows of one column there: that is a place beside a panel of the column.
  */
-function putBeside(root: FreeNode, anchor: Ids, seen: Ids, unit: FreeNode, { dir, before, share }: Side): FreeNode {
-  const ids = [...anchor];
-  const onlyAnchor = (node: FreeNode) => panelOrder(node).every(id => !seen.has(id) || anchor.has(id));
-  const path = tracksTo(root, ids);
-  const last = path.at(-1);
-  const target = last ? itemAt(last.parent.children, last.index) : root;
-  const rebuild = (node: FreeNode, depth: number) => path.slice(0, depth).reduceRight<FreeNode>((child, { parent, index }) =>
-    ({ ...parent, children: parent.children.map((old, at) => at === index ? child : old) }), node);
-  if (onlyAnchor(target)) {
-    for (const [depth, { parent, index }] of [...path.entries()].reverse()) {
-      if (parent.dir === dir) return rebuild(splitTrack(parent, index, before, unit, share), depth);
-      if (!onlyAnchor(parent)) break;
-    }
-    return rebuild(splitNode(target, unit, dir, before, share), path.length);
+function placeIn(rest: Layout, screen: Layout, { target, tabIndex }: Pick<Placement, 'target' | 'tabIndex'>): Place {
+  const rows = layoutRows(screen).map(({ node }) => node);
+  const rowOf = (node: FreeNode) => layoutRows(rest).findIndex(row => locate(row.node, itemAt(panelOrder(node), 0)));
+  const newRow = (at: number): Place => {
+    const [above, below] = [rows[at - 1], rows[at]];
+    if (!below) return { target: { rowAt: layoutRows(rest).length } };
+    if (!above || rowOf(above) !== rowOf(below)) return { target: { rowAt: rowOf(below) } };
+    return { target: above.type === 'group' ? { panelId: above.active, position: 'bottom' } : { panelId: itemAt(panelOrder(below), 0), position: 'top' } };
+  };
+  if ('rowAt' in target) return newRow(target.rowAt);
+  if ('below' in target) return newRow(target.below);
+  if ('root' in target) return { target };
+  const own = locatePanel(screen, target.panelId);
+  if (rest.mode === 'stack' && own?.path.length === 0 && (target.position === 'top' || target.position === 'bottom')) {
+    // Above the row of a panel is right above it, and not below the row before.
+    const place = newRow(target.position === 'top' ? own.row : own.row + 1);
+    const row = rowOf(own.group);
+    return 'rowAt' in place.target ? { target: { rowAt: target.position === 'top' ? row : row + 1 } } : { target };
   }
-  // Panels of one tab group have no side between them.
-  if (target.type === 'group') return root;
-  const held = target.children.flatMap((child, at) => ids.some(id => locate(child, id)) ? [at] : []);
-  const [start, end] = [itemAt(held, 0), lastAt(held) + 1];
-  if (target.dir === dir) return rebuild(splitTrack(target, before ? start : end - 1, before, unit, share), path.length);
-  // Only the tracks of the anchor move aside.
-  const part: FreeBranch = { ...target, sizes: target.sizes.slice(start, end), children: target.children.slice(start, end) };
-  if (part.children.length === target.children.length) return rebuild(splitNode(target, unit, dir, before, share), path.length);
-  return rebuild({ ...target, sizes: spliced(target.sizes, start, end - start, sumWeights(part.sizes)),
-    children: spliced<FreeNode>(target.children, start, end - start, splitNode(part, unit, dir, before, share)) }, path.length);
+  return tabIndex === undefined ? { target } : { target, at: { tabIndex: tabIn(rest, target.panelId, own?.group.panels ?? [], tabIndex) } };
 }
 
-function withTab(node: FreeNode, id: string, peer: string, after: boolean): FreeNode {
-  if (node.type === 'branch') return { ...node, children: node.children.map(child => withTab(child, id, peer, after)) };
-  const at = node.panels.indexOf(peer);
-  return at < 0 ? node : { ...node, panels: spliced(node.panels, at + Number(after), 0, id) };
+/** `whole` after the command that gave panels a place on the screen `before`. */
+function placeInWhole(whole: Layout, before: Layout, { ids, native, target, tabIndex }: Placement): Layout {
+  const moved = new Set(ids);
+  const [rest, screen] = [whole, before].map(layout => removePanels(layout, moved).layout) as [Layout | null, Layout | null];
+  if (!rest || !screen) return whole;
+  const group: FreeGroup = { type: 'group', panels: ids, active: itemAt(ids, 0) };
+  const number = 'rowAt' in target ? target.rowAt : 'below' in target ? target.below : 0;
+  // A row past the last one on screen is the last, also when the panel leaves its row as several.
+  const place = placeIn(rest, screen, { target: number >= layoutRows(before).length ? { rowAt: Infinity } : target, tabIndex });
+  if (rest.mode === 'fit' || !('root' in place.target) || place.target.root === 'top' || place.target.root === 'bottom') return insertAtPlace(whole, rest, group, place, native);
+  // In Stack the dock takes a side edge for that of the first row, so the rows above the first one on screen stay out of it.
+  const first = rest.rows.findIndex(({ node }) => locate(node, itemAt(layoutPanelOrder(screen), 0)));
+  const placed = insertAtPlace(whole, { mode: 'stack', rows: rest.rows.slice(first) }, group, place, native);
+  return placed.mode === 'stack' ? { mode: 'stack', rows: [...rest.rows.slice(0, first), ...placed.rows] } : whole;
 }
 
-/** Give `id` in `into` the place it has in `from`: in its tab group, or on that side of the nearest track whose panels `into` holds. */
-function copyPlace(into: FreeNode, from: FreeNode, id: string): FreeNode {
-  const panels = locate(from, id)?.group.panels ?? [];
-  const own = panels.indexOf(id);
-  const there = new Set(panelOrder(into));
-  const peer = panels.slice(0, own).filter(other => there.has(other)).at(-1) ?? panels.slice(own + 1).find(other => there.has(other));
-  if (peer !== undefined) return withTab(into, id, peer, panels.indexOf(peer) < own);
+/**
+ * The widest part of `rest` that shows only the panels `ids`, of those that are `shown`. An absent track of a split that shows other panels too is no
+ * part of it, because on screen they all have its space. Where others stand between the panels, it is the smallest part that holds them all. In Stack
+ * the part stays in the row that holds the panels. When they stand in several rows, it is in the last of these for a place `after` them, or else
+ * in the first.
+ */
+function widestPart(rest: Layout, ids: readonly string[], shown: Ids, after: boolean): Part {
+  const row = locatePanel(rest, after ? lastAt(ids) : itemAt(ids, 0))?.row ?? 0;
+  const showsOthers = (part: FreeNode) => panelOrder(part).some(id => shown.has(id) && !ids.includes(id));
+  const holds = (part: FreeNode) => ids.some(id => locate(part, id));
+  /** Whether some of its tracks hold the panels without the others. */
+  const narrows = (part: FreeNode): part is FreeBranch => part.type === 'branch' && showsOthers(part) && !part.children.every(holds);
+  const path: number[] = [];
+  let node = itemAt(nodesOf(rest), row);
+  while (narrows(node)) {
+    const { children } = node;
+    const held = children.map(holds);
+    const [from, to] = [held.indexOf(true), held.lastIndexOf(true) + 1];
+    const child = itemAt(children, from);
+    if (to - from > 1 || !narrows(child)) return { row, path, tracks: [from, to] };
+    path.push(from);
+    node = child;
+  }
+  return { row, path: [] };
+}
+
+/** `rest` with `id` at the place it has in `seen`, which holds no other panel that `rest` lacks: in its tab group, or beside its neighbour. */
+function withPlaceOf(rest: Layout, seen: Layout, id: string): Layout {
   const unit: FreeGroup = { type: 'group', panels: [id], active: id };
-  const seen = new Set(panelOrder(from).filter(other => there.has(other)));
-  for (const { parent, index } of tracksTo(from, [id]).reverse()) {
-    const nearest = [...parent.children.keys()].filter(at => at !== index).sort((left, right) => Math.abs(left - index) - Math.abs(right - index) || left - right);
-    for (const at of nearest) {
-      const anchor = new Set(panelOrder(itemAt(parent.children, at)).filter(other => there.has(other)));
-      if (!anchor.size) continue;
-      const weight = itemAt(parent.sizes, index);
-      return putBeside(into, anchor, seen, unit, { dir: parent.dir, before: index < at, share: weight / (weight + itemAt(parent.sizes, at)) });
-    }
-  }
-  return splitNode(into, unit, 'row', false, 0.5);
+  const root = seen.mode === 'fit' ? seen.root : fitFromStack(seen.rows);
+  const { group = unit, path = [] } = locate(root, id) ?? {};
+  const mates = group.panels.filter(other => other !== id);
+  const [mate] = mates;
+  if (mate !== undefined) return insert(rest, unit, { panelId: mate, position: 'center' }, half, { tabIndex: tabIn(rest, mate, mates, group.panels.indexOf(id)) }).layout;
+  const parent = nodeAt(root, path.slice(0, -1));
+  // With no panel in common neither says where the other goes.
+  if (!path.length || parent?.type !== 'branch') return insert(rest, unit, { rowAt: layoutRows(rest).length }, half).layout;
+  const index = lastAt(path);
+  const at = index ? index - 1 : 1;
+  const after = at < index;
+  const [start, end] = parent.dir === 'row' ? ['left', 'right'] as const : ['top', 'bottom'] as const;
+  const part = widestPart(rest, panelOrder(itemAt(parent.children, at)), new Set(layoutPanelOrder(seen)), after);
+  const w = itemAt(parent.sizes, index);
+  return insert(rest, unit, { part, position: after ? end : start }, { exact: { w, of: w + itemAt(parent.sizes, at) } }).layout;
 }
 
-/** A Stack layout as one tree: its row list is the root column. */
-const rootOf = (layout: Layout): FreeNode => layout.mode === 'fit' ? layout.root
-  : { type: 'branch', dir: 'column', sizes: layout.rows.map(({ px }) => px ?? NEW_ROW_HEIGHT), children: layout.rows.map(({ node }) => node) };
-
-/** `root` in the mode of `like`. A row takes the height of the row of `like` that has one of its panels. */
-function layoutFrom(root: FreeNode, like: Layout): Layout {
-  if (like.mode === 'fit') return { mode: 'fit', root };
-  const heights = new Map(like.rows.flatMap(({ node, px }) => px === undefined ? [] : panelOrder(node).map(id => [id, px] as const)));
-  return { mode: 'stack', rows: fitRows(root).map(({ node }) => {
-    const px = panelOrder(node).map(id => heights.get(id)).find(height => height !== undefined);
-    return px === undefined ? { node } : { node, px };
-  }) };
-}
-
-/** `into` with the panels only `from` holds, each beside the neighbour it has there. */
+/** `into` with the panels only `from` holds, each at the place it has there. */
 export function withPlacesOf(into: Layout, from: Layout): Layout {
   const there = new Set(layoutPanelOrder(into));
   const missing = layoutPanelOrder(from).filter(id => !there.has(id));
-  return missing.length ? layoutFrom(missing.reduce((root, id) => copyPlace(root, rootOf(from), id), rootOf(into)), into) : into;
+  return missing.reduce((rest, id, at) => {
+    const seen = removePanels(from, new Set(missing.slice(at + 1))).layout;
+    return seen ? withPlaceOf(rest, seen, id) : rest;
+  }, into);
 }
 
-/** `upper` above `lower`, each with its own sizes. */
-function stacked(upper: Layout, lower: Layout): Layout {
-  if (upper.mode === 'stack' && lower.mode === 'stack') return { mode: 'stack', rows: [...upper.rows, ...lower.rows] };
-  const root = normalizeTree({ type: 'branch', dir: 'column', sizes: [FULL / 2, FULL / 2], children: [rootOf(upper), rootOf(lower)] });
-  return root ? { mode: 'fit', root } : lower;
-}
-
-/** `whole` after its shown part became `view` from `was`, apart from the front tabs. `moved` are the panels whose place the user changed. */
-export function carryView(whole: Layout, view: Layout, moved: readonly string[], state: WorkspaceState, spec: WorkspaceSpec, was = view): Layout {
+/** `whole` after its shown part became `view` from `was`, apart from the front tabs and the places a command gave. */
+export function carryView(whole: Layout, view: Layout, state: WorkspaceState, spec: WorkspaceSpec, was = view): Layout {
   const shown = new Set(layoutPanelOrder(view));
   const known = new Set(layoutPanelOrder(whole));
-  const placed = new Set([...moved, ...[...shown].filter(id => !known.has(id))]);
   const old = layoutPanelOrder(was);
   const absent = absenceIn(whole, shown, state, spec);
+  const unplaced = [...shown].some(id => !known.has(id));
   // Panels were only put away or opened, so the screen was read from `whole` (`screenWith`). Only a first height may be new.
-  if (!placed.size && (old.length !== shown.size || old.some(id => !shown.has(id)))) return withFirstHeights(whole, view, absent);
-  if (!absent.ids.size) return view;
-  /** `next` with the sizes of `view`, when it looks like `view` on screen. */
-  const settled = (next: Layout, from?: Layout): Layout | undefined => {
-    const gone = absenceIn(next, shown, state, spec);
-    return sameSplits(without(next, gone), view) ? fitLayout(next, view, from, gone, spec) : undefined;
-  };
-  if ([...shown].every(id => known.has(id))) {
-    const same = settled(whole, was);
-    if (same) return same;
-  }
-  const rest = removePanels(whole, placed).layout;
-  if (rest) {
-    const root = layoutPanelOrder(view).filter(id => placed.has(id)).reduce((node, id) => copyPlace(node, rootOf(view), id), rootOf(rest));
-    // With no panel in common neither says where the other goes.
-    const joined = layoutPanelOrder(rest).some(id => shown.has(id)) ? layoutFrom(root, rest) : stacked(rest, view);
-    const next = settled(joined);
-    if (next) return next;
-  }
-  // The screen became another arrangement altogether. Without a fit even beside their old neighbours, the absent panels open at their declared place.
-  return settled(withPlacesOf(view, whole)) ?? view;
+  if (!unplaced && (old.length !== shown.size || old.some(id => !shown.has(id)))) return withFirstHeights(whole, view, absent);
+  // When the screen became another arrangement altogether, the absent panels open where they stand in the old one, or else at their declared place.
+  const fitting = (each: Layout) => sameSplits(project(each, shown, state, spec), view) ? each : undefined;
+  const next = fitting(unplaced ? withPlacesOf(whole, view) : whole) ?? fitting(withPlacesOf(view, whole));
+  return next ? fitLayout(next, view, was, absenceIn(next, shown, state, spec), spec) : view;
 }
 
 /** `state` with `whole`, which is stored only while it says more than the screen: other panels, another tab in front than the main result, or a height a minimum raised. */
@@ -436,13 +417,34 @@ export function withWhole(state: WorkspaceState, whole: Layout): WorkspaceState 
   return wholeLayout === whole ? state : { ...rest, wholeLayout: whole };
 }
 
-/** Carry the change of the screen from `before` to `after` into the whole, and nothing else. `moved` are the panels whose place the user changed. */
-export function carryWhole(before: WorkspaceState, after: WorkspaceState, spec: WorkspaceSpec, moved: readonly string[] = []): WorkspaceState {
+/**
+ * Carry the edit of the screen from `before` to `after` into the whole. `placement` is the place the edit gave, if it gave one. Where the whole then
+ * gives the screen another arrangement than the dock did, `settle` gives the new rows there their first height.
+ */
+export function carryWhole(before: WorkspaceState, after: WorkspaceState, spec: WorkspaceSpec,
+  placement?: Placement, settle = (state: WorkspaceState) => state,
+): WorkspaceState {
   if (!spec.awayIds) return after;
   const whole = wholeOf(before);
   if (whole.mode !== after.layout.mode) return withWhole(after, after.layout);
-  const next = carryFronts(carryView(whole, after.layout, moved, after, spec, before.layout), whole, before.layout, after.layout, moved);
-  return withWhole(withHeights(after, next, spec), next);
+  // Without absent panels the screen is the whole.
+  const absent = layoutPanelOrder(whole).some(id => !locatePanel(after.layout, id));
+  const given = absent && !sameSplits(before.layout, after.layout, { ignoreTabOrder: false }) ? placement : undefined;
+  let state = after;
+  let next: Layout;
+  if (given) {
+    next = placeInWhole(whole, before.layout, given);
+    const gone = absenceIn(next, new Set(layoutPanelOrder(after.layout)), after, spec);
+    const seen = without(next, gone);
+    if (sameSplits(seen, after.layout)) next = fitLayout(next, after.layout, undefined, gone, spec);
+    else if (seen) {
+      const layout = keepFronts(seen, after.layout);
+      state = settle({ ...after, layout });
+      if (state.layout !== layout) next = fitLayout(next, state.layout, layout, gone, spec);
+    }
+  } else next = carryView(whole, after.layout, after, spec, before.layout);
+  const fronted = carryFronts(next, whole, before.layout, state.layout, given?.ids ?? []);
+  return withWhole(withHeights(state, fronted, spec), fronted);
 }
 
 /** `state` with the height `whole` gives a row that has none on screen yet: beside an absent panel, a height for one row of a column is one for all. */
