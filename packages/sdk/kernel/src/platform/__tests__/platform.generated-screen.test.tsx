@@ -182,6 +182,7 @@ it('keeps the same derived screen and committed readers across generated input s
       renders.length = 0;
       const priorPage = api.pageParam('page');
       const priorRenders = pageRenders;
+      const priorDerivations = scratch.mock.calls.length;
       const wasFavorite = api.favorites.includes(id);
       const wasAllowed = api.canOpen(id);
       resolveVerdict = false;
@@ -201,6 +202,8 @@ it('keeps the same derived screen and committed readers across generated input s
         expect(end.rooms).toEqual(rooms);
         for (const render of renders.filter(render => render.serial === serial)) expect(render.rooms).toEqual(rooms);
       }
+      // Each change of the screen was compared with a derivation from scratch.
+      if (['page', 'navigate', 'pop', 'global', 'permission'].includes(event)) expect(scratch.mock.calls.length, event + '/' + origin).toBeGreaterThan(priorDerivations);
       if (event === 'favorite') expect(api.favorites.includes(id)).toBe(!wasFavorite);
       if (event === 'permission') expect(api.canOpen(id)).toBe(!wasAllowed);
       if (event === 'draft' && wasAllowed) expect(api.queryDraft.draft.page).toContainEqual(['filter', String(serial)]);
@@ -212,7 +215,6 @@ it('keeps the same derived screen and committed readers across generated input s
       if ((event === 'favorite' || event === 'draft') && api.pageParam('page') === priorPage) expect(pageRenders, event + '/' + origin).toBe(priorRenders);
     }
     expect(checkedVerdict).toBe(true);
-    expect(scratch.mock.calls.length).toBeGreaterThan(schedule.length);
   } finally {
     window.removeEventListener('fixture-menu-edit', native);
   }
