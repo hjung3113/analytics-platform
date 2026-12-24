@@ -13,6 +13,7 @@ import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js
 import { createAuditService } from '../core/audit/audit-service.js';
 import { sql } from 'drizzle-orm';
 import type { Tx } from '../../db/tx.js';
+import { isUniqueViolation } from '../../lib/pg-unique-violation.js';
 import {
   type FieldError,
   type MenuActionDeclaration,
@@ -55,13 +56,6 @@ export interface ReviewActionDeps {
 }
 
 const invalid = (...errors: FieldError[]) => new MenuActionInvalidError(errors);
-
-/** Postgres unique violation, however the driver wraps it. */
-function isUniqueViolation(error: unknown): boolean {
-  const code = (e: unknown): unknown => (e && typeof e === 'object' ? (e as { code?: unknown }).code : undefined);
-  const cause = error && typeof error === 'object' ? (error as { cause?: unknown }).cause : undefined;
-  return code(error) === '23505' || code(cause) === '23505';
-}
 
 export function reviewActions(deps: ReviewActionDeps) {
   const audit = createAuditService(LOG_KNOWLEDGE_AUDIT_EVENTS);

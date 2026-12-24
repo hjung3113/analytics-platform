@@ -9,6 +9,7 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
 import { statusForCode } from './errors.js';
+import { pgError } from './pg-unique-violation.js';
 
 /** Postgres SQLSTATEs raised by the budgets. */
 const TIMEOUT_SQLSTATES: ReadonlySet<string> = new Set([
@@ -38,7 +39,8 @@ const CONNECTION_LOST_MESSAGES: ReadonlySet<string> = new Set([
  * These messages carry no code, so the message alone is not evidence: any code
  * can `throw new Error('Connection terminated')`. pg raises them from
  * pg/lib/client.js, so require the error's creation site (top stack frame) to
- * be in the pg client. drizzle 0.38 does not wrap driver errors.
+ * be in the pg client. Drizzle's query wrapper keeps the driver's error, and so this
+ * frame, in `cause`.
  */
 const PG_CLIENT_FRAME = /[\\/]pg[\\/]lib[\\/]client\.js:/;
 
@@ -90,9 +92,9 @@ export function replyIfDbTimeout(
 ): FastifyReply | null {
   const kind = dbTimeoutKind(err);
   if (!kind) return null;
-  const sqlstate = (err as { code?: unknown }).code;
+  const sqlstate = pgError(err)?.code;
   req.log.warn(
-    { kind, ...(typeof sqlstate === 'string' ? { sqlstate } : {}) },
+    { kind, ...(sqlstate === undefined ? {} : { sqlstate }) },
     'db time budget exceeded',
   );
   return reply.code(statusForCode('service.unavailable')).send({
