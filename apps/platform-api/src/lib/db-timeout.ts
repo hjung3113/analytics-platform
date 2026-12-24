@@ -6,6 +6,7 @@
 // `service.unavailable` instead of an opaque 500. Shared by the root error
 // handler and the plugin-scoped platform transport handler.
 
+import { DrizzleQueryError } from 'drizzle-orm/errors';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
 import { statusForCode } from './errors.js';
@@ -31,8 +32,8 @@ const CONNECTION_LOST_MESSAGES: ReadonlySet<string> = new Set([
  * These messages carry no code, so the message alone is not evidence: any code
  * can `throw new Error('Connection terminated')`. pg raises them from
  * pg/lib/client.js, so require the error's creation site (top stack frame) to
- * be in the pg client. Drizzle's query wrapper keeps the driver's error, and so this
- * frame, in `cause`.
+ * be in the pg client. pg-pool replaces that stack on a pooled query; there the proof
+ * is Drizzle's query wrapper, whose `cause` is always what the driver threw.
  */
 const PG_CLIENT_FRAME = /[\\/]pg[\\/]lib[\\/]client\.js:/;
 
@@ -58,14 +59,16 @@ const KIND_BY_SQLSTATE: ReadonlyMap<string, DbTimeoutKind> = new Map([
 /** The first DB time-budget error of `err` and its `cause` chain: its kind and the SQLSTATE that error itself carries. */
 function dbTimeout(err: unknown): { kind: DbTimeoutKind; sqlstate?: string } | null {
   let current: unknown = err;
+  let thrownByDriver = false;
   for (let depth = 0; depth < 5 && current instanceof Error; depth += 1) {
     const code = (current as { code?: unknown }).code;
     const kind = typeof code === 'string' ? KIND_BY_SQLSTATE.get(code) : undefined;
     if (kind) return { kind, sqlstate: code as string };
     if (ACQUIRE_TIMEOUT_MESSAGES.has(current.message)) return { kind: 'pool_acquire' };
-    if (CONNECTION_LOST_MESSAGES.has(current.message) && raisedByPgClient(current)) {
+    if (CONNECTION_LOST_MESSAGES.has(current.message) && (thrownByDriver || raisedByPgClient(current))) {
       return { kind: 'connection_lost' };
     }
+    thrownByDriver = current instanceof DrizzleQueryError;
     current = (current as { cause?: unknown }).cause;
   }
   return null;

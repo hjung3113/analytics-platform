@@ -57,12 +57,13 @@ export function errorFields(err: unknown): { err_name: string; err_code?: string
 }
 
 /**
- * What pg-boss may store of a failure. It writes the message and own fields of what it catches, with `cause` and
- * `errors`, to the job's `output`, so a database error is replaced by a new one that holds only the allowed fields.
+ * What pg-boss may store of a failure the job's own code throws. pg-boss writes name, message, stack and own fields of
+ * what it catches, with `cause` and `errors`, to the job's `output`. So a database error is replaced by a new one that
+ * holds only a fixed message and the allowed fields, without a stack: that would always name the line below.
  */
 function storableError(err: unknown): unknown {
   const fields = databaseErrorFields(err);
-  return fields ? Object.assign(new Error('database query failed'), fields) : err;
+  return fields ? Object.assign(new Error('database query failed'), fields, { stack: undefined }) : err;
 }
 
 /**

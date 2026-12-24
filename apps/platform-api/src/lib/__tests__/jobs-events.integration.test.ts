@@ -66,7 +66,14 @@ describe.skipIf(!runIntegration)('initBoss event logging (#406)', () => {
 
     expect(runs).toBe(2);
     const { output } = await read();
-    expect(output).toMatchObject({ message: 'database query failed', code: '23503', schema: 'core', table: 'actors', constraint: expect.any(String) });
-    expect(JSON.stringify(output)).not.toMatch(new RegExp(`${missing}|insert into|synthetic@`));
+    expect(output).toEqual({
+      name: 'Error',
+      message: 'database query failed',
+      type: 'DrizzleQueryError',
+      code: '23503',
+      constraint: expect.stringMatching(/^actors_workspace_id_/),
+      schema: 'core',
+      table: 'actors',
+    });
   }, 20_000);
 });
