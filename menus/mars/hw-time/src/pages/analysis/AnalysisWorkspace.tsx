@@ -253,7 +253,8 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
   const moduleType = filter.types.find(type => type.id === typeId);
   const legend = depth < 3 || allMotions;
   const [hiddenSeriesIds, setHiddenSeriesIds] = useState<ReadonlySet<string>>(() => new Set());
-  const shaped = chartRows({ depth, matrices, typeOrder: filter.types.map(type => type.id), typeId, moduleType, motionId, moduleId, selection: filter.selectionFor, values, lang, allMotions, hiddenSeriesIds: legend ? hiddenSeriesIds : undefined });
+  const bars = { depth, matrices, typeOrder: filter.types.map(type => type.id), typeId, moduleType, motionId, moduleId, values, lang, allMotions };
+  const shaped = chartRows({ ...bars, selection: filter.selectionFor, hiddenSeriesIds: legend ? hiddenSeriesIds : undefined });
   const onVisibleSeriesChange = (ids: string[]) => {
     const shown = new Set(ids);
     setHiddenSeriesIds(previouslyHidden => {
@@ -352,7 +353,7 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
     }),
     columns: sourceColumns, getRowId: sourceRowId, maxRows: HW_TIME_MAX_ROWS.level, closeOnSuperseded: true,
   } : undefined;
-  const exclusions = drawsBar(shaped) ? [] : hiddenBars({ depth, matrices, typeId, motionId, moduleId, allMotions }, filter);
+  const exclusions = drawsBar(shaped) ? [] : hiddenBars(bars, filter);
   // The frame's tools sit in the panel head, so a chart the checks emptied leaves together with them.
   if (exclusions.length) return <FilteredPanelNotice exclusions={exclusions} />;
   return <div className="flex h-full min-h-0 flex-col">

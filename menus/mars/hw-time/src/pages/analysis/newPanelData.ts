@@ -2,7 +2,7 @@ import type { HeatmapCategory, HeatmapCell } from '@ap/components';
 import { HTM_STATUSES, rollUpHtm, type HtmJudgement, type HtmStatus, type HwTimeMatrix } from '../../endpoints';
 import { HW_TIME_NEW_PANEL_MESSAGES as N } from '../../messages';
 import { checkedHtmJudgement, htmEmphasisStatus, htmStatusText, htmStatusView } from '../../shared/htm';
-import { checkedMotionsByModule, modulesForMotion } from '../../shared/hierarchy';
+import { modulesForMotion } from '../../shared/hierarchy';
 import { excludedChecks, type FilterExclusion, type HwTimeFilter } from '../../shared/useHwTimeFilter';
 import { matrixRows } from './matrixRows';
 import { chartRows, checkedSum } from './stepped';
@@ -67,28 +67,29 @@ export function hiddenMatrixPopulation(matrices: Readonly<Record<string, HwTimeM
   return exclusions;
 }
 
-type BarRows = Omit<Parameters<typeof chartRows>[0], 'selection' | 'typeOrder' | 'moduleType' | 'hiddenSeriesIds'>;
+type BarRows = Omit<Parameters<typeof chartRows>[0], 'selection' | 'hiddenSeriesIds'>;
 /** A measured 0 is a bar; an unmeasured value is not. */
 export const drawsBar = ({ series }: Pick<ReturnType<typeof chartRows>, 'series'>) => series.some(({ points }) => points.some(([, value]) => value !== null));
-/** For bars that draw nothing: the checks to turn back on. A type is named only when the same projection then has a measured value. */
+/** For bars that draw nothing: the unchecked pairs with a measured value, when turning them back on draws a bar. */
 export function hiddenBars(rows: BarRows, filter: HwTimeFilter): FilterExclusion[] {
   const { depth, matrices, typeId, motionId, moduleId, allMotions } = rows;
-  return filter.types.flatMap(type => {
-    const matrix = matrices[type.id];
-    if (!matrix || (depth > 1 && type.id !== typeId)) return [];
-    const checks = filter.selectionFor(type.id);
-    const measured = type.motions.filter(motion => depth < 3 || allMotions || motion === motionId).flatMap(motion => modulesForMotion(type, motion)
-      .filter(module => (depth < 4 || module === moduleId) && matrix.cells.some(cell => cell.moduleId === module && cell.motions[motion]?.value != null))
-      .map(module => ({ module, motion })));
-    const draws = (pairs: typeof measured) => {
-      const axes = { modules: [...new Set([...checks.modules, ...pairs.map(pair => pair.module)])], motions: [...new Set([...checks.motions, ...pairs.map(pair => pair.motion)])] };
-      const selection = { ...axes, motionsByModule: checkedMotionsByModule(type, axes) };
-      return drawsBar(chartRows({ ...rows, matrices: { [type.id]: matrix }, moduleType: type, selection: () => selection }));
-    };
-    // One unmeasured pair empties the type's average at step 1, so there a pair that would bring one along stays off.
-    const restored = draws(measured) ? measured : measured.reduce<typeof measured>((kept, pair) => draws([...kept, pair]) ? [...kept, pair] : kept, []);
-    return excludedChecks(type.id, { modules: [...new Set(restored.map(pair => pair.module))], motions: [...new Set(restored.map(pair => pair.motion))] }, checks) ?? [];
+  const exclusions = filter.types.flatMap(type => {
+    if (depth > 1 && type.id !== typeId) return [];
+    const scoped = type.motions.filter(motion => depth < 3 || allMotions || motion === motionId).map(motion => [motion, new Set(modulesForMotion(type, motion))] as const);
+    const modules = new Set<string>();
+    const motions = new Set<string>();
+    for (const cell of matrices[type.id]?.cells ?? []) {
+      if (depth === 4 && cell.moduleId !== moduleId) continue;
+      for (const [motion, applicable] of scoped) {
+        if (!applicable.has(cell.moduleId) || cell.motions[motion]?.value == null) continue;
+        modules.add(cell.moduleId);
+        motions.add(motion);
+      }
+    }
+    return excludedChecks(type.id, { modules: [...modules], motions: [...motions] }, filter.selectionFor(type.id)) ?? [];
   });
+  // Asks what the notice's own button leaves, so no button can leave the bars empty.
+  return exclusions.length && drawsBar(chartRows({ ...rows, selection: filter.selectionAfterRestoring(exclusions) })) ? exclusions : [];
 }
 
 export function verdictEmphasis(judgement: HtmJudgement | undefined, verdict: HtmStatus | null, lang: 'ko' | 'en') {

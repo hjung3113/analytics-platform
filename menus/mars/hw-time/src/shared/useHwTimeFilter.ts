@@ -42,6 +42,8 @@ export type HwTimeFilter = {
   setTypeChecked: (typeId: string, checks: { modules?: readonly string[]; motions?: readonly string[] }) => void;
   /** Add back only the named display exclusions, in one URL write. */
   restoreExcluded: (exclusions: readonly FilterExclusion[]) => void;
+  /** The checks `restoreExcluded` would leave, without writing them. */
+  selectionAfterRestoring: (exclusions: readonly FilterExclusion[]) => HwTimeFilter['selectionFor'];
   /** Checked Modules and Motions of the active type, in catalog order. */
   modules: readonly string[];
   motions: readonly string[];
@@ -147,6 +149,19 @@ function projectChecks(types: readonly HwTimeModuleType[], parsed: { module: Par
   return { moduleIds, motionKeys, moduleSet, motionSet, selectionFor: (typeId: string) => selections.get(typeId) ?? NO_CHECKS };
 }
 
+/** The checked sets with the exclusions back on. Module ids are one set across types, so an id two types share comes back in both. */
+function withRestored(types: readonly HwTimeModuleType[], { moduleSet, motionSet }: Pick<ReturnType<typeof projectChecks>, 'moduleSet' | 'motionSet'>, exclusions: readonly FilterExclusion[]) {
+  const modules = new Set(moduleSet);
+  const motions = new Set(motionSet);
+  for (const exclusion of exclusions) {
+    const type = types.find(item => item.id === exclusion.typeId);
+    if (!type) continue;
+    for (const id of exclusion.modules) if (type.modules.includes(id)) modules.add(id);
+    for (const id of exclusion.motions) if (type.motions.includes(id)) motions.add(motionKey(type.id, id));
+  }
+  return { modules, motions };
+}
+
 /** The checks of any page, on screen or not. */
 export const checksOfPage = (types: readonly HwTimeModuleType[], page: readonly Pair[]): HwTimeFilter['selectionFor'] => {
   const parsed = (key: string) => parseSelection(page.filter(([k]) => k === key).map(([, value]) => value));
@@ -166,18 +181,16 @@ function projectFilter(types: readonly HwTimeModuleType[], rawType: string | nul
       return checks.modules.length === 0 || checks.motions.length === 0;
     }), split: 'none', unusable,
     restoreExcluded: exclusions => {
-      const modules = new Set(moduleSet);
-      const motions = new Set(motionSet);
-      for (const exclusion of exclusions) {
-        const type = types.find(item => item.id === exclusion.typeId);
-        if (!type) continue;
-        for (const id of exclusion.modules) if (type.modules.includes(id)) modules.add(id);
-        for (const id of exclusion.motions) if (type.motions.includes(id)) motions.add(motionKey(type.id, id));
-      }
+      const { modules, motions } = withRestored(types, { moduleSet, motionSet }, exclusions);
       const change: Record<string, string[] | null> = {};
       if (modules.size !== moduleSet.size) change.module = encodeSelection(moduleIds, modules);
       if (motions.size !== motionSet.size) change.motion = encodeSelection(motionKeys, motions);
       if (Object.keys(change).length) setPage(change, { replace: true });
+    },
+    selectionAfterRestoring: exclusions => {
+      const { modules, motions } = withRestored(types, { moduleSet, motionSet }, exclusions);
+      const selected = (values: ReadonlySet<string>): Parsed => ({ all: false, selected: [...values], malformed: null });
+      return projectChecks(types, { module: selected(modules), motion: selected(motions) }).selectionFor;
     },
     setTypeChecked: (typeId, checks) => {
       const type = types.find(type => type.id === typeId);
