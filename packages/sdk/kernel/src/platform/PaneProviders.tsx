@@ -5,7 +5,7 @@ import { hasDotSegment, isAppPath } from '../context/location';
 import { createPageNavigation } from '../context/pageNavigation';
 import { paneHref } from '../context/paneContext';
 import { createDraftStore, type DraftStore } from '../query/draft-state';
-import { createRecentScreens, type RecentScreensStore } from '../context/recentScreens';
+import type { RecentScreensStore } from '../context/recentScreens';
 import { withPagePreset } from '../registry/registry';
 import { keepCarried, routeKey } from './tab-stamp';
 import { useMainTab } from './useMainTab';
@@ -21,14 +21,14 @@ export type PaneScreen = {
 };
 export type CarriedPeriod = { menuId: string; before: { from: string | null; to: string | null } };
 
-type PaneStores = { draft: DraftStore; recent: RecentScreensStore; availability: ReturnType<typeof createAnalysisSelectionAvailability> };
+type PaneStores = { draft: DraftStore; availability: ReturnType<typeof createAnalysisSelectionAvailability> };
 /** Navigation options that act only on the main screen: its history entry, address fragment, leave guard and usage trail. */
 type MainOnlyOption = 'keepFragment' | 'via' | 'carryProof' | 'guard' | 'restoreHidden';
 /** Every other option has to be named where a pane writes its own route, so one that is dropped, or a new one, fails the typecheck. */
 type PaneWriteOptions = { [K in Exclude<keyof ScreenNavigationOptions, 'replace' | MainOnlyOption>]-?: ScreenNavigationOptions[K] | undefined };
 const PaneStoresContext = createContext<ReadonlyMap<string, PaneStores> | null>(null);
 
-/** Owns drafts, the screens seen and selection availability for each logical pane across body/editor mounts. */
+/** Owns drafts and selection availability for each logical pane across body/editor mounts. */
 export function PaneQueryDraftProvider({ screens, children }: { screens: Readonly<Record<string, PaneScreen | null>>; children: ReactNode }) {
   const app = useContext(AppContext);
   if (!app) throw new Error('PaneQueryDraftProvider outside PlatformProvider');
@@ -46,10 +46,8 @@ export function PaneQueryDraftProvider({ screens, children }: { screens: Readonl
     stores = new Map((JSON.parse(identity) as Identity[]).map(([id, route, scope]) => {
       const old = previous.find(([key]) => key === id);
       const retained = old?.[1] === route ? owned.stores.get(id) : undefined;
-      const personal = owned.session === session ? retained : undefined;
       return [id, {
-        draft: personal?.draft ?? createDraftStore(),
-        recent: personal?.recent ?? createRecentScreens(),
+        draft: (owned.session === session ? retained?.draft : undefined) ?? createDraftStore(),
         availability: (sameGeneration && old?.[2] === scope ? retained?.availability : undefined) ?? createAnalysisSelectionAvailability(),
       }];
     }));
@@ -115,6 +113,7 @@ type PaneProps = {
   paneId: string; /** Caption for a detail panel opened from this pane (`칸 2 · 메뉴`); read back as `usePlatform().paneLabel`. */ paneLabel?: string; screen: PaneScreen; write: PaneWrite; onLeave: (href: string) => void;
   /** What is shown at the time of the call, null once this pane's screen is not. Absent, the pane keeps its unanswered proposals itself. */
   readLive?: () => PaneScreen | null;
+  /** The record of what was seen here; a board pane keeps none. */
   recentStore?: RecentScreensStore;
   /** Default true. Pass false when the host already counts this pane's stay. */
   countUsage?: boolean;
@@ -217,7 +216,7 @@ function PaneScreenBody({ paneId, paneLabel, screen, write, readLive, recentStor
   }, [navigation, url, readAddress, commit, matchRoute, canOpen, registry, write]);
 
   useEffect(() => app.internal.selectionPortCache.retain(`pane:${paneId}`), [app.internal.selectionPortCache, paneId]);
-  const source = useMemo<ScreenSource>(() => ({ draftStore: stores?.draft, recentStore: recentStore ?? stores?.recent, availability: stores?.availability, mode: 'pane', paneId, paneLabel, visitKey: entry.visitKey, readVisitKey, url,
+  const source = useMemo<ScreenSource>(() => ({ draftStore: stores?.draft, recentStore, availability: stores?.availability, mode: 'pane', paneId, paneLabel, visitKey: entry.visitKey, readVisitKey, url,
     readAddress, readAccepted, navigation, commit, go, sidebarSpace: main.sidebarSpace, countsUsage: countUsage }),
   [stores, recentStore, paneId, paneLabel, entry.visitKey, readVisitKey, url, readAddress, readAccepted, navigation, commit, go, main.sidebarSpace, countUsage]);
   const { subscription, screen: rendered } = useControlledScreen(app, source, main, onCommit);

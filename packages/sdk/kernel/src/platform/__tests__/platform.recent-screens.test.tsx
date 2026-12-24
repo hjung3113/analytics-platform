@@ -2,26 +2,39 @@ import { act, cleanup, render } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { StrictMode, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { contextCapabilities, groupId, spaceId, type Session } from '@ap/contracts';
+import { contextCapabilities, groupId, spaceId, type PanelInstance, type Session } from '@ap/contracts';
+import { AnalysisSelectionInstances } from '../../context/analysisSelection';
 import { I18nProvider, PlatformProvider, createRegistry, useDrill, useUnsavedGuard, type DrillState } from '../../index';
 import { PaneQueryDraftProvider, PaneScreenProvider, SideScreenProvider, useHostPlatform, useLeaveRequest, useMainTab, useRecentScreens, type HostPlatform, type LeaveRequest, type PaneScreen, type RecentScreens } from '../../host';
 import { memoryStorage, testAdapter, testSession, testSpace } from '../../testing';
 
 const label = (text: string) => ({ ko: text, en: text });
+/** The bases the menu refuses now. */
+const refused = new Set<string>();
 const entry = (id: string, extra: object = {}) => ({
   id, path: `/mars/${id}`, group: groupId('g'), label: label(id), description: label(''), icon: House,
   permission: 'platform:view' as const, requiresScope: false, context: contextCapabilities({ time: 'apply' }), pageType: 'overview' as const,
   features: { export: false, savedView: false, annotate: false, compare: false, board: true },
   pageKeys: ['type', 'module', 'basis', 'picked', 'row', 'source', 'returnTo'], repeatedPageKeys: ['picked'], contextResetKeys: ['type', 'module', 'basis', 'picked'],
   drill: {
-    levels: [{ key: 'type', label: label('Type') }, { key: 'module', label: label('Module'), basisKey: 'basis', bases: [{ id: 'day', label: 'Day' }], valueLabel: (value: string) => `#${value}` }],
-    resetKeys: ['picked', 'row', 'source'], viewKeys: ['source'],
+    levels: [{ key: 'type', label: label('Type') }, { key: 'module', label: label('Module'), basisKey: 'basis', bases: [{ id: 'day', label: 'Day' }, { id: 'shift', label: 'Shift' }], valueLabel: (value: string) => `#${value}` }],
+    resetKeys: ['picked', 'row', 'source'], viewKeys: ['source'], isBasisAvailable: (_: string, id: string) => !refused.has(id),
   }, ...extra,
+});
+const TEAM = 'team';
+const MAKER = 'maker';
+const AXES = [TEAM, MAKER].map(id => ({ id, label: label(id), membershipHistory: false }));
+/** A menu whose conditions are in the page too: a preset and two categories. */
+const conditional = entry('cond', {
+  pageType: 'analysis', query: { mode: 'live' }, context: contextCapabilities({ time: 'apply', condition: 'apply' }),
+  pageKeys: ['type', 'module', 'basis', 'picked', 'row', 'source', 'returnTo', 'q', 'area', 'by'],
+  pageConditions: { categories: ['q', 'area'].map(key => ({ id: key, label: label(key), kind: { type: 'search', key } })) },
+  conditionPresets: [{ id: TEAM, label: label('Team'), axes: [TEAM] }, { id: MAKER, label: label('Maker'), axes: [MAKER] }], conditionPreset: { key: 'by', default: TEAM },
 });
 const registry = createRegistry({
   spaces: [testSpace({ homeMenuId: 'a' })],
   groups: [{ id: groupId('g'), label: label('G'), icon: House, space: spaceId('mars') }],
-  menus: [entry('a', { primary: true }), entry('b'), entry('one', { path: '/mars/one/:id' })],
+  menus: [entry('a', { primary: true }), entry('b'), entry('one', { path: '/mars/one/:id' }), conditional],
 });
 const PERIOD = 'from=2026-09-01T00%3A00%3A00&to=2026-09-03T00%3A00%3A00';
 const at = (menu: string, more = '') => `/mars/${menu}?v=1&${PERIOD}&scopeId=S1${more}`;
@@ -36,10 +49,18 @@ function Probe({ name }: { name: string }) {
   shown[name] = { recent: useRecentScreens(), drill: useDrill(), platform: useHostPlatform(), edit };
   return null;
 }
+const chart: PanelInstance = {
+  id: 'chart', source: { kind: 'chart', config: { version: 1, kind: 'bar', x: { field: 'unit', type: 'category' }, measures: [{ field: 'count' }] } },
+  inputs: [], outputs: [{ key: 'selection', dimension: 'unit', shape: 'set' }],
+};
+const CHART_KEY = 'chart.selection';
+/** The steps at which the person's own chart stands. */
+let chartAt = (_type: string | undefined) => false;
 function Frame() {
+  const type = useHostPlatform().pageParam('type') ?? undefined;
   tabs = useMainTab();
   leave = useLeaveRequest();
-  return <><Probe name="main" /><SideScreenProvider onLeave={vi.fn()}><Probe name="side" /></SideScreenProvider></>;
+  return <><AnalysisSelectionInstances instances={chartAt(type) ? [chart] : []}>{null}</AnalysisSelectionInstances><Probe name="main" /><SideScreenProvider onLeave={vi.fn()}><Probe name="side" /></SideScreenProvider></>;
 }
 const main = () => shown.main!;
 const side = () => shown.side!;
@@ -49,7 +70,7 @@ const drill = (key: string, value: string, screen = main) => { act(() => { scree
 
 const person = testSession(['platform:view']);
 const app = (session: Session = person) => <StrictMode><I18nProvider>
-  <PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} mainTabs><Frame /></PlatformProvider>
+  <PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} equipmentAxes={AXES} mainTabs><Frame /></PlatformProvider>
 </I18nProvider></StrictMode>;
 const open = (address = at('a')) => { window.history.replaceState(null, '', address); return render(app()); };
 const travel = (delta: number) => act(async () => { const popped = new Promise(done => { window.addEventListener('popstate', done, { once: true }); }); window.history.go(delta); await popped; });
@@ -57,7 +78,7 @@ const here = () => window.location.pathname + window.location.search;
 const pairs = () => new URLSearchParams(window.location.search);
 
 beforeEach(() => { vi.stubGlobal('localStorage', memoryStorage()); vi.stubGlobal('sessionStorage', memoryStorage()); });
-afterEach(() => { cleanup(); leave = null; for (const name of Object.keys(shown)) delete shown[name]; vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
+afterEach(() => { cleanup(); leave = null; refused.clear(); chartAt = () => false; vi.restoreAllMocks(); for (const name of Object.keys(shown)) delete shown[name]; vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
 describe('a row is added when the person leaves a screen', () => {
   it('by a drill, a path step and a source view, newest first after the shown one', () => {
@@ -93,6 +114,33 @@ describe('a row is added when the person leaves a screen', () => {
     drill('type', 'PM');
     act(() => { leave!.confirm(); });
     expect(seen()).toEqual(['TR']);
+  });
+
+  it('by a link of the same menu to another view or step, and not by one that replaces or stays at the same step', () => {
+    open(at('a', '&type=PM'));
+    act(() => { main().platform.navigate(at('a', '&type=PM&picked=x')); });
+    act(() => { main().platform.navigate(at('a', '&type=PM&source=runs'), { replace: true }); });
+    expect(seen()).toEqual([]);
+    act(() => { main().platform.navigate(at('a', '&type=PM')); });
+    expect(main().recent.screens.map(({ page }) => page.find(([key]) => key === 'source')?.[1])).toEqual([undefined, 'runs']);
+    act(() => { main().platform.navigate(at('a')); });
+    expect(seen()).toEqual(['PM', 'PM']);
+  });
+
+  it('and not by an edit of a condition in the page', () => {
+    open(at('cond', '&type=PM'));
+    act(() => { main().platform.setPage({ q: 'x' }); });
+    act(() => { main().platform.setPage({ by: MAKER }); });
+    expect(seen()).toEqual([]);
+  });
+
+  it('and not when the browser dropped the write', () => {
+    open(at('a', '&type=PM'));
+    vi.spyOn(window.history, 'pushState').mockImplementationOnce(() => {});
+    drill('type', 'TR');
+    expect(pairs().get('type')).toBe('PM');
+    act(() => { main().platform.setPage({ type: 'AL' }, { replace: true }); });
+    expect(seen()).toEqual([]);
   });
 
   it('once: the same screen moves to the top with its last selection', () => {
@@ -156,6 +204,93 @@ describe('picking a row', () => {
     act(() => { main().platform.setGlobal({ from: '2026-09-01T00:00:00' }); });
     drill('type', 'TR');
     expect(old().older).toBe(false);
+  });
+
+  it('takes another preset as other conditions, and the preset in force as the same one with or without its key', () => {
+    open(at('cond', `&type=PM&equipmentGroup=${encodeURIComponent(JSON.stringify({ [TEAM]: ['T1'], [MAKER]: ['M1'] }))}`));
+    drill('type', 'TR');
+    const row = () => main().recent.screens.find(screen => screen.trail[0]?.value === 'PM')!;
+    act(() => { main().platform.setPage({ by: TEAM }); });
+    expect(row().older).toBe(false);
+    act(() => { main().platform.setPage({ by: MAKER }); });
+    expect(row().older).toBe(true);
+    act(() => { main().recent.open(row().id); });
+    expect([pairs().get('type'), pairs().get('by')]).toEqual(['TR', MAKER]);
+  });
+
+  it('takes the conditions of the page as the same in any order in the address', () => {
+    open(at('cond', '&type=PM&q=x&area=y'));
+    drill('type', 'TR');
+    act(() => { main().platform.setPage({ q: 'x' }); });
+    expect([...pairs().keys()].filter(key => key === 'q' || key === 'area')).toEqual(['area', 'q']);
+    expect(main().recent.screens.map(({ older }) => older)).toEqual([false, false]);
+  });
+
+  it('opens nothing by an action kept from before the record was emptied or the row dropped', () => {
+    open(at('a', '&type=PM'));
+    drill('type', 'TR');
+    const kept = main().recent;
+    const pick = () => { act(() => { kept.open(kept.screens[1]!.id); }); };
+    act(() => { main().platform.setGlobal({ scopeId: 'S2' }); });
+    act(() => { main().platform.setGlobal({ scopeId: 'S1' }); });
+    const address = here();
+    pick();
+    expect(here()).toBe(address);
+    drill('type', 'PM');
+    for (let i = 0; i < 10; i++) drill('type', `T${i}`);
+    pick();
+    expect(pairs().get('type')).toBe('T9');
+  });
+
+  it('asks the record again when a pick that waited for the question about unsaved input goes on', () => {
+    open(at('a', '&type=PM'));
+    drill('type', 'TR');
+    act(() => { main().edit(true); });
+    act(() => { main().recent.open(main().recent.screens[1]!.id); });
+    act(() => { tabs.forget(tabs.tab); });
+    act(() => { leave!.confirm(); });
+    expect(pairs().get('type')).toBe('TR');
+  });
+
+  it('says which row has a basis the person may no longer use, and does not open it', () => {
+    open(at('a', '&type=PM&module=1&basis=shift'));
+    act(() => { main().drill.enter('module', '1', { basis: 'day' }); });
+    act(() => { main().drill.goTo(1); });
+    refused.add('shift');
+    drill('type', 'TR');
+    expect(main().recent.screens.map(({ page, basisRejected }) => [page.find(([key]) => key === 'basis')?.[1], basisRejected]))
+      .toEqual([[undefined, false], [undefined, false], ['day', false], ['shift', true]]);
+    const address = here();
+    act(() => { main().recent.open(main().recent.screens[3]!.id); });
+    expect([here(), main().platform.queryPolicy.ready]).toEqual([address, true]);
+  });
+
+  it.each([
+    ['and the row has its value', () => {}],
+    ['and only an older record of the row had it', () => { drill('type', 'PM'); drill('type', 'AL'); }],
+  ])('brings back no value of a chart that is gone %s, and keeps what it does not know', async (_, before) => {
+    let gone = false;
+    chartAt = type => !gone && type === 'PM';
+    open(at('a', '&type=PM&campaign=c'));
+    act(() => { main().platform.setPage({ [CHART_KEY]: ['u1'] }); });
+    gone = true;
+    drill('type', 'TR');
+    await act(async () => {});
+    expect(pairs().get(CHART_KEY)).toBe('u1');
+    before();
+    const row = main().recent.screens.at(-1)!;
+    act(() => { main().recent.open(row.id); });
+    expect([pairs().get('type'), pairs().get(CHART_KEY), pairs().get('campaign')]).toEqual([row.trail[0]?.value, null, 'c']);
+  });
+
+  it('brings back the value of a chart that is still there', () => {
+    chartAt = () => true;
+    open(at('a', '&type=PM'));
+    act(() => { main().platform.setPage({ [CHART_KEY]: ['u1'] }); });
+    drill('type', 'TR');
+    act(() => { main().platform.setPage({ [CHART_KEY]: ['u2'] }); });
+    act(() => { main().recent.open(main().recent.screens[1]!.id); });
+    expect([pairs().get('type'), pairs().getAll(CHART_KEY)]).toEqual(['PM', ['u1']]);
   });
 });
 
@@ -263,24 +398,14 @@ describe('the record', () => {
     expect(seen(side())).toEqual([]);
   });
 
-  it('belongs to one board pane and lives over a remount of what the pane draws and the closing of another pane', () => {
+  it('is not kept in a board pane', () => {
     window.history.replaceState(null, '', at('b'));
-    const query = at('a').slice('/mars/a'.length);
-    let remount: (key: number) => void;
-    let close: (id: string) => void;
     function Board() {
-      const [screens, setScreens] = useState<Record<string, PaneScreen>>({ p1: { menuId: 'a', params: {}, query }, p2: { menuId: 'a', params: {}, query } });
-      const [key, setKey] = useState(0);
-      remount = setKey;
-      close = id => { setScreens(({ [id]: _, ...rest }) => rest); };
-      return <PaneQueryDraftProvider screens={screens}>{Object.entries(screens).map(([id, screen]) => <PaneScreenProvider key={`${id}${key}`} paneId={id} screen={screen}
-        onChange={next => { setScreens(all => ({ ...all, [id]: next })); }} onLeave={vi.fn()}><Probe name={id} /></PaneScreenProvider>)}</PaneQueryDraftProvider>;
+      const [screen, setScreen] = useState<PaneScreen>({ menuId: 'a', params: {}, query: at('a').slice('/mars/a'.length) });
+      return <PaneQueryDraftProvider screens={{ p1: screen }}><PaneScreenProvider paneId="p1" screen={screen} onChange={setScreen} onLeave={vi.fn()}><Probe name="p1" /></PaneScreenProvider></PaneQueryDraftProvider>;
     }
-    render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => person })} registry={registry}><Board /></PlatformProvider></I18nProvider>);
+    render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => person })} registry={registry} equipmentAxes={AXES}><Board /></PlatformProvider></I18nProvider>);
     drill('type', 'PM', () => shown.p1!);
-    act(() => { remount(1); });
-    expect([seen(shown.p1), seen(shown.p2)]).toEqual([['all'], []]);
-    act(() => { close('p2'); });
-    expect(seen(shown.p1)).toEqual(['all']);
+    expect([shown.p1!.drill.trail.map(({ value }) => value), shown.p1!.recent.screens]).toEqual([['PM'], []]);
   });
 });

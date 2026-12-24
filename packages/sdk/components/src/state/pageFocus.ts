@@ -6,6 +6,11 @@ export function paneRootOf(el: HTMLElement | null): HTMLElement | null {
   return el?.closest<HTMLElement>(PANE_ROOT_SELECTOR) ?? null;
 }
 
+/** The part of the document whose steps are `source`'s own: its board pane, else its page. The main and the side screen are both pages of one document. */
+export function drillScopeOf(source: HTMLElement | null): HTMLElement | null {
+  return paneRootOf(source) ?? source?.closest<HTMLElement>('[data-platform-page]') ?? null;
+}
+
 export function drillDestinationOf(scope: ParentNode): HTMLElement | null {
   return scope.querySelector<HTMLElement>('[aria-current="step"]') ?? scope.querySelector<HTMLElement>('[data-platform-page] h1');
 }

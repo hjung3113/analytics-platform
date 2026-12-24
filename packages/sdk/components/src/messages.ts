@@ -949,6 +949,7 @@ export const COMPONENTS_MESSAGES = {
   drillRecentViewed: { ko: '본 화면', en: 'Viewed' },
   drillRecentMissing: { ko: '현재 조회 조건에 없는 항목입니다.', en: 'This item is unavailable under the current conditions.' },
   drillRecentOlder: { ko: '이전 조회 조건에서 본 화면입니다.', en: 'Viewed under earlier query conditions.' },
+  drillRecentBasis: { ko: '나누기 기준을 사용할 수 없습니다.', en: 'This drill basis is unavailable.' },
   drillRecentChecking: { ko: '조회 결과 확인 중', en: 'Checking query results' },
   drillMiddleSteps: { ko: '가운데 단계', en: 'Middle steps' },
   drillBasis: { ko: '나누기 기준', en: 'Drill basis' },

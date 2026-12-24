@@ -1,12 +1,16 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { House } from 'lucide-react';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { contextCapabilities, groupId, spaceId } from '@ap/contracts';
-import { I18nProvider, PlatformProvider, createRegistry, usePlatform, type MenuPlatform } from '@ap/kernel';
+import { I18nProvider, PlatformProvider, createRegistry, usePlatform, useUnsavedGuard, type MenuPlatform } from '@ap/kernel';
+import { SideScreenProvider, useLeaveRequest, useMainTab } from '@ap/kernel/host';
 import { memoryStorage, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { PlatformPage } from '../PlatformPage';
 import { DrillLayout, DrillPath, type DrillLayoutProps } from '../DrillLayout';
 
+/** The bases the menu refuses now. */
+const refused = new Set<string>();
 /** «최근 본 화면» left of the path (06 §12.7, #4381): what is listed is the Kernel's record; what a row says of its domain is the menu's. */
 const step = (key: string, ko: string) => ({ key, label: { ko, en: key } });
 const registry = createRegistry({
@@ -19,7 +23,7 @@ const registry = createRegistry({
     pageKeys: ['type', 'module', 'basis', 'source', 'picked'], repeatedPageKeys: ['picked'], contextResetKeys: ['type', 'module', 'basis'],
     drill: {
       levels: [step('type', '타입'), { ...step('module', '모듈'), basisKey: 'basis', bases: [{ id: 'day', label: () => '일별' }], valueLabel: value => `${value}호` }],
-      resetKeys: ['source', 'picked'], viewKeys: ['source'],
+      resetKeys: ['source', 'picked'], viewKeys: ['source'], isBasisAvailable: (_, id) => !refused.has(id),
     },
   }],
 });
@@ -46,7 +50,7 @@ const rows = (list: Awaited<ReturnType<typeof open>>) => list.getAllByRole('menu
 const pairs = () => new URLSearchParams(window.location.search);
 
 beforeEach(() => { vi.stubGlobal('localStorage', memoryStorage()); vi.stubGlobal('sessionStorage', memoryStorage()); });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
+afterEach(() => { cleanup(); refused.clear(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
 describe('«최근 본 화면»', () => {
   it('is not there unless the menu gives the option', () => {
@@ -129,5 +133,64 @@ describe('«최근 본 화면»', () => {
     expect(rows(list).at(-1)?.at(-1)).toBe('이전 조회 조건에서 본 화면입니다.');
     fireEvent.click(last);
     expect(pairs().get('type')).toBe('TR');
+  });
+
+  it('does not open a row whose basis the person may no longer use, and says why', async () => {
+    mount();
+    setPage({ type: 'PM', module: '1', basis: 'day' });
+    setPage({ type: 'TR', module: null, basis: null });
+    refused.add('day');
+    const list = await open();
+    expect(rows(list)[1]).toEqual(['PM › 1호 · 일별 본 화면', '설비 0대 · 2026-09-24 → 2026-09-25 (2일)', '나누기 기준을 사용할 수 없습니다.']);
+    const row = list.getByRole('menuitem', { name: /^PM/ });
+    expect(row.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(row);
+    expect([pairs().get('type'), screen.queryByRole('menu') !== null]).toEqual(['TR', true]);
+  });
+
+  it('moves focus in the side screen it was picked in, not to the step of the main one', async () => {
+    let tabs: ReturnType<typeof useMainTab>;
+    let side: MenuPlatform;
+    function Body({ side: isSide }: { side?: boolean }) {
+      const own = usePlatform();
+      if (isSide) side = own; else platform = own;
+      return <PlatformPage><DrillLayout recentScreens={describeRow}>본문</DrillLayout></PlatformPage>;
+    }
+    function Split() {
+      tabs = useMainTab();
+      return <><main tabIndex={-1}><Body /></main><SideScreenProvider onLeave={vi.fn()}><section data-side-screen data-testid="side"><Body side /></section></SideScreenProvider></>;
+    }
+    window.history.replaceState(null, '', `/mars/a?v=1&${PERIOD}&type=MAIN`);
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} mainTabs><Split /></PlatformProvider></I18nProvider>);
+    act(() => { tabs.setSide({ menuId: 'a', params: {}, query: `?v=1&${PERIOD}&type=PM` }); });
+    act(() => { side.setPage({ type: 'TR' }); });
+    const card = within(screen.getByTestId('side'));
+    fireEvent.keyDown(card.getByRole('button', { name: '최근 본 화면' }), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /^PM/ }));
+    await waitFor(() => { expect(document.activeElement).toBe(card.getByRole('button', { name: '타입: PM' })); });
+  });
+
+  it('leaves the next closing of the list alone when a pick was written after its own list had closed', async () => {
+    let edit: (dirty: boolean) => void;
+    let leave: ReturnType<typeof useLeaveRequest>;
+    function Guarded() {
+      const [dirty, setDirty] = useState(false);
+      useUnsavedGuard(dirty, { leaves: 'address' });
+      edit = setDirty;
+      leave = useLeaveRequest();
+      return <Page recentScreens={describeRow} />;
+    }
+    mount(<Guarded />);
+    setPage({ type: 'PM' });
+    setPage({ type: 'TR' });
+    act(() => { edit(true); });
+    fireEvent.click((await open()).getByRole('menuitem', { name: /^PM/ }));
+    await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull(); });
+    expect(pairs().get('type')).toBe('TR');
+    act(() => { leave!.confirm(); });
+    await waitFor(() => { expect(document.activeElement).toBe(screen.getByRole('button', { name: '타입: PM' })); });
+    act(() => { edit(false); });
+    fireEvent.keyDown((await open()).getAllByRole('menuitem')[0]!, { key: 'Escape' });
+    await waitFor(() => { expect(document.activeElement).toBe(trigger()); });
   });
 });

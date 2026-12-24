@@ -31,8 +31,8 @@ export type ScreenState = Pick<HostPlatform, ScreenFields | 'screenMode' | 'pane
   /** Event-time page values for kernel writers. Null means the source screen was left. */
   pageParamsNow: (key: string) => string[] | null;
   returnCarry?: CarriedSelection;
-  /** «최근 본 화면» of the place this screen is drawn in; read it with `useRecentScreens`. */
-  recent: ScreenRecent;
+  /** «최근 본 화면» of the place this screen is drawn in, null where none is kept; read it with `useRecentScreens`. */
+  recent: ScreenRecent | null;
   /** Identifies the validation that authorized this screen's current Scope. */
   scopeValidationId: number | null;
   analysisSelectionAvailability: ReturnType<typeof createAnalysisSelectionAvailability>;
@@ -183,7 +183,7 @@ export type ScreenSource = ScreenAddress & {
   origin?: OriginRecord;
   mintCarry?: (href: string, carried: CarriedSelection, scopeId: string | null) => CarryProof;
   draftStore?: DraftStore;
-  /** Where the owner of the place keeps what was seen in it; absent, it lives as long as the provider. */
+  /** Where the owner of the place keeps what was seen in it; absent (a board pane), nothing is kept. */
   recentStore?: RecentScreensStore;
   availability?: ScreenState['analysisSelectionAvailability'];
   mode: 'main' | 'pane';

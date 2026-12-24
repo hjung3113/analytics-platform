@@ -1,14 +1,14 @@
 import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
 import { createContext, useCallback, useContext, useRef, type ReactNode, type RefObject } from 'react';
 import { RETURN_CONTEXT_LABELS, PlatformLink, type ReturnOrigin, invalidValueSentence, useDrill, useI18n, useMessages, usePlatform, type DrillNavigationOptions, type DrillTrailStep } from '@ap/kernel';
-import { useHostPlatformSelector, useRecentScreens, type RecentScreenRow, type RecentScreens } from '@ap/kernel/host';
+import { useHostPlatformSelector, useRecentScreens, type RecentScreenRow } from '@ap/kernel/host';
 import { formatPeriod } from '@ap/contracts';
 import {
   Button, cn,
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
 } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { drillDestinationOf, focusPageFallback, paneRootOf, requestReturnFocus } from '../state/pageFocus';
+import { drillDestinationOf, drillScopeOf, focusPageFallback, requestReturnFocus } from '../state/pageFocus';
 import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
 import { StateMessage } from '../StateView';
 import { WorkspaceEdgeSlotContext, useWorkspaceEdgeSlotHost } from '../workspace/edgeSlot';
@@ -47,13 +47,12 @@ export type DrillLayoutProps = DrillPathProps & {
   fill?: boolean;
 };
 
-// Looked up inside the pane that owns `source` (a board pane, ADR-0049), else the document: a sibling pane or main must not take the focus.
+// Looked up inside the pane (ADR-0049) or page that owns `source`, else the document: a sibling pane, main or the side screen must not take the focus.
 function focusDrillDestination(source: HTMLElement | null) {
-  const pane = paneRootOf(source);
-  const scope: ParentNode = pane ?? document;
-  const target = drillDestinationOf(scope);
+  const scope = drillScopeOf(source);
+  const target = drillDestinationOf(scope ?? document);
   if (target) target.focus({ preventScroll: true });
-  else if (pane) focusPageFallback(source);
+  else if (scope) focusPageFallback(source);
 }
 
 const focusRing = 'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring';
@@ -120,21 +119,42 @@ function DrillStep({ name, step, stepValueText, current, options, onSelectStep, 
   </span>;
 }
 
-function RecentScreensMenu({ recent, describe, stepValue }: {
-  recent: RecentScreens; describe: NonNullable<DrillPathProps['recentScreens']>; stepValue: (step: DrillTrailStep) => string;
-}) {
+type RecentScreensProps = { describe: NonNullable<DrillPathProps['recentScreens']>; stepValue: (step: DrillTrailStep) => string };
+
+function RecentScreensMenu(props: RecentScreensProps) {
+  const m = useMessages(COMPONENTS_MESSAGES);
+  const trigger = useRef<HTMLButtonElement>(null);
+  /** The opening of the list that is still open. A pick held by the question about unsaved input is written after it closed, and the page moves the focus then. */
+  const opening = useRef<{ moved: boolean } | null>(null);
+  return <DropdownMenu onOpenChange={open => { if (open) opening.current = { moved: false }; }}>
+    <DropdownMenuTrigger asChild>
+      <Button ref={trigger} type="button" size="toolbar" variant="ghost" className="shrink-0">{m('drillRecent')}<ChevronDown className="size-3.5" aria-hidden /></Button>
+    </DropdownMenuTrigger>
+    <DropdownMenuContent aria-label={m('drillRecent')} align="start" className="min-w-44 max-h-(--radix-dropdown-menu-content-available-height) max-w-sm overflow-y-auto"
+      onCloseAutoFocus={event => {
+        const closed = opening.current;
+        opening.current = null;
+        if (closed?.moved) { event.preventDefault(); focusDrillDestination(trigger.current); }
+      }}>
+      <RecentScreenItems {...props} opening={opening} />
+    </DropdownMenuContent>
+  </DropdownMenu>;
+}
+
+/** Mounted with the open list, so what may be opened is judged as the person looks at it. */
+function RecentScreenItems({ describe, stepValue, opening }: RecentScreensProps & { opening: RefObject<{ moved: boolean } | null> }) {
+  const recent = useRecentScreens();
   const m = useMessages(COMPONENTS_MESSAGES);
   const { t, lang } = useI18n();
-  const trigger = useRef<HTMLButtonElement>(null);
-  const moved = useRef(false);
-  const row = (screen: RecentScreenRow) => {
+  return recent.screens.map(screen => {
     const { view, selection, period = formatPeriod(screen.global.from, screen.global.to, lang), target } = describe(screen);
-    const reason = target === 'missing' ? m('drillRecentMissing') : screen.older ? m('drillRecentOlder') : target === 'checking' ? m('drillRecentChecking') : null;
+    const reason = target === 'missing' ? m('drillRecentMissing') : screen.older ? m('drillRecentOlder') : screen.basisRejected ? m('drillRecentBasis') : target === 'checking' ? m('drillRecentChecking') : null;
     const detail = [selection, period].filter(Boolean).join(' · ');
     return <DropdownMenuItem key={screen.id} aria-current={screen.current ? 'page' : undefined} aria-disabled={reason ? true : undefined}
       onSelect={event => {
+        const picked = opening.current;
         if (reason) event.preventDefault();
-        else recent.open(screen.id, { onWritten: () => { moved.current = true; } });
+        else recent.open(screen.id, { onWritten: () => { if (picked) picked.moved = true; } });
       }}>
       <span className="flex min-w-0 flex-col gap-0.5 whitespace-normal break-words">
         <span>{[screen.trail.map(stepValue).join(' › ') || t('all'), view].filter(Boolean).join(' › ')}{' '}
@@ -143,16 +163,7 @@ function RecentScreensMenu({ recent, describe, stepValue }: {
         {reason && <span className="t-caption text-text-secondary">{reason}</span>}
       </span>
     </DropdownMenuItem>;
-  };
-  return <DropdownMenu>
-    <DropdownMenuTrigger asChild>
-      <Button ref={trigger} type="button" size="toolbar" variant="ghost" className="shrink-0">{m('drillRecent')}<ChevronDown className="size-3.5" aria-hidden /></Button>
-    </DropdownMenuTrigger>
-    <DropdownMenuContent aria-label={m('drillRecent')} align="start" className="min-w-44 max-h-(--radix-dropdown-menu-content-available-height) max-w-sm overflow-y-auto"
-      onCloseAutoFocus={event => { if (moved.current) { event.preventDefault(); moved.current = false; focusDrillDestination(trigger.current); } }}>
-      {recent.screens.map(row)}
-    </DropdownMenuContent>
-  </DropdownMenu>;
+  });
 }
 
 /**
@@ -163,11 +174,20 @@ export function DrillPath(props: DrillPathProps): import("react").JSX.Element | 
   return <DrillPathRow {...props} />;
 }
 
-function DrillPathRow(props: DrillPathProps & { edgeSlot?: Pick<ReturnType<typeof useWorkspaceEdgeSlotHost>, 'hasChips' | 'setHost'> }) {
-  const { siblings, summary, edgeSlot, stepOptions, recentScreens } = props;
+type DrillPathRowProps = DrillPathProps & { edgeSlot?: Pick<ReturnType<typeof useWorkspaceEdgeSlotHost>, 'hasChips' | 'setHost'> };
+
+/** Only a menu that gives the option reads the record. */
+function DrillPathRow(props: DrillPathRowProps) {
+  return props.recentScreens ? <RecentPathRow {...props} /> : <PathRow {...props} />;
+}
+
+function RecentPathRow(props: DrillPathRowProps) {
+  return <PathRow {...props} hasRecent={useRecentScreens().screens.length > 0} />;
+}
+
+function PathRow(props: DrillPathRowProps & { hasRecent?: boolean }) {
+  const { siblings, summary, edgeSlot, stepOptions, recentScreens, hasRecent = false } = props;
   const drill = useDrill();
-  const recent = useRecentScreens();
-  const hasRecent = recentScreens !== undefined && recent.screens.length > 0;
   const { route } = usePlatform();
   const { t, tx, lang } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
@@ -232,7 +252,7 @@ function DrillPathRow(props: DrillPathProps & { edgeSlot?: Pick<ReturnType<typeo
   </nav>;
   // The option, not the record, decides the wrapper: a record that empties must not remount the path.
   const navigation = recentScreens ? <div className="flex min-w-0 items-center gap-1">
-    {hasRecent && <RecentScreensMenu recent={recent} describe={recentScreens} stepValue={stepValue} />}
+    {hasRecent && <RecentScreensMenu describe={recentScreens} stepValue={stepValue} />}
     {path}
   </div> : path;
   const summaryLine = hasSummary && <div title={typeof summary === 'string' ? summary : undefined}
