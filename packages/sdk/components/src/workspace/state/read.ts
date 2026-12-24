@@ -6,7 +6,7 @@ import { migrate } from './migrate';
 import { presetOf, presetRoot } from './preset';
 import { allocateStackRows, enteringStackWeights, fitRows, withDeclaredPreferencesSeen } from './rows';
 import { reconcileStage } from './stage';
-import { agreesWithLayout } from './wholeLayout';
+import { agreesWithLayout, withoutDroppedPutAway } from './wholeLayout';
 import type { Ctx, RowHeightOrigin, WorkspaceSpec, WorkspaceState } from './types';
 
 function repairedLayout(layout: Layout): Layout | null {
@@ -62,7 +62,7 @@ export function normalizeWorkspace(
   seen?: Layout,
 ): WorkspaceState {
   const { spec } = ctx;
-  const state = origin === 'stored' || (spec.awayIds && input.hiddenLayout) ? withOwnWhole(input, spec) : input;
+  const state = withoutDroppedPutAway(origin === 'stored' || (spec.awayIds && input.hiddenLayout) ? withOwnWhole(input, spec) : input, spec);
   const preset = presetOf(spec, state.preset)?.id ?? spec.initialPreset;
   const layout = repairedLayout(state.layout);
   if (!layout) return initializedWorkspace(ctx, { mode: state.layout.mode, presetId: preset });

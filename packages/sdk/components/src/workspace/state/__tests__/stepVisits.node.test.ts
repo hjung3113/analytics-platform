@@ -90,6 +90,25 @@ describe('generated steps and edits', () => {
     }));
   });
 
+  it('P8 a panel a person placed returns as one that is away does, when the steps in between no longer declare it', () => {
+    let checked = 0;
+    none(broken(({ here, there, before, command }) => {
+      const id = panelsOf(before.layout).find(panelId => panelId !== here.ctx.spec.primaryId && panelId !== there.ctx.spec.primaryId && before.memory?.marked?.includes(panelId));
+      if (id === undefined || command?.type === 'preset' || command?.type === 'reset' || (command && 'panelId' in command && command.panelId === id)) return undefined;
+      checked++;
+      /** `step` without the panel, which is away there or of which the step knows nothing. */
+      const lacking = ({ ctx }: typeof here, away: boolean): Ctx => ({ ...ctx, spec: { ...ctx.spec, panelIds: ctx.spec.panelIds.filter(other => other !== id),
+        awayIds: new Set([...ctx.spec.awayIds ?? [], id].filter(other => away || other !== id)) } });
+      const [dropped, away] = [false, true].map(known => {
+        const visited = visit(before, lacking(there, known));
+        const edited = command ? applyCommand(visited, command, lacking(there, known)) : visited;
+        return visit(visit(edited, lacking(here, known)), here.ctx);
+      }) as [WorkspaceState, WorkspaceState];
+      return !alike(dropped.layout, away.layout) && `${id} of ${draw(before.layout)} -> ${draw(dropped.layout)}, away ${draw(away.layout)}`;
+    }));
+    expect(checked).toBeGreaterThan(400);
+  });
+
   it('P6 opens the same with and without a reload', () => {
     none(broken(({ live, back }) => !alike(live.layout, back.layout, { sizes: !unmeasured(live) && !unmeasured(back) }) && `${draw(live.layout)} <> ${draw(back.layout)}`));
   });

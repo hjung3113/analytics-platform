@@ -153,9 +153,8 @@ function isPutAway(state: WorkspaceState, id: string): boolean {
 
 function removeDeparted(state: WorkspaceState, spec: WorkspaceSpec, known: ReadonlySet<string>) {
   const before = layoutPanelOrder(state.layout);
-  // With steps, a panel that is only not shown keeps its place in the whole layout. The departure records are for the ones the menu dropped.
-  const departed = before.filter(id => spec.awayIds ? !known.has(id) && !spec.awayIds.has(id)
-    : !known.has(id) || (id !== spec.primaryId && isPutAway(state, id)));
+  // With steps, the whole layout keeps the places (`openStep`).
+  const departed = spec.awayIds ? [] : before.filter(id => !known.has(id) || (id !== spec.primaryId && isPutAway(state, id)));
   if (!departed.length) return { layout: state.layout, slots: [], before };
   const gone = new Set(departed);
   return {
@@ -220,12 +219,25 @@ function placeByPreset(from: Layout, ids: ReadonlySet<string>, spec: WorkspaceSp
   return { layout, receivers };
 }
 
+/**
+ * The panels of `held` that neither this step nor another one has, and whose place is given up. One the user placed keeps it until it is deleted
+ * (#3451): the menu may add it again. As many are kept as there are departure records without steps, and the ones that just left are the newest.
+ */
+function forgotten(state: WorkspaceState, spec: WorkspaceSpec, held: ReadonlySet<string>): Set<string> {
+  const dropped = new Set([...held].filter(id => !spec.panelIds.includes(id) && !spec.awayIds?.has(id)));
+  if (!spec.awayIds || !dropped.size) return dropped;
+  const onScreen = new Set(layoutPanelOrder(state.layout));
+  const placed = state.memory?.marked?.filter(id => dropped.has(id)) ?? [];
+  for (const id of [...placed.filter(id => !onScreen.has(id)), ...placed.filter(id => onScreen.has(id))].slice(-departureLimit)) dropped.delete(id);
+  return dropped;
+}
+
 /** The layout this step starts from, before any panel arrives, and the whole it is a part of. */
 function openStep(state: WorkspaceState, spec: WorkspaceSpec, removed: Layout, isShown: (id: string) => boolean): { layout: Layout; whole: Layout | null } {
   const current = wholeOf(state);
   if (!spec.awayIds && !state.wholeLayout) return { layout: removed, whole: null };
   const held = new Set(layoutPanelOrder(current));
-  const dropped = new Set([...held].filter(id => !spec.panelIds.includes(id) && !spec.awayIds?.has(id)));
+  const dropped = forgotten(state, spec, held);
   const whole = dropped.size ? removePanels(current, dropped, (departed, parent) => credit({ ...state, layout: current }, spec, departed, parent, dropped),
     { activeFallback: 'first' }).layout : current;
   if (!whole) return { layout: absentLayout(removed, spec.primaryId), whole };
@@ -382,9 +394,10 @@ export function reconcileStage(
   // With steps, the screen of another step says nothing about the height of a row nobody placed.
   layout = carryRows(spec.awayIds ? opened.layout : state.layout, layout, spec);
   let departed = false;
-  if (!ordinary.length && layout.mode === 'stack' && state.layout.mode === 'stack') {
+  // With steps, the rows left have their heights from the whole layout.
+  if (!spec.awayIds && !ordinary.length && layout.mode === 'stack' && state.layout.mode === 'stack') {
     const current = new Set([...layoutPanelOrder(layout), ...awaiting]);
-    departed = removal.before.some((id) => !current.has(id) && !placed.has(id));
+    departed = removal.before.some((id) => !current.has(id));
   }
   if (departed || arrivedShared.size) {
     layout = unsizeSharedRows(layout, state, spec, ({ node }) => departed || panelOrder(node).some(id => arrivedShared.has(id)));
@@ -396,7 +409,8 @@ export function reconcileStage(
   }
   if (departures?.length && (removal.layout !== state.layout || arrivals.length)) {
     // A return in this transition frees a slot before the oldest still-away entry can be evicted.
-    const kept = departures.filter(record => !present.has(record.panelId) && !arrivals.includes(record.panelId) && matchesPlacement(layout, record));
+    // With steps, only an older version wrote them, and the screen of one step does not say that a place is gone.
+    const kept = departures.filter(record => !present.has(record.panelId) && !arrivals.includes(record.panelId) && (spec.awayIds || matchesPlacement(layout, record)));
     if (kept.length > departureLimit) {
       const historical = kept.filter(({ slot }) => !flattenOf(slot)).slice(-departureLimit);
       const remaining = departureLimit - historical.length;

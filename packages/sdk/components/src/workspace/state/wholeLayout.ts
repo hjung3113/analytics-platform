@@ -71,6 +71,19 @@ function shownPart(node: FreeNode, absent: Absence): FreeNode | null {
   return part?.mode === 'fit' ? part.root : null;
 }
 
+/**
+ * A panel the menu dropped while it was hidden, floated or collapsed loses that state, and its place with it: without the state the others would
+ * no longer share its space as they do on screen.
+ */
+export function withoutDroppedPutAway(state: WorkspaceState, spec: WorkspaceSpec): WorkspaceState {
+  if (!spec.awayIds || !state.wholeLayout) return state;
+  const ids = new Set(layoutPanelOrder(state.wholeLayout).filter(id => !spec.panelIds.includes(id) && !spec.awayIds?.has(id)
+    && (intentOf(state, id)?.place.at ?? 'free') !== 'free'));
+  const shown = new Set(layoutPanelOrder(state.wholeLayout).filter(id => !ids.has(id)));
+  const whole = ids.size ? project(state.wholeLayout, shown, state, spec) : null;
+  return whole ? { ...state, wholeLayout: whole } : state;
+}
+
 /** `whole` as it looks with only `shown` on screen; `null` when it holds none of them. */
 export function project(whole: Layout, shown: Ids, state: WorkspaceState, spec: WorkspaceSpec): Layout | null {
   return without(whole, absenceIn(whole, shown, state, spec));

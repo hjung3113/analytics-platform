@@ -178,7 +178,7 @@ function move(state: WorkspaceState, ids: string[], target: Target, ctx: Ctx, ta
     }
   }
   const recipient = 'panelId' in target ? [target.panelId] : [];
-  if (next.memory?.departures?.length) {
+  if (!ctx.spec.awayIds && next.memory?.departures?.length) {
     const original = next.memory.departures;
     const departures = original.filter(record => matchesPlacement(next.layout, record));
     if (departures.length !== original.length) next = { ...next, memory: { ...next.memory, departures } };

@@ -163,7 +163,7 @@ test('opens a deep link, writes a direct selection at release, preserves it in s
   }
 });
 
-test('adds three visible answers below a layout arranged before entering the drill', async ({ page }) => {
+test('opens the three answers at their declared places in a layout arranged before entering the drill, the breakdown in the group of the current step', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('platform:workspace:v2:admin:hw-time:hw-time-v2', JSON.stringify({
       version: 2, preset: 'step', layout: { mode: 'fit', root: { type: 'branch', dir: 'row', sizes: [45, 55], children: [
@@ -174,9 +174,19 @@ test('adds three visible answers below a layout arranged before entering the dri
   });
   await page.goto(drillPath);
   await visibleAnswers(page);
-  const current = tab(page, 'current').locator('xpath=ancestor::*[@role="tablist"][1]');
-  await expect(current.locator(tab(page, 'previous'))).toHaveCount(1);
-  await expect(pane(page, 'current')).toHaveAttribute('data-dock-visible', 'true');
+  const tabsBeside = (id: string) => () => tab(page, id).locator('xpath=ancestor::*[@role="tablist"][1]').locator('[data-tab-panel-id]')
+    .evaluateAll(tabs => tabs.map(each => each.getAttribute('data-tab-panel-id')));
+  // The two groups of the person stay, and the breakdown leads the one of `current` (hw-time.md S6).
+  await expect.poll(tabsBeside('tree')).toEqual(['tree']);
+  await expect.poll(tabsBeside('current')).toEqual(['motion-breakdown', 'current', 'previous']);
+  // The answers share the row of those groups: the only row below it is the trend.
+  const tree = (await tab(page, 'tree').boundingBox())!;
+  const trendTop = (await trend(page).boundingBox())!.y;
+  for (const id of answerIds) {
+    const answer = (await tab(page, id).boundingBox())!;
+    expect(Math.abs(answer.y - tree.y)).toBeLessThanOrEqual(1);
+    expect(answer.y).toBeLessThan(trendTop);
+  }
 });
 
 test('a direct edit replaces a restored Brush range and reduced motion keeps the same result', async ({ page }) => {
