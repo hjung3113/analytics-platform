@@ -36,6 +36,13 @@ export const HW_TIME_STEPPED_LABELS = {
   needsStep4: { ko: 'Module 단계에서 볼 수 있음', en: 'Available at the Module step' },
 } as const;
 
+/** The three answers of the linked trend layout. */
+export const HW_TIME_ANSWER_LABELS = {
+  breakdown: { ko: '설비별 평균', en: 'Mean by equipment' },
+  linkedDistribution: { ko: '구간 분포', en: 'Range distribution' },
+  equipmentList: { ko: '설비 목록', en: 'Equipment list' },
+} as const;
+
 export const HW_TIME_CHART_LABELS = {
   moduleSeconds: { ko: 'Module 평균 동작시간', en: 'Module mean operation time' },
   motionSeconds: { ko: 'Motion 평균 동작시간', en: 'Motion mean operation time' },

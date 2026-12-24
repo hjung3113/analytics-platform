@@ -399,6 +399,8 @@ describe('`add` with the menu\'s items', () => {
   it('offers the same items in «새 패널», the other mode of a panel that is open once', async () => {
     await mount(<Owner add={{ items }} />);
     expect(offered()).toEqual([{ id: 'days', again: undefined, slots: undefined }, { id: 'regions', again: undefined, slots: undefined }]);
+    // The rule of «날짜별 주문» has one input. «지역 비중» has none, so it can hold nothing.
+    expect(offer?.items.map(({ holds }) => holds)).toEqual([[STORES], []]);
     await go(() => { offer!.onAdd({ source: 'orders/days', inputs: { [STORES]: { shape: 'set', values: ['south'] } }, mode: 'hold' }); });
     expect(panels.open.map(({ mode }) => mode)).toEqual(['hold']);
     expect(offered()?.[0]).toEqual({ id: 'days', again: 'follow', slots: ['days'] });
