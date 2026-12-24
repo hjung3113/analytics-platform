@@ -537,7 +537,9 @@ function reduceCommand(state: WorkspaceState, command: Command, ctx: Ctx, onRowM
       const source = locatePanel(state.layout, command.panelId);
       if (!source) return state;
       const whole = panelOrder(rows[source.row]?.node ?? source.group).length === 1;
-      next = move(state, { ids: [command.panelId], target: { rowAt: rows.length } }, ctx, { whole, onRowMove });
+      // Counted without the panel: the row it leaves may become several.
+      const rest = removePanels(state.layout, new Set([command.panelId])).layout;
+      next = move(state, { ids: [command.panelId], target: { rowAt: rest ? layoutRows(rest).length : 0 } }, ctx, { whole, onRowMove });
       break;
     }
     case 'resizeRow': next = resizeRow(state, command.index, command.px, ctx); break;
