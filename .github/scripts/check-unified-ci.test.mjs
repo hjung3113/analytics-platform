@@ -204,6 +204,32 @@ test('a PR that can change the app bundle builds the real bundle; main keeps the
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+// The runtime cycle gate of the static report also runs on a PR that changes SDK code; both callers fail on a cycle and only warn when the tool cannot run.
+test('SDK runtime cycles fail a PR that changes the SDK, and main; a tool failure fails neither', () => {
+  const { jobs } = parse(workflow);
+  const callers = ['platform-static', 'static-report'].map((job) => {
+    const steps = jobs[job].steps.filter((step) => step.run?.includes('static-report.mjs'));
+    assert.equal(steps.length, 1, job);
+    return steps[0];
+  });
+  assert.equal(callers[0].if, "${{ env.DOCS_ONLY != 'true' && github.event_name == 'pull_request' && (needs.changes.result == 'success' && needs.changes.outputs.sdk || '') != 'false' }}");
+  assert.match(callers[0].run, /static-report\.mjs --runtime-cycles \|\|/);
+  assert.equal(jobs['static-report'].if, "${{ github.event_name != 'pull_request' }}");
+  // Each step runs with a stand-in `node` whose exit status is the script's verdict (its self-test call passes).
+  const dir = mkdtempSync(join(tmpdir(), 'sdk-cycles-'));
+  try {
+    writeFileSync(join(dir, 'node'), '#!/bin/sh\ncase "$*" in *self-test) exit 0;; esac\nexit "$REPORT_EXIT"\n', { mode: 0o755 });
+    for (const step of callers) {
+      assert.equal(step['continue-on-error'], undefined);
+      for (const [verdict, expected] of [[0, 0], [1, 0], [2, 2], [3, 3]]) {
+        const run = spawnSync('bash', ['-e', '-c', step.run], { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, REPORT_EXIT: String(verdict), RUNNER_TEMP: dir } });
+        assert.equal(run.status, expected, `verdict ${verdict}`);
+        assert.equal(run.stdout.includes('::warning::'), verdict === 1);
+      }
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 // #1680: `Platform test` is split into shards. The last shard is "everything else", written only as exclusions, so it
 // must exclude exactly what the other shards include plus @ap/platform-api (the integration job runs that suite).
 function checkTestShards(yaml) {
