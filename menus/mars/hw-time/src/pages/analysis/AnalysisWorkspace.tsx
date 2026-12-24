@@ -352,6 +352,9 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
     }),
     columns: sourceColumns, getRowId: sourceRowId, maxRows: HW_TIME_MAX_ROWS.level, closeOnSuperseded: true,
   } : undefined;
+  const exclusions = hiddenMatrixPopulation(depth === 1 || !typeId ? matrices : { [typeId]: data }, filter, depth < 3 || allMotions ? null : motionId, depth === 4 ? moduleId : null);
+  // The frame's tools sit in the panel head, so a chart without bars leaves together with them.
+  if (exclusions.length) return <FilteredPanelNotice exclusions={exclusions} />;
   return <div className="flex h-full min-h-0 flex-col">
     <AnalysisChartFrame chartId={chartId} title={title[lang]} summary="quiet" tooltipMode="item"
       highlightedValues={highlightedValues} analysisSelectionOutput={analysisSelectionOutput}

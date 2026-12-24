@@ -86,7 +86,7 @@ it.each([
   ['current', '&moduleType=PM&drillMotion=Pump&motionBasis=day'],
   ['equipmentDays', `${base}&pins=equipmentDays`],
 ])('recovers the filtered Motion from the %s day heatmap', async (id, page) => {
-  await renderOverview(`${page}&motion=PM/Chuck&date=2026-09-20`, respond, { waitForData: id !== 'current' });
+  await renderOverview(`${page}&motion=PM/Chuck&date=2026-09-20`, respond, { waitForData: false });
   const body = within(await screen.findByRole('region', { name: `panel ${id}` }));
   expect(await body.findByText('Pump이 표시 조건에서 빠져 있음')).toBeTruthy();
   expect(requests.some(request => request.endpoint === 'hwTime.equipmentDays')).toBe(false);
@@ -125,6 +125,8 @@ it.each([
     expect(body.queryByRole('button', { name: '판정 상한 초과 필터 해제' })).toBeNull();
     expect(body.getByText('PM1 · PM2이 표시 조건에서 빠져 있음')).toBeTruthy();
   }
-  fireEvent.click(body.getByRole('button', { name: '필터에서 다시 표시' }));
+  // The bars of the step are hidden by the same checks, so the panels share one action.
+  const band = within(screen.getAllByRole('group', { name: '필터로 가려진 결과' }).find(node => within(node).queryByText('PM1 · PM2이 표시 조건에서 빠져 있음'))!);
+  fireEvent.click(band.getByRole('button', { name: '필터에서 다시 표시' }));
   expect(await body.findAllByRole('region', { name: title })).not.toHaveLength(0);
 });

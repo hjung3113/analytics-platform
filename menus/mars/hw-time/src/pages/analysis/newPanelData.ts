@@ -40,18 +40,19 @@ export function paretoItems(matrices: Readonly<Record<string, HwTimeMatrix>>, se
   return [...counts.values()].sort((a, b) => b.value - a.value || a.id.localeCompare(b.id));
 }
 /** A display exclusion is recoverable only when a returned cell belongs to a hidden applicable pair. */
-export function hiddenMatrixPopulation(matrices: Readonly<Record<string, HwTimeMatrix>>, filter: HwTimeFilter, motion: string | null = null): FilterExclusion[] {
+export function hiddenMatrixPopulation(matrices: Readonly<Record<string, HwTimeMatrix | undefined>>, filter: HwTimeFilter, motion: string | null = null, module: string | null = null): FilterExclusion[] {
   const exclusions: FilterExclusion[] = [];
   for (const [typeId, matrix] of Object.entries(matrices)) {
     const type = filter.types.find(item => item.id === typeId);
-    if (!type || matrix.cells.length === 0) continue;
+    const cells = matrix?.cells.filter(cell => module === null || cell.moduleId === module) ?? [];
+    if (!type || cells.length === 0) continue;
     const checks = filter.selectionFor(typeId);
-    const hasVisibleCell = matrix.cells.some(cell => {
+    const hasVisibleCell = cells.some(cell => {
       const motions = checks.motionsByModule.get(cell.moduleId);
       return motion ? motions?.includes(motion) : motions?.length;
     });
     if (hasVisibleCell) return [];
-    const observedModules = new Set(matrix.cells.map(cell => cell.moduleId));
+    const observedModules = new Set(cells.map(cell => cell.moduleId));
     const modules = new Set<string>();
     const motions = new Set<string>();
     for (const id of motion ? [motion] : type.motions) {

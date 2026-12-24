@@ -114,7 +114,6 @@ export const HW_TIME_OVERVIEW_MESSAGES = {
   moduleStatusNote: { ko: 'Module 시간은 선택한 Motion의 합이며, 상태는 선택한 Motion의 서버 판정을 모은 결과입니다.', en: 'Module time sums checked Motions; status rolls up the server judgements of checked Motions.' },
   runReady: { ko: '표시할 회차 {points}개 · 일별 평균 {daily}개', en: '{points} runs · {daily} daily averages to display' },
   invalidPanelFilters: { ko: '이 패널만 필터가 유효하지 않아 결과를 표시하지 않습니다.', en: 'Panel-only filters are invalid; results are hidden.' },
-  noChecks: { ko: '표시할 Module·Motion을 선택하세요.', en: 'Select Modules and Motions to display.' },
   hiddenDrill: { ko: '선택한 Module 또는 Motion이 표시 조건에서 꺼져 있습니다.', en: 'The picked Module or Motion is unchecked in the display filters.' },
   back: { ko: 'Module 선택 해제', en: 'Clear Module selection' },
   synthetic: { ko: '합성 데이터', en: 'Synthetic data' },

@@ -1171,8 +1171,8 @@ describe('HW Time approved stepped workspace', () => {
     expect(check('TR').getAttribute('aria-checked')).toBe('true');
   });
   it('show all restores both filter axes after every leaf is excluded', async () => {
-    await renderOverview('&moduleType=PM&module=~none&motion=~none');
-    fireEvent.click(screen.getByRole('button', { name: '모두 보이기' })); await settle();
+    await renderOverview('&moduleType=PM&module=~none&motion=~none', answer, { waitForData: false });
+    fireEvent.click(await screen.findByRole('button', { name: '모두 보이기' })); await settle();
     expect(screen.queryByRole('button', { name: '모두 보이기' })).toBeNull();
     expect(within(tree()).getByRole('checkbox', { name: 'Pump' }).getAttribute('aria-checked')).toBe('true');
     fireEvent.click(within(tree()).getByRole('button', { name: 'Pump 펼치기' }));
