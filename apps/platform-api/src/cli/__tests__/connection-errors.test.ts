@@ -205,6 +205,14 @@ describe('database commands on a failing connection', () => {
     expect(result.stderr).not.toMatch(/insert into|select |synthetic-value|synthetic server text/);
   }, 20_000);
 
+  it('seed names a connection lost during its first query', async () => {
+    const url = await standIn('lost');
+    const result = await run('../seed/index', {
+      NODE_ENV: 'test', DATABASE_URL: url, WORKSPACE_ID: '00000000-0000-4000-8000-000000000000', WORKSPACE_NAME: 'synthetic-value', SEED_MODE: 'core',
+    });
+    expect(result).toEqual({ code: 1, stdout: '', stderr: expect.stringMatching(/^seed failed: \w+ kind=connection_lost \([^\n]+\)\n$/) });
+  }, 20_000);
+
   it('seed keeps an error that is not from the database readable', async () => {
     const result = await run('../seed/index', { NODE_ENV: 'test', DATABASE_URL: 'postgres://u:p@127.0.0.1:1/none', WORKSPACE_ID: '' });
     expect(result.code).toBe(1);

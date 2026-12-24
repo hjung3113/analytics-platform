@@ -1,7 +1,11 @@
+import { type AddressInfo, createServer } from 'node:net';
+
+import { sql } from 'drizzle-orm';
 import Fastify, { type FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { createDb } from '../../db/client.js';
 import { installPlatformTransport } from '../../modules/platform-port/transport.js';
 import { dbTimeoutKind, replyIfDbTimeout } from '../db-timeout.js';
 import { registerHttpErrorHandler } from '../http-error-handler.js';
@@ -142,5 +146,33 @@ describe.each(['root', 'platform'] as const)('%s error handler maps DB timeouts'
     const appThrown = await app.inject({ method: 'GET', url: '/app-thrown' });
     expect(appThrown.statusCode).toBe(500);
     expect(appThrown.json().code).toBe('internal.unexpected');
+  });
+});
+
+// pg-pool replaces the stack of a failed pooled query, so only Drizzle's wrapper shows that the driver raised it (#4701).
+describe('a pooled query on a connection the server closes', () => {
+  it('answers 503 service.unavailable and logs the kind', async () => {
+    // Accepts the session (AuthenticationOk, ReadyForQuery), then closes the socket on the first statement.
+    const server = createServer((socket) => {
+      socket.on('error', () => {});
+      socket.once('data', () => {
+        socket.write(Buffer.from('R\0\0\0\x08\0\0\0\0Z\0\0\0\x05I'));
+        socket.once('data', () => socket.destroy());
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const handle = createDb(`postgres://u:p@127.0.0.1:${(server.address() as AddressInfo).port}/none`, { onPoolError: () => {} });
+    const { app, logs } = build('root');
+    app.get('/query', () => handle.db.execute(sql`select 1`));
+    try {
+      const res = await app.inject({ method: 'GET', url: '/query' });
+      expect(res.statusCode).toBe(503);
+      expect(res.json()).toEqual({ code: 'service.unavailable', message: 'service temporarily unavailable' });
+      expect(logs.find((l) => l.msg === 'db time budget exceeded')).toMatchObject({ level: 40, kind: 'connection_lost' });
+    } finally {
+      await app.close();
+      await handle.close();
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 });
