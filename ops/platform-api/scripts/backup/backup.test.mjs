@@ -420,7 +420,7 @@ case "$*" in
 *" stop backend"*) if [ -n "\${STUB_BLOCK_DIR:-}" ]; then : >"\$STUB_BLOCK_DIR/reached"; while [ ! -e "\$STUB_BLOCK_DIR/release" ]; do sleep 0.05; done; fi; exit 0 ;;
 *"exec -T minio printenv MINIO_ROOT_USER"*) echo minioadmin; exit 0 ;;
 *"exec -T minio printenv MINIO_ROOT_PASSWORD"*) echo ${SECRET}; exit 0 ;;
-*"select version from pgboss.version"*) if grep -q 'run --rm --no-deps migrate' "${logFile}"; then echo "\${STUB_QUEUE_AFTER:-30}"; else echo 30; fi; exit 0 ;;
+*"select version from pgboss.version"*) if grep -q 'run --rm --no-deps migrate' "${logFile}"; then echo "\${STUB_QUEUE_AFTER-30}"; exit "\${STUB_QUEUE_AFTER_RC:-0}"; else echo 30; fi; exit 0 ;;
 *"datname='platform'"*) echo '1 0 2 0'; exit 0 ;;
 *to_regclass*) printf 'core.workspaces\\ndrizzle.__drizzle_migrations\\n'; exit 0 ;;
 *"union all"*) printf 'core.workspaces|1\\ndrizzle.__drizzle_migrations|2\\n'; exit 0 ;;
@@ -507,6 +507,37 @@ describe('upgrade.sh ordering (stub docker)', () => {
       assert.ok(!go(env).err.includes('pgboss'), 'nothing to say when the version did not move');
     }
   });
+  test('a failed migrate job that moved the job queue schema: the version is read again, not remembered', () => {
+    const r = go({ STUB_MIGRATE_RC: '1', STUB_QUEUE_AFTER: '49' });
+    assert.equal(r.code, 1, r.err);
+    assert.match(r.err, /from version 30 to 49/);
+    assert.equal(r.err.split('update pgboss.version set version = 30').length - 1, 1, r.err);
+  });
+  for (const [name, env] of [
+    ['the read fails', { STUB_QUEUE_AFTER_RC: '1' }],
+    ['the read returns nothing', { STUB_QUEUE_AFTER: '' }],
+    ['the read returns no whole number', { STUB_QUEUE_AFTER: '4x' }],
+  ]) {
+    test(`job queue schema version unknown after the migration (${name}): said so, and it stops nothing`, () => {
+      for (const migrateRc of ['0', '1']) {
+        const r = go({ ...env, STUB_MIGRATE_RC: migrateRc });
+        assert.equal(String(r.code), migrateRc, r.err);
+        assert.equal(r.calls.some(startsBackend), migrateRc === '0', r.log);
+        assert.match(r.err, /job queue schema version is unknown .*it was 30 before/);
+        assert.ok(
+          r.err.includes(
+            dcCmd(
+              r.envFile,
+              "exec -T postgres psql -U postgres -d platform -c 'select version from pgboss.version'",
+            ),
+          ),
+          r.err,
+        );
+        assert.match(r.err, /backup-restore-upgrade\.md, Job queue schema version/);
+        assert.doesNotMatch(r.err, /set version =|from version 30 to/);
+      }
+    });
+  }
   function menuEnv(schemaVersion) {
     const assembly = tmp();
     writeFileSync(join(assembly, 'declarations.json'), '{}');
@@ -1577,6 +1608,7 @@ describe('b10b F2 interruption does not release a lock while work may still run 
     const r = start(UPGRADE, ['local'], {
       STUB_BLOCK_MIGRATE_DIR: block,
       STUB_MIGRATE_RUNNING: running,
+      STUB_QUEUE_AFTER: '49',
     });
     await waitFor(join(block, 'reached'));
     assert.ok(existsSync(running));
@@ -1598,6 +1630,13 @@ describe('b10b F2 interruption does not release a lock while work may still run 
       -1,
       'the stack was not started after an interrupted migration',
     );
+    // The job may have committed before it was stopped, so the version is read after that.
+    assert.match(r.state.stderr, /from version 30 to 49/);
+    assert.ok(
+      calls(r).findLastIndex((c) => c.includes('select version from pgboss.version')) >
+        calls(r).indexOf('stop cid-migrate-run'),
+      'read after the container was stopped',
+    );
   });
 
   test('upgrade: a migrate container that cannot be stopped keeps the lock', async () => {
@@ -1614,6 +1653,7 @@ describe('b10b F2 interruption does not release a lock while work may still run 
     assert.notEqual(code, 0);
     assert.ok(existsSync(join(r.lock, 'owner')), 'lock KEPT');
     assert.match(r.state.stderr, /the migrate container is still running/);
+    assert.match(r.state.stderr, /job queue schema version is unknown/);
     assert.match(r.state.stderr, /lock is KEPT/);
     assert.match(
       r.state.stderr,

@@ -11,10 +11,16 @@ const valid = ['--prev-tag', 'prev', '--tag', 'next'];
 const fakeDocker = `#!/bin/sh
 printf '%s\\n' "$*" >> "$DOCKER_LOG"
 case "$SCENARIO" in full-*)
-  # Enough of a stack for the whole rehearsal. The migrate job moves the job queue schema from 30 to 49.
+  # Enough of a stack for the whole rehearsal. The migrate job moves the job queue schema from 30 to 49; the last writer wins.
   case "$*" in
     *"select version from pgboss.version"*)
-      if [ "$SCENARIO" = full-queue-schema ] && grep -q "run --rm --no-deps migrate" "$DOCKER_LOG"; then echo 49; else echo 30; fi
+      last="$(grep -E "run --rm --no-deps migrate|update pgboss.version" "$DOCKER_LOG" | tail -n 1)"
+      case "$SCENARIO:$last" in
+        full-same-queue-schema:*|*:) echo 30 ;;
+        *:*"set version = "*) echo "\${last##*= }" ;;
+        full-not-raised:*) [ "$(grep -c "run --rm --no-deps migrate" "$DOCKER_LOG")" = 1 ] && echo 49 || echo 30 ;;
+        *) echo 49 ;;
+      esac
       exit 0 ;;
     *"datname='platform'"*) echo '1 0 2 0'; exit 0 ;;
     *to_regclass*) printf 'core.workspaces\\ndrizzle.__drizzle_migrations\\n'; exit 0 ;;
@@ -149,10 +155,28 @@ test('the rollback puts a job queue schema version the upgrade moved back before
   const update = result.calls.findIndex(setsQueueVersion);
   assert.match(result.calls[update] ?? '', /update pgboss\.version set version = 30$/);
   assert.equal(result.calls.filter(setsQueueVersion).length, 1);
-  const stop = result.calls.findLastIndex((call) => / stop backend$/.test(call));
+  const stop = result.calls.findLastIndex((call, i) => i < update && / stop backend$/.test(call));
   const start = result.calls.findIndex((call) => / --force-recreate .*backend edge$/.test(call));
   assert.ok(stop < update && update < start, result.calls.join('\n'));
   assert.ok(result.calls.slice(0, stop).filter(readiness).length >= 2, 'stopped after the upgrade');
+});
+
+test('after the rollback it upgrades again without touching the version, and the new backend answers', () => {
+  const result = run(valid, 'full-queue-schema');
+  assert.equal(result.status, 0, result.stderr);
+  const start = result.calls.findIndex((call) => / --force-recreate .*backend edge$/.test(call));
+  const again = result.calls.slice(start + 1);
+  const migrate = again.findIndex((call) => / run --rm --no-deps migrate$/.test(call));
+  assert.ok(again.slice(0, migrate).some(readiness), 'the previous backend answered first');
+  assert.ok(again.slice(migrate).filter(readiness).length >= 2, 'the new backend answered');
+  assert.deepEqual(again.filter(setsQueueVersion), []);
+  assert.match(result.stdout, /upgraded again \(next\) returned 200/);
+});
+
+test('fails when the second upgrade leaves the job queue schema version set back', () => {
+  const result = run(valid, 'full-not-raised');
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /second upgrade readiness: job queue schema version 30, expected 49/);
 });
 
 test('the rollback leaves an unchanged job queue schema version alone', () => {

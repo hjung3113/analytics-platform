@@ -317,4 +317,10 @@ bk_image_hashes() { # bk_image_hashes <image>
   done <<<"$tags"
 }
 bk_db_hashes() { bk_psql -d platform -c 'select hash from drizzle.__drizzle_migrations order by id'; }
-bk_queue_version() { bk_psql -d platform -c 'select version from pgboss.version'; }
+bk_queue_version() { # the job queue schema version; fails unless the answer is one whole number
+  local v
+  # An interrupted migration may still hold the table for a moment: wait for it, but not for ever.
+  v="$(bk_psql -q -d platform -c "set lock_timeout = '10s'" -c 'select version from pgboss.version')" || return 1
+  [[ "$v" =~ ^[0-9]+$ ]] || return 1
+  printf '%s\n' "$v"
+}

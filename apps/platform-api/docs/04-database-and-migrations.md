@@ -1270,7 +1270,10 @@ a newer one; 12.43 accepts it and logs a warning.
   allowed differences are listed by name in that test.
 - **Write it** with `drizzle-kit generate --custom` and the text of `getMigrationPlans` from the installed package. Take out
   the transaction statements and `CONCURRENTLY`, and run in the file every index build that pg-boss would queue in
-  `pgboss.bam`: our server never works that table.
+  `pgboss.bam`: our server never works that table. Name the file `NNNN_pgboss_schema_<version>.sql`.
+- **The migrate job raises the version again after a rollback.** `scripts/raise-pgboss-version.mjs` runs after
+  `drizzle-kit migrate` in the image entrypoint, `db:migrate` and the cutover's `migrate` stage. It raises a lower
+  `pgboss.version` to the installed package's and fails when the ledger lacks the file of that name. It never lowers it.
 - **`pgboss.create_queue` is our `SECURITY DEFINER` wrapper** (0007, 0008) over `_create_queue_unsafe`. It refuses partitioned
   queues. pg-boss replaces `create_queue` in its own migrations, so send a new body to `_create_queue_unsafe`.
 - **Grants:** give `platform_app` only what the library uses with our options. 0183 gives DML on `instance`, `SELECT` and

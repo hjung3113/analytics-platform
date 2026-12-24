@@ -18,7 +18,7 @@
 #   2. current images (backend, migrate, and the running edge's web image) tagged :pre-<UTC timestamp> (the rollback set)
 #   3. stop the backend (writers and jobs), backup.sh --keep-stopped (under this script's maintenance lock), verify-backup.sh; either failing
 #      (or an interruption) = stop here, printing the safe restart (`start backend`; with `local`, `up -d` would run the new migrate image)
-#   4. only now the new images take the :local tags, then the migrate job runs (drizzle-kit migrate); a non-zero exit leaves
+#   4. only now the new images take the :local tags, then the migrate job runs (migrations, then the job queue schema version); a non-zero exit leaves
 #      the backend stopped and prints the restore command for the matching backup and the image rollback command
 #   5. docker compose up -d, then /health/ready must return 200; if it does not, the stack stays up on the new images over the
 #      migrated database and the script prints the `stop backend edge` command to run before any restore
@@ -101,7 +101,6 @@ QUIESCED=0
 STACK_STARTED=0
 RESTORE_CMD=''
 QUEUE_BEFORE=''
-QUEUE_AFTER=''
 
 tmp="$(mktemp -d)"
 
@@ -187,10 +186,17 @@ print_stopped() { # the last lines of a failed run whose maintenance work has se
     bk_log "   Target local: the :local tags already hold the new images, so \`up -d\` would first run the NEW migrate image on a database without a verified backup (no :pre-$TS migrate tag was taken). Use \`start backend\` only."
   fi
 }
-print_queue_rollback() { # pg-boss 12.18 refuses a schema newer than its own; every version refuses an older one
-  [ "$QUEUE_BEFORE" != "$QUEUE_AFTER" ] || return 0
-  bk_log "   The migration moved the job queue schema from version $QUEUE_BEFORE to $QUEUE_AFTER. To start the previous backend image on this database, first run: $(dc_hint) stop backend; $(dc_hint) exec -T postgres psql -U postgres -d platform -c 'update pgboss.version set version = $QUEUE_BEFORE'"
-  bk_log "   Before the next upgrade of a database rolled back that way, stop the backend and set the version to $QUEUE_AFTER again (backup-restore-upgrade.md, Job queue schema version)."
+print_queue_rollback() { # print_queue_rollback [unsettled]; pg-boss 12.18 refuses a job queue schema newer than its own
+  local now=''
+  [ "$MIGRATE_STARTED" -eq 1 ] || return 0
+  # Read here and never remembered: a migrate job that failed or was interrupted may have committed. While it may still
+  # run (unsettled) no answer would be final.
+  [ "${1:-}" = unsettled ] || now="$(bk_queue_version 2>/dev/null)" || now=''
+  if [ -z "$now" ]; then
+    bk_log "   The job queue schema version is unknown (it could not be read; it was $QUEUE_BEFORE before this upgrade). Before starting the previous backend image on this database, read it: $(dc_hint) exec -T postgres psql -U postgres -d platform -c 'select version from pgboss.version'. If it is not $QUEUE_BEFORE, follow backup-restore-upgrade.md, Job queue schema version."
+  elif [ "$now" != "$QUEUE_BEFORE" ]; then
+    bk_log "   The migrate job moved the job queue schema from version $QUEUE_BEFORE to $now. To start the previous backend image on this database, first run: $(dc_hint) stop backend; $(dc_hint) exec -T postgres psql -U postgres -d platform -c 'update pgboss.version set version = $QUEUE_BEFORE' (backup-restore-upgrade.md, Job queue schema version)"
+  fi
 }
 print_rollback() { # the one place that tells how to go back after a failure past the backup step; printed once
   [ "$ROLLBACK_PRINTED" -eq 0 ] || return 0
@@ -212,22 +218,23 @@ print_rollback() { # the one place that tells how to go back after a failure pas
     fi
   fi
   [ -z "$PRE_BACKEND" ] || bk_log "   image rollback: $(image_rollback_cmd)"
-  print_queue_rollback
 }
 on_exit() {
-  local rc=$?
+  local rc=$? failed_late=0
   trap '' INT TERM HUP
   trap - EXIT
   # Before the swap .new-<ts> is only a temporary file; after it the path no longer exists and the original is the new pin.
-  if [ "$rc" -ne 0 ] && [ "$BACKUP_DONE" -eq 1 ]; then print_rollback; fi
+  if [ "$rc" -ne 0 ] && [ "$BACKUP_DONE" -eq 1 ]; then failed_late=1; print_rollback; fi
   [ -z "$PINS_NEW" ] || rm -f -- "$PINS_NEW"
   if settle_children; then
+    [ "$failed_late" -eq 0 ] || print_queue_rollback
     rm -rf -- "${tmp:?}"
     if [ "$BK_LOCK_HELD" -eq 1 ]; then
       bk_lock_release
       [ "$rc" -eq 0 ] || print_stopped "$rc"
     fi
   else
+    [ "$failed_late" -eq 0 ] || print_queue_rollback unsettled
     rm -rf -- "${tmp:?}"
     bk_log "UPGRADE STOPPED (exit $rc) but maintenance work of this run may still be running. The maintenance lock is KEPT: $(bk_lock_path)"
     bk_log "Check: ps -p ${CHILD_PID:-<pid above>}; docker ps --filter label=com.docker.compose.project=$PROJECT --filter label=com.docker.compose.service=migrate"
@@ -261,7 +268,6 @@ bk_log "project $PROJECT: data services up"
 bk_dc up -d --no-deps --wait postgres minio >/dev/null
 bk_db_hashes >"$tmp/db" || bk_die 'could not read the migration journal of database platform (a pre-0076 feedbackops install must finish the identity cutover first)'
 QUEUE_BEFORE="$(bk_queue_version)" || bk_die 'could not read the job queue schema version (pgboss.version) of database platform; nothing was stopped'
-QUEUE_AFTER="$QUEUE_BEFORE"
 bk_image_hashes "$NEW_MIGRATE" >"$tmp/img"
 pending="$(bk_journal_pending "$tmp/db" "$tmp/img")" || bk_die 'the database journal and the target migrate image diverge; do not upgrade. Use an image built from a descendant of the installed version, or restore a matching backup.'
 bk_log "migrations applied: $(grep -c . "$tmp/db"); pending in the target image: $pending"
@@ -329,7 +335,8 @@ if ! run_child migrate bk_dc run --rm --no-deps migrate >&2; then
 fi
 MIGRATE_MAY_RUN=0
 [ "$pending" = 0 ] || MIGRATED=1
-QUEUE_AFTER="$(bk_queue_version)" || bk_die 'could not read the job queue schema version (pgboss.version) after the migration; the backend stays stopped'
+# The job queue schema version is not checked here: the migrate job fails when it is not the one the new backend needs, and
+# readiness below decides the rest. It is only read for the going-back text (print_queue_rollback).
 
 # 5. Start and check readiness.
 bk_log 'starting the stack'
