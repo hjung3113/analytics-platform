@@ -1,8 +1,10 @@
 // Self-test of `late-timers-setup.mjs` (#4716):
-// 1. Real Vitest runs, default hook order: a 0 ms timer that the `afterAll` of a jsdom file sets has run when the setup file
-//    is done, also under fake timers.
-// 2. The packages with jsdom tests have the setup file first. It reads the forms used here: `vitest.config.ts` or
-//    `vite.config.ts` as text, and the `@vitest-environment jsdom` line of `.ts` and `.tsx` tests.
+// 1. Real Vitest runs, default hook order: a 0 ms timer that the `afterAll` of a jsdom file sets on the real clock has run when
+//    the setup file is done, also when the hook then turns fake timers on.
+// 2. Of the packages whose `test` script starts with `vitest run`: those whose `vitest.config.ts` (without one,
+//    `vite.config.ts`) says `environment: 'jsdom'`, or that have a `.test.ts(x)` or `.spec.ts(x)` with
+//    `@vitest-environment jsdom`, list the setup file first or use `splitNodeAndJsdomProjects`, which adds it. All of it is
+//    read as text.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -41,7 +43,7 @@ test('a jsdom file ends after the 0 ms timers its afterAll set', () => {
   assert.equal(timerAtTheEnd([SETUP], 'vi.useFakeTimers();'), 'ran');
 });
 
-test('every package with a jsdom config or a @vitest-environment jsdom test runs the setup file first', () => {
+test('packages with a jsdom config or test in the forms above list the setup file first or use the splitter', () => {
   const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { cwd: repoRoot, encoding: 'utf8', maxBuffer: 1 << 26 }).split('\n');
   const read = (file) => readFileSync(path.join(repoRoot, file), 'utf8');
   const packages = files.filter((file) => file.endsWith('/package.json') && existsSync(path.join(repoRoot, file)) && /"test": "vitest run/.test(read(file))).map((file) => path.posix.dirname(file));

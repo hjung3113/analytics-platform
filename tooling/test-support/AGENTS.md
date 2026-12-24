@@ -1,11 +1,11 @@
 # tooling/test-support/ — shared files a package's tests and configs read
 
-`vitest-projects.mjs` splits a jsdom-default package's Vitest suite; `node-project-setup.mjs` runs first in the split `node` project and `vm-project-setup.mjs` first in a `vmForks` jsdom project. `late-timers-setup.mjs` runs in every package with jsdom tests. Shared rules are in [`tooling/AGENTS.md`](../AGENTS.md).
+`vitest-projects.mjs` splits a jsdom-default package's Vitest suite; `node-project-setup.mjs` runs first in the split `node` project and `vm-project-setup.mjs` first in a `vmForks` jsdom project. Shared rules are in [`tooling/AGENTS.md`](../AGENTS.md).
 
 ## late-timers-setup.mjs (#4716)
 
-- A package with jsdom tests has it first in `setupFiles` and in its Turbo inputs; `splitNodeAndJsdomProjects` adds it. In the default hook order a file then ends after the 0 ms timers of its `afterEach` and `afterAll` (Radix sets one). A cleanup returned from a file-level `beforeAll` is later: do not unmount there. No `dangerouslyIgnoreUnhandledErrors`.
-- Self-test, in the `ci.yml` static step: `node --test tooling/test-support/late-timers-setup.test.mjs`. Its header says what it checks.
+- A package with jsdom tests lists it first in `setupFiles`, or gets it from `splitNodeAndJsdomProjects`, and hashes it in its Turbo `test` inputs. The file then waits for the 0 ms timers its `afterEach` and `afterAll` left (Radix sets one); the header lists what is not covered. Do not unmount in a cleanup returned from a file-level `beforeAll`. No `dangerouslyIgnoreUnhandledErrors`.
+- Self-test, in the `ci.yml` static step: `node --test tooling/test-support/late-timers-setup.test.mjs`.
 
 ## vitest-projects.mjs & node-project-setup.mjs (#4451)
 
