@@ -2,6 +2,7 @@
 // `DrizzleQueryError` with the driver's error in `cause`, and puts the statement and its parameters in the wrapper's
 // message. So read a database error only through this file, never from the caught value itself.
 import { DrizzleQueryError } from 'drizzle-orm/errors';
+import pg from 'pg';
 
 export interface PgErrorFields {
   code: string;
@@ -17,12 +18,62 @@ export function driverError(error: unknown): unknown {
   return current;
 }
 
+/** Every SQLSTATE PostgreSQL defines has a digit; Node's transport codes of the same length (`EPIPE`) have none. */
+const isSqlstate = (code: unknown): code is string => typeof code === 'string' && /^(?=.*\d)[0-9A-Z]{5}$/.test(code);
+
+/** The caught value and everything it holds in `cause` and in `AggregateError.errors`, outermost first. */
+function* errorsIn(error: unknown, seen = new Set<unknown>()): Generator<object> {
+  if (typeof error !== 'object' || error === null || seen.has(error)) return;
+  seen.add(error);
+  yield error;
+  const { cause, errors } = error as { cause?: unknown; errors?: unknown };
+  yield* errorsIn(cause, seen);
+  if (Array.isArray(errors)) for (const one of errors) yield* errorsIn(one, seen);
+}
+
+/** The outermost database error the caught value is or contains. */
+export function databaseErrorIn(error: unknown): object | undefined {
+  for (const one of errorsIn(error)) {
+    if (one instanceof pg.DatabaseError || one instanceof DrizzleQueryError || isSqlstate((one as { code?: unknown }).code)) return one;
+  }
+  return undefined;
+}
+
+export interface DatabaseErrorFields {
+  /** Class of the caught value. */
+  type: string;
+  /** SQLSTATE, or the transport code when the server never answered. */
+  code?: string;
+  constraint?: string;
+  schema?: string;
+  table?: string;
+  column?: string;
+}
+
+/**
+ * All that a log line, a stored job output or a command may say about a database error; null when the caught value holds
+ * none. The texts stay out: Drizzle's message has the statement with its parameters, and PostgreSQL's message, detail,
+ * hint and where quote the values.
+ */
+export function databaseErrorFields(error: unknown): DatabaseErrorFields | null {
+  const outermost = databaseErrorIn(error);
+  if (!outermost) return null;
+  const answered = [...errorsIn(error)].find((one) => isSqlstate((one as { code?: unknown }).code));
+  const source = (answered ?? driverError(outermost)) as Record<string, unknown>;
+  const fields: DatabaseErrorFields = { type: (error as object).constructor?.name ?? 'Object' };
+  for (const name of ['code', 'constraint', 'schema', 'table', 'column'] as const) {
+    const value = source[name];
+    if (typeof value === 'string') fields[name] = value;
+  }
+  return fields;
+}
+
 /** The first error of the `cause` chain that carries a SQLSTATE. */
 export function pgError(error: unknown): PgErrorFields | null {
   let current: unknown = error;
   for (let depth = 0; depth < 4 && current && typeof current === 'object'; depth += 1) {
     const e = current as { code?: unknown; message?: unknown; constraint?: unknown; routine?: unknown; cause?: unknown };
-    if (typeof e.code === 'string' && /^[0-9A-Z]{5}$/.test(e.code)) {
+    if (isSqlstate(e.code)) {
       return {
         code: e.code,
         message: typeof e.message === 'string' ? e.message : '',

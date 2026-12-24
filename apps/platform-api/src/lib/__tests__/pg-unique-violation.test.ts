@@ -1,6 +1,7 @@
 // Database errors as Drizzle hands them out: the driver's error is the `cause` of a wrapper whose message holds the
 // statement and its parameters (#4701).
 import { DrizzleQueryError } from 'drizzle-orm/errors';
+import { PgBoss } from 'pg-boss';
 import { describe, expect, it } from 'vitest';
 
 import { isTriggerActorMismatchError } from '../../modules/voc/conversation/frame.js';
@@ -21,6 +22,9 @@ describe('reading a wrapped database error', () => {
     expect(isUniqueViolation(error, 'b_uq')).toBe(false);
     expect(isUniqueViolation(wrapped(driver('23514')))).toBe(false);
     expect(isDeadlock(wrapped(driver('40P01')))).toBe(true);
+    // A transport code of five letters is not a SQLSTATE and does not hide a real one below it.
+    expect(pgError(driver('EPIPE'))).toBeNull();
+    expect(pgError(new Error('own', { cause: Object.assign(driver('EPIPE'), { cause: driver('40P01') }) }))?.code).toBe('40P01');
   });
 
   it('gives back what the driver threw, also without a SQLSTATE, and leaves other errors alone', () => {
@@ -35,10 +39,31 @@ describe('reading a wrapped database error', () => {
     expect(errorCode(wrapped(driver('40P01')))).toBe('pg_40P01');
   });
 
-  it("hands pg-boss the driver's error, without the statement and its parameters", async () => {
-    const cause = driver('57014');
+  const VALUE = 'synthetic-value';
+  const refused = () =>
+    driver('23503', { constraint: 'a_fk', table: 'a', detail: `Key (b)=(${VALUE}) is not present`, where: VALUE, hint: VALUE }, `refused ${VALUE}`);
+  it.each([
+    ['wrapped by Drizzle', () => wrapped(refused(), VALUE)],
+    ['as the driver threw it', refused],
+    ['as the cause of another error', () => new Error(`step ${VALUE}`, { cause: wrapped(refused(), VALUE) })],
+    ['nested in an AggregateError', () => new AggregateError([new Error('first'), new Error('x', { cause: new AggregateError([wrapped(refused(), VALUE)]) })], VALUE)],
+  ])('stores only the allowed fields of a database error as the job output: %s', async (_name, error) => {
+    // pg-boss's own `fail`, which serializes what a handler threw, over a database that only records the parameters.
+    let output: unknown;
+    const executeSql = async (_text: string, values?: unknown[]) => {
+      if (values?.length === 3) output = values[2];
+      return { rows: [{ name: 'q', table: 'job_common', count: '1' }] };
+    };
+    const boss = new PgBoss({ db: { executeSql }, migrate: false, createSchema: false, supervise: false, schedule: false });
     const log = { info() {}, warn() {}, error() {} };
-    await expect(withJobLogging(log, 'q', async () => { throw wrapped(cause); })([])).rejects.toBe(cause);
+    const thrown = await withJobLogging(log, 'q', async () => { throw error(); })([]).then(() => null, (e: unknown) => e);
+    expect(thrown).toBeInstanceOf(Error);
+    await boss.fail('q', 'job-1', thrown as Error);
+
+    expect(output).toMatchObject({ message: 'database query failed', code: '23503', constraint: 'a_fk', table: 'a' });
+    const stored = JSON.stringify(output);
+    expect(stored).not.toContain(VALUE);
+    expect(stored).not.toContain('select $1');
   });
 
   it('judges a trigger refusal by the server message, never by a parameter that quotes it', () => {
