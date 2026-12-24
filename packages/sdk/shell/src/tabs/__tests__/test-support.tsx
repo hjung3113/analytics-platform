@@ -21,7 +21,7 @@ const entry = (id: string, extra: object = {}) => ({
   id, path: `/mars/${id}`, group: groupId('g'), label: { ko: `메뉴 ${id}`, en: id }, description: { ko: '', en: '' }, icon: House,
   component: (() => <Page name={id} />) as unknown as React.LazyExoticComponent<ComponentType<{ params: Record<string, string> }>>,
   permission: 'platform:view' as const, requiresScope: false, context: contextCapabilities({ time: 'apply' }), pageType: 'management' as const,
-  features: { export: false, savedView: false, annotate: false, compare: false, board: true }, pageKeys: ['part', 'returnTo'], ...extra,
+  features: { export: false, savedView: false, annotate: false, compare: false, board: true }, pageKeys: ['part', 'tag', 'returnTo'], repeatedPageKeys: ['tag'], ...extra,
 });
 const registry = createRegistry({
   spaces: [testSpace({ homeMenuId: 'a' })],

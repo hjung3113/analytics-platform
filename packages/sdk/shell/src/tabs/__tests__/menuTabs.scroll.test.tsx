@@ -1,4 +1,4 @@
-import { act, fireEvent, waitFor } from '@testing-library/react';
+import { act, createEvent, fireEvent, screen, waitFor } from '@testing-library/react';
 import { Activity } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app, card, cards, click, eachTabsApp, go, host, main, open, otherPerson, row, search, settle, start, title } from './test-support';
@@ -200,22 +200,25 @@ describe('a place belongs to the whole conditions of the screens', () => {
   });
 
   const PERIOD = 'from=2026-09-25T09:00:00&to=2026-09-26T09:00:00';
-  it.each<[string, string, string, number]>([
+  const conditions: [string, string, string, number][] = [
     ['not to how the address writes them', `v=1&${PERIOD}&part=x`, `part=x&v=1&${PERIOD.replaceAll(':', '%3A')}`, 300],
     ['not to the order of a Context set', `v=1&${PERIOD}&lineNames=L1&lineNames=L2`, `v=1&${PERIOD}&lineNames=L2&lineNames=L1`, 300],
     ['also to the order of a page key’s values', `v=1&${PERIOD}&tag=x&tag=y`, `v=1&${PERIOD}&tag=y&tag=x`, 0],
     ['also to values Kernel cannot read', 'v=1&from=x&part=x', 'v=1&from=y&part=x', 0],
-  ])('and %s', async (_what, left, asked, offset) => {
+  ];
+  it.each([
+    ...conditions.map(([what, left, asked, offset]) => [what, 'first', left, asked, left, offset] as const),
+    ...conditions.map(([what, left, asked, offset]) => [what, 'side', left, left, asked, offset] as const),
+  ])('and %s, on the %s screen', async (_what, _which, left, first, side, offset) => {
     await start('/mars/a?v=1');
     await open('b');
     const { tab } = main;
     await navigate(`/mars/b?${left}`);
-    scroll(300);
     await act(async () => { main.setSide({ menuId: 'c', params: {}, query: `?${left}` }); });
     scroll(200, SIDE);
     scroll(300);
     await click(cards()[0]);
-    await act(async () => { main.activate(tab, `/mars/b?${asked}`, [{ menuId: 'c', params: {}, query: `?${asked}` }]); });
+    await act(async () => { main.activate(tab, `/mars/b?${first}`, [{ menuId: 'c', params: {}, query: `?${side}` }]); });
     expect([top(), top(SIDE)]).toEqual([offset, offset && 200]);
   });
 });
@@ -263,22 +266,34 @@ describe('while its content loads', () => {
     expect(top()).toBe(offset);
   });
 
-  const press = (type: 'pointerDown' | 'pointerUp', target: Element = port(MAIN)) => { fireEvent[type](target); };
+  /** A press at `x` from the left edge of a scrollport 400 wide, whose content is 385 wide and leaves the rest to the scrollbar. */
+  const press = (x: number, { target = port(MAIN), button = 0 }: { target?: Element; button?: number } = {}) => {
+    vi.spyOn(port(MAIN), 'clientWidth', 'get').mockReturnValue(385);
+    vi.spyOn(port(MAIN), 'clientHeight', 'get').mockReturnValue(500);
+    const down = createEvent.pointerDown(target);
+    Object.defineProperties(down, { button: { value: button }, offsetX: { value: x }, offsetY: { value: 10 } });
+    fireEvent(target, down);
+  };
+  const key = (name: string, target: Element = port(MAIN)) => { fireEvent.keyDown(target, { key: name }); };
+  const release = () => { fireEvent.pointerUp(port(MAIN)); };
   const inputs: [string, () => void, number][] = [
-    ['a press on its content', () => { press('pointerDown', document.querySelector('h1')!); }, 300],
-    ['a key that scrolls nothing', () => { fireEvent.keyDown(port(MAIN), { key: 'a' }); }, 300],
-    ['a wheel at its end, long before', () => { fireEvent.wheel(port(MAIN)); frames(20); }, 300],
-    ['the scrollbar, let go long before', () => { press('pointerDown'); press('pointerUp'); frames(20); }, 300],
+    ['a press on its content', () => { press(390, { target: document.querySelector('h1')! }); }, 300],
+    ['a press on the bare scrollport', () => { press(100); }, 300],
+    ['a press on the bare scrollport, released', () => { press(100); release(); }, 300],
+    ['a press on the scrollbar with another button', () => { press(390, { button: 2 }); }, 300],
+    ['a key that scrolls nothing', () => { key('a'); }, 300],
+    ['a scroll key inside a field', () => { key('ArrowDown', screen.getByLabelText('b note')); }, 300],
     ['a wheel', () => { fireEvent.wheel(port(MAIN)); }, 20],
-    ['a scroll key', () => { fireEvent.keyDown(port(MAIN), { key: 'PageUp' }); }, 20],
+    ['a scroll key', () => { key('PageUp'); }, 20],
     ['a finger', () => { fireEvent.touchStart(port(MAIN)); fireEvent.touchMove(port(MAIN)); }, 20],
-    ['the scrollbar, held for long', () => { press('pointerDown'); frames(20); }, 20],
-    ['a click beside the scrollbar’s thumb', () => { press('pointerDown'); press('pointerUp'); }, 20],
+    ['a press on the scrollbar', () => { press(390); }, 20],
+    ['a drag of the scrollbar held for long', () => { press(390); frames(60); }, 20],
+    ['a press on the scrollbar, released', () => { press(390); release(); }, 20],
   ];
   it.each([
     ...inputs.map(([what, input, offset]) => ['that turned out too short', what, input, offset] as const),
     ...inputs.map(([what, input, offset]) => ['still on its way', what, input, offset] as const),
-  ])('%s, a move after %s counts only as the person’s own', async (when, _what, input, offset) => {
+  ])('%s, keeps its place until a scroll gesture: %s', async (when, _what, input, offset) => {
     const content = await returning(50);
     if (when === 'that turned out too short') { content.arrive(); frames(80); }
     input();
@@ -293,7 +308,7 @@ describe('while its content loads', () => {
 
   it.each<[string, (content: ReturnType<typeof loading>) => void]>([
     ['its content came', content => { content.arrive(); frames(); }],
-    ['the person pressed something there', () => { press('pointerDown', document.querySelector('h1')!); }],
+    ['the person pressed something there', () => { press(100, { target: document.querySelector('h1')! }); }],
   ])('writes down what the page does again once it stands there and %s', async (_what, settled) => {
     const content = await returning(900);
     settled(content);
