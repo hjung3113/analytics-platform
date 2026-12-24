@@ -37,7 +37,7 @@ import { createMotionRangeSelection, motionRangeDrillPatch, NO_INPUTS, useMotion
 import { HW_TIME_FILTER_KEYS } from '../../shared/useHwTimeFilter';
 import { useStableCallback } from '../../shared/useStableCallback';
 import { BoundHistoryPanel, EquipmentDaysPanel, ParetoPanel, VerdictDonut } from './NewPanels';
-import { heatmapValues, hiddenMatrixPopulation, VERDICT_CATEGORIES, verdictEmphasis } from './newPanelData';
+import { drawsBar, heatmapValues, hiddenBars, hiddenMatrixPopulation, VERDICT_CATEGORIES, verdictEmphasis } from './newPanelData';
 import { CATALOG_IDS, DEFAULT_TREND_SLOT, HW_TIME_WORKSPACE_KEY, chartRows, panelCatalog, projectBarData, rowLabel, stepOf, workspaceOptions, type CatalogId, type Step, hierarchyChoice, pointMotions, unavailableHierarchyInput, type HierarchyInput } from './stepped';
 import { panelDeclarations, panelRunTarget, projectDisplayInputs, projectQueryInputs, workspacePanelContext } from './panelDeclaration';
 
@@ -253,7 +253,8 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
   const moduleType = filter.types.find(type => type.id === typeId);
   const legend = depth < 3 || allMotions;
   const [hiddenSeriesIds, setHiddenSeriesIds] = useState<ReadonlySet<string>>(() => new Set());
-  const shaped = chartRows({ depth, matrices, typeOrder: filter.types.map(type => type.id), typeId, moduleType, motionId, moduleId, selection: filter.selectionFor, values, lang, allMotions, hiddenSeriesIds: legend ? hiddenSeriesIds : undefined });
+  const bars = { depth, matrices, typeOrder: filter.types.map(type => type.id), typeId, moduleType, motionId, moduleId, values, lang, allMotions };
+  const shaped = chartRows({ ...bars, selection: filter.selectionFor, hiddenSeriesIds: legend ? hiddenSeriesIds : undefined });
   const onVisibleSeriesChange = (ids: string[]) => {
     const shown = new Set(ids);
     setHiddenSeriesIds(previouslyHidden => {
@@ -352,6 +353,9 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
     }),
     columns: sourceColumns, getRowId: sourceRowId, maxRows: HW_TIME_MAX_ROWS.level, closeOnSuperseded: true,
   } : undefined;
+  const exclusions = drawsBar(shaped) ? [] : hiddenBars(bars, filter);
+  // The frame's tools sit in the panel head, so a chart the checks emptied leaves together with them.
+  if (exclusions.length) return <FilteredPanelNotice exclusions={exclusions} />;
   return <div className="flex h-full min-h-0 flex-col">
     <AnalysisChartFrame chartId={chartId} title={title[lang]} summary="quiet" tooltipMode="item"
       highlightedValues={highlightedValues} analysisSelectionOutput={analysisSelectionOutput}
