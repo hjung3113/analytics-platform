@@ -33,7 +33,7 @@ export interface PanelRule {
   readonly marks?: { readonly key: string; readonly of?: (raw: string, slot: string) => boolean };
   /** Opening it takes focus and leaves a maximized panel. */
   readonly forward?: true;
-  /** `false`: «새 패널» offers a hold only while the panel under the declared key is open, every open panel of the family follows and no stand-in for an unreadable graph shows in `beside`; it never offers to follow. Left out, a hold is offered again beside a held panel, and following only while no open panel of the family follows. */
+  /** `false`: «새 패널» offers a hold only while the panel under the declared key is open, every open panel of the family follows and no stand-in for an unreadable graph shows in `beside`; it does not offer to follow, unless every one it counts is hidden: then a panel offered at all is offered in both modes. Left out, a hold is offered again beside a held panel, and following only while no open panel of the family follows; with the menu's own `add.items`, no mode an open panel of the family already stores. */
   readonly again?: false;
 }
 type Keep = 'all' | 'held' | 'pinned';
@@ -139,7 +139,7 @@ export type PanelEvent =
   | { readonly kind: 'bound'; readonly viewId: string | null; readonly stored?: MenuViewPanels | null }
   | { readonly kind: 'show'; readonly slot: string; readonly options?: RevealOptions }
   | { readonly kind: 'revealed' };
-export type PanelRefusal = 'unknown' | 'unchanged' | 'unreadable' | 'notReady' | 'value' | 'pair' | 'instances' | 'inputs' | 'invalid';
+export type PanelRefusal = 'unknown' | 'unchanged' | 'unreadable' | 'notReady' | 'value' | 'pair' | 'instances' | 'inputs' | 'cycle' | 'invalid';
 type Patch = Readonly<Record<string, string | readonly string[] | null>>;
 export interface PanelWrite { readonly patch: Patch; readonly replace?: true }
 export type PanelApplied = { readonly state: PanelState; readonly write?: PanelWrite } | { readonly refused: PanelRefusal };
@@ -192,6 +192,9 @@ export const roleSlot = ({ key, role }: Declared) => (typeof role === 'object' ?
 export const familyOf = (rules: PanelSlotRules, entries: Entries, panel: Declared) =>
   entries.filter(entry => declOf(rules, entry.instance) === panel && !isRecord(rules, entry));
 
+/** The rule of one input: the panel's own, or for a panel without a declaration the first that has the key. */
+export const ruleOf = (rules: PanelSlotRules, own: Declared | undefined, key: string): PanelInputRule | undefined =>
+  own ? own.inputs[key] : rules.panels.map(({ inputs }) => inputs[key]).find(rule => rule !== undefined);
 export function problemOf(rules: PanelSlotRules, entries: Entries, instance: PanelInstance): 'missing' | 'unreadable' | null {
   if (instance.source.kind === 'chart') return null;
   const panel = declOf(rules, instance);
@@ -315,13 +318,14 @@ function rehome(rules: PanelSlotRules, entries: Entries, gone: Entries): Entries
 }
 /**
  * The sources of an entry whose inputs `keys` take a held value now: each names the slot that hosts its live selection. With two charts
- * open neither is the one. Every other hold keeps its source, and a hold of an opened view has none: there the stored name decides.
+ * open neither is the one, and a fixed role is none: nobody can close it. Every other hold keeps its source, and a hold of an opened view has
+ * none: there the stored name decides.
  */
 function takenFrom(rules: PanelSlotRules, open: Entries, { from }: PanelEntry, inputs: Declared['inputs'], keys: readonly string[], live: Live): PanelEntry['from'] {
   const next = Object.entries(from ?? {}).filter(([key]) => !keys.includes(key));
   for (const key of keys) {
     const { charts, slot } = inputs[key] ? publishing(rules, open, inputs[key].from ?? rules.record.panel, live) : { charts: [], slot: null };
-    if (slot !== null && charts.length < 2) next.push([key, slot]);
+    if (slot !== null && charts.length === 1) next.push([key, slot]);
   }
   return next.length ? Object.fromEntries(next) : undefined;
 }
@@ -468,7 +472,8 @@ export function publishing(rules: PanelSlotRules, open: Entries, panel: string, 
   const { role } = rules.record;
   const charts = status?.[panel] === 'denied' || away?.includes(panel) ? []
     : open.filter(entry => storedPanel(entry.instance) === panel && !isRecord(rules, entry)).map(({ instance }) => instance);
-  const drawn = byKey(rules, panel)?.role === true ? panel : panel === rules.record.panel && role !== undefined && role.depth === depth ? role.id : undefined;
+  const always = byKey(rules, panel)?.role === true || (rules.record.always && panel === rules.record.panel);
+  const drawn = always ? panel : panel === rules.record.panel && role !== undefined && role.depth === depth ? role.id : undefined;
   const [chart] = charts;
   return { charts, fixed: chart || drawn === undefined ? undefined : roleId(rules, open, drawn, panel), slot: chart ? slotOf(rules, chart) : drawn ?? null };
 }
@@ -505,14 +510,19 @@ export function graphOf(rules: PanelSlotRules, { entries, notice }: PanelState, 
   const instances = list.map(({ instance }) => instance);
   return { version: 1, instances: record.always && !instances.some(({ id }) => id === record.id) ? [bare(record.id, record.panel), ...instances] : instances };
 }
+/** Why a graph cannot be saved. The only place that reads what the wire check says. */
+export function graphRefusal(graph: MenuViewPanels): 'instances' | 'inputs' | 'cycle' | 'invalid' | null {
+  if (graph.instances.length > PANEL_INSTANCES_MAX) return 'instances';
+  if (graph.instances.some(({ inputs }) => inputs.length > PANEL_INSTANCE_INPUTS_MAX)) return 'inputs';
+  const problem = invalidMenuViewPanels(graph);
+  return !problem ? null : problem === 'panels connections must not contain a filter cycle' ? 'cycle' : 'invalid';
+}
 /** A kept arrangement is checked at the role's depth too, where a following panel names the role itself. */
 function limitOf(rules: PanelSlotRules, state: PanelState, now: PanelNow): PanelRefusal | null {
   for (const depth of state.kept && rules.record.role ? [now.depth, rules.record.role.depth] : [now.depth]) {
     const graph = graphOf(rules, state, depth === now.depth ? now : { depth });
-    if (!graph) continue;
-    if (graph.instances.length > PANEL_INSTANCES_MAX) return 'instances';
-    if (graph.instances.some(({ inputs }) => inputs.length > PANEL_INSTANCE_INPUTS_MAX)) return 'inputs';
-    if (invalidMenuViewPanels(graph)) return 'invalid';
+    const refused = graph && graphRefusal(graph);
+    if (refused) return refused;
   }
   return null;
 }
@@ -694,7 +704,7 @@ export function apply(rules: PanelSlotRules, given: PanelState | null, now: Pane
       // A connection may name what is on screen without being listed yet: an address panel, a fixed role or the reserved record.
       for (const { from } of instance.inputs) {
         const at = from.indexOf('.'), id = from.slice(0, at), key = from.slice(at + 1);
-        const input = rules.panels.map(({ inputs }) => inputs[key]).find(rule => rule !== undefined);
+        const input = ruleOf(rules, declOf(rules, instance), key);
         const listed = next.filter(entry => entry.by === 'user' || entry.instance.id !== id);
         if (!input) continue;
         const { dimension, shape, from: panel = rules.record.panel } = input;

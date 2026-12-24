@@ -384,6 +384,35 @@ describe('Configuration «새 패널»', () => {
     await vi.waitFor(() => expect(slot(slots[0]!)!.textContent).toContain('LK1 motion'));
     expect(await offered()).toEqual(offers);
   });
+
+  const FOLLOW = 'HW Time';
+  const HELD_TREND = HELD_COPY.replace(COPY, LIVE);
+  it.each([
+    { state: 'the linked trend', panels: graph(MATRIX_BARE, FOLLOWING(LIVE)), slots: [LIVE], offers: [FOLLOW, ...HOLD] },
+    { state: 'the linked trend and a following comparison', panels: graph(MATRIX_BARE, FOLLOWING(LIVE), FOLLOWING(COPY)), slots: [LIVE, COPY], offers: [FOLLOW, ...HOLD] },
+    { state: 'the linked trend and a held comparison', panels: HELD_BESIDE, slots: [LIVE, COPY], offers: [] },
+    { state: 'a held comparison alone', panels: graph(MATRIX_TIME, HELD_COPY), slots: [COPY], offers: [] },
+    { state: 'a held linked trend', panels: graph(MATRIX_TIME, HELD_TREND), slots: [LIVE], offers: [] },
+  ])('offers $offers while $state is hidden, and Follow brings the trend back as it was', async ({ panels, slots, offers }) => {
+    await openView(panels);
+    const drawn = () => [LIVE, COPY].filter(id => slot(id) !== null);
+    await vi.waitFor(() => expect(drawn()).toEqual(slots));
+    for (const id of slots) {
+      await openPanelMenu(id);
+      await pickMenuItem('숨기기');
+      await vi.waitFor(() => expect(slot(id)).toBeNull());
+      await settleQueries();
+    }
+    const before = views.state.modified;
+    expect(await offered()).toEqual(offers);
+    if (!offers.length) return;
+    await pickMenuItem(document.querySelector<HTMLElement>(`[role="menuitem"][aria-label="${FOLLOW}"]`)!.textContent!);
+    await vi.waitFor(() => expect(slot(LIVE)?.textContent).toContain('LK1 motion'));
+    expect(drawn()).toEqual([LIVE]);
+    expect(views.state.modified).toBe(before);
+    const saved = await act(() => views.saveAs({ name: 'after', kind: 'menu-view' }));
+    expect(saved).toMatchObject({ ok: true, value: { view: { panels: JSON.parse(panels) } } });
+  });
 });
 
 describe('Configuration default linked trend', () => {

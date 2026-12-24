@@ -228,13 +228,13 @@
   - 제안: PR #3367 Decisions (#3356)
 - **S7** 작업 영역은 화면 맞춤(`fit`)으로 시작한다. 저장한 배치가 없는 4단계에서 원본 표가 열려 있으면 쌓기(`stack`)로 시작한다.
   - 이유: 계층·이전·현재 차트가 한 화면 높이 안에서 함께 보이는 배치다.
-  - 제안: 역채움, `menus/mars/hw-time/src/pages/analysis/AnalysisWorkspace.tsx` `workspace()` 선언의 `mode`; 플랫폼 기본은 쌓기([ADR-0130](../../../../docs/adr/0130-workspace-stack-default-and-declared-stack-layout.md))
+  - 제안: 역채움, `menus/mars/hw-time/src/pages/analysis/AnalysisWorkspace.tsx` `declaredWorkspace()` 선언의 `mode`; 플랫폼 기본은 쌓기([ADR-0130](../../../../docs/adr/0130-workspace-stack-default-and-declared-stack-layout.md))
 
 ### 깊이 1 — 대상만 고름
 
 - **S8** 현재 차트는 설비별 Module 타입 평균이고 계층이 왼쪽 20%를 쓴다. 이전 단계 차트는 없다.
   - 이유: 어느 타입으로 들어갈지 고른다(Q2).
-  - 제안: 역채움, `menus/mars/hw-time/src/pages/analysis/AnalysisWorkspace.tsx` 단계 형태의 `workspace()` 선언(`form: 'classic'`)
+  - 제안: 역채움, `menus/mars/hw-time/src/pages/analysis/AnalysisWorkspace.tsx` 단계 형태의 `declaredWorkspace()` 선언(`form: 'classic'`)
 
 ### 깊이 2 — Module 타입
 
@@ -264,7 +264,7 @@ Motion 막대 하나를 고르면 «다음 분석»의 «다른 설비와 비교
 
 ### 겹침 표면과 돌아가는 길
 
-- **S12** 원본 표 행 상세 서랍에서 열 행은 `focus`가 정한다. 패널 설명(레시피)과 패널 설정은 화면 상태다. 막대 옵션은 숨김 page 키다.
+- **S12** 원본 표 행 상세 서랍에서 열 행은 `focus`가 정한다. 패널 설명(레시피)과 패널 설정은 화면 상태다. 저장 뷰를 열면 둘 다 닫히며, 조건과 패널이 지금과 같은 뷰나 이미 열린 뷰를 열 때도 같다. 막대 옵션은 숨김 page 키다.
   - 공유 주소는 일별 드릴과 추가 패널의 설비 × 날짜 히트맵, 설비 × Module 히트맵, 실행 산점도, 판정 도넛, 파레토의 선택 강조와 요약을 복원한다. 주소가 가리킨 기본 패널이 열려 있지 않으면 해당 패널을 연다. 현재 데이터에서 선택 대상을 찾을 수 없으면 선택 없이 연다.
   - 관측이 없는 설비 × Module 조합은 공유 선택 대상에서 빠진다. 한도를 넘는 주소는 선택 없이 열고 한도를 안내한다. 고정된 패널을 삭제하면 고정과 강조를 한 번에 지워 뒤로가기로 둘 다 복원한다.
   - 현재·이전 단계 막대와 추가 Module별 Motion 막대, 실행 추세 겹쳐 보기와 일별 판정 수, 행 상세의 구성 막대와 일별 추세도 지점과 구간 강조를 복원한다. 지점은 시리즈와 X값을 함께 비교한다. 같은 지점을 다시 고르거나 이미 비어 있는 강조를 지울 때는 주소를 갱신하지 않는다. 겹쳐 보기에서 유효한 강조를 열 때는 해당 차트를 표시한다. 추세 패널을 삭제하면 그 패널에서 열었던 모든 대상의 겹쳐 보기와 일별 판정 수 강조, 발행한 구간과 고정을 함께 지운다.

@@ -325,6 +325,26 @@ describe('HW Time table page', () => {
     expect(legend.querySelectorAll('[data-legend-swatch]')).toHaveLength(4);
   });
 
+  it('recolours the open drawer legend when the theme changes', async () => {
+    const style = document.createElement('style');
+    style.textContent = ':root { --chart-blue: 1 2 3; } [data-theme="swatch-test"] { --chart-blue: 4 5 6; }';
+    document.head.append(style);
+    try {
+      await renderPage();
+      fireEvent.click(await screen.findByRole('button', { name: 'PHOTO0103 보기' }));
+      const legend = await screen.findByRole('list', { name: '구성 범례' });
+      // The trend's answer repaints the drawer too: let it arrive before the theme changes.
+      expect((await screen.findByTestId('hw-time-table-drawer-trend-series')).textContent).toContain('2026-09-25=4');
+      const colors = () => [...legend.querySelectorAll<HTMLElement>('[data-legend-swatch]')].map(swatch => swatch.style.backgroundColor);
+      expect(colors()).toEqual(Array(4).fill('rgb(1, 2, 3)'));
+      await act(async () => { document.documentElement.setAttribute('data-theme', 'swatch-test'); });
+      expect(colors()).toEqual(Array(4).fill('rgb(4, 5, 6)'));
+    } finally {
+      document.documentElement.removeAttribute('data-theme');
+      style.remove();
+    }
+  });
+
   it.each([
     ['', '설비 전체 일 합계'],
     ['&moduleType=PM&drillMotion=Pump&drillModule=PM1', '하위 항목 전체 일 합계 · Module·Motion과 무관'],

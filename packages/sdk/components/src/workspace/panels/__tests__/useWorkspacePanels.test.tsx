@@ -399,10 +399,10 @@ describe('saved views', () => {
     expect(panels.notice?.ko).toBe(UNREADABLE);
   });
 
-  it('a refused settings edit counts where the address alone opened the panels, with and without a view, until it is gone (#4638)', async () => {
+  it.each(['saveBlocked', 'blockSave'] as const)('a refused edit given as `%s` counts where the address alone opened the panels, with and without a view, until it is gone (#4638)', async way => {
     const render = await mount('', {}, createFakeSavedViewStore([viewOf(null, { page: [['local', 'a']] })]));
     expect(panels.graph).toBeNull();
-    const block = (reason?: { ko: string; en: string }) => render({ saveBlocked: reason });
+    const block = (reason?: { ko: string; en: string }) => way === 'saveBlocked' ? render({ saveBlocked: reason }) : act(async () => panels.blockSave(reason));
     await block({ ko: '고르세요', en: 'Choose' });
     expect(views.unsavedPanels).toBe('costly');
     await open('view');
@@ -412,6 +412,17 @@ describe('saved views', () => {
     expect([views.unsavedPanels, views.state.modified, views.saveBlocked.length]).toEqual(['costly', true, 1]);
     await block();
     expect([views.unsavedPanels, views.state.modified]).toEqual([null, false]);
+  });
+
+  it('the menu\'s refused edit and the drawer\'s are one: the menu\'s reason shows first, and the work counts until both are gone (#4638)', async () => {
+    const own = { ko: '메뉴', en: 'Menu' }, draft = { ko: '서랍', en: 'Drawer' };
+    const render = await mount('', { saveBlocked: own });
+    await act(async () => panels.blockSave(draft));
+    expect([views.saveBlocked, views.unsavedPanels]).toEqual([[own], 'costly']);
+    await render({ saveBlocked: undefined });
+    expect([views.saveBlocked, views.unsavedPanels]).toEqual([[draft], 'costly']);
+    await act(async () => panels.blockSave(undefined));
+    expect([views.saveBlocked, views.unsavedPanels]).toEqual([[], null]);
   });
 
   it('a held copy is unsaved until the view is saved over, saved as another or opened again (#4638)', async () => {

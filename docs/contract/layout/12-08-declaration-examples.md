@@ -44,4 +44,19 @@ function DemoNamed() {
 }
 ```
 
+훅을 작업 영역 위에서 부르는 메뉴는 그 결과를 `panels`에 준다. 선택 제공자와 알림은 메뉴가 한 번 그린다. `PANELS`, `ORDERS`, `DaysTable`은 메뉴의 것이다.
+
+```tsx
+function OrdersWorkspace({ depth, sort }: { depth: number; sort: string }) {
+  const panels = useWorkspacePanels(PANELS, { depth });
+  const { tx } = useI18n();
+  return <AnalysisSelectionInstances instances={panels.selection.instances} publishers={panels.selection.publishers}>
+    {panels.notice && <p role="status">{tx(panels.notice)}</p>}
+    <DeclaredWorkspace {...ORDERS} panels={panels} settings={{ subject: JSON.stringify([depth, sort]) }} explain
+      bodies={{ days: panel => ({ title: panel.mode === 'hold' ? text('붙잡은 날짜', 'Held days') : text('날짜', 'Days'), render: () => <DaysTable /> }) }}
+      reason={panel => panel.problem === 'missing' ? <p role="status">{panel.panel}</p> : undefined} />
+  </AnalysisSelectionInstances>;
+}
+```
+
 테스트는 `PanelWorkspace`를 `@ap/kernel`의 `I18nProvider` 안에 렌더링한다. `I18nProvider`의 기본 언어는 한국어라 탭은 한국어 제목으로 찾고, jsdom에는 `ResizeObserver`가 없어 시험에서 대역을 넣는다. 도크 엔진은 늦게 불러오므로 첫 탭은 `findByRole('tab', …)`로 기다린다.
