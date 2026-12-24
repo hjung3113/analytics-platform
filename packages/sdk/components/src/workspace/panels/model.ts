@@ -453,13 +453,15 @@ export function settle(rules: PanelSlotRules, state: PanelState | null, now: Pan
   const { query, depth } = now, { settled } = before;
   const queried = settled !== null && settled.query !== query, drilled = settled !== null && settled.depth !== depth;
   let next = (settled ? !queried && !drilled : now.arriving) ? before : { ...before, settled: { query, depth } };
+  // A new save handed its layout over under the conditions it was made with, whichever panels stay.
+  if (queried && next.handover) next = { ...next, handover: undefined };
   const keep = before.kept || !(queried || drilled) ? 'all' : rules.declaration.keep[queried ? 'query' : 'depth'] ?? 'all';
   if (keep !== 'all') next = { ...next, entries: keepEntries(rules, next.entries, keep, now), lifetime: {}, reveal: { ...next.reveal, queue: [] } };
   const entries = byAddress(rules, next.entries, now);
   if (entries !== next.entries) next = { ...next, entries };
   if (keep !== 'all' && queried && rules.declaration.layoutPerView && next.viewId !== null) {
     // Other conditions leave the layout of the opened view, so what they close keeps its place there.
-    next = { ...next, viewId: null, handover: undefined, dropped: { ...next.dropped, ids: [] } };
+    next = { ...next, viewId: null, dropped: { ...next.dropped, ids: [] } };
   } else if (keep !== 'all' || next.dropped.ids.length) {
     // A place waits to be taken out until a workspace is mounted, and a panel that is open again has a new one.
     const open = slotsOf(rules, entries), { ids, seq } = next.dropped;

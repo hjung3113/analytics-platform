@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MenuView, PanelInstance } from '@ap/contracts';
 import { usePlatform } from '@ap/kernel';
 import { createFakeSavedViewStore, memoryStorage, testSavedView, useSavedViews, type SavedViews } from '@ap/kernel/testing';
-import { answer, renderOverview, settle } from '../test-support';
+import { answer, openPanelPicker, renderOverview, settle } from '../test-support';
 
 /** «새 뷰로 저장» keeps the arrangement on screen and leaves the one of the view before it (#4680). */
 const donut: PanelInstance = { id: 'donut', source: { kind: 'declared', panel: 'donut' }, inputs: [], outputs: [] };
@@ -20,8 +20,9 @@ const INDEX = 'platform:workspace:preference:v2:["u1","hw-time","hw-time-v2"]:sc
 
 let views: SavedViews;
 let setPage: ReturnType<typeof usePlatform>['setPage'];
+let setGlobal: ReturnType<typeof usePlatform>['setGlobal'];
 let storage: Storage;
-function Probe() { views = useSavedViews(); setPage = usePlatform().setPage; return null; }
+function Probe() { views = useSavedViews(); ({ setPage, setGlobal } = usePlatform()); return null; }
 
 beforeEach(() => {
   storage = memoryStorage();
@@ -278,5 +279,25 @@ describe('the arrangement is handed over once, when the new view first opens', (
     await mountWorkspace();
     expect(arrangement()).toEqual(mine);
     expect(record(id)).toBe(record('A'));
+  });
+
+  it('another period drops an arrangement that still waits, also when an edited connection keeps the panels', async () => {
+    await renderOverview('', answer, { savedViews: createFakeSavedViewStore([saved('A', [['moduleType', 'PM']])]), children: <Probe />, realWorkspace: true, showDetail: true });
+    await waitFor(() => expect(views.status).toBe('ready'));
+    await open('A');
+    fireEvent.click(within(await openPanelPicker()).getByRole('option', { name: '원본 표' }));
+    await settle();
+    await command('원본 표', '패널 설정');
+    fireEvent.click(within(await screen.findByRole('dialog', { name: '원본 표' })).getByRole('radio', { name: '무시' }));
+    await command('원본 표', '숨기기');
+    await unmountWorkspace();
+    const id = await saveNew('mine');
+    expect(record(id)).toBeUndefined();
+    await act(async () => setGlobal({ from: '2026-09-20T09:00:00', to: '2026-09-27T09:00:00' }));
+    await settle();
+    await mountWorkspace();
+    expect(new URLSearchParams(window.location.search).get('from')).toContain('2026-09-20');
+    expect(await screen.findByRole('tab', { name: '원본 표' })).toBeTruthy();
+    expect(record(id)).toBeUndefined();
   });
 });
