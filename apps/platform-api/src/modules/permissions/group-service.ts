@@ -10,11 +10,11 @@ import {
   permissionGroupItemSchema,
 } from '@ap/feature-shared/core';
 import { and, asc, eq, isNull, or, sql } from 'drizzle-orm';
-import type { DatabaseError } from 'pg';
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
 import { permissionGroups, permissionGroupCapabilities, permissionGroupShares, permissionGrants } from '../../db/schema/permission.js';
 import { HttpError } from '../../lib/errors.js';
+import { isUniqueViolation } from '../../lib/pg-unique-violation.js';
 import { findWorkspaceActor, findWorkspaceActorDisplay } from '../auth/index.js';
 import type { AuditService } from '../core/audit/audit-service.js';
 import { hashRequestBody } from '../core/idempotency/canonicalize.js';
@@ -207,7 +207,7 @@ export function createGroupService(deps: { db: Db; checkService: CheckService; a
           hashRequestBody({ action: `permission_group_${action}`, id, ...body }), run) : run();
       });
     } catch (error) {
-      if ((error as DatabaseError).code === '23505') throw new HttpError('conflict.permission_group_name_taken', 'permission group name already exists');
+      if (isUniqueViolation(error)) throw new HttpError('conflict.permission_group_name_taken', 'permission group name already exists');
       throw error;
     }
   }

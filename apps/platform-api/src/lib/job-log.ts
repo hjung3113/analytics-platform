@@ -14,6 +14,8 @@
 import type { Job } from 'pg-boss';
 import type pino from 'pino';
 
+import { driverError } from './pg-unique-violation.js';
+
 /** The `(msg, meta)` logger shape used by job deps (same shape as before). */
 export interface JobLog {
   info(msg: string, meta?: Record<string, unknown>): void;
@@ -46,8 +48,9 @@ export function toJobLog(logger: pino.Logger): JobLog {
  * Use this everywhere a job path logs a caught error; do not pass raw `err`.
  */
 export function errorFields(err: unknown): { err_name: string; err_code?: string | number } {
-  const name = err instanceof Error ? err.name : typeof err;
-  const rawCode = (err as { code?: unknown } | null | undefined)?.code;
+  const thrown = driverError(err);
+  const name = thrown instanceof Error ? thrown.name : typeof thrown;
+  const rawCode = (thrown as { code?: unknown } | null | undefined)?.code;
   return typeof rawCode === 'string' || typeof rawCode === 'number'
     ? { err_name: name, err_code: rawCode }
     : { err_name: name };
@@ -136,7 +139,9 @@ export function withJobLogging<T>(
           ...projected,
         });
       }
-      throw err;
+      // pg-boss stores what it catches (message and own fields) as the job's output: hand it the driver's error, without
+      // Drizzle's copy of the statement and its parameters.
+      throw driverError(err);
     }
     const durationMs = Date.now() - startedAt;
     for (const job of jobs) {

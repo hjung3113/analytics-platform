@@ -9,7 +9,9 @@
 // fallback in `createCoreFastifyApp` (src/composition/core-transport.ts), which keeps byte-for-byte
 // behavior for callers that don't pass a logger (route tests).
 
-import { type DestinationStream, type Logger, pino } from 'pino';
+import { DrizzleQueryError } from 'drizzle-orm/errors';
+import pg from 'pg';
+import { type DestinationStream, type Logger, pino, stdSerializers } from 'pino';
 
 import type { AppConfig } from '../config.js';
 import { redactSensitiveQuery } from './redact-url.js';
@@ -48,6 +50,31 @@ export function reqLogSerializer(req: {
   };
 }
 
+/** The stack without its first line(s): those repeat the message. */
+function framesOf(error: Error): string {
+  const at = error.stack?.indexOf(error.message) ?? -1;
+  return at < 0 ? '' : (error.stack ?? '').slice(at + error.message.length).trim();
+}
+
+/**
+ * Pino `err` serializer. A failed query is logged by its SQLSTATE and the names the server gives (constraint, table,
+ * column) plus the call site. Its texts stay out: Drizzle's message and own fields hold the statement with its
+ * parameters, and PostgreSQL's message and detail quote the values (`Key (name)=(…) already exists`). Every other error
+ * keeps pino's default shape. Wired into both logger constructions, like `reqLogSerializer`.
+ */
+export function errLogSerializer(err: Error): { type: string; message: string; stack: string; [key: string]: unknown } {
+  let current: unknown = err;
+  let wrapper: Error | undefined;
+  for (let depth = 0; depth < 8 && current instanceof Error; depth += 1) {
+    if (current instanceof pg.DatabaseError || current instanceof DrizzleQueryError) wrapper ??= current;
+    if (wrapper && !(current instanceof DrizzleQueryError)) break;
+    current = current.cause;
+  }
+  if (!wrapper) return stdSerializers.err(err);
+  const { code, constraint, schema, table, column } = (current ?? {}) as Record<string, unknown>;
+  return { type: err.constructor.name, message: 'database query failed', code, constraint, schema, table, column, stack: framesOf(wrapper) };
+}
+
 export function createRootLogger(
   config: Pick<AppConfig, 'NODE_ENV'>,
   // Test seam (lib/__tests__/redact-url.test.ts): redirects the default
@@ -67,7 +94,7 @@ export function createRootLogger(
       },
       // Issue #390: `req.url` carries the one-time authorization code on
       // /auth/callback — redact sensitive query values (see redact-url.ts).
-      serializers: { req: reqLogSerializer },
+      serializers: { req: reqLogSerializer, err: errLogSerializer },
     },
     destination,
   );

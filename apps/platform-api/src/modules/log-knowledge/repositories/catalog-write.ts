@@ -15,6 +15,7 @@ import {
   vendors,
 } from '../../../db/schema/knowledge.js';
 import type { Tx } from '../../../db/tx.js';
+import { isUniqueViolation } from '../../../lib/pg-unique-violation.js';
 import { type Viewer, canSeeModel, canSeeSoftware, lockOwnerAccess } from './access-visibility.js';
 import { toCodeKey } from '../domain/code-key.js';
 import { enqueueCatalogChange } from './search-outbox.js';
@@ -39,11 +40,6 @@ export class DuplicateCatalogKeyError extends Error {}
 // Vendors and processes share one column shape; the cast only unifies the two table types.
 const simpleTable = (kind: 'vendor' | 'process'): typeof vendors =>
   (kind === 'vendor' ? vendors : processCategories) as unknown as typeof vendors;
-
-const isUniqueViolation = (error: unknown): boolean => {
-  const code = (e: unknown) => (e as { code?: string } | null)?.code;
-  return code(error) === '23505' || code((error as { cause?: unknown } | null)?.cause) === '23505';
-};
 
 function fromSimple(row: typeof vendors.$inferSelect): CatalogRow {
   return {
