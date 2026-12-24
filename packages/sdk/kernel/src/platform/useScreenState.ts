@@ -353,9 +353,10 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
   const recentOwner = derive<RecentOwner | null>('recentOwner', [session, place], () => (place === null ? null : { session, place }));
   /** What a deliberate move adds to «최근 본 화면» once it is written: the screen it left, if the address that was accepted shows another step or view under the same conditions. A replace corrects the shown screen. */
   const leaving = derive('leaving', [recentStore, recentOwner, routeMenu, routeContractError, readWriteBase], () => (options: { replace?: boolean } | undefined, onWritten: (() => void) | undefined) => {
+    if (!recentStore || !recentOwner || options?.replace || routeContractError) return onWritten;
     const screenNow = () => { const now = readWriteBase(); return now && recentScreenOf(routeMenu, now.global, now.page); };
-    const left = options?.replace || routeContractError ? null : screenNow();
-    if (!recentStore || !recentOwner || !left) return onWritten;
+    const left = screenNow();
+    if (!left) return onWritten;
     return () => {
       const now = screenNow();
       if (now && now.step !== left.step && now.conditions === left.conditions) recentStore.leave(recentOwner, left);

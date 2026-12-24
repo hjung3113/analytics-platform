@@ -428,6 +428,33 @@ describe('the record', () => {
     expect(seen(side())).toEqual([]);
   });
 
+  it.each([['the full-screen board', '/board'], ['a share address', '/share/0123456789abcdef'], ['an address of no menu', '/mars/nowhere']])('is there again in the side screen after %s', async (_, address) => {
+    open();
+    act(() => { tabs.setSide({ menuId: 'a', params: {}, query: at('a').slice('/mars/a'.length) }); });
+    drill('type', 'SIDE', side);
+    act(() => { main().platform.navigate(address); });
+    expect([window.location.pathname, tabs.side]).toEqual([address, null]);
+    await travel(-1);
+    expect([side().platform.pageParam('type'), seen(side())]).toEqual(['SIDE', ['all']]);
+  });
+
+  it('is empty in the side screen once Back went to before it was opened, or a menu was shown without it after the board', async () => {
+    open();
+    const beside: PaneScreen = { menuId: 'a', params: {}, query: at('a').slice('/mars/a'.length) };
+    act(() => { tabs.setSide(beside); });
+    drill('type', 'SIDE', side);
+    await travel(-2);
+    await travel(2);
+    expect([side().platform.pageParam('type'), seen(side())]).toEqual(['SIDE', []]);
+    drill('type', 'NEXT', side);
+    expect(seen(side())).toEqual(['SIDE']);
+    act(() => { main().platform.navigate('/board'); });
+    act(() => { main().platform.navigate(at('a')); });
+    expect(tabs.side).toBeNull();
+    await travel(-2);
+    expect([side().platform.pageParam('type'), seen(side())]).toEqual(['NEXT', []]);
+  });
+
   it('is empty in the side screen once another menu was shown there', () => {
     open();
     const beside: PaneScreen = { menuId: 'a', params: {}, query: at('a').slice('/mars/a'.length) };

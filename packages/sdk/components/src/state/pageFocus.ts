@@ -35,12 +35,13 @@ export function detailFocusFallback(
     ?? (available(main) ? main : null);
 }
 
-// A disappearing action returns focus to its pane root (a board pane, ADR-0049), else main, or page content outside a shell (06 §26), or the side screen where neither is.
+// A disappearing action returns focus to its pane root (a board pane, ADR-0049), else main, or outside main (06 §26) the content of its page, or the side screen where it has no page.
 export function pageFallbackTarget(source: HTMLElement | null): HTMLElement | null {
   return source?.closest<HTMLElement>(`${PANE_ROOT_SELECTOR}[tabindex]`)
     ?? source?.closest<HTMLElement>('main[tabindex]')
     ?? source?.closest<HTMLElement>('[data-platform-page-content]')
     ?? source?.querySelector<HTMLElement>('[data-platform-page-content]')
+    ?? source?.closest<HTMLElement>('[data-platform-page]')?.querySelector<HTMLElement>('[data-platform-page-content]')
     ?? source?.closest<HTMLElement>('[data-side-screen][tabindex]')
     ?? null;
 }
@@ -52,8 +53,7 @@ export function focusPageFallback(source: HTMLElement | null) {
 /** Capture the focus return path before a transient action can remove its trigger. */
 export function capturePageFocusReturn(opener: HTMLElement, source: HTMLElement = opener) {
   const doc = opener.ownerDocument;
-  const fallback = pageFallbackTarget(source) ?? pageFallbackTarget(source.closest<HTMLElement>('[data-platform-page]'))
-    ?? doc.getElementById('platform-main');
+  const fallback = pageFallbackTarget(source) ?? doc.getElementById('platform-main');
   const focus = (target: HTMLElement | null) => {
     if (!target?.isConnected || target.closest('[hidden], [inert]')) return false;
     target.focus({ preventScroll: true });

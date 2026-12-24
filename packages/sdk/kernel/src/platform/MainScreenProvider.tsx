@@ -80,8 +80,10 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   const [recents] = useState(createRecentPlaces);
   // Tabs that are not shown hold what a person saw too, so all of it goes with the session.
   useLayoutEffect(() => () => { recents.forget(); }, [recents, app.pub.session]);
-  // A side screen that closes takes its record along, also when Back closes it.
-  useLayoutEffect(() => mainAddress.subscribe(() => { if (!mainAddress.side(tabOwner)) recents.forget(sidePlace(screenKey())); }), [mainAddress, recents, screenKey, tabOwner]);
+  // A side screen that closes takes its record along, also when Back closes it. An address without a menu only has no room for it.
+  useLayoutEffect(() => mainAddress.subscribe(() => {
+    if (menuFor(mainAddress.get().arrival.url) && !mainAddress.side(tabOwner)) recents.forget(sidePlace(screenKey()));
+  }), [mainAddress, menuFor, recents, screenKey, tabOwner]);
   /** The shown screen's own, as of the call: opening a tab leaves it as its links do. */
   const departBy = useRef<MainScreenState['state']['departBy']>(next => ({ next }));
   const tabs = useMemo<MainTabs | null>(() => {
