@@ -101,6 +101,8 @@ MINIO_VOL="${PROJECT}_minio"
 [ "$PG_VOL" != "$MINIO_VOL" ] || bk_die 'target volume names are identical'
 src_pg="${RELEASE_POSTGRES_VOLUME:-$(bk_env_value "$ENV_FILE" RELEASE_POSTGRES_VOLUME)}"
 src_minio="${RELEASE_MINIO_VOLUME:-$(bk_env_value "$ENV_FILE" RELEASE_MINIO_VOLUME)}"
+# The way back after --replace-live; an empty value selects the compose file's default volume.
+LIVE_VOLUMES="RELEASE_POSTGRES_VOLUME=$(printf '%q' "$src_pg") RELEASE_MINIO_VOLUME=$(printf '%q' "$src_minio")"
 for src in "$src_pg" "$src_minio" feedbackops-release-1060_release-postgres-data feedbackops-release-1060_release-minio-data; do
   [ -n "$src" ] || continue
   [ "$src" != "$PG_VOL" ] && [ "$src" != "$MINIO_VOL" ] || bk_die "target volume '$src' is a source/live volume; choose another --project"
@@ -167,7 +169,10 @@ fail_hint() {
     bk_log "Target project '$PROJECT' keeps its half-built volumes for inspection: $PG_VOL, $MINIO_VOL."
     bk_log "Failed-restore branch: read the error above, fix the cause, then restore into a NEW --project name; remove the failed target only after inspecting it:"
     bk_log "  docker compose -p $PROJECT --env-file <env> -f <compose> down; docker volume rm $PG_VOL $MINIO_VOL"
-    [ "$LIVE_STOPPED" -eq 0 ] || bk_log "The live project '$PROJECT' was stopped for --replace-live; its volumes are unchanged. Start it again with the original env (unset RELEASE_*_VOLUME overrides): docker compose -p $PROJECT ... up -d"
+    if [ "$LIVE_STOPPED" -eq 1 ]; then
+      bk_log "The live project '$PROJECT' was stopped for --replace-live; its volumes are unchanged. Start it again on them with:"
+      bk_log "  $LIVE_VOLUMES $(bk_dc_hint) up -d --force-recreate"
+    fi
   fi
   [ -z "${TMP:-}" ] || rm -rf -- "${TMP:?}"
   bk_lock_release
@@ -235,8 +240,10 @@ export BACKEND_PORT BACKEND_BIND=127.0.0.1
 bk_log "target project $PROJECT, volumes $PG_VOL and $MINIO_VOL, verification backend on 127.0.0.1:$BACKEND_PORT"
 
 # 4. Empty cluster.
+# --force-recreate on every target start: before 2.32.0 compose does not see a changed volume `name:` as a change, so with
+# --replace-live it would start the existing live container, still on the LIVE volume (#4712).
 TARGET_STARTED=1
-bk_dc up -d --no-deps --wait postgres >/dev/null
+bk_dc up -d --force-recreate --no-deps --wait postgres >/dev/null
 leftover="$(bk_psql -d postgres -c "select count(*) from pg_roles where rolname !~ '^pg_' and rolname <> 'postgres'")"
 nodb="$(bk_psql -d postgres -c "select count(*) from pg_database where datname not in ('postgres','template0','template1')")"
 { [ "$leftover" = 0 ] && [ "$nodb" = 0 ]; } || bk_die 'the target cluster is not empty (roles or databases already exist)'
@@ -303,7 +310,7 @@ BACKUP_CREATED_AT="$(bk_m_scalar "$M" createdAt)"
 
 # 9. Objects: bucket first, mirror back, compare keys/bytes/sha256 through a second export.
 bk_log "restoring bucket $BUCKET"
-bk_dc up -d --no-deps --wait minio >/dev/null
+bk_dc up -d --force-recreate --no-deps --wait minio >/dev/null
 bk_mc_env
 bk_mc '' mb --ignore-existing "bk/$BUCKET" >&2 || bk_die "could not create bucket $BUCKET"
 bk_mc "$BACKUP_DIR/objects" mirror /data "bk/$BUCKET" >&2 || bk_die 'mirror into the target bucket failed'
@@ -319,7 +326,7 @@ bk_log "ok: $want_stats objects (count bytes) and sha256 inventory equal the bac
 # 10. Provision the storage account on the fresh MinIO volume before readiness. No DB bootstrap or migrate.
 bk_dc run --rm --no-deps minio-bootstrap >/dev/null || bk_die 'storage account provisioning failed; no backend was started'
 bk_log 'starting backend (platform_app) and waiting for /health/ready'
-bk_dc up -d --no-deps backend >/dev/null
+bk_dc up -d --force-recreate --no-deps backend >/dev/null
 ready=0
 i=0
 while [ "$i" -lt 60 ]; do
@@ -337,6 +344,10 @@ bk_log "Switch traffic: stop the old stack's edge/backend, then start this one w
 bk_log "  RELEASE_POSTGRES_VOLUME=$PG_VOL RELEASE_MINIO_VOLUME=$MINIO_VOL (put both lines in $ENV_FILE),"
 bk_log "  and run (keep $PINS_FILE: it pins the verified images; use it on every start of this project; upgrade.sh keeps it current):"
 bk_log "  $(bk_dc_hint "$PINS_FILE") up -d"
+if [ "$IS_LIVE" -eq 1 ]; then
+  bk_log "Way back to the old volumes (without the pin file of this restore):"
+  bk_log "  $LIVE_VOLUMES $(bk_dc_hint) up -d --force-recreate"
+fi
 trap - EXIT
 rm -rf -- "${TMP:?}"
 bk_lock_release

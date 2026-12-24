@@ -1691,7 +1691,13 @@ describe('b10b F2 signal inside the backend stop (stub docker)', () => {
 describe('b10b restore: web image, verification isolation, --replace-live lock (stub docker)', () => {
   function restoreRun(
     extraEnv = {},
-    { backupOpts = {}, args = [], project = 'restored', composeDir: givenComposeDir } = {},
+    {
+      backupOpts = {},
+      args = [],
+      project = 'restored',
+      composeDir: givenComposeDir,
+      envLines = '',
+    } = {},
   ) {
     const bin = tmp();
     const log = join(tmp(), 'calls.log');
@@ -1699,7 +1705,7 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
     const envFile = join(tmp(), 'env');
     writeFileSync(
       envFile,
-      'MINIO_IMAGE=site/minio:test\nPOSTGRES_PASSWORD=x\nNOTIFICATION_EMAIL_CHANNEL=smtp\nSMTP_HOST=relay.example\n',
+      `MINIO_IMAGE=site/minio:test\nPOSTGRES_PASSWORD=x\nNOTIFICATION_EMAIL_CHANNEL=smtp\nSMTP_HOST=relay.example\n${envLines}`,
     );
     const dir = makeBackup(tmp(), undefined, backupOpts);
     const composeDir = givenComposeDir ?? tmp();
@@ -1884,6 +1890,67 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
     );
     assert.notEqual(r.code, 0);
     assert.deepEqual(readdirSync(maint), []);
+  });
+
+  // #4712: with the live project name the existing containers are on the live volumes (and after the restore on the target ones).
+  const live = { args: ['--replace-live'], project: 'platform-api' };
+  const confirm = { RESTORE_CONFIRM: 'platform-api' };
+  for (const [name, env, opts] of [
+    ['--replace-live', confirm, live],
+    ['a new project', {}, {}],
+  ]) {
+    test(`#4712 every target start recreates only its own container: ${name}`, () => {
+      const r = restoreRun(env, opts);
+      assert.equal(r.code, 0, r.err);
+      const ups = r.calls.filter((c) => / up /.test(c));
+      assert.deepEqual(
+        ups.map((c) => c.split(' ').at(-1)),
+        ['postgres', 'minio', 'backend'],
+      );
+      for (const up of ups) {
+        assert.match(up, / --force-recreate /);
+        assert.match(up, / --no-deps /);
+      }
+    });
+  }
+
+  const OLD_ENV = 'RELEASE_POSTGRES_VOLUME=old-pg\nRELEASE_MINIO_VOLUME="old-minio"\n';
+  const OLD_SHELL = { RELEASE_POSTGRES_VOLUME: 'old-pg', RELEASE_MINIO_VOLUME: 'old-minio' };
+  const OLD_PREFIX = 'RELEASE_POSTGRES_VOLUME=old-pg RELEASE_MINIO_VOLUME=old-minio';
+  const COMMAND = String.raw`docker compose -p platform-api --env-file \S+/env -f \S+/docker-compose\.production\.yml`;
+  for (const [name, env, envLines, prefix] of [
+    ['in the shell', OLD_SHELL, '', OLD_PREFIX],
+    ['in the env file', {}, OLD_ENV, OLD_PREFIX],
+    ['nowhere', {}, '', "RELEASE_POSTGRES_VOLUME='' RELEASE_MINIO_VOLUME=''"],
+  ]) {
+    const wayBack = new RegExp(
+      `^\\[restore\\]   ${prefix} ${COMMAND} up -d --force-recreate$`,
+      'gm',
+    );
+    test(`#4712 --replace-live prints the way back to the live volumes, set ${name}`, () => {
+      const failed = restoreRun(
+        { ...confirm, ...env, STUB_PGRESTORE_RC: '1' },
+        { ...live, envLines },
+      );
+      assert.notEqual(failed.code, 0);
+      assert.equal(failed.err.match(wayBack)?.length, 1, failed.err);
+
+      const ok = restoreRun({ ...confirm, ...env }, { ...live, envLines });
+      assert.equal(ok.code, 0, ok.err);
+      assert.equal(ok.err.match(wayBack)?.length, 1, ok.err);
+      const switchOver = ok.err.search(
+        new RegExp(
+          `^\\[restore\\]   ${COMMAND} -f \\S+/docker-compose\\.restore-platform-api\\.yml up -d$`,
+          'm',
+        ),
+      );
+      assert.notEqual(switchOver, -1, ok.err);
+      assert.ok(ok.err.search(wayBack) > switchOver, 'after the switch-over command');
+    });
+  }
+  test('#4712 without --replace-live no way back is printed', () => {
+    for (const env of [{}, { STUB_PGRESTORE_RC: '1' }])
+      assert.doesNotMatch(restoreRun({ ...OLD_SHELL, ...env }).err, /--force-recreate|old-pg/);
   });
 });
 

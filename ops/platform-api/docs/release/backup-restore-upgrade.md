@@ -130,12 +130,17 @@ The script prints the manifest's backup time (`createdAt`) and the count of acti
 `docker compose --env-file .env.production -f docker-compose.production.yml -f docker-compose.restore-platform-restore.yml -p platform-restore up -d`
 (the script prints the exact command). **Later-start rule: if `docker-compose.restore-<project>.yml` exists, every compose command for that project uses both `-f` files; `upgrade.sh` keeps the pin file current.** The pin file is installation state: git-ignored, and backed up together with `.env.production`. To keep the
 project name `platform-api` instead, run the restore with `--project platform-api --replace-live` and
-`RESTORE_CONFIRM=platform-api`: the live containers are stopped first, the live volumes stay untouched, and the old
-values of the two `RELEASE_*` variables are the rollback.
+`RESTORE_CONFIRM=platform-api`: the live containers are stopped first, the live volumes stay untouched, and
+the script prints the command that goes back to them (see «Way back» below).
+
+**Way back after `--replace-live`.** After a failed or a successful run, use the command the script prints: it sets the old
+`RELEASE_*` values, leaves out the pin file of this restore and recreates the containers (`--force-recreate`). The `RELEASE_*`
+values alone are not enough on compose older than 2.32, because the existing containers stay on the restored volumes. If
+you already put the two printed lines into `.env.production`, put the old values back there too.
 
 **Failed restore.** The script stops at the first failing step, prints the reason, stops the target's containers (nothing
 keeps running on unverified data) and keeps the half-built target volumes for inspection. The source backup and the live volumes are unchanged, so the live stack keeps running (or, after
-`--replace-live`, start it again with the original env). Fix the cause (damaged file → use the previous backup; password or
+`--replace-live`, start it again with the printed command, see «Way back» above). Fix the cause (damaged file → use the previous backup; password or
 env problem → fix `.env.production`) and restore into a new `--project` name. Remove a failed target only after inspecting it:
 `docker compose -p <target> down; docker volume rm <target>_postgres <target>_minio`.
 
