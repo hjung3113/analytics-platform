@@ -54,6 +54,8 @@ export function useSavedViewPanels(options: {
      * the panels, because the save wrote none or their view can no longer be read. Left out: what held the panels still does.
      */
     stored?: MenuViewPanels | null,
+    /** `true` when this save made the view, `false` when it wrote over one (#4680). Left out: no save. */
+    created?: boolean,
   ): void;
 }): void {
   const app = useContext(AppContext);
@@ -98,7 +100,7 @@ export function useSavedViewPanels(options: {
         get edit() { return unsavedNow() ? committed.current.lifetime : undefined; },
         get blocked() { return committed.current.saveBlocked; },
         apply: (outcome, viewId) => committed.current.onOpen(outcome, viewId),
-        onViewIdChange: (viewId, stored) => committed.current.onViewIdChange?.(viewId, stored as MenuViewPanels | null | undefined),
+        onViewIdChange: (viewId, stored, created) => committed.current.onViewIdChange?.(viewId, stored as MenuViewPanels | null | undefined, created),
         // Panels that cannot be read, and a list of none, open as the declared ones, so those are what an untouched screen is compared with (#4493).
         project: outcome => outcome === 'unreadable' || outcome?.instances?.length === 0 ? null : outcome,
         single: true,

@@ -3,6 +3,7 @@ import {
   type AnalysisSelection, type MenuViewPanels, type PanelInstance, type PanelInstanceInput, type PanelInstanceOutput,
 } from '@ap/contracts';
 import { followInput, followInstead, freePanelId, holdInput, holdsSelection, resolveHeldInputs, type HeldAnalysisSelection, type SavedViewPanelsOutcome, type UnsavedPanels } from '@ap/kernel';
+import type { CapturedLayout } from '../layoutHandover';
 
 /**
  * Which panels of a workspace are open and what each one reads (#4493). Pure: no React, DOM or storage.
@@ -114,6 +115,8 @@ export interface PanelState {
   /** A connection was edited, so drill and query keep every panel. */
   readonly kept: boolean;
   readonly viewId: string | null;
+  /** What a new save hands to the layout of `viewId`, until a workspace has opened it (#4680). */
+  readonly handover?: CapturedLayout | undefined;
   /** The view whose panels `inView` are. It stays when only the selection goes, so it can differ from `viewId` (#4638). */
   readonly heldBy: string | null;
   /** Ties a save answer to this arrangement; an edit keeps it. */
@@ -135,8 +138,10 @@ export type PanelEvent =
   | { readonly kind: 'edit'; readonly instance: PanelInstance; readonly connections?: boolean }
   | { readonly kind: 'chart'; readonly instance: PanelInstance; readonly pinned?: boolean }
   | { readonly kind: 'open'; readonly outcome: SavedViewPanelsOutcome; readonly viewId: string | null }
-  /** `viewId` is the selected view. `stored` is the graph a save wrote, as it was at the press, or `null` when nothing holds the panels any more. Left out, what holds them stays. */
-  | { readonly kind: 'bound'; readonly viewId: string | null; readonly stored?: MenuViewPanels | null }
+  /** `viewId` is the selected view. `stored` is the graph a save wrote, as it was at the press, or `null` when nothing holds the panels any more. Left out, what holds them stays. `handover`: the save made this view, and this was the layout then. */
+  | { readonly kind: 'bound'; readonly viewId: string | null; readonly stored?: MenuViewPanels | null; readonly handover?: CapturedLayout | undefined }
+  /** A workspace has opened the layout of the new view with this value. */
+  | { readonly kind: 'taken'; readonly handover: CapturedLayout }
   | { readonly kind: 'show'; readonly slot: string; readonly options?: RevealOptions }
   | { readonly kind: 'revealed' };
 export type PanelRefusal = 'unknown' | 'unchanged' | 'unreadable' | 'notReady' | 'value' | 'pair' | 'instances' | 'inputs' | 'cycle' | 'invalid';
@@ -448,6 +453,8 @@ export function settle(rules: PanelSlotRules, state: PanelState | null, now: Pan
   const { query, depth } = now, { settled } = before;
   const queried = settled !== null && settled.query !== query, drilled = settled !== null && settled.depth !== depth;
   let next = (settled ? !queried && !drilled : now.arriving) ? before : { ...before, settled: { query, depth } };
+  // A new save handed its layout over under the conditions it was made with, whichever panels stay.
+  if (queried && next.handover) next = { ...next, handover: undefined };
   const keep = before.kept || !(queried || drilled) ? 'all' : rules.declaration.keep[queried ? 'query' : 'depth'] ?? 'all';
   if (keep !== 'all') next = { ...next, entries: keepEntries(rules, next.entries, keep, now), lifetime: {}, reveal: { ...next.reveal, queue: [] } };
   const entries = byAddress(rules, next.entries, now);
@@ -743,17 +750,19 @@ export function apply(rules: PanelSlotRules, given: PanelState | null, now: Pane
     }
     case 'bound': {
       const { viewId, stored } = event;
+      const handover = event.handover ?? (viewId === state.viewId ? state.handover : undefined);
       const dropped = viewId === state.viewId ? state.dropped : { ...state.dropped, ids: [] };
       const held = (list: Entries): Entries => stored === undefined ? list : heldAs(rules, list, stored, now);
       const heldBy = stored === undefined ? state.heldBy : viewId ?? (stored && state.heldBy);
-      if (state.notice !== 'replaced') return { state: viewId === state.viewId && stored === undefined ? state : { ...state, viewId, heldBy, notice: viewId === state.viewId ? state.notice : null, dropped, entries: held(entries) } };
+      if (state.notice !== 'replaced') return { state: viewId === state.viewId && stored === undefined ? state : { ...state, viewId, handover, heldBy, notice: viewId === state.viewId ? state.notice : null, dropped, entries: held(entries) } };
       // The save wrote these panels in place of the unreadable ones. Nothing changes on screen: what the address opened and the save wrote is the user's now.
       const written = graphOf(rules, state, now)?.instances.map((instance): PanelEntry => {
         const entry = entries.find(({ instance: { id } }) => id === instance.id);
         return entry?.by === 'user' ? entry : entry ? byUser(rules, entry.instance) : { instance, by: 'user' };
       });
-      return { state: { ...state, viewId, heldBy, notice: null, dropped, entries: byAddress(rules, held(written ?? []), now) } };
+      return { state: { ...state, viewId, handover, heldBy, notice: null, dropped, entries: byAddress(rules, held(written ?? []), now) } };
     }
+    case 'taken': return { state: state.handover === event.handover ? { ...state, handover: undefined } : state };
     case 'show': {
       // After the panels still coming forward, and before one that waits for its item.
       const { queue } = reveal, next: Reveal = { slot: event.slot, ...event.options };

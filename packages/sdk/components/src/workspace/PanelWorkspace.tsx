@@ -34,9 +34,10 @@ import { standaloneWorkspaceKeys, storedWorkspaceDeletesPanels, workspaceStorage
 import { applyCommand } from './state/commands';
 import { readWorkspace, normalizeWorkspace } from './state/read';
 import { layoutForDisplay } from './state/rows';
-import { applyWorkspaceCommands, openScope, reconcileWorkspaceDeclaration, settleOpeningRows } from './state/scope';
+import { applyWorkspaceCommands, reconcileWorkspaceDeclaration, settleOpeningRows } from './state/scope';
 import { readWorkspaceRecord, type PaneView } from './state/store';
 import { useWorkspacePreference } from './useWorkspacePreference';
+import { enterScope, type LayoutHandover } from './layoutHandover';
 import { compactStateOf, type CompactArrangement, type CompactEdit } from './compactEdit';
 import { projectFitDrop } from './fitDrop';
 import type { Command, Ctx, PanelWorkspaceLayout, Viewport, WorkspacePanelSplit, WorkspaceSpec, WorkspaceState } from './state/types';
@@ -259,6 +260,11 @@ export type PanelWorkspaceProps = {
    */
   persistenceScope?: string;
   /**
+   * With `persistenceScope`: hands the arrangement at a confirmed new save to the view it made, once (#4680). Pass on what `useWorkspacePanels`
+   * gives with `layoutPerView`; a menu does not make one. Left out, every scope change opens the arrangement of the new scope.
+   */
+  persistenceHandover?: LayoutHandover;
+  /**
    * Opt-in (#2416): the menu's own workspace actions, e.g. `PanelAddMenu`. Drawn at the end of the workspace toolbar, right-aligned before the
    * height-mode `⋯`; inside a command host (the board), where the toolbar is not drawn, they get a right-aligned row above the panels.
    * Absent = output unchanged.
@@ -377,7 +383,7 @@ type WorkspacePersistence = {
   storage: PanelWorkspaceStorage | undefined;
 };
 
-function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: given, initialPreset, defaultLayoutRevision, compactPreset, compactLayout, stackPreset, label, compactBelow = DEFAULT_COMPACT_BELOW, initialMode, revealRequest, removedPanels, toolbarActions, analysisPanelAddition, panelMenuItems, panelAddDrag, panelRecipe, edges = DEFAULT_EDGES, persistenceScope, keys, storage, dragScope, canHoldSelection }: PanelWorkspaceProps & WorkspacePersistence & { primaryId: string; dragScope: object; canHoldSelection: boolean }) {
+function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: given, initialPreset, defaultLayoutRevision, compactPreset, compactLayout, stackPreset, label, compactBelow = DEFAULT_COMPACT_BELOW, initialMode, revealRequest, removedPanels, toolbarActions, analysisPanelAddition, panelMenuItems, panelAddDrag, panelRecipe, edges = DEFAULT_EDGES, persistenceScope, persistenceHandover, keys, storage, dragScope, canHoldSelection }: PanelWorkspaceProps & WorkspacePersistence & { primaryId: string; dragScope: object; canHoldSelection: boolean }) {
   const readOnly = useReadOnlyPreviewTabs() !== null;
   const densePage = useCompactPageDensity();
   const { tx } = useI18n();
@@ -428,19 +434,10 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     panels.map(panel => [panel.id, panel.minHeight, panel.minWidth, panel.preferredHeight, panel.preserveStackRowHeight]), presets.map(preset => [preset.id, preset.layout])]);
   const declaration = { identity: panelIdentity, ids: spec.panelIds, defaultLayoutRevision };
   const removedSeq = validRemovedSeq(removedPanels);
-  const [view, setView] = useState<PaneView>(() => {
-    const record = read();
-    const opened = openScope(ctx, record.input);
-    return {
-      rev: 0,
-      opening: { scope: scopeKey, opened, at: record.at },
-      state: opened.state,
-      caps: null,
-      edit: null,
-      declaration,
-      removedSeq,
-    };
-  });
+  const handover = persistenceScope === undefined ? undefined : persistenceHandover;
+  const captured = handover?.captured;
+  const enter = (shown: PaneView | null) => enterScope({ keys, storage, scope: scopeKey, captured }, shown, ctx, { declaration, removedSeq });
+  const [view, setView] = useState<PaneView>(() => enter(null).view);
   const { opening, state: storedState, edit, caps } = view;
   const seenPanels = view.declaration;
   const seenRemovedSeq = view.removedSeq;
@@ -484,18 +481,9 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const scopeChanged = opening.scope !== scopeKey;
   const removing = removedSeq !== null && removedSeq !== seenRemovedSeq;
   if (scopeChanged) {
-    const record = read();
-    const opened = openScope(ctx, record.input);
-    setView({
-      rev: 0,
-      opening: { scope: scopeKey, opened, at: record.at },
-      state: opened.state,
-      caps: null,
-      edit: null,
-      declaration,
-      removedSeq,
-    });
-    setCompactEdit(null);
+    const { view: entered, carried } = enter(view);
+    setView(entered);
+    if (!carried) setCompactEdit(null);
     setMaximized(null);
     setPeek(null);
   } else if (removing || seenPanels.identity !== panelIdentity) {
@@ -602,6 +590,10 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     env: { spec, viewport, keys, writable },
     onView,
   });
+  const attach = handover?.attach;
+  useLayoutEffect(() => attach?.(() => handleRef.current?.newest() ?? null), [attach, handleRef]);
+  // Only a committed opening uses it up.
+  useEffect(() => { if (captured) handover?.onTaken(captured); }, [captured, handover]);
   /** px that make one row fill what the page shows: the scroll container less the workspace offset, toolbar and its gap, and page bottom padding. */
   const oneRowHeight = useCallback(() => {
     const element = root.current;
