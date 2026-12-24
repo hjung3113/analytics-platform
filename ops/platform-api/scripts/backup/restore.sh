@@ -99,10 +99,19 @@ command -v docker >/dev/null 2>&1 || bk_die 'docker is required' 2
 PG_VOL="${PROJECT}_postgres"
 MINIO_VOL="${PROJECT}_minio"
 [ "$PG_VOL" != "$MINIO_VOL" ] || bk_die 'target volume names are identical'
-src_pg="${RELEASE_POSTGRES_VOLUME:-$(bk_env_value "$ENV_FILE" RELEASE_POSTGRES_VOLUME)}"
-src_minio="${RELEASE_MINIO_VOLUME:-$(bk_env_value "$ENV_FILE" RELEASE_MINIO_VOLUME)}"
+# The live volume names as compose resolves them (shell over env file, quotes, comments, defaults), read before this script
+# exports its own values. The resolved config holds secrets: it only goes through this pipe, and its errors are not shown.
+src_volumes="$(bk_dc config 2>/dev/null | awk '
+  /^[^ ]/ { top = $1 }
+  top == "volumes:" && /^  [^ ]/ { key = $1 }
+  top == "volumes:" && /^    name:/ { gsub(/["\047]/, "", $2); name[key] = $2 }
+  END { print name["release-postgres-data:"] "|" name["release-minio-data:"] }')" || src_volumes=''
+src_pg="${src_volumes%%|*}"
+src_minio="${src_volumes#*|}"
+{ [ -n "$src_pg" ] && [ -n "$src_minio" ]; } || bk_die "could not read the volume names of the live stack from docker compose (>= 2.24 is required, and $COMPOSE_FILE must define the volumes \`release-postgres-data\` and \`release-minio-data\`). Nothing was stopped or started. To see the cause: $(bk_dc_hint) config --quiet"
+LIVE_VOLUMES="RELEASE_POSTGRES_VOLUME=$(printf '%q' "$src_pg") RELEASE_MINIO_VOLUME=$(printf '%q' "$src_minio")"
+TARGET_VOLUMES="RELEASE_POSTGRES_VOLUME=$PG_VOL RELEASE_MINIO_VOLUME=$MINIO_VOL"
 for src in "$src_pg" "$src_minio" feedbackops-release-1060_release-postgres-data feedbackops-release-1060_release-minio-data; do
-  [ -n "$src" ] || continue
   [ "$src" != "$PG_VOL" ] && [ "$src" != "$MINIO_VOL" ] || bk_die "target volume '$src' is a source/live volume; choose another --project"
 done
 for v in "$PG_VOL" "$MINIO_VOL"; do
@@ -150,7 +159,7 @@ if [ "$IMG_MISMATCH" -eq 1 ]; then
   bk_log 'RESTORE_IMAGE_MISMATCH_OK=1: different images accepted only if the restored journal matches the migrate image exactly'
 fi
 
-LIVE_STOPPED=0
+LIVE_STOP_TRIED=0
 TARGET_STARTED=0
 fail_hint() {
   local rc=$?
@@ -160,14 +169,23 @@ fail_hint() {
       # Stop (never remove) the target before the override file goes away: no mutable service keeps running on
       # unverified data; the data stays in the volumes for inspection.
       if bk_dc stop >/dev/null 2>&1; then bk_log "target project '$PROJECT' stopped (data stays in its volumes)"
-      else bk_log "WARNING: could not stop the target project '$PROJECT'; stop it yourself: docker compose -p $PROJECT --env-file <env> -f <compose> stop"; fi
+      else bk_log "WARNING: could not stop the target project '$PROJECT'; stop it yourself: $(bk_dc_hint) stop"; fi
     fi
     [ -z "${PINS_FILE:-}" ] || rm -f -- "$PINS_FILE"
     bk_log "RESTORE FAILED (exit $rc). The source backup and the live volumes were not modified."
-    bk_log "Target project '$PROJECT' keeps its half-built volumes for inspection: $PG_VOL, $MINIO_VOL."
-    bk_log "Failed-restore branch: read the error above, fix the cause, then restore into a NEW --project name; remove the failed target only after inspecting it:"
-    bk_log "  docker compose -p $PROJECT --env-file <env> -f <compose> down; docker volume rm $PG_VOL $MINIO_VOL"
-    [ "$LIVE_STOPPED" -eq 0 ] || bk_log "The live project '$PROJECT' was stopped for --replace-live; its volumes are unchanged. Start it again with the original env (unset RELEASE_*_VOLUME overrides): docker compose -p $PROJECT ... up -d"
+    if [ "$LIVE_STOP_TRIED" -eq 1 ]; then
+      bk_log "A stop of the live project '$PROJECT' was tried for --replace-live: some or all of its containers may be stopped; its volumes are unchanged. Start it again on them with:"
+      bk_log "  $LIVE_VOLUMES $(bk_dc_hint) up -d --force-recreate"
+    fi
+    if [ "$TARGET_STARTED" -eq 1 ]; then
+      bk_log "Target project '$PROJECT' keeps its half-built volumes for inspection: $PG_VOL, $MINIO_VOL."
+      bk_log "Failed-restore branch: read the error above, fix the cause, then restore into a NEW --project name; remove the failed target only after inspecting it:"
+      # With --replace-live a `down` of this project name would take the restarted live stack down.
+      if [ "$IS_LIVE" -eq 1 ]; then bk_log "  once the live stack runs again: docker volume rm $PG_VOL $MINIO_VOL"
+      else bk_log "  $(bk_dc_hint) down && docker volume rm $PG_VOL $MINIO_VOL"; fi
+    else
+      bk_log 'This run did not start the target and created no volumes. Read the error above, fix the cause, then run the restore again.'
+    fi
   fi
   [ -z "${TMP:-}" ] || rm -rf -- "${TMP:?}"
   bk_lock_release
@@ -214,10 +232,10 @@ YAML
 
 
 
-if [ "$LIVE_STOPPED" -eq 0 ] && [ "$IS_LIVE" -eq 1 ]; then
+if [ "$IS_LIVE" -eq 1 ]; then
   bk_log "--replace-live confirmed: stopping the running '$PROJECT' stack (volumes stay untouched)"
+  LIVE_STOP_TRIED=1 # before the stop: one that fails or is interrupted may have stopped some containers already
   bk_dc stop >/dev/null
-  LIVE_STOPPED=1
 fi
 
 # Free port for the verification backend: never the live one.
@@ -235,8 +253,10 @@ export BACKEND_PORT BACKEND_BIND=127.0.0.1
 bk_log "target project $PROJECT, volumes $PG_VOL and $MINIO_VOL, verification backend on 127.0.0.1:$BACKEND_PORT"
 
 # 4. Empty cluster.
+# --force-recreate on every target start: before 2.32.0 compose does not see a changed volume `name:` as a change, so with
+# --replace-live it would start the existing live container, still on the LIVE volume (#4712).
 TARGET_STARTED=1
-bk_dc up -d --no-deps --wait postgres >/dev/null
+bk_dc up -d --force-recreate --no-deps --wait postgres >/dev/null
 leftover="$(bk_psql -d postgres -c "select count(*) from pg_roles where rolname !~ '^pg_' and rolname <> 'postgres'")"
 nodb="$(bk_psql -d postgres -c "select count(*) from pg_database where datname not in ('postgres','template0','template1')")"
 { [ "$leftover" = 0 ] && [ "$nodb" = 0 ]; } || bk_die 'the target cluster is not empty (roles or databases already exist)'
@@ -303,7 +323,7 @@ BACKUP_CREATED_AT="$(bk_m_scalar "$M" createdAt)"
 
 # 9. Objects: bucket first, mirror back, compare keys/bytes/sha256 through a second export.
 bk_log "restoring bucket $BUCKET"
-bk_dc up -d --no-deps --wait minio >/dev/null
+bk_dc up -d --force-recreate --no-deps --wait minio >/dev/null
 bk_mc_env
 bk_mc '' mb --ignore-existing "bk/$BUCKET" >&2 || bk_die "could not create bucket $BUCKET"
 bk_mc "$BACKUP_DIR/objects" mirror /data "bk/$BUCKET" >&2 || bk_die 'mirror into the target bucket failed'
@@ -319,7 +339,7 @@ bk_log "ok: $want_stats objects (count bytes) and sha256 inventory equal the bac
 # 10. Provision the storage account on the fresh MinIO volume before readiness. No DB bootstrap or migrate.
 bk_dc run --rm --no-deps minio-bootstrap >/dev/null || bk_die 'storage account provisioning failed; no backend was started'
 bk_log 'starting backend (platform_app) and waiting for /health/ready'
-bk_dc up -d --no-deps backend >/dev/null
+bk_dc up -d --force-recreate --no-deps backend >/dev/null
 ready=0
 i=0
 while [ "$i" -lt 60 ]; do
@@ -334,9 +354,13 @@ bk_dc stop >/dev/null
 bk_log "RESTORE VERIFIED into project '$PROJECT' (volumes $PG_VOL, $MINIO_VOL). Stack is stopped."
 bk_log "WARNING: this restore brings back the state of $BACKUP_CREATED_AT. $ACTIVE_API_TOKENS API token(s) are active in it. Before switching traffic, re-apply every API token revocation, capability grant/deny change and role change made after $BACKUP_CREATED_AT (restore never revokes anything itself)."
 bk_log "Switch traffic: stop the old stack's edge/backend, then start this one with the SAME env plus"
-bk_log "  RELEASE_POSTGRES_VOLUME=$PG_VOL RELEASE_MINIO_VOLUME=$MINIO_VOL (put both lines in $ENV_FILE),"
+bk_log "  $TARGET_VOLUMES (put both lines in $ENV_FILE; values exported in the shell win over that file: change or unset them too),"
 bk_log "  and run (keep $PINS_FILE: it pins the verified images; use it on every start of this project; upgrade.sh keeps it current):"
-bk_log "  $(bk_dc_hint "$PINS_FILE") up -d"
+bk_log "  $TARGET_VOLUMES $(bk_dc_hint "$PINS_FILE") up -d --force-recreate"
+if [ "$IS_LIVE" -eq 1 ]; then
+  bk_log "Way back to the old volumes (without the pin file of this restore):"
+  bk_log "  $LIVE_VOLUMES $(bk_dc_hint) up -d --force-recreate"
+fi
 trap - EXIT
 rm -rf -- "${TMP:?}"
 bk_lock_release

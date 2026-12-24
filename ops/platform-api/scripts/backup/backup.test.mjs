@@ -295,6 +295,41 @@ describe('journal comparison', () => {
   });
 });
 
+// `docker compose config` for the restore stubs. It never reads the shell or the env file for the volume names: a test names
+// what compose would report (STUB_LIVE_PG, STUB_LIVE_MINIO, as YAML scalars). It records the shell values it was given.
+const DEFAULT_PG = 'feedbackops-release-1060_release-postgres-data';
+const DEFAULT_MINIO = 'feedbackops-release-1060_release-minio-data';
+const CONFIG_SECRET = 'config-secret-0123456789';
+const CONFIG_STUB = `case "$*" in *" config")
+  printf 'pg=%s minio=%s\\n' "\${RELEASE_POSTGRES_VOLUME-unset}" "\${RELEASE_MINIO_VOLUME-unset}" >>"\${STUB_CONFIG_LOG:-/dev/null}"
+  cat <<YAML
+name: any
+services:
+  postgres:
+    environment:
+      POSTGRES_PASSWORD: ${CONFIG_SECRET}
+    volumes:
+      - type: volume
+        source: release-postgres-data
+networks:
+  default:
+    name: any_default
+volumes:
+  release-minio-data:
+    name: \${STUB_LIVE_MINIO-${DEFAULT_MINIO}}
+    labels:
+      platform.release.owner: operator
+  release-postgres-data:
+    name: \${STUB_LIVE_PG-${DEFAULT_PG}}
+    labels:
+      platform.release.owner: operator
+x-logging:
+  name: not-a-volume
+YAML
+  echo "config problem ${CONFIG_SECRET}" >&2
+  exit "\${STUB_CONFIG_RC:-0}" ;;
+esac`;
+
 describe('restore.sh refusals', () => {
   const env = (extra = {}) => ({ ...extra });
   test('usage', () => {
@@ -351,6 +386,7 @@ describe('restore.sh refusals', () => {
       writeFileSync(
         join(bin, 'docker'),
         `#!/usr/bin/env bash
+${CONFIG_STUB}
 case "$*" in
   "volume inspect "*) [ "$3" = "$STUB_EXISTING_VOLUME" ] && exit 0 || exit 1 ;;
   "compose version --short") echo 2.29.1 ;;
@@ -375,7 +411,7 @@ exit 0
       const r = bash(
         RESTORE,
         [s.dir, '--project', 'foo', '--env-file', s.envFile, '--compose-file', COMPOSE],
-        base(s, { RELEASE_POSTGRES_VOLUME: 'foo_postgres' }),
+        base(s, { RELEASE_POSTGRES_VOLUME: 'foo_postgres', STUB_LIVE_PG: 'foo_postgres' }),
       );
       assert.notEqual(r.code, 0);
       assert.match(r.err, /source\/live volume/);
@@ -721,7 +757,9 @@ function writeRestoreStubFile(bin, logFile) {
 printf '%s\\n' "$*" >>"${logFile}"
 for a in "$@"; do case "$a" in *docker-compose.restore-*.yml) [ -f "$a" ] && cp "$a" "\${STUB_CAPTURE_DIR:?}/pins.yml" ;; *no-init.override.yml) [ -f "$a" ] && cp "$a" "\${STUB_CAPTURE_DIR:?}/verify.yml" ;; esac; done
 case "$*" in *" -p "*" stop") if [ -n "\${STUB_LOCK_OWNER:-}" ]; then if [ -f "\$STUB_LOCK_OWNER" ]; then echo "stop held"; else echo "stop free"; fi >>"\${STUB_LOCK_LOG:?}"; fi ;; esac
+${CONFIG_STUB}
 case "$*" in
+  *" stop") [ -z "\${STUB_STOP_SIGNAL:-}" ] || kill -s "\$STUB_STOP_SIGNAL" "\$PPID"; exit "\${STUB_STOP_RC:-0}" ;;
   "volume inspect "*) exit 1 ;;
   "compose version --short") echo 2.29.1; exit 0 ;;
   "image inspect --format"*platform-release-backend*) echo "\${STUB_BACKEND_ID:-sha256:b}"; exit 0 ;;
@@ -1691,7 +1729,13 @@ describe('b10b F2 signal inside the backend stop (stub docker)', () => {
 describe('b10b restore: web image, verification isolation, --replace-live lock (stub docker)', () => {
   function restoreRun(
     extraEnv = {},
-    { backupOpts = {}, args = [], project = 'restored', composeDir: givenComposeDir } = {},
+    {
+      backupOpts = {},
+      args = [],
+      project = 'restored',
+      composeDir: givenComposeDir,
+      envLines = '',
+    } = {},
   ) {
     const bin = tmp();
     const log = join(tmp(), 'calls.log');
@@ -1699,7 +1743,7 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
     const envFile = join(tmp(), 'env');
     writeFileSync(
       envFile,
-      'MINIO_IMAGE=site/minio:test\nPOSTGRES_PASSWORD=x\nNOTIFICATION_EMAIL_CHANNEL=smtp\nSMTP_HOST=relay.example\n',
+      `MINIO_IMAGE=site/minio:test\nPOSTGRES_PASSWORD=x\nNOTIFICATION_EMAIL_CHANNEL=smtp\nSMTP_HOST=relay.example\n${envLines}`,
     );
     const dir = makeBackup(tmp(), undefined, backupOpts);
     const composeDir = givenComposeDir ?? tmp();
@@ -1723,6 +1767,7 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
         PATH: `${bin}:${process.env.PATH}`,
         STUB_BACKUP_DIR: dir,
         STUB_CAPTURE_DIR: capture,
+        STUB_CONFIG_LOG: join(capture, 'config.log'),
         BACKUP_MAINTENANCE_DIR: tmp(),
         ...extraEnv,
       },
@@ -1732,6 +1777,9 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
     return {
       ...r,
       calls: readCalls(log),
+      envFile,
+      compose,
+      configEnv: read('config.log'),
       pinsKept: existsSync(join(composeDir, `docker-compose.restore-${project}.yml`)),
       pins: read('pins.yml'),
       verify: read('verify.yml'),
@@ -1745,6 +1793,7 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
     assert.match(query, /n\.nspname not in \('pg_catalog','information_schema','public'\)/);
     assert.match(query, /n\.nspname !~ '\^pg_'/);
   });
+  const CLEANUP_TEXT = /half-built|docker volume rm| down\b/;
   const anyStart = (c) => / up -d/.test(c) || / run --rm/.test(c) || /(^| )start( |$)/.test(c);
 
   test('F3: a missing web image is a refusal for a legacy manifest, before anything starts or is written', () => {
@@ -1830,6 +1879,7 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
     assert.equal(r.pinsKept, false);
     assert.deepEqual(readdirSync(composeDir), ['docker-compose.production.yml']);
     assert.equal(r.calls.findIndex(anyStart), -1);
+    assert.doesNotMatch(r.err, CLEANUP_TEXT);
     assert.ok(existsSync(join(maint, 'restored.lock', 'owner')), 'the holder lock stays');
   });
   test('--replace-live holds the maintenance lock while the live stack is stopped, to the end', () => {
@@ -1870,6 +1920,8 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
       -1,
       'nothing was stopped or started',
     );
+    assert.doesNotMatch(r.err, CLEANUP_TEXT);
+    assert.doesNotMatch(r.err, /--force-recreate/, 'the live stack was not touched: no way back');
     assert.ok(existsSync(join(maint, 'platform-api.lock', 'owner')), 'the foreign lock stays');
   });
   test('a failed --replace-live restore releases the lock it took', () => {
@@ -1884,6 +1936,167 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
     );
     assert.notEqual(r.code, 0);
     assert.deepEqual(readdirSync(maint), []);
+  });
+
+  // #4712: with the live project name the existing containers are on the live volumes (and after the restore on the target ones).
+  const live = { args: ['--replace-live'], project: 'platform-api' };
+  const confirm = { RESTORE_CONFIRM: 'platform-api' };
+  for (const [name, env, opts] of [
+    ['--replace-live', confirm, live],
+    ['a new project', {}, {}],
+  ]) {
+    test(`#4712 every target start recreates only its own container: ${name}`, () => {
+      const r = restoreRun(env, opts);
+      assert.equal(r.code, 0, r.err);
+      const ups = r.calls.filter((c) => / up /.test(c));
+      assert.deepEqual(
+        ups.map((c) => c.split(' ').at(-1)),
+        ['postgres', 'minio', 'backend'],
+      );
+      for (const up of ups) {
+        assert.match(up, / --force-recreate /);
+        assert.match(up, / --no-deps /);
+      }
+    });
+  }
+
+  const COMMAND = String.raw`docker compose -p platform-api --env-file \S+/env -f \S+/docker-compose\.production\.yml`;
+  const wayBack = (pg, minio) =>
+    new RegExp(
+      `^\\[restore\\]   RELEASE_POSTGRES_VOLUME=${pg} RELEASE_MINIO_VOLUME=${minio} ${COMMAND} up -d --force-recreate$`,
+      'gm',
+    );
+  const SWITCH_OVER = new RegExp(
+    `^\\[restore\\]   RELEASE_POSTGRES_VOLUME=platform-api_postgres RELEASE_MINIO_VOLUME=platform-api_minio ${COMMAND} -f \\S+/docker-compose\\.restore-platform-api\\.yml up -d --force-recreate$`,
+    'm',
+  );
+  // [case, shell, env file, names as compose reports them (YAML scalars), the same names in the command]
+  for (const [name, env, envLines, reported, [pg, minio] = reported] of [
+    [
+      'set in the shell only',
+      { RELEASE_POSTGRES_VOLUME: 'old-pg', RELEASE_MINIO_VOLUME: 'old-minio' },
+      '',
+      ['old-pg', 'old-minio'],
+    ],
+    [
+      'set in the env file only',
+      {},
+      'RELEASE_POSTGRES_VOLUME=old-pg\nRELEASE_MINIO_VOLUME=old-minio\n',
+      ['old-pg', 'old-minio'],
+    ],
+    [
+      'set in both',
+      { RELEASE_POSTGRES_VOLUME: 'shell-pg', RELEASE_MINIO_VOLUME: 'shell-minio' },
+      'RELEASE_POSTGRES_VOLUME=file-pg\nRELEASE_MINIO_VOLUME=file-minio\n',
+      ['shell-pg', 'shell-minio'],
+    ],
+    [
+      'an empty shell value over a file value',
+      { RELEASE_MINIO_VOLUME: '' },
+      'RELEASE_POSTGRES_VOLUME=file-pg\nRELEASE_MINIO_VOLUME=file-minio\n',
+      ['file-pg', DEFAULT_MINIO],
+    ],
+    [
+      'a quoted file value with an inline comment',
+      {},
+      'RELEASE_POSTGRES_VOLUME="1060" # kept\nRELEASE_MINIO_VOLUME=\'2060\' # kept\n',
+      ['"1060"', "'2060'"],
+      ['1060', '2060'],
+    ],
+    ['set nowhere', {}, '', [DEFAULT_PG, DEFAULT_MINIO]],
+  ]) {
+    test(`#4712 --replace-live prints the way back to the volumes compose reports: ${name}`, () => {
+      const names = { STUB_LIVE_PG: reported[0], STUB_LIVE_MINIO: reported[1] };
+      const opts = { ...live, envLines };
+      const failed = restoreRun({ ...confirm, ...env, ...names, STUB_PGRESTORE_RC: '1' }, opts);
+      assert.notEqual(failed.code, 0);
+      assert.equal(failed.err.match(wayBack(pg, minio))?.length, 1, failed.err);
+
+      const ok = restoreRun({ ...confirm, ...env, ...names }, opts);
+      assert.equal(ok.code, 0, ok.err);
+      assert.equal(ok.err.match(wayBack(pg, minio))?.length, 1, ok.err);
+      const switchOver = ok.err.search(SWITCH_OVER);
+      assert.notEqual(switchOver, -1, ok.err);
+      assert.ok(ok.err.search(wayBack(pg, minio)) > switchOver, 'after the switch-over command');
+
+      // Compose is asked once, about this installation, with the operator's own shell values, before the live stack stops.
+      const configs = ok.calls.filter((c) => c.endsWith(' config'));
+      assert.deepEqual(configs, [
+        `compose --env-file ${ok.envFile} -f ${ok.compose} -p platform-api config`,
+      ]);
+      assert.ok(
+        ok.calls.indexOf(configs[0]) < ok.calls.findIndex((c) => c.endsWith(' stop')),
+        ok.calls.join('\n'),
+      );
+      const { RELEASE_POSTGRES_VOLUME = 'unset', RELEASE_MINIO_VOLUME = 'unset' } = env;
+      assert.equal(ok.configEnv, `pg=${RELEASE_POSTGRES_VOLUME} minio=${RELEASE_MINIO_VOLUME}\n`);
+      for (const r of [failed, ok]) assert.ok(!(r.out + r.err).includes(CONFIG_SECRET), r.err);
+    });
+  }
+
+  for (const [name, env] of [
+    ['compose config fails', { STUB_CONFIG_RC: '1' }],
+    ['no Postgres volume name', { STUB_LIVE_PG: '' }],
+    ['no MinIO volume name', { STUB_LIVE_MINIO: '""' }],
+  ]) {
+    test(`#4712 unknown live volumes refuse the restore before anything is stopped or started: ${name}`, () => {
+      const r = restoreRun({ ...confirm, ...env }, live);
+      assert.equal(r.code, 1, r.err);
+      assert.match(r.err, /REFUSING: could not read the volume names .* Nothing was stopped/);
+      assert.match(r.err, /`release-postgres-data` and `release-minio-data`/);
+      assert.equal(
+        r.calls.findIndex((c) => c.endsWith(' stop') || anyStart(c)),
+        -1,
+        r.calls.join('\n'),
+      );
+      assert.ok(!(r.out + r.err).includes(CONFIG_SECRET), r.err);
+    });
+  }
+
+  for (const [name, env, code] of [
+    ['fails', { STUB_STOP_RC: '1' }, 1],
+    ['is interrupted', { STUB_STOP_SIGNAL: 'TERM' }, 143],
+  ]) {
+    test(`#4712 a stop of the live stack that ${name} still prints the way back`, () => {
+      const r = restoreRun({ ...confirm, ...env }, live);
+      assert.equal(r.code, code, r.err);
+      assert.equal(r.calls.findIndex(anyStart), -1);
+      assert.match(r.err, /containers may be stopped/);
+      assert.equal(r.err.match(wayBack(DEFAULT_PG, DEFAULT_MINIO))?.length, 1, r.err);
+      assert.doesNotMatch(r.err, CLEANUP_TEXT, 'the target was never started');
+    });
+  }
+
+  test('#4712 the cleanup of a failed --replace-live restore never offers down', () => {
+    const r = restoreRun({ ...confirm, STUB_PGRESTORE_RC: '1' }, live);
+    assert.doesNotMatch(r.err, / down\b/);
+    const cleanup = r.err.search(
+      /once the live stack runs again: docker volume rm platform-api_postgres platform-api_minio$/m,
+    );
+    assert.ok(cleanup > r.err.search(wayBack(DEFAULT_PG, DEFAULT_MINIO)), r.err);
+  });
+
+  test('#4712 a new project: no way back, its own cleanup, and the target volumes in the switch-over command', () => {
+    const names = { STUB_LIVE_PG: 'old-pg', STUB_LIVE_MINIO: 'old-minio' };
+    const failed = restoreRun({ ...names, STUB_PGRESTORE_RC: '1' });
+    assert.doesNotMatch(failed.err, /--force-recreate|old-pg/);
+    // Pasted into a shell, the volumes go only after a successful `down`, and no placeholder is left to fill in.
+    assert.match(
+      failed.err,
+      /^\[restore\] {3}docker compose -p restored --env-file \S+\/env -f \S+\/docker-compose\.production\.yml down && docker volume rm restored_postgres restored_minio$/m,
+    );
+    const running = restoreRun({ ...names, STUB_STOP_RC: '1' });
+    assert.match(
+      running.err,
+      /stop it yourself: docker compose -p restored --env-file \S+\/env -f \S+\/docker-compose\.production\.yml stop$/m,
+    );
+    const ok = restoreRun(names);
+    assert.doesNotMatch(ok.err, /old-pg/);
+    assert.match(
+      ok.err,
+      /^\[restore\] {3}RELEASE_POSTGRES_VOLUME=restored_postgres RELEASE_MINIO_VOLUME=restored_minio docker compose -p restored .* up -d --force-recreate$/m,
+    );
+    assert.match(ok.err, /exported in the shell .* change or unset them too/);
   });
 });
 
