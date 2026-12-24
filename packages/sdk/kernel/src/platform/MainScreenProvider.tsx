@@ -297,12 +297,12 @@ function deriveMainScreen(inputs: MainInputs, [address, leave, [pick, myMenuVisi
   const recentHref = derive('recentHref', [registry, canOpen, resolveEntryLink],
     () => (visit: Pick<Recent, 'menuId' | 'url'>): string | null =>
       resolveStoredResume(visit.url, { registry, canOpen, resolveEntryLink }, { menuId: visit.menuId })?.href ?? null);
-  const spaceEntry = derive('spaceEntry', [accessibleSpaces, spaceResume, canOpen, resolveEntryLink, registry],
-    () => (spaceId: SpaceId): { menuId: string; href: string; resumed: boolean } | null => {
+  const spaceEntry = derive('spaceEntry', [accessibleSpaces, spaceResume, canOpen, resolveEntryLink, registry, userId, spaceIdMigrations],
+    () => (spaceId: SpaceId): ReturnType<MainBound['spaceEntry']> => {
     const space = accessibleSpaces.find(s => s.id === spaceId);
     if (!space) return null;
     const resume = spaceResume(spaceId);
-    if (resume) return { ...resume, resumed: true };
+    if (resume) return { ...resume, resumed: true, recorded: readSpaceLast(userId, spaceIdMigrations)[spaceId] };
     const home = registry.menuById(space.homeMenuId);
     const eligible = registry.menus.filter(menu => registry.spaceOf(menu)?.id === spaceId
       && !menu.navHidden && routeParamNames(menu.path).length === 0 && canOpen(menu.id));

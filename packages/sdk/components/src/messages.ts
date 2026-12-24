@@ -1285,6 +1285,7 @@ export const COMPONENTS_MESSAGES = {
   svSharePeopleSelected: { ko: '사람 {count}명 선택', en: '{count} people selected' },
   svShareGroupsSelected: { ko: '그룹 {count}개 선택', en: '{count} groups selected' },
   workspacePanelsFull: { ko: '저장 한도 {max}개. 패널 ⋯에서 삭제하세요.', en: 'Limit: {max} saved panels. Choose Delete from a panel’s ⋯ menu.' },
+  workspacePanelPairFull: { ko: '같은 패널은 {max}개까지 함께 엽니다. 이 패널은 저장된 뷰에만 있습니다.', en: 'Up to {max} of the same panel open together. This one stays in the saved view only.' },
   workspacePanelInputsFull: { ko: '패널 입력은 최대 {max}개까지 저장할 수 있습니다.', en: 'You can save up to {max} inputs per panel.' },
   workspacePanelHeldSource: { ko: '이 차트에서 붙잡은 패널이 있습니다', en: 'A panel holds this chart’s selection' },
   workspacePanelFollow: { ko: '따라가기로 바꾸기', en: 'Switch to follow' },

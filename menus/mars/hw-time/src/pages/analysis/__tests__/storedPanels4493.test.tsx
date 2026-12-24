@@ -125,6 +125,32 @@ it('says why a table with an undeclared input shows no rows', async () => {
   expect(panel.queryByRole('table')).toBeNull();
 });
 
+describe('a table that follows, at the Motion step, where no chart publishes', () => {
+  const following = (from: string) => declared('table', 'table', [{ key: 'motionEquipment', from: `${from}.motionEquipment`, mode: 'follow' }]);
+  const record = declared('held-source', 'moduleMotions', [], equipment()), chart = declared('moduleMotions', 'moduleMotions', [], equipment());
+  const pick = async () => { requests.length = 0; act(() => { setPage({ motionEquipment: ['PHOTO0105'] }); }); await settle(); };
+  const read = () => new Set(requests.filter(({ endpoint }) => endpoint === 'hwTime.tableRows').map(({ params }) => String((params as { motionEquipment?: string[] }).motionEquipment)));
+
+  it.each<[string, PanelInstance[]]>([
+    ['no chart', []], ['a chart that cannot be read here', [chart]], ['a chart with an old dimension', [oldChart]],
+  ])('the reserved source reads the page value beside %s', async (_name, beside) => {
+    await openView([following('held-source'), record, ...beside], step3);
+    await pick();
+    const panel = within(screen.getByRole('region', { name: 'panel table' }));
+    expect(panel.queryByRole('alert')).toBeNull();
+    expect(panel.getByRole('table')).toBeTruthy();
+    expect(read()).toEqual(new Set(['PHOTO0105']));
+  });
+
+  it('the chart itself is refused while it is away', async () => {
+    await openView([following('moduleMotions'), chart], step3);
+    await pick();
+    const panel = within(screen.getByRole('region', { name: 'panel table' }));
+    expect(panel.getByRole('alert').textContent).toBe('연결한 차트의 선택을 읽을 수 없습니다.');
+    expect(panel.queryByRole('table')).toBeNull();
+  });
+});
+
 it('opens a view saved at the Module step with the same panels at the Motion step (Q4)', async () => {
   await openView([declared('trend'), declared('donut')], step4);
   const instances = await saved();

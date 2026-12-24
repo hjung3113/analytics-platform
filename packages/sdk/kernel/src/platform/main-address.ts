@@ -261,7 +261,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     const mayWrite = () => !options.authority || options.authority();
     const asks = () => sideOnly ? entry.arrival.url : writeHref(request, options.kind === 'redirect' ? readUrl() : '');
     const raw = asks();
-    if (namesShownTab(seen(), request)) return refused();
+    if (namesShownTab(seen(), request, env)) return refused();
     if (!mayWrite() || (addressState && !addressState.isCurrent(addressPolicy))) return refused();
     // The single path-only check for each write (#1875). returnTo uses its own stricter validator.
     if (!isAppPath(raw)) return refused(options.kind !== 'materialize', 'NavTargetRefused');

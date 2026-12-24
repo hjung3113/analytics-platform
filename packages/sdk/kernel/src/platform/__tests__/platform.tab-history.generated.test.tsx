@@ -124,7 +124,9 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
 
   /** What another tab shows at the address of `first`, which does not say a page key kept out of it. */
   const atAddress = ({ menu, pairs }: Content): Content => ({ menu, pairs: menu === 'hiding' && mode !== 'short addresses' ? pairs.filter(([key]) => key !== 't') : pairs });
-  /** Who may bring `tab` forward or open it: the shown one has its own two ways. */
+  /** Who may bring `tab` forward: also the shown one while its address has no menu, since its screens are not there then. */
+  const awayTab = (tab: string) => { const session = model.session(); return () => model.session() === session && (model.shown().tab !== tab || board()); };
+  /** Who may open `tab`: never the shown one. */
   const otherTab = (tab: string) => { const session = model.session(); return () => model.session() === session && model.shown().tab !== tab; };
 
   /** One write through the public API, and what the model says it should do. `platform` and `tabs` are those of the render that made it. */
@@ -167,14 +169,14 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
     activate(tab: string, content: Content | null, side: Side | null): Late {
       const { activate } = tabs!, href = content ? hrefOf(content) : left().url, here = model.shown().first;
       return { name: `activate ${tab} ${href} beside ${side?.menu ?? 'nothing'}`,
-        attempt: { owns: otherTab(tab), guarded: true, next: () => ({ first: content ?? atAddress(here), linkedFrom: content ? here : undefined, tab, side, how: 'push' }) },
+        attempt: { owns: awayTab(tab), guarded: true, next: () => ({ first: content ?? atAddress(here), linkedFrom: content ? here : undefined, tab, side, how: 'push' }) },
         call: onWritten => activate(tab, href, side ? [screenOf(side)] : [], { onWritten }) };
     },
     /** Closing the shown tab gives its entry to another one. */
     close(tab: string, content: Content, side: Side | null): Late {
       const { activate } = tabs!, linkedFrom = model.shown().first;
       return { name: `activate in place ${tab} ${hrefOf(content)} beside ${side?.menu ?? 'nothing'}`,
-        attempt: { owns: otherTab(tab), guarded: true, closes: true, next: () => ({ first: content, linkedFrom, tab, side, how: 'replace' }) },
+        attempt: { owns: awayTab(tab), guarded: true, closes: true, next: () => ({ first: content, linkedFrom, tab, side, how: 'replace' }) },
         call: onWritten => activate(tab, hrefOf(content), side ? [screenOf(side)] : [], { replace: true, onWritten }) };
     },
     open(tab: string, content: Content): Late {

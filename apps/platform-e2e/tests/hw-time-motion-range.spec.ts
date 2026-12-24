@@ -806,7 +806,7 @@ test.describe('raw table placement and reveal', () => {
     await expect.poll(() => scrollTop(page)).toBeGreaterThan(0);
   });
 
-  test('preserves L2 stored standalone row heights across load, hide and reopen (Hidden Panels and Panel Add)', async ({ page }, testInfo) => {
+  test('preserves L2 stored standalone row heights across load, hide and reopen (the marked row, Hidden Panels and Panel Add)', async ({ page }, testInfo) => {
     await page.addInitScript(key => {
       localStorage.setItem(key, JSON.stringify({
         version: 2, preset: 'step',
@@ -836,12 +836,25 @@ test.describe('raw table placement and reveal', () => {
     // Hide keeps chart rows at 420 / 270 px; Panel Add marks a hidden panel as already present.
     await hideRawTable(page);
     await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
-    await add(page).click();
-    await expect(choice(page)).toBeDisabled();
-    await page.keyboard.press('Escape');
-
-    // Reopen from Hidden Panels restores 480 px row height, focus and scroll.
     const reveal = await observeRawTableReveal(page);
+    await add(page).click();
+    await expect(choice(page)).toContainText('이미 있음');
+    await expect(choice(page)).toBeEnabled();
+
+    // One press on the marked row shows the hidden panel again: 480 px row height, focus and scroll.
+    await choice(page).click();
+    await expect(rawTab(page)).toHaveAttribute('aria-selected', 'true');
+    await expect(rawTab(page)).toBeFocused();
+    await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270], ['table', 480]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
+    await expectRow(page);
+    await expectRawTableReveal(reveal);
+    await expect(rawTab(page)).toBeInViewport();
+    await evidence(page, testInfo, 'l2-reopen-already-shown');
+
+    // Reopen from Hidden Panels restores the same.
+    await hideRawTable(page);
+    await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
+    await main(page).evaluate(node => { node.scrollTop = 0; });
     await reopenFromHidden(page);
     await expect(rawTab(page)).toHaveAttribute('aria-selected', 'true');
     await expect(rawTab(page)).toBeFocused();

@@ -16,6 +16,7 @@ export { useArrivalFocus, type ArrivalFocusOptions } from './platform/useArrival
 export { useAfterPress } from './platform/useAfterPress';
 export { useScreenIdentity } from './platform/useScreenIdentity';
 export { useMainTab, useMainTabOptional, useTabKey } from './platform/useMainTab';
+export { readPaneScreen } from './platform/tab-stamp';
 export { useCarriedPeriod, useOpenBeside, type OpenBeside } from './platform/useOpenBeside';
 export { registerMainScrollReset } from './platform/main-scroll';
 export { useModuleHost, type ModuleShellPorts } from './registry/module-host';

@@ -147,6 +147,26 @@ describe('PanelAddMenu (#2398)', () => {
     expect(screen.getByRole('menu')).toBeInTheDocument();
   });
 
+  it.each([['menu', undefined], ['popover', { id: 'c', title: { ko: '비교', en: 'Compare' } }]] as const)('`showAction` makes a shown row a choice of its own, by press and by Enter (%s)', async (_kind, category) => {
+    const user = userEvent.setup();
+    const show = vi.fn();
+    const onAdd = open({ items: ITEMS.map(item => ({ ...item, ...(category && { category }) })), shown: ['trend', 'dist'], showAction: id => id === 'trend' ? show : undefined });
+    const rowOf = (id: string) => document.querySelector<HTMLElement>(`[data-panel-row="${id}"]`)!;
+    await user.click(screen.getByRole('button', { name: '패널 추가' }));
+    expect(rowOf('trend')).toHaveTextContent('이미 있음');
+    expect(rowOf('trend')).not.toHaveAttribute('aria-disabled');
+    expect(rowOf('dist')).toHaveAttribute('aria-disabled', 'true');
+    await user.click(rowOf('dist'));
+    expect(rowOf('trend')).toBeInTheDocument();
+    await user.click(rowOf('trend'));
+    expect(show).toHaveBeenCalledTimes(1);
+    expect(rowOf('trend')).toBeNull();
+    await user.click(screen.getByRole('button', { name: '패널 추가' }));
+    if (category) await user.keyboard('{Enter}'); else { rowOf('trend').focus(); await user.keyboard('{Enter}'); }
+    expect(show).toHaveBeenCalledTimes(2);
+    expect(onAdd).not.toHaveBeenCalled();
+  });
+
   it('adds with «추가하면 고정» on by default; unchecking keeps the menu open and adds without pinning', async () => {
     const user = userEvent.setup();
     const onAdd = open();

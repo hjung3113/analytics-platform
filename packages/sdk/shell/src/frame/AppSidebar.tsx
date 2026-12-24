@@ -1,11 +1,13 @@
-import { memo } from 'react';
+import { memo, useRef } from 'react';
 import type { ComponentType, ReactNode } from 'react';
-import { ChevronLeft, Clock3, Star } from 'lucide-react';
+import { ChevronLeft, Clock3, Ellipsis, Star } from 'lucide-react';
 import { emptyGlobal, type NavView, type SpaceId } from '@ap/contracts';
 import { badgeCountText } from '@ap/components';
 import { type MenuEntry, PlatformLink, useI18n, useMessages, useRecentVisits } from '@ap/kernel';
 import { isImplementedMenu, useHostPlatformSelector, useScreenPlace } from '@ap/kernel/host';
-import { navRowVariants, NavCurrentMarker, cn, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
+import { navRowVariants, NavCurrentMarker, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
+import { isPlainClick, useMenuPick } from '../tabs/menuTabs';
+import { useRunOnClose } from '../tabs/useRunOnClose';
 import { MyMenusSection } from './MyMenusSection';
 import { ScopeSelector } from '../context/ScopeSelector';
 import { SHELL_MESSAGES } from '../messages';
@@ -256,18 +258,31 @@ export const NavItem = memo(function NavItem({ menu, active: activeOverride, hre
     if (activeId !== menu.id) return false;
     return routed?.id !== menu.id || !menu.navViews?.length || currentNavView(menu.navViews, page) === null;
   });
+  const { pick, hasTabs } = useMenuPick();
+  const actions = useRef<HTMLButtonElement>(null);
+  const picked = useRunOnClose();
   const { tx, t } = useI18n();
+  const m = useMessages(SHELL_MESSAGES);
   const Icon = menu.icon;
   const label = labelOverride ?? tx(menu.label);
   const count = unread !== undefined && unread !== null && unread > 0 ? unread : 0;
   const name = labelPrefix ? `${labelPrefix}: ${label}` : label;
   const hasCount = navCount !== undefined && navCount >= 0;
-  return <PlatformLink via="sidebar" href={href} aria-label={count > 0 ? t('unreadNamed', { label: name, count }) : hasCount ? t('countNamed', { label: name, count: navCount }) : name} aria-current={active ? 'page' : undefined}
-    className={navRowVariants({ active })}>
+  const row = <PlatformLink via="sidebar" href={href} onClick={event => { if (!isPlainClick(event)) return; event.preventDefault(); pick({ menuId: menu.id, href, via: 'sidebar', row: explicitHref === undefined }); }} aria-label={count > 0 ? t('unreadNamed', { label: name, count }) : hasCount ? t('countNamed', { label: name, count: navCount }) : name} aria-current={active ? 'page' : undefined}
+    className={cn(navRowVariants({ active }), hasTabs && 'group-focus-within/nav-row:pr-8 group-hover/nav-row:pr-8')}>
     {active && <NavCurrentMarker />}
     <Icon className="size-4 shrink-0" aria-hidden />
     <span className="min-w-0 flex-1 truncate">{label}</span>{!isImplementedMenu(menu) && <span className="rounded-pill bg-surface-row-selected px-1.5 py-0.5 t-badge text-text-secondary">{t('planned')}</span>}{count > 0 && <span aria-hidden className="rounded-pill bg-surface-row-selected px-1.5 py-0.5 t-badge text-text-secondary">{badgeCountText(count)}</span>}{count === 0 && hasCount && <span aria-hidden className="rounded-pill bg-surface-row-selected px-1.5 py-0.5 t-badge text-text-secondary">{badgeCountText(navCount)}</span>}
   </PlatformLink>;
+  if (!hasTabs) return row;
+  return <div className="group/nav-row relative">
+    {row}
+    <DropdownMenu onOpenChange={open => { if (open) picked.clear(); }}>
+      <DropdownMenuTrigger asChild><button ref={actions} type="button" aria-label={m('menuRowActions', { menu: name })} title={m('menuRowActions', { menu: name })}
+        className="absolute right-1.5 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-sm text-text-muted opacity-0 hover:bg-surface-row-hover hover:text-text-primary focus-visible:opacity-100 group-focus-within/nav-row:opacity-100 group-hover/nav-row:opacity-100 data-[state=open]:opacity-100"><Ellipsis className="size-3.5" aria-hidden /></button></DropdownMenuTrigger>
+      <DropdownMenuContent align="start" onCloseAutoFocus={event => { picked.run(event, actions.current); }}><DropdownMenuItem onSelect={() => { picked.queue(() => { pick({ menuId: menu.id, href, via: 'sidebar', newTab: true }); }); }}>{m('openInNewTab')}</DropdownMenuItem></DropdownMenuContent>
+    </DropdownMenu>
+  </div>;
 });
 
 /** A `navViews` sub-item under its menu row (expanded sidebar only). Only the current view carries `aria-current`; its parent row then does not. */
