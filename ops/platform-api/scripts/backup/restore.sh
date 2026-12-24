@@ -167,7 +167,7 @@ fail_hint() {
     bk_log "Target project '$PROJECT' keeps its half-built volumes for inspection: $PG_VOL, $MINIO_VOL."
     bk_log "Failed-restore branch: read the error above, fix the cause, then restore into a NEW --project name; remove the failed target only after inspecting it:"
     bk_log "  docker compose -p $PROJECT --env-file <env> -f <compose> down; docker volume rm $PG_VOL $MINIO_VOL"
-    [ "$LIVE_STOPPED" -eq 0 ] || bk_log "The live project '$PROJECT' was stopped for --replace-live; its volumes are unchanged. Start it again with the original env (unset RELEASE_*_VOLUME overrides): docker compose -p $PROJECT ... up -d"
+    [ "$LIVE_STOPPED" -eq 0 ] || bk_log "The live project '$PROJECT' was stopped for --replace-live; its volumes are unchanged. Start it again with the original env (unset RELEASE_*_VOLUME overrides): $(bk_start_hint)"
   fi
   [ -z "${TMP:-}" ] || rm -rf -- "${TMP:?}"
   bk_lock_release
@@ -336,7 +336,7 @@ bk_log "WARNING: this restore brings back the state of $BACKUP_CREATED_AT. $ACTI
 bk_log "Switch traffic: stop the old stack's edge/backend, then start this one with the SAME env plus"
 bk_log "  RELEASE_POSTGRES_VOLUME=$PG_VOL RELEASE_MINIO_VOLUME=$MINIO_VOL (put both lines in $ENV_FILE),"
 bk_log "  and run (keep $PINS_FILE: it pins the verified images; use it on every start of this project; upgrade.sh keeps it current):"
-bk_log "  $(bk_dc_hint "$PINS_FILE") up -d"
+bk_log "  $(bk_start_hint "$PINS_FILE")"
 trap - EXIT
 rm -rf -- "${TMP:?}"
 bk_lock_release

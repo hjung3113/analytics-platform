@@ -447,6 +447,16 @@ exit 0
   chmodSync(join(bin, 'docker'), 0o755);
 }
 
+// Every compose start command in a script's output. One that names no service, or leaves out --no-deps, also runs the migrate
+// job, which may raise the job queue schema above what the previous backend accepts.
+const printedStarts = (err) => err.match(/docker compose -p [^;&\n]* up -d[^;&\n]*/g) ?? [];
+const startCmd = (dc) =>
+  `${dc} up -d --no-deps --wait postgres minio && ${dc} up -d --no-deps backend edge`;
+function assertStartsWithoutMigrate(err, dc) {
+  assert.ok(err.includes(startCmd(dc)), err);
+  for (const cmd of printedStarts(err)) assert.match(cmd, / --no-deps /, `runs migrate: ${cmd}`);
+}
+
 describe('upgrade.sh ordering (stub docker)', () => {
   function go(extraEnv = {}, { envName = 'env', composeFile = COMPOSE } = {}) {
     const bin = tmp();
@@ -506,6 +516,16 @@ describe('upgrade.sh ordering (stub docker)', () => {
       assert.ok(!moved.calls.some((c) => c.includes(statement)), 'the upgrade only prints it');
       assert.ok(!go(env).err.includes('pgboss'), 'nothing to say when the version did not move');
     }
+  });
+  test('going back without a pin file: the start leaves the migrate job out and comes after the version statement', () => {
+    for (const env of [{}, { STUB_READY_RC: '1' }]) {
+      const r = go({ ...env, STUB_QUEUE_AFTER: '49' });
+      const dc = dcCmd(r.envFile, '').trim();
+      assertStartsWithoutMigrate(r.err, dc);
+      assert.ok(r.err.indexOf('set version = 30') < r.err.indexOf(startCmd(dc)), r.err);
+    }
+    const stopped = go({ STUB_DUMP_RC: '3' });
+    assertStartsWithoutMigrate(stopped.err, dcCmd(stopped.envFile, '').trim());
   });
   test('a failed migrate job that moved the job queue schema: the version is read again, not remembered', () => {
     const r = go({ STUB_MIGRATE_RC: '1', STUB_QUEUE_AFTER: '49' });
@@ -1844,6 +1864,23 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
     assert.doesNotMatch(r.err, /relaypass/);
   });
 
+  test('the printed switch-over, and the printed return to the live stack, never run the migrate job', () => {
+    const done = restoreRun();
+    assert.equal(done.code, 0, done.err);
+    const dc = (r, project) =>
+      r.err.match(new RegExp(`docker compose -p ${project} .*?(?= up -d)`))?.[0];
+    assert.match(dc(done, 'restored') ?? '', / -f \S*docker-compose\.restore-restored\.yml$/);
+    assertStartsWithoutMigrate(done.err, dc(done, 'restored'));
+
+    const failed = restoreRun(
+      { RESTORE_CONFIRM: 'platform-api', STUB_PGRESTORE_RC: '1' },
+      { args: ['--replace-live'], project: 'platform-api' },
+    );
+    assert.notEqual(failed.code, 0);
+    assert.match(failed.err, /was stopped for --replace-live/);
+    assertStartsWithoutMigrate(failed.err, dc(failed, 'platform-api'));
+  });
+
   test('--replace-live refused by the lock leaves the holder pin file byte-identical', () => {
     const maint = tmp();
     const composeDir = tmp();
@@ -1970,6 +2007,7 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
       ...r,
       calls,
       log: calls.join('\n'),
+      dc: `docker compose -p platform-api --env-file ${envFile} -f ${compose} -f ${pinFile}`,
       pinFile,
       files,
       pins: existsSync(pinFile) ? readFileSync(pinFile, 'utf8') : null,
@@ -2028,6 +2066,48 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
     assert.equal(upgradeRollbackLines(r.err).filter((l) => /image rollback/.test(l)).length, 1);
   });
 
+  for (const [version, before] of [
+    ['30', null],
+    ['49', 'set version = 30'],
+    ['', 'job queue schema version is unknown'],
+  ]) {
+    for (const [failure, env] of [
+      ['migrate', { STUB_MIGRATE_RC: '1' }],
+      ['start', { STUB_UP_RC: '1' }],
+    ]) {
+      for (const pending of [0, 1]) {
+        // A migration that was applied has no start from the old pin file (next test).
+        if (failure === 'start' && pending === 1) continue;
+        test(`${failure} failing, ${pending} pending, job queue schema '${version}': no printed start of the previous release runs migrate`, () => {
+          const r = pinned('v2', {
+            extraEnv: {
+              ...env,
+              STUB_QUEUE_AFTER: version,
+              ...(pending === 0 ? { STUB_TWO_TAGS: '1' } : {}),
+            },
+          });
+          assert.notEqual(r.code, 0);
+          assert.match(r.err, new RegExp(`pending in the target image: ${pending}\\b`));
+          assertStartsWithoutMigrate(r.err, r.dc);
+          const start = r.err.indexOf(startCmd(r.dc));
+          assert.equal(r.err.indexOf(startCmd(r.dc), start + 1), -1, 'printed once');
+          if (before) {
+            const at = r.err.indexOf(before);
+            assert.ok(at >= 0 && at < start, r.err);
+          }
+          assert.equal(/shows none of the 1 pending migration/.test(r.err), pending === 1, r.err);
+        });
+      }
+    }
+  }
+
+  test('a successful upgrade: the way back starts from the pin file after the version statement, without migrate', () => {
+    const r = pinned('v2', { extraEnv: { STUB_QUEUE_AFTER: '49' } });
+    assert.equal(r.code, 0, r.err);
+    assertStartsWithoutMigrate(r.err, r.dc);
+    assert.ok(r.err.indexOf('set version = 30') < r.err.indexOf(startCmd(r.dc)), r.err);
+  });
+
   test('a failure after a migration was applied never tells the operator to start the previous images from the pin file', () => {
     const r = pinned('v2', { extraEnv: { STUB_UP_RC: '1' } });
     assert.notEqual(r.code, 0);
@@ -2038,6 +2118,9 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
     );
     assert.doesNotMatch(r.err, /start the previous release with it/);
     assert.match(r.err, /Do NOT start \S+ with it: its database is already migrated/);
+    const moved = pinned('v2', { extraEnv: { STUB_UP_RC: '1', STUB_QUEUE_AFTER: '49' } });
+    assert.match(moved.err, /Do NOT start/);
+    assert.deepEqual(printedStarts(moved.err), []);
   });
 
   test('a signal right after the pin swap: the output says the pin already names the new images and the .pre copy exists', () => {

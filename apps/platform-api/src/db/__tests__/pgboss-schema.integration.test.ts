@@ -48,6 +48,21 @@ function statementsBeforeUpgrade(): string[] {
     .filter((statement) => /\bpgboss\./.test(statement.replace(/--[^\n]*/g, '')));
 }
 
+type Queryable = Pick<DbHandle['pool'], 'query'>;
+
+/** What `read` sees after `statement`, which is then rolled back. */
+async function afterStatement<T>(handle: DbHandle, statement: string, read: (db: Queryable) => Promise<T>) {
+  const client = await handle.pool.connect();
+  try {
+    await client.query('begin');
+    await client.query(statement);
+    return await read(client);
+  } finally {
+    await client.query('rollback');
+    client.release();
+  }
+}
+
 async function inTransaction(handle: DbHandle, statements: string[]) {
   const client = await handle.pool.connect();
   try {
@@ -64,69 +79,70 @@ async function inTransaction(handle: DbHandle, statements: string[]) {
 
 /**
  * What defines a pg-boss schema, one sorted line per object, with the schema name taken out. `table` is the table a line
- * belongs to. Rights are not part of it: a fresh install has none of ours (`rightsIn`).
+ * belongs to, `dated` whether that is a daily partition directly under queue_stats. Rights are not part of it: a fresh install has none of ours (`rightsIn`).
  */
-async function catalogOf(handle: DbHandle, schema: string) {
-  const { rows } = await handle.pool.query<{ table: string | null; line: string }>(
+async function catalogOf(db: Queryable, schema: string) {
+  const { rows } = await db.query<{ table: string | null; dated: boolean; line: string }>(
     `with ns as (select oid from pg_namespace where nspname = $1),
-          rel as (select c.*, coalesce(' of ' || i.inhparent::regclass, '') as parent
+          rel as (select c.*, coalesce(' of ' || i.inhparent::regclass, '') as parent,
+                         c.relispartition and c.relname ~ '^queue_stats_\\d{8}$'
+                           and i.inhparent = to_regclass($1 || '.queue_stats') as dated
                     from pg_class c join ns on ns.oid = c.relnamespace left join pg_inherits i on i.inhrelid = c.oid),
           tab as (select * from rel where relkind in ('r', 'p'))
-     select relname as table, 'table ' || relname || ' owner ' || pg_get_userbyid(relowner) || parent
+     select relname as table, dated, 'table ' || relname || ' owner ' || pg_get_userbyid(relowner) || parent
               || coalesce(' partition by ' || pg_get_partkeydef(oid), '')
               || coalesce(' ' || pg_get_expr(relpartbound, oid), '') as line from tab
      union all
-     select tab.relname, 'column ' || tab.relname || '.' || a.attname || ' ' || format_type(a.atttypid, a.atttypmod)
+     select tab.relname, tab.dated, 'column ' || tab.relname || '.' || a.attname || ' ' || format_type(a.atttypid, a.atttypmod)
               || case when a.attnotnull then ' not null' else '' end
               || coalesce(' default ' || pg_get_expr(d.adbin, d.adrelid), '')
        from tab join pg_attribute a on a.attrelid = tab.oid and a.attnum > 0 and not a.attisdropped
        left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
      union all
-     select tab.relname, 'index ' || pg_get_indexdef(i.indexrelid) || rel.parent
+     select tab.relname, tab.dated, 'index ' || pg_get_indexdef(i.indexrelid) || rel.parent
               || case when i.indisvalid then '' else ' INVALID' end
        from tab join pg_index i on i.indrelid = tab.oid join rel on rel.oid = i.indexrelid
      union all
-     select tab.relname, 'constraint ' || tab.relname || ' ' || k.conname || ' ' || pg_get_constraintdef(k.oid)
+     select tab.relname, tab.dated, 'constraint ' || tab.relname || ' ' || k.conname || ' ' || pg_get_constraintdef(k.oid)
        from tab join pg_constraint k on k.conrelid = tab.oid
      union all
-     select null, 'function owner ' || pg_get_userbyid(p.proowner) || ' '
+     select null, false, 'function owner ' || pg_get_userbyid(p.proowner) || ' '
               || regexp_replace(pg_get_functiondef(p.oid), '\\s+', ' ', 'g')
        from pg_proc p join ns on ns.oid = p.pronamespace
      union all
-     select null, 'enum ' || t.typname || ' ' || string_agg(e.enumlabel, ',' order by e.enumsortorder)
+     select null, false, 'enum ' || t.typname || ' ' || string_agg(e.enumlabel, ',' order by e.enumsortorder)
        from pg_type t join ns on ns.oid = t.typnamespace join pg_enum e on e.enumtypid = t.oid group by t.typname`,
     [schema],
   );
   return rows
-    .map(({ table, line }) => ({ table, line: line.replaceAll(`${schema}.`, 'pgboss.').trim() }))
+    .map(({ table, dated, line }) => ({ table, dated, line: line.replaceAll(`${schema}.`, 'pgboss.').trim() }))
     .sort((a, b) => (a.line < b.line ? -1 : 1));
 }
 
-/** Every right someone other than the owner holds in the schema, as `object -> grantee: rights`. */
-async function rightsIn(handle: DbHandle, schema: string): Promise<Record<string, string>> {
-  const { rows } = await handle.pool.query<{ object: string; rights: string }>(
+/** Every right in the schema, the owner's too, as `object -> grantee: rights`. */
+async function rightsIn(db: Queryable, schema: string): Promise<Record<string, string>> {
+  const { rows } = await db.query<{ object: string; rights: string }>(
     `with ns as (select * from pg_namespace where nspname = $1),
           object as (
-            select 'schema' as name, nspowner as owner, coalesce(nspacl, acldefault('n', nspowner)) as acl from ns
+            select 'schema' as name, coalesce(nspacl, acldefault('n', nspowner)) as acl from ns
             union all
-            select 'table ' || relname, relowner, coalesce(relacl, acldefault('r', relowner))
+            select 'table ' || relname, coalesce(relacl, acldefault('r', relowner))
               from pg_class join ns on ns.oid = relnamespace where relkind in ('r', 'p')
             union all
-            select 'column ' || relname || '.' || attname, relowner, attacl
+            select 'column ' || relname || '.' || attname, attacl
               from pg_class join ns on ns.oid = relnamespace join pg_attribute on attrelid = pg_class.oid
             union all
-            select 'function ' || proname, proowner, coalesce(proacl, acldefault('f', proowner))
+            select 'function ' || proname, coalesce(proacl, acldefault('f', proowner))
               from pg_proc join ns on ns.oid = pronamespace)
      select name || ' -> ' || case grantee when 0 then 'PUBLIC' else pg_get_userbyid(grantee) end as object,
             string_agg(privilege_type || case when is_grantable then ' WITH GRANT OPTION' else '' end, ', '
                        order by privilege_type) as rights
-       from object, aclexplode(acl) where grantee <> owner group by 1`,
+       from object, aclexplode(acl) group by 1`,
     [schema],
   );
   return Object.fromEntries(rows.map(({ object, rights }) => [object, rights]));
 }
 
-const DATED_PARTITION = /^queue_stats_\d{8}$/;
 const RAW_IN_PACKAGE = 'FUNCTION pgboss.create_queue(';
 const RAW_HERE = 'FUNCTION pgboss._create_queue_unsafe(';
 // The refusal text still names the roles of before 0076.
@@ -137,6 +153,12 @@ const WRAPPER =
   'permitted via pgboss.create_queue from fops_app (ADR-0008); pre-create partitioned queues via a Drizzle ' +
   "migration as fops_migrate' USING ERRCODE = '42501'; END IF; " +
   'PERFORM pgboss._create_queue_unsafe(queue_name, options); END; $function$';
+
+/** What our schema holds besides the wrapper, read from a fresh install of the package. */
+const packageLines = async (db: Queryable, schema: string) =>
+  (await catalogOf(db, schema))
+    .filter(({ dated }) => !dated)
+    .map(({ line }) => line.replace(RAW_IN_PACKAGE, RAW_HERE));
 
 describe.skipIf(!runIntegration)('pgboss schema left by the migrations', () => {
   let app: DbHandle;
@@ -164,13 +186,22 @@ describe.skipIf(!runIntegration)('pgboss schema left by the migrations', () => {
   it('equals a fresh install of the installed package, except for the named differences', async () => {
     // Named differences: pg-boss's create_queue is our _create_queue_unsafe, our create_queue is the wrapper over it,
     // and the dated queue_stats partitions do not exist here (persistQueueStats is off). Rights are held below.
-    const expected = (await catalogOf(migrate, fresh))
-      .filter(({ table }) => !DATED_PARTITION.test(table ?? ''))
-      .map(({ line }) => line.replace(RAW_IN_PACKAGE, RAW_HERE));
-    const live = await catalogOf(migrate, 'pgboss');
+    const expected = await packageLines(migrate.pool, fresh);
+    const live = await catalogOf(migrate.pool, 'pgboss');
 
     expect(expected.length).toBeGreaterThan(150);
     expect(live.map(({ line }) => line)).toEqual([...expected, WRAPPER].sort());
+  });
+
+  it('excepts only a real dated partition of queue_stats, not another table with such a name', async () => {
+    const before = await packageLines(migrate.pool, fresh);
+    const withTable = (sql: string) => afterStatement(migrate, sql, (db) => packageLines(db, fresh));
+    const partition = `create table ${fresh}.queue_stats_20990101 partition of ${fresh}.queue_stats
+                         for values from ('2099-01-01') to ('2099-01-02')`;
+    expect(await withTable(partition)).toEqual(before);
+    expect(await withTable(`create table ${fresh}.queue_stats_20990101 (id int primary key)`)).toContain(
+      'column queue_stats_20990101.id integer not null',
+    );
   });
 
   it('leaves no background index build for a server to run', async () => {
@@ -178,9 +209,21 @@ describe.skipIf(!runIntegration)('pgboss schema left by the migrations', () => {
     expect(rows).toEqual([]);
   });
 
-  it('gives platform_app the rights the server uses, and nobody else a table', async () => {
+  it('gives platform_app the rights the server uses, the owner all of them, and nobody else a table', async () => {
     const all = 'DELETE, INSERT, SELECT, UPDATE';
-    expect(await rightsIn(migrate, 'pgboss')).toEqual({
+    const live = await catalogOf(migrate.pool, 'pgboss');
+    const tables = new Set(live.flatMap(({ table }) => table ?? []));
+    const functions = live.flatMap(({ line }) => /^function .*? FUNCTION pgboss\.(\w+)\(/.exec(line)?.[1] ?? []);
+    const owned = [
+      ['schema', 'CREATE, USAGE'],
+      ...[...tables].map((name) => [
+        `table ${name}`,
+        'DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE',
+      ]),
+      ...functions.map((name) => [`function ${name}`, 'EXECUTE']),
+    ];
+    expect(await rightsIn(migrate.pool, 'pgboss')).toEqual({
+      ...Object.fromEntries(owned.map(([name, rights]) => [`${name} -> platform_migrate`, rights])),
       'schema -> platform_app': 'USAGE',
       'table bam -> platform_app': all,
       'table instance -> platform_app': all,
@@ -201,6 +244,17 @@ describe.skipIf(!runIntegration)('pgboss schema left by the migrations', () => {
           [`function ${name} -> platform_app`, 'EXECUTE'],
         ]),
       ),
+    });
+  });
+
+  it('shows a right its owner lost', async () => {
+    const before = await rightsIn(migrate.pool, 'pgboss');
+    const after = await afterStatement(migrate, 'revoke update on pgboss.version from platform_migrate', (db) =>
+      rightsIn(db, 'pgboss'),
+    );
+    expect(after).toEqual({
+      ...before,
+      'table version -> platform_migrate': 'DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE',
     });
   });
 

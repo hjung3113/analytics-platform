@@ -157,6 +157,9 @@ pins_committed() { # the pin swap (mv .new -> pin file) is the commit point: it 
 dc_hint() { # the operator's compose command for this project (with the restore pin file when the installation has one)
   if [ "$HAS_PINS" -eq 1 ]; then bk_dc_hint "$PINS_FILE"; else bk_dc_hint; fi
 }
+start_hint() { # the operator's command that starts the previous release without the migrate job
+  if [ "$HAS_PINS" -eq 1 ]; then bk_start_hint "$PINS_FILE"; else bk_start_hint; fi
+}
 image_rollback_cmd() { # the docker tag commands that move :local back to the :pre-<ts> rollback set
   local s=''
   [ -z "$PRE_BACKEND" ] || s="docker tag $PRE_BACKEND $BACKEND_REPO:local"
@@ -181,21 +184,34 @@ print_stopped() { # the last lines of a failed run whose maintenance work has se
   [ "$TARGET" = local ] || return 0
   if [ -n "$PRE_MIGRATE" ]; then
     print_snapshot_rollback
-    bk_log "   Target local: the :local tags already hold the new images, so \`up -d\` would first run the NEW migrate image on a database without a verified backup. Use \`start backend\` only, or first move :local back: $(image_rollback_cmd)"
+    bk_log "   Target local: the :local tags already hold the new images, so \`up -d\` would first run the NEW migrate image on a database without a verified backup. Use \`start backend\` only, or first move :local back: $(image_rollback_cmd); then start without the migrate job: $(start_hint)"
   else
     bk_log "   Target local: the :local tags already hold the new images, so \`up -d\` would first run the NEW migrate image on a database without a verified backup (no :pre-$TS migrate tag was taken). Use \`start backend\` only."
   fi
 }
-print_queue_rollback() { # print_queue_rollback [unsettled]; pg-boss 12.18 refuses a job queue schema newer than its own
-  local now=''
-  [ "$MIGRATE_STARTED" -eq 1 ] || return 0
-  # Read here and never remembered: a migrate job that failed or was interrupted may have committed. While it may still
-  # run (unsettled) no answer would be final.
-  [ "${1:-}" = unsettled ] || now="$(bk_queue_version 2>/dev/null)" || now=''
-  if [ -z "$now" ]; then
-    bk_log "   The job queue schema version is unknown (it could not be read; it was $QUEUE_BEFORE before this upgrade). Before starting the previous backend image on this database, read it: $(dc_hint) exec -T postgres psql -U postgres -d platform -c 'select version from pgboss.version'. If it is not $QUEUE_BEFORE, follow backup-restore-upgrade.md, Job queue schema version."
-  elif [ "$now" != "$QUEUE_BEFORE" ]; then
-    bk_log "   The migrate job moved the job queue schema from version $QUEUE_BEFORE to $now. To start the previous backend image on this database, first run: $(dc_hint) stop backend; $(dc_hint) exec -T postgres psql -U postgres -d platform -c 'update pgboss.version set version = $QUEUE_BEFORE' (backup-restore-upgrade.md, Job queue schema version)"
+print_previous_start() { # print_previous_start [unsettled]; last, because the job queue schema version may have to go back first
+  local now='' when=''
+  # pg-boss 12.18 refuses a job queue schema newer than its own.
+  if [ "$MIGRATE_STARTED" -eq 1 ]; then
+    # Read here and never remembered: a migrate job that failed or was interrupted may have committed. While it may still
+    # run (unsettled) no answer would be final.
+    [ "${1:-}" = unsettled ] || now="$(bk_queue_version 2>/dev/null)" || now=''
+    if [ -z "$now" ]; then
+      when="Only when the job queue schema version is $QUEUE_BEFORE again: "
+      bk_log "   The job queue schema version is unknown (it could not be read; it was $QUEUE_BEFORE before this upgrade). Before starting the previous backend image on this database, read it: $(dc_hint) exec -T postgres psql -U postgres -d platform -c 'select version from pgboss.version'. If it is not $QUEUE_BEFORE, follow backup-restore-upgrade.md, Job queue schema version."
+    elif [ "$now" != "$QUEUE_BEFORE" ]; then
+      when='After that statement: '
+      bk_log "   The migrate job moved the job queue schema from version $QUEUE_BEFORE to $now. To start the previous backend image on this database, first run: $(dc_hint) stop backend; $(dc_hint) exec -T postgres psql -U postgres -d platform -c 'update pgboss.version set version = $QUEUE_BEFORE' (backup-restore-upgrade.md, Job queue schema version)"
+    fi
+  fi
+  if [ "$HAS_PINS" -eq 0 ] || pins_committed; then
+    [ -z "$when" ] || bk_log "   ${when}with the previous images back in place (:pre-$TS), start them without the migrate job: $(start_hint)"
+  elif [ "$MIGRATED" -eq 1 ]; then
+    : # print_rollback says not to start the previous images on this database
+  elif [ "$MIGRATE_STARTED" -eq 1 ] && [ "$pending" != 0 ]; then
+    bk_log "   ${when}start the previous release from the pin file only if the migration journal shows none of the $pending pending migration(s) applied ($(dc_hint) exec -T postgres psql -U postgres -d platform -c 'select id, hash, created_at from drizzle.__drizzle_migrations order by id desc limit 5'): $(start_hint) ; otherwise restore the backup above into a new project."
+  else
+    bk_log "   ${when}start the previous release from the pin file, without the migrate job: $(start_hint)"
   fi
 }
 print_rollback() { # the one place that tells how to go back after a failure past the backup step; printed once
@@ -211,10 +227,8 @@ print_rollback() { # the one place that tells how to go back after a failure pas
       # The database of $PROJECT already has migrations the previous images do not know: starting them on it is the
       # mismatch the pin file exists to prevent.
       bk_log "   restore pin file $PINS_FILE is unchanged (it still names the previous images). Do NOT start $PROJECT with it: its database is already migrated. Go back by restoring the backup above into a new project (restore.sh writes that project's own pin file)."
-    elif [ "$MIGRATE_STARTED" -eq 1 ] && [ "$pending" != 0 ]; then
-      bk_log "   restore pin file $PINS_FILE is unchanged (it still names the previous images). Start $PROJECT with it only if the migration journal shows none of the $pending pending migration(s) applied ($(dc_hint) exec -T postgres psql -U postgres -d platform -c 'select id, hash, created_at from drizzle.__drizzle_migrations order by id desc limit 5'): $(bk_dc_hint "$PINS_FILE") up -d; otherwise restore the backup above into a new project."
     else
-      bk_log "   restore pin file $PINS_FILE is unchanged (it still names the previous images); start the previous release with it: $(bk_dc_hint "$PINS_FILE") up -d"
+      bk_log "   restore pin file $PINS_FILE is unchanged (it still names the previous images); how to start them is the last step below"
     fi
   fi
   [ -z "$PRE_BACKEND" ] || bk_log "   image rollback: $(image_rollback_cmd)"
@@ -227,14 +241,14 @@ on_exit() {
   if [ "$rc" -ne 0 ] && [ "$BACKUP_DONE" -eq 1 ]; then failed_late=1; print_rollback; fi
   [ -z "$PINS_NEW" ] || rm -f -- "$PINS_NEW"
   if settle_children; then
-    [ "$failed_late" -eq 0 ] || print_queue_rollback
+    [ "$failed_late" -eq 0 ] || print_previous_start
     rm -rf -- "${tmp:?}"
     if [ "$BK_LOCK_HELD" -eq 1 ]; then
       bk_lock_release
       [ "$rc" -eq 0 ] || print_stopped "$rc"
     fi
   else
-    [ "$failed_late" -eq 0 ] || print_queue_rollback unsettled
+    [ "$failed_late" -eq 0 ] || print_previous_start unsettled
     rm -rf -- "${tmp:?}"
     bk_log "UPGRADE STOPPED (exit $rc) but maintenance work of this run may still be running. The maintenance lock is KEPT: $(bk_lock_path)"
     bk_log "Check: ps -p ${CHILD_PID:-<pid above>}; docker ps --filter label=com.docker.compose.project=$PROJECT --filter label=com.docker.compose.service=migrate"
@@ -336,7 +350,7 @@ fi
 MIGRATE_MAY_RUN=0
 [ "$pending" = 0 ] || MIGRATED=1
 # The job queue schema version is not checked here: the migrate job fails when it is not the one the new backend needs, and
-# readiness below decides the rest. It is only read for the going-back text (print_queue_rollback).
+# readiness below decides the rest. It is only read for the going-back text (print_previous_start).
 
 # 5. Start and check readiness.
 bk_log 'starting the stack'
@@ -363,5 +377,5 @@ if [ "$HAS_PINS" -eq 1 ]; then
   bk_log "   to roll the pins back: mv -f '$PINS_PRE' '$PINS_FILE' (together with the image rollback)"
 fi
 print_snapshot_rollback
-print_queue_rollback
+print_previous_start
 bk_log "UPGRADE OK. Backup taken first: $BACKUP_DIR"

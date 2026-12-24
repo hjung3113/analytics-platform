@@ -160,6 +160,14 @@ bk_dc_hint() { # bk_dc_hint [pin file]: the compose command an operator runs for
   [ -z "${1:-}" ] || cmd="$cmd -f $(printf '%q' "$1")"
   printf '%s\n' "$cmd"
 }
+# Starts services on a database whose journal already matches them. A plain `up -d` would also run the migrate job, and the
+# migrate image can be newer than the backend (a backup of a rolled-back installation): it then raises the job queue schema
+# above what that backend accepts. `minio-bootstrap` is left out too: the bucket and account are in the MinIO volume.
+bk_start_hint() { # bk_start_hint [pin file]
+  local dc
+  dc="$(bk_dc_hint "${1:-}")"
+  printf '%s up -d --no-deps --wait postgres minio && %s up -d --no-deps backend edge\n' "$dc" "$dc"
+}
 # Image pin file (restore.sh writes it, upgrade.sh keeps it current): immutable ids for every service that runs one of the three images.
 bk_write_pins() { # bk_write_pins <file> <backend-id> <migrate-id> <web-id> <origin comment>
   local file="$1" svc
