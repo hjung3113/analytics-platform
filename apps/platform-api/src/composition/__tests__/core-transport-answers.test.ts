@@ -221,12 +221,27 @@ describe('client address behind the proxies', () => {
   const direct = { ip: '127.0.0.1', protocol: 'http', host: 'x.test' };
   const forwarded = { protocol: 'https', host: 'fwd.test' };
 
+  const CHAIN = '198.51.100.9, 203.0.113.7, 192.0.2.3';
+
+  // Each proxy appends `, <address>` to what it received (ops/platform-api/edge/nginx.conf), so nothing a client writes in
+  // front may move the choice off the appended entries.
+  const clientValues = [
+    { from: 'a tab-only entry', value: '198.51.100.9,\t' },
+    { from: 'empty entries', value: '198.51.100.9,, ,' },
+    { from: 'a spoofed address with tabs', value: '198.51.100.8,\t198.51.100.9\t' },
+  ];
+  const behindClientValue = clientValues.flatMap(({ from, value }) => [
+    { env: 'production', hops: 1, from, chain: `${value}, 192.0.2.3`, seen: { ip: '192.0.2.3', ...forwarded } },
+    { env: 'production', hops: 2, from, chain: `${value}, 203.0.113.7, 192.0.2.3`, seen: { ip: '203.0.113.7', ...forwarded } },
+  ] as const);
+
   it.each([
-    { env: 'production', hops: 0, seen: direct },
-    { env: 'production', hops: 1, seen: { ip: '192.0.2.3', ...forwarded } },
-    { env: 'production', hops: 2, seen: { ip: '203.0.113.7', ...forwarded } },
-    { env: 'development', hops: 2, seen: direct },
-  ] as const)('$env with $hops trusted hops → $seen.ip, also as the rate-limit key', async ({ env, hops, seen }) => {
+    { env: 'production', hops: 0, from: 'plain addresses', chain: CHAIN, seen: direct },
+    { env: 'production', hops: 1, from: 'plain addresses', chain: CHAIN, seen: { ip: '192.0.2.3', ...forwarded } },
+    { env: 'production', hops: 2, from: 'plain addresses', chain: CHAIN, seen: { ip: '203.0.113.7', ...forwarded } },
+    { env: 'development', hops: 2, from: 'plain addresses', chain: CHAIN, seen: direct },
+    ...behindClientValue,
+  ] as const)('$env with $hops trusted hops behind $from → $seen.ip, also as the rate-limit key', async ({ env, hops, chain, seen }) => {
     const built = await buildTransport({ NODE_ENV: env, TRUSTED_PROXY_HOPS: hops });
     app = built.app;
     app.get('/ip', PUBLIC, async (req) => ({ ip: req.ip, protocol: req.protocol, host: req.host }));
@@ -235,7 +250,7 @@ describe('client address behind the proxies', () => {
       url: '/ip',
       headers: {
         host: 'x.test',
-        'x-forwarded-for': '198.51.100.9, 203.0.113.7, 192.0.2.3',
+        'x-forwarded-for': chain,
         'x-forwarded-host': 'fwd.test',
         'x-forwarded-proto': 'https',
       },
