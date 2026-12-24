@@ -36,10 +36,13 @@ export function detailFocusFallback(
     ?? (available(main) ? main : null);
 }
 
-// A disappearing action returns focus to its pane root (a board pane, ADR-0049), else main, or page content outside a shell (06 §26).
+/** The place a screen is drawn in: `main`, or the card of the side screen beside it. It outlives every page shown there. */
+export const SCREEN_PLACE_SELECTOR = 'main[tabindex], [data-side-screen][tabindex]';
+
+// A disappearing action returns focus to its pane root (a board pane, ADR-0049), else the place of its screen, or page content outside a shell (06 §26).
 export function pageFallbackTarget(source: HTMLElement | null): HTMLElement | null {
   return source?.closest<HTMLElement>(`${PANE_ROOT_SELECTOR}[tabindex]`)
-    ?? source?.closest<HTMLElement>('main[tabindex]')
+    ?? source?.closest<HTMLElement>(SCREEN_PLACE_SELECTOR)
     ?? source?.closest<HTMLElement>('[data-platform-page-content]')
     ?? source?.querySelector<HTMLElement>('[data-platform-page-content]')
     ?? null;

@@ -34,7 +34,7 @@ function Page({ rows, enabled = true, refresh, late = false, shown = rows }: {
   )) : <p>loading</p>;
   return (
     <div data-platform-page>
-      <h1 tabIndex={0}>Queue</h1>
+      <h1 data-platform-page-title tabIndex={0}>Queue</h1>
       <button type="button">Elsewhere</button>
       {late ? <LateRows key={JSON.stringify(shown)}>{lists}</LateRows> : lists}
       {state.selected ? <div role="dialog"><button type="button" onClick={state.close}>Close</button></div> : null}
@@ -197,6 +197,16 @@ describe('useInPlaceDetail', () => {
     view.rerender(<Page rows={{ queue: ['b'] }} />);
 
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Elsewhere' }));
+  });
+
+  it.each(['main', 'section'] as const)('takes the focus back from the %s a screen stands in, where a detail that went away left it', Place => {
+    const place = (rows: InPlaceDetailRows) => <Place data-testid="place" tabIndex={-1} {...(Place === 'section' ? { 'data-side-screen': true } : {})}><Page rows={rows} /></Place>;
+    render(place({ queue: ['a'] }));
+    click(link('queue', 'a')!);
+    const close = screen.getByRole('button', { name: 'Close' });
+    screen.getByTestId('place').focus();
+    click(close);
+    expect(document.activeElement).toBe(link('queue', 'a'));
   });
 
   it('falls back to the page heading when a denial replaced the list body', () => {

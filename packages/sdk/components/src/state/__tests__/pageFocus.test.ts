@@ -42,24 +42,23 @@ it('keeps the steps of a path bar without a page to its board pane', () => {
 
 describe('a button beside the content of a side page', () => {
   const beside = () => {
-    document.body.innerHTML = `<main id="platform-main" tabindex="-1"></main><section data-side-screen tabindex="-1">
-      <div data-platform-page><div><button>act</button></div><div data-platform-page-content tabindex="-1" id="content"></div></div></section>`;
+    document.body.innerHTML = `<main id="platform-main" tabindex="-1"></main><section data-side-screen tabindex="-1" id="card">
+      <div data-platform-page><div><button>act</button></div><div data-platform-page-content tabindex="-1"></div></div></section>`;
     const button = document.querySelector('button')!;
     button.focus();
     return button;
   };
 
-  it('keeps the focus on Reset while it stays', () => {
-    const reset = beside();
-    focusPageFallback(reset);
-    expect(document.activeElement).toBe(reset);
+  it('gives the focus to the card before Reset acts, as main takes it on the main screen', () => {
+    focusPageFallback(beside());
+    expect(document.activeElement?.id).toBe('card');
   });
 
-  it('gives the focus to the page content once a picker is gone', () => {
+  it('gives the focus to the card once a picker is gone', () => {
     const picker = beside();
     const restore = capturePageFocusReturn(picker);
     picker.remove();
     restore();
-    expect(document.activeElement?.id).toBe('content');
+    expect(document.activeElement?.id).toBe('card');
   });
 });

@@ -45,18 +45,18 @@ function returnKey(opened: Opened<unknown>, keys: readonly string[]): string | n
     ?? null;
 }
 
-/** Focus nobody owns: the closed detail's content is gone, or the drawer parked focus on the page container. */
+/** Focus nobody owns: the closed detail's content is gone, or it was parked on the page container or the place of its screen. */
 function focusIsParked(): boolean {
   const active = document.activeElement;
-  return !active || active === document.body || !active.isConnected || active.matches('main, [data-platform-page-content]');
+  return !active || active === document.body || !active.isConnected || active.matches('main, [data-side-screen], [data-platform-page-content]');
 }
 
 /**
  * A list page that opens a row's detail in place instead of navigating (06 §26 focus return). The selection is page memory,
  * never a URL key; the consumer mounts its detail once for the page's lifetime and passes `selected`, so state the detail
  * owns survives close and reopen. On close, and after each list answer while a detail is open, the return target is the
- * opening control, else the next row of the same list as it was when opened, else the previous row, else the page heading
- * (`[data-platform-page] h1`, also when the list body was replaced by a denial). Rows a virtual table mounts after the
+ * opening control, else the next row of the same list as it was when opened, else the previous row, else the page title
+ * (`[data-platform-page-title]`, also when the list body was replaced by a denial). Rows a virtual table mounts after the
  * answer take the target when they mount, and a close during a re-read moves focus once the rows are back. Focus moves only
  * while nobody holds it.
  */
@@ -87,7 +87,7 @@ export function useInPlaceDetail<S>({ rows, enabled, refresh }: InPlaceDetailOpt
     awaited.current = null;
     const key = returnKey(subject, rows[subject.list] ?? []);
     if (key === null) {
-      const heading = subject.page?.isConnected ? subject.page.querySelector<HTMLElement>('h1') : null;
+      const heading = subject.page?.isConnected ? subject.page.querySelector<HTMLElement>('[data-platform-page-title]') : null;
       if (heading) land(heading, focus);
       return;
     }
