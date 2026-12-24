@@ -3,6 +3,7 @@ import { FULL, allot, sumWeights } from '../../dock/engine/shares';
 import { isColumn, locate, locatePanel, nodeAt, panelOrder, readingOrder, type Layout } from '../../dock/engine/tree';
 import { discardHiddenLayout, keepUnchangedHiddenLayout, sameHiddenLayout, stillHidden } from './hiddenLayout';
 import { intentOf, layoutPanelOrder } from './layoutPanels';
+import { withoutNames } from './lending';
 import { recordPlacement, recordUserEdit, stillEntered, withoutDeleted } from './otherMode';
 import { presetNeighbour, presetOf, presetRoot, singleGroup } from './preset';
 import { normalizeWorkspace } from './read';
@@ -525,11 +526,12 @@ function reduceCommand(state: WorkspaceState, command: Command, ctx: Ctx, onRowM
     case 'delete': {
       if (primary && !command.panelIds) return state;
       const ids = command.panelIds ? [command.panelId, ...command.panelIds] : [command.panelId];
+      const start = ctx.spec.awayIds ? withoutNames(state, wholeOf(state), ids.filter(panelId => panelId !== ctx.spec.primaryId)) : state;
       next = ids.reduce((current, panelId) =>
         panelId === ctx.spec.primaryId
           ? current
           : deletePanel(current, panelId, ctx.spec.panelIds.includes(panelId)),
-        state);
+        start);
       if (next === state) return command.panelIds ? state : normalizeWorkspace(restore(state), ctx);
       const layout = carryAutomaticRows(state, next.layout, ctx);
       const updated = restore(layout === next.layout ? next : { ...next, layout });

@@ -167,7 +167,8 @@ it('keeps a stored edit through linked → classic → linked, and after a reloa
   };
   expect(layout()).toEqual(edited);
   await drill('Chuck');
-  expect(layout()).toEqual({ groups: ['tree+previous', 'current'], shares: ['column 29'] });
+  // The equipment table took its space from the distribution. Step 3 lacks both, so the two panels there share it and keep their ratio.
+  expect(layout()).toEqual({ groups: ['tree+previous', 'current'], shares: ['column 44'] });
   await drill('PM1');
   expect(layout()).toEqual(edited);
   await reload(step4);

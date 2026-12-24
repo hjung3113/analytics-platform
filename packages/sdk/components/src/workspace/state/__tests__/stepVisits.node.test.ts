@@ -7,9 +7,9 @@ import type { Command, Ctx, WorkspaceState } from '../types';
 import { alike, box, column, difference, draw, frontOf, group, layoutOf, leads, neighbours, nodesOf, panelsOf, placementKinds, placementsOf, play, randomFrom, randomTree, reload, row,rowsOf, shuffled, stage, tabPairs, unlike, visit, wholeOf, without, type Lead, type Turn } from './steps.inputs';
 
 // 504: the first height of a new row, where the whole gives the screen more rows than the dock did. 1717: a row nobody placed keeps no height from another step. 3174: a raised height is not stored. 3645: a track grows from next to nothing.
-// 4112: a first height is kept. 4171: a height only the whole has. 7865: tabs of a mode left long ago. 7898: a main result beside another
+// 4112: a first height is kept. 4171: a height only the whole has. 5464: weights so coarse that half of one is rounded. 7865: tabs of a mode left long ago. 7898: a main result beside another
 // unplaced panel. 9917: a height for one row of a column.
-const turns = [...Array.from({ length: 400 }, (_, index) => index + 1), 504, 1717, 3174, 3645, 4112, 4171, 7865, 7898, 9917].flatMap(play);
+const turns = [...Array.from({ length: 400 }, (_, index) => index + 1), 504, 1717, 3174, 3645, 4112, 4171, 5464, 7865, 7898, 9917].flatMap(play);
 /** The first few turns that break a rule; none is the pass. */
 const broken = (rule: (turn: Turn) => string | false | undefined) => turns.flatMap(turn => {
   const fault = rule(turn);
@@ -59,7 +59,7 @@ function changedElsewhere({ command, before, after, visited, seen, placed, there
   // A resized panel that the other step lacks lends its new size to the panels beside it there, and one nobody placed is taken in beside others.
   const lending = [...free, ...resized.flat().filter(id => !panelsOf(next).includes(id)), ...panelsOf(before.layout).filter(id => !placed.has(id))];
   const beside = new Set(lending.flatMap(id => states.flatMap(({ layout, wholeLayout, memory }) => [...memory?.receivers?.[id] ?? [],
-    ...[layout, wholeLayout].flatMap(each => each ? [(other: string) => free.has(other), (other: string) => !panelsOf(next).includes(other)].flatMap(gone => neighbours(each, id, gone)) : [])])));
+    ...[layout, wholeLayout].flatMap(each => each ? neighbours(each, id, other => !panelsOf(next).includes(other)) : [])])));
   // A panel that is not where the border was moved follows the nearest one that is.
   const loose = (ids: string[]) => ids.some(id => beside.has(id) || (resized.length > 0 && !panelsOf(after.layout).includes(id)));
   const apart = (ids: string[]) => ids.some(id => resized.some(side => side.includes(id))) && !resized.some(side => ids.every(id => side.includes(id)));
@@ -131,7 +131,7 @@ describe('generated steps and edits', () => {
 
   // Here P2 is stricter than the dock: the space a panel frees or takes changes the share or the height of one that is not beside it, also when the
   // same command runs with no panel absent. Each is named with its turn, so that P2 itself allows nothing more.
-  it.each([[1345, 3], [3743, 7], [4356, 3], [5287, 5], [6840, 3], [6840, 6], [7837, 4], [10296, 4], [12020, 1], [12164, 6], [12273, 7]])('P2 seed %i turn %i changes what the dock changes without absent panels', (seed, at) => {
+  it.each([[3743, 7], [4356, 3], [5287, 5], [6840, 3], [6840, 6], [10296, 4], [12020, 1], [12164, 6]])('P2 seed %i turn %i changes what the dock changes without absent panels', (seed, at) => {
     const turn = play(seed)[at]!;
     const { command, before, here, there, seen } = turn;
     const ctx = { ...here.ctx, spec: { ...here.ctx.spec, panelIds: panelsOf(wholeOf(before)), awayIds: new Set<string>() } };

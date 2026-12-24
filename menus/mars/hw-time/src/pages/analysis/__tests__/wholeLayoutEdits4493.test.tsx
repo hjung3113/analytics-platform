@@ -229,3 +229,23 @@ describe.each(['live', 'reloaded'])('a panel placed at step 3 stands at step 4 w
     expect(rows()).toEqual(there);
   }, 60_000);
 });
+
+it('gives the space of the distribution that step 3 lacks to both panels it was taken from, live and reloaded', async () => {
+  await open(step4);
+  await command('motion-distribution', '계층 묶음으로 옮기기');
+  await command('motion-distribution', '오른쪽으로 나누기');
+  await command('previous', '오른쪽으로 나누기');
+  await open(step4);
+  const placed = layout();
+  expect(groups().slice(0, 3)).toEqual(['tree', 'previous', 'motion-distribution']);
+  // The tree and the previous step are as wide as each other at step 4, so also at step 3.
+  const between = () => separators().map(line => Number(line.getAttribute('aria-valuenow')));
+  expect(between()[1]).toBe(50);
+  await toStep3();
+  expect(groups()).toEqual(['tree', 'previous', 'current']);
+  expect(between()).toEqual([50, 29]);
+  await open(step3);
+  expect(between()).toEqual([50, 29]);
+  await open(step4);
+  expect(layout()).toEqual(placed);
+}, 60_000);

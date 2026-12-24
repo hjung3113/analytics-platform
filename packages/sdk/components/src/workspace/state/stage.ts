@@ -1,13 +1,14 @@
 import { itemAt } from '../../itemAt';
 import { activate, flattenOf, insert, removePanels, type Share } from '../../dock/engine/edit';
 import { CAP, FULL, rebase, sumWeights } from '../../dock/engine/shares';
-import { isColumn, locate, locatePanel, nodeAt, panelOrder, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
+import { isColumn, locate, locatePanel, nodeAt, panelOrder, type FreeBranch, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
 import { intentOf, layoutPanelOrder } from './layoutPanels';
+import { namesOf } from './lending';
 import { captureDepartures, comparePlacementTargets, departureLimit, matchesPlacement, placementTarget, restorePlacement } from './placement';
 import { normalizeTree } from '../../dock/engine/normalize';
 import { presetNeighbour, presetOf, presetRoot, singleGroup } from './preset';
 import { allocateStackRows, applyRowMinimums, carryRows, layoutRows, NEW_ROW_HEIGHT, sharedDeclaration, unsizeSharedRows } from './rows';
-import { alreadyShown, carryWhole, credit, project, wholeOf, withWhole } from './wholeLayout';
+import { alreadyShown, carryWhole, project, wholeOf, withWhole, without } from './wholeLayout';
 import type { Ctx, PlacementMemory, RowHeightOrigin, SharedRow, WorkspaceSpec, WorkspaceState } from './types';
 
 const half: Share = { ofTarget: FULL / 2 };
@@ -151,6 +152,30 @@ function isPutAway(state: WorkspaceState, id: string): boolean {
   return (intentOf(state, id)?.place.at ?? 'free') !== 'free';
 }
 
+/** Without steps: the track that takes the space of `departed`: the one it was taken from, or for a panel the user moved the nearest. */
+function credit(state: WorkspaceState, spec: WorkspaceSpec, departed: FreeNode, parent: FreeBranch, gone: ReadonlySet<string>): number | undefined {
+  if (state.layout.mode === 'stack' && parent.dir === 'column') return undefined;
+  const ids = panelOrder(departed);
+  const id = ids.filter((panelId) => state.memory?.marked?.includes(panelId)).at(-1) ?? ids.at(-1);
+  if (id === undefined) return undefined;
+  const split = spec.panelSplits?.[id];
+  const index = parent.children.indexOf(departed);
+  const marked = state.memory?.marked?.includes(id);
+  const declared = parent.dir === 'row' && split && 'before' in split ? [split.before] : [];
+  const receivers = state.memory?.receivers;
+  const explicit = receivers && Object.hasOwn(receivers, id) ? receivers[id] : undefined;
+  if (!marked && !(explicit ?? declared).length) return undefined;
+  const living = parent.children.map((node) => panelOrder(node).some((panelId) => !gone.has(panelId)));
+  const target = parent.children.findIndex((node, at) => living[at] && (explicit ?? declared).some((anchor) => locate(node, anchor)));
+  if (target >= 0) return target;
+  if (!marked) return undefined;
+  for (let distance = 1; distance < living.length; distance++) {
+    if (living[index + distance]) return index + distance;
+    if (living[index - distance]) return index - distance;
+  }
+  return undefined;
+}
+
 function removeDeparted(state: WorkspaceState, spec: WorkspaceSpec, known: ReadonlySet<string>) {
   const before = layoutPanelOrder(state.layout);
   // With steps, the whole layout keeps the places (`openStep`).
@@ -238,8 +263,7 @@ function openStep(state: WorkspaceState, spec: WorkspaceSpec, removed: Layout, i
   if (!spec.awayIds && !state.wholeLayout) return { layout: removed, whole: null };
   const held = new Set(layoutPanelOrder(current));
   const dropped = forgotten(state, spec, held);
-  const whole = dropped.size ? removePanels(current, dropped, (departed, parent) => credit({ ...state, layout: current }, spec, departed, parent, dropped),
-    { activeFallback: 'first' }).layout : current;
+  const whole = without(current, { ids: dropped, namesOf: (id, parent) => namesOf(state, spec, id, parent) });
   if (!whole) return { layout: absentLayout(removed, spec.primaryId), whole };
   const shown = new Set([...held].filter(isShown));
   const present = layoutPanelOrder(state.layout);

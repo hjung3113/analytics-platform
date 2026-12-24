@@ -84,7 +84,8 @@ export function neighbours(layout: Layout, id: string, gone: (id: string) => boo
 
 /**
  * What `layout` shows otherwise than `whole` without the panels that are not on screen, or nothing. It uses none of the code under test: the splits
- * and groups that are left are those of the screen, and a shown track weighs its own part and that of the absent ones beside it, whichever lend to it.
+ * and groups that are left are those of the screen, and a shown track weighs its own part and that of the absent ones beside it, whichever of the
+ * shown tracks have it, one or several in their own ratio.
  */
 export function unlike(whole: Layout, layout: Layout): 'groups' | 'share' | undefined {
   const held = panelsOf(whole);
@@ -119,10 +120,12 @@ export function unlike(whole: Layout, layout: Layout): 'groups' | 'share' | unde
     const screen = drawn.find(each => each.type === 'branch' && each.dir === node.dir && text(each.children) === text(living.map(({ part }) => part)));
     // Its tracks are not one split on screen when some joined another, and a lone one has no share.
     if (living.length < 2 || screen?.type !== 'branch') return true;
+    const own = living.map(({ weight }) => weight);
+    const takers = Array.from({ length: 2 ** own.length - 1 }, (_, bits) => own.map((weight, at) => (bits + 1) >> at & 1 ? weight : 0));
     const lent = (sums: number[], [next, ...rest]: number[]): boolean => next === undefined
       ? sums.every((sum, at) => Math.abs(sum / total(sums) - itemAt(screen.sizes, at) / total(screen.sizes)) < 1e-3)
-      : lent(sums, rest) || sums.some((_, at) => lent(sums.map((sum, to) => to === at ? sum + next : sum), rest));
-    return lent(living.map(({ weight }) => weight), tracks.flatMap(({ part, weight }) => part ? [] : [weight]));
+      : lent(sums, rest) || takers.some(parts => lent(sums.map((sum, at) => sum + next * itemAt(parts, at) / total(parts)), rest));
+    return lent(own, tracks.flatMap(({ part, weight }) => part ? [] : [weight]));
   };
   return nodesOf(whole).flatMap(all).every(weighs) ? undefined : 'share';
 }

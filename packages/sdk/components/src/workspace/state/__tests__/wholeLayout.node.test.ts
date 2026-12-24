@@ -139,6 +139,20 @@ it.each<[string, Layout['mode'], FreeNode, FreeNode, string]>([
     'column[30.0 (p) | 70.0 row[32.0 column[50.0 (a) | 50.0 (d)] | 48.0 (b) | 20.0 (c)]]'],
   ['below some tracks of a row, where another panel stands between', 'fit', row([40, 40, 20], column([50, 50], x, other), y, p), row([60, 20, 20], column([60, 40], row([50, 50], x, y), z), other, p),
     'row[80.0 column[60.0 row[50.0 column[50.0 (a) | 50.0 (d)] | 50.0 (b)] | 40.0 (c)] | 20.0 (p)]'],
+  ['beside the last row of a neighbour that was a column', 'stack', column([1, 1], x, y), row([50, 50], column([50, 50], x, y), z), '300 (a) // 350 row[50.0 (b) | 50.0 (c)]'],
+  ['beside the first row of a neighbour that was a column, where it stood before that', 'stack', column([1, 1], y, z), row([50, 50], x, column([50, 50], y, z)), '300 row[50.0 (a) | 50.0 (b)] // 350 (c)'],
+  ['below a whole row, where another panel stands between its first and last track', 'fit', row([40, 30, 30], x, other, y), column([40, 30, 30], row([50, 50], x, y), z, other),
+    'column[57.1 row[40.0 (a) | 30.0 (d) | 30.0 (b)] | 42.9 (c)]'],
+  ['right of a whole row, where another panel stands between its first and last track', 'fit', row([40, 30, 30], x, other, y), column([70, 30], row([80, 20], column([50, 50], x, y), z), other),
+    'row[32.0 (a) | 24.0 (d) | 24.0 (b) | 20.0 (c)]'],
+  ['below a row inside a column, where another panel stands between its first and last track', 'fit', column([30, 70], p, row([40, 30, 30], x, other, y)), column([30, 40, 10, 20], p, row([50, 50], x, y), z, other),
+    'column[30.0 (p) | 56.0 row[40.0 (a) | 30.0 (d) | 30.0 (b)] | 14.0 (c)]'],
+  ['right of a row inside a column, where another panel stands between its first and last track', 'fit', column([30, 70], p, row([40, 30, 30], x, other, y)), column([30, 40, 30], p, row([80, 20], column([50, 50], x, y), z), other),
+    'column[30.0 (p) | 70.0 row[32.0 (a) | 24.0 (d) | 24.0 (b) | 20.0 (c)]]'],
+  ['below a row of a Stack, where another panel stands between its first and last track', 'stack', column([1, 1], row([40, 30, 30], x, other, y), p), column([1, 1, 1, 1], row([50, 50], x, y), z, other, p),
+    '300 row[40.0 (a) | 30.0 (d) | 30.0 (b)] // auto (c) // 350 (p)'],
+  ['right of a column in a row of a Stack, where another panel stands between its first and last track', 'stack', row([50, 50], p, column([40, 30, 30], x, other, y)),
+    column([1, 1], row([50, 40, 10], p, column([50, 50], x, y), z), other), '400 row[50.0 (p) | 40.0 column[40.0 (a) | 30.0 (d) | 30.0 (b)] | 10.0 (c)]'],
   ['a row right below its neighbour, before a row that is absent', 'stack', column([1, 1, 1], x, z, other), column([1, 1, 1], x, y, other), '300 (a) // auto (b) // 350 (c) // 400 (d)'],
   ['a row of its own, counted on screen', 'stack', column([1, 1, 1], p, x, z), column([1, 1, 1], x, y, z), '300 (p) // 350 (a) // auto (b) // 400 (c)'],
   ['a row of its own between two rows of one column', 'stack', row([50, 50], p, column([50, 50], x, z)), column([1, 1, 1], x, y, z), '400 row[50.0 (p) | 50.0 column[23.1 (a) | 26.9 (b) | 50.0 (c)]]'],
@@ -186,6 +200,35 @@ describe('the first command takes in a panel nobody placed', () => {
     const edited = applyCommand(visited, { type: 'resizeEdge', edge: 'left', px: 123 }, ctx);
     expect(draw(edited.layout)).toBe(draw(visited.layout));
     expect(draw(edited.wholeLayout!, { sizes: false })).toBe(expected);
+  });
+});
+
+describe('a height mode the user returns to takes in the panels that came since', () => {
+  const mode = (to: Layout['mode']): Command => ({ type: 'mode', mode: to });
+
+  it('beside the last row of a column of the other mode, and leaves that mode as it was', () => {
+    const at = (away: string[], layout: FreeNode): Ctx => ({ ...full, spec: { ...context(away).spec, presets: [{ id: 'base', layout }] } });
+    const before = at(['b', 'c'], row([40, 60], group('a'), group('p')));
+    // `b` comes in front of `p` as a tab, and `c` beside both.
+    const after = at([], row([30, 40, 30], group('a'), group('b', 'p'), group('c')));
+    const run = (state: WorkspaceState, ctx: Ctx, ...commands: Command[]) => commands.reduce((current, command) => applyCommand(current, command, ctx), state);
+    const own = run(stage({ version: 2, preset: 'base', layout: { mode: 'fit', root: row([40, 60], group('a'), group('p')) } }, before), before,
+      mode('stack'), { type: 'moveBelow', panelId: 'p' }, mode('fit'));
+    const fit = run(visit(own, after), after, { type: 'move', panelId: 'p', target: { panelId: 'b', position: 'bottom' } });
+    expect(draw(fit.layout, { sizes: false })).toBe('column[(a) | row[column[(b) | (p)] | (c)]]');
+    const stack = run(fit, after, mode('stack'));
+    expect(draw(stack.layout, { sizes: false })).toBe('(a) // (b) // row[(p) | (c)]');
+    expect(draw(reload(stack, after).layout)).toBe(draw(stack.layout));
+    expect(draw(run(stack, after, mode('fit')).layout)).toBe(draw(fit.layout));
+  });
+
+  it('beside the smallest part that holds its neighbour, where another panel stands between', () => {
+    const root = (...nodes: FreeNode[]): Layout => layoutOf('stack', column(nodes.map(() => 1), ...nodes));
+    const kept: Layout = { mode: 'fit', root: row([40, 60], group('a'), column([50, 50], group('b'), group('c'))) };
+    const beside = row([50, 50], group('a'), group('b'));
+    // `p` came between the two rows after the user left Fit.
+    const state = stage({ version: 2, preset: 'base', layout: root(beside, group('p'), group('c')), otherMode: { preset: 'base', layout: kept, entered: root(beside, group('c')) } }, full);
+    expect(draw(applyCommand(state, mode('fit'), full).layout, { sizes: false })).toBe('column[row[(a) | column[(b) | (c)]] | (p)]');
   });
 });
 

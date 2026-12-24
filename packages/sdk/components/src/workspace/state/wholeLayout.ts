@@ -10,20 +10,21 @@
 //   user takes it in. It enters beside everything that its neighbour on screen stands for: the widest part of the whole that shows only that
 //   neighbour there (`widestPart`), so it opens no split a person made. In Stack that part never goes past the row that holds the neighbour; in Fit
 //   it may reach the whole width or height. A height mode the user returns to takes in its newer panels in the same way (`withPlacesOf`).
+//   Where the neighbour's panels stand in several rows of a kept Stack arrangement, the panel opens beside the last of them, or the first when it
+//   stood before them. Where another shown panel stands between them, it opens beside the smallest part that holds them all.
 // - Row heights that only a minimum or a measurement raised are shown and not carried.
 import { itemAt, lastAt } from '../../itemAt';
 import { activate, insert, insertDrop, removePanels, type Part, type Share, type Target } from '../../dock/engine/edit';
-import { CAP, FULL, allot, rebase, refine, sumWeights } from '../../dock/engine/shares';
+import { CAP, FULL, allot, sumWeights } from '../../dock/engine/shares';
 import { locate, locatePanel, nodeAt, panelOrder, readingOrder, type FreeBranch, type FreeGroup, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
 import { intentOf, layoutPanelOrder } from './layoutPanels';
+import { lendsTo, lent, namesOf, takersOf, withNames, withoutNames, type Absence } from './lending';
 import { sameStructure } from './placement';
 import { NEW_ROW_HEIGHT, fitFromStack, keepRowPx, layoutRows } from './rows';
 import type { WorkspaceSpec, WorkspaceState } from './types';
 
 export const half: Share = { ofTarget: FULL / 2 };
 type Ids = ReadonlySet<string>;
-/** The absent panels of a layout, and the track beside each that takes its space meanwhile. */
-type Absence = { ids: Ids; creditOf: (departed: FreeNode, parent: FreeBranch) => number | undefined };
 
 /**
  * Weights are integers, so the same shares at another scale differ by a rounding step or two of the coarser one. Below a tenth of `FULL` a step
@@ -36,41 +37,18 @@ function sameRatios(left: readonly number[], right: readonly number[], steps = 3
 
 export const wholeOf = (state: WorkspaceState): Layout => state.wholeLayout ?? state.layout;
 
-/** The track that takes the space of `departed`: the one it was taken from, or for a panel the user moved the nearest. */
-export function credit(state: WorkspaceState, spec: WorkspaceSpec, departed: FreeNode, parent: FreeBranch, gone: Ids): number | undefined {
-  if (state.layout.mode === 'stack' && parent.dir === 'column') return undefined;
-  const ids = panelOrder(departed);
-  const id = ids.filter((panelId) => state.memory?.marked?.includes(panelId)).at(-1) ?? ids.at(-1);
-  if (id === undefined) return undefined;
-  const split = spec.panelSplits?.[id];
-  const index = parent.children.indexOf(departed);
-  const marked = state.memory?.marked?.includes(id);
-  const declared = parent.dir === 'row' && split && 'before' in split ? [split.before] : [];
-  const receivers = state.memory?.receivers;
-  const explicit = receivers && Object.hasOwn(receivers, id) ? receivers[id] : undefined;
-  if (!marked && !(explicit ?? declared).length) return undefined;
-  const living = parent.children.map((node) => panelOrder(node).some((panelId) => !gone.has(panelId)));
-  const target = parent.children.findIndex((node, at) => living[at] && (explicit ?? declared).some((anchor) => locate(node, anchor)));
-  if (target >= 0) return target;
-  if (!marked) return undefined;
-  for (let distance = 1; distance < living.length; distance++) {
-    if (living[index + distance]) return index + distance;
-    if (living[index - distance]) return index - distance;
-  }
-  return undefined;
-}
-
 function absenceIn(whole: Layout, shown: Ids, state: WorkspaceState, spec: WorkspaceSpec): Absence {
   const ids = new Set(layoutPanelOrder(whole).filter(id => !shown.has(id)));
-  const { marked, receivers } = state.memory ?? {};
-  // All others share the space of a panel the user put away; a step's own panel gives it back to the panels it was taken from.
-  // This reads the state and not the step's declaration, because every step must see the same arrangement.
-  const lends = (id: string) => (intentOf(state, id)?.place.at ?? 'free') === 'free' || (!!receivers?.[id] && !marked?.includes(id));
-  return { ids, creditOf: (departed, parent) =>
-    panelOrder(departed).some(lends) ? credit({ ...state, layout: whole }, spec, departed, parent, ids) : undefined };
+  return { ids, namesOf: (id, parent) => lendsTo(state, spec, id, parent) };
 }
 
-const without = (layout: Layout, { ids, creditOf }: Absence) => removePanels(layout, ids, creditOf, { activeFallback: 'first' }).layout;
+/** `layout` without the absent panels, whose space goes to the panels that had it (`lending.ts`). */
+export function without(layout: Layout, absent: Absence): Layout | null {
+  if (!layoutPanelOrder(layout).some(id => absent.ids.has(id))) return layout;
+  const full: Layout = layout.mode === 'fit' ? { mode: 'fit', root: lent(layout.root, absent) }
+    : { mode: 'stack', rows: layout.rows.map(row => ({ ...row, node: lent(row.node, absent) as StackRow['node'] })) };
+  return removePanels(full, absent.ids, undefined, { activeFallback: 'first' }).layout;
+}
 
 function shownPart(node: FreeNode, absent: Absence): FreeNode | null {
   const part = without({ mode: 'fit', root: node }, absent);
@@ -196,36 +174,33 @@ function fitNode(node: FreeNode, view: FreeNode, absent: Absence): FreeNode {
 }
 
 /**
- * The sizes of `node` once its shown tracks weigh `weight`. Each stands for itself and for the absent tracks that lend it their space. An absent
- * track that lends to all of them keeps its ratio to the nearest shown one, so the panels of another step scale together.
+ * The sizes of `node` once its shown tracks weigh `weight`. What an absent track lends grows and shrinks with those that have it, each by its part, so
+ * it is the same part of them as before. An absent track that lends to all keeps its ratio to the nearest shown one, so the panels of another step
+ * scale together.
  */
-function fitSizes(node: FreeBranch, tracks: readonly { index: number; weight: number }[], { creditOf }: Absence): number[] {
-  const members = tracks.map(({ index }) => [index]);
-  const followers = tracks.map((): number[] => []);
-  for (const [index, child] of node.children.entries()) {
-    if (tracks.some(track => track.index === index)) continue;
-    const receiver = creditOf(child, node);
-    const lentTo = tracks.findIndex(track => track.index === receiver);
+function fitSizes(node: FreeBranch, tracks: readonly { index: number; weight: number }[], absent: Absence): number[] {
+  const own = tracks.map(({ index }) => itemAt(node.sizes, index));
+  const held = [...own];
+  const loans = node.children.flatMap((_, index) => {
+    if (tracks.some(track => track.index === index)) return [];
+    const takers = takersOf(node, index, absent).map(taker => tracks.findIndex(track => track.index === taker));
+    const size = itemAt(node.sizes, index);
+    const all = sumWeights(takers.map(at => itemAt(own, at)));
+    const parts = takers.map(at => ({ at, part: size * itemAt(own, at) / all }));
+    for (const { at, part } of parts) held[at] = itemAt(held, at) + part;
     const nearest = tracks.reduce((best, track, at) => Math.abs(track.index - index) < Math.abs(itemAt(tracks, best).index - index) ? at : best, 0);
-    if (lentTo >= 0) itemAt(members, lentTo).push(index);
-    else itemAt(followers, nearest).push(index);
-  }
-  const weightOf = (sizes: readonly number[], indices: readonly number[]) => sumWeights(indices.map(index => itemAt(sizes, index)));
-  const held = members.map(indices => weightOf(node.sizes, indices));
+    return [{ index, parts: parts.length ? parts : [{ at: nearest, part: size }] }];
+  });
   const wanted = tracks.map(({ weight }) => weight);
   if (sameRatios(held, wanted)) return node.sizes;
-  // Tracks that are a small part of `node` need finer weights to hold the shares they have on screen.
-  const factor = Math.min(Math.floor(CAP / sumWeights(node.sizes)), Math.ceil(FULL / sumWeights(held)));
-  const sizes = factor > 1 ? refine(node.sizes, factor) : [...node.sizes];
-  const asked = allot(sumWeights(members.map(indices => weightOf(sizes, indices))), wanted);
-  for (const [at, indices] of members.entries()) {
-    const scale = itemAt(asked, at) / weightOf(sizes, indices);
-    // Beside a track that was next to nothing the scale has no bound, and `rebase` is exact only for weights up to `CAP`.
-    for (const index of itemAt(followers, at)) sizes[index] = Math.min(CAP, Math.max(1, Math.round(itemAt(sizes, index) * scale)));
-    const weights = allot(Math.max(indices.length, itemAt(asked, at)), indices.map(index => itemAt(sizes, index)));
-    indices.forEach((index, member) => { sizes[index] = Math.max(1, itemAt(weights, member)); });
-  }
-  return sumWeights(sizes) > CAP ? rebase(sizes) : sizes;
+  const scales = held.map((size, at) => itemAt(wanted, at) / sumWeights(wanted) * sumWeights(held) / size);
+  const sizes = [...node.sizes];
+  tracks.forEach(({ index }, at) => { sizes[index] = itemAt(own, at) * itemAt(scales, at); });
+  for (const { index, parts } of loans) sizes[index] = sumWeights(parts.map(({ at, part }) => part * itemAt(scales, at)));
+  // Tracks that are a small part of `node` need finer weights to hold the shares they have on screen. Beside a track that was next to nothing the scale
+  // has no bound, but all weights together are at most `CAP`.
+  const factor = Math.min((CAP - sizes.length) / sumWeights(sizes), Math.max(1, FULL / sumWeights(held)));
+  return sizes.map(size => Math.max(1, Math.round(size * factor)));
 }
 
 /** `whole` with the sizes and tab order of `view`, which has the same splits and groups. A row as tall as in `was` keeps its own height. */
@@ -320,20 +295,22 @@ function placeIn(rest: Layout, screen: Layout, { target, tabIndex }: Pick<Placem
   return tabIndex === undefined ? { target } : { target, at: { tabIndex: tabIn(rest, target.panelId, own?.group.panels ?? [], tabIndex) } };
 }
 
-/** `whole` after the command that gave panels a place on the screen `before`. */
-function placeInWhole(whole: Layout, before: Layout, { ids, native, target, tabIndex }: Placement): Layout {
+/** `whole` after the command that gave panels a place on the screen `before`, and the panel that place is beside or with. */
+function placeInWhole(whole: Layout, before: Layout, { ids, native, target, tabIndex }: Placement): { layout: Layout; beside?: string } {
   const moved = new Set(ids);
   const [rest, screen] = [whole, before].map(layout => removePanels(layout, moved).layout) as [Layout | null, Layout | null];
-  if (!rest || !screen) return whole;
+  if (!rest || !screen) return { layout: whole };
   const group: FreeGroup = { type: 'group', panels: ids, active: itemAt(ids, 0) };
   const number = 'rowAt' in target ? target.rowAt : 'below' in target ? target.below : 0;
   // A row past the last one on screen is the last, also when the panel leaves its row as several.
   const place = placeIn(rest, screen, { target: number >= layoutRows(before).length ? { rowAt: Infinity } : target, tabIndex });
-  if (rest.mode === 'fit' || !('root' in place.target) || place.target.root === 'top' || place.target.root === 'bottom') return insertAtPlace(whole, rest, group, place, native);
+  if (rest.mode === 'fit' || !('root' in place.target) || place.target.root === 'top' || place.target.root === 'bottom') {
+    return { layout: insertAtPlace(whole, rest, group, place, native), ...('panelId' in place.target ? { beside: place.target.panelId } : {}) };
+  }
   // In Stack the dock takes a side edge for that of the first row, so the rows above the first one on screen stay out of it.
   const first = rest.rows.findIndex(({ node }) => locate(node, itemAt(layoutPanelOrder(screen), 0)));
   const placed = insertAtPlace(whole, { mode: 'stack', rows: rest.rows.slice(first) }, group, place, native);
-  return placed.mode === 'stack' ? { mode: 'stack', rows: [...rest.rows.slice(0, first), ...placed.rows] } : whole;
+  return { layout: placed.mode === 'stack' ? { mode: 'stack', rows: [...rest.rows.slice(0, first), ...placed.rows] } : whole };
 }
 
 /**
@@ -346,8 +323,9 @@ function widestPart(rest: Layout, ids: readonly string[], shown: Ids, after: boo
   const row = locatePanel(rest, after ? lastAt(ids) : itemAt(ids, 0))?.row ?? 0;
   const showsOthers = (part: FreeNode) => panelOrder(part).some(id => shown.has(id) && !ids.includes(id));
   const holds = (part: FreeNode) => ids.some(id => locate(part, id));
-  /** Whether some of its tracks hold the panels without the others. */
-  const narrows = (part: FreeNode): part is FreeBranch => part.type === 'branch' && showsOthers(part) && !part.children.every(holds);
+  /** Whether the tracks from the first to the last that hold the panels are not all of its tracks. When they are all, the part is the split itself. */
+  const narrows = (part: FreeNode): part is FreeBranch => part.type === 'branch' && showsOthers(part)
+    && !(holds(itemAt(part.children, 0)) && holds(lastAt(part.children)));
   const path: number[] = [];
   let node = itemAt(nodesOf(rest), row);
   while (narrows(node)) {
@@ -427,22 +405,23 @@ export function carryWhole(before: WorkspaceState, after: WorkspaceState, spec: 
   if (!spec.awayIds) return after;
   const whole = wholeOf(before);
   if (whole.mode !== after.layout.mode) return withWhole(after, after.layout);
-  // Without absent panels the screen is the whole.
-  const absent = layoutPanelOrder(whole).some(id => !locatePanel(after.layout, id));
-  const given = absent && !sameSplits(before.layout, after.layout, { ignoreTabOrder: false }) ? placement : undefined;
-  let state = after;
+  const given = sameSplits(before.layout, after.layout, { ignoreTabOrder: false }) ? undefined : placement;
+  const shown = new Set(layoutPanelOrder(after.layout));
+  const placed = given && placeInWhole(whole, before.layout, given);
+  let state = given && placed ? withNames(withoutNames(after, whole, given.ids), spec, placed.layout, { ...given, target: placed.beside }) : after;
   let next: Layout;
-  if (given) {
-    next = placeInWhole(whole, before.layout, given);
-    const gone = absenceIn(next, new Set(layoutPanelOrder(after.layout)), after, spec);
+  // Without absent panels the screen is the whole.
+  if (placed && layoutPanelOrder(whole).some(id => !shown.has(id))) {
+    next = placed.layout;
+    const gone = absenceIn(next, shown, state, spec);
     const seen = without(next, gone);
     if (sameSplits(seen, after.layout)) next = fitLayout(next, after.layout, undefined, gone, spec);
     else if (seen) {
       const layout = keepFronts(seen, after.layout);
-      state = settle({ ...after, layout });
+      state = settle({ ...state, layout });
       if (state.layout !== layout) next = fitLayout(next, state.layout, layout, gone, spec);
     }
-  } else next = carryView(whole, after.layout, after, spec, before.layout);
+  } else next = carryView(whole, after.layout, state, spec, before.layout);
   const fronted = carryFronts(next, whole, before.layout, state.layout, given?.ids ?? []);
   return withWhole(withHeights(state, fronted, spec), fronted);
 }
@@ -485,9 +464,7 @@ export function agreesWithLayout(whole: Layout, state: WorkspaceState, spec: Wor
   const held = new Set(layoutPanelOrder(whole));
   const mine = project(whole, new Set(layoutPanelOrder(layout)), state, spec);
   const unplaced = new Set(layoutPanelOrder(layout).filter(id => !held.has(id)));
-  // A panel nobody placed took its space from one neighbour (`placeByPreset`), also in a column inside a Stack row.
-  const theirs = without(layout, { ids: unplaced, creditOf: (departed, parent) =>
-    credit({ ...state, layout: { mode: 'fit', root: parent } }, spec, departed, parent, unplaced) });
+  const theirs = without(layout, { ids: unplaced, namesOf: (id, parent) => namesOf(state, spec, id, parent) });
   if (!mine || !theirs) return mine === theirs;
   if (!sameSplits(mine, theirs)) return false;
   const nodes = nodesOf(theirs);
