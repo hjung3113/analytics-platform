@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
+import { createContext, Fragment, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
 import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, PersonPicker, usePageKeyRules, DetailRegions, useDetailReading, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, formatText, useActorLabels, useEndpointRefreshEpoch, useI18n, useMessages, usePlatform, useScopeValidationId, useTimeNotation, useUnsavedGuard, type PageProps } from '@ap/kernel';
 import { formatNumber, isRecord, personFallbackLabel, type AuditEvent, type Text } from '@ap/contracts';
@@ -270,14 +270,15 @@ function LifecycleDrawer({ parts }: { parts: Parameters<Presentation['drawer']>[
 const IssueCommentHost = createContext<ReturnType<typeof useIssueComments> | null>(null);
 
 function LifecycleIssueDetail({ parts }: { parts: Parameters<NonNullable<Presentation['issueDetail']>>[0] }) {
-  const { can, user } = usePlatform();
-  const comments = useContext(IssueCommentHost);
+  const { can, user, global } = usePlatform();
+  const host = useContext(IssueCommentHost);
   const epoch = useEndpointRefreshEpoch(['logLifecycle.validationIssueDetail', 'logLifecycle.validationIssueActivity']);
   // One state-change owner per detail, given to its control only for a holder of lifecycle:issue-triage.
   const changeState = protectedLifecycleApi.useAction('validationIssueChangeState');
-  if (!comments) throw new Error('Missing issue comment host');
+  if (!host) throw new Error('Missing issue comment host');
+  const comments = host.forScope(global.scopeId);
   return <IssueDetail {...parts} api={protectedLifecycleApi} actorId={user.id} canContribute={can(ISSUE_CONTRIBUTE)} comments={comments} epoch={epoch}
-    citations={comments.citationDraft(parts.issueId)}
+    citations={comments.citationDraft(parts.issueId)} onRefused={() => comments.withdraw(parts.issueId)}
     triage={can(ISSUE_TRIAGE) ? changeState : undefined} />;
 }
 
@@ -289,7 +290,7 @@ function LifecycleVfItemDetail({ parts }: { parts: Parameters<NonNullable<Presen
 function IssueCommentScope({ children }: { children: React.ReactNode }) {
   const comments = useIssueComments(protectedLifecycleApi);
   // The drafts live as long as this screen, so leaving the pathname (or the tab, or the side screen) loses them; closing or changing the
-  // drawer keeps them. An open state change asks through its own guard, and the Kernel puts both into one question.
+  // drawer, or the Scope, keeps them. The question covers the drafts of every Scope. An open state change asks through its own guard, and the Kernel puts both into one question.
   useUnsavedGuard(comments.unsent);
   return <IssueCommentHost.Provider value={comments}>{children}</IssueCommentHost.Provider>;
 }
@@ -402,7 +403,7 @@ export default function LifecyclePage({ params = {} }: PageProps) {
   const ownerName = personFallbackLabel({ id: user.id, displayName: user.name, unavailableText: '' });
   const ownerCandidates = ownerName ? [{ userId: user.id, displayName: ownerName, affiliation: '' }] : [];
   const invalid = (projectId && !isUuid(projectId)) || (roundId && !isUuid(roundId)) || (selection && !isUuid(selection));
-  return <MenuQueryHost navigate={navigateScreen} time={time} lang={lang} ids={lifecycleIds}><ReplacedScreen.Provider value={replaced}><div key={sessionGeneration} className="contents"><IssueCommentScope key={`${platform.global.scopeId}:${scopeValidation}`}><PeopleNamesScope><VfIssueDraftScope>
+  return <MenuQueryHost navigate={navigateScreen} time={time} lang={lang} ids={lifecycleIds}><ReplacedScreen.Provider value={replaced}><div key={sessionGeneration} className="contents"><IssueCommentScope><VfIssueDraftScope><Fragment key={`${platform.global.scopeId}:${scopeValidation}`}><PeopleNamesScope>
     {keys.invalid ? ui.page({ title: tx(platform.route?.menu.label ?? lifecycleMessages.pageFallback), children: <PageKeyWarning sentences={keys.sentences} onRecover={recoverPageKeys} /> }) : invalid ? ui.page({ title: tx(lifecycleMessages.pageFallback), children: <p role="alert" className="text-sm">{tx(lifecycleMessages.invalidId)}</p> }) : projectId ? <ProjectScreen key={projectId} {...props} projectId={projectId} canReview={can(ITEM_DECIDE)} {...(recoveringLogsAddress ? { recoverLogsAddress: clearLogsReset } : {})} api={protectedLifecycleApi} protectedRegion={protectedUi} {...(roundId ? { roundId } : { files: {
       materials: (id, rows) => <WorkspaceMaterials projectId={id} rows={rows} />,
       materialUpload: (id, subject) => <WorkspaceMaterialUpload key={id} projectId={id} subject={subject} />,
@@ -420,5 +421,5 @@ export default function LifecyclePage({ params = {} }: PageProps) {
       initialOptions: ownerCandidates,
       initialOptionsLabel: tx(lifecycleMessages.ownerCandidates),
     } : undefined} /> : <ProtectedModelsScreen {...props} api={protectedLifecycleApi} emptySearchAction={<MissingModelRegistration />} title={tx(lifecycleMessages.models)} />}
-  </VfIssueDraftScope></PeopleNamesScope></IssueCommentScope></div></ReplacedScreen.Provider></MenuQueryHost>;
+  </PeopleNamesScope></Fragment></VfIssueDraftScope></IssueCommentScope></div></ReplacedScreen.Provider></MenuQueryHost>;
 }

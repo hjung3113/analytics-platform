@@ -38,7 +38,13 @@ export type IssueCitations = Pick<FileAttachmentsOptions, 'draft' | 'updateDraft
   withdrawFiles(withdrawal: FilesWithdrawal | null): void;
 };
 
-/** Owned by the session-keyed Round host so closing or changing drawers keeps the draft and an unconfirmed send (SDK `useCommentSends`). */
+/** For reading a slot through its composer binding; it is never submitted. */
+const neverSent = () => Promise.reject(new Error('Reading the draft sends nothing'));
+
+/**
+ * Owned by the session-keyed page host, so closing or changing drawers, or the Scope, keeps the draft and an unconfirmed send (SDK
+ * `useCommentSends`). Every record is kept by Scope and issue; a drawer reaches them only through `forScope`.
+ */
 export function useIssueComments(api: LifecycleApi) {
   const { toast } = usePlatform();
   const { tx } = useI18n();
@@ -79,26 +85,46 @@ export function useIssueComments(api: LifecycleApi) {
     } } };
   };
   const hasText = (id: string) => {
-    const { initialDraft } = sends.composer(id, () => Promise.reject(new Error('Reading the draft sends nothing'))).props;
+    const { initialDraft } = sends.composer(id, neverSent).props;
     return !!initialDraft && richContentPlainText(initialDraft) !== '';
   };
+  function withdraw(id: string) {
+    const status = sends.state(id)?.status;
+    if (status === 'sending' || status === 'unconfirmed') return;
+    const { initialDraft, onDraftChange } = sends.composer(id, neverSent).props;
+    if (initialDraft) onDraftChange?.(null);
+    updateCitations(id, () => null);
+  }
+  const forScope = (scopeId: string | null) => {
+    const keyOf = (issueId: string) => JSON.stringify([scopeId, issueId]);
+    const scopedComposer: typeof sends.composer = (issueId, run, options) => composer(keyOf(issueId), run, options);
+    return {
+      busy: sends.busy,
+      state: (issueId: string) => sends.state(keyOf(issueId)),
+      composer: scopedComposer,
+      citationDraft(issueId: string): IssueCitations {
+        const id = keyOf(issueId);
+        return {
+          draft: citations[id] ?? null,
+          updateDraft: update => updateCitations(id, update),
+          filesWithdrawal: withdrawnFiles.get(id) ?? null,
+          withdrawFiles: withdrawal => withdrawFiles(id, withdrawal),
+        };
+      },
+      /** The issue was refused: its unsent text and citations go. A send whose answer is not certain keeps them. */
+      withdraw: (issueId: string) => withdraw(keyOf(issueId)),
+      run: (issueId: string, doc: TipTapDoc, references: readonly RowReference[] = []) =>
+        action.run({ issueId, bodyRichContent: doc, ...(references.length ? { references } : {}) }),
+    };
+  };
   return {
-    ...sends,
-    composer,
-    /** Some issue holds comment text or a file reference that was not sent for certain. The blank rule is the composer's own. */
+    forScope,
+    /** Some issue, in any Scope, holds comment text or a file reference that was not sent for certain. The blank rule is the composer's own. */
     unsent: [...edited].some(hasText) || Object.values(citations).some(draft => draft.citations.length > 0),
-    citationDraft: (id: string): IssueCitations => ({
-      draft: citations[id] ?? null,
-      updateDraft: update => updateCitations(id, update),
-      filesWithdrawal: withdrawnFiles.get(id) ?? null,
-      withdrawFiles: withdrawal => withdrawFiles(id, withdrawal),
-    }),
-    run: (id: string, doc: TipTapDoc, references: readonly RowReference[] = []) =>
-      action.run({ issueId: id, bodyRichContent: doc, ...(references.length ? { references } : {}) }),
   };
 }
 
-export type IssueComments = Pick<ReturnType<typeof useIssueComments>, 'busy' | 'state' | 'composer' | 'run'>;
+export type IssueComments = Pick<ReturnType<ReturnType<typeof useIssueComments>['forScope']>, 'busy' | 'state' | 'composer' | 'run'>;
 
 export function IssueComposer({ issueId, comments, references, referenceChips, submitBlockedReason, withheld, canDispatch }: {
   issueId: string; comments: IssueComments; withheld?: boolean; canDispatch?(): boolean;

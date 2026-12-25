@@ -1,8 +1,8 @@
 import { isUuid } from '@ap/contracts';
 import { useDetailReading } from '@ap/components';
-import { useI18n, usePlatform } from '@ap/kernel';
+import { useI18n, usePlatform, useUnsavedGuard } from '@ap/kernel';
 import { Button, FormField, Input, useImeEnterGuard } from '@ap/ui';
-import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { vfText, type LifecycleApi, type useSubject, type WriteResult } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { actionNamed, VF_ITEM_UNLINKED, type VfDetail, type VfReview } from '../../endpoints';
 import { stateChangeErrorText, vfItemText } from '../../messages';
@@ -54,30 +54,57 @@ function rereads(which: Command, result: WriteResult): boolean {
   return outcome === 'invalid' && fieldErrors.some(error => refusals?.codes?.includes(error.code));
 }
 
-type Draft = { open: boolean; title: string; issueNo: string; answer: Answer };
-const emptyDraft: Draft = { open: false, title: '', issueNo: '', answer: null };
-type Submission = { binding: string; draft: Draft };
-const DraftHost = createContext<{
-  held: Submission | null;
-  remember(binding: string, draft: Draft): Submission;
-  settle(submission: Submission, draft: Draft | null): void;
-} | null>(null);
+type Fields = { title: string; issueNo: string };
+/** `submission` marks text a write was sent with, until the next edit; `answer` is what that write said. */
+type KeptDraft = Fields & { submission: object | null; answer: Answer };
+const emptyFields: Fields = { title: '', issueNo: '' };
+const hasText = ({ title, issueNo }: Fields) => title.trim() !== '' || issueNo.trim() !== '';
 
-/** A denied read can close the drawer. Keep the last submitted draft above it, within its session and Scope. */
+function useDraftStore() {
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, KeptDraft>>(() => new Map());
+  const writes = useMemo(() => {
+    function put(owner: string, next: (kept: KeptDraft | undefined) => KeptDraft | undefined) {
+      setDrafts(current => {
+        const kept = current.get(owner);
+        const draft = next(kept);
+        if (draft === kept) return current;
+        const updated = new Map(current);
+        if (draft) updated.set(owner, draft);
+        else updated.delete(owner);
+        return updated;
+      });
+    }
+    return {
+      edit: (owner: string, change: Partial<Fields>) => put(owner, kept => {
+        const draft = { ...(kept ?? emptyFields), ...change, submission: null, answer: null };
+        return draft.title || draft.issueNo ? draft : undefined;
+      }),
+      remember(owner: string, fields: Fields): object {
+        const submission = {};
+        put(owner, () => ({ ...fields, submission, answer: null }));
+        return submission;
+      },
+      /** Only the write the text was last sent with settles it; without an answer to show, the text is done with. */
+      settle: (owner: string, submission: object, answer: Answer) => put(owner, kept => {
+        if (kept?.submission !== submission) return kept;
+        return answer ? { ...kept, answer } : undefined;
+      }),
+      drop: (owner: string) => put(owner, () => undefined),
+      dropUnsent: (owner: string) => put(owner, kept => (kept?.submission ? kept : undefined)),
+    };
+  }, []);
+  return { drafts, ...writes };
+}
+const DraftHost = createContext<ReturnType<typeof useDraftStore> | null>(null);
+
+/**
+ * Keeps the typed text of every item's form, by Scope, user and item, above the drawer that closes and the Scope that changes.
+ * The host mounts it per session. It asks before the reader leaves with any of it, whichever Scope it belongs to.
+ */
 export function VfIssueDraftScope({ children }: { children: ReactNode }) {
-  const [held, setHeld] = useState<Submission | null>(null);
-  function remember(binding: string, draft: Draft) {
-    const submission = { binding, draft };
-    setHeld(submission);
-    return submission;
-  }
-  function settle(submission: Submission, draft: Draft | null) {
-    setHeld(current => {
-      if (current !== submission) return current;
-      return draft ? { ...submission, draft } : null;
-    });
-  }
-  return <DraftHost.Provider value={{ held, remember, settle }}>{children}</DraftHost.Provider>;
+  const store = useDraftStore();
+  useUnsavedGuard([...store.drafts.values()].some(hasText));
+  return <DraftHost.Provider value={store}>{children}</DraftHost.Provider>;
 }
 
 /**
@@ -92,23 +119,32 @@ type Reread = Extract<Landing, { kind: 'reread' }>;
 type IssueGate = Record<Command, Pick<ReturnType<typeof useSubject<VfReview>>, 'send' | 'isCurrent'>> & { isVisible(): boolean };
 
 /**
- * Own the write above the drawer's protected regions. The scoped host retains submitted text if a denied re-read closes
- * the drawer, and the success landing passes from the offer to the linked issue.
+ * Own the write above the drawer's protected regions. The draft host keeps the text while the drawer
+ * is closed, and the success landing passes from the offer to the linked issue.
  */
 export function useVfIssueOffer(api: Pick<LifecycleApi, 'useAction'>, binding: string, onChanged: (() => void) | undefined, gate: IssueGate) {
-  const { user } = usePlatform();
+  const { user, global } = usePlatform();
   const actions = { create: api.useAction(ACTION.create), link: api.useAction(ACTION.link) };
   const findIssueNo = useIssueNoLookup();
-  const host = useContext(DraftHost);
-  const owner = JSON.stringify([user.id, binding]);
-  const initial = host?.held?.binding === owner ? host.held.draft : emptyDraft;
-  const [held, setHeld] = useState(() => ({ owner, draft: initial }));
-  if (held.owner !== owner) setHeld({ owner, draft: initial });
-  const draft = held.owner === owner ? held.draft : initial;
+  const ownStore = useDraftStore();
+  const { drafts, edit: editDraft, remember, settle, drop, dropUnsent } = useContext(DraftHost) ?? ownStore;
+  const owner = JSON.stringify([global.scopeId, user.id, binding]);
+  const kept = drafts.get(owner);
+  const { title, issueNo } = kept ?? emptyFields;
+  // Text kept from before comes back with the form open, so the reader sees it.
+  const initial = { owner, open: !!kept && (hasText(kept) || !!kept.answer), answer: kept?.answer ?? null };
+  const [held, setView] = useState(initial);
+  if (held.owner !== owner) setView(initial);
+  const view = held.owner === owner ? held : initial;
   const [inFlight, setInFlight] = useState<{ owner: string; command: Command } | null>(null);
   const sending = inFlight?.owner === owner ? inFlight.command : null;
   const landing = useRef<Landing | null>(null);
-  const update = (change: Partial<Draft>) => setHeld(old => old.owner === owner ? { owner, draft: { ...old.draft, ...change } } : old);
+  const update = (change: { open?: boolean; answer?: Answer }) => setView(old => old.owner === owner ? { ...old, ...change } : old);
+  const edit = (change: Partial<Fields>) => editDraft(owner, change);
+  /** The item was refused: text no write was sent with goes. */
+  const withdraw = useCallback(() => dropUnsent(owner), [dropUnsent, owner]);
+  /** The item has its link, so no form is left to send or clear the text in. */
+  const retire = useCallback(() => drop(owner), [drop, owner]);
   const answer = (next: Answer) => {
     if (next?.field) landing.current = { kind: 'field', field: next.field };
     update({ answer: next });
@@ -139,22 +175,20 @@ export function useVfIssueOffer(api: Pick<LifecycleApi, 'useAction'>, binding: s
         answer(answerOf(which, prepared.failure));
         return;
       }
-      const submission = host?.remember(owner, { ...draft, answer: null });
+      const submission = remember(owner, { title, issueNo });
       // The re-read may complete before run delivers its answer, so mark the landing before dispatch.
       mark = { kind: 'reread', focusLink: true };
       landing.current = mark;
       const result = await actions[which].run(prepared.fields, { expectedVersion: VF_ITEM_UNLINKED });
+      const done = result.outcome === 'ok' || result.outcome === 'conflict';
+      if (done) settle(owner, submission, null);
       if (!gate[which].isCurrent()) return;
       const refresh = rereads(which, result);
       if (landing.current === mark && result.outcome !== 'ok') landing.current = refresh ? { ...mark, focusLink: false } : null;
       if (refresh) onChanged?.();
       const next = answerOf(which, result);
-      if (result.outcome === 'ok' || result.outcome === 'conflict') {
-        update(emptyDraft);
-        if (submission) host?.settle(submission, null);
-      } else if (submission) {
-        host?.settle(submission, { ...draft, answer: next });
-      }
+      if (done) update({ open: false });
+      else settle(owner, submission, next);
       answer(next);
     } catch {
       // A rejected delivery clears the landing. An already-sent write may still finish and invalidate reads.
@@ -167,14 +201,14 @@ export function useVfIssueOffer(api: Pick<LifecycleApi, 'useAction'>, binding: s
 
   function create(item: VfDetail) {
     if (busy || !canSend('create', item)) return;
-    const title = draft.title.trim();
-    if (!title) { answer({ message: vfItemText.titleErrors.required, field: 'title' }); return; }
-    void send('create', item, { fields: { requestId: item.requestId, itemId: item.itemId, title } });
+    const trimmed = title.trim();
+    if (!trimmed) { answer({ message: vfItemText.titleErrors.required, field: 'title' }); return; }
+    void send('create', item, { fields: { requestId: item.requestId, itemId: item.itemId, title: trimmed } });
   }
 
   function link(item: VfDetail) {
     if (busy) return;
-    const text = draft.issueNo.trim();
+    const text = issueNo.trim();
     const target = { requestId: item.requestId, itemId: item.itemId };
     if (isUuid(text)) {
       void send('link', item, { fields: { ...target, issueId: text } });
@@ -187,7 +221,7 @@ export function useVfIssueOffer(api: Pick<LifecycleApi, 'useAction'>, binding: s
     });
   }
 
-  return { state: { ...draft, sending }, busy, landing, update, create, link };
+  return { state: { open: view.open, answer: view.answer, title, issueNo, sending }, busy, landing, update, edit, create, link, withdraw, retire };
 }
 export type VfIssueOffer = ReturnType<typeof useVfIssueOffer>;
 
@@ -202,7 +236,7 @@ function VfIssueOfferForm({ item, rights, offer }: { item: VfDetail; rights: VfI
   const { tx } = useI18n();
   const id = useId();
   const ime = useImeEnterGuard();
-  const { state, busy, landing, update } = offer;
+  const { state, busy, landing, update, edit } = offer;
   const { open, title, issueNo, answer, sending } = state;
   const titleInput = useRef<HTMLInputElement>(null);
   const issueInput = useRef<HTMLInputElement>(null);
@@ -232,13 +266,13 @@ function VfIssueOfferForm({ item, rights, offer }: { item: VfDetail; rights: VfI
     {open ? <div id={`${id}-forms`} className="grid min-w-0 gap-3">
       {rights.create ? <form noValidate className="grid gap-2" onSubmit={event => submit(event, offer.create)} onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}>
         <FormField label={tx(vfItemText.createTitle)} required error={answer?.field === 'title' ? message : undefined}>
-          {control => <Input {...control} ref={titleInput} value={title} disabled={busy} onChange={event => update({ title: event.target.value })} />}
+          {control => <Input {...control} ref={titleInput} value={title} disabled={busy} onChange={event => edit({ title: event.target.value })} />}
         </FormField>
         <Button type="submit" size="sm" variant="secondary" className="justify-self-start" disabled={busy}>{sending === 'create' ? tx(vfItemText.creating) : tx(vfItemText.create)}</Button>
       </form> : null}
       {rights.link ? <form noValidate className="grid gap-2" onSubmit={event => submit(event, offer.link)} onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}>
         <FormField label={tx(vfItemText.linkNo)} required hint={tx(vfItemText.linkHint)} error={answer?.field === 'issue' ? message : undefined}>
-          {control => <Input {...control} ref={issueInput} value={issueNo} disabled={busy} onChange={event => update({ issueNo: event.target.value })} />}
+          {control => <Input {...control} ref={issueInput} value={issueNo} disabled={busy} onChange={event => edit({ issueNo: event.target.value })} />}
         </FormField>
         <Button type="submit" size="sm" variant="secondary" className="justify-self-start" disabled={busy || !issueNo.trim()}>{sending === 'link' ? tx(vfItemText.linking) : tx(vfItemText.link)}</Button>
       </form> : null}
