@@ -309,6 +309,8 @@ export function useVfWriteController({ api, target, sessionGeneration, workspace
     pending,
     /** An item holds a typed reason that no saved decision took. */
     unsent,
+    /** The last sent decision was saved, and no write failed or stayed unconfirmed after it. */
+    saved: state.postSave !== null && state.writes.size === 0,
     reads: state.reads,
     postSave: state.postSave,
     followup: state.followup,

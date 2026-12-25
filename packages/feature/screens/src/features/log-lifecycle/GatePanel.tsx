@@ -69,7 +69,10 @@ function useGateController(action: Action | null, actorId: string, generation: n
   if (current !== stored) setStored(current);
   const { draft } = current;
   // The Round keeps the draft across its views, so only leaving the Round drops it.
-  useHostUnsavedGuard(draft.reason.trim() !== '' || draft.scope.trim() !== '' || draft.until !== '' || draft.riskActor !== actorId);
+  // Another decision hides the exception's own fields and sends none of them.
+  const unsent = draft.reason.trim() !== ''
+    || draft.decision === 'exception' && (draft.scope.trim() !== '' || draft.until !== '' || draft.riskActor !== actorId);
+  useHostUnsavedGuard(unsent);
   const update = (patch: Partial<GateDraft>) => {
     if (owner && !owner.isCurrent() || gate && !gate.isCurrent()) return;
     owner?.acknowledge();
@@ -108,7 +111,7 @@ function useGateController(action: Action | null, actorId: string, generation: n
   const edit = (patch: Partial<GateDraft>) => {
     if (!canInteract || canDispatch()) update(patch);
   };
-  return { draft, update: edit, defaultRiskActor: actorId, pending: action?.pending ?? false, canSubmit, canDispatch, submit, retry, refusal: owner?.refusal ?? null, awaitingProof: owner?.awaitingProof ?? false };
+  return { draft, unsent, update: edit, defaultRiskActor: actorId, pending: action?.pending ?? false, canSubmit, canDispatch, submit, retry, refusal: owner?.refusal ?? null, awaitingProof: owner?.awaitingProof ?? false };
 }
 export type GateController = ReturnType<typeof useGateController>;
 

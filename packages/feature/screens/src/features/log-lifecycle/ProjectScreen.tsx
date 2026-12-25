@@ -10,6 +10,7 @@ import { LifecycleForm } from './forms';
 import { gatePermissionWithdrawn } from './GatePanel';
 import { evaluateSubject, isReadPending, proveRead, requireRight, type SubjectHandle } from './readAdmission';
 import { useSubject } from './protectedSubject';
+import type { LeaveRound } from './RoundLeave';
 import { RoundFrame, RoundHistoryDraft, useRoundHistorySubject, type HistoryForm } from './RoundScreen';
 import { CurrentRoundContent, RoundHeldContent, RoundWriteHold, useRoundHold } from './roundHold';
 import { RequestRegister } from './RequestsScreen';
@@ -256,6 +257,17 @@ function WorkspaceBody({ data, workspaceOwner, projectSubject, projectQuery, rou
     observer?.observe(sticky);
     return () => observer?.disconnect();
   }, []);
+  const view = roundState?.view ?? (roundState?.vfItem && roundState.request && roundState.attempt ? 'vf-review' : undefined)
+    ?? (roundState?.rule || roundState?.issue ? 'verify' : undefined);
+  const linkedGate = view === 'gate' && stageValue === 'review';
+  let selectedStage: WorkspaceStage = recoveringLogs && !addressRound ? 'logs' : stages?.next ?? 'logs';
+  if (!resolvingReceipt) {
+    if (view === 'gate') selectedStage = linkedGate || (!rights.canGate && roundState?.rule) ? 'review' : 'gate';
+    else if (isWorkspaceStage(stageValue)) selectedStage = stageValue;
+    else if (view) selectedStage = view === 'vf-review' || view === 'verify' ? 'review' : 'validate';
+  }
+  // The address names the Round its panels or its Gate belong to, so a later move to the same Round is no change of Round.
+  const showsRound = hasRoundAddress || selectedStage === 'gate';
   useLayoutEffect(() => {
     if (!data) return;
     if (receiptRoundId !== null) {
@@ -272,8 +284,8 @@ function WorkspaceBody({ data, workspaceOwner, projectSubject, projectQuery, rou
       recoverLogsAddress?.();
     } else if (keepUnavailable) return;
     else if (!selected && hasRoundAddress) setState?.({ ...workspaceRoundPanelAddress, round: undefined }, { replace: true });
-    else if (addressRound === undefined && hasRoundAddress && selected) setState?.({ round: selected.id }, { replace: true });
-  }, [data, receiptRoundId, addressRound, keepUnavailable, hasRoundAddress, selected, setStageValue, setState, recoverLogs, recoverLogsAddress]);
+    else if (addressRound === undefined && showsRound && selected) setState?.({ round: selected.id }, { replace: true });
+  }, [data, receiptRoundId, addressRound, keepUnavailable, hasRoundAddress, showsRound, selected, setStageValue, setState, recoverLogs, recoverLogsAddress]);
   function selectOpenedRound(roundId: string | undefined) {
     if (roundId === undefined) {
       setLocalRound(undefined);
@@ -283,15 +295,6 @@ function WorkspaceBody({ data, workspaceOwner, projectSubject, projectQuery, rou
     // Start a read after the receipt arrives so even a previous refresh cannot settle this selection.
     setReceiptRoundId(roundId);
     onRefresh();
-  }
-  const view = roundState?.view ?? (roundState?.vfItem && roundState.request && roundState.attempt ? 'vf-review' : undefined)
-    ?? (roundState?.rule || roundState?.issue ? 'verify' : undefined);
-  const linkedGate = view === 'gate' && stageValue === 'review';
-  let selectedStage: WorkspaceStage = recoveringLogs && !addressRound ? 'logs' : stages?.next ?? 'logs';
-  if (!resolvingReceipt) {
-    if (view === 'gate') selectedStage = linkedGate || (!rights.canGate && roundState?.rule) ? 'review' : 'gate';
-    else if (isWorkspaceStage(stageValue)) selectedStage = stageValue;
-    else if (view) selectedStage = view === 'vf-review' || view === 'verify' ? 'review' : 'validate';
   }
   const roundMode = selectedStage === 'send' || selectedStage === 'logs' ? undefined : selectedStage;
   const setRoundState: ScreenProps['setState'] = props.setState && ((patch, options) => {
@@ -314,13 +317,19 @@ function WorkspaceBody({ data, workspaceOwner, projectSubject, projectQuery, rou
   const nextSeq = props.canRound ? panelProject?.nextRoundSeq : undefined;
   const uploadLabel = tx(nextSeq != null && uploadTarget ? workspaceText.nextUpload(nextSeq) : workspaceText.unnumberedUpload);
 
+  const leaveRound = useRef<LeaveRound | null>(null);
+  /** A move inside the Round, asked about first when it drops text typed there. */
+  function sendMove(patch: Parameters<LeaveRound>[0], perform: () => void) {
+    const send = () => { workspaceOwner.send(perform); };
+    workspaceOwner.send(() => { if (leaveRound.current) leaveRound.current(patch, send); else perform(); });
+  }
   function move(stage: WorkspaceStage, target: string | undefined, apply: () => void = () => {}) {
-    const perform = () => {
+    const view = stage === 'gate' && target ? 'gate' : undefined;
+    const patch = { ...workspaceRoundPanelAddress, stage: view ? undefined : stage, view, round: target };
+    sendMove(patch, () => {
       setRoundAddressWarning(null);
-      const view = stage === 'gate' && target ? 'gate' : undefined;
-      pageMove(props, { ...workspaceRoundPanelAddress, stage: view ? undefined : stage, view, round: target }, () => { workspaceOwner.send(apply); }, () => { setLocalRound(target); setStageValue(stage); });
-    };
-    workspaceOwner.send(perform);
+      pageMove(props, patch, () => { workspaceOwner.send(apply); }, () => { setLocalRound(target); setStageValue(stage); });
+    });
   }
   function selectStage(stage: WorkspaceStage) {
     const enteringRoundFiles = stage === 'logs' && !showUpload && !open;
@@ -328,9 +337,10 @@ function WorkspaceBody({ data, workspaceOwner, projectSubject, projectQuery, rou
   }
   function openRequiredResults({ requestId, attemptId }: NonNullable<RoundWorkspace['rounds'][number]['latestCompletedRequiredUncheckedSubject']>) {
     if (!selected) return;
-    workspaceOwner.send(() => pageMove(props, {
+    const patch = {
       ...workspaceRoundPanelAddress, round: selected.id, stage: 'validate', view: 'verify', request: requestId, attempt: attemptId, required: 'true',
-    }, () => setResultJump(selected.id)));
+    };
+    sendMove(patch, () => pageMove(props, patch, () => setResultJump(selected.id)));
   }
   function chooseRound(id: string) {
     if (id === 'upload') move('logs', undefined);
@@ -338,9 +348,8 @@ function WorkspaceBody({ data, workspaceOwner, projectSubject, projectQuery, rou
   }
   function openRoundDetails(id: string, gate = false) {
     const stage = gate ? 'review' : 'validate';
-    workspaceOwner.send(() => pageMove(props, {
-      ...workspaceRoundPanelAddress, stage, view: gate ? 'gate' : 'verify', round: id,
-    }, () => setRoundAddressWarning(null), () => { setLocalRound(id); setStageValue(stage); }));
+    const patch = { ...workspaceRoundPanelAddress, stage, view: gate ? 'gate' : 'verify', round: id };
+    sendMove(patch, () => pageMove(props, patch, () => setRoundAddressWarning(null), () => { setLocalRound(id); setStageValue(stage); }));
   }
   async function runKickoff(button: HTMLButtonElement, fromVersion: string, write: () => Promise<WriteResult>) {
     const cancelFocus = onKickoffStart(button);
@@ -479,9 +488,14 @@ function WorkspaceBody({ data, workspaceOwner, projectSubject, projectQuery, rou
             ...(props.setState ? { history: { form: historyDraft?.round.id === selected.id ? historyDraft.form : null,
               open: (form, round) => onHistoryDraft({ form, round }) } } : {}),
             ...(resultJump === selected.id && view === 'verify' ? { takeResultFocus } : {}) }}
-          {...(roundMode === 'gate' ? { onWorkspaceReview: ({ requestId, attemptId }: { requestId: string; attemptId: string }) =>
-            pageMove(props, { ...workspaceRoundPanelAddress, round: selected.id, stage: 'review', view: 'vf-review', request: requestId, attempt: attemptId }, () => setRoundAddressWarning(null), () => setStageValue('review')), onWorkspaceGateDetail: (patch: Record<string, string>) =>
-            props.setState?.({ ...workspaceRoundPanelAddress, ...patch, round: selected.id, stage: 'review', view: 'verify' }) } : {})} />}
+          leaveRef={leaveRound}
+          {...(roundMode === 'gate' ? { onWorkspaceReview: ({ requestId, attemptId }: { requestId: string; attemptId: string }) => {
+            const patch = { ...workspaceRoundPanelAddress, round: selected.id, stage: 'review', view: 'vf-review', request: requestId, attempt: attemptId };
+            sendMove(patch, () => pageMove(props, patch, () => setRoundAddressWarning(null), () => setStageValue('review')));
+          }, onWorkspaceGateDetail: (detail: Record<string, string>) => {
+            const patch = { ...workspaceRoundPanelAddress, ...detail, round: selected.id, stage: 'review', view: 'verify' };
+            sendMove(patch, () => props.setState?.(patch));
+          } } : {})} />}
       </section>}
     {panelWorkspace && (selected || showSend) &&
       <section hidden={!showSend && !(visible && selectedStage === 'send')} className={sectionClass}>
@@ -559,7 +573,7 @@ function ProjectManagement({ onClose, returnFocus, query, workspaceRead, managem
     const stillAllowed = !project || (form.name === 'projectUpdate' ? project.nextStages.length > 0
       : form.name === 'projectReopen' ? !!project.reopenTo : project.nextStages.includes(String(form.initial.toStage)));
     return <LifecycleForm {...props} {...form} title={tx(form.label)} suspended={suspended || !stillAllowed}
-      canDispatch={management.canSend} isCurrent={management.isCurrent}
+      canDispatch={management.canSend} isCurrent={management.isCurrent} leaves="path"
       readNotice={readNotice} returnFocusRef={returnFocus} onClose={onClose} />;
   }
   const drawer = { draft: true as const, title: tx(projectText.manage), requestClose: onClose, returnFocusRef: returnFocus };

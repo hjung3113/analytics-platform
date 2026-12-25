@@ -1624,4 +1624,18 @@ describe('an unsent reason in the review preview (#4801)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
     expect(screen.queryByText('Leave question')).toBeNull();
   });
+
+  it.each(['ok', 'forbidden'] as const)('closes the question once the decision being sent is answered %s, and opens the chosen row only when it was saved', async outcome => {
+    let reply!: (response: ActionResponse<unknown>) => void;
+    const { dialog, write } = await openWith(DRAFT_REASON);
+    write.mockImplementation(() => new Promise(resolve => { reply = resolve; }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Record decision' }));
+    await waitFor(() => expect(write).toHaveBeenCalledOnce());
+    await clickRow(NEXT.itemId);
+    expect(discardQuestion()).toBeVisible();
+    await act(async () => { reply({ ...writeEnvelope, outcome, version: '1', data: {}, fieldErrors: [] }); });
+    await waitFor(() => expect(discardQuestion()).toBeNull());
+    if (outcome === 'ok') expect(await screen.findByRole('dialog', { name: NEXT.itemId })).toBeVisible();
+    else expect(openDialog(NEXT.itemId)).toBeNull();
+  });
 });

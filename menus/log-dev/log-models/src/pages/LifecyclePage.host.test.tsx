@@ -5401,7 +5401,11 @@ describe('Round owner lifetime', () => {
     const t = vfHost();
     fireEvent.change(await openVfItem(), { target: { value: draft } });
     await stage('Gate');
-    await stage('검수');
+    click(button('검수'));
+    // The step opens another attempt, so the typed reason is lost only after the user says so (#4801).
+    expect(button('Gate')).toHaveAttribute('aria-pressed', 'true');
+    click(button('버리기'));
+    await waitFor(() => expect(button('검수')).toHaveAttribute('aria-pressed', 'true'));
     activateRoundTab('로그 검증 항목');
     expect(await openVfItem()).toHaveValue('');
     expect(t.queries.some(q => q.endpoint === 'logLifecycle.vfReviewItems' && q.params.itemId === 'VF-001'

@@ -1,7 +1,7 @@
 import { PeopleNamesScope, useI18n, usePlatform, useScopeValidationId, useTimeNotation, useUnsavedGuard } from '@ap/kernel';
 import { MenuQueryHost, sharedText, useVfAccess, useVfWriteController, vfText, type VfBlock } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { DirtyConfirmation, FORM_SURFACE_MESSAGES } from '@ap/ui';
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ISSUE_CONTRIBUTE, ISSUE_LINK, isUuid, isVfItemId } from '../../endpoints';
 import { projectRoundAddress } from '../../round-address';
 import { adapterEpoch, protectedLifecycleApi, lifecycleIds } from '../lifecycleApi';
@@ -74,9 +74,14 @@ function VfItemGeneration({ target, selection, sessionGeneration, onClose, retur
     api: protectedLifecycleApi, target, sessionGeneration, workspaceId: WORKSPACE, epoch: access.epoch, onWithdraw, afterSave: 'settle',
   });
   // The held item's text outlives its drawer, but another item starts a new generation without it.
-  const { unsent } = writes;
+  const { unsent, saved } = writes;
   const [leaving, setLeaving] = useState<(() => void) | null>(null);
-  if (leaving && !unsent) setLeaving(null);
+  // A send answered during the question ends it: the saved text lets the chosen row open, and a refusal stays in sight.
+  useEffect(() => {
+    if (!leaving || unsent) return;
+    setLeaving(null);
+    if (saved) leaving();
+  }, [leaving, unsent, saved]);
   useLayoutEffect(() => {
     if (!leaveRef || !unsent) return;
     leaveRef.current = (next, proceed) => {
@@ -105,7 +110,7 @@ function VfItemGeneration({ target, selection, sessionGeneration, onClose, retur
   const itemPage = { vfItem: itemId };
   const itemAddress = roundLink(itemPage);
 
-  return <>{writes.slot}<DirtyConfirmation open={leaving !== null} title={tx(FORM_SURFACE_MESSAGES.title)} message={tx(FORM_SURFACE_MESSAGES.consequence)}
+  return <>{writes.slot}<DirtyConfirmation open={leaving !== null && unsent} title={tx(FORM_SURFACE_MESSAGES.title)} message={tx(FORM_SURFACE_MESSAGES.consequence)}
     confirmLabel={tx(FORM_SURFACE_MESSAGES.discard)} cancelLabel={tx(FORM_SURFACE_MESSAGES.keep)}
     onCancel={() => setLeaving(null)} onConfirm={() => { setLeaving(null); leaving?.(); }} />{open && !access.withdrawn ? <ProtectedVfItemDetail
     api={protectedLifecycleApi} projectId={projectId} issueRights={{ create: can(ISSUE_CONTRIBUTE), link: can(ISSUE_LINK) }}

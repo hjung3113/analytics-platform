@@ -271,12 +271,12 @@ function ReviewRead({ source, children }: {
   } else {
     read = { status: 'unavailable', notice: <ReadNotice response={list.response} retry={list.retry} /> };
   }
-  const detail = useInPlaceDetail<VfItemSelection>({ rows, enabled: !!ItemView, refresh: list.retry });
+  const leaveRef: NonNullable<VfItemViewProps['leaveRef']> = useRef(null);
+  const detail = useInPlaceDetail<VfItemSelection>({ rows, enabled: !!ItemView, refresh: list.retry, leave: leaveRef });
   const { control: detailControl } = detail;
   const { send } = useSubject(evaluateSubject(REVIEW_STACK, ready && shown
     ? { kind: 'held', value: shown, gateClosed: false }
     : { kind: loading ? 'proving' : 'lost', gateClosed: !ready }));
-  const leaveRef: NonNullable<VfItemViewProps['leaveRef']> = useRef(null);
   const guardedControl = useCallback<InPlaceDetail<VfItemSelection>['control']>((stack, id, target) => {
     const control = detailControl(stack, id, target);
     const open = control.onClick;
@@ -285,13 +285,7 @@ function ReviewRead({ source, children }: {
       let authorized = false;
       send(current => {
         authorized = current.some(row => reviewTargetId(row) === reviewTargetId(target));
-        if (!authorized) return;
-        const leave = leaveRef.current;
-        const plain = event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
-        if (!leave || !plain) { open(event); return; }
-        event.preventDefault();
-        const opener = event.currentTarget;
-        leave(target, () => { leaveRef.current = null; opener.click(); });
+        if (authorized) open(event);
       });
       if (!authorized) event.preventDefault();
     } };

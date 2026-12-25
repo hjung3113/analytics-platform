@@ -4,7 +4,7 @@
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useRef, useState } from 'react';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, onTestFinished } from 'vitest';
 import { Cpu, Inbox } from 'lucide-react';
 import { contextCapabilities, groupId, NO_FEATURES, spaceId, type ActionResponse, type ApiResponse, type MenuAction } from '@ap/contracts';
 import { KernelFormSurfaceHost } from '@ap/components';
@@ -57,6 +57,20 @@ const workspace = {
     vfSnapshot: { requestId: ID, attemptId: ID, verdictRevision: 'rev-1', itemCount: 2, pendingCount: 2, recordedAt: AT },
   }],
 };
+/** A second request with two attempts, a closed Round and a required result: what the history tab and the stage row can open. */
+const OTHER_REQUEST = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', OTHER_ATTEMPT = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+const LAST_ATTEMPT = 'abababab-abab-4bab-8bab-abababababab', CLOSED_ROUND = 'cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd';
+const otherRequest = { ...request, id: OTHER_REQUEST, attemptCount: 2, attempts: [OTHER_ATTEMPT, LAST_ATTEMPT].map((id, index) => ({ ...request.attempts[0]!, id, attemptNo: index + 1 })) } as RequestDetail;
+const decidedRound = { ...round, gateAvailability: { ...round.gateAvailability, basis: { decisiveAttemptId: ID, attempts: [{ requestId: ID, attemptId: ID, verdict: 'fail' }] } } } as unknown as RoundDetail;
+const historyWorkspace = { ...workspace, rounds: [
+  { ...workspace.rounds[0]!, latestCompletedVerdict: 'fail', latestCompletedRequiredUnchecked: 1, latestCompletedRequiredUncheckedSubject: { requestId: ID, attemptId: ID } },
+  { ...workspace.rounds[0]!, id: CLOSED_ROUND, seq: 2, status: 'closed' },
+] };
+/** Everything before the Gate is done, so the Gate is the stage that opens without one in the address. */
+const gateReadyWorkspace = { ...historyWorkspace, rounds: [
+  { ...historyWorkspace.rounds[0]!, latestAttempt: { ...request.attempts[0]!, requestId: ID }, vfSnapshot: { ...workspace.rounds[0]!.vfSnapshot, pendingCount: 0 } },
+  historyWorkspace.rounds[1]!,
+] } as unknown as typeof workspace;
 const issueRow = (displayNo: number, title: string): ValidationIssueRow => ({
   id: `${ISSUE.slice(0, -2)}${String(displayNo).padStart(2, '0')}`, displayNo, projectId: ID, firstRoundId: ID, title, reporterActorId: ID, createdAt: AT, lastActivityAt: AT,
   commentCount: 0, occurrenceCount: 0, roundCount: 1, state: 'reported', assigneeActorId: null,
@@ -75,6 +89,12 @@ const review = (itemId: unknown, linked: boolean): VfReview => ({
     ruleResultIds: [], checkIds: [itemId], memberCount: 1, decisions: [], hasMoreDecisions: false,
   } as VfDetail : null,
 });
+
+/** The answer of the asked request and attempt. */
+const ofSubject = (answered: VfReview, { requestId, attemptId }: Record<string, unknown>): VfReview => {
+  const subject = { requestId, attemptId } as Pick<VfRow, 'requestId' | 'attemptId'>;
+  return { ...answered, rows: answered.rows.map(item => ({ ...item, ...subject })), selected: answered.selected && { ...answered.selected, ...subject } };
+};
 
 const queueMenu: MenuEntry = {
   id: 'log-my-queue', primary: false, group: groupId('logModels'), label: { ko: '검수 대기', en: 'Review queue' },
@@ -101,6 +121,9 @@ const answer = (over: Partial<ActionResponse<unknown>> = {}) =>
 
 let targetRead: ApiResponse<never> | null;
 let linked: boolean;
+let workspaceAnswer: typeof workspace;
+/** Reads of the Round itself. */
+let roundReads: number;
 let respond: () => ActionResponse<never> | Promise<ActionResponse<never>>;
 let writes: MenuAction[];
 /** The answer to a read of the Round's 사람 등록 항목; a refusal comes before the list. */
@@ -150,13 +173,13 @@ function mount() {
     menuQuery: async query => {
       const params = query.params as Record<string, unknown>;
       switch (query.endpoint) {
-        case 'logLifecycle.vfReviewItems': return params.itemId && targetRead ? targetRead : ok(review(params.itemId, linked));
+        case 'logLifecycle.vfReviewItems': return params.itemId && targetRead ? targetRead : ok(ofSubject(review(params.itemId, linked), params));
         case 'logLifecycle.validationIssues': tableReads += 1; if (params.limit === 10) gateIssueReads += 1; return (await issueRefusal) ?? ok(await issueList(params));
-        case 'logLifecycle.roundWorkspace': return ok(workspace);
+        case 'logLifecycle.roundWorkspace': return ok(workspaceAnswer);
         case 'logLifecycle.projectDetail': return ok(project);
-        case 'logLifecycle.roundDetail': return ok(round);
-        case 'logLifecycle.requests': return ok({ rows: [request], total: 1 });
-        case 'logLifecycle.requestDetail': return ok(request);
+        case 'logLifecycle.roundDetail': roundReads += 1; return ok({ ...(workspaceAnswer === workspace ? round : decidedRound), id: params.roundId, ...(params.roundId === CLOSED_ROUND ? { seq: 2, status: 'closed' } : {}) });
+        case 'logLifecycle.requests': return ok(workspaceAnswer === workspace ? { rows: [request], total: 1 } : { rows: [request, otherRequest], total: 30 });
+        case 'logLifecycle.requestDetail': return ok(params.requestId === OTHER_REQUEST ? otherRequest : request);
         case 'logLifecycle.issueAttachmentPreview': return ok({
           attachmentId: FILE_ID, sha256: 'a'.repeat(64), rows: [1, 2, 3].map(line => ({ row: line, cells: ['value', String(line)] })), format: 'text', encoding: 'utf-8', delimiter: 'comma',
           sheet: null, sheets: [], encodingReplaced: false, nextFrom: null, truncated: { columns: false, cells: false },
@@ -169,6 +192,7 @@ function mount() {
           expected: null, actual: null, repro: null, reporterActorId: ID, createdAt: AT, displayNo: 1,
           state: 'reported', assigneeActorId: null, lastTransition: null, stateVersion: '0', occurrences: { rows: [] }, allowedTransitions: [],
         });
+        case 'logLifecycle.queueStatus': return ok({ serverAt: AT, runWindow: { timezone: 'Asia/Seoul', weekday: { fromHour: 1, toHour: 2 }, weekendAllDay: false }, immediateLimit: 1, withinWindow: true });
         case 'logLifecycle.diagnostics': return ok({ rows: [], total: 0, documents: [] });
         default: return ok({ rows: [], total: 0 });
       }
@@ -196,6 +220,8 @@ beforeEach(() => {
   restoreGeometry = stubCompactTableGeometry(900);
   targetRead = null;
   linked = false;
+  workspaceAnswer = workspace;
+  roundReads = 0;
   writes = [];
   tableReads = 0;
   gateIssueReads = 0;
@@ -854,4 +880,176 @@ it('asks nothing about a Gate exception once it is recorded', async () => {
   fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Gate 결정 기록' }, wait)).getByRole('button', { name: '기록' }));
   await waitFor(() => expect(writes).toHaveLength(1), wait);
   await waitFor(() => expect(reloadAsks()).toBe(false), wait);
+});
+
+describe('a move inside the Round (#4801)', () => {
+  const asked = () => screen.queryByRole('alertdialog', { name: '작성 중인 내용을 버릴까요?' });
+  const answerIt = (name: '계속 작성' | '버리기') => fireEvent.click(within(asked()!).getByRole('button', { name }));
+  const page = (key: string) => new URL(window.location.href).searchParams.get(key);
+  const other = { request: OTHER_REQUEST, attempt: OTHER_ATTEMPT };
+  const openTab = (name: string) => fireEvent.mouseDown(screen.getByRole('tab', { name }), { button: 0 });
+  const stage = (name: string) => () => press(name);
+  async function typeIn(form: keyof typeof roundForms, target: Record<string, string> = {}) {
+    workspaceAnswer = historyWorkspace;
+    mount();
+    toProject({ stage: 'review', view: form === 'Gate' ? 'gate' : 'vf-review', ...(form === 'Gate' ? {} : { vfItem: 'VF-001' }), ...target });
+    const input = await roundForms[form].text();
+    await waitFor(() => expect(input).toBeEnabled(), wait);
+    fireEvent.change(input, { target: { value: REASON } });
+    expect(reloadAsks()).toBe(true);
+  }
+  const requestButton = (id: string) => screen.findByRole('button', { name: new RegExp(`^${id.slice(0, 8)}`) }, wait);
+  const requestRow = async (id: string) => fireEvent.click(await requestButton(id));
+  /** The table draws its rows again as its reads settle, so take the row that is there now. */
+  const attemptRow = async (name: string) => { await screen.findByRole('button', { name }, wait); fireEvent.click(screen.getByRole('button', { name })); };
+  const nextPage = async () => { await requestButton(ID); fireEvent.click(screen.getAllByRole('button', { name: '다음' }).at(-1)!); };
+  /** One question; staying changes neither the address nor the text, and discarding makes the move. */
+  async function expectAsked(move: () => unknown) {
+    const before = window.location.href;
+    await move();
+    expect(asked()).toBeVisible();
+    expect(question()).toHaveLength(0);
+    answerIt('계속 작성');
+    await waitFor(() => expect(asked()).toBeNull(), wait);
+    expect(window.location.href).toBe(before);
+    expect(reloadAsks()).toBe(true);
+    await move();
+    answerIt('버리기');
+    await waitFor(() => expect(window.location.href).not.toBe(before), wait);
+    expect(asked()).toBeNull();
+    expect(question()).toHaveLength(0);
+    await waitFor(() => expect(reloadAsks()).toBe(false), wait);
+  }
+
+  it.each([
+    ['the validation stage', stage('자동 검증')],
+    ['the review stage', stage('검수')],
+    ['the Gate stage', stage('Gate')],
+    ['the log stage', stage('로그')],
+    ['the required results of another attempt', stage('필수 오류·미검증·건너뜀 1건')],
+    ['the VF items of the decisive attempt', async () => fireEvent.click(await screen.findByRole('button', { name: /Gate 결정과 별개/ }, wait))],
+  ] as const)('asks before %s takes the reason of a Gate opened from a result', async (_name, move) => {
+    await typeIn('Gate', other);
+    await expectAsked(move);
+  });
+
+  it('asks before the Round detail opened from the log stage takes the Gate reason', async () => {
+    await typeIn('Gate', other);
+    toProject({ stage: 'logs', ...other });
+    await expectAsked(async () => fireEvent.click(await screen.findByRole('button', { name: '차수 상세' }, wait)));
+  });
+
+  describe.each(['VF decision', 'Gate'] as const)('in the history tab (%s)', form => {
+    it.each([
+      ['another request', () => requestRow(ID)],
+      ['another attempt', () => attemptRow('시도 2')],
+      ['another page of requests', nextPage],
+    ] as const)('asks before %s takes a typed reason', async (_name, move) => {
+      await typeIn(form, other);
+      if (form === 'VF decision') await closeDrawer();
+      openTab('설정·이력');
+      expect(asked()).toBeNull();
+      await expectAsked(move);
+    });
+  });
+
+  it('asks when the review stage would open other results than the typed decision’s, not on the way out', async () => {
+    await typeIn('VF decision', other);
+    await closeDrawer();
+    press('자동 검증');
+    await waitFor(() => expect(page('stage')).toBe('validate'), wait);
+    expect(asked()).toBeNull();
+    expect(reloadAsks()).toBe(true);
+    await expectAsked(stage('검수'));
+  });
+
+  it('keeps a typed decision without a question while its own request and attempt come back', async () => {
+    await typeIn('VF decision');
+    await closeDrawer();
+    for (const name of ['자동 검증', 'Gate', '로그', '검수']) {
+      press(name);
+      expect(asked()).toBeNull();
+    }
+    openTab('설정·이력');
+    await attemptRow('시도 1');
+    expect(asked()).toBeNull();
+    toProject({ stage: 'review', view: 'vf-review', vfItem: 'VF-001' });
+    expect(await roundForms['VF decision'].text()).toHaveValue(REASON);
+  });
+
+  it('asks once, with the shell’s question, before another Round', async () => {
+    await typeIn('Gate', other);
+    act(() => { platform.setPage({ round: CLOSED_ROUND, request: null, attempt: null }); });
+    expect(question()).toHaveLength(1);
+    expect(asked()).toBeNull();
+  });
+
+  it('makes the held move when the decision being sent is saved', async () => {
+    await typeIn('VF decision', other);
+    const held = deferred<ActionResponse<never>>();
+    respond = () => held.promise;
+    await roundForms['VF decision'].send();
+    await waitFor(() => expect(writes).toHaveLength(1), wait);
+    await closeDrawer();
+    openTab('설정·이력');
+    await requestRow(ID);
+    expect(asked()).toBeVisible();
+    await act(async () => { held.resolve(answer()); await held.promise; });
+    await waitFor(() => expect(asked()).toBeNull(), wait);
+    await waitFor(() => expect(page('request')).not.toBe(OTHER_REQUEST), wait);
+  });
+
+  it('keeps an unsent project change while another Round is chosen, and asks before another menu', async () => {
+    workspaceAnswer = historyWorkspace;
+    mount();
+    act(() => { platform.navigate(platform.linkTo('log-model-project', { params: { projectId: ID }, page: { round: CLOSED_ROUND, stage: 'validate' } })); });
+    fireEvent.click(await screen.findByRole('button', { name: '개발 건 관리' }, wait));
+    fireEvent.click(await screen.findByRole('button', { name: '개발 건 수정' }, wait));
+    const owner = await field(/담당/);
+    fireEvent.change(owner, { target: { value: REASON } });
+    press('3차 보기');
+    expect(question()).toHaveLength(0);
+    await waitFor(() => expect(page('round')).toBe(ID), wait);
+    expect(await field(/담당/)).toHaveValue(REASON);
+    press('검수');
+    expect(question()).toHaveLength(0);
+    expect(await field(/담당/)).toHaveValue(REASON);
+    toList();
+    expect(question()).toHaveLength(1);
+  });
+
+  it.each([['no stage', {}], ['the Gate stage', { stage: 'gate' }]] as const)('names the Round of a Gate opened by an address with %s, so its own stage asks nothing', async (_name, address) => {
+    workspaceAnswer = gateReadyWorkspace;
+    mount();
+    act(() => { platform.navigate(platform.linkTo('log-model-project', { params: { projectId: ID }, page: address })); });
+    const pushed = vi.spyOn(window.history, 'pushState');
+    onTestFinished(() => pushed.mockRestore());
+    const reason = await field(/결정 사유/);
+    await waitFor(() => expect(reason).toBeEnabled(), wait);
+    expect(page('round')).toBe(ID);
+    expect(pushed).not.toHaveBeenCalled();
+    expect(roundReads).toBe(1);
+    fireEvent.change(reason, { target: { value: REASON } });
+    press('Gate');
+    expect(question()).toHaveLength(0);
+    expect(asked()).toBeNull();
+    expect(await field(/결정 사유/)).toHaveValue(REASON);
+    await back();
+    if (!question().length) await back();
+    expect(question()).toHaveLength(1);
+  });
+
+  it('asks about the fields of a Gate exception only while they are shown', async () => {
+    await typeIn('Gate');
+    fireEvent.change(await field(/결정 사유/), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('radio', { name: '예외' }));
+    expect(reloadAsks()).toBe(false);
+    fireEvent.change(await field(/예외 범위/), { target: { value: REASON } });
+    expect(reloadAsks()).toBe(true);
+    fireEvent.click(screen.getByRole('radio', { name: '승인' }));
+    expect(reloadAsks()).toBe(false);
+    fireEvent.click(screen.getByRole('radio', { name: '예외' }));
+    expect(await field(/예외 범위/)).toHaveValue(REASON);
+    expect(reloadAsks()).toBe(true);
+  });
 });

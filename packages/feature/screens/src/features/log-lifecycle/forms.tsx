@@ -30,7 +30,7 @@ function validateLifecycle(name: string, fields: LifecycleFields, sampleIds: rea
 }
 
 /** Form lifetime is keyed by subject/action by the caller; failed and conflicting writes retain the draft. */
-export function LifecycleForm({ api, ui, name, title, initial, version, model, returnFocusRef, onClose, onSuccess, suspended = false, canDispatch, isCurrent, readNotice }: Pick<ScreenProps, 'api' | 'ui'> & { name: string; title: string; initial: Params; version?: string | undefined; model?: Model; returnFocusRef?: RefObject<HTMLElement | null>; onClose(): void; onSuccess?(result: WriteResult): void; suspended?: boolean; canDispatch?(): boolean; isCurrent?(): boolean; readNotice?: ReactNode }) {
+export function LifecycleForm({ api, ui, name, title, initial, version, model, returnFocusRef, onClose, onSuccess, suspended = false, canDispatch, isCurrent, readNotice, leaves }: Pick<ScreenProps, 'api' | 'ui'> & { name: string; title: string; initial: Params; version?: string | undefined; model?: Model; returnFocusRef?: RefObject<HTMLElement | null>; onClose(): void; onSuccess?(result: WriteResult): void; suspended?: boolean; canDispatch?(): boolean; isCurrent?(): boolean; readNotice?: ReactNode; /** `'path'` for a form that stays open while the page's own keys change. */ leaves?: 'path' }) {
   const { tx } = useHostText();
   const action = api.useAction(name);
   const [values, setValues] = useState(initial);
@@ -51,6 +51,7 @@ export function LifecycleForm({ api, ui, name, title, initial, version, model, r
     validate: current => validateLifecycle(name, current, files.map(f => f.id)),
     onSubmit: () => submit(),
     onClose,
+    leaves,
     modal: true,
   });
   const { errors, clearError } = surface;
