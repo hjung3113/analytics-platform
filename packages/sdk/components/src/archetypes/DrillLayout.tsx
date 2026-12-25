@@ -122,8 +122,11 @@ function DrillStep({ name, step, stepValueText, current, options, onSelectStep, 
 
 type RecentScreensProps = { describe: NonNullable<DrillPathProps['recentScreens']>; stepValue: (step: DrillTrailStep) => string };
 
-/** `available`: whether there is a screen to go back to. Without one the button keeps its place and its focus, says why, and opens nothing. */
-function RecentScreensMenu({ available, ...props }: RecentScreensProps & { available: boolean }) {
+/**
+ * `available`: whether there is a screen to go back to. Without one the button keeps its place and its focus, says why, and opens nothing.
+ * `besidePath`: the button is taller than a step of the path, so it hands the difference back and the row keeps the height of the path.
+ */
+function RecentScreensMenu({ available, besidePath, ...props }: RecentScreensProps & { available: boolean; besidePath: boolean }) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const trigger = useRef<HTMLButtonElement>(null);
   /** The opening of the list that is still open. A pick held by the question about unsaved input is written after it closed, and the page moves the focus then. */
@@ -140,7 +143,7 @@ function RecentScreensMenu({ available, ...props }: RecentScreensProps & { avail
   }}>
     {reason && <span id={reasonId} className="sr-only">{reason}</span>}
     <DropdownMenuTrigger asChild>
-      <Button ref={trigger} type="button" size="toolbar" variant="ghost" className="shrink-0 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+      <Button ref={trigger} type="button" size="toolbar" variant="ghost" className={cn('shrink-0 aria-disabled:cursor-not-allowed aria-disabled:opacity-50', besidePath && '-my-1')}
         aria-disabled={reason ? true : undefined} aria-describedby={reason && reasonId} title={reason}>{m('drillRecent')}<ChevronDown className="size-3.5" aria-hidden /></Button>
     </DropdownMenuTrigger>
     <DropdownMenuContent aria-label={m('drillRecent')} align="start" className="min-w-44 max-h-(--radix-dropdown-menu-content-available-height) max-w-sm overflow-y-auto"
@@ -270,7 +273,7 @@ function PathRow(props: DrillPathRowProps & { hasRecent?: boolean; keepsRecent?:
   </nav>;
   // The option, not the record, decides the wrapper: a record that empties must not remount the path.
   const navigation = recentScreens ? <div className="flex min-w-0 items-center gap-1">
-    {(hasRecent || (hasPath && keepsRecent)) && <RecentScreensMenu available={hasRecent} describe={recentScreens} stepValue={stepValue} />}
+    {(hasRecent || (hasPath && keepsRecent)) && <RecentScreensMenu available={hasRecent} besidePath={hasPath} describe={recentScreens} stepValue={stepValue} />}
     {path}
   </div> : path;
   const summaryLine = hasSummary && <div title={typeof summary === 'string' ? summary : undefined}
