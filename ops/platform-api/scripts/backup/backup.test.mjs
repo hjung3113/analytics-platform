@@ -465,8 +465,10 @@ data_applied() { grep -q ' up -d --no-deps --wait postgres minio$' "${logFile}";
 # postgres and minio, each with its own state (STUB_POSTGRES, STUB_MINIO: running, exited, missing or unhealthy), which changes with the calls.
 data_state() { cat "${logFile}.\$1" 2>/dev/null && return; case "\$1" in postgres) echo "\${STUB_POSTGRES:-running}" ;; *) echo "\${STUB_MINIO:-running}" ;; esac; }
 data_runs() { case " \${STUB_NEVER_HEALTHY:-} " in *" \$1 "*) echo unhealthy ;; *) echo running ;; esac >"${logFile}.\$1"; }
+# The volume a container was created with (RELEASE_..._VOLUME as given to that call) is in <log>.<service>.volume.
+data_created() { data_runs "\$1"; case "\$1" in postgres) echo "\${RELEASE_POSTGRES_VOLUME:-}" ;; *) echo "\${RELEASE_MINIO_VOLUME:-}" ;; esac >"${logFile}.\$1.volume"; }
 # Like Compose: \`up\` creates a missing container, starts a stopped one, recreates one whose settings changed
-# (STUB_DATA_CHANGED) unless --no-recreate, and restarts both for a changed network (STUB_NETWORK_CHANGED) also with --no-recreate.
+# (STUB_DATA_CHANGED) unless --no-recreate, or any with --force-recreate, and restarts both for a changed network (STUB_NETWORK_CHANGED) also with --no-recreate.
 case "$*" in "compose "*" up -d"*)
   wanted=''; for svc in postgres minio; do case " $* " in *" \$svc "*) wanted="\$wanted \$svc" ;; esac; done
   case "$*" in *" -d --no-build") wanted=' postgres minio' ;; esac
@@ -474,11 +476,13 @@ case "$*" in "compose "*" up -d"*)
   for svc in \$wanted; do
     state="\$(data_state "\$svc")"; changed=''
     { [ -z "\${STUB_DATA_CHANGED:-}" ] || grep -q '^recreated ' "${logFile}"; } || changed=1
+    # A volume name alone is no change, as before Compose 2.32.
+    case "$*" in *" --force-recreate "*) changed=1 ;; esac
     if [ "\$state" = missing ]; then
       [ -z "\${STUB_CREATE_RC:-}" ] || { echo "Error response from daemon: No such image" >&2; exit "\$STUB_CREATE_RC"; }
-      data_runs "\$svc"
+      data_created "\$svc"
     elif [ -n "\$changed" ] && case "$*" in *--no-recreate*) false ;; esac; then
-      recreated="\$recreated \$svc"; data_runs "\$svc"
+      recreated="\$recreated \$svc"; data_created "\$svc"
     elif [ -n "\${STUB_NETWORK_CHANGED:-}" ] && ! grep -q '^restarted ' "${logFile}"; then restarted="\$restarted \$svc"; data_runs "\$svc"
     elif [ "\$state" = exited ]; then data_runs "\$svc"; fi
     [ "\$(data_state "\$svc")" != unhealthy ] || failed=1
@@ -834,6 +838,8 @@ describe('upgrade.sh ordering (stub docker)', () => {
       bin,
       root,
       envFile,
+      volumes: () =>
+        ['postgres', 'minio'].map((svc) => readFileSync(`${log}.${svc}.volume`, 'utf8').trim()),
       log: calls.join('\n'),
     };
   }
@@ -1218,7 +1224,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
           const site = withOverride ? { BK_COMPOSE_OVERRIDE: override } : {};
           const r = go({ ...CHANGED, ...env, ...start, ...site }, { composeFile });
           const files = `-f ${composeFile}${withOverride ? ` -f ${override}` : ''}`;
-          const dataUp = `docker compose -p platform-api --env-file ${r.envFile} ${files} up -d --no-deps --wait postgres minio`;
+          const dataUp = `docker compose -p platform-api --env-file ${r.envFile} ${files} up -d --force-recreate --no-deps --wait postgres minio`;
           check(r, { pins, pinFile, dataUp });
         }
     };
@@ -1234,6 +1240,14 @@ describe('upgrade.sh ordering (stub docker)', () => {
         err,
       );
     };
+    // The two volume variables against the env file, and the files that the printed command and the rerun hold.
+    const assertVolumeSettings = (r) => {
+      for (const text of [
+        `RELEASE_POSTGRES_VOLUME and RELEASE_MINIO_VOLUME, where an exported value wins over the one in ${r.envFile}; or the volumes of a compose file or an override)`,
+        'The command below holds the -f files of this run: when the earlier volumes come from another compose file or override, name that one there and for the rerun (--compose-file, BK_COMPOSE_OVERRIDE).',
+      ])
+        assertInOrder(r.err, [text, ' up -d --force-recreate ']);
+    };
     // Nothing starts and nothing is run again before the earlier volumes are named; without a changed volume only the restore is left.
     const assertUnconfirmed = (r, state, { pins, pinFile, dataUp }) => {
       assert.deepEqual(printedStarts(r.err), [dataUp]);
@@ -1244,7 +1258,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
         'If a volume setting was changed (RELEASE_POSTGRES_VOLUME',
         '1. Name the volumes that were in use before this run again. Without this do neither',
         dataUp,
-        '3. Only then run upgrade.sh again with the same arguments',
+        '3. Only when that command has succeeded, run upgrade.sh again with the same arguments',
         ...(state === 'running' ? ['docker start platform-api-backend-1\n'] : []),
         'If no volume setting was changed, or that does not help: restore the verified backup',
         'scripts/backup/restore.sh ',
@@ -1252,6 +1266,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
       ]);
       assert.equal(r.err.includes('docker start'), state === 'running', r.err);
       assert.equal(r.err.includes(`${pinFile} is unchanged`), pins !== 'none', r.err);
+      assertVolumeSettings(r);
     };
     const assertNotMigrated = (r) => {
       assert.equal(idx(r.calls, MIGRATE_RUN), -1, r.log);
@@ -1277,9 +1292,10 @@ describe('upgrade.sh ordering (stub docker)', () => {
             assert.match(last, /The backend was not started again .*\n.* Nothing was migrated\. /);
             // Nothing read the volumes: the operator checks them before that command, and no text says that they fit.
             const volumes = last.search(
-              /make sure that the volume settings \(RELEASE_POSTGRES_VOLUME and RELEASE_MINIO_VOLUME, where an exported value wins over \S+, the compose files and overrides\) name the volumes that were in use before this run/,
+              /make sure that the volume settings \(RELEASE_POSTGRES_VOLUME .*\) name the volumes that were in use before this run/,
             );
             assert.ok(volumes > 0 && volumes < last.indexOf(dataUp), r.err);
+            assertVolumeSettings(r);
             assert.doesNotMatch(r.err, /still name|data that was checked/);
             // The only start command, and never with a pin file: that one names no data service.
             assert.deepEqual(printedStarts(r.err), [dataUp]);
@@ -1287,7 +1303,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
             assertInOrder(last, [
               dataUp,
               'After an interrupted start the first run of this command may only clean up and fail: run it once more then. If it fails again, correct the cause it names.\n',
-              'Only then run upgrade.sh again',
+              'Only when it has succeeded, run upgrade.sh again',
             ]);
             // In the whole output: a rerun is named once, after that command.
             const reruns = [...r.err.matchAll(/upgrade\.sh again|same arguments|Go on/g)];
@@ -1347,6 +1363,35 @@ describe('upgrade.sh ordering (stub docker)', () => {
           });
         });
     }
+
+    for (const [backend, start] of [
+      ['running', {}],
+      ['stopped', STOPPED],
+    ])
+      for (const [name, env] of [
+        ['did not finish', { STUB_DATA_RC: '1' }],
+        [
+          'put minio on a volume without the bucket',
+          { STUB_BUCKET_ERR_AFTER: 'Bucket does not exist.' },
+        ],
+      ])
+        test(`the start with other volumes ${name}, backend ${backend} at the start: the printed command puts both containers back on the earlier ones (#4759)`, () => {
+          const volumes = (name) => ({
+            RELEASE_POSTGRES_VOLUME: `${name}-pg`,
+            RELEASE_MINIO_VOLUME: `${name}-minio`,
+          });
+          const r = go({ ...CHANGED, ...start, ...env, ...volumes('other') });
+          assert.equal(r.code, 1, r.err);
+          assert.deepEqual(r.volumes(), ['other-pg', 'other-minio']);
+          const [command, ...more] = printedStarts(r.err);
+          assert.deepEqual(more, []);
+          const ran = run('bash', ['-c', command], {
+            PATH: `${r.bin}:${process.env.PATH}`,
+            ...volumes('earlier'),
+          });
+          assert.equal(ran.code, 0, ran.err);
+          assert.deepEqual(r.volumes(), ['earlier-pg', 'earlier-minio']);
+        });
 
     for (const [name, env] of [
       ['as it is', {}],
@@ -4437,11 +4482,28 @@ PATH="\${PATH#*:}" exec docker "$@"
       'fixture must have a pending migration',
     );
     assert.doesNotMatch(r.err, /start the previous release with it/);
-    assert.match(r.err, /Do NOT start \S+ with it: its database is already migrated/);
     const moved = pinned('v2', { extraEnv: { STUB_UP_RC: '1', STUB_QUEUE_AFTER: '49' } });
     assert.match(moved.err, /Do NOT start/);
     assert.deepEqual(printedStarts(moved.err), []);
   });
+
+  // The last start reads the compose files again and nothing identifies the database after it (#4759).
+  for (const [name, env] of [
+    ['the last up -d fails', { STUB_UP_RC: '1' }],
+    ['the backend is not ready', { STUB_READY_RC: '1' }],
+  ])
+    test(`${name}, matching pin file: the ban names the migrate job of this run, not the state of the database`, () => {
+      const bin = tmp();
+      writeFileSync(join(bin, 'sleep'), '#!/usr/bin/env bash\nexit 0\n');
+      chmodSync(join(bin, 'sleep'), 0o755);
+      const r = pinned('v2', { extraBin: bin, extraEnv: env });
+      assert.equal(r.code, 1, r.err);
+      assert.match(
+        r.err,
+        /Do NOT start platform-api with it: the migrate job of this run applied migrations\. Go back by restoring/,
+      );
+      assert.doesNotMatch(r.err, /database is|already migrated/);
+    });
 
   test('a signal right after the pin swap: the output says the pin already names the new images and the .pre copy exists', () => {
     const bin = tmp();

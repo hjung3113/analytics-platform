@@ -191,13 +191,15 @@ bk_service_image() { # bk_service_image <service>: the answers of bk_service_con
   esac
   return "$rc"
 }
-bk_data_up_cmd() { # starts postgres and minio and applies their settings. Without the restore pin file, which names neither
-  printf '%s up -d --no-deps --wait postgres minio\n' "$(bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}")"
+bk_data_up_cmd() { # bk_data_up_cmd [--force-recreate]: starts postgres and minio and applies their settings. Without the restore pin file, which names neither
+  # The flag is for a way back to other volumes: before 2.32.0 compose does not see a changed volume `name:` as a change (restore.sh).
+  printf '%s up -d %s--no-deps --wait postgres minio\n' "$(bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}")" "${1:+$1 }"
 }
 # For the reads before a refusal and for a backup: starts postgres and minio when they are down. A container that exists is started
 # as it is; compose (which can restart it for a changed network, also with --no-recreate) is asked only for a missing one.
 bk_data_services_up() {
   local kept='Nothing was stopped or recreated.' svc rc state end fix missing='' started=() item
+  # Without --force-recreate: these containers are on the right volumes, and compose recreates for a changed image or setting by itself.
   fix="After correcting the cause, run this again. A corrected image or setting reaches an existing container only with the command below; the volume settings (RELEASE_POSTGRES_VOLUME, RELEASE_MINIO_VOLUME, compose files and overrides) must name the volumes these containers use now: $(bk_data_up_cmd)"
   end=$((SECONDS + ${BK_DATA_WAIT_SECONDS:-120}))
   for svc in postgres minio; do

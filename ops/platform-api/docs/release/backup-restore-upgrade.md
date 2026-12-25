@@ -316,15 +316,18 @@ To move data, take a backup and [restore it into a new project](#restore-into-an
 
    After the verified backup it runs `up -d` for `postgres` and `minio`, so that changed images or settings of theirs take effect
    before the migration. When this part fails, the script stops here too: nothing is migrated and the backend stays stopped.
+   In both cases below the command it prints recreates the two containers (`--force-recreate`): compose older than 2.32 leaves them on the
+   volumes they have when only a volume name changed. An exported volume variable wins over the env file only. The command holds the `-f` files of this
+   run: when the earlier volumes come from another compose file or override, name that one in the command and for the rerun (`--compose-file`, `BK_COMPOSE_OVERRIDE`).
    - *They did not become ready, or their start was interrupted:* the start above no longer holds. Correct the cause, make sure that the volume settings (`RELEASE_POSTGRES_VOLUME`
-     and `RELEASE_MINIO_VOLUME`, also exported ones, the compose files and overrides) name the volumes that were in use before this run, and start both with
+     and `RELEASE_MINIO_VOLUME`, or the volumes of a compose file or an override) name the volumes that were in use before this run, and start both with
      the command it prints. After an interrupted start the first run of that command may only clean up and fail: run it once more then. If it fails again,
-     correct the cause it names. Only then run `upgrade.sh` again with the same arguments, or start the backend if it was running when the script started. If it was not, the other way is
+     correct the cause it names. Only when it has succeeded, run `upgrade.sh` again with the same arguments, or start the backend if it was running when the script started. If it was not, the other way is
      to go back as described [there](#the-backend-was-not-running-when-the-script-started).
    - *Postgres runs another database, minio does not have the attachment bucket that was backed up, or one of them cannot be read:* start nothing and do not
      run the script again as it is: the containers may be on other volumes now. The run did not change or remove the volumes that were in use before.
      If a volume setting was changed (the two variables, a compose file or an override), name the earlier volumes again, then start `postgres` and `minio`
-     with the command it prints, which moves them back. Only then run `upgrade.sh` again with the same arguments, or start the backend if it was running when
+     with the command it prints, which moves them back. Only when that command has succeeded, run `upgrade.sh` again with the same arguments, or start the backend if it was running when
      the script started. If no volume setting was changed, or that does not help, restore the backup it names into a new project.
 4. Moves the backend, migrate and web image ids read before the check onto the `:local` tags together and runs the `migrate` job. On a non-zero exit
    the backend **stays stopped** and the script prints the journal inspection command and, if the backend was running
@@ -346,7 +349,7 @@ steps 4 and 5 never use the old pins: the script writes a temporary pin file wit
 migrate and web images (the pin file's existence and the ids are read once, under the maintenance lock, before anything is stopped) and passes it to the `migrate` job and the final `up -d --no-build`. After
 `/health/ready` is 200 it replaces the restore pin file atomically with those ids and keeps the previous one as
 `docker-compose.restore-<project>.yml.pre-<UTC timestamp>` (printed). To roll the pins back, move it over the pin file together
-with the image rollback, but only when the pin file named the installed backend and edge images at the start of the run ([otherwise](#starting-a-restored-installation)). The rename is the commit point. On any failure before it the original pin file is left untouched; on a failure after it (a signal right around the rename still ends the run as a failure; once the success text begins, signals are ignored) the output says the pin file already names the new images and, under the same condition, prints `mv -f '<pre>' '<pin>'` for the rollback, to run together with the image rollback. Every failure after the backup prints the same rollback block once (restore command, pin-file state, image rollback tags when there was a backend container to tag); a run that found the backend stopped prints [its own](#the-backend-was-not-running-when-the-script-started), without `mv -f`. Without a
+with the image rollback, but only when the pin file named the installed backend and edge images at the start of the run ([otherwise](#starting-a-restored-installation)). The rename is the commit point. On any failure before it the original pin file is left untouched; on a failure after it (a signal right around the rename still ends the run as a failure; once the success text begins, signals are ignored) the output says the pin file already names the new images and, under the same condition, prints `mv -f '<pre>' '<pin>'` for the rollback, to run together with the image rollback. Every failure after the backup prints the same rollback block once (restore command, pin-file state, image rollback tags when there was a backend container to tag), with two exceptions: when the database or the bucket is not confirmed in [step 3](#upgrade), the script prints the block of that step instead, and a run that found the backend stopped prints [its own](#the-backend-was-not-running-when-the-script-started), without `mv -f`. Without a
 pin file nothing of this applies.
 
 No down migrations exist. The script never runs a fixture seed or `bootstrap`.

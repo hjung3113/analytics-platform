@@ -125,7 +125,8 @@ QUEUE_BEFORE=''
 DB_ID=''            # the database cluster that was checked and backed up
 DATA_STATE=''       # `starting`: the `up` with the current settings of postgres and minio was called; `unconfirmed`: it finished, and postgres or minio may be on other data (DATA_WHAT)
 DATA_WHAT=''        # what is not confirmed then
-VOLUME_SETTINGS="RELEASE_POSTGRES_VOLUME and RELEASE_MINIO_VOLUME, where an exported value wins over $ENV_FILE, the compose files and overrides"
+VOLUME_SETTINGS="RELEASE_POSTGRES_VOLUME and RELEASE_MINIO_VOLUME, where an exported value wins over the one in $ENV_FILE; or the volumes of a compose file or an override"
+VOLUME_FILES='The command below holds the -f files of this run: when the earlier volumes come from another compose file or override, name that one there and for the rerun (--compose-file, BK_COMPOSE_OVERRIDE).'
 BACKEND_ID=''
 BACKEND_WAS_RUNNING=0 # 1: the installed images and this database worked together when this run started
 EDGE_ID=''      # the image of the edge container (empty: there is none; `unreadable`: it could not be read)
@@ -267,10 +268,10 @@ print_stopped() { # the last lines of a failed run whose maintenance work has se
   bk_log "UPGRADE STOPPED (exit $rc). The backend was not started again by this script."
   if [ "$DATA_STATE" = unconfirmed ]; then bk_log 'Nothing was migrated. The way on is described above.'; return 0; fi
   if [ "$DATA_STATE" = starting ]; then
-    bk_log "Nothing was migrated. Postgres or minio may be down or on settings that do not fit. Correct the cause, and make sure that the volume settings ($VOLUME_SETTINGS) name the volumes that were in use before this run: this script does not compare them. Then start them: $(bk_data_up_cmd)"
+    bk_log "Nothing was migrated. Postgres or minio may be down or on settings that do not fit. Correct the cause, and make sure that the volume settings ($VOLUME_SETTINGS) name the volumes that were in use before this run: this script does not compare them. $VOLUME_FILES Then start them, which recreates both containers: $(bk_data_up_cmd --force-recreate)"
     bk_log '   After an interrupted start the first run of this command may only clean up and fail: run it once more then. If it fails again, correct the cause it names.'
-    if [ "$BACKEND_WAS_RUNNING" -eq 1 ]; then bk_log "   Only then run upgrade.sh again with the same arguments, or serve again without upgrading: $(bk_start_backend_cmd)"
-    else bk_log '   Only then run upgrade.sh again with the same arguments. The other way is to go back as described above.'; fi
+    if [ "$BACKEND_WAS_RUNNING" -eq 1 ]; then bk_log "   Only when it has succeeded, run upgrade.sh again with the same arguments, or serve again without upgrading: $(bk_start_backend_cmd)"
+    else bk_log '   Only when it has succeeded, run upgrade.sh again with the same arguments. The other way is to go back as described above.'; fi
     return 0
   fi
   { [ "$QUIESCED" -eq 1 ] && [ "$BACKUP_DONE" -eq 0 ]; } || return 0
@@ -326,9 +327,9 @@ print_data_unconfirmed() { # postgres or minio may be on other data than what wa
   [ "$BACKEND_WAS_RUNNING" -eq 0 ] || serve=", or serve again without upgrading: $(bk_start_backend_cmd)"
   bk_log "Do NOT start $PROJECT or run upgrade.sh on it again as it is now: this run could not confirm that $DATA_WHAT. It did not change or remove the volumes that were in use before."
   bk_log "If a volume setting was changed ($VOLUME_SETTINGS), in this order:"
-  bk_log '   1. Name the volumes that were in use before this run again. Without this do neither of the next steps: the containers are on the other volumes now, and a rerun would read those.'
-  bk_log "   2. Start postgres and minio, which moves them back: $(bk_data_up_cmd)"
-  bk_log "   3. Only then run upgrade.sh again with the same arguments$serve"
+  bk_log "   1. Name the volumes that were in use before this run again. Without this do neither of the next steps: the containers are on the other volumes now, and a rerun would read those. $VOLUME_FILES"
+  bk_log "   2. Recreate postgres and minio, which moves them back: $(bk_data_up_cmd --force-recreate)"
+  bk_log "   3. Only when that command has succeeded, run upgrade.sh again with the same arguments$serve"
   bk_log 'If no volume setting was changed, or that does not help: restore the verified backup of this run into a new project:'
   print_snapshot_rollback
   bk_log "   $RESTORE_CMD"
@@ -354,9 +355,9 @@ print_rollback() { # the one place that tells how to go back after a failure pas
     elif [ "$PINS_SWAPPED" -eq 1 ]; then
       bk_log "   restore pin file $PINS_FILE already names the new images; roll back with mv -f '$PINS_PRE' '$PINS_FILE' together with the image rollback"
     elif [ "$MIGRATED" -eq 1 ]; then
-      # The database of $PROJECT already has migrations the previous images do not know: starting them on it is the
-      # mismatch the pin file exists to prevent.
-      bk_log "   restore pin file $PINS_FILE is unchanged (it still names the previous images). Do NOT start $PROJECT with it: its database is already migrated. Go back by restoring the backup above into a new project (restore.sh writes that project's own pin file)."
+      # This run applied migrations that the previous images may not know: starting them after it is the mismatch the pin
+      # file exists to prevent. Not «the database is migrated»: nothing identifies the database after the last start.
+      bk_log "   restore pin file $PINS_FILE is unchanged (it still names the previous images). Do NOT start $PROJECT with it: the migrate job of this run applied migrations. Go back by restoring the backup above into a new project (restore.sh writes that project's own pin file)."
     elif [ -n "$DATA_STATE" ]; then
       print_pins_state # print_stopped says what to start
     fi # still on the previous images, nothing known to be applied: print_previous_start says whether and how to start them
