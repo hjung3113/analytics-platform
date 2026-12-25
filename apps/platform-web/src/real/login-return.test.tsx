@@ -331,14 +331,17 @@ describe('login return bound to its login attempt (#3389)', () => {
     expect(location.pathname + location.search).toBe(path + older);
   });
 
-  it.each([[0, true], [1, false]] as const)('fits the id into the server limit or sends the path alone and says so (%s over)', (over, bound) => {
+  it.each([[0, true], [1, false]] as const)('fits the id into the server limit or sends the path alone and says so (%s over)', async (over, bound) => {
     const long = `/base/${'a'.repeat(LOGIN_RETURN_TO_LIMIT - '/base/'.length - '?loginAttempt='.length - 36 + over)}`;
     const onSaveFailure = vi.fn();
+    sessionStorage.setItem(LEGACY_LOGIN_RETURN_KEY, record({ path: long, search: '?v=1&filter=EARLIER', actorId: 'u1' }));
     finishLogin(loginHref({ pathname: long, search: older }, onSaveFailure, 'u1'));
     expect(location.pathname).toBe(long);
     expect(location.search.startsWith('?loginAttempt=')).toBe(bound);
     expect(onSaveFailure).toHaveBeenCalledTimes(bound ? 0 : 1);
     expect(sessionStorage.getItem(LOGIN_RETURN_KEY) !== null).toBe(bound);
+    await boot();
+    expect(location.pathname + location.search).toBe(long + (bound ? older : ''));
   });
 
   it('keeps a record with an id out of the key an earlier build reads, so a rollback cannot hand it to another login', () => {

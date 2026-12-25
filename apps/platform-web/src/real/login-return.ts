@@ -47,7 +47,6 @@ export const attemptAddress = (path: string, attempt: string): string => `${path
 
 /** Saves the conditions for the login that brings `attempt` back; false when storage refuses. */
 export function saveLoginReturn(attempt: string, path: string, search: string, actorId?: string): boolean {
-  supersedeLegacyReturn();
   try {
     window.sessionStorage.setItem(LOGIN_RETURN_KEY, JSON.stringify({ path, search, savedAt: Date.now(), actorId, attempt } satisfies LoginReturn));
     return true;
@@ -56,7 +55,7 @@ export function saveLoginReturn(attempt: string, path: string, search: string, a
   }
 }
 
-/** Every new login revokes a legacy record. A record with an id needs no revoking. */
+/** Every new login calls this first, whether or not it saves anything. A record with an id needs no revoking. */
 export function supersedeLegacyReturn(): void {
   try {
     const storage = window.sessionStorage;

@@ -29,6 +29,7 @@ export const LOGIN_RETURN_TO_LIMIT = 2048;
 
 /** Feature reads `return_to` raw, so encode it whole; long conditions travel once in this tab instead (#2195). */
 export const loginHref = (where: Where, onSaveFailure?: () => void, actorId?: string): string => {
+  supersedeLegacyReturn();
   const { rest } = splitAttempt(where.search);
   // An id with no other conditions is a login still in progress: send it again, so that login can still restore its record.
   const address = where.pathname + (rest === '' ? where.search : rest);
@@ -43,8 +44,6 @@ export const loginHref = (where: Where, onSaveFailure?: () => void, actorId?: st
       if (actorId !== undefined || !fits) returnTo = where.pathname;
       onSaveFailure?.();
     }
-  } else {
-    supersedeLegacyReturn();
   }
   return `/auth/login?return_to=${encodeURIComponent(returnTo)}`;
 };
