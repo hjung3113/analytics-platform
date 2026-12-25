@@ -1831,6 +1831,12 @@ describe('upgrade.sh ordering (stub docker)', () => {
         false,
       ],
       [
+        'and the other have no container and no image',
+        { STUB_POSTGRES: 'missing', STUB_MINIO: 'missing', STUB_CREATE_RC: '1' },
+        /no container of postgres and minio, and compose could not create and start it /,
+        false,
+      ],
+      [
         'has two containers',
         { STUB_EXTRA: 'postgres:exited' },
         /several postgres containers \(platform-api-postgres-2, platform-api-postgres-1\)/,

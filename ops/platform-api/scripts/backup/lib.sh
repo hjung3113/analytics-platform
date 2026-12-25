@@ -215,7 +215,7 @@ bk_data_services_up() {
   if [ -n "$missing" ]; then
     # shellcheck disable=SC2086 # one or two service names
     COMPOSE_REMOVE_ORPHANS=false bk_dc up -d --no-deps --no-recreate --wait $missing >/dev/null \
-      || bk_die "there was no container of${missing// / }, and compose could not create and start it (its message is above). $kept Correct the cause, load a missing image (docker load or docker pull), then run this again."
+      || bk_die "there was no container of${missing/postgres minio/postgres and minio}, and compose could not create and start it (its message is above). $kept Correct the cause, load a missing image (docker load or docker pull), then run this again."
   fi
   for item in ${started[@]+"${started[@]}"}; do
     while :; do
