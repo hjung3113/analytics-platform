@@ -2,6 +2,7 @@ import { type SQL, sql } from 'drizzle-orm';
 import { getTableConfig, type PgColumn, type PgTable } from 'drizzle-orm/pg-core';
 
 import type { DrizzleTx } from '../../db/tx.js';
+import { driverError, pgError } from '../pg-unique-violation.js';
 
 interface MoveColumns {
   from: PgTable;
@@ -34,8 +35,7 @@ export class RowMoveError extends Error {
   }
 }
 
-/** Drizzle's `sql.identifier` does not escape quotes inside the name. */
-const quoted = (name: string) => sql.raw(`"${name.replaceAll('"', '""')}"`);
+const quoted = (name: string) => sql.identifier(name);
 const qualified = (table: PgTable) => {
   const { name, schema } = getTableConfig(table);
   return schema ? sql`${quoted(schema)}.${quoted(name)}` : quoted(name);
@@ -120,8 +120,9 @@ async function executeMove<Tally extends MoveCounts = MoveCounts>(tx: DrizzleTx,
     return tally;
   } catch (error) {
     const tag = 'row_move_incomplete:';
-    if (error instanceof Error && 'code' in error && error.code === 'P0001' && error.message.startsWith(tag)) {
-      throw new RowMoveError('incomplete', error.message.slice(tag.length).trimStart(), { cause: error });
+    const pg = pgError(error);
+    if (pg?.code === 'P0001' && pg.message.startsWith(tag)) {
+      throw new RowMoveError('incomplete', pg.message.slice(tag.length).trimStart(), { cause: driverError(error) });
     }
     throw error;
   }

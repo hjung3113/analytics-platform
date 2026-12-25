@@ -40,7 +40,7 @@ concurrency:
 # 새 검사 배치는 .agents/conductor/addenda/lens-quality.md의 Pre-go-live를 따른다.
 # PR 최소 모드(#1931, 소유자 지시: 운영 전까지 PR CI 벽시계 약 10분, 운영 시점은 소유자가 정한다): 아래 검사는 PR에서 돌지 않고 main push와
 # `workflow_dispatch`(주 1회 `full=true` 포함)에서만 돈다 — 전체 E2E(계약 smoke 포함), SDK upgrade gate의 self-test,
-# E2E shard 1의 키트 브라우저 검사, Backend images, Platform static의 production 조립 검사(--force-mock 두 개, real production build와 시작 청크 검사, edge 이미지 nginx -t; #2182). mock 조립의 `check:prod-graph`는 PR에서도 돈다. Platform static의 SDK 릴리스 tarball·외부 소비자·키트 검사와 `SDK upgrade gate` job은 SDK 묶음이나 그 gate가 읽는 파일을 바꾼 PR에서도 돈다(`sdk` 출력, #2658, #4467). Backend integration(DB 통합 시험과 실서버 적합성 `platform-conformance.integration.test.ts`)은 서버나 계약을 바꾼 PR에서도 돈다(`server` 출력, #4032 소유자 2026-12-12); 나머지 PR은 건너뛴다. 필수 검사 두 개의 이름과 의미는 그대로다. 옮긴 검사가 깨지면 main push가 먼저 빨개진다.
+# E2E shard 1의 키트 브라우저 검사, Backend images, Platform static의 production 조립 검사(--force-mock 두 개, 타입 검사를 포함한 real production build와 시작 청크 검사, edge 이미지 nginx -t; #2182). mock 조립의 `check:prod-graph`는 PR에서도 돈다. 앱 번들에 들어가는 파일을 바꾼 PR은 real 번들만 만들어 시작 스크립트의 크기를 검사한다(`bundle` 출력, #4665 소유자 2026-12-24). Platform static의 SDK 릴리스 tarball·외부 소비자·키트 검사, SDK 실행 순환 검사와 `SDK upgrade gate` job은 SDK 묶음이나 그 gate가 읽는 파일을 바꾼 PR에서도 돈다(`sdk` 출력, #2658, #4467). Backend integration(DB 통합 시험과 실서버 적합성 `platform-conformance.integration.test.ts`)은 서버나 계약을 바꾼 PR에서도 돈다(`server` 출력, #4032 소유자 2026-12-12); 나머지 PR은 건너뛴다. 필수 검사 두 개의 이름과 의미는 그대로다. 옮긴 검사가 깨지면 main push가 먼저 빨개진다.
 # 소개 사이트 캡처(`Intro site captures`, #608)는 CI에서 뺐다(#2153, 소유자 2026-11-14: 소유자가 소개 사이트 재개를 말할 때까지 관리하지 않는다). 미구현(보류): `shots.mjs`의
 # testid 전환과 캡처 갱신. 다시 열 조건: 소유자가 재개를 말할 때 — job을 git 기록(#2153 직전)에서 되살리고 testid 전환부터. `classify-changes.mjs`의 `site` 판정은 그때를 위해 남긴다.
 
@@ -59,6 +59,7 @@ jobs:
       sdk: ${{ steps.classify.outputs.sdk }}
       server: ${{ steps.classify.outputs.server }}
       arch: ${{ steps.classify.outputs.arch }}
+      bundle: ${{ steps.classify.outputs.bundle }}
       baseline: ${{ steps.baseline.outputs.sha }}
       e2e: ${{ steps.e2e.outputs.e2e }}
       e2e_base_path: ${{ steps.e2e.outputs.e2e_base_path }}
@@ -77,7 +78,8 @@ jobs:
       # site=false only for a PR with a non-empty diff that touches nothing the intro-site captures depend on (#608; no job reads it while captures are out of CI, #2153);
       # sdk=false only for a PR that changes nothing the SDK tarball, outside-consumer check and upgrade gate read (#2658, #4467);
       # server=false only for a PR outside the API integration inputs (#3082); arch=false only for a PR that does not change the architecture gate
-      # or its inputs, so its self-tests are skipped (the live check still runs). An undecidable change runs all gates.
+      # or its inputs, so its self-tests are skipped (the live check still runs); bundle=false only for a PR that changes nothing the app's
+      # real bundle reads (#4665). An undecidable change runs all gates.
       - id: classify
         env:
           EVENT: ${{ github.event_name }}
@@ -271,6 +273,8 @@ jobs:
           node --test tooling/test-support/node-project-setup.test.mjs
           # #4451: the `vmForks` jsdom project (file assignment, missing Node globals, process guard).
           node --test tooling/test-support/vm-project-setup.test.mjs
+          # #4716: the wait for late 0 ms timers at the end of a jsdom test file, and which packages have it.
+          node --test tooling/test-support/late-timers-setup.test.mjs
       - name: Check test count ratchet
         if: ${{ env.DOCS_ONLY != 'true' }}
         env:
@@ -295,6 +299,15 @@ jobs:
       - name: Additional feature static gates
         if: ${{ env.DOCS_ONLY != 'true' }}
         run: bash ops/platform-api/scripts/ci/gate.sh static-extra
+      # A PR that changes SDK code may add no runtime import cycle to it. The gate of the `static-report` job alone, which main keeps; the exit codes mean the same.
+      - name: SDK runtime import cycles
+        if: ${{ env.DOCS_ONLY != 'true' && github.event_name == 'pull_request' && (needs.changes.result == 'success' && needs.changes.outputs.sdk || '') != 'false' }}
+        run: |
+          node tooling/scripts/static-report.mjs --self-test
+          code=0
+          node tooling/scripts/static-report.mjs --runtime-cycles || code=$?
+          if [ "$code" = 1 ]; then echo "::warning::SDK runtime cycles not checked (tool or network failure)"; fi
+          if [ "$code" != 0 ] && [ "$code" != 1 ]; then exit "$code"; fi
       - run: pnpm build
         if: ${{ env.DOCS_ONLY != 'true' }}
       # ADR-0067 (#575): the Dockview engine stays a lazy chunk — no start-up chunk of the app contains it.
@@ -350,6 +363,11 @@ jobs:
         run: |
           if out=$(pnpm --filter @ap/platform-web exec node scripts/check-prod-graph.ts --force-mock-build 2>&1); then echo "$out"; exit 1; fi
           echo "$out" | grep -q 'failed as it must' && echo "$out" | grep -q 'production build bundles mock/dev code'
+      # #4665 (owner, 2026-12-24): a PR that can change the app bundle builds the real one, so a start-up script over its limit fails before the
+      # merge. Only the bundle: Platform typecheck has the types, and the assembly's own type check (50-75 s) stays with the main push.
+      - name: Start-up script size (real bundle)
+        if: ${{ env.DOCS_ONLY != 'true' && github.event_name == 'pull_request' && (needs.changes.result == 'success' && needs.changes.outputs.bundle || '') != 'false' }}
+        run: pnpm --filter @ap/platform-web check:start-size
       - name: Real production build (DB-free)
         if: ${{ env.DOCS_ONLY != 'true' && github.event_name != 'pull_request' }}
         run: pnpm --filter @ap/platform-web build:real-prod
@@ -425,10 +443,11 @@ jobs:
           key: turbo-${{ runner.os }}-node${{ hashFiles('.nvmrc') }}-typecheck-${{ github.sha }}
 
   # `pnpm test` beside Platform static. #166: turbo concurrency is capped at 2 in turbo.json (vitest workers × parallel packages oversubscribe a runner or a 16 GB Mac).
-  # Shards 1 and 2 keep feature-screens and SDK + platform-web. #3082: in run 45762264462, the old remainder
-  # took 727 s; 42 package durations totalled 1,511.69 s. Shard 3 takes the mars, log-dev and tools menu
-  # directories (742.95 s of package work, ~371 s at concurrency 2); shard 4 excludes shards 1–3 and the API
-  # (768.74 s, ~384 s). New packages follow the same directory rules; the unified CI test checks the exclusions.
+  # Four shards (#3082): a fifth would pass the PR runner budget in .github/ci-budget.json. #4683, cold runs of 2026-12-24: the packages
+  # that take longest (@ap/components, platform-web, feature-screens) slow each other down when two run at once, so shards 1 and 2 run
+  # one package at a time on 4 workers: 12-15 and 9-13 minutes, against 20-27 for the slowest shard before. The mars and log-dev menus
+  # are shard 3 (~12). Shard 4 (~10) is every other package, written only as exclusions: @ap/shell, the tools menus, and a new SDK
+  # package until it is named here. The unified CI test checks that each package is in one shard.
   # `needs.platform-test.result` is success only when every shard succeeds, so the required aggregate is unchanged.
   platform-test:
     name: Platform test (${{ matrix.label }})
@@ -441,19 +460,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Alone on its runner, the package may use every vCPU (same total-workers rule as below).
-          - { shard: 1, label: feature-screens, filter: "--filter=@ap/feature-screens", workers: '4' }
-          - { shard: 2, label: sdk + platform-web, filter: "--filter=./packages/sdk/* --filter=@ap/platform-web", workers: '2' }
-          - { shard: 3, label: mars + log-dev + tools menus, filter: "--filter=./menus/mars/* --filter=./menus/log-dev/* --filter=./menus/tools/*", workers: '2' }
-          - { shard: 4, label: remaining packages, filter: "--filter=!@ap/platform-api --filter=!@ap/feature-screens --filter=!./packages/sdk/* --filter=!@ap/platform-web --filter=!./menus/mars/* --filter=!./menus/log-dev/* --filter=!./menus/tools/*", workers: '2' }
+          # `packages` = packages turbo runs at once, `workers` = vitest workers of each; the product is the runner's 4 vCPUs (reason below).
+          - { shard: 1, label: feature-screens + platform-web, filter: "--filter=@ap/feature-screens --filter=@ap/platform-web", packages: '1', workers: '4' }
+          - { shard: 2, label: sdk without shell, filter: "--filter=@ap/components --filter=@ap/ui --filter=@ap/kernel --filter=@ap/contracts --filter=@ap/contract-schemas", packages: '1', workers: '4' }
+          - { shard: 3, label: mars + log-dev menus, filter: "--filter=./menus/mars/* --filter=./menus/log-dev/*", packages: '2', workers: '2' }
+          - { shard: 4, label: remaining packages, filter: "--filter=!@ap/platform-api --filter=!@ap/feature-screens --filter=!@ap/platform-web --filter=!@ap/components --filter=!@ap/ui --filter=!@ap/kernel --filter=!@ap/contracts --filter=!@ap/contract-schemas --filter=!./menus/mars/* --filter=!./menus/log-dev/*", packages: '2', workers: '2' }
     env:
       DOCS_ONLY: ${{ (needs.changes.result == 'success' && needs.changes.outputs.code || '') == 'false' }}
       TURBO_FORCE: ${{ (needs.changes.result == 'success' && needs.changes.outputs.full || '') != 'false' }}
-      # Total vitest workers = runner vCPUs: turbo runs 2 packages at once (turbo.json concurrency) × 2 workers = 4 on the 4-vCPU
+      # Total vitest workers = runner vCPUs: packages at once (`matrix.packages`) × `matrix.workers` = 4 on the 4-vCPU
       # ubuntu-latest. Uncapped, each package starts ncpu-1 workers (6 on 4 vCPUs) that compete for CPU, and a jsdom test that takes
       # about 1 s alone takes 3-4 s, so tests near vitest's 5 s default time out in some runs (#1559: measured 1.3-1.8 s max per test
       # with the cap vs 2.6-3.5 s without, for a 10-15 % longer package run). Same values as ~/.zshenv; the 5 s timeout stays as is.
-      # Shard 1 runs one package, so its cap is 4 (one package × 4 workers = 4 vCPUs).
       VITEST_MAX_WORKERS: ${{ matrix.workers }}
     steps:
       - uses: actions/checkout@v7
@@ -489,9 +507,9 @@ jobs:
           set -f
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             set -o pipefail
-            pnpm exec turbo run test $SHARD_FILTER 2>&1 | tee "$RUNNER_TEMP/main-vitest.log"
+            pnpm exec turbo run test $SHARD_FILTER --concurrency=${{ matrix.packages }} 2>&1 | tee "$RUNNER_TEMP/main-vitest.log"
           else
-            pnpm exec turbo run test $SHARD_FILTER
+            pnpm exec turbo run test $SHARD_FILTER --concurrency=${{ matrix.packages }}
           fi
       - name: Record main test failures
         if: ${{ failure() && github.event_name == 'push' }}
@@ -737,6 +755,7 @@ jobs:
   # it adds no wait to the run (an install plus about 20 s of tools, measured locally; E2E runs longer). One gate (owner 2026-12-07): the runtime
   # cycle count (type imports excluded) may not exceed RUNTIME_CYCLE_LIMIT in tooling/scripts/static-report.mjs, which exits 3 then and fails this job.
   # A tool or network failure of the report itself (exit 1) is reported but never fails the run. knip stays a report.
+  # The gate alone also runs on a PR that changes the SDK bundle (owner 2026-12-24): step «SDK runtime import cycles» of Platform static.
   static-report:
     name: Static report (knip, SDK cycles)
     if: ${{ github.event_name != 'pull_request' }}

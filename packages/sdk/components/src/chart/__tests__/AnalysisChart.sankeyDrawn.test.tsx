@@ -65,9 +65,16 @@ afterEach(() => {
 });
 
 const plotBox = () => screen.getByRole('group', { name: /방향키|arrow keys/ });
+/** The menu writes the unit in its own format, so each drawn value ends in it and is as wide as this file expects (#4605). One spec keeps one format. */
+const written = new WeakMap<SankeySpec, SankeySpec>();
+const inWords = (given: SankeySpec, unit = '건') => {
+  const known = written.get(given) ?? { ...given, valueFormat: (value: number) => `${given.valueFormat?.(value) ?? value.toLocaleString('en-US')} ${unit}` };
+  written.set(given, known);
+  return known;
+};
 async function mount(width: number, height: number, spec: SankeySpec, unit = '건', wrap: (chart: ReactNode) => ReactNode = chart => chart, chrome: 'standard' | 'full' = 'standard') {
   place(width, height);
-  const view = (more: typeof wrap, next = spec) => <I18nProvider>{more(<AnalysisChart chartId="flow" title="흐름" unit={unit} size="fill" chrome={chrome} spec={next} />)}</I18nProvider>;
+  const view = (more: typeof wrap, next = spec) => <I18nProvider>{more(<AnalysisChart chartId="flow" title="흐름" unit="" size="fill" chrome={chrome} spec={unit ? inWords(next, unit) : next} />)}</I18nProvider>;
   const { rerender } = render(view(wrap));
   await screen.findByRole('img');
   return (more: typeof wrap, next = spec) => { rerender(view(more, next)); };

@@ -1,7 +1,7 @@
 {
   "name": "@ap/menu-log-rules",
   "private": true,
-  "version": "0.6.1",
+  "version": "0.6.2",
   "ap": {
     "sdk": ">=0.68.0 <0.69.0"
   },

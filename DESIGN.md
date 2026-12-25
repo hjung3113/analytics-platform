@@ -36,6 +36,14 @@ shell structure and behavior remain owned by the platform UI contract.
 | Design system history | [Design system history](docs/design/design-system-history.md) |
 | Round result workbench | [Log Lifecycle §12.1](docs/design/features/log-lifecycle/README.md#121-결과-중심-round-workbench-1809) |
 
+## 문구
+
+- 제목·상태·필터는 핵심 명사부터 쓰고, 제목을 되풀이하는 설명은 지운다.
+- 오류·복구·손실 경고는 짧고 완전한 문장으로 쓴다. 제목과 오류를 가운뎃점으로 잇지 않는다.
+- 함수·필드·어댑터 같은 내부 이름을 쓰지 않는다([ADR-0034](docs/adr/0034-user-facing-copy-no-contract-vocabulary.md)). 낱말은 [GLOSSARY.md](GLOSSARY.md)를 따른다.
+- 막힌 조작에는 이유를, 순서가 있는 선택에는 결과를 함께 쓴다(«A → B → C 선택 시 표시»). 지원하지 않는 것과 잠깐 실패한 것을 구분한다.
+- 줄일 때도 단위, 비교 기준, 되돌릴 수 없다는 경고는 남긴다. ‘~합니다’를 ‘~함’으로 바꾸기만 하지 않는다.
+
 ## Platform extension layer
 
 아래 `--*`는 CSS 변수명이다. 공유 palette 참조는 공유 원본을 따르며, literal은 플랫폼이 소유한다. raw palette를 컴포넌트에서 직접 쓰지 않는다. `tokens.css`는 RGB triple을 사용한다.

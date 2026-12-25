@@ -254,7 +254,7 @@ it('clears a draft and its connection rejection when the stored source changes',
 });
 
 it.each([
-  ['종류', '선', '막대'], ['받는 방식', '거르기', '강조만'], ['값 반영', '따라가기', '붙잡기'],
+  ['종류', '선', '막대'], ['받는 방식', '거르기', '강조만'], ['값 반영', '따라가기', '선택 유지'],
 ])('draws one outer border and keeps keyboard selection for %s', async (label, first, second) => {
   const { user } = setupSaveOwner(chart(), { selectionOf: () => ({ shape: 'set', values: ['EQ01'] }) });
   const group = within(screen.getByRole('radiogroup', { name: label }));

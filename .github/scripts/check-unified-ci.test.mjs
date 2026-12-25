@@ -1,7 +1,8 @@
 // Exercise workflow verdicts and ordering without services or builds; the inventory guard reads tracked paths.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, matchesGlob } from 'node:path';
 import { parse } from 'yaml';
@@ -38,7 +39,7 @@ test('required workspace verdict fails every failed, cancelled or accidental ski
 test('a failed changes job discards populated skip and matrix outputs at every consumer', () => {
   const partial = { code: 'false', server: 'false', sdk: 'false', full: 'false', e2e: 'none',
     e2e_base_path: 'false', e2e_storybook: 'true', e2e_kit: 'false', e2e_perf: 'false', e2e_shards: '[1]', e2e_total: '1',
-    e2e_parallel: '3', integration_parallel: '2', arch: 'false' };
+    e2e_parallel: '3', integration_parallel: '2', arch: 'false', bundle: 'false' };
   const references = [...workflow.matchAll(/needs\.changes\.outputs\.(\w+)/g)]
     .filter(([, key]) => key !== 'baseline');
   assert.deepEqual(new Set(references.map(([, key]) => key)), new Set(Object.keys(partial)));
@@ -171,15 +172,80 @@ test('mock-dist readers precede real production build; folded feature coverage s
   assert.equal(existsSync(new URL('../workflows/feedbackops.yml', import.meta.url)), false);
 });
 
+// #4665 (owner, 2026-12-24): the start-up size is also judged before the merge, without the type check that Platform typecheck already runs.
+test('a PR that can change the app bundle builds the real bundle; main keeps the whole production build', () => {
+  const staticJob = workflow.split('  platform-static:\n')[1].split('  platform-typecheck:\n')[0];
+  const steps = staticJob.split('\n      - ');
+  const step = (text) => { const found = steps.filter((s) => s.includes(text)); assert.equal(found.length, 1, text); return found[0]; };
+  const onPr = step('run: pnpm --filter @ap/platform-web check:start-size');
+  assert.match(onPr, /if: \$\{\{ env\.DOCS_ONLY != 'true' && github\.event_name == 'pull_request' && \(needs\.changes\.result == 'success' && needs\.changes\.outputs\.bundle \|\| ''\) != 'false' \}\}/);
+  // Only the size gate and the guards inside that build. The marker check on the real output stays with the main push.
+  assert.match(step('check-lazy-chunks.mjs apps/platform-web/dist'), /if: \$\{\{ env\.DOCS_ONLY != 'true' && github\.event_name != 'pull_request' \}\}/);
+  assert.ok(!onPr.includes('continue-on-error'));
+  assert.match(workflow, /\n      bundle: \$\{\{ steps\.classify\.outputs\.bundle \}\}\n/);
+  // It overwrites the mock dist, so it comes after every reader of that one.
+  assert.ok(staticJob.indexOf('pnpm sdk:api') < staticJob.indexOf('check:start-size') && staticJob.indexOf('check:prod-graph') < staticJob.indexOf('check:start-size'));
+  assert.match(step('run: pnpm --filter @ap/platform-web build:real-prod'), /if: \$\{\{ env\.DOCS_ONLY != 'true' && github\.event_name != 'pull_request' \}\}/);
+  const { scripts } = JSON.parse(readFileSync(new URL('../../apps/platform-web/package.json', import.meta.url), 'utf8'));
+  assert.equal(scripts['build:real-prod'], 'node scripts/build-real-prod.mjs');
+  assert.equal(scripts['check:start-size'], 'node scripts/build-real-prod.mjs --bundle-only');
+  // The script itself, with a stand-in `pnpm` that prints what it was asked for: one flag leaves out the type checks, and a failure is passed on.
+  const dir = mkdtempSync(join(tmpdir(), 'start-size-'));
+  try {
+    writeFileSync(join(dir, 'pnpm'), '#!/bin/sh\necho "$* | $AP_PLATFORM_ASSEMBLY"\nexit "$PNPM_EXIT"\n', { mode: 0o755 });
+    const script = fileURLToPath(new URL('../../apps/platform-web/scripts/build-real-prod.mjs', import.meta.url));
+    for (const [flags, asked] of [[['--bundle-only'], 'exec vite build'], [[], 'run build:prod']]) {
+      for (const status of [0, 1]) {
+        const run = spawnSync(process.execPath, [script, ...flags], { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, PNPM_EXIT: String(status) } });
+        assert.equal(run.stdout.trim(), `${asked} | ${join(dirname(script), '../src/real/http-assembly.tsx')}`);
+        assert.equal(run.status, status);
+      }
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// The runtime cycle gate of the static report also runs on a PR that changes SDK code; both callers fail on a cycle and only warn when the tool cannot run.
+test('SDK runtime cycles fail a PR that changes the SDK, and main; a tool failure fails neither', () => {
+  const { jobs } = parse(workflow);
+  assert.equal(jobs['static-report'].if, "${{ github.event_name != 'pull_request' }}");
+  const dir = mkdtempSync(join(tmpdir(), 'sdk-cycles-'));
+  const script = 'tooling/scripts/static-report.mjs';
+  const callers = { 'platform-static': [script, '--runtime-cycles'], 'static-report': [script, '--out', `${dir}/static-report`] };
+  try {
+    // A stand-in `node` writes down the argument count and the arguments of each call, NUL after each, and exits with the status given for the self-test or for the report.
+    writeFileSync(join(dir, 'node'), '#!/bin/sh\nprintf "%s\\0" "$#" "$@" >> "$CALLS"\ncase "$*" in *self-test) exit "$SELF_TEST_EXIT";; esac\nexit "$REPORT_EXIT"\n', { mode: 0o755 });
+    for (const [job, report] of Object.entries(callers)) {
+      const steps = jobs[job].steps.filter((step) => step.run?.includes('static-report.mjs'));
+      assert.equal(steps.length, 1, job);
+      assert.equal(steps[0].if, job === 'platform-static'
+        ? "${{ env.DOCS_ONLY != 'true' && github.event_name == 'pull_request' && (needs.changes.result == 'success' && needs.changes.outputs.sdk || '') != 'false' }}" : undefined);
+      assert.equal(steps[0]['continue-on-error'], undefined);
+      const selfTest = `${script} --self-test`.split(' ');
+      for (const [selfTestExit, reportExit, expected, calls] of [
+        [0, 0, 0, [selfTest, report]], [0, 1, 0, [selfTest, report]], [0, 2, 2, [selfTest, report]], [0, 3, 3, [selfTest, report]], [1, 0, 1, [selfTest]],
+      ]) {
+        const log = join(dir, 'calls');
+        writeFileSync(log, '');
+        const run = spawnSync('bash', ['-e', '-c', steps[0].run], { encoding: 'utf8',
+          env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, CALLS: log, SELF_TEST_EXIT: String(selfTestExit), REPORT_EXIT: String(reportExit) } });
+        const label = `${job}: self-test ${selfTestExit}, report ${reportExit}`;
+        assert.equal(run.status, expected, label);
+        assert.deepEqual(readFileSync(log, 'utf8').split('\0').slice(0, -1), calls.flatMap((call) => [String(call.length), ...call]), label);
+        assert.equal(run.stdout.includes('::warning::'), reportExit === 1, label);
+      }
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 // #1680: `Platform test` is split into shards. The last shard is "everything else", written only as exclusions, so it
 // must exclude exactly what the other shards include plus @ap/platform-api (the integration job runs that suite).
 function checkTestShards(yaml) {
   const job = parse(yaml).jobs['platform-test'];
-  const shards = job.strategy.matrix.include.map(({ shard, filter, workers }) => ({
+  const shards = job.strategy.matrix.include.map(({ shard, filter, packages, workers }) => ({
     shard, filters: filter.trim().split(/\s+/).map(f => {
       assert.match(f, /^--filter=!?((?:@[\w.-]+\/)?[\w.-]+|\.\/[\w./-]+(?:\/\*)?)$/);
       return f.slice('--filter='.length);
-    }), workers: Number(workers),
+    }), packages: Number(packages), workers: Number(workers),
   }));
   assert.deepEqual(shards.map(s => s.shard), [1, 2, 3, 4]);
   const included = shards.slice(0, -1).flatMap(s => s.filters);
@@ -199,18 +265,21 @@ function checkTestShards(yaml) {
       : filters.some(matches)).map(({ shard }) => shard);
     assert.equal(memberships.length, name === '@ap/platform-api' ? 0 : 1, `${name} matches shards ${memberships.join(', ')}`);
   }
-  // One package alone may use every vCPU; shards running two packages at once keep 2 workers each (4 vCPUs).
-  for (const s of shards) assert.ok(s.workers * (s.filters.length === 1 && !s.filters[0].includes('*') ? 1 : 2) <= 4, `shard ${s.shard} workers`);
+  // Packages at once × workers of each = the runner's 4 vCPUs, and turbo gets that package count (#4683).
+  for (const s of shards) assert.equal(s.packages * s.workers, 4, `shard ${s.shard} workers`);
+  assert.equal(job.env.VITEST_MAX_WORKERS, '${{ matrix.workers }}');
+  const runs = job.steps.find(step => step.name?.startsWith('Test (shard')).run.split('\n').filter(line => line.includes('turbo run test'));
+  assert.ok(runs.length > 0 && runs.every(line => line.includes(' $SHARD_FILTER --concurrency=${{ matrix.packages }}')), 'every test command sets the package count');
   assert.match(job.steps.find(step => step.uses?.startsWith('actions/cache/restore@')).with.key, /^turbo-\$\{\{ runner\.os \}\}-node\$\{\{ hashFiles\('\.nvmrc'\) \}\}-test-\$\{\{ matrix\.shard \}\}-/);
 }
 
 test('Platform test shards cover every package once', () => {
   checkTestShards(workflow);
   // Keep the exclusion list mirrored but add a directory whose package is already selected by name.
-  const overlap = workflow.replaceAll('./packages/sdk/*', './packages/sdk/* --filter=./packages/feature/screens')
-    .replace('--filter=!./packages/sdk/* --filter=./packages/feature/screens',
-      '--filter=!./packages/sdk/* --filter=!./packages/feature/screens');
-  assert.throws(() => checkTestShards(overlap), /@ap\/feature-screens.*shards 1, 2/);
+  const overlap = workflow.replaceAll('./menus/mars/*', './menus/mars/* --filter=./packages/feature/screens')
+    .replace('--filter=!./menus/mars/* --filter=./packages/feature/screens',
+      '--filter=!./menus/mars/* --filter=!./packages/feature/screens');
+  assert.throws(() => checkTestShards(overlap), /@ap\/feature-screens.*shards 1, 3/);
 });
 
 // Model just the workflow forms used here. Reject unsupported expressions or matrix forms.

@@ -3,11 +3,11 @@ import type { PortCache } from '../scope/selection-port-cache';
 import type { QueryEngine } from '../query/query-engine';
 import type { MenuEntry } from '../registry/registry';
 import type { EquipmentAxisDescriptor, MainUsageVia } from '@ap/contracts';
-import type { HostPlatform, MenuPlatform, Recent, Toast } from './types';
+import type { FailurePlace, HostPlatform, MenuPlatform, Recent, Toast } from './types';
 import type { LeaveRequest, UnsavedGuardOptions } from './navigationGuard';
-import { AppContext, IsolatedReadContext, LentPanelPlatformContext, OverlayContext, RecentContext, SideScreenContext, ToastsContext, type OverlayState } from './contexts';
+import { AppContext, BoardFailureContext, IsolatedReadContext, LentPanelPlatformContext, OverlayContext, RecentContext, SideScreenContext, ToastsContext, type OverlayState } from './contexts';
 import { equipmentSelectionChange, equipmentSelectionNoticeKey, EquipmentSelectionNotice } from './equipment-selection-notice';
-import { LINK_PRELOAD_DELAY_MS, linkPreloadTarget, startMenuDownload, type Timeout } from './link-preload';
+import { LINK_PRELOAD_DELAY_MS, linkPreloadTarget, startMenuDownload, type DownloadAhead, type Timeout } from './link-preload';
 import { useI18n } from '../i18n';
 import { useHostPlatformSelector, useHostPlatformSelectorOptional, usePanePresent, useReadHostPlatform, useScreenMetadata, useWholePlatform } from './subscriptions';
 
@@ -21,6 +21,16 @@ export function useWriteAttemptContext() {
   const lent = useContext(LentPanelPlatformContext) !== null;
   if (!app) throw new Error('Write attempts outside PlatformProvider');
   return { store: app.pub.writeAttempts, gen: app.internal.queryEngine.gen, isCurrent: app.pub.isCurrentGeneration, lent };
+}
+
+/**
+ * Says whose failure a boundary below contains (#4641): the board marks what it draws (`value`), and the one outlet that mounts menu screens
+ * clears the mark (`value={false}`). Nothing else decides it, so neither the address nor a pane's provider can be mistaken for the owner.
+ */
+export const BoardFailureScope = BoardFailureContext.Provider;
+/** Where a boundary's failure belongs: `board` in what the board draws, undefined in a menu screen (a pane's too) and in the shell's own regions. */
+export function useFailurePlace(): FailurePlace | undefined {
+  return useContext(BoardFailureContext) ? 'board' : undefined;
 }
 
 /** Provider generation for host state that can retain screen data. */
@@ -100,6 +110,11 @@ export function useHostPlatform(): HostPlatform {
 /** `useHostPlatform()`, or null where there is no provider. Always a hook call — never try/catch. */
 export function useHostPlatformOptional(): HostPlatform | null {
   return useMerged();
+}
+
+/** The Host's `downloadAhead`, for code a screen will probably need. Undefined where the Host gives none: then download nothing ahead, since a failure would show the Host's stale-version notice for something nobody asked for. */
+export function useDownloadAhead(): DownloadAhead | undefined {
+  return useContext(AppContext)?.internal.downloadAhead;
 }
 
 /** Anchor that navigates through the kernel (keeps modifier-click/open-in-new-tab behavior). */
@@ -192,17 +207,26 @@ export function useSelectionPortCache(): PortCache {
 }
 
 /**
+ * Where the nearest screen is drawn: the main screen, the screen beside it (`SideScreenProvider`), or a pane of another host such as the
+ * board. `screenMode` is `pane` for both of the last two. A side screen draws its own page head and conditions; a board draws them for its panes.
+ */
+export function useScreenPlace(): 'main' | 'side' | 'pane' {
+  const inPane = usePanePresent();
+  const beside = useContext(SideScreenContext);
+  if (beside) return 'side';
+  return inPane ? 'pane' : 'main';
+}
+
+/**
  * Declares unsaved edits (ADR-0115). While `dirty` is true, leaving the menu (or the whole address with `leaves: 'address'`, or a change of the page keys named by `leaves: { pageKeys }`) by a link, `navigate`,
  * the browser Back/Forward or a reload asks first; the shell shows the dialog. Same-pathname writes never ask unless the chosen mode watches what they change (`'address'`, `{ pageKeys }`); `replace`, Scope or session changes never ask.
  * Inside a board pane, only document reload/tab close asks; main/pane navigation never blocks or discards pane edits. In the screen beside the
- * main one (`SideScreenProvider`) the same rules hold for that screen's own address: closing or replacing it, its menu moves and a tab switch ask.
+ * main one (`SideScreenProvider`) the same rules hold for that screen's own address: closing it, opening another address in its place (also of the same menu), its menu moves and a tab switch ask.
  * Unregisters when `dirty` turns false or the component unmounts. A no-op outside a provider.
  */
 export function useUnsavedGuard(dirty: boolean, options?: UnsavedGuardOptions): () => void {
   const guard = useContext(AppContext)?.internal.guard;
-  const inPane = usePanePresent();
-  const beside = useContext(SideScreenContext);
-  const screen = beside ? 'side' : inPane ? 'pane' : 'main';
+  const screen = useScreenPlace();
   const lent = useContext(LentPanelPlatformContext) !== null;
   const latest = useRef<UnsavedGuardOptions>(options ?? {});
   const unregister = useRef<(() => void) | null>(null);

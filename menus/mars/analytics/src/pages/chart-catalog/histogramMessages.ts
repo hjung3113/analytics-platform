@@ -6,7 +6,7 @@ export const HISTOGRAM_MESSAGES = {
   xLabel: { ko: '회차별', en: 'Per run' },
   seconds: { ko: '초', en: 's' },
   count: { ko: '개', en: 'observations' },
-  upper: { ko: 'HTM 상한 6s', en: 'HTM upper 6s' },
+  upper: { ko: 'HTM 상한 {value} {unit}', en: 'HTM upper {value} {unit}' },
   exceeded: { ko: 'HTM 상한 초과', en: 'Above HTM upper limit' },
   reason: { ko: '구간 시작이 6초 이상', en: 'Bin starts at or above 6 seconds' },
 };

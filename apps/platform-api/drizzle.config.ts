@@ -9,10 +9,10 @@ const migrateUrl =
   'postgres://platform_migrate:platform_migrate@localhost:5432/platform';
 
 export default defineConfig({
-  // drizzle-kit 0.30.1's CJS loader cannot resolve the `.js` specifiers
-  // NodeNext requires for cross-file `.ts` imports (issue #422), so `schema`
-  // points at the pre-bundled CJS file produced by scripts/bundle-schema.mjs
-  // (run automatically by `db:generate`). Bundle drizzle-orm externals resolve
+  // `schema` points at the pre-bundled CJS file produced by
+  // scripts/bundle-schema.mjs (run automatically by `db:generate`): it reads the
+  // workspace constants from source, so generation needs no package build first.
+  // drizzle-kit 0.31.11 itself resolves the `.js` specifiers of #422. Bundle drizzle-orm externals resolve
   // from apps/platform-api/node_modules as usual.
   schema: './.drizzle-schema/schema.cjs',
   // The drift gate (scripts/gates/db-migration-drift-gate.mjs) redirects this

@@ -207,6 +207,8 @@ const isParam = (seg: string) => seg.startsWith(':');
 
 /** The analysis board's reserved path (docs/16 §7). A platform screen, not a Registry route; no menu may take it or live under it. */
 export const BOARD_PATH = `/${BOARD_ROOT}` as const;
+/** What an error report carries as its menu id when the board itself failed (`ClientErrorReport.menuId`). `createRegistry` refuses it as a menu id. */
+export const BOARD_REPORT_ID = BOARD_ROOT;
 /** True for `/board` itself, with or without a trailing slash. Deeper paths are not the board. */
 export const isBoardPath = (pathname: string) => pathname.replace(/\/+$/, '') === BOARD_PATH;
 
@@ -260,6 +262,7 @@ export function createRegistry({ spaces, groups, menus: menusIn, permissions: de
   }
   const byId = new Map<string, MenuEntry>();
   for (const m of menusIn) {
+    if (m.id === BOARD_REPORT_ID) fail(`Menu id "${m.id}" is reserved for the analysis board`);
     if (byId.has(m.id)) fail(`Duplicate menu id "${m.id}"`);
     byId.set(m.id, m);
   }
@@ -269,6 +272,7 @@ export function createRegistry({ spaces, groups, menus: menusIn, permissions: de
   const retiredBySuccessor = new Map<string, RetiredMenu[]>();
   for (const r of retiredMenus) {
     if (!isIdShape(r?.id)) fail(`Retired menu id "${String(r?.id)}" must be non-empty without whitespace or ? # & /`);
+    if (r.id === BOARD_REPORT_ID) fail(`Retired menu id "${r.id}" is reserved for the analysis board`);
     if (byId.has(r.id)) fail(`Retired menu "${r.id}" is still registered`);
     if (retiredById.has(r.id)) fail(`Duplicate retired menu id "${r.id}"`);
     const successor = byId.get(r.successor) ?? fail(`Retired menu "${r.id}" successor "${String(r.successor)}" is not a registered menu`);
@@ -591,6 +595,14 @@ export function createRegistry({ spaces, groups, menus: menusIn, permissions: de
         if (basisKeys.has(key)) fail(`Menu "${m.id}" drill resetKey "${key}" is a drill basisKey`);
         if (key === RETURN_TO_KEY) fail(`Menu "${m.id}" drill resetKey "${RETURN_TO_KEY}" cannot be reset by a drill step`);
       }
+      const seenView = new Set<string>();
+      for (const key of m.drill.viewKeys ?? []) {
+        const prefix = `Menu "${m.id}" drill viewKey "${key}"`;
+        if (seenView.has(key)) fail(`${prefix} is duplicated`);
+        seenView.add(key);
+        if (!m.pageKeys.includes(key)) fail(`${prefix} is not a declared pageKeys entry`);
+        if (seen.has(key) || basisKeys.has(key) || key === RETURN_TO_KEY) fail(`${prefix} is a drill level key, a basisKey or returnTo`);
+      }
     }
     // A repeated key holds a list; a drill level, a condition-preset holder and a navView preset key hold exactly one value (plan-review P1).
     if (m.repeatedPageKeys?.length) {
@@ -765,6 +777,11 @@ export function createRegistry({ spaces, groups, menus: menusIn, permissions: de
   };
 
   return { panels, lentPanels, panelsReading, panelsWriting, groups, menus, spaces, carrySets, permissions, groupById, spaceById, spaceOf, carrySetOf, menuById, has, successorOf, retiredMenuIds: [...retiredById.keys()], missingLinkTargets, objectDestinations, platformHome, matchRoute, canonicalHref, safeReturnTo };
+}
+
+/** The menus a pane may start from («분석 화면 넣기», «옆에 열기»): board-declared, listed in navigation, no route parameter to ask for, openable by the person. */
+export function placeableMenus(registry: Registry, canOpen: (menuId: string) => boolean): MenuEntry[] {
+  return registry.menus.filter(menu => menu.features.board === true && !menu.navHidden && routeParamNames(menu.path).length === 0 && canOpen(menu.id));
 }
 
 /** Parameter names declared by route segments, in route order. */

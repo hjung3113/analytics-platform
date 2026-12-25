@@ -37,6 +37,8 @@ export type WorkspaceState = {
   preferredSeen?: Record<string, number>;
   hiddenLayout?: { base: Layout; hidden: string[] };
   otherMode?: OtherMode;
+  /** Every place of a workspace with steps, kept while the screen holds other panels (`wholeLayout.ts`). It has the mode of `layout`. */
+  wholeLayout?: Layout;
 };
 
 /**

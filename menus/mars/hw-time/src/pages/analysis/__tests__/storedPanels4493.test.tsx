@@ -75,27 +75,27 @@ it.each<{ name: string; stored: PanelInstance[]; page: MenuView['page']; gesture
     open: { moduleMotions: `${closedChart} unpinned`, table: '원본 표 unpinned' }, saved: [oldSaved, 'table<table> follow held-source.motionEquipment', source] },
   ...([['Module', step4, chartTitle], ['Motion', step3, closedChart]] as const).map(([step, page, title]) => ({
     name: `an old dimension at the ${step} step, then a held table`, stored: [oldChart], page, gesture: holdTable,
-    open: { moduleMotions: `${title} unpinned`, table: '원본 표 · 붙잡음 -' }, saved: [oldSaved, 'table<table> hold held-source.motionEquipment', source] })),
+    open: { moduleMotions: `${title} unpinned`, table: '원본 표 · 선택 유지 중 -' }, saved: [oldSaved, 'table<table> hold held-source.motionEquipment', source] })),
   { name: 'a drill keeps a pinned second table in its place (X3)', stored: [declared('table-2', 'table')], page: [...step4, ['pins', 'table']], gesture: up,
     // Only the address opens it now. Reopening would name it `table`, so a save writes it (L3).
     open: { 'saved-instance-table-2': '원본 표 pinned' }, saved: ['table-2<table> follow held-source.motionEquipment', source] },
   { name: 'a pin shows on the table under the declared name', stored: [declared('table~1', 'table'), declared('table')], page: [...step4, ['pins', 'table']],
     open: { 'saved-instance-table_007e1': '원본 표 -', table: '원본 표 2 pinned' }, saved: ['table~1<table>', 'table<table>'] },
   { name: 'the hidden source listed first keeps its place', stored: [declared('held-source', 'moduleMotions', [], equipment()), declared('table~1', 'table', [hold('held-source')]), declared('donut~1', 'donut')], page: step4,
-    open: { 'saved-instance-table_007e1': '원본 표 · 붙잡음 -', 'saved-instance-donut_007e1': '판정 비율 도넛 unpinned' },
+    open: { 'saved-instance-table_007e1': '원본 표 · 선택 유지 중 -', 'saved-instance-donut_007e1': '판정 비율 도넛 unpinned' },
     saved: [source, 'table~1<table> hold held-source.motionEquipment', 'donut~1<donut>'] },
   { name: 'another panel stored under the name of the step’s own chart', stored: [declared('current', 'donut')], page: step4, gesture: add('원본 표', { pin: false }),
     open: { 'saved-instance-current': '판정 비율 도넛 unpinned', table: '원본 표 unpinned' },
     saved: ['current<donut>', 'table<table> follow current-2.motionEquipment', 'current-2<moduleMotions> [equipment]'] },
   { name: 'a held table offers no pin (X4)', stored: [declared('table', 'table', [hold('held-source')]), declared('held-source', 'moduleMotions', [], equipment())], page: step4,
-    open: { table: '원본 표 · 붙잡음 -' }, saved: ['table<table> hold held-source.motionEquipment', source] },
+    open: { table: '원본 표 · 선택 유지 중 -' }, saved: ['table<table> hold held-source.motionEquipment', source] },
   { name: 'a trend under another id shows the address’s trend (Q3)', stored: [declared('trend-2', 'trend')], page: [...step3, ['trend', 'PM1/Chuck']],
     open: { 'saved-instance-trend-2': 'HTM 추세 unpinned' }, saved: ['trend-2<trend>'] },
   { name: 'deleting one of two stored trends keeps the other', stored: [declared('trend-2', 'trend'), declared('trend')], page: step3, gesture: press('remove saved-instance-trend-2'),
     open: { trend: 'HTM 추세 unpinned' }, saved: ['trend<trend>'] },
   { name: 'a hold naming a pinned chart, then a drill (G1, Q5)', stored: [declared('table', 'table', [hold('moduleMotions')]), declared('moduleMotions', 'moduleMotions', [], equipment())],
     page: [...step4, ['pins', 'moduleMotions']], gesture: up,
-    open: { table: '원본 표 · 붙잡음 -', moduleMotions: `${closedChart} pinned` }, saved: ['table<table> hold held-source.motionEquipment', source] },
+    open: { table: '원본 표 · 선택 유지 중 -', moduleMotions: `${closedChart} pinned` }, saved: ['table<table> hold held-source.motionEquipment', source] },
   { name: 'a trend listed at the Module step (Q4)', stored: [declared('trend'), declared('donut')], page: step4,
     open: { donut: '판정 비율 도넛 unpinned' }, saved: ['trend<trend>', 'donut<donut>'] },
   { name: 'the same panels at the Motion step', stored: [declared('trend'), declared('donut')], page: step3,
@@ -123,6 +123,32 @@ it('says why a table with an undeclared input shows no rows', async () => {
   const panel = within(screen.getByRole('region', { name: 'panel table' }));
   expect(panel.getByRole('alert').textContent).toBe('연결한 차트의 선택을 읽을 수 없습니다.');
   expect(panel.queryByRole('table')).toBeNull();
+});
+
+describe('a table that follows, at the Motion step, where no chart publishes', () => {
+  const following = (from: string) => declared('table', 'table', [{ key: 'motionEquipment', from: `${from}.motionEquipment`, mode: 'follow' }]);
+  const record = declared('held-source', 'moduleMotions', [], equipment()), chart = declared('moduleMotions', 'moduleMotions', [], equipment());
+  const pick = async () => { requests.length = 0; act(() => { setPage({ motionEquipment: ['PHOTO0105'] }); }); await settle(); };
+  const read = () => new Set(requests.filter(({ endpoint }) => endpoint === 'hwTime.tableRows').map(({ params }) => String((params as { motionEquipment?: string[] }).motionEquipment)));
+
+  it.each<[string, PanelInstance[]]>([
+    ['no chart', []], ['a chart that cannot be read here', [chart]], ['a chart with an old dimension', [oldChart]],
+  ])('the reserved source reads the page value beside %s', async (_name, beside) => {
+    await openView([following('held-source'), record, ...beside], step3);
+    await pick();
+    const panel = within(screen.getByRole('region', { name: 'panel table' }));
+    expect(panel.queryByRole('alert')).toBeNull();
+    expect(panel.getByRole('table')).toBeTruthy();
+    expect(read()).toEqual(new Set(['PHOTO0105']));
+  });
+
+  it('the chart itself is refused while it is away', async () => {
+    await openView([following('moduleMotions'), chart], step3);
+    await pick();
+    const panel = within(screen.getByRole('region', { name: 'panel table' }));
+    expect(panel.getByRole('alert').textContent).toBe('연결한 차트의 선택을 읽을 수 없습니다.');
+    expect(panel.queryByRole('table')).toBeNull();
+  });
 });
 
 it('opens a view saved at the Module step with the same panels at the Motion step (Q4)', async () => {
@@ -172,7 +198,7 @@ const again = (number: string) => {
   } satisfies Record<string, PanelInstance[]>;
 };
 const pinnedChart: MenuView['page'] = [...step4, ['pins', 'moduleMotions']];
-const heldTable = { table: '원본 표 · 붙잡음 -' }, heldSaved = 'table<table> hold held-source.motionEquipment';
+const heldTable = { table: '원본 표 · 선택 유지 중 -' }, heldSaved = 'table<table> hold held-source.motionEquipment';
 const plain = 'moduleMotions<moduleMotions> [equipment]', aHeld = 'table<table> hold moduleMotions.motionEquipment';
 const back = async () => { up(); await settle(); act(() => window.history.back()); };
 const heldValues = (instances: PanelInstance[] | null) => instances?.flatMap(({ inputs }) => inputs.flatMap(input => input.mode === 'hold' ? [input.value] : [])) ?? [];

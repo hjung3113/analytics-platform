@@ -53,13 +53,13 @@ const cases = [
   { lang: 'en', unit: 's', tableButton: 'Show as table' },
 ] as const;
 
-it.each(cases)('shows the centisecond run as 2.30 $unit in the HW Time table', async ({ lang, unit, tableButton }) => {
+it.each(cases)('shows the centisecond run as 2.30 under a $unit header in the HW Time table', async ({ lang, unit, tableButton }) => {
   const { panel } = await renderScatter(lang);
   fireEvent.click(panel.getByRole('button', { name: tableButton }));
   const table = within(panel.getByRole('table'));
   const durationColumn = table.getAllByRole('columnheader').findIndex(header => header.textContent?.endsWith(`(${unit})`));
   const row = table.getByRole('row', { name: new RegExp(RUN_ID) });
-  expect(within(row).getAllByRole('cell')[durationColumn]?.textContent).toBe(`2.30 ${unit}`);
+  expect(within(row).getAllByRole('cell')[durationColumn]?.textContent).toBe('2.30');
 });
 
 it.each(cases)('shows the centisecond run as 2.30 $unit in the HW Time tooltip', async ({ lang, unit }) => {

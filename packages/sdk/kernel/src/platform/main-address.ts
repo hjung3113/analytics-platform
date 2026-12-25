@@ -6,13 +6,13 @@ import { withHiddenState } from '../context/hiddenState';
 import type { AppValue, SavedViewTraversal } from './contexts';
 import { createEntryMemos } from './entry-memos';
 import {
-  isCurrentRewrite, isSameWrite, planPop, planPopArrival, planRewrite, planWrite, popChange, prepareWrite, readArrival, settlePop, trackTraversal, writeHref,
+  isCurrentRewrite, isSameWrite, namesShownTab, planPop, planPopArrival, planRewrite, planWrite, popChange, prepareWrite, readArrival, settlePop, trackTraversal, writeHref,
   type Acceptance, type Focus, type HistoryWrite, type MainCommitOptions, type MemoChange, type OriginAddress,
   type OriginProofs, type Plan, type RewriteOperation, type Shows, type Traversal, type WriteAdmission, type WriteEnvironment, type WriteRequest,
 } from './main-address-plan';
 import { readHistoryIdx, readHistorySeg, type AddressChange } from './navigationGuard';
 import type { OriginRecord } from './return-origin';
-import { windowTabId } from './tab-id';
+import { hasSeveralTabs, keepWindowTab, openingTab } from './tab-id';
 import type { PaneScreen } from './PaneProviders';
 import { besideChange, besideOf, readTabStamp, sameSide, stepOf, withTabStamp, type TabStamp } from './tab-stamp';
 import type { HostPlatform } from './types';
@@ -25,6 +25,8 @@ export type Arrival = ReadArrival & {
   visitKey: symbol;
   origin?: { proofs: OriginProofs; record: OriginRecord };
   traversal?: MainTraversal;
+  /** Its tab was brought back to the address the person left it at, so what was open there still is (ADR-0190). Stays through repairs of the entry. */
+  resumed?: true;
   shareNotice?: ShareNotice;
 };
 /** `stamp`: what the browser's entry itself says about its tab, whoever its owner is; `seen` decides what it means now (ADR-0190). */
@@ -90,8 +92,26 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   const earlyRefusals: Error[] = [];
   const listeners = new Set<() => void>();
   const get = () => entry;
-  /** The tab that entries of `owner` without a stamp of theirs belong to: the one this document opened on. */
-  const homeTab = ({ id, userId }: TabOwner) => (opening?.owner === id ? opening.tab : windowTabId(userId));
+  /** `for`: the address a tab was picked for, by a render that need not come to the screen. `keepTab` settles it. */
+  const homes = new Map<string, { tab: string; for: string | null }>();
+  /** The tab that entries of `owner` without a stamp of theirs belong to: the one this document opened on, or first showed them. Reads only: a render asks. */
+  const homeTab = ({ id, userId }: TabOwner) => {
+    if (opening?.owner === id) return opening.tab;
+    const { url, rewrite } = entry.arrival;
+    const held = homes.get(id);
+    if (held && (held.for === null || held.for === url)) return held.tab;
+    // Hidden conditions that the address names are never said by the address of a shown tab, so it is another one.
+    const tab = openingTab(userId, at => !rewrite && (decorator ? decorator.sameAddress(adoptedPolicy, url, at) : url === at));
+    homes.set(id, { tab, for: url });
+    return tab;
+  };
+  /** Whether the person has several tabs, as the owner of the tab list said last. */
+  const several = new Map<string, boolean>();
+  const hasSeveral = ({ id, userId }: TabOwner) => {
+    const held = several.get(id) ?? hasSeveralTabs(userId);
+    several.set(id, held);
+    return held;
+  };
   /**
    * Whose tab entries count now: the person of the committed session. Nobody while the adapter already reports another session, and
    * nobody in a host without tabs. Ask at each use; never keep the answer.
@@ -104,9 +124,19 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     if (stamp?.owner === owner.id) return stamp;
     return { owner: owner.id, tab: homeTab(owner), side: [] };
   };
+  /** Where the next document of this window starts. Only for what is on the screen, never from a render. */
+  function keepTab() {
+    const owner = ownerNow();
+    const stamp = seenTab(entry.stamp);
+    if (!owner || !stamp) return;
+    homes.set(owner.id, { tab: homeTab(owner), for: null });
+    keepWindowTab(owner.userId, stamp.tab, hasSeveral(owner) ? entry.arrival.url : null);
+  }
   const seen = (): MainAddressEntry => ({ ...entry, stamp: seenTab(entry.stamp) });
   /** What keys the screen drawn for `owner`: the tab id of an entry of theirs, empty on their home tab and for any other entry. */
   const screenKey = (owner: TabOwner, { stamp }: Pick<MainAddressEntry, 'stamp'> = entry) => (stamp?.owner === owner.id && stamp.tab !== homeTab(owner) ? stamp.tab : '');
+  /** The live tab drawn for `owner`. */
+  const shownTab = (owner: TabOwner) => (entry.stamp?.owner === owner.id ? entry.stamp.tab : homeTab(owner));
   /** The screen drawn beside the first one for `owner`; another person's entry has none. */
   const side = (owner: TabOwner): PaneScreen | null => (entry.stamp?.owner === owner.id ? besideOf(entry.stamp) : null);
 
@@ -163,6 +193,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         break;
       case 'stamp': break;
     }
+    keepTab();
     announce();
     if (scroll && plan.move.kind === 'write') scrollMain();
   }
@@ -209,14 +240,16 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     const mayWrite = () => !options.authority || options.authority();
     const asks = () => sideOnly ? entry.arrival.url : writeHref(request, options.kind === 'redirect' ? location.read() ?? '' : '');
     const raw = asks();
+    if (namesShownTab(seen(), request, env)) return refused();
     if (!mayWrite() || (addressState && !addressState.isCurrent(addressPolicy))) return refused();
     // The single path-only check for each write (#1875). returnTo uses its own stricter validator.
     if (!isAppPath(raw)) return refused(options.kind !== 'materialize', 'NavTargetRefused');
     if (addressState && !addressState.allowsWrite(addressPolicy, raw)) return refused();
     const from = seen();
     const asked = prepareWrite(from, request, raw, env);
-    const { url, changes, guarded } = asked;
-    const change = { from: sideOnly ? url : location.read() ?? '', to: url, ...(changes === 'tab' && { tabChanged: true }), side: besideChange(from.stamp, asked.stamp) };
+    const { url, tabChanged, guarded } = asked;
+    const beside = besideChange(from.stamp, asked.stamp);
+    const change: AddressChange = { from: sideOnly ? url : location.read() ?? '', to: url, ...(tabChanged && { tabChanged }), side: beside && options.opens ? { ...beside, opens: true } : beside };
     if (isSameWrite(from, request, asked, change.from)) return refused(options.kind !== 'materialize');
     if (guarded && guard.shouldBlock(change)) return { kind: 'held', change, raw };
 
@@ -268,14 +301,14 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         if (!guard.pending()) {
           const { request } = plan;
           const via = request.options.via !== undefined ? request.options.via : usageNav.current.via;
-          const asked = moves;
+          const before = moves;
           // The person agreed to a destination, so a move lands wherever the discard left its tab. A screen's own conditions have none.
-          guard.request({ change: plan.change, destination: destination(plan.change, plan.raw, env), via, proceed: () => {
-            if (request.options.amends && moves !== asked) { report('NavMovedUnderWrite'); return; }
-            dispatch({ kind: 'write', request: { ...request, next: plan.raw, options: { ...request.options, kind: 'confirmed-leave', via } } });
+          guard.request({ change: plan.change, destination: destination(plan.change, plan.raw, env), via, isCurrent: env.originProofs.isCurrentGeneration, proceed: () => {
+            if (request.options.amends && moves !== before) { report('NavMovedUnderWrite'); return; }
+            dispatch({ kind: 'write', request: { ...request, options: { ...request.options, kind: 'confirmed-leave', via } } });
           } });
         }
-        if (!plan.request.options.side) pageNavigation.cancel();
+        if (plan.request.options.side === undefined) pageNavigation.cancel();
         return false;
       case 'ready': {
         if (plan.focus) {
@@ -323,7 +356,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
           report('NavGuardHistoryError');
           return perform({ kind: 'arrive', idx: destinationIndex }, env);
         }
-        guard.request({ change, destination: destination(change, raw, env), via: 'history', proceed: () => {
+        guard.request({ change, destination: destination(change, raw, env), via: 'history', isCurrent: authority, proceed: () => {
           if (!authority() || entry.idx === null) return;
           // The person agreed to a destination, not to a distance. A discard that moved history can have cut a forward one off.
           if (entry.seg !== originSeg || (entry.idx !== originIndex && destinationIndex > originIndex)) return;
@@ -377,9 +410,8 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   function decide(operation: Operation, env: AddressEnvironment): Plan {
     switch (operation.kind) {
       case 'write': {
-        const { request } = operation;
-        const admission = admitWrite(request, env);
-        return planWrite(seen(), request, admission);
+        const admission = admitWrite(operation.request, env);
+        return planWrite(seen(), operation.request, admission);
       }
       case 'pop': return readPop(env);
       case 'undo': {
@@ -455,6 +487,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         memos.invalidate({ owner: environment.originProofs });
       }
       environment = env;
+      keepTab();
     },
     reportWith(next: (error: unknown) => string) {
       reporter = next;
@@ -462,6 +495,14 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     },
     publishVia,
     screenKey,
+    shownTab,
+    hasSeveral,
+    setSeveral(owner: TabOwner, next: boolean) {
+      if (hasSeveral(owner) === next) return;
+      several.set(owner.id, next);
+      keepTab();
+      announce();
+    },
     side,
     forgetSelection() {
       memos.invalidate('selection');

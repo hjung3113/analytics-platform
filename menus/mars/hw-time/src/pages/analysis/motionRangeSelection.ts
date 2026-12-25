@@ -1,5 +1,6 @@
 import { useMemo, useSyncExternalStore } from 'react';
-import { analysisSelectionParam, type DrillNavigationOptions, type MenuQueryState } from '@ap/kernel';
+import type { PanelInstanceInput } from '@ap/contracts';
+import { useAnalysisSelectionOutput, useAnalysisSelectionReader, type DrillNavigationOptions, type MenuQueryState } from '@ap/kernel';
 import type { HwTimeModuleType, HwTimeRunQueryParams, HwTimeRuns } from '../../endpoints';
 import { TREND_RANGE_OUTPUT } from '../../panels';
 import { resolveTrendTarget } from '../../shared/hierarchy';
@@ -26,11 +27,11 @@ export function useTrendRangeDates(query: TrendQuery): TrendDates {
 }
 
 type RangeSnapshot = {
-  local: MotionDateRange | null;
-  dragUpdate?: MotionDateRange;
+  /** The range a gesture on the trend shows before it is settled. The address holds every settled one. */
+  preview: MotionDateRange | null;
   projected: Extract<TrendDates, { kind: 'ready' }> | null;
 };
-const initial: RangeSnapshot = { local: null, projected: null };
+const initial: RangeSnapshot = { preview: null, projected: null };
 
 export function createMotionRangeSelection() {
   let snapshot = initial;
@@ -48,12 +49,8 @@ export function createMotionRangeSelection() {
       return () => { listeners.delete(listener); };
     },
     read: () => snapshot,
-    setLocal(local: MotionDateRange | null, source?: 'drag') {
-      if (local?.from === snapshot.local?.from && local?.to === snapshot.local?.to && !!snapshot.dragUpdate === (source === 'drag')) return;
-      update({ ...snapshot, local, dragUpdate: source === 'drag' ? local ?? undefined : undefined });
-    },
-    settleDrag() {
-      if (snapshot.dragUpdate) update({ ...snapshot, dragUpdate: undefined });
+    setPreview(preview: MotionDateRange | null) {
+      if (preview?.from !== snapshot.preview?.from || preview?.to !== snapshot.preview?.to) update({ ...snapshot, preview });
     },
     setProjectedDates(projected: RangeSnapshot['projected']) {
       if (snapshot.projected !== projected) update({ ...snapshot, projected });
@@ -67,30 +64,18 @@ export function motionRangeDrillPatch(types: readonly HwTimeModuleType[], next: 
   current: MotionDrillPath & {
     target: string | null;
     brush: string | null;
-    live?: { snapshot: RangeSnapshot; dates: TrendDates };
   },
 ): { page?: DrillNavigationOptions['page']; dropped: boolean } {
   const { type, motion, module } = next;
   if (type === current.type && motion === current.motion && module === current.module) return { dropped: false };
-  const { target, brush, live } = current;
+  const { target, brush } = current;
   const resolved = target ? resolveTrendTarget(types, target, current.type) : undefined;
-  const { local, projected } = live?.snapshot ?? initial;
-  const dates = live?.dates;
   const carriesTarget = target && resolved && (!type || resolved.type.id === type) && (!motion || resolved.motionId === motion)
     && (!module || resolved.moduleId === module) && resolveTrendTarget(types, target, type)?.type.id === resolved.type.id;
-  let range: ReturnType<typeof analysisSelectionParam> | null = null;
-  if (carriesTarget) {
-    const labels = dates?.kind === 'ready' ? (projected?.source === dates.source ? projected.labels : dates.labels) : undefined;
-    if (local && labels) {
-      const keys = new Map([...labels].map(([key, date]) => [date, key]));
-      const from = keys.get(local.from), to = keys.get(local.to);
-      if (from && to) range = analysisSelectionParam({ shape: 'range', from, to });
-    }
-    range ??= brush;
-  }
+  const range = carriesTarget ? brush : null;
   return {
     page: { trend: range && !module ? target : null, [TREND_RANGE_OUTPUT.key]: range },
-    dropped: !!(local || brush) && !range,
+    dropped: !!brush && !range,
   };
 }
 
@@ -103,12 +88,32 @@ export type MotionRangeLink = {
   trendDates: TrendDates;
 };
 
+/** The range the trend holds in the address. */
+export function useTrendBrush(): MotionDateRange | null {
+  const { selection } = useAnalysisSelectionOutput(TREND_RANGE_OUTPUT.panelId, TREND_RANGE_OUTPUT.key, { subscribeHighlight: false });
+  return selection?.shape === 'range' ? selection : null;
+}
+
+/** An empty input list: the panel ignores the range and the selected equipment. */
+export const NO_INPUTS: readonly PanelInstanceInput[] = [];
+
+/**
+ * The link as one panel reads it through its declared inputs. Whether the range fits the trend's dates is not asked of the kernel: its availability
+ * follows the dates the trend draws, which «이 패널만» narrows, and has no state for a trend query that waits or failed (`useTrendRangeDates`).
+ */
+export function usePanelMotionLink(panelId: string, link?: MotionRangeLink, inputs?: readonly PanelInstanceInput[]): MotionRangeLink | undefined {
+  const { requestedFilters } = useAnalysisSelectionReader(panelId)(inputs);
+  if (!link || inputs?.length === 0) return undefined;
+  return !link.brush || requestedFilters.includes(TREND_RANGE_OUTPUT.key) ? link : { ...link, brush: null };
+}
+
 export function useMotionRangeSelection(link?: MotionRangeLink) {
-  const { local, dragUpdate, projected } = useSyncExternalStore(link?.store.subscribe ?? fallbackSubscribe, link?.store.read ?? fallbackRead, fallbackRead);
-  if (!link?.brush) return { range: local, dragUpdate, waiting: false, failure: null };
+  const { preview, projected } = useSyncExternalStore(link?.store.subscribe ?? fallbackSubscribe, link?.store.read ?? fallbackRead, fallbackRead);
+  const dragUpdate = preview ?? undefined;
+  if (!link?.brush) return { range: preview, dragUpdate, waiting: false, failure: null };
   const { brush, trendDates: dates } = link;
   if (dates.kind === 'failed') return { range: null, dragUpdate: undefined, waiting: false, failure: dates };
-  if (local) return { range: local, dragUpdate, waiting: false, failure: null };
+  if (preview) return { range: preview, dragUpdate, waiting: false, failure: null };
   if (dates.kind !== 'ready') return { range: null, dragUpdate: undefined, waiting: dates.kind === 'pending', failure: null };
   const projectedLabels = projected?.source === dates.source ? projected.labels : undefined;
   const from = projectedLabels?.get(brush.from) ?? dates.labels.get(brush.from);

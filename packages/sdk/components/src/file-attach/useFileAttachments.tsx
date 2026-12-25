@@ -28,6 +28,11 @@ type FileAttachmentPreviewOptions = {
   archivedAttachmentIds?: ReadonlySet<string>;
   /** Hold names and new sends while checking restored citations against the protected read. */
   citationCheckPending?: boolean;
+  /**
+   * The protected read refused or lost the file list. Closes the preview for good, hides draft file names and holds new
+   * sends. The draft keeps its references, and the author can still remove them. Wins over `citationCheckPending`.
+   */
+  fileListRefused?: boolean;
   canCite: boolean;
   draft: FileCitationDraft | null;
   updateDraft: (update: (current: FileCitationDraft | null) => FileCitationDraft | null) => void;
@@ -73,7 +78,7 @@ export function useFileAttachments({ linkFile, linkPending, admitLink, onLinked,
 
 /** Preview and citations belong to the rendered attachment region. */
 export function useFileAttachmentPreview({
-  files, archivedAttachmentIds, citationCheckPending, canCite, draft, updateDraft, fetchPreview,
+  files, archivedAttachmentIds, citationCheckPending, fileListRefused, canCite, draft, updateDraft, fetchPreview,
 }: FileAttachmentPreviewOptions) {
   const { tx } = useI18n();
   const [open, setOpen] = useState<OpenFile | null>(null);
@@ -83,7 +88,7 @@ export function useFileAttachmentPreview({
     // Persist the tombstone with the draft in case the confirming page is later replaced.
     if (draftChanged) updateDraft(current => archiveCitations(current, archivedAttachmentIds));
   }, [archivedAttachmentIds, draftChanged, updateDraft]);
-  if (open && archivedAttachmentIds?.has(open.file.id)) setOpen(null);
+  if (open && (fileListRefused || archivedAttachmentIds?.has(open.file.id))) setOpen(null);
 
   function openFile(file: PreviewFile) { setOpen({ file }); }
   function openReference(id: string, name: string, range: FilePreviewInitialRange) {
@@ -104,15 +109,20 @@ export function useFileAttachmentPreview({
   }
   const citations = checkedDraft?.citations ?? [];
   const references = citations.map(({ reference }) => reference);
+  const citationsHidden = citationCheckPending && !fileListRefused;
   let submitBlockedReason: string | undefined;
   if (citations.some(({ file }) => file === null)) submitBlockedReason = tx(attachmentMessages.referenceArchived);
+  else if (fileListRefused && citations.length) submitBlockedReason = tx(attachmentMessages.referenceMissing);
   else if (citationCheckPending && citations.length) submitBlockedReason = tx(attachmentMessages.referenceChecking);
   function composer(locked: boolean) {
     if (!citations.length) return null;
     return <div className="flex flex-wrap items-center gap-1">
-      {citations.map(({ file, reference }, index) => citationCheckPending && file ? null : <span key={JSON.stringify(reference)} className="inline-flex min-w-0 items-center gap-1">
-        <RowReferenceChip {...reference} fileName={file?.name ?? null} deleted={file === null}
-          onOpen={() => { if (file) setOpen({ file, range: reference }); }} />
+      {citations.map(({ file, reference }, index) => citationsHidden && file ? null : <span key={JSON.stringify(reference)} className="inline-flex min-w-0 items-center gap-1">
+        {fileListRefused && file
+          // The sheet name comes from the file, so it is withheld with the file name.
+          ? <RowReferenceChip fileName={null} deleted={false} sheet={null} rowFrom={reference.rowFrom} rowTo={reference.rowTo} />
+          : <RowReferenceChip {...reference} fileName={file?.name ?? null} deleted={file === null}
+              onOpen={() => { if (file) setOpen({ file, range: reference }); }} />}
         <Button type="button" variant="ghost" size="icon-xs" aria-label={tx(attachmentMessages.removeCitation)} disabled={locked}
           onClick={() => removeCitation(index)}>
           <X className="size-3.5" aria-hidden />

@@ -371,6 +371,41 @@ describe('ViewSelector fix round', () => {
     expect(onSaveAs).toHaveBeenCalledTimes(currentId === 'a' ? 0 : 1);
   });
 
+  it.each([
+    ['a set I can edit', {}, '새 뷰로 저장하고 이동'],
+    ['a set I can only copy', { canEdit: false }, '새 뷰로 저장하고 이동'],
+    ['a set I can edit but not copy', { canCopy: false }, null],
+  ] as const)('panels at stake over %s are never offered to the set (#4638)', async (_n, caps, label) => {
+    const user = userEvent.setup();
+    const onSave = vi.fn(); const onSaveAs = vi.fn().mockResolvedValue(true);
+    const views = [entry('a', 'Alpha', { kind: 'condition-set' }, caps), entry('c', 'Gamma lead')];
+    render(<Harness views={views} currentId="a" discardsChanges discardsPanels onSave={onSave} onSaveAs={onSaveAs} />);
+    await switchTo(user, 'Gamma lead');
+    const saves = within(screen.getByRole('dialog')).queryAllByRole('button', { name: /저장하고 이동/ });
+    expect(saves.map(button => button.textContent)).toEqual(label ? [label] : []);
+    if (saves[0]) await user.click(saves[0]);
+    expect(onSaveAs).toHaveBeenCalledTimes(label ? 1 : 0);
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it('the current view is a pick while the screen has yet to take it again, and the question never offers to save into it (#4733)', async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn(); const onSave = vi.fn(); const onSaveAs = vi.fn().mockResolvedValue(true);
+    render(<Harness currentId="a" state="modified" awaitsReopening={() => true} onSelect={onSelect} onSave={onSave} onSaveAs={onSaveAs} />);
+    await switchTo(user, 'Alpha');
+    expect(within(screen.getByRole('dialog')).queryByRole('button', { name: '저장하고 이동' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: '새 뷰로 저장하고 이동' }));
+    await waitFor(() => expect(onSelect).toHaveBeenCalledExactlyOnceWith('a'));
+    expect([onSave.mock.calls.length, onSaveAs.mock.calls.length]).toEqual([0, 1]);
+  });
+
+  it('panels at stake over a menu view are saved into that view (#4638)', async () => {
+    const user = userEvent.setup();
+    render(<Harness views={[entry('a', 'Alpha', { kind: 'menu-view', menuId: 'm', menuSchemaVersion: 1, page: [], chartOptions: {}, layout: null, panels: null }), entry('c', 'Gamma lead')]} currentId="a" discardsChanges discardsPanels onSave={vi.fn()} onSaveAs={vi.fn()} />);
+    await switchTo(user, 'Gamma lead');
+    expect(within(screen.getByRole('dialog')).getByRole('button', { name: '저장하고 이동' })).toBeVisible();
+  });
+
   it('does not switch when saving my copy is cancelled, and a view I cannot save offers only discard', async () => {
     const user = userEvent.setup();
     const onSelect = vi.fn();

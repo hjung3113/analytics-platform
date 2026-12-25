@@ -256,8 +256,8 @@ it('M08 keeps the histogram ceiling on the full period, with bounds only when th
     ? { ...respond(request), data: { ...full, bounds } } : respond(request));
   await panel('motion-equipment').findByRole('table');
   expect(read().referenceLines).toEqual([
-    { id: 'htm-lower', value: 2.5, label: 'HTM 하한 2.5s', tone: 'warning' },
-    { id: 'htm-upper', value: 3.5, label: 'HTM 상한 3.5s', tone: 'danger' },
+    { id: 'htm-lower', value: 2.5, label: 'HTM 하한 2.5 초', tone: 'warning' },
+    { id: 'htm-upper', value: 3.5, label: 'HTM 상한 3.5 초', tone: 'danger' },
   ]);
 });
 

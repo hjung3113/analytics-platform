@@ -100,7 +100,7 @@ export function rowLabelWidths(label: string, font: ChartTextFont, widthOf: Text
     bold: widthOf(label, { ...font, fontWeight: ACTIVE_ROW_FONT_WEIGHT }),
   };
 }
-const ROW_LABEL_MIN = 32;
+export const ROW_LABEL_MIN = 32;
 
 /**
  * The plain-row gutter for `rowLabelWidth`: absent = `ROW_LABEL_GUTTER` (every existing chart), a number = that width (at least 32),

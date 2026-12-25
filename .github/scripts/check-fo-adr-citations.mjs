@@ -31,6 +31,9 @@ const MAX_FO = 72;
 
 // Runtime message strings kept bare on purpose: file -> exact trimmed lines (a new citation in the same file still fails).
 const RUNTIME_STRINGS = {
+  'apps/platform-api/src/db/__tests__/pgboss-schema.integration.test.ts': [
+    "'permitted via pgboss.create_queue from fops_app (ADR-0008); pre-create partitioned queues via a Drizzle ' +",
+  ],
   'packages/feature/screens/src/features/admin/settings/__tests__/workspace-settings-screen.test.tsx': [
     "expect(document.body.textContent).not.toMatch(/SELF_APPROVAL|ADR-0026|∩|합집합|교집합/);",
   ],

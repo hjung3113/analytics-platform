@@ -1,8 +1,8 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, Loader2, MapPin, RotateCw, ShieldAlert } from 'lucide-react';
 import { useI18n, useMessages, type AccessRequestSlot, type AccessRequestState } from '@ap/kernel';
-import { useAccessRequestRead, useScopeAccessRequest } from '@ap/components';
-import { useHostPlatformSelector } from '@ap/kernel/host';
+import { PlatformPageOneLineHead, useAccessRequestRead, useScopeAccessRequest } from '@ap/components';
+import { useHostPlatformSelector, useScreenPlace } from '@ap/kernel/host';
 import { ShellBoundary } from '../frame/ShellBoundary';
 import { SHELL_MESSAGES } from '../messages';
 import { scopeSelectorEvents } from './scopeSelectorEvents';
@@ -31,20 +31,22 @@ export function ScopeSelector({ layout = 'chip' }: { layout?: 'chip' | 'bar' }) 
     host => ({ scopeId: host.global.scopeId, status: host.scope.status, setGlobal: host.setGlobal, retryScope: host.retryScope,
       session: host.session, url: requestSite === null ? '' : host.url, navigate: host.navigate, scopeSelector: host.scopeSelector }), 'shallow');
   const [closedDialogs, setClosedDialogs] = useState(0);
+  // The request comes from the first screen's page; the screen beside it has a chip of its own.
+  const beside = useScreenPlace() === 'side';
   // A page's `Scope 선택` (host request, #1938) opens the list; only the title-row chip answers, because a minimized board keeps its
   // bar selector mounted but hidden. Closing without a pick returns focus to the element that asked (the gate button).
   const [open, setOpen] = useState(false);
   const requester = useRef<HTMLElement | null>(null);
   const picked = useRef(false);
   useEffect(() => {
-    if (bar) return;
+    if (bar || beside) return;
     return scopeSelector.answer(() => {
       requester.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       // A controlled Root does not call onOpenChange(true) for this, so clear the previous pick here.
       picked.current = false;
       setOpen(true);
     });
-  }, [bar, scopeSelector]);
+  }, [bar, beside, scopeSelector]);
   useEffect(() => {
     if (closedDialogs === 0) return;
     // After the dialog's own close autofocus, which is scheduled the same way and runs first.
@@ -62,17 +64,20 @@ export function ScopeSelector({ layout = 'chip' }: { layout?: 'chip' | 'bar' }) 
     : scopeStatus === 'validating' ? t('scopeValidating') : scopeStatus === 'unknown_scope' ? t('scopeUnknown')
       : scopeStatus === 'error' ? t('scopeCheckFailed') : t('scopeForbidden');
   const warn = !['none', 'valid', 'validating'].includes(scopeStatus);
+  // Beside another screen the chip is narrow: the initial of a usable Scope repeats the name's first letter and gives its room up. Every other mark stays.
+  const narrow = useContext(PlatformPageOneLineHead) && !bar;
+  const marked = !narrow || scopeStatus !== 'valid';
   const capture = bar ? undefined : recordScopeSelectorEvent;
   const trigger = <DropdownMenuTrigger asChild>
     <button ref={triggerRef} type="button" aria-label={`${t('scope')}: ${current?.label ?? scopeId ?? t('scopeNone')}`}
       aria-describedby={descriptionId}
       onFocusCapture={capture} onPointerDownCapture={capture}
       className={cn('flex h-8 items-center rounded-md border border-border-control px-2 text-left text-sm hover:bg-surface-row-hover', bar ? 'w-52 gap-2' : 'w-full min-w-0 max-w-56 gap-1.5')}>
-      <span className={cn('grid size-5 shrink-0 place-items-center rounded text-xs font-semibold', warn ? 'bg-accent-warn-soft text-text-warning-label' : 'bg-accent-primary-soft text-accent-primary')}>
+      {marked && <span data-scope-mark className={cn('grid size-5 shrink-0 place-items-center rounded text-xs font-semibold', warn ? 'bg-accent-warn-soft text-text-warning-label' : 'bg-accent-primary-soft text-accent-primary')}>
         {scopeStatus === 'validating' ? <Loader2 className="size-3 animate-spin" aria-hidden />
           : scopeStatus === 'none' ? <MapPin className="size-3" aria-hidden />
             : warn ? <ShieldAlert className="size-3" aria-hidden /> : <span aria-hidden>{name.slice(0, 1)}</span>}
-      </span>
+      </span>}
       <span className="min-w-0 flex-1">
         <span className="block truncate font-medium">{name}</span>
         <span id={descriptionId} className="sr-only">{/* The chip sits in every main title row: a polite live span without role="status", so main gains no extra status landmark (#2727). */}<span data-scope-status role={bar ? 'status' : undefined} aria-live="polite">{status}</span>{current && ` · ${t('roomNames')} ${current.grantedRooms}/${current.totalRooms}`}</span>

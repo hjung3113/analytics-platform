@@ -39,13 +39,13 @@ export function createNotificationNotifier(
     const recipientIds = [...new Set(envelope.actor_ids)];
     if (recipientIds.length === 0) return;
 
-    const { rows: memberRows } = await tx.execute(
+    const { rows: memberRows } = await tx.execute<{ id: string }>(
       sql`select id from core.actors where workspace_id = ${envelope.workspace_id} and id in (${sql.join(
         recipientIds.map((actorId) => sql`${actorId}`),
         sql`, `,
       )})`,
     );
-    const workspaceMemberIds = new Set<string>(memberRows.map((row: { id: string }) => row.id));
+    const workspaceMemberIds = new Set<string>(memberRows.map((row) => row.id));
     const workspaceRecipientIds = recipientIds.filter((actorId) => workspaceMemberIds.has(actorId));
     if (workspaceRecipientIds.length === 0) return;
 

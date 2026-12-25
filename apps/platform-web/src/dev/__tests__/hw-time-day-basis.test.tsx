@@ -8,6 +8,8 @@ import { EQUIPMENT_AXES } from '../../equipmentAxes';
 import { registry } from '../../menus';
 import { MOCK_ENDPOINTS } from '../mock-assembly';
 
+await vi.hoisted(async () => { (await import('../../__tests__/dev/test-support')).shareWorkspaceMock(); });
+
 vi.mock('@ap/components', async original => {
   const components = await original<typeof import('@ap/components')>();
   return { ...components, PanelWorkspace: ({ panels }: import('@ap/components').PanelWorkspaceProps) =>

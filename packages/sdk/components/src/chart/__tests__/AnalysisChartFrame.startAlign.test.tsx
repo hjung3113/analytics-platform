@@ -288,6 +288,6 @@ describe.each([[false], [true]])('minMax with startAlign=%s (#690o)', align => {
     const options = within(screen.getByRole('combobox', { name: '차트 지점 선택' })).getAllByRole('option').map(o => o.textContent);
     expect(options.find(t => t!.startsWith('R2 · A'))).toContain('최소');
     expect(options.find(t => t!.startsWith('R4 · A'))).toContain('최대');
-    expect(screen.getByRole('region', { name: '선택 요약' }).textContent).toContain('A: 최소 R2 2 · 최대 R4 6');
+    expect(screen.getByRole('region', { name: '선택 요약' }).textContent).toContain('A: 최소 R2 2 s · 최대 R4 6 s');
   });
 });

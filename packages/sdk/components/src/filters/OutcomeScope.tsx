@@ -4,6 +4,7 @@ import { readQueryRecovery, type ApiResponse } from '@ap/contracts';
 import { errorGuidance, useI18n, useMessages, type QueryState } from '@ap/kernel';
 import { Button, cn, Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
 import { useOutcomeRecovery } from '../state/OutcomeActions';
+import { SCREEN_PLACE_SELECTOR } from '../state/pageFocus';
 import { type classifyOutcome, outcomeIsBlocked, outcomePresentation, outcomeTone } from '../state/outcomePresentation';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { itemAt } from '../itemAt';
@@ -177,10 +178,10 @@ function OutcomeBanner({ group, onRetry, compact = false }: { group: Group; onRe
       // Matched by id, not ref: the portaled node's ref may already be detached when this cleanup runs.
       const active = document.activeElement;
       if (element && (element.contains(active) || active?.closest<HTMLElement>('[data-outcome-details]')?.dataset.outcomeDetails === detailsId)) {
-        // Detail panel (dialog) first, then the main landmark; the page content element is the fallback outside a shell.
+        // Detail panel (dialog) first, then the place of the screen; the page content element is the fallback outside a shell.
         // No extra landmark is added around page content (06 §19, §26).
         const target = element.closest<HTMLElement>('[data-outcome-focus-target], [role="dialog"]')
-          ?? element.closest<HTMLElement>('main[tabindex]') ?? element.closest<HTMLElement>('[data-platform-page-content]');
+          ?? element.closest<HTMLElement>(SCREEN_PLACE_SELECTOR) ?? element.closest<HTMLElement>('[data-platform-page-content]');
         if (target?.isConnected) target.focus({ preventScroll: true });
       }
     };

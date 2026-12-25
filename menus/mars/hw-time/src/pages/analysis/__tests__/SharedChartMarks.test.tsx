@@ -171,20 +171,20 @@ async function addMotionPanel() {
 }
 
 it('opens a shared address from a user-built chart without errors or stray selection', async () => {
-  await renderOverview(drill, respond, { realChart: 'hw-chart-1' });
+  await renderOverview(drill, respond, { realChart: 'made:hw-time:chart-1:moduleSeconds:equipment' });
   const picker = within(await openPanelPicker());
   fireEvent.click(picker.getByRole('button', { name: '종류로 만들기' }));
   fireEvent.click(picker.getByRole('radio', { name: '막대' }));
   fireEvent.click(picker.getByRole('radio', { name: 'Module 평균 동작시간' }));
   fireEvent.click(picker.getByRole('radio', { name: '설비' }));
   fireEvent.click(picker.getByRole('button', { name: '더하기' }));
-  const original = within(await screen.findByRole('region', { name: 'hw-chart-1' }));
+  const original = within(await screen.findByRole('region', { name: 'made:hw-time:chart-1:moduleSeconds:equipment' }));
   fireEvent.click(await original.findByRole('button', { name: '이 지점만 선택' }));
   expect(params().getAll('chart-1.selection')).toHaveLength(1);
   const address = copiedPage();
   cleanup();
   const reopened = await mount('hw-current', 'current', address);
-  expect(screen.queryByTestId('hw-chart-1')).toBeNull();
+  expect(screen.queryByTestId('made:hw-time:chart-1:moduleSeconds:equipment')).toBeNull();
   expect(screen.queryByRole('alert')).toBeNull();
   expect(reopened.queryByText(/ · /, { selector: 'p[aria-live="polite"]:not([aria-atomic])' })).toBeNull();
 });

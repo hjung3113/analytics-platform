@@ -9,6 +9,7 @@ import type { Db } from '../../../db/client.js';
 import { stateLiteral } from '../../../db/schema/check-values.js';
 import type { searchBackfillProgress, searchOutbox } from '../../../db/schema/knowledge.js';
 import type { Tx } from '../../../db/tx.js';
+import { pgError } from '../../../lib/pg-unique-violation.js';
 import { MAX_ATTEMPTS, backoffSeconds, buildDocumentText } from '../domain/search-normalize.js';
 import { type AnalyzeLog, analyzeSearchTables } from './search-analyze.js';
 import { enqueueItems } from './search-outbox.js';
@@ -197,8 +198,8 @@ async function anyBackfillGenerationDrained(tx: Tx, candidates: ReadonlyMap<stri
 
 /** A short code for `last_error`: never a message (it could carry content). */
 export function errorCode(error: unknown): string {
-  const code = (error as { code?: unknown } | null)?.code;
-  return typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code) ? `pg_${code}` : 'error';
+  const code = pgError(error)?.code;
+  return code === undefined ? 'error' : `pg_${code}`;
 }
 
 /** Claims up to `batchSize` due notifications (`FOR UPDATE SKIP LOCKED`) and processes them in this one transaction. */

@@ -26,7 +26,11 @@
 # has images.verified false) the restore is refused unless RESTORE_IMAGE_MISMATCH_OK=1. Either way the read-only journal
 # comparison (restored ledger vs the migrate image) ALWAYS runs before any backend starts, and zero pending/divergent
 # migrations is required. The checked images are pinned by id in docker-compose.restore-<project>.yml next to the compose
-# file (kept; the switch-over command uses it with -f), so the launched images are the checked ones.
+# file (kept; the switch-over command uses it with -f), so the launched images are the checked ones. Until the restore is
+# verified they are in <pin file>.new-<UTC timestamp>; one mv at the end is the commit point. A pin file the installation
+# already had stays untouched on failure and is kept as <pin file>.pre-<UTC timestamp> on success. Exception: if it cannot
+# be read after a failed mv, the script says so and keeps that copy to compare with. If the output was lost or cut off, the
+# pin file may already be the new one: see «Way back» in docs/release/backup-restore-upgrade.md.
 #
 # Verification starts the backend with NOTIFICATION_EMAIL_CHANNEL=mock and blank SMTP_* (temporary override, not the kept
 # pin file); the switch-over start uses the operator's real settings. A missing backend/migrate/web image is always refused.
@@ -51,7 +55,7 @@ REPLACE_LIVE=0
 ENV_FILE="${BACKUP_ENV_FILE:-$OPS_ROOT/.env.production}"
 COMPOSE_FILE="${BACKUP_COMPOSE_FILE:-$OPS_ROOT/docker-compose.production.yml}"
 
-usage() { sed -n '3,42p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; }
+usage() { sed -n '3,41p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; }
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --help|-h) usage; exit 0 ;;
@@ -99,10 +103,19 @@ command -v docker >/dev/null 2>&1 || bk_die 'docker is required' 2
 PG_VOL="${PROJECT}_postgres"
 MINIO_VOL="${PROJECT}_minio"
 [ "$PG_VOL" != "$MINIO_VOL" ] || bk_die 'target volume names are identical'
-src_pg="${RELEASE_POSTGRES_VOLUME:-$(bk_env_value "$ENV_FILE" RELEASE_POSTGRES_VOLUME)}"
-src_minio="${RELEASE_MINIO_VOLUME:-$(bk_env_value "$ENV_FILE" RELEASE_MINIO_VOLUME)}"
+# The live volume names as compose resolves them (shell over env file, quotes, comments, defaults), read before this script
+# exports its own values. The resolved config holds secrets: it only goes through this pipe, and its errors are not shown.
+src_volumes="$(bk_dc config 2>/dev/null | awk '
+  /^[^ ]/ { top = $1 }
+  top == "volumes:" && /^  [^ ]/ { key = $1 }
+  top == "volumes:" && /^    name:/ { gsub(/["\047]/, "", $2); name[key] = $2 }
+  END { print name["release-postgres-data:"] "|" name["release-minio-data:"] }')" || src_volumes=''
+src_pg="${src_volumes%%|*}"
+src_minio="${src_volumes#*|}"
+{ [ -n "$src_pg" ] && [ -n "$src_minio" ]; } || bk_die "could not read the volume names of the live stack from docker compose (>= 2.24 is required, and $COMPOSE_FILE must define the volumes \`release-postgres-data\` and \`release-minio-data\`). Nothing was stopped or started. To see the cause: $(bk_dc_hint) config --quiet"
+LIVE_VOLUMES="RELEASE_POSTGRES_VOLUME=$(printf '%q' "$src_pg") RELEASE_MINIO_VOLUME=$(printf '%q' "$src_minio")"
+TARGET_VOLUMES="RELEASE_POSTGRES_VOLUME=$PG_VOL RELEASE_MINIO_VOLUME=$MINIO_VOL"
 for src in "$src_pg" "$src_minio" feedbackops-release-1060_release-postgres-data feedbackops-release-1060_release-minio-data; do
-  [ -n "$src" ] || continue
   [ "$src" != "$PG_VOL" ] && [ "$src" != "$MINIO_VOL" ] || bk_die "target volume '$src' is a source/live volume; choose another --project"
 done
 for v in "$PG_VOL" "$MINIO_VOL"; do
@@ -150,26 +163,58 @@ if [ "$IMG_MISMATCH" -eq 1 ]; then
   bk_log 'RESTORE_IMAGE_MISMATCH_OK=1: different images accepted only if the restored journal matches the migrate image exactly'
 fi
 
-LIVE_STOPPED=0
+LIVE_STOP_TRIED=0
 TARGET_STARTED=0
+PINS_FILE="$(dirname "$COMPOSE_FILE")/docker-compose.restore-$PROJECT.yml"
+HAS_PINS=0
+PINS_NEW=''
+PINS_PRE=''
+PINS_UNREAD=''
+LOCAL_IMAGES_NOTE='There was no pin file before, so the platform-release-{backend,migrate,web}:local tags must name the images that ran before: retag them first if they were changed for this restore.'
 fail_hint() {
-  local rc=$?
+  local rc=$? live_pins='' target_stopped=1 f
+  # A signal does not end the cleanup, but it does end a hung child: a handler, unlike '', is not inherited.
+  trap : INT TERM HUP
   trap - EXIT ERR
+  set +e # every step below is tried, whatever happened to the one before
   if [ "$rc" -ne 0 ]; then
     if [ "$TARGET_STARTED" -eq 1 ]; then
       # Stop (never remove) the target before the override file goes away: no mutable service keeps running on
       # unverified data; the data stays in the volumes for inspection.
       if bk_dc stop >/dev/null 2>&1; then bk_log "target project '$PROJECT' stopped (data stays in its volumes)"
-      else bk_log "WARNING: could not stop the target project '$PROJECT'; stop it yourself: docker compose -p $PROJECT --env-file <env> -f <compose> stop"; fi
+      else
+        target_stopped=0
+        bk_log "WARNING: could not stop the target project '$PROJECT'; stop it yourself: $(bk_dc_hint) stop"
+      fi
     fi
-    [ -z "${PINS_FILE:-}" ] || rm -f -- "$PINS_FILE"
+    # Only files of this run: this trap never runs after a confirmed swap, so the pin file itself is still the earlier one
+    # (or none). Exception: if it could not be read after a failed mv it may be the new one, so the copy is kept (PINS_UNREAD).
+    for f in "$PINS_NEW" "$PINS_PRE"; do
+      [ -z "$f" ] || rm -f -- "$f" || bk_log "WARNING: could not remove $f"
+    done
     bk_log "RESTORE FAILED (exit $rc). The source backup and the live volumes were not modified."
-    bk_log "Target project '$PROJECT' keeps its half-built volumes for inspection: $PG_VOL, $MINIO_VOL."
-    bk_log "Failed-restore branch: read the error above, fix the cause, then restore into a NEW --project name; remove the failed target only after inspecting it:"
-    bk_log "  docker compose -p $PROJECT --env-file <env> -f <compose> down; docker volume rm $PG_VOL $MINIO_VOL"
-    [ "$LIVE_STOPPED" -eq 0 ] || bk_log "The live project '$PROJECT' was stopped for --replace-live; its volumes are unchanged. Start it again with the original env (unset RELEASE_*_VOLUME overrides): docker compose -p $PROJECT ... up -d"
+    if [ "$HAS_PINS" -eq 1 ]; then
+      live_pins="$PINS_FILE"
+      if [ -z "$PINS_UNREAD" ]; then bk_log "The pin file $PINS_FILE is unchanged (it still names the images from before this restore)."
+      else bk_log "WARNING: the pin file $PINS_FILE could not be read after the failed mv. Before you use it, make sure it has the content of $PINS_UNREAD (the copy from before this restore)."; fi
+    fi
+    if [ "$LIVE_STOP_TRIED" -eq 1 ]; then
+      [ "$target_stopped" -eq 1 ] || bk_log 'Before you start the live stack, make sure the target is stopped (see the WARNING above).'
+      [ "$HAS_PINS" -eq 1 ] || bk_log "$LOCAL_IMAGES_NOTE"
+      bk_log "A stop of the live project '$PROJECT' was tried for --replace-live: some or all of its containers may be stopped; its volumes are unchanged. Start it again on them with:"
+      bk_log "  $LIVE_VOLUMES $(bk_dc_hint "$live_pins") up -d --force-recreate"
+    fi
+    if [ "$TARGET_STARTED" -eq 1 ]; then
+      bk_log "Target project '$PROJECT' keeps its half-built volumes for inspection: $PG_VOL, $MINIO_VOL."
+      bk_log "Failed-restore branch: read the error above, fix the cause, then restore into a NEW --project name; remove the failed target only after inspecting it:"
+      # With --replace-live a `down` of this project name would take the restarted live stack down.
+      if [ "$IS_LIVE" -eq 1 ]; then bk_log "  once the live stack runs again: docker volume rm $PG_VOL $MINIO_VOL"
+      else bk_log "  $(bk_dc_hint) down && docker volume rm $PG_VOL $MINIO_VOL"; fi
+    else
+      bk_log 'This run did not start the target and created no volumes. Read the error above, fix the cause, then run the restore again.'
+    fi
   fi
-  [ -z "${TMP:-}" ] || rm -rf -- "${TMP:?}"
+  [ -z "${TMP:-}" ] || rm -rf -- "${TMP:?}" || bk_log "WARNING: could not remove $TMP"
   bk_lock_release
   exit "$rc"
 }
@@ -180,16 +225,21 @@ trap fail_hint EXIT
 # The maintenance lock of the TARGET project is taken for every restore (not only --replace-live): the pin file
 # docker-compose.restore-<project>.yml is shared state with upgrade.sh, which decides on it under the same lock. A refused
 # concurrent run exits here (3) before any file naming the project is written, so it cannot touch the holder's pin or
-# override files. The cleanup trap above removes only files this invocation wrote (PINS_FILE is set after the lock).
+# override files. The cleanup trap above removes only files this invocation wrote (their names are set after the lock).
 # For --replace-live the live stack is replaced: no backup or upgrade may run (or start) on it until this restore has finished.
 bk_lock_acquire restore
+if [ -e "$PINS_FILE" ] || [ -L "$PINS_FILE" ]; then
+  [ -f "$PINS_FILE" ] || bk_die "$PINS_FILE exists and is not a regular file; the pin file of this project belongs there. Nothing was stopped or started."
+fi
 bk_require_mc_image
 umask 077
 TMP="$BACKUP_DIR/../.restore-tmp-$PROJECT-$$"
 mkdir -p "$TMP" && chmod 700 "$TMP"
-PINS_FILE="$(dirname "$COMPOSE_FILE")/docker-compose.restore-$PROJECT.yml"
-bk_write_pins "$PINS_FILE" "$PIN_BACKEND" "$PIN_MIGRATE" "$PIN_WEB" "Written by restore.sh for project $PROJECT from $BACKUP_DIR."
-BK_COMPOSE_PINS="$PINS_FILE"
+[ ! -f "$PINS_FILE" ] || HAS_PINS=1
+TS="$(date -u +%Y%m%dT%H%M%SZ)"
+PINS_NEW="$PINS_FILE.new-$TS"
+bk_write_pins "$PINS_NEW" "$PIN_BACKEND" "$PIN_MIGRATE" "$PIN_WEB" "Written by restore.sh for project $PROJECT from $BACKUP_DIR."
+BK_COMPOSE_PINS="$PINS_NEW"
 BK_COMPOSE_OVERRIDE="$TMP/no-init.override.yml"
 cat >"$BK_COMPOSE_OVERRIDE" <<'YAML'
 # Restore target: the cluster is built from globals.sql + pg_restore, so init.sql must NOT be mounted.
@@ -214,10 +264,10 @@ YAML
 
 
 
-if [ "$LIVE_STOPPED" -eq 0 ] && [ "$IS_LIVE" -eq 1 ]; then
+if [ "$IS_LIVE" -eq 1 ]; then
   bk_log "--replace-live confirmed: stopping the running '$PROJECT' stack (volumes stay untouched)"
+  LIVE_STOP_TRIED=1 # before the stop: one that fails or is interrupted may have stopped some containers already
   bk_dc stop >/dev/null
-  LIVE_STOPPED=1
 fi
 
 # Free port for the verification backend: never the live one.
@@ -235,8 +285,10 @@ export BACKEND_PORT BACKEND_BIND=127.0.0.1
 bk_log "target project $PROJECT, volumes $PG_VOL and $MINIO_VOL, verification backend on 127.0.0.1:$BACKEND_PORT"
 
 # 4. Empty cluster.
+# --force-recreate on every target start: before 2.32.0 compose does not see a changed volume `name:` as a change, so with
+# --replace-live it would start the existing live container, still on the LIVE volume (#4712).
 TARGET_STARTED=1
-bk_dc up -d --no-deps --wait postgres >/dev/null
+bk_dc up -d --force-recreate --no-deps --wait postgres >/dev/null
 leftover="$(bk_psql -d postgres -c "select count(*) from pg_roles where rolname !~ '^pg_' and rolname <> 'postgres'")"
 nodb="$(bk_psql -d postgres -c "select count(*) from pg_database where datname not in ('postgres','template0','template1')")"
 { [ "$leftover" = 0 ] && [ "$nodb" = 0 ]; } || bk_die 'the target cluster is not empty (roles or databases already exist)'
@@ -303,7 +355,7 @@ BACKUP_CREATED_AT="$(bk_m_scalar "$M" createdAt)"
 
 # 9. Objects: bucket first, mirror back, compare keys/bytes/sha256 through a second export.
 bk_log "restoring bucket $BUCKET"
-bk_dc up -d --no-deps --wait minio >/dev/null
+bk_dc up -d --force-recreate --no-deps --wait minio >/dev/null
 bk_mc_env
 bk_mc '' mb --ignore-existing "bk/$BUCKET" >&2 || bk_die "could not create bucket $BUCKET"
 bk_mc "$BACKUP_DIR/objects" mirror /data "bk/$BUCKET" >&2 || bk_die 'mirror into the target bucket failed'
@@ -319,7 +371,7 @@ bk_log "ok: $want_stats objects (count bytes) and sha256 inventory equal the bac
 # 10. Provision the storage account on the fresh MinIO volume before readiness. No DB bootstrap or migrate.
 bk_dc run --rm --no-deps minio-bootstrap >/dev/null || bk_die 'storage account provisioning failed; no backend was started'
 bk_log 'starting backend (platform_app) and waiting for /health/ready'
-bk_dc up -d --no-deps backend >/dev/null
+bk_dc up -d --force-recreate --no-deps backend >/dev/null
 ready=0
 i=0
 while [ "$i" -lt 60 ]; do
@@ -331,12 +383,66 @@ bk_log 'ok: /health/ready 200'
 
 # 11. Leave the restored stack stopped, with its data.
 bk_dc stop >/dev/null
+
+# 12. Switch the pin file, last. INT/TERM/HUP are held off until it is known whether the swap happened, so the output always
+# matches the file: a failed cp or mv ends in fail_hint with the earlier pin file in place, except that a pin file that
+# cannot be read after a failed mv may be the new one (fail_hint then says to compare it with the kept copy). After a
+# confirmed swap nothing reports a failed restore: the result is printed first, then the cleanup only warns, and a signal
+# only ends a hung child. Only a result that could not be written still makes the exit code 1 (see the cleanup).
+pins_text="$(cat -- "$PINS_NEW")" || bk_die "could not read the new pin file $PINS_NEW"
+trap '' INT TERM HUP
+if [ "$HAS_PINS" -eq 1 ]; then
+  PINS_PRE="$PINS_FILE.pre-$TS"
+  cp -p -- "$PINS_FILE" "$PINS_PRE" || bk_die "could not keep a copy of the pin file $PINS_FILE"
+fi
+if ! mv -f -- "$PINS_NEW" "$PINS_FILE"; then
+  # mv can fail after the rename: only the content at the destination tells. A path that cannot be read is no proof.
+  if ! pins_now="$(cat -- "$PINS_FILE" 2>/dev/null)"; then
+    PINS_UNREAD="$PINS_PRE" # empty without an earlier pin file
+    PINS_PRE=''
+    bk_die "could not put the new pin file in place: $PINS_FILE"
+  fi
+  [ "$pins_now" = "$pins_text" ] || bk_die "could not put the new pin file in place: $PINS_FILE"
+fi
+trap - EXIT
+trap : INT TERM HUP
+# By default a write to a closed pipe (PIPE) or to a log at its size limit (XFSZ) ends the script here, before the cleanup and
+# the lock release. Ignored, the write returns an error instead.
+trap '' PIPE XFSZ
+set +e # the restore is done: every step below is tried, whatever happened to the one before
 bk_log "RESTORE VERIFIED into project '$PROJECT' (volumes $PG_VOL, $MINIO_VOL). Stack is stopped."
 bk_log "WARNING: this restore brings back the state of $BACKUP_CREATED_AT. $ACTIVE_API_TOKENS API token(s) are active in it. Before switching traffic, re-apply every API token revocation, capability grant/deny change and role change made after $BACKUP_CREATED_AT (restore never revokes anything itself)."
 bk_log "Switch traffic: stop the old stack's edge/backend, then start this one with the SAME env plus"
-bk_log "  RELEASE_POSTGRES_VOLUME=$PG_VOL RELEASE_MINIO_VOLUME=$MINIO_VOL (put both lines in $ENV_FILE),"
+bk_log "  $TARGET_VOLUMES (put both lines in $ENV_FILE; values exported in the shell win over that file: change or unset them too),"
 bk_log "  and run (keep $PINS_FILE: it pins the verified images; use it on every start of this project; upgrade.sh keeps it current):"
-bk_log "  $(bk_dc_hint "$PINS_FILE") up -d"
-trap - EXIT
-rm -rf -- "${TMP:?}"
+bk_log "  $TARGET_VOLUMES $(bk_dc_hint "$PINS_FILE") up -d --force-recreate"
+[ "$HAS_PINS" -eq 0 ] || bk_log "The earlier pin file is kept: $PINS_PRE"
+if [ "$IS_LIVE" -eq 1 ]; then
+  bk_log 'Way back to the old volumes: first stop this stack, then'
+  back_pins=''
+  if [ "$HAS_PINS" -eq 1 ]; then
+    back_pins="$PINS_FILE"
+    bk_log '  put the earlier pin file back:'
+    bk_log "  mv -f $(printf '%q' "$PINS_PRE") $(printf '%q' "$PINS_FILE")"
+  else
+    bk_log "  move the pin file $PINS_FILE away. $LOCAL_IMAGES_NOTE"
+  fi
+  bk_log '  and start the old one:'
+  bk_log "  $LIVE_VOLUMES $(bk_dc_hint "$back_pins") up -d --force-recreate"
+fi
+# Exit 1 reports that this last line could not be written. It stands for the result above, whose lines are not checked one by
+# one. The cleanup and the lock release still run; the new pin file and the copy of the earlier one stay.
+result_rc=0
+bk_log 'Cleaning up.' || result_rc=1
+# Cleanup, after the whole result: an error here is a warning and does not change the exit code. The temporary pin file is
+# only left if mv failed after all.
+for f in "$PINS_NEW" "$TMP"; do
+  rm -rf -- "${f:?}" || bk_log "WARNING: could not remove $f"
+done
 bk_lock_release
+# The release reports no error, so look at the lock itself; a directory that cannot be searched does not show it is gone.
+lock="$(bk_lock_path)"
+if [ -e "$lock" ] || [ ! -d "$(dirname "$lock")/." ]; then
+  bk_log "WARNING: the maintenance lock $lock may be left. It blocks the next backup, upgrade or restore of this project: only if you checked that none is running, remove it with: rm -rf $(printf '%q' "$lock")"
+fi
+exit "$result_rc"

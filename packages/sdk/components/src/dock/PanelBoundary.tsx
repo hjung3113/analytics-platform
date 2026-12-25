@@ -1,7 +1,7 @@
 import { Component, memo, type ReactNode } from 'react';
 import { RotateCw, ServerCrash } from 'lucide-react';
 import { useI18n } from '@ap/kernel';
-import { useHostPlatformOptional } from '@ap/kernel/host';
+import { useFailurePlace, useHostPlatformOptional } from '@ap/kernel/host';
 import { Button } from '@ap/ui';
 import { StateMessage } from '../StateView';
 
@@ -19,7 +19,8 @@ type State = { failed: boolean; correlationId?: string };
  */
 export const PanelBoundary = memo(function PanelBoundary({ render }: Props) {
   const host = useHostPlatformOptional();
-  return <PanelBoundaryInner onError={host?.reportShellError} resetKey={host ? `${host.session.user.id}|${host.revision}` : ''}><PanelContent render={render} /></PanelBoundaryInner>;
+  const place = useFailurePlace();
+  return <PanelBoundaryInner onError={host ? error => host.reportShellError(error, place) : undefined} resetKey={host ? `${host.session.user.id}|${host.revision}` : ''}><PanelContent render={render} /></PanelBoundaryInner>;
 });
 
 /** The panel's own render function runs inside the boundary, so a throw there is contained too. */

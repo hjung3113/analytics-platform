@@ -12,7 +12,7 @@ export type { CarryProof } from './platform/return-origin';
 export { RETURN_CONTEXT_LABELS, PlatformLink, PlatformProvider, usePlatform, usePlatformOptional, useRecentLinks, useRecentVisits, useScopeValidationId, useUnsavedGuard, type MenuPlatform, type AccessRequestSlot, type AccessRequestState, type AnalysisActionsProps, type AnalysisActionsSlot, type DroppedSelection, type FeatureEntry, type FeatureSlot, type HomeTodoSlot, type ObjectLink, type ObjectLinkOptions, type ObjectSelectionLink, type ObjectSelectionLinkOptions, type LinkOptions, type LinkResolution, type SelectionLinkResolution, type NavCountsSlot, type NotificationsSlot, type PlannedSpace, type PlatformSlots, type Recent, type ReturnContextKey, type ReturnOrigin, type ScopeControlSlot, type SpaceNavSectionSlot, type ScopeState, type Toast, type ToastAction, type ToastOptions, type UndeclaredMenu, type UndeclaredMenusSlot, type VocComposeContext, type VocComposeContextItem, type VocAvailability, type VocComposeProps, type VocComposeSlot } from './platform/platform';
 export type { UnsavedGuardOptions } from './platform/navigationGuard';
 export { useSavedViewSupport, diagnoseSavedView } from './saved-view';
-export { useSavedViewPanels, type SavedViewPanelsOutcome } from './saved-view/useSavedViewPanels';
+export { useSavedViewPanels, type SavedViewPanelsOutcome, type UnsavedPanels } from './saved-view/useSavedViewPanels';
 export { useSavedViewOpened } from './saved-view/useSavedViewOpened';
 export { followInput, followInstead, freePanelId, holdInput, holdsSelection, namesInstance, resolveHeldInputs } from './saved-view/panel-graph';
 export { customGroupItemId, customGroupMembers, customGroupReadState, expandCustomGroups } from './saved-view/expand-custom-groups';
@@ -22,7 +22,8 @@ export { IsolatedMenuReadProvider } from './query/IsolatedMenuReadProvider';
 export { useMenuAction, type MenuActionState } from './query/action';
 export { useScreenReadRetry } from './platform/hierarchy-refresh';
 export { useEndpointRefreshEpoch, useEntityAudit, useEntityQuery, useMenuFetch, useMenuQuery, usePlatformQuery, type AuditMore, type AuditMoreError, type AuditMoreLast, type AuditMoreStatus, type MenuFetch, type MenuQueryOptions, type MenuQueryState, type PlatformQueryOptions, type QueryState, type QueryStatus, type RequestState } from './query/query';
-export { useProtectedPlatformQuery } from './query/protected-query';
+export { useProtectedPlatformQuery, type ProtectedPlatformQueryOptions } from './query/protected-query';
+export { useProtectedRead, type ProtectedRead, type ProtectedReadOptions } from './query/protected-read';
 export { useProtectedCursorList, type ProtectedCursorList, type ProtectedCursorListOptions } from './query/cursor-paging';
 export { CONTEXT_LABELS } from './context/contextLabels';
 export {
@@ -43,6 +44,7 @@ export type { PortContext, PortFailure, PortStatus, AxisOptionsParams, Equipment
 
 
 export { useSessionDraft } from './platform/useSessionDraft';
+export { useSideBySide } from './platform/useOpenBeside';
 export { lookupPeopleNames } from './people/lookupPeopleNames';
 export { PeopleNamesScope, useActorLabels, usePeopleNames } from './people/usePeopleNames';
 

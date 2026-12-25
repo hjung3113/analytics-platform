@@ -9,7 +9,7 @@ import { panelDeclarations } from '../analysis/panelDeclaration';
  * Export belongs to the table (`export` bundle). The drawer reuses the shared stack and trend panels with that one row.
  */
 import { ChevronRight, Inbox, PanelRight } from 'lucide-react';
-import { useCallback, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useI18n, useMenuFetch, usePlatform, useQueryContext, type PageProps } from '@ap/kernel';
 import {
   LoadingBlock, encodeTableSort, PageKeyWarning, PlatformDataTable, QueryView, RowAction, StateMessage, TableUrlWarning, useTableUrlState, type PlatformColumn, type TableUrlState,
@@ -25,6 +25,7 @@ import { checkedHtmJudgement, htmStatusText, htmStatusView } from '../../shared/
 import { MOTION_EQUIPMENT_KEY, hwTime, isHwTimeTrendId, type HtmJudgement, type HwTimeLevelData, type HwTimeRow, type HwTimeTableRow } from '../../endpoints';
 import { MOTION_BASIS_KEY } from '../../shared/historySummary';
 import { shownDrill } from '../../shared/shownDrill';
+import { useStableCallback } from '../../shared/useStableCallback';
 import { useHwTimeLevel } from '../../shared/data';
 import { rowIdLabel } from '../../shared/format';
 import { TableRowDetailDrawer, TableRowMissing } from './TableRowDetailDrawer';
@@ -196,7 +197,7 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
 
   // The raw table's Module action follows the same type → Motion → Module path as the charts.
   const responseType = !levelQ.showingPrevious && resultSeries?.length ? response?.moduleType : undefined;
-  const enter = useCallback((value: string) => {
+  const enter = useStableCallback((value: string) => {
     const type = filter?.types.find(type => type.id === filter.moduleType?.id && type.modules.includes(value));
     const typeId = type?.id ?? responseType;
     if (!typeId) return;
@@ -209,7 +210,7 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
     }
     setPage({ moduleType: typeId, drillMotion: motion, drillModule: motion ? value : null, row: null, trend: null, focus: null,
       [MOTION_BASIS_KEY]: motion && typeId === pageParam('moduleType') ? pageParam(MOTION_BASIS_KEY) : null });
-  }, [filter, onDrill, pageParam, responseType, setPage]);
+  });
   const columns = useRawTableColumns(level, motion, activeSeries, { projected: checkedSeries !== undefined, enter: !preview && (filter?.moduleType || responseType) ? enter : undefined });
 
   const megRows = listed.length - dataRows.length;

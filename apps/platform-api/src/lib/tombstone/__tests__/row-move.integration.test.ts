@@ -168,7 +168,7 @@ describe.skipIf(!runIntegration)('lib/tombstone row move (#3764)', () => {
     try {
       await expect(
         db.db.transaction(tx => moveRow(tx, { ...moveOut(), key: id, where: eq(notices.id, id) })),
-      ).rejects.toThrow('row_move_refuse_delete');
+      ).rejects.toMatchObject({ cause: { message: 'row_move_refuse_delete' } });
     } finally {
       await migrate.pool.query(
         'drop trigger row_move_refuse_delete on platform.notices; drop function platform.row_move_refuse_delete()',
@@ -460,7 +460,7 @@ describe.skipIf(!runIntegration)('lib/tombstone row move (#3764)', () => {
         void racingMove.catch(() => undefined);
         await waitForBlockedTransaction(identity.rows[0]?.pid);
       });
-      await expect(racingMove).rejects.toMatchObject({ code: '23505', constraint: 'notice_deletions_pkey' });
+      await expect(racingMove).rejects.toMatchObject({ cause: { code: '23505', constraint: 'notice_deletions_pkey' } });
       expect(await row('notices', id)).toBe(before);
       expect(await row('notice_deletions', id)).toContain('occupant');
       expect(await row('notices', sibling)).toBe(siblingBefore);
@@ -575,7 +575,7 @@ describe.skipIf(!runIntegration)('lib/tombstone row move (#3764)', () => {
       // The conflict target is the destination's primary key only: its other unique constraint is a database error.
       await expect(
         db.db.transaction(tx => moveRow(tx, { ...move, key: id, where: sql.raw(`"odd""moves"."a""b" = '${id}'`) })),
-      ).rejects.toThrow(/duplicate key value/);
+      ).rejects.toMatchObject({ cause: { message: expect.stringMatching(/duplicate key value/) } });
       await migrate.pool.query(`update platform."odd""moves" set plain = 'own' where "a""b" = $1`, [id]);
       expect(
         await db.db.transaction(tx => moveRow(tx, { ...move, key: id, where: sql.raw(`"odd""moves"."a""b" = '${id}'`) })),

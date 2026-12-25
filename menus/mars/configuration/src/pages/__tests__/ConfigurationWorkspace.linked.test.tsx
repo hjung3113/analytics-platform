@@ -187,7 +187,7 @@ async function addHeldTrend() {
   const add = buttons().find(node => node.textContent === '새 패널');
   expect(add).toBeDefined();
   await act(async () => add!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
-  await act(async () => document.querySelector<HTMLElement>('[role="menuitem"][aria-label="HW Time · 붙잡기"]')!.click());
+  await act(async () => document.querySelector<HTMLElement>('[role="menuitem"][aria-label="HW Time · 선택 유지"]')!.click());
   await vi.waitFor(() => expect(slot(COPY)).not.toBeNull());
 }
 async function openPanelMenu(id: string) {

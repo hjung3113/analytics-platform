@@ -9,7 +9,11 @@ import { EQUIPMENT_AXES } from '../../equipmentAxes';
 import { registry } from '../../menus';
 import { MOCK_ENDPOINTS } from '../mock-assembly';
 
-await vi.hoisted(async () => { (await import('../../__tests__/dev/test-support')).mockEchartsCanvas(); });
+await vi.hoisted(async () => {
+  const support = await import('../../__tests__/dev/test-support');
+  support.mockEchartsCanvas();
+  support.shareWorkspaceMock();
+});
 
 vi.mock('@ap/components', async original => {
   const components = await original<typeof import('@ap/components')>();
