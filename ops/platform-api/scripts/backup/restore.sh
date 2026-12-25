@@ -11,7 +11,7 @@
 # live volumes: --replace-live (only for the live/source project name, with RESTORE_CONFIRM=<project>) just stops the live
 # containers first, because the target uses the same project name; the live volumes stay as the rollback.
 #
-# Order (the target cluster is created WITHOUT init.sql; compose override needs docker compose >= 2.24):
+# Order (the target cluster is created WITHOUT init.sql; compose override needs docker compose >= 2.24.4):
 #   verify-backup -> empty postgres -> globals.sql (fail on error; only the bootstrap `postgres` role lines skipped)
 #   -> CREATE DATABASE platform OWNER platform_migrate -> CREATE EXTENSION vector, pg_trgm -> pg_restore --exit-on-error
 #   (owners and ACLs; the extension entries are skipped, it exists) -> CONNECT grants -> set-role-passwords (passwords
@@ -98,6 +98,7 @@ fi
 [ -f "$ENV_FILE" ] || bk_die "env file not found: $ENV_FILE (--env-file)" 2
 [ -f "$COMPOSE_FILE" ] || bk_die "compose file not found: $COMPOSE_FILE" 2
 command -v docker >/dev/null 2>&1 || bk_die 'docker is required' 2
+bk_require_compose
 
 # 3. Volume isolation (F1): unique new names, none of them a source volume, none existing.
 PG_VOL="${PROJECT}_postgres"
@@ -112,7 +113,7 @@ src_volumes="$(bk_dc config 2>/dev/null | awk '
   END { print name["release-postgres-data:"] "|" name["release-minio-data:"] }')" || src_volumes=''
 src_pg="${src_volumes%%|*}"
 src_minio="${src_volumes#*|}"
-{ [ -n "$src_pg" ] && [ -n "$src_minio" ]; } || bk_die "could not read the volume names of the live stack from docker compose (>= 2.24 is required, and $COMPOSE_FILE must define the volumes \`release-postgres-data\` and \`release-minio-data\`). Nothing was stopped or started. To see the cause: $(bk_dc_hint) config --quiet"
+{ [ -n "$src_pg" ] && [ -n "$src_minio" ]; } || bk_die "could not read the volume names of the live stack from docker compose ($COMPOSE_FILE must define the volumes \`release-postgres-data\` and \`release-minio-data\`). Nothing was stopped or started. To see the cause: $(bk_dc_hint) config --quiet"
 LIVE_VOLUMES="RELEASE_POSTGRES_VOLUME=$(printf '%q' "$src_pg") RELEASE_MINIO_VOLUME=$(printf '%q' "$src_minio")"
 TARGET_VOLUMES="RELEASE_POSTGRES_VOLUME=$PG_VOL RELEASE_MINIO_VOLUME=$MINIO_VOL"
 for src in "$src_pg" "$src_minio" feedbackops-release-1060_release-postgres-data feedbackops-release-1060_release-minio-data; do
@@ -123,10 +124,6 @@ for v in "$PG_VOL" "$MINIO_VOL"; do
     bk_die "volume '$v' already exists; restore needs fresh volumes (pick a new --project, or remove the old target yourself after checking it)"
   fi
 done
-cv="$(docker compose version --short 2>/dev/null || echo 0)"
-cv="${cv#v}"
-IFS=. read -r cv_major cv_minor _ <<<"$cv"
-{ [ "${cv_major:-0}" -gt 2 ] || { [ "${cv_major:-0}" -eq 2 ] && [ "${cv_minor:-0}" -ge 24 ]; }; } || bk_die "docker compose >= 2.24 is required (found '$cv')"
 
 # 3b. Image pair: the images started below must be the build this backup was taken with, or provably
 # schema-compatible (journal check below, always). Checked before anything starts; the checked image ids are pinned.

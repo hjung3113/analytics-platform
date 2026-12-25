@@ -147,6 +147,23 @@ bk_journal_pending() { # bk_journal_pending <db-hashes-file> <image-hashes-file>
   printf '%s\n' "$((img_n - db_n))"
 }
 
+# --- the minimum Docker Compose version (#4792), for restore.sh and upgrade.sh before their first use of docker ---
+# An older one can ignore `!override`, and 2.24.0 turns an unquoted number of `environment` into other text when a second
+# compose file adds to it, both without an error. backup.sh does not ask: a backup must go on working on an older version.
+BK_COMPOSE_MIN='2.24.4'
+bk_require_compose() {
+  local found re='^v?([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})([-+][0-9A-Za-z.+~-]*)?$' major minor patch min_major min_minor min_patch
+  found="$(docker compose version --short 2>/dev/null)" || found=''
+  [[ "$found" =~ $re ]] \
+    || bk_die "Docker Compose $BK_COMPOSE_MIN or later is required, and the version could not be read from \`docker compose version --short\` (found '$found'). Nothing was changed in the installation."
+  major="${BASH_REMATCH[1]}"; minor="${BASH_REMATCH[2]}"; patch="${BASH_REMATCH[3]}"
+  IFS=. read -r min_major min_minor min_patch <<<"$BK_COMPOSE_MIN"
+  if [ "$major" -ne "$min_major" ]; then [ "$major" -gt "$min_major" ]
+  elif [ "$minor" -ne "$min_minor" ]; then [ "$minor" -gt "$min_minor" ]
+  else [ "$patch" -ge "$min_patch" ]; fi \
+    || bk_die "Docker Compose $BK_COMPOSE_MIN or later is required, found $found. Nothing was changed in the installation. Update the Compose plugin, then run this again."
+}
+
 # --- docker helpers shared by backup.sh, restore.sh and upgrade.sh (callers set PROJECT, ENV_FILE, COMPOSE_FILE) ---
 bk_dc() { # compose with the production file; BK_COMPOSE_OVERRIDE (temporary) and BK_COMPOSE_PINS (image pins) add files when set
   local -a files=(-f "$COMPOSE_FILE")
@@ -235,7 +252,7 @@ bk_data_services_up() {
 # with (#4655). Silent success when the service has no bundle; 1 with the reason on stderr otherwise.
 # Compose starts it as a one-off container of the `backend` service, so the environment, volumes, user and working directory
 # are the ones the new backend gets. A last compose file gives the image by immutable id and takes the service's own networks
-# away (`!reset`, Compose 2.24+): a fixed address there is still in use by the running backend, which is not touched. The
+# away (`!reset`; upgrade.sh has checked BK_COMPOSE_MIN): a fixed address there is still in use by the running backend, which is not touched. The
 # command opens the two files and connects to nothing. Other containers of the project stay, also when the host sets
 # COMPOSE_REMOVE_ORPHANS.
 bk_menu_check() { # bk_menu_check <backend image id> <private directory for a temporary compose file>
@@ -247,7 +264,7 @@ bk_menu_check() { # bk_menu_check <backend image id> <private directory for a te
   fi
   # Compose can quote a line of the env file in its error: that text is dropped, and nothing runs after it.
   if ! bk_dc config --quiet >/dev/null 2>&1; then
-    bk_log "$cannot: docker compose could not resolve the configuration (the check needs Compose 2.24 or later). See why with: $(bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}") config --quiet"
+    bk_log "$cannot: docker compose could not resolve the configuration. See why with: $(bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}") config --quiet"
     return 1
   fi
   # shellcheck disable=SC2016  # the container's shell expands these

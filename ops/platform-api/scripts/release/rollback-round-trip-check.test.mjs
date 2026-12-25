@@ -57,6 +57,7 @@ case "$1 $2" in
   "ps -a") case "$*" in *"service="*"oneoff=False --format {{.ID}} {{.Names}} {{.State}}") echo fixture-container fixture-1 running ;; esac ;;
   compose\\ *)
     case "$*" in
+      "compose version --short") echo 2.29.1 ;;
       *"select hash from drizzle"*) echo fixture-hash ;;
     esac
     ;;

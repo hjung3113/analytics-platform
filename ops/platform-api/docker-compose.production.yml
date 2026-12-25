@@ -230,7 +230,7 @@ services:
       # ADR-0150: an in-house install refuses to start with an external AI or embedding provider.
       PLATFORM_IN_HOUSE: "true"
       HOST: 0.0.0.0
-      PORT: 3001
+      PORT: "3001"
       AUTH_PROVIDER: oidc
       DATABASE_URL: postgresql://platform_app:${PLATFORM_APP_DB_PASSWORD:?set PLATFORM_APP_DB_PASSWORD in .env.production}@postgres:5432/platform
       WORKSPACE_ID: ${WORKSPACE_ID:?set WORKSPACE_ID in .env.production}

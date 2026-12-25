@@ -108,7 +108,7 @@ The checked image ids are pinned in `docker-compose.restore-<project>.yml`, writ
 Every target call uses it, so the image that starts is the one that was checked. **Keep the file**: it is part of the restored
 installation. Until the restore is verified the ids are in a temporary `<pin file>.new-<UTC timestamp>`, which a failed restore tries to delete; if it cannot, it warns with the path of the file.
 
-What it does, in order: verify the backup files; start an empty Postgres (no `init.sql`; docker compose 2.24+ for the
+What it does, in order: verify the backup files; start an empty Postgres (no `init.sql`; docker compose 2.24.4+ for the
 override); apply `globals.sql` and stop on the first error (only the `postgres` role lines are skipped); create database
 `platform` owned by `platform_migrate`; create extension `vector`; `pg_restore --exit-on-error` with owners and ACLs;
 re-grant `CONNECT`; run `set-role-passwords` (passwords from `.env.production`); delete all rows of `core.sessions`
@@ -188,6 +188,10 @@ because the live stack has the same project name: once the live stack runs again
 
 ## Upgrade
 
+**Requirement: Docker Compose 2.24.4 or later** (`docker compose version --short`). `upgrade.sh` and `restore.sh` refuse an older one
+before they change anything in the installation, because it can ignore `!override` in a compose file or pass a wrong value to a container without an error.
+`backup.sh` also runs on an older one.
+
 **From the release assets (a host that reaches no registry, ADR-0177).** Each app release `v<X.Y.Z>` carries
 `platform-release-{backend,migrate,web}-v<X.Y.Z>.tar.gz` (linux/amd64), a CycloneDX SBOM per image
 (`platform-release-{backend,migrate,web}-v<X.Y.Z>.cdx.json`, the lockfile slice each image installs; the web one lists the
@@ -242,8 +246,7 @@ Then run `upgrade.sh` again.
 Compose starts the check as a one-off container of the `backend` service (`run --rm --no-deps`), so exported values and an
 override file (`BK_COMPOSE_OVERRIDE`) count as they do at the start. The container has the backend's own environment, volumes,
 user and working directory, because the same image gets exactly these minutes later. It does not use the
-`networks` that the compose files give the backend: a fixed address of the running backend cannot be used twice. This needs
-Docker Compose 2.24 or later, as `restore.sh` does. The command opens only the bundle and the snapshot and
+`networks` that the compose files give the backend: a fixed address of the running backend cannot be used twice. The command opens only the bundle and the snapshot and
 connects to nothing, and the running backend container is not touched. A `post_start` hook that an operator added to the
 backend service also runs for the check. An installation without a bundle also starts this container once; it passes, even
 when the target image is older than this check.
