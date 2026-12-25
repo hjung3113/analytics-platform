@@ -5,7 +5,7 @@ import { Button, buttonVariants, cn, motionScroll, Tooltip, TooltipContent, Tool
 import type { PanelEdge } from '../dock/schema';
 import { focusTabSoon } from '../dock/focusTab';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { edgeScrollDelta } from './edgeScroll';
+import { edgeRevealDelta, edgeScrollDelta } from './edgeScroll';
 
 export type WorkspaceEdgeItem = { id: string; title: string; summary: string; icon?: LucideIcon };
 
@@ -95,9 +95,8 @@ const TOP_ROW_SPACING = 'gap-1 px-1.5';
 const TOP_CHIP = 'max-w-80 min-w-0 shrink-0';
 const TOP_LABEL = 't-card-title truncate break-keep';
 // What a scroll button takes at its end of the top row, in Tailwind spacing units: the button (`w-6`) and a gap of 1. The
-// chip stops, the fade (`w-7`) and the margin of a chip scrolled into view by focus (`scroll-mx-7`) all keep to it.
+// chip stops, the fade (`w-7`) and the place of a chip reached with the keyboard all keep to it.
 const SCROLL_BAND_UNITS = 6 + 1;
-const CLEAR_OF_SCROLL_BUTTONS = 'scroll-mx-7';
 // Clearance from the top chips or the top of the left rail to the dock header.
 const EDGE_TOOLTIP_OFFSET = 48;
 const MIN_RAIL_TOOLTIP_OFFSET = 4;
@@ -119,6 +118,15 @@ function edgeButton(rail: HTMLDivElement, id: string) {
   return Array.from(rail.querySelectorAll<HTMLButtonElement>('[data-workspace-edge-panel]')).find(button => button.dataset.workspaceEdgePanel === id);
 }
 
+function stripGeometry(strip: HTMLDivElement) {
+  const origin = strip.getBoundingClientRect().left;
+  const spanOf = (chip: Element) => {
+    const rect = chip.getBoundingClientRect();
+    return { left: rect.left - origin, right: rect.right - origin };
+  };
+  return { spanOf, width: strip.clientWidth, band: SCROLL_BAND_UNITS * rootFontSize() / 4 };
+}
+
 /**
  * Scrolls the overflowing top row for a mouse, with the look of the previous and next buttons of `ListTabs`. The chips'
  * arrow keys already reach every chip, so it takes no Tab stop, and it takes no focus because it goes away at the end of
@@ -135,12 +143,9 @@ function EdgeScrollButton({ side, toolbar, onTooltipEscape }: {
   const scroll = () => {
     const strip = toolbar.current;
     if (!strip) return;
-    const origin = strip.getBoundingClientRect().left;
-    const chips = Array.from(strip.querySelectorAll('[data-workspace-edge-panel]'), chip => {
-      const rect = chip.getBoundingClientRect();
-      return { left: rect.left - origin, right: rect.right - origin };
-    });
-    motionScroll(strip, 'scrollBy', { left: edgeScrollDelta(side, chips, strip.clientWidth, SCROLL_BAND_UNITS * rootFontSize() / 4) });
+    const { spanOf, width, band } = stripGeometry(strip);
+    const chips = Array.from(strip.querySelectorAll('[data-workspace-edge-panel]'), spanOf);
+    motionScroll(strip, 'scrollBy', { left: edgeScrollDelta(side, chips, width, band) });
   };
   return <div className={cn('pointer-events-none absolute inset-y-0 z-10 w-7', left ? 'left-0' : 'right-0')}>
     <span aria-hidden className={cn('absolute inset-0 from-surface-canvas from-85% to-transparent', left ? 'bg-linear-to-r/srgb' : 'bg-linear-to-l/srgb')} />
@@ -196,6 +201,15 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEs
   const iconOnly = vertical || compact;
   const entries = items.map(item => ({ ...item, text: item.summary ? `${item.title} · ${item.summary}` : item.title }));
   const rootPx = vertical ? rootFontSize() : 16;
+  // The browser leaves a chip that is inside the strip where it is, also when a button lies over it. A pressed chip stays
+  // under the pointer.
+  const reveal = (chip: HTMLButtonElement) => {
+    const strip = toolbar.current;
+    if (!strip || !(before || after) || !chip.matches(':focus-visible')) return;
+    const { spanOf, width, band } = stripGeometry(strip);
+    const left = edgeRevealDelta(spanOf(chip), width, band);
+    if (left !== 0) motionScroll(strip, () => { strip.scrollBy({ left, behavior: 'instant' }); });
+  };
   const keydown = (event: KeyboardEvent<HTMLDivElement>) => {
     const previous = vertical ? 'ArrowUp' : 'ArrowLeft';
     const next = vertical ? 'ArrowDown' : 'ArrowRight';
@@ -234,9 +248,9 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEs
         onOpenChange={next => { setTip(current => next ? item.id : current === item.id ? null : current); }}>
         <TooltipTrigger asChild>
           <Button ref={node => { setButton?.(item.id, node); }} type="button" variant={vertical ? 'ghost' : 'toggle'} size={iconOnly ? 'icon-sm' : 'toolbar'}
-            className={vertical ? 'shrink-0' : cn(TOP_CHIP, alignEnd && index === 0 && 'ms-auto', (before || after) && CLEAR_OF_SCROLL_BUTTONS)}
+            className={vertical ? 'shrink-0' : cn(TOP_CHIP, alignEnd && index === 0 && 'ms-auto')}
             data-workspace-edge-panel={item.id} aria-label={item.text} title={iconOnly ? undefined : item.text} aria-expanded={open} aria-pressed={open}
-            tabIndex={selected === item.id ? 0 : -1} onFocus={() => { setFocused(item.id); }} onClick={event => { onPeek(item.id, event.currentTarget); }}>
+            tabIndex={selected === item.id ? 0 : -1} onFocus={event => { setFocused(item.id); reveal(event.currentTarget); }} onClick={event => { onPeek(item.id, event.currentTarget); }}>
             {symbol}
             {!iconOnly && <span className={TOP_LABEL}>{item.text}</span>}
           </Button>

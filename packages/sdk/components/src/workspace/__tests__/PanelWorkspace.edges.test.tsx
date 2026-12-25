@@ -590,6 +590,25 @@ describe('top edge row: mouse access to overflowing chips (#3697)', () => {
     expect([previous(), next()].map(button => button!.closest('[data-workspace-edge-row]'))).toEqual([bar().parentElement, bar().parentElement]);
   });
 
+  // The browser leaves a chip that is inside the strip where it is, also when a button lies over it.
+  it.each([
+    { count: 5, width: 96 },
+    { count: 27, width: 760 },
+  ])('keeps the chip reached with the keyboard clear of the buttons, $count chips in $width px', async ({ count, width }) => {
+    const strip = geometry(width);
+    mount(count);
+    await userEvent.tab();
+    const covered: string[] = [];
+    for (const key of ['ArrowRight', 'ArrowLeft']) {
+      for (let press = 0; press < count; press += 1) {
+        fireEvent.keyDown(document.activeElement!, { key });
+        const index = chips().findIndex(button => button === document.activeElement);
+        if (!strip.shows(index)) covered.push(`${key} ${index}`);
+      }
+    }
+    expect(covered).toEqual([]);
+  });
+
   it('names the buttons in English and shows the name on hover', async () => {
     storage.setItem('platform:lang', 'en');
     geometry(300);
@@ -624,6 +643,40 @@ describe('top edge row: mouse access to overflowing chips (#3697)', () => {
     expect(chip('c1')).toHaveFocus();
     // Any other press outside still closes it.
     await userEvent.click(document.body);
+    await waitFor(() => expect(floating('c0')).toBeNull());
+  });
+
+  it('keeps a peek opened from the left rail when a button of the top row is pressed', async () => {
+    geometry(96);
+    const ids = Array.from({ length: 6 }, (_, index) => `c${index}`);
+    const panels = [PROPS.panels[0]!, ...ids.map(id => ({ id, title: { ko: id, en: id }, render: () => <p>{id} body</p> }))];
+    seedWorkspacePreference({ ...SPEC, panelIds: panels.map(panel => panel.id) },
+      { commands: ids.map((panelId, index) => ({ type: 'collapse', panelId, edge: index === 0 ? 'left' : 'top' })) }, { storage, key: 'edges', platform: { user: 'u1', menu: 'home' } });
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><PanelWorkspace {...PROPS} panels={panels} /></PlatformProvider></I18nProvider>);
+    await waitFor(() => expect(chip('c0')).not.toBeNull());
+    await userEvent.click(chip('c0')!);
+    await waitFor(() => expect(floating('c0')).not.toBeNull());
+    await userEvent.click(next()!);
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(floating('c0')).not.toBeNull();
+  });
+
+  it('closes an open peek when a button of another workspace is pressed', async () => {
+    geometry(96);
+    const ids = Array.from({ length: 5 }, (_, index) => `c${index}`);
+    const panels = [PROPS.panels[0]!, ...ids.map(id => ({ id, title: { ko: id, en: id }, render: () => <p>{id} body</p> }))];
+    for (const key of ['edges', 'other']) {
+      seedWorkspacePreference({ ...SPEC, panelIds: panels.map(panel => panel.id) },
+        { commands: ids.map(panelId => ({ type: 'collapse', panelId, edge: 'top' })) }, { storage, key, platform: { user: 'u1', menu: 'home' } });
+    }
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+      <PanelWorkspace {...PROPS} panels={panels} />
+      <div data-testid="other"><PanelWorkspace {...PROPS} panels={panels} persistKey="other" /></div>
+    </PlatformProvider></I18nProvider>);
+    await waitFor(() => expect(document.querySelectorAll('[data-workspace-edge-panel="c0"]')).toHaveLength(2));
+    await userEvent.click(chip('c0')!);
+    await waitFor(() => expect(floating('c0')).not.toBeNull());
+    await userEvent.click(within(screen.getByTestId('other')).getByRole('button', { name: '다음 접힌 패널 보기' }));
     await waitFor(() => expect(floating('c0')).toBeNull());
   });
 
