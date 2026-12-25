@@ -185,7 +185,8 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   // The names of the groups made or changed in this attempt's picker. The picker shows them over whatever list is read, so the question does too (#4799).
   const pickerGroups = useRef<{ attempt: SaveShareAttempt | null; names: Map<string, string> }>({ attempt: null, names: new Map() });
   const withGroup = (result: Result<ViewGroupEntry>) => {
-    if (!result.ok) return result;
+    // An answer that comes after its picker was closed is not for the one open now.
+    if (!result.ok || dialogAttempt === null || !isCurrentAttempt(dialogAttempt)) return result;
     if (pickerGroups.current.attempt !== dialogAttempt) pickerGroups.current = { attempt: dialogAttempt, names: new Map() };
     pickerGroups.current.names.set(result.value.group.id, result.value.group.name);
     return result;

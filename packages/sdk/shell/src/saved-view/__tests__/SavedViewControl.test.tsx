@@ -3498,6 +3498,31 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
           }, 15_000);
         });
 
+        type User = ReturnType<typeof userEvent.setup>;
+        const openSecond = async (user: User) => {
+          const dialog = await openDialog(user);
+          await user.type(dialog.getByLabelText('뷰 이름'), '둘째 화면');
+          await user.click(dialog.getByRole('radio', { name: /공유 대상 지정/ }));
+          await user.click(dialog.getByRole('button', { name: '저장' }));
+          await screen.findByRole('dialog', { name: '공유 대상' });
+        };
+        const renameGroup = async (user: User, from: string, to: string) => {
+          await user.click(sharePicker().getByRole('button', { name: `${from} 편집` }));
+          const editor = within(await screen.findByRole('dialog', { name: '그룹 편집' }));
+          await user.clear(editor.getByLabelText('그룹 이름'));
+          await user.type(editor.getByLabelText('그룹 이름'), to);
+          await user.click(editor.getByRole('button', { name: '변경 저장' }));
+          await sharePicker().findByRole('checkbox', { name: new RegExp(`^${to}`) });
+        };
+        /** Shares the second view, whose answer is lost, and asks for «나만». */
+        const expectAskedFor = async (user: User, group: string) => {
+          await share(user);
+          await sharePicker().findByRole('alert');
+          await user.click(sharePicker().getByRole('radio', { name: '나만' }));
+          await share(user);
+          expect((await question()).getByText(`"둘째 화면" 뷰는 지금 그룹(${group})과 공유 중입니다.`)).toBeVisible();
+        };
+
         it('names a group as the picker does after it was renamed there', async () => {
           const { user } = await lost(undefined, async user => {
             await user.click(sharePicker().getByRole('button', { name: '야간조 편집' }));
@@ -3525,29 +3550,36 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
             return read;
           };
           store.setVisibility = async (...args) => { store.setVisibility = setVisibility; await setVisibility(...args); return { ok: false, reason: 'unavailable' }; };
-          const dialog = await openDialog(user);
-          await user.type(dialog.getByLabelText('뷰 이름'), '둘째 화면');
-          await user.click(dialog.getByRole('radio', { name: /공유 대상 지정/ }));
-          await user.click(dialog.getByRole('button', { name: '저장' }));
-          await screen.findByRole('dialog', { name: '공유 대상' });
+          await openSecond(user);
           await user.click(sharePicker().getByRole('button', { name: '새 그룹 만들기' }));
           const editor = within(await screen.findByRole('dialog', { name: '새 그룹 만들기' }));
           await user.type(editor.getByLabelText('그룹 이름'), '새 교대');
           await user.click(editor.getByRole('button', { name: '그룹 만들기' }));
           await sharePicker().findByRole('checkbox', { name: /^새 교대/ });
           await act(async () => { groupMade.release(); });
-          await user.click(sharePicker().getByRole('button', { name: '새 교대 편집' }));
-          const rename = within(await screen.findByRole('dialog', { name: '그룹 편집' }));
-          await user.clear(rename.getByLabelText('그룹 이름'));
-          await user.type(rename.getByLabelText('그룹 이름'), '심야 교대');
-          await user.click(rename.getByRole('button', { name: '변경 저장' }));
-          await sharePicker().findByRole('checkbox', { name: /^심야 교대/ });
+          await renameGroup(user, '새 교대', '심야 교대');
           await act(async () => { older.release(); });
-          await share(user);
-          await sharePicker().findByRole('alert');
-          await user.click(sharePicker().getByRole('radio', { name: '나만' }));
-          await share(user);
-          expect((await question()).getByText('"둘째 화면" 뷰는 지금 그룹(심야 교대)과 공유 중입니다.')).toBeVisible();
+          await expectAskedFor(user, '심야 교대');
+        }, 15_000);
+
+        it('keeps the names of this picker when a group write of an earlier one answers late', async () => {
+          const { user, store } = await asked();
+          const { createGroup, setVisibility } = store;
+          const late = gateOf();
+          store.createGroup = async (...args) => { store.createGroup = createGroup; const made = await createGroup(...args); await late.promise; return made; };
+          await user.click(sharePicker().getByRole('button', { name: '새 그룹 만들기' }));
+          const editor = within(await screen.findByRole('dialog', { name: '새 그룹 만들기' }));
+          await user.type(editor.getByLabelText('그룹 이름'), '새 교대');
+          await user.click(editor.getByRole('button', { name: '그룹 만들기' }));
+          await user.click(editor.getByRole('button', { name: '취소' }));
+          await cancel(user);
+          await closed();
+          store.setVisibility = async (...args) => { store.setVisibility = setVisibility; await setVisibility(...args); return { ok: false, reason: 'unavailable' }; };
+          await openSecond(user);
+          await renameGroup(user, '야간조', '심야조');
+          await user.click(sharePicker().getByRole('checkbox', { name: /^심야조/ }));
+          await act(async () => { late.release(); });
+          await expectAskedFor(user, '심야조');
         }, 15_000);
 
         it.each([
