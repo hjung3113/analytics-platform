@@ -4,7 +4,7 @@ import type { ActionOutcome, ActionResult, FieldError, Text } from '@ap/contract
 import { useI18n, useMenuAction, usePlatform, useSessionDraft, useUnsavedGuard } from '@ap/kernel';
 import { DetailDrawer } from '@ap/components';
 import { Button, Callout, FieldLabel, FormField, Input, RadioGroup, RadioGroupItem, Textarea, useImeEnterGuard, useValidatedSubmit } from '@ap/ui';
-import { ITEM_LIMITS, ITEM_TYPE_CODES, itemCreate, itemDerive, itemRevise, type ItemDetail, type ItemTypeCode, type ItemWriteResult } from '../../endpoints';
+import { ITEM_LIMITS, ITEM_TYPE_CODES, itemCreate, itemDerive, itemRevise, type AssessmentDimension, type ItemDetail, type ItemTypeCode, type ItemWriteResult } from '../../endpoints';
 import { EvidenceEditor, closeGuardCopy, OwnerPicker, useCloseGuard, useDirtyReport } from './ItemFormParts';
 import { SubjectPicker } from './ItemSubjects';
 import { ItemRelations } from './ItemRelations';
@@ -90,6 +90,15 @@ export function useItemWriteDraft(draftKey: string, target: ItemWriteTarget | nu
   const initialDraft = target === null ? EMPTY_DRAFT : (activation.key === draftKey && activation.active ? activation.draft : initialDraftOf(target));
   return useSessionDraft<ItemWriteDraft>(draftKey, initialDraft, { ready: target !== null, isEqual: sameInput });
 }
+
+/** Unsent assessment rationales of one Item by `rationaleSlot`. Held like the write draft: `ready: false` withholds the text without losing it. */
+export function useItemRationaleDraft(itemId: string, ready: boolean) {
+  return useSessionDraft<Readonly<Record<string, string>>>(`item:assess:${itemId}`, NO_RATIONALES, { ready, isEqual: sameInput });
+}
+const NO_RATIONALES: Readonly<Record<string, string>> = {};
+export type RationaleDraft = Pick<ReturnType<typeof useItemRationaleDraft>, 0 | 1>;
+/** One rationale belongs to one choice: the axis and the state it moves to. */
+export const rationaleSlot = (axis: AssessmentDimension, state: string) => `${axis}:${state}`;
 
 type WriteDraftHandle = ReturnType<typeof useItemWriteDraft>;
 type Guard = ReturnType<typeof useCloseGuard>;

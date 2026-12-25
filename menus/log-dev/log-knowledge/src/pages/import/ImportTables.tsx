@@ -51,24 +51,28 @@ export function importColumns(mode: 'plan' | 'result', mapping: Record<string, s
 type Fetch = (params: ImportDetailParams, signal?: AbortSignal) => Promise<ApiResponse<ImportDetail>>;
 
 /**
- * Plan or result rows of one job, paged on the server (default 25 here, the contract allows 200). `onDetail` hands the latest job, counts
- * and total to the step. Export reads every page (200 each, the job holds at most 1,000 rows) with the table's filters and selection.
+ * Plan or result rows of one job, paged on the server (default 25 here, the contract allows 200). Export reads every
+ * page (200 each, the job holds at most 1,000 rows) with the table's filters and selection, and passes a failed answer on as it is.
  */
-export function ImportRowsTable({ mode, jobId, mapping, fetchDetail, onDetail, title }: {
-  mode: 'plan' | 'result'; jobId: string; mapping: Record<string, string> | null; fetchDetail: Fetch; onDetail: (detail: ImportDetail) => void; title: string;
+export function ImportRowsTable({ mode, jobId, mapping, fetchDetail, title }: {
+  mode: 'plan' | 'result'; jobId: string; mapping: Record<string, string> | null; fetchDetail: Fetch; title: string;
 }) {
   const { lang } = useI18n();
   const columns = useMemo(() => importColumns(mode, mapping, lang), [mode, mapping, lang]);
   const loadPage = async (query: TableQuery, signal: AbortSignal): Promise<ApiResponse<GroupedPageResult<ImportRowView>>> => {
     const res = await fetchDetail({ jobId, page: query.page, pageSize: query.pageSize, sorting: query.sorting, ...(query.filters ? { filters: query.filters } : {}) }, signal);
-    if (res.outcome === 'ok' && res.data) onDetail(res.data);
     return { ...res, data: res.data ? { rows: res.data.rows, total: res.data.total } : null };
   };
   const exportRows = async (request: TableExportRequest, signal: AbortSignal): Promise<ApiResponse<ImportRowView[]>> => {
     const filters: ColumnFilter[] | undefined = request.scope.kind === 'selected' ? undefined : request.filters;
-    const all = await fetchAllRows(page => fetchDetail({ jobId, ...page, sorting: [{ id: 'rowNo', desc: false }] }, signal), filters, DETAIL_PAGE_SIZE);
+    const answers: ApiResponse<ImportDetail>[] = [];
+    const all = await fetchAllRows(async page => {
+      const answer = await fetchDetail({ jobId, ...page, sorting: [{ id: 'rowNo', desc: false }] }, signal);
+      answers.push(answer);
+      return answer;
+    }, filters, DETAIL_PAGE_SIZE);
     const base = { assessments: [], trust: null, correlationId: '' };
-    if (!all.ok) return { ...base, outcome: all.outcome as ApiResponse<never>['outcome'], data: null };
+    if (!all.ok) return { ...base, ...answers.at(-1), outcome: all.outcome as ApiResponse<never>['outcome'], data: null };
     const { scope } = request;
     const rows = scope.kind === 'selected' ? all.rows.filter(r => scope.ids.includes(String(r.rowNo)))
       : scope.kind === 'all' ? all.rows.filter(r => !scope.excludedIds.includes(String(r.rowNo))) : all.rows;
