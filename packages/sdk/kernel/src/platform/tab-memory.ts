@@ -54,6 +54,8 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
   let release: (() => void) | null = null;
   let guardMode: 'none' | 'nav' | 'both' = 'none';
   let attached = false;
+  const listeners = new Set<() => void>();
+  const tell = () => { for (const listener of Array.from(listeners)) listener(); };
   /** What this window heard last of each view in the store of the host, and which of them it deleted (#4854). */
   const views = { store: null as unknown, versions: new Map<string, number>(), deleted: new Set<string>() };
   const forgetViews = () => { views.versions.clear(); views.deleted.clear(); };
@@ -73,6 +75,7 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
     if (any) release ??= guard.register(() => (guardMode === 'both' ? {} : { unload: false }), 'away');
     else { release?.(); release = null; }
     guard.recheck();
+    tell();
   };
   /** Work whose screen or Scope `entry` leaves behind: removed on menu arrival. */
   const endedBy = (entry: TabEntry): readonly Work[] => {
@@ -192,6 +195,12 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
             if (taken) sync();
             return taken;
           },
+        },
+        /** Whether a reload would lose what the person made in that place of the shown tab. Another generation is another `of`, so `enter` tells nobody. */
+        unsaved: {
+          subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+          read: (place: WorkPlace['place']): boolean => isCurrent() && shown !== null
+            && works.some(work => work.tab === shown?.tab && work.place === place && sameScreen(shown[place], work) && isUnsaved(work)),
         },
         /** The address shows `entry` now. Only a menu arrival ends work whose screen or Scope is gone; unread addresses, the board, and address-only changes keep work in memory. */
         arrive(entry: TabEntry) {

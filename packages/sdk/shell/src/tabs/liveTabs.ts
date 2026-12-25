@@ -1,3 +1,4 @@
+import { RETURN_TO_KEY } from '@ap/contracts';
 import type { PaneScreen } from '@ap/kernel/host';
 import { groupsOf } from '../board/boardDockTree';
 import { MAX_SHEETS, newSheet, removeSheet, samePane, setActiveSheet, setLayout, setTree, type Board, type RemovedSheet, type Sheet } from '../board/boardModel';
@@ -46,9 +47,14 @@ function withScreens(board: Board, id: string, screens: readonly PaneScreen[]): 
   })) };
 }
 
+/** `query` without the way back, which belongs to a visit. The other pairs keep their letters, so two of them compare as they are written. */
+function withoutReturn(query: string): string {
+  const kept = query.replace(/^\?/, '').split('&').filter(pair => pair !== '' && pair.split('=')[0] !== RETURN_TO_KEY);
+  return kept.length > 0 ? `?${kept.join('&')}` : '';
+}
 /** The period a side screen was opened over (`carried`) is left out: the saved Board does not keep it, and the period itself is in the query. */
 export function projectionOf({ panes, tree }: Sheet): Projection {
-  const screens = panes.flatMap(({ screen }) => (screen ? [{ menuId: screen.menuId, params: screen.params, query: screen.query }] : []));
+  const screens = panes.flatMap(({ screen }) => (screen ? [{ menuId: screen.menuId, params: screen.params, query: withoutReturn(screen.query) }] : []));
   if (panes.length !== 2 || screens.length !== 2 || tree.type !== 'branch' || tree.dir !== 'row') return { screens, share: 50 };
   return { screens, share: tree.sizes[groupsOf(tree).findIndex(group => group.panes.includes(panes[0].id))] };
 }

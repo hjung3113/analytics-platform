@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 /** What a pick does while the code of the tab list is still on its way (#4523). Each test loads the shell anew, because loaded code stays. */
@@ -49,4 +49,37 @@ it('keeps the only tab’s screen as a tab when the person went to the board bef
   await waitFor(() => { expect(shell.names()).toEqual(['메뉴 a', '*메뉴 c']); });
   await shell.click(shell.card('메뉴 a'));
   expect([shell.title(), shell.host.pageParam('part')]).toEqual(['메뉴 a', 'x']);
+});
+
+it('«탭 배치» pressed before its code is there opens once that has come, with focus in it, and back on the one button after', async () => {
+  await shell.start('/mars/a?v=1');
+  const buttons = () => screen.getAllByRole('button', { name: /^탭 배치 저장 및 열기/, hidden: true });
+  act(() => { buttons()[0].focus(); });
+  await shell.click(buttons()[0]);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await arrive();
+  const field = await screen.findByRole('textbox', { name: '배치 이름' });
+  await waitFor(() => { expect(document.activeElement).toBe(field); });
+  await act(async () => { fireEvent.keyDown(field, { key: 'Escape' }); });
+  await shell.settle();
+  expect([screen.queryByRole('dialog'), buttons().length, document.activeElement === buttons()[0]]).toEqual([null, 1, true]);
+});
+
+it('keeps the focus on «탭 배치» when its code comes while a person is on it', async () => {
+  // Wide enough for the splitter, whose use asks for that code without going anywhere.
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly callback: ResizeObserverCallback) {}
+    observe(target: Element) { this.callback([{ target, contentRect: { width: 1200, height: 800 } } as ResizeObserverEntry], this as unknown as ResizeObserver); }
+    unobserve() {}
+    disconnect() {}
+  });
+  await shell.start('/mars/a?v=1');
+  const button = () => screen.getByRole('button', { name: /^탭 배치 저장 및 열기/ });
+  const early = button();
+  act(() => { early.focus(); });
+  await act(async () => { shell.main.setSide({ menuId: 'c', params: {}, query: '?v=1' }); });
+  fireEvent.keyDown(screen.getByRole('separator', { name: '두 화면 너비 조절' }), { key: 'ArrowLeft' });
+  act(() => { early.focus(); });
+  await arrive();
+  expect([early.isConnected, document.activeElement === button()]).toEqual([false, true]);
 });

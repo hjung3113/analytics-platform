@@ -5,9 +5,9 @@ import { screensOf } from './liveTabs';
 
 /**
  * `parts`: the menu of each screen, the first one first. A tab is told from another of the same menus by its `period` where the periods differ,
- * else by the number of the `copy`. `full` says both, for a list, a tooltip and an accessible name.
+ * else by the number of the `copy`. `full` says both, for a list, a tooltip and an accessible name: the `title`, the number and the period written out, `when`.
  */
-export type TabName = { parts: readonly { menu: MenuEntry | null; title: string }[]; copy: string | null; period: string | null; full: string };
+export type TabName = { parts: readonly { menu: MenuEntry | null; title: string }[]; title: string; copy: string | null; period: string | null; when: string | null; full: string };
 type Words = { lang: Lang; tx: (text: { ko: string; en: string }) => string; unknown: string };
 
 /**
@@ -60,7 +60,7 @@ export function tabNames(registry: Registry, sheets: readonly Sheet[], copies: M
     const texts = period?.texts ?? [];
     const full = texts.find((text, at) => at % 2 === 1 && tells(text, at));
     names.set(sheet.id, {
-      parts, copy: number, period: twins.length > alike.length ? texts.find(tells) ?? null : null,
+      parts, title, copy: number, when: full ?? null, period: twins.length > alike.length ? texts.find(tells) ?? null : null,
       full: [title, number, full && `· ${full}`].filter(Boolean).join(' '),
     });
   }

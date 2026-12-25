@@ -162,11 +162,14 @@ export function createDocumentSessions<D>({ storage, key, load, save, keepingLiv
     return outcome;
   }
 
-  /** The person's document, shared by every caller; a new user is read in the same render the user changes. `storageNotice` says why a stored value was not used. */
-  function useSession(userId: string, prefix: string): { board: D; update: DocumentUpdate<D>; storageNotice: StorageNotice | null } {
+  /**
+   * The person's document, shared by every caller; a new user is read in the same render the user changes. `storageNotice` says why a stored value was not
+   * used. `unreadable`: storage could not be read at all, so an empty document says nothing about what is stored.
+   */
+  function useSession(userId: string, prefix: string): { board: D; update: DocumentUpdate<D>; storageNotice: StorageNotice | null; unreadable: boolean } {
     const session = useSyncExternalStore(useCallback((listener: () => void) => subscribe(userId, prefix, listener), [userId, prefix]), () => open(userId, prefix));
     const update = useCallback<DocumentUpdate<D>>((change, { save: saves = true } = {}) => { apply(userId, prefix, change, saves); }, [userId, prefix]);
-    return { board: session.board, update, storageNotice: session.notice };
+    return { board: session.board, update, storageNotice: session.notice, unreadable: session.raw === undefined };
   }
 
   /** For code outside a render: the person's document and whether this session may write it. */

@@ -305,6 +305,18 @@ describe('the link over the life of a tab', () => {
     expect(linkOf(startTabs(start.tabs, { tab: 't3', screens: [screenOf('d')] }), 't2')).toBeUndefined();
   });
 
+  it('the way back of a screen is no part of a layout: it is not stored, and a tab that gains or loses it reads as unchanged', () => {
+    open({ saved: 'y Trend c', tabs: '' });
+    const shownAs = (first: string, side: string): ShownTab => ({ tab: 'one', screens: [{ ...screenOf('a'), query: first }, { ...screenOf('b'), query: side }] });
+    const shown = shownAs('?v=1&returnTo=%2Fmars%2Fc%3Fv%3D1&part=%ED%95%9C+x', '?returnTo=%2Fmars%2Fc');
+    const state: TabsState = { tabs: null, shown, last: shown };
+    const { tabs } = landed(state, ask(state, { do: 'save-as', name: 'Mine' }));
+    // The rest of a query keeps its letters: another spelling would read as a change.
+    expect(stored().sheets[1].panes.map(({ screen }) => screen?.query)).toEqual(['?v=1&part=%ED%95%9C+x', '']);
+    const changedAt = (first: string, side: string) => layoutOfTab(showTab(tabs!, shownAs(first, side)), 'one', stored())?.changed;
+    expect([changedAt('?v=1&part=%ED%95%9C+x', ''), changedAt('?returnTo=%2Fx&v=1&part=%ED%95%9C+x', '?returnTo=%2Fy'), changedAt('?v=2&part=%ED%95%9C+x', '')]).toEqual([false, false, true]);
+  });
+
   it('the period a side screen carries is not part of a layout: a tab reads as unchanged right after it was saved and opened', () => {
     open({ saved: 'y Trend c', tabs: '' });
     const carried: PaneScreen = { ...screenOf('b.1'), carried: { menuId: 'a', before: { from: 'x', to: null } } };

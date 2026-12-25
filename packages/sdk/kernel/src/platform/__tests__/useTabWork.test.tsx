@@ -1,4 +1,4 @@
-import { StrictMode, useLayoutEffect, useState } from 'react';
+import { StrictMode, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { act, cleanup, render } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -134,6 +134,29 @@ it('the screen beside the first one stays with the tab, and closing it asks and 
   await settle(() => { leave!.confirm(); });
   await settle(() => { tabs.setSide(beside('second')); });
   expect([shown.side!.made, reloadAsks()]).toEqual([null, false]);
+});
+
+it('the shell reads which screen of the shown tab has unsaved work, and follows it', async () => {
+  const seen: string[] = [];
+  function Lines() {
+    const { unsavedWork } = useMainTabOptional()!;
+    const main = useSyncExternalStore(unsavedWork.subscribe, () => unsavedWork.read('main'));
+    const side = useSyncExternalStore(unsavedWork.subscribe, () => unsavedWork.read('side'));
+    useLayoutEffect(() => { seen.push([main && 'main', side && 'side'].filter(Boolean).join(' ') || 'none'); });
+    return null;
+  }
+  render(<StrictMode><I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} savedViews={store} mainTabs><Outlet at="main" /><Side /><Lines /></PlatformProvider></I18nProvider></StrictMode>);
+  await settle(() => {});
+  const now = async (move: () => void) => { await settle(move); return seen.at(-1); };
+  expect(seen.at(-1)).toBe('none');
+  expect(await now(() => { shown.main!.make('chart'); })).toBe('main');
+  await settle(() => { tabs.setSide(beside('second')); });
+  expect(await now(() => { shown.side!.make('side chart'); })).toBe('main side');
+  // Typing in a form is no work of the tab.
+  expect(await now(() => { shown.main!.make(null); shown.main!.type(true); })).toBe('side');
+  await settle(() => { shown.main!.type(false); });
+  expect(await now(() => { tabs.activate('b', '/mars/second', []); })).toBe('none');
+  expect(await now(() => { tabs.activate('a', '/mars/first', [beside('second')]); })).toBe('side');
 });
 
 it('a closed tab keeps it while it can be opened again; a reload asks for open tabs only', async () => {

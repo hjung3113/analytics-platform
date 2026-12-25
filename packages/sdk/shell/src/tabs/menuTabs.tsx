@@ -1,7 +1,11 @@
+import { PanelsTopLeft } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
-import { createScreenModule, useDownloadAhead, useMainTabOptional } from '@ap/kernel/host';
+import { createPortal } from 'react-dom';
+import { useMessages } from '@ap/kernel';
+import { createScreenModule, useDownloadAhead, useMainTabOptional, useReadHostPlatform } from '@ap/kernel/host';
 import { ScreenPartBody } from '../frame/screenPart';
 import { ShellBoundary } from '../frame/ShellBoundary';
+import { SHELL_MESSAGES } from '../messages';
 import { useForPerson, useTabsOwner } from './forPerson';
 import type { ShownTab } from './liveTabs';
 import { usePickInPlace, type LiveTabsHandle, type MenuTabs } from './menuPick';
@@ -42,7 +46,9 @@ export function useMenuTabs({ hidden, onSide }: { hidden: boolean; onSide: () =>
   const setShare = useCallback((next: number) => { setSized({ owner, share: next }); }, [owner]);
   const handle = useRef<LiveTabsHandle | null>(null);
   /** What waits for that code. */
-  const waiting = useRef<{ pick?: () => void; share?: () => void }>({});
+  const waiting = useRef<{ pick?: () => void; share?: () => void; layouts?: () => void }>({});
+  const [attached, setAttached] = useState(false);
+  const standIn = useRef<HTMLButtonElement>(null);
   const nextInNewTab = useRef(false);
   const last = useRef<ShownTab | null>(null);
   useLayoutEffect(() => () => {
@@ -57,14 +63,19 @@ export function useMenuTabs({ hidden, onSide }: { hidden: boolean; onSide: () =>
   }, [enabled, downloadAhead]);
 
   const runWaiting = useCallback(() => {
-    const { pick, share: resized } = waiting.current;
+    const { pick, share: resized, layouts } = waiting.current;
     waiting.current = {};
     resized?.();
     pick?.();
+    layouts?.();
   }, []);
   const attach = useCallback((next: LiveTabsHandle | null) => {
     handle.current = next;
-    if (next) runWaiting();
+    setAttached(next !== null);
+    if (!next) return;
+    // The list draws the real button in this commit, and the one that stood for it is about to go.
+    if (standIn.current && standIn.current === document.activeElement) next.focusLayouts();
+    runWaiting();
   }, [runWaiting]);
   const value = useMemo<MenuTabs | null>(() => (enabled ? {
     pick: (picked, onPicked) => {
@@ -86,7 +97,20 @@ export function useMenuTabs({ hidden, onSide }: { hidden: boolean; onSide: () =>
     setAsked(true);
   }, [setShare, forPerson]);
 
-  const strip = (stacked: boolean): ReactNode => enabled && <><KeepLastScreens key={owner} last={last} />{(several || asked || ready) && <ShellBoundary fallback={<GiveUp onGiveUp={runWaiting} />}>
+  const readPlatform = useReadHostPlatform();
+  const m = useMessages(SHELL_MESSAGES);
+  /** Pressed before that code is there. */
+  const openLayouts = () => {
+    const run = () => { if (handle.current) handle.current.openLayouts(); else readPlatform().toast(m('tabLayoutsFailed'), { tone: 'warning' }); };
+    if (liveTabsModule.status().status === 'failed') { run(); return; }
+    waiting.current.layouts = forPerson(run);
+    setAsked(true);
+  };
+
+  const strip = (stacked: boolean): ReactNode => enabled && <><KeepLastScreens key={owner} last={last} />
+    {!attached && !several && !hidden && railHost && createPortal(<button ref={standIn} type="button" aria-label={m('tabLayouts')} title={m('tabLayouts')} aria-haspopup="dialog" onClick={openLayouts}
+      className="grid size-8 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover"><PanelsTopLeft className="size-4" aria-hidden /></button>, railHost)}
+    {(several || asked || ready) && <ShellBoundary fallback={<GiveUp onGiveUp={runWaiting} />}>
     <ScreenPartBody module={liveTabsModule} pending={several && !hidden && <div aria-hidden className={STRIP_HEIGHT} />}>
       {({ LiveTabs }) => <LiveTabs key={owner} owner={owner} last={last} attach={attach} inPlace={inPlace} hidden={hidden} stacked={stacked} railHost={railHost} onShare={setShare} onSide={onSide} />}
     </ScreenPartBody>

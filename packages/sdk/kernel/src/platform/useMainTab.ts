@@ -46,6 +46,8 @@ export function useMainTabIdentity(paneId: string | null): { key: string; id: st
  * the person there; a `replace` write, an edit in the side screen and Back leave it.
  * `forget` says that a tab was closed: what the person saw in it is gone, also when it is opened again. `holdTabs` tells the tabs of the
  * list, open and closed: what the person made in a tab (`useTabWork`) stays while it is one of them, and a reload asks for the open ones.
+ * `unsavedWork.read(place)` says whether the first screen of the shown tab, or the one beside it, holds such work that a reload would lose.
+ * Read it through `useSyncExternalStore` with its `subscribe`: no other part of this value changes with it.
  */
 export function useMainTab() {
   const tab = useMainTabOptional();
@@ -64,5 +66,5 @@ export function useMainTabOptional() {
   const several = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.several ?? notSeveral);
   const setSide = useCallback((screen: PaneScreen | null, { replace, onWritten }: SideWriteOptions = {}) => writeSide?.(screenKey, screen, { kind: 'navigate', replace, onWritten, opens: screen !== null && !replace }) ?? false,
     [writeSide, screenKey]);
-  return tabs && { screenKey, tab, several, setSeveral: tabs.setSeveral, open: tabs.open, activate: tabs.activate, forget: tabs.forget, holdTabs: tabs.holdTabs, side, sideOpenings, setSide };
+  return tabs && { screenKey, tab, several, setSeveral: tabs.setSeveral, open: tabs.open, activate: tabs.activate, forget: tabs.forget, holdTabs: tabs.holdTabs, unsavedWork: tabs.unsavedWork, side, sideOpenings, setSide };
 }
