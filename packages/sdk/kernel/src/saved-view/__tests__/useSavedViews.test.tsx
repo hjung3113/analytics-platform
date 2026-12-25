@@ -991,8 +991,8 @@ it.each([
   'applies and previews a saved view with a change to $change using the same transient reset', async ({ context, page, cleared }) => {
     const declared = createRegistry({
       spaces: drillRegistry.spaces, groups: drillRegistry.groups, menus: [{
-        ...menu('home', '/', true, true), drill: at(drillRegistry.menus, 0).drill,
-        contextResetKeys: drillPageKeys, pageKeys: [...drillPageKeys, 'mark', 'other'],
+        ...menu('home', '/', true, true), drill: { levels: [], ...at(drillRegistry.menus, 0).drill, viewKeys: ['rows'] },
+        contextResetKeys: drillPageKeys, pageKeys: [...drillPageKeys, 'mark', 'other', 'rows'],
         repeatedPageKeys: ['mark'], savedViewResetKeys: ['mark'],
       }],
     });
@@ -1005,7 +1005,7 @@ it.each([
       host = useHostPlatform();
       return null;
     }
-    const initial = query(['L1']) + '&level=PM&detail=Chuck&basis=day&mark=overlap&mark=second&other=kept';
+    const initial = query(['L1']) + '&level=PM&detail=Chuck&basis=day&mark=overlap&mark=second&other=kept&rows=source';
     window.history.replaceState(null, '', '/' + initial);
     render(<I18nProvider><PlatformProvider registry={declared} adapter={testAdapter({ session: () => session })}
       savedViews={createFakeStore([saved])}><ProbeDrill /></PlatformProvider></I18nProvider>);
@@ -1020,6 +1020,8 @@ it.each([
     expect(applied.searchParams.getAll('mark')).toEqual(cleared ? [] : ['overlap', 'second']);
     expect(applied.searchParams.get('other')).toBe('kept');
     expect(applied.searchParams.get('filter')).toBe('saved');
+    // #4381: the view holds no other view of the step, so neither opens one.
+    expect(applied.searchParams.has('rows')).toBe(false);
   },
 );
 

@@ -7,7 +7,7 @@ import { MotionPreferenceMenu } from './MotionPreference';
 import { SystemSwitcher } from './SystemSwitcher';
 import { undeclaredOnlySections, UndeclaredBoundary } from './undeclared';
 import { useBoardPresentation } from '../board/boardPresentation';
-import { boardText } from '../board/text';
+import { boardStartText } from '../board/start-text';
 import { SHELL_MESSAGES } from '../messages';
 import { NotificationsBell } from './NotificationsBell';
 import { ShellBoundary } from './ShellBoundary';
@@ -99,7 +99,7 @@ const RailTools = memo(function RailTools() {
   // The board is offered only where something can be placed on it: the same menus the empty pane lists (docs/16 §4).
   const showBoard = placeableMenus(registry, canOpen).length > 0;
   const board = useBoardPresentation();
-  const boardCopy = boardText(lang);
+  const boardCopy = boardStartText(lang);
   // Three states told by words, not by colour: closed, open (this screen), minimized (a shape on the icon too).
   const boardLabel = board.maximized ? boardCopy.railOpen : board.floating ? (board.windowFill ? boardCopy.railOpen : boardCopy.railFloating) : board.minimized ? boardCopy.railMinimized : boardCopy.railClosed;
   const vocLabel = m('railVoc');

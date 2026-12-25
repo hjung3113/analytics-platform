@@ -126,9 +126,11 @@ it('explains why source runs are disabled before a Module and Motion are known',
 
 it('pages and sorts server-side without redrawing charts or changing URL state', async () => {
   await renderOverview(step + `&motionEquipment=${first}&pins=table`, respond);
-  const search = location.search;
   open();
   await table().findAllByText(first);
+  // The view itself is in the address (#4381); its sort and page are not.
+  const search = location.search;
+  expect(new URLSearchParams(search).get('tableView')).toBe('runs');
   const renders = chartRenders.mock.calls.length;
   fireEvent.click(table().getByRole('button', { name: '다음' }));
   await waitFor(() => expect(runRequests().at(-1)?.params).toMatchObject({ page: 1, motionEquipment: [first] }));

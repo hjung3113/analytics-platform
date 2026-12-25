@@ -82,6 +82,8 @@ function reference(arrival: Arrival, events: readonly Event[]): Observation {
         held = false;
         originalDeadlineApplies = false;
         result.toasts = 0;
+        // The panels start again with the session, so an open view hands its own out once more (#4733).
+        result.slots += Number(result.selected !== null);
         break;
       case 'deadline':
       case 'scope-deadline':

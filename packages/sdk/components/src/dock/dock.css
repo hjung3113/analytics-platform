@@ -51,7 +51,6 @@
 .ap-dock [data-dock-native-target="tab"] { border: 0; background-color: var(--color-accent-primary); }
 
 .ap-dock {
-  color-scheme: light;
   --dv-tabs-and-actions-container-background-color: var(--color-surface-card);
   --dv-tabs-and-actions-container-height: 40px;
 }

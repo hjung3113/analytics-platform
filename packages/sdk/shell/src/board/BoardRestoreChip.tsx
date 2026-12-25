@@ -4,7 +4,7 @@ import { useI18n } from '@ap/kernel';
 import { useHostPlatformSelector } from '@ap/kernel/host';
 import { Button } from '@ap/ui';
 import { takeChipFocus, useBoardPresentation } from './boardPresentation';
-import { boardText } from './text';
+import { boardStartText } from './start-text';
 
 /**
  * Where a minimized board comes back from (docs/16 §4): one row under the main screen, left-aligned, so the screen above it shrinks by the row's height
@@ -15,7 +15,7 @@ import { boardText } from './text';
 export function BoardRestoreChip() {
   const user = useHostPlatformSelector(platform => platform.user);
   const { lang } = useI18n();
-  const text = boardText(lang);
+  const text = boardStartText(lang);
   const board = useBoardPresentation();
   const button = useRef<HTMLButtonElement>(null);
   const hint = useId();

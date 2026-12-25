@@ -33,7 +33,8 @@ const CONNECTION_LOST_MESSAGES: ReadonlySet<string> = new Set([
  * can `throw new Error('Connection terminated')`. pg raises them from
  * pg/lib/client.js, so require the error's creation site (top stack frame) to
  * be in the pg client. pg-pool replaces that stack on a pooled query; there the proof
- * is Drizzle's query wrapper, whose `cause` is always what the driver threw.
+ * is Drizzle's query wrapper, whose `cause` is what the driver call threw. That holds while
+ * we register no value converter (`toPostgres`, a pg type parser), which pg would run inside the call.
  */
 const PG_CLIENT_FRAME = /[\\/]pg[\\/]lib[\\/]client\.js:/;
 

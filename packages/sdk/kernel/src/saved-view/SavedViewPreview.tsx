@@ -10,7 +10,7 @@ import { useControlledScreen } from '../platform/useScreenState';
 import { useControlledEntry, type AddressEntry } from '../platform/visit';
 import { PreferenceContext } from '../platform/preferenceContext';
 import { restoreSavedView, type RestoreFailure } from './restore';
-import { createViewSlotStore } from './table-slots';
+import { createViewSlotStore, slotScreenKey } from './table-slots';
 import { createSupportRegistry } from './useSavedViewSupport';
 import { PANELS_SLOT } from './useSavedViewPanels';
 import { savedPanelsSlot } from './useSavedViews';
@@ -131,8 +131,9 @@ function PreviewScreen({ view, href, readOnly = false, children }: SavedViewPrev
   const { screen, subscription } = useControlledScreen(preview, source, main, onCommit);
   const scopeId = screen.global.scopeId;
   useLayoutEffect(() => {
-    slots.screen(JSON.stringify([view.menuId, scopeId])).apply(view.id, { tables: view.tables });
-    slots.screen(JSON.stringify([view.menuId, scopeId, PANELS_SLOT])).apply(view.id, { [PANELS_SLOT]: savedPanelsSlot(view, scopeId) });
+    // A preview stands outside the live tabs (`MainTabContext` below), so its slots name none.
+    slots.screen(slotScreenKey(view.menuId, scopeId, '')).apply(view.id, { tables: view.tables });
+    slots.screen(slotScreenKey(view.menuId, scopeId, '', PANELS_SLOT)).apply(view.id, { [PANELS_SLOT]: savedPanelsSlot(view, scopeId) });
   }, [slots, scopeId, view]);
   const content = readOnly ? <PreferenceContext.Provider value={readOnlyPreferences}><PreviewInteractions.Provider value={interactions}>
     <fieldset disabled style={{ height: '100%', minWidth: 0, margin: 0, padding: 0, border: 0 }}

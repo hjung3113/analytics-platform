@@ -6,13 +6,16 @@ import { House } from 'lucide-react';
 import type { PlatformMenuEntry } from './registry/registry';
 import { useToastList, type Toast } from './platform/platform';
 import { AppContext } from './platform/contexts';
+import { useMainTabIdentity } from './platform/useMainTab';
+import { slotScreenKey } from './saved-view/table-slots';
 import { contextCapabilities, type ActionResponse, type ApiResponse, type Capability, type ContextKey, type JsonValue, type ModuleScopedId, type PreferencesSnapshot, type Permission, type PlatformAdapter, type ScopeOption, type Session, type SessionUser, type SpaceDef, groupId, spaceId } from '@ap/contracts';
 
 export { registerLentPanel } from './registry/LentPanel';
 
 /** Access the active screen's table slots to register a test fixture with a live getter. */
 export function useTestSavedViewTableSlots(menuId: string, scopeId: string | null) {
-  return useContext(AppContext)?.internal.savedViewSlots.screen(JSON.stringify([menuId, scopeId]));
+  const { key } = useMainTabIdentity(null);
+  return useContext(AppContext)?.internal.savedViewSlots.screen(slotScreenKey(menuId, scopeId, key));
 }
 
 /** Every Context key 'unsupported': the no-op Global Context capability record (06 §6). */
