@@ -7,12 +7,12 @@ import { ListStateMessage } from '../../../components/ListStateMessage';
 import { isPermissionDenied } from '../../../lib/api/types';
 import { SURVEY_READ_COPY } from '../../../lib/copy/survey-read';
 import { withdrawsRecord } from '../../../lib/query/refused-read';
-import type { useSurvey } from '../hooks/useSurveys';
 import { Button, EmptyState } from '@ap/ui';
+import type { UseQueryResult } from '@tanstack/react-query';
 import type { ReactElement } from 'react';
 
 type SurveyRead = Pick<
-  ReturnType<typeof useSurvey>,
+  UseQueryResult<unknown>,
   'data' | 'isError' | 'isFetching' | 'isFetchedAfterMount' | 'error' | 'errorUpdateCount' | 'refetch'
 >;
 

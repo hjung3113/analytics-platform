@@ -74,7 +74,6 @@ export function PromoteDialog({ layoutId, revision, source, submitting, fieldErr
 }) {
   const [templateId, setTemplateId] = useState('');
   const [name, setName] = useState('');
-
   const idInput = useRef<HTMLInputElement>(null);
   const idValid = TEMPLATE_ID_PATTERN.test(templateId);
   const nameValid = name.trim() !== '';

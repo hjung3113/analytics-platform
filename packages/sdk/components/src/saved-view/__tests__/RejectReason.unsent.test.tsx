@@ -73,6 +73,42 @@ describe('a typed reject reason', () => {
     expect(screen.queryByRole('region', { name: '뷰 a' })).toBeNull();
   });
 
+  describe('and «미리 본 내용으로 갱신»', () => {
+    const stale = { a: { status: 'stale' as const, reasons: ['낡음'], migration: { preview: [{ key: 'page.sort', before: 'a', after: 'b' }] } } };
+    const update = () => userEvent.click(screen.getByRole('button', { name: '미리 본 내용으로 갱신' }));
+
+    it('asks under the «낡음» filter, where the row can leave the list', async () => {
+      const onMigrate = vi.fn();
+      render(<Managed initialFilter="attention" diagnoses={stale} onMigrate={onMigrate} />);
+      await write();
+      await update();
+      expect(asking()).toBeVisible();
+      expect(onMigrate).not.toHaveBeenCalled();
+      await answer('계속 작성');
+      expect(note()).toHaveValue('범위 과다');
+      expect(onMigrate).not.toHaveBeenCalled();
+      await update();
+      await answer('버리기');
+      expect(onMigrate).toHaveBeenCalledExactlyOnceWith('a');
+      // The update failed, so the row is still here: the discarded text is gone and new text asks again.
+      expect(note()).toHaveValue('');
+      expect(reloadAsks()).toBe(false);
+      await userEvent.type(note()!, '다시 씀');
+      expect(reloadAsks()).toBe(true);
+    });
+
+    it.each([['낡음, 쓴 이유 없음', 'attention', ''], ['전체', 'all', '범위 과다'], ['승인 대기', 'pending', '범위 과다']] as const)('%s: updates without a question', async (_name, initialFilter, text) => {
+      const onMigrate = vi.fn();
+      render(<Managed initialFilter={initialFilter} diagnoses={stale} onMigrate={onMigrate} />);
+      await userEvent.click(row('a'));
+      if (text) await userEvent.type(note()!, text);
+      await update();
+      expect(asking()).toBeNull();
+      expect(onMigrate).toHaveBeenCalledExactlyOnceWith('a');
+      expect(note()).toHaveValue(text);
+    });
+  });
+
   it('leaving asks', async () => {
     queue();
     await write();

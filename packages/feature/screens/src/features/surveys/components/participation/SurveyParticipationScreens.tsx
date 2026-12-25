@@ -1,6 +1,7 @@
 import { ListStateMessage } from '../../../../components/ListStateMessage';
 import { errorMapper, mapUnknownError } from '../../../../lib/api/errorMapper';
 import { ApiError } from '../../../../lib/api/types';
+import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import { useIdempotencyKey } from '../../../../lib/api/useIdempotencyKey';
 import { SURVEY_TYPE_LABELS } from '../../../../lib/copy/enum-labels';
 import {
@@ -26,6 +27,7 @@ import {
   useSubmitSurveyResponse,
   useSurveyRespondentForm,
 } from '../../hooks/useSurveys';
+import { ReadFailed, useSurveyUnread } from '../SurveyUnread';
 import { type RespondentAnswer, RespondentQuestion } from '../respond/RespondentQuestion';
 import { getVisibleRespondentQuestions } from '../respond/branching';
 import { countNonEmptyRespondentAnswers } from '../respond/progress';
@@ -377,6 +379,7 @@ export function RespondSurveyScreen({
 }: { surveyId: string; variant?: Variant }) {
   const Heading = pageHeading(variant);
   const form = useSurveyRespondentForm(surveyId);
+  const unread = useSurveyUnread(form);
   const submit = useSubmitSurveyResponse(surveyId);
   const [answers, setAnswers] = React.useState<Record<string, RespondentAnswer>>({});
   const [fieldErrors, setFieldErrors] = React.useState<Record<string, string>>({});
@@ -433,7 +436,7 @@ export function RespondSurveyScreen({
       </Frame>
     );
   }
-  if (form.isPending) {
+  if (form.isPending && !unread) {
     return (
       <Frame variant={variant} layout="centered">
         <section
@@ -477,14 +480,21 @@ export function RespondSurveyScreen({
     return (
       <Frame variant={variant} layout="centered">
         <div className="w-full max-w-xl pt-10">
-          <ListStateMessage
-            variant="error"
-            title={SURVEY_PARTICIPATION_COPY.formLoadError}
-            action={{
-              label: SURVEY_PARTICIPATION_COPY.retry,
-              onClick: () => void form.refetch(),
-            }}
-          />
+          {withdrawsRecord(form.error) ? (
+            <ListStateMessage
+              variant="error"
+              title={SURVEY_PARTICIPATION_COPY.formLoadError}
+              action={{
+                label: SURVEY_PARTICIPATION_COPY.retry,
+                onClick: () => void form.refetch(),
+              }}
+            />
+          ) : (
+            <ReadFailed
+              title={SURVEY_PARTICIPATION_COPY.formLoadError}
+              failure={{ count: form.errorUpdateCount, retrying: form.isFetching, onRetry: () => void form.refetch() }}
+            />
+          )}
         </div>
       </Frame>
     );

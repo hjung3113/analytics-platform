@@ -610,5 +610,4 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
     {error && <p role="alert" className="text-sm">{t(error.key, error.params)}</p>}{!can(investigationCreate.permission) && <p className="text-xs text-text-secondary">{t('roundInvestigationPermission')}</p>}
     <DialogFooter><Button variant="ghost" onClick={() => surface.requestExit()}>{kt('cancel')}</Button><Button disabled={!!detailRetry || create.pending || !can(investigationCreate.permission)} onClick={submit}>{again ? t('roundInvestigationRetry') : t('createInvestigation')}</Button></DialogFooter>
   </DialogContent></Dialog>{surface.confirmation}</>;
-
 }

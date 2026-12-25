@@ -49,8 +49,6 @@ export function useSurveyReadGate(managedSystemId?: string, shown?: UseQueryResu
   return { canRead: gate.approved, gateState: gate.gateState, failure: gate.failure, actorId: gate.actorId };
 }
 
-
-
 /**
  * Every screen shares the session read, so a refusal of it keeps the identity in the cache and only closes this gate. While the gate is
  * mounted, the refusal holds until a newer answer arrives: TanStack Query keeps the former `data` and its `dataUpdatedAt` through any

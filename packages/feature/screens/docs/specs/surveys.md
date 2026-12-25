@@ -1,6 +1,6 @@
 # 설문 화면: 읽기가 실패하거나 거절될 때
 
-> 상태: Decided. 설문 편집, 설문 결과, 후속 검토 화면에 적용한다. 설문 만들기와 응답 화면은 아래 «쓰던 글»만 따른다. 요청과 응답 계약은 [설문 기능 문서](../../../../../docs/product/features/07-survey-system.md)와 서버 코드가 정하고, URL은 [화면 경로](../routes-and-layout.md)가 정한다.
+> 상태: Decided. 설문 편집, 설문 결과, 후속 검토 화면에 적용한다. 설문 만들기와 응답 화면은 아래 «쓰던 글»만 따른다. 다만 응답 화면의 첫 읽기 실패도 아래 `다시 시도` 규칙을 따른다. 요청과 응답 계약은 [설문 기능 문서](../../../../../docs/product/features/07-survey-system.md)와 서버 코드가 정하고, URL은 [화면 경로](../routes-and-layout.md)가 정한다.
 
 편집 화면은 세 가지를 읽는다: 로그인한 사람(`/me`), `survey.manage` 권한 확인, 설문. 결과와 후속 검토 화면은 `survey.manage` 대신 `survey.read`를 확인한다. 권한 판정은 `useSurveyManageGate`와 `useSurveyReadGate`(`src/features/surveys/routes/SurveyPermissionGate.ts`)가 하고, 무엇이 거절인지는 `src/lib/query/refused-read.ts`가 정한다.
 

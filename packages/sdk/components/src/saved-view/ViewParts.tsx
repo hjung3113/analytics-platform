@@ -101,10 +101,10 @@ export function ViewDetail({ entry, leave, currentUserId, request, diagnosis, pe
     && (view.ownerId === currentUserId ? capabilities.canWithdraw : view.ownerId === request?.requestedBy && capabilities.canApprove);
   const canDecide = !(onOpenReview && view.kind === 'menu-view') && view.approval === 'pending' && capabilities.canApprove && canTransition(view.approval, 'approve') && onDecide !== undefined;
   const canRevoke = view.approval === 'approved' && capabilities.canRevoke && canTransition(view.approval, 'revoke') && onRevoke !== undefined;
-  const { requestExit, markSaved, confirmation } = useFormSurface({ values: null, dirty: canDecide && note.trim() !== '', modal: true, onClose,
- onSubmit: () => undefined });
+  const { requestExit, markSaved, confirmation } = useFormSurface({ values: null, dirty: canDecide && note.trim() !== '', modal: true, onClose, onSubmit: () => undefined });
   useLayoutEffect(() => {
-    leave.current = requestExit;
+    // The detail can outlive the exit (an update that fails under «낡음»), so the discarded text goes here.
+    leave.current = proceed => requestExit(() => { setNote(''); proceed(); });
     return () => { leave.current = null; };
   });
   const groupNames = view.visibility.kind === 'groups' ? Object.fromEntries(view.visibility.groupIds.map(id => [id, groupName(id)])) : {};

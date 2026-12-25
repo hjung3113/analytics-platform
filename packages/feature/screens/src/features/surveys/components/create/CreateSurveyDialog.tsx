@@ -91,7 +91,6 @@ export function CreateSurveyDialog({
   onClose: () => void;
   onCreated: (surveyId: string) => void;
 }) {
-
   const [title, setTitle] = React.useState('');
   const [type, setType] = React.useState<SurveyType | ''>('');
   const [system, setSystem] = React.useState('');

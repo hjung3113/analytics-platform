@@ -36,6 +36,15 @@ it.each(Object.entries(close))('%s asks before a typed reject reason is lost', a
   expect(reloadAsks()).toBe(false);
 });
 
+it('a discarded reason is not there when the dialog opens again', async () => {
+  await openReject('기간 수정 필요');
+  await close.취소();
+  await answer('버리기');
+  await waitFor(() => expect(reason()).toBeNull());
+  await userEvent.click(screen.getByRole('button', { name: '반려…' }));
+  expect(reason()).toHaveValue('');
+});
+
 it('leaving asks while a reject reason is typed', async () => {
   await openReject('기간 수정 필요');
   expect(reloadAsks()).toBe(true);

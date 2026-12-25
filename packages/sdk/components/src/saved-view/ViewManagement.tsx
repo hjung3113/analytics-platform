@@ -86,6 +86,8 @@ function Body({ leave, entries, requests, diagnoses, currentUserId, initialFilte
     if (reasonsId) { event.preventDefault(); const id = reasonsId; setReasonsId(null); els.focusReason(id); }
     else if (selectedId) { event.preventDefault(); leaveDetail(leave, () => closeDetail(selectedId)); }
   };
+  // Under «낡음» an updated view leaves the list, and its detail with it.
+  const migrate = onMigrate && filter === 'attention' ? (id: string) => leaveDetail(leave, () => onMigrate(id)) : onMigrate;
   const done = (kind: 'approve' | 'reject' | 'revoke', name: string) => { setNotice(m(DONE_KEY[kind], { name })); onDone?.(kind, name); };
 
   return <DialogContent className="max-w-4xl" onEscapeKeyDown={onEscapeKeyDown} aria-describedby={undefined}>
@@ -124,9 +126,8 @@ function Body({ leave, entries, requests, diagnoses, currentUserId, initialFilte
         </div>
         {selected && <ViewDetail
           key={selected.view.id} entry={selected} leave={leave} currentUserId={currentUserId} request={requests?.[selected.view.id]} diagnosis={diagnoses?.[selected.view.id]}
-          personName={personName} groupName={groupName} describeView={describeView} formatTime={formatTime} onOpenReview={onOpenReview} onDecide={onDecide} onRevoke={onRevoke} onMigrate={onMigrate}
+          personName={personName} groupName={groupName} describeView={describeView} formatTime={formatTime} onOpenReview={onOpenReview} onDecide={onDecide} onRevoke={onRevoke} onMigrate={migrate}
           onClose={() => leaveDetail(leave, () => closeDetail(selected.view.id))} onDone={done} />}
-
       </div>}
   </DialogContent>;
 }

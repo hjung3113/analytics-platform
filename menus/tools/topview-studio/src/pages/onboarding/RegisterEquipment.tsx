@@ -32,7 +32,6 @@ function RegisterEquipmentDialog({ rows, onClose }: { rows: readonly FleetRowDto
   const idInput = useRef<HTMLInputElement>(null);
   const [equipmentId, setEquipmentId] = useState('');
   const [label, setLabel] = useState('');
-
   const [pair, setPair] = useState('');
   const [failure, setFailure] = useState<string | null>(null);
   // The id rule shows once the field is left or a submit is tried, not on every keystroke (UX-11).
