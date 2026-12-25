@@ -24,18 +24,18 @@ export function SystemsVocTable({ rows, status, openId, onOpen, notice, bulk }: 
   const [selectedIds, setSelectedIds] = useState<readonly string[]>([]);
   const running = useRef(false);
   const deselect = (ids: readonly string[]) => setSelectedIds(current => current.filter(id => !ids.includes(id)));
-  // Base widths leave the setting in view beside the open drawer; a wide card stretches them.
+  // Base widths fit the card beside the open drawer, with an archived name and its badge whole; a wide card stretches them.
   const columns = useMemo((): PlatformColumn<Row>[] => [
     { id: 'business', header: m('systemsBusinessSystem'), size: 108, cellKind: 'longText', value: row => row.business ?? '', isCellEmpty: row => row.business === null, cell: () => '—' },
     {
-      id: 'name', header: m('systemsTrackedSystem'), size: 124, hideable: false, exportValue: row => row.name,
+      id: 'name', header: m('systemsTrackedSystem'), size: 176, hideable: false, exportValue: row => row.name,
       cell: row => <span className="flex min-w-0 items-center gap-2">
         <span className="truncate" title={row.name}>{row.name}</span>
         {row.archived && <StatusBadge tone="neutral" className="shrink-0">{m('systemsArchived')}</StatusBadge>}
       </span>,
     },
     { id: 'link', header: m('systemsLink'), size: 110, cellKind: 'badge', value: row => row.linkText, cell: row => row.link },
-    { id: 'voc', header: m('systemsVocCreate'), size: 252, value: row => row.vocRank, exportValue: row => row.vocText, cell: row => row.voc },
+    { id: 'voc', header: m('systemsVocCreate'), size: 200, value: row => row.vocRank, exportValue: row => row.vocText, cell: row => row.voc },
   ], [m]);
   return <PlatformDataTable<Row> title={m('systemsBusinessSystemsAndTheirTrackedSystems')} hideTitle ariaLabel={m('systemsBusinessSystemsAndTheirTrackedSystems')}
     compact compactDescription={status}

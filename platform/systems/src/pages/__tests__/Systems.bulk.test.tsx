@@ -81,6 +81,8 @@ describe('rows', () => {
     expect(described(within(row(D)).getByRole('button', { name: '이전 자료 보관소 선택 잠김' }))).toMatch(/보관된 시스템/);
     expect(row(P).querySelector('[data-column="voc"]')!.innerHTML).toBe(row(B).querySelector('[data-column="voc"]')!.innerHTML);
     expect(within(row(C)).getByText('Admin만 등록 가능')).toBeTruthy();
+    // A narrow card may shorten these words.
+    expect(within(row(C)).getByTitle('Admin만 등록 가능')).toBeTruthy();
   });
 
   it('selects nothing and says «확인 필요» while the settings are unknown, and reads again inside the card', async () => {

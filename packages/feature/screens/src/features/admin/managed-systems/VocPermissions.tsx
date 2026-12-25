@@ -65,11 +65,11 @@ export function SystemVocPermissions<R extends SystemPermissionRow>(props: Props
 function VocCell({ setting, hasDraft }: { setting: VocSetting | null; hasDraft: boolean }) {
   if (setting === null) return <StatusBadge tone="neutral">확인 필요</StatusBadge>;
   const adminOnly = setting.mode === 'restricted' && setting.people.length === 0;
-  return <span className="inline-flex items-center gap-2 whitespace-nowrap">
-    <StatusBadge tone={adminOnly ? 'warning' : setting.mode === 'restricted' ? 'info' : 'neutral'}>{vocSettingLabel(setting)}</StatusBadge>
-    {adminOnly && <span className="text-xs text-text-warning-label">Admin만 등록 가능</span>}
-    {/* The drawer says what the draft holds; here it would push the setting out of a narrow card. */}
-    {hasDraft && <StatusBadge tone="warning" dot>미저장</StatusBadge>}
+  return <span className="flex min-w-0 items-center gap-2 whitespace-nowrap">
+    <StatusBadge className="shrink-0" tone={adminOnly ? 'warning' : setting.mode === 'restricted' ? 'info' : 'neutral'}>{vocSettingLabel(setting)}</StatusBadge>
+    {adminOnly && <span className="truncate text-xs text-text-warning-label" title="Admin만 등록 가능">Admin만 등록 가능</span>}
+    {/* The drawer says what the draft holds; here only the words above give way in a narrow card. */}
+    {hasDraft && <StatusBadge className="shrink-0" tone="warning" dot>미저장</StatusBadge>}
   </span>;
 }
 
