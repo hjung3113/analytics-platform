@@ -529,7 +529,8 @@ const assertStoppedBlock = (err, { backup, settled = true }) => {
   const sorted = at.toSorted((a, b) => a - b);
   assert.deepEqual(at, sorted, err);
   assert.equal(err.includes('scripts/backup/restore.sh '), backup, err);
-  assert.equal(err.includes('This run migrated nothing.'), settled && !backup, err);
+  assert.equal(err.split('Go back: ').length, 2, err);
+  assert.equal(err.split('This run migrated nothing.').length, settled && !backup ? 2 : 1, err);
   assert.equal(err.includes('image rollback: docker tag'), backup && ts !== undefined, err);
 };
 // The explicit migrate job. Only upgrade.sh asks it to raise the job queue schema version (docker-migrate-entrypoint.sh).

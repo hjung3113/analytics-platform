@@ -289,8 +289,8 @@ there was no backend container) is not about the database: see «Images» under 
 you *go on* with `upgrade.sh local` after such a restore, `:local` must name the new images again.
 
 After a failure in step 3 you may also start the installation as it was, if the script ended without `The maintenance lock is KEPT`
-(otherwise first do what it says there) and the installation is not in case 2 [below](#starting-a-restored-installation), which
-applies without a pin file too. With or without a pin file, run the `start backend` command of step 3 (add `edge` if it was stopped
+(otherwise first do what it says there) and the installation is in neither case 1 (never switched to since its restore) nor case 2
+(applies without a pin file too) [below](#starting-a-restored-installation). With or without a pin file, run the `start backend` command of step 3 (add `edge` if it was stopped
 too). It starts the existing containers with the image and settings they already have; `up -d` would recreate them with what
 `:local`, the pin file and the env file say now. Without a backend container there is nothing to start.
 
