@@ -17,10 +17,7 @@
 #      A one-off container of the backend service on the target image judges the menu bundle and snapshot (lib.sh bk_menu_check;
 #      it ends at once when MENU_DECLARATIONS_FILE is unset). What the new server would refuse, a check that cannot run, or a
 #      compose file that starts another backend image than :local (without a restore pin file) stops here
-#   1. data services started when they are down (an existing container as it is). Refuses when postgres or minio would get another data
-#      volume than they use now: an upgrade never moves data. Node in the image of the installed backend container compares this (without
-#      such a container: in the target backend image), each time with the same image id; when it cannot run, this refuses too.
-#      Supported identity (platform, v0.24.0 or later), current journal vs the target migrate image's
+#   1. data services started when they are down (an existing container as it is), supported identity (platform, v0.24.0 or later), current journal vs the target migrate image's
 #      journal (read-only compare of applied migration hashes with the hashes of the image's migrations; refuses on divergence);
 #      the job queue schema version of the database must be the one the installed backend image needs (refuses, naming the way out);
 #      several containers of the backend or the edge are refused too
@@ -29,21 +26,18 @@
 #   3. stop the backend (writers and jobs), backup.sh --keep-stopped (under this script's maintenance lock), verify-backup.sh; either failing
 #      (or an interruption) = stop here. When the backend was running at the start and the lock is not kept, it prints the safe restart
 #      (`docker start` of the container; with `local`, `up -d` would run the new migrate image)
-#      Then the data settings are compared again (changed since step 1 = stop here, nothing started with them) and `up -d` of the data
-#      services runs, so that changed images or settings of postgres and minio take effect. A failure = stop here, printing how to start
-#      them and only after that the rerun or the start of the backend (that one when it was running at the start), as long as both containers
-#      and the configuration still name the checked data. Otherwise, or when postgres or minio then has other data than the checked
-#      one or that cannot be read = stop here, printing only the restore
+#      Then `up -d` of the data services, so that changed images or settings of postgres and minio take effect. A failure = stop here,
+#      printing how to start them and only after that the rerun or the start of the backend (that one when it was running at the start).
+#      When postgres then runs another database than the one backed up, or that cannot be read = stop here, printing only the restore.
+#      The volumes are not compared: do not change RELEASE_POSTGRES_VOLUME or RELEASE_MINIO_VOLUME for an upgrade
 #   4. only now the checked image ids take the :local tags, then the migrate job runs (drizzle-kit migrate, then the job queue schema version, raised only because this script asks for it); a non-zero exit leaves
 #      the backend stopped and prints the restore command for the matching backup and the image rollback command
-#   5. the data settings are compared once more (changed = the stack is not started), docker compose up -d --no-build, the data of both
-#      containers is compared (other data or not readable = stop here, printing `docker stop` of backend and edge and only the restore), then /health/ready must return 200; if it does not, the stack stays up on the new images over the
+#   5. docker compose up -d --no-build, then /health/ready must return 200; if it does not, the stack stays up on the new images over the
 #      migrated database and the script prints the `stop backend edge` command to run before any restore. If `up -d` itself fails
 #      or is interrupted, it prints which of backend and edge run, that stop command when one does, and how to go on with the new release
-#      (only the restore when the data of both services is not confirmed then)
 # When the backend was not running at the start, a failure from step 3 on prints one block (go on, go back) and no
 # start command for the backend. After a failed start of postgres or minio the block has no «go on»: the rerun is named once, after
-# their start command. For data that is not confirmed only the restore is printed, whatever ran at the start.
+# their start command. When the database is not confirmed only the restore is printed, whatever ran at the start.
 # A restored installation has docker-compose.restore-<project>.yml (restore.sh) pinning the three images by immutable id.
 # Then steps 4-5 run with a pin file naming the TARGET image ids (never the old pins); on success it replaces the restore
 # pin file atomically and the previous one is kept as docker-compose.restore-<project>.yml.pre-<UTC timestamp>; on failure
@@ -126,11 +120,7 @@ STACK_UP=0      # 1: and it finished without an error or a signal
 RESTORE_CMD=''
 QUEUE_BEFORE=''
 DB_ID=''            # the database cluster that was checked and backed up
-DATA_MOUNTS=''      # where postgres and minio kept their data at the check: one line of JSON, written and read by Node only
-DATA_NODE=''        # the image whose Node compares the data settings, by id for the whole run: the last `up` replaces the container
-DATA_WHY=''         # why the last same_data said no
-DATA_FIX=''         # and what to do before the next run
-DATA_STATE=''       # `changed`: the configuration is not shown to keep the data, nothing was started with it; `starting`: an `up` with it was called; `unconfirmed`: postgres or minio may be on other data
+DATA_STATE=''       # `starting`: the `up` with the current settings of postgres and minio was called; `unconfirmed`: it finished, and postgres may run another database
 BACKEND_ID=''
 BACKEND_WAS_RUNNING=0 # 1: the installed images and this database worked together when this run started
 EDGE_ID=''      # the image of the edge container (empty: there is none; `unreadable`: it could not be read)
@@ -192,18 +182,6 @@ dc_hint() { # the operator's compose command for this project (with the files bk
   [ "$HAS_PINS" -eq 0 ] || pins="$PINS_FILE"
   bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}" "$pins"
 }
-stop_stack_cmd() { # what stops backend and edge before a restore. Data not confirmed: by container name, because compose reads its files again, and they may be the cause
-  local svc rc names=''
-  [ "$DATA_STATE" = unconfirmed ] || { printf '%s stop backend edge' "$(dc_hint)"; return 0; }
-  for svc in backend edge; do
-    rc=0
-    bk_service_container "$svc" 2>/dev/null || rc=$?
-    [ "$rc" -ne 3 ] || { names=''; break; }
-    [ -z "$SVC_NAMES" ] || names="${names:+$names }${SVC_NAMES//, / }"
-  done
-  if [ -n "$names" ]; then printf 'docker stop %s' "$names"
-  else printf "docker stop <the names of the backend and edge containers, no others>. To find them: docker ps -a --filter label=com.docker.compose.project=%s --filter label=com.docker.compose.oneoff=False --format '{{.Label \"com.docker.compose.service\"}} {{.Names}}'" "$PROJECT"; fi
-}
 image_rollback_cmd() { # the docker tag commands that move :local back to the :pre-<ts> rollback set
   local s=''
   [ -z "$PRE_BACKEND" ] || s="docker tag $PRE_BACKEND $BACKEND_REPO:local"
@@ -243,7 +221,7 @@ print_backend_was_stopped() { # the only way-back text of a failed run that foun
   [ "$HAS_PINS" -eq 0 ] || print_pins_state
 }
 print_start_unfinished() { # print_start_unfinished <rc> <restore advice>: the last `up -d` failed or was interrupted (a signal is noted only after it ended, so it may have finished); docker says what runs now
-  local names svc up='' down='' state on=', on the new images over the migrated database,' stop='Stop it' go='run upgrade.sh again with the same arguments.'
+  local names svc up='' down='' state stop='Stop it' go='run upgrade.sh again with the same arguments.'
   # Plain `docker ps`: a restarting container counts too, it can come up and take writes. Never a one-off `run`.
   if names="$(docker ps --filter "label=com.docker.compose.project=$PROJECT" --filter 'label=com.docker.compose.oneoff=False' \
     --format '{{.Label "com.docker.compose.service"}}' 2>/dev/null)"; then
@@ -256,11 +234,8 @@ print_start_unfinished() { # print_start_unfinished <rc> <restore advice>: the l
     state='Docker could not be asked whether backend and edge are running.'
     stop='If one is, stop it'
   fi
-  # The database that was migrated is the checked one. Which one the stack has now is not known when the data is not confirmed.
-  [ "$DATA_STATE" != unconfirmed ] || on=' on the new images'
-  bk_log "UPGRADE STOPPED (exit $1). The last \`up -d\`$on failed or was interrupted. $state"
+  bk_log "UPGRADE STOPPED (exit $1). The last \`up -d\`, on the new images over the migrated database, failed or was interrupted. $state"
   [ -z "$stop" ] || bk_log "   $stop $2"
-  if [ "$DATA_STATE" = unconfirmed ]; then bk_log '   The way on is the restore above.'; return 0; fi
   # The pin file still names the previous images, and a run that found the backend stopped prints no start command (#4731).
   if [ "$HAS_PINS" -eq 0 ] && [ "$BACKEND_WAS_RUNNING" -eq 1 ]; then go="start it: $(dc_hint) up -d --no-build"; fi
   bk_log "   To go on with the new release, correct the cause, then $go"
@@ -268,25 +243,15 @@ print_start_unfinished() { # print_start_unfinished <rc> <restore advice>: the l
 print_stopped() { # the last lines of a failed run whose maintenance work has settled: what state the stack is in now
   local rc="$1" stop
   if [ "$STACK_STARTED" -eq 1 ]; then
-    stop="before starting a restore: $(stop_stack_cmd)"
+    stop="before starting a restore: $(dc_hint) stop backend edge"
     [ "$STACK_UP" -eq 1 ] || { print_start_unfinished "$rc" "$stop"; return 0; }
-    if [ "$DATA_STATE" = unconfirmed ]; then
-      bk_log "UPGRADE STOPPED (exit $rc). The stack was started (up -d) on the new images, and the new backend may already write to other data than the one that was checked. Stop it now, $stop"
-      bk_log '   The way on is the restore above.'
-      return 0
-    fi
     bk_log "UPGRADE STOPPED (exit $rc). The stack was started (up -d) on the new images over the migrated database and stays up (restart: unless-stopped). Stop it $stop"
     return 0
   fi
   bk_log "UPGRADE STOPPED (exit $rc). The backend was not started again by this script."
   if [ "$DATA_STATE" = unconfirmed ]; then bk_log 'Nothing was migrated. The way on is the restore above.'; return 0; fi
-  if [ "$DATA_STATE" = changed ]; then
-    bk_log "No \`up\` for $PROJECT before the compose configuration names the data in use again ($DATA_MOUNTS): it could move the data."
-    [ "$MIGRATE_STARTED" -eq 1 ] || [ "$BACKEND_WAS_RUNNING" -eq 0 ] || bk_log "Nothing was migrated. To serve again without upgrading, restart the existing container: $(bk_start_backend_cmd)"
-    return 0
-  fi
-  if [ "$DATA_STATE" = starting ]; then # on_exit read both just now
-    bk_log "Nothing was migrated. Postgres or minio may be down or on settings that do not fit; their containers and the configuration still name the data that was checked. Correct the cause without changing that (RELEASE_POSTGRES_VOLUME and RELEASE_MINIO_VOLUME, also in the shell), then start them: $(bk_data_up_cmd)"
+  if [ "$DATA_STATE" = starting ]; then
+    bk_log "Nothing was migrated. Postgres or minio may be down or on settings that do not fit. Correct the cause, and make sure that RELEASE_POSTGRES_VOLUME and RELEASE_MINIO_VOLUME (an exported value wins over $ENV_FILE) name the volumes that were in use before this run: this script does not compare them. Then start them: $(bk_data_up_cmd)"
     if [ "$BACKEND_WAS_RUNNING" -eq 1 ]; then bk_log "   Only then run upgrade.sh again with the same arguments, or serve again without upgrading: $(bk_start_backend_cmd)"
     else bk_log '   Only then run upgrade.sh again with the same arguments. The other way is to go back as described above.'; fi
     return 0
@@ -309,7 +274,7 @@ print_previous_start() { # print_previous_start [unsettled]; last, because the j
   local now='' when='' pins_kept="restore pin file $PINS_FILE is unchanged (it still names the previous images)" read_version="$(dc_hint) exec -T postgres psql -U postgres -d platform -c 'select version from pgboss.version'"
   # A failed run that found the backend stopped: print_rollback said it. A successful one ends in the image rollback like any other.
   [ "$BACKEND_WAS_RUNNING" -eq 1 ] || [ "$ROLLBACK_PRINTED" -eq 0 ] || return 0
-  [ -z "$DATA_STATE" ] || return 0 # the data comes first: print_stopped says it
+  [ -z "$DATA_STATE" ] || return 0 # the data services come first: print_stopped says it
   if [ "${1:-}" = unsettled ]; then
     # The migrate job may still commit: no version or journal read now would be final, so no start command either.
     [ "$PINS_MATCH" -eq 0 ] || bk_log "   $pins_kept."
@@ -339,8 +304,8 @@ print_previous_start() { # print_previous_start [unsettled]; last, because the j
     bk_log "   $pins_kept${when:+. }${when:-; }start the previous release with it: $(dc_hint) up -d"
   fi
 }
-print_data_unconfirmed() { # the only way on once postgres or minio may be on other data than the one backed up: no start command and no rerun, for any state of the backend and the pin file
-  bk_log "Do NOT start $PROJECT or run upgrade.sh on it again: this run could not confirm that its postgres and minio stay on the data that was backed up. Restore the verified backup of this run into a new project:"
+print_data_unconfirmed() { # the only way on once postgres may run another database than the one backed up: no start command and no rerun, for any state of the backend and the pin file
+  bk_log "Do NOT start $PROJECT or run upgrade.sh on it again: this run could not confirm that its postgres still runs the database that was backed up. Restore the verified backup of this run into a new project:"
   print_snapshot_rollback
   bk_log "   $RESTORE_CMD"
   [ -z "$PRE_BACKEND" ] || bk_log "   restore.sh needs the images of that backup as :local: $(image_rollback_cmd)"
@@ -380,13 +345,6 @@ on_exit() {
   trap - EXIT
   # Decided before the cleanup below removes .new-<ts>: already gone here means the mv happened (a signal can skip its assignment).
   [ -z "$PINS_PRE" ] || [ -e "$PINS_NEW" ] || PINS_SWAPPED=1
-  # An `up` that failed or was interrupted can have recreated a container. What is printed below holds only for data read now.
-  if [ "$DATA_STATE" = starting ]; then
-    if ! same_data mounted || ! same_data configured; then
-      DATA_STATE=unconfirmed
-      bk_log "$DATA_WHY"
-    elif [ "$STACK_STARTED" -eq 1 ]; then DATA_STATE=''; fi
-  fi
   if [ "$rc" -ne 0 ] && { [ "$BACKUP_DONE" -eq 1 ] || { [ "$QUIESCED" -eq 1 ] && [ "$BACKEND_WAS_RUNNING" -eq 0 ]; }; }; then failed_late=1; print_rollback; fi
   [ -z "$PINS_NEW" ] || rm -f -- "$PINS_NEW"
   if settle_children; then
@@ -421,16 +379,14 @@ check_installed_edge() { # sets EDGE_ID; refuses only when there are several
     *) EDGE_ID=unreadable ;;
   esac
 }
-read_installed_backend() { # sets what bk_read_running_backend sets
+check_installed_backend() { # sets what bk_read_running_backend sets; refuses unless QUEUE_BEFORE is what the installed backend image needs
+  local needs override=''
   bk_read_running_backend
   case "$BACKEND_FOUND" in
+    1) return 0 ;;
     2) refuse_several "$BACKEND_WHY" ;;
     4) bk_die "$BACKEND_WHY; nothing was stopped" ;;
   esac
-}
-check_installed_backend() { # refuses unless QUEUE_BEFORE is what the installed backend image needs
-  local needs override=''
-  [ -n "$BACKEND_ID" ] || return 0
   needs="$(bk_image_queue_version "$BACKEND_ID")" || bk_die "could not read the job queue schema version that the installed backend image $BACKEND_ID needs; nothing was stopped"
   [ "$QUEUE_BEFORE" != "$needs" ] || return 0
   bk_log "The job queue schema version of the database is $QUEUE_BEFORE, but the installed backend image $BACKEND_ID needs $needs."
@@ -446,124 +402,16 @@ check_installed_backend() { # refuses unless QUEUE_BEFORE is what the installed 
   bk_die 'the database does not match the installed backend. Nothing was stopped or migrated.'
 }
 db_cluster_id() { bk_psql -d postgres -c 'select system_identifier from pg_control_system()'; }
-# The one comparison of the data settings: an upgrade never moves data, so both services keep what DATA_MOUNTS says from the first
-# check to the end of the run. The configuration is read again by every `up`, and files and variables can change in between.
-# Node compares whole JSON values, and only the mount at the data path: its type and its real name (volume) or directory (bind). Which
-# names exist is the business of the volume driver. The shell never takes a name or a path apart; texts show them in their JSON form.
-# Answer: records of four fields, each ended by NUL, the last one `end`. `moved` has both directories when they can be the same one.
-DATA_JS='
-import { resolve } from "node:path/posix";
-import { text } from "node:stream/consumers";
-const DATA = { postgres: "/var/lib/postgresql/data", minio: "/data" };
-const mode = process.argv[1];
-const [first, ...rest] = (await text(process.stdin)).split("\n");
-const checked = mode === "baseline" ? {} : JSON.parse(first);
-const out = [];
-const tell = (kind, what = "", a = "", b = "") => out.push(kind, what, a, b);
-const same = (value) => value;
-const undouble = (value) => value.split("$$").join("$"); // compose doubles each dollar sign, in JSON too
-const only = (mounts, key, plain, at) => {
-  const found = mounts.filter((mount) => resolve("/", plain(mount[key])) === at);
-  return found.length === 1 ? found[0] : {};
-};
-const place = (type, name, source) => {
-  const value = type === "volume" ? name() : type === "bind" ? source.replace(/(?!^)\/+$/, "") : "";
-  if (!value) throw new Error("no volume or directory");
-  return [type, value];
-};
-const mounted = (line, at) => {
-  const mount = only(JSON.parse(line), "Destination", same, at);
-  return place(mount.Type, () => mount.Name, mount.Source);
-};
-const configured = (config, service, at) => {
-  const mount = only(config.services[service].volumes, "target", undouble, at);
-  // Without a source `up` keeps the volume that the container has there.
-  const name = () => mount.source ? undouble(config.volumes[mount.source].name) : checked[service][0] === "volume" ? checked[service][1] : "(anonymous)";
-  return place(mount.type, name, undouble(mount.source ?? ""));
-};
-const show = ([type, value]) => `${type} ${JSON.stringify(value)}`;
-const data = {};
-for (const [service, at] of Object.entries(DATA)) {
-  const was = checked[service];
-  let is;
-  try {
-    is = mode === "configured" ? configured(JSON.parse(rest.join("\n")), service, at) : mounted(rest[service === "postgres" ? 0 : 1], at);
-  } catch {
-    tell("unread", service, at); // never the error: it can quote the configuration
-    break;
-  }
-  data[service] = is;
-  if (!was || (was[0] === is[0] && was[1] === is[1])) continue;
-  const what = mode === "configured" ? `now ${show(was)}, configured ${show(is)}` : `checked ${show(was)}, now ${show(is)}`;
-  tell("moved", `${service} (${what})`, ...(was[0] === "bind" && is[0] === "bind" ? [was[1], is[1]] : []));
-}
-if (mode === "baseline") tell("data", JSON.stringify(data));
-tell("end");
-process.stdout.write(out.join("\0") + "\0");
-'
-data_answer() { # data_answer <baseline|mounted|configured>: the answer of Node. The configuration holds secrets: it only goes through this pipe, and the error texts of compose and Node are dropped
-  local svc mounts
-  { printf '%s\n' "$DATA_MOUNTS"
-    if [ "$1" = configured ]; then bk_dc config --format json 2>/dev/null || printf '\n!' # no JSON any more, whatever compose wrote before it failed
-    else
-      for svc in postgres minio; do
-        mounts=''
-        if bk_service_container "$svc"; then mounts="$(docker inspect --format '{{json .Mounts}}' "$SVC_ID" 2>/dev/null)" || mounts=''; fi
-        printf '%s\n' "$mounts"
-      done
-    fi
-  } | docker run --rm -i --pull never --network none --memory 128m --entrypoint node "$DATA_NODE" --input-type=module -e "$DATA_JS" "$1" 2>/dev/null
-}
-same_data() { # same_data <baseline|mounted|configured>: is that, read now, what DATA_MOUNTS says for both services (baseline: sets it)? If not, or not readable, DATA_WHY says why and DATA_FIX what to do
-  local kind what a b last='' unread='' at='' moved=''
-  DATA_WHY=''
-  DATA_FIX="$KEEP_DATA"
-  while IFS= read -r -d '' kind && IFS= read -r -d '' what && IFS= read -r -d '' a && IFS= read -r -d '' b; do
-    last="$kind"
-    case "$kind" in
-      data) DATA_MOUNTS="$what" ;;
-      unread) unread="$what"; at="$a" ;;
-      # Two paths can name one directory (a symbolic link).
-      moved) { [ -n "$a" ] && [ "$a" -ef "$b" ]; } || moved="${moved:+$moved and }$what" ;;
-      end) ;;
-      *) break ;;
-    esac
-  done < <(data_answer "$1")
-  if [ "$last" != end ] || [ -n "$kind" ]; then
-    DATA_WHY="could not compare where postgres and minio keep their data: Node in the backend image $DATA_NODE gave no usable answer (see why: docker run --rm --pull never --network none --memory 128m --entrypoint node $DATA_NODE --version)"
-    DATA_FIX='Make that command work (docker load brings a missing image back), then run this again.'
-  elif [ -n "$unread" ] && [ "$1" = configured ]; then
-    DATA_WHY="could not read where the compose configuration puts the data of $unread (its mount at $at; see why: $(bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}") config --quiet; no message there: it has no volume or directory at that path)"
-  elif [ -n "$unread" ]; then DATA_WHY="could not read where $unread keeps its data now (the volume or directory at $at of its container)"
-  elif [ -z "$moved" ]; then return 0
-  elif [ "$1" = mounted ]; then DATA_WHY="other data than this run checked is in use by $moved"
-  else DATA_WHY="the compose configuration would put $moved on other data"; fi
-  return 1
-}
-KEEP_DATA="Name the volumes in use again (RELEASE_POSTGRES_VOLUME, RELEASE_MINIO_VOLUME; an exported value wins over $ENV_FILE), then run this again."
-check_data_volumes() { # sets DATA_MOUNTS; refuses when the later `up -d` calls would put postgres or minio on other data
-  DATA_NODE="${BACKEND_ID:-${IMAGE_IDS[0]}}"
-  { same_data baseline && same_data configured; } \
-    || bk_die "$DATA_WHY. Nothing was stopped or migrated. $DATA_FIX An upgrade never moves data: to move it, take a backup and restore it with restore.sh into a new project."
-}
-check_data_before_up() { # check_data_before_up <what this run has done>: right before an `up` that reads the configuration again
-  DATA_STATE=changed
-  same_data configured || bk_die "$DATA_WHY. The backend is stopped$1 $DATA_FIX"
-}
-check_data_after_up() { # check_data_after_up <what this run has done>. Until it passed, nothing may lead to a start on this data
-  DATA_STATE=unconfirmed
-  same_data mounted || bk_die "$DATA_WHY; $1"
-}
 apply_data_settings() { # recreates postgres and minio when their image or settings changed (step 1 only started them)
-  local id stays='nothing was migrated and the backend stays stopped'
-  check_data_before_up ' and the backup is done; postgres and minio were not started again and nothing was migrated.'
+  local id
   DATA_STATE=starting
   bk_log 'applying the current settings of postgres and minio'
   bk_dc up -d --no-deps --wait postgres minio >/dev/null \
-    || bk_die "postgres and minio did not start with their current settings; $stays"
-  check_data_after_up "$stays"
-  id="$(db_cluster_id)" || bk_die "could not read which database postgres runs now; $stays"
-  [ "$id" = "$DB_ID" ] || bk_die "with its current settings postgres runs another database than the one this run checked and backed up; $stays"
+    || bk_die 'postgres and minio did not start with their current settings; nothing was migrated and the backend stays stopped'
+  # A changed volume name would put postgres on data that this run neither checked nor backed up: until this is ruled out, nothing may lead to a start on it.
+  DATA_STATE=unconfirmed
+  id="$(db_cluster_id)" || bk_die 'could not read which database postgres runs now; nothing was migrated and the backend stays stopped'
+  [ "$id" = "$DB_ID" ] || bk_die 'with its current settings postgres runs another database than the one this run checked and backed up (RELEASE_POSTGRES_VOLUME names its volume); nothing was migrated and the backend stays stopped'
   DATA_STATE=''
 }
 compare_pins() { # sets PINS_MATCH, PINS_OTHER and PINS_NO_ID; never refuses, it only chooses what is printed
@@ -616,8 +464,6 @@ fi
 # 1. Compare journals without changing anything.
 bk_log "project $PROJECT: starting postgres and minio if needed"
 bk_data_services_up
-read_installed_backend
-check_data_volumes
 bk_db_hashes >"$tmp/db" || bk_die 'could not read the migration journal of database platform (a pre-0076 feedbackops install must finish the identity cutover first)'
 QUEUE_BEFORE="$(bk_queue_version)" || bk_die 'could not read the job queue schema version (pgboss.version) of database platform; nothing was stopped'
 DB_ID="$(db_cluster_id)" || bk_die 'could not read the identifier of the database; nothing was stopped'
@@ -702,13 +548,10 @@ MIGRATE_MAY_RUN=0
 
 # 5. Start and check readiness.
 bk_log 'starting the stack'
-check_data_before_up ', the backup is done and the migrate job has finished; the stack was not started.'
-DATA_STATE=starting STACK_STARTED=1 # one command: no signal in between
+STACK_STARTED=1
 # --no-build: with `pull_policy: build` on the service, Compose would replace the checked image by a new build here.
 bk_dc up -d --no-build >/dev/null # in the foreground, never in a subshell: a signal to the group must wait here before on_exit removes the pins and the lock
 STACK_UP=1
-check_data_after_up 'the stack was started on it'
-DATA_STATE=''
 ready=0
 i=0
 while [ "$i" -lt 60 ]; do
