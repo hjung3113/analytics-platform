@@ -1,0 +1,316 @@
+// @vitest-environment jsdom
+// A saved view saved over from a live tab whose panels are real ones (#4523): what the next save of that tab goes over, and what the store then holds.
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { contextCapabilities, defineEndpoint, groupId, menuPermission, NO_FEATURES, spaceId, type MenuViewPanels, type PanelInstance } from '@ap/contracts';
+import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
+import { useHostPlatform, useMainTab } from '@ap/kernel/host';
+import { createFakeSavedViewStore, memoryStorage, testAdapter, testMenu, testSavedView, testSession, testSpace, useLeaveRequest, useSavedViews, type SavedViews } from '@ap/kernel/testing';
+import { panelSlots } from '../model';
+import { useWorkspacePanels, type WorkspacePanels } from '../useWorkspacePanels';
+
+type Store = ReturnType<typeof createFakeSavedViewStore>;
+/** A drill keeps what a view or the person holds, and a query change what is pinned. */
+const RULES = panelSlots({
+  source: { panel: 'bars', reserved: 'held-source' },
+  keep: { query: 'pinned', depth: 'held' }, pins: 'pins', layoutPerView: true,
+  panels: { bars: {}, detail: {} },
+});
+const permission = menuPermission('analytics:view');
+const endpoint = defineEndpoint<Record<string, never>, string>({
+  id: 'demo.main', menuId: 'demo', permission, requiresScope: true, paramKeys: {}, kinds: [], mergeTimeDomain: false, context: { time: 'apply' },
+});
+const pageKeys = ['q', 'pins'];
+const group = groupId('demo');
+const registry = createRegistry({
+  permissions: [permission], spaces: [testSpace({ homeMenuId: 'demo' })],
+  groups: [{ id: group, label: { ko: '데모', en: 'Demo' }, icon: (() => null) as never, space: spaceId('mars') }],
+  menus: [testMenu({
+    id: 'demo', path: '/demo', group, permission, requiresScope: true, context: contextCapabilities(endpoint.context), query: { mode: 'apply', autoApplyDefault: true },
+    features: { ...NO_FEATURES, savedView: true }, pageKeys, repeatedPageKeys: ['pins'], savedViewSupport: { menuId: 'demo', menuSchemaVersion: 1, contextKeys: ['time'], pageKeys },
+  }), testMenu({ id: 'other', path: '/other', group, permission, primary: false })],
+});
+const RANGE = { from: '2026-11-01T00:00:00', to: '2026-11-02T00:00:00' };
+const HOME = '/mars/demo?v=1&scopeId=MEM&from=2026-11-01T00%3A00%3A00&to=2026-11-02T00%3A00%3A00&q=1', OTHER = '/mars/other?v=1';
+
+const chart = (id: string, field = 'quantity'): PanelInstance =>
+  ({ id, source: { kind: 'chart', config: { version: 1, kind: 'bar', x: { field: 'storeId', type: 'category' }, measures: [{ field }] } }, inputs: [], outputs: [] });
+const HELD: MenuViewPanels = { version: 1, instances: [chart('held')] };
+const viewOf = (panels: MenuViewPanels | null, id = 'view') => testSavedView({
+  id, name: id, kind: 'menu-view', menuId: 'demo', menuSchemaVersion: 1, context: RANGE, page: [['q', '1']], chartOptions: {}, layout: null, panels,
+});
+
+let root: Root;
+let views: SavedViews;
+let platform: ReturnType<typeof useHostPlatform>;
+let tabs: ReturnType<typeof useMainTab>;
+let leave: ReturnType<typeof useLeaveRequest>;
+let panels: WorkspacePanels<undefined> | null;
+let renew: () => Promise<void>;
+let drill: (depth: number) => Promise<void>;
+/** The page that draws the panels is still on its way. */
+let pageAway = false;
+
+function Panels({ depth }: { depth: number }) { panels = useWorkspacePanels(RULES, { depth }); return null; }
+/** The selector stands above the outlet; a tab or a menu of its own is another screen in it. */
+function Frame({ depth, drawsPanels }: { depth: number; drawsPanels: boolean }) {
+  platform = useHostPlatform();
+  views = useSavedViews();
+  tabs = useMainTab();
+  leave = useLeaveRequest();
+  return platform.route?.menu.id === 'demo' && drawsPanels && !pageAway ? <Panels key={tabs.screenKey} depth={depth} /> : null;
+}
+
+const settle = () => act(async () => { for (let i = 0; i < 6; i++) await new Promise(done => setTimeout(done, 0)); });
+const step = async (go: () => unknown) => { await act(async () => { await go(); }); await settle(); };
+async function mount(rows: Parameters<typeof createFakeSavedViewStore>[0], drawsPanels = true) {
+  window.history.replaceState(null, '', HOME);
+  const session = testSession(['analytics:view']), listeners = new Set<() => void>(), store = createFakeSavedViewStore(rows);
+  const adapter = testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
+  renew = () => step(() => { listeners.forEach(listener => listener()); });
+  drill = depth => step(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} savedViews={store} mainTabs><Frame depth={depth} drawsPanels={drawsPanels} /></PlatformProvider></I18nProvider>));
+  await drill(2);
+  await step(() => { tabs.setSeveral(true); });
+  await open('view');
+  return store;
+}
+const open = (id: string) => step(async () => { expect(await views.select(id)).toMatchObject({ ok: true }); });
+const make = (instance: PanelInstance) => step(() => { panels!.addChart(instance); });
+const edit = (q: string) => step(() => { platform.setPage({ q }); });
+const overwrite = async () => { let result!: Awaited<ReturnType<SavedViews['saveToSelected']>>; await step(async () => { result = await views.saveToSelected(); }); return result.ok ? 'saved' : result.reason; };
+const storedIds = (store: Store, id = 'view') => { const row = store.rows.get(id); return row?.kind === 'menu-view' ? row.panels?.instances.map(instance => instance.id) ?? [] : null; };
+const storedQ = (store: Store) => { const row = store.rows.get('view'); return row?.kind === 'menu-view' ? new URLSearchParams(row.page as [string, string][]).get('q') : null; };
+const shownIds = () => panels!.open.map(({ slot }) => slot.replace('saved-instance-', ''));
+
+/** Starts an overwrite. It lands when the answer is given; with `atOnce` the store has it already and only the answer waits. */
+async function slowSave(store: Store, atOnce = false) {
+  const { update } = store;
+  let release = () => {};
+  const waits = new Promise<void>(done => { release = done; });
+  store.update = async (...args) => {
+    store.update = update;
+    if (!atOnce) { await waits; return update.apply(store, args); }
+    const result = await update.apply(store, args);
+    await waits;
+    return result;
+  };
+  await step(() => { void views.saveToSelected(); });
+  return () => step(() => { release(); });
+}
+/** The person goes on, also where they are asked about a chart no view holds. */
+const go = async (move: () => unknown) => { await step(move); if (leave) await step(() => leave!.confirm()); };
+let left = '';
+const hide = async () => {
+  left = window.location.pathname + window.location.search;
+  await go(() => { tabs.activate('b', OTHER); });
+  expect(tabs.tab).toBe('b');
+};
+const show = async () => { await go(() => { tabs.activate('a', left); }); expect(tabs.tab).toBe('a'); };
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('localStorage', memoryStorage());
+  vi.stubGlobal('sessionStorage', memoryStorage());
+  sessionStorage.setItem(`platform:tab:${testSession(['analytics:view']).user.id}`, 'a');
+  root = createRoot(document.createElement('div'));
+  panels = null;
+  pageAway = false;
+});
+afterEach(() => { act(() => root.unmount()); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
+
+describe('a slow overwrite that lands after something else happened', () => {
+  type Kind = 'none' | 'unchanged' | 'made';
+  const ALL: readonly Kind[] = ['none', 'unchanged', 'made'];
+  const reset = () => go(() => { platform.setGlobal({ to: '2026-11-03T00:00:00' }); });
+  const nothing = () => {};
+  const WAYS = {
+    'nothing': [nothing, nothing],
+    'the tab hidden': [hide, show],
+    'the tab hidden and shown': [async () => { await hide(); await show(); }, nothing],
+    'the tab hidden, shown and hidden': [async () => { await hide(); await show(); await hide(); }, show],
+    'the same view opened again': [() => open('view'), nothing],
+    'another view opened': [() => open('second'), nothing],
+    'the selection cleared': [() => step(() => { views.clearSelection(); }), nothing],
+    'a condition set opened': [() => open('set'), nothing],
+    'another Scope': [() => go(() => { platform.setGlobal({ scopeId: 'MEM2' }); }), nothing],
+    'the same Scope checked again': [() => step(() => { platform.retryScope(); }), nothing],
+    'the session renewed': [() => renew(), nothing],
+    'another menu in the same tab, and back': [async () => { await go(() => { platform.navigate(OTHER); }); expect(platform.route?.menu.id).toBe('other'); await go(() => { window.history.back(); }); }, nothing],
+    'the tab closed, and opened again after the answer': [async () => { await hide(); await step(() => { tabs.forget('a'); }); }, show],
+    'the tab closed and opened again': [async () => { await hide(); await step(() => { tabs.forget('a'); }); await show(); }, nothing],
+    'a change of the query': [reset, nothing],
+    'a drill': [() => drill(3), nothing],
+  } as const satisfies Record<string, readonly [() => unknown, () => unknown]>;
+  type Way = keyof typeof WAYS;
+  const row = (way: Way, kinds: readonly Kind[], next: string, reason: string) => kinds.map(kind => [way, kind, next, reason] as const);
+
+  it.each([
+    ...row('nothing', ALL, 'saved', 'the record is the one that sent it'),
+    ...row('the tab hidden', ALL, 'saved', 'the record of a hidden tab lives on'),
+    ...row('the tab hidden and shown', ['none', 'unchanged'], 'saved', 'the same panels came back'),
+    ...row('the tab hidden and shown', ['made'], 'conflict', 'the made chart was lost on leaving'),
+    ...row('the tab hidden, shown and hidden', ALL, 'saved', 'the last return takes the stored copy whole'),
+    ...row('the same view opened again', ALL, 'conflict', 'an open is a new record at the version that was read'),
+    ...row('another view opened', ALL, 'saved', 'it goes over the other view'),
+    ...row('the selection cleared', ALL, 'unavailable', 'nothing is open'),
+    ...row('a condition set opened', ALL, 'saved', 'it goes over the set'),
+    ...row('another Scope', ALL, 'conflict', 'another Scope ends the record'),
+    ...row('the same Scope checked again', ALL, 'saved', 'a check ends nothing'),
+    ...row('the session renewed', ALL, 'conflict', 'a renewal ends the record'),
+    ...row('another menu in the same tab, and back', ['none', 'unchanged'], 'saved', 'the same panels came back'),
+    ...row('another menu in the same tab, and back', ['made'], 'conflict', 'the made chart was lost on leaving'),
+    ...row('the tab closed, and opened again after the answer', ALL, 'saved', 'the answer raised the version kept for the tab'),
+    ...row('the tab closed and opened again', ALL, 'conflict', 'a closed tab drops its record, and the answer finds a newer one'),
+    ...row('a change of the query', ['none', 'unchanged'], 'saved', 'it closed no made chart'),
+    ...row('a drill', ['none', 'unchanged'], 'saved', 'it closed no made chart'),
+  ])('%s, with panels «%s»: the next save is «%s», since %s', async (way, kind, next) => {
+    const graph = kind === 'none' ? null : HELD, made = kind === 'made';
+    const store = await mount([viewOf(graph), viewOf(graph, 'second'), testSavedView({ id: 'set', kind: 'condition-set', context: RANGE })], kind !== 'none');
+    if (made) await make(chart('new'));
+    const [between, after] = WAYS[way];
+    const land = await slowSave(store);
+    await between();
+    await land();
+    await after();
+    const saved = kind === 'none' ? [] : made ? ['held', 'new'] : ['held'];
+    expect(storedIds(store)).toEqual(saved);
+    await edit('2');
+    expect(await overwrite()).toBe(next);
+    // A refused save changes nothing, and one that goes through brings what the screen shows.
+    const own = next === 'saved' && way !== 'another view opened' && way !== 'a condition set opened';
+    expect([storedIds(store), storedQ(store)]).toEqual([saved, own ? '2' : '1']);
+  });
+});
+
+describe('panels that come back with their tab while a save is on its way', () => {
+  it('a chart an earlier save holds comes back from the view, and the reply finds the same panels: nothing is unsaved and the next save goes through', async () => {
+    const store = await mount([viewOf(HELD)]);
+    await make(chart('new'));
+    expect(await overwrite()).toBe('saved');
+    await edit('2');
+    const land = await slowSave(store);
+    await hide();
+    await show();
+    await land();
+    expect([shownIds(), views.unsavedPanels, views.state.modified]).toEqual([['held', 'new'], null, false]);
+    await edit('3');
+    expect([await overwrite(), storedIds(store), storedQ(store)]).toEqual(['saved', ['held', 'new'], '3']);
+  });
+
+  it.each(['without an edit', 'with a condition edited after the save started'])('the list holds the save already when the tab returns, and the reply lands after it, %s: the next save goes through', async how => {
+    const store = await mount([viewOf(HELD)]);
+    await make(chart('new'));
+    const answer = await slowSave(store, true);
+    if (how !== 'without an edit') await edit('2');
+    await hide();
+    await show();
+    expect(shownIds()).toEqual(['held', 'new']);
+    await answer();
+    expect(views.unsavedPanels).toBeNull();
+    await edit('3');
+    expect([await overwrite(), storedIds(store), storedQ(store)]).toEqual(['saved', ['held', 'new'], '3']);
+  });
+
+  it('a chart made after the save started is lost on leaving, and a condition edited then is saved over what that save stored', async () => {
+    const store = await mount([viewOf(HELD)]);
+    await make(chart('new'));
+    const answer = await slowSave(store, true);
+    await make(chart('later'));
+    await edit('2');
+    await hide();
+    await show();
+    await answer();
+    expect([await overwrite(), storedIds(store), storedQ(store)]).toEqual(['saved', ['held', 'new'], '2']);
+  });
+});
+
+describe('two overwrites of one view', () => {
+  it('a second save pressed while the first is on its way keeps the chart made in between', async () => {
+    const store = await mount([viewOf(HELD)]);
+    const land = await slowSave(store);
+    await make(chart('new'));
+    let second!: Promise<Awaited<ReturnType<SavedViews['saveToSelected']>>>;
+    await step(() => { second = views.saveToSelected(); });
+    await land();
+    await step(async () => { expect(await second).toMatchObject({ ok: true }); });
+    expect([storedIds(store), store.rows.get('view')!.version, views.unsavedPanels]).toEqual([['held', 'new'], 3, null]);
+  });
+});
+
+/** Starts a «save as new». It lands when the answer is given. */
+async function slowSaveAs(store: Store) {
+  const { save } = store;
+  let release = () => {};
+  const waits = new Promise<void>(done => { release = done; });
+  store.save = async (...args) => { store.save = save; await waits; return save.apply(store, args); };
+  await step(() => { void views.saveAs({ name: 'made', kind: 'menu-view' }); });
+  return () => step(() => { release(); });
+}
+const selectedId = () => views.selected?.view.id ?? null;
+
+describe('what the host changes while a save is on its way', () => {
+  it.each(['an overwrite', 'a «save as new»'])('%s of a store that was replaced binds no panels to its view', async what => {
+    const [first, other] = [createFakeSavedViewStore([viewOf(HELD)]), createFakeSavedViewStore([viewOf(HELD)])];
+    const session = testSession(['analytics:view']), adapter = testAdapter({ session: () => session });
+    const draw = (store: Store) => step(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} savedViews={store} mainTabs><Frame depth={2} drawsPanels /></PlatformProvider></I18nProvider>));
+    window.history.replaceState(null, '', HOME);
+    await draw(first);
+    await open('view');
+    await make(chart('new'));
+    const land = what === 'an overwrite' ? await slowSave(first) : await slowSaveAs(first);
+    await draw(other);
+    await land();
+    expect([shownIds(), views.unsavedPanels, storedIds(other)]).toEqual([['held', 'new'], 'costly', ['held']]);
+  });
+});
+
+/** Another window of the person, or a colleague, saves over the view. */
+const theirs = (store: Store, instances: readonly PanelInstance[], id = 'view') => store.update(id, { panels: { version: 1, instances: [...instances] } }, { expectedVersion: store.rows.get(id)!.version });
+const NEW = chart('new');
+
+describe('a newer copy whose panels are not those the tab was left with (#4523)', () => {
+  it.each(['with the tab', 'after it, with a page of their own'])('T9: they arrive %s, and a condition is still the one changed before: the overwrite is a conflict', async when => {
+    const store = await mount([viewOf(HELD)]);
+    await edit('2');
+    await hide();
+    await theirs(store, [chart('held', 'cost')]);
+    pageAway = when !== 'with the tab';
+    await show();
+    expect(views.selected?.view.version).toBe(2);
+    if (pageAway) {
+      // Nothing is saved without the panels.
+      expect([await overwrite(), store.rows.get('view')!.version]).toEqual(['unavailable', 2]);
+      pageAway = false;
+      await drill(2);
+    }
+    expect(panels!.graph?.instances).toEqual([chart('held', 'cost')]);
+    expect([await overwrite(), store.rows.get('view')!.version, storedQ(store)]).toEqual(['conflict', 2, '1']);
+  });
+});
+
+describe('another store starts over (#4523)', () => {
+  /** What the person has after the store, or the adapter with its store, was replaced by one whose view of the same id has other panels. */
+  async function replaced(what: string, graph: MenuViewPanels | null) {
+    const [first, other] = [createFakeSavedViewStore([viewOf(HELD)]), createFakeSavedViewStore([viewOf(graph)])], session = testSession(['analytics:view']);
+    const adapters = [testAdapter({ session: () => session }), testAdapter({ session: () => session })] as const;
+    const draw = (store: Store, adapter: (typeof adapters)[number]) => step(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} savedViews={store} mainTabs><Frame depth={2} drawsPanels /></PlatformProvider></I18nProvider>));
+    window.history.replaceState(null, '', HOME);
+    await draw(first, adapters[0]);
+    await open('view');
+    await make(NEW);
+    expect([await overwrite(), views.unsavedPanels]).toEqual(['saved', null]);
+    await draw(other, what === 'store' ? adapters[0] : adapters[1]);
+    const after = { selected: selectedId(), unsaved: views.unsavedPanels, shown: shownIds(), next: await overwrite(), stored: storedIds(other) };
+    return after;
+  }
+
+  it.each([['no panels', null], ['a list of none', { version: 1, instances: [] }]] satisfies [string, MenuViewPanels | null][])('S3: what was saved in the first is not saved in one whose view has %s, nor written there, as after another adapter', async (_name, graph) => {
+    const after = await replaced('store', graph);
+    expect(after).toEqual({ selected: null, unsaved: 'costly', shown: ['held', 'new'], next: 'unavailable', stored: [] });
+    act(() => root.unmount());
+    root = createRoot(document.createElement('div'));
+    sessionStorage.clear();
+    sessionStorage.setItem(`platform:tab:${testSession(['analytics:view']).user.id}`, 'a');
+    expect(await replaced('adapter', graph)).toEqual(after);
+  });
+});
