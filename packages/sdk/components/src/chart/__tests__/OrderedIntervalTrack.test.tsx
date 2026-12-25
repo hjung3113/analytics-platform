@@ -234,7 +234,7 @@ it('repaints when scoped chart theme tokens change', async () => {
 });
 
 it.each([
-  { input: 'lane labels', props: { lanes: lanes.map((lane) => ({ ...lane, label: `Updated ${lane.label}` })) }, text: ['Updated Lane A', 8, 16, 96] },
+  { input: 'lane labels', props: { lanes: lanes.map((lane) => ({ ...lane, label: `Updated ${lane.label}` })) }, text: ['Updated Lane A', 8, 16] },
   { input: 'formatted axis ticks', props: { formatTick: (order: number) => `#${order}` }, text: ['#0', 112, 13, 488] },
 ])('repaints changed $input at a fixed range', ({ props, text }) => {
   const { rerender } = mount();
@@ -386,7 +386,7 @@ it('draws only viewport lanes and scrolls without creating per-item DOM', () => 
   }));
   mount({ lanes: manyLanes, items: manyItems, height: 48 });
   expect(context.fillRect.mock.calls.filter((call) => Math.abs(Number(call[3]) - 21.6) < 0.001)).toHaveLength(2);
-  expect(context.fillText).toHaveBeenCalledWith('Row 0', 8, 16, 96);
+  expect(context.fillText).toHaveBeenCalledWith('Row 0', 8, 16);
   expect(context.fillText.mock.calls.some((call) => call[0] === 'Row 39')).toBe(false);
   context.fillRect.mockClear();
   const scroll = screen.getByRole('img').closest('[data-ordered-scroll]');
@@ -756,7 +756,7 @@ it.each(['구간 선택', '시간 라벨', '표로 보기'])(
 it('uses the consumer axis label and one integer formatter for ticks and zoomed range text', () => {
   mount({ domain: [1, 12000], initialView: [3543.1, 8457.9], axisLabel: '순번' });
   expect(screen.getByText('순번 3,543–8,458 · 2개 줄 · 0개 항목')).toBeVisible();
-  expect(context.fillText).toHaveBeenCalledWith('순번', 8, 13, 96);
+  expect(context.fillText).toHaveBeenCalledWith('순번', 8, 13);
   expect(context.fillText.mock.calls.some((call) => call[0] === '4,000')).toBe(true);
   expect(context.fillText.mock.calls.some((call) => call[0] === '4000')).toBe(false);
 });

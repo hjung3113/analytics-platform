@@ -437,7 +437,7 @@ describe('catalog import wizard', () => {
       detailFails = true;
       open();
       await paste();
-      await screen.findByText(/가져오기 작업을 읽지 못했습니다/, {}, slow);
+      await screen.findByText('데이터를 불러오지 못했습니다', {}, slow);
       await waitFor(() => expect(savedDraft()?.jobId).toBe('job-1'), slow);
       detailFails = false;
       const retry = await screen.findByRole('button', { name: '이어서 하기' }, slow);
@@ -469,7 +469,7 @@ describe('catalog import wizard', () => {
       const again = await screen.findByRole('button', { name: '다시 적용' }, slow);
       detailFails = true;
       fireEvent.click(again);
-      await screen.findByText(/가져오기 작업을 읽지 못했습니다/, {}, slow);
+      await screen.findByText('데이터를 불러오지 못했습니다', {}, slow);
       const retry = await screen.findByRole('button', { name: '다시 적용' }, slow);
       await waitFor(() => expect((retry as HTMLButtonElement).disabled).toBe(false), slow);
       expect(screen.queryByText('아직 아무것도 저장되지 않았습니다')).toBeNull();
@@ -484,7 +484,7 @@ describe('catalog import wizard', () => {
       detailFails = true;
       open();
       await paste();
-      await screen.findByText(/가져오기 작업을 읽지 못했습니다/, {}, slow);
+      await screen.findByText('데이터를 불러오지 못했습니다', {}, slow);
       detailFails = false;
       const fresh = await screen.findByRole('button', { name: '새로 시작' }, slow);
       await waitFor(() => expect((fresh as HTMLButtonElement).disabled).toBe(false), slow);

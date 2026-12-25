@@ -563,6 +563,73 @@ test.describe('차트 카탈로그 — 종류별 상호작용 (06 §16, #530)', 
     await expect(panel).toContainText('06 §16');
     await evidence(page, testInfo, 'chart-catalog-support-reasons');
   });
+  test('도넛 범례의 값은 크기를 다시 재기 전에도 숫자 중간에서 잘리지 않음 (#4557)', async ({ page }) => {
+    // React's development build hands `overrideProps` to this hook.
+    await page.addInitScript(() => {
+      const none = () => undefined;
+      Object.assign(window, { __REACT_DEVTOOLS_GLOBAL_HOOK__: { supportsFiber: true, onCommitFiberRoot: none, onCommitFiberUnmount: none, onPostCommitFiberRoot: none,
+        inject: (renderer: unknown) => { Object.assign(window, { __testRenderer: renderer }); return 1; } } });
+    });
+    await signInAs(page, 'engineer');
+    await page.goto('/hw-time/steps?v=1&scopeId=MEM&roomNames=PHOTO&moduleType=PM');
+    await page.getByRole('button', { name: '패널 추가', exact: true }).click();
+    await page.getByRole('dialog', { name: '패널 추가' }).getByRole('option', { name: /판정 비율 도넛/ }).click();
+    const entry = page.getByRole('region', { name: '판정 비율 도넛', exact: true }).getByRole('group', { name: '범례', exact: true }).locator('[title*=" · "]').first();
+    await expect(entry).toBeVisible();
+    // All within one task, so no size reaches the chart in between: what is painted at each width is what the page alone makes of the last fit.
+    const sweep = (target: Locator, { unnamed = false, figuresFrom = 1 } = {}) => target.evaluate((element, { unnamed, figuresFrom }) => {
+      const host = (unnamed ? element.cloneNode(true) : element) as HTMLElement;
+      // The key of a slice without a name: the same line, of which the name is not painted.
+      if (unnamed) { host.querySelector('[data-painted-text]')?.remove(); element.after(host); }
+      const figures = [...host.querySelectorAll<HTMLElement>('[data-painted-text]')].slice(unnamed ? 0 : figuresFrom);
+      const states = new Set<string>();
+      const cut: string[] = [];
+      for (let width = Math.ceil(element.getBoundingClientRect().width); width >= 8; width -= 0.25) {
+        host.style.width = `${width}px`;
+        const line = figures[0]?.parentElement?.getBoundingClientRect();
+        if (!line) return { states: [], cut: ['no figure'] };
+        states.add(figures.map(figure => {
+          const box = figure.getBoundingClientRect();
+          if (box.top >= line.bottom - 0.5) return 'left out';
+          if (box.left < line.left - 0.5 || box.right > line.right + 0.5 || box.bottom > line.bottom + 0.5 || figure.scrollWidth > figure.clientWidth + 1) cut.push(`${width}px: ${figure.dataset.paintedText}`);
+          return 'whole';
+        }).join(', '));
+      }
+      if (unnamed) host.remove(); else host.style.width = '';
+      return { states: [...states], cut };
+    }, { unnamed, figuresFrom });
+    const seen = await sweep(entry);
+    expect(seen.cut).toEqual([]);
+    expect(seen.states).toEqual(['whole, whole', 'whole, left out', 'left out, left out']);
+    const unnamed = await sweep(entry, { unnamed: true });
+    expect(unnamed.cut).toEqual([]);
+    expect(unnamed.states).toEqual(['whole, whole', 'whole, left out', 'left out, left out']);
+    // The amount in the ring stands in the middle of its room and has no name beside it.
+    const amount = await sweep(page.getByTestId('donut-centre').locator('.t-card-title'), { figuresFrom: 0 });
+    expect(amount.cut).toEqual([]);
+    expect(amount.states).toEqual(['whole', 'left out']);
+    // A part of a date reads as another date, so a date is one piece too. No screen names a slice by date: the same donut gets such names.
+    const dates = ['2026-09-19', '2026-09-20', '2026-09-21', '2026-09-22', '2026-09-23'];
+    await entry.evaluate((element, dates) => {
+      type Fiber = { return: Fiber | null; memoizedProps: { spec?: { kind?: string; slices: object[] } } | null };
+      const own = element as unknown as Record<string, Fiber>;
+      let fiber: Fiber | null = own[Object.keys(own).find(key => key.startsWith('__reactFiber$')) ?? ''] ?? null;
+      while (fiber && fiber.memoizedProps?.spec?.kind !== 'donut') fiber = fiber.return;
+      const spec = fiber?.memoizedProps?.spec;
+      if (!spec) throw new Error('no donut above the legend');
+      (window as unknown as { __testRenderer: { overrideProps(fiber: Fiber | null, path: string[], value: unknown): void } }).__testRenderer
+        .overrideProps(fiber, ['spec'], { ...spec, centerLabel: dates[0], slices: spec.slices.map((slice, i) => ({ ...slice, label: dates[i] })) });
+    }, dates);
+    await expect(entry).toHaveAttribute('title', new RegExp(`^${dates[0]} · `));
+    const dated = await sweep(entry, { figuresFrom: 0 });
+    expect(dated.cut).toEqual([]);
+    expect(dated.states).toEqual(['whole, whole, whole', 'whole, whole, left out', 'whole, left out, left out', 'left out, left out, left out']);
+    const centreName = page.getByTestId('donut-centre').locator('> *').first();
+    await expect(centreName).toContainText(dates[0]);
+    const centred = await sweep(centreName, { figuresFrom: 0 });
+    expect(centred.cut).toEqual([]);
+    expect(centred.states).toEqual(['whole', 'left out']);
+  });
   test('kind 딥링크·새로고침·뒤로·앞으로', async ({ page }, testInfo) => {
     await signInAs(page, 'engineer');
     await page.goto(`${catalog}&kind=scatter`);
