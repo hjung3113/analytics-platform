@@ -182,7 +182,7 @@ function host(t) {
     launch(label, body = 'sleep 300 & wait') {
       const child = spawn('/bin/sh', ['-c', body, 'sh', `--fops-preview=${label}`], {
         detached: true,
-        stdio: 'ignore',
+        stdio: ['pipe', 'ignore', 'ignore'],
       });
       groups.push(child.pid);
       return child;
@@ -233,10 +233,13 @@ test('stop leaves a recorded pid that another process has now, and names it', as
 });
 
 test('stop ends the child of a launcher that has exited', async (t) => {
-  const { launch, record, run } = host(t);
-  const launcher = launch('child', 'sleep 300 & sleep 1');
+  const { launch, record, read, run } = host(t);
+  // The launcher ends when its input does, after its start time is on record.
+  const launcher = launch('child', 'sleep 300 & read -r _');
   const exited = once(launcher, 'exit');
   await record('child', launcher.pid);
+  assert.ok(read('child').started[launcher.pid]);
+  launcher.stdin.end();
   await exited;
   assert.ok(groupLives(launcher.pid), 'the child outlives its launcher');
   const { left_alone } = await run('stop', 'child');

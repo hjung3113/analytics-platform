@@ -192,13 +192,12 @@ def started_at(pid):
 
 
 def record(state_path, state, pid):
-    """Add a spawned process to the state file: the pid first, so that it is on record whatever happens next."""
+    """Add a spawned process and its start time to the state file."""
     state['pids'].append(pid)
-    state_path.write_text(json.dumps(state) + '\n')
     started = started_at(pid)
     if started is not None:
         state.setdefault('started', {})[str(pid)] = started
-        state_path.write_text(json.dumps(state) + '\n')
+    state_path.write_text(json.dumps(state) + '\n')
 
 
 def is_ours(state, pid):
@@ -445,13 +444,14 @@ def start(args):
 def stop_one(states, label):
     """Stop one recorded preview; returns what it left alone, or None when no state file has this label."""
     state_path = states / f'preview-{label}.json'
-    if not state_path.exists():
+    try:
+        state = json.loads(state_path.read_text())
+    except FileNotFoundError:
         return None
-    state = json.loads(state_path.read_text())
     left_alone = stop_recorded(state)
     if state.get('vite_config'):
         Path(state['vite_config']).unlink(missing_ok=True)
-    state_path.unlink()
+    state_path.unlink(missing_ok=True)
     return [{'name': label, 'pid': pid} for pid in left_alone]
 
 
@@ -459,7 +459,8 @@ def stop(args):
     states = state_dir()
     if args.all:
         stopped = [p.name[len('preview-'):-len('.json')] for p in sorted(states.glob('preview-*.json'))]
-        left_alone = [entry for label in stopped for entry in stop_one(states, label)]
+        # Another `stop` may have taken a preview since the listing.
+        left_alone = [entry for label in stopped for entry in stop_one(states, label) or []]
         emit({'ok': True, 'command': 'stop', 'stopped': stopped, 'left_alone': left_alone})
     if not args.name:
         fail('stop needs <label> or --all', 2)
