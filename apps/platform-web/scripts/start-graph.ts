@@ -13,10 +13,14 @@ import type { Plugin, Rollup } from 'vite';
  */
 export const START_BUDGET_GZIP_KB = 504;
 
-const FORBIDDEN: { label: string; test: (id: string) => boolean }[] = [
+/** A `start-text.ts` holds the few words the start reads; a table over this size carries a screen's words under that name (#4648). */
+export const START_TEXT_LIMIT_KB = 4;
+
+const FORBIDDEN: { label: string; test: (id: string, renderedBytes: number) => boolean }[] = [
   // Menus live at menus/<system>/<group>/ and platform/<feature>/ (#4648).
   { label: 'menu message table', test: id => /\/(menus\/[^/]+|platform)\/[^/]+\/src\/messages\.ts$/.test(id) },
   { label: 'menu screen', test: id => /\/(menus\/[^/]+|platform)\/[^/]+\/src\/pages\//.test(id) },
+  { label: `start words over ${START_TEXT_LIMIT_KB} KB`, test: (id, renderedBytes) => id.endsWith('/start-text.ts') && renderedBytes > START_TEXT_LIMIT_KB * 1024 },
   // The parts that left the start in the second cut (#4380): each loads in its own chunk beside the screen that draws it. Their words go with them (#4639).
   { label: 'shell condition bar', test: id => /\/packages\/sdk\/shell\/src\/context\/((QueryBar|TargetPicker|ShareControl|QueryHistoryControl|ContextBarLayout|GlobalContextBar)\.tsx|text\.ts)$/.test(id) },
   { label: 'saved views', test: id => /\/packages\/sdk\/shell\/src\/saved-view\/(SavedViewControl\.tsx|text\.ts)$/.test(id) || /\/packages\/sdk\/components\/src\/saved-view\/(ViewSelector|ShareTargetPicker|SaveViewDialog|ViewManagement)\.tsx$/.test(id) },
@@ -87,7 +91,7 @@ export function findStartOffenders(graph: StartGraph): StartOffence {
   return {
     overBudget: graph.gzipBytes > budgetBytes ? [{ rawBytes: graph.rawBytes, gzipBytes: graph.gzipBytes, budgetBytes }] : [],
     modules: graph.modules.flatMap(module => {
-      const rule = FORBIDDEN.find(f => f.test(module.id.replaceAll('\\', '/')))?.label;
+      const rule = FORBIDDEN.find(f => f.test(module.id.replaceAll('\\', '/'), module.renderedBytes))?.label;
       return rule === undefined ? [] : [{ ...module, rule }];
     }),
   };

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Rollup } from 'vite';
-import { findStartOffenders, START_BUDGET_GZIP_KB, startGraph, startGraphGuard } from '../start-graph.ts';
+import { findStartOffenders, START_BUDGET_GZIP_KB, START_TEXT_LIMIT_KB, startGraph, startGraphGuard } from '../start-graph.ts';
 
 const HTML = 'index.html';
 const html = (src: string) => `<!doctype html><html><head><script type="module" crossorigin src="/${src}"></script></head><body></body></html>`;
@@ -94,6 +94,14 @@ describe('findStartOffenders (#4380)', () => {
     ['board storage', '/repo/packages/sdk/shell/src/board/boardSession.ts'],
   ])('names a forbidden module with its rule: %s', (rule, id) => {
     expect(findStartOffenders({ ...entry, modules: [{ id: '/repo/packages/sdk/kernel/src/index.ts', renderedBytes: 1 }, { id, renderedBytes: 3 }] }).modules).toEqual([{ id, rule, renderedBytes: 3 }]);
+  });
+
+  it('allows a table of start words only while it is small, whatever moved into it (#4648)', () => {
+    const id = '/repo/platform/improvement-items/src/start-text.ts';
+    const named = (renderedBytes: number) => findStartOffenders({ ...entry, modules: [{ id, renderedBytes }] }).modules;
+    expect(named(START_TEXT_LIMIT_KB * 1024)).toEqual([]);
+    // The whole improvement-items table, 11.9 KB, under the allowed name.
+    expect(named(12_186)).toEqual([{ id, rule: 'start words over 4 KB', renderedBytes: 12_186 }]);
   });
 
   it('does not flag a sibling outside the forbidden folders', () => {
