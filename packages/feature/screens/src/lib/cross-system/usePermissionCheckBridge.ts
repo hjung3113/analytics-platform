@@ -1,5 +1,5 @@
-// Bridge-safe variant of `usePermissionCheck`: the same query key and result, fetched through `client.ts`
-// (`fetchPermissionCheckViaClient`) and without the `../api` barrel the platform bridge graph bans.
+// The permission check of every screen, fetched through `client.ts` (`fetchPermissionCheckViaClient`) and without the `../api` barrel
+// the platform bridge graph bans. `usePermissionCheck` has the same query key but keeps the former answer when a check is refused.
 
 import { useQuery, type QueryFunctionContext, type UseQueryOptions } from '@tanstack/react-query';
 
