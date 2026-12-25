@@ -574,4 +574,212 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
     await show('a', at('1'));
     expect(screen()).toEqual(OPEN);
   });
+
+  describe('what an overwrite goes over (#4523)', () => {
+    type Store = ReturnType<typeof createFakeSavedViewStore>;
+    const row = (store: Store) => { const stored = store.rows.get('chart')!; return stored.kind === 'menu-view' ? stored : null; };
+    const storedQ = (store: Store) => new URLSearchParams(row(store)!.page as [string, string][]).get('q');
+    /** Another window of the person saves over the view. */
+    const theirs = (store: Store, patch: Parameters<Store['update']>[1] = { page: [['q', '2']] }) => store.update('chart', patch, { expectedVersion: row(store)!.version });
+    /** Every write of `method` waits for its own answer, which can also be a failure that writes nothing. */
+    function holdWrites(store: Store, method: 'update' | 'setVisibility' | 'requestOfficial' | 'save' = 'update') {
+      const write = store[method].bind(store) as (...args: unknown[]) => Promise<unknown>;
+      const waiting: ((fails?: boolean) => void)[] = [], sent: unknown[][] = [];
+      Object.assign(store, { [method]: (...args: unknown[]) => new Promise((done, fail) => {
+        sent.push(args);
+        waiting.push(fails => { if (fails) fail(new Error('offline')); else void write(...args).then(done); });
+      }) });
+      return {
+        /** The versions the overwrites were sent at. */
+        sentAt: () => sent.map(args => (args.at(-1) as { expectedVersion: number }).expectedVersion),
+        land: async (fails?: boolean) => { await act(async () => { waiting.shift()!(fails); }); await quiet(); },
+        free: () => { Object.assign(store, { [method]: write }); },
+      };
+    }
+    const press = () => {
+      const told: { result?: string } = {};
+      act(() => { void views.saveToSelected().then(result => { told.result = result.ok ? 'saved' : result.reason; }); });
+      return told;
+    };
+    const THEIR_GROUPS: TableViewState = { groups: { basis: 'b', items: [{ id: 'u:2', label: 'Theirs', members: ['n'] }] } };
+
+    it.each([
+      ['a renewed session', () => renew()],
+      ['another Scope, where the view stays open', () => move(() => { platform.setGlobal({ scopeId: 'MEM2' }); })],
+    ])('conditions changed before %s are still from the version they were made over', async (_name, change) => {
+      const store = await mount();
+      await edit('9');
+      await theirs(store);
+      await change();
+      expect(screen()).toEqual({ ...OPEN, modified: true });
+      expect([await save(), storedQ(store)]).toEqual(['conflict', '2']);
+    });
+
+    it.each([['mounted', true], ['not ready when the list answers', false]])('column groups another window saved are not lost when the tab comes back with a table that is %s', async (_name, ready) => {
+      const store = await mount();
+      await open('b', at('2'));
+      await theirs(store, { tables: { rows: THEIR_GROUPS } });
+      tableReady = ready;
+      await show('a', at('1'));
+      await edit('9');
+      expect([await save(), row(store)!.tables]).toEqual(['conflict', { rows: THEIR_GROUPS }]);
+    });
+
+    it('panels another window saved open with the tab when its tables are the same, and a save there goes over them', async () => {
+      const store = await mount();
+      await open('b', at('2'));
+      await theirs(store, { panels: charts('x', 'y') });
+      await show('a', at('1'));
+      expect(screen()).toEqual({ ...OPEN, panels: 2 });
+      await edit('9');
+      expect([await save(), storedPanels(store), storedQ(store)]).toEqual(['saved', 2, '9']);
+    });
+
+    describe.each(['before', 'after'])('an answer that comes %s the tab does', when => {
+      it.each([
+        ['a new name', 'update', () => views.update('chart', { name: 'renamed' }, { expectedVersion: 1 })],
+        ['another visibility', 'setVisibility', () => views.setVisibility('chart', { kind: 'people', userIds: ['colleague'] }, { expectedVersion: 1 })],
+        ['a request to make it official', 'requestOfficial', () => views.requestOfficial('chart', { expectedVersion: 1 })],
+      ] as const)('%s of a changed view is this tab\'s own, so its next save goes through', async (_name, method, write) => {
+        const store = await mount([view(menuId), view(menuId, 'second', '2')]);
+        await edit('9');
+        const held = holdWrites(store, method);
+        let answer!: Promise<unknown>;
+        act(() => { answer = write(); });
+        await open('b', at('2'));
+        if (when === 'after') await show('a', at('9'));
+        await held.land();
+        expect(await answer).toMatchObject({ ok: true });
+        held.free();
+        if (when === 'before') await show('a', at('9'));
+        expect(screen()).toEqual({ ...OPEN, modified: true });
+        expect([await save(), storedPanels(store), storedQ(store)]).toEqual(['saved', 1, '9']);
+      });
+
+      it('a new name that comes back with what another window saved is no reason to go over it', async () => {
+        const store = await mount();
+        await edit('9');
+        await theirs(store);
+        const held = holdWrites(store);
+        act(() => { void views.update('chart', { name: 'renamed' }, { expectedVersion: 2 }); });
+        await open('b', at('2'));
+        if (when === 'after') await show('a', at('9'));
+        await held.land();
+        held.free();
+        if (when === 'before') await show('a', at('9'));
+        expect([row(store)!.name, await save(), storedQ(store)]).toEqual(['renamed', 'conflict', '2']);
+      });
+    });
+
+    describe('a second save pressed while the first is on its way', () => {
+      async function twice(before: (store: Store) => unknown = () => {}) {
+        const store = await mount();
+        await before(store);
+        await edit('8');
+        const held = holdWrites(store);
+        const first = press();
+        await edit('9');
+        const second = press();
+        await quiet();
+        return { store, held, first, second };
+      }
+
+      it('goes over the first one, and the store holds the second', async () => {
+        const { store, held, first, second } = await twice();
+        expect(held.sentAt()).toEqual([1]);
+        await held.land();
+        await held.land();
+        expect([first.result, second.result, held.sentAt(), storedQ(store)]).toEqual(['saved', 'saved', [1, 2], '9']);
+        expect(screen()).toEqual(OPEN);
+      });
+
+      it('is not sent when the first is refused for a newer copy', async () => {
+        const { store, held, first, second } = await twice(theirs);
+        await held.land();
+        expect([first.result, second.result, held.sentAt(), storedQ(store)]).toEqual(['conflict', 'conflict', [1], '2']);
+      });
+
+      it('goes over the copy that was open when the first fails for another reason', async () => {
+        const { store, held, first, second } = await twice();
+        await held.land(true);
+        await held.land();
+        expect([first.result, second.result, held.sentAt(), storedQ(store)]).toEqual(['unavailable', 'saved', [1, 1], '9']);
+      });
+
+      it('is not sent once the session is another one', async () => {
+        const { store, held, second } = await twice();
+        await renew();
+        await held.land();
+        expect([second.result, held.sentAt(), storedQ(store)]).toEqual(['unavailable', [1], '8']);
+      });
+
+      it('is not sent once the store is another one', async () => {
+        const [store, other] = [createFakeSavedViewStore([view(menuId)]), createFakeSavedViewStore([view(menuId)])];
+        const adapter = testAdapter({ session: () => session });
+        const tree = (now: Store) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry} savedViews={now} mainTabs><Tabs /><Frame /></PlatformProvider></I18nProvider>;
+        window.history.replaceState(null, '', at('1'));
+        const { rerender } = render(tree(store));
+        await waitFor(() => expect(views.status).toBe('ready'));
+        await pick('chart');
+        const held = holdWrites(store), first = press(), second = press();
+        await quiet();
+        await move(() => { rerender(tree(other)); });
+        await held.land();
+        expect([first.result, second.result, held.sentAt(), store.rows.get('chart')!.version, other.rows.get('chart')!.version]).toEqual(['saved', 'unavailable', [1], 2, 1]);
+      });
+
+      it('is sent after its tab was left', async () => {
+        const { store, held, second } = await twice();
+        await open('b', at('2'));
+        await held.land();
+        await held.land();
+        expect([second.result, held.sentAt(), storedQ(store)]).toEqual(['saved', [1, 2], '9']);
+        held.free();
+        await show('a', at('9'));
+        expect([screen(), await save()]).toEqual([OPEN, 'saved']);
+      });
+
+      it('does not wait for the save of another tab with the same view', async () => {
+        const store = await mount();
+        await open('b', at('1'));
+        await pick('chart');
+        const held = holdWrites(store);
+        const second = press();
+        await show('a', at('1'));
+        const first = press();
+        await quiet();
+        expect(held.sentAt()).toEqual([1, 1]);
+        await held.land();
+        await held.land();
+        expect([second.result, first.result]).toEqual(['saved', 'conflict']);
+      });
+    });
+
+    it('a save that lands after its session was renewed moves nothing: conditions changed since are from the version before it', async () => {
+      const store = await mount();
+      await edit('8');
+      const held = holdWrites(store);
+      press();
+      await edit('9');
+      await open('b', at('2'));
+      await renew();
+      await held.land();
+      held.free();
+      await show('a', at('9'));
+      expect(row(store)!.version).toBe(2);
+      expect([await save(), storedQ(store)]).toEqual(['conflict', '8']);
+    });
+
+    it.each(['here', 'in a tab left and shown again'])('a «save as new» that lands late %s never moves the version of the view that is open', async where => {
+      const store = await mount();
+      const held = holdWrites(store, 'save');
+      act(() => { void views.saveAs({ name: 'made', kind: 'menu-view' }); });
+      await edit('9');
+      await theirs(store);
+      if (where !== 'here') { await open('b', at('2')); await show('a', at('9')); }
+      await held.land();
+      expect(store.rows.size).toBe(2);
+      expect([await save(), storedQ(store)]).toEqual(['conflict', '2']);
+    });
+  });
 });

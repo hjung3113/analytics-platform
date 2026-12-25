@@ -153,9 +153,9 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
   if (panels !== held.panels || moved) setHeld(state);
   const { open, graph, offers, reveal, selection: selected, pins, away: awaySlots } = project(rules, panels, now);
 
-  /** The panels each graph a save can take was read from. */
-  const [readFrom] = useState(() => new WeakMap<MenuViewPanels, Entries>());
-  useLayoutEffect(() => { if (graph) readFrom.set(graph, panels.entries); });
+  /** The panels each graph a save can take was read from, and the view whose layout they were in. */
+  const [readFrom] = useState(() => new WeakMap<MenuViewPanels, Pick<PanelState, 'entries' | 'viewId'>>());
+  useLayoutEffect(() => { if (graph) readFrom.set(graph, panels); });
   const live = useRef<Live | null>(null);
   useLayoutEffect(() => { live.current = { state, now, refused: refusedEdit !== undefined, alive: true, returning: live.current?.returning ?? false }; });
   useLayoutEffect(() => () => { if (live.current) live.current.alive = false; }, []);
@@ -238,9 +238,12 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
       startOpening(() => {});
     },
     onViewIdChange: (viewId, stored, created) => {
-      const before = (live.current?.state.panels ?? panels).viewId;
+      const { viewId: before, heldBy } = live.current?.state.panels ?? panels;
+      const taken = stored ? readFrom.get(stored) : undefined;
+      // Other conditions left the layout of the view after the save started: its answer brings the panels to the view, not the layout back.
+      const leftLayout = Boolean(stored) && before === null && heldBy === viewId && taken?.viewId !== null;
       const handover = created && rules.declaration.layoutPerView ? captureLayout(readLayout.current, layoutScope(before)) : undefined;
-      receive({ kind: 'bound', viewId, ...(stored !== undefined && { stored, taken: stored ? readFrom.get(stored) : undefined }), ...(handover && { handover }) });
+      receive({ kind: 'bound', viewId: leftLayout ? null : viewId, ...(stored !== undefined && { stored, taken: taken?.entries }), ...(handover && { handover }) });
     },
   });
 

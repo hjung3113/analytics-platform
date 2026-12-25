@@ -121,7 +121,10 @@ export interface PanelState {
   readonly handover?: CapturedLayout | undefined;
   /** The view whose panels `inView` are. It stays when only the selection goes, so it can differ from `viewId` (#4638). */
   readonly heldBy: string | null;
-  /** Ties a save answer to this arrangement; an edit keeps it. */
+  /**
+   * The same object while a save on its way is still of these panels. A new one after an open or a start over, or when a drill or a query closes a made
+   * chart no view holds; an edit keeps it, and so does a drill or a query that closes anything else.
+   */
   readonly lifetime: object;
   /** `unreadable`: the graph of `viewId` could not be read. `replaced`: the user changed panels since, and no save has confirmed it. */
   readonly notice: 'unreadable' | 'replaced' | null;
@@ -462,7 +465,12 @@ export function settle(rules: PanelSlotRules, state: PanelState | null, now: Pan
   // A new save handed its layout over under the conditions it was made with, whichever panels stay.
   if (queried && next.handover) next = { ...next, handover: undefined };
   const keep = before.kept || !(queried || drilled) ? 'all' : rules.declaration.keep[queried ? 'query' : 'depth'] ?? 'all';
-  if (keep !== 'all') next = { ...next, entries: keepEntries(rules, next.entries, keep, now), lifetime: {}, reveal: { ...next.reveal, queue: [] } };
+  if (keep !== 'all') {
+    const kept = keepEntries(rules, next.entries, keep, now), stays = new Set(kept.map(({ instance }) => instance.id));
+    // What a view holds or the address and one gesture bring back is no loss for a save on its way. A made chart no view holds yet is one (#4523).
+    const lost = next.entries.some(({ by, inView, instance }) => by === 'user' && !inView && instance.source.kind === 'chart' && !stays.has(instance.id));
+    next = { ...next, entries: kept, ...(lost && { lifetime: {} }), reveal: { ...next.reveal, queue: [] } };
+  }
   const entries = byAddress(rules, next.entries, now);
   if (entries !== next.entries) next = { ...next, entries };
   if (keep !== 'all' && queried && rules.declaration.layoutPerView && next.viewId !== null) {

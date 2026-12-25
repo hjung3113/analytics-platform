@@ -1811,6 +1811,22 @@ it('a save that finishes after the address moved to another explicit address doe
   expect(views.selected).toBeNull();
   expect(window.sessionStorage.getItem(KEY)).toBeNull();
 });
+it('a save that finishes after the conditions changed and came back does not select the saved view, on a screen without panels (#4523)', async () => {
+  const store = createFakeStore();
+  mount(store, `/${query(['L1'])}`);
+  await waitFor(() => expect(views.status).toBe('ready'));
+  const slow = deferred();
+  store.saveHold = slow.promise;
+  let saving: ReturnType<SavedViews['saveAs']> | undefined;
+  act(() => { saving = views.saveAs({ name: 'mine', kind: 'condition-set' }); });
+  await act(async () => { host.navigate(`/${query(['L2'])}`); });
+  await act(async () => { host.navigate(`/${query(['L1'])}`); });
+  await act(async () => { slow.release(); expect(await saving).toMatchObject({ ok: true }); });
+  await waitFor(() => expect(views.conditionSets).toHaveLength(1));
+  expect(window.location.search).toBe(query(['L1']));
+  expect(views.selected).toBeNull();
+  expect(window.sessionStorage.getItem(KEY)).toBeNull();
+});
 it('saving to the selected view makes a slower pick started before it lose', async () => {
   const store = createFakeStore([L1, L2]);
   mount(store, `/${query(['L1'])}`);

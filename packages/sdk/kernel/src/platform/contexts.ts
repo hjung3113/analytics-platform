@@ -12,6 +12,7 @@ import type { createViewSlotStore } from '../saved-view/table-slots';
 import type { HostPlatform, Recent, Toast } from './types';
 import type { ScreenVisit } from './visit';
 import type { SessionDraftStore } from './sessionDraft';
+import type { TabMemory } from './tab-memory';
 import type { CarriedSelection, CarryProof, OriginRecord } from './return-origin';
 import type { NavigationGuard } from './navigationGuard';
 import type { createAnalysisSelectionAvailability } from '../context/analysisSelectionAvailability';
@@ -62,6 +63,8 @@ export type AppInternal = {
   /** Unsaved-edit guards and the pending leave request (ADR-0115). */
   guard: NavigationGuard;
   sessionDrafts: SessionDraftStore;
+  /** What the Kernel remembers per live tab, as this generation sees it. */
+  tabMemory: TabMemory;
   initialUrl: string;
   addressState?: ReturnType<typeof import('../context/address-state-location').createAddressStateLocation>;
   addressPolicy: AddressStatePolicy;
@@ -98,8 +101,10 @@ export type MainTabs = {
   sideOpenings: () => number;
   /** The record of what was seen in the side screen of the tab of `screenKey`. */
   sideRecent: (screenKey: string) => RecentScreensStore;
-  /** `tab` was closed: what was seen in it and beside it is gone, also when it comes back. */
+  /** `tab` was closed: what was seen in it and beside it is gone, also when it comes back. The record of its open view stays while `holdTabs` names it. */
   forget: (tab: string) => void;
+  /** The tabs the person has, and the closed ones they can open again. */
+  holdTabs: (open: readonly string[], closed: readonly string[]) => void;
   /** Writes the side screen while the tab of `screenKey` is shown and `authority`, asked at each point where it counts, still allows it. `opens`: counted in `sideOpenings` once written, and it leaves the screen there when the address changes, also in the same menu. */
   writeSide: (screenKey: string, screen: PaneScreen | null, options: SideWriteOptions & Pick<CommitOptions, 'run' | 'amends'> & { kind: PaneWriteKind; authority?: () => boolean; opens?: boolean }) => boolean;
 };

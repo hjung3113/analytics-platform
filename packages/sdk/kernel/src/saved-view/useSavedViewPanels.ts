@@ -36,7 +36,10 @@ export function useMainScreenPanelSlots(host: HostPlatform | null) {
  */
 export function useSavedViewPanels(options: {
   value: MenuViewPanels | null;
-  /** Keep the same token for edits and replace it when the mounted configuration is reset or restored. */
+  /**
+   * The same object while a save on its way is still of these panels. Give a new one after an open or a start over, or when a drill or a query closes a
+   * made chart no view holds. Keep it through an edit, and through a drill or a query that closes anything else.
+   */
   lifetime?: object;
   /** Set while panels the user made would be lost: opening another view asks first, and for `costly` so does leaving the screen. Needs `lifetime`. */
   unsaved?: UnsavedPanels | null;

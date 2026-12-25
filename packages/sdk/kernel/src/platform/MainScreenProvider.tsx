@@ -1,15 +1,15 @@
 import { mergePlatform } from './mergePlatform';
 import { PlatformSubscriptionSource, useScreenSubscription, type ScreenPublication, type ChartInput } from './subscriptions';
-import { memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useReducer, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { addressPath, addressStateReference, historyOwner } from '../context/address-state-location';
 import { hiddenKeysOf } from '../context/hiddenState';
 import { isImplementedMenu, routeParamNames, SHARE_PATH } from '../registry/registry';
-import { addressStateId, isAddressStateHref, isShareSnapshotHref, type MainUsageVia, type ShareSnapshotOpened, type SpaceId } from '@ap/contracts';
+import { addressStateId, isAddressStateHref, isShareSnapshotHref, parseQuery, type MainUsageVia, type ShareSnapshotOpened, type SpaceId } from '@ap/contracts';
 import { readSpaceLast, writeSpaceLast } from './preferences';
 import { resolveStoredResume } from './resume';
 import { MainTabContext, type AppValue, type MainBound, type MainTabs, type ScreenSource } from './contexts';
-import { createTabDrafts, type DraftStore } from '../query/draft-state';
-import { createRecentPlaces, type RecentScreensStore } from '../context/recentScreens';
+import type { DraftStore } from '../query/draft-state';
+import type { RecentScreensStore } from '../context/recentScreens';
 import { deriveScreenState, useScreenEffects, useScreenRuntime, type ScreenEvent } from './useScreenState';
 import type { Recent } from './types';
 import { useMyMenuPick, type MyMenuPick, type OpenMyMenu } from '../saved-view/my-menus';
@@ -20,12 +20,14 @@ import { createOriginProofs } from './return-origin';
 import { useMainAddress, type MainTraversal } from './main-address';
 import { nextDerivation, type Derivation } from '../stable-derivation';
 import { readArrival, type MainCommitOptions, type OriginAddress } from './main-address-plan';
+import { screenName, type ShownEntry } from './tab-memory';
 import type { ScreenVisit } from './visit';
 
 /** The main screen: the browser URL, history, and the shell navigation that follows it. */
 export const MainScreenProvider = memo(function MainScreenProvider({ app, children }: { app: AppValue; children: ReactNode }) {
   const { location, registry, canOpen, user, isCurrentGeneration, savedViewStore, addressStateMode } = app.pub;
-  const { mainNavigation: pageNavigation, guard, usageNav, initialUrl, addressState, addressPolicy, recordVisit, spaceIdMigrations, queryEngine, mainTabs } = app.internal;
+  const { mainNavigation: pageNavigation, guard, usageNav, initialUrl, addressState, addressPolicy, recordVisit, spaceIdMigrations, queryEngine, mainTabs, tabMemory } = app.internal;
+  const { recents, drafts } = tabMemory;
   const { matchRoute } = registry;
   const { gen } = queryEngine;
   const userId = user.id;
@@ -77,17 +79,29 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   // in the middle of a session change and draw the screen under another key for one pass. Without tabs every entry is the one screen.
   const screenKey = useCallback((entry?: Address) => (mainTabs ? mainAddress.screenKey(tabOwner, entry) : ''), [mainTabs, mainAddress, tabOwner]);
   const sideOpenings = useRef(0);
-  const [recents] = useState(createRecentPlaces);
-  // Tabs that are not shown hold what a person saw too, so all of it goes with the session.
-  useLayoutEffect(() => () => { recents.forget(); }, [recents, app.pub.session]);
-  // A side screen that closes takes its record along, also when Back closes it. An address without a menu only has no room for it.
-  useLayoutEffect(() => mainAddress.subscribe(() => {
-    if (menuFor(mainAddress.get().arrival.url) && !mainAddress.side(tabOwner)) recents.forget(sidePlace(screenKey()));
-  }), [mainAddress, menuFor, recents, screenKey, tabOwner]);
+  /** What the accepted entry shows; null at an address that names no menu or cannot be read, such as a short one that is still being resolved. */
+  const shownEntry = useCallback((): ShownEntry | null => {
+    const { url } = mainAddress.get().arrival;
+    const q = url.indexOf('?');
+    const route = pendingAddressFor(url) === null ? matchRoute(q === -1 ? url : url.slice(0, q)) : null;
+    if (!route) return null;
+    const { menu, params } = route, side = mainAddress.side(tabOwner);
+    try {
+      const { scopeId } = parseQuery(q === -1 ? '' : url.slice(q), menu.pageKeys, { repeated: menu.repeatedPageKeys }).global;
+      return { tab: screenKey(), main: screenName(menu.id, params), side: side && screenName(side.menuId, side.params), scopeId };
+    } catch { return null; }
+  }, [mainAddress, matchRoute, pendingAddressFor, screenKey, tabOwner]);
+  // The entry says which records of its tab are over, whichever way it was reached.
+  useLayoutEffect(() => {
+    const arrived = () => { tabMemory.arrive(shownEntry()); };
+    arrived();
+    return mainAddress.subscribe(arrived);
+  }, [mainAddress, shownEntry, tabMemory]);
   /** The shown screen's own, as of the call: opening a tab leaves it as its links do. */
   const departBy = useRef<MainScreenState['state']['departBy']>(next => ({ next }));
   const tabs = useMemo<MainTabs | null>(() => {
     if (!mainTabs) return null;
+    const keyOf = (tab: string) => mainAddress.screenKey(tabOwner, { stamp: { owner: tabOwner.id, tab, side: [] } });
     return {
       subscribe: mainAddress.subscribe, screenKey: () => screenKey(),
       tab: () => mainAddress.shownTab(tabOwner),
@@ -100,19 +114,15 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       },
       side: () => mainAddress.side(tabOwner),
       sideOpenings: () => sideOpenings.current,
-      sideRecent: key => recents.of(sidePlace(key)),
-      forget: tab => {
-        const key = mainAddress.screenKey(tabOwner, { stamp: { owner: tabOwner.id, tab, side: [] } });
-        recents.forget(mainPlace(key));
-        recents.forget(sidePlace(key));
-      },
+      sideRecent: key => recents.of('side', key),
+      forget: tab => { tabMemory.close(keyOf(tab)); },
+      holdTabs: (open, closed) => { tabMemory.hold({ open: new Set(open.map(keyOf)), closed: new Set(closed.map(keyOf)) }); },
       writeSide: (key, screen, { replace, authority, opens, onWritten, ...options }) => commit(mainAddress.get().arrival.url, replace ? 'replace' : 'push', {
         ...options, opens, side: screen ? [screen] : [], via: null, onWritten: () => { if (opens) sideOpenings.current += 1; onWritten?.(); }, authority: () => isCurrentGeneration() && screenKey() === key && (!authority || authority()),
       }),
     };
-  }, [mainTabs, mainAddress, screenKey, commit, tabOwner, isCurrentGeneration, recents]);
-  const recentStore = useCallback(() => recents.of(mainPlace(screenKey())), [recents, screenKey]);
-  const [drafts] = useState(createTabDrafts);
+  }, [mainTabs, mainAddress, screenKey, commit, tabOwner, isCurrentGeneration, recents, tabMemory]);
+  const recentStore = useCallback(() => recents.of('main', screenKey()), [recents, screenKey]);
   const draftStore = useCallback(() => drafts.of(screenKey()), [drafts, screenKey]);
   const draftView = useMemo(() => drafts.view(() => screenKey()), [drafts, screenKey]);
   const runtime = useScreenRuntime(app, draftView);
@@ -179,10 +189,6 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     </PlatformSubscriptionSource>
   </MainTabContext.Provider>;
 });
-
-/** The names of a tab's two places in the records of what was seen. */
-const mainPlace = (screenKey: string) => `main:${screenKey}`;
-const sidePlace = (screenKey: string) => `side:${screenKey}`;
 
 type MainInputs = {
   app: AppValue;

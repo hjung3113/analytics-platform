@@ -53,7 +53,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, railHo
   const strip = useRef<{ focus: (id: string) => boolean }>(null);
 
   // A person who goes on with one tab takes the closed ones along, not the others of an earlier list.
-  const { several, setSeveral } = main;
+  const { several, setSeveral, holdTabs } = main;
   const started = useRef(false);
   useLayoutEffect(() => {
     if (started.current) return;
@@ -63,6 +63,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, railHo
   useLayoutEffect(() => { update(held => held && showTab(held, shown)); }, [shown, tabs, update]);
   const count = tabs?.board.sheets.length ?? 1;
   useLayoutEffect(() => { setSeveral(count > 1); }, [count, setSeveral]);
+  useLayoutEffect(() => { if (tabs) holdTabs(tabs.board.sheets.map(({ id }) => id), tabs.closed.map(({ sheet }) => sheet.id)); }, [tabs, holdTabs]);
 
   const active = tabs?.board.sheets.find(({ id }) => id === shown.tab);
   const share = active ? shareOf(active) : 50;

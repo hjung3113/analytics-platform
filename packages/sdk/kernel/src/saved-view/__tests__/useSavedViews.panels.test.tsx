@@ -1186,7 +1186,29 @@ it('an overwrite that lands after a Scope check reaches the panels too (#4638)',
   expect(bound.mock.calls.at(-1)).toEqual(['saved', edited]);
 });
 
-/** Two overwrites of `saved`: the reply to the first (version 2) is held, the later one (version 3) has landed. */
+it('an overwrite takes no panels back from the new view that was saved of the same ones meanwhile (#4523)', async () => {
+  const save = await overwriting(withSet());
+  await act(async () => { expect(await views.saveAs({ name: 'copy', kind: 'menu-view' })).toMatchObject({ ok: true }); });
+  bound.mockClear();
+  await save.land();
+  expect(bound).not.toHaveBeenCalled();
+});
+
+it('an overwrite reaches no panels of a page that started over with others meanwhile, held by the same view (#4523)', async () => {
+  let restart!: () => void;
+  function Restarted() {
+    const [{ value, lifetime }, update] = useState({ value: edited, lifetime: {} });
+    restart = () => update({ value: arrived, lifetime: {} });
+    useSavedViewPanels({ value, lifetime, onOpen: () => {}, onViewIdChange: bound });
+    return null;
+  }
+  const save = await overwriting(withSet(), <Restarted />);
+  act(() => restart());
+  await save.land();
+  expect(bound).not.toHaveBeenCalled();
+});
+
+/** Two overwrites of `saved`: the reply to the first (version 2) is held, a later one of another window (version 3) was read. */
 async function overwrittenTwice(store: Store) {
   await mount({ store, registrations: 0, children: <ShownPanels /> });
   await act(async () => { await views.select('saved'); });
@@ -1195,12 +1217,10 @@ async function overwrittenTwice(store: Store) {
   store.update = async (...args) => { store.update = update; const reply = await update(...args); await waits; return reply; };
   let first!: Promise<Result<SavedViewEntry>>;
   act(() => { first = views.saveToSelected(); });
-  await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: false, reason: 'conflict' }); });
-  await waitFor(() => expect(views.selected?.view.version).toBe(2));
+  await act(async () => { expect(await update('saved', { panels: arrived }, { expectedVersion: 2 })).toMatchObject({ ok: true, value: { view: { version: 3 } } }); });
+  await reread(store);
+  await waitFor(() => expect(views.selected?.view.version).toBe(3));
   act(() => show(arrived));
-  bound.mockClear();
-  await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true, value: { view: { version: 3 } } }); });
-  expect(bound.mock.calls).toEqual([['saved', arrived]]);
   return () => act(async () => { answer(); expect(await first).toMatchObject({ ok: true, value: { view: { version: 2 } } }); });
 }
 
@@ -1290,10 +1310,10 @@ it('a save whose reply is older than what is known of its view is no longer what
   const start = views.startSave();
   let first!: Promise<Result<SavedViewEntry>>;
   act(() => { first = start.overwrite().save(); });
-  await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: false, reason: 'conflict' }); });
-  await waitFor(() => expect(views.selected?.view.version).toBe(2));
+  await act(async () => { expect(await update('saved', { panels: arrived }, { expectedVersion: 2 })).toMatchObject({ ok: true, value: { view: { version: 3 } } }); });
+  await reread(store);
+  await waitFor(() => expect(views.selected?.view.version).toBe(3));
   act(() => show(arrived));
-  await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
   // The panels look as the first save took them, and version 3 stores something else.
   act(() => show(edited));
   expect(start.overtaken()).toBe(false);

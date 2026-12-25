@@ -2887,7 +2887,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     /** `stored` is open and the list could not be read again, so a pick in «내 메뉴» waits for the retry. */
     async function waiting(panels: ReactNode, prepare: (user: ReturnType<typeof userEvent.setup>) => Promise<void>) {
       const user = userEvent.setup();
-      const store = createFakeViewStore([stored, { ...other, myMenu: true } as typeof other]);
+      const store = createFakeViewStore([stored, { ...other, panels: null, myMenu: true } as typeof other]);
       store.caps.set(stored.id, { ...ALL, canEdit: false });
       mount(store, `/?scopeId=MEM&${period}`, <><AppSidebar onToggle={() => {}} />{panels}<GlobalContextBar /></>);
       await waitFor(() => expect(platform.scope.status).toBe('valid'));
@@ -2934,6 +2934,8 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
       await user.type(dialog.getByLabelText('뷰 이름'), '남긴 화면');
       await user.click(dialog.getByRole('button', { name: '저장' }));
       await waitFor(() => expect([...store.rows.values()].find(view => view.name === '남긴 화면')).toMatchObject({ kind: 'menu-view', panels: first }));
+      // The panels are in the new view, so the pick that waited goes on.
+      await waitFor(() => expect(selector()).toHaveAccessibleName(`저장된 뷰: ${other.name}`));
     }, 15_000);
 
     it('keeps every choice of the save menu, also after a save the question started was cancelled', async () => {

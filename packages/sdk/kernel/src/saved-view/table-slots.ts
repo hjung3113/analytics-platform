@@ -88,7 +88,14 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
       const entry = current();
       const lifetime = entry?.lifetime;
       // `vacated`: the screen registered this field before and its page is not mounted now, so there is nothing to read yet.
-      return { value: entry?.value as T | undefined, vacated: entry === undefined && fields.has(field), isCurrent: () => current() === entry && entry?.lifetime === lifetime };
+      // `arrangement`: what the value belongs to, another object once the page is mounted again or started over. `waits`: a view's value is still on its way there.
+      const waits = applied !== null && Object.hasOwn(applied.fields[field] ?? {}, key) && !applied.consumed.has(JSON.stringify([field, key]));
+      return { value: entry?.value as T | undefined, arrangement: lifetime ?? entry, waits, vacated: entry === undefined && fields.has(field), isCurrent: () => current() === entry && entry?.lifetime === lifetime };
+    },
+    /** Whether the last registration is ready and shows `saved`. What is not mounted or not ready yet shows nothing. */
+    shows(field: string, key: string, saved: unknown): boolean {
+      const entry = fields.get(field)?.get(key)?.at(-1);
+      return entry !== undefined && entry.ready !== false && (!entry.accepts || entry.accepts(saved as never)) && sameValue(entry.value, entry.project ? entry.project(saved as never) : saved);
     },
     /** What the user's standing edits of a field would lose, as its registration says; an edit a view ended loses nothing. */
     unsaved(field: string): UnsavedPanels | null {

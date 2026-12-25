@@ -677,7 +677,7 @@ describe('W1–W5: drill, query, Scope and user', () => {
     const after = settle(hwTime, before, now);
     expect(shape(hwTime, after, now)).toBe(panels);
     expect(after.dropped).toEqual({ ids: panels.includes('table') ? ['pareto'] : ['table', 'pareto'], seq: 1 });
-    expect(after.lifetime).not.toBe(before.lifetime);
+    expect(after.lifetime).toBe(before.lifetime);
     expect(invalidMenuViewPanels(saved(hwTime, after, now))).toBeNull();
     // W2: going back up is the same rule, and what is gone does not return.
     expect(shape(hwTime, settle(hwTime, after, { ...now, depth: 2 }), now)).toBe(panels);
