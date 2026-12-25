@@ -31,6 +31,8 @@ import { createNavigationGuard } from './navigationGuard';
 import { createTabMemory } from './tab-memory';
 import { createSupportRegistry } from '../saved-view/useSavedViewSupport';
 import { createViewSlotStore } from '../saved-view/table-slots';
+import { createViewKnowledge } from '../saved-view/view-knowledge';
+import { forgetOpenVersions } from '../saved-view/open-view';
 
 const NO_EQUIPMENT_AXES: readonly EquipmentAxisDescriptor[] = [];
 const NO_SLOTS: PlatformSlots = {};
@@ -194,20 +196,14 @@ export function PlatformProvider({ adapter, registry, location: firstLocation = 
   const user = session.user;
   const userId = user.id;
   // `adapterEpoch` counts adapter swaps (ADR-0071 §5: the generation includes the adapter), adjusted during render so the new key is used at once.
-  const [adapterEpoch, setAdapterEpoch] = useState({ adapter, epoch: 0 });
+  // Another saved view store is a swap too (#4523). The first one a host gives late replaces none.
+  const [adapterEpoch, setAdapterEpoch] = useState({ adapter, savedViews, epoch: 0 });
   let epoch = adapterEpoch.epoch;
-  if (adapterEpoch.adapter !== adapter) {
-    epoch++;
-    setAdapterEpoch({ adapter, epoch });
+  if (adapterEpoch.adapter !== adapter || adapterEpoch.savedViews !== savedViews) {
+    if (adapterEpoch.adapter !== adapter || adapterEpoch.savedViews !== undefined) epoch++;
+    setAdapterEpoch({ adapter, savedViews, epoch });
   }
   const gen = `${epoch}:${revision}:${userId}`;
-  // The same for the saved view store. The first one a host gives late replaces none.
-  const [storeEpoch, setStoreEpoch] = useState({ savedViews, epoch: 0 });
-  let store = storeEpoch.epoch;
-  if (storeEpoch.savedViews !== savedViews) {
-    if (storeEpoch.savedViews !== undefined || store > 0) store++;
-    setStoreEpoch({ savedViews, epoch: store });
-  }
   const [writeAttempts] = useState(createWriteAttempts);
   // Temporary screen UI also resets on a new session snapshot without a query revision bump.
   const [screenSession, setScreenSession] = useState({ session, epoch: 0 });
@@ -324,11 +320,15 @@ export function PlatformProvider({ adapter, registry, location: firstLocation = 
   const [savedViewChanges] = useState(createSavedViewChanges);
   const [savedViewSupports] = useState(createSupportRegistry);
   const savedViewSlots = useMemo(() => createViewSlotStore(gen), [gen]);
+  const tabOwner = `${epoch}:${userId}`;
+  const savedViewKnowledge = useMemo(() => createViewKnowledge(tabOwner), [tabOwner]);
   const [guard] = useState(createNavigationGuard);
   const [tabMemories] = useState(createTabMemory);
-  const tabGeneration = useMemo(() => ({ owner: `${epoch}:${userId}`, session: `${epoch}:${userId}:${sessionEpoch}`, renewal: screenSessionGeneration, store }), [epoch, userId, sessionEpoch, screenSessionGeneration, store]);
+  const tabGeneration = useMemo(() => ({ owner: tabOwner, session: `${tabOwner}:${sessionEpoch}`, renewal: screenSessionGeneration }), [tabOwner, sessionEpoch, screenSessionGeneration]);
   const tabMemory = useMemo(() => tabMemories.of(tabGeneration), [tabMemories, tabGeneration]);
   useInsertionEffect(() => { tabMemories.enter(tabGeneration); }, [tabMemories, tabGeneration]);
+  // The versions this window keeps for a reload are of the server and store that were there before.
+  useLayoutEffect(() => { if (epoch > 0) forgetOpenVersions(); }, [epoch]);
   // A new session generation never asks: a request still open for the old one is dropped (never confirmed).
   useEffect(() => { guard.dropRequest(); }, [guard, gen]);
   const [usageSessionId] = useState(() => {
@@ -556,9 +556,9 @@ export function PlatformProvider({ adapter, registry, location: firstLocation = 
       session, user, revision, isCurrentGeneration, refreshEpochs, writeAttempts, can, canOpen, globalMenus, menusInSpace, accessibleSpaces, lastScope, toggleFavorite, readRecent,
       toast, dismissToast, holdToast, defaultRangeTo, slots, homeTodo, setPaletteOpen, setSwitcherOpen, scopeSelector,
     },
-    internal: { downloadAhead, mainTabs, favorites, sessionDrafts, tabMemory, currentRevision: revisions.get, selectionPortCache, queryEngine, registerIsolatedReadClient, hierarchyRefresh, screenSessionGeneration, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, mainNavigation: pageNavigation, guard, initialUrl, addressState, addressPolicy, recordVisit, rememberScope, spaceIdMigrations },
+    internal: { downloadAhead, mainTabs, favorites, sessionDrafts, tabMemory, currentRevision: revisions.get, selectionPortCache, queryEngine, registerIsolatedReadClient, hierarchyRefresh, screenSessionGeneration, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, savedViewKnowledge, userIdRef, usageNav, mainNavigation: pageNavigation, guard, initialUrl, addressState, addressPolicy, recordVisit, rememberScope, spaceIdMigrations },
   }), [registry, adapter, location, absoluteUrl, equipmentAxes, queryHistory, savedViews, searchPeople, shareSnapshots, session, user, revision, isCurrentGeneration, refreshEpochs, writeAttempts, can, canOpen, globalMenus, menusInSpace, accessibleSpaces, lastScope, favorites, toggleFavorite, readRecent,
-    toast, dismissToast, holdToast, defaultRangeTo, slots, homeTodo, setPaletteOpen, setSwitcherOpen, scopeSelector, revisions, selectionPortCache, queryEngine, registerIsolatedReadClient, hierarchyRefresh, screenSessionGeneration, sessionDrafts, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, pageNavigation, guard, initialUrl, addressState, addressPolicy, recordVisit, rememberScope, spaceIdMigrations, downloadAhead, mainTabs, tabMemory]);
+    toast, dismissToast, holdToast, defaultRangeTo, slots, homeTodo, setPaletteOpen, setSwitcherOpen, scopeSelector, revisions, selectionPortCache, queryEngine, registerIsolatedReadClient, hierarchyRefresh, screenSessionGeneration, sessionDrafts, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, savedViewKnowledge, userIdRef, usageNav, pageNavigation, guard, initialUrl, addressState, addressPolicy, recordVisit, rememberScope, spaceIdMigrations, downloadAhead, mainTabs, tabMemory]);
   const overlay = useMemo((): OverlayState => ({ paletteOpen, paletteSession, switcherOpen, switcherSession }), [paletteOpen, paletteSession, switcherOpen, switcherSession]);
   return (
     <AppContext.Provider value={value}>

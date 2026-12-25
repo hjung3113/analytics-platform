@@ -97,6 +97,20 @@ describe('the list of tabs', () => {
     seen.hold(hold(['b']));
     expect(state()).toEqual(['live', 'kept']);
   });
+
+  it.each<[string, ReturnType<typeof hold>[], ShownEntry | null, string | undefined, string[]]>([
+    ['M2: that has the shown tab no more ends its record when another tab is shown', [hold(['b'])], { ...AT, tab: 'b' }, undefined, ['ended', 'gone']],
+    ['M2: also when the board is shown', [hold(['b'])], null, undefined, ['ended', 'gone']],
+    ['M3: that is followed by one with the tab ends nothing', [hold(['b']), hold(['a', 'b'])], { ...AT, tab: 'b' }, undefined, ['live', 'kept']],
+    ['M4: that has the tab ends nothing on the board', [hold(['a'])], null, undefined, ['live', 'kept']],
+    ['M4: nor at an address that is still being read', [hold(['a'])], null, 'b', ['live', 'kept']],
+  ])('%s', (_name, lists, entry, tab, after) => {
+    const { seen, state } = start();
+    for (const list of lists) seen.hold(list);
+    expect(state()).toEqual(['live', 'kept']);
+    seen.arrive(entry, tab);
+    expect(state()).toEqual(after);
+  });
 });
 
 describe('the generation', () => {
@@ -110,13 +124,12 @@ describe('the generation', () => {
     expect([main.ended ? 'ended' : 'live', memory.of(next).records.read(MAIN) === main ? 'kept' : 'gone']).toEqual(after);
   });
 
-  it('is of another saved view store: its records are over for good, also when the first store comes back, and drafts and seen screens stay', () => {
-    const { memory, seen, main } = start(), other = { ...NOW, store: 1 }, back = { ...NOW, store: 2 };
+  it('is of another saved view store, which counts as another adapter: its records are over for good, also when the first store comes back', () => {
+    const { memory, seen, main } = start(), other = { owner: '1:u1', session: '1:u1:1', renewal: 'r2' }, back = { owner: '2:u1', session: '2:u1:1', renewal: 'r3' };
     memory.enter(other);
-    expect([main.ended, memory.of(other).records.read(MAIN), seen.isCurrentStore(), memory.of(other).isCurrentStore()]).toEqual([true, null, false, true]);
+    expect([main.ended, memory.of(other).records.read(MAIN), seen.records.read(MAIN)]).toEqual([true, null, null]);
     memory.enter(back);
-    expect([memory.of(back).records.read(MAIN), seen.isCurrentStore()]).toEqual([null, false]);
-    expect([memory.of(back).drafts === seen.drafts, memory.of(back).recents === seen.recents]).toEqual([true, true]);
+    expect([memory.of(back).records.read(MAIN), seen.records.read(MAIN)]).toEqual([null, null]);
   });
 
   it('that is over changes nothing and is told nothing', () => {

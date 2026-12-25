@@ -3,10 +3,10 @@ import { createTabDrafts } from '../query/draft-state';
 import { routeKey } from './tab-stamp';
 
 /**
- * Whose memory it is, from the longest life to the shortest. `owner`: the adapter and the person. `session`: also the session snapshot. `renewal`: also the
- * same session renewed, which may allow less. `store`: counts the saved view stores the host gave, and only the records are of one.
+ * Whose memory it is, from the longest life to the shortest. `owner`: the adapter, the saved view store and the person. `session`: also the session
+ * snapshot. `renewal`: also the same session renewed, which may allow less.
  */
-export type TabGeneration = { readonly owner: string; readonly session: string; readonly renewal: string; readonly store?: number };
+export type TabGeneration = { readonly owner: string; readonly session: string; readonly renewal: string };
 /** What an entry shows: its live tab by screen key, the screen in each place of it, and the Scope the address names. */
 export type ShownEntry = { readonly tab: string; readonly main: string; readonly side: string | null; readonly scopeId: string | null };
 /** A place of a live tab and the screen in it. */
@@ -14,6 +14,7 @@ export type TabPlace = { readonly tab: string; readonly place: 'main' | 'side'; 
 /** What a screen keeps in its place. Only this says when it is over; the rest is the screen's own. An ended one can be read until another takes its place. */
 export type TabRecord = { ended: boolean; readonly scopeId: string | null };
 type HeldRecord = TabPlace & { readonly record: TabRecord };
+type TabList = { open: ReadonlySet<string>; closed: ReadonlySet<string> };
 
 /** A screen by its menu and route params. Its page keys are its own: a drill is the same screen. */
 export const screenName = (menuId: string, params: Record<string, string>) => routeKey({ menuId, params, query: '' });
@@ -27,6 +28,7 @@ export function createTabMemory() {
   const seen = new Map<string, { drafts: ReturnType<typeof createTabDrafts>; recents: ReturnType<typeof createRecentPlaces> }>();
   let held: readonly HeldRecord[] = [];
   let shownTab: string | null = null;
+  let listed: TabList | null = null;
 
   /** Ends the records `over` names and takes them out of their place. */
   const free = (over: (at: HeldRecord) => boolean) => {
@@ -37,17 +39,24 @@ export function createTabMemory() {
     });
   };
 
+  /** A tab in neither list takes its records along, unless it is shown: the list can be a step behind the address. */
+  const applyList = () => {
+    const tabs = listed;
+    if (tabs) free(({ tab }) => tab !== shownTab && !tabs.open.has(tab) && !tabs.closed.has(tab));
+  };
+
   return {
     /** The committed generation. It runs before the effects of the screens it draws. */
     enter(generation: TabGeneration) {
-      if (current?.owner !== generation.owner || current.store !== generation.store) free(() => true);
-      else if (current.renewal !== generation.renewal) for (const { record } of held) record.ended = true;
+      if (current?.owner !== generation.owner) {
+        free(() => true);
+        listed = null;
+      } else if (current.renewal !== generation.renewal) for (const { record } of held) record.ended = true;
       current = generation;
       for (const session of seen.keys()) if (session !== generation.session) seen.delete(session);
     },
     of(generation: TabGeneration) {
-      const isCurrentStore = () => current?.store === generation.store;
-      const isCurrent = () => current?.renewal === generation.renewal && isCurrentStore();
+      const isCurrent = () => current?.renewal === generation.renewal;
       let payloads = seen.get(generation.session);
       if (!payloads) {
         payloads = { drafts: createTabDrafts(), recents: createRecentPlaces() };
@@ -59,10 +68,6 @@ export function createTabMemory() {
         drafts,
         /** «최근 본 화면». They live for the `session`. */
         recents,
-        /** Which of the host's saved view stores it is; above 0 another one was there before in this document. */
-        store: generation.store ?? 0,
-        /** Whether that store is still the host's, never true again once another one took its place. */
-        isCurrentStore,
         /** One record per place, live until the address, the tab list or the generation ends it, or another takes its place. */
         records: {
           read: ({ tab, place, screen }: TabPlace): TabRecord | null =>
@@ -79,7 +84,9 @@ export function createTabMemory() {
          */
         arrive(entry: ShownEntry | null, tab: string | null = entry?.tab ?? null) {
           if (!isCurrent()) return;
+          const left = shownTab !== tab;
           shownTab = tab;
+          if (left) applyList();
           if (!entry) return;
           free(at => at.tab === entry.tab && at.screen !== entry[at.place]);
           for (const { tab, record } of held) if (tab === entry.tab && record.scopeId !== entry.scopeId) record.ended = true;
@@ -90,9 +97,11 @@ export function createTabMemory() {
           recents.forget('main', tab);
           recents.forget('side', tab);
         },
-        /** The person's tabs now, open and closed. A tab in neither list takes its records along, unless it is shown: the list can be a step behind the address. */
-        hold(tabs: { open: ReadonlySet<string>; closed: ReadonlySet<string> }) {
-          if (isCurrent()) free(({ tab }) => tab !== shownTab && !tabs.open.has(tab) && !tabs.closed.has(tab));
+        /** The person's tabs now, open and closed. The last lists apply again once another tab is the shown one. */
+        hold(tabs: TabList) {
+          if (!isCurrent()) return;
+          listed = tabs;
+          applyList();
         },
       };
     },

@@ -35,6 +35,11 @@ let shown: { panels: MenuViewPanels | null; make: (panels: MenuViewPanels | null
 /** The person's own table settings outlive the screen, as the preferences do. */
 let tableKept: TableViewState = {};
 let tableReady = true;
+/** A second table of the same screen, which only some rows have. */
+let secondTable = false;
+/** Holds the panels a view hands out until the test lets them reach the screen. */
+let panelsWait = false, arrivePanels = () => {};
+let secondKept: TableViewState = {};
 const tableOpened = vi.fn();
 
 /** A screen that holds its panels itself, as `useWorkspacePanels` does, so they go with it. */
@@ -42,9 +47,14 @@ function Page() {
   const [panels, make] = useState<MenuViewPanels | null>(null);
   const [table, setTable] = useState(tableKept);
   const [ready] = useState(() => tableReady);
-  useSavedViewPanels({ value: panels, onOpen: outcome => { if (outcome !== 'unreadable') make(outcome); } });
+  useSavedViewPanels({ value: panels, onOpen: outcome => { if (outcome === 'unreadable') return; arrivePanels = () => make(outcome); if (!panelsWait) arrivePanels(); } });
   useSavedViewTableState('rows', { value: table, ready, apply: value => { tableOpened(value); tableKept = value; setTable(value); } });
   shown = { panels, make };
+  return secondTable ? <SecondTable /> : null;
+}
+function SecondTable() {
+  const [table, setTable] = useState(secondKept);
+  useSavedViewTableState('cells', { value: table, ready: true, apply: value => { secondKept = value; setTable(value); } });
   return null;
 }
 function Tabs() { tabs = useMainTab(); return null; }
@@ -94,6 +104,9 @@ beforeEach(() => {
   sessionStorage.setItem(`platform:tab:${session.user.id}`, 'a');
   tableReady = true;
   tableKept = {};
+  secondTable = false;
+  panelsWait = false;
+  secondKept = {};
   tableOpened.mockClear();
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
@@ -784,6 +797,64 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
       expect([await save(), row(store)!.tables]).toEqual(['conflict', { rows: THEIR_GROUPS }]);
     });
 
+    /** The person leaves the tab for another one and comes back at the address it had. */
+    const awayAndBack = async () => {
+      const address = window.location.pathname + window.location.search;
+      await open('b', at('2'));
+      await show('a', address);
+    };
+    const withTables = (tables: Record<string, TableViewState>) => ({ ...view(menuId), tables });
+
+    it.each<[string, Record<string, TableViewState>, Record<string, TableViewState>, boolean]>([
+      ['T3: another window took the column groups away', { rows: GROUPED }, {}, false],
+      ['T4: another window took the groups of one of two tables away', { rows: GROUPED, cells: GROUPED }, { rows: GROUPED }, true],
+      ['T5: another window added groups to a table on the screen', {}, { rows: THEIR_GROUPS }, false],
+      ['T5: another window added groups to a table that is not mounted', { rows: GROUPED }, { rows: GROUPED, cells: THEIR_GROUPS }, false],
+    ])('%s; after a renewal and a return the overwrite is a conflict', async (_name, before, after, second) => {
+      secondTable = second;
+      const store = await mount([withTables(before)]);
+      await theirs(store, { tables: after });
+      await renew();
+      expect(views.selected?.view.version).toBe(2);
+      await awayAndBack();
+      expect([await save(), row(store)!.tables, row(store)!.version]).toEqual(['conflict', after, 2]);
+    });
+
+    it('T7: the copy goes on through each record that ends, however often the session is renewed and the tab is left', async () => {
+      const store = await mount();
+      await theirs(store, { tables: { rows: THEIR_GROUPS } });
+      for (let i = 0; i < 2; i++) { await renew(); await awayAndBack(); }
+      expect([await save(), row(store)!.tables]).toEqual(['conflict', { rows: THEIR_GROUPS }]);
+    });
+
+    it('T8: after a reload only the version is known, so what another window saved since is a conflict', async () => {
+      const store = await mount();
+      await theirs(store, { tables: { rows: THEIR_GROUPS } });
+      await reload(store);
+      expect([await save(), row(store)!.tables]).toEqual(['conflict', { rows: THEIR_GROUPS }]);
+    });
+
+    it('T9: until the panels of the newer copy are on the screen an overwrite is from the old one, also when they are others than those left', async () => {
+      const store = await mount();
+      await theirs(store, { panels: charts('x', 'y') });
+      panelsWait = true;
+      await awayAndBack();
+      expect([views.selected?.view.version, shown.panels]).toEqual([2, null]);
+      expect([await save(), storedPanels(store)]).toEqual(['conflict', 2]);
+      expect(await save()).toBe('saved');
+    });
+
+    it('T9: a condition changed before is still from the old copy once those panels arrived', async () => {
+      const store = await mount();
+      await edit('9');
+      await theirs(store, { panels: charts('x', 'y') });
+      panelsWait = true;
+      await awayAndBack();
+      await move(() => { arrivePanels(); });
+      expect(screen()).toEqual({ ...OPEN, panels: 2, modified: true });
+      expect([await save(), storedPanels(store), storedQ(store)]).toEqual(['conflict', 2, '1']);
+    });
+
     describe('another store takes the place of the first', () => {
       const adapter = testAdapter({ session: () => session });
       /** `selector`: a host can draw it only for the menu that is shown. */
@@ -824,6 +895,28 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
         expect([await save(), storedQ(other)]).toEqual(['conflict', '2']);
         // The person was told, so the next press goes over what was read since (§21.2).
         expect([await save(), storedQ(other), first.calls]).toEqual(['saved', '1', []]);
+      });
+
+      it('S3: has the view without its column groups: nothing of the first store is written there without a conflict', async () => {
+        const first = createFakeSavedViewStore([view(menuId)]), other = createFakeSavedViewStore([withTables({})]), to = await mountOn(first);
+        expect(await save()).toBe('saved');
+        await to(other);
+        await awayAndBack();
+        expect([await save(), row(other)!.tables]).toEqual(['conflict', {}]);
+      });
+
+      it('S4: the first store a host gives late replaces none, so nothing starts over', async () => {
+        window.history.replaceState(null, '', at('1'));
+        const treeOf = (store?: Store) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry} {...(store && { savedViews: store })} mainTabs><Tabs /><Frame /></PlatformProvider></I18nProvider>;
+        const { rerender } = render(treeOf());
+        await quiet();
+        const { isCurrentGeneration } = platform, store = createFakeSavedViewStore([view(menuId)]);
+        act(() => { shown.make(charts('mine')); });
+        await move(() => { rerender(treeOf(store)); });
+        await waitFor(() => expect(views.status).toBe('ready'));
+        expect([isCurrentGeneration(), shown.panels]).toEqual([true, charts('mine')]);
+        await act(async () => { expect(await views.saveAs({ name: 'made', kind: 'menu-view' })).toMatchObject({ ok: true }); });
+        expect([...store.rows.keys()].map(id => storedPanels(store, id))).toEqual([1, 1]);
       });
 
       it('goes on at once with a view that is the same there', async () => {

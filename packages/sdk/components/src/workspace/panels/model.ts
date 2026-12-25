@@ -114,6 +114,8 @@ export interface PanelState {
   /** `null` right after an Open: the next conditions are taken as they are. */
   readonly settled: { readonly query: string; readonly depth: number | undefined } | null;
   readonly entries: readonly PanelEntry[];
+  /** The panels the user made or changed on this screen, by id. They stay in it after a save, which ends `unsaved`. */
+  readonly touched: readonly string[];
   /** A connection was edited, so drill and query keep every panel. */
   readonly kept: boolean;
   readonly viewId: string | null;
@@ -143,8 +145,10 @@ export type PanelEvent =
   | { readonly kind: 'edit'; readonly instance: PanelInstance; readonly connections?: boolean }
   | { readonly kind: 'chart'; readonly instance: PanelInstance; readonly pinned?: boolean }
   | { readonly kind: 'open'; readonly outcome: SavedViewPanelsOutcome; readonly viewId: string | null }
-  /** `viewId` is the selected view. `stored` is the graph a save wrote, as it was at the press, or `null` when nothing holds the panels any more. Left out, what holds them stays. `handover`: the save made this view, and this was the layout then. `taken`: the entries `stored` was read from; left out, they are the ones here. `heldBy`: the view that holds them where it is not the selected one, which stays as it is with its layout and notice. */
-  | { readonly kind: 'bound'; readonly viewId: string | null; readonly stored?: MenuViewPanels | null; readonly taken?: Entries | undefined; readonly heldBy?: string; readonly handover?: CapturedLayout | undefined }
+  /** `viewId` is the selected view. `stored` is the graph a save wrote, as it was at the press, or `null` when nothing holds the panels any more. Left out, what holds them stays. `handover`: the save made this view, and this was the layout then. `taken`: the entries `stored` was read from; left out, they are the ones here. */
+  | { readonly kind: 'bound'; readonly viewId: string | null; readonly stored?: MenuViewPanels | null; readonly taken?: Entries | undefined; readonly handover?: CapturedLayout | undefined }
+  /** No save: `stored` is what the views these panels were opened from or saved into are known to store now. */
+  | { readonly kind: 'known'; readonly stored: MenuViewPanels }
   /** A workspace has opened the layout of the new view with this value. */
   | { readonly kind: 'taken'; readonly handover: CapturedLayout }
   | { readonly kind: 'show'; readonly slot: string; readonly options?: RevealOptions }
@@ -415,7 +419,7 @@ const sameEntries = (left: Entries, right: Entries) => left.length === right.len
 // ---- settle: R3–R5, R7, W1–W5
 
 const fresh = (now: PanelNow, last: PanelState | null): PanelState => ({
-  owner: now.owner, settled: null, entries: [], kept: false, viewId: null, heldBy: null, lifetime: {}, notice: null,
+  owner: now.owner, settled: null, entries: [], touched: [], kept: false, viewId: null, heldBy: null, lifetime: {}, notice: null,
   reveal: { seq: last?.reveal.seq ?? 0, queue: [], items: {} }, dropped: { ids: [], seq: last?.dropped.seq ?? 0 },
 });
 /**
@@ -469,7 +473,7 @@ export function settle(rules: PanelSlotRules, state: PanelState | null, now: Pan
     const kept = keepEntries(rules, next.entries, keep, now), stays = new Set(kept.map(({ instance }) => instance.id));
     // What a view holds or the address and one gesture bring back is no loss for a save on its way. A made chart no view holds yet is one (#4523).
     const lost = next.entries.some(({ by, inView, instance }) => by === 'user' && !inView && instance.source.kind === 'chart' && !stays.has(instance.id));
-    next = { ...next, entries: kept, ...(lost && { lifetime: {} }), reveal: { ...next.reveal, queue: [] } };
+    next = { ...next, entries: kept, touched: next.touched.filter(id => stays.has(id)), ...(lost && { lifetime: {} }), reveal: { ...next.reveal, queue: [] } };
   }
   const entries = byAddress(rules, next.entries, now);
   if (entries !== next.entries) next = { ...next, entries };
@@ -630,6 +634,15 @@ const heldAs = (rules: PanelSlotRules, entries: Entries, stored: MenuViewPanels 
   const inView = was && was.made !== entry.made ? undefined : stored?.instances.find(instance => instance.id === id);
   return inView ? rated(rules, entries, { ...entry, inView, ...(entry.by === 'user' && { unsaved: entry.unsaved ?? 'costly' }) }, now) : released(entry);
 });
+/**
+ * The panels as the views they came from store them now. One the user made or changed is saved only where one of them has it as it is; one nobody touched
+ * stays held while any of them can be read, whatever it stores by now.
+ */
+const knownAs = (rules: PanelSlotRules, { entries, touched }: PanelState, stored: MenuViewPanels, now: PanelNow): Entries => entries.map(entry => {
+  const { id } = entry.instance, inView = stored.instances.find(instance => instance.id === id), own = touched.includes(id);
+  if (!inView) return own ? released(entry) : entry;
+  return rated(rules, entries, { ...entry, inView, ...(own && { unsaved: entry.unsaved ?? 'costly' }) }, now);
+});
 /** The hardest to make again of what the user made, no view holds and the address alone would not open again. `refused`: a settings edit that could not be applied. */
 export function unsavedOf(rules: PanelSlotRules, { entries }: PanelState, now: PanelNow, refused: boolean): UnsavedPanels | null {
   if (refused) return UNSAVED.edit ?? null;
@@ -714,7 +727,8 @@ export function apply(rules: PanelSlotRules, given: PanelState | null, now: Pane
     const next = made === undefined || kept === entries ? kept : kept.map(entry => entry.instance.id === made ? rated(rules, kept, marked(entry, UNSAVED[event.kind]), now) : entry);
     // Closing what the address opened changes the address, not the panels a save would write.
     const edited = !sameEntries(next.filter(entry => entry.by === 'user'), entries.filter(entry => entry.by === 'user'));
-    const result: PanelState = { ...state, entries: next, ...(edited && state.notice && { notice: 'replaced' as const }), ...(queue && { reveal: { ...reveal, seq: reveal.seq + 1, queue } }), ...change };
+    const touched = made !== undefined && UNSAVED[event.kind] ? [...state.touched, made] : state.touched;
+    const result: PanelState = { ...state, entries: next, touched: touched.filter((id, index) => touched.indexOf(id) === index && next.some(entry => entry.instance.id === id)), ...(edited && state.notice && { notice: 'replaced' as const }), ...(queue && { reveal: { ...reveal, seq: reveal.seq + 1, queue } }), ...change };
     const refused = edited && !unlimited ? limitOf(rules, result, now) : null;
     if (refused) return { refused };
     const write = writeOf(page, patch, replace);
@@ -768,8 +782,8 @@ export function apply(rules: PanelSlotRules, given: PanelState | null, now: Pane
       const handover = event.handover ?? (viewId === state.viewId ? state.handover : undefined);
       const dropped = viewId === state.viewId ? state.dropped : { ...state.dropped, ids: [] };
       const held = (list: Entries): Entries => stored === undefined ? list : heldAs(rules, list, stored, now, taken);
-      const heldBy = event.heldBy ?? (stored === undefined ? state.heldBy : viewId ?? (stored && state.heldBy));
-      if (state.notice !== 'replaced' || event.heldBy !== undefined) return { state: viewId === state.viewId && stored === undefined ? state : { ...state, viewId, handover, heldBy, notice: viewId === state.viewId ? state.notice : null, dropped, entries: held(entries) } };
+      const heldBy = stored === undefined ? state.heldBy : viewId ?? (stored && state.heldBy);
+      if (state.notice !== 'replaced') return { state: viewId === state.viewId && stored === undefined ? state : { ...state, viewId, handover, heldBy, notice: viewId === state.viewId ? state.notice : null, dropped, entries: held(entries) } };
       // The save wrote these panels in place of the unreadable ones. Nothing changes on screen: what the address opened and the save wrote is the user's now.
       const written = graphOf(rules, state, now)?.instances.map((instance): PanelEntry => {
         const entry = entries.find(({ instance: { id } }) => id === instance.id);
@@ -777,6 +791,7 @@ export function apply(rules: PanelSlotRules, given: PanelState | null, now: Pane
       });
       return { state: { ...state, viewId, handover, heldBy, notice: null, dropped, entries: byAddress(rules, held(written ?? []), now) } };
     }
+    case 'known': return { state: { ...state, entries: knownAs(rules, state, event.stored, now) } };
     case 'taken': return { state: state.handover === event.handover ? { ...state, handover: undefined } : state };
     case 'show': {
       // After the panels still coming forward, and before one that waits for its item.

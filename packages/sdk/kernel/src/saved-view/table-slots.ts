@@ -5,7 +5,7 @@ import type { UnsavedPanels } from './useSavedViewPanels';
 declare const process: { env: { NODE_ENV?: string } };
 type SaveBlock = string | Text;
 const NO_SAVE_BLOCKS: readonly SaveBlock[] = [];
-type Slot = { value: unknown; heldBy?: string | null; ready?: boolean | undefined; edit?: object | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: never, viewId: string) => void; onViewIdChange?: (viewId: string | null, stored?: unknown, created?: boolean) => void; accepts?: (value: never) => boolean; project?: (value: never) => unknown };
+type Slot = { value: unknown; ready?: boolean | undefined; edit?: object | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: never, viewId: string) => void; onViewIdChange?: (viewId: string | null, stored?: unknown, created?: boolean) => void; accepts?: (value: never) => boolean; project?: (value: never) => unknown };
 export type ViewSlots = ReturnType<typeof createScreenSlots>;
 export const saveBlockKey = (reason: SaveBlock): string =>
   JSON.stringify(typeof reason === 'string' ? [reason, reason] : [reason.ko, reason.en]);
@@ -54,7 +54,7 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
     snapshot: () => revision,
     changed: emit,
     retry(field: string, key: string) { applyKey(field, key); emit(); },
-    register<T>(field: string, key: string, slot: { value: T; heldBy?: string | null; ready?: boolean | undefined; edit?: object | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: T, viewId: string) => void; onViewIdChange?: Slot['onViewIdChange']; accepts?: (value: T) => boolean; project?: (value: T) => T; single?: boolean }) {
+    register<T>(field: string, key: string, slot: { value: T; ready?: boolean | undefined; edit?: object | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: T, viewId: string) => void; onViewIdChange?: Slot['onViewIdChange']; accepts?: (value: T) => boolean; project?: (value: T) => T; single?: boolean }) {
       let keys = fields.get(field);
       if (!keys) { keys = new Map(); fields.set(field, keys); }
       const entry = slot as Slot;
@@ -92,6 +92,8 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
       const waits = applied !== null && Object.hasOwn(applied.fields[field] ?? {}, key) && !applied.consumed.has(JSON.stringify([field, key]));
       return { value: entry?.value as T | undefined, arrangement: lifetime ?? entry, waits, vacated: entry === undefined && fields.has(field), isCurrent: () => current() === entry && entry?.lifetime === lifetime };
     },
+    /** The keys that have a registration now. */
+    keysOf: (field: string): string[] => [...fields.get(field)?.keys() ?? []],
     /** Whether the last registration is ready and shows `saved`. What is not mounted or not ready yet shows nothing. */
     shows(field: string, key: string, saved: unknown): boolean {
       const entry = fields.get(field)?.get(key)?.at(-1);
@@ -128,8 +130,6 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
         for (const key of fields.get(field)?.keys() ?? []) applyKey(field, key);
       }
     },
-    /** The view that holds what the last registration shows, selected or not. */
-    heldBy: (field: string, key: string): string | null => fields.get(field)?.get(key)?.at(-1)?.heldBy ?? null,
     changeViewId(field: string, key: string, viewId: string | null, stored?: unknown, created?: boolean) {
       for (const entry of fields.get(field)?.get(key) ?? []) entry.onViewIdChange?.(viewId, stored, created);
     },

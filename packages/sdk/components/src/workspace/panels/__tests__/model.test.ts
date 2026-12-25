@@ -1580,6 +1580,7 @@ describe('every event changes only what its row names', () => {
     select: [['another trend', { kind: 'select', panel: 'trend', item: 'M1/b', linked: true }, { page: { ...page, trend: ['M1/b'] } }]],
     show: [['the made chart', { kind: 'show', slot: 'saved-instance-chart-1' }, {}]],
     revealed: [['what came forward', { kind: 'revealed' }, {}]],
+    known: [['its view stores none of them now', { kind: 'known', stored: graph() }, {}]],
     taken: [['no layout waits', { kind: 'taken', handover: { from: 'none', stored: { getItem: () => null, setItem: () => {} } } }, {}]],
     bound: [
       ['a save', save, { notice: null }],

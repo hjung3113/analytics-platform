@@ -9,6 +9,7 @@ import { PANE_USAGE_VIAS, type MainUsageVia, type Pair, type SpaceDef } from '@a
 import type { createSavedViewChanges } from '../saved-view/my-menus';
 import type { SupportRegistry } from '../saved-view/useSavedViewSupport';
 import type { createViewSlotStore } from '../saved-view/table-slots';
+import type { ViewKnowledge } from '../saved-view/view-knowledge';
 import type { HostPlatform, Recent, Toast } from './types';
 import type { ScreenVisit } from './visit';
 import type { SessionDraftStore } from './sessionDraft';
@@ -56,6 +57,8 @@ export type AppInternal = {
   savedViewChanges: ReturnType<typeof createSavedViewChanges>;
   savedViewSupports: SupportRegistry;
   savedViewSlots: ReturnType<typeof createViewSlotStore>;
+  /** What is known of the views of the host's store. It lasts as long as the tab memory's records, which name them. */
+  savedViewKnowledge: ViewKnowledge;
   userIdRef: { readonly current: string };
   /** Main-screen navigation trail for usage `entry` (#605): the last navigation's `via` and the menu of the screen shown before. Never persisted. A board pane keeps its own trail in `useScreenState` (`PaneUsageTrail`). */
   usageNav: { current: UsageNavTrail };

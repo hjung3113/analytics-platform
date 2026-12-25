@@ -1208,6 +1208,17 @@ it('an overwrite reaches no panels of a page that started over with others meanw
   expect(bound).not.toHaveBeenCalled();
 });
 
+it('an own overwrite that is answered, and read back in the list, hands its panels back once (#4523)', async () => {
+  const store = await mount({ store: withSet(), registrations: 0, children: <ShownPanels /> });
+  await act(async () => { await views.select('saved'); });
+  act(() => show(arrived));
+  bound.mockClear();
+  await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true, value: { view: { version: 2 } } }); });
+  await reread(store);
+  await waitFor(() => expect(views.selected?.view.version).toBe(2));
+  expect(bound.mock.calls).toEqual([['saved', arrived]]);
+});
+
 /** Two overwrites of `saved`: the reply to the first (version 2) is held, a later one of another window (version 3) was read. */
 async function overwrittenTwice(store: Store) {
   await mount({ store, registrations: 0, children: <ShownPanels /> });
