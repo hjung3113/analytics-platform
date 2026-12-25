@@ -190,8 +190,8 @@ describe('<ReporterVocDetail> fed an operator envelope', () => {
     expect(await screen.findByRole('heading', { name: '로그인이 안 됩니다' })).toBeTruthy();
     expect(screen.getAllByRole('heading', { level: 2 })).toHaveLength(1);
     expect(screen.getByText('VOC-0042')).toBeTruthy();
-    // The status badge and the progress stage line (current step) both name the status.
-    expect(screen.getAllByText('검토 중')).toHaveLength(2);
+    // The status badge is the current step of the progress stage line, so the status is said once (#4694).
+    expect(screen.getAllByText('검토 중')).toHaveLength(1);
     expect(screen.getByRole('listitem', { current: 'step' }).textContent).toBe('검토 중');
     expect(screen.getByText('아침마다 로그인이 실패합니다.')).toBeTruthy();
     expect(screen.getByRole('link', { name: /log\.txt/ })).toBeTruthy();

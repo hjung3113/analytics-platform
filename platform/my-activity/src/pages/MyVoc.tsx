@@ -1,6 +1,6 @@
 import { useMessages, PlatformLink, usePlatform } from '@ap/kernel';
 import { MY_ACTIVITY_MESSAGES } from '../messages';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { TriangleAlert } from 'lucide-react';
 import { PlatformPage, StateMessage } from '@ap/components';
 import { Button } from '@ap/ui';
@@ -9,6 +9,22 @@ import { FeatureBridge } from '@ap/feature-bridge';
 import { pagePatch, parseVocPage } from '../feature/voc-query';
 
 const CLEARED_FOCUS: Record<string, PublicVocInitialFocus> = { q: 'q', status: 'list', sort: 'list', mine: 'mine', system: 'system', focus: 'list' };
+
+/**
+ * The actions of the reading pane. They stand inside the detail, so each of its states (loading, loaded, failed) mounts them anew;
+ * the one that held focus hands it to its successor, or focus would fall to `<body>` when the detail arrives.
+ */
+function PaneActions({ focusedIndex, children }: { focusedIndex: RefObject<number>; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const actions = ref.current;
+    const successor = actions?.children[focusedIndex.current];
+    focusedIndex.current = -1;
+    if (successor instanceof HTMLElement && document.activeElement === document.body) successor.focus({ preventScroll: true });
+    return () => { focusedIndex.current = Array.from(actions?.children ?? []).findIndex(action => action === document.activeElement); };
+  }, [focusedIndex]);
+  return <div ref={ref} className="flex flex-wrap justify-end gap-2">{children}</div>;
+}
 
 /**
  * 소통 › VOC (ADR-0110, prototype ② B): every VOC in the actor's reach as a list, and the selected one (`focus`) in a reading pane beside it.
@@ -25,6 +41,7 @@ export default function MyVoc() {
   const listPaneRef = useRef<HTMLDivElement>(null);
   const detailPaneRef = useRef<HTMLElement>(null);
   const listFocusRequested = useRef(false);
+  const focusedAction = useRef(-1);
   // Set when a row is chosen: the list may be about to disappear under the user's focus.
   const detailFocusRequested = useRef(false);
   const onSelect = useCallback((id: string) => { detailFocusRequested.current = true; setPage({ focus: id }); }, [setPage]);
@@ -78,14 +95,13 @@ export default function MyVoc() {
           <section ref={detailPaneRef} tabIndex={-1} aria-label={m('myVocVOCDetails')} className={`bg-surface-detail min-h-0 min-w-0 overflow-y-auto [--page-sticky-offset:0px] @3xl/voc:block ${focus === null ? 'hidden' : ''}`}>
             {focus === null
               ? <p className="p-6 text-sm text-text-muted">{m('myVocPickAVOCInTheListTo')}</p>
-              : <>
-                <div className="flex flex-wrap justify-end gap-2 px-4 pt-3">
+              : <VocReadingPane key={focus} vocId={focus} variant="embedded" actions={
+                <PaneActions focusedIndex={focusedAction}>
                   <Button size="sm" variant="secondary" className="@3xl/voc:hidden" onClick={() => { listFocusRequested.current = true; setPage({ focus: null }); }}>{m('myVocShowList')}</Button>
                   {canOpen('inbox') && <Button asChild size="sm" variant="secondary"><PlatformLink href={linkTo('inbox', { page: { focus }, returnTo: true })}>{m('myVocHandleInWorkflow')}</PlatformLink></Button>}
                   <Button asChild size="sm" variant="secondary"><PlatformLink href={linkTo('voc-detail', { params: { vocId: focus }, returnTo: true })}>{m('myVocFullPage')}</PlatformLink></Button>
-                </div>
-                <VocReadingPane key={focus} vocId={focus} variant="embedded" />
-              </>}
+                </PaneActions>
+              } />}
           </section>
         </div>
       </div>

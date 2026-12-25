@@ -376,3 +376,96 @@ describe('conversation surfaces', () => {
     expect(screen.getByRole('tab', { name: '신고자 대화' })).toHaveFocus();
   });
 });
+
+// #4694: a reader's detail with a staff answer starts at the newest answer and runs from older to newer.
+describe('conversation from the newest staff answer', () => {
+  const answer = (n: number) => entry(n, 'public_update');
+  const reply = (n: number) => entry(n, 'reporter_reply');
+  const mount = (inline: ConversationEntry[], hasMore: boolean) =>
+    render(
+      withClient(
+        <div data-testid="scroller" style={{ overflowY: 'auto' }}>
+          <PublicTimeline vocId={VOC_ID} inline={inline} hasMore={hasMore} order="answer-first" />
+        </div>,
+      ),
+    );
+  const press = () => fireEvent.click(screen.getByRole('button', { name: LOAD_MORE }));
+  function expectBeforeFirstEntry(element: HTMLElement): void {
+    const [first] = screen.getAllByTestId('entry-body');
+    expect(first?.compareDocumentPosition(element)).toBe(Node.DOCUMENT_POSITION_PRECEDING);
+  }
+
+  it('shows the loaded earlier entries first, then a page, with the control above and focus on the nearest new entry', async () => {
+    const inline = [reply(6), answer(5), reply(4), answer(3)];
+    const next = held();
+    answers = { '': page(inline, 'p2'), p2: next.promise };
+    mount(inline, true);
+    await settled();
+    expect(shown()).toEqual([5, 6]);
+    const control = screen.getByRole('button', { name: LOAD_MORE });
+    expectBeforeFirstEntry(control);
+
+    const reads = vi.mocked(apiRequest).mock.calls.length;
+    press();
+    expect(shown()).toEqual([3, 4, 5, 6]);
+    expect(apiRequest).toHaveBeenCalledTimes(reads);
+    expect(control).toHaveFocus();
+
+    press();
+    await screen.findByRole('button', { name: LOADING });
+    await next.release(page([reply(2), reply(1)]));
+    await waitFor(() => expect(shown()).toEqual([1, 2, 3, 4, 5, 6]));
+    expect(screen.queryByRole('button', { name: LOAD_MORE })).toBeNull();
+    expectFocusOnEntry(2);
+  });
+
+  it('moves focus to the nearest earlier entry when the loaded ones were all there is', async () => {
+    const inline = [answer(5), reply(4), reply(3)];
+    answers = { '': page(inline) };
+    mount(inline, false);
+    await settled();
+    press();
+    expect(shown()).toEqual([3, 4, 5]);
+    expectFocusOnEntry(4);
+  });
+
+  it('shows a page failure and its retry above the entries; the retry adds the page there', async () => {
+    const inline = [reply(6), answer(5)];
+    answers = { '': page(inline, 'p2'), p2: new Error('next page failed') };
+    mount(inline, true);
+    await settled();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    press();
+    expectBeforeFirstEntry(await screen.findByRole('alert'));
+    answers['p2'] = page([reply(4), reply(3)]);
+    const retry = screen.getByRole('button', { name: RETRY });
+    fireEvent.click(retry);
+    await waitFor(() => expect(shown()).toEqual([3, 4, 5, 6]));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expectFocusOnEntry(4);
+  });
+
+  it('keeps the entries the reader was looking at in place when earlier ones appear above them', async () => {
+    const inline = [reply(6), answer(5), reply(4), reply(3)];
+    answers = { '': page(inline) };
+    mount(inline, false);
+    await settled();
+    const scroller = screen.getByTestId('scroller');
+    Object.defineProperties(scroller, { scrollHeight: { value: 1000 }, clientHeight: { value: 200 } });
+    scroller.scrollTop = 30;
+    // jsdom has no layout: every entry is 100 px high, and the scroll offset moves them all.
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const index = [...(this.parentElement?.children ?? [])].indexOf(this);
+      return { top: index * 100 - scroller.scrollTop } as DOMRect;
+    });
+    try {
+      press();
+      expect(shown()).toEqual([3, 4, 5, 6]);
+      expect(scroller.scrollTop).toBe(230);
+    } finally {
+      rect.mockRestore();
+    }
+  });
+});

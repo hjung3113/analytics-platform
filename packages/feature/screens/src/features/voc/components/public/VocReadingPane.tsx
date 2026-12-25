@@ -6,9 +6,9 @@
 import { ApiError } from '../../../../lib/api/types';
 import { withdrawOnRefusal } from '../../../../lib/query/refused-read';
 import type { PublicVocView } from '@ap/feature-shared';
-import { SkeletonBlocks, EmptyState } from '@ap/ui';
 import { useQuery } from '@tanstack/react-query';
 import type * as React from 'react';
+import { ReaderVocFailed, ReaderVocLoading, ReaderVocNotFound, type ReaderVocVariant } from '../detail/ReaderVocLayout';
 import { rereadFailure } from '../detail/RereadFailedNotice';
 import { ReporterVocDetail } from '../reporter/ReporterVocDetail';
 import { PublicVocDetail } from './PublicVocDetail';
@@ -16,10 +16,12 @@ import { fetchPublicVoc } from './public-voc-api';
 
 export interface VocReadingPaneProps {
   vocId: string;
-  variant?: 'page' | 'embedded';
+  variant?: ReaderVocVariant;
+  /** Actions of the page. They stand in the header line of the detail and stay while it loads, fails or is not found. */
+  actions?: React.ReactNode;
 }
 
-export function VocReadingPane({ vocId, variant = 'page' }: VocReadingPaneProps): React.ReactElement {
+export function VocReadingPane({ vocId, variant = 'page', actions }: VocReadingPaneProps): React.ReactElement {
   const query = useQuery<PublicVocView>({
     queryKey: ['voc-public', vocId] as const,
     queryFn: ({ signal }) => fetchPublicVoc(vocId, signal),
@@ -28,29 +30,14 @@ export function VocReadingPane({ vocId, variant = 'page' }: VocReadingPaneProps)
     behavior: withdrawOnRefusal<PublicVocView>(),
   });
   const { data, isLoading, error } = query;
-  if (isLoading) {
-    return (
-      <div className="flex flex-col gap-4 p-4" aria-label="VOC 상세 불러오는 중">
-        <SkeletonBlocks blocks={[
-          { kind: 'title', size: 'small', width: 'third' },
-          { kind: 'line', width: 'full' },
-          { kind: 'body', size: 'compact', width: 'full' },
-          { kind: 'body', size: 'large', width: 'full' },
-        ]} />
-      </div>
-    );
-  }
+  if (isLoading) return <ReaderVocLoading actions={actions} />;
   if (data === undefined) {
-    if (error instanceof ApiError && (error.status === 404 || error.status === 403)) {
-      return <EmptyState title="VOC를 찾을 수 없습니다" body="해당 VOC는 삭제되었거나 접근 권한이 없습니다." />;
-    }
-    return (
-      <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
-        <p className="text-sm text-text-danger">데이터를 불러오지 못했습니다.</p>
-      </div>
-    );
+    return error instanceof ApiError && (error.status === 404 || error.status === 403)
+      ? <ReaderVocNotFound actions={actions} />
+      : <ReaderVocFailed actions={actions} />;
   }
   // The reporter detail reads the VOC itself and announces its own failures; nothing on it comes from this answer.
-  if (data.mine) return <ReporterVocDetail vocId={vocId} variant={variant} />;
-  return <PublicVocDetail voc={data} variant={variant} failure={rereadFailure(query)} />;
+  return data.mine
+    ? <ReporterVocDetail vocId={vocId} variant={variant} actions={actions} />
+    : <PublicVocDetail key={data.id} voc={data} variant={variant} actions={actions} failure={rereadFailure(query)} />;
 }
