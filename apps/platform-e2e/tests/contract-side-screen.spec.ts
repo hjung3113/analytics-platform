@@ -38,6 +38,29 @@ test('차트에서 고른 구간으로 연 옆 화면은 반을 쓰고, 주소�
   expect(page.url()).toBe(address);
 });
 
+test('옆 화면이 반을 써도 왼쪽 HW Time의 패널은 어느 단계에서나 화면 안에 있다 (#4747)', async ({ page }, testInfo) => {
+  await page.goto(SOURCE);
+  await page.getByRole('button', { name: '옆에 열기', exact: true }).first().click();
+  await page.getByRole('menuitem', { name: /사이클타임 상세/ }).click();
+  await expect(side(page)).toBeFocused();
+  const main = page.locator('#platform-main');
+  /** How far the panels reach past the right edge of the workspace, px. */
+  const past = () => main.locator('[data-panel-workspace]').evaluate(workspace => Math.max(...[...workspace.querySelectorAll('[data-dock-panel][data-dock-visible="true"]')]
+    .map(panel => panel.getBoundingClientRect().right - workspace.getBoundingClientRect().right)));
+
+  await expect(main.locator('[data-dock-panel="motion-equipment"]').getByRole('columnheader', { name: /전체 대비/ })).toBeInViewport({ ratio: 1 });
+  await expect(main.locator('[data-dock-panel="motion-breakdown"]')).toHaveAttribute('data-dock-visible', 'true');
+  await expect.poll(past).toBeLessThanOrEqual(0);
+  await evidence(page, testInfo, '옆 화면 옆의 모듈 단계');
+
+  for (const step of ['Motion: Pump', 'Module 타입: PM', '전체']) {
+    await main.getByRole('button', { name: step, exact: true }).click();
+    await main.locator('[data-tab-panel-id="current"]').click();
+    await expect(main.locator('[data-dock-panel="current"]')).toHaveAttribute('data-dock-visible', 'true');
+    await expect.poll(past, step).toBeLessThanOrEqual(0);
+  }
+});
+
 test('옆 화면의 «조건 초기화»가 페이지와 함께 사라져도 포커스는 옆 화면에 남는다', async ({ page }) => {
   await page.goto(SOURCE);
   await page.getByRole('button', { name: '옆에 열기', exact: true }).first().click();

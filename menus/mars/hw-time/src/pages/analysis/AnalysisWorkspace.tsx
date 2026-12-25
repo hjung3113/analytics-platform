@@ -60,6 +60,8 @@ const RAW_TABLE_ROW: WorkspacePlacement = { row: 'table-pair' };
 const TREND_ROW: WorkspacePlacement = { below: 40 };
 // Body heights in the picked layout. The workspace adds the tab strip to each row.
 const RAW_TABLE_STACK_HEIGHTS = { step: 405, trend: 255, table: 530 };
+/** The least width of the panels that stand in one row, px: 720 for the hierarchy, the previous and the current step, 690 for the answers of the Module step. A narrower dock hides its last panel's edge. */
+const STEP_ROW_MIN = 720;
 const sourceRowId = (row: HwTimeTableRow) => row.id;
 
 function SelectionDistribution({ link, inputs, query, equipment, color, onOpen, fallback }: {
@@ -1244,8 +1246,8 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
       )],
       [40, tabs(DEFAULT_TREND_SLOT)],
     )),
-    // An open equipment detail narrows the workspace, so the answers share two groups whatever its width.
-    compact: focus === null ? { below: 0 } : { below: Infinity, layout: column(
+    // An open equipment detail narrows the workspace, so the answers share two groups whatever its width. So they do beside another screen.
+    compact: { below: focus === null ? STEP_ROW_MIN : Infinity, layout: column(
       [60, split(
         [49, tabs('motion-breakdown', 'motion-distribution', 'tree')],
         [51, tabs('motion-equipment', 'previous', 'current', '*')],
@@ -1253,7 +1255,11 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
       [40, tabs(DEFAULT_TREND_SLOT)],
     ) },
   }) : declaredWorkspace({
-    ...shared, form: 'classic', primary: 'current', compact: { below: 0 },
+    ...shared, form: 'classic', primary: 'current',
+    compact: { below: STEP_ROW_MIN, layout: column(
+      [60, split([30, tabs('tree')], [70, tabs('current', 'previous', '*')])],
+      [40, tabs(DEFAULT_TREND_SLOT)],
+    ) },
     // This step does not have these panels, so the arrangement made where it does waits for them.
     away: [...shared.away, ...Object.keys(MOTION_ANSWER_PANELS), ...(step > 1 ? [] : ['previous']), ...(step < 4 ? [DEFAULT_TREND_SLOT] : [])],
     roles: freshRoles({ tree: hierarchy, previous: conditional(previous, step > 1), current, 'run-source': runSourceTable, [DEFAULT_TREND_SLOT]: trendPlace }),

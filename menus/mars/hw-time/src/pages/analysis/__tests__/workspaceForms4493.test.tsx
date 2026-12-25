@@ -175,6 +175,28 @@ it('keeps a stored edit through linked → classic → linked, and after a reloa
   expect(layout()).toEqual(edited);
 });
 
+// The panels of a step need 720px in one row (#4747). The half of a 1440px window beside another screen is 648px.
+it.each([
+  ['the Module step', step4, linkedGroups, ['motion-breakdown+motion-distribution+tree', 'motion-equipment+previous+current', 'default-trend']],
+  ['the Motion step', step3, classic.groups, ['tree', 'current+previous']],
+])('shares two groups at %s where the row of its panels has no room, and stores nothing', async (_, search, wide, narrow) => {
+  const at = async (width: number) => {
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(target: Element) { this.callback([{ target, contentRect: new DOMRect(0, 0, width, 700) } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver); }
+      unobserve() {}
+      disconnect() {}
+    });
+    await mount(search);
+    const shown = { compact: compact(), groups: groups(), stored: stored() };
+    cleanup();
+    return shown;
+  };
+  const before = await at(720);
+  expect(before).toMatchObject({ compact: false, groups: wide });
+  for (const width of [719, 648]) expect(await at(width)).toEqual({ compact: true, groups: narrow, stored: before.stored });
+});
+
 it('shows the compact layout while an equipment is focused, then the stored layout unchanged', async () => {
   await mount(step4, { showDetail: true });
   await command('motion-equipment', '구간 분포 묶음으로 옮기기');
