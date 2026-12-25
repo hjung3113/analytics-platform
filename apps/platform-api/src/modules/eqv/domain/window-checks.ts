@@ -4,9 +4,10 @@
 import type { SampleWindowState } from '@ap/feature-shared/enums';
 import { checkSampleWindowImport, type SampleWindowImportCheck } from '@eqv/core';
 
+import { isUuid } from '../../../lib/input/fields.js';
 import type { FieldError } from '../../menu-dispatch/types.js';
 import type { RawActionInput } from './action-input.js';
-import { isEquipmentId, isUuid } from './mapping-checks.js';
+import { isEquipmentId } from './mapping-checks.js';
 
 const ISSUES_MAX = 20;
 export const WINDOW_HEX_PATTERN = /^[0-9a-f]{64}$/;

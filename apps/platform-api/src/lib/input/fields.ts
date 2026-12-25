@@ -9,9 +9,22 @@ import { z } from 'zod';
 
 import { unsafeText } from '../text-safety.js';
 
-/** The uuid spelling every input accepts; ids are stored in the DB's lower-case (the modules' `canonical`). */
-export const isUuid = (value: string): boolean =>
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+/**
+ * The uuid spelling every input accepts: 8-4-4-4-12 hex, any version, either case, the whole string. Ids are stored in the DB's
+ * lower-case (the modules' `canonical`). The server's one copy: test a value with `isUuid`; use the pattern only where a RegExp
+ * is needed (zod `.regex`, SQL). Both cases are spelled out, so `source` alone says the same.
+ */
+export const UUID_PATTERN = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+/**
+ * Whether `value` is a uuid string. The `string` overload is a plain boolean: a guard there would narrow a refused string to
+ * `never`, and a caller could no longer report it.
+ */
+export function isUuid(value: string): boolean;
+export function isUuid(value: unknown): value is string;
+export function isUuid(value: unknown): boolean {
+  return typeof value === 'string' && UUID_PATTERN.test(value);
+}
 
 /** Wrong type = `required`, exactly like a missing value (the docs say "missing, wrong type or blank"). */
 export const REQUIRED = { required_error: 'required', invalid_type_error: 'required' } as const;
