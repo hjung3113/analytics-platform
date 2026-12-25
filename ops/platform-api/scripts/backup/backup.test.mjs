@@ -455,6 +455,7 @@ case "$*" in
 *" up -d") exit "\${STUB_UP_RC:-0}" ;;
 *"exec -T backend node -e "*"/health/ready"*) exit "\${STUB_READY_RC:-0}" ;;
 "inspect --format {{.State.ExitCode}}"*) echo 0; exit 0 ;;
+"inspect --format {{.Image}} cid-edge") echo "\${STUB_EDGE_ID-sha256:cedge}"; exit 0 ;;
 "inspect --format {{.Image}} cid-"*) echo "sha256:c\${4#cid-}"; exit 0 ;;
 "inspect --format"*) echo sha256:oldimage; exit 0 ;;
 # compose counts a running one-off too, so this is no answer about the service container.
@@ -474,6 +475,7 @@ case "$*" in
   case "$*" in *oneoff=False*) ;; *) [ -z "\${STUB_ONEOFF_RUNNING:-}" ] || echo backend ;; esac; exit 0 ;;
 "start "*backend*) [ "\$2" = "\${STUB_BACKEND_NAMES-\${2%-backend-1}-backend-1}" ] || { echo "No such container: \$2" >&2; exit 1; }
   if [ -n "\${STUB_LOCK_OWNER:-}" ]; then if [ -f "\$STUB_LOCK_OWNER" ]; then echo held; else echo free; fi >>"\${STUB_LOCK_LOG:?}"; fi; exit "\${STUB_START_RC:-0}" ;;
+*"ps -a -q edge") [ -z "\${STUB_EDGE_PS_RC:-}" ] || exit "\$STUB_EDGE_PS_RC"; case " \${STUB_NO_CID:-} " in *" edge "*) ;; *) echo cid-edge ;; esac; exit 0 ;;
 *"ps -a -q"*) case " \${STUB_NO_CID:-} " in *" \${@: -1} "*) exit 0 ;; esac; echo "cid-\${@: -1}"; exit 0 ;;
 *" stop backend"*) if [ -n "\${STUB_BLOCK_DIR:-}" ]; then : >"\$STUB_BLOCK_DIR/reached"; while [ ! -e "\$STUB_BLOCK_DIR/release" ]; do sleep 0.05; done; fi; exit 0 ;;
 *"exec -T minio printenv MINIO_ROOT_USER"*) echo minioadmin; exit 0 ;;
@@ -2847,9 +2849,9 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
 // Every test above writes under a temp directory. The repository directory must look exactly as it did when the suite
 // started (no pin files, no .maintenance lock directory, no stray backup).
 describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
-  // The stub's installed backend container runs sha256:cbackend.
-  const pinsNaming = (backend) =>
-    `# old pins\nservices:\n  backend:\n    image: ${backend}\n  minio-bootstrap:\n    image: sha256:old\n`;
+  // The stub's installed containers run sha256:cbackend and sha256:cedge.
+  const pinsNaming = (backend, edge = 'sha256:cedge') =>
+    `# old pins\nservices:\n  backend:\n    image: ${backend}\n  minio-bootstrap:\n    image: sha256:old\n  edge:\n    image: ${edge}\n`;
   const OLD_PINS = pinsNaming('sha256:cbackend');
   function pinned(
     target,
@@ -3224,6 +3226,100 @@ PATH="\${PATH#*:}" exec docker "$@"
       assert.match(r.err, /already names the new images/);
       assertNoWayBackByPins(r);
     });
+  });
+
+  // A web-only rebuild whose first upgrade was interrupted after `up -d`: same backend, the edge runs another web image (#4751).
+  describe('the pin file and the installed edge image (#4751)', () => {
+    // A failure in step 3, one after the backup with nothing pending, and a finished upgrade.
+    const threeRuns = (pinText, env) => {
+      const at = (target, extraEnv) =>
+        pinned(target, { pinText, extraEnv: { ...env, ...extraEnv } });
+      const step3 = at('local', { STUB_DUMP_RC: '3' });
+      const late = at('v2', { STUB_MIGRATE_RC: '1', STUB_TWO_TAGS: '1' });
+      const done = at('v2', {});
+      assert.deepEqual(
+        [step3.code, late.code, done.code],
+        [1, 1, 0],
+        step3.err + late.err + done.err,
+      );
+      assertStartsContainer(step3.err);
+      return { step3, late, done };
+    };
+    const OTHER_EDGE = { STUB_EDGE_ID: 'sha256:web2' };
+    const NAMED = 'the release it names';
+    const EARLIER = 'an earlier release (choose a backup of it that verify-backup.sh accepts)';
+    const BACKEND_DIFFERS = 'the installed backend (sha256:older, installed sha256:cbackend)';
+    const UNREAD =
+      'cannot be compared with the installed edge: the image of its container could not be read';
+    for (const [name, pinText, env, why, back, differs] of [
+      [
+        'only edge differs',
+        OLD_PINS,
+        OTHER_EDGE,
+        'names other images than the installed edge (sha256:cedge, installed sha256:web2)',
+        NAMED,
+        true,
+      ],
+      [
+        'backend and edge differ',
+        pinsNaming('sha256:older'),
+        OTHER_EDGE,
+        `names other images than ${BACKEND_DIFFERS} and edge (sha256:cedge, installed sha256:web2)`,
+        NAMED,
+        true,
+      ],
+      [
+        'the edge id in the pin file cannot be read',
+        pinsNaming('sha256:cbackend', 'platform-release-web:local'),
+        {},
+        'names no edge image id that can be read',
+        EARLIER,
+        false,
+      ],
+      [
+        'backend differs, the edge id in the pin file cannot be read',
+        pinsNaming('sha256:older', ''),
+        {},
+        `names other images than ${BACKEND_DIFFERS} and names no edge image id that can be read`,
+        EARLIER,
+        true,
+      ],
+      ['the edge image cannot be read', OLD_PINS, { STUB_EDGE_ID: '' }, UNREAD, NAMED, false],
+      ['docker fails on edge', OLD_PINS, { STUB_EDGE_PS_RC: '1' }, UNREAD, NAMED, false],
+    ]) {
+      test(`${name}: the reason, no way back by the pin file, and a way that keeps the installed release`, () => {
+        const { step3, late, done } = threeRuns(pinText, env);
+        for (const [r, file] of [
+          [step3, step3.pinFile],
+          [late, late.pinFile],
+          [done, join(dirname(done.pinFile), done.pre[0])],
+        ]) {
+          const line = `   restore pin file ${file} ${why}. Do NOT start platform-api with it. To go back to ${back}, restore a backup`;
+          assert.equal(r.err.split(line).length, 2, `${line}\n${r.err}`);
+          assert.deepEqual(printedStarts(r.err), []);
+          assert.doesNotMatch(r.err, /still names the previous images|mv -f|move :local back/);
+        }
+        assert.match(late.err, /scripts\/backup\/restore\.sh \S+ --project <new-project>/);
+        assert.equal(
+          /The backup above holds the release that was/.test(late.err),
+          differs,
+          late.err,
+        );
+      });
+    }
+    for (const [name, pinText, env] of [
+      ['both are the installed images', OLD_PINS, {}],
+      ['no edge container', pinsNaming('sha256:cbackend', 'sha256:other'), { STUB_NO_CID: 'edge' }],
+      ['no edge container or edge id', pinsNaming('sha256:cbackend', ''), { STUB_NO_CID: 'edge' }],
+    ]) {
+      test(`${name}: the pin file is a way back`, () => {
+        const { step3, late, done } = threeRuns(pinText, env);
+        assert.match(step3.err, /or first move :local back: docker tag /);
+        assert.deepEqual(printedStarts(late.err), [`${late.dc} up -d`]);
+        assert.match(done.err, /to roll the pins back: mv -f /);
+        for (const r of [step3, late, done]) assert.doesNotMatch(r.err, /Do NOT start/);
+      });
+    }
   });
 
   for (const [tool, arg] of [

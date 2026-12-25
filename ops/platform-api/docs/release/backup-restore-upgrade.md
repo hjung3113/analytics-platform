@@ -280,7 +280,7 @@ steps 4 and 5 never use the old pins: the script writes a temporary pin file wit
 migrate and web images (the pin file's existence and these ids are read once, under the maintenance lock, before anything is stopped) and passes it to the `migrate` job and the final `up -d`. After
 `/health/ready` is 200 it replaces the restore pin file atomically with those ids and keeps the previous one as
 `docker-compose.restore-<project>.yml.pre-<UTC timestamp>` (printed). To roll the pins back, move it over the pin file together
-with the image rollback, but only when the pin file named the installed backend at the start of the run ([otherwise](#starting-a-restored-installation)). The rename is the commit point. On any failure before it the original pin file is left untouched; on a failure after it (a signal right around the rename still ends the run as a failure; once the success text begins, signals are ignored) the output says the pin file already names the new images and, under the same condition, prints `mv -f '<pre>' '<pin>'` for the rollback, to run together with the image rollback. Every failure after the backup prints the same rollback block once (restore command, pin-file state, image rollback tags when there was a backend container to tag); a run that found the backend stopped prints [its own](#the-backend-was-not-running-when-the-script-started), without `mv -f`. Without a
+with the image rollback, but only when the pin file named the installed backend and edge images at the start of the run ([otherwise](#starting-a-restored-installation)). The rename is the commit point. On any failure before it the original pin file is left untouched; on a failure after it (a signal right around the rename still ends the run as a failure; once the success text begins, signals are ignored) the output says the pin file already names the new images and, under the same condition, prints `mv -f '<pre>' '<pin>'` for the rollback, to run together with the image rollback. Every failure after the backup prints the same rollback block once (restore command, pin-file state, image rollback tags when there was a backend container to tag); a run that found the backend stopped prints [its own](#the-backend-was-not-running-when-the-script-started), without `mv -f`. Without a
 pin file nothing of this applies.
 
 No down migrations exist. The script never runs a fixture seed or `bootstrap`.
@@ -333,8 +333,8 @@ always about the volumes you are about to start:
    If a Workspace row or the first Admin is still missing after that, follow [first-admin-bootstrap.md](first-admin-bootstrap.md)
    with both `-f` files in each command.
 
-When the pin file does not name the installed backend, its id cannot be read, or there is no backend container, `upgrade.sh`
-prints no `up -d` with the pin file and no `mv -f` back to it. Once it has stopped the backend it says «Do NOT start» instead, or,
+When the pin file does not name the images of the installed backend and edge containers, one of these ids cannot be read, or there
+is no backend container (without an edge container only the backend is compared), `upgrade.sh` prints no `up -d` with the pin file and no `mv -f` back to it. Once it has stopped the backend it says «Do NOT start» instead, or,
 in a failed run that [found the backend stopped](#the-backend-was-not-running-when-the-script-started), only where the pin file is, because it cannot tell whether those images fit the database.
 
 ### Job queue schema version
@@ -356,7 +356,9 @@ running on the lower number until `upgrade.sh` runs again.
 | `0183_pgboss_schema_49` | 30 | 49 |
 
 *Start the previous backend image on the migrated database.* Stop the backend, run the statement inside the postgres
-container as `postgres`, then start the previous images (add `-f <pin file>` to each command when the installation has one;
+container as `postgres`, then start the previous images (when the installation has a pin file
+that names them, add `-f <pin file>` to each command; when it names others, [do not start them this way](#starting-a-restored-installation)
+but go back as `upgrade.sh` prints;
 `--no-deps` keeps the migrate container of the newer release, whose image the next backup records with the journal it
 matches):
 
