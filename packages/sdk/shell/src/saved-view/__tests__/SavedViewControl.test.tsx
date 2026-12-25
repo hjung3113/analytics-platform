@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -6,11 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId, spaceId, type GroupMember, type MenuViewPanels, type PlatformAdapter, type SavedViewStore, type SavedViewSupport, type UsageEvent } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, diagnoseSavedView, useSavedViewPanels, useSavedViewSupport, useUnsavedGuard, type UnsavedPanels } from '@ap/kernel';
 import { PaneQueryDraftProvider, PaneScreenProvider, useHostPlatform, useLeaveRequest } from '@ap/kernel/host';
-import { ToastProbe, createFakeSavedViewStore as createFakeViewStore, memoryStorage, noContext, testAdapter, testSavedView as viewOf, testSession, testSpace, testViewCapabilities as ALL, useTestSavedViewTableSlots, useToastsForTest, type FakeSavedViewStore as FakeViewStore } from '@ap/kernel/testing';
+import { ToastProbe, createFakeSavedViewStore as createFakeViewStore, testAdapter, testSavedView as viewOf, testSession, testSpace, testViewCapabilities as ALL, useTestSavedViewTableSlots, useToastsForTest, type FakeSavedViewStore as FakeViewStore } from '@ap/kernel/testing';
 import type { ViewSelectorProps } from '@ap/components';
 import { AppSidebar } from '../../frame/AppSidebar';
 import { GlobalContextBar } from '../../context/GlobalContextBar';
 import { AppShell } from '../../frame/AppShell';
+import { GROUPS, L1, baseSupport, gateOf, menu, mountScreen, period, pick, prepareScreen, registry, resetScreen, row, selector, session, startShare, toasts } from './test-support';
 
 // Passes through to the real diagnosis; one test swaps in a stale view whose migration throws when applied.
 vi.mock('@ap/kernel', async importOriginal => {
@@ -29,37 +30,14 @@ vi.mock('@ap/components', async importOriginal => {
   return { ...actual, ViewSelector: (props: ViewSelectorProps) => actual.ViewSelector(switchSave.heard && props.onAskSwitch ? { ...props, onAskSwitch: listened(props.onAskSwitch) } : props) };
 });
 
-// One declaration of menu keys: capture, restore and diagnose all read it the same way.
-const baseSupport: SavedViewSupport = { menuId: 'home', menuSchemaVersion: 1, contextKeys: ['time', 'roomNames'], pageKeys: [] };
 let support: SavedViewSupport = baseSupport;
-const period = 'from=2026-09-25T09:00:00&to=2026-09-26T09:00:00';
-const menu = (id: string, path: string, over: Record<string, unknown> = {}) => ({ id, group: groupId('overview'), primary: id === 'home', label: { ko: id, en: id }, description: { ko: '', en: '' }, path, icon: House, permission: 'platform:view' as const, requiresScope: true, context: { ...noContext, time: 'apply' as const, roomNames: 'apply' as const }, savedViews: 'screen' as const, query: { mode: 'apply' as const, required: { context: ['time' as const] } }, pageKeys: [], pageType: 'analysis' as const, features: { export: false, savedView: true, annotate: false, compare: false }, ...over });
-const registry = createRegistry({
-  spaces: [testSpace()], groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
-  menus: [menu('home', '/'), menu('live', '/live', { query: undefined, primary: false, savedViews: undefined, features: { export: false, savedView: false, annotate: false, compare: false } })],
-});
-const session = testSession(['platform:view']);
 let platform: ReturnType<typeof useHostPlatform>;
 function Conditions() { return <p>{useHostPlatform().global.roomNames?.join(',') ?? '기존 화면'}</p>; }
 function Probe() { useSavedViewSupport(support); platform = useHostPlatform(); return null; }
-const L1 = viewOf({ id: 'l1', name: '포토 뷰', kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1, page: [], chartOptions: {}, layout: null, panels: [{ id: 'p' }], context: { from: '2026-09-25T09:00:00', to: '2026-09-26T09:00:00', roomNames: ['PHOTO'] } } as never);
-
-function mount(store: FakeViewStore | undefined, url = '/', body = <GlobalContextBar />, screenRegistry = registry, adapter = testAdapter({ session: () => session })) {
-  window.history.replaceState(null, '', `/${url.replace(/^\//, '')}`);
-  return render(<I18nProvider><PlatformProvider registry={screenRegistry} adapter={adapter} savedViews={store}><Probe />{body}<ToastProbe /></PlatformProvider></I18nProvider>);
-}
-const row = (name: string) => ({ name: new RegExp(`^${name}(?! 동작)`) });
-// Switching away from unsaved conditions asks first; the tests drop them.
-async function pick(user: ReturnType<typeof userEvent.setup>, name: string) {
-  await user.click(await screen.findByRole('button', row(name)));
-  const drop = screen.queryByRole('button', { name: '버리고 이동' });
-  if (drop) await user.click(drop);
-}
-const selector = () => screen.getByRole('button', { name: /^저장된 뷰:/, hidden: true });
-const toasts = () => Array.from(screen.getByRole('list', { name: 'toasts', hidden: true }).querySelectorAll('li'), li => li.textContent);
-const gateOf = () => { let release: () => void = () => {}; const promise = new Promise<void>(resolve => { release = resolve; }); return { promise, release }; };
-beforeEach(() => { support = baseSupport; vi.stubGlobal('localStorage', memoryStorage()); localStorage.setItem('platform:query-bar-collapsed:v1:u1:home', 'false'); /* these tests drive the open editor; the arrival default is pinned in QueryBar.test.tsx (#1892) */ vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }); window.sessionStorage.clear(); });
-afterEach(() => { cleanup(); switchSave.heard = null; vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
+const mount = (store: FakeViewStore | undefined, url = '/', body: ReactNode = <GlobalContextBar />, screenRegistry = registry, adapter?: PlatformAdapter) =>
+  mountScreen(store, url, <><Probe />{body}</>, screenRegistry, adapter);
+beforeEach(() => { support = baseSupport; prepareScreen(); });
+afterEach(() => { resetScreen(); switchSave.heard = null; });
 
 describe('saved view delete Undo', () => {
   const deleted = { id: L1.id, version: 4 };
@@ -612,21 +590,6 @@ describe('SavedViewControl in the query tool row', () => {
     expect(store.calls).toEqual(['save', 'setVisibility']);
   });
 });
-
-const GROUPS = [
-  { group: { id: 'g1', kind: 'custom' as const, name: '야간조', memberCount: 2 }, members: [{ userId: 'u7', displayName: '정하늘', affiliation: '포토' }], capabilities: { canView: true, canEditMembers: true, canRename: true, canDelete: true } },
-  { group: { id: 'g2', kind: 'org-team' as const, name: '포토팀', memberCount: 5 }, members: [], capabilities: { canView: true, canEditMembers: false, canRename: false, canDelete: false } },
-];
-async function startShare(user: ReturnType<typeof userEvent.setup>, name = '공유 뷰') {
-  await user.click(await screen.findByRole('button', { name: '저장' }));
-  await user.click(await screen.findByRole('menuitem', { name: '새 뷰로 저장' }));
-  await user.type(await screen.findByLabelText('뷰 이름'), name);
-  await user.click(screen.getByRole('radio', { name: /공유 대상 지정/ }));
-  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '저장' }));
-  const picker = await screen.findByRole('dialog', { name: '공유 대상' });
-  await user.click(await within(picker).findByRole('checkbox', { name: '야간조 (2명)' }));
-  return picker;
-}
 
 describe('sharing keeps its input until the store answers ok (C1)', () => {
   it('holds the picker open and disabled while the save is pending, then closes on ok', async () => {
