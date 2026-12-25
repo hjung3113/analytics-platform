@@ -130,7 +130,7 @@ The script prints the manifest's backup time (`createdAt`) and the count of acti
 `.env.production`, and change or unset the same variables where the shell exports them: an exported value wins over the file.
 Stop the old stack's `edge` (and `backend`), then start the restored stack on the published port:
 `RELEASE_POSTGRES_VOLUME=platform-restore_postgres RELEASE_MINIO_VOLUME=platform-restore_minio docker compose --env-file .env.production -f docker-compose.production.yml -f docker-compose.restore-platform-restore.yml -p platform-restore up -d --force-recreate`
-(the script prints the exact command). It names both volumes and recreates the containers, so it also works again after a way back, but only with the pin file this restore wrote, which the way back overwrites or moves away: copy it to the backup directory before the way back, and before you switch again put it back in place, keeping the earlier pin file for the next way back. **Later-start rule: if `docker-compose.restore-<project>.yml` exists, every compose command for that project uses both `-f` files; `upgrade.sh` keeps the pin file current.** After an upgrade that failed, first read «[Pin file and installed backend differ](#pin-file-and-installed-backend-differ)». The pin file is installation state: git-ignored, and backed up together with `.env.production`. To keep the
+(the script prints the exact command). It names both volumes and recreates the containers, so it also works again after a way back, but only with the pin file this restore wrote, which the way back overwrites or moves away: copy it to the backup directory before the way back, and before you switch again put it back in place, keeping the earlier pin file for the next way back. **Later-start rule: if `docker-compose.restore-<project>.yml` exists, every compose command for that project uses both `-f` files; `upgrade.sh` keeps the pin file current.** Before a later start, read «[Starting a restored installation](#starting-a-restored-installation)». The pin file is installation state: git-ignored, and backed up together with `.env.production`. To keep the
 project name `platform-api` instead, run the restore with `--project platform-api --replace-live` and
 `RESTORE_CONFIRM=platform-api`: the live containers are stopped first, the live volumes stay untouched, and
 the script prints the command that goes back to them (see «Way back» below). A pin file the installation already had is
@@ -272,41 +272,47 @@ steps 4 and 5 never use the old pins: the script writes a temporary pin file wit
 migrate and web images (the pin file's existence and these ids are read once, under the maintenance lock, before anything is stopped) and passes it to the `migrate` job and the final `up -d`. After
 `/health/ready` is 200 it replaces the restore pin file atomically with those ids and keeps the previous one as
 `docker-compose.restore-<project>.yml.pre-<UTC timestamp>` (printed). To roll the pins back, move it over the pin file together
-with the image rollback, but only when the pin file named the installed backend at the start of the run ([otherwise](#pin-file-and-installed-backend-differ)). The rename is the commit point. On any failure before it the original pin file is left untouched; on any failure after it (error or signal) the output says the pin file already names the new images and, under the same condition, prints `mv -f '<pre>' '<pin>'` for the rollback, to run together with the image rollback. Every failure after the backup prints the same rollback block once (restore command, pin-file state, image rollback tags). Without a
+with the image rollback, but only when the pin file named the installed backend at the start of the run ([otherwise](#starting-a-restored-installation)). The rename is the commit point. On any failure before it the original pin file is left untouched; on any failure after it (error or signal) the output says the pin file already names the new images and, under the same condition, prints `mv -f '<pre>' '<pin>'` for the rollback, to run together with the image rollback. Every failure after the backup prints the same rollback block once (restore command, pin-file state, image rollback tags). Without a
 pin file nothing of this applies.
 
 No down migrations exist. The script never runs a fixture seed or `bootstrap`.
 
-### Pin file and installed backend differ
+### Starting a restored installation
 
-The pin file is a way to start only while it names the backend image that is installed. An upgrade that started the new images
-but failed before it replaced the pin file leaves it on the older release, while the database and the containers are on the
-new one. `stack-status.sh` then prints no start command, and the next `upgrade.sh` run prints no start command with the pin
-file and no `mv -f` back to it, but «Do NOT start».
+`stack-status.sh` prints only states for an installation with a pin file, because they do not show whether it may be started.
+Decide by one question: **did an upgrade of this project fail since the pin file was written or put back?**
 
-Do not run `up -d` or `run` with the pin file in this state: it puts the older images on the newer database. Do not leave the
-pin file out either: the start then uses whatever the `:local` tags name. Reading (`ps`, `logs backend`) is safe. Do one of these:
+**No.** Start it with both files. The volume names must be set as described under
+[Restore](#restore-into-an-isolated-project), «Switch traffic»:
+
+    docker compose -p <project> --env-file <env> -f <compose> -f docker-compose.restore-<project>.yml up -d
+
+If a Workspace row or the first Admin is still missing after that, follow [first-admin-bootstrap.md](first-admin-bootstrap.md)
+with both `-f` files in each command.
+
+**Yes.** The pin file can name the older release while the database is already on the new one, also when the backend container
+is still the older one. Do not run `up -d` or `run` with the pin file: it puts the older images on the newer database. Do not
+leave the pin file out either: the start then uses whatever the `:local` tags name. The exception is a start command that the
+last failed run printed itself, under the condition it names. Reading (`ps`, `logs backend`) is safe. Do one of these:
 
 - *Go on with the new release:* correct the cause of the failure and run `upgrade.sh` again with the arguments of this
-  installation. It does not use the ids in the pin file, and replaces the file when the backend is ready:
+  installation. It does not start the images in the pin file, and replaces the file when the backend is ready:
 
       BACKUP_ROOT=<backup-root> bash scripts/release/upgrade.sh <new-tag> \
         --project <project> --env-file <env> --compose-file <compose>
 
-- *Go back to the older release:* restore the backup taken **before the first failed upgrade** into a new project, with the
-  images of that release ([Restore](#restore-into-an-isolated-project)). A backup that a later run took holds the installed release, not the older one.
+- *Go back to the older release:* restore the backup taken **before the first failed upgrade** into a new project
+  ([Restore](#restore-into-an-isolated-project)). Use the images that the backup's `manifest.json` names, or the
+  `:pre-<timestamp>` set of the first failed run. They can come from two releases: then follow «Restore a backup taken from an
+  installation that was rolled back» under [Job queue schema version](#job-queue-schema-version). A backup that a later run took
+  can hold the newer release.
 
-Three more cases:
+When the pin file does not name the installed backend, its id cannot be read, or there is no backend container, `upgrade.sh`
+prints no start command with the pin file and no `mv -f` back to it, but «Do NOT start».
 
-- *New images were started without `upgrade.sh` and without the pin file.* If `upgrade.sh` refuses because the database is
-  lower, follow «The database is lower» under [Job queue schema version](#job-queue-schema-version). This is the one case in
-  which the pin file still fits the database and that section starts the backend with it.
-- *The backend id in the pin file, or the image of the installed backend, cannot be read.* Nothing shows that the two fit, so
-  both scripts treat it like a difference. If compose cannot read the env file, correct that first and run `stack-status.sh`
-  again. A pin file that was damaged is replaced by the next successful `upgrade.sh`.
-- *There is no backend container.* `upgrade.sh` prints no start command with the pin file. `stack-status.sh` does, with a note,
-  because a restored installation can be in this state before its first start. Use the command only if no upgrade of this
-  project failed since the pin file was written; otherwise do one of the two steps above.
+New images started without `upgrade.sh` and without the pin file count as Yes, with one exception: if `upgrade.sh` refuses
+because the database is lower, follow «The database is lower» under [Job queue schema version](#job-queue-schema-version).
+The pin file still fits the database there, and that section starts the backend with it.
 
 ### Job queue schema version
 

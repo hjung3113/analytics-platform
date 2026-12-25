@@ -2856,6 +2856,13 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
       assertNoWayBackByPins(r);
       assert.match(r.err, /there is no installed backend container to compare/);
       assert.doesNotMatch(r.err, /backup above holds/);
+      const unreadable = older(
+        { STUB_MIGRATE_RC: '1', STUB_NO_CID: 'backend' },
+        { pinText: 'services: {}\n' },
+      );
+      assert.match(unreadable.err, /there is no installed backend container to compare/);
+      assert.doesNotMatch(unreadable.err, /the release it names/);
+      assertNoWayBackByPins(unreadable);
     });
     test('backup failure: `start backend` only, and a warning about `up -d` with it', () => {
       for (const target of ['local', 'v2']) {

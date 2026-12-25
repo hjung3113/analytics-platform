@@ -383,14 +383,12 @@ test('stack-status reads MINIO_IMAGE from the env file: unset, missing image, pr
 function stackStatusSandbox() {
   const root = mkdtempSync(join(tmpdir(), 'stack-status-pins-'));
   after(() => rmSync(root, { recursive: true, force: true }));
-  for (const dir of ['scripts/release', 'scripts/backup', 'bin'])
-    mkdirSync(join(root, dir), { recursive: true });
-  for (const file of [
-    'scripts/release/stack-status.sh',
-    'scripts/release/production-preflight.sh',
-    'scripts/backup/lib.sh',
-  ])
-    copyFileSync(fileURLToPath(new URL(`../../${file}`, import.meta.url)), join(root, file));
+  for (const dir of ['scripts/release', 'bin']) mkdirSync(join(root, dir), { recursive: true });
+  for (const file of ['stack-status.sh', 'production-preflight.sh'])
+    copyFileSync(
+      fileURLToPath(new URL(file, import.meta.url)),
+      join(root, 'scripts/release', file),
+    );
   const log = join(root, 'docker.log');
   const argLog = join(root, 'docker-args.log');
   writeFileSync(
@@ -399,13 +397,14 @@ function stackStatusSandbox() {
 echo "$*" >>"$DOCKER_LOG"
 printf '%s\\t' "$@" >>"$DOCKER_ARG_LOG"; echo >>"$DOCKER_ARG_LOG"
 case "$*" in
-  *" ps -a -q backend") [ -z "$STUB_PS_FAILS" ] || exit 1; [ -z "$STUB_BACKEND" ] || echo cid-backend ;;
+  "image inspect "*:local) [ -z "$STUB_NO_LOCAL" ] || exit 1 ;;
+  *" ps -a -q backend") [ -z "$STUB_BACKEND" ] || echo cid-backend ;;
   *" ps -a --format "*) printf '%s' "$STUB_SERVICES" ;;
   "inspect --format {{.Image}} cid-backend") echo "$STUB_BACKEND" ;;
   *"from core.workspaces"*) echo "$STUB_WORKSPACE" ;;
   *"external_id = 'system'"*) echo 0 ;;
   *"role_level = 'admin'"*) echo 0 ;;
-  *"actor_type <> 'system'"*) echo 2 ;;
+  *"actor_type <> 'system'"*) echo "$STUB_PEOPLE" ;;
 esac
 exit 0
 `,
@@ -414,7 +413,10 @@ exit 0
   writeFileSync(join(root, '.env.production'), 'POSTGRES_PASSWORD=x\n');
   return {
     root,
-    status(project, { args = [], services = '', backend = '', workspace = '', psFails = '' } = {}) {
+    status(
+      project,
+      { args = [], services = '', backend = '', workspace = '', people = '2', noLocal = '' } = {},
+    ) {
       writeFileSync(log, '');
       writeFileSync(argLog, '');
       const r = spawnSync('bash', [join(root, 'scripts/release/stack-status.sh'), ...args], {
@@ -428,7 +430,8 @@ exit 0
           STUB_SERVICES: services,
           STUB_BACKEND: backend,
           STUB_WORKSPACE: workspace,
-          STUB_PS_FAILS: psFails,
+          STUB_PEOPLE: people,
+          STUB_NO_LOCAL: noLocal,
         },
       });
       return {
@@ -439,6 +442,21 @@ exit 0
           .split('\n')
           .map((line) => line.split('\t').slice(0, -1)),
       };
+    },
+    /** The arguments docker gets when an operator pastes these lines into Bash. */
+    paste(lines) {
+      writeFileSync(argLog, '');
+      const r = spawnSync('bash', ['-c', lines], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          PATH: `${join(root, 'bin')}:${process.env.PATH}`,
+          DOCKER_LOG: log,
+          DOCKER_ARG_LOG: argLog,
+        },
+      });
+      assert.equal(r.status, 0, r.stderr);
+      return readFileSync(argLog, 'utf8').trimEnd().split('\t');
     },
   };
 }
@@ -474,7 +492,7 @@ const servicesWithout = (stopped) =>
     .join('');
 const PINNED_BACKEND = 'sha256:aaaa';
 const FIRST_INSTALL = '$P run --rm set-role-passwords && $P run --rm cutover && $P up -d';
-const SECTION = 'backup-restore-upgrade.md «Pin file and installed backend differ»';
+const SECTION = 'backup-restore-upgrade.md «Starting a restored installation»';
 /** What the script tells for each service that is not running, without a pin file. */
 const STOPPED_HINTS = {
   postgres: FIRST_INSTALL,
@@ -485,7 +503,7 @@ const STOPPED_HINTS = {
   edge: 'bash scripts/release/build-web-image.sh && $P up -d',
 };
 const hints = (out) => [...out.matchAll(/^ {9}-> (.+)$/gm)].map((m) => m[1]);
-const PIN_LINE = /^\[(todo|note)\] .*docker-compose\.restore-/m;
+const PIN_LINE = /^\[(todo|note)\] .*(docker-compose\.restore-|restored)/m;
 
 function restoredSandbox(pins) {
   const sandbox = stackStatusSandbox();
@@ -497,7 +515,9 @@ function restoredSandbox(pins) {
   return sandbox;
 }
 const PINS = `services:\n  backend:\n    image: ${PINNED_BACKEND}\n    pull_policy: never\n`;
-const START = /\bup -d\b|\brun --rm\b|--profile|\brestart backend\b|\bcutover &&/;
+/** Anything that starts, creates or runs a container, also when a sentence only names the job. */
+const START =
+  /\bup -d\b|\brun (--rm|set-)|--profile|\b(re)?start (backend|edge|postgres)\b|\bcutover first\b|\$P (?!ps\b|logs\b)/;
 
 test('stack-status without a pin file prints the first-install and start commands and says nothing about pins', () => {
   const { status } = restoredSandbox(PINS);
@@ -508,7 +528,7 @@ test('stack-status without a pin file prints the first-install and start command
     });
     assert.ok(hints(out).includes(hint), `${stopped}\n${out}`);
     assert.doesNotMatch(out, PIN_LINE);
-    assert.doesNotMatch(out, /«Pin file/);
+    assert.doesNotMatch(out, /«Starting a restored/);
     assert.ok(!calls.some((c) => c.endsWith('ps -a -q backend')), 'no image is compared');
   }
   const { out } = status('platform-api', { services: servicesWithout('postgres') });
@@ -518,62 +538,51 @@ test('stack-status without a pin file prints the first-install and start command
   );
 });
 
-test('stack-status on a restored installation whose pin file names the installed backend: the ordinary start, never the cutover', () => {
+test('stack-status with a pin file prints states and no start command, whatever the images and the database say', () => {
   const { status } = restoredSandbox(PINS);
-  for (const [stopped, hint] of Object.entries(STOPPED_HINTS)) {
-    const { out } = status('restored', {
-      services: servicesWithout(stopped),
-      backend: PINNED_BACKEND,
-    });
-    assert.ok(
-      hints(out).includes(stopped === 'postgres' ? '$P up -d' : hint),
-      `${stopped}\n${out}`,
-    );
-    assert.doesNotMatch(out, /cutover first|run --rm (set-role-passwords|cutover)/);
-    assert.doesNotMatch(out, PIN_LINE);
-  }
-});
-
-test('stack-status prints no start command when the pin file names another backend than the installed one, or none that can be read', () => {
-  for (const [pins, stub, line] of [
-    [PINS, { backend: 'sha256:bbbb' }, /names other images than the installed backend/],
-    ['services: {}\n', { backend: PINNED_BACKEND }, /names no backend image id that can be read/],
-    [PINS, { backend: 'unreadable' }, /could not read the image of the installed backend/],
-    [PINS, { psFails: '1' }, /could not read the image of the installed backend/],
-  ]) {
-    const { status } = restoredSandbox(pins);
+  // The pin equal to the installed image is no proof either: a failed upgrade can have migrated the database already.
+  for (const backend of [PINNED_BACKEND, 'sha256:bbbb', '']) {
     for (const stopped of [...Object.keys(STOPPED_HINTS), 'none']) {
-      // Workspace present: the system actor and the first admin are missing; absent: bootstrap was not run.
-      for (const workspace of ['1', '0']) {
-        const { out } = status('restored', {
+      // Workspace present: the system actor and the first admin are missing (someone or nobody has logged in once);
+      // absent: bootstrap was not run.
+      for (const [workspace, people] of [
+        ['1', '2'],
+        ['1', '0'],
+        ['0', '0'],
+      ]) {
+        const { out, calls } = status('restored', {
           services: servicesWithout(stopped),
           workspace,
-          ...stub,
+          people,
+          backend,
+          noLocal: '1',
         });
-        assert.match(out, line);
-        assert.match(out, /^\[todo\] the pin file \S+ must not be used to start restored now: /m);
-        assert.doesNotMatch(out, START, `${stopped}\n${out}`);
-        const pointers = hints(out).filter((h) => h.includes(SECTION));
+        const label = `${backend} ${stopped} ${workspace} ${people}\n${out}`;
+        const lines = out.split('\n');
+        assert.match(lines[0], /^P=".* -f docker-compose\.restore-restored\.yml"$/);
+        assert.match(
+          lines[2],
+          /^\[note\] restored was restored .*docker-compose\.restore-restored\.yml/,
+        );
+        assert.ok(lines[2].includes(SECTION), label);
+        assert.doesNotMatch(lines.slice(1).join('\n'), START, label);
+        // Pinned images are named by id: a missing :local tag is no missing step.
+        assert.doesNotMatch(out, /build-web-image|:local is missing/, label);
+        if (stopped !== 'none')
+          assert.match(out, new RegExp(`^\\[todo\\] .*(${stopped}|bucket)`, 'm'));
         const database = stopped === 'postgres' ? 0 : workspace === '1' ? 2 : 1;
-        assert.equal(pointers.length, 1 + (stopped === 'none' ? 0 : 1) + database, out);
+        const pointers = hints(out).filter((h) => h.includes(SECTION));
+        assert.equal(pointers.length, (stopped === 'none' ? 0 : 1) + database, label);
+        assert.ok(!calls.some((c) => c.endsWith('ps -a -q backend')), 'no image is compared');
+        for (const c of calls.filter((c) => c.startsWith('compose ')))
+          assert.match(c, / -f docker-compose\.restore-restored\.yml /);
       }
     }
   }
 });
 
-test('stack-status on a restored installation without a backend container keeps the first start and says it compared nothing', () => {
-  const { status } = restoredSandbox(PINS);
-  const { out } = status('restored');
-  assert.match(
-    out,
-    /^\[note\] no backend container to compare .*«Pin file and installed backend differ»/m,
-  );
-  assert.ok(hints(out).includes('$P up -d'), out);
-  assert.doesNotMatch(out, /cutover/);
-});
-
-test('stack-status hands an env file name with a quote to docker as one unchanged argument', () => {
-  const { root, status } = restoredSandbox(PINS);
+test('stack-status hands an env file name with a quote to docker unchanged, and so does the P it prints', () => {
+  const { root, status, paste } = restoredSandbox(PINS);
   const name = "sample's.env";
   copyFileSync(join(root, '.env.production'), join(root, name));
   for (const project of ['restored', 'platform-api']) {
@@ -581,9 +590,7 @@ test('stack-status hands an env file name with a quote to docker as one unchange
       args: [name],
       services: servicesWithout('none'),
       workspace: '1',
-      backend: PINNED_BACKEND,
     });
-    assert.match(out, /^P=".* --env-file sample\\'s\.env /);
     const compose = argv.filter((a) => a[0] === 'compose');
     for (const call of ['ps', 'exec'])
       assert.ok(
@@ -591,5 +598,10 @@ test('stack-status hands an env file name with a quote to docker as one unchange
         call,
       );
     for (const a of compose) assert.equal(a[a.indexOf('--env-file') + 1], name, a.join(' '));
+    assert.deepEqual(paste(`${out.split('\n')[0]}\n$P ps`), [
+      ...['compose', '-p', project, '--env-file', name, '-f', 'docker-compose.production.yml'],
+      ...(project === 'restored' ? ['-f', 'docker-compose.restore-restored.yml'] : []),
+      'ps',
+    ]);
   }
 });

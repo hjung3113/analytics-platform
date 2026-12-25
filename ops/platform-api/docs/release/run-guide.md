@@ -129,7 +129,7 @@ Admin이 되어도 **Scope가 필요한 분석 메뉴는 열리지 않습니다.
 
 ### 상태 점검 스크립트
 
-`scripts/release/stack-status.sh [env 파일]`은 다음을 봅니다. `PROJECT` 환경 변수로 프로젝트 이름을 바꿉니다(기본 `platform-api`). 그 프로젝트의 pin 파일이 있으면 첫 줄에 출력하는 `P`에 함께 넣습니다. pin 파일이 설치된 backend와 다른 이미지를 가리키면 시작 명령 대신 [할 일이 적힌 절](backup-restore-upgrade.md#pin-file-and-installed-backend-differ)을 알려 줍니다.
+`scripts/release/stack-status.sh [env 파일]`은 다음을 봅니다. `PROJECT` 환경 변수로 프로젝트 이름을 바꿉니다(기본 `platform-api`). 그 프로젝트의 pin 파일이 있으면 첫 줄에 출력하는 `P`에 함께 넣습니다. 이때는 상태만 보여 주고, 시작 명령 대신 [복원한 설치를 시작하는 절](backup-restore-upgrade.md#starting-a-restored-installation)을 알려 줍니다. 이미지 3개는 pin 파일이 ID로 가리키므로 확인하지 않습니다.
 
 - 설정 파일이 preflight를 통과하는가, 이미지 3개가 있는가
 - postgres, minio, backend, edge가 떠 있는가, `migrate`·`minio-bootstrap`이 정상 종료(exit 0)했는가

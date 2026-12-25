@@ -172,8 +172,8 @@ print_snapshot_rollback() {
 }
 print_pins_unmatched() { # print_pins_unmatched <pin file>: why it is no way back from this run, and what is
   local back='the release it names' why="names other images than the installed backend ($PINS_BACKEND, installed $BACKEND_ID)"
-  if [ -z "$BACKEND_ID" ]; then why='may not fit this database: there is no installed backend container to compare its images with'
-  elif [ -z "$PINS_BACKEND" ]; then why='names no backend image id that can be read' back='an earlier release (choose a backup of it that verify-backup.sh accepts)'; fi
+  [ -n "$PINS_BACKEND" ] || { why='names no backend image id that can be read'; back='an earlier release (choose a backup of it that verify-backup.sh accepts)'; }
+  [ -n "$BACKEND_ID" ] || why='may not fit this database: there is no installed backend container to compare its images with'
   bk_log "   restore pin file $1 $why. Do NOT start $PROJECT with it. To go back to $back, restore a backup taken before the first failed upgrade into a new project (restore.sh writes that project's own pin file)."
 }
 print_stopped() { # the last lines of a failed run whose maintenance work has settled: what state the stack is in now
