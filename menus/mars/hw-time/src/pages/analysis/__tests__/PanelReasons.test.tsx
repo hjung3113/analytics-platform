@@ -170,6 +170,11 @@ it('says once that everything is unchecked, whatever each panel needs, and shows
   vi.restoreAllMocks();
 });
 
+it('sends the person to the hierarchy when a check hides the runs of the step', async () => {
+  await renderOverview('&moduleType=PM&drillMotion=Pump&drillModule=PM1&motion=~none', answer, { waitForData: false });
+  expect(await screen.findByText('회차를 보려면 계층에서 해당 Module과 Motion을 체크하세요.')).toBeTruthy();
+});
+
 it('says everything is unchecked on the only hidden panel too', async () => {
   await renderOverview('&module=~none', answer, { waitForData: false });
   const body = await shown('current');

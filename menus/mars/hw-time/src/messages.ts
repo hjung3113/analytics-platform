@@ -308,7 +308,7 @@ export const HW_TIME_RUN_SOURCE_MESSAGES = {
   duration: { ko: '소요 시간', en: 'Duration' },
   verdict: { ko: 'HTM 판정', en: 'HTM verdict' },
   needTarget: { ko: '회차를 보려면 Module과 Motion을 고르세요.', en: 'Choose a Module and Motion to see runs.' },
-  targetExcluded: { ko: '회차를 보려면 조회 조건에서 해당 Module과 Motion을 표시하세요.', en: 'Show this Module and Motion in the query filters to see runs.' },
+  targetExcluded: { ko: '회차를 보려면 계층에서 해당 Module과 Motion을 체크하세요.', en: 'Check this Module and Motion in the hierarchy to see runs.' },
   unavailable: { ko: '회차 수를 불러올 수 없습니다.', en: 'The run count is unavailable.' },
   droppedRange: { ko: '현재 추세에 선택한 구간이 없어 구간을 적용하지 않았습니다.', en: 'The selected range is unavailable in this trend.' },
   changedTarget: { ko: '추세 대상이 바뀌어 기존 선택 구간을 지웠습니다.', en: 'The range was cleared because the trend target changed.' },
