@@ -2340,6 +2340,15 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
   const bound = (page: Page, index: number, name: 'aria-valuemin' | 'aria-valuemax') => rowSeparators(page).nth(index).getAttribute(name).then(Number);
   const stored = async (page: Page) => (await page.evaluate(pattern => Object.entries(localStorage).filter(([key]) => new RegExp(pattern).test(key)), STORE.source)) // O-1 owner decision
     .map(([key, value]) => storedPercent({ getItem: () => value }, key)!); // O-1 owner decision
+  /**
+   * The stored row heights inside each separator's range. A height the person did not drag is stored whole and drawn no higher than the
+   * visible area (06 §12.8, #3660), so the stored number can be higher than the drawn one.
+   */
+  const storedInRange = async (page: Page) => {
+    const ranges = await rowSeparators(page).evaluateAll(items => items.map(item => [Number(item.getAttribute('aria-valuemin')), Number(item.getAttribute('aria-valuemax'))] as const));
+    const rows: number[] | undefined = (await stored(page))[0]?.rows;
+    return rows?.map((px, index) => Math.max(ranges[index]![0], Math.min(px, ranges[index]![1])));
+  };
   const cycleRequests = (page: Page) => page.evaluate(() => performance.getEntriesByName('platform:mock-menu-query')
     .filter(entry => /^analytics\.cycle\.(kpi|trend|dist|slow)$/.test(String((entry as PerformanceMark).detail?.endpoint))).length);
   const near = (actual: number, expected: number, tolerance = ROUNDING) => Math.abs(actual - expected) <= tolerance;
@@ -2613,7 +2622,8 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
     await expect(group.getByRole('tab')).toHaveCount(2);
     const rows = await rowPx(page);
     // Let the 300 ms layout save flush first, so the snapshot holds the stack state rather than the value before it.
-    await expect.poll(() => stored(page)).toMatchObject([{ mode: 'stack', rows }]);
+    await expect.poll(() => stored(page)).toMatchObject([{ mode: 'stack' }]);
+    await expect.poll(() => storedInRange(page)).toEqual(rows);
     const snapshot = JSON.stringify(await stored(page));
     await startMouseDrag(page, group.locator('.dv-void-container'));
     await expect(dropStrip(page)).toHaveCount(0);
@@ -2747,7 +2757,9 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
     const movable = Math.max(0, ranges.findIndex(range => range > 0));
     await rowSeparators(page).nth(movable).focus();
     await page.keyboard.press(ranges[movable]! > 0 ? 'ArrowUp' : 'ArrowDown');
-    await expect.poll(async () => (await stored(page))[0]?.rows).toEqual(await rowPx(page));
+    // The moved row is stored as drawn; the others keep their whole height.
+    await expect.poll(async () => (await stored(page))[0]?.rows?.[movable]).toBe((await rowPx(page))[movable]);
+    expect(await storedInRange(page)).toEqual(await rowPx(page));
     expect(await boardTabLabels()).toEqual(labels);
     expect(await boardKey()).toBe(board);
     // The board's own boundaries keep their percent contract: same values, never a px range.
