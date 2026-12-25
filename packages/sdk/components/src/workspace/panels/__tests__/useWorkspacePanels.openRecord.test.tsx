@@ -149,14 +149,16 @@ describe('a slow overwrite that lands after something else happened', () => {
     ...row('the tab hidden', ALL, 'saved', 'the record of a hidden tab lives on'),
     ...row('the tab hidden and shown', ['none', 'unchanged'], 'saved', 'the same panels came back'),
     ...row('the tab hidden and shown', ['made'], 'conflict', 'the made chart was lost on leaving'),
-    ...row('the tab hidden, shown and hidden', ALL, 'saved', 'the last return takes the stored copy whole'),
+    ...row('the tab hidden, shown and hidden', ['none', 'unchanged'], 'saved', 'the same panels came back'),
+    ...row('the tab hidden, shown and hidden', ['made'], 'conflict', 'a record begun while a save is on its way takes no newer copy'),
     ...row('the same view opened again', ALL, 'conflict', 'an open is a new record at the version that was read'),
     ...row('another view opened', ALL, 'saved', 'it goes over the other view'),
     ...row('the selection cleared', ALL, 'unavailable', 'nothing is open'),
     ...row('a condition set opened', ALL, 'saved', 'it goes over the set'),
     ...row('another Scope', ALL, 'conflict', 'another Scope ends the record'),
     ...row('the same Scope checked again', ALL, 'saved', 'a check ends nothing'),
-    ...row('the session renewed', ALL, 'conflict', 'a renewal ends the record'),
+    ...row('the session renewed', ['none', 'unchanged'], 'saved', 'the own answer raises the record that the renewal began'),
+    ...row('the session renewed', ['made'], 'conflict', 'the renewed screen has not the chart that was sent'),
     ...row('another menu in the same tab, and back', ['none', 'unchanged'], 'saved', 'the same panels came back'),
     ...row('another menu in the same tab, and back', ['made'], 'conflict', 'the made chart was lost on leaving'),
     ...row('the tab closed, and opened again after the answer', ALL, 'saved', 'the answer raised the version kept for the tab'),
@@ -288,9 +290,8 @@ describe('a newer copy whose panels are not those the tab was left with (#4523)'
   });
 });
 
-describe('another store starts over (#4523)', () => {
-  /** What the person has after the store, or the adapter with its store, was replaced by one whose view of the same id has other panels. */
-  async function replaced(what: string, graph: MenuViewPanels | null) {
+describe('another store takes the place of the first (#4523)', () => {
+  it.each(['store', 'adapter'].flatMap(what => ([['no panels', null], ['a list of none', { version: 1, instances: [] }]] satisfies [string, MenuViewPanels | null][]).map(([name, graph]) => [what, name, graph] as const)))('S3: another %s, whose view has %s: the charts stay, and neither a late answer nor a save that waits reaches it', async (what, _name, graph) => {
     const [first, other] = [createFakeSavedViewStore([viewOf(HELD)]), createFakeSavedViewStore([viewOf(graph)])], session = testSession(['analytics:view']);
     const adapters = [testAdapter({ session: () => session }), testAdapter({ session: () => session })] as const;
     const draw = (store: Store, adapter: (typeof adapters)[number]) => step(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} savedViews={store} mainTabs><Frame depth={2} drawsPanels /></PlatformProvider></I18nProvider>));
@@ -298,19 +299,14 @@ describe('another store starts over (#4523)', () => {
     await draw(first, adapters[0]);
     await open('view');
     await make(NEW);
-    expect([await overwrite(), views.unsavedPanels]).toEqual(['saved', null]);
+    const land = await slowSave(first);
+    let second!: ReturnType<SavedViews['saveToSelected']>;
+    await step(() => { second = views.saveToSelected(); });
     await draw(other, what === 'store' ? adapters[0] : adapters[1]);
-    const after = { selected: selectedId(), unsaved: views.unsavedPanels, shown: shownIds(), next: await overwrite(), stored: storedIds(other) };
-    return after;
-  }
-
-  it.each([['no panels', null], ['a list of none', { version: 1, instances: [] }]] satisfies [string, MenuViewPanels | null][])('S3: what was saved in the first is not saved in one whose view has %s, nor written there, as after another adapter', async (_name, graph) => {
-    const after = await replaced('store', graph);
-    expect(after).toEqual({ selected: null, unsaved: 'costly', shown: ['held', 'new'], next: 'unavailable', stored: [] });
-    act(() => root.unmount());
-    root = createRoot(document.createElement('div'));
-    sessionStorage.clear();
-    sessionStorage.setItem(`platform:tab:${testSession(['analytics:view']).user.id}`, 'a');
-    expect(await replaced('adapter', graph)).toEqual(after);
+    await land();
+    expect([selectedId(), shownIds(), views.unsavedPanels]).toEqual(['view', ['held', 'new'], 'costly']);
+    expect([await second, storedIds(first), other.calls]).toMatchObject([{ ok: false, reason: 'unavailable' }, ['held', 'new'], []]);
+    await theirs(other, []);
+    expect([await overwrite(), storedIds(other), other.rows.get('view')!.version]).toEqual(['conflict', [], 2]);
   });
 });

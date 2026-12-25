@@ -40,6 +40,8 @@ let secondTable = false;
 /** Holds the panels a view hands out until the test lets them reach the screen. */
 let panelsWait = false, arrivePanels = () => {};
 let secondKept: TableViewState = {};
+/** The person groups the columns of the table on the screen. */
+let regroup: (value: TableViewState) => void = () => {};
 const tableOpened = vi.fn();
 
 /** A screen that holds its panels itself, as `useWorkspacePanels` does, so they go with it. */
@@ -50,6 +52,7 @@ function Page() {
   useSavedViewPanels({ value: panels, onOpen: outcome => { if (outcome === 'unreadable') return; arrivePanels = () => make(outcome); if (!panelsWait) arrivePanels(); } });
   useSavedViewTableState('rows', { value: table, ready, apply: value => { tableOpened(value); tableKept = value; setTable(value); } });
   shown = { panels, make };
+  regroup = value => { tableKept = value; setTable(value); };
   return secondTable ? <SecondTable /> : null;
 }
 function SecondTable() {
@@ -114,6 +117,9 @@ beforeEach(() => {
   outlet = true;
   tableOpened.mockClear();
 });
+/** The open versions the window keeps for a reload. The storage of a test lists its keys only by their place. */
+const keptVersions = () => Array.from({ length: sessionStorage.length }, (_, at) => sessionStorage.key(at)!)
+  .filter(key => key.includes('open-version')).map(key => [key, sessionStorage.getItem(key)]);
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
 describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
@@ -599,18 +605,31 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
     const storedQ = (store: Store) => new URLSearchParams(row(store)!.page as [string, string][]).get('q');
     /** Another window of the person saves over the view. */
     const theirs = (store: Store, patch: Parameters<Store['update']>[1] = { page: [['q', '2']] }) => store.update('chart', patch, { expectedVersion: row(store)!.version });
-    /** Every write of `method` waits for its own answer, which can also be a failure that writes nothing. */
+    /** Every write of `method` waits: it is stored, and then answered, only when the test says so. An answer can also be a failure, which writes nothing more. */
     function holdWrites(store: Store, method: 'update' | 'setVisibility' | 'requestOfficial' | 'save' = 'update') {
       const write = store[method].bind(store) as (...args: unknown[]) => Promise<unknown>;
-      const waiting: ((fails?: boolean) => void)[] = [], sent: unknown[][] = [];
+      const waiting: { stored?: Promise<unknown>; store: () => Promise<unknown>; done: (result: unknown) => void; fail: (error: Error) => void }[] = [], sent: unknown[][] = [];
       Object.assign(store, { [method]: (...args: unknown[]) => new Promise((done, fail) => {
         sent.push(args);
-        waiting.push(fails => { if (fails) fail(new Error('offline')); else void write(...args).then(done); });
+        waiting.push({ store: () => write(...args), done, fail });
       }) });
       return {
         /** The versions the overwrites were sent at. */
         sentAt: () => sent.map(args => (args.at(-1) as { expectedVersion: number }).expectedVersion),
-        land: async (fails?: boolean) => { await act(async () => { waiting.shift()!(fails); }); await quiet(); },
+        /** The first one is in the store, and its answer still waits. */
+        store: async () => { const [first] = waiting; first!.stored = first!.store(); await quiet(); },
+        /** Answers the first one: as the store has it, with `ending`, or with a failure of the transport. */
+        land: async (ending?: true | { ok: false; reason: string }) => {
+          const first = waiting.shift()!;
+          await act(async () => {
+            if (ending === true) first.fail(new Error('offline'));
+            else if (ending) first.done(ending);
+            else void (first.stored ?? first.store()).then(first.done);
+          });
+          await quiet();
+        },
+        /** Another window of the person saves while the writes of this one wait. */
+        theirs: (patch: Parameters<Store['update']>[1]) => write('chart', patch, { expectedVersion: row(store)!.version }),
         free: () => { Object.assign(store, { [method]: write }); },
       };
     }
@@ -874,6 +893,229 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
       expect([await save(), storedPanels(store), storedQ(store)]).toEqual(['conflict', 2, '1']);
     });
 
+    describe('no newer copy is taken while an own overwrite is on its way', () => {
+      /** Saved from another Scope with a value of that one: nothing of it is shown here, and nothing here differs from the rest. */
+      const ELSEWHERE = { savedScopeId: 'MEM2', context: { lineNames: ['L1'] } };
+      const MINE: TableViewState = { groups: { basis: 'b', items: [{ id: 'u:3', label: 'Mine', members: ['m'] }] } };
+
+      it.each([['is answered', true], ['fails', false]])('a save that waits is a conflict where another window saved from another Scope before the first one %s', async (_name, stores) => {
+        const store = await mount();
+        await edit('8');
+        const held = holdWrites(store);
+        press();
+        const second = press();
+        await quiet();
+        if (stores) await held.store();
+        const address = window.location.pathname + window.location.search;
+        await open('b', at('2'));
+        await held.theirs({ ...ELSEWHERE, page: [['q', '8']] });
+        await show('a', address);
+        await held.land(stores ? undefined : true);
+        await held.land();
+        expect([second.result, held.sentAt(), row(store)!.context]).toEqual(['conflict', [1, stores ? 2 : 1], ELSEWHERE.context]);
+      });
+
+      it.each([
+        ['nothing else', () => {}],
+        ['a renewed session', () => renew()],
+        ['another Scope', () => move(() => { platform.setGlobal({ scopeId: 'MEM2' }); })],
+      ].flatMap(([name, change]) => [[name, 'after', change], [name, 'before', change]] as [string, string, () => unknown][]))('column groups that another window puts back stay, with %s %s this tab\'s own are stored and their answer is still awaited', async (_name, when, change) => {
+        const store = await mount();
+        await move(() => { regroup(MINE); });
+        const held = holdWrites(store);
+        press();
+        await quiet();
+        if (when === 'after') await held.store();
+        await change();
+        if (when === 'before') await held.store();
+        const address = window.location.pathname + window.location.search;
+        await open('b', at('2'));
+        await held.theirs({ tables: { rows: GROUPED } });
+        await show('a', address);
+        await held.land();
+        held.free();
+        await edit('9');
+        expect([await save(), row(store)!.tables]).toEqual(['conflict', { rows: GROUPED }]);
+      });
+
+      it.each([['with the stored panels', true, 'saved', '9'], ['with the panels from before the save', false, 'conflict', '1']])('an own answer after a renewed session raises the record begun there only %s on the screen', async (_name, stored, result, q) => {
+        const store = await mount();
+        act(() => { shown.make(charts('x', 'y')); });
+        const held = holdWrites(store);
+        press();
+        await quiet();
+        if (stored) await held.store();
+        await renew();
+        expect(shown.panels).toEqual(stored ? charts('x', 'y') : chart);
+        await held.land();
+        held.free();
+        await edit('9');
+        expect([await save(), storedPanels(store), storedQ(store)]).toEqual([result, 2, q]);
+      });
+
+      it.each([['before', true], ['after', false]])('a save pressed after a renewed session, answered %s the one that was on its way: its conflict is told once', async (_name, first) => {
+        const store = await mount();
+        await edit('8');
+        const write = store.update.bind(store), answers: (() => void)[] = [];
+        store.update = async (...args) => { const result = await write(...args); await new Promise<void>(done => { answers.push(done); }); return result; };
+        press();
+        await quiet();
+        await renew();
+        await write('chart', { page: [['q', '7']] }, { expectedVersion: 2 });
+        const second = press();
+        await quiet();
+        // The list is read only after both answers.
+        let list = () => {};
+        store.listHold = new Promise(done => { list = done; });
+        for (const at of first ? [1, 0] : [0, 1]) { answers[at]!(); await quiet(); }
+        await act(async () => { list(); });
+        await quiet();
+        store.update = write;
+        expect([second.result, await save(), storedQ(store)]).toEqual(['conflict', 'saved', '8']);
+      });
+
+      it('nor in a tab closed before the answer and opened again', async () => {
+        const store = await mount();
+        await move(() => { regroup(MINE); });
+        const held = holdWrites(store);
+        press();
+        await open('b', at('2'));
+        act(() => { tabs.forget('a'); });
+        await show('a', at('1'));
+        await held.land();
+        await open('b', at('2'));
+        await held.theirs({ tables: { rows: GROUPED } });
+        held.free();
+        await show('a', at('1'));
+        await edit('9');
+        expect([await save(), row(store)!.tables]).toEqual(['conflict', { rows: GROUPED }]);
+      });
+
+      it('and nothing is sent between the return and the page, also where the newer copy has no panels', async () => {
+        const store = await mount();
+        await open('b', at('2'));
+        await theirs(store, { panels: null });
+        outlet = false;
+        await show('a', at('1'));
+        expect([await save(), row(store)!.version]).toEqual(['unavailable', 2]);
+      });
+
+      it('nor when the page comes after an answer that failed', async () => {
+        const store = await mount();
+        await move(() => { regroup(MINE); });
+        const held = holdWrites(store);
+        press();
+        await quiet();
+        await held.store();
+        await open('b', at('2'));
+        await held.theirs({ tables: { rows: GROUPED } });
+        outlet = false;
+        await show('a', at('1'));
+        await held.land(true);
+        held.free();
+        await move(() => { outlet = true; redraw(); });
+        expect([await save(), row(store)!.tables]).toEqual(['conflict', { rows: GROUPED }]);
+      });
+
+      it('a list read after a conflict raises no save that waits', async () => {
+        const store = await mount();
+        await theirs(store, { ...ELSEWHERE });
+        let list = () => {};
+        store.listHold = new Promise(done => { list = done; });
+        expect(await save()).toBe('conflict');
+        const held = holdWrites(store);
+        press();
+        const second = press();
+        await act(async () => { list(); });
+        await quiet();
+        await held.land(true);
+        await held.land();
+        expect([second.result, held.sentAt(), row(store)!.context]).toEqual(['conflict', [1, 1], ELSEWHERE.context]);
+      });
+
+      describe('and the wait always ends', () => {
+        /** Another window saves the conditions of this tab with other panels, the tab is left and comes back, and the next save goes over that copy. */
+        async function takesTheNext(store: Store, q = '8') {
+          await theirs(store, { page: [['q', q]], panels: charts('x', 'y') });
+          await awayAndBack();
+          await edit('9');
+          expect([await save(), storedPanels(store), storedQ(store)]).toEqual(['saved', 2, '9']);
+        }
+
+        it.each<[string, true | { ok: false; reason: string }]>([
+          ['fails', { ok: false, reason: 'unavailable' }], ['is refused', { ok: false, reason: 'forbidden' }], ['is a conflict', { ok: false, reason: 'conflict' }], ['throws', true],
+        ])('where the overwrite %s', async (_name, ending) => {
+          const store = await mount();
+          await edit('8');
+          const held = holdWrites(store);
+          press();
+          await quiet();
+          await held.land(ending);
+          held.free();
+          await takesTheNext(store);
+        });
+
+        it('where its answer throws on its way', async () => {
+          const store = await mount();
+          await edit('8');
+          await theirs(store);
+          await act(async () => { await expect(views.startSave().overwrite().save({ isCurrent: () => { throw new Error('host'); } })).rejects.toThrow('host'); });
+          await quiet();
+          await takesTheNext(store);
+        });
+
+        it('where its answer throws on its way, for the save that waits too', async () => {
+          const store = await mount();
+          await edit('8');
+          await theirs(store);
+          const held = holdWrites(store);
+          let first!: Promise<unknown>;
+          act(() => { first = views.startSave().overwrite().save({ isCurrent: () => { throw new Error('host'); } }).catch((error: Error) => error.message); });
+          const second = press();
+          await held.land();
+          await held.land();
+          expect([await first, second.result, storedQ(store)]).toEqual(['host', 'conflict', '2']);
+        });
+
+        it.each([['its session is renewed', 'unavailable', () => renew()], ['its tab is closed', 'saved', () => { act(() => { tabs.forget('a'); }); }]])('where %s in a hidden tab: the save that waits is «%s»', async (_name, result, change) => {
+          const store = await mount();
+          await edit('8');
+          const held = holdWrites(store);
+          press();
+          const second = press();
+          await open('b', at('2'));
+          await change();
+          await held.land(true);
+          if (result === 'saved') await held.land();
+          held.free();
+          expect(second.result).toBe(result);
+          await show('a', at('8'));
+          await takesTheNext(store);
+        });
+      });
+
+      it.each<[string, string, (store: Store) => unknown]>([
+        ['the view opened again', 'conflict', () => pick('chart')],
+        ['another view opened', 'conflict', () => pick('second')],
+        ['a renewed session', 'unavailable', () => renew()],
+        ['another Scope', 'conflict', () => move(() => { platform.setGlobal({ scopeId: 'MEM2' }); })],
+        ['the tab closed and opened again', 'conflict', async () => { await open('b', at('2')); act(() => { tabs.forget('a'); }); await show('a', at('8')); }],
+      ])('a save that waits goes over none of a record begun since: %s', async (_name, result, begins) => {
+        const store = await mount([view(menuId), view(menuId, 'second', '5', 1, { version: 3 })]);
+        await edit('8');
+        const held = holdWrites(store);
+        press();
+        const second = press();
+        await quiet();
+        await held.store();
+        await held.theirs({ page: [['q', '7']] });
+        await begins(store);
+        await held.land();
+        if (result === 'conflict') await held.land();
+        expect([second.result, held.sentAt(), storedQ(store), row(store)!.version, store.rows.get('second')!.version]).toEqual([result, result === 'conflict' ? [1, 2] : [1], '7', 3, 3]);
+      });
+    });
+
     describe('another store takes the place of the first', () => {
       const adapter = testAdapter({ session: () => session });
       /** `selector`: a host can draw it only for the menu that is shown. */
@@ -904,37 +1146,67 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
         expect([second.result, held.sentAt(), first.rows.get('chart')!.version, other.rows.get('chart')!.version]).toEqual(['unavailable', [1], 2, 1]);
       });
 
-      const NOTHING = { view: null, modified: false };
-
       it.each([
         ['the shown tab', true], ['a hidden tab', true], ['a tab whose panels were left with a table that is not ready', true], ['a host without live tabs', false],
-      ])('S1, S2: nothing is open there in %s, though it has a view of the same id and version', async (where, mainTabs) => {
-        const [first, other] = stores(), to = await mountOn(first, mainTabs), isShown = where === 'the shown tab' || !mainTabs;
+      ])('S1, S2: the view of the same id stays open there in %s, and no answer and no waiting save of the first store reaches it', async (where, mainTabs) => {
+        const [first, other] = stores(), to = await mountOn(first, mainTabs), isShown = where === 'the shown tab' || !mainTabs, held = holdWrites(first);
+        press();
+        const second = press();
+        await quiet();
         if (!isShown) await open('b', at('3'));
         await to(other);
+        if (isShown) expect(shown.panels).toEqual(chart);
+        await held.land();
+        expect([second.result, held.sentAt(), other.calls, storedQ(other)]).toEqual(['unavailable', [1], [], '2']);
+        await theirs(other);
         if (where.startsWith('a tab')) tableReady = false;
         if (!isShown) await show('a', at('1'));
-        else expect([shown.panels, views.unsavedPanels]).toEqual([chart, null]);
-        expect(screen()).toMatchObject(NOTHING);
-        expect([await save(), other.rows.get('chart')!.version, storedQ(other), first.calls]).toEqual(['unavailable', 1, '2', []]);
+        expect(screen()).toEqual({ ...OPEN, modified: true });
+        expect([await save(), other.rows.get('chart')!.version, storedQ(other)]).toEqual(['conflict', 2, '2']);
       });
 
-      it.each([['with', true], ['without', false]])('S2: a version the first store had reached goes over nothing there, in a host %s live tabs', async (_name, mainTabs) => {
+      it.each([['with', true], ['without', false]])('S2: a version the first store reaches by a late answer goes over nothing there, in a host %s live tabs', async (_name, mainTabs) => {
         const first = createFakeSavedViewStore([view(menuId)]), other = createFakeSavedViewStore([view(menuId, 'chart', '2', 1, { version: 2 })]), to = await mountOn(first, mainTabs);
         await edit('9');
-        expect(await save()).toBe('saved');
+        const held = holdWrites(first), late = press();
         await to(other);
-        expect(screen()).toMatchObject(NOTHING);
-        expect([await save(), other.rows.get('chart')!.version, storedQ(other)]).toEqual(['unavailable', 2, '2']);
+        const before = keptVersions();
+        expect(before).toHaveLength(mainTabs ? 1 : 0);
+        await held.land();
+        expect([late.result, first.rows.get('chart')!.version, keptVersions()]).toEqual(['saved', 2, before]);
+        expect([await save(), other.rows.get('chart')!.version, storedQ(other)]).toEqual(['conflict', 2, '2']);
       });
 
-      it('S3: has the view without its column groups: nothing of the first store is written there', async () => {
-        const first = createFakeSavedViewStore([view(menuId)]), other = createFakeSavedViewStore([withTables({})]), to = await mountOn(first);
-        expect(await save()).toBe('saved');
+      it('S3: has the view without its column groups: a late answer of the first store writes nothing there, and raises nothing after a return', async () => {
+        const first = createFakeSavedViewStore([view(menuId)]), other = createFakeSavedViewStore([withTables({})]), to = await mountOn(first), held = holdWrites(first);
+        press();
         await to(other);
         await awayAndBack();
-        expect(screen()).toMatchObject(NOTHING);
-        expect([await save(), row(other)!.tables]).toEqual(['unavailable', {}]);
+        await held.land();
+        expect([first.rows.get('chart')!.version, other.calls, row(other)!.tables]).toEqual([2, [], {}]);
+        await theirs(other);
+        expect([await save(), row(other)!.tables]).toEqual(['conflict', {}]);
+      });
+
+      it('the first store taken away and given back while a save is on its way is the same one: the next save goes through', async () => {
+        window.history.replaceState(null, '', at('1'));
+        const treeOf = (store?: Store) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry} {...(store && { savedViews: store })} mainTabs={false}><Frame /></PlatformProvider></I18nProvider>;
+        const store = createFakeSavedViewStore([view(menuId)]), { rerender } = render(treeOf(store));
+        await waitFor(() => expect(views.status).toBe('ready'));
+        await pick('chart');
+        const held = holdWrites(store);
+        press();
+        const second = press();
+        await quiet();
+        await move(() => { rerender(treeOf()); });
+        await held.land();
+        held.free();
+        await move(() => { rerender(treeOf(store)); });
+        await waitFor(() => expect(views.status).toBe('ready'));
+        await edit('9');
+        expect([second.result, held.sentAt(), await save(), storedQ(store)]).toEqual(['unavailable', [1], 'saved', '9']);
+        // Without live tabs no version is kept in the window, as before #4523.
+        expect(keptVersions()).toEqual([]);
       });
 
       it('a view opened there is the other store\'s own, also after a return', async () => {

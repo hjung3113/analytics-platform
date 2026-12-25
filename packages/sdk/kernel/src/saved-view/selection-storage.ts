@@ -29,13 +29,3 @@ export function readOpenVersion(key: string, id: string): number | null {
   return Number.isInteger(version) ? version : null;
 }
 export const keepOpenVersion = (key: string | null, id: string, version: number) => { if (key !== null) writeSelected(key, null, `${version}:${id}`); };
-
-/** Every selection and version kept in this window goes: they are of a store that was replaced. */
-export function forgetOpenViews() {
-  memory.clear();
-  try {
-    const { sessionStorage } = window;
-    const keys = Array.from({ length: sessionStorage.length }, (_, at) => sessionStorage.key(at) ?? '');
-    for (const key of keys) if (key.startsWith('platform:saved-view:')) sessionStorage.removeItem(key);
-  } catch { /* A storage that refuses keeps nothing. */ }
-}
