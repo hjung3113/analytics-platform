@@ -238,10 +238,15 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
       startOpening(() => {});
     },
     onViewIdChange: (viewId, stored, created) => {
-      const { viewId: before, heldBy } = live.current?.state.panels ?? panels;
+      const { viewId: before } = live.current?.state.panels ?? panels;
       const taken = stored ? readFrom.get(stored) : undefined;
+      // The panels are in a view that is not the selected one: only what holds them changes.
+      if (stored !== undefined && created === undefined && viewId !== null) {
+        receive({ kind: 'bound', viewId: before, stored, taken: taken?.entries, heldBy: viewId });
+        return;
+      }
       // Other conditions left the layout of the view after the save started: its answer brings the panels to the view, not the layout back.
-      const leftLayout = Boolean(stored) && before === null && heldBy === viewId && taken?.viewId !== null;
+      const leftLayout = Boolean(stored) && !created && before === null && taken?.viewId !== null;
       const handover = created && rules.declaration.layoutPerView ? captureLayout(readLayout.current, layoutScope(before)) : undefined;
       receive({ kind: 'bound', viewId: leftLayout ? null : viewId, ...(stored !== undefined && { stored, taken: taken?.entries }), ...(handover && { handover }) });
     },

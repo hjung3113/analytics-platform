@@ -770,6 +770,79 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
       expect([await save(), storedQ(store)]).toEqual(['conflict', '8']);
     });
 
+    it.each([
+      ['a renewed session', () => renew()],
+      ['another Scope, where the view stays open', () => move(() => { platform.setGlobal({ scopeId: 'MEM2' }); })],
+    ])('column groups another window saved before %s are still not on the screen when the tab was left and shown again after it', async (_name, change) => {
+      const store = await mount();
+      await theirs(store, { tables: { rows: THEIR_GROUPS } });
+      await change();
+      expect(views.selected?.view.version).toBe(2);
+      const address = window.location.pathname + window.location.search;
+      await open('b', at('2'));
+      await show('a', address);
+      expect([await save(), row(store)!.tables]).toEqual(['conflict', { rows: THEIR_GROUPS }]);
+    });
+
+    describe('another store takes the place of the first', () => {
+      const adapter = testAdapter({ session: () => session });
+      /** `selector`: a host can draw it only for the menu that is shown. */
+      const tree = (store: Store, selector = true) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry} savedViews={store} mainTabs><Tabs />{selector && <Frame />}</PlatformProvider></I18nProvider>;
+      async function mountOn(store: Store) {
+        window.history.replaceState(null, '', at('1'));
+        const { rerender } = render(tree(store));
+        await waitFor(() => expect(views.status).toBe('ready'));
+        act(() => { tabs.setSeveral(true); });
+        await pick('chart');
+        return (next: Store, selector = true) => move(() => { rerender(tree(next, selector)); });
+      }
+      const stores = (q = '2') => [createFakeSavedViewStore([view(menuId)]), createFakeSavedViewStore([view(menuId, 'chart', q)])] as const;
+
+      it.each([
+        ['while the selector is gone', false, false],
+        ['while the selector is gone, and the first came back', false, true],
+        ['and the first came back', true, true],
+      ])('a waiting overwrite is not sent, %s', async (_name, selector, returns) => {
+        const [first, other] = stores(), to = await mountOn(first), held = holdWrites(first);
+        press();
+        const second = press();
+        await quiet();
+        if (!selector) await to(first, false);
+        await to(other, selector);
+        if (returns) await to(first, selector);
+        await held.land();
+        expect([second.result, held.sentAt(), first.rows.get('chart')!.version, other.rows.get('chart')!.version]).toEqual(['unavailable', [1], 2, 1]);
+      });
+
+      it.each(['the shown tab', 'a hidden tab', 'a tab whose panels were left with a table that is not ready'])('%s does not go silently over the view of the same id and version there', async where => {
+        const [first, other] = stores(), to = await mountOn(first);
+        if (where !== 'the shown tab') await open('b', at('3'));
+        await to(other);
+        if (where.startsWith('a tab')) tableReady = false;
+        if (where !== 'the shown tab') await show('a', at('1'));
+        expect(screen()).toMatchObject({ view: 'chart', modified: true });
+        expect([await save(), storedQ(other)]).toEqual(['conflict', '2']);
+        // The person was told, so the next press goes over what was read since (§21.2).
+        expect([await save(), storedQ(other), first.calls]).toEqual(['saved', '1', []]);
+      });
+
+      it('goes on at once with a view that is the same there', async () => {
+        const [first, other] = stores('1'), to = await mountOn(first);
+        await to(other);
+        await edit('9');
+        expect([await save(), storedQ(other), storedQ(first)]).toEqual(['saved', '9', '1']);
+      });
+
+      it('an answer of the first one moves nothing in the record begun since', async () => {
+        const [first, other] = stores('1'), to = await mountOn(first), held = holdWrites(first);
+        press();
+        await to(other);
+        await held.land();
+        await edit('9');
+        expect([await save(), storedQ(other), other.rows.get('chart')!.version]).toEqual(['saved', '9', 2]);
+      });
+    });
+
     it.each(['here', 'in a tab left and shown again'])('a «save as new» that lands late %s never moves the version of the view that is open', async where => {
       const store = await mount();
       const held = holdWrites(store, 'save');

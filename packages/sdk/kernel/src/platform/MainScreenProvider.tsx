@@ -3,7 +3,7 @@ import { PlatformSubscriptionSource, useScreenSubscription, type ScreenPublicati
 import { memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useReducer, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { addressPath, addressStateReference, historyOwner } from '../context/address-state-location';
 import { hiddenKeysOf } from '../context/hiddenState';
-import { isImplementedMenu, routeParamNames, SHARE_PATH } from '../registry/registry';
+import { isImplementedMenu, isSharePath, routeParamNames, SHARE_PATH } from '../registry/registry';
 import { addressStateId, isAddressStateHref, isShareSnapshotHref, parseQuery, type MainUsageVia, type ShareSnapshotOpened, type SpaceId } from '@ap/contracts';
 import { readSpaceLast, writeSpaceLast } from './preferences';
 import { resolveStoredResume } from './resume';
@@ -79,21 +79,25 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   // in the middle of a session change and draw the screen under another key for one pass. Without tabs every entry is the one screen.
   const screenKey = useCallback((entry?: Address) => (mainTabs ? mainAddress.screenKey(tabOwner, entry) : ''), [mainTabs, mainAddress, tabOwner]);
   const sideOpenings = useRef(0);
-  /** What the accepted entry shows; null at an address that names no menu or cannot be read, such as a short one that is still being resolved. */
-  const shownEntry = useCallback((): ShownEntry | null => {
+  /**
+   * What the accepted entry shows; null at an address that names no menu or cannot be read, such as a short one that is still being resolved. Then the tab
+   * its entry belongs to, or null where the address is of no tab, as the board is.
+   */
+  const shownEntry = useCallback((): [ShownEntry | null, (string | null)?] => {
     const { url } = mainAddress.get().arrival;
-    const q = url.indexOf('?');
-    const route = pendingAddressFor(url) === null ? matchRoute(q === -1 ? url : url.slice(0, q)) : null;
-    if (!route) return null;
+    const q = url.indexOf('?'), path = q === -1 ? url : url.slice(0, q);
+    if (pendingAddressFor(url) !== null || isSharePath(path)) return [null, screenKey()];
+    const route = matchRoute(path);
+    if (!route) return [null];
     const { menu, params } = route, side = mainAddress.side(tabOwner);
     try {
       const { scopeId } = parseQuery(q === -1 ? '' : url.slice(q), menu.pageKeys, { repeated: menu.repeatedPageKeys }).global;
-      return { tab: screenKey(), main: screenName(menu.id, params), side: side && screenName(side.menuId, side.params), scopeId };
-    } catch { return null; }
+      return [{ tab: screenKey(), main: screenName(menu.id, params), side: side && screenName(side.menuId, side.params), scopeId }];
+    } catch { return [null, screenKey()]; }
   }, [mainAddress, matchRoute, pendingAddressFor, screenKey, tabOwner]);
   // The entry says which records of its tab are over, whichever way it was reached.
   useLayoutEffect(() => {
-    const arrived = () => { tabMemory.arrive(shownEntry()); };
+    const arrived = () => { tabMemory.arrive(...shownEntry()); };
     arrived();
     return mainAddress.subscribe(arrived);
   }, [mainAddress, shownEntry, tabMemory]);

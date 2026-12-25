@@ -51,7 +51,7 @@ export function useSavedViewPanels(options: {
   onOpen(outcome: SavedViewPanelsOutcome, viewId?: string): void;
   /** While set, saving the current conditions as a new view or over the selected view is blocked. */
   saveBlocked?: string | Text | undefined;
-  /** A committed save binds the mounted panels to the saved menu view. Clearing the selection or opening a condition set only detaches the selection: what holds the panels still does. The first argument is the selected menu view. */
+  /** A committed save binds the mounted panels to the saved menu view. Clearing the selection or opening a condition set only detaches the selection: what holds the panels still does. The first argument is the selected menu view, but where `stored` is given and `created` is not: there it is the menu view that holds the panels now, and the selected one stays (#4523). */
   onViewIdChange?(
     viewId: string | null,
     /**
@@ -60,7 +60,7 @@ export function useSavedViewPanels(options: {
      * at the start, so a panel closed since is told apart from another one that took its id (#4733).
      */
     stored?: MenuViewPanels | null,
-    /** `true` when this save made the view, `false` when it wrote over one (#4680). Left out: no save. */
+    /** `true` when this save made the view, `false` when it wrote over one (#4680). Left out: no save, or one whose view is not opened. */
     created?: boolean,
   ): void;
 }): void {

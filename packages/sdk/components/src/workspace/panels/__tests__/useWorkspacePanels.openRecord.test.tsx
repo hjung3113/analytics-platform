@@ -295,3 +295,187 @@ describe('the layout of an opened view', () => {
     expect(panels!.workspace.scope).toBe(scope);
   });
 });
+
+/** Starts a «save as new». It lands when the answer is given; with `atOnce` the store has it already and only the answer waits. */
+async function slowSaveAs(store: Store, atOnce = false) {
+  const { save } = store;
+  let release = () => {};
+  const waits = new Promise<void>(done => { release = done; });
+  const made: { id?: string; result?: Awaited<ReturnType<SavedViews['saveAs']>> } = {};
+  store.save = async (...args) => {
+    store.save = save;
+    if (!atOnce) await waits;
+    const result = await save.apply(store, args);
+    if (result.ok) made.id = result.value.view.id;
+    if (atOnce) await waits;
+    return result;
+  };
+  await step(() => { void views.saveAs({ name: 'made', kind: 'menu-view' }).then(result => { made.result = result; }); });
+  return { made, land: () => step(() => { release(); }) };
+}
+const remove = (store: Store, id: string) => step(async () => { expect(await views.remove(id, { expectedVersion: store.rows.get(id)!.version })).toMatchObject({ ok: true }); });
+const selectedId = () => views.selected?.view.id ?? null;
+
+describe('a «save as new» that lands too late to be opened', () => {
+  async function late(made: boolean) {
+    const store = await mount([viewOf(HELD)]);
+    if (made) await make(chart('new'));
+    const saving = await slowSaveAs(store);
+    await edit('2');
+    await saving.land();
+    expect([selectedId(), views.unsavedPanels, storedIds(store, saving.made.id)]).toEqual(['view', null, made ? ['held', 'new'] : ['held']]);
+    return { store, copy: saving.made.id! };
+  }
+
+  it.each([['a chart only the new view held is unsaved again', true, 'costly'], ['a chart the open view stores too stays saved', false, null]] as const)('is deleted: %s', async (_name, made, unsaved) => {
+    const { store, copy } = await late(made);
+    await remove(store, copy);
+    expect([selectedId(), views.unsavedPanels, shownIds()]).toEqual(['view', unsaved, made ? ['held', 'new'] : ['held']]);
+    // What the open view goes over was never the new view's business.
+    expect([await overwrite(), views.unsavedPanels, storedIds(store), store.rows.get('view')!.version]).toEqual(['saved', null, made ? ['held', 'new'] : ['held'], 2]);
+  });
+
+  it('holds the panels when the view that is open is deleted, until it is deleted too', async () => {
+    const { store, copy } = await late(true);
+    await remove(store, 'view');
+    expect([selectedId(), views.unsavedPanels, shownIds()]).toEqual([null, null, ['held', 'new']]);
+    await remove(store, copy);
+    expect([views.unsavedPanels, shownIds()]).toEqual(['costly', ['held', 'new']]);
+  });
+
+  it('is gone from a list read later: the chart is unsaved again', async () => {
+    const { store, copy } = await late(true);
+    store.rows.delete(copy);
+    await step(() => { views.refresh(); });
+    expect([selectedId(), views.unsavedPanels]).toEqual(['view', 'costly']);
+  });
+
+  it('leaves the version of the open view: another window that saved it since is a conflict', async () => {
+    const { store } = await late(true);
+    await store.update('view', { page: [['q', '7']] }, { expectedVersion: 1 });
+    expect([await overwrite(), storedQ(store)]).toEqual(['conflict', '7']);
+  });
+
+  it('does not give the screen back the layout it left, nor does its deletion', async () => {
+    const store = await mount([viewOf(HELD)]);
+    await make(chart('new'), true);
+    const saving = await slowSaveAs(store);
+    await go(() => { platform.setGlobal({ to: '2026-11-03T00:00:00' }); });
+    const { scope } = panels!.workspace;
+    await saving.land();
+    expect([panels!.workspace.scope, views.unsavedPanels]).toEqual([scope, null]);
+    await remove(store, saving.made.id!);
+    expect([panels!.workspace.scope, views.unsavedPanels]).toEqual([scope, 'costly']);
+  });
+
+  it('and had no panels to save leaves the selected view and its layout as they are', async () => {
+    const store = await mount([viewOf(null)]);
+    const saving = await slowSaveAs(store);
+    await edit('2');
+    const { scope } = panels!.workspace;
+    await saving.land();
+    expect([saving.made.result?.ok, selectedId(), panels!.workspace.scope]).toEqual([true, 'view', scope]);
+  });
+
+  it('gives the panels back to the open view when that is saved, also when it is no longer selected by then', async () => {
+    const { store } = await late(true);
+    await make(chart('newer'));
+    const land = await slowSave(store);
+    await step(() => { views.clearSelection(); });
+    await land();
+    expect([selectedId(), views.unsavedPanels, storedIds(store)]).toEqual([null, null, ['held', 'new', 'newer']]);
+    await remove(store, 'view');
+    expect(views.unsavedPanels).toBe('costly');
+  });
+
+  it('is deleted: what the open view stores is not lost by a change of the rest', async () => {
+    const { store, copy } = await late(true);
+    expect(await overwrite()).toBe('saved');
+    const saving = await slowSaveAs(store);
+    await edit('3');
+    await saving.land();
+    await remove(store, copy);
+    await remove(store, saving.made.id!);
+    await step(() => { panels!.close(panels!.open.find(({ instance }) => instance?.id === 'new')!.slot); });
+    expect([selectedId(), views.unsavedPanels, shownIds()]).toEqual(['view', null, ['held']]);
+  });
+
+  it('leaves the layout the screen left alone when the open view is saved after it', async () => {
+    const store = await mount([viewOf(HELD)]);
+    await make(chart('new'), true);
+    const saving = await slowSaveAs(store);
+    await edit('2');
+    await saving.land();
+    const land = await slowSave(store);
+    await go(() => { platform.setGlobal({ to: '2026-11-03T00:00:00' }); });
+    const { scope } = panels!.workspace;
+    await land();
+    expect([scope, panels!.workspace.scope, store.rows.get('view')!.version]).toEqual(['["MEM",null]', scope, 2]);
+  });
+});
+
+describe('a «save as new» whose view is known to be deleted, or newer, when it answers', () => {
+  it.each(['deleted', 'renamed'])('%s: it is not opened and holds no panels, and the answer is given as it is', async how => {
+    const store = await mount([viewOf(HELD)]);
+    await make(chart('new'));
+    const { made, land } = await slowSaveAs(store, true);
+    await step(() => { views.refresh(); });
+    if (how === 'deleted') await remove(store, made.id!);
+    else await step(async () => { expect(await views.update(made.id!, { name: 'renamed' }, { expectedVersion: 1 })).toMatchObject({ ok: true }); });
+    await land();
+    expect(made.result).toMatchObject({ ok: true, value: { view: { id: made.id, version: 1 } } });
+    expect([selectedId(), views.unsavedPanels, shownIds()]).toEqual(['view', 'costly', ['held', 'new']]);
+    expect([await overwrite(), storedIds(store)]).toEqual(['saved', ['held', 'new']]);
+  });
+});
+
+describe('what the host changes while a save is on its way', () => {
+  it.each(['an overwrite', 'a «save as new»'])('%s of a store that was replaced binds no panels to its view', async what => {
+    const [first, other] = [createFakeSavedViewStore([viewOf(HELD)]), createFakeSavedViewStore([viewOf(HELD)])];
+    const session = testSession(['analytics:view']), adapter = testAdapter({ session: () => session });
+    const draw = (store: Store) => step(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} savedViews={store} mainTabs><Frame depth={2} drawsPanels /></PlatformProvider></I18nProvider>));
+    window.history.replaceState(null, '', HOME);
+    await draw(first);
+    await open('view');
+    await make(chart('new'));
+    const land = what === 'an overwrite' ? await slowSave(first) : (await slowSaveAs(first)).land;
+    await draw(other);
+    await land();
+    expect([shownIds(), views.unsavedPanels, storedIds(other)]).toEqual([['held', 'new'], 'costly', ['held']]);
+  });
+
+  it('a «save as new» from a view the screen cannot take binds no panels once the store was replaced', async () => {
+    const stale = { ...viewOf(HELD), menuSchemaVersion: 2 }, [first, other] = [createFakeSavedViewStore([viewOf(HELD)]), createFakeSavedViewStore([stale, viewOf(null, 'v2')])];
+    const listeners = new Set<() => void>(), session = testSession(['analytics:view']);
+    const adapter = testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
+    const draw = (store: Store) => step(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} savedViews={store} mainTabs><Frame depth={2} drawsPanels /></PlatformProvider></I18nProvider>));
+    window.history.replaceState(null, '', HOME);
+    await draw(first);
+    await open('view');
+    first.rows.set('view', stale);
+    await step(() => { listeners.forEach(listener => listener()); });
+    await make(chart('new'));
+    expect([selectedId(), views.unsavedPanels]).toEqual(['view', 'costly']);
+    const { made, land } = await slowSaveAs(first);
+    await draw(other);
+    await land();
+    // The other store has a view of that very id, which holds nothing of this.
+    expect([made.id, shownIds(), views.unsavedPanels]).toEqual(['v2', ['new'], 'costly']);
+  });
+
+  it.each([['the board', '/board', 'conflict'], ['a share link that is not read yet', '/share/abc', 'saved']])('a tab that leaves the list while %s is shown', async (_name, address, next) => {
+    const store = await mount([viewOf(null)], false);
+    await hold(['a', 'b'], []);
+    await edit('2');
+    const land = await slowSave(store);
+    await edit('3');
+    left = window.location.pathname + window.location.search;
+    await go(() => { platform.navigate(address); });
+    expect([window.location.pathname, platform.route]).toEqual([address, null]);
+    await hold(['b'], []);
+    await land();
+    await go(() => { tabs.activate('b', OTHER); });
+    await show();
+    expect([await overwrite(), storedQ(store)]).toEqual([next, next === 'saved' ? '3' : '2']);
+  });
+});

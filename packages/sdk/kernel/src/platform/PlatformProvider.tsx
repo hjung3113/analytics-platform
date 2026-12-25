@@ -201,6 +201,13 @@ export function PlatformProvider({ adapter, registry, location: firstLocation = 
     setAdapterEpoch({ adapter, epoch });
   }
   const gen = `${epoch}:${revision}:${userId}`;
+  // The same for the saved view store. The first one a host gives late replaces none.
+  const [storeEpoch, setStoreEpoch] = useState({ savedViews, epoch: 0 });
+  let store = storeEpoch.epoch;
+  if (storeEpoch.savedViews !== savedViews) {
+    if (storeEpoch.savedViews !== undefined || store > 0) store++;
+    setStoreEpoch({ savedViews, epoch: store });
+  }
   const [writeAttempts] = useState(createWriteAttempts);
   // Temporary screen UI also resets on a new session snapshot without a query revision bump.
   const [screenSession, setScreenSession] = useState({ session, epoch: 0 });
@@ -319,7 +326,7 @@ export function PlatformProvider({ adapter, registry, location: firstLocation = 
   const savedViewSlots = useMemo(() => createViewSlotStore(gen), [gen]);
   const [guard] = useState(createNavigationGuard);
   const [tabMemories] = useState(createTabMemory);
-  const tabGeneration = useMemo(() => ({ owner: `${epoch}:${userId}`, session: `${epoch}:${userId}:${sessionEpoch}`, renewal: screenSessionGeneration }), [epoch, userId, sessionEpoch, screenSessionGeneration]);
+  const tabGeneration = useMemo(() => ({ owner: `${epoch}:${userId}`, session: `${epoch}:${userId}:${sessionEpoch}`, renewal: screenSessionGeneration, store }), [epoch, userId, sessionEpoch, screenSessionGeneration, store]);
   const tabMemory = useMemo(() => tabMemories.of(tabGeneration), [tabMemories, tabGeneration]);
   useInsertionEffect(() => { tabMemories.enter(tabGeneration); }, [tabMemories, tabGeneration]);
   // A new session generation never asks: a request still open for the old one is dropped (never confirmed).

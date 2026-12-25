@@ -143,8 +143,8 @@ export type PanelEvent =
   | { readonly kind: 'edit'; readonly instance: PanelInstance; readonly connections?: boolean }
   | { readonly kind: 'chart'; readonly instance: PanelInstance; readonly pinned?: boolean }
   | { readonly kind: 'open'; readonly outcome: SavedViewPanelsOutcome; readonly viewId: string | null }
-  /** `viewId` is the selected view. `stored` is the graph a save wrote, as it was at the press, or `null` when nothing holds the panels any more. Left out, what holds them stays. `handover`: the save made this view, and this was the layout then. `taken`: the entries `stored` was read from; left out, they are the ones here. */
-  | { readonly kind: 'bound'; readonly viewId: string | null; readonly stored?: MenuViewPanels | null; readonly taken?: Entries | undefined; readonly handover?: CapturedLayout | undefined }
+  /** `viewId` is the selected view. `stored` is the graph a save wrote, as it was at the press, or `null` when nothing holds the panels any more. Left out, what holds them stays. `handover`: the save made this view, and this was the layout then. `taken`: the entries `stored` was read from; left out, they are the ones here. `heldBy`: the view that holds them where it is not the selected one, which stays as it is with its layout and notice. */
+  | { readonly kind: 'bound'; readonly viewId: string | null; readonly stored?: MenuViewPanels | null; readonly taken?: Entries | undefined; readonly heldBy?: string; readonly handover?: CapturedLayout | undefined }
   /** A workspace has opened the layout of the new view with this value. */
   | { readonly kind: 'taken'; readonly handover: CapturedLayout }
   | { readonly kind: 'show'; readonly slot: string; readonly options?: RevealOptions }
@@ -768,8 +768,8 @@ export function apply(rules: PanelSlotRules, given: PanelState | null, now: Pane
       const handover = event.handover ?? (viewId === state.viewId ? state.handover : undefined);
       const dropped = viewId === state.viewId ? state.dropped : { ...state.dropped, ids: [] };
       const held = (list: Entries): Entries => stored === undefined ? list : heldAs(rules, list, stored, now, taken);
-      const heldBy = stored === undefined ? state.heldBy : viewId ?? (stored && state.heldBy);
-      if (state.notice !== 'replaced') return { state: viewId === state.viewId && stored === undefined ? state : { ...state, viewId, handover, heldBy, notice: viewId === state.viewId ? state.notice : null, dropped, entries: held(entries) } };
+      const heldBy = event.heldBy ?? (stored === undefined ? state.heldBy : viewId ?? (stored && state.heldBy));
+      if (state.notice !== 'replaced' || event.heldBy !== undefined) return { state: viewId === state.viewId && stored === undefined ? state : { ...state, viewId, handover, heldBy, notice: viewId === state.viewId ? state.notice : null, dropped, entries: held(entries) } };
       // The save wrote these panels in place of the unreadable ones. Nothing changes on screen: what the address opened and the save wrote is the user's now.
       const written = graphOf(rules, state, now)?.instances.map((instance): PanelEntry => {
         const entry = entries.find(({ instance: { id } }) => id === instance.id);

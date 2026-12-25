@@ -4,9 +4,9 @@ import { routeKey } from './tab-stamp';
 
 /**
  * Whose memory it is, from the longest life to the shortest. `owner`: the adapter and the person. `session`: also the session snapshot. `renewal`: also the
- * same session renewed, which may allow less.
+ * same session renewed, which may allow less. `store`: counts the saved view stores the host gave, and only the records are of one.
  */
-export type TabGeneration = { readonly owner: string; readonly session: string; readonly renewal: string };
+export type TabGeneration = { readonly owner: string; readonly session: string; readonly renewal: string; readonly store?: number };
 /** What an entry shows: its live tab by screen key, the screen in each place of it, and the Scope the address names. */
 export type ShownEntry = { readonly tab: string; readonly main: string; readonly side: string | null; readonly scopeId: string | null };
 /** A place of a live tab and the screen in it. */
@@ -40,13 +40,14 @@ export function createTabMemory() {
   return {
     /** The committed generation. It runs before the effects of the screens it draws. */
     enter(generation: TabGeneration) {
-      if (current?.owner !== generation.owner) free(() => true);
+      if (current?.owner !== generation.owner || current.store !== generation.store) free(() => true);
       else if (current.renewal !== generation.renewal) for (const { record } of held) record.ended = true;
       current = generation;
       for (const session of seen.keys()) if (session !== generation.session) seen.delete(session);
     },
     of(generation: TabGeneration) {
-      const isCurrent = () => current?.renewal === generation.renewal;
+      const isCurrentStore = () => current?.store === generation.store;
+      const isCurrent = () => current?.renewal === generation.renewal && isCurrentStore();
       let payloads = seen.get(generation.session);
       if (!payloads) {
         payloads = { drafts: createTabDrafts(), recents: createRecentPlaces() };
@@ -58,6 +59,10 @@ export function createTabMemory() {
         drafts,
         /** «최근 본 화면». They live for the `session`. */
         recents,
+        /** Which of the host's saved view stores it is; above 0 another one was there before in this document. */
+        store: generation.store ?? 0,
+        /** Whether that store is still the host's, never true again once another one took its place. */
+        isCurrentStore,
         /** One record per place, live until the address, the tab list or the generation ends it, or another takes its place. */
         records: {
           read: ({ tab, place, screen }: TabPlace): TabRecord | null =>
@@ -68,10 +73,14 @@ export function createTabMemory() {
             if (record && !held.some(at => at.record === record)) held = [...held, { tab, place, screen, record }];
           },
         },
-        /** The address shows `entry` now; null where it names no menu, such as the board or one that is still being read, which ends nothing. */
-        arrive(entry: ShownEntry | null) {
-          if (!isCurrent() || !entry) return;
-          shownTab = entry.tab;
+        /**
+         * The address shows `entry` now; null where it names no menu, such as the board or one that is still being read, which ends nothing. `tab`: the live
+         * tab the address belongs to, also while it cannot be read; null where none is shown, as on the board.
+         */
+        arrive(entry: ShownEntry | null, tab: string | null = entry?.tab ?? null) {
+          if (!isCurrent()) return;
+          shownTab = tab;
+          if (!entry) return;
           free(at => at.tab === entry.tab && at.screen !== entry[at.place]);
           for (const { tab, record } of held) if (tab === entry.tab && record.scopeId !== entry.scopeId) record.ended = true;
           if (entry.side === null) recents.forget('side', entry.tab);

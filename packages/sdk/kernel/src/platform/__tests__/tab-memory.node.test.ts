@@ -80,6 +80,18 @@ describe('the list of tabs', () => {
     expect(state()).toEqual(after);
   });
 
+  it.each<[string, [ShownEntry | null, string?], string[]]>([
+    ['the board is shown', [null], ['ended', 'gone']],
+    ['an unread address of another tab is shown', [null, 'b'], ['ended', 'gone']],
+    ['an unread address of the tab itself is shown', [null, 'a'], ['live', 'kept']],
+  ])('that has the tab no more while %s', (_name, shown, after) => {
+    const { seen, state } = start();
+    seen.arrive(...shown);
+    expect(state()).toEqual(['live', 'kept']);
+    seen.hold(hold(['c']));
+    expect(state()).toEqual(after);
+  });
+
   it('that is a step behind the address ends nothing of the shown tab', () => {
     const { seen, state } = start();
     seen.hold(hold(['b']));
@@ -96,6 +108,15 @@ describe('the generation', () => {
     const { memory, main } = start();
     memory.enter(next);
     expect([main.ended ? 'ended' : 'live', memory.of(next).records.read(MAIN) === main ? 'kept' : 'gone']).toEqual(after);
+  });
+
+  it('is of another saved view store: its records are over for good, also when the first store comes back, and drafts and seen screens stay', () => {
+    const { memory, seen, main } = start(), other = { ...NOW, store: 1 }, back = { ...NOW, store: 2 };
+    memory.enter(other);
+    expect([main.ended, memory.of(other).records.read(MAIN), seen.isCurrentStore(), memory.of(other).isCurrentStore()]).toEqual([true, null, false, true]);
+    memory.enter(back);
+    expect([memory.of(back).records.read(MAIN), seen.isCurrentStore()]).toEqual([null, false]);
+    expect([memory.of(back).drafts === seen.drafts, memory.of(back).recents === seen.recents]).toEqual([true, true]);
   });
 
   it('that is over changes nothing and is told nothing', () => {

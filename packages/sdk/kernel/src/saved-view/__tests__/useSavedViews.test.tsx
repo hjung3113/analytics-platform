@@ -1827,6 +1827,21 @@ it('a save that finishes after the conditions changed and came back does not sel
   expect(views.selected).toBeNull();
   expect(window.sessionStorage.getItem(KEY)).toBeNull();
 });
+it.each([['condition-set', true], ['menu-view', false]] as const)('a page filter that changed and came back while a %s was saved: the saved view is selected: %s (#4523)', async (kind, selects) => {
+  const store = createFakeStore();
+  mount(store, `/${query(['L1'], 'a')}`);
+  await waitFor(() => expect(views.status).toBe('ready'));
+  const slow = deferred();
+  store.saveHold = slow.promise;
+  let saving: ReturnType<SavedViews['saveAs']> | undefined;
+  act(() => { saving = views.saveAs({ name: 'mine', kind }); });
+  await act(async () => { host.navigate(`/${query(['L1'], 'b')}`); });
+  await act(async () => { host.navigate(`/${query(['L1'], 'a')}`); });
+  let id: string | undefined;
+  await act(async () => { slow.release(); const saved = await saving; id = saved?.ok ? saved.value.view.id : undefined; });
+  expect(id).toBeDefined();
+  expect(views.selected?.view.id ?? null).toBe(selects ? id : null);
+});
 it('saving to the selected view makes a slower pick started before it lose', async () => {
   const store = createFakeStore([L1, L2]);
   mount(store, `/${query(['L1'])}`);
