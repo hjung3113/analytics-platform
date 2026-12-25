@@ -40,6 +40,24 @@ it('restore and a default apply of the same view reach each slot once in either 
     expect(panels).toHaveBeenCalledTimes(2);
   }
 });
+it.each(['registered before', 'registered after'] as const)('a slot that brought its values back with its tab is told the view on re-entry and keeps them and its edit; a pick opens the view: %s (#4523)', order => {
+  const screen = createViewSlotStore().screen('home');
+  const apply = vi.fn(), bound = vi.fn(), edit = {};
+  const register = () => screen.register('panels', 'panels', { value: 'mine', edit, unsaved: 'costly', resumed: true, apply, onViewIdChange: bound });
+  if (order === 'registered before') register();
+  screen.restore('v', { panels: { panels: 'saved' } }, true);
+  if (order === 'registered after') register();
+  screen.restore('v', { tables: {}, panels: { panels: 'saved' } });
+  expect([apply.mock.calls, bound.mock.calls, screen.unsaved('panels')]).toEqual([[], [['v']], 'costly']);
+  screen.apply('v', { panels: { panels: 'saved' } });
+  expect([apply.mock.calls, screen.unsaved('panels')]).toEqual([[['saved', 'v']], null]);
+});
+it('a slot that starts new takes the view on re-entry (#4523)', () => {
+  const screen = createViewSlotStore().screen('home'); const apply = vi.fn(), bound = vi.fn();
+  screen.register('panels', 'panels', { value: null, resumed: false, apply, onViewIdChange: bound });
+  screen.restore('v', { panels: { panels: 'saved' } }, true);
+  expect([apply.mock.calls, bound.mock.calls]).toEqual([[['saved', 'v']], []]);
+});
 it.each([
   ['the first was edited and the second is untouched', { ready: false, edit: {} }, { ready: false }, 'first'],
   ['both were edited', { ready: false, edit: {} }, { ready: false, edit: {} }, 'second'],

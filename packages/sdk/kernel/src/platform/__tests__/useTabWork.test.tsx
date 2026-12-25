@@ -1,0 +1,189 @@
+import { StrictMode, useLayoutEffect, useState } from 'react';
+import { act, cleanup, render } from '@testing-library/react';
+import { House } from 'lucide-react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { groupId, spaceId, type MenuViewPanels, type SavedViewSupport, type Session } from '@ap/contracts';
+import { I18nProvider, PlatformProvider, createRegistry, useSavedViewPanels, useSavedViewSupport, useTabWork, useUnsavedGuard } from '../../index';
+import { PaneScreenProvider, SideScreenProvider, useHostPlatform, useLeaveRequest, useMainTabOptional, useSavedViews, type LeaveRequest, type PaneScreen } from '../../host';
+import { createFakeSavedViewStore, memoryStorage, noContext, testAdapter, testSession, testSpace } from '../../testing';
+
+// What a live tab keeps of a screen while another tab is shown, and who is asked about it (#4523).
+const menu = (id: string) => ({
+  id, path: `/mars/${id}`, pageKeys: ['q'], group: groupId('g'), label: { ko: id, en: id }, description: { ko: '', en: '' }, icon: House,
+  permission: 'platform:view' as const, requiresScope: false, context: { ...noContext, time: 'apply' as const }, savedViews: 'screen' as const, query: { mode: 'apply' as const }, pageType: 'analysis' as const,
+  features: { export: false, savedView: true, annotate: false, compare: false, board: true },
+});
+const registry = createRegistry({
+  spaces: [testSpace({ homeMenuId: 'first' })],
+  groups: [{ id: groupId('g'), label: { ko: 'G', en: 'G' }, icon: House, space: spaceId('mars') }],
+  menus: [{ ...menu('first'), primary: true }, menu('second')],
+});
+const SUPPORTS = Object.fromEntries(['first', 'second'].map((menuId): [string, SavedViewSupport] => [menuId, { menuId, menuSchemaVersion: 1, contextKeys: [], pageKeys: [] }]));
+const chart: MenuViewPanels = { version: 1, instances: [{ id: 'chart-1', source: { kind: 'declared', panel: 'trend' }, inputs: [], outputs: [] }] };
+const beside = (menuId: string): PaneScreen => ({ menuId, params: {}, query: '' });
+
+type Shown = { made: string | null; tab: boolean; make: (made: string | null) => void; type: (dirty: boolean) => void; navigate: (to: string) => void };
+type Place = 'main' | 'side' | 'pane';
+const shown: Partial<Record<Place, Shown>> = {};
+let tabs: NonNullable<ReturnType<typeof useMainTabOptional>>;
+let leave: LeaveRequest | null = null;
+
+/** A screen that keeps what was made in it with its tab, as `useWorkspacePanels` does, and which has an ordinary form. */
+function Page({ at }: { at: Place }) {
+  const { navigate, route } = useHostPlatform();
+  const work = useTabWork<string | null>();
+  const [made, make] = useState(work?.left ?? null);
+  const [dirty, type] = useState(false);
+  const [lifetime] = useState(() => ({}));
+  useLayoutEffect(() => { work?.keep(made, made !== null); });
+  useSavedViewSupport(SUPPORTS[route!.menu.id]!);
+  useSavedViewPanels({ value: made ? chart : null, unsaved: made ? 'costly' : null, lifetime, staysInTab: work !== null, onOpen: () => {} });
+  useUnsavedGuard(dirty);
+  useSavedViews();
+  shown[at] = { made, tab: work !== null, make, type, navigate };
+  return null;
+}
+/** Another tab or menu is another screen, as in an outlet. */
+function Outlet({ at }: { at: Place }) {
+  const { route } = useHostPlatform();
+  const tab = useMainTabOptional()?.screenKey ?? '';
+  return route ? <Page key={`${tab} ${route.menu.id}`} at={at} /> : null;
+}
+function Side() {
+  tabs = useMainTabOptional()!;
+  if (!tabs.side) delete shown.side;
+  return <SideScreenProvider onLeave={() => {}}><Outlet at="side" /></SideScreenProvider>;
+}
+function Leave() { leave = useLeaveRequest(); return null; }
+const HOPS = 8;
+/** jsdom runs a traversal as chained zero-delay timers, and a guarded Back adds a correction. */
+const settle = (move: () => void) => act(async () => { move(); for (let i = 0; i < HOPS; i++) await new Promise(done => setTimeout(done, 0)); });
+const reloadAsks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+const screen = (session: Session, mainTabs = true) => <StrictMode><I18nProvider>
+  <PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} savedViews={store} mainTabs={mainTabs}><Leave /><Outlet at="main" />{mainTabs && <Side />}</PlatformProvider>
+</I18nProvider></StrictMode>;
+const session = testSession(['platform:view']);
+let store = createFakeSavedViewStore();
+async function mount(mainTabs = true) {
+  const view = render(screen(session, mainTabs));
+  await settle(() => {});
+  return view;
+}
+const show = (tab: string, side: PaneScreen[] = []) => settle(() => { tabs.activate(tab, '/mars/first?v=1', side); });
+
+beforeEach(() => {
+  vi.stubGlobal('localStorage', memoryStorage());
+  vi.stubGlobal('sessionStorage', memoryStorage());
+  sessionStorage.setItem(`platform:tab:${session.user.id}`, 'a');
+  store = createFakeSavedViewStore();
+  window.history.replaceState(null, '', '/mars/first?v=1');
+});
+afterEach(() => {
+  cleanup();
+  leave = null;
+  for (const at of ['main', 'side', 'pane'] as const) delete shown[at];
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, '', '/');
+});
+
+it('a tab keeps what was made in its screen: another tab of the same menu starts new, and each gets its own back', async () => {
+  await mount();
+  await settle(() => { shown.main!.make('chart of a'); });
+  await show('b');
+  expect([leave, shown.main!.made, reloadAsks()]).toEqual([null, null, true]);
+  await settle(() => { shown.main!.make('chart of b'); });
+  await settle(() => { window.history.back(); });
+  expect([leave, tabs.tab, shown.main!.made]).toEqual([null, 'a', 'chart of a']);
+  await show('b');
+  expect(shown.main!.made).toBe('chart of b');
+});
+
+it('input in a form still asks as its tab is left, also beside a chart that stays', async () => {
+  await mount();
+  await settle(() => { shown.main!.make('chart'); shown.main!.type(true); });
+  await show('b');
+  expect([leave !== null, tabs.tab]).toEqual([true, 'a']);
+  await settle(() => { leave!.confirm(); });
+  expect(tabs.tab).toBe('b');
+  await show('a');
+  expect(shown.main!.made).toBe('chart');
+});
+
+it('leaving the menu inside its tab asks, and what was made there is gone', async () => {
+  await mount();
+  await settle(() => { shown.main!.make('chart'); });
+  await settle(() => { shown.main!.navigate('/mars/second'); });
+  expect([leave !== null, window.location.pathname]).toEqual([true, '/mars/first']);
+  await settle(() => { leave!.confirm(); });
+  expect([window.location.pathname, reloadAsks()]).toEqual(['/mars/second', false]);
+  await settle(() => { window.history.back(); });
+  expect([window.location.pathname, shown.main!.made]).toEqual(['/mars/first', null]);
+});
+
+it('the screen beside the first one stays with the tab, and closing it asks and ends its work', async () => {
+  await mount();
+  await settle(() => { tabs.setSide(beside('second')); });
+  await settle(() => { shown.side!.make('side chart'); });
+  await show('b');
+  expect([leave, shown.side, reloadAsks()]).toEqual([null, undefined, true]);
+  await show('a', [beside('second')]);
+  expect([shown.main!.made, shown.side!.made]).toEqual([null, 'side chart']);
+  await settle(() => { tabs.setSide(null); });
+  expect([leave !== null, tabs.side !== null]).toEqual([true, true]);
+  await settle(() => { leave!.confirm(); });
+  await settle(() => { tabs.setSide(beside('second')); });
+  expect([shown.side!.made, reloadAsks()]).toEqual([null, false]);
+});
+
+it('a closed tab keeps it while it can be opened again; a reload asks for open tabs only', async () => {
+  await mount();
+  await settle(() => { shown.main!.make('chart'); });
+  await show('b');
+  act(() => { tabs.holdTabs(['b'], ['a']); });
+  expect(reloadAsks()).toBe(false);
+  act(() => { tabs.holdTabs(['a', 'b'], []); });
+  expect(reloadAsks()).toBe(true);
+  await show('a');
+  expect(shown.main!.made).toBe('chart');
+  await show('b');
+  act(() => { tabs.holdTabs(['b'], []); });
+  expect(reloadAsks()).toBe(false);
+  await show('a');
+  expect(shown.main!.made).toBe(null);
+});
+
+it('the list names the tabs a step late: work on screen is not dropped by a list without its tab', async () => {
+  await mount();
+  await settle(() => { shown.main!.make('chart'); });
+  act(() => { tabs.holdTabs(['b'], []); });
+  await show('b');
+  await show('a');
+  expect(shown.main!.made).toBe('chart');
+});
+
+it.each([['another person', () => testSession(['platform:view'], { user: { id: 'someone-else' } })], ['a new session of the same person', () => testSession(['platform:view'])]])('%s finds nothing of it, and nothing asks for it any more', async (_who, next) => {
+  const { rerender } = await mount();
+  await settle(() => { shown.main!.make('chart'); });
+  await show('b');
+  expect(reloadAsks()).toBe(true);
+  const after = next();
+  rerender(screen(after));
+  await settle(() => {});
+  expect(reloadAsks()).toBe(false);
+  await show('a');
+  expect(shown.main!.made).toBe(null);
+});
+
+it('a host without live tabs and a board pane keep nothing: leaving asks as before', async () => {
+  await mount(false);
+  expect(shown.main!.tab).toBe(false);
+  await settle(() => { shown.main!.make('chart'); });
+  await settle(() => { shown.main!.navigate('/mars/second'); });
+  expect(leave).not.toBeNull();
+  cleanup();
+  render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} savedViews={store} mainTabs>
+    <PaneScreenProvider paneId="p" screen={beside('first')} onChange={() => {}} onLeave={() => {}}><Outlet at="pane" /></PaneScreenProvider>
+  </PlatformProvider></I18nProvider>);
+  await settle(() => {});
+  expect(shown.pane!.tab).toBe(false);
+});

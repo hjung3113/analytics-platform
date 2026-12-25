@@ -5,7 +5,7 @@ import type { UnsavedPanels } from './useSavedViewPanels';
 declare const process: { env: { NODE_ENV?: string } };
 type SaveBlock = string | Text;
 const NO_SAVE_BLOCKS: readonly SaveBlock[] = [];
-type Slot = { value: unknown; heldBy?: string | null; ready?: boolean | undefined; edit?: object | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: never, viewId: string) => void; onViewIdChange?: (viewId: string | null, stored?: unknown, created?: boolean) => void; accepts?: (value: never) => boolean; project?: (value: never) => unknown };
+type Slot = { value: unknown; heldBy?: string | null; staysInTab?: boolean; resumed?: boolean; ready?: boolean | undefined; edit?: object | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: never, viewId: string) => void; onViewIdChange?: (viewId: string | null, stored?: unknown, created?: boolean) => void; accepts?: (value: never) => boolean; project?: (value: never) => unknown };
 export type ViewSlots = ReturnType<typeof createScreenSlots>;
 export const saveBlockKey = (reason: SaveBlock): string =>
   JSON.stringify(typeof reason === 'string' ? [reason, reason] : [reason.ko, reason.en]);
@@ -31,7 +31,7 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
   const fields = new Map<string, Map<string, Slot[]>>();
   const listeners = new Set<() => void>();
   let revision = 0;
-  let applied: { token: object; viewId: string; fields: Record<string, Record<string, unknown> | undefined>; consumed: Set<string> } | null = null;
+  let applied: { token: object; viewId: string; fields: Record<string, Record<string, unknown> | undefined>; consumed: Set<string>; reentry: boolean } | null = null;
   const emit = () => { revision += 1; listeners.forEach(listener => listener()); };
   const applyKey = (field: string, key: string) => {
     if (!applied) return;
@@ -42,19 +42,19 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
     const accepted = entries.filter(entry => !entry.accepts || entry.accepts(values[key] as never));
     if (!accepted.length) return;
     applied.consumed.add(tokenKey);
-    const { viewId } = applied;
-    for (const entry of accepted) entry.apply(values[key] as never, viewId);
+    const { viewId, reentry } = applied;
+    for (const entry of accepted) if (reentry && entry.resumed) entry.onViewIdChange?.(viewId); else entry.apply(values[key] as never, viewId);
   };
   /** A view that brings its own values for a field ends the edits made there before: they belong to what was open until now (#4592). */
-  const endEdits = (field: string) => {
-    for (const entries of fields.get(field)?.values() ?? []) for (const { edit } of entries) if (edit) endedEdits.add(edit);
+  const endEdits = (field: string, reentry: boolean) => {
+    for (const entries of fields.get(field)?.values() ?? []) for (const { edit, resumed } of entries) if (edit && !(reentry && resumed)) endedEdits.add(edit);
   };
   return {
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     snapshot: () => revision,
     changed: emit,
     retry(field: string, key: string) { applyKey(field, key); emit(); },
-    register<T>(field: string, key: string, slot: { value: T; heldBy?: string | null; ready?: boolean | undefined; edit?: object | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: T, viewId: string) => void; onViewIdChange?: Slot['onViewIdChange']; accepts?: (value: T) => boolean; project?: (value: T) => T; single?: boolean }) {
+    register<T>(field: string, key: string, slot: { value: T; heldBy?: string | null; staysInTab?: boolean; resumed?: boolean; ready?: boolean | undefined; edit?: object | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: T, viewId: string) => void; onViewIdChange?: Slot['onViewIdChange']; accepts?: (value: T) => boolean; project?: (value: T) => T; single?: boolean }) {
       let keys = fields.get(field);
       if (!keys) { keys = new Map(); fields.set(field, keys); }
       const entry = slot as Slot;
@@ -102,25 +102,28 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
         return entry !== undefined && Object.hasOwn(saved, key) && (!entry.accepts || entry.accepts(saved[key] as never)) && !sameValue(entry.value, entry.project ? entry.project(saved[key] as never) : saved[key]);
       });
     },
-    apply(viewId: string, values: Record<string, Record<string, unknown> | undefined>) {
-      Object.keys(values).forEach(endEdits);
-      applied = { token: {}, viewId, fields: values, consumed: new Set() };
+    apply(viewId: string, values: Record<string, Record<string, unknown> | undefined>, reentry = false) {
+      for (const field of Object.keys(values)) endEdits(field, reentry);
+      applied = { token: {}, viewId, fields: values, consumed: new Set(), reentry };
       for (const [field, keys] of fields) for (const key of keys.keys()) applyKey(field, key);
     },
     /**
      * Re-entry and the personal default: deliver a view's values once. For the view already applied, only fields it did not carry yet are
      * added, so a re-entry restore and a default apply of the same view, in either order, reach each slot once. A pick uses `apply`.
+     * `reentry`: the screen came back with the view it had. A slot that brought its own values back (`resumed`) is told the view and keeps them.
      */
-    restore(viewId: string, values: Record<string, Record<string, unknown> | undefined>) {
-      if (applied?.viewId !== viewId) { this.apply(viewId, values); return; }
+    restore(viewId: string, values: Record<string, Record<string, unknown> | undefined>, reentry = false) {
+      if (applied?.viewId !== viewId) { this.apply(viewId, values, reentry); return; }
       const current = applied;
       for (const [field, value] of Object.entries(values)) {
         if (Object.hasOwn(current.fields, field)) continue;
-        endEdits(field);
+        endEdits(field, current.reentry);
         current.fields[field] = value;
         for (const key of fields.get(field)?.keys() ?? []) applyKey(field, key);
       }
     },
+    /** Whether what the field shows comes back with its live tab. */
+    staysInTab: (field: string, key: string): boolean => fields.get(field)?.get(key)?.at(-1)?.staysInTab === true,
     /** The view that holds what the last registration shows, selected or not. */
     heldBy: (field: string, key: string): string | null => fields.get(field)?.get(key)?.at(-1)?.heldBy ?? null,
     changeViewId(field: string, key: string, viewId: string | null, stored?: unknown, created?: boolean) {

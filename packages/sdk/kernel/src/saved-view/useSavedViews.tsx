@@ -4,7 +4,7 @@ import { buildQuery, validateSavedView, type JsonValue, type MenuView, type Menu
 import { drillPathKeys } from '../context/drillReset';
 import { hiddenKeysOf } from '../context/hiddenState';
 import { useI18n, type Text } from '../i18n';
-import { useHostPlatform, useUnsavedGuard } from '../platform/hooks';
+import { useHostPlatform, useLeaveGuard } from '../platform/hooks';
 import { AppContext, LentPanelPlatformContext } from '../platform/contexts';
 import { useMainTabIdentity } from '../platform/useMainTab';
 import { pathFor } from '../registry/registry';
@@ -443,10 +443,11 @@ function useSavedViewController(
         // A default that finds its view restored already hands out nothing again, so the content stays the one taken first.
         if (method === 'apply') takeContent(view, scopeId);
         else if (readOpenView(view.id)?.scopeId !== scopeId) takeContent(view, scopeId, delivery.kind === 'restore' ? delivery.since : null);
+        const reentry = delivery.kind === 'restore';
         if (panelSlots) {
           const panels = view.kind === 'menu-view' ? { [PANELS_SLOT]: savedPanelsSlot(view, scopeId) } : {};
           if (view.kind === 'condition-set') panelSlots.changeViewId(PANELS_SLOT, PANELS_SLOT, null);
-          panelSlots[method](view.id, panels);
+          panelSlots[method](view.id, panels, reentry);
         }
         if (method === 'apply') viewOpened?.publish();
         break;
@@ -507,7 +508,7 @@ function useSavedViewController(
     [slots, slotRevision, selectedMenuView]);
   // The screen rates each panel by what a view holds of it. A panel closed and added again just as it was is a new one that no view holds, though the view keeps the same.
   const unsavedPanels = enabled && (panelsDiffer || !comparesPanels) ? panelSlots?.unsaved(PANELS_SLOT) ?? null : null;
-  useUnsavedGuard(unsavedPanels === 'costly');
+  useLeaveGuard(unsavedPanels === 'costly', { get staysInTab() { return panelSlots?.staysInTab(PANELS_SLOT, PANELS_SLOT) === true; } });
   // Judged without the panels first; with a view selected, changed panels alone also modify it.
   const conditionState = useMemo(() => support === undefined ? OFF_STATE : viewState({ applied: selected ? comparableApplied(selected.view, captureApplied(applied, support)) : captureApplied(applied, support), saved: selected ? savedStateOf(selected.view, support, anchor, host.global.scopeId) : null, draftDirty: host.queryDraft.dirty, slotModified: tablesDiffer }), [support, applied, selected, anchor, host.global.scopeId, host.queryDraft.dirty, tablesDiffer]);
   const state = useMemo(() => panelsDiffer && !conditionState.modified && support !== undefined ? { ...conditionState, modified: true, unsaved: true } : conditionState, [conditionState, panelsDiffer, support]);

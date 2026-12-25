@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { contextCapabilities, defineEndpoint, groupId, menuPermission, NO_FEATURES, PANEL_INSTANCE_INPUTS_MAX, PANEL_INSTANCES_MAX, spaceId, type AnalysisSelection, type MenuViewPanels, type PanelInstance } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, usePlatform, useUnsavedGuard } from '@ap/kernel';
+import { useMainTabOptional } from '@ap/kernel/host';
 import { createFakeSavedViewStore, memoryStorage, testAdapter, testMenu, testSavedView, testSession, testSpace, useLeaveRequest, useSavedViews, useToastsForTest, type SavedViews } from '@ap/kernel/testing';
 import { panelSlots, type PanelSlotRules } from '../model';
 import type { OpenPanel } from '../projection';
@@ -45,7 +46,7 @@ const menu = testMenu({
 const registry = createRegistry({
   permissions: [permission], spaces: [testSpace({ homeMenuId: 'demo' })],
   groups: [{ id: groupId('demo'), label: { ko: '데모', en: 'Demo' }, icon: (() => null) as never, space: spaceId('mars') }],
-  menus: [menu],
+  menus: [menu, testMenu({ id: 'other', path: '/other', group: groupId('demo'), permission, primary: false })],
 });
 
 interface Props { rules?: PanelSlotRules; status?: PanelStatus; hold?: Record<string, AnalysisSelection | null>; dirty?: boolean; depth?: number; away?: readonly string[]; saveBlocked?: { ko: string; en: string } | undefined; workspace?: boolean; onClosed?: (panel: OpenPanel, cleared: readonly string[]) => void }
@@ -73,10 +74,17 @@ function Harness({ rules = LINKED, status = 'ready', hold = { time: RANGE }, dir
   useEffect(() => { if (workspace) reveal?.onHandled?.(); }, [workspace, reveal]);
   return null;
 }
+let tabs: ReturnType<typeof useMainTabOptional>;
+/** Another live tab is another screen, as in an outlet. */
+function Tabbed(props: Props) {
+  tabs = useMainTabOptional();
+  const menuId = usePlatform().route?.menu.id;
+  return menuId === 'other' ? null : <Harness key={tabs?.screenKey} {...props} />;
+}
 const BASE = '/mars/demo?v=1&scopeId=MEM&from=2026-11-01T00%3A00%3A00&to=2026-11-02T00%3A00%3A00';
 /** The server renews the session: the same user, at another revision. */
 let renew: () => Promise<void>;
-async function mount(query: string, given: Props = {}, savedViews = createFakeSavedViewStore()) {
+async function mount(query: string, given: Props = {}, savedViews = createFakeSavedViewStore(), mainTabs = false) {
   window.history.replaceState(null, '', BASE + query);
   const session = testSession(['analytics:view']);
   const listeners = new Set<() => void>();
@@ -86,7 +94,7 @@ async function mount(query: string, given: Props = {}, savedViews = createFakeSa
   const render = (next: Props = {}) => {
     props = { ...props, ...next };
     return act(async () => root.render(
-      <I18nProvider><PlatformProvider adapter={adapter} registry={registry} savedViews={savedViews}><Harness {...props} /></PlatformProvider></I18nProvider>,
+      <I18nProvider><PlatformProvider adapter={adapter} registry={registry} savedViews={savedViews} mainTabs={mainTabs}><Tabbed {...props} /></PlatformProvider></I18nProvider>,
     ));
   };
   await render();
@@ -828,6 +836,66 @@ describe('saved views', () => {
     await act(async () => panels.edit({ ...stored, inputs }, { connections: true }));
     expect(panels.open[0]!.instance.inputs).toEqual([]);
     expect(toasts.map(({ text }) => text)).toEqual(['패널 입력은 최대 16개까지 저장할 수 있습니다.']);
+  });
+});
+
+describe('live tabs (#4523)', () => {
+  beforeEach(() => {
+    vi.stubGlobal('sessionStorage', memoryStorage());
+    sessionStorage.setItem(`platform:tab:${testSession(['analytics:view']).user.id}`, 'a');
+  });
+  const graphOf = (...instances: PanelInstance[]): MenuViewPanels => ({ version: 1, instances });
+  const held: PanelInstance = { ...plain('copy', 'src/view'), inputs: [{ key: 'time', mode: 'hold', from: 'pub.time', value: RANGE }] };
+  const publisher: PanelInstance = { ...plain('pub'), outputs: [{ key: 'time', dimension: 'wall-clock', shape: 'range' }] };
+  async function opened() {
+    const store = createFakeSavedViewStore([viewOf(null, { page: [['local', 'a']] })]);
+    await mount('', {}, store, true);
+    await open('view');
+    return store;
+  }
+  /** Shows another tab and comes back. Meanwhile the view may be saved from elsewhere. */
+  async function leaveAndReturn(meanwhile = () => {}) {
+    const from = window.location.pathname + window.location.search;
+    await act(async () => { tabs!.activate('b', '/mars/other', []); });
+    expect([leave, window.location.pathname]).toEqual([null, '/mars/other']);
+    meanwhile();
+    await act(async () => { tabs!.activate('a', from, []); });
+    await act(async () => { await new Promise(done => setTimeout(done, 0)); });
+  }
+  const savedElsewhere = (store: ReturnType<typeof createFakeSavedViewStore>, panels: MenuViewPanels) => () => {
+    const row = store.rows.get('view')!;
+    store.rows.set('view', { ...row, version: row.version + 1, panels } as typeof row);
+  };
+
+  it.each([false, true])('panels the person changed come back, not covered by their view, also when it was saved elsewhere meanwhile: %s', async elsewhere => {
+    const store = await opened();
+    await act(async () => { addHeld(); });
+    const { graph } = panels;
+    await leaveAndReturn(elsewhere ? savedElsewhere(store, graphOf(plain('table'))) : undefined);
+    expect([slots(), panels.graph, views.selected?.view.id, views.unsavedPanels]).toEqual([['trend', 'orig', 'copy*'], graph, 'view', 'easy']);
+    // The view is open on them as before: a save over it takes them in.
+    await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
+    expect([slots(), views.unsavedPanels]).toEqual([['trend', 'orig', 'copy*'], null]);
+  });
+
+  it('panels nobody changed open from their view as it is now', async () => {
+    const store = await opened();
+    await leaveAndReturn(savedElsewhere(store, graphOf(publisher, held)));
+    expect([slots(), views.selected?.view.id, views.state.modified]).toEqual([['trend', 'copy*'], 'view', false]);
+  });
+
+  it('a view picked after the return replaces them', async () => {
+    await opened();
+    await act(async () => { addHeld(); });
+    await leaveAndReturn();
+    await open('view');
+    expect([slots(), views.unsavedPanels]).toEqual([['trend', 'orig'], null]);
+  });
+
+  it('a refused edit is lost with the screen, so its tab asks', async () => {
+    await mount('', { saveBlocked: { ko: '고르세요', en: 'Choose' } }, undefined, true);
+    await act(async () => { tabs!.activate('b', '/mars/other', []); });
+    expect([leave !== null, window.location.pathname]).toEqual([true, '/mars/demo']);
   });
 });
 

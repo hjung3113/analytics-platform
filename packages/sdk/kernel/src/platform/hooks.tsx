@@ -4,7 +4,7 @@ import type { QueryEngine } from '../query/query-engine';
 import type { MenuEntry } from '../registry/registry';
 import type { EquipmentAxisDescriptor, MainUsageVia } from '@ap/contracts';
 import type { FailurePlace, HostPlatform, MenuPlatform, Recent, Toast } from './types';
-import type { LeaveRequest, UnsavedGuardOptions } from './navigationGuard';
+import type { GuardOptions, LeaveRequest, UnsavedGuardOptions } from './navigationGuard';
 import { AppContext, BoardFailureContext, IsolatedReadContext, LentPanelPlatformContext, OverlayContext, RecentContext, SideScreenContext, ToastsContext, type OverlayState } from './contexts';
 import { equipmentSelectionChange, equipmentSelectionNoticeKey, EquipmentSelectionNotice } from './equipment-selection-notice';
 import { LINK_PRELOAD_DELAY_MS, linkPreloadTarget, startMenuDownload, type DownloadAhead, type Timeout } from './link-preload';
@@ -225,10 +225,15 @@ export function useScreenPlace(): 'main' | 'side' | 'pane' {
  * Unregisters when `dirty` turns false or the component unmounts. A no-op outside a provider.
  */
 export function useUnsavedGuard(dirty: boolean, options?: UnsavedGuardOptions): () => void {
+  return useLeaveGuard(dirty, options);
+}
+
+/** `useUnsavedGuard` for the Kernel's own guards, which can say that the work stays in its live tab. */
+export function useLeaveGuard(dirty: boolean, options?: GuardOptions): () => void {
   const guard = useContext(AppContext)?.internal.guard;
   const screen = useScreenPlace();
   const lent = useContext(LentPanelPlatformContext) !== null;
-  const latest = useRef<UnsavedGuardOptions>(options ?? {});
+  const latest = useRef<GuardOptions>(options ?? {});
   const unregister = useRef<(() => void) | null>(null);
   useLayoutEffect(() => { latest.current = options ?? {}; });
   useEffect(() => {

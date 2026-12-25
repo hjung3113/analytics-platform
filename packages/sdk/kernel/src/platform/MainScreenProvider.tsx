@@ -25,7 +25,7 @@ import type { ScreenVisit } from './visit';
 /** The main screen: the browser URL, history, and the shell navigation that follows it. */
 export const MainScreenProvider = memo(function MainScreenProvider({ app, children }: { app: AppValue; children: ReactNode }) {
   const { location, registry, canOpen, user, isCurrentGeneration, savedViewStore, addressStateMode } = app.pub;
-  const { mainNavigation: pageNavigation, guard, usageNav, initialUrl, addressState, addressPolicy, recordVisit, spaceIdMigrations, queryEngine, mainTabs } = app.internal;
+  const { mainNavigation: pageNavigation, guard, usageNav, initialUrl, addressState, addressPolicy, recordVisit, spaceIdMigrations, queryEngine, mainTabs, tabWork } = app.internal;
   const { matchRoute } = registry;
   const { gen } = queryEngine;
   const userId = user.id;
@@ -79,7 +79,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   const sideOpenings = useRef(0);
   const [recents] = useState(createRecentPlaces);
   // Tabs that are not shown hold what a person saw too, so all of it goes with the session.
-  useLayoutEffect(() => () => { recents.forget(); }, [recents, app.pub.session]);
+  useLayoutEffect(() => () => { recents.forget(); tabWork?.clear(); }, [recents, tabWork, app.pub.session]);
   // A side screen that closes takes its record along, also when Back closes it. An address without a menu only has no room for it.
   useLayoutEffect(() => mainAddress.subscribe(() => {
     if (menuFor(mainAddress.get().arrival.url) && !mainAddress.side(tabOwner)) recents.forget(sidePlace(screenKey()));
@@ -106,11 +106,15 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
         recents.forget(mainPlace(key));
         recents.forget(sidePlace(key));
       },
+      holdTabs: (open, closed) => {
+        const keys = (tabs: readonly string[]) => new Set(tabs.map(tab => mainAddress.screenKey(tabOwner, { stamp: { owner: tabOwner.id, tab, side: [] } })));
+        if (isCurrentGeneration()) tabWork?.hold({ open: keys(open), closed: keys(closed) });
+      },
       writeSide: (key, screen, { replace, authority, opens, onWritten, ...options }) => commit(mainAddress.get().arrival.url, replace ? 'replace' : 'push', {
         ...options, opens, side: screen ? [screen] : [], via: null, onWritten: () => { if (opens) sideOpenings.current += 1; onWritten?.(); }, authority: () => isCurrentGeneration() && screenKey() === key && (!authority || authority()),
       }),
     };
-  }, [mainTabs, mainAddress, screenKey, commit, tabOwner, isCurrentGeneration, recents]);
+  }, [mainTabs, mainAddress, screenKey, commit, tabOwner, isCurrentGeneration, recents, tabWork]);
   const recentStore = useCallback(() => recents.of(mainPlace(screenKey())), [recents, screenKey]);
   const [drafts] = useState(createTabDrafts);
   const draftStore = useCallback(() => drafts.of(screenKey()), [drafts, screenKey]);

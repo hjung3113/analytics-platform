@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { PANEL_INSTANCE_INPUTS_MAX, PANEL_INSTANCES_MAX, type AnalysisSelection, type MenuViewPanels, type PanelInstance, type Text } from '@ap/contracts';
-import { formatText, parseAnalysisSelection, useI18n, usePlatform, useQueryContext, useSavedViewPanels } from '@ap/kernel';
+import { formatText, parseAnalysisSelection, useI18n, usePlatform, useQueryContext, useSavedViewPanels, useTabWork } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../../messages';
 import type { AnalysisPanelDraft } from '../PanelAdd';
 import type { PanelWorkspaceProps } from '../PanelWorkspace';
@@ -129,7 +129,10 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
   const [draftReason, blockSave] = useState<Text>();
   // The one refused edit everything below reads: the menu's own, or the draft its settings drawer reports.
   const refusedEdit = saveBlocked ?? draftReason;
-  const [held, setHeld] = useState<Held>(() => ({ panels: null, at: '', turn: {}, focus: null }));
+  // The panels as the person left them with their tab (#4523). `settle` takes them for the same owner only, and closes what other conditions close.
+  const work = useTabWork<PanelState>();
+  const [held, setHeld] = useState<Held>(() => ({ panels: work?.left ?? null, at: '', turn: {}, focus: null }));
+  const resumed = useRef(work?.left !== undefined);
 
   const menuId = route?.menu.id;
   const uses = useMemo(() => Object.fromEntries((menuId === undefined ? [] : registry.panels(menuId)).map(({ id, queryInputs, displayInputs }) =>
@@ -221,23 +224,32 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
     return () => { if (readLayout.current === read) readLayout.current = null; };
   }, []);
 
+  const unsaved = unsavedOf(rules, panels, now, refusedEdit !== undefined);
+  const latest = () => {
+    const { state: { panels }, now: at, refused } = live.current ?? { state, now, refused: false };
+    return { heldBy: panels.heldBy, unsaved: unsavedOf(rules, panels, at, refused) };
+  };
+  // A refused edit is input the panels do not hold: it is lost with the screen, so it asks as a form does.
+  useLayoutEffect(() => { work?.keep(panels, unsavedOf(rules, panels, now, false) === 'costly'); });
   useSavedViewPanels({
+    staysInTab: work !== null && refusedEdit === undefined,
+    // Panels nobody changed open from their view again, which another tab can have saved since.
+    resumed: () => resumed.current && latest().unsaved !== null,
     // A refused edit no graph can hold still differs from the opened view. It is never stored: its reason blocks the save.
     value: refusedEdit ? unsavedDraft(graph ?? { version: 1, instances: [] }) : graph,
-    unsaved: unsavedOf(rules, panels, now, refusedEdit !== undefined),
-    current: () => {
-      const { state: { panels: latest }, now: at, refused } = live.current ?? { state, now, refused: false };
-      return { heldBy: latest.heldBy, unsaved: unsavedOf(rules, latest, at, refused) };
-    },
+    unsaved,
+    current: latest,
     lifetime: panels.lifetime,
     // An address or a drill can list one panel more without a gesture. Nothing closes for it; the graph just cannot be saved yet.
     saveBlocked: (graph?.instances.length ?? 0) > PANEL_INSTANCES_MAX ? LIMIT_REASON : refusedEdit,
     onOpen: (outcome, viewId) => {
+      resumed.current = false;
       if (live.current) live.current.now = { ...live.current.now, arriving: true };
       receive({ kind: 'open', outcome, viewId: viewId ?? null }, { focus: null });
       startOpening(() => {});
     },
     onViewIdChange: (viewId, stored, created) => {
+      resumed.current = false;
       const before = (live.current?.state.panels ?? panels).viewId;
       const handover = created && rules.declaration.layoutPerView ? captureLayout(readLayout.current, layoutScope(before)) : undefined;
       receive({ kind: 'bound', viewId, ...(stored !== undefined && { stored, taken: stored ? readFrom.get(stored) : undefined }), ...(handover && { handover }) });
