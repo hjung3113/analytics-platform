@@ -27,7 +27,7 @@ const withPeer = { shown: { detail: true, peer: true }, prefs: { detail: 500, pe
 const withThird = { ...withPeer, shown: { ...withPeer.shown, third: true } };
 
 /** Every row by its first panel, after the last step. A row is drawn at the height of the last area, or of `visible`. */
-function run(steps: boolean, { record: stored, area: first, ...declared }: Start, events: Step[], visible?: number): Rows & { state: Session['state'] } {
+function run(steps: boolean, { record: stored, area: first, ...declared }: Start, events: Step[], visible?: number): Rows & Pick<Session, 'state' | 'edited'> {
   let d: Declared = { steps, shown: {}, prefs: {}, minimum: 200, revision: 0, ...declared };
   let area = first;
   const text = stored && JSON.stringify(stored);
@@ -41,7 +41,7 @@ function run(steps: boolean, { record: stored, area: first, ...declared }: Start
     else if ('declare' in event) s = declare(s, before, d, area);
     else s = observe(s, d, area);
   }
-  return { state: s.state, stored: rowsIn(s.state.layout).map(({ panels, px }) => [panels[0] ?? '', px]), drawn: drawnHeights(s, d, visible ?? area ?? 900) };
+  return { state: s.state, edited: s.edited, stored: rowsIn(s.state.layout).map(({ panels, px }) => [panels[0] ?? '', px]), drawn: drawnHeights(s, d, visible ?? area ?? 900) };
 }
 const area = (value: Area): Step => ({ area: value });
 const act = (...commands: Command[]): Step => ({ act: commands });
@@ -393,6 +393,21 @@ describe('one source for every height', () => {
     const events: Step[] = [{ declare: { shown: { ...detailAndExtra, low: true }, prefs: { detail: 303 } } }, { declare: { prefs: { detail: 900 } } }];
     expect(run(true, start, events, 900).drawn[1]).toBe(301);
   });
+  it('with steps, a declared preference limits the whole row to what its parts were drawn at together', () => {
+    const start = { shown: { detail: true }, record: column(500), area: 1000 };
+    const events: Step[] = [act({ type: 'resizeRow', index: 1, px: 600 }), area(300), { declare: { shown: detailAndExtra, prefs: { detail: 700 } } }];
+    // `detail` was drawn at 600 before `extra` came to take half of it.
+    expect(rows(run(true, start, events, 5000))).toEqual({ stored: [['main', 201], ['detail', 700], ['extra', 300]], drawn: [201, 600, 300] });
+    expect(rows(run(true, start, [...events, { declare: { shown: { detail: true } } }], 5000))).toEqual({ stored: [['main', 201], ['detail', 1000]], drawn: [201, 900] });
+  });
+  it.each<[PanelId, PanelId]>([['third', 'peer'], ['peer', 'third']])('with steps, a deletion of %s while it is away leaves the row the limit of its parts together', (gone, back) => {
+    const three = split('row', [1, 1, 1], split('column', [1, 1], group('detail'), group('extra')), group('peer'), group('third'));
+    const start = { shown: { ...detailAndExtra, peer: true, third: true }, record: record([[upper, 201], [three, 902]]), area: 300 };
+    const events: Step[] = [{ declare: { shown: detailAndExtra } }, act({ type: 'delete', panelId: gone })];
+    // The two parts are drawn at the minimum of 200 each, so the row that they become again is drawn at 400.
+    expect(run(true, start, events, 5000).drawn).toEqual([201, 200, 200]);
+    expect(rows(run(true, start, [...events, { declare: { shown: { ...detailAndExtra, [back]: true } } }], 5000))).toEqual({ stored: [['main', 201], ['detail', 902]], drawn: [201, 400] });
+  });
   it('with steps, an edit of another row lets no part of a shared limit grow', () => {
     const start = { shown: { ...detailAndExtra, peer: true }, record: column(900), area: 600 };
     const divided: Step[] = [{ declare: { shown: detailAndExtra } }, area(900)];
@@ -581,6 +596,47 @@ describe('limits that are divided, joined and carried again', () => {
     const moved = (panelId: PanelId, target: PanelId) => act({ type: 'move', panelId, target: { panelId: target, position: 'center' } });
     expect(run(steps, same, [...dragged, moved('extra', 'detail')], 5000).drawn).toEqual([201, 300, 900]);
     expect(run(steps, same, [...dragged, moved('detail', 'low')], 5000).drawn).toEqual([201, 900]);
+  });
+});
+
+describe.each([['without steps', false], ['with steps', true]] as const)('a reset or preset while the area is unknown, %s', (_, steps) => {
+  const anew: Command[] = [{ type: 'reset' }, { type: 'preset', id: 'base' }];
+  // `main` has its preference, and `third` a quarter of the fit height.
+  const untouched: Start = { shown: { third: true }, prefs: { main: 302 }, area: 301 };
+  const proportions: Rows['stored'] = [['main', 302], ['third', 215]];
+  it.each(anew)('a $type that leaves the rows the heights they have is no edit, so a later default arrangement arrives', command => {
+    const later: Step[] = [{ open: 'A', declare: { shown: { third: true, low: true } } }, { declare: { shown: { third: true, low: true, detail: true }, revision: 1 } }, area(301)];
+    const measured = run(steps, untouched, [act(command), ...later]);
+    expect(measured.stored.map(([id]) => id)).toEqual(['main', 'detail', 'low']);
+    const narrow = run(steps, untouched, [area(null), act(command)]);
+    expect(narrow).toMatchObject({ edited: false, stored: proportions });
+    expect(rows(run(steps, untouched, [area(null), act(command), ...later]))).toEqual(rows(measured));
+  });
+  it.each(anew)('a $type gives those rows their limit from the next area', command => {
+    expect(run(steps, { ...untouched, prefs: { main: 900 } }, [area(null), act(command), area(600)], 5000)).toMatchObject({ edited: false, stored: [['main', 900], ['third', 215]], drawn: [600, 215] });
+  });
+  const lower = group('third');
+  const seen = { preferredSeen: { main: 302 } };
+  it('a stored arrangement at the heights of a reset stays as it is stored', () => {
+    expect(run(steps, { ...untouched, record: record([[upper, 302], [lower, 215]], seen) }, [area(null), act({ type: 'reset' })])).toMatchObject({ edited: false, stored: proportions });
+  });
+  it.each<[string, object]>([
+    ['a dragged height', record([[upper, 302], [lower, 280]], seen)],
+    ['a hidden panel', record([[upper, 302]], { ...seen, panels: { third: { place: { at: 'hidden' } } } })],
+    ['a floating panel', record([[upper, 302]], { ...seen, panels: { third: { place: { at: 'float', box: { x: 0, y: 0, width: 300, height: 300 } } } } })],
+    ['another structure', record([[lower, 215], [upper, 302]], seen)],
+    ['another front tab', record([[{ ...upper, active: 'tab' }, 302], [lower, 215]], seen)],
+    ['the kept layout of the other mode', record([[upper, 302], [lower, 215]], { ...seen, otherMode: { preset: 'base', layout: { mode: 'fit', root: split('column', [1, 1], upper, lower) },
+      entered: { mode: 'stack', rows: [{ node: upper }, { node: lower }] } } })],
+  ])('a reset that takes back %s is an edit', (_name, stored) => {
+    expect(run(steps, { ...untouched, record: stored }, [area(null)]).edited).toBe(false);
+    const reset = run(steps, { ...untouched, record: stored }, [area(null), act({ type: 'reset' })]);
+    expect(reset.edited).toBe(true);
+    // The height that needs the area goes on waiting.
+    expect(reset.stored).toEqual([['main', 302], ['third', undefined]]);
+  });
+  it('a reset before any area was seen changes nothing', () => {
+    expect(run(steps, { ...untouched, area: null }, [act({ type: 'reset' })])).toMatchObject({ edited: false, stored: [['main', 302], ['third', undefined]] });
   });
 });
 

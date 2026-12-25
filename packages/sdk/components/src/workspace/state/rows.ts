@@ -286,10 +286,11 @@ export function allocateStackRows(
   const { layout } = state;
   if (layout.mode !== 'stack') return state;
   const { spec, viewport } = ctx;
+  const fit = viewport?.fitBaseline ?? ctx.lastFit;
   const answers = viewport !== null || origin === 'live' || origin === 'opened';
   const automatic = automaticRows(state, spec);
-  const extent = Math.max(viewport?.fitBaseline ?? 0, layout.rows.length * NEW_ROW_HEIGHT);
-  const allocations = entering && viewport ? entering.map(weight => roundProduct(extent, weight, sumWeights(entering))) : [];
+  const extent = Math.max(fit ?? 0, layout.rows.length * NEW_ROW_HEIGHT);
+  const allocations = entering && fit !== undefined ? entering.map(weight => roundProduct(extent, weight, sumWeights(entering))) : [];
   const waits = viewport === null && (entering !== undefined || idle);
   let next = state;
   let sharedRows = state.sharedRows;

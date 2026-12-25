@@ -12,7 +12,7 @@ import {
   type RefusedWrites,
   type WorkspaceKeys,
 } from './storage';
-import type { Command, Viewport, WorkspaceSpec, WorkspaceState } from './types';
+import type { Command, Ctx, Viewport, WorkspaceSpec, WorkspaceState } from './types';
 
 export type Scope = string | null;
 
@@ -69,9 +69,21 @@ type PaneState = {
   at: number;
   envIdentity: string | null;
   pendingRaw: PendingRawOpening | null;
+  /** The fit height of the last area the pane saw (`Ctx.lastFit`). */
+  lastFit?: number;
 };
 
 const paneStates = new WeakMap<PaneOwner, PaneState>();
+
+/** What commands run with on `viewport`, which the pane remembers for when it sees none. */
+function contextOf(pane: PaneState, spec: WorkspaceSpec, viewport: Viewport | null): Ctx {
+  sawArea(pane, viewport);
+  return { spec, viewport, ...(pane.lastFit === undefined ? {} : { lastFit: pane.lastFit }) };
+}
+
+function sawArea(pane: PaneState, viewport: Viewport | null): void {
+  if (viewport) pane.lastFit = viewport.fitBaseline;
+}
 
 function getOrCreatePaneState(owner: PaneOwner | undefined, key: string | null): PaneState {
   if (!owner) {
@@ -399,6 +411,7 @@ export function createMemoryHandle(
   return {
     present(view, env) {
       currentEnv = env;
+      sawArea(pane, env.viewport);
       pane.envIdentity = view.declaration.identity;
       const prevView = pane.view;
       if (!prevView || view.opening.scope !== prevView.opening.scope || view.rev === prevView.rev) {
@@ -416,7 +429,7 @@ export function createMemoryHandle(
       const next = applyWorkspaceCommands(
         base.state,
         commands,
-        { spec, viewport },
+        contextOf(pane, spec, viewport),
       );
       if (next === base.state) return;
       pane.view = viewAfter(base, next, mint).view;
@@ -473,6 +486,7 @@ export function holdWorkspace(
   return {
     present(view, env) {
       state.env = env;
+      sawArea(pane, env.viewport);
       pane.envIdentity = view.declaration.identity;
       const scope = view.opening.scope;
       const prevView = pane.view;
@@ -529,7 +543,7 @@ export function holdWorkspace(
       const next = applyWorkspaceCommands(
         base.state,
         commands,
-        { spec, viewport },
+        contextOf(pane, spec, viewport),
       );
       if (next === base.state) return;
       const { view, storesOther, minted } = viewAfter(base, next, mint);

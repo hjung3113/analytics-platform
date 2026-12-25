@@ -66,6 +66,8 @@ export type Session = {
   edited: boolean;
   scope: string;
   records: Readonly<Record<string, string>>;
+  /** The fit height of the last area the pane saw, as `store.ts` remembers it. */
+  lastFit?: number;
 };
 
 const saved = (s: Session, d: Declared) => serializePreference(owedPreference(s.state, s.scope, declaredIds(d)));
@@ -74,18 +76,18 @@ const saved = (s: Session, d: Declared) => serializePreference(owedPreference(s.
 export function observe(s: Session, d: Declared, area: Area): Session {
   const ctx = ctxOf(d, area);
   const { viewport } = ctx;
-  return viewport ? { ...s, ...settleWaitingRows(s, { spec: ctx.spec, viewport }) } : s;
+  return viewport ? { ...s, lastFit: viewport.fitBaseline, ...settleWaitingRows(s, { spec: ctx.spec, viewport }) } : s;
 }
 
-export function open(scope: string, records: Session['records'], d: Declared, area: Area): Session {
+export function open(scope: string, records: Session['records'], d: Declared, area: Area, lastFit?: number): Session {
   const input = records[scope];
   const opened = openScope(ctxOf(d, area), input === undefined ? null : JSON.parse(input));
-  return observe({ state: opened.state, opened, edited: false, scope, records }, d, area);
+  return observe({ state: opened.state, opened, edited: false, scope, records, lastFit }, d, area);
 }
 
 /** Leaves the scope, which saves an edit, and opens `scope`: the same one again after a reload. */
 export function enter(s: Session, scope: string, before: Declared, d: Declared, area: Area): Session {
-  return open(scope, s.edited ? { ...s.records, [s.scope]: saved(s, before) } : s.records, d, area);
+  return open(scope, s.edited ? { ...s.records, [s.scope]: saved(s, before) } : s.records, d, area, s.lastFit);
 }
 
 /** Whether the declaration replaces the arrangement: a new default layout for one the person never touched. */
@@ -96,7 +98,7 @@ export function declare(s: Session, before: Declared, d: Declared, area: Area): 
 }
 
 export function dispatch(s: Session, commands: readonly Command[], d: Declared, area: Area): Session {
-  const state = applyWorkspaceCommands(s.state, commands, ctxOf(d, area));
+  const state = applyWorkspaceCommands(s.state, commands, { ...ctxOf(d, area), lastFit: s.lastFit });
   return observe({ ...s, state, edited: s.edited || !sameStored(s.state, state) }, d, area);
 }
 

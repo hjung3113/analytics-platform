@@ -267,12 +267,21 @@ it('K15 keeps collapse, overlay and an explicitly docked edge exclusive', () => 
   const sized = applyCommand(state, { type: 'resizeEdge', edge: 'right', px: 180 }, context);
   const aligned = applyCommand(sized, { type: 'align', edge: 'top', value: 'full' }, context);
   expect(aligned.shell).toEqual({ edges: { right: { px: 180 } }, align: { top: 'full' } });
+  expect(readWorkspace(preferences(aligned), declared, context)).toEqual(aligned);
+});
+
+// Skipped by the owner's decision on #3660: no product code calls `shellFrame()` yet. Turn it on again when product code calls it.
+it.skip('K15 draws a docked edge and a full-width strip where the commands put them', () => {
+  const declared: WorkspaceSpec = { ...spec, features: { edges: ['right'], corners: { top: 'left' }, panels: { b: { dock: 'right', autoHide: true as const } } } };
+  const context = { ...ctx, spec: declared };
+  const docked = applyCommand(readWorkspace(undefined, declared, context), { type: 'dockEdge', panelId: 'b' }, context);
+  const sized = applyCommand(docked, { type: 'resizeEdge', edge: 'right', px: 180 }, context);
+  const aligned = applyCommand(sized, { type: 'align', edge: 'top', value: 'full' }, context);
   const frame = shellFrame({ x: 0, y: 0, width: 960, height: 640 },
     { right: aligned.shell?.edges?.right?.px, top: 80 }, { align: aligned.shell?.align });
   expect(frame.top).toEqual({ x: 0, y: 0, width: 960, height: 80 });
   expect(frame.right).toEqual({ x: 780, y: 80, width: 180, height: 560 });
   expect(frame.free).toEqual({ x: 0, y: 80, width: 780, height: 560 });
-  expect(readWorkspace(preferences(aligned), declared, context)).toEqual(aligned);
 });
 
 it('K15 keeps a floating panel out of the tree through a model popout and popin', () => {
@@ -327,7 +336,8 @@ it.each([
   expect(applyCommand(legacy, back, ctx).layout).not.toEqual(start.layout);
 });
 
-it('assigns opposing corners to declared strips and clamps oversize shell parts', () => {
+// Skipped by the owner's decision on #3660: no product code calls `shellFrame()` yet. Turn it on again when product code calls it.
+it.skip('assigns opposing corners to declared strips and clamps oversize shell parts', () => {
   const outer = { x: 17, y: 23, width: 500, height: 400 };
   const frame = shellFrame(outer, { left: 70, right: 90, top: 40, bottom: 60 },
     { stripHeight: 17, align: { top: 'right', bottom: 'left' } });

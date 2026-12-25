@@ -14,7 +14,7 @@ const HEAD = 40;
 const WIDE = 1200, NARROW = 700;
 /** What a row must hold for its panel, the tab strip included. */
 const ASKED: Partial<Record<string, number>> = { detail: 500, peer: 900 };
-type View = { ids: string[]; scope?: string; revision?: string; asked?: typeof ASKED; reveal?: number };
+type View = { ids: string[]; scope?: string; revision?: string; asked?: typeof ASKED; reveal?: number; sizes?: number[] };
 const storeKey = `${workspaceStorageKeys('u1', 'home', 'heights').current}:scopes`;
 const main = { node: group('main', 'tab'), px: 400 };
 const remembered = { sharedRows: { details: { height: 500 } }, preferredSeen: { detail: 500 } };
@@ -28,11 +28,11 @@ afterEach(() => { cleanup(); observer.restore(); vi.unstubAllGlobals(); });
 
 async function mount(steps: boolean, first: View, width: number, height: number, record?: object) {
   if (record) localStorage.setItem(storeKey, JSON.stringify(['A', 'B'].map(scope => [scope, JSON.stringify(record)])));
-  const view = ({ ids, scope = 'A', revision, asked = ASKED, reveal }: View) => <ScopeProviders><PanelWorkspace
+  const view = ({ ids, scope = 'A', revision, asked = ASKED, reveal, sizes = [1, 1] }: View) => <ScopeProviders><PanelWorkspace
     label={text('W')} persistKey="heights" persistenceScope={scope} initialPreset="base" initialMode="stack"
     {...(steps ? { awayPanels: [] } : {})} {...(revision === undefined ? {} : { defaultLayoutRevision: revision })}
     {...(reveal === undefined ? {} : { revealRequest: { panelId: 'tab', seq: reveal } })}
-    presets={[{ id: 'base', label: text('Base'), layout: { type: 'branch', dir: 'column', sizes: [1, 1], children: [group('main', 'tab'), group('detail')] } }]}
+    presets={[{ id: 'base', label: text('Base'), layout: { type: 'branch', dir: 'column', sizes, children: [group('main', 'tab'), group('detail')] } }]}
     panels={ids.map(id => ({ id, primary: id === 'main', title: text(id), render: () => null,
       ...(id === 'detail' || id === 'peer' ? { placement: { row: 'details' } } : id === 'low' ? { placement: 'below' as const } : {}),
       ...(asked[id] === undefined ? {} : { preferredHeight: asked[id] - HEAD }) }))} /></ScopeProviders>;
@@ -103,6 +103,34 @@ describe.each([['without steps', false], ['with steps', true]] as const)('the ro
     app.size(WIDE, 300);
     expect(app.drawn()).toEqual([300, 300, 300]);
     expect(app.stored(view)?.rows).toEqual([360, 900, 360]);
+  });
+
+  const reset = () => { fireEvent.click(screen.getByRole('button', { name: '기본 배치' })); };
+  const leave = () => { fireEvent(window, new Event('pagehide')); return localStorage.getItem(storeKey); };
+  it('a reset of an untouched workspace while narrow stores nothing, and a later default layout arrives', async () => {
+    const view = { ids: three, asked: { main: 400 } };
+    const app = await mount(steps, { ...view, revision: '1' }, WIDE, 900);
+    const [, before = 0] = app.drawn();
+    app.size(NARROW, 900);
+    reset();
+    expect(leave()).toBeNull();
+    app.show({ ...view, revision: '2', sizes: [1, 3] });
+    app.size(WIDE, 900);
+    expect(app.drawn()).toEqual([400, expect.any(Number)]);
+    expect(app.drawn()[1]).toBeGreaterThan(before);
+    expect(leave()).toBeNull();
+  });
+
+  it.each([['a dragged height', shownDetail], ['a hidden panel', hiddenDetail]])('a reset while narrow that takes back %s is stored', async (_name, record) => {
+    const app = await mount(steps, { ids: three, asked: {} }, WIDE, 900, record);
+    app.size(NARROW, 900);
+    const stored = leave();
+    reset();
+    const now = JSON.parse(leave() ?? '[]') as [string, string][];
+    expect(JSON.stringify(now)).not.toBe(stored);
+    const saved = JSON.parse(now.find(([scope]) => scope === 'A')?.[1] ?? 'null') as WorkspaceState;
+    expect(saved.panels).toBeUndefined();
+    expect(saved.layout.mode === 'stack' && saved.layout.rows.map(({ node, px }) => [node.type === 'group' && node.panels[0], px])).toEqual([['main', undefined], ['detail', undefined]]);
   });
 
   it('widening again takes a new measurement, also when the visible height is the one of before', async () => {

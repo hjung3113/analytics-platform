@@ -99,8 +99,11 @@ export type Viewport = { visible: number; fitBaseline: number; oneRow: number };
 /** Where the rows come from. `opened` is a stored state at an opening (`openScope`), which answers preferences also while the area is unknown. */
 export type RowHeightOrigin = 'stored' | 'opened' | 'live' | 'entry';
 
-/** `before` is what the person saw before this event: the rows, under the minimums of the declaration they were drawn with. A raise draws no row lower. */
-export type Ctx = { spec: WorkspaceSpec; viewport: Viewport | null; before?: { layout: Layout; rowMinimum?: WorkspaceSpec['rowMinimum']; moved?: { ids: readonly string[]; withRow: boolean } } };
+/**
+ * `before` is what the person saw before this event: the rows, under the minimums of the declaration they were drawn with. A raise draws no row lower.
+ * `lastFit` is the fit height of the last valid observation. While there is none now, it only tells whether a reset or a preset changes anything.
+ */
+export type Ctx = { spec: WorkspaceSpec; viewport: Viewport | null; lastFit?: number; before?: { layout: Layout; rowMinimum?: WorkspaceSpec['rowMinimum']; moved?: { ids: readonly string[]; withRow: boolean } } };
 
 export type Command =
   | { type: 'stage' | 'measure' | 'constraints' | 'restore' | 'reset' }

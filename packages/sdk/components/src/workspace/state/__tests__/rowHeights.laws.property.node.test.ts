@@ -393,7 +393,7 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
       expect(unexplained, `law 1, ${label}: stored on ${sides[0].area}, and on ${sides[1].area}`).toEqual([]);
       const seen = ({ state }: Session) => ({ mode: state.layout.mode, rows: rowsOf({ ...mine, state }).map(({ panels }) => panels), ...(parted.has(scope) ? {} : { seen: state.preferredSeen ?? {} }) });
       expect(seen(theirs), `law 1, ${label}: the arrangement and the recorded preferences`).toEqual(seen(mine));
-      // A preset or reset whose proportion waits differs from the arrangement it finds, which the measured one can equal. Nothing else is an edit in one history.
+      // Whether a preset or reset changes a proportion is seen at the last known fit height, which can be another one in each history. Then the rows differ. Nothing else is an edit in one history.
       const unlike = mine.edited !== theirs.edited || mine.opened.hasStoredState !== theirs.opened.hasStoredState;
       if (unlike && !editedInOne.has(scope)) expect(rows.length + from.length + Number(parted.has(scope)), `law 1, ${label}: an edit in one history only`).toBeGreaterThan(0);
       const differing = rows.filter(({ holder }) => holder === 'screen').length;

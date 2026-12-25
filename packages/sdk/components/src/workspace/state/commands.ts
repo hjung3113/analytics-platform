@@ -513,14 +513,16 @@ function placementOf(command: Command, state: WorkspaceState): Placement | undef
   return { ids: own?.panels ?? panels, front: own?.active, target, tabIndex, native: true };
 }
 
-export function applyCommand(state: WorkspaceState, command: Command, ctx: Ctx): WorkspaceState {
+export function applyCommand(state: WorkspaceState, command: Command, { lastFit, ...ctx }: Ctx): WorkspaceState {
   const ids = placementOf(command, state)?.ids;
   const moved = ids && { ids, withRow: movesRow(command, state) };
   // These follow a new declaration, and the minimums of the one before are not known here.
   const rowMinimum = command.type === 'stage' || command.type === 'constraints' ? undefined : ctx.spec.rowMinimum;
-  const next = editWorkspace(state, command, { ...ctx, before: ctx.before ?? { layout: state.layout, rowMinimum, moved } });
+  const given: Ctx = { ...ctx, before: ctx.before ?? { layout: state.layout, rowMinimum, moved } };
+  const next = editWorkspace(state, command, given);
   // These two build the arrangement from the declaration, also when it is the one in use.
-  return command.type === 'preset' || command.type === 'reset' ? keepSameState(state, next) : next;
+  if (command.type !== 'preset' && command.type !== 'reset') return next;
+  return keepSameState(state, next, ctx.viewport || lastFit === undefined ? undefined : editWorkspace(state, command, { ...given, lastFit }));
 }
 
 function editWorkspace(state: WorkspaceState, command: Command, ctx: Ctx): WorkspaceState {

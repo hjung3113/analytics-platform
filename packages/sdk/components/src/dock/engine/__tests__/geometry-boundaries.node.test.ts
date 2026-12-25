@@ -28,7 +28,8 @@ it('adds finite width limits along a nested horizontal split', () => {
     .toEqual([40, 20]);
 });
 
-it('assigns a right-aligned top corner and left-aligned bottom corner to the matching strip', () => {
+// Skipped by the owner's decision on #3660: no product code calls `shellFrame()` yet. Turn it on again when product code calls it.
+it.skip('assigns a right-aligned top corner and left-aligned bottom corner to the matching strip', () => {
   const frame = shellFrame({ x: 10, y: 20, width: 100, height: 80 }, { left: 11, right: 13, top: 8, bottom: 6 },
     { stripHeight: 4, align: { top: 'right', bottom: 'left' } });
   expect(frame).toEqual({
@@ -129,7 +130,8 @@ it('keeps one unit with the original group when an exact split rounds to the ful
     .toEqual({ layout: { mode: 'fit', root: branch('row', [1, 1, 3], c, a, b) }, rebased: false });
 });
 
-it('gives a full-width strip both corners while preserving the free viewport', () => {
+// Skipped by the owner's decision on #3660: no product code calls `shellFrame()` yet. Turn it on again when product code calls it.
+it.skip('gives a full-width strip both corners while preserving the free viewport', () => {
   const outer = { x: 5, y: 10, width: 100, height: 80 };
   const parts = { left: 10, right: 20, top: 5, bottom: 15 };
   const frame = shellFrame(outer, parts, { align: { top: 'full', bottom: 'full' } });
