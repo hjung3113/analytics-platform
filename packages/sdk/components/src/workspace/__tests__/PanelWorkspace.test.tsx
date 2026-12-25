@@ -1055,6 +1055,45 @@ describe('PanelWorkspace: height mode (#686)', () => {
     }
   });
 
+  // Through the host commands: the toolbar's own radio does not run a preset that is already checked.
+  it.each(['reset', 'preset:column'])('removes the opening height limit on the %s command even when the stored arrangement is already that one, and writes nothing', async id => {
+    let commands: readonly WorkspaceCommand[] = [];
+    function Reader() { commands = useWorkspaceCommands(); return null; }
+    const run = async (command: string) => { act(() => { commands.find(item => item.id === command)!.run(); }); await settle(); };
+    vi.stubGlobal('innerHeight', 1000);
+    try {
+      const props: Partial<PanelWorkspaceProps> = { ...ROWS_PROPS, initialMode: 'stack',
+        panels: PANELS.map(panel => panel.id === 'trend' ? { ...panel, preferredHeight: 760 } : panel) };
+      const mountHosted = () => render(shell(<WorkspaceCommandsHost><Reader /><PanelWorkspace {...BASE} {...props} /></WorkspaceCommandsHost>));
+      const view = mountHosted();
+      await ready();
+      await run('preset:focus');
+      await run('preset:column');
+      await sleep(400);
+      const full = rowHeights();
+      expect(full).toEqual([800, 360, 360]);
+      expect(lastStored().rows).toEqual(full);
+
+      view.unmount();
+      vi.stubGlobal('innerHeight', 600);
+      mountHosted();
+      await ready();
+      await waitFor(() => expect(rowHeights()).toEqual([600, ...full.slice(1)]));
+      vi.stubGlobal('innerHeight', 1000);
+      fireEvent(window, new Event('resize'));
+      await settle();
+      expect(rowHeights()[0]).toBe(600);
+      const writes = written().length;
+      await run(id);
+      expect(rowHeights()).toEqual(full);
+      await sleep(400);
+      fireEvent(window, new Event('pagehide'));
+      expect(written()).toHaveLength(writes);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each([
     { position: 'center', groupOrder: [['selector', 'trend'], ['detail']], canonical: [400, 800], displayed: [400, 600] },
     { position: 'top', groupOrder: [['selector'], ['trend'], ['detail']], canonical: [800, 400, 800], displayed: [800, 400, 600] },
@@ -3366,9 +3405,10 @@ describe('PanelWorkspace: edges, peek and float (#2435)', () => {
     expect(frame.className).toBe('flex min-w-0 flex-col min-h-0 flex-1');
     expect(row.className).toBe('grid min-w-0 grid-cols-[var(--workspace-free-start)_minmax(0,1fr)] min-h-0 flex-1');
     // Without a DrillLayout the chips are a plain row of the workspace column: no border, card or painted surface.
-    expect(top.parentElement).toHaveAttribute('data-panel-workspace');
-    expect(top.nextElementSibling).toBe(frame);
-    expect(top.className).not.toMatch(/border|rounded|bg-surface/);
+    const topRow = top.parentElement!;
+    expect(topRow.parentElement).toHaveAttribute('data-panel-workspace');
+    expect(topRow.nextElementSibling).toBe(frame);
+    expect(`${topRow.className} ${top.className}`).not.toMatch(/border|rounded|bg-surface/);
     expect(left).toHaveStyle({ '--workspace-rail-width': '36px' });
     expect(left).toHaveClass('col-start-1');
     expect(row).toHaveStyle({ '--workspace-free-start': '36px' });

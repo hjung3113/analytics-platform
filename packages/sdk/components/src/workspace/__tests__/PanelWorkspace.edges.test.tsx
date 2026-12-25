@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { groupId, spaceId } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
+import { DrillLayout } from '../../archetypes/DrillLayout';
 import { WorkspaceQueryBarContext } from '../../archetypes/WorkspaceQueryBar';
 import { installResizeObserver } from '../../dock/__tests__/harness';
 import { PanelWorkspace, type PanelWorkspaceLayout, type PanelWorkspaceProps } from '../PanelWorkspace';
@@ -24,6 +25,11 @@ const registry = createRegistry({
   spaces: [testSpace()],
   groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
   menus: [{ id: 'home', group: groupId('overview'), primary: true, label: { ko: '홈', en: 'Home' }, description: { ko: '', en: '' }, path: '/', icon: House, permission: 'platform:view', requiresScope: false, context: apply, pageType: 'analysis', features: { export: false, savedView: false, annotate: false, compare: false }, pageKeys: [] }],
+});
+const drillRegistry = createRegistry({
+  spaces: [testSpace()],
+  groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
+  menus: [{ id: 'home', group: groupId('overview'), primary: true, label: { ko: '홈', en: 'Home' }, description: { ko: '', en: '' }, path: '/', icon: House, permission: 'platform:view', requiresScope: false, context: apply, pageType: 'analysis', features: { export: false, savedView: false, annotate: false, compare: false }, pageKeys: ['room'], contextResetKeys: ['room'], drill: { levels: [{ key: 'room', label: { ko: '공정', en: 'Room' } }] } }],
 });
 // One session for every read: a new session object is a new generation and reads again (ADR-0086).
 const session = testSession(['platform:view'], { user: { id: 'u1', name: 'u', title: { ko: 'u', en: 'u' } } });
@@ -472,6 +478,10 @@ describe('top edge row: mouse access to overflowing chips (#3697)', () => {
     vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) { return isBar(this) ? Math.max(width, content(this)) : 0; });
     vi.spyOn(Element.prototype, 'scrollLeft', 'get').mockImplementation(function (this: Element) { return isBar(this) ? left : 0; });
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const strip = this.parentElement;
+      if (this.dataset.workspaceEdgePanel !== undefined && strip && isBar(strip)) {
+        return new DOMRect(PADDING + Array.from(strip.querySelectorAll('[data-workspace-edge-panel]')).indexOf(this) * PITCH - left, 0, 32, 32);
+      }
       return new DOMRect(0, 0, this.hasAttribute('data-workspace-edge-measure') ? labelled : isBar(this) ? width : 0, 36);
     });
     const scrollBy = vi.fn(function (this: Element, options: ScrollToOptions) {
@@ -481,8 +491,9 @@ describe('top edge row: mouse access to overflowing chips (#3697)', () => {
     Object.defineProperty(Element.prototype, 'scrollBy', { configurable: true, value: scrollBy });
     return {
       scrollBy,
-      /** Whether the whole chip is inside the strip, where a mouse can press it. */
-      shows: (index: number) => PADDING + index * PITCH >= left && PADDING + index * PITCH + 32 <= left + width,
+      /** Whether the whole chip is inside the strip and clear of the 24px buttons now shown, where a mouse can press it. */
+      shows: (index: number) => PADDING + index * PITCH >= left + (previous() ? 24 : 0)
+        && PADDING + index * PITCH + 32 <= left + width - (next() ? 24 : 0),
     };
   };
   const mount = (count: number, props: Partial<Parameters<typeof WorkspaceEdges>[0]> = {}) => {
@@ -496,24 +507,33 @@ describe('top edge row: mouse access to overflowing chips (#3697)', () => {
     delete (Element.prototype as { scrollBy?: unknown }).scrollBy;
   });
 
-  it('brings the last chip into the strip with mouse presses and shows a button only on a side that can scroll', async () => {
-    const strip = geometry(300);
-    const { onPeek } = mount(19);
-    expect(strip.shows(18)).toBe(false);
+  // The strip here jumps to each stop, as it does with reduced motion: nothing between two stops can be pressed.
+  it.each([
+    { count: 5, width: 96 },
+    { count: 19, width: 300 },
+    { count: 27, width: 760 },
+  ])('brings every one of $count chips clear of the buttons at some stop of a $width px strip, both ways', ({ count, width }) => {
+    const strip = geometry(width);
+    const { onPeek } = mount(count);
+    const all = Array.from({ length: count }, (_, index) => index);
+    const walk = (button: () => HTMLElement | null) => {
+      const seen = new Set(all.filter(strip.shows));
+      for (let press = 0; button(); press += 1) {
+        expect(press).toBeLessThan(count);
+        fireEvent.click(button()!);
+        for (const index of all.filter(strip.shows)) seen.add(index);
+      }
+      return all.filter(index => !seen.has(index));
+    };
     expect(previous()).toBeNull();
-    fireEvent.click(next()!);
-    expect(strip.scrollBy).toHaveBeenLastCalledWith({ left: 225, behavior: 'smooth' });
-    expect(previous()).not.toBeNull();
-    fireEvent.click(next()!);
-    expect(next()).toBeNull();
-    expect(strip.shows(18)).toBe(true);
-    fireEvent.click(chips()[18]!);
-    expect(onPeek).toHaveBeenCalledWith('p18', chips()[18]);
-    fireEvent.click(previous()!);
-    expect(strip.scrollBy).toHaveBeenLastCalledWith({ left: -225, behavior: 'smooth' });
-    fireEvent.click(previous()!);
-    expect(previous()).toBeNull();
+    expect(strip.shows(count - 1)).toBe(false);
+    expect(walk(next)).toEqual([]);
+    expect(strip.shows(count - 1)).toBe(true);
+    fireEvent.click(chips().at(-1)!);
+    expect(onPeek).toHaveBeenCalledWith(`p${count - 1}`, chips().at(-1));
+    expect(walk(previous)).toEqual([]);
     expect(strip.shows(0)).toBe(true);
+    expect(next()).not.toBeNull();
   });
 
   it('keeps one Tab stop, focus and the roving keys on the chips', async () => {
@@ -521,7 +541,7 @@ describe('top edge row: mouse access to overflowing chips (#3697)', () => {
     mount(19);
     fireEvent.click(next()!);
     expect([previous(), next()].map(button => button!.tabIndex)).toEqual([-1, -1]);
-    expect(Array.from(bar().querySelectorAll('button')).filter(button => button.tabIndex === 0)).toEqual([chips()[0]]);
+    expect(Array.from(document.querySelectorAll('button')).filter(button => button.tabIndex === 0)).toEqual([chips()[0]]);
     await userEvent.tab();
     expect(chips()[0]).toHaveFocus();
     // A press leaves focus where it is: the button goes away at the end of the row and would take focus with it.
@@ -542,15 +562,19 @@ describe('top edge row: mouse access to overflowing chips (#3697)', () => {
   it('leaves a row that fits as it was and follows chips that come and go', () => {
     geometry(300);
     const { resizeTo } = mount(8);
-    const fitting = bar().outerHTML;
+    const row = bar().parentElement!;
+    const fitting = row.outerHTML;
     expect(bar().querySelectorAll('button')).toHaveLength(8);
     expect(Array.from(bar().children).slice(1)).toEqual(chips());
     expect(fitting).not.toMatch(/scroll-m|sticky/);
     resizeTo(9);
     expect(next()).not.toBeNull();
     expect(chips()).toHaveLength(9);
+    // The same row element, so an overflow that comes and goes remounts no chip.
+    expect(bar().parentElement).toBe(row);
     resizeTo(8);
-    expect(bar().outerHTML).toBe(fitting);
+    expect(bar().parentElement).toBe(row);
+    expect(row.outerHTML).toBe(fitting);
   });
 
   it('takes no part in the choice between labels and icons', () => {
@@ -560,12 +584,10 @@ describe('top edge row: mouse access to overflowing chips (#3697)', () => {
     expect(next()).not.toBeNull();
     expect(chips()[0]).toHaveTextContent('Panel 0');
     expect(bar().querySelector('[data-workspace-edge-measure]')!.children).toHaveLength(19);
-    // Zero-width holders whose negative margin takes back the row's 4px gap add nothing to its length.
+    // The buttons lie over the ends of the strip, outside its scrolled content and its toolbar role.
     fireEvent.click(next()!);
-    const holders = Array.from(bar().children).filter(child => child.querySelector('[data-workspace-edge-scroll]'));
-    expect(holders).toHaveLength(2);
-    expect(holders[0]).toHaveClass('w-0', 'shrink-0', '-me-1');
-    expect(holders[1]).toHaveClass('w-0', 'shrink-0', '-ms-1');
+    expect(bar().querySelector('[data-workspace-edge-scroll]')).toBeNull();
+    expect([previous(), next()].map(button => button!.closest('[data-workspace-edge-row]'))).toEqual([bar().parentElement, bar().parentElement]);
   });
 
   it('names the buttons in English and shows the name on hover', async () => {
@@ -577,6 +599,32 @@ describe('top edge row: mouse access to overflowing chips (#3697)', () => {
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Show next collapsed panels');
     fireEvent.click(button);
     expect(screen.getByRole('button', { name: 'Show previous collapsed panels' })).toBeInTheDocument();
+  });
+
+  it.each(['its own row', 'a drill path row'] as const)('keeps an open peek and the focused chip when a button is pressed in %s', async place => {
+    geometry(96);
+    const ids = Array.from({ length: 5 }, (_, index) => `c${index}`);
+    const props: PanelWorkspaceProps = { ...PROPS, panels: [PROPS.panels[0]!, ...ids.map(id => ({ id, title: { ko: id, en: id }, render: () => <p>{id} body</p> }))] };
+    seedWorkspacePreference({ ...SPEC, panelIds: props.panels.map(panel => panel.id) },
+      { commands: ids.map(panelId => ({ type: 'collapse', panelId, edge: 'top' })) }, { storage, key: 'edges', platform: { user: 'u1', menu: 'home' } });
+    const workspace = <PanelWorkspace {...props} />;
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={place === 'its own row' ? registry : drillRegistry}>
+      {place === 'its own row' ? workspace : <DrillLayout>{workspace}</DrillLayout>}
+    </PlatformProvider></I18nProvider>);
+    await screen.findAllByRole('tab');
+    await waitFor(() => expect(chip('c0')).not.toBeNull());
+    expect(chip('c0')!.closest('[data-workspace-edge-slot]') !== null).toBe(place === 'a drill path row');
+    await userEvent.click(chip('c0')!);
+    await waitFor(() => expect(floating('c0')).not.toBeNull());
+    await userEvent.keyboard('{ArrowRight}');
+    expect(chip('c1')).toHaveFocus();
+    await userEvent.click(next()!);
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(floating('c0')).not.toBeNull();
+    expect(chip('c1')).toHaveFocus();
+    // Any other press outside still closes it.
+    await userEvent.click(document.body);
+    await waitFor(() => expect(floating('c0')).toBeNull());
   });
 
   it('adds nothing to the left rail', () => {

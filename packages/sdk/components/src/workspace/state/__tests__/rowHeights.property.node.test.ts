@@ -533,7 +533,8 @@ function expectedCaps(run: Run, before: Session, after: Session, d0: Decl, curre
   const B = rowsOf(before.state, d0);
   const A = rowsOf(after.state, run.d);
   const commands = current.k === 'cmd' ? current.commands : [];
-  const replacing = after.state !== before.state && commands.some(cmd => cmd.type === 'preset' || cmd.type === 'reset');
+  // Even when the stored arrangement stays the same object (#3660).
+  const replacing = commands.some(cmd => cmd.type === 'preset' || cmd.type === 'reset');
   const subjects = new Set(commands.flatMap(subjectsOf));
   const resized = commands.flatMap(cmd => resizeIndex(cmd) ?? []);
   if (after.state.layout.mode !== 'stack') return [];
@@ -657,6 +658,9 @@ const stackMode = cmd({ type: 'mode', mode: 'stack' });
 const reopen = (vis: number | null, v2: number): Step => ({ k: 'reopen', vis, scoped: false, v2 });
 const topDrop = cmd({ type: 'engineEdit', edit: { kind: 'drop', panels: ['peer'], whole: false, target: { panelId: 'main', position: 'top' } } } as Cmd);
 export const examples: Record<string, [Stored, Decl, number | null, number, Step[]]> = {
+  // #3660: a reset to the arrangement already stored still ends the opening cap.
+  'reset ends the cap of an unchanged arrangement': [{ ...one, variant: 'absent' }, { ...none, prefs: { main: 480 } }, 899, 899,
+    [cmd({ type: 'reset' }), reopen(300, 300), viewport(899), cmd({ type: 'reset' })]],
   // R6-1: one bad px drops every px; memory restores the shared row canonically, cold and measured.
   'R6-1 measured': [{ ...base, secondPx: 'bad' }, pair, 600, 1000, [cmd({ type: 'activate', panelId: 'tab' }), reopen(1000, 600)]],
   'R6-1 cold': [{ ...base, secondPx: 'bad' }, pair, null, 1000, [viewport(600), cmd({ type: 'activate', panelId: 'tab' }), reopen(1000, 600)]],

@@ -114,7 +114,7 @@ it('tolerates denial of access to the browser storage object itself', () => {
   }
 });
 
-it.each([{ type: 'reset' }, { type: 'preset', id: 'base' }] as const)('writes nothing and marks no edit for a $type that changes nothing (#3580)', command => {
+it.each([{ type: 'reset' }, { type: 'preset', id: 'base' }] as const)('writes nothing, marks no edit and keeps the view for a $type that changes nothing while no row height is capped (#3580)', command => {
   vi.useFakeTimers();
   const setItem = vi.fn();
   const onView = vi.fn();
@@ -136,6 +136,34 @@ it.each([{ type: 'reset' }, { type: 'preset', id: 'base' }] as const)('writes no
     vi.runAllTimers();
     expect(onView).toHaveBeenCalledOnce();
     expect(setItem).toHaveBeenCalledOnce();
+  } finally {
+    handle.release();
+    vi.useRealTimers();
+  }
+});
+
+it.each([
+  { command: { type: 'reset' }, held: 'stored' },
+  { command: { type: 'preset', id: 'base' }, held: 'stored' },
+  { command: { type: 'reset' }, held: 'in memory' },
+  { command: { type: 'preset', id: 'base' }, held: 'in memory' },
+] as const)('shows a $command.type that only removes the row height caps without a write or an edit ($held)', ({ command, held }) => {
+  vi.useFakeTimers();
+  const setItem = vi.fn();
+  const onView = vi.fn();
+  const paneKeys = held === 'stored' ? keys : null;
+  const handle = holdWorkspace(paneKeys, { getItem: () => null, setItem }, onView);
+  try {
+    const env = testEnv(paneKeys);
+    const spec = { ...env.spec, initialMode: 'stack' as const };
+    const opened = initializedWorkspace({ spec, viewport: null });
+    handle.present({ ...testView(opened, null, null), caps: { visible: 400, capped: new Set([0]) } }, { ...env, spec });
+    handle.dispatch([command], () => null);
+    vi.runAllTimers();
+    expect(onView).toHaveBeenCalledOnce();
+    expect(handle.newest()).toMatchObject({ caps: null, edit: null });
+    expect(handle.newest()?.state).toBe(opened);
+    expect(setItem).not.toHaveBeenCalled();
   } finally {
     handle.release();
     vi.useRealTimers();

@@ -5,6 +5,7 @@ import { Button, buttonVariants, cn, motionScroll, Tooltip, TooltipContent, Tool
 import type { PanelEdge } from '../dock/schema';
 import { focusTabSoon } from '../dock/focusTab';
 import { COMPONENTS_MESSAGES } from '../messages';
+import { edgeScrollDelta } from './edgeScroll';
 
 export type WorkspaceEdgeItem = { id: string; title: string; summary: string; icon?: LucideIcon };
 
@@ -93,8 +94,10 @@ export class WorkspaceEdgeFocus extends Component<EdgeFocusProps> {
 const TOP_ROW_SPACING = 'gap-1 px-1.5';
 const TOP_CHIP = 'max-w-80 min-w-0 shrink-0';
 const TOP_LABEL = 't-card-title truncate break-keep';
-// A chip scrolled into view by focus stops beside the scroll button, not under it.
-const CLEAR_OF_SCROLL_BUTTONS = 'scroll-mx-10';
+// What a scroll button takes at its end of the top row, in Tailwind spacing units: the button (`w-6`) and a gap of 1. The
+// chip stops, the fade (`w-7`) and the margin of a chip scrolled into view by focus (`scroll-mx-7`) all keep to it.
+const SCROLL_BAND_UNITS = 6 + 1;
+const CLEAR_OF_SCROLL_BUTTONS = 'scroll-mx-7';
 // Clearance from the top chips or the top of the left rail to the dock header.
 const EDGE_TOOLTIP_OFFSET = 48;
 const MIN_RAIL_TOOLTIP_OFFSET = 4;
@@ -117,10 +120,10 @@ function edgeButton(rail: HTMLDivElement, id: string) {
 }
 
 /**
- * Scrolls the overflowing top row for a mouse, as the previous and next buttons of `ListTabs` do. The chips' arrow keys
- * already reach every chip, so it takes no Tab stop, and it takes no focus because it goes away at the end of the row.
- * A zero-width sticky holder keeps it over the edge of the strip. Its negative margin takes back the row's `gap-1`, so
- * the length of the row, and with it whether a button shows, does not depend on the buttons.
+ * Scrolls the overflowing top row for a mouse, with the look of the previous and next buttons of `ListTabs`. The chips'
+ * arrow keys already reach every chip, so it takes no Tab stop, and it takes no focus because it goes away at the end of
+ * the row. It lies over the end of the strip, outside the scrolled content, so it stays there and adds nothing to the
+ * length of the row.
  */
 function EdgeScrollButton({ side, toolbar, onTooltipEscape }: {
   side: 'left' | 'right'; toolbar: RefObject<HTMLDivElement | null>; onTooltipEscape: (event: globalThis.KeyboardEvent) => void;
@@ -132,11 +135,15 @@ function EdgeScrollButton({ side, toolbar, onTooltipEscape }: {
   const scroll = () => {
     const strip = toolbar.current;
     if (!strip) return;
-    const step = Math.max(strip.clientWidth * 0.75, 120);
-    motionScroll(strip, 'scrollBy', { left: left ? -step : step });
+    const origin = strip.getBoundingClientRect().left;
+    const chips = Array.from(strip.querySelectorAll('[data-workspace-edge-panel]'), chip => {
+      const rect = chip.getBoundingClientRect();
+      return { left: rect.left - origin, right: rect.right - origin };
+    });
+    motionScroll(strip, 'scrollBy', { left: edgeScrollDelta(side, chips, strip.clientWidth, SCROLL_BAND_UNITS * rootFontSize() / 4) });
   };
-  return <div className={cn('pointer-events-none sticky z-10 w-0 shrink-0 self-stretch', left ? 'left-0 -me-1' : 'right-0 -ms-1')}>
-    <span aria-hidden className={cn('absolute inset-y-0 w-10 from-surface-canvas from-60% to-transparent', left ? '-left-1.5 bg-linear-to-r/srgb' : '-right-1.5 bg-linear-to-l/srgb')} />
+  return <div className={cn('pointer-events-none absolute inset-y-0 z-10 w-7', left ? 'left-0' : 'right-0')}>
+    <span aria-hidden className={cn('absolute inset-0 from-surface-canvas from-85% to-transparent', left ? 'bg-linear-to-r/srgb' : 'bg-linear-to-l/srgb')} />
     <Tooltip delayDuration={400}>
       <TooltipTrigger asChild>
         <button type="button" data-workspace-edge-scroll={side} aria-label={label} tabIndex={-1}
@@ -204,7 +211,7 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEs
     edgeButton(event.currentTarget, id)?.focus();
     event.preventDefault(); event.stopPropagation();
   };
-  return <TooltipProvider delayDuration={200}><div ref={toolbar} role="toolbar" aria-label={label} aria-orientation={vertical ? 'vertical' : 'horizontal'} data-workspace-edge={edge} style={style}
+  const strip = <div ref={toolbar} role="toolbar" aria-label={label} aria-orientation={vertical ? 'vertical' : 'horizontal'} data-workspace-edge={edge} style={style}
     className={vertical ? 'relative col-start-1 flex w-(--workspace-rail-width) shrink-0 flex-col items-center gap-1 border-r border-border-subtle py-1'
       // Measure the full allocation. Auto margins align fitting chips to the right and leave overflow scrollable from the first chip.
       : cn('relative flex w-full min-w-0 shrink-0 items-center overflow-x-auto', TOP_ROW_SPACING)} onKeyDown={keydown}>
@@ -216,7 +223,6 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEs
         </span>)}
       </div>
     </div>}
-    {before && <EdgeScrollButton side="left" toolbar={toolbar} onTooltipEscape={onTooltipEscape} />}
     {entries.map((item, index) => {
       const Icon = item.icon;
       const open = peekId === item.id;
@@ -241,6 +247,11 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEs
         </TooltipContent>}
       </Tooltip>;
     })}
+  </div>;
+  // The top row always has the wrapper, so an overflow that comes and goes remounts no chip.
+  return <TooltipProvider delayDuration={200}>{vertical ? strip : <div data-workspace-edge-row className="relative w-full min-w-0 shrink-0">
+    {strip}
+    {before && <EdgeScrollButton side="left" toolbar={toolbar} onTooltipEscape={onTooltipEscape} />}
     {after && <EdgeScrollButton side="right" toolbar={toolbar} onTooltipEscape={onTooltipEscape} />}
-  </div></TooltipProvider>;
+  </div>}</TooltipProvider>;
 }
