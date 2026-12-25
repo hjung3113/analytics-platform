@@ -6,13 +6,14 @@ import { hiddenKeysOf } from '../context/hiddenState';
 import { useI18n, type Text } from '../i18n';
 import { useHostPlatform, useUnsavedGuard } from '../platform/hooks';
 import { AppContext, LentPanelPlatformContext } from '../platform/contexts';
+import { useMainTabIdentity } from '../platform/useMainTab';
 import { pathFor } from '../registry/registry';
 import { type MyMenuPick } from './my-menus';
 import { captureApplied, viewState, type ViewState } from './capture';
 import { comparableApplied, excludedByScope, contextKeysOf, heldSetsDropped, overwritePatch, panelsInScope, restoreSavedView, savedInOtherScope, savedStateOf, siteBoundDropped, unsupportedOf, type RestoreFailure, type Unsupported } from './restore';
 import { PANELS_SLOT, useMainScreenPanelSlots, type SavedViewPanelsOutcome, type UnsavedPanels } from './useSavedViewPanels';
 import { resolveSavedViewSupport } from './useSavedViewSupport';
-import { collectSaveBlocks } from './table-slots';
+import { collectSaveBlocks, slotScreenKey } from './table-slots';
 import { LEGACY_ENTRY_POLICY, OWNER_ENTRY_POLICY, sameSelectionKey, type EntryKey, type EntryPolicy, type SelectionKey } from './entry-decision';
 import { judgeSelection, type SelectionState } from './selection-judgement';
 import { createEntryRunner, type EntryIO, type EntryRunner } from './entry-runner';
@@ -162,8 +163,9 @@ const SAVE_BLOCKED = { ok: false, reason: 'invalid', code: 'blocked' } as const;
 const NO_SAVE_BLOCKS: SavedViews['saveBlocked'] = [];
 const NO_START: SaveStart = { refused: OFF, view: null, context: {}, overwriteLoss: () => null, isSelected: () => false, overtaken: () => false, saveAs: async () => OFF, saveToSelected: async () => OFF };
 const OFF_STATE: ViewState = { modified: false, unsaved: false, unapplied: false };
-const selectionKey = (userId: string, menuId: string, paneId: string | null) => paneId === null
-  ? `platform:saved-view:main-selected:v2:${JSON.stringify([userId, menuId])}`
+/** `tab`: the shown live tab, empty in a host without them. */
+const selectionKey = (userId: string, menuId: string, paneId: string | null, tab: string) => paneId === null
+  ? `platform:saved-view:main-selected:v2:${JSON.stringify([userId, menuId, ...(tab ? [tab] : [])])}`
   : `platform:saved-view:pane-selected:${JSON.stringify([userId, menuId, paneId])}`;
 
 function legacySelectionKey(userId: string, menuId: string, registry: ReturnType<typeof useHostPlatform>['registry']): string | null {
@@ -177,16 +179,20 @@ function legacySelectionKey(userId: string, menuId: string, registry: ReturnType
   return `platform:saved-view:selected:${owner}`;
 }
 
-// The main screen and each pane keep separate selections in the tab's sessionStorage (06 §21.3).
+// Each live tab's main screen and each pane keep separate selections in the window's sessionStorage (06 §21.3).
 const memory = new Map<string, string>();
+/** `readEarlier`: what a version before live tabs kept is the first tab's; another tab never takes it (#4725). */
 function readSelected(
-  key: string, paneId: string | null, userId: string, menuId: string, registry: ReturnType<typeof useHostPlatform>['registry'],
+  key: string, paneId: string | null, userId: string, menuId: string, registry: ReturnType<typeof useHostPlatform>['registry'], readEarlier: boolean,
 ): string | null {
   if (paneId === null) {
     try {
       const storage = window.sessionStorage;
       const current = memory.get(key) ?? storage.getItem(key);
       if (current !== null) return current || null;
+      if (!readEarlier) return null;
+      const beforeTabs = storage.getItem(selectionKey(userId, menuId, null, ''));
+      if (beforeTabs !== null) return beforeTabs || null;
       const legacy = legacySelectionKey(userId, menuId, registry);
       return legacy === null ? null : storage.getItem(legacy);
     } catch {
@@ -302,9 +308,10 @@ function useSavedViewController(
   const menu = route?.menu ?? null;
   const menuId = menu?.id ?? '';
   const userId = host.user.id;
-  // Table slots belong to the main screen (ADR-0168) and are keyed by menu and Scope only, so a pane must not reach them.
+  const tab = useMainTabIdentity(host.paneId);
+  // Table slots belong to the main screen (ADR-0168) and are keyed by menu, Scope and live tab only, so a pane must not reach them.
   const tableSlots = host.paneId === null ? app?.internal.savedViewSlots : undefined;
-  const slots = useMemo(() => tableSlots?.screen(JSON.stringify([menuId, host.global.scopeId])), [tableSlots, menuId, host.global.scopeId]);
+  const slots = useMemo(() => tableSlots?.screen(slotScreenKey(menuId, host.global.scopeId, tab.key)), [tableSlots, menuId, host.global.scopeId, tab.key]);
   const slotRevision = useSyncExternalStore(slots?.subscribe ?? NOOP_SUBSCRIBE, slots?.snapshot ?? ZERO_SNAPSHOT);
   const panelSlots = useMainScreenPanelSlots(host);
   const panelRevision = useSyncExternalStore(panelSlots?.subscribe ?? NOOP_SUBSCRIBE, panelSlots?.snapshot ?? ZERO_SNAPSHOT);
@@ -320,9 +327,10 @@ function useSavedViewController(
   [enabled, paneId, panelSlots, slots]);
   const saveBlocked = readSaveBlocks();
   const entryPath = screenOwned && route ? pathFor(route.menu, route.params) : null;
+  // Another live tab of the same menu is another screen: nothing started or waiting in one reaches the other (#4725).
   // The Scope's own check (validating → valid) starts a new generation on the same screen, so a started save and the values a table or panel still waits for outlive it.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the inputs are triggers only: a new object whenever any of them changes
-  const screen = useMemo(() => ({}), [store, session, revision, host.scope.scopeId, identity, enabled, support, paneId, entryPath]);
+  const screen = useMemo(() => ({}), [store, session, revision, host.scope.scopeId, identity, enabled, support, paneId, entryPath, tab.key]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the inputs are triggers only
   const gen = useMemo(() => ({}), [screen, host.scope.status]);
   // Leaving the screen drops what waits. A Scope check does not leave it, whatever it answers: the view stays open and its values wait until the table or panel is ready.
@@ -333,10 +341,10 @@ function useSavedViewController(
   }, [slots, panelSlots, screen]);
   // The entry of a screen is not a security read: a revalidation (new `gen`) keeps a selection that is still allowed, only a real arrival re-judges it against the address.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the inputs are triggers only
-  const entryGen = useMemo(() => ({}), [identity, enabled, paneId, entryPath]);
+  const entryGen = useMemo(() => ({}), [identity, enabled, paneId, entryPath, tab.key]);
 
-  const key = policy === null ? null : selectionKey(userId, menuId, paneId);
-  const readSelection = () => key === null ? null : readSelected(key, paneId, userId, menuId, host.registry);
+  const key = policy === null ? null : selectionKey(userId, menuId, paneId, tab.id);
+  const readSelection = () => key === null ? null : readSelected(key, paneId, userId, menuId, host.registry, tab.key === '');
   const [selection, setSelection] = useState(() => ({ key, id: readSelection() }));
   if (selection.key !== key) setSelection({ key, id: readSelection() });
   const selectedId = selection.key === key ? selection.id : null;

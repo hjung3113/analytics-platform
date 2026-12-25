@@ -129,6 +129,9 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
     select(viewId: string | null) { if (applied?.viewId !== viewId) applied = null; },
   };
 }
+/** Whose slots: one main screen of a menu in a Scope. `tab` is what `useTabKey` says: two live tabs of a menu are two screens (ADR-0190). */
+export const slotScreenKey = (menuId: string | undefined, scopeId: string | null | undefined, tab: string, field?: string): string =>
+  JSON.stringify([menuId, scopeId, ...(field || tab ? [field ?? null] : []), ...(tab ? [tab] : [])]);
 export function createViewSlotStore(generation?: string | object) {
   const screens = new Map<string, ViewSlots>();
   const endedEdits = new WeakSet<object>();

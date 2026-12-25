@@ -1,0 +1,174 @@
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import type { startAppHost } from '@ap/app-host';
+import { preloadWorkspaceEngines } from '@ap/components';
+import { I18nProvider, PlatformProvider } from '@ap/kernel';
+import { createFakeSavedViewStore, memoryStorage, settleQueries, testAdapter, testSavedView } from '@ap/kernel/testing';
+import { AppShell, GlobalContextBar, RouteOutlet } from '@ap/shell';
+import { createAssembly, type Assembly } from '#platform-assembly';
+import { EQUIPMENT_AXES } from '../../equipmentAxes';
+import { registry } from '../../menus';
+
+// Two tabs of HW Time and one saved view with a chart (#4725): the real menu, tab strip, view selector and save menu.
+await vi.hoisted(async () => (await import('@ap/components/testing/engines')).mockEchartsCanvas());
+// `main` registers the panels one menu lends another; the host it would start is replaced by the mount below.
+vi.mock('@ap/app-host', async original => {
+  const appHost = await original<typeof import('@ap/app-host')>();
+  return { ...appHost, startAppHost: async ({ declarations, onAssembly }: Parameters<typeof startAppHost>[0]) => {
+    onAssembly?.({ adapter: testAdapter(), topBarTools: null }, appHost.buildRegistry(declarations));
+  } };
+});
+vi.setConfig({ testTimeout: 60_000 });
+configure({ asyncUtilTimeout: 10_000 });
+
+const HW = '/mars/hw-time?view=overview&v=1&scopeId=MEM&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00&roomNames=PHOTO&moduleType=PM&drillMotion=Pump&drillModule=PM1';
+const chartView = () => testSavedView<'menu-view'>({
+  id: 'Chart', name: 'Chart', kind: 'menu-view', menuId: 'hw-time', menuSchemaVersion: 1, savedScopeId: 'MEM', chartOptions: {}, layout: null,
+  context: { from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00', roomNames: ['PHOTO'] }, page: [['moduleType', 'PM'], ['drillMotion', 'Pump'], ['drillModule', 'PM1']],
+  panels: { version: 1, instances: [{ id: 'chart-1', inputs: [], outputs: [], source: { kind: 'chart', config: { version: 1, kind: 'bar', x: { field: 'equipment', type: 'category' }, measures: [{ field: 'moduleSeconds' }] } } }] },
+});
+
+let unanswered = 0;
+const settle = async () => {
+  for (let quiet = 0; quiet < 3;) {
+    await settleQueries();
+    await act(async () => { await vi.dynamicImportSettled(); await new Promise(resolve => { setTimeout(resolve, 10); }); });
+    quiet = unanswered ? 0 : quiet + 1;
+  }
+};
+let store: ReturnType<typeof createFakeSavedViewStore>;
+/** The list of tabs lives as long as the document, one per person, so each test is another person. */
+let person = 0;
+/** The window with what it has stored: the first call opens it, a later one after `cleanup` reloads it. */
+async function draw() {
+  const { adapter: assembled } = await createAssembly({ registry }) as Assembly;
+  unanswered = 0;
+  const session = assembled.session();
+  const mine = { ...session, user: { ...session.user, id: `${session.user.id}-${person}` } };
+  const adapter = new Proxy(assembled, { get(target, key) {
+    if (key === 'session') return () => mine;
+    const port: unknown = Reflect.get(target, key);
+    if (typeof port !== 'function') return port;
+    return (...args: unknown[]) => {
+      const answer: unknown = Reflect.apply(port, target, args);
+      if (!(answer instanceof Promise)) return answer;
+      unanswered++;
+      return answer.finally(() => { unanswered--; });
+    };
+  } });
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter} equipmentAxes={EQUIPMENT_AXES} savedViews={store} mainTabs slots={{ contextBar: <GlobalContextBar /> }}>
+    <AppShell><RouteOutlet /></AppShell>
+  </PlatformProvider></I18nProvider>);
+  await settle();
+}
+
+/** Role queries over a whole screen take most of a test's time, so controls are looked up by their label. */
+const labelled = (selector: string, name: string | RegExp) => [...document.querySelectorAll<HTMLElement>(selector)].find(node => {
+  const label = node.getAttribute('aria-label') ?? node.textContent!;
+  return (typeof name === 'string' ? label === name : name.test(label)) && !node.closest('[aria-hidden="true"], [inert]');
+});
+const control = (selector: string, name: string | RegExp) => { const found = labelled(selector, name); expect(found, String(name)).toBeDefined(); return found!; };
+/** The query bar folds itself when the page is used, so its controls are opened first and used in the same step. */
+const inBar = (name: string | RegExp, use: (control: HTMLElement) => void) => waitFor(() => {
+  const folded = labelled('button', '조회 조건 펼치기');
+  if (folded) fireEvent.click(folded);
+  use(control('button', name));
+});
+const click = async (node: HTMLElement) => { fireEvent.click(node); await settle(); };
+const cards = () => within(screen.getByRole('tablist', { name: '열린 탭' })).getAllByRole('tab');
+const chartsOnScreen = () => [...document.querySelectorAll('[data-dock-panel^="saved-instance-chart-"]')].length;
+/** The view the bar names, what is on the screen, and the charts the store holds. */
+async function seen() {
+  let named = '';
+  await inBar(/^저장된 뷰: /, button => { named = button.getAttribute('aria-label')!.replace('저장된 뷰: ', ''); });
+  const view = store.rows.get('Chart')!;
+  return { open: named === 'Chart', changed: labelled('button', /^저장된 뷰: /)!.textContent!.includes('수정됨'), charts: chartsOnScreen(), stored: view.kind === 'menu-view' ? view.panels?.instances.length : null };
+}
+const OPEN = { open: true, changed: false, charts: 1, stored: 1 }, NONE = { open: false, changed: false, charts: 0, stored: 1 };
+/** Presses «현재 뷰에 저장» where the save menu offers it. */
+async function saveOver(offered: boolean) {
+  await inBar('저장', button => { fireEvent.keyDown(button, { key: 'ArrowDown' }); });
+  await waitFor(() => control('[role=menuitem]', /새 뷰로 저장/));
+  const item = labelled('[role=menuitem]', /현재 뷰에 저장/);
+  expect(item !== undefined && item.getAttribute('aria-disabled') !== 'true').toBe(offered);
+  if (offered) await click(item!); else fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+  await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull(); });
+  await settle();
+}
+const newTab = async () => {
+  const before = screen.queryByRole('tablist', { name: '열린 탭' }) ? cards().length : 1;
+  fireEvent.keyDown(control('button', 'HW Time 메뉴 동작'), { key: 'Enter' });
+  await click(await waitFor(() => control('[role=menuitem]', '새 탭으로 열기')));
+  await waitFor(() => { expect(cards()).toHaveLength(before + 1); });
+  await settle();
+};
+
+beforeAll(async () => {
+  const root = document.createElement('div');
+  root.id = 'root';
+  document.body.append(root);
+  try { await import('../../main'); } finally { root.remove(); }
+  await Promise.all(preloadWorkspaceEngines());
+}, 30_000);
+beforeEach(async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  HTMLElement.prototype.scrollIntoView ??= vi.fn();
+  HTMLElement.prototype.scrollTo ??= vi.fn() as never;
+  // Wide enough for the sidebar with its row menus.
+  vi.stubGlobal('innerWidth', 1440);
+  vi.stubGlobal('localStorage', memoryStorage());
+  vi.stubGlobal('sessionStorage', memoryStorage());
+  person += 1;
+  store = createFakeSavedViewStore([chartView()]);
+  window.history.replaceState(null, '', HW);
+  await draw();
+  await inBar(/^저장된 뷰: /, button => { fireEvent.click(button); });
+  await click(await waitFor(() => { const row = document.querySelector<HTMLElement>('[data-view-row]'); expect(row).not.toBeNull(); return row!; }));
+  expect(await seen()).toEqual(OPEN);
+});
+afterEach(() => {
+  cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/');
+});
+
+it('«새 탭으로 열기» opens HW Time without the view, and a save there or back in the first tab keeps the chart', async () => {
+  await newTab();
+  expect(await seen()).toEqual(NONE);
+  await saveOver(false);
+  expect(await seen()).toEqual(NONE);
+  await click(cards()[0]!);
+  expect(await seen()).toEqual(OPEN);
+  await saveOver(false);
+  expect(await seen()).toEqual(OPEN);
+});
+
+it('«복제» copies the address and not the view, also after a reload of each tab', async () => {
+  await newTab();
+  fireEvent.contextMenu(cards()[0]!);
+  await click(await waitFor(() => control('[role=menuitem]', '복제')));
+  await waitFor(() => { expect(cards()).toHaveLength(3); });
+  const copy = cards().findIndex(card => card.getAttribute('aria-selected') === 'true');
+  expect(await seen()).toEqual(NONE);
+  await saveOver(false);
+  cleanup();
+  await draw();
+  expect(await seen()).toEqual(NONE);
+  await click(cards()[0]!);
+  expect(await seen()).toEqual(OPEN);
+  cleanup();
+  await draw();
+  expect(await seen()).toEqual(OPEN);
+  await click(cards()[copy]!);
+  expect(await seen()).toEqual(NONE);
+});
+
+it('a closed tab that «실행 취소» brings back has its view and its chart', async () => {
+  await newTab();
+  await click(cards()[0]!);
+  fireEvent.keyDown(cards()[0]!, { key: 'Delete' });
+  await settle();
+  expect(await seen()).toEqual(NONE);
+  await click(control('button', '실행 취소'));
+  await waitFor(() => { expect(cards()).toHaveLength(2); });
+  expect(await seen()).toEqual(OPEN);
+});
