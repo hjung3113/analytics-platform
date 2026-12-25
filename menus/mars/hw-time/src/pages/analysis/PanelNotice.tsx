@@ -92,12 +92,12 @@ export function FilterNoticeScope({ filter, children }: { filter: HwTimeFilter; 
   const describe = (exclusions: Exclusions): { key: string; title: string; action: PanelAction } => {
     const plan = recoveryPlan(exclusions, filter);
     return {
-      key: JSON.stringify(plan),
+      key: plan.id,
       title: plan.all ? m('uncheckedAll') : m('uncheckedValues', { values: plan.names.join(' · ') }),
       action: { label: plan.all ? P.showAll : P.showAgain, focusFallback: true, run: plan.all ? filter.checkAll : () => filter.restoreExcluded(plan.restores) },
     };
   };
-  // One hidden panel keeps its own notice. From two on, panels with the same plan share a line; the same words for other checks do not.
+  // One hidden panel keeps its own notice. From two on, panels whose plans have the same id share a line; the same words for other checks do not.
   const lines = new Map<string, ReturnType<typeof describe> & { id: string }>();
   if (notices.size > 1) for (const [id, exclusions] of notices) {
     const notice = describe(exclusions);

@@ -85,6 +85,21 @@ it.each([
   expect(body.queryByText(/계층에서 (모두 )?체크 해제함/)).toBeNull();
 });
 
+it('shares one line between bars of one type and of every type when one Module they share brings both back', async () => {
+  // Both types are measured on Shared1 only.
+  const respond = (request: MenuQuery) => sharedModules(request.endpoint === 'hwTime.matrix' ? { ...request, params: { moduleType: 'TA' } } : request);
+  await renderOverview('&moduleType=TA&module=~none', respond, { waitForData: false });
+  const bodies = [await panel('previous'), await panel('current')];
+  const text = '계층에서 체크 해제함: Shared1';
+  for (const body of bodies) expect(await body.findByText(text)).toBeTruthy();
+  const lines = screen.getAllByRole('group', { name: '체크 해제로 가려진 결과' }).filter(node => within(node).queryByText(text));
+  expect(lines).toHaveLength(1);
+  fireEvent.click(within(lines[0]!).getByRole('button', { name: '다시 표시' }));
+  await waitFor(() => expect(barsOf(bodies[0]!.getByTestId('hw-previous'))).toEqual(['TA', 'TB']));
+  expect(barsOf(bodies[1]!.getByTestId('hw-current'))).toEqual(['Chuck']);
+  expect(screen.queryByText(text)).toBeNull();
+});
+
 it('brings a Motion back to the legend as the person left it: off, and able to be turned on', async () => {
   const onlyChuck = (request: MenuQuery) => ['Dechuck', 'Pump', 'Vent', 'Transfer'].reduce((respond, motion) => {
     if (request.endpoint !== 'hwTime.matrix') return respond;

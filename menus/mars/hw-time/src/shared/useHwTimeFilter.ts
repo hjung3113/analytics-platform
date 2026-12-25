@@ -38,10 +38,18 @@ const nothingChecked = ({ modules, motions }: CheckedAxes) => modules.length ===
 
 /** How a panel hidden by checks comes back: what its notice says and what its button turns on. */
 export type RecoveryPlan = {
+  /** Equal for plans that say the same and turn on the same checks. A Module ID is one check for every type; a Motion belongs to its type. */
+  id: string;
   /** The checkbox of every type is off: the notice names nothing and the button does what the hierarchy head does. */
   all: boolean;
   names: readonly string[];
   restores: readonly FilterExclusion[];
+};
+
+const planOf = (all: boolean, names: readonly string[], restores: readonly FilterExclusion[]): RecoveryPlan => {
+  const modules = [...new Set(restores.flatMap(restore => restore.modules))].sort();
+  const motions = restores.flatMap(({ typeId, motions }) => motions.map(motion => motionKey(typeId, motion))).sort();
+  return { id: JSON.stringify([names, modules, motions]), all, names, restores };
 };
 
 /**
@@ -51,7 +59,7 @@ export type RecoveryPlan = {
 export function recoveryPlan(exclusions: readonly FilterExclusion[], { types, selectionFor }: Pick<HwTimeFilter, 'types' | 'selectionFor'>): RecoveryPlan {
   const isOff = (type: HwTimeModuleType) => typeCheck(type, selectionFor(type.id)) === false;
   if (types.length > 0 && types.every(isOff)) {
-    return { all: true, names: [], restores: types.map(({ id, modules, motions }) => ({ typeId: id, modules, motions })) };
+    return planOf(true, [], types.map(({ id, modules, motions }) => ({ typeId: id, modules, motions })));
   }
   const names = new Set<string>();
   const restores: FilterExclusion[] = [];
@@ -64,7 +72,7 @@ export function recoveryPlan(exclusions: readonly FilterExclusion[], { types, se
     for (const name of off ? [type.id, ...modules] : [...modules, ...motions]) names.add(name);
     restores.push({ typeId: type.id, modules, motions });
   }
-  return { all: false, names: [...names], restores };
+  return planOf(false, [...names], restores);
 }
 
 export type HwTimeFilter = {
