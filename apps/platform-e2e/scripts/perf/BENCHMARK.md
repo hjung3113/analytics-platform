@@ -26,7 +26,7 @@ Owning guide: [AGENTS.md](../../AGENTS.md). Design §7. Every benchmark change m
 
 - First and repeat opens (`open.*.first`, `open.*.repeat`) run on a page Playwright does not own (`raw-page.mjs`), on mock and production builds alike, and nothing may send `Runtime.enable` to it. Playwright enables the DevTools `Runtime` domain on every page it owns, and with it V8 parses the start module a second time inside the measured window, which no user pays for. `launch.live.mjs` fails when the domain is on. Playwright still drives every other action, so in-app opens and all other actions keep that tool share.
 
-- First and repeat opens are not comparable with in-app opens, nor with a first or repeat open recorded before `raw-page.mjs` existed: those values contain the tool share. A run states its conditions (`conditions` in `results.json`, the header of `results.md`); compare two results only when both state the same ones.
+- First and repeat opens are not comparable with in-app opens, nor with a first or repeat open recorded before `raw-page.mjs` existed: those values contain the tool share. A run states its conditions (`conditions` in `results.json`, the header of `results.md`); compare two results only when both state the same ones. The Chromium version is one of them, because a browser update changes timings without any change in the app.
 
 - A first visit runs on the `--net` line: `10mbit` (default), `lan` or `none`, defined once in `conditions.mjs` with the viewport and the locale. A repeat open has no limit: its hashed files come from the cache, but the HTML revalidates and a production build's session request is not cached, so those two run without the line's delay.
 
