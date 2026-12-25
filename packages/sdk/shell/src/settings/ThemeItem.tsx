@@ -26,6 +26,9 @@ function accentInUse(): string {
   return `#${channels.map(channel => Number(channel).toString(16).padStart(2, '0')).join('')}`;
 }
 
+/** The name on the card, but an own colour goes by its own name when it has one. */
+const nameOf = (theme: ThemePreference) => ownOf(theme)?.name ?? T[selectedThemeCard(theme)];
+
 /** Every value written here keeps the chart colours that are stored (#4639). */
 export function ThemeItem({ escapeFirst }: { escapeFirst: EscapeFirst }) {
   const { tx } = useI18n();
@@ -40,7 +43,7 @@ export function ThemeItem({ escapeFirst }: { escapeFirst: EscapeFirst }) {
   const theme = themeShown(answer, status, userId) ?? DEFAULT_THEME;
   // Until the account has answered nobody knows its chart colours, and a choice would write over them.
   const unread = account !== null && answer === undefined && (status === 'loading' ? 'themeLoading' : failure === 'read' ? 'themeUnread' : null);
-  const saving = useSaving<ThemePreference>('theme', theme, { reverts: true });
+  const saving = useSaving<ThemePreference>('theme', theme, tx(T.theme), { reverts: true });
   const [lastOwn, setLastOwn] = useState<Own | null>(null);
   const own = ownOf(theme) ?? lastOwn;
 
@@ -62,8 +65,12 @@ export function ThemeItem({ escapeFirst }: { escapeFirst: EscapeFirst }) {
     else { draft.drop(); writeOwn(lastOwn ?? { from: builtInOf(theme), accent: deriveAccent(accentInUse()) }); }
   };
   const card = selectedThemeCard(theme);
+  const { problem, failed } = saving;
+  const lostName = failed && nameOf(failed);
+  // A function as the replacement: a name can hold «$&».
+  const told = problem && lostName ? tx(problem === 'lost' ? T.themeLost : T.themeWaiting).replace('{theme}', () => typeof lostName === 'string' ? lostName : tx(lostName)) : null;
   return <Setting item="theme" name={tx(T.theme)} hint={tx(T.themeHint)} changed={!unread && card !== DEFAULT_THEME} onReset={() => choose(chooseBuiltInTheme(stored, DEFAULT_THEME))}
-    problem={saving.problem} onAgain={() => saving.again(choose)}>
+    problem={told} onAgain={() => saving.again(choose)}>
     <div className="grid gap-3">
       {unread && <p role="status" className="flex flex-wrap items-center gap-2 text-xs text-text-secondary break-keep">{tx(T[unread])}
         {unread === 'themeUnread' && <Button type="button" variant="secondary" size="sm" onClick={() => account?.retry()}>{tx(T.readAgain)}</Button>}</p>}

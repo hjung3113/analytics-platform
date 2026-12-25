@@ -3,8 +3,8 @@ import { sameItems } from '../stable';
 import type { JsonValue } from '@ap/contracts';
 import type { PreferenceController, PreferenceState, UpdatingPreferenceController } from './preferenceController';
 
-/** With the host-only `confirmed` (`useConfirmedPreference`); menus get the public part. */
-type HostPreferenceController = PreferenceController & Pick<UpdatingPreferenceController, 'confirmed'>;
+/** With the host-only parts (`useConfirmedPreference`, `useToldPreferenceFailures`); menus get the public part. A read-only preview has no failures to tell. */
+type HostPreferenceController = PreferenceController & Pick<UpdatingPreferenceController, 'confirmed'> & Partial<Pick<UpdatingPreferenceController, 'told'>>;
 /** The Kernel-owned server preference seam; null when the assembly did not opt in (browser storage stays in charge). */
 export const PreferenceContext = createContext<HostPreferenceController | null>(null);
 
@@ -19,6 +19,8 @@ export function useConfirmedPreference(key: string): JsonValue | undefined {
   const controller = useContext(PreferenceContext);
   return useSyncExternalStore(controller?.subscribe ?? noop, () => controller?.confirmed(key));
 }
+/** Where an item notes a failed value it tells itself, so that no toast says it too (#4783). Undefined without an account. */
+export const useToldPreferenceFailures = (): Map<string, JsonValue> | undefined => useContext(PreferenceContext)?.told;
 /** Read controller health and the watched preference keys. Omit keys to follow every change. */
 export function usePreferenceState(controller: PreferenceController | null, keys?: readonly string[]): PreferenceState {
   const signature = keys === undefined ? null : JSON.stringify(keys);

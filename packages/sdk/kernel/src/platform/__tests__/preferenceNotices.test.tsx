@@ -1,0 +1,137 @@
+import { useEffect } from 'react';
+import { act, cleanup, render } from '@testing-library/react';
+import { House } from 'lucide-react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { groupId, spaceId, type JsonValue } from '@ap/contracts';
+import { I18nProvider, PlatformProvider, createRegistry } from '../../index';
+import { useToastList, useToldPreferenceFailures } from '../../host';
+import { textFor, useI18n } from '../../i18n';
+import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '../../testing';
+import { usePreferenceController, usePreferenceState } from '../preferenceContext';
+
+const registry = createRegistry({ spaces: [testSpace()], groups: [{ id: groupId('g'), label: { ko: '그룹', en: 'Group' }, icon: House, space: spaceId('mars') }], menus: [{ id: 'home', primary: true, group: groupId('g'), path: '/', label: { ko: '홈', en: 'Home' }, description: { ko: '', en: '' }, icon: House, permission: 'platform:view', requiresScope: false, context: noContext, pageType: 'overview', features: { export: false, savedView: false, annotate: false, compare: false }, pageKeys: [] }] });
+const settle = (act_: () => void = () => {}) => act(async () => { act_(); for (let i = 0; i < 8; i++) await new Promise(done => setTimeout(done, 0)); });
+const REVERT = { revertOnFailure: true } as const;
+
+let raised: string[], ids: Set<number>, shown: string[], preferences: NonNullable<ReturnType<typeof usePreferenceController>>, told: Map<string, JsonValue>;
+function Probe() {
+  const toasts = useToastList();
+  shown = toasts.map(toast => toast.text);
+  for (const toast of toasts) if (!ids.has(toast.id)) { ids.add(toast.id); raised.push(toast.text); }
+  preferences = usePreferenceController()!;
+  told = useToldPreferenceFailures()!;
+  return <p data-testid="lang">{useI18n().lang}</p>;
+}
+/** An item that tells the failure of `value` as long as the value is not the saved one. */
+function Teller({ name, value }: { name: string; value: JsonValue }) {
+  const { failure, reverted = 0 } = usePreferenceState(usePreferenceController());
+  const notes = useToldPreferenceFailures(), failed = failure !== null || reverted > 0;
+  useEffect(() => {
+    if (!failed) return undefined;
+    notes!.set(name, value);
+    return () => { notes!.delete(name); };
+  }, [notes, name, value, failed]);
+  return null;
+}
+async function open(values: Record<string, JsonValue> = {}) {
+  const control = { values, refuse: false };
+  const session = testSession(['platform:view']);
+  const answer = (ok: boolean) => ({ outcome: ok ? 'ok' as const : 'error' as const, data: ok ? { values: { ...control.values }, importedAt: '2026-11-01T00:00:00Z' } : null, assessments: [], trust: null, correlationId: 'c' });
+  const adapter = testAdapter({
+    session: () => session,
+    readPreferences: async () => answer(true),
+    patchPreferences: async ({ set }) => { if (control.refuse) return answer(false); control.values = { ...control.values, ...set }; return answer(true); },
+  });
+  const ui = (tellers: Record<string, JsonValue>) => <I18nProvider><PlatformProvider registry={registry} adapter={adapter} serverPreferences>
+    <Probe />{Object.entries(tellers).map(([name, value]) => <Teller key={name} name={name} value={value} />)}
+  </PlatformProvider></I18nProvider>;
+  const view = render(ui({}));
+  await settle();
+  control.refuse = true;
+  return { control, tell: (tellers: Record<string, JsonValue>) => settle(() => { view.rerender(ui(tellers)); }) };
+}
+const [UNSAVED, REVERTED] = [textFor('preferencesUnsaved', 'ko'), textFor('preferenceReverted', 'ko')];
+
+beforeEach(() => { raised = []; ids = new Set(); vi.stubGlobal('localStorage', memoryStorage()); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+describe('the language of the toasts (#4783)', () => {
+  it('is the one on the screen when the account has none and the browser has English', async () => {
+    localStorage.setItem('platform:lang', 'en');
+    await open();
+    await settle(() => { preferences.set('theme', 'violet', REVERT); preferences.set('motion', 'on'); });
+    await settle();
+    expect(new Set(shown)).toEqual(new Set([textFor('preferenceReverted', 'en'), textFor('preferencesUnsaved', 'en')]));
+  });
+
+  it('follows a change of the language while the toast is still there', async () => {
+    await open();
+    await settle(() => { preferences.set('motion', 'on'); });
+    expect(shown).toEqual([UNSAVED]);
+    await settle(() => { preferences.set('lang', 'en'); });
+    expect(shown).toEqual([textFor('preferencesUnsaved', 'en')]);
+  });
+});
+
+describe('a failure told beside its setting (#4783)', () => {
+  it.each<[string, string, JsonValue, object | undefined]>([['waits', 'lang', 'ko', undefined], ['was given up', 'theme', 'violet', REVERT]])('raises no toast for a value that %s', async (_, key, value, options) => {
+    const f = await open({ theme: 'blue' });
+    await f.tell({ [key]: value });
+    await settle(() => { preferences.set(key, value, options); });
+    expect(raised).toEqual([]);
+  });
+
+  it.each<[string, string, JsonValue, object | undefined, string]>([['waits', 'lang', 'ko', undefined, UNSAVED], ['was given up', 'theme', 'violet', REVERT, REVERTED]])('raises the toast when nobody tells the value that %s, or an item tells another value', async (_, key, value, options, text) => {
+    const f = await open({ theme: 'blue' });
+    await settle(() => { preferences.set(key, value, options); });
+    expect(raised).toEqual([text]);
+    f.control.refuse = false;
+    await settle(() => { preferences.set('lang', 'ko'); });
+    f.control.refuse = true;
+    await f.tell({ [key]: 'another' });
+    raised = [];
+    await settle(() => { preferences.set(key, value, options); });
+    expect(raised).toEqual([text]);
+  });
+
+  it('raises the toast for another key, in the same batch or later', async () => {
+    const f = await open();
+    await f.tell({ lang: 'ko' });
+    await settle(() => { preferences.set('lang', 'ko'); });
+    expect(raised).toEqual([]);
+    await settle(() => { preferences.set('lastScope', 's1'); });
+    expect(raised).toEqual([UNSAVED]);
+  });
+
+  it('raises the toast for a value that fails again after its item went away', async () => {
+    const f = await open();
+    await f.tell({ lang: 'ko' });
+    await settle(() => { preferences.set('lang', 'ko'); });
+    await f.tell({});
+    expect(raised).toEqual([]);
+    await settle(() => { preferences.retry(); });
+    expect(raised).toEqual([UNSAVED]);
+  });
+
+  it('raises the toast when the same value fails again after everything was saved', async () => {
+    const f = await open();
+    told.set('lang', 'ko');
+    await settle(() => { preferences.set('lang', 'ko'); });
+    expect(raised).toEqual([]);
+    f.control.refuse = false;
+    await settle(() => { preferences.set('lang', 'en'); });
+    f.control.refuse = true;
+    await settle(() => { preferences.set('lang', 'ko'); });
+    expect(raised).toEqual([UNSAVED]);
+  });
+
+  it('raises nothing when the item goes away after the value was saved', async () => {
+    const f = await open();
+    await f.tell({ lang: 'ko' });
+    await settle(() => { preferences.set('lang', 'ko'); });
+    f.control.refuse = false;
+    await settle(() => { preferences.retry(); });
+    await f.tell({});
+    expect(raised).toEqual([]);
+  });
+});

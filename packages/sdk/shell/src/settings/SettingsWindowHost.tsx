@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, ServerCrash } from 'lucide-react';
+import { StateMessage } from '@ap/components';
 import { useI18n } from '@ap/kernel';
 import { createScreenModule, useHostPlatformSelector, useOverlayState } from '@ap/kernel/host';
 import { Button, Dialog, DialogContentBare, DialogTitle, TransientOverlayScope } from '@ap/ui';
@@ -7,7 +8,7 @@ import { ScreenLoading } from '../frame/ScreenLoading';
 import { ScreenPartBody } from '../frame/screenPart';
 import { useSessionKey } from '../frame/sessionKey';
 import { RegionRetry, ShellBoundary } from '../frame/ShellBoundary';
-import { WINDOW_BACK, WINDOW_FAILED, WINDOW_RELOAD, WINDOW_TITLE } from './windowText';
+import { WINDOW_BACK, WINDOW_FAILED, WINDOW_FAILED_BODY, WINDOW_RELOAD, WINDOW_TITLE } from './windowText';
 
 /** What Escape does before it closes the window; returns whether it did something. The import preview sets it while it is open. */
 export type EscapeFirst = RefObject<(() => boolean) | null>;
@@ -18,10 +19,8 @@ const settingsWindow = createScreenModule(() => import('./SettingsWindow'));
 function SettingsWindow({ escapeFirst }: { escapeFirst: EscapeFirst }) {
   const { tx } = useI18n();
   return <ShellBoundary fallback={({ retry, reloadRequired }) => reloadRequired
-    ? <div role="alert" data-shell-boundary className="grid max-w-prose justify-items-start gap-3 p-6 text-sm break-keep">
-      <p>{tx(WINDOW_FAILED)}</p>
-      <Button type="button" variant="secondary" size="sm" onClick={retry}>{tx(WINDOW_RELOAD)}</Button>
-    </div>
+    ? <div data-shell-boundary className="p-6"><StateMessage compact tone="danger" icon={<ServerCrash className="size-4" aria-hidden />} title={tx(WINDOW_FAILED)} body={tx(WINDOW_FAILED_BODY)}
+      action={<Button type="button" variant="secondary" size="sm" onClick={retry}>{tx(WINDOW_RELOAD)}</Button>} /></div>
     : <RegionRetry onRetry={retry} />}>
     <ScreenPartBody module={settingsWindow} pending={<ScreenLoading />}>{({ default: Body }) => <Body escapeFirst={escapeFirst} />}</ScreenPartBody>
   </ShellBoundary>;

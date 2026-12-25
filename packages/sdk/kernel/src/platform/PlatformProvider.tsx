@@ -20,7 +20,8 @@ import type { PlatformSlots, Recent, Toast, ToastOptions } from './types';
 import { PreferenceContext, usePreferenceState } from './preferenceContext';
 import { createPreferenceController, type PreferenceController } from './preferenceController';
 import { sameItems, useStable } from '../stable';
-import { ServerLanguage, textFor } from '../i18n';
+import { ServerLanguage } from '../i18n';
+import { PreferenceNotices } from './PreferenceNotices';
 import { decodeFavorites, decodeRecent, decodeScopeId, readPreference, readStoredPreference, writePreference } from './preferences';
 import { favoritesWithSuccessors, recentWithSuccessors } from './retiredMenus';
 import { AppContext, OverlayContext, RecentContext, ToastsContext, type AppValue, type OverlayState, type UsageNavTrail } from './contexts';
@@ -423,6 +424,9 @@ export function PlatformProvider({ adapter, registry, location: firstLocation = 
   const dismissToast = useCallback((id: number) => {
     setToastState(state => removeToast(state, id));
   }, []);
+  const rewordToast = useCallback((id: number, text: string) => {
+    setToastState(state => ({ ...state, entries: state.entries.map(entry => entry.toast.id === id ? { ...entry, toast: { ...entry.toast, text } } : entry) }));
+  }, []);
   const holdToast = useCallback((id: number, held: boolean) => {
     const now = performance.now();
     const active = toastDeadlines.current.get(id);
@@ -436,23 +440,7 @@ export function PlatformProvider({ adapter, registry, location: firstLocation = 
     });
   }, []);
 
-  // A failed read / import / write keeps the local data and the pending intent; the person is told once per failure.
   const failure = preferenceState.failure;
-  useEffect(() => {
-    if (failure !== null && preferences) toast(textFor('preferencesUnsaved', preferences.get('lang') === 'en' ? 'en' : 'ko'), { tone: 'warning' });
-  }, [failure, preferences, toast]);
-  const partialImport = preferenceState.partialImport;
-  useEffect(() => {
-    if (partialImport && preferences) toast(textFor('preferencesPartialImport', preferences.get('lang') === 'en' ? 'en' : 'ko'), { tone: 'warning' });
-  }, [partialImport, preferences, toast]);
-  // Each value given up is told, a second one too: the choice the person made is no longer on the screen.
-  const reverted = preferenceState.reverted ?? 0;
-  const toldReverted = useRef({ preferences, count: reverted });
-  useEffect(() => {
-    const told = toldReverted.current;
-    toldReverted.current = { preferences, count: reverted };
-    if (preferences && reverted > (told.preferences === preferences ? told.count : 0)) toast(textFor('preferenceReverted', preferences.get('lang') === 'en' ? 'en' : 'ko'), { tone: 'warning' });
-  }, [reverted, preferences, toast]);
   // A bounded recovery trigger: the browser coming back online retries the failed step once per event (no timer, no loop). A permanent too-large import is not retried.
   useEffect(() => {
     if (failure === null || failure === 'import_too_large' || !preferences) return;
@@ -567,7 +555,7 @@ export function PlatformProvider({ adapter, registry, location: firstLocation = 
         <OverlayContext.Provider value={overlay}>
           <RecentVisits local={localRecent} preferences={preferences} registry={registry} recentRef={recentRef}>
             <PreferenceContext.Provider value={preferences}>
-              {preferences ? <ServerLanguage><MainScreenProvider app={value}>{children}</MainScreenProvider></ServerLanguage> : <MainScreenProvider app={value}>{children}</MainScreenProvider>}
+              {preferences ? <ServerLanguage><MainScreenProvider app={value}>{children}</MainScreenProvider><PreferenceNotices preferences={preferences} toast={toast} reword={rewordToast} /></ServerLanguage> : <MainScreenProvider app={value}>{children}</MainScreenProvider>}
             </PreferenceContext.Provider>
           </RecentVisits>
         </OverlayContext.Provider>

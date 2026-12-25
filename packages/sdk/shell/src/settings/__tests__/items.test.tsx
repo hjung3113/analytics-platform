@@ -3,9 +3,10 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PREFERENCE_VALUE_MAX_BYTES, THEME_CHART_MAX_BYTES, type JsonValue } from '@ap/contracts';
 import { usePreferenceController } from '@ap/kernel';
-import { useHostPlatform } from '@ap/kernel/host';
+import { useHostPlatform, useToastList } from '@ap/kernel/host';
 import { memoryStorage } from '@ap/kernel/testing';
-import { deriveAccent } from '@ap/ui/theme';
+import { checkTheme, deriveAccent, type ThemeProblem } from '@ap/ui/theme';
+import { PROBLEMS } from '../text';
 import { app, changeElsewhere, checked, choose, item, loaded, OPEN, page, press, server, settle } from './test-support';
 
 const { saved } = vi.hoisted(() => ({ saved: [] as { blob: Blob; name: string }[] }));
@@ -54,9 +55,9 @@ afterEach(() => { cleanup(); clean(); vi.useRealTimers(); vi.restoreAllMocks(); 
 
 describe('language and motion', () => {
   it.each([
-    ['언어', '언어', 'English', 'lang', 'en', 'ko', '한국어', 'Language', 'Reset Language'],
-    ['움직임', '움직임', '움직임 줄이기', 'motion', 'reduce', 'follow', '컴퓨터 설정 따르기', '움직임', '움직임 처음 값으로'],
-  ])('saves the choice of %s at once, marks it, and goes back to the first value', async (name, group, option, key, value, first, firstLabel, after, reset) => {
+    ['언어', '언어', 'English', 'lang', 'en', 'ko', '한국어', 'Language', 'Reset Language to default'],
+    ['움직임', '움직임', '움직임 줄이기', 'motion', 'reduce', 'follow', '컴퓨터 설정 따르기', '움직임', '움직임 기본값으로'],
+  ])('saves the choice of %s at once, marks it, and goes back to the default', async (name, group, option, key, value, first, firstLabel, after, reset) => {
     const f = await open();
     expect(checked(group)).toBe(firstLabel);
     expect(within(item(name)).queryByText('바꿈')).toBeNull();
@@ -94,7 +95,7 @@ describe('theme', () => {
     const f = await open();
     await choose('퍼플');
     expect([root.dataset.theme, f.control.values.theme, checked('화면 테마')]).toEqual(['violet', 'violet', '퍼플']);
-    await press('화면 테마 처음 값으로');
+    await press('화면 테마 기본값으로');
     expect([root.dataset.theme, f.control.values.theme, checked('화면 테마')]).toEqual([undefined, 'blue', '블루']);
     expect(within(item('화면 테마')).queryByText('바꿈')).toBeNull();
     expect(within(item('화면 테마')).getByRole('radio', { name: '블루' })).toHaveFocus();
@@ -109,7 +110,7 @@ describe('theme', () => {
     await choose('직접 고르기');
     await type('#8e2f8a');
     expect(root.style.getPropertyValue('--color-neon-lime')).toBe('142 47 138');
-    await press('화면 테마 처음 값으로');
+    await press('화면 테마 기본값으로');
     expect([root.dataset.theme, checked('화면 테마')]).toEqual([undefined, '블루']);
     expect(f.control.patches).toEqual([]);
   });
@@ -122,7 +123,7 @@ describe('theme', () => {
     expect(f.control.values.theme).toEqual(own); // the own colour used before comes back with its name
     await type('#8e2f8a');
     expect(f.control.values.theme).toEqual({ version: 1, from: 'green', accent: deriveAccent('#8e2f8a'), chart });
-    await press('화면 테마 처음 값으로');
+    await press('화면 테마 기본값으로');
     expect(f.control.values.theme).toEqual({ version: 1, from: 'blue', chart });
   });
 
@@ -538,6 +539,101 @@ describe('a failed save', () => {
     await choose('Turn on motion');
     expect(within(item('Motion')).getByRole('alert')).toBeInTheDocument();
     expect(within(item('Language')).queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('who tells a failed save (#4783)', () => {
+  let toasts: string[] = [];
+  let account: NonNullable<ReturnType<typeof usePreferenceController>>;
+  function Covered() { toasts = useToastList().map(toast => toast.text); account = usePreferenceController()!; return null; }
+  async function openOver(values: Record<string, JsonValue> = {}) {
+    const f = server(values);
+    render(app(f.adapter, { children: <Covered /> }));
+    await loaded();
+    await settle();
+    f.control.refuse = true;
+    return f;
+  }
+  const UNSAVED = /저장하거나 불러오지 못했습니다|could not be saved or loaded/, REVERTED = /이전 값으로 되돌렸습니다/;
+
+  it.each([['English', 'Language', UNSAVED], ['움직임 줄이기', '움직임', UNSAVED], ['퍼플', '화면 테마', REVERTED]])('tells «%s» beside the item alone, and in one toast once the window closes with it', async (choice, name, text) => {
+    await openOver({ theme: 'green' });
+    await choose(choice);
+    expect(within(item(name)).getByRole('alert')).toBeInTheDocument();
+    expect(toasts).toEqual([]);
+    await press(name === 'Language' ? 'Back' : '돌아가기');
+    expect(toasts).toEqual([expect.stringMatching(text)]);
+  });
+
+  it('raises no toast when the window closes after «다시 저장» worked', async () => {
+    const f = await openOver();
+    await choose('English');
+    f.control.refuse = false;
+    await press('Save again');
+    await press('Back');
+    expect(toasts).toEqual([]);
+  });
+
+  it('raises the toast when the value was not chosen in the window, or another key failed with it', async () => {
+    await openOver({ theme: 'green' });
+    await settle(() => { account.set('theme', 'violet', { revertOnFailure: true }); });
+    expect(toasts).toEqual([expect.stringMatching(REVERTED)]);
+    await choose('움직임 줄이기');
+    expect(toasts).toHaveLength(1);
+    await settle(() => { account.set('lastScope', 's1'); });
+    expect(toasts).toEqual([expect.stringMatching(REVERTED), expect.stringMatching(UNSAVED)]);
+  });
+
+  it('says of a language that is not saved what a reload brings, in the language on the screen', async () => {
+    await openOver();
+    await choose('English');
+    expect(within(item('Language')).getByRole('alert')).toHaveTextContent('Could not save. Reloading before it is saved brings back the last saved value.');
+    expect(within(item('Language')).getByRole('button', { name: 'Reset Language to default' })).toHaveTextContent(/^Reset$/);
+  });
+
+  const long = 'W'.repeat(40);
+  it.each<[string, () => Promise<void>, string]>([
+    ['a card', () => choose('퍼플'), '«퍼플» 테마'],
+    ['an own colour without a name', () => choose('직접 고르기'), '«직접 고르기» 테마'],
+    ['an own colour with a name of 40 characters', async () => { await give(JSON.stringify({ ...own, name: long })); await press('적용', preview()); }, `«${long}» 테마`],
+    ['a name with a replacement pattern', async () => { await give(JSON.stringify({ ...own, name: '$& $1' })); await press('적용', preview()); }, '«$& $1» 테마'],
+  ])('names the theme that was not saved, also for «다시 저장»: %s', async (_, act_, named) => {
+    await openOver({ theme: 'green' });
+    await act_();
+    const again = within(item('화면 테마')).getByRole('button', { name: '다시 저장' });
+    expect(again).toHaveAccessibleDescription(expect.stringContaining(named));
+    const text = within(item('화면 테마')).getByText(new RegExp(`^${named.replace(/[$.*+?^{}()|[\]\\]/g, '\\$&')}`));
+    expect(text).toHaveTextContent('되돌렸습니다');
+    // A long name without a space breaks inside the row.
+    expect(text).toHaveClass('min-w-0', 'break-words');
+    // The icon stays beside the text: only «다시 저장» can go to the next line.
+    const group = text.parentElement!;
+    expect(group.querySelector('svg')).not.toBeNull();
+    expect(group).toHaveClass('flex', 'min-w-0');
+    expect(group).not.toHaveClass('flex-wrap');
+    expect(group).not.toContainElement(again);
+  });
+});
+
+describe('what a refused colour asks for helps (#4783)', () => {
+  const problemsOf = (accent: object) => { const check = checkTheme({ version: 1, from: 'blue', accent }); return check.ok ? [] : check.problems; };
+  it.each<[ThemeProblem, string, string]>([['text_on_hover', '#00dc00', '#006400'], ['base_on_soft', '#5a737d', '#1f3a44'], ['base_on_row', '#50737d', '#1f3a44']])('%s: a darker colour', (code, light, dark) => {
+    expect(problemsOf(deriveAccent(light))).toContain(code);
+    expect(problemsOf(deriveAccent(dark))).not.toContain(code);
+    expect([PROBLEMS[code].ko, PROBLEMS[code].en]).toEqual([expect.stringContaining('더 진한 색을 골라 주세요'), expect.stringContaining('Pick a darker')]);
+  });
+  // The picker derives light backgrounds, so only a file has these two.
+  it.each<[ThemeProblem, object, object]>([['text_on_row', { row: '#8a8a8a' }, { row: '#dcebf1' }], ['label_unreadable', { row: '#303030' }, { row: '#dcebf1' }]])('%s: a lighter background in the file', (code, dark, light) => {
+    expect(problemsOf({ ...own.accent, ...dark })).toContain(code);
+    expect(problemsOf({ ...own.accent, ...light })).not.toContain(code);
+    expect([PROBLEMS[code].ko, PROBLEMS[code].en]).toEqual([expect.stringContaining('더 밝게'), expect.stringContaining('lighter')]);
+  });
+
+  it('tells which characters a colour value takes', async () => {
+    await open({ theme: own });
+    await type('#12');
+    await settle(() => { fireEvent.blur(field()); });
+    expect(within(item('화면 테마')).getByRole('alert')).toHaveTextContent('# 뒤에 0~9와 a~f로 여섯 자리를 적어 주세요. 예: #635bce');
   });
 });
 

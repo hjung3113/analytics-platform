@@ -295,7 +295,7 @@ const dict = {
   scopeChangedSiteKept: { ko: ' 이번 변경에 함께 준 값은 유지했습니다.', en: ' Values passed in this change were kept.' },
   preferencesPartialImport: { ko: '일부 설정은 옮기지 못했습니다. 원본은 이 브라우저에 남아 있습니다.', en: 'Some settings could not be migrated. The originals remain in this browser.' },
   preferenceReverted: { ko: '설정을 저장하지 못해 이전 값으로 되돌렸습니다.', en: 'Your change could not be saved, so the previous setting is back.' },
-  preferencesUnsaved: { ko: '설정을 서버에 저장하지 못했습니다. 이 브라우저에는 남아 있으며 다시 시도합니다.', en: 'Your settings could not be saved to the server. They stay in this browser and will be retried.' },
+  preferencesUnsaved: { ko: '설정을 저장하거나 불러오지 못했습니다. 다시 연결되거나 설정을 또 바꾸면 다시 시도합니다. 그 전에 새로고침하면 저장하지 않은 변경은 사라집니다.', en: 'Settings could not be saved or loaded. Reconnecting or changing a setting tries again. Reloading before that loses unsaved changes.' },
 } satisfies Record<string, Text>;
 
 export type Key = keyof typeof dict;

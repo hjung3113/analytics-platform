@@ -29,6 +29,10 @@ it.each([
   render(app(server({ lang }).adapter));
   const reload = await within(await screen.findByRole('dialog')).findByRole('button', { name: button });
   expect(page().querySelector('[data-shell-boundary]')).toHaveTextContent(consequence);
+  // One box with its title, announced once.
+  expect(within(page()).getAllByRole('alert')).toHaveLength(1);
+  expect(within(page()).getByRole('alert')).toHaveClass('bg-accent-danger-soft');
+  expect(within(page()).getByRole('alert')).toContainElement(reload);
   expect(reloadApp).not.toHaveBeenCalled();
   await press(button);
   expect(reloadApp).toHaveBeenCalledTimes(1);
