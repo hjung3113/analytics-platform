@@ -106,7 +106,7 @@ it.each(['regular', 'compact'] as const)('bounds the %s shared-axis empty notice
   const notice = within(button).getByText('결과 없음');
 
   expect(notice).toHaveClass('max-w-1/2', 'shrink-0', 'truncate');
-  expect(within(button).getByText(label)).toHaveClass('min-w-0', 'truncate');
+  expect(within(button).getByText(label).parentElement).toHaveClass('min-w-0', 'max-w-full');
   expect(button).toHaveAccessibleName(label);
   expect(button).toHaveAccessibleDescription('결과 없음');
 });

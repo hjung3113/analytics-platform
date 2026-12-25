@@ -4,6 +4,7 @@ import { I18nProvider, PlatformProvider } from '@ap/kernel';
 import { testAdapter, testSession, useToastsForTest } from '@ap/kernel/testing';
 import { AnalysisChart } from '../AnalysisChart';
 import { AnalysisChartFrame } from '../AnalysisChartFrame';
+import { setChartTextMeasurer } from '../chartTextMeasure';
 import { LaneTimeline } from '../LaneTimeline';
 import type { EChartProps } from '../EChart';
 import { exportRegistry } from './test-support';
@@ -37,7 +38,7 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); plotted = 0; });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); setChartTextMeasurer(undefined); plotted = 0; });
 
 describe.each(Object.keys(components) as (keyof typeof components)[])('%s image copy button (#1657)', name => {
   it.each([
@@ -114,6 +115,23 @@ it('LaneTimeline copy composes the axis, data and overlay canvases into one PNG,
   const axis = data.closest('[data-lane-scroll]')!.previousElementSibling as HTMLCanvasElement;
   fireEvent.click(openExport().getByRole('button', { name: '이미지 복사' }));
   await waitFor(() => expect(drawn).toEqual([axis, data, overlay]));
+});
+
+it('LaneTimeline copy writes the names on screen once each, not the whole name and the short one', async () => {
+  const written: unknown[][] = [];
+  setChartTextMeasurer(text => [...text].length * 10);
+  const context = new Proxy({} as Record<string, unknown>, { get: (_, key) => key === 'fillText' ? (...call: unknown[]) => written.push(call) : key === 'measureText' ? () => ({ width: 10 }) : () => undefined });
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as never);
+  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(cb => cb(new Blob(['x'], { type: 'image/png' })));
+  const saved = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  URL.createObjectURL = () => 'blob:x'; URL.revokeObjectURL = () => {};
+  Object.defineProperty(window, 'isSecureContext', { configurable: true, value: false });
+  const names = ['Line robot 1', 'Line robot 2', 'Washer'];
+  mount(<LaneTimeline lanes={names.map(label => ({ id: label, label, segments: [{ id: label, start: 0, end: 10 }] }))} ariaLabel="Timeline" imageCopy />, true);
+  fireEvent.click(openExport().getByRole('button', { name: '이미지 복사' }));
+  await waitFor(() => expect(saved).toHaveBeenCalled());
+  // 8px in, without the maximum width that would squeeze the letters.
+  expect(written.filter(([, x]) => x === 8)).toEqual(['Line…ot 1', 'Line…ot 2', 'Washer'].map(name => [name, 8, expect.any(Number)]));
 });
 
 describe('LaneTimeline image actions without a PlatformProvider (#1953 A)', () => {
