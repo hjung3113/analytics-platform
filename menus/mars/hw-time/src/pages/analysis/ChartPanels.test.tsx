@@ -274,7 +274,7 @@ it('refuses a generated chart past the saved panel limit', async () => {
 
 it.each([
   ['before the Module step', step3, 'Module 단계에서 그릴 수 있습니다.'],
-  ['when the Motion checks leave out part of the Module', [...step4, ['motion', 'PM/Chuck']] as [string, string][], 'Dechuck · Pump · Transfer · Vent이 표시 조건에서 빠져 있음'],
+  ['when the Motion checks leave out part of the Module', [...step4, ['motion', 'PM/Chuck']] as [string, string][], '계층에서 체크 해제함: Dechuck · Pump · Vent · Transfer'],
 ])('explains a chart it cannot query %s', async (_name, page, reason) => {
   await mount([bar('chart-1', 'moduleSeconds')], { page });
   const body = within(document.querySelector<HTMLElement>('[data-dock-panel="saved-instance-chart-1"]')!);
@@ -318,10 +318,10 @@ it.each([['bar', bar], ['line', line]] as const)('recovers the filtered Motion f
     page: [...step4, ['motion', 'PM/Chuck']], realWorkspace: false,
   });
   const body = within(screen.getByRole('region', { name: /panel .*chart-1/ }));
-  expect(body.getByText('Pump이 표시 조건에서 빠져 있음')).toBeTruthy();
+  expect(body.getByText('계층에서 체크 해제함: Pump')).toBeTruthy();
   expect(requests.some(request => request.endpoint === 'hwTime.equipmentDays')).toBe(false);
-  const band = within(screen.getByRole('group', { name: '필터로 가려진 결과' }));
-  expect(band.getByText('Pump이 표시 조건에서 빠져 있음')).toBeTruthy();
-  fireEvent.click(band.getByRole('button', { name: '필터에서 다시 표시' }));
+  const band = within(screen.getByRole('group', { name: '체크 해제로 가려진 결과' }));
+  expect(band.getByText('계층에서 체크 해제함: Pump')).toBeTruthy();
+  fireEvent.click(band.getByRole('button', { name: '다시 표시' }));
   expect(await drawn(() => body.getByTestId(madeOf('chart-1')))).toBeTruthy();
 });

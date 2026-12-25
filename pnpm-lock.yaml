@@ -2558,6 +2558,9 @@ importers:
       '@tailwindcss/node':
         specifier: 4.3.5
         version: 4.3.5
+      '@tailwindcss/oxide':
+        specifier: 4.3.5
+        version: 4.3.5
       '@testing-library/dom':
         specifier: ^10.4.2
         version: 10.4.2

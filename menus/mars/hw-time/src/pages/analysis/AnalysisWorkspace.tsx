@@ -4,7 +4,7 @@ import { EQUIPMENT_SELECTION_DIMENSION, isAnswered, PANEL_INSTANCE_INPUTS_MAX, P
 import { ANALYSIS_SELECTION_MAX_VALUES, analysisSelectionParam, holdsSelection, AnalysisSelectionInstances, formatText, parseAnalysisSelection, useAnalysisSelectionInputs, useDrill, useAnalysisSelectionOutput, useAnalysisSelectionReader, useI18n, useMenuQuery, useMessages, usePageParam, usePlatformSelector, useQueryContext, useSavedViewOpened, useSideBySide, type DrillNavigationOptions, type DrillTrailStep, type MenuQueryState, type MenuPlatform, type Text } from '@ap/kernel';
 import {
   AnalysisChart, AnalysisChartFrame, DrillLayout, LegendTree, LoadingBlock, PageKeyWarning, QueryView, StateMessage,
-  column, conditional, declaredWorkspace, DeclaredWorkspace, getAnalysisSelectionFilterBadge, panelSlots, preset, resolveAnalysisSelectionFilter, split, tabs, usePanelOptions, usePinnedPanels, useWorkspacePanels, type AnalysisChartFrameProps, type AnalysisChartProps, type ChartPoint, type ChartPointAction, type LegendTreeNode, type MadeChartPanel, type NextAnalysisRows, type OpenPanel, type PanelOption, type PanelOptionValues, type WorkspacePanels, type WorkspacePlacement, type WorkspaceRole,
+  column, conditional, declaredWorkspace, DeclaredWorkspace, focusChartPlot, focusPageFallback, getAnalysisSelectionFilterBadge, panelSlots, preset, resolveAnalysisSelectionFilter, split, tabs, usePanelOptions, usePinnedPanels, useWorkspacePanels, type AnalysisChartFrameProps, type AnalysisChartProps, type ChartPoint, type ChartPointAction, type LegendTreeNode, type MadeChartPanel, type NextAnalysisRows, type OpenPanel, type PanelOption, type PanelOptionValues, type WorkspacePanels, type WorkspacePlacement, type WorkspaceRole,
 } from '@ap/components';
 import { Button } from '@ap/ui';
 import { HW_TIME_MOTION_COLORS, HW_TIME_EQUIPMENT_ID_PATTERN, HW_TIME_MAX_ROWS, HW_TIME_UNIT, MOTION_EQUIPMENT_KEY, hwTime, hwTimeOverview, validPanelDate, verdictCodec, type HtmStatus, type HwTimeMatrix, type HwTimeMatrixParams, type HwTimePanelParams, type HwTimeTableParams, type HwTimeTableRow } from '../../endpoints';
@@ -18,7 +18,7 @@ import { CHART_MARK_KEYS, FRAME_MARK_KEY } from '../../shared/chartMarkKeys';
 import { frameMarksOverLimit, frameMarkTarget, frameTarget, isTrendFrameForSlot, useFrameMarks } from '../../shared/useFrameMarks';
 import { equipmentDaysDisplay, useHwTimeFilterKeys, type HwTimeFilter } from '../../shared/useHwTimeFilter';
 import { HwTimeFilterContext } from '../../shared/HwTimeFilterContext';
-import { isHierarchyId, isHwTimeHierarchy, modulesForMotion, NO_TYPES, resolveTrendTarget, typeForTrend } from '../../shared/hierarchy';
+import { isHierarchyId, isHwTimeHierarchy, modulesForMotion, NO_TYPES, resolveTrendTarget, typeCheck, typeForTrend } from '../../shared/hierarchy';
 import { useHwTimeDrillRules } from '../../shared/useHwTimeDrillRules';
 import { describeRecentScreen } from '../../shared/recentScreen';
 import { admittedComparisons, COMPARE_ACTIVE_KEY, COMPARE_SOURCE_KEY, comparisonSubjectId, DISTRIBUTION_DETACHED, DISTRIBUTION_LINK_KEY, readComparisonTarget, TABLE_VIEW_KEY, TABLE_VIEW_RUNS, type EquipmentComparisonTarget } from '../../shared/workbenchAddress';
@@ -115,7 +115,6 @@ function matricesView(queries: MatrixQueries, required: readonly string[], body:
 function Hierarchy({ filter, currentId, onDrill, root }: { filter: HwTimeFilter; currentId: string | null; onDrill: (id: string) => void; root: React.RefObject<HTMLDivElement | null> }) {
   const m = useMessages(S);
   const shared = useMessages(HW_TIME_MESSAGES);
-  const setPage = usePlatformSelector(platform => platform.setPage);
   const path = currentId?.split('/') ?? [];
   const pathIds = path.map((_, index) => path.slice(0, index + 1).join('/'));
   const [expansion, setExpansion] = useState(() => ({ currentId, ids: new Set(pathIds) }));
@@ -139,8 +138,7 @@ function Hierarchy({ filter, currentId, onDrill, root }: { filter: HwTimeFilter;
     const checks = filter.selectionFor(type.id);
     if (module) return checks.modules.includes(module);
     if (motion) return checks.motions.includes(motion);
-    if (checks.motions.length === type.motions.length) return true;
-    return checks.motions.length === 0 ? false : 'mixed';
+    return typeCheck(type, checks);
   };
   const onCheck = (id: string, checked: boolean) => {
     const [typeId, motion, module] = id.split('/');
@@ -159,7 +157,7 @@ function Hierarchy({ filter, currentId, onDrill, root }: { filter: HwTimeFilter;
   };
   return <div ref={root} className="flex h-full min-h-0 flex-col gap-2 p-2">
     <div className="min-h-0 flex-1 overflow-auto"><LegendTree label={m('tree')} nodes={nodes} visible={visible} checkedOf={checkedOf} onCheck={onCheck}
-      onVisibleChange={() => setPage({ module: null, motion: null }, { replace: true })}
+      onVisibleChange={filter.checkAll}
       drillOnName canDrill={() => true} expanded={expansion.ids} onExpandedChange={ids => setExpansion({ currentId, ids })}
       currentId={currentId} currentLabel={m('current')} hint={m('treeHint')} onDrill={onDrill} /></div>
     {filter.unusable.length > 0 && <p className="t-caption text-text-secondary">{shared('filterUnusable')}: {filter.unusable.join(', ')}</p>}
@@ -840,7 +838,31 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
     const [type = null, motion = null, module = null] = id.split('/');
     return rangeOptions({ type, motion, module });
   }, [rangeOptions]);
-  const clearBrush = useCallback(() => setPage({ [TREND_RANGE_OUTPUT.key]: null }), [setPage]);
+  /** A range clear that reached the address: the control that had the focus as it was used, and the range and step it was used on. */
+  const cleared = useRef<{ source: HTMLElement; range: string; place: string } | null>(null);
+  const place = JSON.stringify([typeId, motionId, moduleId, target]);
+  const clearBrush = useCallback((source: HTMLElement) => {
+    const range = brushValue;
+    const focused = source.ownerDocument.activeElement === source;
+    setPage({ [TREND_RANGE_OUTPUT.key]: null }, { onWritten: () => {
+      if (range !== null && focused) cleared.current = { source, range, place };
+    } });
+  }, [setPage, brushValue, place]);
+  // After the clear is drawn: without its range an overlay may go back to the split view, which has no plot of its own.
+  useLayoutEffect(() => {
+    const request = cleared.current;
+    // The range is still drawn: the clear is on its way.
+    if (!request || (request.place === place && request.range === brushValue)) return;
+    cleared.current = null;
+    const { source } = request;
+    if (request.place !== place || brushValue !== null) return;
+    if (source.isConnected && !source.matches(':disabled')) return;
+    if (![source, document.body].includes(document.activeElement as HTMLElement)) return;
+    const slot = trendPanels[0]?.slot ?? '';
+    const panel = workspaceRoot.current?.querySelector<HTMLElement>(`[data-dock-panel=${JSON.stringify(slot)}][data-dock-visible="true"]`);
+    if (!panel) focusPageFallback(workspaceRoot.current);
+    else if (!focusChartPlot(panel)) panel.focus({ preventScroll: true });
+  });
   const distributionLinked = pageParam(DISTRIBUTION_LINK_KEY) !== DISTRIBUTION_DETACHED;
   const motionLink: MotionRangeLink | undefined = hasTarget ? { store: rangeStore, brush: brushRange, clearBrush, trendDates, distributionLinked,
     toggleDistributionLink: () => setPage({ [DISTRIBUTION_LINK_KEY]: distributionLinked ? DISTRIBUTION_DETACHED : null }) } : undefined;

@@ -7,6 +7,7 @@ import {
   STALE_ID,
   installSurveysFetch,
 } from '../../__tests__/surveys-seam-fixtures';
+import { ApiError } from '../../../../lib/api/types';
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -150,13 +151,13 @@ describe('SurveyBuilderScreen over the host seam', () => {
     expect(atBack).toBe(0);
   });
 
-  it('drops the guard with the editor when a failed refetch removes it, and a remounted clean editor holds nothing (#2533)', async () => {
+  it('drops the guard with the editor when a refused refetch removes it, and a remounted clean editor holds nothing (#2533)', async () => {
     let setBroken: (broken: boolean) => void = () => {};
     function Host() {
       const query = useSurvey(DRAFT_ID);
       const [broken, set] = useState(false);
       setBroken = set;
-      const shown = broken ? ({ ...query, isError: true, isSuccess: false, status: 'error', data: undefined } as unknown as typeof query) : query;
+      const shown = broken ? ({ ...query, isError: true, isSuccess: false, status: 'error', error: new ApiError(404, { code: 'not_found.record', message: 'gone' }), data: undefined } as unknown as typeof query) : query;
       return <SurveyBuilderView surveyQuery={shown} onBack={onBack} />;
     }
     mount(DRAFT_ID, <Host />);

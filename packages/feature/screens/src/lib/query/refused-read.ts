@@ -27,9 +27,24 @@ export function withdrawsRecord(error: unknown): boolean {
   return isFinalAnswer(error) && !isUnauthenticated(error);
 }
 
+type CachedAnswer = Pick<Query, 'state' | 'setState'>;
+
 /** Takes the answer out of a cached query and leaves the query to its observers. A success without data is no state, so it becomes pending. */
-export function dropAnswer(query: Pick<Query, 'state' | 'setState'>): void {
+export function dropAnswer(query: CachedAnswer): void {
   query.setState({ data: undefined, ...(query.state.status === 'success' ? { status: 'pending' as const } : {}) });
+}
+
+/**
+ * Runs one read and, when it is refused, drops the answers `refused` names. Queries take it as `withdrawOnRefusal`; only a page read of an
+ * infinite query calls it in its `queryFn`, because TanStack Query puts its own `behavior` on those.
+ */
+export async function withdrawAnswers<T>(read: () => T | Promise<T>, refused: (error: unknown) => Iterable<CachedAnswer>): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    if (withdrawsRecord(error)) for (const query of refused(error)) dropAnswer(query);
+    throw error;
+  }
 }
 
 /** A name of its own: query-core does not export its type for this option, and declarations need one. */
@@ -43,19 +58,13 @@ export interface RefusalBehavior<TData> {
  * `isError` with `data` means a failure that may pass or a 401, and `isError` without `data` means there is nothing to show.
  * Pair it with a `retry` that does not ask again after a refusal (`isFinalAnswer`). It is an option, not a wrapper of `queryFn`, because
  * a `queryFn` is not given its query or client in this version of TanStack Query.
+ * `alsoRefused` names the other cached answers that the same refusal covers.
  */
-export function withdrawOnRefusal<TData>(): RefusalBehavior<TData> {
+export function withdrawOnRefusal<TData>(alsoRefused?: (error: unknown) => Iterable<CachedAnswer>): RefusalBehavior<TData> {
   return {
     onFetch: (context, query) => {
       const read = context.fetchFn;
-      context.fetchFn = async () => {
-        try {
-          return await read();
-        } catch (error) {
-          if (withdrawsRecord(error)) dropAnswer(query);
-          throw error;
-        }
-      };
+      context.fetchFn = () => withdrawAnswers(read, (error) => [query, ...(alsoRefused?.(error) ?? [])]);
     },
   };
 }

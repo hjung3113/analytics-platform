@@ -87,7 +87,7 @@ it.each([
   await open('&moduleType=PM');
   await put(patch as Parameters<typeof write>[0], { replace: true });
   await put({ moduleType: 'TR', ...Object.fromEntries(Object.keys(patch).map(key => [key, null])) });
-  expect((await rows())[1]).toContain(text);
+  expect(`${(await rows())[1]} `).toContain(text);
 });
 
 // A tab needs its Module and Motion checked. The row uses the checks it brings back, not the ones on screen.
@@ -114,8 +114,7 @@ it.each([
 it('adds nothing for a screen that shows everything', async () => {
   await open('&moduleType=PM');
   await put({ moduleType: 'TR' });
-  expect((await rows())[1]).toMatch(/^PM 본 화면/);
-  expect((await rows())[1]).not.toMatch(/선택한|판정|날짜|추세|설비/);
+  expect((await rows())[1]).toBe('PM');
 });
 
 it('keeps one row for a screen seen with other checks, with the checks it was left with', async () => {

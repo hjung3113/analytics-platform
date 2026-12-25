@@ -8,7 +8,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 let search: Record<string, string> = {};
-const useMeMock = vi.hoisted(() => vi.fn(() => ({ isLoading: false })));
+const useMeMock = vi.hoisted(() => vi.fn(() => ({ isLoading: false, data: { workspace_id: 'ws-1', actor: { id: 'actor-1', external_id: 'x', email: 'x@example.test', display_name: '운영자', role_level: 'developer' } } })));
 vi.mock('../../../../lib/auth/useMe', () => ({ useMe: useMeMock }));
 vi.mock('../../../../lib/api/me', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../lib/api/me')>()),

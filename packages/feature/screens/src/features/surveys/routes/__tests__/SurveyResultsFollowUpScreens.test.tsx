@@ -291,7 +291,7 @@ describe('SurveyFollowUpScreen states under a bare host', () => {
 
   it('renders not-found', () => {
     followUpQueries();
-    useSurvey.mockReturnValue({ data: undefined, isLoading: false, isError: true });
+    useSurvey.mockReturnValue({ data: undefined, isLoading: false, isError: true, error: new ApiError(404, envelope('not_found.record')) });
     mount(<SurveyFollowUpScreen surveyId={SURVEY_ID} />, host().seam);
     expect(screen.getByText('설문을 찾을 수 없습니다.')).toBeInTheDocument();
   });
