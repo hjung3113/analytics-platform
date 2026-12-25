@@ -404,6 +404,8 @@ export function TableBody<T>({
             <span className="min-w-0 truncate">{path && <span className="sr-only">{path}, </span>}{flexRender(h.column.columnDef.header, h.getContext())}</span>
             {sorted === 'asc' ? <ArrowUp className="size-3 shrink-0" aria-hidden /> : sorted === 'desc' ? <ArrowDown className="size-3 shrink-0" aria-hidden /> : <ArrowUpDown className="size-3 shrink-0 opacity-40" aria-hidden />}
           </button>
+        // Inside the text span the checkbox would sit on a text baseline, which moves with its mark. As a flex item it is centred like the row checkboxes.
+        : h.column.id === '_select' ? flexRender(h.column.columnDef.header, h.getContext())
         : <span className="min-w-0 truncate">{path && <span className="sr-only">{path}, </span>}{flexRender(h.column.columnDef.header, h.getContext())}</span>}
       {(() => {
         const field = filterFields.find(f => f.origin === 'column' && f.id === h.column.id);

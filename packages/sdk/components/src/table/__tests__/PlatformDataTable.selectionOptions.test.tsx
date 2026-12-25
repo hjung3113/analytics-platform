@@ -10,7 +10,7 @@ import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@
 import { groupId, spaceId, type ColumnFilter } from '@ap/contracts';
 import { renderHook } from '@testing-library/react';
 import { stubCompactTableGeometry } from '../../testing';
-import { BatchActionBar } from '../BatchActionBar';
+import { BatchActionBar, type BatchAction, type BatchRowOutcome } from '../BatchActionBar';
 import { PlatformDataTable, type PlatformColumn, type PlatformDataTableProps, type TableRowSelection, type TableUrlState } from '../PlatformDataTable';
 import { useTableSelection } from '../useTableSelection';
 
@@ -286,6 +286,94 @@ describe('selected-rows bar below the rows', () => {
     expect(await within(bar()).findByText('1개 완료 · 0개 실패')).toBeInTheDocument();
     expect(within(bar()).queryByTestId('selected-count')).toBeNull();
   });
+});
+
+describe('result block above the actions row', () => {
+  type Action = BatchAction<Row, Row>;
+  function Page({ action, initial = ['r1', 'r2', 'r3'], filters = [], notice }: { action: Partial<Action> & Pick<Action, 'send'>; initial?: string[]; filters?: ColumnFilter[]; notice?: string }) {
+    const [selectedIds, setSelectedIds] = useState<readonly string[]>(initial);
+    return <PlatformDataTable<Row> {...base} rows={rows} getRowLabel={row => row.name} urlState={{ page: 1, sorting: [], filters, onChange: () => {} }} rowSelection={{
+      selectedIds, onChange: setSelectedIds,
+      bar: ids => <>
+        {notice && <p>{notice}</p>}
+        <BatchActionBar rows={rows} selectedIds={ids} getRowId={row => row.id} getRowLabel={row => row.name}
+          actions={[{ id: 'apply', label: 'Apply', reason: 'forbidden', canSend: () => null, prepare: row => row, ...action }]}
+          onRowsSucceeded={done => setSelectedIds(current => current.filter(id => !done.includes(id)))} />
+      </>,
+    }} />;
+  }
+  const failing = (failure: BatchRowOutcome): Action['send'] => async row => row.id === 'r2' ? failure : { kind: 'done' };
+  const refused = failing({ kind: 'refused', message: 'Busy' });
+  const undo: Action['undo'] = async () => ({ ok: true, value: null });
+  const inBar = () => within(bar());
+  const button = (name: string) => inBar().getByRole('button', { name });
+  const actionsRow = () => bar().lastElementChild as HTMLElement;
+  const expectOrder = (...elements: HTMLElement[]) => elements.slice(1).forEach((element, index) =>
+    expect(elements[index]!.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING, `${elements[index]!.textContent} before ${element.textContent}`).toBeTruthy());
+  async function start(page: ReactNode) {
+    render(frame(page));
+    await screen.findAllByRole('checkbox', { name: /^선택 / });
+    button('Apply').focus();
+    fireEvent.click(button('Apply'));
+  }
+
+  it('reads the notice, the whole result, then one row with the count and every action', async () => {
+    await start(<Page action={{ send: refused, undo }} filters={byLine('A')} notice="Saved Alpha" />);
+    await waitFor(() => expect(button('실패한 행만 다시 시도')).toHaveFocus());
+    expectOrder(inBar().getByText('Saved Alpha'), inBar().getByRole('status'), inBar().getByText('완료: Alpha, Gamma'), inBar().getByRole('listitem'),
+      button('실패한 행만 다시 시도'), button('일괄 변경 되돌리기'), inBar().getByTestId('selected-count'), button('Apply'), button('보이는 항목만 남기기'), button('선택 해제'));
+    expect(inBar().getAllByText(/개 선택/)).toHaveLength(1);
+    for (const name of ['Apply', '보이는 항목만 남기기', '선택 해제']) expect(actionsRow()).toContainElement(button(name));
+    for (const name of ['실패한 행만 다시 시도', '일괄 변경 되돌리기']) expect(actionsRow()).not.toContainElement(button(name));
+  });
+
+  it('shows only the block once nothing is selected, and ends an undo on the result text', async () => {
+    await start(<Page action={{ send: async () => ({ kind: 'done' }), undo }} initial={['r1']} />);
+    await waitFor(() => expect(button('일괄 변경 되돌리기')).toHaveFocus());
+    expect(actionsRow()).toHaveClass('hidden');
+    expect(actionsRow()).toHaveTextContent('');
+    fireEvent.click(button('일괄 변경 되돌리기'));
+    await waitFor(() => expect(inBar().getByRole('status')).toHaveFocus());
+    expect(inBar().getByRole('status')).toHaveTextContent('1개를 되돌렸습니다.');
+  });
+
+  it('keeps the focused action mounted when a result appears and goes, and returns a refused confirm to it', async () => {
+    let settle!: (outcome: BatchRowOutcome) => void;
+    const confirm = vi.fn(async () => confirm.mock.calls.length > 1);
+    await start(<Page action={{ send: () => new Promise(resolve => { settle = resolve; }), confirm, undo }} initial={['r2']} />);
+    const apply = button('Apply');
+    await act(async () => {});
+    expect(apply).toHaveFocus();
+    fireEvent.click(apply);
+    await waitFor(() => expect(inBar().getByRole('status')).toHaveTextContent('처리 중'));
+    expectOrder(inBar().getByRole('status'), inBar().getByTestId('selected-count'), apply);
+    // Focus the user moved meanwhile stays, on the same element.
+    const clear = button('선택 해제');
+    clear.focus();
+    await act(async () => settle({ kind: 'refused', message: 'Busy' }));
+    expect(button('실패한 행만 다시 시도')).toBeEnabled();
+    expect(clear).toHaveFocus();
+    expect(button('Apply')).toBe(apply);
+  });
+
+  it('puts waiting rows and a retained unknown result into the block', async () => {
+    const outcomes: BatchRowOutcome[] = [{ kind: 'unknown', message: 'No answer' }, { kind: 'refused', message: 'Busy' }, { kind: 'retry-after', seconds: 60, message: 'Slow down' }];
+    await start(<Page action={{ send: async () => outcomes.shift()! }} initial={['r2']} />);
+    await inBar().findByText('No answer', { exact: false });
+    fireEvent.click(box('Beta'));
+    fireEvent.click(box('Alpha'));
+    fireEvent.click(button('Apply'));
+    expectOrder(await inBar().findByRole('list', { name: '이전 실행의 미확정 결과' }), button('Apply 결과 확인'), inBar().getByTestId('selected-count'));
+    fireEvent.click(button('Apply'));
+    expectOrder(await inBar().findByText('Alpha · 대기 중'), inBar().getByTestId('selected-count'));
+  });
+});
+
+it('centres the header checkbox like the row checkboxes: a flex item of its cell, not text in a line', async () => {
+  render(frame(<Owned />));
+  await screen.findByRole('checkbox', { name: '선택 r1' });
+  expect(pageBox().parentElement).toBe(screen.getAllByRole('columnheader')[0]);
+  expect(box('r1').parentElement).toHaveAttribute('role', 'cell');
 });
 
 describe('opening a row', () => {

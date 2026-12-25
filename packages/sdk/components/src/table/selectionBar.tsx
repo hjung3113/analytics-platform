@@ -1,13 +1,16 @@
-import { createContext, useContext, useId, useRef, type ReactNode } from 'react';
+import { createContext, useContext, useId, useRef, useState, type ReactNode } from 'react';
 import { Lock } from 'lucide-react';
 import { formatNumber } from '@ap/contracts';
 import { useMessages } from '@ap/kernel';
 import { Button, cn, FocusTooltip } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 
-const InSelectionBar = createContext(false);
-/** The table's bar already draws the frame, the count and «선택 해제», so a `BatchActionBar` inside it leaves them out. */
-export const useInSelectionBar = () => useContext(InSelectionBar);
+const ActionsSlot = createContext<HTMLElement | null | undefined>(undefined);
+/**
+ * Where a `BatchActionBar` inside the table's bar puts its action buttons: the row that already has the count and «선택 해제».
+ * `undefined` outside the table's bar, null before the row is mounted.
+ */
+export const useSelectionActionsSlot = () => useContext(ActionsSlot);
 
 type Props = {
   lang: 'ko' | 'en';
@@ -23,23 +26,30 @@ type Props = {
   children: ReactNode;
 };
 
-/** Selected-rows bar below the rows (`rowSelection`). Its element and the page's content stay mounted while nothing is selected, so a result can stay. */
+/**
+ * Selected-rows bar below the rows (`rowSelection`): the page's content (a notice, a result) on top, one row with the count and the actions under it.
+ * Both elements stay mounted while nothing is selected, so a result can stay and focus is never on a remounted node.
+ */
 export function SelectionBar({ lang, embedded, count, hidden, collapsed, onKeepVisible, onClear, children }: Props) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const countRef = useRef<HTMLSpanElement>(null);
+  const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
   const selected = count > 0;
-  const hasContent = children != null && typeof children !== 'boolean';
-  return <div data-table-selection-bar="" className={cn('sticky bottom-0 z-10 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 text-sm', !embedded && 'rounded-b-lg',
-    (selected || hasContent) && 'border-t border-border-subtle px-3 py-2',
-    selected ? 'min-h-11 bg-accent-primary-soft' : 'bg-surface-card has-[[data-batch-bar-empty]]:border-t-0 has-[[data-batch-bar-empty]]:p-0')}>
-    {selected && <span ref={countRef} tabIndex={-1} aria-live="polite" className="font-semibold tabular focus-visible:outline-hidden" data-testid="selected-count">
-      {m('tableSelectionBarCount', { count: formatNumber(count, lang) })}
-      {hidden > 0 && <span className="font-normal text-text-secondary"> · {m('tableSelectionBarHidden', { count: formatNumber(hidden, lang) })}</span>}
-      {collapsed > 0 && <span className="font-normal text-text-secondary"> · {m('tableSelectedCollapsedNote', { count: formatNumber(collapsed, lang) })}</span>}
-    </span>}
-    <div key="content" className="min-w-0 flex-1"><InSelectionBar.Provider value>{children}</InSelectionBar.Provider></div>
-    {selected && hidden > 0 && <Button variant="ghost" size="toolbar" onClick={() => { countRef.current?.focus(); onKeepVisible(); }}>{m('tableSelectionBarKeepVisible')}</Button>}
-    {selected && <Button variant="ghost" size="toolbar" onClick={onClear}>{m('tableClearSelection')}</Button>}
+  return <div data-table-selection-bar="" className={cn('sticky bottom-0 z-10 flex shrink-0 flex-col text-sm', !embedded && 'rounded-b-lg', selected ? 'bg-accent-primary-soft' : 'bg-surface-card')}>
+    {/* Without a visible result it takes no space, but stays rendered: it holds the live region. */}
+    <div className="flex max-h-[40dvh] flex-col gap-2 overflow-y-auto border-t border-border-subtle px-3 py-2 empty:border-t-0 empty:p-0 has-[>[data-batch-bar-empty]:only-child]:border-t-0 has-[>[data-batch-bar-empty]:only-child]:p-0">
+      <ActionsSlot.Provider value={actionsSlot}>{children}</ActionsSlot.Provider>
+    </div>
+    <div className={selected ? 'flex min-h-11 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-t border-border-subtle px-3 py-2' : 'hidden'}>
+      {selected && <span ref={countRef} tabIndex={-1} aria-live="polite" className="font-semibold tabular focus-visible:outline-hidden" data-testid="selected-count">
+        {m('tableSelectionBarCount', { count: formatNumber(count, lang) })}
+        {hidden > 0 && <span className="font-normal text-text-secondary"> · {m('tableSelectionBarHidden', { count: formatNumber(hidden, lang) })}</span>}
+        {collapsed > 0 && <span className="font-normal text-text-secondary"> · {m('tableSelectedCollapsedNote', { count: formatNumber(collapsed, lang) })}</span>}
+      </span>}
+      <div ref={setActionsSlot} className="min-w-0 flex-1" />
+      {selected && hidden > 0 && <Button variant="ghost" size="toolbar" onClick={() => { countRef.current?.focus(); onKeepVisible(); }}>{m('tableSelectionBarKeepVisible')}</Button>}
+      {selected && <Button variant="ghost" size="toolbar" onClick={onClear}>{m('tableClearSelection')}</Button>}
+    </div>
   </div>;
 }
 

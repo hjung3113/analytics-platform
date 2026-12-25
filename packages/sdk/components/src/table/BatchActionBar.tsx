@@ -1,11 +1,12 @@
 import { useId, useLayoutEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import type { Result } from '@ap/contracts';
 import { useMessages } from '@ap/kernel';
 import { Button, FieldLabel, FormField, Input } from '@ap/ui';
 import { X } from 'lucide-react';
 import { COMPONENTS_MESSAGES } from '../messages';
 import type { StatusChangeTarget } from '../status-change/StatusChangeControl';
-import { useInSelectionBar } from './selectionBar';
+import { useSelectionActionsSlot } from './selectionBar';
 import {
   hasRetryableRows, planRun, rememberConfirmations, settledAttempts, waitingRows,
   type AttemptRecords, type ConfirmationLedger, type RunMode,
@@ -32,6 +33,7 @@ const messages = {
   unexpected: { ko: '처리 결과를 확인하지 못했습니다.', en: 'Could not confirm the result.' },
   changedWhileAsking: { ko: '확인하는 동안 선택이나 권한이 바뀌어 보내지 않았습니다. 다시 확인해 주세요.', en: 'The selection or permission changed while you were confirming, so nothing was sent. Confirm again.' },
   succeededRows: { ko: '완료: {names}', en: 'Succeeded: {names}' },
+  resultDetails: { ko: '결과 상세', en: 'Result details' },
   undo: { ko: '일괄 변경 되돌리기', en: 'Undo bulk change' },
   undone: { ko: '{count}개를 되돌렸습니다.', en: 'Undid {count}.' },
 };
@@ -151,10 +153,10 @@ export function BatchActionBar<Row, Request>({
 }: BatchActionBarProps<Row, Request>) {
   const t = useMessages(messages);
   const common = useMessages(COMPONENTS_MESSAGES);
-  // The table's own bar draws the frame, the count and «선택 해제».
-  const inSelectionBar = useInSelectionBar() && !renderToolbar;
-  const compactResults = Boolean(renderToolbar) || inSelectionBar;
-  const managesFocus = compactResults || actions.some(item => item.confirm || item.undo);
+  // The table's own bar draws the frame, the count and «선택 해제». This bar draws the result there and puts its actions into the row with the count.
+  const actionsSlot = useSelectionActionsSlot();
+  const inSelectionBar = actionsSlot !== undefined && !renderToolbar;
+  const managesFocus = Boolean(renderToolbar) || inSelectionBar || actions.some(item => item.confirm || item.undo);
   const reasonId = useId();
   const countId = useId();
   const reasonInput = useRef<HTMLInputElement>(null);
@@ -446,13 +448,74 @@ export function BatchActionBar<Row, Request>({
     </>}
   </>;
   const inToolbar = Boolean(renderToolbar && hasSelection);
-  const resultListProps = compactResults ? { tabIndex: 0 } : {};
-  const resultScrollClass = `${compactResults ? ' max-h-24 overflow-y-auto wrap-anywhere' : ''}${inSelectionBar ? ' basis-full' : ''}`;
+  const resultListProps = renderToolbar ? { tabIndex: 0 } : {};
+  const resultScrollClass = renderToolbar ? ' max-h-24 overflow-y-auto wrap-anywhere' : '';
   const hasResults = report || earlierConfirmations.length > 0 || note !== null || undoing;
   const showPanel = renderToolbar ? hasResults || pending && !inToolbar || waiting.length > 0 : hasResults || hasSelection;
-  const barEmpty = inSelectionBar && !showPanel && !pending;
   const frameClass = showPanel ? 'space-y-2 border border-border-subtle bg-surface-card p-3' : undefined;
-  return <div className={inSelectionBar ? 'flex flex-wrap items-center gap-x-3 gap-y-2' : frameClass} data-batch-bar-empty={barEmpty ? '' : undefined}>
+  const controls = hasSelection && !renderToolbar && <div className="flex flex-wrap items-start gap-2" aria-busy={pending}>
+    {!inSelectionBar && <span className="flex h-8 items-center text-sm font-medium tabular">{t('selected', { count: displayedSelectionCount })}</span>}
+    <div className="flex min-w-0 flex-col gap-1.5">
+      {action && action.reason !== 'forbidden' ? <FormField id={reasonId} label={t('reason')} required={action.reason === 'required'} requiredMark="text" requiredText={t('required')}
+        action={actionButtons} {...(reasonError ? { describedBy: reasonErrorId } : {})}>
+        {control => <Input {...control} {...reasonProps} disabled={pending} />}
+      </FormField> : actionButtons}
+      <p id={reasonErrorId} aria-live="polite" className={reasonError ? 'text-xs text-text-danger-label break-keep' : 'sr-only'}>
+        {reasonError && t('reasonRequired')}
+      </p>
+    </div>
+  </div>;
+  const summary = <p ref={managesFocus ? summaryRef : undefined} tabIndex={managesFocus ? -1 : undefined}
+    role="status" aria-live="polite" className={pending && !inToolbar || report || note !== null || undoing ? 'text-sm' : 'sr-only'}>
+    {!inToolbar && progress}
+    {report && <span className="block">{t('results', { succeeded: report.succeeded, failed: report.failures.length })}</span>}
+    {undoing && <span className="block">{t('running')}</span>}
+    {note !== null && <span className="block">{note}</span>}
+  </p>;
+  const undoButton = succeededRows.length > 0 && <Button ref={undoRef} type="button" variant="secondary" size="toolbar" disabled={undoing} onClick={() => void undoSucceeded()}>{t('undo')}</Button>;
+  const succeededNames = succeededRows.length > 0 && report && report.failures.length > 0 &&
+    <p {...resultListProps} className={`text-sm text-text-secondary${resultScrollClass}`}>{t('succeededRows', { names: succeededRows.map(row => row.label).join(', ') })}</p>;
+  const waitingList = phase.kind === 'waiting' && <ul {...resultListProps} className={`space-y-1 text-sm text-text-secondary${resultScrollClass}`}>
+    {waiting.map(row => <li key={row.rowId}>{row.label} · {t('waiting')}</li>)}
+  </ul>;
+  const failures = report && report.failures.length > 0 ? report.failures : null;
+  const failureList = failures && <ul {...resultListProps} className={`space-y-1 text-sm text-accent-danger${resultScrollClass}`}>
+    {failures.map(failure => <li key={failure.rowId}><strong>{failure.label}</strong> · {failure.reason}</li>)}
+  </ul>;
+  const retryButton = failures && <Button ref={managesFocus ? retryRef : undefined} type="button" variant="secondary" size="toolbar"
+    disabled={pending || undoing || !retryAction || !phase.batch || !hasRetryableRows(phase.batch.records, selection)}
+    onClick={() => {
+      if (retryAction) void execute(retryAction, 'retry', undefined, phase.batch?.records);
+    }}>{t('retry')}</Button>;
+  const earlierList = earlierConfirmations.map(({ target, records, selectedCount }) => <div key={target.id} className="space-y-1">
+    <p className="text-sm text-text-secondary">{t('earlierUnknown')}</p>
+    <ul {...resultListProps} aria-label={t('earlierUnknown')} className={`space-y-1 text-sm text-text-secondary${resultScrollClass}`}>
+      {Array.from(records.values(), attempt =>
+        <li key={attempt.rowId}><strong>{attempt.label}</strong> · {attempt.message}</li>)}
+    </ul>
+    <Button type="button" variant="secondary" size="toolbar" disabled={selectedCount === 0 || undoing}
+      onClick={() => void execute(target, 'retry', undefined, records)}>
+      {t('confirmAgain', { action: typeof target.label === 'function' ? target.label(selectedCount || records.size) : target.label })}
+    </Button>
+  </div>);
+  if (inSelectionBar) {
+    const hasDetails = Boolean(succeededNames || waitingList || failureList) || earlierConfirmations.length > 0;
+    return <div className="flex min-h-0 flex-col gap-2" data-batch-bar-empty={hasResults || pending ? undefined : ''}>
+      {actionsSlot && createPortal(controls, actionsSlot)}
+      {summary}
+      {hasDetails && <div role="group" aria-label={t('resultDetails')} tabIndex={0} className="min-h-0 space-y-1 overflow-y-auto wrap-anywhere">
+        {succeededNames}
+        {waitingList}
+        {failureList}
+        {earlierList}
+      </div>}
+      {(retryButton || undoButton) && <div className="flex shrink-0 flex-wrap items-center gap-2">
+        {retryButton}
+        {undoButton}
+      </div>}
+    </div>;
+  }
+  return <div className={frameClass}>
     {inToolbar && renderToolbar?.(
       <div className="@container/batch w-full min-w-0">
         <div role="group" aria-labelledby={countId} className="flex min-w-0 items-center gap-2 @max-xl/batch:gap-1">
@@ -491,50 +554,13 @@ export function BatchActionBar<Row, Request>({
         </div>
       </div>,
     )}
-    {hasSelection && !renderToolbar && <div className="flex flex-wrap items-start gap-2" aria-busy={pending}>
-      {!inSelectionBar && <span className="flex h-8 items-center text-sm font-medium tabular">{t('selected', { count: displayedSelectionCount })}</span>}
-      <div className="flex min-w-0 flex-col gap-1.5">
-        {action && action.reason !== 'forbidden' ? <FormField id={reasonId} label={t('reason')} required={action.reason === 'required'} requiredMark="text" requiredText={t('required')}
-          action={actionButtons} {...(reasonError ? { describedBy: reasonErrorId } : {})}>
-          {control => <Input {...control} {...reasonProps} disabled={pending} />}
-        </FormField> : actionButtons}
-        <p id={reasonErrorId} aria-live="polite" className={reasonError ? 'text-xs text-text-danger-label break-keep' : 'sr-only'}>
-          {reasonError && t('reasonRequired')}
-        </p>
-      </div>
-    </div>}
-    <p ref={managesFocus ? summaryRef : undefined} tabIndex={managesFocus ? -1 : undefined}
-      role="status" aria-live="polite" className={pending && !inToolbar || report || note !== null || undoing ? 'text-sm' : 'sr-only'}>
-      {!inToolbar && progress}
-      {report && <span className="block">{t('results', { succeeded: report.succeeded, failed: report.failures.length })}</span>}
-      {undoing && <span className="block">{t('running')}</span>}
-      {note !== null && <span className="block">{note}</span>}
-    </p>
-    {succeededRows.length > 0 && <Button ref={undoRef} type="button" variant="secondary" size="toolbar" disabled={undoing} onClick={() => void undoSucceeded()}>{t('undo')}</Button>}
-    {succeededRows.length > 0 && report && report.failures.length > 0 &&
-      <p {...resultListProps} className={`text-sm text-text-secondary${resultScrollClass}`}>{t('succeededRows', { names: succeededRows.map(row => row.label).join(', ') })}</p>}
-    {phase.kind === 'waiting' && <ul {...resultListProps} className={`space-y-1 text-sm text-text-secondary${resultScrollClass}`}>
-      {waiting.map(row => <li key={row.rowId}>{row.label} · {t('waiting')}</li>)}
-    </ul>}
-    {report && phase.batch && report.failures.length > 0 && <>
-      <ul {...resultListProps} className={`space-y-1 text-sm text-accent-danger${resultScrollClass}`}>
-        {report.failures.map(failure => <li key={failure.rowId}><strong>{failure.label}</strong> · {failure.reason}</li>)}
-      </ul>
-      <Button ref={managesFocus ? retryRef : undefined} type="button" variant="secondary" size="toolbar" disabled={pending || undoing || !retryAction || !hasRetryableRows(phase.batch.records, selection)}
-        onClick={() => {
-          if (retryAction) void execute(retryAction, 'retry', undefined, phase.batch?.records);
-        }}>{t('retry')}</Button>
-    </>}
-    {earlierConfirmations.map(({ target, records, selectedCount }) => <div key={target.id} className="space-y-1">
-      <p className="text-sm text-text-secondary">{t('earlierUnknown')}</p>
-      <ul {...resultListProps} aria-label={t('earlierUnknown')} className={`space-y-1 text-sm text-text-secondary${resultScrollClass}`}>
-        {Array.from(records.values(), attempt =>
-          <li key={attempt.rowId}><strong>{attempt.label}</strong> · {attempt.message}</li>)}
-      </ul>
-      <Button type="button" variant="secondary" size="toolbar" disabled={selectedCount === 0 || undoing}
-        onClick={() => void execute(target, 'retry', undefined, records)}>
-        {t('confirmAgain', { action: typeof target.label === 'function' ? target.label(selectedCount || records.size) : target.label })}
-      </Button>
-    </div>)}
+    {controls}
+    {summary}
+    {undoButton}
+    {succeededNames}
+    {waitingList}
+    {failureList}
+    {retryButton}
+    {earlierList}
   </div>;
 }

@@ -269,10 +269,8 @@ exports[`keeps the table markup: header, select column and the bar above the row
 <div role="rowgroup" class="sticky top-0 z-[5]">
 <div role="row" class="flex">
 <div role="columnheader" data-column="_select" style="width: 60px; flex-shrink: 0; position: relative;" class="flex min-h-8 items-center overflow-hidden whitespace-nowrap px-4 py-1 pointer-coarse:min-h-11 group/head t-table-header border-b border-border-subtle bg-surface-sunken text-text-secondary">
-<span class="min-w-0 truncate">
 <button type="button" role="checkbox" aria-checked="false" data-state="unchecked" value="on" class="peer shrink-0 rounded-sm border border-border-control focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-accent-primary data-[state=checked]:bg-accent-primary data-[state=checked]:text-text-on-accent data-[state=indeterminate]:border-accent-primary data-[state=indeterminate]:bg-accent-primary data-[state=indeterminate]:text-text-on-accent size-3.5" aria-label="현재 페이지 전체 선택">
 </button>
-</span>
 </div>
 <div role="columnheader" data-column="name" style="width: 740px; flex-shrink: 0; position: relative;" title="Name" aria-sort="none" class="flex min-h-8 items-center overflow-hidden whitespace-nowrap px-4 py-1 pointer-coarse:min-h-11 group/head t-table-header border-b border-border-subtle bg-surface-sunken text-text-secondary">
 <button type="button" class="-mx-1 inline-flex min-w-0 items-center gap-1 rounded-xs px-1 hover:text-text-primary">
@@ -399,7 +397,6 @@ exports[`keeps the table markup: header, select column and the bar above the row
 <div role="rowgroup" class="sticky top-0 z-[5]">
 <div role="row" class="flex">
 <div role="columnheader" data-column="_select" style="width: 60px; flex-shrink: 0; position: relative;" class="flex min-h-8 items-center overflow-hidden whitespace-nowrap px-4 py-1 pointer-coarse:min-h-11 group/head t-table-header border-b border-border-subtle bg-surface-sunken text-text-secondary">
-<span class="min-w-0 truncate">
 <button type="button" role="checkbox" aria-checked="mixed" data-state="indeterminate" value="on" class="peer shrink-0 rounded-sm border border-border-control focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-accent-primary data-[state=checked]:bg-accent-primary data-[state=checked]:text-text-on-accent data-[state=indeterminate]:border-accent-primary data-[state=indeterminate]:bg-accent-primary data-[state=indeterminate]:text-text-on-accent size-3.5" aria-label="현재 페이지 전체 선택">
 <span data-state="indeterminate" class="flex items-center justify-center text-current" style="pointer-events: none;">
 <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-minus h-4 w-4" aria-hidden="true">
@@ -408,7 +405,6 @@ exports[`keeps the table markup: header, select column and the bar above the row
 </svg>
 </span>
 </button>
-</span>
 </div>
 <div role="columnheader" data-column="name" style="width: 740px; flex-shrink: 0; position: relative;" title="Name" aria-sort="none" class="flex min-h-8 items-center overflow-hidden whitespace-nowrap px-4 py-1 pointer-coarse:min-h-11 group/head t-table-header border-b border-border-subtle bg-surface-sunken text-text-secondary">
 <button type="button" class="-mx-1 inline-flex min-w-0 items-center gap-1 rounded-xs px-1 hover:text-text-primary">
@@ -541,7 +537,6 @@ exports[`keeps the table markup: header, select column and the bar above the row
 <div role="rowgroup" class="sticky top-0 z-[5]">
 <div role="row" class="flex">
 <div role="columnheader" data-column="_select" style="width: 60px; flex-shrink: 0; position: relative;" class="flex min-h-8 items-center overflow-hidden whitespace-nowrap px-4 py-1 pointer-coarse:min-h-11 group/head t-table-header border-b border-border-subtle bg-surface-sunken text-text-secondary">
-<span class="min-w-0 truncate">
 <button type="button" role="checkbox" aria-checked="true" data-state="checked" value="on" class="peer shrink-0 rounded-sm border border-border-control focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-accent-primary data-[state=checked]:bg-accent-primary data-[state=checked]:text-text-on-accent data-[state=indeterminate]:border-accent-primary data-[state=indeterminate]:bg-accent-primary data-[state=indeterminate]:text-text-on-accent size-3.5" aria-label="현재 페이지 전체 선택">
 <span data-state="checked" class="flex items-center justify-center text-current" style="pointer-events: none;">
 <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check h-4 w-4" aria-hidden="true">
@@ -550,7 +545,6 @@ exports[`keeps the table markup: header, select column and the bar above the row
 </svg>
 </span>
 </button>
-</span>
 </div>
 <div role="columnheader" data-column="name" style="width: 740px; flex-shrink: 0; position: relative;" title="Name" aria-sort="none" class="flex min-h-8 items-center overflow-hidden whitespace-nowrap px-4 py-1 pointer-coarse:min-h-11 group/head t-table-header border-b border-border-subtle bg-surface-sunken text-text-secondary">
 <button type="button" class="-mx-1 inline-flex min-w-0 items-center gap-1 rounded-xs px-1 hover:text-text-primary">
