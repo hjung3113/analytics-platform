@@ -4,11 +4,12 @@
 // reporter or operator route is requested for it. While the answer is pending, or when it is a denial, the reporter detail is never mounted.
 
 import { ApiError } from '../../../../lib/api/types';
-import { useLostRead } from '../../../../lib/query/useLostRead';
+import { withdrawOnRefusal } from '../../../../lib/query/refused-read';
+import type { PublicVocView } from '@ap/feature-shared';
 import { SkeletonBlocks, EmptyState } from '@ap/ui';
 import { useQuery } from '@tanstack/react-query';
 import type * as React from 'react';
-import { RereadFailedNotice } from '../detail/RereadFailedNotice';
+import { rereadFailure } from '../detail/RereadFailedNotice';
 import { ReporterVocDetail } from '../reporter/ReporterVocDetail';
 import { PublicVocDetail } from './PublicVocDetail';
 import { fetchPublicVoc } from './public-voc-api';
@@ -19,14 +20,14 @@ export interface VocReadingPaneProps {
 }
 
 export function VocReadingPane({ vocId, variant = 'page' }: VocReadingPaneProps): React.ReactElement {
-  const query = useQuery({
+  const query = useQuery<PublicVocView>({
     queryKey: ['voc-public', vocId] as const,
     queryFn: ({ signal }) => fetchPublicVoc(vocId, signal),
     staleTime: 30_000,
     retry: (count, err) => !(err instanceof ApiError && err.status < 500) && count < 1,
+    behavior: withdrawOnRefusal<PublicVocView>(),
   });
-  const { data, isLoading, isError, error } = query;
-  const lost = useLostRead(query);
+  const { data, isLoading, error } = query;
   if (isLoading) {
     return (
       <div className="flex flex-col gap-4 p-4" aria-label="VOC 상세 불러오는 중">
@@ -39,7 +40,7 @@ export function VocReadingPane({ vocId, variant = 'page' }: VocReadingPaneProps)
       </div>
     );
   }
-  if (lost || data === undefined) {
+  if (data === undefined) {
     if (error instanceof ApiError && (error.status === 404 || error.status === 403)) {
       return <EmptyState title="VOC를 찾을 수 없습니다" body="해당 VOC는 삭제되었거나 접근 권한이 없습니다." />;
     }
@@ -51,11 +52,5 @@ export function VocReadingPane({ vocId, variant = 'page' }: VocReadingPaneProps)
   }
   // The reporter detail reads the VOC itself and announces its own failures; nothing on it comes from this answer.
   if (data.mine) return <ReporterVocDetail vocId={vocId} variant={variant} />;
-  return (
-    <PublicVocDetail
-      voc={data}
-      variant={variant}
-      notice={isError ? <RereadFailedNotice onRetry={() => void query.refetch()} /> : null}
-    />
-  );
+  return <PublicVocDetail voc={data} variant={variant} failure={rereadFailure(query)} />;
 }

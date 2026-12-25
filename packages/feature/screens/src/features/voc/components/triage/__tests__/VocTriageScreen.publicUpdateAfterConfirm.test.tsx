@@ -377,6 +377,16 @@ describe('VOC triage confirm and Public Update', () => {
     await act(async () => invalidation);
   });
 
+  it('takes the editor away when the detail is refused (#4757)', async () => {
+    const { client } = setup();
+    confirmTriage();
+    await waitForPublicUpdateDialog();
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ code: 'permission.denied', message: 'no' }, 403)));
+    await act(async () => client.refetchQueries({ queryKey: ['voc', VOC_ID], exact: true }));
+    expect(await screen.findByText(VOC_TRIAGE_PUBLIC_UPDATE_COPY.loadError)).toBeInTheDocument();
+    expect(screen.queryByTestId('editor-public-update')).not.toBeInTheDocument();
+  });
+
   it('blocks publish until the post-confirm detail refetch replaces the cached If-Match version', async () => {
     const { holdNextDetailFetch, requests } = setup({
       seededDetail: makeDetail('received', VOC_ID, 'VOC-PU-1', '2026-05-01T00:00:00.000Z'),

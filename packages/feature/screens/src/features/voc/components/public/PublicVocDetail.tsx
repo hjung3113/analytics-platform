@@ -9,22 +9,29 @@ import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import { type PublicVocView, isTipTapDocStructurallyEmpty } from '@ap/feature-shared';
 import { ManagedSystemPill, ReporterStatusBadge } from '../../../../ui/index';
 import { PanelSectionTitle, PanelTitleBlock, RichContentRenderer, type TipTapDoc } from '@ap/ui';
-import type * as React from 'react';
+import * as React from 'react';
 import { AttachmentChipList } from '../detail/AttachmentChip';
+import { type RereadFailure, RereadFailedNotice } from '../detail/RereadFailedNotice';
 import { VocStageLine } from '../detail/VocStageLine';
 
 export interface PublicVocDetailProps {
   voc: PublicVocView;
   variant?: 'page' | 'embedded';
-  /** Stands above the content, e.g. a failed re-read. */
-  notice?: React.ReactNode;
+  /** A re-read of `voc` that failed: said above the content, which stays. */
+  failure?: RereadFailure | null;
 }
 
-export function PublicVocDetail({ voc, variant = 'page', notice }: PublicVocDetailProps): React.ReactElement {
+export function PublicVocDetail({ voc, variant = 'page', failure = null }: PublicVocDetailProps): React.ReactElement {
   const embedded = variant === 'embedded';
+  const root = React.useRef<HTMLDivElement>(null);
   return (
-    <div className={embedded ? 'flex flex-col p-4' : 'flex flex-col px-6 pt-7 pb-16'} data-testid="public-voc-detail">
-      {notice}
+    <div
+      ref={root}
+      tabIndex={-1}
+      className={embedded ? 'flex flex-col p-4 outline-hidden' : 'flex flex-col px-6 pt-7 pb-16 outline-hidden'}
+      data-testid="public-voc-detail"
+    >
+      {failure ? <RereadFailedNotice failure={failure} detailRef={root} /> : null}
       <div className="mb-4">
         <PanelTitleBlock title={voc.title} inset="none" className="mb-1" />
         <div className="flex flex-wrap items-center gap-2 text-xs text-text-muted">

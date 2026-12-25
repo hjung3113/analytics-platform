@@ -1,6 +1,5 @@
 import { useMeBridge } from '../../../../lib/api/me';
 import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
-import { useLostRead } from '../../../../lib/query/useLostRead';
 import type { DetailParts, DetailPartsOptions } from '../../../../lib/host/detail-parts';
 import { formatRecordDocumentTitle } from '../../../../lib/host/document-title-format';
 import { useHostTitle } from '../../../../lib/host/host-seam';
@@ -10,7 +9,7 @@ import * as React from 'react';
 
 import { VocHeaderActions } from './DetailHeader';
 import { DetailPanelNotFound } from './DetailPanelNotFound';
-import { RereadFailedNotice } from './RereadFailedNotice';
+import { RereadFailedNotice, rereadFailure } from './RereadFailedNotice';
 import { SummaryPermissionBody } from './SummaryPermissionView';
 import { VocDetailBody, type RenderVocDetailRegions } from './VocDetailBody';
 import { useDetailCloseGuard } from './useDetailCloseGuard';
@@ -77,9 +76,11 @@ export function useVocDetailParts({
 }: UseVocDetailPartsArgs): VocDetailParts {
   const detail = useVocDetail(vocId);
   const { data, isLoading, isError, isSuccess, isFetching, error } = detail;
-  const lost = useLostRead(detail);
+  const lost = isError && data === undefined;
+  const summaryRef = React.useRef<HTMLDivElement>(null);
+  // An error with data is a transient failure: the content stays, and its name with it.
   const documentTitleRecord =
-    isSuccess && !isFetching && data?.id === vocId && 'title' in data
+    ((isSuccess && !isFetching) || isError) && data?.id === vocId && 'title' in data
       ? formatRecordDocumentTitle({ displayId: data.display_id, title: data.title })
       : null;
   // `null` while the scope-exit effect clears `selected`: rendering the old record for that tick is the bug this closes.
@@ -153,8 +154,7 @@ export function useVocDetailParts({
     return { ...base, view: { kind: 'hidden' }, title: 'VOC', body: null };
   }
 
-  const reread = () => void detail.refetch();
-  const notice = isError ? <RereadFailedNotice onRetry={reread} /> : null;
+  const failure = rereadFailure(detail);
 
   if (isSummaryEnvelope(data)) {
     return {
@@ -164,10 +164,10 @@ export function useVocDetailParts({
       title: data.display_id,
       headerActions: <VocHeaderActions vocId={vocId} displayId={data.display_id} />,
       body: (
-        <>
-          {notice}
+        <div ref={summaryRef} tabIndex={-1} className="flex flex-1 flex-col outline-hidden">
+          {failure ? <RereadFailedNotice failure={failure} detailRef={summaryRef} /> : null}
           <SummaryPermissionBody data={data} />
-        </>
+        </div>
       ),
     };
   }
@@ -194,7 +194,7 @@ export function useVocDetailParts({
         voc={voc}
         vocId={vocId}
         closeGuard={closeGuard}
-        notice={isError ? <RereadFailedNotice framed onRetry={reread} /> : null}
+        failure={failure}
         {...(managedSystemId !== undefined ? { managedSystemId } : {})}
         isReporterOnOwnVoc={isReporterOnOwnVoc}
         canRenderAllowedTask={canRenderAllowedTask}
@@ -208,7 +208,7 @@ export function useVocDetailParts({
         voc={voc}
         vocId={vocId}
         closeGuard={closeGuard}
-        notice={notice}
+        failure={failure}
         {...(managedSystemId !== undefined ? { managedSystemId } : {})}
         isReporterOnOwnVoc={isReporterOnOwnVoc}
         canRenderAllowedTask={canRenderAllowedTask}

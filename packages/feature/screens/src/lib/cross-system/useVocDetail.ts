@@ -2,11 +2,12 @@ import { apiPath } from '../api/path';
 import { apiClient } from '../api/client';
 import type { VocDetailEnvelope, VocSummaryEnvelope } from '@ap/feature-shared';
 import { type UseQueryResult, useQuery } from '@tanstack/react-query';
+import { isRefusal, withdrawOnRefusal } from '../query/refused-read';
 
 export type VocDetailResult = VocDetailEnvelope | VocSummaryEnvelope;
 
 export function useVocDetail(id: string | null | undefined): UseQueryResult<VocDetailResult> {
-  return useQuery({
+  return useQuery<VocDetailResult>({
     queryKey: ['voc', id] as const,
     queryFn: async ({ signal }) => {
       // TODO(#21): ETag round-trip — cache last seen ETag per id in queryClient
@@ -17,6 +18,8 @@ export function useVocDetail(id: string | null | undefined): UseQueryResult<VocD
     },
     enabled: Boolean(id),
     staleTime: 30_000,
-    retry: 1,
+    // A refusal is the answer; anything else, 408 and 429 included, is asked once more.
+    retry: (failureCount, error) => !isRefusal(error) && failureCount < 1,
+    behavior: withdrawOnRefusal<VocDetailResult>(),
   });
 }

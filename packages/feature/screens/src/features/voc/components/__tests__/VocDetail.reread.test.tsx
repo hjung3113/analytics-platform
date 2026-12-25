@@ -27,6 +27,7 @@ vi.mock('@ap/ui', async (importActual) => {
   };
 });
 
+import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
 import { tanstackHost } from '../../../../test/host-adapters/lib/host/tanstack-host';
 import { VocDetailPanel } from '../../../../test/host-adapters/features/voc/components/detail/VocDetailPanel';
@@ -146,8 +147,12 @@ const SURFACES: Record<string, { element: React.ReactElement; editors: string[] 
 };
 
 // No router here: the detail only links and reads the search.
+let title: string | null = null;
 const HOST: HostSeam = {
   ...tanstackHost,
+  useTitle: (next) => {
+    title = next;
+  },
   Link: ({ children }) => <a href="/">{children}</a>,
   useNavigate: () => () => undefined,
   useSearch: () => ({}),
@@ -305,6 +310,12 @@ describe('a re-read that is refused', () => {
     await waitFor(expectWithdrawn);
   });
 
+  it.each(['reporter detail', 'reading pane'])('%s: a session read refused with 403 withdraws the content', async (surface) => {
+    await openWithDraft(surface);
+    await reread('me', failWith(403, 'permission.denied'));
+    await waitFor(expectWithdrawn);
+  });
+
   it.each(REFUSED)('reading pane: %s on the public projection withdraws the reporter detail', async (_name, answer) => {
     await openWithDraft('reading pane');
     await reread('public', answer);
@@ -319,6 +330,149 @@ describe('a re-read that is refused', () => {
     await reread('detail', () => json({ ...ENVELOPE, reporter_id: MS }));
     expect(screen.getByText('VOC를 찾을 수 없습니다')).toBeTruthy();
     expectWithdrawn();
+  });
+});
+
+/** `useVocDetail` reads twice at most, a second apart. */
+const slow = { timeout: 5000 };
+
+describe('a refusal belongs to the answer, not to the mount', () => {
+  const lastWord = async () => {
+    await waitFor(() => expect(screen.queryByLabelText('VOC 상세 불러오는 중')).toBeNull(), slow);
+    expect(document.body.textContent).toMatch(/데이터를 불러오지 못했습니다|VOC를 찾을 수 없습니다/);
+    expectWithdrawn();
+  };
+  const reads = [
+    ...Object.keys(SURFACES).map((surface) => ({ surface, read: 'detail' as Read, refusal: failWith(403, 'permission.denied') })),
+    { surface: 'reading pane', read: 'public' as Read, refusal: failWith(403, 'permission.denied') },
+    ...['reporter detail', 'reading pane'].map((surface) => ({ surface, read: 'me' as Read, refusal: failWith(401, 'auth.session_invalid') })),
+  ];
+
+  it.each(reads)('$surface: a refused $read read, a 503 and a new mount do not bring it back', async ({ surface, read, refusal }) => {
+    const { element } = surfaceOf(surface);
+    const first = mount(element);
+    await screen.findByTestId('editor-reporter-reply');
+    await reread(read, refusal);
+    await reread(read, failWith(503));
+    first.unmount();
+    mount(element);
+    await lastWord();
+  });
+
+  it.each(reads)('$surface: a mount after a refused $read read says so', async ({ surface, read, refusal }) => {
+    const { element } = surfaceOf(surface);
+    const first = mount(element);
+    await screen.findByTestId('editor-reporter-reply');
+    await reread(read, refusal);
+    first.unmount();
+    mount(element);
+    await lastWord();
+  });
+
+  it.each(Object.keys(SURFACES))('%s: a refusal is the answer of its read and is not asked again', async (surface) => {
+    await openWithDraft(surface);
+    let asked = 0;
+    await reread('detail', () => {
+      asked += 1;
+      return asked === 1 ? json({ code: 'permission.denied', message: 'no' }, 403) : json({ code: 'internal.unexpected', message: 'boom' }, 503);
+    });
+    expectWithdrawn();
+    expect(asked).toBe(1);
+  });
+
+  it.each(Object.keys(SURFACES))('%s: a refusal another reader took while it was closed counts', async (surface) => {
+    const { element } = surfaceOf(surface);
+    const first = mount(element);
+    await screen.findByTestId('editor-reporter-reply');
+    first.unmount();
+    const OtherReader = () => <p>{useVocDetail(VOC_ID).status}</p>;
+    const other = mount(<OtherReader />);
+    await reread('detail', failWith(403, 'permission.denied'));
+    await reread('detail', failWith(503));
+    other.unmount();
+    mount(element);
+    await lastWord();
+  });
+});
+
+describe('the retry of the notice', () => {
+  const FOREIGN = "another reporter's VOC";
+  const container = () => {
+    const box = (screen.queryByTestId('editor-reporter-reply') ?? screen.getByText('본문', { selector: 'p' })).closest('[tabindex="-1"]');
+    return box ?? document.querySelector('[tabindex="-1"]');
+  };
+  const failed = async (surface: string) => {
+    const read: Read = surface === FOREIGN ? 'public' : 'detail';
+    if (surface === FOREIGN) {
+      answers.public = () => json({ ...PUBLIC_VIEW, mine: false });
+      mount(<VocReadingPane vocId={VOC_ID} />);
+      await screen.findByRole('heading', { name: TITLE });
+    } else await openWithDraft(surface);
+    await reread(read, failWith(503));
+    await waitFor(() => expect(notice()).toBeTruthy());
+    return read;
+  };
+  const retryButton = () => within(notice() as HTMLElement).getByRole('button', { name: '다시 시도' });
+  const good = (read: Read): Answer => read === 'public' ? () => json({ ...PUBLIC_VIEW, mine: false }) : () => json(ENVELOPE);
+
+  it.each([...Object.keys(SURFACES), FOREIGN])('%s: gives its focus to the detail when the read succeeds', async (surface) => {
+    const read = await failed(surface);
+    retryButton().focus();
+    answers[read] = good(read);
+    fireEvent.click(retryButton());
+    await waitFor(() => expect(notice()).toBeUndefined());
+    expect(document.body).not.toHaveFocus();
+    expect(container()).toHaveFocus();
+  });
+
+  it('gives its focus to the summary when only that may be read', async () => {
+    answers.detail = () => json(SUMMARY);
+    mount(<OperatorRegions />);
+    await waitFor(() => expect(screen.queryByLabelText('VOC 상세 불러오는 중')).toBeNull());
+    await reread('detail', failWith(503));
+    await waitFor(() => expect(notice()).toBeTruthy());
+    retryButton().focus();
+    answers.detail = () => json(SUMMARY);
+    fireEvent.click(retryButton());
+    await waitFor(() => expect(notice()).toBeUndefined());
+    expect(document.querySelector('[tabindex="-1"]')).toHaveFocus();
+  });
+
+  it('is busy but keeps the focus while it runs, asks once, and announces a second failure', async () => {
+    await failed('reporter detail');
+    const button = retryButton();
+    const said = within(notice() as HTMLElement).getByText(LOAD_ERROR);
+    button.focus();
+    let answer: (response: Response) => void = () => undefined;
+    const held = new Promise<Response>((resolve) => { answer = resolve; });
+    const asked = vi.fn(() => held as unknown as Response);
+    answers.detail = asked;
+    fireEvent.click(button);
+    await waitFor(() => expect(button).toHaveAttribute('aria-busy', 'true'));
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(button).toHaveFocus();
+    fireEvent.click(button);
+    expect(asked).toHaveBeenCalledTimes(1);
+
+    answers.detail = failWith(503);
+    await act(async () => answer(json({ code: 'internal.unexpected', message: 'boom' }, 503)));
+    await waitFor(() => expect(button).not.toHaveAttribute('aria-busy'), slow);
+    expect(button).toHaveFocus();
+    // A live region speaks when its content changes: the same words are said again by a new element.
+    expect(within(notice() as HTMLElement).getByText(LOAD_ERROR)).not.toBe(said);
+  });
+});
+
+describe('the document title', () => {
+  it('keeps the VOC name with the content and drops it with a refusal', async () => {
+    mount(<OperatorRegions />);
+    await waitFor(() => expect(title).toBe(`VOC-0042 · ${TITLE}`));
+    await reread('detail', failWith(503));
+    await waitFor(() => expect(notice()).toBeTruthy());
+    expect(title).toBe(`VOC-0042 · ${TITLE}`);
+    await reread('detail', failWith(403, 'permission.denied'));
+    expectWithdrawn();
+    expect(title).toBeNull();
   });
 });
 

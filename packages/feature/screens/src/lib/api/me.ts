@@ -10,6 +10,7 @@ import type { UseQueryResult } from '@tanstack/react-query';
 import { apiRequest } from './client';
 import { ApiError, ApiParseError, retryAfterSeconds } from './types';
 import { UnauthenticatedError } from './unauthenticated';
+import { withdrawOnRefusal } from '../query/refused-read';
 import { queryRetryDelay, shouldRetryRateLimit } from '../query/retry-policy';
 
 export interface MeResponse {
@@ -81,6 +82,8 @@ export function meBridgeQueryOptions() {
     staleTime: ME_STALE_TIME,
     retry: shouldRetryRateLimit,
     retryDelay: queryRetryDelay,
+    // Only an ended session takes the identity away: after any other failure the screens offer a retry on the one they have.
+    behavior: withdrawOnRefusal<MeResponse>((error) => error instanceof UnauthenticatedError),
   } as const;
 }
 
