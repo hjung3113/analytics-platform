@@ -1,4 +1,4 @@
-import { Button, Checkbox, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, StatusBadge } from '@ap/ui';
+import { Button, Card, Checkbox, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, StatusBadge } from '@ap/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, LockKeyhole, Search } from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
@@ -77,26 +77,26 @@ function VocPermissionsBody({ rows, renderDetail }: Props) {
       <p className="text-xs text-text-muted">플랫폼과 보관된 시스템은 일괄 변경에서 제외됩니다. 전체 부여·명시적 거부는 별도로 적용됩니다.</p>
       {state.notice && <p role={state.notice.includes('실패') ? 'alert' : 'status'} className="text-xs text-text-secondary">{state.notice}</p>}
     </section>
-    <table className="w-full text-left text-sm">
+    <Card className="relative overflow-x-auto"><table className="w-full text-left text-sm">
       <caption className="sr-only">업무 시스템과 추적 시스템의 연결 및 VOC 등록 권한</caption>
-      <thead><tr className="text-xs font-semibold text-text-secondary"><th scope="col"><span className="sr-only">일괄 변경 대상 선택</span></th><th scope="col" className="py-1 pr-3">업무 시스템</th><th scope="col" className="py-1 pr-3">추적 시스템</th><th scope="col" className="py-1 pr-3">연결 상태</th><th scope="col" aria-sort={sort === null ? 'none' : sort === 'asc' ? 'ascending' : 'descending'}><Button size="sm" variant="subtle" aria-label="VOC 등록 정렬" disabled={!state.ready} onClick={() => setSort(sort === 'asc' ? 'desc' : 'asc')}>VOC 등록{sort === null ? null : sort === 'desc' ? <ArrowDown aria-hidden /> : <ArrowUp aria-hidden />}</Button></th></tr></thead>
+      <thead><tr className="text-xs font-semibold text-text-secondary"><th scope="col"><span className="sr-only">일괄 변경 대상 선택</span></th><th scope="col" className="px-4 py-1">업무 시스템</th><th scope="col" className="px-4 py-1">추적 시스템</th><th scope="col" className="px-4 py-1">연결 상태</th><th scope="col" className="px-4" aria-sort={sort === null ? 'none' : sort === 'asc' ? 'ascending' : 'descending'}><Button size="sm" variant="subtle" aria-label="VOC 등록 정렬" disabled={!state.ready} onClick={() => setSort(sort === 'asc' ? 'desc' : 'asc')}>VOC 등록{sort === null ? null : sort === 'desc' ? <ArrowDown aria-hidden /> : <ArrowUp aria-hidden />}</Button></th></tr></thead>
       <tbody>{visible.map(row => {
         const setting = state.saved(row.id, row.platform);
         const draft = state.drafts[row.id];
         const dirty = draft !== undefined && !sameVocSetting(draft, setting);
         return <tr key={row.key} data-kind={row.kind} className="border-t border-border-subtle hover:bg-surface-row-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring" tabIndex={0} aria-label={`${row.name} VOC 등록 설정 행`} onClick={event => { if (event.target instanceof Element && event.target.closest('button, input, a, label')) return; open(row, event.currentTarget); }} onKeyDown={event => { if (event.key === 'Enter' && event.target === event.currentTarget) { event.preventDefault(); open(row, event.currentTarget); } }}>
-          <td className="pr-2"><label htmlFor={`${id}-select-${row.key}`} className="inline-flex size-6 cursor-pointer items-center justify-center"><Checkbox id={`${id}-select-${row.key}`} aria-label={`${row.name} 선택`} disabled={!state.ready || state.busy || row.platform || row.archived || !state.known(row.id)} checked={checked.includes(row.id)} onCheckedChange={value => { setChecked(current => value === true ? [...current, row.id] : current.filter(id => id !== row.id)); setPreview(null); }} /></label></td>
-          <td className="py-2 pr-3">{row.business}</td>
-          <td className="py-2 pr-3">{row.name}{row.archived && <span className="ml-2 text-xs text-text-secondary">보관됨</span>}</td>
-          <td className="py-2 pr-3">{row.link}</td>
-          <td className="py-2"><div className="flex items-center gap-1">{row.platform && <LockKeyhole className="size-3.5 shrink-0" aria-label="플랫폼 항상 모두" />}<Button size="sm" variant="subtle" aria-label={`${row.name} VOC 등록 설정, 현재 ${state.ready && state.known(row.id) ? vocSettingLabel(setting) : '확인 필요'}`} onClick={event => open(row, event.currentTarget)}><StatusBadge tone={setting.mode === 'restricted' ? setting.people.length === 0 ? 'warning' : 'info' : 'neutral'}>{state.ready && state.known(row.id) ? vocSettingLabel(setting) : '확인 필요'}</StatusBadge></Button></div>
+          <td className="pl-4"><label htmlFor={`${id}-select-${row.key}`} className="inline-flex size-6 cursor-pointer items-center justify-center"><Checkbox id={`${id}-select-${row.key}`} aria-label={`${row.name} 선택`} disabled={!state.ready || state.busy || row.platform || row.archived || !state.known(row.id)} checked={checked.includes(row.id)} onCheckedChange={value => { setChecked(current => value === true ? [...current, row.id] : current.filter(id => id !== row.id)); setPreview(null); }} /></label></td>
+          <td className="px-4 py-2">{row.business}</td>
+          <td className="px-4 py-2">{row.name}{row.archived && <span className="ml-2 text-xs text-text-secondary">보관됨</span>}</td>
+          <td className="px-4 py-2">{row.link}</td>
+          <td className="px-4 py-2"><div className="flex items-center gap-1">{row.platform && <LockKeyhole className="size-3.5 shrink-0" aria-label="플랫폼 항상 모두" />}<Button size="sm" variant="subtle" aria-label={`${row.name} VOC 등록 설정, 현재 ${state.ready && state.known(row.id) ? vocSettingLabel(setting) : '확인 필요'}`} onClick={event => open(row, event.currentTarget)}><StatusBadge tone={setting.mode === 'restricted' ? setting.people.length === 0 ? 'warning' : 'info' : 'neutral'}>{state.ready && state.known(row.id) ? vocSettingLabel(setting) : '확인 필요'}</StatusBadge></Button></div>
             {state.ready && state.known(row.id) && setting.mode === 'restricted' && setting.people.length === 0 && <p className="text-xs text-text-warning-label">Admin만 등록 가능</p>}
             {dirty && <span className="text-xs text-text-warning-label">미저장</span>}
           </td>
         </tr>;
       })}</tbody>
     </table>
-    {visible.length === 0 && <p role="status" className="text-sm text-text-secondary">조건에 맞는 시스템이 없습니다.</p>}
+    {visible.length === 0 && <p role="status" className="border-t border-border-subtle px-4 py-3 text-sm text-text-secondary">조건에 맞는 시스템이 없습니다.</p>}</Card>
     {selected && renderDetail({ id: selected.id, title: selected.name, subtitle: 'VOC 등록 권한', body: <VocPermissionEditor key={selected.id} row={selected} state={state} />, requestClose: () => setSelectedId(null) })}
   </div>;
 }

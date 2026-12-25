@@ -199,6 +199,23 @@ it('replaces the tabs only while selected and keeps the same list row', async ()
   expect(screen.queryByRole('button', { name: '1개 권한 회수' })).toBeNull();
 });
 
+it('keeps the selectable grants and the denies on one card (#4694)', async () => {
+  // A card has no role, so its own shadow marks it.
+  const card = (element: HTMLElement) => element.closest('.elevation-panel');
+  const { boxes, list } = await mountBatch(grants, revokeSuccess, [{
+    id: '33333333-3333-4333-8333-333333333333', actor_id: actor, capability: 'voc.read', managed_system_id: null,
+    reason: '검토', created_by_actor_id: actor, created_at: createdAt,
+  }]);
+  const shared = card(list.getByRole('table'));
+  expect(shared).not.toBeNull();
+  await userEvent.click(boxes[0]!);
+  fireEvent.click(boxes[2]!, { shiftKey: true });
+  expect(within(shared as HTMLElement).getAllByRole('checkbox', { checked: true })).toHaveLength(3);
+  openDenies();
+  await waitFor(() => expect(list.queryByRole('checkbox')).toBeNull());
+  expect(card(await list.findByRole('button', { name: /VOC 조회/ }))).toBe(shared);
+});
+
 it('uses the English revoke label with a long reason and the detail open', async () => {
   const { boxes, list } = await mountBatch(grants, revokeSuccess, [], url => {
     const storage = memoryStorage();

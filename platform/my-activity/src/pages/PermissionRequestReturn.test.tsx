@@ -55,8 +55,8 @@ async function openRequests(status: string, intent: string | null, permissions?:
   });
   mountAt(switchableAdapter('user-a', permissions).adapter, '/permission-requests');
   // The page body mounts lazily; under CI load the default 1 s wait is too short (traps.md).
-  await userEvent.click(await screen.findByRole('tab', { name: '내 권한 요청' }, LAZY_MOUNT_WAIT));
-  return within((await screen.findByText('Need access', {}, LAZY_MOUNT_WAIT)).closest('li')!);
+  await userEvent.click(await screen.findByRole('tab', { name: /^내 권한 요청/ }, LAZY_MOUNT_WAIT));
+  return within((await screen.findByText('Need access', {}, LAZY_MOUNT_WAIT)).closest('tr')!);
 }
 
 describe('Return from a requester row', () => {

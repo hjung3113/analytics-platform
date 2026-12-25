@@ -6,6 +6,7 @@
 
 import { ListStateMessage } from '../../../components/ListStateMessage';
 import { PermissionGroupCatalog } from './PermissionGroupCatalog';
+import { PermissionRequestStatusBadge } from './PermissionRequestStatusBadge';
 import { PERMISSION_GROUP_TEXT } from '../../../lib/copy/permission-groups';
 import { submitMoreInfoPermissionRequestBatch } from '../../../lib/api/permission-groups';
 import { PermissionScopeTargetFields, evaluateScopeTarget } from '../../../components/PermissionScopeTargetFields';
@@ -31,9 +32,8 @@ import { rejectedPermissionItem } from '../../../lib/api/permission-batch-error'
 import { declaredSelectionItem, groupPermissionItems, permissionSelectionItem } from '../../../lib/copy/permission-selection';
 import { useIdempotencyKey } from '../../../lib/api/useIdempotencyKey';
 import { getCapabilityDisplayLabel } from '../../../lib/copy/capabilities';
-import { permissionRequestStatusText } from '../../../lib/copy/enum-labels';
 import { HOME_PERMISSION_TEXT } from '../../../lib/copy/home';
-import { PERMISSION_REQUEST_FLOW_COPY, PERMISSION_REQUESTS_PAGE_TEXT } from '../../../lib/copy/permission-requests';
+import { PERMISSION_REQUEST_FLOW_COPY, PERMISSION_REQUESTS_PAGE_TEXT, REQUEST_ACCESS_DIALOG_TEXT } from '../../../lib/copy/permission-requests';
 import {
   GRANT_SCOPE_TEXT,
   type PermissionScopeTargetKind,
@@ -62,6 +62,9 @@ import {
 } from '@ap/feature-shared';
 import {
   Button,
+  Callout,
+  Card,
+  cn,
   FormSurfaceSubmit,
   useFormSurface,
   FormLayout,
@@ -77,11 +80,18 @@ import {
   SelectValue,
   Skeleton,
   SurfacePauseScope,
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
   Textarea,
   TransientOverlayScope,
 } from '@ap/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { X } from 'lucide-react';
+import { MessageCircleQuestion, X } from 'lucide-react';
 import * as React from 'react';
 
 // What may be requested, by whom, and which capabilities take a Managed System come from the declarations the server's
@@ -115,8 +125,10 @@ export function PermissionRequestsScreen({ tabs, ...props }: PermissionRequestsP
   const [localTab, setLocalTab] = React.useState('request');
   const tab = tabs?.active ?? localTab;
   const id = React.useId();
+  const mine = useMyRequestsQuery();
+  const openCount = mine.data?.requests.filter(row => OPEN_PERMISSION_REQUEST_STATUSES.has(row.status)).length ?? 0;
   const request = { value: 'request', label: COPY.newRequest, id: `${id}-request-tab`, controlsId: `${id}-request-panel` };
-  const history = { value: 'history', label: HOME_PERMISSION_TEXT[lang].title, id: `${id}-history-tab`, controlsId: `${id}-history-panel` };
+  const history = { value: 'history', label: HOME_PERMISSION_TEXT[lang].title, id: `${id}-history-tab`, controlsId: `${id}-history-panel`, ...(openCount > 0 ? { badgeCount: openCount } : {}) };
   const requestActive = tab === request.value;
   const { id: selectedTabId, controlsId: selectedPanelId } = requestActive ? request : history;
   const previousPanelId = React.useRef(selectedPanelId);
@@ -137,7 +149,7 @@ export function PermissionRequestsScreen({ tabs, ...props }: PermissionRequestsP
   }, [selectedPanelId, selectedTabId]);
 
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 has-[[data-form-layout-summary]]:max-w-none" data-testid="permission-requests">
+    <div className={cn('mx-auto flex w-full flex-col gap-6', requestActive && 'max-w-4xl has-[[data-form-layout-summary]]:max-w-none')} data-testid="permission-requests">
       <p className="text-sm text-text-muted">{COPY.notice}</p>
       <ListTabs className="break-keep" ariaLabel={PERMISSION_REQUEST_FLOW_COPY[lang].request} activeTab={tab} onTabChange={tabs?.onChange ?? setLocalTab} tabs={[request, history]} />
       <div id={request.controlsId} role="tabpanel" aria-labelledby={request.id} hidden={!requestActive}>
@@ -154,6 +166,21 @@ export function PermissionRequestsScreen({ tabs, ...props }: PermissionRequestsP
       <MyRequests id={history.controlsId} labelledBy={history.id} hidden={tab !== history.value} />
     </div>
   );
+}
+
+/** Requests of every status. The tab count and the table read the same answer. */
+function useMyRequestsQuery() {
+  return useQuery({
+    queryKey: permissionRequestsMineAllKey,
+    queryFn: ({ signal }) => fetchPermissionRequestsMine({ status: 'all', signal }),
+    retry: false,
+  });
+}
+
+/** A request that waits for the requester's answer comes first, then the other open ones. */
+function requestOrder({ status }: MinePermissionRequestRow): number {
+  if (status === 'needs_more_info') return 0;
+  return OPEN_PERMISSION_REQUEST_STATUSES.has(status) ? 1 : 2;
 }
 
 function useManagedSystemsQuery() {
@@ -666,16 +693,13 @@ function MyRequests({ id, labelledBy, hidden }: { id: string; labelledBy: string
   const isSessionCurrent = captureApiSession();
   const COPY = PERMISSION_REQUESTS_PAGE_TEXT[lang];
   const homeCopy = HOME_PERMISSION_TEXT[lang];
+  const columnCopy = REQUEST_ACCESS_DIALOG_TEXT[lang];
   const groupCopy = PERMISSION_GROUP_TEXT[lang];
   const resolveReturn = useHostPermissionRequestReturn();
   const declared = useDeclaredCapabilities();
   const queryClient = useQueryClient();
   const managedSystems = useManagedSystemsQuery();
-  const list = useQuery({
-    queryKey: permissionRequestsMineAllKey,
-    queryFn: ({ signal }) => fetchPermissionRequestsMine({ status: 'all', signal }),
-    retry: false,
-  });
+  const list = useMyRequestsQuery();
   // The newest few refused rows read their reviewer reason up front; older ones reveal it on demand (one small read per row).
   const refusedEager = new Set((list.data?.requests ?? []).filter(row => row.status === 'rejected').slice(0, REFUSAL_REASON_ROWS).map(row => row.id));
   const [confirmingId, setConfirmingId] = React.useState<string | null>(null);
@@ -684,7 +708,7 @@ function MyRequests({ id, labelledBy, hidden }: { id: string; labelledBy: string
     { kind: 'cancel' } | { kind: 'withdraw' | 'row'; id: string } | null
   >(null);
   const panelRef = React.useRef<HTMLElement>(null);
-  const rowRefs = React.useRef(new Map<string, HTMLLIElement>());
+  const rowRefs = React.useRef(new Map<string, HTMLTableRowElement>());
   const withdrawRefs = React.useRef(new Map<string, HTMLButtonElement>());
   const cancelRef = React.useRef<HTMLButtonElement>(null);
 
@@ -730,6 +754,8 @@ function MyRequests({ id, labelledBy, hidden }: { id: string; labelledBy: string
     },
   });
 
+  // Holds the open confirm in either language, so the columns stay still when it opens.
+  const actionWidth = lang === 'en' ? 'w-40' : 'w-28';
   const systemName = (id: string | null): string => {
     if (id === null) return COPY.scopeAll;
     return managedSystems.data?.items.find((ms) => ms.id === id)?.name ?? COPY.unknownManagedSystem;
@@ -737,122 +763,131 @@ function MyRequests({ id, labelledBy, hidden }: { id: string; labelledBy: string
 
   return (
     <section ref={panelRef} id={id} role="tabpanel" aria-labelledby={labelledBy} tabIndex={0} hidden={hidden}>
-      {list.isPending ? (
-        <output className="flex flex-col gap-2" aria-label={homeCopy.loading}>
-          {SKELETON_KEYS.map((k) => (
-            <Skeleton key={k} className="h-16 w-full" />
-          ))}
-        </output>
-      ) : list.isError ? (
-        <ListStateMessage
-          variant="error"
-          title={homeCopy.loadError}
-          action={{ label: homeCopy.retry, onClick: () => void list.refetch() }}
-        />
-      ) : list.data.requests.length === 0 ? (
-        <ListStateMessage variant="empty" title={COPY.empty} />
-      ) : (
-        <ul className="flex flex-col divide-y divide-border-subtle rounded-md border border-border-subtle">
-          {list.data.requests.map((row) => {
-            const returnAction = row.status === 'approved' ? resolveReturn?.(row.return_route_intent) : null;
-            return <li
-              key={row.id}
-              ref={(el) => {
-                if (el) rowRefs.current.set(row.id, el);
-                else rowRefs.current.delete(row.id);
-              }}
-              tabIndex={-1}
-              className="flex flex-col gap-1 px-3 py-3 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring"
-            >
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <span className="text-sm font-medium text-text-primary">
-                  {requestedScopeTargetLabel(row, lang) ?? getCapabilityDisplayLabel(row.requested_capability, declared, lang)}
-                </span>
-                <span className="text-xs text-text-secondary">
-                  {permissionRequestStatusText[row.status][lang]}
-                </span>
-              </div>
-              <p className="text-xs text-text-muted">
-                {requestedScopeTargetLabel(row, lang) !== null
-                  ? getCapabilityDisplayLabel(row.requested_capability, declared, lang)
-                  : systemName(row.requested_managed_system_id)}{' '}
-                · <FeatureTimestamp at={row.created_at} notation="list" />
-                {row.permission_group ? ` · ${groupCopy.origin(row.permission_group.name)}` : null}
-              </p>
-              <p className="line-clamp-2 text-sm text-text-primary">{row.reason}</p>
-              {row.batch_id && row.status === 'needs_more_info' ? <BatchMoreInfo batchId={row.batch_id} rowId={row.id} /> : null}
-              {row.status === 'needs_more_info' && <MoreInfoNote id={row.id} batch={Boolean(row.batch_id)} />}
-              {row.status === 'rejected' && (
-                <RefusalNote
-                  id={row.id}
-                  eager={refusedEager.has(row.id)}
-                  label={requestedScopeTargetLabel(row, lang) ?? `${getCapabilityDisplayLabel(row.requested_capability, declared, lang)} · ${systemName(row.requested_managed_system_id)}`}
-                />
-              )}
-              {returnAction ? (
-                <div className="pt-1" data-row-actions="">
-                  <PermissionReturnButton label={homeCopy.returnToScreen} selectionNotice={returnAction.selectionNotice} onClick={returnAction.navigate} />
-                </div>
-              ) : null}
-              {OPEN_PERMISSION_REQUEST_STATUSES.has(row.status) &&
-                (confirmingId === row.id ? (
-                  // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- Escape bubbles from the confirm buttons inside; the wrapper is not itself interactive
-                  <div
-                    className="flex flex-wrap items-center gap-2 pt-1"
-                    data-row-actions=""
-                    onKeyDown={(event) => {
-                      if (event.key !== 'Escape' || withdraw.isPending) return;
-                      event.stopPropagation();
-                      closeConfirm(row.id);
+      <Card className="relative overflow-x-auto">
+        {list.isPending ? (
+          <output className="flex flex-col gap-2 p-4" aria-label={homeCopy.loading}>
+            {SKELETON_KEYS.map((k) => (
+              <Skeleton key={k} className="h-9 w-full" />
+            ))}
+          </output>
+        ) : list.isError ? (
+          <ListStateMessage
+            variant="error"
+            title={homeCopy.loadError}
+            action={{ label: homeCopy.retry, onClick: () => void list.refetch() }}
+          />
+        ) : list.data.requests.length === 0 ? (
+          <ListStateMessage variant="empty" title={COPY.empty} />
+        ) : (
+          // A reason can run over many lines, so every cell starts at the top of its row.
+          <div className="[&_td]:align-top [&_tr:focus-visible]:-outline-offset-2">
+            <Table>
+              <TableCaption srOnly>{homeCopy.title}</TableCaption>
+              <TableHeader>
+                <TableRow>
+                  <TableHead scope="col">{columnCopy.status}</TableHead>
+                  <TableHead scope="col">{COPY.capability}</TableHead>
+                  <TableHead scope="col">{COPY.managedSystem}</TableHead>
+                  <TableHead scope="col">{columnCopy.requestedAt}</TableHead>
+                  <TableHead scope="col" className="w-full">{columnCopy.reason}</TableHead>
+                  <TableHead scope="col"><span className="sr-only">{COPY.rowActions}</span></TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {[...list.data.requests].sort((a, b) => requestOrder(a) - requestOrder(b)).map((row) => {
+                  const returnAction = row.status === 'approved' ? resolveReturn?.(row.return_route_intent) : null;
+                  const capability = getCapabilityDisplayLabel(row.requested_capability, declared, lang);
+                  const scopeTarget = requestedScopeTargetLabel(row, lang);
+                  const system = scopeTarget ?? systemName(row.requested_managed_system_id);
+                  const rowLabel = scopeTarget ?? `${capability} · ${system}`;
+                  return <TableRow
+                    key={row.id}
+                    ref={(el) => {
+                      if (el) rowRefs.current.set(row.id, el);
+                      else rowRefs.current.delete(row.id);
                     }}
+                    tabIndex={-1}
                   >
-                    <span className="text-sm text-text-primary">
-                      {homeCopy.withdrawConfirm}
-                    </span>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      disabled={withdraw.isPending}
-                      onClick={() => withdraw.mutate(row)}
-                    >
-                      {COPY.confirmWithdraw}
-                    </Button>
-                    <Button
-                      ref={cancelRef}
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      disabled={withdraw.isPending}
-                      onClick={() => closeConfirm(row.id)}
-                    >
-                      {homeCopy.cancel}
-                    </Button>
-                  </div>
-                ) : (
-                  <div className="pt-1" data-row-actions="">
-                    <Button
-                      ref={(el) => {
-                        if (el) withdrawRefs.current.set(row.id, el);
-                        else withdrawRefs.current.delete(row.id);
-                      }}
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      aria-label={`${homeCopy.withdraw}: ${requestedScopeTargetLabel(row, lang) ?? `${getCapabilityDisplayLabel(row.requested_capability, declared, lang)} · ${systemName(row.requested_managed_system_id)}`}`}
-                      onClick={() => {
-                        setConfirmingId(row.id);
-                        setFocusTarget({ kind: 'cancel' });
-                      }}
-                    >
-                      {homeCopy.withdraw}
-                    </Button>
-                  </div>
-                ))}
-            </li>;
-          })}
-        </ul>
-      )}
+                    <TableCell><div className="w-max pt-px"><PermissionRequestStatusBadge status={row.status} /></div></TableCell>
+                    <TableCell><div className="w-max max-w-48 py-1 font-medium">{capability}</div></TableCell>
+                    <TableCell><div className="w-max max-w-48 py-1 text-text-secondary">{system}</div></TableCell>
+                    <TableCell><div className="whitespace-nowrap py-1 text-text-secondary"><FeatureTimestamp at={row.created_at} notation="list" /></div></TableCell>
+                    <TableCell>
+                      <div className="flex min-w-64 max-w-prose flex-col gap-1 py-1">
+                        <p className="whitespace-pre-wrap">{row.reason}</p>
+                        {row.permission_group ? <p className="text-xs text-text-secondary">{groupCopy.origin(row.permission_group.name)}</p> : null}
+                        {row.status === 'needs_more_info' && <MoreInfoNote id={row.id} batch={Boolean(row.batch_id)} />}
+                        {row.batch_id && row.status === 'needs_more_info' ? <BatchMoreInfo batchId={row.batch_id} rowId={row.id} /> : null}
+                        {row.status === 'rejected' && <RefusalNote id={row.id} eager={refusedEager.has(row.id)} label={rowLabel} />}
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      {returnAction ? (
+                        <div className="ml-auto w-max max-w-64 py-1" data-row-actions="">
+                          <PermissionReturnButton label={homeCopy.returnToScreen} selectionNotice={returnAction.selectionNotice} onClick={returnAction.navigate} />
+                        </div>
+                      ) : null}
+                      {OPEN_PERMISSION_REQUEST_STATUSES.has(row.status) &&
+                        (confirmingId === row.id ? (
+                          // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- Escape bubbles from the confirm buttons inside; the wrapper is not itself interactive
+                          <div
+                            className={cn('ml-auto flex flex-wrap items-center justify-end gap-2 py-1', actionWidth)}
+                            data-row-actions=""
+                            onKeyDown={(event) => {
+                              if (event.key !== 'Escape' || withdraw.isPending) return;
+                              event.stopPropagation();
+                              closeConfirm(row.id);
+                            }}
+                          >
+                            <span className="w-full text-right">{homeCopy.withdrawConfirm}</span>
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              disabled={withdraw.isPending}
+                              onClick={() => withdraw.mutate(row)}
+                            >
+                              {COPY.confirmWithdraw}
+                            </Button>
+                            <Button
+                              ref={cancelRef}
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              disabled={withdraw.isPending}
+                              onClick={() => closeConfirm(row.id)}
+                            >
+                              {homeCopy.cancel}
+                            </Button>
+                          </div>
+                        ) : (
+                          <div className={cn('ml-auto flex justify-end py-1', actionWidth)} data-row-actions="">
+                            <Button
+                              ref={(el) => {
+                                if (el) withdrawRefs.current.set(row.id, el);
+                                else withdrawRefs.current.delete(row.id);
+                              }}
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              aria-label={`${homeCopy.withdraw}: ${rowLabel}`}
+                              onClick={() => {
+                                setConfirmingId(row.id);
+                                setFocusTarget({ kind: 'cancel' });
+                              }}
+                            >
+                              {homeCopy.withdraw}
+                            </Button>
+                          </div>
+                        ))}
+                    </TableCell>
+                  </TableRow>;
+                })}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+      </Card>
     </section>
   );
 }
@@ -868,7 +903,7 @@ function BatchMoreInfo({ batchId, rowId }: { batchId: string; rowId: string }) {
   const ready = !membership.isFetching && !membership.isError && rows.some(row => row.id === rowId);
   const { key } = useIdempotencyKey(JSON.stringify({ batchId, rows: rows.map(row => [row.id, row.revision]), note }));
   const mutation = useMutation({ mutationFn: () => submitMoreInfoPermissionRequestBatch(batchId, { note: note.trim(), expected_revisions: Object.fromEntries(rows.map(row => [row.id, row.revision])) }, key), onSuccess: async () => { setNote(''); notifySuccess(groupCopy.answered); await client.invalidateQueries({ queryKey: permissionRequestsMineKey }); await client.invalidateQueries({ queryKey: ['permission-requests'] }); }, onError: async error => { if (error instanceof ApiError && error.code === 'conflict.stale_write') await client.invalidateQueries({ queryKey: permissionRequestsMineKey }); } });
-  return <div className="flex flex-col gap-2"><Label htmlFor={`batch-answer-${rowId}`}>{groupCopy.answer}</Label><Textarea id={`batch-answer-${rowId}`} value={note} maxLength={REASON_MAX} disabled={mutation.isPending} onChange={event => setNote(event.target.value)} /><Button disabled={mutation.isPending || !note.trim() || !ready} onClick={() => { if (ready) mutation.mutate(); }}>{groupCopy.batchAnswer}</Button>{membership.isError ? <p role="alert">{homeCopy.loadError}<Button onClick={() => void membership.refetch()}>{homeCopy.retry}</Button></p> : null}{mutation.isError ? <p role="alert">{mapHostedError(mutation.error, { lang }).message}</p> : null}</div>;
+  return <div className="flex flex-col gap-2"><Label htmlFor={`batch-answer-${rowId}`}>{groupCopy.answer}</Label><Textarea id={`batch-answer-${rowId}`} value={note} maxLength={REASON_MAX} disabled={mutation.isPending} onChange={event => setNote(event.target.value)} /><Button type="button" disabled={mutation.isPending || !note.trim() || !ready} onClick={() => { if (ready) mutation.mutate(); }}>{groupCopy.batchAnswer}</Button>{membership.isError ? <p role="alert">{homeCopy.loadError}<Button type="button" onClick={() => void membership.refetch()}>{homeCopy.retry}</Button></p> : null}{mutation.isError ? <p role="alert">{mapHostedError(mutation.error, { lang }).message}</p> : null}</div>;
 }
 
 // The latest admin question comes from the owner detail, fetched only for a row that asks for more information.
@@ -903,7 +938,7 @@ function RefusalNote({ id, eager, label }: { id: string; eager: boolean; label: 
   return <p className="text-sm text-text-primary">{decision?.reason ? `${COPY.refusalReason}: ${decision.reason}` : COPY.refusalNoReason}</p>;
 }
 
-function MoreInfoNote({ id, batch }: { id: string; batch: boolean }): React.ReactElement {
+function MoreInfoNote({ id, batch }: { id: string; batch: boolean }): React.ReactElement | null {
   const lang = useHostLang();
   const COPY = PERMISSION_REQUESTS_PAGE_TEXT[lang];
   const detail = useQuery({
@@ -912,14 +947,12 @@ function MoreInfoNote({ id, batch }: { id: string; batch: boolean }): React.Reac
     retry: false,
   });
   const question = detail.data?.latest_admin_question?.note;
+  // A batch is answered in the field below, so only a single request needs the hint.
+  if (question === undefined && batch) return null;
   return (
-    <>
-      {question !== undefined && (
-        <p className="text-sm text-text-primary">
-          {COPY.adminQuestion}: {question}
-        </p>
-      )}
-      {!batch ? <p className="text-xs text-text-muted">{COPY.moreInfoHint}</p> : null}
-    </>
+    <Callout tone="amber" size="compact" icon={<MessageCircleQuestion className="size-4" aria-hidden />}>
+      {question !== undefined && <span className="block whitespace-pre-wrap text-sm text-text-primary">{COPY.adminQuestion}: {question}</span>}
+      {!batch && <span className="block">{COPY.moreInfoHint}</span>}
+    </Callout>
   );
 }

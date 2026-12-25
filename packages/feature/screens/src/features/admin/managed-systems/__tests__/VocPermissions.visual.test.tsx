@@ -95,6 +95,17 @@ describe('VOC permission review fixes', () => {
     expect(apply).toHaveAccessibleDescription('선택한 시스템이 이미 같은 설정입니다. 변경할 시스템이 없습니다.');
     fireEvent.click(apply); expect(mock.bulk).not.toHaveBeenCalled();
   });
+  it('puts the table and its no-match message on one card and keeps row selection there (#4694)', async () => {
+    mock.modes = {};
+    mount();
+    // A card has no role, so its own shadow marks it.
+    const card = screen.getByRole('table').closest<HTMLElement>('.elevation-panel');
+    if (!card) throw new Error('The table stands on no card');
+    fireEvent.click(within(card).getByRole('checkbox', { name: 'Power BI 선택' }));
+    expect(screen.getByRole('region', { name: '일괄 변경 대상 목록' })).toHaveTextContent('Power BI');
+    await filterRestricted();
+    expect(within(card).getByText('조건에 맞는 시스템이 없습니다.')).toBeInTheDocument();
+  });
   it('gives the checkbox a 24px label target whose padding selects without opening the row', () => {
     mount(); const checkbox = screen.getByRole('checkbox', { name: 'Power BI 선택' });
     const label = checkbox.closest('label');

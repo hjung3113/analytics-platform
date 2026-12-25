@@ -3,7 +3,7 @@ import { SYSTEMS_MESSAGES } from '../messages';
 import { RotateCw } from 'lucide-react';
 import { PlatformPage, LoadingBlock, Panel, StateMessage, DetailDrawer } from '@ap/components';
 import { FeatureBridge, useSystemsOverview } from '@ap/feature-bridge';
-import { Button, StatusBadge } from '@ap/ui';
+import { Button, Card, StatusBadge } from '@ap/ui';
 import { SystemVocPermissions, type SystemPermissionRow } from '@ap/feature-screens/operator-screens/managed-systems';
 import { systemRows, type SystemRow } from '../system-rows';
 
@@ -32,28 +32,28 @@ function SystemsTable() {
   const { status, data, refetch } = useSystemsOverview();
   if (status === 'pending') return <Panel><LoadingBlock rows={4} /></Panel>;
   if (status === 'error' || data === undefined) {
-    return <StateMessage tone="danger" icon={<RotateCw className="size-4" aria-hidden />} title={m('systemsCouldNotLoadTheSystems')}
+    return <Card padding="compact"><StateMessage tone="danger" icon={<RotateCw className="size-4" aria-hidden />} title={m('systemsCouldNotLoadTheSystems')}
       body={m('systemsTheLinkListCouldNotBeRead')}
-      action={<Button size="sm" variant="secondary" onClick={refetch}><RotateCw className="size-3.5" aria-hidden />{m('systemsRetry')}</Button>} />;
+      action={<Button size="sm" variant="secondary" onClick={refetch}><RotateCw className="size-3.5" aria-hidden />{m('systemsRetry')}</Button>} /></Card>;
   }
   const rows = systemRows(data, registry.spaces);
   if (rows.length === 0) {
-    return <StateMessage icon={<RotateCw className="size-4" aria-hidden />} title={m('systemsNoSystemsAreRegistered')}
-      body={m('systemsBusinessSystemsAppearHereOnceTheServer')} />;
+    return <Card padding="compact"><StateMessage icon={<RotateCw className="size-4" aria-hidden />} title={m('systemsNoSystemsAreRegistered')}
+      body={m('systemsBusinessSystemsAppearHereOnceTheServer')} /></Card>;
   }
-  const baseline = <table className="w-full text-sm">
+  const baseline = <Card className="relative overflow-x-auto"><table className="w-full text-sm">
     <caption className="sr-only">{m('systemsBusinessSystemsAndTheirTrackedSystems')}</caption>
-    <thead><tr className="t-table-header text-left text-text-muted">{HEADERS.map(header => <th key={header.en} scope="col" className="py-1 pr-3 font-semibold">{tx(header)}</th>)}</tr></thead>
+    <thead><tr className="t-table-header text-left text-text-muted">{HEADERS.map(header => <th key={header.en} scope="col" className="px-4 py-1 font-semibold">{tx(header)}</th>)}</tr></thead>
     <tbody>{rows.map(row => <tr key={row.key} data-kind={row.kind} className="border-t border-border-subtle">
-      <td className="py-2 pr-3"><SpaceCell row={row} lang={lang} tx={tx} /></td>
-      <td className="py-2 pr-3">
+      <td className="px-4 py-2"><SpaceCell row={row} lang={lang} tx={tx} /></td>
+      <td className="px-4 py-2">
         {row.systemName ?? <span className="text-text-muted">{m('systemsNotInTheList')}</span>}
         {row.kind === 'platform' && <span className="ml-2 text-xs text-text-muted">{m('systemsDefaultForScreensWithoutASpace')}</span>}
         {row.archived && <span className="ml-2 text-xs text-text-muted">{m('systemsArchived')}</span>}
       </td>
-      <td className="py-2"><LinkState row={row} lang={lang} /></td>
+      <td className="px-4 py-2"><LinkState row={row} lang={lang} /></td>
     </tr>)}</tbody>
-  </table>;
+  </table></Card>;
   const permissionRows: SystemPermissionRow[] = rows.map(row => {
     const id = row.kind === 'platform' ? data.platformManagedSystemId
       : row.kind === 'space' ? data.links.find(link => link.spaceId === row.spaceId)?.managedSystemId
