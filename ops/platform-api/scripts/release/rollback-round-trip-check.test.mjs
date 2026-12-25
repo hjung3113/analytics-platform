@@ -51,8 +51,7 @@ case "$1 $2" in
   "tag platform-release-backend:prev") [ "$SCENARIO" != install-tag-fails ] || exit 17 ;;
   "inspect --format")
     case "$*" in
-      *.Mounts*/var/lib/postgresql/data*) echo volume fixture-pg ;;
-      *.Mounts*) echo volume fixture-minio ;;
+      *.Mounts*) echo '[{"Type":"volume","Name":"fixture-pg","Destination":"/var/lib/postgresql/data"},{"Type":"volume","Name":"fixture-minio","Destination":"/data"}]' ;;
       *.State.Health*) echo running healthy ;;
       *) echo sha256:fixture ;;
     esac ;;
@@ -60,12 +59,13 @@ case "$1 $2" in
   compose\\ *)
     case "$*" in
       *"select hash from drizzle"*) echo fixture-hash ;;
-      *" config") printf '%s\\n' services: '  postgres:' '    volumes:' '      - type: volume' '        source: pg' '        target: /var/lib/postgresql/data' \\
-        '  minio:' '    volumes:' '      - type: volume' '        source: minio' '        target: /data' volumes: '  pg:' '    name: fixture-pg' '  minio:' '    name: fixture-minio' ;;
+      *" config --format json") echo '{"services":{"postgres":{"volumes":[{"type":"volume","source":"pg","target":"/var/lib/postgresql/data"}]},"minio":{"volumes":[{"type":"volume","source":"minio","target":"/data"}]}},"volumes":{"pg":{"name":"fixture-pg"},"minio":{"name":"fixture-minio"}}}' ;;
     esac
     ;;
   run\\ *)
     case "$*" in
+      # upgrade.sh compares the data settings with the real Node.
+      *"--entrypoint node"*) shift 12; exec node "$@" ;;
       *"--entrypoint cat"*) echo '{"entries":[{"tag":"0000_fixture"}]}' ;;
       *"--entrypoint sh"*) echo 'fixture-hash  0000_fixture.sql' ;;
     esac

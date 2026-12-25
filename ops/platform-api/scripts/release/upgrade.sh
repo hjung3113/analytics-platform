@@ -18,7 +18,9 @@
 #      it ends at once when MENU_DECLARATIONS_FILE is unset). What the new server would refuse, a check that cannot run, or a
 #      compose file that starts another backend image than :local (without a restore pin file) stops here
 #   1. data services started when they are down (an existing container as it is). Refuses when postgres or minio would get another data
-#      volume than they use now: an upgrade never moves data. Supported identity (platform, v0.24.0 or later), current journal vs the target migrate image's
+#      volume than they use now: an upgrade never moves data. Node in the image of the installed backend container compares this (without
+#      such a container: in the target backend image), each time with the same image id; when it cannot run, this refuses too.
+#      Supported identity (platform, v0.24.0 or later), current journal vs the target migrate image's
 #      journal (read-only compare of applied migration hashes with the hashes of the image's migrations; refuses on divergence);
 #      the job queue schema version of the database must be the one the installed backend image needs (refuses, naming the way out);
 #      several containers of the backend or the edge are refused too
@@ -124,8 +126,10 @@ STACK_UP=0      # 1: and it finished without an error or a signal
 RESTORE_CMD=''
 QUEUE_BEFORE=''
 DB_ID=''            # the database cluster that was checked and backed up
-DATA_MOUNTS=''      # where postgres and minio kept their data at the check (lines of mounted_data)
+DATA_MOUNTS=''      # where postgres and minio kept their data at the check: one line of JSON, written and read by Node only
+DATA_NODE=''        # the image whose Node compares the data settings, by id for the whole run: the last `up` replaces the container
 DATA_WHY=''         # why the last same_data said no
+DATA_FIX=''         # and what to do before the next run
 DATA_STATE=''       # `changed`: the configuration is not shown to keep the data, nothing was started with it; `starting`: an `up` with it was called; `unconfirmed`: postgres or minio may be on other data
 BACKEND_ID=''
 BACKEND_WAS_RUNNING=0 # 1: the installed images and this database worked together when this run started
@@ -198,7 +202,7 @@ stop_stack_cmd() { # what stops backend and edge before a restore. Data not conf
     [ -z "$SVC_NAMES" ] || names="${names:+$names }${SVC_NAMES//, / }"
   done
   if [ -n "$names" ]; then printf 'docker stop %s' "$names"
-  else printf "docker stop <their names>. To find them: docker ps -a --filter label=com.docker.compose.project=%s --filter label=com.docker.compose.oneoff=False --format '{{.Label \"com.docker.compose.service\"}} {{.Names}}'" "$PROJECT"; fi
+  else printf "docker stop <the names of the backend and edge containers, no others>. To find them: docker ps -a --filter label=com.docker.compose.project=%s --filter label=com.docker.compose.oneoff=False --format '{{.Label \"com.docker.compose.service\"}} {{.Names}}'" "$PROJECT"; fi
 }
 image_rollback_cmd() { # the docker tag commands that move :local back to the :pre-<ts> rollback set
   local s=''
@@ -277,7 +281,7 @@ print_stopped() { # the last lines of a failed run whose maintenance work has se
   bk_log "UPGRADE STOPPED (exit $rc). The backend was not started again by this script."
   if [ "$DATA_STATE" = unconfirmed ]; then bk_log 'Nothing was migrated. The way on is the restore above.'; return 0; fi
   if [ "$DATA_STATE" = changed ]; then
-    bk_log "No \`up\` for $PROJECT before the compose configuration names the data in use again (${DATA_MOUNTS//$'\n'/, }): it could move the data."
+    bk_log "No \`up\` for $PROJECT before the compose configuration names the data in use again ($DATA_MOUNTS): it could move the data."
     [ "$MIGRATE_STARTED" -eq 1 ] || [ "$BACKEND_WAS_RUNNING" -eq 0 ] || bk_log "Nothing was migrated. To serve again without upgrading, restart the existing container: $(bk_start_backend_cmd)"
     return 0
   fi
@@ -417,14 +421,16 @@ check_installed_edge() { # sets EDGE_ID; refuses only when there are several
     *) EDGE_ID=unreadable ;;
   esac
 }
-check_installed_backend() { # sets what bk_read_running_backend sets; refuses unless QUEUE_BEFORE is what the installed backend image needs
-  local needs override=''
+read_installed_backend() { # sets what bk_read_running_backend sets
   bk_read_running_backend
   case "$BACKEND_FOUND" in
-    1) return 0 ;;
     2) refuse_several "$BACKEND_WHY" ;;
     4) bk_die "$BACKEND_WHY; nothing was stopped" ;;
   esac
+}
+check_installed_backend() { # refuses unless QUEUE_BEFORE is what the installed backend image needs
+  local needs override=''
+  [ -n "$BACKEND_ID" ] || return 0
   needs="$(bk_image_queue_version "$BACKEND_ID")" || bk_die "could not read the job queue schema version that the installed backend image $BACKEND_ID needs; nothing was stopped"
   [ "$QUEUE_BEFORE" != "$needs" ] || return 0
   bk_log "The job queue schema version of the database is $QUEUE_BEFORE, but the installed backend image $BACKEND_ID needs $needs."
@@ -440,132 +446,109 @@ check_installed_backend() { # sets what bk_read_running_backend sets; refuses un
   bk_die 'the database does not match the installed backend. Nothing was stopped or migrated.'
 }
 db_cluster_id() { bk_psql -d postgres -c 'select system_identifier from pg_control_system()'; }
-# Where postgres and minio keep their data by the compose configuration, as an `up -d` called now gets it (a pin file names images
-# only). Prints "<service> volume <name>" or "<service> bind <path>" lines; a place that is not read with certainty has no line.
-# What is read is a closed set, and everything else is refused:
-#   a logical volume key and its reference   [a-zA-Z0-9._-]+ (compose schema)
-#   a volume name                            [a-zA-Z0-9][a-zA-Z0-9_.-]* (docker)
-#   a bind source                            an absolute path without a line break
-# each in the forms compose writes a string in: plain (a leading hyphen too), or in quotes when the plain form would be another type
-# or an indicator (`"123"`, `"true"`, `"null"`, `"1.5"`, `'-'`). A key of more than 128 characters stands after `? `, its value after `: `.
-# The resolved configuration holds secrets: it only goes through this pipe, and the error text of compose is dropped.
-configured_data() {
-  bk_dc config 2>/dev/null | awk '
-    # The string of one YAML scalar as compose writes it: plain, single-quoted (a quote doubled) or double-quoted, with each dollar
-    # sign doubled. Empty for any other form.
-    function decode(s,   q, i, c, n, out) {
-      if (index(s, "\n")) return ""
-      q = substr(s, 1, 1)
-      if (q == "\"" || q == "\047") {
-        if (length(s) < 2 || substr(s, length(s)) != q) return ""
-        s = substr(s, 2, length(s) - 2)
-        for (i = 1; i <= length(s); i++) {
-          c = substr(s, i, 1)
-          if (c == q || (q == "\"" && c == "\\")) {
-            n = substr(s, ++i, 1)
-            if (c == "\"" || (c == "\047" && n != c)) return ""
-            if (c == "\\" && n == "t") n = "\t"
-            else if (c == "\\" && n != "\\" && n != "\"") return ""
-            c = n
-          }
-          out = out c
-        }
-        s = out
-      } else if (s !~ /^[-A-Za-z0-9\/_.]/ || s ~ /^-( |$)|: |:$| #| $/) return ""
-      out = s
-      gsub(/\$\$/, "", out)
-      if (index(out, "$")) return ""
-      gsub(/\$\$/, "$", s)
-      return s
-    }
-    function volume_key(s) { s = decode(s); return s ~ /^[a-zA-Z0-9._-]+$/ ? s : "" }
-    function volume_name(s) { s = decode(s); return s ~ /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/ ? s : "" }
-    function bind_source(s) { s = decode(s); return s ~ /^\// ? path(s) : "" }
-    function path(s) { if (s != "/") sub(/\/+$/, "", s); return s }
-    function take(k) { sub(/^ *[a-z]+: ?/, ""); raw[k] = $0; last = k; depth = indent }
-    function item(   place) { # the end of one entry of `volumes:`
-      if (entry) {
-        place = path(decode(raw["target"]))
-        if (place == "") unsure[service] = 1
-        if (place == data[service]) { type[service] = raw["type"]; from[service] = raw["source"] }
-      }
-      entry = 0
-      raw["type"] = raw["source"] = raw["target"] = ""
-    }
-    BEGIN { data["postgres"] = "/var/lib/postgresql/data"; data["minio"] = "/data" }
-    { indent = match($0, /[^ ]/) - 1 }
-    # A value that goes on over more lines: a line break is one space. An empty line would be a line break of the value.
-    last != "" && indent < 0 { raw[last] = raw[last] "\n"; next }
-    last != "" && indent > depth { raw[last] = raw[last] " " substr($0, indent + 1); next }
-    { last = "" }
-    /^[^ ]/ { item(); top = $1; service = section = key = "" }
-    top == "services:" && /^  [^ ]/ { item(); service = $1; sub(/:$/, "", service); section = "" }
-    top == "services:" && /^    [^ -]/ { item(); section = $1 }
-    top == "services:" && section == "volumes:" && (service in data) {
-      if ($0 ~ /^ +- /) { item(); sub(/- /, "  "); indent += 2; entry = indent }
-      if (entry && indent == entry && $1 ~ /^(type|source|target):$/) take(substr($1, 1, length($1) - 1))
-    }
-    top == "volumes:" && /^  : / { sub(/:/, " "); indent = 4 }
-    top == "volumes:" && /^  [^ ]/ { key = substr($0, 3); if (!sub(/^[?] /, "", key)) sub(/:$/, "", key); key = volume_key(key) }
-    top == "volumes:" && /^    name:/ { take("name of " key) }
-    END {
-      item()
-      for (s in data) {
-        place = ""
-        if (type[s] == "bind") place = bind_source(from[s])
-        else if (type[s] == "volume" && volume_key(from[s]) != "") place = volume_name(raw["name of " volume_key(from[s])])
-        if (!(s in unsure) && place != "") print s, type[s], place
-      }
-    }'
-}
-data_dir() { if [ "$1" = postgres ]; then echo /var/lib/postgresql/data; else echo /data; fi; } # where the service has its data in its container
-mounted_data() { # the same lines from the containers as they are now
-  local svc mount
-  for svc in postgres minio; do
-    bk_service_container "$svc" || continue
-    # The dot keeps the line breaks at the end, which `$(...)` drops; docker itself adds one. A source with a line break has no line
-    # here: what reads these lines would compare a part of it.
-    mount="$(docker inspect --format "{{range .Mounts}}{{if eq .Destination \"$(data_dir "$svc")\"}}{{.Type}} {{if eq .Type \"volume\"}}{{.Name}}{{else}}{{.Source}}{{end}}{{end}}{{end}}" "$SVC_ID" 2>/dev/null && printf .)" || continue
-    mount="${mount%$'\n'.}"
-    if [[ "$mount" =~ ^[a-z]+\ . ]] && [[ "$mount" != *$'\n'* ]]; then printf '%s %s\n' "$svc" "$mount"; fi
-  done
-}
 # The one comparison of the data settings: an upgrade never moves data, so both services keep what DATA_MOUNTS says from the first
 # check to the end of the run. The configuration is read again by every `up`, and files and variables can change in between.
-same_data() { # same_data <configured|mounted>: is that, read now, what DATA_MOUNTS says for both services? If not, or not readable, DATA_WHY says why
-  local lines svc was is moved=''
-  DATA_WHY=''
-  lines="$("$1_data")" || lines=''
-  for svc in postgres minio; do
-    was="$(sed -n "s/^$svc //p" <<<"$DATA_MOUNTS")"
-    is="$(sed -n "s/^$svc //p" <<<"$lines")"
-    if [ -z "$is" ] && [ "$1" = mounted ]; then
-      DATA_WHY="could not read where $svc keeps its data now (the mount at $(data_dir "$svc") of its container; a path with a line break is not read)"
-      return 1
-    elif [ -z "$is" ]; then
-      DATA_WHY="could not read where the compose configuration puts the data of $svc (its mount at $(data_dir "$svc"); see why: $(bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}") config --quiet; no message there: it is written in a form this script does not read)"
-      return 1
+# Node compares whole JSON values, and only the mount at the data path: its type and its real name (volume) or directory (bind). Which
+# names exist is the business of the volume driver. The shell never takes a name or a path apart; texts show them in their JSON form.
+# Answer: records of four fields, each ended by NUL, the last one `end`. `moved` has both directories when they can be the same one.
+DATA_JS='
+import { resolve } from "node:path/posix";
+import { text } from "node:stream/consumers";
+const DATA = { postgres: "/var/lib/postgresql/data", minio: "/data" };
+const mode = process.argv[1];
+const [first, ...rest] = (await text(process.stdin)).split("\n");
+const checked = mode === "baseline" ? {} : JSON.parse(first);
+const out = [];
+const tell = (kind, what = "", a = "", b = "") => out.push(kind, what, a, b);
+const same = (value) => value;
+const undouble = (value) => value.split("$$").join("$"); // compose doubles each dollar sign, in JSON too
+const only = (mounts, key, plain, at) => {
+  const found = mounts.filter((mount) => resolve("/", plain(mount[key])) === at);
+  return found.length === 1 ? found[0] : {};
+};
+const place = (type, name, source) => {
+  const value = type === "volume" ? name() : type === "bind" ? source.replace(/(?!^)\/+$/, "") : "";
+  if (!value) throw new Error("no volume or directory");
+  return [type, value];
+};
+const mounted = (line, at) => {
+  const mount = only(JSON.parse(line), "Destination", same, at);
+  return place(mount.Type, () => mount.Name, mount.Source);
+};
+const configured = (config, service, at) => {
+  const mount = only(config.services[service].volumes, "target", undouble, at);
+  // Without a source `up` keeps the volume that the container has there.
+  const name = () => mount.source ? undouble(config.volumes[mount.source].name) : checked[service][0] === "volume" ? checked[service][1] : "(anonymous)";
+  return place(mount.type, name, undouble(mount.source ?? ""));
+};
+const show = ([type, value]) => `${type} ${JSON.stringify(value)}`;
+const data = {};
+for (const [service, at] of Object.entries(DATA)) {
+  const was = checked[service];
+  let is;
+  try {
+    is = mode === "configured" ? configured(JSON.parse(rest.join("\n")), service, at) : mounted(rest[service === "postgres" ? 0 : 1], at);
+  } catch {
+    tell("unread", service, at); // never the error: it can quote the configuration
+    break;
+  }
+  data[service] = is;
+  if (!was || (was[0] === is[0] && was[1] === is[1])) continue;
+  const what = mode === "configured" ? `now ${show(was)}, configured ${show(is)}` : `checked ${show(was)}, now ${show(is)}`;
+  tell("moved", `${service} (${what})`, ...(was[0] === "bind" && is[0] === "bind" ? [was[1], is[1]] : []));
+}
+if (mode === "baseline") tell("data", JSON.stringify(data));
+tell("end");
+process.stdout.write(out.join("\0") + "\0");
+'
+data_answer() { # data_answer <baseline|mounted|configured>: the answer of Node. The configuration holds secrets: it only goes through this pipe, and the error texts of compose and Node are dropped
+  local svc mounts
+  { printf '%s\n' "$DATA_MOUNTS"
+    if [ "$1" = configured ]; then bk_dc config --format json 2>/dev/null || printf '\n!' # no JSON any more, whatever compose wrote before it failed
+    else
+      for svc in postgres minio; do
+        mounts=''
+        if bk_service_container "$svc"; then mounts="$(docker inspect --format '{{json .Mounts}}' "$SVC_ID" 2>/dev/null)" || mounts=''; fi
+        printf '%s\n' "$mounts"
+      done
     fi
-    [ "$was" = "$is" ] || case "$1" in
-      mounted) moved="${moved:+$moved and }$svc (checked $was, now $is)" ;;
-      *) moved="${moved:+$moved and }$svc (now $was, configured $is)" ;;
+  } | docker run --rm -i --pull never --network none --memory 128m --entrypoint node "$DATA_NODE" --input-type=module -e "$DATA_JS" "$1" 2>/dev/null
+}
+same_data() { # same_data <baseline|mounted|configured>: is that, read now, what DATA_MOUNTS says for both services (baseline: sets it)? If not, or not readable, DATA_WHY says why and DATA_FIX what to do
+  local kind what a b last='' unread='' at='' moved=''
+  DATA_WHY=''
+  DATA_FIX="$KEEP_DATA"
+  while IFS= read -r -d '' kind && IFS= read -r -d '' what && IFS= read -r -d '' a && IFS= read -r -d '' b; do
+    last="$kind"
+    case "$kind" in
+      data) DATA_MOUNTS="$what" ;;
+      unread) unread="$what"; at="$a" ;;
+      # Two paths can name one directory (a symbolic link).
+      moved) { [ -n "$a" ] && [ "$a" -ef "$b" ]; } || moved="${moved:+$moved and }$what" ;;
+      end) ;;
+      *) break ;;
     esac
-  done
-  [ -n "$moved" ] || return 0
-  if [ "$1" = mounted ]; then DATA_WHY="other data than this run checked is in use by $moved"
+  done < <(data_answer "$1")
+  if [ "$last" != end ] || [ -n "$kind" ]; then
+    DATA_WHY="could not compare where postgres and minio keep their data: Node in the backend image $DATA_NODE gave no usable answer (see why: docker run --rm --pull never --network none --memory 128m --entrypoint node $DATA_NODE --version)"
+    DATA_FIX='Make that command work (docker load brings a missing image back), then run this again.'
+  elif [ -n "$unread" ] && [ "$1" = configured ]; then
+    DATA_WHY="could not read where the compose configuration puts the data of $unread (its mount at $at; see why: $(bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}") config --quiet; no message there: it has no volume or directory at that path)"
+  elif [ -n "$unread" ]; then DATA_WHY="could not read where $unread keeps its data now (the volume or directory at $at of its container)"
+  elif [ -z "$moved" ]; then return 0
+  elif [ "$1" = mounted ]; then DATA_WHY="other data than this run checked is in use by $moved"
   else DATA_WHY="the compose configuration would put $moved on other data"; fi
   return 1
 }
 KEEP_DATA="Name the volumes in use again (RELEASE_POSTGRES_VOLUME, RELEASE_MINIO_VOLUME; an exported value wins over $ENV_FILE), then run this again."
 check_data_volumes() { # sets DATA_MOUNTS; refuses when the later `up -d` calls would put postgres or minio on other data
-  local rest="Nothing was stopped or migrated. $KEEP_DATA An upgrade never moves data: to move it, take a backup and restore it with restore.sh into a new project."
-  DATA_MOUNTS="$(mounted_data)"
-  same_data mounted || bk_die "$DATA_WHY. $rest"
-  same_data configured || bk_die "$DATA_WHY. $rest"
+  DATA_NODE="${BACKEND_ID:-${IMAGE_IDS[0]}}"
+  { same_data baseline && same_data configured; } \
+    || bk_die "$DATA_WHY. Nothing was stopped or migrated. $DATA_FIX An upgrade never moves data: to move it, take a backup and restore it with restore.sh into a new project."
 }
 check_data_before_up() { # check_data_before_up <what this run has done>: right before an `up` that reads the configuration again
   DATA_STATE=changed
-  same_data configured || bk_die "$DATA_WHY. The backend is stopped$1 $KEEP_DATA"
+  same_data configured || bk_die "$DATA_WHY. The backend is stopped$1 $DATA_FIX"
 }
 check_data_after_up() { # check_data_after_up <what this run has done>. Until it passed, nothing may lead to a start on this data
   DATA_STATE=unconfirmed
@@ -633,6 +616,7 @@ fi
 # 1. Compare journals without changing anything.
 bk_log "project $PROJECT: starting postgres and minio if needed"
 bk_data_services_up
+read_installed_backend
 check_data_volumes
 bk_db_hashes >"$tmp/db" || bk_die 'could not read the migration journal of database platform (a pre-0076 feedbackops install must finish the identity cutover first)'
 QUEUE_BEFORE="$(bk_queue_version)" || bk_die 'could not read the job queue schema version (pgboss.version) of database platform; nothing was stopped'

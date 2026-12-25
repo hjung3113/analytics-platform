@@ -289,10 +289,18 @@ With a declaration bundle, an older web image needs the same match before the st
 The nested backup still records the containers' images, so preloaded `:local` tags do not mislabel the data.
 
 **An upgrade keeps both data volumes.** It refuses, before anything is stopped, when the compose configuration would give `postgres`
-or `minio` another volume or directory than the one in use, also for a copy of the same data, or when it cannot read either with certainty (a path with a line break counts as not readable). Do not change
+or `minio` another volume or directory than the one in use, also for a copy of the same data, or when it cannot read either with certainty. Do not change
 the compose files, the env file or the exported variables while it runs: it compares again before both starts below and compares the containers
 after them, and stops when the data is not the checked one. To move data, take a backup and
 [restore it into a new project](#restore-into-an-isolated-project).
+
+- *What counts as the same:* the mount at the data path has the same type and the same volume name as Compose resolves it, or the same
+  directory (also through a symbolic link). The volume driver decides which names exist; every name and path is compared whole, a line break included.
+  Messages show names and paths in their JSON form.
+- *What compares:* Node in the image of the installed `backend` container, or in the target backend image when there is no such container, always
+  by the image id read at the start. It runs without a network or a mount and gets the resolved configuration, which holds secrets, only through standard input.
+- *"Node in the backend image ... gave no usable answer":* before the stop nothing was changed. Run the `docker run ... --version` it prints to see
+  why. Load a missing image again (`docker load`), then run `upgrade.sh` again. After one of the two starts it counts as data that could not be read: do what the script prints.
 
 1. Compares the applied migrations of the database (`drizzle.__drizzle_migrations`, count and hashes) with the migrations of the
    new migrate image (read-only). Refuses if the database holds a migration the image does not know or if they diverge.
@@ -342,7 +350,7 @@ after them, and stops when the data is not the checked one. To move data, take a
    read (after a start that did not finish, also when the configuration names other data), only the restore is left: stop
    `backend` and `edge` with the printed command at once, because they may already write to that data, and do not start the project again.
    That command is `docker stop` with the container names: `compose stop` reads the compose files again, and they may be the cause. When docker
-   does not answer, the script prints the `docker ps` that finds the names.
+   does not answer, the script prints the `docker ps` that finds the names: stop only `backend` and `edge`, not the other containers it lists.
 
 **Restored installation (pin file present).** When `docker-compose.restore-<project>.yml` exists next to the compose file,
 steps 4 and 5 never use the old pins: the script writes a temporary pin file with the immutable ids of the target backend,

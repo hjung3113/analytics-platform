@@ -449,38 +449,40 @@ const MISSING_FILE_STUB = `if [ "$1" = compose ]; then
   done
   [ -z "\$gone" ] || { echo "open \$gone: no such file or directory" >&2; exit 14; }
 fi`;
-// A string value as `docker compose config` writes it: `$` doubled, then plain, in single quotes (`'` doubled) or, for a tab, in
-// double quotes with escapes.
-const YAML_STUB = String.raw`yaml() {
-  local s
-  s="$(printf %s "$1" | sed 's/\$/$$/g')"
-  case "$s" in
-    *"$(printf '\t')"*) printf '"%s"' "$(printf %s "$s" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e "s/$(printf '\t')/\\\\t/g")" ;;
-    [!A-Za-z0-9/_.]* | *': '* | *: | *' #'* | *' ') printf "'%s'" "$(printf %s "$s" | sed "s/'/''/g")" ;;
-    *) printf %s "$s" ;;
-  esac
-}`;
+// A string as JSON, for the answers of the stub that Node reads.
+const JSON_STUB = String.raw`json() {
+  local s="$1" tab nl; tab="$(printf '\t')"; nl="$(printf '\n.')"; nl="\${nl%.}"
+  s="\${s//\\/\\\\}"; s="\${s//\"/\\\"}"; s="\${s//$tab/\\t}"; printf '"%s"' "\${s//$nl/\\n}"
+}`.replaceAll('\\${', '${');
 // Stub `docker` for the backup/upgrade flows: records every call and answers the queries the scripts make.
 function writeStub(bin, logFile) {
   writeFileSync(
     join(bin, 'docker'),
     `#!/usr/bin/env bash
-printf '%s\\n' "$*" >>"${logFile}"
-printf '%s\\0' "$#" "$@" >>"${logFile}.argv"
+# Each call is one write: the two sides of a pipe call at the same time. bash writes an argument of several lines line by line.
+line="$*"; printf '%s\\n' "\${line//$'\\n'/ }" >>"${logFile}"
+case "\$line" in
+  *$'\\n'*) printf '%s\\0' "$#" "$@" >"${logFile}.\$\$"; cat "${logFile}.\$\$" >>"${logFile}.argv"; rm -f "${logFile}.\$\$" ;;
+  *) printf '%s\\0' "$#" "$@" >>"${logFile}.argv" ;;
+esac
 printf '%s\\n' "\${COMPOSE_REMOVE_ORPHANS-unset}" >>"${logFile}.orphans"
 ${MISSING_FILE_STUB}
+# STUB_WATCH_DIR: every call looks for the secret in this folder.
+[ -z "\${STUB_WATCH_DIR:-}" ] || ! grep -rqF ${SECRET} "\$STUB_WATCH_DIR" || echo 'SECRET IN A FILE' >>"${logFile}"
 # postgres and minio, each with its own state (STUB_POSTGRES, STUB_MINIO: running, exited, missing or unhealthy) and data volume
 # (STUB_POSTGRES_VOLUME, STUB_MINIO_VOLUME); both change with the calls. The configuration names RELEASE_*_VOLUME: shell, env file, default.
 data_state() { cat "${logFile}.\$1" 2>/dev/null && return; case "\$1" in postgres) echo "\${STUB_POSTGRES:-running}" ;; *) echo "\${STUB_MINIO:-running}" ;; esac; }
 data_volume() { cat "${logFile}.\$1.volume" 2>/dev/null && return; case "\$1" in postgres) echo "\${STUB_POSTGRES_VOLUME:-${DEFAULT_PG}}" ;; *) echo "\${STUB_MINIO_VOLUME:-${DEFAULT_MINIO}}" ;; esac; }
 config_volume() {
-  local key=RELEASE_MINIO_VOLUME v='' prev='' arg; [ "\$1" != postgres ] || key=RELEASE_POSTGRES_VOLUME; v="\${!key:-}"
+  local key=RELEASE_MINIO_VOLUME v='' prev='' own='' arg; [ "\$1" != postgres ] || key=RELEASE_POSTGRES_VOLUME; v="\${!key:-}"
+  # A compose file that names the volume itself, as the last one with \`name: sample-...\` under its key.
+  for arg in "\${ARGS[@]}"; do [ "\$prev" != -f ] || own="\$(sed -n "/^  release-\$1-data:/,/^  [a-z]/s/^    name: \\(sample-.*\\)/\\1/p" "\$arg")"; [ -z "\$own" ] || v="\$own"; own=''; prev="\$arg"; done
   if [ -z "\$v" ]; then for arg in "\${ARGS[@]}"; do [ "\$prev" != --env-file ] || v="\$(sed -n "s/^\$key=//p" "\$arg" 2>/dev/null)"; prev="\$arg"; done; fi
   if [ "\$1" = postgres ]; then echo "\${v:-${DEFAULT_PG}}"; else echo "\${v:-${DEFAULT_MINIO}}"; fi
 }
 data_runs() { case " \${STUB_NEVER_HEALTHY:-} " in *" \$1 "*) echo unhealthy ;; *) echo running ;; esac >"${logFile}.\$1"; }
 ARGS=("$@")
-${YAML_STUB}
+${JSON_STUB}
 # The operator changes the env file while the upgrade runs: STUB_EDIT_LINE is added once, just before the first call that ends in STUB_EDIT_AT.
 if [ -n "\${STUB_EDIT_AT:-}" ] && [ ! -e "${logFile}.edited" ]; then case "$*" in *"\$STUB_EDIT_AT")
   : >"${logFile}.edited"; prev=''; for arg in "$@"; do [ "\$prev" != --env-file ] || echo "\$STUB_EDIT_LINE" >>"\$arg"; prev="\$arg"; done ;;
@@ -531,6 +533,7 @@ if [ "$1" = ps ]; then
     [ "\$prev" != --format ] || format="\$arg"; prev="\$arg"
   done
   row() { # row <id> <name> <state>
+    if grep -qx -- "\$2" "${logFile}.stopped" 2>/dev/null; then set -- "\$1" "\$2" exited; fi
     [ -n "\$all" ] || [ "\$3" = running ] || return 0
     [ -z "\$status" ] || [ "\$3" = "\$status" ] || return 0
     [ -z "\$ids" ] || { echo "\$1"; return 0; }
@@ -541,7 +544,7 @@ if [ "$1" = ps ]; then
     state=running; name="\$project-\$service-1"
     case "\$service" in
       backend) [ -z "\${STUB_PS_RC:-}" ] || exit "\$STUB_PS_RC"
-        if [ -n "\${STUB_BACKEND_STOPPED:-}" ] || grep -q ' stop backend$' "${logFile}"; then state=exited; fi
+        case "\$(grep -E ' stop backend$| up -d --no-build$' "${logFile}" | tail -n 1)" in *' stop backend') state=exited ;; '') [ -z "\${STUB_BACKEND_STOPPED:-}" ] || state=exited ;; esac
         if [ -n "\$oneoffs" ]; then [ -z "\${STUB_ONEOFF_RUNNING:-}" ] || row cid-backendrun backend-run-1 running; [ -z "\${STUB_ONEOFF_EXITED:-}" ] || row cid-backendrun backend-run-1 exited; fi
         name="\${STUB_BACKEND_NAMES-\$name}" ;;
       edge) [ -z "\${STUB_EDGE_PS_RC:-}" ] || exit "\$STUB_EDGE_PS_RC"
@@ -565,22 +568,30 @@ case "$*" in
   data_runs "\${2#cid-}"; echo "\$2"; exit 0 ;;
 "inspect --format {{.State.Status}}"*" cid-postgres" | "inspect --format {{.State.Status}}"*" cid-minio")
   case "\$(data_state "\${4#cid-}")" in running) echo 'running healthy' ;; unhealthy) echo 'running unhealthy' ;; *) echo 'exited unhealthy' ;; esac; exit 0 ;;
-# The MinIO image declares two more volumes: its container has them as anonymous ones that the configuration does not name. As in
-# docker, only the \`eq .Destination\` of the call leaves mounts out.
-"inspect --format {{range .Mounts}}"*" cid-postgres" | "inspect --format {{range .Mounts}}"*" cid-minio")
+# The MinIO image declares two more volumes: its container has them as anonymous ones that the configuration does not name.
+"inspect --format {{json .Mounts}} cid-postgres" | "inspect --format {{json .Mounts}} cid-minio")
   # STUB_NO_MOUNTS_AFTER: docker cannot answer any more once a call ended in this.
-  [ -z "\${STUB_NO_MOUNTS_AFTER:-}" ] || ! grep -q -- "\$STUB_NO_MOUNTS_AFTER\$" "${logFile}" || exit 1
-  want=''; case "$3" in *'{{if eq .Destination "'*) want="\${3#*eq .Destination \\"}"; want="\${want%%\\"*}" ;; esac
-  mount() { [ -n "\$want" ] && [ "\$want" != "\$1" ] || printf %s "\$2"; } # the bytes as they are, then the one line break of docker
+  [ -z "\${STUB_NO_MOUNTS_AFTER:-}" ] || ! grep -q -- "\$STUB_NO_MOUNTS_AFTER\$" "${logFile}" || { echo; exit 1; }
   # STUB_MINIO_MOUNT_NEXT: the mount once a call ended in STUB_NEXT_AFTER.
   if [ -n "\${STUB_NEXT_AFTER:-}" ] && grep -q -- "\$STUB_NEXT_AFTER\$" "${logFile}"; then STUB_MINIO_MOUNT="\$STUB_MINIO_MOUNT_NEXT"; fi
-  if [ "$4" = cid-postgres ]; then mount /var/lib/postgresql/data "\${STUB_POSTGRES_MOUNT-volume \$(data_volume postgres)}"
+  mount() { # mount <path> <"volume <name>" or "bind <directory>", empty: no mount>
+    case "\$2" in '') ;; volume*) printf '{"Type":"volume","Name":%s,"Source":"/var/lib/docker/volumes/any","Destination":"%s","Driver":"any"}' "\$(json "\${2#* }")" "\$1" ;;
+      *) printf '{"Type":"bind","Source":%s,"Destination":"%s"}' "\$(json "\${2#* }")" "\$1" ;; esac
+  }
+  if [ "$4" = cid-postgres ]; then printf '[%s]\\n' "\$(mount /var/lib/postgresql/data "\${STUB_POSTGRES_MOUNT-volume \$(data_volume postgres)}")"
   else
-    mount /sample-certs 'volume 0f0f0f'
-    mount /data "\${STUB_MINIO_MOUNT-volume \$(data_volume minio)}"
-    mount /sample-export 'volume 1e1e1e'
+    data="\$(mount /data "\${STUB_MINIO_MOUNT-volume \$(data_volume minio)}")"
+    printf '[%s,%s%s]\\n' "\$(mount /sample-certs 'volume 0f0f0f')" "\${data:+\$data,}" "\$(mount /sample-export 'volume 1e1e1e')"
   fi
-  echo; exit 0 ;;
+  exit 0 ;;
+# The comparison of the data settings runs the real Node, in exactly this container: no mount, no network, the input from a pipe.
+# STUB_NODE_BAD: Node cannot be used (\`none\`) or only repeats its input (\`echo\`), once a call ended in STUB_NODE_BAD_AFTER
+# or for the comparison STUB_NODE_BAD_FOR only.
+"run --rm -i --pull never --network none --memory 128m --entrypoint node sha256:"*)
+  { [ "\$#" -eq 16 ] && [ "\${13} \${14}" = '--input-type=module -e' ] && [ -p /dev/stdin ]; } || { echo 'not the call of the data comparison' >&2; exit 97; }
+  if [ -n "\${STUB_NODE_BAD:-}" ] && [ "\${STUB_NODE_BAD_FOR:-\${16}}" = "\${16}" ] && grep -q -- "\${STUB_NODE_BAD_AFTER:-.}\$" "${logFile}"; then
+    [ "\$STUB_NODE_BAD" != echo ] || { input="\$(cat)"; echo "\$input"; echo "\$input" >&2; }; exit 125; fi
+  shift 12; exec node "$@" ;;
 # The identifier belongs to the data: another volume has another one, unless it is a physical copy (STUB_VOLUME_COPY).
 *pg_control_system*) id=7001
   [ "\$(data_volume postgres)" = "\${STUB_POSTGRES_VOLUME:-${DEFAULT_PG}}" ] || [ -n "\${STUB_VOLUME_COPY:-}" ] || id=7002
@@ -613,59 +624,27 @@ case "$*" in
     prev="\$arg"
   done
   printf '%s\\n' "\$img" pgvector/pgvector:pg16 \${STUB_DEPENDENCY_IMAGE:-}; exit "\${STUB_IMAGES_RC:-0}" ;;
-*" config")
-  # STUB_POSTGRES_BIND, STUB_MINIO_BIND: a directory of the host in place of the volume (STUB_MINIO_YAML: its YAML as given).
-  # STUB_CONFIG_NO_DATA: nothing is mounted where the data is.
-  if [ -n "\${STUB_POSTGRES_BIND:-}" ]; then pg="      - type: bind
-        source: \$(yaml "\$STUB_POSTGRES_BIND")"; else pg="      - type: volume
-        source: \${STUB_POSTGRES_REF:-\${STUB_POSTGRES_KEY:-release-postgres-data}}"; fi
-  if [ -n "\${STUB_MINIO_BIND:-}\${STUB_MINIO_YAML:-}" ]; then s3="      - type: bind
-        source: \${STUB_MINIO_YAML:-\$(yaml "\$STUB_MINIO_BIND")}"; else s3="      - type: volume
-        source: \${STUB_MINIO_REF:-\${STUB_MINIO_KEY:-release-minio-data}}"; fi
-  # STUB_*_KEY, STUB_*_REF: the YAML of a logical volume key and of its reference (as the key). A key of more than 128 characters
-  # is not written before its colon but after a question mark.
-  entry() { if [ "\${#1}" -gt 128 ]; then printf '  ? %s\\n  : name: %s' "\$1" "\$2"; else printf '  %s:\\n    name: %s' "\$1" "\$2"; fi; }
-  cat <<YAML
-name: any
-services:
-  backend:
-    environment:
-      DATABASE_PASSWORD: ${SECRET}
-    volumes:
-      - type: volume
-        source: sample-other
-        target: /data
-  minio:
-    environment:
-      MINIO_ROOT_PASSWORD: ${SECRET}
-    volumes:
-\$s3
-        target: \${STUB_CONFIG_NO_DATA:-/data}
-        volume: {}
-  postgres:
-    command:
-      - postgres
-    environment:
-      POSTGRES_PASSWORD: ${SECRET}
-    volumes:
-\$pg
-        target: /var/lib/postgresql/data
-        volume: {}
-      - type: bind
-        source: /opt/sample/init.sql
-        target: /docker-entrypoint-initdb.d/10-platform-init.sql
-        read_only: true
-        bind:
-          create_host_path: true
-networks:
-  default:
-    name: any_default
-volumes:
-\$(entry "\${STUB_MINIO_KEY:-release-minio-data}" "\$(yaml "\$(config_volume minio)")")
-    labels:
-      platform.release.owner: operator
-\$(entry "\${STUB_POSTGRES_KEY:-release-postgres-data}" "\$(yaml "\$(config_volume postgres)")")
-YAML
+*" config --format json")
+  # Like Compose: a relative directory starts at the directory of the first compose file, as that is written.
+  case "\${STUB_MINIO_BIND:-}" in ./*) STUB_MINIO_BIND="\$(dirname "\$5")/\${STUB_MINIO_BIND#./}" ;; esac
+  # STUB_POSTGRES_BIND, STUB_MINIO_BIND: a directory of the host in place of the volume. STUB_MINIO_ANONYMOUS: a volume without a name.
+  # STUB_CONFIG_NO_DATA: nothing is mounted where the data is. STUB_TARGET_SLASH: a slash after the paths, as Compose 2.24 leaves it.
+  entry() { # entry <key> <directory> <path>
+    if [ -n "\$2" ]; then printf '{"type":"bind","source":%s,"target":"%s"}' "\$(json "\$2")" "\$3"; else printf '{"type":"volume"%s,"target":"%s","volume":{}}' "\${1:+,\\"source\\":\\"\$1\\"}" "\$3"; fi
+  }
+  key=release-minio-data; [ -z "\${STUB_MINIO_ANONYMOUS:-}" ] || key=''
+  # Compose doubles each dollar sign of the whole document.
+  sed 's/\\$/$$/g' <<JSON
+{"name":"any","services":{
+"backend":{"environment":{"DATABASE_PASSWORD":"${SECRET}"},"volumes":[{"type":"volume","source":"sample-other","target":"/data"}]},
+"minio":{"environment":{"MINIO_ROOT_PASSWORD":"${SECRET}"},"volumes":[\$(entry "\$key" "\${STUB_MINIO_BIND:-}" "\${STUB_CONFIG_NO_DATA:-/data}\${STUB_TARGET_SLASH:-}")]},
+"postgres":{"environment":{"POSTGRES_PASSWORD":"${SECRET}"},"volumes":[\$(entry release-postgres-data "\${STUB_POSTGRES_BIND:-}" "/var/lib/postgresql/data\${STUB_TARGET_SLASH:-}"),
+{"type":"bind","source":"/opt/sample/init.sql","target":"/docker-entrypoint-initdb.d/10-platform-init.sql","read_only":true}]}},
+"volumes":{"release-minio-data":{"name":\$(json "\$(config_volume minio)"),"labels":{"platform.release.owner":"operator"}},
+"release-postgres-data":{"name":\$(json "\$(config_volume postgres)")},"sample-other":{"name":"sample-other"}}}
+JSON
+  # STUB_CONFIG_LARGE: more than a pipe holds, so that bash would need a file for a here-document.
+  [ -z "\${STUB_CONFIG_LARGE:-}" ] || printf '%200000s\\n' ''
   echo "config problem ${SECRET}" >&2; exit "\${STUB_FULL_CONFIG_RC:-0}" ;;
 *"--entrypoint node sha256:cbackendrun "*pg-boss*) echo "\${STUB_ONEOFF_QUEUE:-49}"; exit 0 ;;
 *"--entrypoint node sha256:cbackend "*pg-boss*) echo "\${STUB_BACKEND_QUEUE-30}"; exit "\${STUB_BACKEND_QUEUE_RC:-0}" ;;
@@ -716,6 +695,7 @@ YAML
   if [ -n "\${STUB_TAG_MOVES:-}" ]; then case "\$5" in sha256:*|*:pre-*) ;; *) printf 'x1  0000_a.sql\\nx2  0001_b.sql\\nx3  0002_c.sql\\n'; exit 0 ;; esac; fi
   printf 'h1  0000_a.sql\\nh2  0001_b.sql\\nh3  0002_c.sql\\n'; exit 0 ;;
 *"ps -q --filter label=com.docker.compose.project="*"service=migrate"*) [ -e "\${STUB_MIGRATE_RUNNING:-@@none@@}" ] && echo cid-migrate-run; exit 0 ;;
+"stop platform-api-"*) shift; printf '%s\\n' "$@" >>"${logFile}.stopped"; exit 0 ;;
 "stop cid-migrate-run"*) [ -n "\${STUB_MIGRATE_STUCK:-}" ] || rm -f "\${STUB_MIGRATE_RUNNING:-@@none@@}"; exit 0 ;;
 *"run --rm --no-deps "*migrate*)
   if [ -n "\${STUB_BLOCK_MIGRATE_DIR:-}" ]; then : >"\${STUB_MIGRATE_RUNNING:?}"; : >"\$STUB_BLOCK_MIGRATE_DIR/reached"; while [ ! -e "\$STUB_BLOCK_MIGRATE_DIR/release" ]; do sleep 0.05; done; fi
@@ -1320,16 +1300,20 @@ describe('upgrade.sh ordering (stub docker)', () => {
     const editAt = (at, line) => ({ STUB_EDIT_AT: at, STUB_EDIT_LINE: line });
     const MINIO_LINE = 'RELEASE_MINIO_VOLUME=sample-minio';
     const PG_LINE = 'RELEASE_POSTGRES_VOLUME=sample-pg';
-    const MINIO_MOVED = /minio \(checked volume \S+, now volume sample-minio\)/;
-    const PG_MOVED = /postgres \(checked volume \S+, now volume sample-pg\)/;
-    const MINIO_CONFIGURED = /minio \(now volume \S+, configured volume sample-minio\)/;
-    const PG_CONFIGURED = /postgres \(now volume \S+, configured volume sample-pg\)/;
+    const MINIO_MOVED = /minio \(checked volume \S+, now volume "sample-minio"\)/;
+    const PG_MOVED = /postgres \(checked volume \S+, now volume "sample-pg"\)/;
+    const MINIO_CONFIGURED = /minio \(now volume \S+, configured volume "sample-minio"\)/;
+    const PG_CONFIGURED = /postgres \(now volume \S+, configured volume "sample-pg"\)/;
     const NO_MOUNT = /could not read where postgres keeps its data now/;
-    const NO_MINIO_MOUNT = /could not read where minio keeps its data now/;
+    const LINE_BREAK =
+      /minio \(checked bind "\/srv\/sample-minio", now bind "\/srv\/sample-minio\\n"\)/;
+    const NO_NODE =
+      /could not compare where .*: Node in the backend image sha256:cbackend gave no usable answer/;
+    const nodeBadAfter = (call) => ({ STUB_NODE_BAD: 'echo', STUB_NODE_BAD_AFTER: call });
     // By name and without compose: it would read the files again that may be the cause.
     const STOP_BOTH =
       /before starting a restore: docker stop platform-api-backend-1 platform-api-edge-1$/m;
-    // The same directory by its first line only.
+    // The same directory but for a line break at its end.
     const lineBreakAfter = (call) => ({
       ...minioBind('/srv/sample-minio', '/srv/sample-minio'),
       STUB_NEXT_AFTER: call,
@@ -1379,11 +1363,12 @@ describe('upgrade.sh ordering (stub docker)', () => {
           PG_MOVED,
         ],
         ['the mounts cannot be read', { STUB_NO_MOUNTS_AFTER: DATA_UP }, NO_MOUNT],
-        ['minio has a path with a line break', lineBreakAfter(DATA_UP), NO_MINIO_MOUNT],
+        ['Node cannot be used', nodeBadAfter(DATA_UP), NO_NODE],
+        ['minio has a path with a line break', lineBreakAfter(DATA_UP), LINE_BREAK],
         [
           'failed and minio has a path with a line break',
           { ...lineBreakAfter(DATA_UP), STUB_DATA_RC: '1' },
-          NO_MINIO_MOUNT,
+          LINE_BREAK,
         ],
         [
           'failed with minio on another volume',
@@ -1476,11 +1461,12 @@ describe('upgrade.sh ordering (stub docker)', () => {
         ['minio is on another volume', editAt(LAST_UP, MINIO_LINE), MINIO_MOVED],
         ['postgres is on another volume', editAt(LAST_UP, PG_LINE), PG_MOVED],
         ['the mounts cannot be read', { STUB_NO_MOUNTS_AFTER: LAST_UP }, NO_MOUNT],
-        ['minio has a path with a line break', lineBreakAfter(LAST_UP), NO_MINIO_MOUNT],
+        ['Node cannot be used', nodeBadAfter(LAST_UP), NO_NODE],
+        ['minio has a path with a line break', lineBreakAfter(LAST_UP), LINE_BREAK],
         [
           'failed and minio has a path with a line break',
           { ...lineBreakAfter(LAST_UP), STUB_UP_RC: '1' },
-          NO_MINIO_MOUNT,
+          LINE_BREAK,
         ],
         [
           'failed with minio on another volume',
@@ -1553,12 +1539,25 @@ describe('upgrade.sh ordering (stub docker)', () => {
           assertOnlyRestore(r, 'none', '');
           const stop = r.err.match(/before starting a restore: (.*)$/m)?.[1];
           if (!names) {
-            assert.equal(stop, `docker stop <their names>. To find them: ${FIND}`);
+            assert.equal(
+              stop,
+              `docker stop <the names of the backend and edge containers, no others>. To find them: ${FIND}`,
+            );
             return;
           }
-          const ran = run('bash', ['-c', stop], { PATH: `${r.bin}:${process.env.PATH}` });
-          assert.equal(ran.code, 0, `${stop}\n${ran.err}`);
           assert.equal(stop, `docker stop ${names}`);
+          const sh = (command) =>
+            run('bash', ['-c', command], { PATH: `${r.bin}:${process.env.PATH}`, ...late });
+          const running = (service) =>
+            sh(
+              `docker ps --filter label=com.docker.compose.project=platform-api --filter label=com.docker.compose.service=${service} --filter label=com.docker.compose.oneoff=False --format '{{.Names}}'`,
+            ).out.trim();
+          for (const service of ['backend', 'edge']) assert.notEqual(running(service), '');
+          const ran = sh(stop);
+          assert.equal(ran.code, 0, ran.err);
+          for (const service of ['backend', 'edge']) assert.equal(running(service), '');
+          for (const service of ['postgres', 'minio'])
+            assert.equal(running(service), `platform-api-${service}-1`);
         });
 
     // An upgrade keeps the data where it is: changed data settings are refused while everything still runs.
@@ -1572,8 +1571,8 @@ describe('upgrade.sh ordering (stub docker)', () => {
       assert.deepEqual(readdirSync(r.root), []);
       assert.ok(!(r.out + r.err + r.log).includes(SECRET), r.err);
     };
-    const PG = `postgres (now volume ${DEFAULT_PG}, configured volume sample-pg)`;
-    const MINIO = `minio (now volume ${DEFAULT_MINIO}, configured volume sample-minio)`;
+    const PG = `postgres (now volume "${DEFAULT_PG}", configured volume "sample-pg")`;
+    const MINIO = `minio (now volume "${DEFAULT_MINIO}", configured volume "sample-minio")`;
     for (const [name, env, says, not] of [
       ['only the MinIO volume', { RELEASE_MINIO_VOLUME: 'sample-minio' }, [MINIO], 'postgres (now'],
       [
@@ -1590,8 +1589,13 @@ describe('upgrade.sh ordering (stub docker)', () => {
       [
         'a directory in place of the volume',
         { STUB_POSTGRES_BIND: '/srv/sample pg' },
-        [`postgres (now volume ${DEFAULT_PG}, configured bind /srv/sample pg)`],
+        [`postgres (now volume "${DEFAULT_PG}", configured bind "/srv/sample pg")`],
         'minio (now',
+      ],
+      [
+        'a directory with the text of the volume name',
+        { STUB_MINIO_VOLUME: '/srv/a', STUB_MINIO_BIND: '/srv/a' },
+        ['minio (now volume "/srv/a", configured bind "/srv/a")'],
       ],
     ])
       for (const trace of [false, true])
@@ -1628,151 +1632,132 @@ describe('upgrade.sh ordering (stub docker)', () => {
         untouched(r);
         assert.match(r.err, says);
       });
-    test('anonymous volumes of the MinIO container are not compared: the configuration does not name them (#4759)', () => {
-      const r = go();
-      assert.equal(r.code, 0, r.err);
-      const asked = r.calls.find((c) => /^inspect .*\.Mounts.* cid-minio$/.test(c));
-      assert.match(asked, /eq \.Destination "\/data"/);
-    });
-    test('the same data settings pass: a directory of the host, and containers just created (#4759)', () => {
-      const bind = '/srv/sample pg';
-      for (const env of [
-        { STUB_POSTGRES_BIND: bind, STUB_POSTGRES_MOUNT: `bind ${bind}` },
-        {
+    // An unchanged installation is never refused: only the type and the real name (or the directory) of the data mount count.
+    const volume = (name) => ({ STUB_MINIO_VOLUME: name, RELEASE_MINIO_VOLUME: name });
+    const ownName = (dir, more = '') => {
+      const file = join(dir, 'own.yml');
+      writeFileSync(file, `volumes:\n  release-minio-data:\n    name: sample-own\n${more}`);
+      return file;
+    };
+    for (const [name, setup] of [
+      ['the default volumes', () => ({})],
+      ['a volume of another driver, _sample-minio', () => volume('_sample-minio')],
+      ['a volume of another driver, with a space', () => volume('sample minio')],
+      [
+        'an external volume',
+        (dir) => ({
+          STUB_MINIO_VOLUME: 'sample-own',
+          composeFile: ownName(dir, '    external: true\n'),
+        }),
+      ],
+      [
+        'a volume with its own name, in the second of several files',
+        (dir) => ({ STUB_MINIO_VOLUME: 'sample-own', BK_COMPOSE_OVERRIDE: ownName(dir) }),
+      ],
+      ['a volume name from a variable', () => volume('sample-variable')],
+      ['paths with a slash at the end', () => ({ STUB_TARGET_SLASH: '/' })],
+      ['a directory', () => minioBind('/srv/sample pg', '/srv/sample pg')],
+      [
+        'a relative directory',
+        (dir) => ({
+          ...minioBind(`${dir}/data`, './data'),
+          composeFile: ownName(dir),
+        }),
+      ],
+      [
+        'a symbolic link to the directory',
+        (dir) => {
+          mkdirSync(join(dir, 'real'));
+          symlinkSync(join(dir, 'real'), join(dir, 'link'));
+          return minioBind(join(dir, 'real'), join(dir, 'link'));
+        },
+      ],
+      [
+        'a relative directory, and the compose file reached through a symbolic link',
+        (dir) => {
+          mkdirSync(join(dir, 'real', 'data'), { recursive: true });
+          symlinkSync(join(dir, 'real'), join(dir, 'link'));
+          ownName(join(dir, 'real'));
+          return {
+            ...minioBind(join(dir, 'real', 'data'), './data'),
+            composeFile: join(dir, 'link', 'own.yml'),
+          };
+        },
+      ],
+      [
+        'containers just created',
+        () => ({
           STUB_POSTGRES: 'missing',
           STUB_MINIO: 'missing',
           RELEASE_POSTGRES_VOLUME: 'fresh_postgres',
           RELEASE_MINIO_VOLUME: 'fresh_minio',
-        },
-      ]) {
-        const r = go(env);
+        }),
+      ],
+    ])
+      test(`unchanged data, ${name}: the upgrade runs (#4759)`, () => {
+        const { composeFile, ...env } = setup(tmp());
+        const r = go(env, { composeFile });
         assert.equal(r.code, 0, r.err);
-      }
-    });
-
-    // A source with a line break is not readable: neither the shell nor `sed` may lose a part of it and find the rest equal.
-    for (const [service, mount, bind] of [
-      ['minio', 'STUB_MINIO_MOUNT', 'STUB_MINIO_BIND'],
-      ['postgres', 'STUB_POSTGRES_MOUNT', 'STUB_POSTGRES_BIND'],
-    ])
-      for (const rest of ['\n', '\n\n', '\n/b', '\nminio bind /srv/a'])
-        test(`the container of ${service} has the directory ${JSON.stringify(`/srv/a${rest}`)}: not equal to /srv/a, refused (#4759)`, () => {
-          const r = go({ [mount]: `bind /srv/a${rest}`, [bind]: '/srv/a' });
-          untouched(r);
-          assert.match(r.err, new RegExp(`could not read where ${service} keeps its data now`));
-        });
-
-    // Every kind of key that the compose schema allows ([a-zA-Z0-9._-]+), as compose writes it: plain, or quoted when the plain form
-    // would be another type or an indicator. Both volumes changed: the refusal names what was read through key and reference.
-    const LONG = `-${'k'.repeat(140)}`;
-    const KEYS = [
-      ...['pg', '-pg', '--', '-.a', '_pg', '.pg', 'a-b_c.d', '0a', 'Z', LONG],
-      ...['"123"', '"-1"', '"1.5"', '"1e3"', '"0x1f"', '"2001-01-01"', '"true"', '"y"', '"null"'],
-      ...["'-'", "'---'", "'---pg'", "'...'", '"-"', "'123'", `"${'1'.repeat(140)}"`],
-    ];
-    for (let i = 0; i < KEYS.length; i += 2) {
-      const [pg, minio] = [KEYS[i], KEYS[i + 1]];
-      const short = (key) => (key.length > 40 ? `${key.slice(0, 5)}... (${key.length})` : key);
-      test(`the logical volume keys ${short(pg)} and ${short(minio)} are read, as key and as reference (#4759)`, () => {
-        const r = go({
-          STUB_POSTGRES_KEY: pg,
-          STUB_MINIO_KEY: minio,
-          RELEASE_POSTGRES_VOLUME: 'sample-pg',
-          RELEASE_MINIO_VOLUME: 'sample-minio',
-        });
-        untouched(r);
-        for (const text of [PG, MINIO]) assert.ok(r.err.includes(text), r.err);
       });
-    }
-    test('an unchanged installation with a leading hyphen in its volume keys is upgraded (#4759)', () => {
-      const r = go({ STUB_POSTGRES_KEY: '-pg', STUB_MINIO_KEY: '--' });
-      assert.equal(r.code, 0, r.err);
-    });
-    for (const [what, key, ref = key] of [
-      ['a plain hyphen alone', '-'],
-      ['a space', 'my pg'],
-      ['another character', "'p/g'"],
-      ['an escape', '"p\\u0067"'],
-      ['a tag', '!x pg'],
-      ['no closing quote', "'pg"],
-      ['a reference to no key', 'pg', '-pg'],
-    ])
-      test(`a logical volume key with ${what} is not guessed: refused (#4759)`, () => {
-        const r = go({ STUB_POSTGRES_KEY: key, STUB_POSTGRES_REF: ref });
-        untouched(r);
-        assert.match(
-          r.err,
-          /could not read where the compose configuration puts the data of postgres/,
-        );
-      });
-    test('a volume name or a directory outside its set is not guessed: refused (#4759)', () => {
-      const says = /could not read where the compose configuration puts the data of minio/;
-      for (const env of [
-        { STUB_MINIO_VOLUME: '-sample', RELEASE_MINIO_VOLUME: '-sample' },
-        { STUB_MINIO_VOLUME: 'sample a', RELEASE_MINIO_VOLUME: 'sample a' },
-        minioBind('srv/a', 'srv/a'),
-      ]) {
-        const r = go(env);
-        untouched(r);
-        assert.match(r.err, says);
-      }
-    });
 
-    // Compared without loss: what compose escapes or quotes is read back exactly, and what only looks like a quote stays.
-    const PATHS = [
-      "/srv/sample-minio'",
-      '/srv/sample-minio"',
-      `/srv/it's "one"`,
-      "/srv/a: b's",
-      '/srv/a #b',
-      '/srv/a:',
-      '/srv/a\\b',
-      '/srv/a\\"\tb\\t',
-      '/srv/a$b$$c',
-    ];
-    for (const path of PATHS)
+    // Whole values are compared: what JSON escapes, and what a shell would lose or take for a separator, makes another directory.
+    for (const path of ['/srv/it\'s "one"\t: #b\\', '/srv/a$b$$c', '/srv/a\nminio bind /srv/bc\n'])
       test(`the directory ${JSON.stringify(path)}: unchanged passes, a change to or from it is refused (#4759)`, () => {
         const same = go(minioBind(path, path));
         assert.equal(same.code, 0, same.err);
-        const plain = '/srv/sample-minio';
         for (const [now, next] of [
-          [plain, path],
-          [path, `${path}'`],
+          [path.trimEnd().slice(0, -1), path],
+          [path, `${path}\n`],
         ]) {
           const r = go(minioBind(now, next));
           untouched(r);
-          assert.ok(r.err.includes(`minio (now bind ${now}, configured bind ${next})`), r.err);
+          const says = `minio (now bind ${JSON.stringify(now)}, configured bind ${JSON.stringify(next)})`;
+          assert.ok(r.err.includes(says), r.err);
         }
       });
-    for (const [yaml, looksLike] of [
-      ["'/srv/a", '/srv/a'],
-      ["'/srv/a'b'", "/srv/a'b"],
-      ['"/srv/a', '/srv/a'],
-      ['"/srv/a\\"', '/srv/a'],
-      ['"/srv/\\u0061"', '/srv/a'],
-      ['"/srv/a"b"', '/srv/a"b'],
-      ['|-\n          /srv/a', '/srv/a'],
-      ['|\n          /srv/a', '/srv/a'],
-      ['"/srv/a\\n"', '/srv/a'],
-      ["'/srv/a\n\n          '", '/srv/a'],
-      ['&x /srv/a', '/srv/a'],
-      ['/srv/a # b', '/srv/a'],
-      ['/srv/a$b', '/srv/a$b'],
-      ['/srv/a\n\n          b', '/srv/a b'],
-    ])
-      test(`a directory written as ${JSON.stringify(yaml)} is not guessed: refused (#4759)`, () => {
-        const r = go({ STUB_MINIO_MOUNT: `bind ${looksLike}`, STUB_MINIO_YAML: yaml });
+    test('an entry without a source keeps the volume of the container, not its directory (#4759)', () => {
+      assert.equal(go({ STUB_MINIO_ANONYMOUS: '1' }).code, 0);
+      const r = go({ STUB_MINIO_ANONYMOUS: '1', STUB_MINIO_MOUNT: 'bind /srv/a' });
+      untouched(r);
+      assert.match(r.err, /minio \(now bind "\/srv\/a", configured volume "\(anonymous\)"\)/);
+    });
+    const comparisons = (r) =>
+      r.argv.filter((a) => a[0] === 'run' && a.includes('-i') && a.includes('node'));
+    test('the comparison runs in one image for the whole run: the installed backend, without one the target (#4759)', () => {
+      for (const [env, image] of [
+        [{}, 'sha256:cbackend'],
+        [{ STUB_NO_CID: 'backend' }, 'sha256:imageid'],
+      ]) {
+        const r = go(env);
+        assert.equal(r.code, 0, r.err);
+        const images = comparisons(r).map((a) => a[a.indexOf('node') + 1]);
+        // At the check (mounts, configuration), then before and after each of the two starts.
+        assert.deepEqual(images, Array(6).fill(image), r.err);
+      }
+    });
+    for (const bad of ['none', 'echo'])
+      test(`Node of the backend image cannot be used (${bad}): refused before the stop, with what to do (#4759)`, () => {
+        const r = go({ STUB_NODE_BAD: bad });
         untouched(r);
-        assert.match(
-          r.err,
-          /could not read where the compose configuration puts the data of minio/,
-        );
+        assert.match(r.err, NO_NODE);
+        assert.match(r.err, /--entrypoint node sha256:cbackend --version\).*docker load/);
+        assert.doesNotMatch(r.err, /RELEASE_MINIO_VOLUME/);
       });
-    test('a directory that compose folds over two lines is read whole (#4759)', () => {
-      const yaml = '/srv/a long\n          name';
-      const same = go({ STUB_MINIO_MOUNT: 'bind /srv/a long name', STUB_MINIO_YAML: yaml });
-      assert.equal(same.code, 0, same.err);
-      untouched(go({ STUB_MINIO_MOUNT: 'bind /srv/a long', STUB_MINIO_YAML: yaml }));
+    test('the resolved configuration only goes through a pipe: no secret of it in an output, an argument or a file (#4759)', () => {
+      const LARGE = { STUB_CONFIG_LARGE: '1' };
+      for (const [env, code] of [
+        [{}, 0],
+        [{ STUB_FULL_CONFIG_RC: '1' }, 1],
+        [{ STUB_NODE_BAD: 'echo', STUB_NODE_BAD_FOR: 'configured' }, 1],
+      ])
+        for (const trace of [false, true]) {
+          const dir = tmp();
+          const r = go({ ...LARGE, ...env, TMPDIR: dir, STUB_WATCH_DIR: dir }, { trace });
+          assert.equal(r.code, code, r.err);
+          assert.ok(comparisons(r).length >= 2, r.log);
+          assert.ok(!(r.out + r.err + r.argv.flat().join('\n')).includes(SECRET), r.err);
+          assert.ok(!r.calls.includes('SECRET IN A FILE'), r.log);
+        }
     });
 
     // The first start: a container that exists is started as it is, compose only creates a missing one.
@@ -1906,7 +1891,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
       / config --quiet$/,
       / run .*--entrypoint sh backend -c /,
       / config --images backend$/,
-      / config$/,
+      / config --format json$/,
       / stop backend$/,
       /pg_dump /,
       / up -d --no-deps --wait postgres minio$/,
