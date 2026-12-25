@@ -469,6 +469,8 @@ describe('top edge row: mouse access to overflowing chips (#3697)', () => {
   const chips = () => Array.from(bar().querySelectorAll<HTMLElement>('[data-workspace-edge-panel]'));
   const previous = () => screen.queryByRole('button', { name: '이전 접힌 패널 보기' });
   const next = () => screen.queryByRole('button', { name: '다음 접힌 패널 보기' });
+  /** Whether a button lies over this end of the strip. Asked for every chip and key, where a query by role was half the test. */
+  const buttonAt = (side: 'left' | 'right') => document.querySelector(`[data-workspace-edge-scroll="${side}"]`) !== null;
   /** Icon-only chips on a 36px pitch in a `width` px strip; `labelled` is what the labels would need. */
   const geometry = (width: number, { labelled = 9_999, smooth = false } = {}) => {
     let left = 0;
@@ -504,8 +506,8 @@ describe('top edge row: mouse access to overflowing chips (#3697)', () => {
         fireEvent.scroll(bar());
       },
       /** Whether the whole chip is inside the strip and clear of the 24px buttons now shown, where a mouse can press it. */
-      shows: (index: number) => PADDING + index * PITCH >= left + (previous() ? 24 : 0)
-        && PADDING + index * PITCH + 32 <= left + width - (next() ? 24 : 0),
+      shows: (index: number) => PADDING + index * PITCH >= left + (buttonAt('left') ? 24 : 0)
+        && PADDING + index * PITCH + 32 <= left + width - (buttonAt('right') ? 24 : 0),
     };
   };
   const mount = (count: number, props: Partial<Parameters<typeof WorkspaceEdges>[0]> = {}) => {
@@ -553,6 +555,8 @@ describe('top edge row: mouse access to overflowing chips (#3697)', () => {
     mount(19);
     fireEvent.click(next()!);
     expect([previous(), next()].map(button => button!.tabIndex)).toEqual([-1, -1]);
+    // `shows` finds the buttons by this attribute.
+    expect([previous(), next()].map(button => button!.dataset.workspaceEdgeScroll)).toEqual(['left', 'right']);
     expect(Array.from(document.querySelectorAll('button')).filter(button => button.tabIndex === 0)).toEqual([chips()[0]]);
     await userEvent.tab();
     expect(chips()[0]).toHaveFocus();
@@ -604,20 +608,23 @@ describe('top edge row: mouse access to overflowing chips (#3697)', () => {
 
   // The browser leaves a chip that is inside the strip where it is, also when a button lies over it.
   it.each([
-    { count: 5, width: 96 },
-    { count: 27, width: 760 },
-  ])('keeps the chip reached with the keyboard clear of the buttons, $count chips in $width px', async ({ count, width }) => {
+    { count: 5, width: 96, key: 'ArrowRight' },
+    { count: 5, width: 96, key: 'ArrowLeft' },
+    { count: 27, width: 760, key: 'ArrowRight' },
+    { count: 27, width: 760, key: 'ArrowLeft' },
+  ])('keeps the chip reached with $key clear of the buttons, all round $count chips in $width px', async ({ count, width, key }) => {
     const strip = geometry(width);
     mount(count);
     await userEvent.tab();
-    const covered: string[] = [];
-    for (const key of ['ArrowRight', 'ArrowLeft']) {
-      for (let press = 0; press < count; press += 1) {
-        fireEvent.keyDown(document.activeElement!, { key });
-        const index = chips().findIndex(button => button === document.activeElement);
-        if (!strip.shows(index)) covered.push(`${key} ${index}`);
-      }
+    const reached = new Set<number>();
+    const covered: number[] = [];
+    for (let press = 0; press < count; press += 1) {
+      fireEvent.keyDown(document.activeElement!, { key });
+      const index = chips().findIndex(button => button === document.activeElement);
+      reached.add(index);
+      if (!strip.shows(index)) covered.push(index);
     }
+    expect(reached.size).toBe(count);
     expect(covered).toEqual([]);
   });
 
