@@ -478,8 +478,8 @@ diff the schema, so the gate also runs `db:generate` with its output redirected
 to the throwaway copy (via `DRIZZLE_OUT`) and fails if generate would add or
 rewrite any SQL/journal/snapshot file. (`db:generate` first bundles
 `src/db/schema/index.ts` with esbuild to the gitignored
-`.drizzle-schema/schema.cjs` because drizzle-kit 0.30.1's CJS loader cannot
-resolve the NodeNext `.js` specifiers the schema's cross-file imports require.)
+`.drizzle-schema/schema.cjs`, reading the workspace constants from source so that
+generation needs no package build first.)
 
 `drizzle-kit generate` diffs against the newest snapshot under `migrations/meta`
 (only the newest one matters). Hand-written migrations may land without

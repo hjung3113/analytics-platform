@@ -16,13 +16,13 @@
 // both for the parent operation.
 
 import { and, asc, count, eq, isNull } from 'drizzle-orm';
-import type { DatabaseError } from 'pg';
 
 
 import type { Db } from '../../db/client.js';
 import { analyticsAreas } from '../../db/schema/core.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
+import { isUniqueViolation } from '../../lib/pg-unique-violation.js';
 import type { AuditService, CoreAuditEvent } from '../core/audit/index.js';
 import { hashRequestBody } from '../core/idempotency/canonicalize.js';
 import type { IdempotencyService } from '../core/idempotency/idempotency-service.js';
@@ -280,8 +280,7 @@ export function createAnalyticsAreaService(deps: AnalyticsAreaServiceDeps) {
       }
       inserted = row;
     } catch (err) {
-      const pgErr = err as DatabaseError;
-      if (pgErr?.code === '23505') {
+      if (isUniqueViolation(err)) {
         throw new HttpError('conflict.duplicate_slug', 'slug already in use under this MS', {
           fields: [{ path: ['slug'], code: 'duplicate_slug' }],
         });

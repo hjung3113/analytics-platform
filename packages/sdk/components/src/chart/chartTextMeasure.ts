@@ -7,6 +7,12 @@ export type ChartTextFont = {
   fontStyle?: 'normal' | 'italic' | 'oblique';
 };
 
+/** The font in which the page draws the text of an element. */
+export function elementTextFont(element: Element): ChartTextFont {
+  const { fontFamily, fontSize, fontWeight } = getComputedStyle(element);
+  return { fontFamily, fontSize: Number.parseFloat(fontSize) || 12, fontWeight: Number.parseFloat(fontWeight) || (fontWeight === 'bold' ? 'bold' : 400) };
+}
+
 /** Answers as `measureChartText` does. */
 export type TextWidthOf = (text: string, font: ChartTextFont) => number;
 

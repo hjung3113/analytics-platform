@@ -537,7 +537,7 @@
 | 상태 | 대상 | 미구현 이유 | 다시 열 조건 |
 | --- | --- | --- | --- |
 | 미구현 | `@radix-ui/*` 전체 (dropdown-menu 2.2, dialog·popover 1.3, tooltip 1.4, tabs 1.2, select 2.4, hover-card 1.2 등) | 오버레이 내부(dismissable-layer·focus-scope)가 한 벌이어야 함. 올리면 Scope 선택기 접근성 설명 시험, 탭 `onValueChange` 이중 호출 시험 6건, 대화상자 안 Escape 시험, 저장된 뷰 E2E가 깨지고, 일부만 올리면 내부가 두 벌로 갈라져 표 필터 편집기 시험이 깨짐 | 한 번에 전부 올리고 위 시험·E2E를 새 동작에 맞춘 PR |
-| 미구현 | `drizzle-orm` 0.45·`drizzle-kit` 0.31·`pg-boss` 12.38 | 백엔드 통합 시험 실패(쿼리 컬럼 해석 `42703`, pg-boss 마이그레이션 요구) | 기능 서버 담당이 쿼리·마이그레이션 영향을 확인한 PR |
+| 미구현 | `pg-boss` 12.38 | 마이그레이션 필요 | 기능 서버 담당이 마이그레이션 영향을 확인한 PR |
 | 미구현 | `@tanstack/react-query` 5.107 | 고정된 `feature/screens`가 5.62.7을 쓰고, 한쪽만 올리면 타입이 갈라지며(`bridge`) 올리면 screens 시험 17건과 저장된 뷰 E2E가 깨짐 | screens·kernel·bridge를 함께 올리고 시험을 고친 PR |
 | 미구현 | `@tanstack/react-virtual` 3.14.26 | jsdom 창 나누기 시험(`packages/eqv/ui` `data-table-virtual`)이 행을 그리지 못함 | 새 가상 목록 측정 방식에 맞춰 시험·표를 고친 PR |
 

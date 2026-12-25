@@ -25,7 +25,7 @@ import type { Db } from '../db/client.js';
 import { resolveCorrelationId } from '../lib/correlation-id.js';
 import { HttpError } from '../lib/errors.js';
 import { registerHttpErrorHandler } from '../lib/http-error-handler.js';
-import { reqLogSerializer } from '../lib/logger.js';
+import { errLogSerializer, reqLogSerializer } from '../lib/logger.js';
 import { createRateLimitActorCache } from '../lib/rate-limit-actor-cache.js';
 import { createPgRateLimitStore } from '../lib/rate-limit-pg-store.js';
 import { buildRateLimitTiers } from '../lib/rate-limit-tiers.js';
@@ -112,7 +112,8 @@ export async function createCoreFastifyApp(opts: CoreFastifyAppOptions): Promise
             // Issue #390: req.url carries the one-time OIDC authorization
             // code on /auth/callback — same req serializer as
             // createRootLogger (redactSensitiveQuery on the url value only).
-            serializers: { req: reqLogSerializer },
+            // A failed query is logged without its statement, parameters or the values PostgreSQL quotes.
+            serializers: { req: reqLogSerializer, err: errLogSerializer },
           },
         }),
     // #1266 b3: bound the time a client may take to send a full request. Node's limit is one per server, so it is the

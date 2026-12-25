@@ -85,12 +85,16 @@ async function paintLanding() {
   });
 }
 
-async function mount({ withHidden = false } = {}) {
+async function mount({ withHidden = false, withOtherMode = false } = {}) {
   const storage = memoryStorage();
   vi.stubGlobal('localStorage', storage);
   if (withHidden) {
     seedWorkspacePreference({ panelIds: panels.map(panel => panel.id), primaryId: 'source', presets, initialPreset: 'pair', initialMode: 'fit' },
       { commands: [{ type: 'hide', panelId: 'hidden' }] }, { storage, key: 'press', platform: { user: 'u1', menu: 'home' } });
+  }
+  if (withOtherMode) {
+    seedWorkspacePreference({ panelIds: ['source', 'target'], primaryId: 'source', presets, initialPreset: 'pair', initialMode: 'fit' },
+      { commands: [{ type: 'mode', mode: 'stack' }, { type: 'mode', mode: 'fit' }] }, { storage, key: 'press', platform: { user: 'u1', menu: 'home' } });
   }
   // Give the real DockEngine fixed geometry in jsdom. The source stays mounted and the target is a valid center drop.
   const rect = (x: number, width: number, height = 600) => DOMRect.fromRect({ x, y: 0, width, height });
@@ -154,7 +158,8 @@ it.each(['Scope', 'session', 'panel set'] as const)('rejects the original press 
 });
 
 it.each(['pending press', 'drag'] as const)('cancels a %s when stored state is replaced in the same grid', async phase => {
-  const dock = await mount();
+  // The reset drops the remembered stack arrangement: the stored state changes and the drawn grid does not.
+  const dock = await mount({ withOtherMode: true });
   dock.press();
   expect(dock.down.defaultPrevented).toBe(true);
   if (phase === 'drag') {

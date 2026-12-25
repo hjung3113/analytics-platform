@@ -17,6 +17,7 @@ import {
 } from '../../../db/schema/knowledge.js';
 import type { SourceDocRef } from '../../../db/schema/knowledge-spec-values.js';
 import type { Tx } from '../../../db/tx.js';
+import { isUniqueViolation } from '../../../lib/pg-unique-violation.js';
 import { type Viewer, canSeeModel } from './access-visibility.js';
 import { type DraftIndex, type PlannedEvent, type PlannedModule, type PlannedRelation, SPEC_SCHEMA_VERSION, qualifiedKey, relationEdgeKey } from '../domain/spec-input.js';
 import { type HashEvent, type HashModule, type HashRelation, specContentHash } from '../domain/spec-hash.js';
@@ -109,11 +110,6 @@ async function insertDraft(
     throw error;
   }
 }
-
-const isUniqueViolation = (error: unknown): boolean => {
-  const code = (e: unknown) => (e as { code?: string } | null)?.code;
-  return code(error) === '23505' || code((error as { cause?: unknown } | null)?.cause) === '23505';
-};
 
 /** A new draft in the same transaction as the rejection of the one it replaces (the caller rejected it first). */
 export async function createReplacementDraft(
