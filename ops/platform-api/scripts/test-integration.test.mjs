@@ -7,7 +7,7 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -329,6 +329,65 @@ ${grant(THROWAWAY)}`,
     assert.ok(run.stderr.includes(`does not set ${missing}`));
   }
   console.log('ok - integration requires each of the three DB environment inputs');
+  // #4771: the file `verify-db.sh create` writes goes through the wrapper and its guard, and hands the run the admin URL
+  // of the same server on another database. The ordinary .env cannot supply that URL. psql and pnpm are stubs.
+  const issueRoot = join(dir, 'issue-root');
+  const issueBin = join(dir, 'issue-bin');
+  for (const path of [
+    join(issueRoot, 'ops/platform-api'),
+    join(issueRoot, 'apps/platform-api/migrations/meta'),
+    issueBin,
+  ]) {
+    mkdirSync(path, { recursive: true });
+  }
+  writeFileSync(
+    join(issueRoot, 'ops/platform-api/.env'),
+    `WORKSPACE_ID=test\nexport CI_PG_ADMIN_URL=postgres://u:${PASSWORD}@db.invalid:5432/postgres\n`,
+  );
+  writeFileSync(
+    join(issueRoot, 'apps/platform-api/migrations/meta/_journal.json'),
+    '{"entries":[]}',
+  );
+  writeFileSync(join(issueBin, 'psql'), '#!/bin/sh\nexit 0\n');
+  writeFileSync(
+    join(issueBin, 'pnpm'),
+    `#!/usr/bin/env node
+if (process.argv[2] === 'exec') process.stdout.write(JSON.stringify([process.env.DATABASE_URL, process.env.CI_PG_ADMIN_URL]));
+`,
+  );
+  for (const bin of ['psql', 'pnpm']) chmodSync(join(issueBin, bin), 0o755);
+  const issueCaller = {
+    ...clean,
+    PATH: `${issueBin}:${process.env.PATH}`,
+    NODE_ENV: 'test',
+    WAVE_STATE: join(dir, 'issue-state'),
+    VERIFY_DB_ROOT: issueRoot,
+    CI_PG_ADMIN_URL: '',
+  };
+  const verifyDb = fileURLToPath(new URL('../conductor/scripts/verify-db.sh', import.meta.url));
+  const created = spawnSync('bash', [verifyDb, 'create', '4771'], {
+    env: issueCaller,
+    encoding: 'utf8',
+  });
+  assert.equal(created.status, 0, `${created.stdout}${created.stderr}`);
+  const issueEnvFile = join(issueCaller.WAVE_STATE, 'env.verify.4771');
+  assert.equal(
+    readFileSync(issueEnvFile, 'utf8').match(/CI_PG_ADMIN_URL=/g)?.length,
+    1,
+    'one admin URL: the generated one',
+  );
+  const issueRun = spawnSync('bash', [SCRIPT], {
+    env: { ...issueCaller, PLATFORM_API_ENV_FILE: issueEnvFile },
+    encoding: 'utf8',
+  });
+  assert.equal(issueRun.status, 0, issueRun.stderr);
+  assert.deepEqual(JSON.parse(issueRun.stdout), [
+    'postgres://platform_app:platform_app@localhost:5439/platform_4771',
+    'postgres://postgres:postgres@localhost:5439/postgres',
+  ]);
+  process.stdout.write(
+    'ok - the issue DB env file supplies its own CI_PG_ADMIN_URL to the integration run\n',
+  );
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

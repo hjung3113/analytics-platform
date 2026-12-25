@@ -19,10 +19,10 @@
 저장소 루트에서 실행합니다.
 
 ```sh
-pnpm --filter @ap/<패키지> build
+pnpm build --filter=@ap/app-host
 ```
 
-`sdk:api`는 빌드된 `dist/`의 선언을 읽습니다([`tooling/sdk/sdk-api-snapshot.mjs`](../../tooling/sdk/sdk-api-snapshot.mjs)).
+`sdk:api`는 SDK 다섯과 `@ap/app-host`의 빌드된 `dist/` 선언을 모두 읽습니다. `@ap/app-host`가 SDK 다섯에 기대므로 이 명령 하나가 여섯을 순서대로 빌드합니다. 바꾼 패키지만 빌드하면 새 워크트리에서 3단계가 멈춥니다([`tooling/sdk/sdk-api-snapshot.mjs`](../../tooling/sdk/sdk-api-snapshot.mjs)).
 
 ## 3. 스냅샷 차이 보기
 

@@ -51,17 +51,6 @@ import shutil
 import urllib.request
 from pathlib import Path
 
-def _node_bin():
-    """The Node bin directory: Homebrew's node@22 on the Mac host, else the directory of the `node` on PATH (the desktop host has no
-    Homebrew path, so the hard-coded one made the fixtures run fail with 'failed to start')."""
-    homebrew = Path('/opt/homebrew/opt/node@22/bin')
-    if (homebrew / 'node').exists():
-        return str(homebrew)
-    found = shutil.which('node')
-    return str(Path(found).parent) if found else str(homebrew)
-
-
-NODE22 = _node_bin()
 USER_BACKEND_PORT = 3011
 DEV_DB_PORT = '5434'
 
@@ -92,6 +81,24 @@ def state_dir():
     path = Path(raw)
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def node_bin_dir(checkout):
+    """The bin directory of the Node major the checkout's .nvmrc names: Homebrew's node@<major>, else the `node` on PATH.
+    Neither has it: fail, because a preview on another major is not the checkout under test."""
+    nvmrc = checkout / '.nvmrc'
+    wanted = re.match(r'v?(\d+)', nvmrc.read_text().strip()) if nvmrc.is_file() else None
+    if not wanted:
+        fail(f'no Node version in {nvmrc}', 2)
+    major = wanted.group(1)
+    homebrew = Path(os.environ.get('HOMEBREW_PREFIX') or '/opt/homebrew') / 'opt' / f'node@{major}' / 'bin'
+    if (homebrew / 'node').exists():
+        return str(homebrew)
+    node = shutil.which('node')
+    found = subprocess.run([node, '--version'], capture_output=True, text=True).stdout.strip() if node else 'no node'
+    if node and found.startswith(f'v{major}.'):
+        return str(Path(node).parent)
+    fail(f'this checkout needs Node {major} (.nvmrc); found {found} on PATH and no {homebrew}', 2)
 
 
 def free_port():
@@ -230,11 +237,10 @@ def run_preview_fixtures(port, env, log_path):
     log_path and are never returned.
     """
     script = Path(__file__).resolve().parent / 'preview-fixtures.mjs'
-    node = str(Path(NODE22) / 'node')
     log_path = Path(log_path)
     try:
         proc = subprocess.run(
-            [node, str(script), '--api', f'http://127.0.0.1:{port}'],
+            ['node', str(script), '--api', f'http://127.0.0.1:{port}'],
             capture_output=True, text=True, env=env, timeout=120,
         )
     except subprocess.TimeoutExpired as exc:
@@ -291,7 +297,7 @@ def start(args):
     if args.seed and not args.backend:
         fail('--seed needs --backend', 2)
     env = dict(os.environ)
-    env['PATH'] = f'{NODE22}:{env.get("PATH", "")}'
+    env['PATH'] = f'{node_bin_dir(checkout)}:{env.get("PATH", "")}'
 
     state = {'name': label, 'checkout': str(checkout), 'pids': []}
     backend_port = USER_BACKEND_PORT

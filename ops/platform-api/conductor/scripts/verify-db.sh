@@ -109,9 +109,10 @@ issue_db_grant() {
 # unquoted (letters, digits and _ @ % + = : , . / -), 'single-quoted' (anything but a newline) or "double-quoted"
 # without $, a backtick or a backslash. Blank lines and comments pass through. Anything else — a multi-key export,
 # command or variable expansion, a trailing command — stops the command before any database is created, naming the
-# key only. The protected keys (database URLs, the reset grant, the dev override and the repeat-run option) are
-# dropped wherever they appear: the generated issue env authorizes exactly its own database and resets by default.
-# $1 = check (validate only) | write <destination> <database> <grant lines>
+# key only. The protected keys (database URLs, the admin URL, the reset grant, the dev override and the repeat-run
+# option) are dropped wherever they appear: the generated issue env authorizes exactly its own database and resets by
+# default.
+# $1 = check (validate only) | write <destination> <database> <host> <port> <grant lines> <admin URL>
 env_from_dotenv() {
   local mode=$1 source=$ROOT/$FEATURE_OPS/.env
   [[ -f "$source" ]] || fail "$FEATURE_OPS/.env is required to generate a test environment file" 2
@@ -122,8 +123,8 @@ import re
 import sys
 
 mode, source, *rest = sys.argv[1:]
-PROTECTED = {"DATABASE_URL", "DATABASE_URL_MIGRATE", "TEST_DB_ALLOW_RESET", "TEST_DB_RESET_TARGET",
-             "PLATFORM_API_ALLOW_DEV_DB", "TEST_DB_NO_RESET"}
+PROTECTED = {"DATABASE_URL", "DATABASE_URL_MIGRATE", "CI_PG_ADMIN_URL", "TEST_DB_ALLOW_RESET",
+             "TEST_DB_RESET_TARGET", "PLATFORM_API_ALLOW_DEV_DB", "TEST_DB_NO_RESET"}
 ASSIGNMENT = re.compile(r"""\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)""")
 UNQUOTED = re.compile(r"[A-Za-z0-9_@%+=:,./-]*")
 
@@ -160,7 +161,7 @@ for number, line in enumerate(pathlib.Path(source).read_text(encoding="utf-8").s
 
 if mode == "check":
     raise SystemExit(0)
-destination, database, host, port, grant = rest
+destination, database, host, port, grant, admin_url = rest
 kept.extend([
     f"DATABASE_URL=postgres://platform_app:platform_app@{host}:{port}/{database}",
     f"DATABASE_URL_MIGRATE=postgres://platform_migrate:platform_migrate@{host}:{port}/{database}",
@@ -168,6 +169,9 @@ kept.extend([
     # and the bootstrap check the grant again.
     grant,
 ])
+if grant:
+    # Only beside a grant (#4771): the integration suites clone the reset target through it. The template env has none.
+    kept.append(f"CI_PG_ADMIN_URL={admin_url}")
 target = pathlib.Path(destination)
 target.parent.mkdir(parents=True, exist_ok=True)
 target.write_text("\n".join(kept) + "\n", encoding="utf-8")
@@ -188,7 +192,7 @@ PY
 stage_env_file() {
   local db=$1 grant_lines=${2:-}
   STAGED_ENV=$(mktemp "$WAVE_STATE/staged-env.XXXXXXXX") || { STAGED_ENV=; fail 'could not create a temporary file' 2; }
-  env_from_dotenv write "$STAGED_ENV" "$db" "$DB_HOST" "$DB_PORT" "$grant_lines"
+  env_from_dotenv write "$STAGED_ENV" "$db" "$DB_HOST" "$DB_PORT" "$grant_lines" "$ADMIN_URL"
 }
 
 # The environment is published at exactly $WAVE_STATE/env.verify.<suffix>. An existing regular file is replaced;
@@ -368,7 +372,7 @@ up() {
   publish_env_file template
   env_file=$WAVE_STATE/env.verify.template
   # Idempotent: replays history and renames roles only while the template is uncut, then runs db:migrate
-  # as platform_migrate. The admin URL is used by this script and the cutover only, never written to an env file.
+  # as platform_migrate. The template env file carries no admin URL, so it is passed here.
   (
     cd "$ROOT" || exit 2
     set -a
