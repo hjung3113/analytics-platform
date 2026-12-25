@@ -243,13 +243,17 @@ const [MONTH, DAY, CLOCK] = ['(?:0[1-9]|1[0-2])', '(?:0[1-9]|[12]\\d|3[01])', '(
 const DATE = new RegExp(`^(?:(?:\\d{4}([-/.])${MONTH}\\1${DAY}|${MONTH}[-/]${DAY})(?:[ T]${CLOCK})?|\\d{4}[-/]${MONTH}|${CLOCK})$`, 'u');
 /** A date and its time, which may stand on two lines. */
 const datePartsOf = (date: string) => date.split(/[ T]/u);
-/** Whether an axis names dates or times and nothing else. A part of a date reads as another date, so such an axis writes each whole or not at all. */
-const namesDates = (names: OtherNames): names is readonly string[] => typeof names !== 'function' && names.some(Boolean) && names.every(name => !name || DATE.test(name));
-/** The px that holds every date of the axis on so many lines, whatever digits it has. A wider axis then never writes fewer of them. */
-function dateRoom(dates: readonly string[], lines: number, font: ChartTextFont): number {
+/** The form of the dates of an axis that names nothing else, all in this one form. A part of a date reads as another date, so such an axis writes each whole or not at all. */
+function dateForm(names: OtherNames): string | undefined {
+  if (typeof names === 'function') return undefined;
+  const formOf = (date: string) => date.replace(/\d/gu, '0');
+  const first = names.find(Boolean) ?? '';
+  return DATE.test(first) && names.every(name => !name || (DATE.test(name) && formOf(name) === formOf(first))) ? formOf(first) : undefined;
+}
+/** The px that holds a date of a form on so many lines, whatever its digits. A wider axis then never writes fewer dates. */
+function dateRoom(form: string, lines: number, font: ChartTextFont): number {
   const [widest = '0'] = [...'0123456789'].sort((a, b) => widthOf(b, font) - widthOf(a, font));
-  const shapes = new Set(dates.map(date => date.replace(/\d/gu, widest)));
-  return Math.max(...[...shapes].flatMap(shape => lines > 1 ? datePartsOf(shape) : [shape]).map(line => widthOf(line, font)));
+  return Math.max(...(lines > 1 ? datePartsOf(form) : [form]).map(line => widthOf(line.replaceAll('0', widest), font)));
 }
 
 /** The place of one name on an axis. `column`: names stand side by side, `width` apart, in a strip of `height`. `row`: one above the other, `height` apart, in a gutter of `width`. */
@@ -290,8 +294,8 @@ export function fitAxisNames(names: readonly string[], { axis, width, height }: 
   /** The height there is for a line: that of the strip, or of all rows together. */
   const tall = axis === 'row' ? height * names.length : height;
   const written = lineHeight <= tall;
-  const dated = namesDates(others);
-  const dates = dated && axis === 'column' && written ? dateRoom(others, Math.floor(height / lineHeight), font) : 0;
+  const dated = dateForm(others);
+  const dates = dated && axis === 'column' && written ? dateRoom(dated, Math.floor(height / lineHeight), font) : 0;
   const least = axis === 'row' ? width : dates || (written ? columnRoom(names, others, font) : LEAST_PITCH.column - NAME_GAP);
   const thinned = dates && pitch < dates + NAME_GAP ? dot + NAME_GAP : 0;
   const every = all && height >= lineHeight - SLACK ? 1 : Math.ceil((axis === 'row' ? Math.max(LEAST_PITCH.row, lineHeight) : least + thinned + NAME_GAP) / pitch);

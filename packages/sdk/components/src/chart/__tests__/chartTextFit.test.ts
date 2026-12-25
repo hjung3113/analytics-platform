@@ -191,12 +191,12 @@ describe('fitAxisNames', () => {
     it('writes fewer whole dates in less room, and all of them where they fit', () => {
       for (const height of [12, 24]) expect([40, 60, 104].map(width => written(days, width, height)), `${height}px`)
         .toEqual([[days[0], days[3], days[6]], [days[0], days[2], days[4], days[6]], days]);
-      for (const names of [days.map(day => day.slice(5)), days.map(day => day.slice(5).replace('-', '/')), ['2026-07', '2026-08', '2026-09'], ['09:00', '10:30', '23:59:59']]) {
+      for (const names of [days.map(day => day.slice(5)), days.map(day => day.slice(5).replace('-', '/')), ['2026-07', '2026-08', '2026-09'], ['09:00', '10:30', '23:59']]) {
         expect(written(names, 45).every(name => names.includes(name)), names[0]).toBe(true);
       }
     });
     it('writes each date whole and never fewer of them as the axis grows, at the edges of the canvas too', () => {
-      for (const names of [days, days.map(day => day.slice(5)), hourly(' '), hourly('T')]) for (const height of [12, 24]) {
+      for (const names of [days, days.map(day => day.slice(5)), days.map((_, i) => `2026-0${i + 1}`), days.map((_, i) => `0${i}:30`), hourly(' '), hourly('T')]) for (const height of [12, 24]) {
         const whole = new Set(names.flatMap(name => [name, name.replace(/[ T]/, '\n')]));
         let before = 0;
         for (let width = 1; width <= 200; width += 1) {
@@ -239,6 +239,7 @@ describe('fitAxisNames', () => {
       ['dates among names, at 43px', ['09-19', 'East', '09-20', 'West', '09-21', 'Main', '09-22', 'Side'], 43, 12, ['09-19', '·', '09-20', '·', '09-21', '·', '09-22', '·']],
       ['dates among names, at 44px', ['09-19', 'East', '09-20', 'West', '09-21', 'Main', '09-22', 'Side'], 44, 12, ['09…9', 'East', '09…0', 'West', '09…1', 'Main', '09…2', 'Side']],
       ['dates after an ordinary first name', ['Before', '2026-09-19', '2026-09-20', '2026-09-21'], 56, 12, ['Befo…', '20…19', '20…20', '20…21']],
+      ['dates of two forms', [...Array.from({ length: 7 }, (_, i) => `2026-09-${19 + i}`), '09-26'], 60, 12, ['20…19', '20…20', '20…21', '20…22', '20…23', '20…24', '20…25', '09-26']],
       ['no months and days', ['2026-13-01', '2026-00-10', '2026-09-32', '24:00', '9/19'], 60, 12, ['20…01', '20…10', '20…32', '24:00', '9/19']],
     ])('fits %s as before', (_, names, width, height, recorded) => {
       expect(fitAxisNames(names, { axis: 'column', width, height }, font)).toEqual(recorded);

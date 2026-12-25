@@ -60,11 +60,6 @@ const RAW_TABLE_ROW: WorkspacePlacement = { row: 'table-pair' };
 const TREND_ROW: WorkspacePlacement = { below: 40 };
 // Body heights in the picked layout. The workspace adds the tab strip to each row.
 const RAW_TABLE_STACK_HEIGHTS = { step: 405, trend: 255, table: 530 };
-/**
- * The least width of a workspace that shows a step's panels in one row, px: the widest panel that each group can show (an added one is 200),
- * and the left edge, 36. A narrower row would push its last group out of the dock.
- */
-const ROW_MIN = { linked: 200 + 320 + 200 + 180 + 36, classic: 200 + 200 + 320 + 36 };
 const sourceRowId = (row: HwTimeTableRow) => row.id;
 
 function SelectionDistribution({ link, inputs, query, equipment, color, onOpen, fallback }: {
@@ -1234,11 +1229,9 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
       },
     },
   } as const;
-  // Beside another screen the panels that have no room in one row share two groups. A drawer narrows the workspace too, but belongs to a
-  // panel that another arrangement could hide, and so close it. A narrow workspace always fits its height: an open raw table would then keep
-  // one line under a trend with a row of its own.
-  const rowMin = sideBySide ? ROW_MIN[linked ? 'linked' : 'classic'] : 0;
-  const trendInTab = focus === null && stackRawTable;
+  // Beside another screen the panels share two groups whatever its width: a drawer that opens then changes no arrangement, so it hides no
+  // panel that opened it. Such a workspace fits its height, and an open raw table would keep one line under a trend with a row of its own.
+  const trendInTab = sideBySide && stackRawTable;
   const declaration = linked ? declaredWorkspace({
     ...shared, form: 'motion', primary: 'motion-breakdown',
     roles: freshRoles({
@@ -1256,7 +1249,7 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
       [40, tabs(DEFAULT_TREND_SLOT)],
     )),
     // An open equipment detail narrows the workspace, so the answers share two groups whatever its width.
-    compact: { below: focus === null ? rowMin : Infinity, layout: trendInTab ? split(
+    compact: { below: sideBySide || focus !== null ? Infinity : 0, layout: trendInTab ? split(
       [49, tabs('motion-breakdown', 'motion-distribution', 'tree', DEFAULT_TREND_SLOT)],
       [51, tabs('motion-equipment', 'previous', 'current', '*')],
     ) : column(
@@ -1268,7 +1261,7 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
     ) },
   }) : declaredWorkspace({
     ...shared, form: 'classic', primary: 'current',
-    compact: { below: rowMin, layout: trendInTab ? split([30, tabs('tree')], [70, tabs('current', 'previous', '*', DEFAULT_TREND_SLOT)]) : column(
+    compact: { below: sideBySide ? Infinity : 0, layout: trendInTab ? split([30, tabs('tree')], [70, tabs('current', 'previous', '*', DEFAULT_TREND_SLOT)]) : column(
       [60, split([30, tabs('tree')], [70, tabs('current', 'previous', '*')])],
       [40, tabs(DEFAULT_TREND_SLOT)],
     ) },
