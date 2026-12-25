@@ -14,7 +14,7 @@ import { memoryStorage, testAdapter, testSession, useLeaveRequest } from '@ap/ke
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import {
   FOLLOWUP_REQUEST, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE,
-  type Project, type RequestDetail, type RoundDetail, type VfDetail, type VfReview, type VfRow,
+  type Project, type RequestDetail, type RoundDetail, type ValidationIssueRow, type VfDetail, type VfReview, type VfRow,
 } from '../../endpoints';
 import { manifests } from '../../index';
 import { VfItemView, type VfItemSelection } from '../../vf-item-view';
@@ -48,6 +48,18 @@ const row = (itemId: string): VfRow => ({
   itemId, itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'decidable', stale: false, pending: true,
   waitingReason: 'undecided', currentDecision: null, previousDecision: null, decisionVersion: 0, validationIssueId: null, issueLink: 'none',
   confirmedDefect: false, staleReconfirmEligible: false, applyState: 'unapplied', reasonReentryRequired: false,
+});
+const workspace = {
+  project: { ...project, softwareLabel: null, gateAvailability: { allowed: true, reasons: [] } }, materials: { rows: [] },
+  rounds: [{
+    id: ID, seq: 3, stage: 'alpha', status: 'open', sampleCount: 1, validation: 'fail', gateDecision: null, latestRequestCreatedAt: AT,
+    latestAttempt: null, latestOpinions: [], failureCount: 1, ruleChanges: null, roundLogFiles: { roundId: ID, seq: 3, rows: [] },
+    vfSnapshot: { requestId: ID, attemptId: ID, verdictRevision: 'rev-1', itemCount: 2, pendingCount: 2, recordedAt: AT },
+  }],
+};
+const issueRow = (displayNo: number, title: string): ValidationIssueRow => ({
+  id: `${ISSUE.slice(0, -2)}${String(displayNo).padStart(2, '0')}`, displayNo, projectId: ID, firstRoundId: ID, title, reporterActorId: ID, createdAt: AT, lastActivityAt: AT,
+  commentCount: 0, occurrenceCount: 0, roundCount: 1, state: 'reported', assigneeActorId: null,
 });
 const digests = {
   verdictRevision: 'rev-1', snapshotDigest: 'a'.repeat(64), claimDigest: 'b'.repeat(64),
@@ -91,6 +103,9 @@ let targetRead: ApiResponse<never> | null;
 let linked: boolean;
 let respond: () => ActionResponse<never> | Promise<ActionResponse<never>>;
 let writes: MenuAction[];
+/** The answer to a read of the Round's 사람 등록 항목; a refusal comes before the list. */
+let issueRefusal: ApiResponse<never> | null;
+let issueList: (params: Record<string, unknown>) => { rows: ValidationIssueRow[]; nextCursor?: string } | Promise<{ rows: ValidationIssueRow[] }>;
 /** Reads of the Round's 사람 등록 항목 lists. */
 let tableReads: number;
 /** Those of the Gate panel, which asks for ten. */
@@ -136,7 +151,8 @@ function mount() {
       const params = query.params as Record<string, unknown>;
       switch (query.endpoint) {
         case 'logLifecycle.vfReviewItems': return params.itemId && targetRead ? targetRead : ok(review(params.itemId, linked));
-        case 'logLifecycle.validationIssues': tableReads += 1; if (params.limit === 10) gateIssueReads += 1; return ok({ rows: [], total: 0 });
+        case 'logLifecycle.validationIssues': tableReads += 1; if (params.limit === 10) gateIssueReads += 1; return issueRefusal ?? ok(await issueList(params));
+        case 'logLifecycle.roundWorkspace': return ok(workspace);
         case 'logLifecycle.projectDetail': return ok(project);
         case 'logLifecycle.roundDetail': return ok(round);
         case 'logLifecycle.requests': return ok({ rows: [request], total: 1 });
@@ -153,6 +169,7 @@ function mount() {
           expected: null, actual: null, repro: null, reporterActorId: ID, createdAt: AT, displayNo: 1,
           state: 'reported', assigneeActorId: null, lastTransition: null, stateVersion: '0', occurrences: { rows: [] }, allowedTransitions: [],
         });
+        case 'logLifecycle.diagnostics': return ok({ rows: [], total: 0, documents: [] });
         default: return ok({ rows: [], total: 0 });
       }
     },
@@ -182,6 +199,8 @@ beforeEach(() => {
   writes = [];
   tableReads = 0;
   gateIssueReads = 0;
+  issueList = () => ({ rows: [] });
+  issueRefusal = null;
   respond = () => answer();
 });
 afterEach(() => { cleanup(); restoreGeometry(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -515,6 +534,79 @@ describe('the Gate panel opened while a send of the closed drawer is in flight',
     await settle();
     expect(screen.getByRole('alertdialog', { name: 'Gate 결정 기록' })).toBe(confirmation);
     expect(writes).toHaveLength(1);
+  });
+});
+
+describe('the project workspace, whose Gate stage mounts a new Round view', () => {
+  const EXISTING = '전부터 있던 항목', CREATED = '새로 만든 항목';
+  const toStage = (page: Record<string, string>) =>
+    act(() => { platform.navigate(platform.linkTo('log-model-project', { params: { projectId: ID }, page: { round: ID, ...page } })); });
+  /** Sends the title of a VF item in the review stage and closes its drawer before the answer comes. */
+  async function sendAndClose() {
+    mount();
+    toStage({ stage: 'review', view: 'vf-review', request: ID, attempt: ID, vfItem: 'VF-001' });
+    fireEvent.click(await offer());
+    fireEvent.change(await titleField(), { target: { value: CREATED } });
+    const held = deferred<ActionResponse<never>>();
+    respond = () => held.promise;
+    press('만들어 연결');
+    await waitFor(() => expect(writes).toHaveLength(1), wait);
+    await closeDrawer();
+    return () => act(async () => { held.resolve(answer()); await held.promise; });
+  }
+
+  it('shows the new item in the Gate opened before the answer, and keeps the reason and its focus meanwhile', async () => {
+    issueList = () => ({ rows: [issueRow(1, EXISTING)] });
+    const settle = await sendAndClose();
+    fireEvent.click(await screen.findByRole('button', { name: 'Gate' }, wait));
+    const reason = await screen.findByRole<HTMLInputElement>('textbox', { name: /결정 사유/ }, wait);
+    await waitFor(() => expect(reason).toBeEnabled(), wait);
+    await screen.findByText(EXISTING, {}, wait);
+    reason.focus();
+    fireEvent.change(reason, { target: { value: '쓰던 결정 사유' } });
+    const reread = deferred<{ rows: ValidationIssueRow[] }>();
+    issueList = () => reread.promise;
+    const before = gateIssueReads;
+    await settle();
+    await waitFor(() => expect(gateIssueReads).toBe(before + 1), wait);
+    await act(async () => { reread.resolve({ rows: [issueRow(2, CREATED), issueRow(1, EXISTING)] }); await reread.promise; });
+    expect(await screen.findByText(CREATED, {}, wait)).toBeVisible();
+    expect(screen.getByRole('textbox', { name: /결정 사유/ })).toBe(reason);
+    expect(reason).toHaveValue('쓰던 결정 사유');
+    expect(reason).toHaveFocus();
+    expect(gateIssueReads).toBe(before + 1);
+  });
+
+  it('drops the shown list of the Gate when the re-read is refused', async () => {
+    issueList = () => ({ rows: [issueRow(1, EXISTING)] });
+    const settle = await sendAndClose();
+    fireEvent.click(await screen.findByRole('button', { name: 'Gate' }, wait));
+    await screen.findByText(EXISTING, {}, wait);
+    issueRefusal = refusals[403];
+    await settle();
+    await waitFor(() => expect(screen.queryByText(EXISTING)).toBeNull(), wait);
+    expect(screen.getByRole('textbox', { name: /결정 사유/ })).toBeVisible();
+  });
+
+  it.each([['first', false], ['second', true]] as const)('shows the new item in the issue table opened before the answer, from its %s page', async (_name, turn) => {
+    const NEXT = '둘째 페이지 항목';
+    let created = false;
+    issueList = ({ cursor }) => cursor ? { rows: [issueRow(1, NEXT)] }
+      : { rows: [...(created ? [issueRow(3, CREATED)] : []), issueRow(2, EXISTING)], nextCursor: 'page-2' };
+    const settle = await sendAndClose();
+    toStage({ stage: 'validate', view: 'verify', request: ID, attempt: ID });
+    await screen.findByRole('button', { name: EXISTING }, wait);
+    const pager = (name: string) => within(screen.getAllByRole('region', { name: '사람 등록 항목' })[0]!).getByRole('button', { name });
+    if (turn) {
+      fireEvent.click(pager('다음'));
+      await screen.findByRole('button', { name: NEXT }, wait);
+    }
+    created = true;
+    await settle();
+    expect(await screen.findByRole('button', { name: CREATED }, wait)).toBeVisible();
+    expect(screen.getByRole('button', { name: EXISTING })).toBeVisible();
+    expect(screen.queryByRole('button', { name: NEXT })).toBeNull();
+    expect(pager('이전')).toBeDisabled();
   });
 });
 

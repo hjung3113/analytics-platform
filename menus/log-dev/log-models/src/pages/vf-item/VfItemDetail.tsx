@@ -16,11 +16,10 @@ import { VfActivity } from './VfActivity';
 import { VfConflictOnly, VfDecide } from './VfDecide';
 import { VfIssueLink, showsIssueRow, useVfIssueOffer, type VfIssueRights } from './VfIssueLink';
 
-type Props = Omit<VfItemDetailParts, 'roundSeq' | 'onIssueChanged'> & {
+type Props = Omit<VfItemDetailParts, 'roundSeq'> & {
   api: ProtectedLifecycleApi;
   issueRights: VfIssueRights;
   roundSeq?: number;
-  onIssueChanged?: () => void;
   fullPageHref?: string | undefined;
   copyHref?: string | undefined;
   fromReviewPreview?: boolean;
@@ -130,7 +129,7 @@ export function ProtectedVfItemDetail(props: Props) {
     visible.current = !reading;
     return () => { visible.current = false; };
   }, [reading]);
-  const issueOffer = useVfIssueOffer(JSON.stringify([target.roundId, target.requestId, target.attemptId, itemId]), props.onIssueChanged, {
+  const issueOffer = useVfIssueOffer(JSON.stringify([target.roundId, target.requestId, target.attemptId, itemId]), {
     create: createIssue, link: linkIssue, isVisible: () => visible.current,
   });
   // An answered review can omit the item after a decision conflict or receipt. Keep only the local receipt/draft UI.

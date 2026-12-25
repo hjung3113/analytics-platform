@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { Button, Card, Checkbox, COMMENT_BODY_MAX, FormField, Input, Textarea, personFallbackLabel, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
 import { VALIDATION_ISSUE_LIMITS as ISSUE_LIMITS, type EvidenceRef } from '@ap/feature-shared';
-import { type CursorPage, type DiscussionComment, type LifecycleApi, type Params, type Project, type ReadState, type RoundDetail, type RuleResult, type ScreenProps, type ValidationIssueRow, type WriteResult } from './contracts';
+import { ISSUE_READ_FOLLOWS, type CursorPage, type DiscussionComment, type LifecycleApi, type Params, type Project, type ReadState, type RoundDetail, type RuleResult, type ScreenProps, type ValidationIssueRow, type WriteResult } from './contracts';
 import { ReadView, Section, writeFailure, WriteError } from './presentation';
 import { formText, projectText, sharedText } from './messages';
 import { discussionText } from './Discussion.messages';
@@ -425,11 +425,11 @@ export function CursorFeed<T extends { id: string }, D = CursorPage<T>>({ api, n
       : <FeedPage<T, D> key={cursor ?? 'first'} api={api} name={name} params={params} {...parts} />;
   })}</ol>;
 }
-export function useIssueTableRead(api: LifecycleApi, roundId: string, cursor: string | undefined, generation: number, onRefresh: () => void, enabled: boolean) {
-  const readKey = JSON.stringify([roundId, cursor, generation]);
+export function useIssueTableRead(api: LifecycleApi, roundId: string, cursor: string | undefined, onRefresh: () => void, enabled: boolean) {
+  const readKey = JSON.stringify([roundId, cursor]);
   const query = api.useRead<CursorPage<ValidationIssueRow>>('validationIssues', {
     roundId, limit: ISSUE_LIMITS.pageDefault, ...(cursor ? { cursor } : {}),
-  }, enabled, readKey);
+  }, enabled, readKey, ISSUE_READ_FOLLOWS);
   useRefreshed(query.completedAt, onRefresh, readKey);
   return query;
 }

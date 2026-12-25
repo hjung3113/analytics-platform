@@ -141,8 +141,8 @@ const ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 export function ProjectScreen(props: ScreenProps & { projectId: string; roundId: string }) {
   const api: ProtectedLifecycleApi = {
     ...props.api,
-    useRead<T>(name: string, params: Record<string, unknown>, enabled = true, readKey?: string) {
-      const read = props.api.useRead<T>(name, params, enabled, readKey);
+    useRead<T>(name: string, params: Record<string, unknown>, enabled = true, readKey?: string, refreshIds?: readonly string[]) {
+      const read = props.api.useRead<T>(name, params, enabled, readKey, refreshIds);
       if (read.protection) return read;
       return { ...read, protection: { key: JSON.stringify([name, params, readKey]), refreshEpoch: 0, gateClosed: !enabled,
         outcome: read.denied ? 'lost' : read.status === 'loading' ? 'pending' : read.status === 'error' ? 'blocked' : read.data === null ? 'empty' : 'answered' } };
@@ -171,7 +171,10 @@ export const ok = (data: Record<string, unknown> | null = {}): WriteResult => ({
  */
 export function mountVfRound({ review, reads = {}, live = {}, actions = {}, issueRights, ui: overrides = {}, itemId = 'VF-002' }: {
   review(params: Record<string, unknown>): Answer; reads?: Record<string, unknown>;
-  /** Reads answered once per read instance, as the Round's protected reads are: a remount reads again, a re-render does not. */
+  /**
+   * Reads answered once per read instance, as the Round's protected reads are: a remount reads again, a re-render does not. A create or
+   * link answered `ok` invalidates `vfReviewItems`, as the Kernel does, so a read that follows it (`refreshIds`) is answered again.
+   */
   live?: Record<string, () => unknown>;
   actions?: Record<string, Run>;
   issueRights?: VfIssueRights; ui?: Partial<Presentation>; itemId?: string;
@@ -194,12 +197,13 @@ export function mountVfRound({ review, reads = {}, live = {}, actions = {}, issu
   function Host() {
     const [page, setPage] = useState(state);
     state = page;
+    const [reviewEpoch, setReviewEpoch] = useState(0);
     const props: ScreenProps = {
       ui, state: page, actorId: ID, sessionGeneration: 'gen-3809', workspaceId: 'ws-1', canProject: false, canRound: false, canGate: false, setSelection: vi.fn(),
       // The host calls a write's `onWritten` once it lands (`ScreenProps.setState`).
       setState: (patch, options) => { writes.push(patch); setPage(old => Object.fromEntries(Object.entries({ ...old, ...patch }).filter((entry): entry is [string, string] => entry[1] !== undefined))); options?.onWritten?.(); },
       api: {
-        useRead: <T,>(name: string, params: Record<string, unknown>, enabled = true, readKey?: string): ReadState<T> => {
+        useRead: <T,>(name: string, params: Record<string, unknown>, enabled = true, readKey?: string, refreshIds?: readonly string[]): ReadState<T> => {
           // Hook order is fixed per call site, so the cache is per read instance; only `live` reads use it.
           const [instance, setInstance] = useState<{ key: string; data: unknown } | null>(null);
           if (!enabled) {
@@ -208,7 +212,7 @@ export function mountVfRound({ review, reads = {}, live = {}, actions = {}, issu
           }
           const answerOnce = live[name];
           if (answerOnce) {
-            const key = JSON.stringify([name, params, readKey]);
+            const key = JSON.stringify([name, params, readKey, refreshIds?.includes('logLifecycle.vfReviewItems') ? reviewEpoch : 0]);
             const current = instance?.key === key ? instance : { key, data: answerOnce() };
             if (current !== instance) setInstance(current);
             return { status: 'done', data: current.data as T | null, retry: vi.fn() };
@@ -216,7 +220,14 @@ export function mountVfRound({ review, reads = {}, live = {}, actions = {}, issu
           const answer: Answer = name === 'vfReviewItems' ? vfRead(params) : { status: 'done', data: values[name] ?? null };
           return { ...answer, data: answer.data as T | null, retry: vi.fn() };
         },
-        useAction: (name: string) => ({ pending: false, run: runOf(name) }),
+        useAction: (name: string) => ({
+          pending: false,
+          run: name !== 'vfItemCreateIssue' && name !== 'vfItemLinkIssue' ? runOf(name) : async (...input: Parameters<Run>) => {
+            const result = await runOf(name)(...input);
+            if (result.outcome === 'ok') setReviewEpoch(old => old + 1);
+            return result;
+          },
+        }),
       },
     };
     currentApi = props.api;

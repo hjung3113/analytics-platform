@@ -644,12 +644,9 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
   const { issueComposing, setIssueComposing } = props;
   const [savedIssue, setSavedIssue] = useState<{ id: string; valid(): boolean } | null>(null);
   const [issueCursors, setIssueCursors] = useState<string[]>([]);
-  // Bumped when a VF item creates or links a 사람 등록 항목: the issue reads on this Round start a new read instance.
-  const [issueRefresh, setIssueRefresh] = useState(0);
-  const onIssueChanged = useCallback(() => { setIssueCursors(old => old.length ? [] : old); setIssueRefresh(value => value + 1); }, []);
   const issueCursor = issueCursors.at(-1);
   const firstIssuePage = useCallback(() => setIssueCursors(old => old.length ? [] : old), []);
-  const issueRead = useIssueTableRead(api, r.id, issueCursor, issueRefresh, firstIssuePage, readsActive);
+  const issueRead = useIssueTableRead(api, r.id, issueCursor, firstIssuePage, readsActive);
   const issueProof = proveRead(issueRead, data => data?.rows ?? null);
   const currentIssueRows = hasReadAnswer(issueProof) ? issueProof.value : undefined;
   const issueLabels = useMemo(() => Object.fromEntries((currentIssueRows ?? []).flatMap(row =>
@@ -760,8 +757,8 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
       projectId={r.projectId} target={vfTarget} itemId={vfItem} roundSeq={r.seq} attemptNo={attempt?.attemptNo} roundOpen={r.status === 'open'}
       ruleLabels={vfRuleLabels} issueLabels={issueLabels} drawerAvailable={!overlay && (!workspace || !gateOpen)}
       resolveVfReport={props.resolveVfReport}
-      onItem={openVfItem} onOpenRule={openVfRule} onOpenIssue={openVfIssue} onIssueChanged={onIssueChanged} onAnswer={reportVfTab} onWithdraw={vfAccess.withdraw} />;
-  const gatePanel = (controller = props.gateController) => <GatePanel key={String(props.canGate)} issueRefresh={issueRefresh} api={api} ui={ui} round={r} actorId={props.actorId} completedAt={props.roundProof.completedAt ?? null} sharedBasis={sharedBasis}
+      onItem={openVfItem} onOpenRule={openVfRule} onOpenIssue={openVfIssue} onAnswer={reportVfTab} onWithdraw={vfAccess.withdraw} />;
+  const gatePanel = (controller = props.gateController) => <GatePanel key={String(props.canGate)} api={api} ui={ui} round={r} actorId={props.actorId} completedAt={props.roundProof.completedAt ?? null} sharedBasis={sharedBasis}
     basisSurface={{ ui: props.protectedSurface.ui, subject: props.protectedSurface.subject.subject }}
     {...(attempt ? { selectedAttempt: { id: attempt.id, attemptNo: attempt.attemptNo } } : {})} controller={controller}
     readOnly={workspace?.mode === 'gate' && (!props.canGate || r.status === 'closed')}

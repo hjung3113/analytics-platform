@@ -96,7 +96,7 @@ function useDraftStore() {
 type Delivery = { command: Command; result: WriteResult | null; answer: Answer };
 type OpenForm = { owner: string; deliver(delivery: Delivery): void };
 type Sending = { owner: string; command: Command };
-type Write = Sending & { fields: Record<string, unknown>; text: Fields; onChanged: (() => void) | undefined };
+type Write = Sending & { fields: Record<string, unknown>; text: Fields };
 
 /**
  * The create and link writes of every item, above the drawer, so an answer settles the text it was sent with also when that drawer has
@@ -109,7 +109,7 @@ function useIssueWrites(api: Pick<LifecycleApi, 'useAction'>) {
   const occupied = useRef(false);
   const openForm = useRef<OpenForm | null>(null);
 
-  async function run({ owner, command, fields, text, onChanged }: Write) {
+  async function run({ owner, command, fields, text }: Write) {
     markSent(owner, text);
     setInFlight({ owner, command });
     let result: WriteResult | null = null;
@@ -123,7 +123,6 @@ function useIssueWrites(api: Pick<LifecycleApi, 'useAction'>) {
     const answer = result ? answerOf(command, result) : { message: vfItemText.linkError };
     if (isLinked(result)) drop(owner);
     else refuse(owner, answer, !!result && result.outcome !== 'unknown');
-    if (result && rereads(command, result)) onChanged?.();
     if (openForm.current?.owner === owner) openForm.current.deliver({ command, result, answer });
   }
   return {
@@ -168,7 +167,7 @@ type IssueGate = Record<Command, Pick<ReturnType<typeof useSubject<VfReview>>, '
  * One item's form over the host's text and writes. It stays above the drawer's protected regions, so the success landing passes
  * from the offer to the linked issue.
  */
-export function useVfIssueOffer(binding: string, onChanged: (() => void) | undefined, gate: IssueGate) {
+export function useVfIssueOffer(binding: string, gate: IssueGate) {
   const { user, global } = usePlatform();
   const findIssueNo = useIssueNoLookup();
   const host = useContext(IssueWriteHost);
@@ -237,7 +236,7 @@ export function useVfIssueOffer(binding: string, onChanged: (() => void) | undef
       answer(answerOf(which, prepared.failure));
       return;
     }
-    if (!host?.send({ owner, command: which, fields: prepared.fields, text: { title, issueNo }, onChanged })) return;
+    if (!host?.send({ owner, command: which, fields: prepared.fields, text: { title, issueNo } })) return;
     // The re-read may complete before the answer is delivered, so mark the landing now.
     landing.current = { kind: 'reread', focusLink: true };
     update({ answer: null });
