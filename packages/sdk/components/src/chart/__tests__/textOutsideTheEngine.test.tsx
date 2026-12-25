@@ -77,10 +77,11 @@ describe('the legend of a donut', () => {
     observer.resize(340, 200);
     render(donut({ legendPlacement: undefined }));
     await screen.findByRole('img');
-    // The list gives way down to one line, and the row never falls below the ring and that line, so nothing below is drawn over.
-    expect(screen.getByRole('group', { name: '범례' })).toHaveClass('min-h-7', 'shrink');
+    // The list gives way down to one line (16px and 4px above and below), and no further: a higher floor would make a one-line legend push the ring.
+    // The row never falls below the ring (112px) and that line, so nothing below is drawn over them.
+    expect(screen.getByRole('group', { name: '범례' })).toHaveClass('min-h-6', 'shrink');
     expect(screen.getByRole('group', { name: '범례' })).not.toHaveClass('shrink-0');
-    expect(screen.getByTestId('chart-legend-layout')).toHaveClass('min-h-35');
+    expect(screen.getByTestId('chart-legend-layout')).toHaveClass('min-h-34');
   });
 });
 
