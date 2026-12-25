@@ -11,7 +11,7 @@
 #   rename   Admin connection to the `postgres` database: rename the nine roles in ONE transaction, then rename the
 #            database in a SEPARATE statement outside any transaction (PostgreSQL forbids renaming the database or
 #            login you are connected to, and a rename inside a transaction block is not allowed for databases).
-#   migrate  Ordinary `pnpm --filter @ap/platform-api db:migrate` as platform_migrate: applies 0076 and everything
+#   migrate  Ordinary `drizzle-kit migrate` as platform_migrate: applies 0076 and everything
 #            after it. No admin credential is involved from here on, now and for all later migrations.
 #   all      history, rename, migrate (default). Safe to repeat: every stage inspects the catalog first and does
 #            nothing that is already done.
@@ -291,11 +291,10 @@ stage_migrate() {
   [ "$ROLES" = new ] || die 'the roles are not renamed yet; run the rename stage first' 4
   [ "$DBS" = final ] || die "the database is still named $OLD_DB; run the rename stage first" 4
   local url="$MIGRATE_URL"
-  log 'migrate: db:migrate as platform_migrate (applies 0076 and later)'
+  # Only the migrations, which write the job queue schema version themselves. The second half of db:migrate (raising a lower
+  # number) is left out: in a database that already holds those migrations it was put back by hand for an older backend.
+  log 'migrate: drizzle-kit migrate as platform_migrate (applies 0076 and later)'
   DATABASE_URL_MIGRATE="$url" drizzle_migrate
-  # The second half of db:migrate. Not in drizzle_migrate: the history stage ends before the job queue schema is current.
-  # Always raised here: the cutover prepares the database for the backend of this same release.
-  (cd "$BACKEND_DIR" && DATABASE_URL_MIGRATE="$url" node scripts/raise-pgboss-version.mjs)
   local marked
   marked="$(psql_url "$url" -c "select count(*) from unnest(array['voc.guard_cluster_suggestion_bucket_delete()','voc.guard_similarity_preview_request_delete()','voc.guard_similarity_preview_budget_delete()']) s(sig) where obj_description(to_regprocedure(s.sig)::oid, 'pg_proc') = 'platform identity 0076: owner-based delete guard'")"
   [ "$marked" = 3 ] || die "0076 is not recorded after db:migrate ($marked of 3 guards attested)" 4

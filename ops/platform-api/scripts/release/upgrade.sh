@@ -171,10 +171,10 @@ print_snapshot_rollback() {
   bk_log "   Also clear or restore any exported MENU_DECLARATIONS_SNAPSHOT_FILE to match the previous release."
 }
 print_pins_unmatched() { # print_pins_unmatched <pin file>: why it is no way back from this run, and what is
-  local why="names other images than the installed backend ($PINS_BACKEND, installed $BACKEND_ID)"
+  local back='the release it names' why="names other images than the installed backend ($PINS_BACKEND, installed $BACKEND_ID)"
   if [ -z "$BACKEND_ID" ]; then why='may not fit this database: there is no installed backend container to compare its images with'
-  elif [ -z "$PINS_BACKEND" ]; then why='names no backend image id that can be read'; fi
-  bk_log "   restore pin file $1 $why. Do NOT start $PROJECT with it. To go back to the release it names, restore a backup taken before the first failed upgrade into a new project (restore.sh writes that project's own pin file)."
+  elif [ -z "$PINS_BACKEND" ]; then why='names no backend image id that can be read' back='an earlier release (choose a backup of it that verify-backup.sh accepts)'; fi
+  bk_log "   restore pin file $1 $why. Do NOT start $PROJECT with it. To go back to $back, restore a backup taken before the first failed upgrade into a new project (restore.sh writes that project's own pin file)."
 }
 print_stopped() { # the last lines of a failed run whose maintenance work has settled: what state the stack is in now
   local rc="$1"
@@ -287,7 +287,7 @@ check_installed_backend() { # sets BACKEND_ID (empty without a backend container
   [ "$QUEUE_BEFORE" != "$needs" ] || return 0
   bk_log "The job queue schema version of the database is $QUEUE_BEFORE, but the installed backend image $BACKEND_ID needs $needs."
   if [ "$QUEUE_BEFORE" -gt "$needs" ]; then
-    bk_log 'An earlier upgrade raised the number and did not finish, or the identity cutover raised it. Put it back, then upgrade again (backup-restore-upgrade.md, Job queue schema version):'
+    bk_log 'An earlier upgrade raised the number and did not finish, or the identity cutover of a newer release applied the migration that raises it. Put it back, then upgrade again (backup-restore-upgrade.md, Job queue schema version):'
     bk_log "   1. $(dc_hint) stop backend"
     bk_log "   2. $(dc_hint) exec -T postgres psql -U postgres -d platform -c 'update pgboss.version set version = $needs'"
     bk_log "   3. $(printf 'BACKUP_ROOT=%q bash %q %q --project %q --env-file %q --compose-file %q' "$BACKUP_ROOT" "$HERE/upgrade.sh" "$TARGET" "$PROJECT" "$ENV_FILE" "$COMPOSE_FILE")"

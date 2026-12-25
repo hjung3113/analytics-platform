@@ -497,12 +497,6 @@ test('migrate stage: no spawned process receives a URL password in argv; each ps
       `#!/bin/sh\n${record('psql')}case "$*" in\n  *"from pg_roles"*platform_migrate*) echo 9;;\n  *"datname = 'platform'"*) echo 1;;\n  *"unnest(array"*) echo 3;;\n  *) echo 0;;\nesac\n`,
     );
     writeFileSync(join(kitDir, 'drizzle-kit'), `#!/bin/sh\n${record('drizzle')}exit 0\n`);
-    mkdirSync(join(root, 'apps/platform-api/scripts'));
-    writeFileSync(
-      join(root, 'apps/platform-api/scripts/raise-pgboss-version.mjs'),
-      `import { appendFileSync } from 'node:fs';
-appendFileSync(${JSON.stringify(log)}, \`raise||\${process.env.DATABASE_URL_MIGRATE}|\\n\`);\n`,
-    );
     chmodSync(join(binDir, 'psql'), 0o755);
     chmodSync(join(kitDir, 'drizzle-kit'), 0o755);
 
@@ -545,13 +539,9 @@ appendFileSync(${JSON.stringify(log)}, \`raise||\${process.env.DATABASE_URL_MIGR
       migrateUrl,
       'drizzle-kit reads the full URL from its environment',
     );
-    const raise = calls.findIndex((c) => c[0] === 'raise');
-    assert.equal(
-      calls[raise - 1]?.[0],
-      'drizzle',
-      'pgboss.version is raised right after drizzle-kit',
-    );
-    assert.equal(calls[raise][2], migrateUrl);
+    // The migrations themselves write the job queue schema version. A lower number in a database that already holds them
+    // was put back by hand for an older backend, and a repeated cutover must leave it.
+    assert.doesNotMatch(readFileSync(SCRIPT, 'utf8'), /raise-pgboss-version/);
     const marker = psqlCalls.find((c) => c[3].includes('unnest(array'));
     assert.ok(marker, 'the marker query ran');
     assert.equal(marker[1], migratePw, 'the marker query authenticates through PGPASSWORD');

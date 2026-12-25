@@ -1,6 +1,7 @@
 // Raises `pgboss.version` to the schema of the installed pg-boss package when the row is lower. It runs right after
 // `drizzle-kit migrate` where the newer backend is about to start: the migrate call of upgrade.sh (the image entrypoint,
-// asked with RAISE_JOB_QUEUE_VERSION=1), `db:migrate` in development, and the identity cutover.
+// asked with RAISE_JOB_QUEUE_VERSION=1) and `db:migrate` in development. The identity cutover does not run it: there the
+// migration itself writes the number.
 //
 // Why: going back to a backend with pg-boss 12.18 needs the number set down by hand. The ledger then already holds the
 // migration that brings the new schema, so on the next upgrade drizzle-kit applies nothing and leaves the old number.
