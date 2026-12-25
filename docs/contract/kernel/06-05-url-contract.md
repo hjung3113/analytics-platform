@@ -10,7 +10,7 @@ range는 `min..max`로 쓴다. 한쪽 경계는 비울 수 있으나 둘 다 비
 
 `derivePageConditionExtension`/`summarizePageConditions`는 렌더링 없는 순수 함수다. 선언된 키의 `pageSummary`·`appliedPageSummary`·`issues`·임의 후보의 `historyPageSummary`는 SDK가 소유하고, 그 밖의 키는 메뉴가 제공한 항목을 유지한다. 초안·적용값·이력 후보를 각각 해석하며 로드되지 않은 옵션이나 알 수 없는 id 때문에 값을 버리지 않는다. 비동기 옵션 조회·후보별 메타데이터 수명과 표시 연결은 S2가 소유한다.
 
-**주소 상태 (Decided, [ADR-0180](../../adr/0180-address-bar-state-id.md)).** 호스트 기본값은 `addressMode: 'v1'`이다. `'state'`를 요청해도 `addressStates`가 없으면 v1 모드로 시작한다. 호스트가 `addressStates`를 주입하고 `'state'`를 선택하면 위치 어댑터의 브라우저 경계에서 메뉴 경로를 `?s=<id>`로 표시한다. Kernel 내부, 메뉴 링크, 반환 주소, 즐겨찾기, 최근 방문과 저장된 뷰는 앱 상대 v1 주소를 사용한다. `s`는 플랫폼 예약 키로, Registry는 메뉴의 `pageKeys`·`hiddenPageKeys`·`navViews` 및 carry set 선언에서 이를 거부한다. `setPage`도 `s` 쓰기를 거부한다.
+**주소 상태 (Decided, [ADR-0180](../../adr/0180-address-bar-state-id.md)).** 호스트 기본값은 `addressMode: 'v1'`이다. `'state'`를 요청해도 `addressStates`가 없으면 v1 모드로 시작한다. 호스트가 `addressStates`를 주입하고 `'state'`를 선택하면 위치 어댑터의 브라우저 경계에서 메뉴 경로를 `?s=<id>`로 표시한다. Kernel 내부, 메뉴 링크, 반환 주소, 즐겨찾기, 최근 방문과 저장된 뷰는 앱 상대 v1 주소를 사용한다. `s`는 플랫폼 예약 키로, Registry는 메뉴의 `pageKeys`·`hiddenPageKeys`·`navViews` 및 carry set 선언에서 이를 거부한다. `setPage`도 `s` 쓰기를 거부한다. 로그인 복귀의 `loginAttempt`(아래)도 같은 예약 키이며 같은 곳에서 거부한다.
 
 state 모드는 숨김 분리와 `apHidden` 복원을 끈다. 모든 페이지 조건을 담은 v1 주소로 ID를 계산하고, 현재 히스토리 항목에 `apAddr`를 저장한다. 사용자와 배포 단위의 로컬 캐시·쓰기 대기열은 최대 500항목·1 MiB이며 로그아웃 때 지운다. 연속 replace는 같은 항목의 마지막 주소를 저장한다. 실패한 쓰기는 간격을 두고 재시도하며 다음 로드, 네트워크 재연결, 페이지 숨김 때도 대기열 처리를 시작한다. 새로 적용한 주소의 ID가 이미 저장되어 있어도 다시 저장해 만료를 연장한다. 히스토리 읽기는 갱신 쓰기를 만들지 않는다.
 
@@ -22,6 +22,10 @@ state 모드는 숨김 분리와 `apHidden` 복원을 끈다. 모든 페이지 �
 사이드바와 플랫폼 홈의 최근 방문 및 공간의 마지막 화면을 복원할 때, 경로에 짝 없는 UTF-16 서로게이트가 있거나 퍼센트 인코딩을 해석할 수 없는 저장 주소는 메뉴 경로를 확인하기 전에 건너뛴다.
 
 실서버 로그인 복귀 시 호스트 진입점의 `retireAddressStateSession(store, userId)`는 현재 짧은 주소에 해당하는 v1 주소에 배포 경로를 붙여 반환한다. 주소를 읽은 뒤 해당 세션의 진행 중인 쓰기를 취소하고 로컬 캐시와 쓰기 대기열을 지운다. 실서버 조립은 v1 조건을 탭에 한 번만 보관하고 로그인한 사용자가 일치할 때 복원한다. 탭 저장소에 쓸 수 없으면 안내를 확인한 뒤 조건 없이 메뉴로 돌아간다.
+
+**로그인 시도 id (Decided, #3389).** 조건을 탭에 보관할 때마다 무작위 id를 새로 만들어 보관한 기록과 `return_to`의 `loginAttempt=<id>`에 함께 넣는다. 두 id가 같을 때만 조건을 복원하므로, 탭 저장소가 막혔다가 풀려도 다른 로그인이 남긴 조건은 돌아오지 않는다. id를 받았는데 맞는 기록이 없으면 조건 없이 열고 안내를 보인다. 주소에 다른 조건이 있으면 그 조건을 따르고 안내하지 않는다. 호스트는 라우터가 주소를 읽기 전에 `loginAttempt`를 주소에서 지우므로 메뉴와 복사한 링크에는 남지 않는다. id는 권한을 주지 않으며, 사용자 일치와 10분 제한은 그대로 확인한다.
+
+이전 빌드가 남긴 id 없는 기록과 `loginAttempt` 없는 복귀 주소는 이 변경이 처음 들어간 릴리스에서만 이전 규칙으로 읽는다. 그 기록은 저장한 지 10분이 지나면 무효이므로, 이 릴리스를 배포하고 10분이 지난 뒤 나가는 다음 릴리스에서 이 읽기를 없앤다. 그 뒤에도 조건이 그대로 담긴 짧은 복귀 주소는 계속 열린다.
 
 **메뉴 경로: 정규 경로와 옛 별칭 (Decided, [ADR-0093](../../adr/0093-canonical-paths-from-space-and-menu-id.md)):** 공간에 속한 그룹의 메뉴 URL은 `/{공간 id}/{메뉴 id 슬러그}` 뒤에 manifest 경로의 `:param` 세그먼트를 순서대로 붙인 정규 경로다(슬러그: `:`→`-`, camelCase→kebab-case, 소문자; 예 `equipment-detail` → `/mars/equipment-detail/:equipmentId`, 모듈 메뉴 `eqv:topview` → `/tools/eqv-topview`).
 공간 없는 그룹의 메뉴는 manifest 경로가 정규 경로이고, 플랫폼 홈은 앱이 `createRegistry({ platformHomeMenuId })`로 선언해 `registry.platformHome`으로 읽는다.

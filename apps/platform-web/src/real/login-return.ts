@@ -1,10 +1,18 @@
+import { LOGIN_ATTEMPT_KEY, randomUuidV4 } from '@ap/contracts';
+
 /** One pending login per tab; never shared with other tabs or persisted across browser sessions. */
 export const LOGIN_RETURN_KEY = 'platform:login-return:v1';
+/** Revokes a record without `attempt` (see `LoginReturn`); a record with one needs no mark. */
 const LOGIN_RETURN_SUPERSEDED_KEY = 'platform:login-return:superseded';
 /** Ten minutes allows interactive login but prevents replay of old conditions on a later visit. */
 export const LOGIN_RETURN_MAX_AGE_MS = 10 * 60 * 1000;
 
-type LoginReturn = { path: string; search: string; savedAt: number; actorId?: string };
+/**
+ * `attempt` also travels in `return_to`, so only the login that saved the record can restore it, whatever storage did in between (#3389).
+ * Records of earlier builds have none and stay readable for one release; `LOGIN_RETURN_MAX_AGE_MS` ends the last of them ten minutes
+ * after an update. Then remove the branch without `attempt`, `supersedeLoginReturn` and its key.
+ */
+type LoginReturn = { path: string; search: string; savedAt: number; actorId?: string; attempt?: string };
 
 /** Mirrors platform-api/modules/auth/return-to.ts, except its transport length cap: local conditions can be longer. */
 export function isSafeLoginReturn(value: string): boolean {
@@ -23,15 +31,17 @@ export function isSafeLoginReturn(value: string): boolean {
   }
 }
 
-export function saveLoginReturn(path: string, search: string, actorId?: string): boolean {
+/** Returns the attempt id that the login must bring back, or null when nothing was saved. */
+export function saveLoginReturn(path: string, search: string, actorId?: string): string | null {
   try {
     const storage = window.sessionStorage;
-    storage.setItem(LOGIN_RETURN_KEY, JSON.stringify({ path, search, savedAt: Date.now(), actorId } satisfies LoginReturn));
+    const attempt = randomUuidV4();
+    storage.setItem(LOGIN_RETURN_KEY, JSON.stringify({ path, search, savedAt: Date.now(), actorId, attempt } satisfies LoginReturn));
     storage.removeItem(LOGIN_RETURN_SUPERSEDED_KEY);
-    return true;
+    return attempt;
   } catch {
     supersedeLoginReturn();
-    return false;
+    return null;
   }
 }
 
@@ -46,8 +56,26 @@ export function supersedeLoginReturn(): void {
   }
 }
 
+/** The attempt id the login brought back, and the query without it, byte for byte. */
+function splitAttempt(search: string): { attempt: string | null; rest: string } {
+  const attempt = new URLSearchParams(search).get(LOGIN_ATTEMPT_KEY);
+  if (attempt === null) return { attempt, rest: search };
+  const pairs = search.slice(1).split('&').filter(pair => !new URLSearchParams(pair).has(LOGIN_ATTEMPT_KEY));
+  return { attempt, rest: pairs.length > 0 ? `?${pairs.join('&')}` : '' };
+}
+
 /** Called only after authenticated bootstrap, before the host mounts the router. Rejection gets an assembly notice. */
 export function restoreLoginReturn(currentActor?: string): 'absent' | 'restored' | 'rejected' {
+  const { attempt, rest } = splitAttempt(window.location.search);
+  const outcome = consumeLoginReturn(attempt, rest, currentActor);
+  if (attempt !== null && outcome !== 'restored') {
+    // The id has done its work; it must not reach the router, a copied link or the next login.
+    try { window.history.replaceState(window.history.state, '', window.location.pathname + rest + window.location.hash); } catch { /* Leave navigation available. */ }
+  }
+  return outcome;
+}
+
+function consumeLoginReturn(attempt: string | null, rest: string, currentActor?: string): 'absent' | 'restored' | 'rejected' {
   try {
     const storage = window.sessionStorage;
     let raw: string | null = null;
@@ -61,10 +89,15 @@ export function restoreLoginReturn(currentActor?: string): 'absent' | 'restored'
       if (raw !== null) storage.removeItem(LOGIN_RETURN_SUPERSEDED_KEY);
     }
     // A newer explicit address wins, even over an invalid pending record; it has already been consumed.
-    if (raw === null || superseded || window.location.search !== '') return 'absent';
+    if (rest !== '') return 'absent';
+    // This login did save conditions, so a missing record is a loss the person should hear about.
+    if (raw === null) return attempt === null ? 'absent' : 'rejected';
     const record: unknown = JSON.parse(raw);
     if (typeof record !== 'object' || record === null) return 'rejected';
-    const { path, search, savedAt, actorId } = record as Partial<LoginReturn>;
+    const { path, search, savedAt, actorId, attempt: savedBy } = record as Partial<LoginReturn>;
+    // A login that saved nothing may not take the conditions of an earlier, unfinished one.
+    if (attempt === null && (savedBy !== undefined || superseded)) return 'absent';
+    if (attempt !== null && savedBy !== attempt) return 'rejected';
     if (typeof path !== 'string' || typeof search !== 'string' || typeof savedAt !== 'number' || !Number.isFinite(savedAt)) return 'rejected';
     if (actorId !== undefined && (typeof actorId !== 'string' || actorId !== currentActor)) return 'rejected';
     const age = Date.now() - savedAt;

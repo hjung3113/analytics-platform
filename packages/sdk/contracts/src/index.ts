@@ -70,6 +70,7 @@ export { APPROVAL_TRANSITIONS, canTransition, CUSTOM_GROUP_AXIS, CUSTOM_GROUP_FI
 export type { CustomGroupDraft, CustomGroupTarget, CustomGroupView } from './links/saved-view.js';
 export { RESULT_FAILURE_REASONS, type Result } from './links/result.js';
 export { addressStateId, isAddressStateHref, ADDRESS_STATE_ID_PATTERN, ADDRESS_STATE_KEY, ADDRESS_STATE_TTL_MS } from './links/address-state.js';
+export { LOGIN_ATTEMPT_KEY } from './links/login-attempt.js';
 export type { AddressMode, AddressStateOpened, AddressStateOpenResult, AddressStateStore } from './links/address-state.js';
 export { isShareSnapshotHref, isShareSnapshotInput, randomShareSnapshotId, SHARE_SNAPSHOT_HREF_MAX_BYTES, SHARE_SNAPSHOT_ID_PATTERN, SHARE_SNAPSHOT_LIVE_LIMIT, SHARE_SNAPSHOT_TTL_MS } from './links/share-snapshot.js';
 export type { ShareSnapshotInput, ShareSnapshotIssued, ShareSnapshotOpened, ShareSnapshotOpenFailure, ShareSnapshotOpenResult, ShareSnapshotStore } from './links/share-snapshot.js';

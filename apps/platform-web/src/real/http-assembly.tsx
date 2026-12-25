@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
+import { LOGIN_ATTEMPT_KEY } from '@ap/contracts';
 import { createBasePathLocation, usePlatform } from '@ap/kernel';
 import { clearAddressStateCache, retireAddressStateSession } from '@ap/kernel/host';
 import { Alert, AlertDescription, AlertTitle, Button, AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogAction } from '@ap/ui';
@@ -31,9 +32,12 @@ export const loginHref = (where: Where, onSaveFailure?: () => void, actorId?: st
   const address = where.pathname + where.search;
   let returnTo = address;
   if (actorId !== undefined || address.length > LOGIN_RETURN_TO_LIMIT) {
-    const saved = saveLoginReturn(where.pathname, where.search, actorId);
-    if (saved || actorId !== undefined) returnTo = where.pathname;
-    if (!saved) onSaveFailure?.();
+    const attempt = saveLoginReturn(where.pathname, where.search, actorId);
+    if (attempt !== null) returnTo = `${where.pathname}?${LOGIN_ATTEMPT_KEY}=${attempt}`;
+    else {
+      if (actorId !== undefined) returnTo = where.pathname;
+      onSaveFailure?.();
+    }
   } else {
     supersedeLoginReturn();
   }
