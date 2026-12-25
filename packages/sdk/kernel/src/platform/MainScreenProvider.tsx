@@ -79,7 +79,8 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   const sideOpenings = useRef(0);
   const [recents] = useState(createRecentPlaces);
   // Tabs that are not shown hold what a person saw too, so all of it goes with the session.
-  useLayoutEffect(() => () => { recents.forget(); tabWork?.clear(); }, [recents, tabWork, app.pub.session]);
+  useLayoutEffect(() => () => { recents.forget(); }, [recents, app.pub.session]);
+  useLayoutEffect(() => () => { tabWork?.clear(); }, [tabWork, app.pub.session, app.pub.revision]);
   // A side screen that closes takes its record along, also when Back closes it. An address without a menu only has no room for it.
   useLayoutEffect(() => mainAddress.subscribe(() => {
     if (menuFor(mainAddress.get().arrival.url) && !mainAddress.side(tabOwner)) recents.forget(sidePlace(screenKey()));

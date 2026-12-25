@@ -59,8 +59,8 @@ const HOPS = 8;
 /** jsdom runs a traversal as chained zero-delay timers, and a guarded Back adds a correction. */
 const settle = (move: () => void) => act(async () => { move(); for (let i = 0; i < HOPS; i++) await new Promise(done => setTimeout(done, 0)); });
 const reloadAsks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
-const screen = (session: Session, mainTabs = true) => <StrictMode><I18nProvider>
-  <PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} savedViews={store} mainTabs={mainTabs}><Leave /><Outlet at="main" />{mainTabs && <Side />}</PlatformProvider>
+const screen = (session: Session, mainTabs = true, adapter = testAdapter({ session: () => session })) => <StrictMode><I18nProvider>
+  <PlatformProvider adapter={adapter} registry={registry} savedViews={store} mainTabs={mainTabs}><Leave /><Outlet at="main" />{mainTabs && <Side />}</PlatformProvider>
 </I18nProvider></StrictMode>;
 const session = testSession(['platform:view']);
 let store = createFakeSavedViewStore();
@@ -169,6 +169,19 @@ it.each([['another person', () => testSession(['platform:view'], { user: { id: '
   const after = next();
   rerender(screen(after));
   await settle(() => {});
+  expect(reloadAsks()).toBe(false);
+  await show('a');
+  expect(shown.main!.made).toBe(null);
+});
+
+it('the session renewed for the same person ends it too, in the tab that is shown and in the others', async () => {
+  let renew = () => {};
+  render(screen(session, true, testAdapter({ session: () => session, subscribe: listener => { renew = listener; return () => {}; } })));
+  await settle(() => {});
+  await settle(() => { shown.main!.make('chart of a'); });
+  await show('b');
+  expect(reloadAsks()).toBe(true);
+  await settle(() => { renew(); });
   expect(reloadAsks()).toBe(false);
   await show('a');
   expect(shown.main!.made).toBe(null);

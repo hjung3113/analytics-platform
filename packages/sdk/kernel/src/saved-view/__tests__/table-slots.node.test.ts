@@ -42,21 +42,21 @@ it('restore and a default apply of the same view reach each slot once in either 
 });
 it.each(['registered before', 'registered after'] as const)('a slot that brought its values back with its tab is told the view on re-entry and keeps them and its edit; a pick opens the view: %s (#4523)', order => {
   const screen = createViewSlotStore().screen('home');
-  const apply = vi.fn(), bound = vi.fn(), edit = {};
+  const apply = vi.fn(), bound = vi.fn(), kept = vi.fn(), edit = {};
   const register = () => screen.register('panels', 'panels', { value: 'mine', edit, unsaved: 'costly', resumed: true, apply, onViewIdChange: bound });
   if (order === 'registered before') register();
-  screen.restore('v', { panels: { panels: 'saved' } }, true);
+  screen.restore('v', { panels: { panels: 'saved' } }, kept);
   if (order === 'registered after') register();
   screen.restore('v', { tables: {}, panels: { panels: 'saved' } });
-  expect([apply.mock.calls, bound.mock.calls, screen.unsaved('panels')]).toEqual([[], [['v']], 'costly']);
+  expect([apply.mock.calls, bound.mock.calls, kept.mock.calls.length, screen.unsaved('panels')]).toEqual([[], [['v']], 1, 'costly']);
   screen.apply('v', { panels: { panels: 'saved' } });
   expect([apply.mock.calls, screen.unsaved('panels')]).toEqual([[['saved', 'v']], null]);
 });
-it('a slot that starts new takes the view on re-entry (#4523)', () => {
-  const screen = createViewSlotStore().screen('home'); const apply = vi.fn(), bound = vi.fn();
-  screen.register('panels', 'panels', { value: null, resumed: false, apply, onViewIdChange: bound });
-  screen.restore('v', { panels: { panels: 'saved' } }, true);
-  expect([apply.mock.calls, bound.mock.calls]).toEqual([[['saved', 'v']], []]);
+it.each([['starts new', null, false], ['brought back what the view holds by now', 'saved', true]])('a slot that %s takes the view on re-entry (#4523)', (_slot, value, resumed) => {
+  const screen = createViewSlotStore().screen('home'); const apply = vi.fn(), bound = vi.fn(), kept = vi.fn();
+  screen.register('panels', 'panels', { value, edit: {}, unsaved: 'costly', resumed, apply, onViewIdChange: bound });
+  screen.restore('v', { panels: { panels: 'saved' } }, kept);
+  expect([apply.mock.calls, bound.mock.calls, kept.mock.calls, screen.unsaved('panels')]).toEqual([[['saved', 'v']], [], [], null]);
 });
 it.each([
   ['the first was edited and the second is untouched', { ready: false, edit: {} }, { ready: false }, 'first'],

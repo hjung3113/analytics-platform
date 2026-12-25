@@ -168,7 +168,7 @@ type RestorableEntry = SavedViewEntry & { view: Exclude<SavedViewEntry['view'], 
 type SelectionDelivery =
   | { kind: 'select'; id: string }
   | { kind: 'clear' }
-  | { kind: 'restore'; view: RestorableEntry['view']; scopeId: string | null; since: number | null }
+  | { kind: 'restore'; view: RestorableEntry['view']; scopeId: string | null; since: number | null; /** The version this tab had open. */ had: number | null }
   | { kind: 'apply'; view: RestorableEntry['view']; source: 'selected' | 'default'; scopeId: string | null };
 /** The panels a view hands to the screen in `scopeId`: in another Scope its held sets follow instead (#2862). */
 export function savedPanelsSlot(view: MenuView, scopeId: string | null): Record<string, SavedViewPanelsOutcome> {
@@ -443,17 +443,23 @@ function useSavedViewController(
         // A default that finds its view restored already hands out nothing again, so the content stays the one taken first.
         if (method === 'apply') takeContent(view, scopeId);
         else if (readOpenView(view.id)?.scopeId !== scopeId) takeContent(view, scopeId, delivery.kind === 'restore' ? delivery.since : null);
-        const reentry = delivery.kind === 'restore';
+        // Panels that came back with their tab are from the version the tab had open, as conditions of its own are.
+        const onKept = delivery.kind !== 'restore' ? undefined : () => {
+          const open = readRecord(view.id);
+          if (!open || delivery.had === null || delivery.had >= open.version) return;
+          open.version = delivery.had;
+          keepOpenVersion(open.keptAt, view.id, open.version);
+        };
         if (panelSlots) {
           const panels = view.kind === 'menu-view' ? { [PANELS_SLOT]: savedPanelsSlot(view, scopeId) } : {};
           if (view.kind === 'condition-set') panelSlots.changeViewId(PANELS_SLOT, PANELS_SLOT, null);
-          panelSlots[method](view.id, panels, reentry);
+          panelSlots[method](view.id, panels, onKept);
         }
         if (method === 'apply') viewOpened?.publish();
         break;
       }
     }
-  }, [key, slots, panelSlots, viewOpened, keepSelection, takeContent, readOpenView]);
+  }, [key, slots, panelSlots, viewOpened, keepSelection, takeContent, readRecord, readOpenView]);
 
   /** The view that holds the panels on screen is gone, selected or not: nothing holds them any more (#4638). */
   const releasePanels = useCallback((isGone: (viewId: string) => boolean) => {
@@ -767,14 +773,14 @@ function useSavedViewController(
     if (judgement.kind === 'keep') {
       if (selection.earlier) keepSelection(selectedId);
       // Conditions other than the view's stay on the screen, and they are from the version this tab had open.
-      const since = key !== null && selected && comparisonSupport && differs(selected.view, applied, comparisonSupport, anchor, currentScope)
-        ? readRecord(selected.view.id)?.version ?? readOpenVersion(openVersionKey(key), selected.view.id) : null;
+      const had = key !== null && selected ? readRecord(selected.view.id)?.version ?? readOpenVersion(openVersionKey(key), selected.view.id) : null;
+      const since = selected && comparisonSupport && differs(selected.view, applied, comparisonSupport, anchor, currentScope) ? had : null;
       // Without its record the screen has not taken the selected view: one that was updated to this menu's schema since, or a condition set, which has nothing to hand to the screen.
       const untaken = selected && comparisonSupport && sidebar === 'none' && (openView.current?.entry !== entryGen || openView.current.revision !== revision) && isOpenable(selected.view, comparisonSupport)
         ? selected.view : null;
       const view = judgement.delivery === 'restore' ? judgement.view : untaken;
       if (view?.kind === 'condition-set') takeContent(view, currentScope, since);
-      else if (view && reopens()) deliverSelection({ kind: 'restore', view, scopeId: currentScope, since });
+      else if (view && reopens()) deliverSelection({ kind: 'restore', view, scopeId: currentScope, since, had });
     }
     if (judgement.kind !== 'wait' && judgement.delivery === 'consider-default' && defaultOnEntry !== null) {
       selectionRunner.send({ type: 'listed-default', id: defaultOnEntry }, { readView: (_key, id) => { void apply(id, 'default'); } });

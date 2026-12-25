@@ -26,12 +26,17 @@ function sameValue(left: unknown, right: unknown): boolean {
   return a.length === b.length && a.every(([key, value]) => Object.hasOwn(right, key) && sameValue(value, (right as Record<string, unknown>)[key]));
 }
 
+/** What the view holds for a slot, as the slot would show it. */
+const projected = (entry: Slot, saved: unknown) => entry.project ? entry.project(saved as never) : saved;
+/** Whether the slot brought back values of its own that the view does not hold. The view takes nothing from them; what equals it just opens. */
+const keeps = (entry: Slot, saved: unknown): boolean => entry.resumed === true && !sameValue(entry.value, projected(entry, saved));
+
 /** Internal field/key mechanism: a typed host hook owns each field's validation and compatibility. */
 function createScreenSlots(endedEdits: WeakSet<object>) {
   const fields = new Map<string, Map<string, Slot[]>>();
   const listeners = new Set<() => void>();
   let revision = 0;
-  let applied: { token: object; viewId: string; fields: Record<string, Record<string, unknown> | undefined>; consumed: Set<string>; reentry: boolean } | null = null;
+  let applied: { token: object; viewId: string; fields: Record<string, Record<string, unknown> | undefined>; consumed: Set<string>; onKept: (() => void) | undefined } | null = null;
   const emit = () => { revision += 1; listeners.forEach(listener => listener()); };
   const applyKey = (field: string, key: string) => {
     if (!applied) return;
@@ -42,12 +47,14 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
     const accepted = entries.filter(entry => !entry.accepts || entry.accepts(values[key] as never));
     if (!accepted.length) return;
     applied.consumed.add(tokenKey);
-    const { viewId, reentry } = applied;
-    for (const entry of accepted) if (reentry && entry.resumed) entry.onViewIdChange?.(viewId); else entry.apply(values[key] as never, viewId);
+    const { viewId, onKept } = applied;
+    for (const entry of accepted) {
+      if (onKept && keeps(entry, values[key])) { onKept(); entry.onViewIdChange?.(viewId); } else entry.apply(values[key] as never, viewId);
+    }
   };
   /** A view that brings its own values for a field ends the edits made there before: they belong to what was open until now (#4592). */
-  const endEdits = (field: string, reentry: boolean) => {
-    for (const entries of fields.get(field)?.values() ?? []) for (const { edit, resumed } of entries) if (edit && !(reentry && resumed)) endedEdits.add(edit);
+  const endEdits = (field: string, values: Record<string, unknown> | undefined, reentry: boolean) => {
+    for (const [key, entries] of fields.get(field) ?? []) for (const entry of entries) if (entry.edit && !(reentry && keeps(entry, values?.[key]))) endedEdits.add(entry.edit);
   };
   return {
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
@@ -99,25 +106,25 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
       if (!saved) return false;
       return [...(fields.get(field) ?? [])].some(([key, entries]) => {
         const entry = entries.at(-1);
-        return entry !== undefined && Object.hasOwn(saved, key) && (!entry.accepts || entry.accepts(saved[key] as never)) && !sameValue(entry.value, entry.project ? entry.project(saved[key] as never) : saved[key]);
+        return entry !== undefined && Object.hasOwn(saved, key) && (!entry.accepts || entry.accepts(saved[key] as never)) && !sameValue(entry.value, projected(entry, saved[key]));
       });
     },
-    apply(viewId: string, values: Record<string, Record<string, unknown> | undefined>, reentry = false) {
-      for (const field of Object.keys(values)) endEdits(field, reentry);
-      applied = { token: {}, viewId, fields: values, consumed: new Set(), reentry };
+    apply(viewId: string, values: Record<string, Record<string, unknown> | undefined>, onKept?: () => void) {
+      for (const [field, value] of Object.entries(values)) endEdits(field, value, onKept !== undefined);
+      applied = { token: {}, viewId, fields: values, consumed: new Set(), onKept };
       for (const [field, keys] of fields) for (const key of keys.keys()) applyKey(field, key);
     },
     /**
      * Re-entry and the personal default: deliver a view's values once. For the view already applied, only fields it did not carry yet are
      * added, so a re-entry restore and a default apply of the same view, in either order, reach each slot once. A pick uses `apply`.
-     * `reentry`: the screen came back with the view it had. A slot that brought its own values back (`resumed`) is told the view and keeps them.
+     * `onKept`: the screen came back with the view it had. A slot that brought back values of its own (`resumed`) keeps them and is told the view; `onKept` hears of it, also when the slot registers later.
      */
-    restore(viewId: string, values: Record<string, Record<string, unknown> | undefined>, reentry = false) {
-      if (applied?.viewId !== viewId) { this.apply(viewId, values, reentry); return; }
+    restore(viewId: string, values: Record<string, Record<string, unknown> | undefined>, onKept?: () => void) {
+      if (applied?.viewId !== viewId) { this.apply(viewId, values, onKept); return; }
       const current = applied;
       for (const [field, value] of Object.entries(values)) {
         if (Object.hasOwn(current.fields, field)) continue;
-        endEdits(field, current.reentry);
+        endEdits(field, value, current.onKept !== undefined);
         current.fields[field] = value;
         for (const key of fields.get(field)?.keys() ?? []) applyKey(field, key);
       }

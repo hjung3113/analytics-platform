@@ -19,9 +19,9 @@ export function useTabWork<T>(): TabWork<T> | null {
   const tab = useTabKey();
   const route = useHostPlatformOptional()?.route;
   const store = tabs && !lent && place !== 'pane' ? app?.internal.tabWork ?? null : null;
-  const session = app?.pub.session;
+  const { session, revision } = app?.pub ?? {};
   const screen = route ? JSON.stringify([place, route.menu.id, Object.entries(route.params).sort(([a], [b]) => a.localeCompare(b))]) : null;
-  const at = useMemo(() => session && screen !== null ? { session, tab, screen } : null, [session, tab, screen]);
+  const at = useMemo(() => session && revision !== undefined && screen !== null ? { session, revision, tab, screen } : null, [session, revision, tab, screen]);
   const [left] = useState(() => store && at ? store.read(at) as T | undefined : undefined);
   useLayoutEffect(() => {
     if (!store || !tabs || !at) return;

@@ -847,18 +847,19 @@ describe('live tabs (#4523)', () => {
   const graphOf = (...instances: PanelInstance[]): MenuViewPanels => ({ version: 1, instances });
   const held: PanelInstance = { ...plain('copy', 'src/view'), inputs: [{ key: 'time', mode: 'hold', from: 'pub.time', value: RANGE }] };
   const publisher: PanelInstance = { ...plain('pub'), outputs: [{ key: 'time', dimension: 'wall-clock', shape: 'range' }] };
-  async function opened() {
+  let render: Awaited<ReturnType<typeof mount>>;
+  async function opened(given: Props = {}) {
     const store = createFakeSavedViewStore([viewOf(null, { page: [['local', 'a']] })]);
-    await mount('', {}, store, true);
+    render = await mount('', given, store, true);
     await open('view');
     return store;
   }
   /** Shows another tab and comes back. Meanwhile the view may be saved from elsewhere. */
-  async function leaveAndReturn(meanwhile = () => {}) {
+  async function leaveAndReturn(meanwhile: () => unknown = () => {}, to = '/mars/other') {
     const from = window.location.pathname + window.location.search;
-    await act(async () => { tabs!.activate('b', '/mars/other', []); });
-    expect([leave, window.location.pathname]).toEqual([null, '/mars/other']);
-    meanwhile();
+    await act(async () => { tabs!.activate('b', to, []); });
+    expect([leave, tabs!.tab]).toEqual([null, 'b']);
+    await meanwhile();
     await act(async () => { tabs!.activate('a', from, []); });
     await act(async () => { await new Promise(done => setTimeout(done, 0)); });
   }
@@ -867,15 +868,36 @@ describe('live tabs (#4523)', () => {
     store.rows.set('view', { ...row, version: row.version + 1, panels } as typeof row);
   };
 
-  it.each([false, true])('panels the person changed come back, not covered by their view, also when it was saved elsewhere meanwhile: %s', async elsewhere => {
-    const store = await opened();
+  it.each(['/mars/other', BASE])('panels the person changed come back from a tab at %s, not covered by their view, and a save takes them in', async to => {
+    await opened();
     await act(async () => { addHeld(); });
     const { graph } = panels;
-    await leaveAndReturn(elsewhere ? savedElsewhere(store, graphOf(plain('table'))) : undefined);
+    await leaveAndReturn(undefined, to);
     expect([slots(), panels.graph, views.selected?.view.id, views.unsavedPanels]).toEqual([['trend', 'orig', 'copy*'], graph, 'view', 'easy']);
-    // The view is open on them as before: a save over it takes them in.
     await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
     expect([slots(), views.unsavedPanels]).toEqual([['trend', 'orig', 'copy*'], null]);
+  });
+
+  it('panels that came back are from the version the tab had: what was saved elsewhere meanwhile is a conflict first', async () => {
+    const store = await opened();
+    await act(async () => { addHeld(); });
+    const { graph } = panels, theirs = graphOf(plain('table'));
+    await leaveAndReturn(savedElsewhere(store, theirs));
+    expect([slots(), panels.graph, views.selected?.view.id]).toEqual([['trend', 'orig', 'copy*'], graph, 'view']);
+    await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: false, reason: 'conflict' }); });
+    expect(store.rows.get('view')).toMatchObject({ panels: theirs });
+    await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
+    expect(store.rows.get('view')).toMatchObject({ panels: graph });
+  });
+
+  it('panels the view holds by now open from it: nothing is unsaved, and a step keeps the chart as one of the view (#4733)', async () => {
+    const store = await opened({ rules: PINNED, depth: 2 });
+    await act(async () => { panels.addChart(madeChart('chart')); });
+    const made = slots();
+    await leaveAndReturn(savedElsewhere(store, panels.graph!));
+    expect([slots(), views.unsavedPanels, views.state.modified]).toEqual([made, null, false]);
+    await render({ depth: 3 });
+    expect(slots()).toContain('saved-instance-chart');
   });
 
   it('panels nobody changed open from their view as it is now', async () => {
@@ -889,6 +911,13 @@ describe('live tabs (#4523)', () => {
     await act(async () => { addHeld(); });
     await leaveAndReturn();
     await open('view');
+    expect([slots(), views.unsavedPanels]).toEqual([['trend', 'orig'], null]);
+  });
+
+  it('a renewed session ends what a tab kept: its panels open from their view', async () => {
+    await opened();
+    await act(async () => { panels.addChart(madeChart('chart')); });
+    await leaveAndReturn(renew);
     expect([slots(), views.unsavedPanels]).toEqual([['trend', 'orig'], null]);
   });
 
