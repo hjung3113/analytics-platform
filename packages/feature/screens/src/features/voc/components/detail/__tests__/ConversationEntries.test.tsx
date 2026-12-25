@@ -1,0 +1,316 @@
+// Order, control place and focus of the VOC conversation (#4741). The real useVocConversation runs on a mocked
+// apiRequest, so the paging, the merge with the detail envelope and the focus rules are proven together.
+import type { ConversationEntry, ConversationPage } from '@ap/feature-shared';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type * as React from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../../../../../lib/api/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../../lib/api/client')>()),
+  apiRequest: vi.fn(),
+}));
+vi.mock('../../../../../lib/cross-system/useMentionLabelResolver', () => ({
+  useMentionLabelResolver: () => () => null,
+}));
+vi.mock('@ap/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@ap/ui')>()),
+  RichContentRenderer: ({ doc }: { doc: unknown }) => (
+    <div data-testid="entry-body">{(doc as { entry: string }).entry}</div>
+  ),
+}));
+
+import { apiRequest } from '../../../../../lib/api/client';
+import { ConversationTimeline } from '../ConversationTimeline';
+import { InternalTimeline } from '../InternalTimeline';
+import { PublicTimeline } from '../PublicTimeline';
+import { DETAIL_ENVELOPE } from './_fixtures';
+
+const VOC_ID = DETAIL_ENVELOPE.id;
+const LOAD_MORE = '이전 항목 더보기';
+const LOADING = '불러오는 중…';
+const RETRY = '다시 시도';
+
+type Kind = ConversationEntry['kind'];
+
+/** Entry `n`: a larger number is a newer entry. */
+function entry(n: number, kind: Kind, createdAt?: string): ConversationEntry {
+  const id = `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  return {
+    id,
+    kind,
+    actor_id: '00000000-0000-4000-9000-000000000001',
+    body_rich_content: { entry: String(n) },
+    created_at: createdAt ?? `2026-05-01T00:${String(n).padStart(2, '0')}:00.000Z`,
+    visibility: kind === 'internal_comment' ? 'internal' : 'public',
+    attachments: [],
+  };
+}
+
+function page(items: ConversationEntry[], cursor?: string): ConversationPage {
+  return { items, page: cursor ? { cursor, has_more: true } : { has_more: false } };
+}
+
+/** Answers by cursor ('' is the first page). An Error rejects; a promise holds the answer back. */
+type Answer = ConversationPage | Error | Promise<ConversationPage>;
+let answers: Record<string, Answer>;
+
+function held(): { promise: Promise<ConversationPage>; release: (value: ConversationPage) => Promise<void> } {
+  let resolve: (value: ConversationPage) => void = () => undefined;
+  const promise = new Promise<ConversationPage>((done) => {
+    resolve = done;
+  });
+  return {
+    promise,
+    release: async (value) => {
+      await act(async () => {
+        resolve(value);
+        await promise;
+      });
+    },
+  };
+}
+
+beforeEach(() => {
+  answers = {};
+  vi.mocked(apiRequest).mockImplementation(async (_method, path) => {
+    const cursor = new URL(path, 'http://test.local').searchParams.get('cursor') ?? '';
+    const answer = await answers[cursor];
+    if (answer === undefined) throw new Error(`unexpected cursor ${cursor}`);
+    if (answer instanceof Error) throw answer;
+    return { data: answer } as never;
+  });
+});
+
+function withClient(node: React.ReactNode): React.ReactElement {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return (
+    <QueryClientProvider client={client}>
+      {node}
+      <input aria-label="composer" />
+    </QueryClientProvider>
+  );
+}
+
+function shown(): number[] {
+  return screen.queryAllByTestId('entry-body').map((body) => Number(body.textContent));
+}
+
+function expectAfterLastEntry(element: HTMLElement): void {
+  const last = screen.getAllByTestId('entry-body').at(-1);
+  expect(last?.compareDocumentPosition(element)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+}
+
+function expectFocusOnEntry(n: number): void {
+  const bodies = document.activeElement?.querySelectorAll('[data-testid="entry-body"]') ?? [];
+  expect([...bodies].map((body) => body.textContent)).toEqual([String(n)]);
+}
+
+const settled = () => waitFor(() => expect(apiRequest).toHaveBeenCalled());
+
+describe.each([
+  ['Public', PublicTimeline, 'public_update'],
+  ['Internal', InternalTimeline, 'internal_comment'],
+] as const)('%s conversation', (_name, Timeline, kind) => {
+  const entries = (...numbers: number[]) => numbers.map((n) => entry(n, kind));
+  const mount = (inline: ConversationEntry[], hasMore = true) =>
+    render(withClient(<Timeline vocId={VOC_ID} inline={inline} hasMore={hasMore} />));
+  /** Presses the control once the first page has been read. */
+  const pressLoadMore = async () => {
+    await settled();
+    const control = await screen.findByRole('button', { name: LOAD_MORE });
+    control.focus();
+    fireEvent.click(control);
+    return control;
+  };
+
+  it('stays newest first over two pages, with the control after the oldest entry', async () => {
+    answers = { '': page(entries(6, 5, 4), 'p2'), p2: page(entries(3, 2), 'p3') };
+    mount(entries(6, 5, 4));
+    await settled();
+    expect(shown()).toEqual([6, 5, 4]);
+    expectAfterLastEntry(screen.getByRole('button', { name: LOAD_MORE }));
+
+    await pressLoadMore();
+    await waitFor(() => expect(shown()).toHaveLength(5));
+    expect(shown()).toEqual([6, 5, 4, 3, 2]);
+    expectAfterLastEntry(screen.getByRole('button', { name: LOAD_MORE }));
+  });
+
+  it('puts an entry only the detail holds first when it is the newest', async () => {
+    answers = { '': page(entries(5, 4, 1)) };
+    mount(entries(6, 5, 4), false);
+    await waitFor(() => expect(shown()).toHaveLength(4));
+    expect(shown()).toEqual([6, 5, 4, 1]);
+  });
+
+  it('puts an entry only the page holds first when it is the newest', async () => {
+    answers = { '': page(entries(7, 5)) };
+    mount(entries(6, 5, 4), false);
+    await waitFor(() => expect(shown()).toHaveLength(4));
+    expect(shown()).toEqual([7, 6, 5, 4]);
+  });
+
+  it('shows an id both sources hold once, in the copy of the page', async () => {
+    answers = { '': page([{ ...entry(5, kind), body_rich_content: { entry: '55' } }]) };
+    mount(entries(6, 5), false);
+    await waitFor(() => expect(shown()).toEqual([6, 55]));
+  });
+
+  it('orders entries of one instant by id, whatever source and notation they came in', async () => {
+    const at = '2026-05-01T00:05:00.000Z';
+    answers = { '': page([entry(2, kind, at)]) };
+    mount([entry(3, kind, '2026-05-01T00:05:00Z'), entry(1, kind, at)], false);
+    await waitFor(() => expect(shown()).toHaveLength(3));
+    expect(shown()).toEqual([3, 2, 1]);
+  });
+
+  it('moves focus to the first added entry when the last page takes the control away', async () => {
+    const last = held();
+    answers = { '': page(entries(6, 5), 'p2'), p2: last.promise };
+    mount(entries(6, 5));
+    const control = await pressLoadMore();
+    await screen.findByRole('button', { name: LOADING });
+    expect(control).toHaveFocus();
+
+    await last.release(page(entries(4, 3)));
+    await waitFor(() => expect(shown()).toEqual([6, 5, 4, 3]));
+    expect(screen.queryByRole('button', { name: LOAD_MORE })).toBeNull();
+    expectFocusOnEntry(4);
+  });
+
+  it('keeps focus on the control while loading and while more pages remain, and ignores a press while busy', async () => {
+    const next = held();
+    answers = { '': page(entries(6, 5), 'p2'), p2: next.promise };
+    mount(entries(6, 5));
+    const control = await pressLoadMore();
+    await screen.findByRole('button', { name: LOADING });
+    expect(control).toHaveFocus();
+    expect(control).toHaveAttribute('aria-disabled', 'true');
+    expect(control).not.toBeDisabled();
+    const calls = vi.mocked(apiRequest).mock.calls.length;
+    fireEvent.click(control);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(apiRequest).toHaveBeenCalledTimes(calls);
+
+    await next.release(page(entries(4), 'p3'));
+    await waitFor(() => expect(shown()).toEqual([6, 5, 4]));
+    expect(screen.getByRole('button', { name: LOAD_MORE })).toBe(control);
+    expect(control).toHaveFocus();
+    expect(control).not.toHaveAttribute('aria-disabled');
+  });
+
+  it('leaves focus alone when the person moved it before the last page arrived', async () => {
+    const last = held();
+    answers = { '': page(entries(6, 5), 'p2'), p2: last.promise };
+    mount(entries(6, 5));
+    await pressLoadMore();
+    await screen.findByRole('button', { name: LOADING });
+    const composer = screen.getByRole('textbox', { name: 'composer' });
+    composer.focus();
+
+    await last.release(page(entries(4)));
+    await waitFor(() => expect(shown()).toEqual([6, 5, 4]));
+    expect(composer).toHaveFocus();
+  });
+
+  it('moves focus to the oldest entry when the last page added nothing to show', async () => {
+    answers = {
+      '': page(entries(6, 5), 'p2'),
+      p2: page(kind === 'public_update' ? [entry(4, 'internal_comment')] : []),
+    };
+    mount(entries(6, 5));
+    await pressLoadMore();
+    await waitFor(() => expect(screen.queryByRole('button', { name: LOAD_MORE })).toBeNull());
+    expect(shown()).toEqual([6, 5]);
+    expectFocusOnEntry(5);
+  });
+
+  it('keeps focus in the conversation when it is still empty after the last page', async () => {
+    answers = { '': page([], 'p2'), p2: page([]) };
+    const { container } = mount([]);
+    await pressLoadMore();
+    await waitFor(() => expect(screen.queryByRole('button', { name: LOAD_MORE })).toBeNull());
+    expect(screen.getByText('아직 대화가 없습니다.')).toBeInTheDocument();
+    expect(document.body).not.toHaveFocus();
+    expect(container).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it.each([
+    ['the last page', undefined],
+    ['a page with more behind it', 'p3'],
+  ])('shows a next-page failure after the oldest entry; a retry that brings %s keeps focus', async (_case, cursor) => {
+    answers = { '': page(entries(6, 5), 'p2'), p2: new Error('next page failed') };
+    mount(entries(6, 5));
+    const control = await pressLoadMore();
+    const alert = await screen.findByRole('alert');
+    expectAfterLastEntry(alert);
+    expect(control).toHaveFocus();
+
+    const next = held();
+    answers['p2'] = next.promise;
+    const retry = screen.getByRole('button', { name: RETRY });
+    retry.focus();
+    fireEvent.click(retry);
+    await screen.findByRole('button', { name: LOADING });
+    expect(retry).toHaveFocus();
+
+    await next.release(page(entries(4, 3), cursor));
+    await waitFor(() => expect(shown()).toEqual([6, 5, 4, 3]));
+    expect(screen.queryByRole('alert')).toBeNull();
+    if (cursor) expect(screen.getByRole('button', { name: LOAD_MORE })).toHaveFocus();
+    else expectFocusOnEntry(4);
+  });
+
+  it('keeps the failure line of the first read above the list', async () => {
+    answers = { '': new Error('first read failed') };
+    mount(entries(6, 5), false);
+    const alert = await screen.findByRole('alert');
+    const first = screen.getAllByTestId('entry-body')[0];
+    expect(first?.compareDocumentPosition(alert)).toBe(Node.DOCUMENT_POSITION_PRECEDING);
+  });
+});
+
+describe('conversation surfaces', () => {
+  it('never shows an internal comment of any page in the public conversation', async () => {
+    answers = {
+      '': page([entry(6, 'public_update'), entry(5, 'internal_comment')], 'p2'),
+      p2: page([entry(4, 'internal_comment'), entry(3, 'reporter_reply')]),
+    };
+    render(withClient(<PublicTimeline vocId={VOC_ID} inline={[entry(6, 'public_update')]} hasMore />));
+    await settled();
+    fireEvent.click(await screen.findByRole('button', { name: LOAD_MORE }));
+    await waitFor(() => expect(shown()).toHaveLength(2));
+    expect(shown()).toEqual([6, 3]);
+    expect(screen.queryByText('내부 코멘트')).toBeNull();
+  });
+
+  it('still hands focus to the public tab when triage access ends after a load moved focus inside 내부', async () => {
+    const inline = [entry(6, 'internal_comment')];
+    answers = { '': page(inline, 'p2'), p2: page([entry(5, 'internal_comment')]) };
+    const voc = {
+      ...DETAIL_ENVELOPE,
+      conversation_timeline: inline,
+      conversation_page: { has_more: true },
+    };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = (canTriage: boolean) => (
+      <QueryClientProvider client={client}>
+        <ConversationTimeline voc={voc} canTriage={canTriage} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view(true));
+    fireEvent.mouseDown(screen.getByRole('tab', { name: '내부' }));
+    await waitFor(() => expect(shown()).toEqual([6]));
+    const control = await screen.findByRole('button', { name: LOAD_MORE });
+    control.focus();
+    fireEvent.click(control);
+    await waitFor(() => expect(shown()).toEqual([6, 5]));
+    expectFocusOnEntry(5);
+
+    rerender(view(false));
+    expect(screen.getByRole('tab', { name: '신고자 대화' })).toHaveFocus();
+  });
+});
