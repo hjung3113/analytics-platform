@@ -250,7 +250,7 @@ function dateForm(names: OtherNames): string | undefined {
   const first = names.find(Boolean) ?? '';
   return DATE.test(first) && names.every(name => !name || (DATE.test(name) && formOf(name) === formOf(first))) ? formOf(first) : undefined;
 }
-/** The px that holds a date of a form on so many lines, whatever its digits. A wider axis then never writes fewer dates. */
+/** The px that holds a date of a form on so many lines, whatever its digits. */
 function dateRoom(form: string, lines: number, font: ChartTextFont): number {
   const [widest = '0'] = [...'0123456789'].sort((a, b) => widthOf(b, font) - widthOf(a, font));
   return Math.max(...(lines > 1 ? datePartsOf(form) : [form]).map(line => widthOf(line.replaceAll('0', widest), font)));

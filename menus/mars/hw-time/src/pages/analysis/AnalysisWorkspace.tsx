@@ -1229,8 +1229,8 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
       },
     },
   } as const;
-  // Beside another screen the panels share two groups whatever its width: a drawer that opens then changes no arrangement, so it hides no
-  // panel that opened it. Such a workspace fits its height, and an open raw table would keep one line under a trend with a row of its own.
+  // Beside another screen the panels share two groups whatever its width, so the width a drawer takes changes no arrangement. Such a
+  // workspace fits its height, and an open raw table would keep one line under a trend with a row of its own.
   const trendInTab = sideBySide && stackRawTable;
   const declaration = linked ? declaredWorkspace({
     ...shared, form: 'motion', primary: 'motion-breakdown',
