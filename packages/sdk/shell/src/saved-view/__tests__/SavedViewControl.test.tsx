@@ -3511,7 +3511,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
           expect((await question()).getByText(`"${NAME}" 뷰는 지금 그룹(심야조)과 공유 중입니다.`)).toBeVisible();
         }, 15_000);
 
-        it('names a group made in the picker, also when an older list answers after it', async () => {
+        it('counts a group made in the picker when an older list without it answers after it', async () => {
           const { user, store } = await asked();
           await cancel(user);
           await closed();
@@ -3534,7 +3534,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
           await sharePicker().findByRole('alert');
           await user.click(sharePicker().getByRole('radio', { name: '나만' }));
           await share(user);
-          expect((await question()).getByText('"둘째 화면" 뷰는 지금 그룹(새 교대)과 공유 중입니다.')).toBeVisible();
+          expect((await question()).getByText('"둘째 화면" 뷰는 지금 그룹 1개와 공유 중입니다.')).toBeVisible();
         }, 15_000);
 
         it.each([

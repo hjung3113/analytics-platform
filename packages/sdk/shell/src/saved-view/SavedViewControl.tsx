@@ -137,7 +137,6 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   const [manageOpen, setManageOpen] = useState(false);
   const [groups, setGroups] = useState<{ status: ShareGroupsState['status']; entries: ShareGroupsState['entries'] }>({ status: 'loading', entries: [] });
   const [groupTick, setGroupTick] = useState(0);
-  const readingGroups = useRef(false);
   const [requests, setRequests] = useState<Record<string, ApprovalRequestInfo>>({});
   const [draftAsk, setDraftAsk] = useState<((go: boolean) => void) | null>(null);
   const searchPeople = useCallback((q: string, signal: AbortSignal): Promise<readonly GroupMember[]> => store.searchPeople(q, signal, { personPresentation: true }), [store]);
@@ -179,20 +178,17 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   useEffect(() => {
     let live = true;
     setGroups(previous => ({ ...previous, status: 'loading' }));
-    readingGroups.current = true;
     const request = shareOpen ? store.listGroups({ personPresentation: true }) : store.listGroups();
-    const settle = (next: (previous: typeof groups) => typeof groups) => { if (live) { readingGroups.current = false; setGroups(next); } };
-    request.then(entries => settle(() => ({ status: 'ready', entries })), () => settle(previous => ({ ...previous, status: 'error' })));
+    request.then(entries => { if (live) setGroups({ status: 'ready', entries }); }, () => { if (live) setGroups(previous => ({ ...previous, status: 'error' })); });
     return () => { live = false; };
   }, [shareOpen, store, groupTick]);
-  /** A group the picker made or changed goes into the list at once (#4799). A read under way may be older than it, so that one starts over. */
+  /** A group the picker made or changed goes into the list at once, so the question names it as the picker does (#4799). Where a list that is read does not have it, the question counts. */
   const withGroup = (result: Result<ViewGroupEntry>) => {
     if (!result.ok) return result;
     const { value } = result;
     setGroups(({ status, entries }) => ({
       status, entries: entries.some(entry => entry.group.id === value.group.id) ? entries.map(entry => entry.group.id === value.group.id ? value : entry) : [...entries, value],
     }));
-    if (readingGroups.current) setGroupTick(n => n + 1);
     return result;
   };
 
