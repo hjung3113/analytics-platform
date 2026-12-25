@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useState } from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ScrollText } from 'lucide-react';
 import { groupId, menuPermission, spaceId, type ApiResponse, type PlatformAdapter, type Session } from '@ap/contracts';
@@ -13,6 +13,7 @@ import { investigationDetailEndpoint, investigationsEndpoint, type Investigation
 import LogExplorer, { InvestigationScreen } from './LogExplorer';
 import { RoundSourceView } from '../view';
 import { HandoffOwnerFields } from './HandoffOwnerFields';
+import { KnowledgeHandoffDialog } from './KnowledgeHandoffDialog';
 import { recentSourcesReducer, RecordDrawer, SampleDialog } from './ExplorerPanels';
 const id = '14730000-0000-4000-8000-000000000001';
 const set = { sourceOwner: 'synthetic-ok', files: [{ fileRef: 'source-b', order: 1, sha256: 'b'.repeat(64) }] };
@@ -2490,6 +2491,290 @@ describe('knowledge draft handoff (#1474c, confirmed A)', () => {
     expect((within(dialog).getByLabelText(/제목/) as HTMLInputElement).value).toBe('응답 지연');
     fireEvent.click(within(dialog).getByRole('button', { name: '목록 다시 확인' }));
     await waitFor(() => expect(read.mock.calls.filter(([r]) => r.endpoint === 'logExplorer.handoffDrafts').length).toBe(2));
+  });
+  describe('append version conflict (#3930)', () => {
+    const versionConflict = { ...sent, outcome: 'invalid' as const, data: null, fieldErrors: [{ path: ['expectedVersion'], code: 'conflict' }] };
+    const draftRow = { draftId, title: '내 초안', ownerLabel: 'MX-100', status: 'draft', evidenceCount: 4, version: '7', updatedAt: '2026-11-08T00:00:00Z' };
+    const otherRow = { ...draftRow, draftId: `${draftId.slice(0, -1)}1`, title: '다른 초안', version: '3' };
+    const conflictTitle = '초안 버전 충돌';
+    const listRequests = () => read.mock.calls.filter(([request]) => request.endpoint === 'logExplorer.handoffDrafts').length;
+    const tab = (dialog: HTMLElement, name: '새 초안' | '내 초안에 덧붙이기') => fireEvent.keyDown(within(dialog).getByRole('tab', { name }), { key: 'Enter' });
+    const title = (dialog: HTMLElement) => (within(dialog).getByLabelText(/제목/) as HTMLInputElement).value;
+    const observation = (dialog: HTMLElement) => (within(dialog).getByLabelText(/관찰 사실/) as HTMLTextAreaElement).value;
+    const reload = (dialog: HTMLElement) => fireEvent.click(within(dialog).getByRole('button', { name: '목록 다시 확인' }));
+    /** The first list answer is `first`; each later read takes the next reply. */
+    function answerLists(first: ApiResponse<unknown>, ...later: (ApiResponse<unknown> | Promise<ApiResponse<unknown>>)[]) {
+      const normalRead = read.getMockImplementation()!;
+      const replies = [first, ...later];
+      read.mockImplementation(async (request, signal) => {
+        if (request.endpoint !== 'logExplorer.handoffDrafts') return normalRead(request, signal);
+        const reply = replies.shift();
+        if (!reply) throw new Error('Unexpected draft list request');
+        return reply;
+      });
+    }
+    /** Fills the new draft, then sends an append that the server refuses for its version. */
+    async function conflicted() {
+      write.mockResolvedValueOnce(versionConflict);
+      const dialog = await open();
+      await fill(dialog);
+      tab(dialog, '내 초안에 덧붙이기');
+      fireEvent.click(await within(dialog).findByRole('radio', { name: /내 초안/ }));
+      fireEvent.click(primary(dialog, true));
+      await within(dialog).findByText(conflictTitle);
+      return dialog;
+    }
+    async function createStillWorks(dialog: HTMLElement) {
+      tab(dialog, '새 초안');
+      expect(within(dialog).queryByText(conflictTitle)).toBeNull();
+      expect(title(dialog)).toBe('응답 지연');
+      expect(observation(dialog)).toBe('시작 이후 지연을 관찰했습니다.');
+      expect(primary(dialog).disabled).toBe(false);
+      write.mockResolvedValueOnce(sent);
+      fireEvent.click(primary(dialog));
+      expect(await screen.findByText('새 초안에 2개 넘김')).toBeTruthy();
+      expect(write.mock.calls.at(-1)![0].input).toMatchObject({ target: { mode: 'create', owner: { modelId }, title: '응답 지연', observation: '시작 이후 지연을 관찰했습니다.' } });
+    }
+
+    it('focuses the callout and lets a new draft be created', async () => {
+      const dialog = await conflicted();
+      await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByText(conflictTitle).closest('[role="alert"]')));
+      expect(primary(dialog, true).disabled).toBe(true);
+      await createStillWorks(dialog);
+    });
+    it('shows the conflict again on return to append without taking focus from the form', async () => {
+      const dialog = await conflicted();
+      tab(dialog, '새 초안');
+      const field = within(dialog).getByLabelText(/제목/);
+      field.focus();
+      fireEvent.change(field, { target: { value: '고친 제목' } });
+      expect(within(dialog).queryByText(conflictTitle)).toBeNull();
+      expect(document.activeElement).toBe(field);
+      const append = within(dialog).getByRole('tab', { name: '내 초안에 덧붙이기' });
+      append.focus();
+      tab(dialog, '내 초안에 덧붙이기');
+      expect(within(dialog).getByText(conflictTitle)).toBeTruthy();
+      expect(document.activeElement).toBe(append);
+      expect(primary(dialog, true).disabled).toBe(true);
+    });
+    it.each(refusedReads)('withdraws the drafts on a %s list, sends no further request and keeps the new draft', async (outcome, stateTitle) => {
+      answerLists(ok({ rows: [draftRow] }), { ...ok(null), outcome });
+      const dialog = await conflicted();
+      const panel = within(dialog);
+      expect(panel.getByText(/기존 4/)).toBeTruthy();
+      reload(dialog);
+      expect(await panel.findByText(stateTitle)).toBeTruthy();
+      expect(panel.queryByRole('radio', { name: /내 초안/ })).toBeNull();
+      expect(panel.queryByText(/기존 4/)).toBeNull();
+      expect(panel.queryByRole('button', { name: '목록 다시 확인' })).toBeNull();
+      expect(panel.queryByRole('button', { name: '다시 시도' })).toBeNull();
+      expect(primary(dialog, true).disabled).toBe(true);
+      expect(listRequests()).toBe(2);
+      await createStillWorks(dialog);
+      expect(listRequests()).toBe(2);
+    });
+    it('keeps the conflict until the newer list arrives, then appends with its version', async () => {
+      let release: (value: ApiResponse<unknown>) => void = () => undefined;
+      answerLists(ok({ rows: [draftRow] }), new Promise<ApiResponse<unknown>>(resolve => { release = resolve; }));
+      const dialog = await conflicted();
+      const panel = within(dialog);
+      reload(dialog);
+      await waitFor(() => expect(listRequests()).toBe(2));
+      expect(panel.getByText(conflictTitle)).toBeTruthy();
+      expect(panel.queryByRole('radio', { name: /내 초안/ })).toBeNull();
+      expect(panel.queryByText(/기존 4/)).toBeNull();
+      expect(primary(dialog, true).disabled).toBe(true);
+      await act(async () => release(ok({ rows: [{ ...draftRow, version: '8' }] })));
+      expect(panel.queryByText(conflictTitle)).toBeNull();
+      const next = panel.getByRole('radio', { name: /내 초안/ });
+      expect(next.getAttribute('aria-checked')).toBe('false');
+      fireEvent.click(next);
+      write.mockResolvedValueOnce(sent);
+      fireEvent.click(primary(dialog, true));
+      await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+      expect(write.mock.calls[1]![0].input).toMatchObject({ target: { mode: 'append', draftId, draftExpectedVersion: '8' } });
+    });
+    it('blocks only the draft that conflicted, so another one can be picked', async () => {
+      answerLists(ok({ rows: [draftRow, otherRow] }));
+      const dialog = await conflicted();
+      const panel = within(dialog);
+      fireEvent.click(panel.getByRole('radio', { name: /다른 초안/ }));
+      expect(panel.queryByText(conflictTitle)).toBeNull();
+      expect(primary(dialog, true).disabled).toBe(false);
+      fireEvent.click(panel.getByRole('radio', { name: /내 초안/ }));
+      expect(panel.getByText(conflictTitle)).toBeTruthy();
+      expect(primary(dialog, true).disabled).toBe(true);
+    });
+    it.each(['pending', 'retryable error'] as const)('keeps refused drafts withdrawn while the next read is %s', async next => {
+      const normalRead = read.getMockImplementation()!;
+      let list: () => ApiResponse<unknown> | Promise<ApiResponse<unknown>> = () => ok({ rows: [draftRow] });
+      read.mockImplementation(async (request, signal) => request.endpoint === 'logExplorer.handoffDrafts' ? list() : normalRead(request, signal));
+      const listeners = new Set<() => void>();
+      const registry = createRegistry({ permissions: [menuPermission('explorer:investigate'), menuPermission('explorer:handoff')], spaces: [{ id: spaceId('log-dev'), label: { ko: '로그', en: 'Logs' }, description: { ko: '조사', en: 'Investigations' }, homeMenuId: 'log-explorer' }], groups: [{ id: groupId('logAnalysis'), label: { ko: '로그 분석', en: 'Log analysis' }, icon: ScrollText, space: spaceId('log-dev') }], menus: manifests });
+      let session = testSession(['platform:view', menuPermission('explorer:investigate'), menuPermission('explorer:handoff')]);
+      const adapter = testAdapter({ session: () => session, menuQuery: read, menuAction: write, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
+      render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><KnowledgeHandoffDialog investigation={investigation} onClose={() => undefined} onDone={() => undefined} /></PlatformProvider></I18nProvider>);
+      const reread = (reply: typeof list) => { list = reply; session = structuredClone(session); act(() => listeners.forEach(listener => listener())); };
+      const dialog = await screen.findByRole('dialog', { name: '지식 초안으로 넘기기' });
+      const panel = within(dialog);
+      await fill(dialog);
+      tab(dialog, '내 초안에 덧붙이기');
+      fireEvent.click(await panel.findByRole('radio', { name: /내 초안/ }));
+      expect(await panel.findByText(/기존 4/)).toBeTruthy();
+      reread(() => ({ ...ok(null), outcome: 'forbidden' }));
+      await panel.findByText(refusedReads[0][1]);
+      const before = listRequests();
+      reread(next === 'pending' ? () => new Promise(() => undefined) : () => detailFailure);
+      await waitFor(() => expect(listRequests()).toBeGreaterThan(before));
+      if (next === 'retryable error') await panel.findByRole('button', { name: '다시 시도' });
+      await panel.findByText(/넘길 2/);
+      expect(panel.queryByRole('radio', { name: /내 초안/ })).toBeNull();
+      expect(panel.queryByText(/기존 4/)).toBeNull();
+      tab(dialog, '새 초안');
+      expect(title(dialog)).toBe('응답 지연');
+      expect(primary(dialog).disabled).toBe(false);
+      tab(dialog, '내 초안에 덧붙이기');
+      reread(() => ok({ rows: [draftRow] }));
+      expect((await panel.findByRole('radio', { name: /내 초안/ })).getAttribute('aria-checked')).toBe('false');
+      expect(panel.queryByText(/기존 4/)).toBeNull();
+    });
+    it('offers Retry on a retryable list error and resolves the conflict with the answer it brings', async () => {
+      answerLists(ok({ rows: [draftRow] }), detailFailure, ok({ rows: [{ ...draftRow, version: '8' }] }));
+      const dialog = await conflicted();
+      reload(dialog);
+      const again = await within(dialog).findByRole('button', { name: '다시 시도' });
+      expect(within(dialog).getByText(conflictTitle)).toBeTruthy();
+      expect(within(dialog).queryByRole('radio', { name: /내 초안/ })).toBeNull();
+      fireEvent.click(again);
+      expect(await within(dialog).findByRole('radio', { name: /내 초안/ })).toBeTruthy();
+      expect(within(dialog).queryByText(conflictTitle)).toBeNull();
+      expect(listRequests()).toBe(3);
+    });
+    const alertOf = (dialog: HTMLElement) => within(dialog).getByText(conflictTitle).closest<HTMLElement>('[role="alert"]')!;
+    const draftList = (dialog: HTMLElement) => within(dialog).getByRole('region', { name: '내 초안 목록' });
+    /** Settles only the held answer, then lets the dialog's focus trap run. Returns every element that took focus meanwhile. */
+    async function focusedDuring(change: () => void) {
+      const focused: EventTarget[] = [];
+      const record = (event: FocusEvent) => { focused.push(event.target!); };
+      document.addEventListener('focusin', record);
+      await act(async () => change());
+      await act(async () => { await new Promise(resolve => setTimeout(resolve)); });
+      document.removeEventListener('focusin', record);
+      return focused;
+    }
+    function heldList() {
+      let release!: (value: ApiResponse<unknown>) => void;
+      return { reply: new Promise<ApiResponse<unknown>>(resolve => { release = resolve; }), release: (value: ApiResponse<unknown>) => release(value) };
+    }
+    const terminalAnswers = [
+      { name: 'good', answer: ok({ rows: [{ ...draftRow, version: '8' }] }) },
+      ...refusedReads.map(([outcome]) => ({ name: outcome, answer: { ...ok(null), outcome } })),
+    ];
+
+    it.each(['error', 'timeout'] as const)('shows the list Retry as the only recovery action on a retryable %s', async outcome => {
+      const held = heldList();
+      answerLists(ok({ rows: [draftRow] }), { ...detailFailure, outcome }, held.reply);
+      const dialog = await conflicted();
+      const panel = within(dialog);
+      expect(panel.getByRole('button', { name: '목록 다시 확인' })).toBeTruthy();
+      reload(dialog);
+      const again = await panel.findByRole('button', { name: '다시 시도' });
+      expect(panel.getByText(conflictTitle)).toBeTruthy();
+      expect(panel.queryByRole('button', { name: '목록 다시 확인' })).toBeNull();
+      fireEvent.click(again);
+      await waitFor(() => expect(listRequests()).toBe(3));
+      expect((panel.getByRole('button', { name: '목록 다시 확인' }) as HTMLButtonElement).disabled).toBe(true);
+      expect(panel.queryByRole('button', { name: '다시 시도' })).toBeNull();
+      await act(async () => held.release(ok({ rows: [draftRow] })));
+    });
+    it.each(terminalAnswers)('moves focus from the removed conflict to the draft list on a $name answer', async ({ answer }) => {
+      const held = heldList();
+      answerLists(ok({ rows: [draftRow] }), held.reply);
+      const dialog = await conflicted();
+      reload(dialog);
+      await waitFor(() => expect(listRequests()).toBe(2));
+      expect(document.activeElement).toBe(alertOf(dialog));
+      const focused = await focusedDuring(() => held.release(answer));
+      expect(within(dialog).queryByText(conflictTitle)).toBeNull();
+      expect(document.activeElement).toBe(draftList(dialog));
+      expect(focused).toEqual([draftList(dialog)]);
+    });
+    it('keeps a new conflict focused in StrictMode, then moves focus to the draft list on a good answer', async () => {
+      // The app host mounts in StrictMode, which replays ref cleanups while the element stays in the page.
+      configure({ reactStrictMode: true });
+      onTestFinished(() => configure({ reactStrictMode: false }));
+      const held = heldList();
+      let reply: () => ApiResponse<unknown> | Promise<ApiResponse<unknown>> = () => ok({ rows: [draftRow] });
+      const normalRead = read.getMockImplementation()!;
+      read.mockImplementation(async (request, signal) => request.endpoint === 'logExplorer.handoffDrafts' ? reply() : normalRead(request, signal));
+      const dialog = await conflicted();
+      await act(async () => { await new Promise(resolve => setTimeout(resolve)); });
+      expect(document.activeElement).toBe(alertOf(dialog));
+      reply = () => held.reply;
+      const before = listRequests();
+      reload(dialog);
+      await waitFor(() => expect(listRequests()).toBeGreaterThan(before));
+      expect(document.activeElement).toBe(alertOf(dialog));
+      const focused = await focusedDuring(() => held.release(ok({ rows: [{ ...draftRow, version: '8' }] })));
+      expect(within(dialog).queryByText(conflictTitle)).toBeNull();
+      expect(document.activeElement).toBe(draftList(dialog));
+      expect(focused).toEqual([draftList(dialog)]);
+    });
+    it.each(terminalAnswers)('leaves focus on a tab when a $name answer removes the conflict', async ({ answer }) => {
+      const held = heldList();
+      answerLists(ok({ rows: [draftRow] }), held.reply);
+      const dialog = await conflicted();
+      reload(dialog);
+      await waitFor(() => expect(listRequests()).toBe(2));
+      const append = within(dialog).getByRole('tab', { name: '내 초안에 덧붙이기' });
+      append.focus();
+      const focused = await focusedDuring(() => held.release(answer));
+      expect(within(dialog).queryByText(conflictTitle)).toBeNull();
+      expect(document.activeElement).toBe(append);
+      expect(focused).toEqual([]);
+    });
+    it('moves focus from the activated list Retry to the draft list and keeps it there', async () => {
+      const held = heldList();
+      answerLists(ok({ rows: [draftRow] }), detailFailure, held.reply);
+      const dialog = await conflicted();
+      reload(dialog);
+      const again = await within(dialog).findByRole('button', { name: '다시 시도' });
+      again.focus();
+      const focused = await focusedDuring(() => fireEvent.click(again));
+      expect(listRequests()).toBe(3);
+      expect(again.isConnected).toBe(false);
+      expect(document.activeElement).toBe(draftList(dialog));
+      expect(focused).toEqual([draftList(dialog)]);
+      expect(await focusedDuring(() => held.release(ok({ rows: [draftRow] })))).toEqual([]);
+      expect(document.activeElement).toBe(draftList(dialog));
+    });
+    // Safari does not focus a clicked button, so the click arrives while focus is still elsewhere.
+    it.each(['다시 시도', '목록 다시 확인'])('leaves focus on a tab when «%s» is clicked without taking focus', async name => {
+      const held = heldList();
+      const fromList = name === '다시 시도';
+      answerLists(ok({ rows: [draftRow] }), ...(fromList ? [detailFailure] : []), held.reply);
+      const dialog = await conflicted();
+      await waitFor(() => expect(document.activeElement).toBe(alertOf(dialog)));
+      if (fromList) reload(dialog);
+      const button = await within(dialog).findByRole('button', { name });
+      const append = within(dialog).getByRole('tab', { name: '내 초안에 덧붙이기' });
+      append.focus();
+      const before = listRequests();
+      const focused = await focusedDuring(() => fireEvent.click(button));
+      expect(listRequests()).toBe(before + 1);
+      expect(document.activeElement).toBe(append);
+      expect(focused).toEqual([]);
+      await act(async () => held.release(ok({ rows: [draftRow] })));
+    });
+  });
+  it('keeps the same request ready to send after an unknown answer without checking the evidence again (#3930)', async () => {
+    write.mockResolvedValueOnce({ ...sent, outcome: 'unknown', data: null });
+    const dialog = await open(); await fill(dialog);
+    checkPaused = true;
+    fireEvent.click(primary(dialog));
+    const again = await within(dialog).findByRole('button', { name: '같은 요청 다시 시도' }) as HTMLButtonElement;
+    expect(again.disabled).toBe(false);
+    expect(read.mock.calls.filter(([r]) => r.endpoint === 'logExplorer.handoffCheck').length).toBe(1);
   });
   it('refetches the check after an unresolved race', async () => {
     write.mockResolvedValueOnce({ ...sent, outcome: 'invalid', data: null, fieldErrors: [{ path: ['refs', '0'], code: 'unresolved' }] });
