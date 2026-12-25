@@ -9,12 +9,15 @@
 // `jsdomVm: true` runs the `jsdom` project in `vmForks`: files share a process, and each gets a new VM context and a new
 // jsdom. A file that needs a process of its own is named `*.isolated.{test,spec}.?(c|m)[jt]s?(x)` and runs in a third
 // project, `jsdom-isolated`. `vm-project-setup.mjs` is the first setup file of the `jsdom` project.
+//
+// Every jsdom project runs `late-timers-setup.mjs` before the package's own setup files.
 
 import { readdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const NODE_PROJECT_SETUP = fileURLToPath(new URL('./node-project-setup.mjs', import.meta.url));
+const LATE_TIMERS_SETUP = fileURLToPath(new URL('./late-timers-setup.mjs', import.meta.url));
 const VM_PROJECT_SETUP = fileURLToPath(new URL('./vm-project-setup.mjs', import.meta.url));
 const REPO_ROOT = realpathSync(fileURLToPath(new URL('../../', import.meta.url)));
 
@@ -133,7 +136,7 @@ export function splitNodeAndJsdomProjects({
   const baseExclude = [...DEFAULT_EXCLUDE, ...exclude];
   const sharedInclude = include ? { include } : {};
   const plugins = [testNamedDirectoryCheck()];
-  const jsdomProject = (name, options, ...assigned) => ({
+  const jsdomProject = (name, { firstSetup = [], ...options }, ...assigned) => ({
     extends: true,
     plugins,
     ...(jsdomAlias ? { resolve: { alias: jsdomAlias } } : {}),
@@ -142,6 +145,7 @@ export function splitNodeAndJsdomProjects({
       ...options,
       name,
       environment: 'jsdom',
+      setupFiles: [...firstSetup, LATE_TIMERS_SETUP, ...[jsdom.setupFiles ?? []].flat()],
       ...sharedInclude,
       exclude: [...baseExclude, ...assigned],
     },
@@ -165,7 +169,7 @@ export function splitNodeAndJsdomProjects({
           {
             ...jsdomProject(
               'jsdom',
-              { pool: 'vmForks', setupFiles: [VM_PROJECT_SETUP, ...[jsdom.setupFiles ?? []].flat()] },
+              { pool: 'vmForks', firstSetup: [VM_PROJECT_SETUP] },
               NODE_TEST_PATTERN,
               ISOLATED_TEST_PATTERN,
             ),

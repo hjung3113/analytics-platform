@@ -3,7 +3,7 @@ import type { CustomSeriesOption } from 'echarts/charts';
 import type { ChartPoint, ChartSeries } from './AnalysisChartFrame';
 import { chartTheme, token } from './EChart';
 import { CHART_MARKS, chartMarkFontSize } from './chartMarks';
-import { chartTextLineHeight, measureChartText, measureChartTextLines, type ChartTextFont } from './chartTextMeasure';
+import { chartTextLineHeight, measureChartText, measureChartTextLines, type ChartTextFont, type TextWidthOf } from './chartTextMeasure';
 import { helperSeriesId } from './helperSeriesId';
 import { itemAt } from '../itemAt';
 import { heatmapCellGap, heatmapCellRadius, heatmapSymbolSize, roundedHeatmapPath } from './analysisChartGeometry';
@@ -391,20 +391,28 @@ export function statusMarker(status: ChartStatus, paint?: { fontSize: number; co
   };
 }
 
-/** Space occupied by the centered value and rich status badge, in the font drawn by EChart. */
+/** Space occupied by the centered value and rich status badge, in the font drawn by EChart: the badge under the value or, `inline`, beside it. */
 export function heatmapStatusLabelSize(
   value: string | undefined,
   status: ChartStatus | undefined,
   font: ChartTextFont,
+  measure?: TextWidthOf,
+  inline = false,
 ) {
   if (value === undefined && !status) return { width: 0, height: 0 };
-  const lineHeight = chartTextLineHeight(font);
+  const lineHeight = chartTextLineHeight(font, measure);
   const lines = value?.split('\n') ?? [];
-  let width = value === undefined ? 0 : measureChartTextLines(value, font);
+  let width = value === undefined ? 0 : measureChartTextLines(value, font, measure);
   let height = lines.length * lineHeight;
   if (status) {
-    width = Math.max(width, measureChartText(statusGlyph(status), font) + 2 * (STATUS_MARKER_PADDING_X + STATUS_MARKER_BORDER));
-    height += lineHeight + 2 * STATUS_MARKER_BORDER;
+    const badge = { width: (measure ?? measureChartText)(statusGlyph(status), font) + 2 * (STATUS_MARKER_PADDING_X + STATUS_MARKER_BORDER), height: lineHeight + 2 * STATUS_MARKER_BORDER };
+    // Beside a value of several lines the badge stands on the last one.
+    if (inline && lines.length) {
+      const last = measureChartTextLines(lines.at(-1) ?? '', font, measure) + CHART_MARKS.heatmapStatusInlineGap + badge.width;
+      return { width: Math.max(width, last), height: height - lineHeight + Math.max(lineHeight, badge.height) };
+    }
+    width = Math.max(width, badge.width);
+    height += badge.height;
     if (lines.length) height += CHART_MARKS.heatmapStatusLabelGap;
   }
   return { width, height };

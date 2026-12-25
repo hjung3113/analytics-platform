@@ -236,7 +236,7 @@ it('shows an absent facts port as an error with its reason and retry, never as e
     <TargetPicker global={baseGlobal} cap={{ ...noContext, roomNames: 'apply' }} onChange={vi.fn()} />
   </PlatformProvider></I18nProvider>);
   fireEvent.click(screen.getByRole('button', { name: '대상 전체' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('호스트가 listEquipmentFacts를 제공하지 않습니다.');
+  expect(await screen.findByRole('alert')).toHaveTextContent('이 환경에서는 설비 기본 정보 조회를 지원하지 않습니다.');
   expect(screen.queryByRole('table')).toBeNull();
   expect(screen.getByRole('button', { name: '다시 시도' })).toBeEnabled();
 });
@@ -372,7 +372,7 @@ it.each([null, ['PHOTO']])('blocks rule saving for an injected roomNames axis wi
   const dialog = await screen.findByRole('dialog', { name: '대상' });
   await within(dialog).findByRole('table');
   expect(within(dialog).getByRole('button', { name: '그룹으로 저장' })).toBeDisabled();
-  expect(within(dialog).getByRole('note')).toHaveTextContent('roomNames 축을 고른 조건은 고정으로만 저장');
+  expect(within(dialog).getByRole('note')).toHaveTextContent('‘주입 축’ 선택이 있는 조건은 고정으로만 저장');
   fireEvent.click(within(dialog).getByRole('checkbox', { name: 'E1 선택' }));
   expect(within(dialog).getByRole('button', { name: '그룹으로 저장' })).toBeEnabled();
   fireEvent.click(within(dialog).getByRole('button', { name: '그룹으로 저장' }));

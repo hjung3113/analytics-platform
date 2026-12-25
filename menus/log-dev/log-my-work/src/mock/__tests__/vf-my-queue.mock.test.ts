@@ -122,7 +122,7 @@ describe('logMyWorkMock vfMyQueue', () => {
         menus: [{
           id: 'log-my-queue',
           label: { ko: '내 로그 검증 대기', en: 'My log validation queue' },
-          description: { ko: '내가 결정할 수 있는 로그 검증 항목', en: 'Log validation items I can decide' },
+          description: { ko: '내가 결정할 로그 검증 항목', en: 'Log validation items I can decide' },
           path: '/log/my-queue',
           permission: 'platform:view',
           requiresScope: false,

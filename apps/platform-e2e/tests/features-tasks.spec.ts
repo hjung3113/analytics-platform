@@ -39,8 +39,7 @@ test.describe('업무 흐름 Task 그룹(#763, #1099c)', () => {
   test('레일 Task 섹션 행은 Task 요청, Task 보드, 마일스톤 순이고 Task 목록과 내 Task는 없으며, 두 새 메뉴 본문은 실서버 필요다', async ({ page }) => {
     await page.goto('/flow/dashboard');
     await railSection(page, 'Task').click();
-    const labels = await sidebar(page).getByRole('link').allTextContents();
-    expect(labels.map(label => label.trim()).filter(label => ['Task 요청', 'Task 보드', '내 Task', '마일스톤', 'Task 목록'].includes(label))).toEqual(['Task 요청', 'Task 보드', '마일스톤']);
+    await expect.poll(async () => (await sidebar(page).getByRole('link').allTextContents()).map(label => label.trim()).filter(label => ['Task 요청', 'Task 보드', '내 Task', '마일스톤', 'Task 목록'].includes(label))).toEqual(['Task 요청', 'Task 보드', '마일스톤']);
     for (const [path, heading] of [['/flow/task-requests', 'Task 요청'], ['/flow/milestones', '마일스톤']] as const) {
       await page.goto(path);
       await expect(mainHeading(page)).toHaveText(heading);

@@ -9,6 +9,7 @@ import { type SQL, and, eq, or, sql } from 'drizzle-orm';
 
 import { datasetCandidates, datasetRevisions, datasets } from '../../../db/schema/log-datasets.js';
 import type { Tx } from '../../../db/tx.js';
+import { isUniqueViolation } from '../../../lib/pg-unique-violation.js';
 
 export type DatasetRow = typeof datasets.$inferSelect;
 export type RevisionRow = typeof datasetRevisions.$inferSelect;
@@ -172,19 +173,6 @@ export async function decideCandidate(
   return row.v;
 }
 
-/** The pg error behind a driver or drizzle wrapper. */
-function pgError(error: unknown): { code?: string; constraint?: string } | null {
-  let current: unknown = error;
-  for (let depth = 0; depth < 4 && current && typeof current === 'object'; depth += 1) {
-    const e = current as { code?: unknown; constraint?: unknown; cause?: unknown };
-    if (typeof e.code === 'string' && /^[0-9A-Z]{5}$/.test(e.code)) {
-      return { code: e.code, ...(typeof e.constraint === 'string' ? { constraint: e.constraint } : {}) };
-    }
-    current = e.cause;
-  }
-  return null;
-}
-
 /** A violated unique index, by NAME only: the same content twice in one dataset is the race the service check cannot close. */
 export const REVISION_DIGEST_CONSTRAINT = 'dataset_revision_dataset_digest_uq';
 
@@ -192,8 +180,7 @@ export async function mapUnique<T>(work: () => Promise<T>, constraint: string, t
   try {
     return await work();
   } catch (error) {
-    const pg = pgError(error);
-    if (pg?.code === '23505' && pg.constraint === constraint) throw toInvalid();
+    if (isUniqueViolation(error, constraint)) throw toInvalid();
     throw error;
   }
 }

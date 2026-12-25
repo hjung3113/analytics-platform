@@ -25,7 +25,7 @@ beforeEach(async () => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
-const chart = 'PM1 · Motion별', heldTable = '원본 표 · 붙잡음', table = '원본 표';
+const chart = 'PM1 · Motion별', heldTable = '원본 표 · 선택 유지 중', table = '원본 표';
 /** The tabs of the panels beyond the step's own. */
 const tabs = () => screen.getAllByRole('tab').map(tab => tab.getAttribute('aria-label') ?? tab.textContent ?? '').filter(name => /Motion별|원본 표/.test(name)).sort();
 async function add(name: string, pin = false) {
@@ -37,7 +37,7 @@ async function add(name: string, pin = false) {
 async function holdInSettings() {
   fireEvent.keyDown(await screen.findByRole('tab', { name: table }), { key: 'F10', shiftKey: true });
   fireEvent.click(await screen.findByRole('menuitem', { name: '패널 설정' }));
-  fireEvent.click(within(await screen.findByRole('dialog', { name: table })).getByRole('radio', { name: '붙잡기' }));
+  fireEvent.click(within(await screen.findByRole('dialog', { name: table })).getByRole('radio', { name: '선택 유지' }));
   await settle();
   fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());

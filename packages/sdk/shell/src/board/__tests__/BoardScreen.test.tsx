@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { House } from 'lucide-react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, createRegistry, useQueryDraft, useRecentVisits } from '@ap/kernel';
 import { useHostPlatform } from '@ap/kernel/host';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
@@ -674,6 +674,30 @@ describe('narrow stacking (docs/16 §4)', () => {
     expect(stored().sheets[0].arrangement?.['2x2']).toEqual({ ...arrangement, collapsed: [0] });
     act(() => { notify(3412); });
     expect(Number(screen.getByRole('separator', { name: '열 너비 조절' }).getAttribute('aria-valuenow'))).toBeCloseTo(20);
+  });
+  it('puts back the ratios the person set, not the ones a narrow grid draws, when Escape ends a drag', async () => {
+    const arrangement = { columns: [20, 80], rows: [[10, 90], [70, 30]], collapsed: [] };
+    const tall = vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(600);
+    onTestFinished(() => { tall.mockRestore(); });
+    seed(boardOf([sheet('a', { layout: '2x2', panes: [null, null, null, null], arrangement: { '2x2': arrangement } })]));
+    mount(); await settle();
+    const drag = (name: RegExp | string, to: { clientX?: number; clientY?: number }) => {
+      const split = screen.getByRole('separator', { name });
+      split.setPointerCapture = vi.fn(); split.hasPointerCapture = () => false;
+      const pointer = (type: string, at = {}) => {
+        const event = new MouseEvent(type, { bubbles: true, button: 0, clientX: 0, clientY: 0, ...at });
+        Object.defineProperty(event, 'pointerId', { value: 7 }); fireEvent(split, event);
+      };
+      pointer('pointerdown'); pointer('pointermove', to);
+      const moved = split.getAttribute('aria-valuenow');
+      fireEvent.keyDown(split, { key: 'Escape' });
+      return moved !== split.getAttribute('aria-valuenow');
+    };
+    act(() => { notify(800); });
+    expect([drag('열 너비 조절', { clientX: 60 }), drag(/^칸 1.*칸 3/, { clientY: 60 })]).toEqual([true, true]);
+    // The next write saves the whole arrangement, so it says what the board holds.
+    fireEvent.click(screen.getByRole('button', { name: '칸 4 접기' }));
+    expect(stored().sheets[0].arrangement?.['2x2']).toEqual({ ...arrangement, collapsed: [3] });
   });
 
 });

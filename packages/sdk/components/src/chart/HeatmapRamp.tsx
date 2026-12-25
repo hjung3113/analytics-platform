@@ -49,9 +49,8 @@ function deduplicateCutTicks(ticks: readonly RampTick[]): RampTick[] {
   return kept;
 }
 
-export function HeatmapRamp({ scale, unit, format = String, pivot, inline }: {
+export function HeatmapRamp({ scale, format = String, pivot, inline }: {
   scale: HeatmapRampScale;
-  unit: string;
   format?: (value: number) => string;
   pivot?: string;
   inline?: boolean;
@@ -62,8 +61,8 @@ export function HeatmapRamp({ scale, unit, format = String, pivot, inline }: {
   const { steps, ticks: cuts } = scale;
   const pivotStep = pivot === undefined ? undefined : steps.find(({ from, to }) => from < 0.5 && to > 0.5);
   const displayedCuts = useMemo(
-    () => deduplicateCutTicks(cuts.map(({ value, fraction }) => ({ text: `${format(value)} ${unit}`, fraction }))),
-    [cuts, format, unit],
+    () => deduplicateCutTicks(cuts.map(({ value, fraction }) => ({ text: format(value), fraction }))),
+    [cuts, format],
   );
   const ticks = [...displayedCuts];
   if (pivot !== undefined) ticks.push({ text: pivot, fraction: 0.5 });
@@ -112,7 +111,7 @@ export function HeatmapRamp({ scale, unit, format = String, pivot, inline }: {
   }, [displayedCuts, pivot, pivotStep, fontGeneration]);
 
   return <div ref={band} role="group" aria-label={accessibleName} title={accessibleName}
-    className={cn('relative min-w-0 pb-4', inline ? 'w-96 max-w-full' : 'w-full')}>
+    className={cn('relative min-w-0 pb-4', inline ? 'flex-1' : 'w-full')}>
     <div aria-hidden className="flex h-2 overflow-hidden rounded">
       {steps.map(({ color, from, to }) =>
         // eslint-disable-next-line shadcn/no-inline-styles -- the ramp uses the exact resolved fill and numeric interval of each step

@@ -41,11 +41,11 @@ it('follows selectedId, allows a local override until it changes, and keeps Deta
   const series = () => (plot.option.series as { data: { itemStyle: { borderWidth: number } }[] }[])[0];
   expect(series()?.data.map(d => d.itemStyle.borderWidth)).toEqual([1.5, 0]);
   const centre = view.container.querySelector('.pointer-events-none')!;
-  expect(centre).toHaveTextContent('Alpha30 ea30%');
+  expect(centre).toHaveTextContent('Alpha3030%');
   select(1);
   expect(onSelectedChange).toHaveBeenCalledExactlyOnceWith('b');
   expect(onSliceClick).not.toHaveBeenCalled();
-  expect(centre).toHaveTextContent('Beta70 ea70%');
+  expect(centre).toHaveTextContent('Beta7070%');
   view.update({ ...spec });
   expect(summary()).toHaveTextContent('Beta · 1개 선택');
   view.update({ ...spec, selectedId: 'b' });
@@ -62,7 +62,7 @@ it('follows selectedId, allows a local override until it changes, and keeps Deta
 it.each([null, 'missing'])('follows %s as no selection and follows a known id when it arrives', async selectedId => {
   const view = mount({ ...donut, selectedId }); await screen.findByRole('img');
   expect(summary()).toHaveTextContent('선택 없음');
-  expect(view.container.querySelector('.pointer-events-none')).toHaveTextContent('합계100 ea');
+  expect(view.container.querySelector('.pointer-events-none')).toHaveTextContent('합계100');
   view.update({ ...donut, slices: [], selectedId: 'a' });
   view.update({ ...donut, selectedId: 'a' });
   expect(summary()).toHaveTextContent('Alpha · 1개 선택');

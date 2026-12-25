@@ -346,7 +346,7 @@ it('uses the selected series formatter and unit for the horizontal min/max summa
   render(<I18nProvider><AnalysisChartFrame chartId="extrema" title="Extrema" orientation="horizontal" xType="category" horizontal={{ minMax: true }}
     unit="min" valueFormat={value => value.toFixed(2)} onPointClick={vi.fn()} series={[categorySeries]} /></I18nProvider>);
   await screen.findByRole('img');
-  expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('Series: 최소 A 1.00 · 최대 C 3.00 s');
+  expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('Series: 최소 A 1.00 s · 최대 C 3.00 s');
 });
 
 it('opens quick ranges from Brush at rest and keeps them beside the selected summary while More is open', async () => {
@@ -436,7 +436,7 @@ it('falls back to the frame unit and warns only in development when a series uni
     await screen.findByRole('img');
     const messages = warn.mock.calls.filter(([message]) => String(message).includes('has no unit'));
     expect(messages).toEqual(expectUnitWarning ? [[expect.stringContaining('series "missing" has no unit')]] : []);
-    expect(screen.getByRole('checkbox', { name: 'Jobs (ea)' })).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: 'Jobs' })).toBeTruthy();
   } finally {
     warn.mockRestore();
   }

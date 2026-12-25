@@ -7,6 +7,7 @@ export default defineConfig({
   plugins: [designSources(), stateDesigns()],
   test: {
     environment: 'node',
+    setupFiles: ['../test-support/late-timers-setup.mjs'],
     include: ['.storybook/**/__tests__/*.test.ts', 'src/states/__tests__/*.test.tsx'],
     // Builds a TypeScript program over SDK sources.
     testTimeout: 60_000,

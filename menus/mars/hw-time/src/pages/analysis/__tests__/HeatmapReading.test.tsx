@@ -77,7 +77,7 @@ it.each(cases)('projects the HW Time reason without repeating the verdict in $pa
   const cells = row.getAllByRole('cell');
   expect(cells[3]?.textContent).toBe(words.noReason);
   const statusText = cells[4]?.textContent;
-  const valueLabel = judgement.value === null ? words.nullValue : new RegExp(`^${judgement.value}(?:[.,]0+)? ?${words.seconds}$`);
+  const valueLabel = judgement.value === null ? words.nullValue : new RegExp(`^${judgement.value}(?:[.,]0+)?$`);
   const valueCell = row.getByRole('cell', { name: valueLabel });
   const select = row.getByRole('checkbox', { name: new RegExp(words[diagnosis]) });
   fireEvent.click(select);
@@ -86,7 +86,7 @@ it.each(cases)('projects the HW Time reason without repeating the verdict in $pa
   const reason = reasonCopy?.[lang];
   expect.soft(statusText).toBe(reason ?? '');
   expect.soft(summary.textContent?.split(words.noReason)).toHaveLength(2);
-  if (judgement.value !== null) expect(summary.textContent).toContain(`${words.count} · ${valueCell.textContent}`);
+  if (judgement.value !== null) expect(summary.textContent).toContain(`${words.count} · ${valueCell.textContent} ${words.seconds}`);
   if (diagnosis !== 'noReason') expect.soft(summary.textContent).not.toContain(words[diagnosis]);
   if (reason) {
     for (const surface of [tooltip, statusText, select.getAttribute('aria-label'), summary.textContent]) {

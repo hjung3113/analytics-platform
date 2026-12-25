@@ -73,7 +73,7 @@ test.describe('로그 탐색 합성 Consumer (§13·§15·§16·§22, #1473)', (
     await page.getByRole('menuitem', { name: '차수', exact: true }).click();
     const dialog = page.getByRole('alertdialog', { name: '차수에 근거 위치 1개 넘기기' });
     await expect(dialog.getByText('근거 위치 참조만 전달 · 공식 FAIL·기술 지식은 별도 확정')).toBeVisible();
-    await expect(dialog.getByText('fileRef · line · fileSha256만 전달 · 본문 없음')).toBeVisible();
+    await expect(dialog.getByText('파일 참조 · 줄 번호 · 파일 해시만 전달 · 본문 없음')).toBeVisible();
     await dialog.getByRole('button', { name: '참조 전달', exact: true }).click();
     await expect(page.getByText('차수에 1개 넘김 · 이미 있던 위치 0개 · 원본 없음 0개')).toBeVisible();
     await expect(trigger).toBeFocused();
@@ -176,7 +176,7 @@ test.describe('로그 탐색 합성 Consumer (§13·§15·§16·§22, #1473)', (
     await page.getByRole('button', { name: '현재 범위 내보내기…', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: '현재 범위 내보내기', exact: true });
     await expect(dialog.getByText(/행 10,000 · 5MB · 일일 20회 · 동시 1건/)).toBeVisible();
-    await expect(dialog.getByText(/현재 어댑터는 내보내기 미지원 · 연결·내보내기 권한 필요/)).toBeVisible();
+    await expect(dialog.getByText(/이 환경에서는 내보내기를 지원하지 않습니다\. 연결과 내보내기 권한이 필요합니다\./)).toBeVisible();
     await expect(dialog.getByRole('button', { name: '내보내기', exact: true })).toBeDisabled();
     await evidence(page, info, 'log-explorer-export-range-and-reason');
   });

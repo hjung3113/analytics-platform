@@ -362,7 +362,7 @@ function TargetPickerSession({ global: g, cap, onChange, presetAxes, invalid, co
   const groupSaveDisabledReason = (slot: { value: FacetedSetValue; invalid: boolean }): string | undefined => {
     if (slot.invalid) return m('targetGroupAllOff');
     if (slot.value.fixed?.length) return undefined;
-    if (Object.hasOwn(slot.value.rule, axisFacet('roomNames'))) return m('targetGroupRoomAxisSaveDisabled');
+    if (Object.hasOwn(slot.value.rule, axisFacet('roomNames'))) return m('targetGroupRoomAxisSaveDisabled', { axis: facets.find(facet => facet.id === axisFacet('roomNames'))?.label ?? t('roomNames') });
     if (ownPicks(slot.value.rule, groupFacet)?.length) return m('targetGroupSaveDisabled');
     return undefined;
   };

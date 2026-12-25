@@ -38,9 +38,9 @@ it('shows a full preview reason, transfers focus to the hierarchy, and keeps the
   const dialog = within(await openPanelPicker());
   expect(dialog.getByRole('option', { name: '판정 비율 도넛' }).textContent).toContain('이미 있음');
   const row = dialog.getByRole('option', { name: /히스토그램/ });
-  expect(row.textContent).toContain('Module 타입, Motion, Module을 차례로 고르면 볼 수 있음');
+  expect(row.textContent).toContain('Module 타입 → Motion → Module 선택 시 표시');
   fireEvent.pointerOver(row);
-  expect(dialog.getByRole('complementary').textContent).toContain('Module 타입, Motion, Module을 차례로 고르면 볼 수 있음');
+  expect(dialog.getByRole('complementary').textContent).toContain('Module 타입 → Motion → Module 선택 시 표시');
   fireEvent.click(dialog.getByRole('button', { name: 'Module 타입 고르기' }));
   await waitFor(() => expect(screen.getByRole('tree').contains(document.activeElement)).toBe(true));
   expect(screen.queryByRole('dialog', { name: '패널 추가' })).toBeNull();
@@ -91,9 +91,11 @@ it('shares one recovery band between panels hidden by the same value', async () 
 });
 
 it('uses inline reasons and scoped actions when hidden panels have different exclusions', async () => {
-  await renderOverview(`${drilled}&trend=PM2%2FPump&module=TR1&pins=scatter`);
-  const bands = screen.getAllByRole('group', { name: '필터로 가려진 결과' });
-  expect(bands).toHaveLength(2);
+  await renderOverview(`${drilled}&trend=PM2%2FPump&module=TR1&pins=scatter`, answer, { waitForData: false });
+  const allBands = () => screen.getAllByRole('group', { name: '필터로 가려진 결과' });
+  // The trend's, the drilled Module's (its bars and the scatter) and the previous step's.
+  await waitFor(() => expect(allBands()).toHaveLength(3));
+  const bands = allBands();
   const trend = panel('default-trend');
   const scatter = panel('scatter');
   expect(trend.getByText('PM2이 표시 조건에서 빠져 있음')).toBeTruthy();
@@ -103,7 +105,9 @@ it('uses inline reasons and scoped actions when hidden panels have different exc
   const band = bands.find(node => within(node).queryByText('PM2이 표시 조건에서 빠져 있음'))!;
   fireEvent.click(within(band).getByRole('button', { name: '필터에서 다시 표시' }));
   await waitFor(() => expect(trend.queryByText('PM2이 표시 조건에서 빠져 있음')).toBeNull());
-  expect(scatter.getByRole('button', { name: '필터에서 다시 표시' })).toBeTruthy();
+  // The previous step has bars again; the scatter still shares PM1's action with the current bars.
+  expect(scatter.getByText('PM1이 표시 조건에서 빠져 있음')).toBeTruthy();
+  expect(allBands()).toHaveLength(1);
 });
 
 it.each(['empty', 'ok'] as const)('renders the SDK empty state for a histogram response of %s', async outcome => {

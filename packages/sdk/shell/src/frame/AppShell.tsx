@@ -1,17 +1,23 @@
 import { AlertTriangle, Info, X, XCircle } from 'lucide-react';
 import { Suspense, memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { formatText, useEquipmentAxes, useI18n, useMessages, type Text, type Toast } from '@ap/kernel';
-import { registerMainScrollReset, SavedViewPreview, useHostPlatformSelector, useReadHostPlatform, useReadLiveScreenScope, useSubscribeScreen, useToastList, type HostPlatform } from '@ap/kernel/host';
-import { ApprovalReviewPanel, KernelFormSurfaceHost, PlatformPageTitleLead, useCollapsePreference } from '@ap/components';
+import { registerMainScrollReset, SavedViewPreview, useMainTabOptional, useHostPlatformSelector, useReadHostPlatform, useReadLiveScreenScope, useSubscribeScreen, useToastList, type HostPlatform } from '@ap/kernel/host';
+import { ApprovalReviewPanel, KernelFormSurfaceHost, PlatformPageOneLineHead, PlatformPageTitleLead, useCollapsePreference } from '@ap/components';
 import { cn, DetailPanelFullscreenContext, DetailPanelSlotProvider, motionScroll, TransientOverlayScope, useDetailPanelSlotHost } from '@ap/ui';
 import { CommandPalette } from '../routing/CommandPalette';
 import { LeaveConfirmDialog } from '../routing/LeaveConfirmDialog';
 import { AppSidebar, PageScopeChip, SIDEBAR_ID } from './AppSidebar';
 import { PlatformSidebar } from './PlatformSidebar';
 import { ScreenLoading } from './ScreenLoading';
+import { SideScreenCard } from './SideScreenCard';
+import { SPLIT_AREA, SPLIT_CARD, STACKED_CARD, useSideSplit, type WorkingScreen } from './sideSplit';
+import { STACKED_PANE_MIN_HEIGHT } from '../board/layout';
+import { PaneSplitter } from '../board/PaneSplitter';
 import { AppRail } from './AppRail';
 import { MotionPreferenceHost } from './MotionPreference';
 import { UndeclaredProvider } from './undeclared';
+import { MenuTabsProvider } from '../tabs/menuPick';
+import { useMenuTabs } from '../tabs/menuTabs';
 import { useVocDrawer, VocDrawer, VocDrawerContext } from '../voc/VocDrawer';
 import { BoardRestoreChip } from '../board/BoardRestoreChip';
 import { useBoardPresentation } from '../board/boardPresentation';
@@ -166,7 +172,27 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const showSidebar = sidebarSpace !== null && !globalScreen;
   // Registry screens outside every space (home, 내 활동, 공지) draw the platform sidebar; the board and unmatched paths do not (ADR-0070).
   const showPlatformSidebar = route !== null && registry.spaceOf(route.menu) === null;
-  const { collapsed, toggle: setCollapsed } = useCollapsePreference(COLLAPSE_KEY, '', { defaultCollapsed: typeof window !== 'undefined' && window.innerWidth < SIDEBAR_OPEN_MIN_WIDTH });
+  // Two screens need the width: the sidebar starts folded while they are shown, and opening it then does not touch the stored choice.
+  const mainTab = useMainTabOptional();
+  const side = mainTab?.side ?? null;
+  const split = side !== null && !review;
+  const [splitSidebar, setSplitSidebar] = useState(false);
+  if (!side && splitSidebar) setSplitSidebar(false);
+  const [working, setWorking] = useState<WorkingScreen>('main');
+  const tab = mainTab?.tab ?? null;
+  const [workingTab, setWorkingTab] = useState(tab);
+  if (tab !== workingTab) { setWorkingTab(tab); setWorking('main'); }
+  if (!side && working === 'side') setWorking('main');
+  // Null at an address without a menu, such as the board: a tab that comes back from there opens nothing either.
+  const drawn = route !== null && platformScreen === null ? tab : null;
+  const drawnTab = useRef(tab);
+  useLayoutEffect(() => { drawnTab.current = drawn; }, [drawn]);
+  const focusSide = useCallback(() => { document.querySelector<HTMLElement>('[data-side-screen]')?.focus({ preventScroll: true }); }, []);
+  const menuTabs = useMenuTabs({ hidden: review !== null, onSide: focusSide });
+  const stored = useCollapsePreference(COLLAPSE_KEY, '', { defaultCollapsed: typeof window !== 'undefined' && window.innerWidth < SIDEBAR_OPEN_MIN_WIDTH });
+  const { toggle: storeCollapsed } = stored;
+  const collapsed = side ? !splitSidebar : stored.collapsed;
+  const setCollapsed = useCallback((next: boolean) => { if (side) setSplitSidebar(!next); else storeCollapsed(next); }, [side, storeCollapsed]);
   // The VOC drawer and the detail aside share one right position; a newly visible detail (activation) takes it from the drawer (06 §13).
   const axes = useEquipmentAxes();
   const freezeVoc = useCallback(() => {
@@ -189,6 +215,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
   }, [review, surfaceOpen, slotExpanded, toggleExpanded]);
   const mainArea = useRef<HTMLDivElement>(null);
   const expandedStyle = useExpandedDetailArea(mainArea, expanded);
+  const halves = useSideSplit(mainArea, split, menuTabs.share, menuTabs.resize);
   const board = useBoardPresentation();
   // Collapsing unmounts the sidebar: when focus was in it (its «사이드바 접기», a menu row), it moves to the rail button that reopens it (#2727).
   const refocusRail = useRef(false);
@@ -217,7 +244,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
   }, [toggle]);
 
   // The provider wraps the whole layout (not only the rail), so a screen's error view can open the drawer too (#606).
-  return <UndeclaredProvider><DetailPanelFullscreenContext.Provider value={fullscreen}><VocDrawerContext.Provider value={voc}><div className="flex h-full overflow-hidden">
+  return <UndeclaredProvider><MenuTabsProvider value={menuTabs.value}><DetailPanelFullscreenContext.Provider value={fullscreen}><VocDrawerContext.Provider value={voc}><div className="flex h-full overflow-hidden">
     <a href="#platform-main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-sm focus:bg-surface-card focus:px-3 focus:py-2">{t('skipToContent')}</a>
     {/* The menu is the second stop after the content link: Enter focuses the first menu link (the nav itself is not a focus stop). */}
     {(showSidebar || showPlatformSidebar) && !collapsed && <a href="#platform-nav" onClick={e => { const first = document.querySelector<HTMLElement>('#platform-nav a[href]'); if (first) { e.preventDefault(); first.focus(); } }} className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-sm focus:bg-surface-card focus:px-3 focus:py-2">{t('skipToMenu')}</a>}
@@ -228,10 +255,15 @@ function ShellLayout({ children }: { children: ReactNode }) {
       activeCopy={copy && 'href' in copy ? (slot.approved ? 'approved' : 'proposal') : undefined} onClose={() => closeReview(slot.id)} />}
     <div className={review ? 'flex min-h-0 flex-1' : 'contents'}>
     <div data-shell-content className="flex min-w-0 flex-1 flex-col">
+      {menuTabs.strip(split && halves.stacked)}
       {/* The board window's area (893d2): a positioned box around main only, so a window is placed against main, not against its scrolling content, and never covers the rail, sidebar, or the chip row. It is `relative`, so every `absolute` element inside main (sr-only text, …) now has it as containing block: `contain: paint` clips what overflows it (as the root's clipping did before) without an `overflow` clip, which `contract-components` (PageFilterBar 접힘 요약) reads as a clipped ancestor of text. */}
-      <div ref={mainArea} data-board-window-area className="relative min-h-0 min-w-0 flex-1 [contain:paint]">
-        <main id="platform-main" ref={bindMain} tabIndex={-1} className="h-full min-h-0 min-w-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
-          <PlatformPageTitleLead.Provider value={SCOPE_CHIP}><Suspense fallback={<ScreenLoading />}>
+      <div ref={mainArea} data-board-window-area style={{ '--split-basis': halves.basis, '--stacked-min-height': `${STACKED_PANE_MIN_HEIGHT}px` } as CSSProperties}
+        className={cn('relative min-h-0 min-w-0 flex-1 [contain:paint]', split && SPLIT_AREA, split && halves.stacked && 'flex-col overflow-y-auto')}>
+        <main id="platform-main" ref={bindMain} tabIndex={-1} aria-label={split && route ? m('mainScreen', { menu: tx(route.menu.label) }) : undefined} data-working={split ? working === 'main' : undefined}
+          onFocus={side ? () => { setWorking('main'); } : undefined} onPointerDownCapture={side ? () => { setWorking('main'); } : undefined}
+          className={split ? cn(SPLIT_CARD, halves.stacked ? STACKED_CARD : 'min-h-0 shrink-0 basis-(--split-basis)', 'overflow-y-auto', working === 'main' ? 'border-border-selected' : 'border-border-subtle')
+            : 'h-full min-h-0 min-w-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring'}>
+          <PlatformPageTitleLead.Provider value={SCOPE_CHIP}><PlatformPageOneLineHead.Provider value={split}><Suspense fallback={<ScreenLoading />}>
             <OpenApprovalReview.Provider value={openReview}><TransientOverlayScope active={!review}>
               <div hidden={!!review} inert={!!review} className={review ? 'hidden' : 'contents'}>{children}</div>
             </TransientOverlayScope></OpenApprovalReview.Provider>
@@ -242,8 +274,11 @@ function ShellLayout({ children }: { children: ReactNode }) {
                 </SavedViewPreview>
                 : <p role="status" className="p-4 text-sm text-text-muted">{copy.reason}</p>}
             </section>}
-          </Suspense></PlatformPageTitleLead.Provider>
+          </Suspense></PlatformPageOneLineHead.Provider></PlatformPageTitleLead.Provider>
         </main>
+        {split && halves.splitter && <PaneSplitter label={m('sideScreenResize')} controls="platform-main" {...halves.splitter} />}
+        {side && mainTab && <SideScreenCard screen={side} tab={mainTab.tab} drawnTab={drawnTab} openings={mainTab.sideOpenings} hidden={!split} working={working} className={halves.stacked ? STACKED_CARD : 'min-h-0 flex-1'}
+          onWork={() => { setWorking('side'); }} onClose={() => { mainTab.setSide(null); }} />}
       </div>
       <BoardRestoreChip />
       {/* The toast anchor: a zero-height positioned strip at the column's bottom edge, so the stack centres on the content column and never reaches the detail aside or the VOC drawer (06 Toast). */}
@@ -264,7 +299,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
     </div>
     <CommandPalette />
     <LeaveConfirmDialog />
-  </div></VocDrawerContext.Provider></DetailPanelFullscreenContext.Provider></UndeclaredProvider>;
+  </div></VocDrawerContext.Provider></DetailPanelFullscreenContext.Provider></MenuTabsProvider></UndeclaredProvider>;
 }
 
 /** Measure the actual header and content box; the page owns inert below its header. */

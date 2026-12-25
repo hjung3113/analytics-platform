@@ -7,14 +7,11 @@ import { Button, Tabs, TabsContent, TabsList, TabsTrigger } from '@ap/ui';
 import { HW_TIME_UNIT, hwTimeOverview, type HwTimeMatrix } from '../../endpoints';
 import { HW_TIME_EQUIPMENT_COMPARISON_MESSAGES, HW_TIME_OVERVIEW_MESSAGES } from '../../messages';
 import { formatSeconds } from '../../shared/format';
-import type { EquipmentComparisonTarget } from '../../shared/workbenchAddress';
+import { comparisonLabel, type EquipmentComparisonTarget } from '../../shared/workbenchAddress';
 import { EmptyPanelNotice } from './PanelNotice';
 
 type EquipmentComparisonSource = EquipmentComparisonTarget & { value: number; from: string; to: string };
 export type EquipmentComparisonTab = { target: EquipmentComparisonTarget; query: QueryState<HwTimeMatrix>; value?: number };
-
-const subjectLabel = ({ equipmentId, params }: EquipmentComparisonTarget) =>
-  `${equipmentId} · ${params.drillModule} · ${params.drillMotion}`;
 
 export function EquipmentComparisonPanel({ subjects, active, from, to, onSelect, onClose }: {
   subjects: ReadonlyMap<string, EquipmentComparisonTab>;
@@ -35,7 +32,7 @@ export function EquipmentComparisonPanel({ subjects, active, from, to, onSelect,
       <div className="flex flex-wrap items-center gap-2 border-b border-border-subtle px-2 py-1">
         <h2 id={headingId} className="t-card-title">{m('action')}</h2>
         <TabsList className="w-auto min-w-0 max-w-full" aria-label={m('action')}>
-          {[...subjects].map(([id, subject]) => <TabsTrigger key={id} value={id}>{subjectLabel(subject.target)}</TabsTrigger>)}
+          {[...subjects].map(([id, subject]) => <TabsTrigger key={id} value={id}>{comparisonLabel(subject.target)}</TabsTrigger>)}
         </TabsList>
         <span className="t-caption text-text-secondary">{period} · {overview('synthetic')}</span>
         <Button type="button" variant="ghost" size="icon-xs" className="ml-auto" aria-label={m('close')} onClick={onClose}>

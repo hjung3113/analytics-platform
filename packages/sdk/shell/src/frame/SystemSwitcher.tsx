@@ -1,8 +1,9 @@
 import { Check, ChevronDown, LayoutGrid } from 'lucide-react';
-import { useEffect, useId, useRef, type MouseEvent, type RefObject } from 'react';
+import { useEffect, useId, useRef, type RefObject } from 'react';
 import { badgeCountText } from '@ap/components';
 import { PlatformLink, useI18n } from '@ap/kernel';
 import { useHostPlatform, useHostPlatformSelector, useOverlayState } from '@ap/kernel/host';
+import { isPlainClick, useMenuPick, type MenuPick } from '../tabs/menuPick';
 import { usePlatformMenu } from './platformMenu';
 import { MenuUnread } from './unread';
 import { undeclaredOnlySpaces, UndeclaredBoundary } from './undeclared';
@@ -31,9 +32,10 @@ const CARD = 'flex w-full items-start gap-2 rounded-md border px-3 py-2.5 text-l
  * from `onCloseAutoFocus`, after the focus trap is gone, so the Kernel arrival focus (ADR-0032) lands on the new title.
  */
 export function SystemSwitcher() {
-  const { currentSpace: routeSpace, accessibleSpaces, registry, navigate, pathname, setSwitcherOpen } = useHostPlatformSelector(
-    ({ currentSpace, accessibleSpaces, registry, navigate, pathname, setSwitcherOpen }) => ({ currentSpace, accessibleSpaces, registry, navigate, pathname, setSwitcherOpen }), 'shallow');
+  const { currentSpace: routeSpace, accessibleSpaces, registry, pathname, setSwitcherOpen } = useHostPlatformSelector(
+    ({ currentSpace, accessibleSpaces, registry, pathname, setSwitcherOpen }) => ({ currentSpace, accessibleSpaces, registry, pathname, setSwitcherOpen }), 'shallow');
   const { switcherOpen: open, switcherSession } = useOverlayState();
+  const { pick } = useMenuPick();
   const { t, tx } = useI18n();
   const titleId = useId();
   const contentRef = useRef<HTMLDivElement>(null);
@@ -76,13 +78,9 @@ export function SystemSwitcher() {
     pendingMove.current = move && switcherSession ? { move, session: switcherSession } : null;
     setSwitcherOpen(false);
   };
-  const goPlatform = (event: MouseEvent<HTMLAnchorElement>, href: string) => {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    const changesPage = href.split('?')[0] !== pathname;
-    close(() => {
-      if (!navigate(href, changesPage ? { focus: 'page', via: 'switcher' } : { via: 'switcher' }) || !changesPage) triggerRef.current?.focus({ preventScroll: true });
-    });
+  /** Opens a menu once the popover is gone. The button has focus unless the pick leads it elsewhere. */
+  const go = (picked: Omit<MenuPick, 'via'>) => {
+    close(() => { triggerRef.current?.focus({ preventScroll: true }); pick({ ...picked, via: 'switcher' }); });
   };
 
   return <div className="flex h-[50px] w-full shrink-0 items-center justify-center">
@@ -118,20 +116,20 @@ export function SystemSwitcher() {
           if (active && document.getElementById('platform-main')?.contains(active)) return;
           triggerRef.current?.focus({ preventScroll: true });
         }}>
-        <SwitcherContent titleId={titleId} contentRef={contentRef} currentSpaceId={currentSpace?.id} close={close} goPlatform={goPlatform} />
+        <SwitcherContent titleId={titleId} contentRef={contentRef} currentSpaceId={currentSpace?.id} close={close} go={go} />
       </PopoverContent>
     </Popover>
   </div>;
 }
 
-function SwitcherContent({ titleId, contentRef, currentSpaceId, close, goPlatform }: {
+function SwitcherContent({ titleId, contentRef, currentSpaceId, close, go }: {
   titleId: string;
   contentRef: RefObject<HTMLDivElement | null>;
   currentSpaceId?: string;
   close: (move: (() => void) | null) => void;
-  goPlatform: (event: MouseEvent<HTMLAnchorElement>, href: string) => void;
+  go: (picked: Omit<MenuPick, 'via'>) => void;
 }) {
-  const { visibleMenus, accessibleSpaces, spaceEntry, switchSpace, registry, linkTo, route, slots } = useHostPlatform();
+  const { visibleMenus, accessibleSpaces, spaceEntry, registry, linkTo, route, slots } = useHostPlatform();
   const { t, tx } = useI18n();
   const spaceIcon = (homeMenuId: string) => registry.groupById(registry.menuById(homeMenuId).group).icon;
   const cards = accessibleSpaces.flatMap(space => {
@@ -155,7 +153,7 @@ function SwitcherContent({ titleId, contentRef, currentSpaceId, close, goPlatfor
           <MenuUnread menuId={menu.id}>{count => {
             const name = platform.labelOf(menu);
             const unread = count !== null && count > 0 ? count : 0;
-            return <PlatformLink data-switcher-platform href={href} aria-current={route?.menu.id === menu.id ? 'page' : undefined} onClick={event => goPlatform(event, href)}
+            return <PlatformLink data-switcher-platform href={href} aria-current={route?.menu.id === menu.id ? 'page' : undefined} onClick={event => { if (!isPlainClick(event)) return; event.preventDefault(); go({ menuId: menu.id, href }); }}
               {...(unread > 0 ? { 'aria-label': t('unreadNamed', { label: name, count: unread }) } : {})}
               className="rounded-md px-1.5 py-0.5 text-text-secondary hover:bg-surface-row-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring aria-[current=page]:font-semibold aria-[current=page]:text-text-primary">
               {name}
@@ -193,7 +191,7 @@ function SwitcherContent({ titleId, contentRef, currentSpaceId, close, goPlatfor
         const menuName = tx(registry.menuById(entry.menuId).label);
         return <li key={space.id}>
           <button type="button" {...(current ? { 'data-switcher-current': true, 'aria-current': 'true' as const } : {})} data-switcher-card
-            onClick={() => close(current ? null : () => switchSpace(space.id))}
+            onClick={() => { if (current) close(null); else go({ menuId: entry.menuId, href: entry.href, recorded: entry.recorded }); }}
             className={cn(CARD, current ? 'border-accent-primary bg-accent-primary-soft' : 'border-border-subtle')}>
             <Icon className="mt-0.5 size-4 shrink-0" aria-hidden />
             <span className="min-w-0 flex-1">

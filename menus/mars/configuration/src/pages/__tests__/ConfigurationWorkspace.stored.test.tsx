@@ -183,7 +183,7 @@ async function addHeldTrend() {
   const add = buttons().find(node => node.textContent === '새 패널');
   expect(add).toBeDefined();
   await act(async () => add!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
-  await act(async () => document.querySelector<HTMLElement>('[role="menuitem"][aria-label="HW Time · 붙잡기"]')!.click());
+  await act(async () => document.querySelector<HTMLElement>('[role="menuitem"][aria-label="HW Time · 선택 유지"]')!.click());
   await vi.waitFor(() => expect(slot(COPY)).not.toBeNull());
 }
 async function openPanelMenu(id: string) {
@@ -316,7 +316,7 @@ describe('Configuration saved graphs', () => {
   it('an unreadable linked trend shows its reason without an item, saves back unchanged and can be deleted', async () => {
     const panels = graph(MATRIX_TIME, FOLLOWS(LIVE, 'matrix'));
     await openView(panels, []);
-    await vi.waitFor(() => expect(slot(LIVE)?.textContent).toContain('붙잡은 기간을 열 수 없습니다.'));
+    await vi.waitFor(() => expect(slot(LIVE)?.textContent).toContain('유지하던 기간을 열 수 없습니다.'));
     expect(JSON.stringify(await saveAgain())).toBe(panels);
     await openPanelMenu(LIVE);
     await pickMenuItem('삭제');
@@ -329,11 +329,11 @@ describe('Configuration saved graphs', () => {
     const panels = graph(MATRIX_BARE, original, FOLLOWS(COPY, LIVE));
     await openView(panels);
     await vi.waitFor(() => expect(slot(LIVE)?.textContent).toContain('LK1 motion'));
-    await vi.waitFor(() => expect(slot(COPY)?.textContent).toContain('붙잡은 기간을 열 수 없습니다.'));
+    await vi.waitFor(() => expect(slot(COPY)?.textContent).toContain('유지하던 기간을 열 수 없습니다.'));
     expect(JSON.stringify(await saveAgain())).toBe(panels);
     await act(async () => workspaceButton('HW Time 추세 닫기')!.click());
     await vi.waitFor(() => expect(slot(LIVE)).toBeNull());
-    await vi.waitFor(() => expect(slot(COPY)?.textContent).toContain('붙잡은 기간을 열 수 없습니다.'));
+    await vi.waitFor(() => expect(slot(COPY)?.textContent).toContain('유지하던 기간을 열 수 없습니다.'));
     expect(slot(COPY)?.textContent).not.toContain('LK1 motion');
     expect(JSON.stringify(await saveAgain())).toBe(graph(MATRIX_TIME, FOLLOWS(COPY, 'matrix')));
     await openPanelMenu(COPY);
@@ -345,7 +345,7 @@ describe('Configuration saved graphs', () => {
   it('an unreadable comparison keeps its reason and its close, and does not offer to follow', async () => {
     const copy = '{"id":"hw-time-trend-comparison","source":{"kind":"declared","panel":"wrong-source"},"inputs":[],"outputs":[]}';
     await openView(graph(MATRIX_BARE, FOLLOWING(LIVE), copy));
-    await vi.waitFor(() => expect(slot(COPY)?.textContent).toContain('붙잡은 기간을 열 수 없습니다.'));
+    await vi.waitFor(() => expect(slot(COPY)?.textContent).toContain('유지하던 기간을 열 수 없습니다.'));
     expect(workspaceButton('따라가기로 바꾸기')).toBeUndefined();
     await act(async () => workspaceButton('HW Time 비교 닫기')!.click());
     await vi.waitFor(() => expect(slot(COPY)).toBeNull());
@@ -364,7 +364,7 @@ async function offered() {
 }
 
 describe('Configuration «새 패널»', () => {
-  const HOLD = ['HW Time · 붙잡기'];
+  const HOLD = ['HW Time · 선택 유지'];
   it.each([
     { state: 'no stored graph', panels: 'null', slots: [LIVE], offers: HOLD },
     { state: 'the linked trend', panels: graph(MATRIX_BARE, FOLLOWING(LIVE)), slots: [LIVE], offers: HOLD },
@@ -383,6 +383,35 @@ describe('Configuration «새 패널»', () => {
     await vi.waitFor(() => expect([LIVE, COPY].filter(id => slot(id) !== null)).toEqual(slots));
     await vi.waitFor(() => expect(slot(slots[0]!)!.textContent).toContain('LK1 motion'));
     expect(await offered()).toEqual(offers);
+  });
+
+  const FOLLOW = 'HW Time';
+  const HELD_TREND = HELD_COPY.replace(COPY, LIVE);
+  it.each([
+    { state: 'the linked trend', panels: graph(MATRIX_BARE, FOLLOWING(LIVE)), slots: [LIVE], offers: [FOLLOW, ...HOLD] },
+    { state: 'the linked trend and a following comparison', panels: graph(MATRIX_BARE, FOLLOWING(LIVE), FOLLOWING(COPY)), slots: [LIVE, COPY], offers: [FOLLOW, ...HOLD] },
+    { state: 'the linked trend and a held comparison', panels: HELD_BESIDE, slots: [LIVE, COPY], offers: [] },
+    { state: 'a held comparison alone', panels: graph(MATRIX_TIME, HELD_COPY), slots: [COPY], offers: [] },
+    { state: 'a held linked trend', panels: graph(MATRIX_TIME, HELD_TREND), slots: [LIVE], offers: [] },
+  ])('offers $offers while $state is hidden, and Follow brings the trend back as it was', async ({ panels, slots, offers }) => {
+    await openView(panels);
+    const drawn = () => [LIVE, COPY].filter(id => slot(id) !== null);
+    await vi.waitFor(() => expect(drawn()).toEqual(slots));
+    for (const id of slots) {
+      await openPanelMenu(id);
+      await pickMenuItem('숨기기');
+      await vi.waitFor(() => expect(slot(id)).toBeNull());
+      await settleQueries();
+    }
+    const before = views.state.modified;
+    expect(await offered()).toEqual(offers);
+    if (!offers.length) return;
+    await pickMenuItem(document.querySelector<HTMLElement>(`[role="menuitem"][aria-label="${FOLLOW}"]`)!.textContent!);
+    await vi.waitFor(() => expect(slot(LIVE)?.textContent).toContain('LK1 motion'));
+    expect(drawn()).toEqual([LIVE]);
+    expect(views.state.modified).toBe(before);
+    const saved = await act(() => views.saveAs({ name: 'after', kind: 'menu-view' }));
+    expect(saved).toMatchObject({ ok: true, value: { view: { panels: JSON.parse(panels) } } });
   });
 });
 
@@ -429,7 +458,7 @@ describe('Configuration selection with no item in the address', () => {
     vi.spyOn(savedViews, 'get').mockResolvedValue({ view, capabilities: testViewCapabilities });
     await mountPage(BASE_URL, { savedViews });
     await act(async () => { expect(await views.select(view.id)).toMatchObject({ ok: true }); });
-    await vi.waitFor(() => expect(slot(COPY)?.textContent).toContain('붙잡은 기간을 열 수 없습니다.'));
+    await vi.waitFor(() => expect(slot(COPY)?.textContent).toContain('유지하던 기간을 열 수 없습니다.'));
     await select(ITEM);
     await settleQueries();
     expect(linkedItem()).toBe(ITEM);

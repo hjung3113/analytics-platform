@@ -4,6 +4,6 @@ export type { AccessRequestSlot, AccessRequestState, AnalysisActionsProps, Analy
 export type { OverlayState } from './contexts';
 export { PlatformProvider } from './PlatformProvider';
 export { PaneQueryDraftProvider, PaneScreenProvider, SideScreenProvider, type PaneScreen } from './PaneProviders';
-export { PlatformLink, useEquipmentAxes, useHostPlatform, useHostPlatformOptional, useOverlayState, usePlatform, usePlatformOptional, useQueryEngine, useScopeValidationId, useUnsavedGuard, useLeaveRequest, useRecentLinks, useRecentVisits, useSelectionPortCache, useToastList } from './hooks';
+export { PlatformLink, useEquipmentAxes, useHostPlatform, useHostPlatformOptional, useOverlayState, usePlatform, usePlatformOptional, useQueryEngine, useScopeValidationId, useUnsavedGuard, useLeaveRequest, useScreenPlace, useRecentLinks, useRecentVisits, useSelectionPortCache, useToastList } from './hooks';
 
 export { useSessionDraft } from './useSessionDraft';

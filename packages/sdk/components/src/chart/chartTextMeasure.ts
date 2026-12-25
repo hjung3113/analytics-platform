@@ -105,8 +105,8 @@ export function setChartTextMeasurer(measurer: TextMeasurer | undefined): void {
 }
 
 /** Width in CSS pixels of the widest line: the renderer draws each line of a text on its own. */
-export function measureChartTextLines(text: string, font: ChartTextFont): number {
-  return Math.max(0, ...text.split('\n').map(line => measureChartText(line, font)));
+export function measureChartTextLines(text: string, font: ChartTextFont, widthOf: TextWidthOf = measureChartText): number {
+  return Math.max(0, ...text.split('\n').map(line => widthOf(line, font)));
 }
 
 /** Height in CSS pixels of one drawn line: zrender uses the wide-character width for its default line height. */

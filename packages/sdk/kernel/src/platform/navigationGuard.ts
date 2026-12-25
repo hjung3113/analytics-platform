@@ -40,9 +40,9 @@ export type GuardedScreen = 'main' | 'side' | 'pane';
 type Entry = { read: () => UnsavedGuardOptions; seq: number; screen: GuardedScreen };
 /** `hiddenKeys`: page keys the destination menu keeps out of its address; a Back/Forward address can still carry one from an older entry, so a `{ pageKeys }` comparison skips them. */
 /** `tabChanged`: the move shows another live tab, whose screen is another instance even at an equal address, so every registrant is left. */
-/** `side`: the screen beside the first one changes too. Without it that screen stays, whatever the first one does. */
+/** `side`: the screen beside the first one changes too. Without it that screen stays, whatever the first one does. `opens`: a screen is opened there, so the one there is left also for the same menu at another address. */
 export type AddressChange = {
-  from: string; to: string; hiddenKeys?: readonly string[]; tabChanged?: boolean; side?: { from: PaneScreen | null; to: PaneScreen | null };
+  from: string; to: string; hiddenKeys?: readonly string[]; tabChanged?: boolean; side?: { from: PaneScreen | null; to: PaneScreen | null; opens?: boolean };
 };
 
 /** A side screen's own address, for comparison only: a stored menu id need not be registered. `/` where there is none. */
@@ -103,7 +103,7 @@ export function createNavigationGuard() {
     // A side screen keeps every page key in its own query, so no key of it is hidden.
     const change: AddressChange = entry.screen === 'side' && move.side ? { from: sideAddress(move.side.from), to: sideAddress(move.side.to) } : move;
     const leaves = entry.read().leaves ?? 'path';
-    if (leaves === 'address') return addressOf(change.from) !== addressOf(change.to);
+    if (leaves === 'address' || (entry.screen === 'side' && move.side?.opens)) return addressOf(change.from) !== addressOf(change.to);
     if (pathOf(change.from) !== pathOf(change.to)) return true;
     return typeof leaves === 'object' && leaves.pageKeys.some(key => !(change.hiddenKeys?.includes(key) ?? false) && !sameValues(valuesOf(change.from, key), valuesOf(change.to, key)));
   };
@@ -130,8 +130,8 @@ export function createNavigationGuard() {
     /** Only input in the side screen is asked about. */
     asksSideOnly: (change: AddressChange): boolean => blockersFor(change).every(({ screen }) => screen === 'side'),
     pending: (): boolean => request !== null,
-    /** Opens (or replaces) the pending request for `change`; `proceed` replays the move after the person confirmed. Returns null when nobody blocks. */
-    request(info: { change: AddressChange; destination: Text | null; via: LeaveRequest['via']; proceed: () => void }): LeaveRequest | null {
+    /** Opens (or replaces) the pending request for `change`; `proceed` replays the move after the person confirmed. Once `isCurrent` says no, an answer discards nothing. Returns null when nobody blocks. */
+    request(info: { change: AddressChange; destination: Text | null; via: LeaveRequest['via']; isCurrent?: () => boolean; proceed: () => void }): LeaveRequest | null {
       const blockers = blockersFor(info.change);
       if (blockers.length === 0) return null;
       const options = blockers.map(blocker => blocker.read()).reverse();
@@ -141,7 +141,7 @@ export function createNavigationGuard() {
         destination: info.destination, message: innermost, via: info.via,
         ...(kind ? { kind } : {}),
         confirm: () => {
-          if (request?.view !== view) return;
+          if (request?.view !== view || info.isCurrent?.() === false) return;
           confirming.add(view);
           request = null;
           try {

@@ -49,7 +49,7 @@
 
 `platform-api`·`feature-shared`·`feature-screens`는 패키지 `lint`(ESLint 전체 소스, #1102 a·b)를 루트 lint가 turbo로 돌린다. 루트 lint의 ops leaf는 경계 검사와 변경 파일 Biome allowlist(docs·ops·`tooling/architecture` 범위만)를 사용한다. `FEATURE_LINT_BASE`(기본 `origin/main`)와 전체 이력이 필요하며 기준 계산 실패는 실패로 끝난다. PR은 base SHA, push는 before SHA, 수동 실행은 `HEAD^`를 기준으로 제공한다. 비교 기준이 turbo 입력 해시에 없으므로 ops lint는 캐시하지 않는다. 전체 Biome `lint:all`·`format`도 같은 잔여 범위(docs·ops·`tooling/architecture`)만 본다. Oxlint 디자인 패스는 없다. 대응 규칙표: [platform-packages §6](platform-packages.md#6-경계-강제와-도구). `gate.sh static --base <ref>`, `unit`, `integration`은 명시적 운영 진입점이며 CI는 루트가 이미 증명하는 suite를 중복 실행하지 않고 경계 fixture(`tooling/architecture/check-boundaries.test.mjs`) 단계(PR은 구조 검사에 영향 있는 변경만)와 `static-extra`만 추가한다.
 
-mock build의 lazy 검사와 SDK 산출물 검사를 먼저 끝낸 뒤 DB-free `build:real-prod` 성공 경로를 실행한다. 강제 mock graph/build 실패 guard도 유지한다. 같은 dist를 쓰므로 이 순서를 바꾸지 않는다.
+mock build의 lazy 검사와 SDK 산출물 검사를 먼저 끝낸 뒤 DB-free `build:real-prod` 성공 경로를 실행한다. 강제 mock graph/build 실패 guard도 유지한다. 같은 dist를 쓰므로 이 순서를 바꾸지 않는다. 앱 번들에 들어가는 파일을 바꾼 PR에서는 `build:real-prod` 대신 `check:start-size`가 같은 자리에서 번들만 만든다.
 
 ## 개발 및 에이전트 진입점
 

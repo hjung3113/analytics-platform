@@ -3,7 +3,7 @@ export { clearAddressStateCache, retireAddressStateSession } from './context/add
  * Host entry `@ap/kernel/host` (ADR-0076): the full platform value and the shell-only Providers and helpers.
  * Only the shell, the platform components and the app import it (lint gate); menus use `usePlatform()` from `@ap/kernel`; host modules read only their injected `ModuleHost` (ADR-0053).
  */
-export { PaneScreenProvider, PaneQueryDraftProvider, SideScreenProvider, useHostPlatform, useHostPlatformOptional, useOverlayState, useToastList, useLeaveRequest, type HostPlatform, type OverlayState, type PaneScreen } from './platform/platform';
+export { PaneScreenProvider, PaneQueryDraftProvider, SideScreenProvider, useHostPlatform, useHostPlatformOptional, useOverlayState, useToastList, useLeaveRequest, useScreenPlace, type HostPlatform, type OverlayState, type PaneScreen } from './platform/platform';
 export { hierarchyOwner, hierarchyReadOnline, useHierarchyRefreshSubscription } from './platform/hierarchy-refresh';
 export { queryRecoveryEvidence } from './query/recovery-evidence';
 export { hasRequiredContextAlternative, TARGET_CONTEXT_KEYS } from './query/condition-preset';
@@ -15,12 +15,15 @@ export { type PageFocus, type PageNavigation } from './context/pageNavigation';
 export { useArrivalFocus, type ArrivalFocusOptions } from './platform/useArrivalFocus';
 export { useAfterPress } from './platform/useAfterPress';
 export { useScreenIdentity } from './platform/useScreenIdentity';
-export { useMainTab, useTabKey } from './platform/useMainTab';
+export { useMainTab, useMainTabOptional, useTabKey } from './platform/useMainTab';
+export { readPaneScreen } from './platform/tab-stamp';
+export { useCarriedPeriod, useOpenBeside, type OpenBeside } from './platform/useOpenBeside';
 export { registerMainScrollReset } from './platform/main-scroll';
 export { useModuleHost, type ModuleShellPorts } from './registry/module-host';
-export { BOARD_PATH, isImplementedMenu } from './registry/registry';
+export { BOARD_PATH, isImplementedMenu, placeableMenus } from './registry/registry';
 export { hasDotSegment } from './context/location';
 export { drillHistorySummary } from './context/drillValueLabel';
+export { useHasRecentScreens, useRecentScreens, type RecentScreenRow, type RecentScreens } from './context/recentScreens';
 export { useShareArrival, type ShareArrivalState } from './platform/useShareArrival';
 export { buildShareLink, NAVIGATION_URL_MAX_LENGTH, SHARE_LINK_MAX_LENGTH, type ShareLinkFailure, type ShareLinkKind, type ShareLinkResult } from './context/shareLink';
 export { paneHref, withPaneContext } from './context/paneContext';
@@ -38,8 +41,8 @@ export { registerLentPanel } from './registry/LentPanel';
 export { useOptionalAnalysisSelectionOutput, useAnalysisSelectionChannelName, useAnalysisSelectionLabels, useAnalysisSelectionHoverTarget, useAnalysisSelectionSourceHighlighted, useChartInstanceSelectionOutput } from './context/analysisSelection';
 export { prepareSavedViewPreview, SavedViewPreview, useReadOnlyPreviewDisclosureDismissal, useReadOnlyPreviewGestures, useReadOnlyPreviewTabs } from './saved-view/SavedViewPreview';
 
-export { useScreenSessionGeneration, useWriteAttemptContext } from './platform/hooks';
-export { useLinkEquipmentSelectionNotice } from './platform/hooks';
+export { useDownloadAhead, useScreenSessionGeneration, useWriteAttemptContext } from './platform/hooks';
+export { BoardFailureScope, useFailurePlace, useLinkEquipmentSelectionNotice } from './platform/hooks';
 export { RowActionLinkNoticeLayout } from './platform/equipment-selection-notice';
 export type { WriteAttemptStore } from './platform/write-attempts';
 export { createScreenModule, preloadScreenFile, screenModuleFor, useScreenModule } from './platform/screen-module';

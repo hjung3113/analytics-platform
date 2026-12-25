@@ -134,7 +134,7 @@ it('paints zoom once while the range loader is pending', async () => {
   expect(plot.closest('.opacity-50')).toHaveClass('opacity-50');
   expect(context.fillRect).toHaveBeenCalledWith(112, expect.closeTo(1.2), expect.closeTo(6.1), expect.closeTo(21.6));
   expect(context.fillText).toHaveBeenCalledWith('20', expect.closeTo(158), 13, 488);
-  expect(context.clearRect.mock.calls).toEqual([[0, 0, 600, 288], [0, 0, 600, 48]]);
+  expect(context.clearRect.mock.calls).toEqual([[0, 0, 600, 288], [0, 0, 600, 56]]);
 });
 
 it.each(['same rows', 'new row metadata'] as const)(
@@ -179,7 +179,7 @@ it('repaints when the range response changes visible marks', async () => {
     item.id === '4' && item.kind !== 'point' ? { ...item, orderEnd: 17 } : item
   )));
   expect(context.fillRect).toHaveBeenCalledWith(expect.closeTo(124.2), expect.closeTo(1.2), expect.closeTo(30.5), expect.closeTo(21.6));
-  expect(context.clearRect.mock.calls).toEqual([[0, 0, 600, 288], [0, 0, 600, 48]]);
+  expect(context.clearRect.mock.calls).toEqual([[0, 0, 600, 288], [0, 0, 600, 56]]);
 });
 
 it('repaints when scoped chart theme tokens change', async () => {
@@ -253,7 +253,7 @@ it('paints and clears the brush band without changing the range', () => {
   context.clearRect.mockClear();
   context.fillRect.mockClear();
   fireEvent.keyDown(track, { key: 'Escape' });
-  expect(context.clearRect.mock.calls).toEqual([[0, 0, 600, 288], [0, 0, 600, 48]]);
+  expect(context.clearRect.mock.calls).toEqual([[0, 0, 600, 288], [0, 0, 600, 56]]);
   expect(context.fillRect).not.toHaveBeenCalledWith(112, 0, expect.closeTo(24.4), 288);
   expect(screen.queryByRole('button', { name: '선택 구간 확대' })).toBeNull();
 });
@@ -801,6 +801,109 @@ it.each([false, true])(
         expect(baseline(caption) - baseline('12:00')).toBeGreaterThanOrEqual(16);
   },
 );
+it.each([false, true])('keeps marker captions clear of the ticks and the density strip with time labels %s (#4656)', (timeLabels) => {
+  const { container } = mount({
+    items: [...items, { id: 'point', kind: 'point', laneKey: 'a', orderStart: 41, state: 'ok', label: 'Point' }],
+    markers: [
+      { kind: 'boundary', label: 'File B', order: 40 },
+      { kind: 'inversion', label: 'Clock reversal', order: 42 },
+    ],
+    formatTime: () => '12:00',
+  });
+  context.fillRect.mockClear();
+  context.fillText.mockClear();
+  if (timeLabels) fireEvent.click(screen.getByRole('button', { name: '시간 라벨' }));
+  else fireEvent.click(screen.getByRole('button', { name: '확대' }));
+  const strip = parseFloat(container.querySelector('canvas')!.style.height) - 8;
+  expect(context.fillRect.mock.calls.some(([, y, , h]) => y === strip && h === 8)).toBe(true);
+  const baselines = (test: (text: string) => boolean) => context.fillText.mock.calls.filter(([text]) => test(String(text))).map(call => Number(call[2]));
+  const captions = baselines(text => text === 'File B' || text === '↶ Clock reversal');
+  const ticks = baselines(text => timeLabels ? text === '12:00' : /^\d+$/.test(text));
+  expect(captions).toHaveLength(2);
+  expect(ticks.length).toBeGreaterThan(0);
+  // Caption glyphs are 12px: at most 10px above the baseline and 3px below it.
+  expect(Math.max(...captions) + 3).toBeLessThan(strip);
+  expect(Math.min(...captions) - 10).toBeGreaterThan(Math.max(...ticks) + 3);
+});
+it.each([
+  { timeLabels: false, time: [], inversion: 28, boundary: 44, strip: 48, gapCaption: 72, height: 76 },
+  { timeLabels: true, time: [28], inversion: 44, boundary: 60, strip: 64, gapCaption: 88, height: 92 },
+])('sets every row of the axis with a gap caption, time labels $timeLabels (#4656)', ({ timeLabels, time, inversion, boundary, strip, gapCaption, height }) => {
+  const { container } = mount({
+    items: [...items, { id: 'point', kind: 'point', laneKey: 'a', orderStart: 41, state: 'ok', label: 'Point' }],
+    markers: [
+      { kind: 'boundary', label: 'File B', order: 40 },
+      { kind: 'inversion', label: 'Clock reversal', order: 42 },
+    ],
+    partialGaps: [{ orderStart: 60, orderEnd: 80 }],
+    formatTime: () => '12:00',
+  });
+  if (timeLabels) {
+    context.fillRect.mockClear();
+    context.fillText.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: '시간 라벨' }));
+  }
+  const baselines = (wanted: string) => [...new Set(context.fillText.mock.calls.filter(([text]) => text === wanted).map(call => Number(call[2])))];
+  expect(container.querySelector('canvas')!.style.height).toBe(`${height}px`);
+  expect(baselines('50')).toEqual([13]);
+  expect(baselines('12:00')).toEqual(time);
+  expect(baselines('↶ Clock reversal')).toEqual([inversion]);
+  expect(baselines('File B')).toEqual([boundary]);
+  expect(baselines('미수신')).toEqual([gapCaption]);
+  expect(context.fillRect.mock.calls.some(([, y, , h]) => y === strip && h === 8)).toBe(true);
+});
+it('thins ticks of different widths in the order of the axis (#4658)', () => {
+  const widths: Record<string, number> = { '': 0, zero: 20, ten: 300, twenty: 20 };
+  const measure = context.measureText;
+  context.measureText = ((text: string) => ({ width: widths[text] ?? 30 })) as typeof measure;
+  try {
+    mount({ domain: [0, 40], items: [], formatTick: (order: number) => ({ 0: 'zero', 10: 'ten', 20: 'twenty' })[order] ?? String(order) });
+    const ticks = context.fillText.mock.calls.filter(call => call[2] === 13).map(call => [call[0], call[1]]);
+    expect(ticks).toEqual([['zero', 112], ['twenty', 346], ['30', 463], ['40', 570]]);
+  } finally { context.measureText = measure; }
+});
+it.each(['', '   '])('gives a marker without a name (%j) no room, so the name beside it stays (#4658)', (label) => {
+  mount({ markers: [{ kind: 'boundary', label, order: 40 }, { kind: 'boundary', label: 'File B', order: 41 }, { kind: 'inversion', label, order: 80 }] });
+  expect(context.fillText).toHaveBeenCalledWith('File B', expect.closeTo(112 + 0.41 * 488 + 3), 44, 488);
+  expect(context.fillText.mock.calls.some(([text]) => String(text).startsWith('↶'))).toBe(true);
+  expect(context.moveTo).toHaveBeenCalledWith(expect.closeTo(112 + 0.4 * 488), 0);
+  fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+  expect(within(screen.getByRole('table')).getByText('파일 경계 · 40').closest('caption')).toBeVisible();
+});
+it.each([false, true])('leaves out a marker caption that would touch its neighbour and keeps it in the table, time labels %s (#4658)', (timeLabels) => {
+  mount({
+    markers: [
+      { kind: 'boundary', label: 'File C', order: 44 },
+      { kind: 'boundary', label: 'File B', order: 40 },
+      { kind: 'inversion', label: 'Clock reversal', order: 42 },
+      { kind: 'boundary', label: 'File D', order: 60 },
+    ],
+    formatTime: () => '12:00',
+  });
+  // The marker lines are painted one after another, each as one whole path: its top, its bottom, then its stroke.
+  const path: string[] = [];
+  context.beginPath.mockImplementation(() => { path.length = 0; });
+  context.moveTo.mockImplementation((x: number, y: number) => { path.push(`${Math.round(x)},${y}`); });
+  context.lineTo.mockImplementation((x: number, y: number) => { path.push(`${Math.round(x)},${y}`); });
+  const lines: string[] = [];
+  context.stroke.mockImplementation(() => { lines.push(path.join(' ')); });
+  context.fillText.mockClear();
+  fireEvent.click(screen.getByRole('button', { name: '시간 라벨' }));
+  if (!timeLabels) {
+    context.fillText.mockClear();
+    lines.length = 0;
+    fireEvent.click(screen.getByRole('button', { name: '시간 라벨' }));
+  }
+  for (const call of [context.beginPath, context.moveTo, context.lineTo, context.stroke]) call.mockReset();
+  const drawn = context.fillText.mock.calls.map(call => String(call[0]));
+  expect(drawn).toEqual(expect.arrayContaining(['File B', '↶ Clock reversal', 'File D']));
+  expect(drawn).not.toContain('File C');
+  // Its line stays from the top to the bottom, and its name is read in the table.
+  const at = Math.round(112 + 0.44 * 488);
+  expect(lines).toContain(`${at},0 ${at},288`);
+  fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+  expect(within(screen.getByRole('table')).getByText('파일 경계 · File C · 44').closest('caption')).toBeVisible();
+});
 it('shows a neutral diamond with a one-pixel outline in the point legend', () => {
   mount();
   const legend = screen.getByText('점 이벤트').querySelector('svg');
@@ -1053,7 +1156,7 @@ it('paints a fitting unreceived label inside the shaded plot and leaves narrow r
     markers: [{ order: 60, kind: 'inversion', label: 'Axis annotation' }],
     timeLabels: true,
   });
-  expect(context.fillText.mock.calls.filter(call => call[0] === '미수신')).toEqual([['미수신', 408.8, 64]]);
+  expect(context.fillText.mock.calls.filter(call => call[0] === '미수신')).toEqual([['미수신', 408.8, 72]]);
   expect(document.querySelector('output')).toHaveTextContent('미수신: 95–96');
 });
 
@@ -1183,7 +1286,7 @@ it('remeasures and paints the unreceived caption when a web font loads across th
   try {
     mount({ partialGaps: [{ orderStart: 60, orderEnd: 90 }] });
     const axisCanvas = document.querySelectorAll('canvas')[0] as HTMLCanvasElement;
-    expect(axisCanvas.style.height).toBe('48px');
+    expect(axisCanvas.style.height).toBe('56px');
     expect(context.fillText.mock.calls.some((call) => call[0] === '미수신')).toBe(false);
 
     glyphWidth = 30;
@@ -1193,7 +1296,7 @@ it('remeasures and paints the unreceived caption when a web font loads across th
       fonts.dispatchEvent(new Event('loadingdone'));
     });
 
-    expect(axisCanvas.style.height).toBe('68px');
+    expect(axisCanvas.style.height).toBe('76px');
     expect(context.fillText.mock.calls.some((call) => call[0] === '미수신')).toBe(true);
   } finally {
     if (originalFonts) Object.defineProperty(document, 'fonts', originalFonts);

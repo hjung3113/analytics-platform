@@ -523,6 +523,8 @@ export async function recordAction(site, action, { round, repeat, attemptId, emi
       await steps.waitForHeading(Math.min(30_000, actionTimeoutMs));
       await page.evaluate(() => document.fonts.ready);
       await settle(page, actionTimeoutMs);
+      // The shell downloads the code of its tab list 2 s after it is drawn; an input before that has the download inside its window.
+      await page.waitForTimeout(2_500);
       if (action.setup) {
         reportPhase('action-setup');
         await action.setup(page, action);

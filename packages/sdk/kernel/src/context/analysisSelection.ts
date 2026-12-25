@@ -389,7 +389,7 @@ function readInputs(panelId: string, channels: ReturnType<typeof menuAnalysisSel
       continue;
     }
 
-    if (instanceInput && (!source?.writer
+    if (instanceInput && !source?.page && (!source?.writer
       || channels.get(source.key)?.writers[0]?.panelId !== source.writer.panelId
       || (graph.configured && graph.publisher(source.key) !== source.node))) {
       unavailableSources.push(key);

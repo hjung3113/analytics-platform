@@ -5,7 +5,7 @@ import { useHeaderOverflowDialog, type HeaderOverflowDialogControl } from '@ap/c
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@ap/ui';
 import { ScreenPartBody } from '../frame/screenPart';
 import { ShellBoundary } from '../frame/ShellBoundary';
-import { boardText } from './text';
+import { boardStartText } from './start-text';
 
 const dialogModule = createScreenModule(() => import('./OpenInBoardDialog'));
 
@@ -18,13 +18,13 @@ export function OpenInBoardAction() {
   const show = useHeaderOverflowDialog();
   const open = () => show?.(control => <BoardDestinationDialog control={control} />);
   return <Button type="button" variant="ghost" size="sm" className="w-full justify-start" onClick={open}>
-    {boardText(lang).openInBoard}
+    {boardStartText(lang).openInBoard}
   </Button>;
 }
 
 function BoardDestinationDialog({ control }: { control: HeaderOverflowDialogControl }) {
   const { lang, t } = useI18n();
-  const text = boardText(lang);
+  const text = boardStartText(lang);
   const platform = useHostPlatform();
   // The guarded write still needs the live source after the leave prompt takes over the dialog.
   const latest = useRef<HostPlatform | null>(null);
