@@ -1,10 +1,11 @@
 import type { PaneScreen } from '@ap/kernel/host';
-import type { Sheet } from '../board/boardModel';
-import { closeTab, MAX_LIVE_TABS, returnTab, screensOf, showTab, startTabs, type LiveTabs, type ShownTab } from './liveTabs';
+import type { Board, Sheet } from '../board/boardModel';
+import { sheetHref } from '../board/boardPresentation';
+import { closeTab, MAX_LIVE_TABS, MAX_SCREENS, openLinkTo, projectionOf, returnTab, screensOf, sheetOf, showTab, startTabs, withLink, type LiveTabs, type ShownTab } from './liveTabs';
 
 /**
  * Where each action on the live tabs leads and where focus is then (#4523). `planMove` is the only place that decides it; `WindowTabs` carries the
- * answer out. The table of its answers is `__tests__/tabTable.ts`.
+ * answer out. The tables of its answers are `__tests__/tabTable.ts` and, for saved layouts, `__tests__/layoutTable.ts`.
  */
 /** `last`: the menu screens shown last, for the person who has no list yet and asks for a second tab from the board. */
 export type TabsState = { tabs: LiveTabs | null; shown: ShownTab; last: ShownTab | null };
@@ -18,7 +19,9 @@ export type TabAction =
   | { do: 'show' | 'close'; id: string }
   | { do: 'duplicate'; id: string; newId: string }
   /** `show` false puts the tab back in its place only. */
-  | { do: 'reopen'; id: string; show: boolean };
+  | { do: 'reopen'; id: string; show: boolean }
+  /** The saved layout `id` of the person's `board`, in the tab `newId` when no open one is linked to it. */
+  | { do: 'layout'; board: Board; id: string; newId: string };
 /** What the plan asks about menus: the one a window starts on, the one whose row stands for a detail screen, and the address of a screen without the state that nobody sees. */
 export type MenuFacts = { startMenuId: string | undefined; rowOf: (menuId: string) => string | undefined; addressOf: (screen: PaneScreen) => string | null };
 
@@ -38,6 +41,8 @@ export type TabMove = {
   flash?: boolean;
   /** No more tabs may be opened. Nothing else happens. */
   full?: boolean;
+  /** A layout of more screens than a tab has opens at this address of the board. Nothing else happens. */
+  boardHref?: string;
 };
 
 const same = (held: LiveTabs | null) => held;
@@ -45,7 +50,7 @@ const stay = (focus: FocusAim): TabMove => ({ write: { do: 'none' }, list: same,
 const tabOf = (tabs: LiveTabs, id: string) => tabs.board.sheets.find(sheet => sheet.id === id);
 
 /** The list as the entry shows it: a person with one tab has none yet. */
-const listNow = ({ tabs, shown, last }: TabsState): LiveTabs => (tabs ? showTab(tabs, shown) : startTabs(null, shown.screens.length === 0 && last?.tab === shown.tab ? last : shown));
+export const listNow = ({ tabs, shown, last }: TabsState): LiveTabs => (tabs ? showTab(tabs, shown) : startTabs(null, shown.screens.length === 0 && last?.tab === shown.tab ? last : shown));
 
 /**
  * The open tab that shows what was picked. The best match comes first; for one match the shown tab with both its screens comes before the others, and
@@ -121,6 +126,20 @@ export function planMove(state: TabsState, action: TabAction, facts: MenuFacts):
       if (!closed) return action.show ? planMove(state, { do: 'show', id: action.id }, facts) : stay('tab');
       if (full) return { ...stay('caller'), full: true };
       return action.show ? showing(closed.sheet) : { ...stay('tab'), list: held => held && returnTab(held, action.id) };
+    }
+    case 'layout': {
+      const saved = action.board.sheets.find(({ id }) => id === action.id);
+      const seen = saved && projectionOf(saved);
+      if (!seen || seen.screens.length === 0) return stay('caller');
+      if (seen.screens.length > MAX_SCREENS) return { ...stay('caller'), boardHref: sheetHref(action.id) };
+      const linked = openLinkTo(now, action.id);
+      if (linked) return planMove(state, { do: 'show', id: linked.tab }, facts);
+      if (full) return { ...stay('caller'), full: true };
+      const sheet = sheetOf(seen, action.newId);
+      return showing(sheet, { list: held => {
+        const { board, ...rest } = held ?? now;
+        return withLink({ ...rest, board: { ...board, sheets: [...board.sheets, sheet] } }, sheet.id, { sheet: action.id, seen });
+      } });
     }
     case 'close': {
       const closed = closeTab(now, action.id);
