@@ -37,14 +37,17 @@ export interface PublicVocListScreenProps {
   onSelect: (id: string) => void;
 }
 
-/** One quiet item of a row: it wraps as a whole, never breaks inside, and is cut only when it alone is wider than the line. */
-function RowMeta({ title, last = false, className, children }: {
-  title?: string; last?: boolean; className?: string; children: React.ReactNode;
+/**
+ * One quiet item of a row: it wraps as a whole, never breaks inside, and is cut only when it alone is wider than the line.
+ * Its separator stands in the gap before it (same 15 px), so the line's `overflow-x-clip` hides the one that starts a line.
+ */
+function RowMeta({ title, className, children }: {
+  title?: string; className?: string; children: React.ReactNode;
 }): React.ReactElement {
   return (
-    <span className="flex min-w-0 max-w-full gap-1.5">
+    <span className="relative flex min-w-0 max-w-full">
+      <span aria-hidden="true" className="row-meta absolute right-full w-3.75 text-center">·</span>
       <span title={title} className={cn('row-meta truncate', className)}>{children}</span>
-      {!last && <span aria-hidden="true" className="row-meta">·</span>}
     </span>
   );
 }
@@ -124,11 +127,11 @@ export function PublicVocListScreen({
                 {/* The widest badge, «담당자 배정됨», measures 95 px in this 96 px place, so the text beside it starts at one x in every row. */}
                 <span className="flex w-24 shrink-0"><ReporterStatusBadge status={voc.reporter_facing_status} className="whitespace-nowrap" /></span>
                 {/* pt-1 is the badge's own top padding: the first line sits level with the status label. */}
-                <span className="flex min-w-0 flex-1 flex-wrap gap-x-1.5 gap-y-0.5 pt-1 text-xs">
+                <span className="flex min-w-0 flex-1 flex-wrap gap-x-3.75 gap-y-0.5 overflow-x-clip pt-1 text-xs">
                   <RowMeta title={voc.display_id} className="font-mono">{voc.display_id}</RowMeta>
                   <RowMeta title={voc.managed_system.name}>{voc.managed_system.name}</RowMeta>
                   {voc.mine && <RowMeta>내가 등록</RowMeta>}
-                  <RowMeta last><FeatureTimestamp at={voc.updated_at} notation="list" /></RowMeta>
+                  <RowMeta><FeatureTimestamp at={voc.updated_at} notation="list" /></RowMeta>
                 </span>
               </span>
             </button>
