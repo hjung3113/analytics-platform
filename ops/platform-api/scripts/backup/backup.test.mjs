@@ -449,6 +449,17 @@ const MISSING_FILE_STUB = `if [ "$1" = compose ]; then
   done
   [ -z "\$gone" ] || { echo "open \$gone: no such file or directory" >&2; exit 14; }
 fi`;
+// A string value as `docker compose config` writes it: `$` doubled, then plain, in single quotes (`'` doubled) or, for a tab, in
+// double quotes with escapes.
+const YAML_STUB = String.raw`yaml() {
+  local s
+  s="$(printf %s "$1" | sed 's/\$/$$/g')"
+  case "$s" in
+    *"$(printf '\t')"*) printf '"%s"' "$(printf %s "$s" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e "s/$(printf '\t')/\\\\t/g")" ;;
+    [!A-Za-z0-9/_.]* | *': '* | *: | *' #'* | *' ') printf "'%s'" "$(printf %s "$s" | sed "s/'/''/g")" ;;
+    *) printf %s "$s" ;;
+  esac
+}`;
 // Stub `docker` for the backup/upgrade flows: records every call and answers the queries the scripts make.
 function writeStub(bin, logFile) {
   writeFileSync(
@@ -469,9 +480,15 @@ config_volume() {
 }
 data_runs() { case " \${STUB_NEVER_HEALTHY:-} " in *" \$1 "*) echo unhealthy ;; *) echo running ;; esac >"${logFile}.\$1"; }
 ARGS=("$@")
+${YAML_STUB}
+# The operator changes the env file while the upgrade runs: STUB_EDIT_LINE is added once, just before the first call that ends in STUB_EDIT_AT.
+if [ -n "\${STUB_EDIT_AT:-}" ] && [ ! -e "${logFile}.edited" ]; then case "$*" in *"\$STUB_EDIT_AT")
+  : >"${logFile}.edited"; prev=''; for arg in "$@"; do [ "\$prev" != --env-file ] || echo "\$STUB_EDIT_LINE" >>"\$arg"; prev="\$arg"; done ;;
+esac; fi
+# STUB_UP_KEEPS: compose ends before it touches a container.
 # Like Compose: \`up\` creates a missing container, starts a stopped one, recreates one whose settings (STUB_DATA_CHANGED) or volume
 # changed unless --no-recreate, and restarts both for a changed network (STUB_NETWORK_CHANGED) also with --no-recreate.
-case "$*" in "compose "*" up -d"*)
+[ -n "\${STUB_UP_KEEPS:-}" ] || case "$*" in "compose "*" up -d"*)
   wanted=''; for svc in postgres minio; do case " $* " in *" \$svc "*) wanted="\$wanted \$svc" ;; esac; done
   case "$*" in *" -d --no-build") wanted=' postgres minio' ;; esac
   recreated=''; restarted=''; failed=''
@@ -547,6 +564,8 @@ case "$*" in
 # The MinIO image declares two more volumes: its container has them as anonymous ones that the configuration does not name. As in
 # docker, only the \`eq .Destination\` of the call leaves mounts out.
 "inspect --format {{range .Mounts}}"*" cid-postgres" | "inspect --format {{range .Mounts}}"*" cid-minio")
+  # STUB_NO_MOUNTS_AFTER: docker cannot answer any more once a call ended in this.
+  [ -z "\${STUB_NO_MOUNTS_AFTER:-}" ] || ! grep -q -- "\$STUB_NO_MOUNTS_AFTER\$" "${logFile}" || exit 1
   want=''; case "$3" in *'{{if eq .Destination "'*) want="\${3#*eq .Destination \\"}"; want="\${want%%\\"*}" ;; esac
   if [ "$4" = cid-postgres ]; then mounts="/var/lib/postgresql/data \${STUB_POSTGRES_MOUNT-volume \$(data_volume postgres)}"
   else mounts="/sample-certs volume 0f0f0f
@@ -586,10 +605,14 @@ case "$*" in
   done
   printf '%s\\n' "\$img" pgvector/pgvector:pg16 \${STUB_DEPENDENCY_IMAGE:-}; exit "\${STUB_IMAGES_RC:-0}" ;;
 *" config")
-  # STUB_POSTGRES_BIND: a directory of the host in place of the volume. STUB_CONFIG_NO_DATA: nothing is mounted where the data is.
+  # STUB_POSTGRES_BIND, STUB_MINIO_BIND: a directory of the host in place of the volume (STUB_MINIO_YAML: its YAML as given).
+  # STUB_CONFIG_NO_DATA: nothing is mounted where the data is.
   if [ -n "\${STUB_POSTGRES_BIND:-}" ]; then pg="      - type: bind
-        source: \$STUB_POSTGRES_BIND"; else pg="      - type: volume
+        source: \$(yaml "\$STUB_POSTGRES_BIND")"; else pg="      - type: volume
         source: release-postgres-data"; fi
+  if [ -n "\${STUB_MINIO_BIND:-}\${STUB_MINIO_YAML:-}" ]; then s3="      - type: bind
+        source: \${STUB_MINIO_YAML:-\$(yaml "\$STUB_MINIO_BIND")}"; else s3="      - type: volume
+        source: release-minio-data"; fi
   cat <<YAML
 name: any
 services:
@@ -604,8 +627,7 @@ services:
     environment:
       MINIO_ROOT_PASSWORD: ${SECRET}
     volumes:
-      - type: volume
-        source: release-minio-data
+\$s3
         target: \${STUB_CONFIG_NO_DATA:-/data}
         volume: {}
   postgres:
@@ -628,17 +650,17 @@ networks:
     name: any_default
 volumes:
   release-minio-data:
-    name: \$(config_volume minio)
+    name: \$(yaml "\$(config_volume minio)")
     labels:
       platform.release.owner: operator
   release-postgres-data:
-    name: "\$(config_volume postgres)"
+    name: \$(yaml "\$(config_volume postgres)")
 YAML
   echo "config problem ${SECRET}" >&2; exit "\${STUB_FULL_CONFIG_RC:-0}" ;;
 *"--entrypoint node sha256:cbackendrun "*pg-boss*) echo "\${STUB_ONEOFF_QUEUE:-49}"; exit 0 ;;
 *"--entrypoint node sha256:cbackend "*pg-boss*) echo "\${STUB_BACKEND_QUEUE-30}"; exit "\${STUB_BACKEND_QUEUE_RC:-0}" ;;
 "tag "*) exit 0 ;;
-*" up -d --no-build") exit "\${STUB_UP_RC:-0}" ;;
+*" up -d --no-build") [ -z "\${STUB_UP_SIGNAL:-}" ] || kill -s "\$STUB_UP_SIGNAL" "\$PPID"; exit "\${STUB_UP_RC:-0}" ;;
 *"exec -T backend node -e "*"/health/ready"*) exit "\${STUB_READY_RC:-0}" ;;
 # STUB_MIGRATE_STATE: "<state> <exit code>" of the installed migrate container; a one-off exited with 0.
 "inspect --format "*"{{.State.ExitCode}} cid-migrate"*) state='exited 0'; [ "$4" != cid-migrate ] || state="\${STUB_MIGRATE_STATE:-\$state}"
@@ -1254,9 +1276,10 @@ describe('upgrade.sh ordering (stub docker)', () => {
     // The backend and the pin file at the start, with and without an override file: no text may contradict another one.
     const PIN = (backend) =>
       `services:\n  backend:\n    image: ${backend}\n  edge:\n    image: sha256:cedge\n`;
-    const eachInstallation = (start, env, check) => {
+    // `some`: every pin file and both override states once, not every pair of them.
+    const eachInstallation = (start, env, check, some = false) => {
       for (const pins of ['none', 'matching', 'other'])
-        for (const withOverride of [false, true]) {
+        for (const withOverride of some ? [pins === 'matching'] : [false, true]) {
           const dir = tmp();
           const composeFile = join(dir, 'docker-compose.production.yml');
           copyFileSync(COMPOSE, composeFile);
@@ -1269,9 +1292,29 @@ describe('upgrade.sh ordering (stub docker)', () => {
           const r = go({ ...CHANGED, ...env, ...start, ...site }, { composeFile });
           const files = `-f ${composeFile}${withOverride ? ` -f ${override}` : ''}`;
           const dataUp = `docker compose -p platform-api --env-file ${r.envFile} ${files} up -d --no-deps --wait postgres minio`;
-          check(r, { pins, pinFile, dataUp });
+          const pinArg = pins === 'none' ? '' : ` -f ${pinFile}`;
+          const stop = `docker compose -p platform-api --env-file ${r.envFile} ${files}${pinArg} stop backend edge`;
+          check(r, { pins, pinFile, dataUp, stop });
         }
     };
+    const assertOnlyRestore = (r, pins, pinFile) => {
+      assert.deepEqual(printedStarts(r.err), []);
+      assert.doesNotMatch(r.err, /docker start|same arguments|Go on|serve again|mv -f/);
+      assert.match(r.err, /Do NOT start platform-api or run upgrade\.sh on it again/);
+      assert.match(r.err, /scripts\/backup\/restore\.sh \S+ --project <new-project>/);
+      assert.equal(r.err.includes(`${pinFile} is unchanged`), pins !== 'none', r.err);
+    };
+    // The data settings change while the run is on, after they were checked.
+    const DATA_UP = ' up -d --no-deps --wait postgres minio';
+    const LAST_UP = ' up -d --no-build';
+    const editAt = (at, line) => ({ STUB_EDIT_AT: at, STUB_EDIT_LINE: line });
+    const MINIO_LINE = 'RELEASE_MINIO_VOLUME=sample-minio';
+    const PG_LINE = 'RELEASE_POSTGRES_VOLUME=sample-pg';
+    const MINIO_MOVED = /minio \(checked volume \S+, now volume sample-minio\)/;
+    const PG_MOVED = /postgres \(checked volume \S+, now volume sample-pg\)/;
+    const MINIO_CONFIGURED = /minio \(now volume \S+, configured volume sample-minio\)/;
+    const PG_CONFIGURED = /postgres \(now volume \S+, configured volume sample-pg\)/;
+    const NO_MOUNT = /could not read where postgres keeps its data now/;
     const assertNotMigrated = (r) => {
       assert.equal(idx(r.calls, MIGRATE_RUN), -1, r.log);
       assert.equal(r.calls.findIndex(startsBackend), -1, r.log);
@@ -1302,21 +1345,145 @@ describe('upgrade.sh ordering (stub docker)', () => {
             assert.equal(r.err.includes(pinFile), pins !== 'none', r.err);
           });
         });
-      for (const [name, env, says] of [
+      for (const [name, env, says, code = 1] of [
         ['another database runs', { STUB_OTHER_DATA: '1' }, /another database than the one/],
         ['the database cannot be read', { STUB_ID_AFTER_RC: '1' }, /could not read which database/],
+        ['minio is on another volume', editAt(DATA_UP, MINIO_LINE), MINIO_MOVED],
+        [
+          'postgres is on a physical copy',
+          { ...editAt(DATA_UP, PG_LINE), STUB_VOLUME_COPY: '1' },
+          PG_MOVED,
+        ],
+        ['the mounts cannot be read', { STUB_NO_MOUNTS_AFTER: DATA_UP }, NO_MOUNT],
+        [
+          'failed with minio on another volume',
+          { ...editAt(DATA_UP, MINIO_LINE), STUB_DATA_RC: '1' },
+          MINIO_MOVED,
+        ],
+        [
+          'interrupted with minio on another volume',
+          { ...editAt(DATA_UP, MINIO_LINE), STUB_DATA_SIGNAL: 'TERM' },
+          MINIO_MOVED,
+          143,
+        ],
+        [
+          'failed and the mounts cannot be read',
+          { STUB_NO_MOUNTS_AFTER: DATA_UP, STUB_DATA_RC: '1' },
+          NO_MOUNT,
+        ],
+        [
+          'failed before it changed a container, with a changed configuration',
+          { ...editAt(DATA_UP, MINIO_LINE), STUB_UP_KEEPS: '1', STUB_DATA_RC: '1' },
+          MINIO_CONFIGURED,
+        ],
       ])
         test(`after the start with the changed settings ${name}, backend ${state} at the start: only the restore (#4759)`, () => {
-          eachInstallation(start, env, (r, { pins, pinFile }) => {
+          eachInstallation(
+            start,
+            env,
+            (r, { pins, pinFile }) => {
+              assert.equal(r.code, code, r.err);
+              assert.match(r.err, says);
+              assertNotMigrated(r);
+              assertOnlyRestore(r, pins, pinFile);
+            },
+            !('STUB_OTHER_DATA' in env || 'STUB_ID_AFTER_RC' in env),
+          );
+        });
+
+      // The configuration is read again by both `up` calls: it is compared again right before each of them.
+      for (const [name, edit, says] of [
+        ['minio', editAt('data=core.sessions', MINIO_LINE), MINIO_CONFIGURED],
+        ['postgres', editAt('data=core.sessions', PG_LINE), PG_CONFIGURED],
+      ])
+        test(`the configured data of ${name} changes during the backup, backend ${state} at the start: no data service is started again (#4759)`, () => {
+          eachInstallation(
+            start,
+            edit,
+            (r) => {
+              assert.equal(r.code, 1, r.err);
+              assert.match(r.err, says);
+              assertNotMigrated(r);
+              assert.equal(idx(r.calls, / up -d/), -1, r.log);
+              assert.equal(recreated(r), 0, r.log);
+              assert.match(
+                r.err,
+                /The backend is stopped and the backup is done.*nothing was migrated/,
+              );
+              assert.deepEqual(printedStarts(r.err), []);
+              assert.match(r.err, /No `up` for platform-api before/);
+              // Nothing of this installation changed: its stopped container can serve again, if it did before.
+              assert.equal(
+                /docker start platform-api-backend-1/.test(r.err),
+                state === 'running',
+                r.err,
+              );
+            },
+            true,
+          );
+        });
+      test(`the configured data changes during the migrate job, backend ${state} at the start: the stack is not started (#4759)`, () => {
+        eachInstallation(
+          start,
+          editAt(' migrate', MINIO_LINE),
+          (r) => {
             assert.equal(r.code, 1, r.err);
-            assert.match(r.err, says);
-            assertNotMigrated(r);
+            assert.match(r.err, MINIO_CONFIGURED);
+            assert.ok(idx(r.calls, MIGRATE_RUN) > 0, r.log);
+            assert.equal(idx(r.calls, / up -d --no-build$/), -1, r.log);
+            assert.match(
+              r.err,
+              /the backup is done and the migrate job has finished; the stack was not started/,
+            );
             assert.deepEqual(printedStarts(r.err), []);
-            assert.doesNotMatch(r.err, /docker start|same arguments|Go on|serve again|mv -f/);
-            assert.match(r.err, /Do NOT start platform-api or run upgrade\.sh on it again/);
-            assert.match(r.err, /scripts\/backup\/restore\.sh \S+ --project <new-project>/);
-            assert.equal(r.err.includes(`${pinFile} is unchanged`), pins !== 'none', r.err);
-          });
+            assert.match(r.err, /No `up` for platform-api before/);
+            assert.doesNotMatch(r.err, /docker start|[Nn]othing was migrated|migrated nothing/);
+          },
+          true,
+        );
+      });
+      for (const [name, env, says, code = 1] of [
+        ['minio is on another volume', editAt(LAST_UP, MINIO_LINE), MINIO_MOVED],
+        ['postgres is on another volume', editAt(LAST_UP, PG_LINE), PG_MOVED],
+        ['the mounts cannot be read', { STUB_NO_MOUNTS_AFTER: LAST_UP }, NO_MOUNT],
+        [
+          'failed with minio on another volume',
+          { ...editAt(LAST_UP, MINIO_LINE), STUB_UP_RC: '1' },
+          MINIO_MOVED,
+        ],
+        [
+          'interrupted with minio on another volume',
+          { ...editAt(LAST_UP, MINIO_LINE), STUB_UP_SIGNAL: 'TERM' },
+          MINIO_MOVED,
+          143,
+        ],
+        [
+          'failed and the mounts cannot be read',
+          { STUB_NO_MOUNTS_AFTER: LAST_UP, STUB_UP_RC: '1' },
+          NO_MOUNT,
+        ],
+        [
+          'failed before it changed a container, with a changed configuration',
+          { ...editAt(LAST_UP, MINIO_LINE), STUB_UP_KEEPS: '1', STUB_UP_RC: '1' },
+          MINIO_CONFIGURED,
+        ],
+      ])
+        test(`after the last start ${name}, backend ${state} at the start: stop it, then only the restore (#4759)`, () => {
+          const up = { STUB_UP_RUNNING: 'backend edge' };
+          eachInstallation(
+            start,
+            { ...up, ...env },
+            (r, { pins, pinFile, stop }) => {
+              assert.equal(r.code, code, r.err);
+              assert.match(r.err, says);
+              assertOnlyRestore(r, pins, pinFile);
+              const last = r.err.slice(r.err.indexOf('UPGRADE STOPPED'));
+              assert.ok(last.includes(stop), r.err);
+              assert.match(last, /[Ss]top it/);
+              assert.doesNotMatch(r.err, /To go on|[Nn]othing was migrated|UPGRADE OK/);
+            },
+            true,
+          );
         });
     }
 
@@ -1407,6 +1574,61 @@ describe('upgrade.sh ordering (stub docker)', () => {
         const r = go(env);
         assert.equal(r.code, 0, r.err);
       }
+    });
+
+    // Compared without loss: what compose escapes or quotes is read back exactly, and what only looks like a quote stays.
+    const PATHS = [
+      "/srv/sample-minio'",
+      '/srv/sample-minio"',
+      `/srv/it's "one"`,
+      "/srv/a: b's",
+      '/srv/a #b',
+      '/srv/a:',
+      '/srv/a\\b',
+      '/srv/a\\"\tb\\t',
+      '/srv/a$b$$c',
+    ];
+    const minioBind = (now, next) => ({ STUB_MINIO_MOUNT: `bind ${now}`, STUB_MINIO_BIND: next });
+    for (const path of PATHS)
+      test(`the directory ${JSON.stringify(path)}: unchanged passes, a change to or from it is refused (#4759)`, () => {
+        const same = go(minioBind(path, path));
+        assert.equal(same.code, 0, same.err);
+        const plain = '/srv/sample-minio';
+        for (const [now, next] of [
+          [plain, path],
+          [path, `${path}'`],
+        ]) {
+          const r = go(minioBind(now, next));
+          untouched(r);
+          assert.ok(r.err.includes(`minio (now bind ${now}, configured bind ${next})`), r.err);
+        }
+      });
+    for (const [yaml, looksLike] of [
+      ["'/srv/a", '/srv/a'],
+      ["'/srv/a'b'", "/srv/a'b"],
+      ['"/srv/a', '/srv/a'],
+      ['"/srv/a\\"', '/srv/a'],
+      ['"/srv/\\u0061"', '/srv/a'],
+      ['"/srv/a"b"', '/srv/a"b'],
+      ['|-\n          /srv/a', '/srv/a'],
+      ['&x /srv/a', '/srv/a'],
+      ['/srv/a # b', '/srv/a'],
+      ['/srv/a$b', '/srv/a$b'],
+      ['/srv/a\n\n          b', '/srv/a b'],
+    ])
+      test(`a directory written as ${JSON.stringify(yaml)} is not guessed: refused (#4759)`, () => {
+        const r = go({ STUB_MINIO_MOUNT: `bind ${looksLike}`, STUB_MINIO_YAML: yaml });
+        untouched(r);
+        assert.match(
+          r.err,
+          /could not read where the compose configuration puts the data of minio/,
+        );
+      });
+    test('a directory that compose folds over two lines is read whole (#4759)', () => {
+      const yaml = '/srv/a long\n          name';
+      const same = go({ STUB_MINIO_MOUNT: 'bind /srv/a long name', STUB_MINIO_YAML: yaml });
+      assert.equal(same.code, 0, same.err);
+      untouched(go({ STUB_MINIO_MOUNT: 'bind /srv/a long', STUB_MINIO_YAML: yaml }));
     });
 
     // The first start: a container that exists is started as it is, compose only creates a missing one.

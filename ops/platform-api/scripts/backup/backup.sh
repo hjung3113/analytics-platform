@@ -23,12 +23,14 @@
 # backup/upgrade exits 3 at once, touching nothing. A stale lock is reported with its holder pid, never taken over.
 #
 # Images: the manifest records the image ids of the installed containers (backend, edge, and migrate when it exited 0; never
-# a one-off `run`), not the mutable :local tags. If the image of the backend cannot be identified (no container, several,
-# or not readable), or that of an edge that is there, the backup still runs, that id is empty and images.verified is false
-# (restore then treats it as a mismatch).
+# a one-off `run`), not the mutable :local tags. If the image of the backend cannot be identified (no container, several with
+# at most one running, or an image that is not readable), or that of an edge that is there, the backup still runs, that id is empty
+# and images.verified is false (restore then treats it as a mismatch). Two running backend containers, or a docker that cannot
+# answer which one runs, are refused before anything is stopped.
 #
 # Runs on the docker host against the compose project; psql/pg_dump run inside the postgres container, the bucket is
-# mirrored with mc from the pinned MinIO server image on the project network. No credential is written to a file, log or argument:
+# mirrored on the project network with mc from the image that BACKUP_MC_IMAGE or MINIO_IMAGE (shell, then env file) names now, which can
+# differ from the image of the running server. No credential is written to a file, log or argument:
 # the MinIO key reaches mc through an exported MC_HOST_bk variable that docker passes by name.
 #
 # Supported identity: database `platform` with roles platform_* (v0.24.0 and later). A pre-0076 `feedbackops`/fops_* or
@@ -54,7 +56,7 @@ ENV_FILE="${BACKUP_ENV_FILE:-$OPS_ROOT/.env.production}"
 COMPOSE_FILE="${BACKUP_COMPOSE_FILE:-$OPS_ROOT/docker-compose.production.yml}"
 KEEP_STOPPED=0
 
-usage() { sed -n '3,40p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; }
+usage() { sed -n '3,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; }
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --help|-h) usage; exit 0 ;;
