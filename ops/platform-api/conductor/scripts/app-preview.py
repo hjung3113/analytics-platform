@@ -51,17 +51,6 @@ import shutil
 import urllib.request
 from pathlib import Path
 
-def _node_bin():
-    """The Node bin directory: Homebrew's node@22 on the Mac host, else the directory of the `node` on PATH (the desktop host has no
-    Homebrew path, so the hard-coded one made the fixtures run fail with 'failed to start')."""
-    homebrew = Path('/opt/homebrew/opt/node@22/bin')
-    if (homebrew / 'node').exists():
-        return str(homebrew)
-    found = shutil.which('node')
-    return str(Path(found).parent) if found else str(homebrew)
-
-
-NODE22 = _node_bin()
 USER_BACKEND_PORT = 3011
 DEV_DB_PORT = '5434'
 
@@ -92,6 +81,44 @@ def state_dir():
     path = Path(raw)
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def node_version(bin_dir):
+    """What `<bin_dir>/node --version` prints (`v26.7.0`), or why that node cannot be used."""
+    node = Path(bin_dir) / 'node'
+    if not node.exists():
+        return 'no node'
+    try:
+        proc = subprocess.run([str(node), '--version'], capture_output=True, text=True, errors='replace', timeout=5)
+    except subprocess.TimeoutExpired:
+        return 'a node that does not answer --version'
+    except OSError as exc:
+        return f'a node that does not start ({exc.strerror})'
+    if proc.returncode != 0:
+        return f'a node that fails (exit code {proc.returncode})'
+    return proc.stdout.strip() or 'a node that prints no version'
+
+
+def node_bin_dir(checkout):
+    """The bin directory of the Node major the checkout's .nvmrc names: Homebrew's node@<major>, else the `node` on PATH.
+    Neither runs with it: fail, because a preview on another major is not the checkout under test."""
+    nvmrc = checkout / '.nvmrc'
+    text = nvmrc.read_text().strip() if nvmrc.is_file() else ''
+    wanted = re.fullmatch(r'v?([0-9]+)(\.[0-9]+\.[0-9]+)?', text)
+    if not wanted:
+        fail(f'{nvmrc} must hold a Node version such as 26 or 26.7.0; found {text!r}', 2)
+    major = wanted.group(1)
+    # Absolute: the preview's processes run in other directories than this one.
+    homebrew = Path(os.environ.get('HOMEBREW_PREFIX') or '/opt/homebrew').absolute() / 'opt' / f'node@{major}' / 'bin'
+    in_homebrew = node_version(homebrew)
+    if in_homebrew.startswith(f'v{major}.'):
+        return str(homebrew)
+    node = shutil.which('node')
+    path_bin = Path(node).absolute().parent if node else None
+    on_path = node_version(path_bin) if path_bin else 'no node'
+    if on_path.startswith(f'v{major}.'):
+        return str(path_bin)
+    fail(f'this checkout needs Node {major} (.nvmrc); found {in_homebrew} in {homebrew} and {on_path} on PATH', 2)
 
 
 def free_port():
@@ -230,11 +257,10 @@ def run_preview_fixtures(port, env, log_path):
     log_path and are never returned.
     """
     script = Path(__file__).resolve().parent / 'preview-fixtures.mjs'
-    node = str(Path(NODE22) / 'node')
     log_path = Path(log_path)
     try:
         proc = subprocess.run(
-            [node, str(script), '--api', f'http://127.0.0.1:{port}'],
+            ['node', str(script), '--api', f'http://127.0.0.1:{port}'],
             capture_output=True, text=True, env=env, timeout=120,
         )
     except subprocess.TimeoutExpired as exc:
@@ -291,7 +317,7 @@ def start(args):
     if args.seed and not args.backend:
         fail('--seed needs --backend', 2)
     env = dict(os.environ)
-    env['PATH'] = f'{NODE22}:{env.get("PATH", "")}'
+    env['PATH'] = f'{node_bin_dir(checkout)}:{env.get("PATH", "")}'
 
     state = {'name': label, 'checkout': str(checkout), 'pids': []}
     backend_port = USER_BACKEND_PORT
