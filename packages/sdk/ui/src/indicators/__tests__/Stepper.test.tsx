@@ -57,7 +57,7 @@ it('shows a completed step as a filled soft circle with a check and an accent co
   const [plan] = screen.getAllByRole('listitem');
   if (!plan) throw new Error('Expected the first step');
   const { circle, connector } = parts(plan);
-  expect(circle).toHaveClass('bg-accent-primary-soft', 'text-accent-primary');
+  expect(circle).toHaveClass('bg-accent-primary-soft', 'text-accent-primary-label');
   expect(circle.querySelector('svg')).not.toBeNull();
   expect(connector).toHaveClass('bg-accent-primary');
   expect(connector).not.toHaveClass('bg-border-subtle');

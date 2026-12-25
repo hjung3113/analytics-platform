@@ -66,7 +66,7 @@ export function ActiveFilterBar({ items, onClearAll, className, messages, return
         {items.map(({ key, label, onRemove }, index) => (
           <span
             key={key}
-            className="inline-flex items-center gap-1 rounded-md bg-accent-primary/10 pl-2 text-accent-primary"
+            className="inline-flex items-center gap-1 rounded-md bg-accent-primary/10 pl-2 text-accent-primary-label"
           >
             {label}
             <Tooltip>

@@ -3,10 +3,10 @@ import { isColumn, isStackRowNode, panelOrder, type FreeNode, type Layout, type 
 import { roundDockInput } from '../../dock/schema';
 import type { Ctx, RowHeightOrigin, SharedRow, WorkspaceSpec, WorkspaceState } from './types';
 
+import { DOCK_GAP } from '../../dock/layoutGeometry';
 import { NEW_ROW_HEIGHT, ROW_MIN_HEIGHT, validPreferred } from '../../dock/workspaceGeometry';
 
 export { NEW_ROW_HEIGHT, ROW_MIN_HEIGHT };
-export const STACK_GAP = 6;
 // Well above normal viewport heights and below unusable scroll extents.
 // The stored format must also read heights without the originating menu spec.
 export const MAX_STORED_ROW_PX = 1_000_000;
@@ -80,8 +80,8 @@ export function layoutWithRowPx(state: WorkspaceState, ctx: Ctx): Layout {
   if (!first || !automaticRows(state, spec)) return allocateStackRows(state, ctx).layout;
   const entire = clampRow(viewport.oneRow, first.node, ctx);
   if (!companion) return { mode: 'stack', rows: [{ ...first, px: entire }] };
-  const top = Math.ceil((entire - STACK_GAP) / 2);
-  const bottom = entire - STACK_GAP - top;
+  const top = Math.ceil((entire - DOCK_GAP) / 2);
+  const bottom = entire - DOCK_GAP - top;
   const fits = top >= rowMinimum(first.node, spec) && bottom >= rowMinimum(companion.node, spec);
   return { mode: 'stack', rows: [
     { ...first, px: fits ? top : entire },

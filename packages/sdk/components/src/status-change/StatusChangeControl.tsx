@@ -57,6 +57,12 @@ export interface StatusChangeControlProps {
   /** Opens the panel at mount when the control can change the status. Read at mount only, like an uncontrolled default. */
   defaultOpen?: boolean;
   /**
+   * Starts with this declared target chosen and these values, with the panel open. Read at mount only, like `defaultOpen`, and ignored when
+   * the control cannot change the status then or the target is not declared. It counts as input the person made, so the discard question and
+   * the leave guard apply, and nothing is submitted. It moves no focus; with `defaultOpen` the chosen target takes it.
+   */
+  defaultSelection?: { targetId: string; values?: StatusChangeValues };
+  /**
    * By default, 취소, Escape and the open trigger ask before discarding a chosen target and its values. The platform shell also asks before
    * leaving the address. A reload or closing the tab uses the browser question in either host. A submit in flight asks for none of these.
    * Withdrawing the target or disabling the control still discards at once.
@@ -101,6 +107,8 @@ interface State {
   panel: Panel | null;
   locked: boolean;
   focus: FocusIntent | null;
+  /** The panel was there at mount without `defaultOpen`: its form takes no focus of its own. Fixed until the panel is opened again. */
+  quiet?: boolean;
 }
 
 type Action =
@@ -159,10 +167,10 @@ function reduceStatusChange(state: State, action: Action): State {
         return { panel: null, locked: false, focus: { kind: 'settle', feedback: NO_FEEDBACK } };
       }
       if (!panel || panel.selection !== action.selection) {
-        return { panel, locked: false, focus: { kind: 'settle', feedback: NO_FEEDBACK } };
+        return { ...state, locked: false, focus: { kind: 'settle', feedback: NO_FEEDBACK } };
       }
       const feedback = feedbackFor(action.outcome);
-      return { panel: { ...panel, feedback }, locked: false, focus: { kind: 'settle', feedback } };
+      return { ...state, panel: { ...panel, feedback }, locked: false, focus: { kind: 'settle', feedback } };
     }
     case 'unlinked':
       if (panel?.feedback !== action.feedback) return state;
@@ -207,8 +215,14 @@ function reduceStatusChange(state: State, action: Action): State {
   }
 }
 
-function openAtMount(open: boolean): State {
-  return open ? { panel: CHOOSING, locked: false, focus: { kind: 'enter' } } : CLOSED;
+function stateAtMount({ disabled, targets, defaultOpen, defaultSelection }: StatusChangeSurfaceProps): State {
+  if (disabled || targets.length === 0) return CLOSED;
+  const focus: FocusIntent | null = defaultOpen ? { kind: 'enter' } : null;
+  if (defaultSelection && targets.some((option) => option.id === defaultSelection.targetId)) {
+    const { targetId, values } = defaultSelection;
+    return { panel: { ...CHOOSING, selection: { targetId }, values: { ...values } }, locked: false, focus, quiet: !defaultOpen };
+  }
+  return defaultOpen ? { panel: CHOOSING, locked: false, focus } : CLOSED;
 }
 
 /** An inline status change whose available actions and command come from the consumer. */
@@ -229,7 +243,7 @@ function StatusChangeSurface(props: StatusChangeSurfaceProps) {
 }
 
 function StatusChangeForm(props: StatusChangeSurfaceProps) {
-  const { current, disabled, disabledReason, targets, triggerLabel, onSubmit, messages, defaultOpen = false, confirmDiscard = true, allowDeferred } = props;
+  const { current, disabled, disabledReason, targets, triggerLabel, onSubmit, messages, confirmDiscard = true, allowDeferred } = props;
   const reading = useDetailReading();
   const { t } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
@@ -256,7 +270,7 @@ function StatusChangeForm(props: StatusChangeSurfaceProps) {
     triggerRef.current = node;
   }, []);
   const available = !disabled && targets.length > 0;
-  const [{ panel, locked, focus }, dispatch] = useReducer(reduceStatusChange, available && defaultOpen, openAtMount);
+  const [{ panel, locked, focus, quiet }, dispatch] = useReducer(reduceStatusChange, props, stateAtMount);
   const selection = panel?.selection ?? null;
   const target = selection ? targets.find((option) => option.id === selection.targetId) : undefined;
   // Reconcile declarations in the render that withdraws the selection.
@@ -283,11 +297,12 @@ function StatusChangeForm(props: StatusChangeSurfaceProps) {
   const { ref: attachSurfaceForm } = surface.formProps;
   const attachForm = useCallback((node: HTMLFormElement | null) => {
     formRef.current = node;
-    attachSurfaceForm(node);
-  }, [attachSurfaceForm]);
+    // The surface focuses the first field of a form it is given.
+    if (!quiet) attachSurfaceForm(node);
+  }, [attachSurfaceForm, quiet]);
 
   useLayoutEffect(() => {
-    if (focus?.kind === 'enter') firstTargetRef.current?.focus();
+    if (focus?.kind === 'enter') (selectedTargetRef.current ?? firstTargetRef.current)?.focus();
   }, [focus]);
 
   useLayoutEffect(() => {
