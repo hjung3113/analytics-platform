@@ -262,11 +262,13 @@ describe('HW Time saved view panels', () => {
     flushLayout();
     const state = JSON.parse(savedLayout('A')!) as {
       memory?: { marked?: string[]; receivers?: Record<string, string[]>; departures?: { panelId: string }[] };
+      wholeLayout?: unknown;
     };
     expect(state.memory?.marked ?? []).not.toContain('trend');
     expect(state.memory?.marked ?? []).toContain('default-trend');
     expect((state.memory?.departures ?? []).some(record => record.panelId === 'trend')).toBe(false);
-    expect((state.memory?.departures ?? []).some(record => record.panelId === 'default-trend')).toBe(true);
+    expect(JSON.stringify(state.wholeLayout)).toContain('"default-trend"');
+    expect(JSON.stringify(state.wholeLayout)).not.toContain('"trend"');
   });
 
   // What views C and D save (#3080 C6); the first half checks it and the second half starts from it.
@@ -952,7 +954,8 @@ describe('HW Time approved stepped workspace', () => {
     }
     await drawn(() => screen.getByTestId('hw-overview-trend'));
     expect.soft(trendTab().getAttribute('aria-selected')).toBe('true');
-    expect.soft(currentTab()).toBeTruthy();
+    // The step 4 answers are at their declared places: the breakdown leads the group of the current step.
+    expect.soft(document.querySelector('[data-dock-group-actions][data-dock-active="motion-breakdown"]')).toBeTruthy();
     expect.soft(rowBoundary()?.getAttribute('aria-valuenow')).toBe('60');
 
     if (entry === 'live') {
