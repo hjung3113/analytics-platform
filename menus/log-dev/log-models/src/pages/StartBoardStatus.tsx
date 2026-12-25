@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { OutcomeView, PlatformDataTable, useInPlaceDetail, type InPlaceDetail, type PlatformColumn } from '@ap/components';
 import { formatNumber, isUuid, shortId, type ApiResponse } from '@ap/contracts';
 import { GATE_TEXT, isClosedProjectStage, MODEL_SEARCH_MAX_LENGTH, evaluateSubject, proveRead, sharedText, STAGE_TEXT, STATE_TEXT, useSubject, vfText, type Model, type VfBlock } from '@ap/feature-screens/operator-screens/log-lifecycle';
@@ -276,6 +276,7 @@ function ReviewRead({ source, children }: {
   const { send } = useSubject(evaluateSubject(REVIEW_STACK, ready && shown
     ? { kind: 'held', value: shown, gateClosed: false }
     : { kind: loading ? 'proving' : 'lost', gateClosed: !ready }));
+  const leaveRef: NonNullable<VfItemViewProps['leaveRef']> = useRef(null);
   const guardedControl = useCallback<InPlaceDetail<VfItemSelection>['control']>((stack, id, target) => {
     const control = detailControl(stack, id, target);
     const open = control.onClick;
@@ -284,7 +285,13 @@ function ReviewRead({ source, children }: {
       let authorized = false;
       send(current => {
         authorized = current.some(row => reviewTargetId(row) === reviewTargetId(target));
-        if (authorized) open(event);
+        if (!authorized) return;
+        const leave = leaveRef.current;
+        const plain = event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+        if (!leave || !plain) { open(event); return; }
+        event.preventDefault();
+        const opener = event.currentTarget;
+        leave(target, () => { leaveRef.current = null; opener.click(); });
       });
       if (!authorized) event.preventDefault();
     } };
@@ -304,7 +311,7 @@ function ReviewRead({ source, children }: {
   return <ReviewItemLabelsContext.Provider value={itemLabels}>
     {children(read, columns, detail.activeRowId(REVIEW_STACK))}
     {ItemView && !replaced && <ItemView selection={selected} onClose={close}
-      returnFocusRef={detail.returnFocusRef} onPreviewWithdraw={onPreviewWithdraw} />}
+      returnFocusRef={detail.returnFocusRef} leaveRef={leaveRef} onPreviewWithdraw={onPreviewWithdraw} />}
   </ReviewItemLabelsContext.Provider>;
 }
 

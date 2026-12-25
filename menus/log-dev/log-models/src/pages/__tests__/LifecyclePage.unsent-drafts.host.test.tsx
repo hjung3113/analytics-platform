@@ -754,3 +754,104 @@ describe('an unsent issue comment', () => {
     await expectComment('');
   });
 });
+
+const REASON = '보내지 않은 글';
+const field = (name: RegExp) => screen.findByRole<HTMLInputElement>('textbox', { name }, wait);
+const toProject = (page: Record<string, string>) =>
+  act(() => { platform.navigate(platform.linkTo('log-model-project', { params: { projectId: ID }, page: { round: ID, request: ID, attempt: ID, ...page } })); });
+/** jsdom delivers a traversal in later tasks, and a held Back adds the way forward again. */
+const back = () => act(async () => { window.history.back(); for (let hop = 0; hop < 8; hop += 1) await new Promise(done => { setTimeout(done, 0); }); });
+const openRegister = async () => fireEvent.click(await screen.findByRole('button', { name: '항목 등록' }, wait));
+/** The Round forms whose text lives with the Round (#4801). */
+const roundForms = {
+  comment: {
+    open: async () => toProject({ stage: 'review', view: 'discussion' }),
+    text: () => field(/^차수 전체 댓글/),
+    send: () => press('댓글 남기기'),
+    away: () => toProject({ stage: 'validate', view: 'verify' }),
+  },
+  'item registration': {
+    open: async () => { toProject({ stage: 'validate', view: 'verify' }); await openRegister(); },
+    text: () => field(/^제목/),
+    send: async () => { fireEvent.change(await field(/^설명/), { target: { value: REASON } }); fireEvent.submit((await field(/^제목/)).closest('form')!); },
+    away: closeDrawer,
+  },
+  Gate: {
+    open: async () => toProject({ stage: 'review', view: 'gate' }),
+    text: () => field(/결정 사유/),
+    send: async () => {
+      fireEvent.click(screen.getByRole('radio', { name: '승인' }));
+      press('Gate 결정 기록');
+      fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Gate 결정 기록' }, wait)).getByRole('button', { name: '기록' }));
+    },
+    away: () => toProject({ stage: 'validate', view: 'verify' }),
+  },
+  'VF decision': {
+    open: async () => toProject({ stage: 'review', view: 'vf-review', vfItem: 'VF-001' }),
+    text: () => field(/^사유/),
+    send: async () => { fireEvent.click(screen.getByRole('radio', { name: '확인' })); press('결정 기록'); },
+    away: closeDrawer,
+  },
+};
+
+describe.each(Object.entries(roundForms))('the text of a Round form (%s)', (_name, form) => {
+  async function type() {
+    mount();
+    await form.open();
+    const input = await form.text();
+    await waitFor(() => expect(input).toBeEnabled(), wait);
+    expect(reloadAsks()).toBe(false);
+    fireEvent.change(input, { target: { value: REASON } });
+  }
+
+  it.each([
+    ['another menu', toList],
+    ['Back to another menu', async () => { await back(); if (!question().length) await back(); }],
+    ['another Round', () => act(() => { platform.setPage({ round: OTHER_USER }); })],
+  ] as const)('asks before %s, and staying keeps it', async (_move, move) => {
+    await type();
+    await move();
+    expect(question()).toHaveLength(1);
+    press('머무르기');
+    expect(await form.text()).toHaveValue(REASON);
+    expect(reloadAsks()).toBe(true);
+  });
+
+  it('is kept without a question when its surface closes', async () => {
+    await type();
+    await form.away();
+    expect(question()).toHaveLength(0);
+    // Out of sight, it is still lost with the page.
+    expect(reloadAsks()).toBe(true);
+    await form.open();
+    expect(await form.text()).toHaveValue(REASON);
+  });
+
+  it('asks nothing once it is sent', async () => {
+    await type();
+    await form.send();
+    await waitFor(() => expect(writes).toHaveLength(1), wait);
+    await waitFor(() => expect(reloadAsks()).toBe(false), wait);
+    await expectSilentLeave();
+  });
+
+  it('asks nothing when the Scope changes', async () => {
+    await type();
+    await toScope('S2');
+    expect(question()).toHaveLength(0);
+  });
+});
+
+it('asks nothing about a Gate exception once it is recorded', async () => {
+  mount();
+  await roundForms.Gate.open();
+  await waitFor(async () => expect(await field(/결정 사유/)).toBeEnabled(), wait);
+  fireEvent.click(screen.getByRole('radio', { name: '예외' }));
+  fireEvent.change(await field(/예외 범위/), { target: { value: REASON } });
+  expect(reloadAsks()).toBe(true);
+  fireEvent.change(await field(/결정 사유/), { target: { value: REASON } });
+  press('Gate 결정 기록');
+  fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Gate 결정 기록' }, wait)).getByRole('button', { name: '기록' }));
+  await waitFor(() => expect(writes).toHaveLength(1), wait);
+  await waitFor(() => expect(reloadAsks()).toBe(false), wait);
+});

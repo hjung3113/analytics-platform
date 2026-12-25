@@ -21,6 +21,8 @@ export type DrawerParts = { title: ReactNode; body: ReactNode; footer?: ReactNod
 export type PageParts = { title?: string; crumbs?: { id?: string; label: string; datasetId?: string }[]; primaryAction?: ReactNode; children: ReactNode };
 export type Presentation = { page(parts: PageParts): ReactNode; cellLink(parts: { children: ReactNode; datasetId?: string; onClick?: (event: MouseEvent<HTMLElement>) => void; label?: string }): ReactNode; table<T extends { id: string }>(parts: TableParts<T>): ReactNode; drawer(parts: DrawerParts): ReactNode; timeline(events: BaselineEvent[], baselineId: string): ReactNode; trust(reasons: string[], completedAt?: number | null): ReactNode };
 export type RunNavigation = { suiteId: string; page: number; suitePage: number };
+/** Set while a text form is open: asks before `proceed` drops the text, or proceeds at once when nothing was typed. */
+export type LeaveForm = { current: ((proceed: () => void) => void) | null };
 export type ScreenProps = { api: DatasetApi; ui: Presentation; actorId: string; canManage: boolean; canApprove: boolean; canRun: boolean; navigate(datasetId?: string, suiteRunId?: string): void; runNavigation?: { current: RunNavigation; change(next: RunNavigation): void } };
 export type Stale = { state: 'fresh' | 'stale' | 'unknown'; reasons: string[]; unknown: string[] };
 export type Dataset = { id: string; name: string; purpose: string | null; owner: Person; shareScope: string; modelIds: string[]; scenarioTags: string[]; status: string; synthetic: boolean; revisionCount: number; latestRevisionSeq: number | null; version: string; createdAt: string; updatedAt: string };

@@ -1,5 +1,6 @@
 import { createElement, useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
 import type { Action, LifecycleApi, WriteResult } from './contracts';
+import { useHostUnsavedGuard } from '../../lib/host/host-seam';
 import { RoundWriteHold } from './roundHold';
 import { writeFailure } from './presentation';
 import { vfConflictCode } from './VfReviewConflict';
@@ -138,6 +139,8 @@ export function useVfWriteController({ api, target, sessionGeneration, workspace
   const [stored, setState] = useState<State>(() => fresh(key));
   if (stored.key !== key) setState(fresh(key));
   const state = stored.key === key ? stored : fresh(key);
+  const unsent = [...state.drafts.values()].some(draft => draft.reason.trim() !== '');
+  useHostUnsavedGuard(unsent);
   const live = useRef({ key, onWithdraw, state, pending });
   useLayoutEffect(() => { live.current = { key, onWithdraw, state, pending }; });
   /** Applies a change only while `forKey` is still the live generation. */
@@ -304,6 +307,8 @@ export function useVfWriteController({ api, target, sessionGeneration, workspace
     /** This generation's action slots; the owner's host renders it outside any tab or drawer, so both can close freely. */
     slot: createElement(VfActionSlot, { key, api, onActions: reportActions }),
     pending,
+    /** An item holds a typed reason that no saved decision took. */
+    unsent,
     reads: state.reads,
     postSave: state.postSave,
     followup: state.followup,

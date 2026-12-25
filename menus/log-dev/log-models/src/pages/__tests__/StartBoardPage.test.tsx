@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
 import { groupId, menuPermission, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery } from '@ap/contracts';
-import { createRegistry, I18nProvider, PlatformProvider, useMenuAction } from '@ap/kernel';
-import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
+import { createRegistry, I18nProvider, PlatformProvider, useMenuAction, usePlatform } from '@ap/kernel';
+import { memoryStorage, testAdapter, testSession, useLeaveRequest } from '@ap/kernel/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { actionNamed, endpointNamed, GATE_DECIDE, ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE, type Model, type VfDetail, type VfReview } from '../../endpoints';
 import { manifests } from '../../index';
@@ -652,6 +652,13 @@ async function openItem(id: string) {
   return within(await screen.findByRole('dialog', { name: id }));
 }
 
+/** Another row over a typed or still unanswered reason asks first. */
+async function discardAndOpenItem(id: string) {
+  fireEvent.click(await queueLink(id));
+  fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+  return within(await screen.findByRole('dialog', { name: id }));
+}
+
 function enterReason(dialog: ReturnType<typeof within>) {
   fireEvent.click(dialog.getByRole('radio', { name: 'Confirm' }));
   fireEvent.change(dialog.getByLabelText(reasonLabel), { target: { value: DRAFT_REASON } });
@@ -797,7 +804,7 @@ it.each(['forbidden', 'round_closed', 'binding_stale'] as const)('refreshes the 
   enterReason(first);
   fireEvent.click(first.getByRole('button', { name: 'Record decision' }));
   expect(action).toHaveBeenCalledOnce();
-  await openItem(NEXT.itemId);
+  await discardAndOpenItem(NEXT.itemId);
   const review = listRegion('Review queue');
   expect(review.getByText('Total: 2')).toBeVisible();
   await act(async () => {
@@ -959,7 +966,7 @@ it('drops the draft when the reviewer switches items', async () => {
   const first = await openItem(queueRow.itemId);
   enterReason(first);
   closeItem(first);
-  closeItem(await openItem(NEXT.itemId));
+  closeItem(await discardAndOpenItem(NEXT.itemId));
   const reopened = await openItem(queueRow.itemId);
   expect(reopened.getByLabelText(reasonLabel)).toHaveValue('');
 });
@@ -1550,4 +1557,71 @@ it('withholds previous project rows and marks the table busy while a new project
   expect(await projectRegion.findByRole('link', { name: /합성 모델 B/ })).toBeVisible();
   expect(projectRegion.queryByRole('link', { name: /합성 모델 A/ })).toBeNull();
   expect(projectRegion.getByRole('table')).toHaveAttribute('aria-busy', 'false');
+});
+
+describe('an unsent reason in the review preview (#4801)', () => {
+  const discardQuestion = () => screen.queryByRole('alertdialog', { name: 'Discard what you were writing?' });
+  const answerQuestion = (name: 'Keep editing' | 'Discard') => fireEvent.click(within(discardQuestion()!).getByRole('button', { name }));
+  const reloadAsks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  const openDialog = (id: string) => screen.queryByRole('dialog', { name: id });
+  const clickRow = async (id: string) => fireEvent.click(await queueLink(id));
+  function Leave() {
+    const { navigate, linkTo } = usePlatform();
+    const leave = useLeaveRequest();
+    return <><button type="button" onClick={() => navigate(linkTo('log-models'))}>Leave</button>{leave && <p>Leave question</p>}</>;
+  }
+  async function openWith(text?: string) {
+    const write = vi.fn(async (): Promise<ActionResponse<unknown>> => ({ ...writeEnvelope, outcome: 'ok', version: '1', data: {}, fieldErrors: [] }));
+    mount({ lang: 'en', drawer: write, extra: <Leave />, respond: request => {
+      if (request.endpoint === 'logLifecycle.vfMyQueue') return answer({ rows: [queueRow, NEXT] });
+      if (request.endpoint === 'logLifecycle.vfReviewItems') return answer(boardReview(boardItem({ ...queueRow, itemId: String((request.params as { itemId?: string }).itemId) })));
+      return answer({ rows: [model], total: 1 });
+    } });
+    const dialog = await openItem(queueRow.itemId);
+    if (text) enterReason(dialog);
+    return { dialog, write };
+  }
+
+  it.each(['open', 'closed'])('asks before another row when the preview is %s, and «Keep editing» keeps it', async state => {
+    const { dialog } = await openWith(DRAFT_REASON);
+    if (state === 'closed') closeItem(dialog);
+    expect(discardQuestion()).toBeNull();
+    await clickRow(NEXT.itemId);
+    expect(discardQuestion()).toBeVisible();
+    answerQuestion('Keep editing');
+    await waitFor(() => expect(discardQuestion()).toBeNull());
+    expect(openDialog(NEXT.itemId)).toBeNull();
+    const kept = await openItem(queueRow.itemId);
+    expect(discardQuestion()).toBeNull();
+    expect(kept.getByLabelText(reasonLabel)).toHaveValue(DRAFT_REASON);
+    await clickRow(NEXT.itemId);
+    answerQuestion('Discard');
+    const next = within(await screen.findByRole('dialog', { name: NEXT.itemId }));
+    expect(next.getByLabelText(reasonLabel)).toHaveValue('');
+    expect((await queueLink(NEXT.itemId)).closest('[role="row"]')).toHaveAttribute('aria-current', 'true');
+    expect(reloadAsks()).toBe(false);
+  });
+
+  it('asks before another menu and a reload, also once the preview is closed', async () => {
+    const { dialog } = await openWith(DRAFT_REASON);
+    closeItem(dialog);
+    expect(reloadAsks()).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
+    expect(screen.getByText('Leave question')).toBeVisible();
+  });
+
+  it.each(['nothing was typed', 'the decision was saved'])('asks nothing when %s', async state => {
+    const saved = state === 'the decision was saved';
+    const { dialog, write } = await openWith(saved ? DRAFT_REASON : undefined);
+    if (saved) {
+      fireEvent.click(dialog.getByRole('button', { name: 'Record decision' }));
+      await waitFor(() => expect(write).toHaveBeenCalledOnce());
+    }
+    await waitFor(() => expect(reloadAsks()).toBe(false));
+    await clickRow(NEXT.itemId);
+    expect(discardQuestion()).toBeNull();
+    expect(await screen.findByRole('dialog', { name: NEXT.itemId })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
+    expect(screen.queryByText('Leave question')).toBeNull();
+  });
 });

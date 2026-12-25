@@ -1,4 +1,4 @@
-import { useHostIds } from '../../lib/host/host-seam';
+import { useHostIds, useHostUnsavedGuard } from '../../lib/host/host-seam';
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { FeatureTimestamp, useFeatureTime } from '../../components/FeatureTimestamp';
 import { ChevronDown } from 'lucide-react';
@@ -68,6 +68,8 @@ function useGateController(action: Action | null, actorId: string, generation: n
   const current = stored.generation === generation ? stored : { generation, draft: emptyGateDraft(actorId) };
   if (current !== stored) setStored(current);
   const { draft } = current;
+  // The Round keeps the draft across its views, so only leaving the Round drops it.
+  useHostUnsavedGuard(draft.reason.trim() !== '' || draft.scope.trim() !== '' || draft.until !== '' || draft.riskActor !== actorId);
   const update = (patch: Partial<GateDraft>) => {
     if (owner && !owner.isCurrent() || gate && !gate.isCurrent()) return;
     owner?.acknowledge();
@@ -78,7 +80,7 @@ function useGateController(action: Action | null, actorId: string, generation: n
   const receive = (result: WriteResult) => {
     if (gate && !gate.isCurrent()) return;
     if (owner && result.outcome === 'forbidden') owner.refuse(result);
-    else update({ result, ...(result.outcome === 'ok' ? { reason: '' } : {}) });
+    else update({ result, ...(result.outcome === 'ok' ? { ...emptyGateDraft(actorId), decision: draft.decision, result } : {}) });
   };
   const fail = (cause: unknown) => { const failure = writeFailure(cause); if (failure) update({ result: failure }); };
   const canDispatch = () => (!canInteract || canInteract()) && (!owner || owner.nextStep() === 'send') && (!gate || gate.canSend());
