@@ -443,12 +443,13 @@ create_db() {
   finish true 0
 }
 
-# The databases on stdin that are named like clones of $DB_NAME, or clones of those: the rule of `dropClones` in
-# test-db-clone.ts.
+# The databases on stdin named $DB_NAME plus one clone ending. Among clones that proves the owner: `cloneName` adds one
+# ending to its template. A clone of a clone (the isolation test makes one) is left, because its name could also belong
+# to another database; `down` names it.
 own_clones() {
   local name
   while IFS= read -r name; do
-    [[ "$name" == "$DB_NAME"* && "${name#"$DB_NAME"}" =~ ^($CLONE_SUFFIX)+$ ]] && printf '%s\n' "$name"
+    [[ "$name" == "$DB_NAME"* && "${name#"$DB_NAME"}" =~ ^$CLONE_SUFFIX$ ]] && printf '%s\n' "$name"
   done
   return 0
 }
@@ -458,8 +459,8 @@ drop_db() {
   check_port
   require_state
   database_for "$suffix"
-  # A name alone does not prove a clone. `freshClone` also sets synchronous_commit = off on every clone; a database
-  # `create` made has no such setting, and CREATE DATABASE ... TEMPLATE does not copy it.
+  # A name alone does not prove a clone. `freshClone` (test-db-clone.ts) also sets synchronous_commit = off on every
+  # clone; a database `create` made has no such setting, and CREATE DATABASE ... TEMPLATE does not copy it.
   databases=$(PGPASSWORD=postgres psql -X "$ADMIN_URL" -v ON_ERROR_STOP=1 -tA \
     -c "SELECT datname FROM pg_database d JOIN pg_db_role_setting s ON s.setdatabase = d.oid AND s.setrole = 0 WHERE 'synchronous_commit=off' = ANY (s.setconfig) ORDER BY datname") || fail "could not list the clones of $DB_NAME" 1
   for name in $(own_clones <<<"$databases") "$DB_NAME"; do

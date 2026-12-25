@@ -440,10 +440,12 @@ ${logCall}if (args[0] === 'exec') process.stdout.write(JSON.stringify([process.e
   }
   process.stdout.write('ok - verify-db.sh create refuses names that clones cannot share\n');
   // `drop` takes the target and the clones a killed run of it left, and no other database.
-  const own = ['platform_12', 'platform_12_c0a1b2c3d_1', 'platform_12_c0a1b2c3d_2_cdeadbeef_10'];
+  const own = ['platform_12', 'platform_12_c0a1b2c3d_1', 'platform_12_c0a1b2c3d_10'];
   // An issue database named like a clone, from before `create` refused such names.
   const legacy = 'platform_12_cfeedbeef_9';
   const otherClones = [
+    `${legacy}_c00abcdef_1`,
+    'platform_12_c0a1b2c3d_2_cdeadbeef_1',
     'platform_1_c0a1b2c3d_1',
     'platform_123_c0a1b2c3d_1',
     'platform_12-b_c0a1b2c3d_1',
