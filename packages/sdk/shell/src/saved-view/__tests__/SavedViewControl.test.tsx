@@ -3276,6 +3276,9 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
 
         it('leaves the sharing as it is on Cancel: the picker says it, the list shows it, and closing stays on the screen', async () => {
           const { user, store } = await lost();
+          // The failed read has already refreshed the list with the group. Only the look of «나만» can show this one.
+          change(store, { visibility: { kind: 'people', userIds: ['u7'] } });
+          const fact = `"${NAME}" 뷰는 지금 1명과 공유 중입니다.`;
           const read = gateOf();
           store.getHold.set(made(store)?.id ?? '', read.promise);
           await share(user);
@@ -3284,18 +3287,20 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
           act(() => { pressed.disabled = false; pressed.blur(); pressed.disabled = true; });
           expect(document.body).toHaveFocus();
           read.release();
+          expect((await question()).getByText(fact)).toBeVisible();
           await answer(user, '취소');
-          await waitFor(() => expect(said()).toBe(`아직 바꾸지 않았습니다. ${GROUP_FACT}`));
+          await waitFor(() => expect(said()).toBe(`아직 바꾸지 않았습니다. ${fact}`));
           await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
           expect(screen.getByRole('dialog', { name: '공유 대상' })).toContainElement(document.activeElement as HTMLElement);
           expect(sharePicker().getByRole('radio', { name: '나만' })).toBeChecked();
           await cancel(user);
           await expectStayed(NAME);
           expect(store.calls).toEqual([]);
-          expect(made(store)).toMatchObject({ visibility: SHARED });
+          expect(made(store)).toMatchObject({ visibility: { kind: 'people', userIds: ['u7'] } });
           expect(toasts()).not.toContain(SAVED);
           const shown = await listed(user);
-          expect(shown).toHaveTextContent('야간조');
+          expect(shown).toHaveTextContent('1명');
+          expect(shown).not.toHaveTextContent('야간조');
           expect(shown).not.toHaveTextContent('나만');
         }, 15_000);
 
@@ -3416,7 +3421,9 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
           ])('%s (%o, %s) %s', async (_name, applied, write, fault, calls, open) => {
             const answers: unknown[] = [];
             switchSave.heard = heard => answers.push(heard);
-            const { user, store } = await lost(applied);
+            // The failed read before has already refreshed the list, so it holds two people. Only a later read can show who sees the view from here on.
+            const { user, store } = await lost({ ...applied, visibility: { kind: 'people', userIds: ['u7', 'u8'] } });
+            change(store, { visibility: SHARED, ...applied });
             onNext(store, write, send => faults[fault](store, send));
             await share(user);
             await answer(user, '«나만»으로 바꾸기');

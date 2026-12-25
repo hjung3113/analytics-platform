@@ -44,6 +44,7 @@ const REQUEST_FACT = `"${NAME}" 뷰는 지금 공식 등록 승인을 기다리�
 const REQUEST_TOO = '공식 등록 승인도 기다리고 있습니다.';
 const GONE = `"${NAME}" 뷰가 더 이상 없습니다. 다른 곳에서 삭제했을 수 있습니다.`;
 const UNREAD = `"${NAME}" 뷰를 지금 누가 볼 수 있는지 확인하지 못했습니다.`;
+const REQUEST_REJECTED = `"${NAME}" 뷰의 공식 등록 신청이 반려되었습니다.`;
 const SHARE_DONE = `"${NAME}" 뷰를 저장하고 공유 대상을 정했습니다.`;
 const REQUEST_DONE = `"${NAME}" 뷰를 저장하고 공식 등록을 신청했습니다.`;
 
@@ -339,6 +340,63 @@ it('an official request that was granted meanwhile counts as done', async () => 
   await expectSwitched();
   expect(toasts()).toEqual([REQUEST_DONE]);
 }, 15_000);
+
+describe('an official request that was submitted and then rejected', () => {
+  const rejected = { visibility: { kind: 'private' }, approval: 'rejected' };
+  const reject = async (store: FakeSavedViewStore) => {
+    const [view] = made(store);
+    if (!view) throw new Error('the new view is not stored');
+    expect(await store.decide(view.id, 'reject', '이름을 고치세요', { expectedVersion: view.version })).toMatchObject({ ok: true });
+  };
+  const expectSaid = (text: string) => waitFor(() => expect(sharePicker().getByRole('alert').textContent).toBe(text));
+  /** The request is applied and rejected before its answer is lost, and the picker says so. */
+  async function submittedAndRejected(form: Form) {
+    const { user, store } = await sharing('official');
+    onNext(store, 'requestOfficial', async send => { await send(); await reject(store); return noAnswer(form); });
+    await pressShare(user);
+    await expectSaid(`${REQUEST_REJECTED} ${PRIVATE_FACT}`);
+    return { user, store };
+  }
+
+  it.each(FORMS)('before the store is read (%s): the step stays and says it was rejected, not that it could not be asked', async form => {
+    const { user, store } = await submittedAndRejected(form);
+    expect(sharePicker().getByRole('radio', { name: '공식 신청' })).toBeChecked();
+    await expectStays(user, `${REQUEST_REJECTED} ${PRIVATE_FACT}`);
+    expect(store.calls).toEqual(['save', 'requestOfficial', 'decide']);
+    expect(made(store)).toMatchObject([{ version: 3, ...rejected }]);
+    const rows = await listed(user);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toContain('나만');
+    expect(rows[0]).not.toContain('승인 대기');
+  }, 15_000);
+
+  it('after a read that failed: the next press says it, and the one after that asks again', async () => {
+    const { user, store } = await sharing('official');
+    onNext(store, 'requestOfficial', async send => { await send(); store.failGet = true; return noAnswer('unavailable'); });
+    await pressShare(user);
+    await expectSaid(`${UNREAD} ${AGAIN}`);
+    store.failGet = false;
+    await reject(store);
+    await pressShare(user);
+    await expectSaid(`${REQUEST_REJECTED} ${PRIVATE_FACT}`);
+    expect(toasts()).toEqual([]);
+    expect(made(store)).toMatchObject([{ version: 3, ...rejected }]);
+    await pressShare(user);
+    await expectSwitched();
+    expect(toasts()).toEqual([REQUEST_DONE]);
+    expect(made(store)).toMatchObject([{ version: 4, approval: 'pending' }]);
+    expect((await listed(user))[0]).toContain('승인 대기');
+  }, 15_000);
+
+  it('and the next request that does not reach the store reads as not asked, not as rejected again', async () => {
+    const { user, store } = await submittedAndRejected('unavailable');
+    onNext(store, 'requestOfficial', async () => noAnswer('unavailable'));
+    await pressShare(user);
+    await expectStays(user, `${REQUEST_FAILED} ${AGAIN} ${PRIVATE_FACT}`);
+    expect(made(store)).toMatchObject([{ version: 3, ...rejected }]);
+    expect((await listed(user))[0]).toContain('나만');
+  }, 15_000);
+});
 
 it('names the view as another tab renamed it, once and the same in every sentence', async () => {
   const { user, store } = await sharing('groups');

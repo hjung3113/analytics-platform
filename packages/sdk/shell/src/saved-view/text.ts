@@ -10,6 +10,7 @@ export const SAVED_VIEW_MESSAGES = {
   savedViewSavedAs: { ko: '"{name}" 뷰를 저장했습니다.', en: 'Saved "{name}".' },
   savedViewSavedShareFailed: { ko: '"{name}" 뷰는 저장했지만 공유 대상은 바꾸지 못했습니다. {reason}', en: 'Saved "{name}" but could not share it. {reason}' },
   savedViewSavedRequestFailed: { ko: '"{name}" 뷰는 저장했지만 공식 등록을 신청하지 못했습니다. {reason}', en: 'Saved "{name}" but could not ask for official publishing. {reason}' },
+  savedViewRequestRejected: { ko: '"{name}" 뷰의 공식 등록 신청이 반려되었습니다.', en: 'The request to publish "{name}" as an official view was rejected.' },
   savedViewSaveFailed: { ko: '"{name}" 뷰를 저장하지 못했습니다. {reason}', en: 'Could not save "{name}". {reason}' },
   savedViewSavedOfficialRequested: { ko: '"{name}" 뷰를 저장하고 공식 등록을 신청했습니다.', en: 'Saved "{name}" and asked for official publishing.' },
   savedViewSavedShared: { ko: '"{name}" 뷰를 저장하고 공유 대상을 정했습니다.', en: 'Saved "{name}" and set who can see it.' },
