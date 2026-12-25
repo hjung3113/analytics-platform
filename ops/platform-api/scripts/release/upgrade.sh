@@ -256,6 +256,9 @@ print_previous_start() { # print_previous_start [unsettled]; last, because the j
     bk_log "   The job queue schema version is unknown (it was $QUEUE_BEFORE before this upgrade). Do not start the previous release yet: the maintenance work of this run must have ended first (check below). Then read the version: $read_version, and follow backup-restore-upgrade.md, Job queue schema version."
     return 0
   fi
+  # With a pin file that is no way back, nothing starts the previous images on this database: the restore printed above needs no
+  # change to it, and a rerun of upgrade.sh says itself what to do when the version does not fit (check_installed_backend).
+  [ "$HAS_PINS" -eq 0 ] || [ "$PINS_MATCH" -eq 1 ] || return 0
   # pg-boss 12.18 refuses a job queue schema newer than its own.
   if [ "$MIGRATE_STARTED" -eq 1 ]; then
     # Read here and never remembered: a migrate job that failed or was interrupted may have committed.
@@ -348,7 +351,13 @@ check_installed_backend() { # sets BACKEND_WAS_RUNNING, BACKEND_NAME (only when 
 }
 compare_pins() { # sets EDGE_ID, PINS_MATCH, PINS_OTHER and PINS_NO_ID; never refuses, it only chooses what is printed
   local svc installed named cid
-  EDGE_ID="$(bk_container_image edge)" || { cid="$(bk_dc ps -a -q edge 2>/dev/null)" && [ -z "$cid" ]; } || EDGE_ID=unreadable
+  # By label like bk_read_running_backend, stopped ones included: `compose ps -a` also names a one-off `run` container.
+  if ! cid="$(docker ps -a -q --filter "label=com.docker.compose.project=$PROJECT" --filter 'label=com.docker.compose.service=edge' \
+    --filter 'label=com.docker.compose.oneoff=False' 2>/dev/null)"; then
+    EDGE_ID=unreadable
+  elif [ -n "$cid" ]; then
+    { EDGE_ID="$(docker inspect --format '{{.Image}}' "$cid" 2>/dev/null)" && [[ "$EDGE_ID" =~ ^sha256:[A-Za-z0-9]+$ ]]; } || EDGE_ID=unreadable
+  fi
   # Not the migrate image: a pin file may name a newer one next to the previous backend (restore of a rolled back installation).
   for svc in backend edge; do
     installed="$BACKEND_ID"

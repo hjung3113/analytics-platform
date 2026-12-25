@@ -343,7 +343,8 @@ The job queue library (pg-boss) checks `pgboss.version` when the backend starts.
 the start with `pg-boss database requires migrations`. pg-boss 12.18 also refuses a newer one; 12.43 accepts it with a
 warning in the log. A migration that moves the job queue schema only adds to it, so the 12.18 backend runs on the new
 tables, but the version number has to be put back by hand first. `upgrade.sh` reads the version when it prints the way back:
-it gives the statement with the installation's own values when the version moved, and says so when it could not read it.
+it gives the statement with the installation's own values when the version moved, and says so when it could not read it. With a
+pin file that [is no way back](#starting-a-restored-installation) it prints neither: the restore it names needs no change here.
 
 After the first installation only two things raise the number: the migration itself, once, and the migrate call inside
 `upgrade.sh`. The identity cutover only applies the migrations, so it does not raise a number that was put back. Every other start of the migrate job (`up -d`, `compose start backend`,
