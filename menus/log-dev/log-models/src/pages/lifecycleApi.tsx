@@ -1,5 +1,5 @@
 import { OutcomeView, useOutcomeLabel } from '@ap/components';
-import { useActorLabels, useEndpointRefreshEpoch, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePeopleNames, usePlatform, useProtectedPlatformQuery, useScreenReadRetry } from '@ap/kernel';
+import { useActorLabels, useI18n, useMenuAction, useMenuQuery, usePeopleNames, usePlatform, useProtectedRead, useScreenReadRetry } from '@ap/kernel';
 import { defineEndpoint, isAnswered, isUuid, shortId, shortUuidsIn, type ApiResponse, type EndpointSpec, type Text } from '@ap/contracts';
 import { vfText, type Action, type Params, type ProtectedLifecycleApi, type ReadState, type SharedLifecycleRead } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { actionNamed, endpointNamed, endpoints, roundLogEntryPreviewEndpoint, roundWorkspaceEndpoint } from '../endpoints';
@@ -57,22 +57,19 @@ function presentRead<T>(response: ApiResponse<T> | null, completedAt: number | n
   };
 }
 
-function useProtectedRead<T>(
+/** The kernel's protected read by its lifecycle name, with the notices and the protection proof the lifecycle screens take. */
+function useLifecycleRead<T>(
   name: string, params: Params, enabled = true, readKey?: string, refreshIds?: readonly string[],
 ): IssueRead<T> & { protection: NonNullable<ReadState<T>['protection']> } {
   const { route, spec, projected, workspace } = useReadInputs(name, params, { projectModelsRoute: readKey === undefined });
   const { lang } = useI18n();
-  const { fetch, ready } = useMenuFetch(spec);
-  const refreshEpoch = useEndpointRefreshEpoch(refreshIds ?? (workspace ? workspaceReads : [spec.id]));
-  const admitted = enabled && ready;
-  const pageInputs = [spec.id, projected, readKey];
-  const query = useProtectedPlatformQuery(signal => fetch(projected, signal), {
-    enabled: admitted, pageInputs, refreshEpoch,
+  const protectedRead = useProtectedRead(spec, projected, {
+    enabled, readKey, alsoInvalidatedBy: refreshIds ?? (workspace ? workspaceReads : undefined),
   });
-  const retry = useScreenReadRetry(query.refetch, admitted);
-  const response = admitted ? query.response as ApiResponse<T> | null : null;
+  const { requestReady, completedAt, refreshEpoch, retry, cancelled } = protectedRead;
+  const response = protectedRead.status === 'loading' ? null : protectedRead.response as ApiResponse<T>;
   const emptyText = route?.menu.id === 'log-model-round' ? ROUND_EMPTY_TEXT[name]?.[lang] : undefined;
-  const read = presentRead(response, query.completedAt, retry, emptyText);
+  const read = presentRead(response, completedAt, retry, emptyText);
   let outcome: NonNullable<ReadState<T>['protection']>['outcome'] = 'pending';
   if (response) {
     if (response.outcome === 'ok') outcome = 'answered';
@@ -80,13 +77,13 @@ function useProtectedRead<T>(
     else if (response.outcome === 'forbidden' || response.message === 'http_404' || response.message === 'not_found'
       || response.outcome === 'too_large' || response.recovery?.retryable === false) outcome = 'lost';
     else outcome = 'blocked';
-  } else if (query.cancelled) {
+  } else if (cancelled) {
     outcome = 'blocked';
     read.status = 'error';
   }
   return {
-    ...read, response, refreshing: admitted && outcome === 'pending',
-    protection: { key: JSON.stringify(pageInputs), gateClosed: enabled && !ready, outcome, refreshEpoch },
+    ...read, response, refreshing: enabled && requestReady && outcome === 'pending',
+    protection: { key: JSON.stringify([spec.id, projected, readKey]), gateClosed: enabled && !requestReady, outcome, refreshEpoch },
   };
 }
 
@@ -95,7 +92,7 @@ function useAction(name: string): Action {
 }
 // People's labels join the page's one lookup (`PeopleNamesScope` below), so a screen asks for its names once, not per row.
 export const protectedLifecycleApi = {
-  useRead: useProtectedRead, useSharedRead, useAction, useActorLabels, useActorNames: usePeopleNames,
+  useRead: useLifecycleRead, useSharedRead, useAction, useActorLabels, useActorNames: usePeopleNames,
 } satisfies ProtectedLifecycleApi & IssueApi;
 const adapterEpochs = new WeakMap<object, number>();
 let nextAdapterEpoch = 1;
