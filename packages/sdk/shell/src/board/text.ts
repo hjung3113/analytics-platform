@@ -1,4 +1,5 @@
 import type { Lang } from '@ap/kernel';
+import { START_EN, START_KO, type Strings } from './start-text';
 
 /** `3` or `3–4`: pane numbers from `from` to `to`. */
 const numberRange = (from: number, to: number) => (from === to ? `${from}` : `${from}–${to}`);
@@ -10,6 +11,7 @@ const withParticle = (n: number) => (hasFinalConsonant(n) ? '과' : '와');
 
 /** Board strings (docs/16). Local to the board: the kernel dictionary only carries words several screens share. */
 const KO = {
+  ...START_KO,
   board: '분석 보드',
   railEntry: '분석 보드',
   layout: '레이아웃',
@@ -48,8 +50,6 @@ const KO = {
   paneCleared: (n: number) => `칸 ${n}${hasFinalConsonant(n) ? '을' : '를'} 비웠습니다`,
   shrinkTitle: (count: number) => `칸 ${count}개가 비워집니다`,
   shrinkBody: '줄어드는 레이아웃에 들어가지 않는 칸의 화면과 조건이 사라집니다. 직후 실행 취소 가능.',
-  cancel: '취소',
-  close: '닫기',
   shrinkConfirm: '비우고 줄이기',
   shrunk: (count: number) => `레이아웃을 줄이고 칸 ${count}개를 비웠습니다`,
   undo: '실행 취소',
@@ -113,10 +113,6 @@ const KO = {
   copyNoEdits: (target: string) => `'${target}'에 복사하지 않았습니다`,
   copiedNone: (target: string, numbers: string) => `'${target}'에 복사하지 않았습니다. 칸 ${numbers}의 조건이 확인되지 않았습니다`,
   copiedNothing: (target: string) => `'${target}'에 복사할 칸이 없습니다. 같은 번호의 두 칸에 모두 화면이 있고 조건이 달라야 합니다`,
-  openInBoard: '분석 보드에 열기…',
-  openInBoardTitle: '분석 보드에 열기',
-  openInBoardBody: '이 화면을 지금 조건 그대로 보드의 칸으로 엽니다. 확인하기 전에는 아무것도 바뀌지 않습니다.',
-  reload: '새로고침',
   destination: '열 곳',
   destNew: '새 시트',
   destEmpty: '기존 시트의 빈 칸',
@@ -158,17 +154,10 @@ const KO = {
   minimize: '최소화',
   closeBoard: '보드 닫기',
   closeHint: '저장된 시트는 남습니다',
-  chipLabel: (sheet: string | null) => (sheet ? `분석 보드 · ${sheet}` : '분석 보드'),
-  chipHint: '눌러 보드를 원래 자리로 복원합니다',
-  railClosed: '분석 보드',
-  railOpen: '분석 보드(열림)',
-  railMinimized: '분석 보드(최소화됨, 눌러 복원)',
   announceMinimized: '분석 보드를 최소화했습니다. 왼쪽 아래 칩으로 복원하세요',
-  announceRestored: '분석 보드를 복원했습니다',
   announceClosed: '분석 보드를 닫았습니다. 저장된 시트는 남아 있습니다',
   floatWindow: '창으로 보기',
   maximize: '최대화',
-  railFloating: '분석 보드(창으로 열림, 눌러 앞으로)',
   announceFloated: '분석 보드를 창으로 보입니다',
   announceMaximized: '분석 보드를 최대화했습니다',
   windowTitle: (sheet: string | null) => (sheet ? `분석 보드 · ${sheet}` : '분석 보드'),
@@ -183,8 +172,8 @@ const KO = {
   },
 };
 
-type Strings<T> = { [K in keyof T]: T[K] extends (...args: infer A) => string ? (...args: A) => string : T[K] extends object ? Strings<T[K]> : string };
 const EN: Strings<typeof KO> = {
+  ...START_EN,
   board: 'Analysis board',
   railEntry: 'Analysis board',
   layout: 'Layout',
@@ -223,8 +212,6 @@ const EN: Strings<typeof KO> = {
   paneCleared: (n: number) => `Cleared pane ${n}`,
   shrinkTitle: (count: number) => `${count} pane${count === 1 ? '' : 's'} will be cleared`,
   shrinkBody: 'Screens and conditions in panes that do not fit the smaller layout are removed. You can undo right after.',
-  cancel: 'Cancel',
-  close: 'Close',
   shrinkConfirm: 'Clear and shrink',
   shrunk: (count: number) => `Layout reduced; cleared ${count} pane${count === 1 ? '' : 's'}`,
   undo: 'Undo',
@@ -288,10 +275,6 @@ const EN: Strings<typeof KO> = {
   copyNoEdits: (target: string) => `Nothing was copied to '${target}'`,
   copiedNone: (target: string, numbers: string) => `Nothing was copied to '${target}'. The conditions of panes ${numbers} are not verified`,
   copiedNothing: (target: string) => `Nothing to copy to '${target}'. Both panes with the same number need a screen and different conditions`,
-  openInBoard: 'Open in the analysis board…',
-  openInBoardTitle: 'Open in the analysis board',
-  openInBoardBody: 'Opens this screen with its current conditions as a board pane. Nothing changes until you confirm.',
-  reload: 'Reload',
   destination: 'Open in',
   destNew: 'A new sheet',
   destEmpty: 'An empty pane of an existing sheet',
@@ -330,17 +313,10 @@ const EN: Strings<typeof KO> = {
   minimize: 'Minimize',
   closeBoard: 'Close board',
   closeHint: 'Saved sheets are kept',
-  chipLabel: (sheet: string | null) => (sheet ? `Analysis board · ${sheet}` : 'Analysis board'),
-  chipHint: 'Press to restore the board where you left it',
-  railClosed: 'Analysis board',
-  railOpen: 'Analysis board (open)',
-  railMinimized: 'Analysis board (minimized, press to restore)',
   announceMinimized: 'Analysis board minimized. Restore it from the chip at the bottom left',
-  announceRestored: 'Analysis board restored',
   announceClosed: 'Analysis board closed. Saved sheets are kept',
   floatWindow: 'View as window',
   maximize: 'Maximize',
-  railFloating: 'Analysis board (open as a window, press to bring forward)',
   announceFloated: 'Analysis board shown as a window',
   announceMaximized: 'Analysis board maximized',
   windowTitle: (sheet: string | null) => (sheet ? `Analysis board · ${sheet}` : 'Analysis board'),

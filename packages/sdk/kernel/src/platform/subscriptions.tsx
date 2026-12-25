@@ -14,6 +14,8 @@ type Store = Source['store'];
 
 type MainMetadata = {
   traversal: SavedViewTraversal | null;
+  /** The tab was brought back to the address the person left it at. */
+  resumed: boolean;
   leave: LeaveReleaseSnapshot;
   isCurrentArrival: () => boolean;
   shareArrival: ShareArrivalSource | null;

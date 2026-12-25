@@ -4,7 +4,8 @@ import type { Text } from '../i18n';
 import { AppContext, LentPanelPlatformContext, SideScreenContext } from '../platform/contexts';
 import { useHostPlatformOptional, useUnsavedGuard } from '../platform/hooks';
 import type { HostPlatform } from '../platform/types';
-import { saveBlockKey } from './table-slots';
+import { useMainTabIdentity } from '../platform/useMainTab';
+import { saveBlockKey, slotScreenKey } from './table-slots';
 import { resolveSavedViewSupport } from './useSavedViewSupport';
 
 export const PANELS_SLOT = 'panels';
@@ -19,10 +20,11 @@ export function useMainScreenPanelSlots(host: HostPlatform | null) {
   const participates = !lent && host?.paneId === null;
   const menuId = host?.route?.menu?.id;
   const scopeId = host?.global.scopeId;
+  const tab = useMainTabIdentity(host?.paneId ?? null).key;
   // Table selection and cleanup can replace a pending restore. Give panels a separate slot state owned by the main screen.
   return useMemo(
-    () => participates ? registry?.screen(JSON.stringify([menuId, scopeId, PANELS_SLOT])) : undefined,
-    [participates, registry, menuId, scopeId],
+    () => participates ? registry?.screen(slotScreenKey(menuId, scopeId, tab, PANELS_SLOT)) : undefined,
+    [participates, registry, menuId, scopeId, tab],
   );
 }
 

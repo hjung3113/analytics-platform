@@ -56,7 +56,8 @@ function shareApplied(view: SavedView, official: boolean, wanted: ViewVisibility
 }
 
 type SaveStart = ReturnType<SavedViews['startSave']>;
-type OverwriteLoss = NonNullable<ReturnType<SaveStart['overwriteLoss']>>;
+type Overwrite = ReturnType<SaveStart['overwrite']>;
+type OverwriteLoss = NonNullable<Overwrite['loss']>;
 
 function Ready({ views, store, support }: { views: SavedViews; store: Pick<SavedViewStore, 'get' | 'listGroups' | 'listApprovalRequests' | 'searchPeople' | 'listMyMenus'>; support: SavedViewSupport }) {
   const host = useHostPlatform();
@@ -122,8 +123,9 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   };
   const blockedMessage = saveBlock?.reasons ?? m('savedViewBlocked');
   const fail = (reason: Extract<Result<never>, { ok: false }>['reason']) => failureText({ ok: false, reason }, tx);
-  const report = (result: Result<unknown> & { code?: 'blocked' }, done: string): boolean => {
-    if (result.ok) toast(done); else toast(result.code === 'blocked' ? blockedMessage : fail(result.reason), { tone: 'warning' });
+  const refusal = (code: 'blocked' | 'stale-schema') => code === 'blocked' ? blockedMessage : m('savedViewStaleSchema');
+  const report = (result: Result<unknown> & { code?: 'blocked' | 'stale-schema' }, done: string): boolean => {
+    if (result.ok) toast(done); else toast(result.code ? refusal(result.code) : fail(result.reason), { tone: 'warning' });
     return result.ok;
   };
   const pickFailed = useSavedViewPickWarning(toast);
@@ -290,10 +292,8 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   const confirmDraft = () => new Promise<boolean>(resolve => { setDraftAsk(() => resolve); });
   const [overwriteAsk, setOverwriteAsk] = useState<{ open: boolean; loss: OverwriteLoss; resolve: (ok: boolean) => void } | null>(null);
   // One question for everything an overwrite would lose: Site-bound values saved in another Scope (#2175) and changed panels over unreadable ones (#4493).
-  const confirmOverwrite = (start: SaveStart): Promise<boolean> => {
-    const loss = start.overwriteLoss();
-    return loss ? new Promise(resolve => { setOverwriteAsk({ open: true, loss, resolve }); }) : Promise.resolve(true);
-  };
+  const confirmOverwrite = ({ loss }: Overwrite): Promise<boolean> =>
+    loss ? new Promise(resolve => { setOverwriteAsk({ open: true, loss, resolve }); }) : Promise.resolve(true);
   const answerOverwrite = (ok: boolean) => { overwriteAsk?.resolve(ok); setOverwriteAsk(ask => ask && { ...ask, open: false }); };
   // Context keys read as condition names; panel input keys (#2862) read as the menu's declared selection label, the key only
   // when none is declared (#3139, ADR-0034); any other key stays as declared.
@@ -304,8 +304,9 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   const saveCurrent = async (start = views.startSave()): Promise<boolean> => {
     if (start.refused) return report(start.refused, '');
     if (unapplied && !(await confirmDraft())) return false;
-    if (!(await confirmOverwrite(start))) return false;
-    const result = await start.saveToSelected();
+    const overwrite = start.overwrite();
+    if (!(await confirmOverwrite(overwrite))) return false;
+    const result = await overwrite.save({ isCurrent: () => alive.current });
     return report(result, updatedMessage(start));
   };
   const openSave = (start = views.startSave()) => {
@@ -333,16 +334,17 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     if (saveBlock) return { ok: false, reason: 'invalid', detail: blockedMessage };
     let result: Awaited<ReturnType<SavedViews['saveAs']>>;
     if (input.mode === 'update') {
-      const accepted = await confirmOverwrite(saving);
+      const overwrite = saving.overwrite();
+      const accepted = await confirmOverwrite(overwrite);
       if (!isCurrentAttempt(attempt)) return done;
       if (!accepted) return { ok: false, reason: 'unavailable' };
-      result = await saving.saveToSelected();
+      result = await overwrite.save({ isCurrent: () => isCurrentAttempt(attempt) });
     } else if (input.visibility === 'share') {
       dispatchSaveShare({ type: 'prepare-share', attempt, pending: { unit: input.unit, name: input.name, myMenu: input.myMenu } });
       return done;
     } else result = await saving.saveAs({ name: input.name, kind: input.unit, myMenu: input.myMenu, isCurrent: () => isCurrentAttempt(attempt) });
     if (!isCurrentAttempt(attempt)) return done;
-    if (!result.ok && 'code' in result) return { ...result, detail: blockedMessage };
+    if (!result.ok && 'code' in result) return { ...result, detail: refusal(result.code) };
     if (result.ok) {
       toast(input.mode === 'update' ? updatedMessage(saving) : m('savedViewSavedAs', { name: input.name }));
       dispatchSaveShare({ type: 'saved', attempt });
