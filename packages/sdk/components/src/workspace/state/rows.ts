@@ -2,7 +2,7 @@ import { heightAt, isWaiting, LIMIT, resolveLimit, sizeOf, type RowSize } from '
 import { roundProduct, sumWeights } from '../../dock/engine/shares';
 import { isColumn, isStackRowNode, panelOrder, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
 import { roundDockInput } from '../../dock/schema';
-import type { Slot } from '../../dock/engine/edit';
+import { removePanels, type Slot } from '../../dock/engine/edit';
 import type { Ctx, RowHeightOrigin, SharedRow, Viewport, WorkspaceSpec, WorkspaceState } from './types';
 
 import { DOCK_GAP } from '../../dock/layoutGeometry';
@@ -52,15 +52,64 @@ export function keepRowPx(px: number, node: FreeNode, spec: WorkspaceSpec): numb
  * the height as it was given and is drawn no higher than the area visible now, or than it was drawn before. An unknown area is waited for
  * (`resolveRowLimits`).
  */
-export function answerRow(row: StackRow, px: number, { spec, viewport }: Ctx): StackRow {
-  if (row.px === px) return row;
-  return answered(row, px, viewport?.visible, row.px !== undefined && px > row.px ? drawnBefore(row, spec, viewport?.visible) : 0);
+export function answerRow(row: StackRow, px: number, { viewport }: Ctx, least = 0): StackRow {
+  return row.px === px ? row : answered(row, px, viewport?.visible, least);
 }
 
-/** The height `row` was drawn at, with a minimum only when it already had it. A limit that waits counts for as much as it is certain to be. */
-export function drawnBefore(row: StackRow, spec: WorkspaceSpec, visible = 0): number {
-  const minimum = rowMinimum(row.node, spec);
-  return Math.max((row.px ?? 0) < minimum ? 0 : minimum, heightAt(row, visible));
+/** `row`, one of `rows`, with an answer that may raise it. A row that comes back from a record to the height it already has on screen keeps its limit. */
+export function raiseRow(row: StackRow, px: number, rows: readonly StackRow[], ctx: Ctx): StackRow {
+  if (row.px === undefined || px <= row.px) return answerRow(row, px, ctx);
+  const screen = ctx.before?.layout;
+  const [seen, ...others] = screen?.mode === 'stack' ? screen.rows.filter(({ node }) => sharePanels(node, row.node)) : [];
+  if (seen?.px !== px || others.length || isDivided(seen.node, rows)) return answerRow(row, px, ctx, drawnBefore(row, row, rows, ctx));
+  return { node: row.node, ...sizeOf(seen) };
+}
+
+/** Whether what is left of `node` in `rows` is a column, so that it stands there as the rows of that column. */
+function isDivided(node: FreeNode, rows: readonly StackRow[]): boolean {
+  const left = new Set(rows.flatMap(row => panelOrder(row.node)));
+  const rest = removePanels({ mode: 'fit', root: node }, new Set(panelOrder(node).filter(id => !left.has(id)))).layout;
+  return rest?.mode === 'fit' && isColumn(rest.root);
+}
+
+/**
+ * The height the person saw for `row`, one of `rows`, when it had `size`. This is the floor of every raise, on screen and in the whole layout. A limit
+ * that waits counts for as much as it is certain to be.
+ */
+export const drawnBefore = (size: RowSize, row: StackRow, rows: readonly StackRow[], ctx: Ctx): number =>
+  Math.max(minimumBefore(row, rows, ctx), heightAt(size, ctx.viewport?.visible ?? 0));
+
+/**
+ * The minimum of what `row` was on the screen before: of its own row, or of the part of a row that it shows now. A panel that came since adds none, and
+ * one that the command moved only where its row went with it.
+ */
+function minimumBefore(row: StackRow, rows: readonly StackRow[], { before }: Ctx): number {
+  if (!before) return ROW_MIN_HEIGHT;
+  const ids = panelOrder(row.node);
+  const moved = new Set(before.moved?.ids);
+  const cameAlong = before.moved?.withRow && ids.every(id => moved.has(id));
+  const screen = cameAlong ? before.layout : removePanels(before.layout, moved).layout;
+  if (screen?.mode !== 'stack') return ROW_MIN_HEIGHT;
+  const own = predecessorOf(row, rows, screen.rows)?.node;
+  const parts = own ? [own] : screen.rows.flatMap(({ node }) => {
+    const gone = new Set(panelOrder(node).filter(id => !ids.includes(id)));
+    const part = removePanels({ mode: 'fit', root: node }, gone).layout;
+    return part?.mode === 'fit' ? [part.root] : [];
+  });
+  return Math.max(ROW_MIN_HEIGHT, ...parts.map(node => leastOf(node, before.rowMinimum)));
+}
+
+export const samePanels = (left: FreeNode, right: FreeNode): boolean => {
+  const [mine, theirs] = [panelOrder(left), panelOrder(right)];
+  return mine.length === theirs.length && mine.every(id => theirs.includes(id));
+};
+export const sharePanels = (left: FreeNode, right: FreeNode): boolean => panelOrder(left).some(id => panelOrder(right).includes(id));
+
+/** The row of `before` that `row`, one of `rows`, goes on: with the same panels, or the only one it shares panels with when no other row does. */
+export function predecessorOf(row: StackRow, rows: readonly StackRow[], before: readonly StackRow[]): StackRow | undefined {
+  const [near, ...others] = before.filter(({ node }) => sharePanels(node, row.node));
+  if (!near || others.length) return undefined;
+  return samePanels(near.node, row.node) || rows.every(other => other === row || !sharePanels(other.node, near.node)) ? near : undefined;
 }
 
 function answered<T extends RowSize>({ [LIMIT]: _before, ...row }: T, px: number, visible: number | undefined, least: number): T {
@@ -78,9 +127,9 @@ export function drawnRows(rows: readonly StackRow[], spec: WorkspaceSpec, visibl
   return rows.map(row => row.px === undefined ? row : { node: row.node, px: drawnPx(row, spec, visible) });
 }
 
-function rowMinimum(node: FreeNode, spec: WorkspaceSpec): number {
-  return Math.min(MAX_STORED_ROW_PX, Math.max(ROW_MIN_HEIGHT, roundDockInput(spec.rowMinimum?.(node) ?? ROW_MIN_HEIGHT)));
-}
+const rowMinimum = (node: FreeNode, spec: WorkspaceSpec): number => leastOf(node, spec.rowMinimum);
+const leastOf = (node: FreeNode, minimum: WorkspaceSpec['rowMinimum']): number =>
+  Math.min(MAX_STORED_ROW_PX, Math.max(ROW_MIN_HEIGHT, roundDockInput(minimum?.(node) ?? ROW_MIN_HEIGHT)));
 
 function rowPreferred(node: FreeNode, spec: WorkspaceSpec): number | undefined {
   const preferred = spec.rowPreferred?.(node);
@@ -277,7 +326,7 @@ export function allocateStackRows(
         }
       }
     }
-    return answerRow(row, height, ctx);
+    return raiseRow(row, height, layout.rows, ctx);
   });
   const sized = rows.every((row, index) => row === layout.rows[index]) && sharedRows === state.sharedRows
     ? next : { ...next, layout: { ...layout, rows }, ...(sharedRows ? { sharedRows } : {}) };
@@ -315,7 +364,7 @@ export function unsizeSharedRows(layout: Layout, state: WorkspaceState, spec: Wo
 export function applyRowMinimums(state: WorkspaceState, ctx: Ctx): WorkspaceState {
   if (state.layout.mode !== 'stack') return state;
   const before = state.layout.rows;
-  const rows = before.map((row) => row.px === undefined ? row : answerRow(row, keepRowPx(row.px, row.node, ctx.spec), ctx));
+  const rows = before.map((row) => row.px === undefined ? row : raiseRow(row, keepRowPx(row.px, row.node, ctx.spec), before, ctx));
   return rows.every((row, index) => row === before[index]) ? state : { ...state, layout: { mode: 'stack', rows } };
 }
 

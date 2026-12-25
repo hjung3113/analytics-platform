@@ -27,7 +27,7 @@ import { intentOf, layoutPanelOrder } from './layoutPanels';
 import { lendsTo, lent, namesOf, takersOf, withNames, withoutNames, type Absence } from './lending';
 import { mark } from './otherMode';
 import { sameStructure } from './placement';
-import { NEW_ROW_HEIGHT, answerRow, drawnBefore, fitFromStack, keepRowPx, layoutRows, newlyAsked } from './rows';
+import { NEW_ROW_HEIGHT, answerRow, drawnBefore, fitFromStack, keepRowPx, layoutRows, newlyAsked, predecessorOf, raiseRow, samePanels, sharePanels } from './rows';
 import type { Ctx, WorkspaceSpec, WorkspaceState } from './types';
 
 export const half: Share = { ofTarget: FULL / 2 };
@@ -213,8 +213,15 @@ function fitSizes(node: FreeBranch, tracks: readonly { index: number; weight: nu
   return sizes.map(size => Math.max(1, Math.round(size * factor)));
 }
 
-/** `whole` with the sizes and tab order of `view`, which has the same splits and groups. A row as tall as in `was` keeps its own height. */
-function fitLayout(whole: Layout, view: Layout, was: Layout | undefined, absent: Absence, spec: WorkspaceSpec): Layout {
+/** The whole layout and the screen before an event. */
+type Held = { whole: Layout; screen: Layout };
+export const heldBy = (state: WorkspaceState): Held => ({ whole: wholeOf(state), screen: state.layout });
+
+/**
+ * `whole` with the sizes and tab order of `view`, which has the same splits and groups. A row as tall as in `was` keeps its own height. A row that
+ * was in the whole before the event (`held`), and whose rows on screen are all as they were, keeps its limit too.
+ */
+function fitLayout(whole: Layout, view: Layout, was: Layout | undefined, absent: Absence, spec: WorkspaceSpec, held?: Held): Layout {
   if (whole.mode === 'fit') {
     const root = view.mode === 'fit' ? fitNode(whole.root, view.root, absent) : whole.root;
     return root === whole.root ? whole : { mode: 'fit', root };
@@ -232,8 +239,10 @@ function fitLayout(whole: Layout, view: Layout, was: Layout | undefined, absent:
     const parts = split?.sizes ?? [1];
     const old = row.px === undefined ? undefined : divideSize(row, parts);
     // The first height a row gets is its own, also when it was measured. As the rows of a column on screen it gets none.
-    const unchanged = own.map(({ node, px }, at) => (split || old) && wasRows.some(other => other.px === px && samePanels(other.node, node))
-      || (old !== undefined && (px === itemAt(old, at).px || px === keepRowPx(itemAt(old, at).px ?? 0, node, spec))));
+    // A row that took in a panel nobody placed is as high as its parts on screen are together.
+    const gained = held && split && panelOrder(row.node).some(id => !layoutRows(held.whole).some(({ node }) => locate(node, id)));
+    const unchanged = own.map(({ node, px }, at) => !gained && ((split || old) && wasRows.some(other => other.px === px && samePanels(other.node, node))
+      || (old !== undefined && (px === itemAt(old, at).px || px === keepRowPx(itemAt(old, at).px ?? 0, node, spec)))));
     const kept = !unchanged.includes(false);
     // A row just made beside rows with a height has none yet. It counts as a new row, so the others keep theirs.
     const sizes = own.every(({ px }) => px === undefined) ? undefined : own.map((given, at): RowSize => {
@@ -246,18 +255,18 @@ function fitLayout(whole: Layout, view: Layout, was: Layout | undefined, absent:
     });
     const heights = kept ? undefined : sizes?.map(({ px = 0 }) => px);
     const node = fitNode(row.node, split ? { ...split, sizes: heights ?? parts, children: own.map(({ node: child }) => child) } : itemAt(own, 0).node, absent) as StackRow['node'];
-    // The rows of a column have one limit here: what they are drawn at together, also when their heights stay.
+    // The rows of a column have one limit here: what they are drawn at together. While nothing about them changes it is not worked out again, or a
+    // minimum would raise it at every command, and a limit that waits would hold all earlier ones.
+    const untouched = held && own.every(shown => layoutRows(held.screen).some(other => samePanels(other.node, shown.node) && sameSize(other, shown)))
+      ? layoutRows(held.whole).find(other => sameStructure(other.node, row.node)) : undefined;
     const same = kept && (!sizes || !old || (!split && sameSize(itemAt(sizes, 0), itemAt(old, 0))));
-    const size = same ? sizeOf(row) : sizes && (!kept || old) ? joinDrawn(own, sizes, spec) : {};
+    const joined = same ? sizeOf(row) : sizes && (!kept || old) ? joinDrawn(own, sizes, spec) : {};
+    const size = untouched && joined.px === untouched.px ? sizeOf(untouched) : joined;
     return node === row.node && sameSize(size, row) ? row : { node, ...size };
   });
   return rows.every((row, index) => row === whole.rows[index]) ? whole : { mode: 'stack', rows };
 }
 
-const samePanels = (left: FreeNode, right: FreeNode) => {
-  const [mine, theirs] = [panelOrder(left), panelOrder(right)];
-  return mine.length === theirs.length && mine.every(id => theirs.includes(id));
-};
 /**
  * The size of the row that `rows` with `sizes` are parts of. Its limit is what they are drawn at together on screen, also where one has a smaller share of
  * the row than it has there; a row that stands for it alone has the same.
@@ -267,7 +276,6 @@ function joinDrawn(rows: readonly StackRow[], sizes: readonly RowSize[], spec: W
   const minimums = rows.map(({ node }) => keepRowPx(0, node, spec));
   return { ...joinSizes(rows, minimums), px: joinSizes(sizes, minimums).px };
 }
-const sharePanels = (left: FreeNode, right: FreeNode) => panelOrder(left).some(id => panelOrder(right).includes(id));
 
 /**
  * `layout` as a stage left it, with the limits of `screen`: a row that stays there as high as it is does not change how it is drawn, and one that
@@ -278,15 +286,12 @@ export const keepLimits = (layout: Layout, screen: Layout, ctx: Ctx): Layout => 
 /** `layout` with the rows that are higher than in `before` drawn no lower than there. A number given now that is the same as before keeps its own limit. */
 export const notLowered = (layout: Layout, before: Layout, ctx: Ctx): Layout => limitedAs(layout, before, ctx, (row, size, raised) => row.px === size.px ? row : raised);
 
-function limitedAs(layout: Layout, screen: Layout, { spec, viewport }: Ctx, limited: (row: StackRow, size: RowSize, raised: RowSize) => RowSize): Layout {
+function limitedAs(layout: Layout, screen: Layout, ctx: Ctx, limited: (row: StackRow, size: RowSize, raised: RowSize) => RowSize): Layout {
   if (layout.mode !== 'stack' || screen.mode !== 'stack' || layout === screen) return layout;
   const rows = layout.rows.map((row): StackRow => {
-    const exact = sizeIn(screen, row.node);
-    const [near, ...others] = exact.px === undefined ? screen.rows.filter(({ node }) => sharePanels(node, row.node)) : [];
-    const alone = near && !others.length && layout.rows.every(other => other === row || !sharePanels(other.node, near.node));
-    const size = alone ? sizeOf(near) : exact;
+    const size = sizeOf(predecessorOf(row, layout.rows, screen.rows) ?? {});
     if (size.px === undefined || row.px === undefined || row.px < size.px) return row;
-    const kept = limited(row, size, atLeast(row, drawnBefore({ node: row.node, ...size }, spec, viewport?.visible)));
+    const kept = limited(row, size, atLeast(row, drawnBefore(size, row, layout.rows, ctx)));
     return sameSize(kept, row) ? row : { node: row.node, ...sizeOf(kept) };
   });
   return rows.every((row, index) => row === layout.rows[index]) ? layout : { mode: 'stack', rows };
@@ -319,7 +324,7 @@ export function carryRaised(before: WorkspaceState, state: WorkspaceState, ctx: 
   const raised = layout.rows.flatMap((row, index): StackRow[] => {
     const old = itemAt(earlier, index).px;
     const asked = old === undefined ? undefined : newlyAsked(before, row.node, spec);
-    return asked === undefined || newlyAsked(state, row.node, spec) !== undefined ? [] : [row.px === asked ? row : answerRow({ node: row.node, ...sizeOf(itemAt(earlier, index)) }, asked, ctx)];
+    return asked === undefined || newlyAsked(state, row.node, spec) !== undefined ? [] : [row.px === asked ? row : raiseRow(itemAt(earlier, index), asked, earlier, ctx)];
   });
   if (!raised.length) return state;
   const absent = absenceIn(whole, new Set(layoutPanelOrder(layout)), state, spec);
@@ -481,7 +486,7 @@ export function withPlacesOf(into: Layout, from: Layout): Layout {
 }
 
 /** `whole` after its shown part became `view` from `was`, apart from the front tabs and the places a command gave. */
-export function carryView(whole: Layout, view: Layout, state: WorkspaceState, spec: WorkspaceSpec, was = view): Layout {
+export function carryView(whole: Layout, view: Layout, state: WorkspaceState, spec: WorkspaceSpec, was = view, held: Held = { whole, screen: was }): Layout {
   const shown = new Set(layoutPanelOrder(view));
   const known = new Set(layoutPanelOrder(whole));
   const old = layoutPanelOrder(was);
@@ -492,7 +497,7 @@ export function carryView(whole: Layout, view: Layout, state: WorkspaceState, sp
   // When the screen became another arrangement altogether, the absent panels open where they stand in the old one, or else at their declared place.
   const fitting = (each: Layout) => sameSplits(project(each, shown, state, spec), view) ? each : undefined;
   const next = fitting(unplaced ? withPlacesOf(whole, view) : whole) ?? fitting(withPlacesOf(view, whole));
-  return next ? fitLayout(next, view, was, absenceIn(next, shown, state, spec), spec) : view;
+  return next ? fitLayout(next, view, was, absenceIn(next, shown, state, spec), spec, held) : view;
 }
 
 /** `state` with `whole`, which is stored only while it says more than the screen: other panels, another tab in front than the main result, or a height a minimum raised. */
@@ -507,10 +512,11 @@ export function withWhole(state: WorkspaceState, whole: Layout): WorkspaceState 
 
 /**
  * Carry the edit of the screen from `before` to `after` into the whole. `placement` is the place the edit gave, if it gave one. Where the whole then
- * gives the screen another arrangement than the dock did, `settle` gives the new rows there their first height.
+ * gives the screen another arrangement than the dock did, `settle` gives the new rows there their first height. `held` is what stood
+ * before the event, for one that changed the whole itself: only a row that is still the one of then can keep its limit.
  */
 export function carryWhole(before: WorkspaceState, after: WorkspaceState, spec: WorkspaceSpec,
-  placement?: Placement, settle = (state: WorkspaceState) => state,
+  placement?: Placement, settle = (state: WorkspaceState) => state, held = heldBy(before),
 ): WorkspaceState {
   if (!spec.awayIds) return after;
   const whole = wholeOf(before);
@@ -527,13 +533,13 @@ export function carryWhole(before: WorkspaceState, after: WorkspaceState, spec: 
     next = placed.layout;
     const gone = absenceIn(next, shown, state, spec);
     const seen = without(next, gone);
-    if (sameSplits(seen, after.layout)) next = fitLayout(next, after.layout, undefined, gone, spec);
+    if (sameSplits(seen, after.layout)) next = fitLayout(next, after.layout, undefined, gone, spec, held);
     else if (seen) {
       const layout = keepFronts(seen, after.layout);
       state = settle({ ...state, layout });
-      if (state.layout !== layout) next = fitLayout(next, state.layout, layout, gone, spec);
+      if (state.layout !== layout) next = fitLayout(next, state.layout, layout, gone, spec, held);
     }
-  } else next = carryView(whole, after.layout, state, spec, before.layout);
+  } else next = carryView(whole, after.layout, state, spec, before.layout, held);
   const fronted = carryFronts(next, whole, before.layout, state.layout, given ?? { ids: [] });
   return withWhole(withHeights(state, fronted, spec), fronted);
 }

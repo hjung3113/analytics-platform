@@ -136,8 +136,8 @@ function read(input: unknown, d: Decl, vis: number | null): Session {
   return { state: opened.state, opened };
 }
 const openSession = (input: unknown, d: Decl, vis: number | null) => settle(read(input, d, vis), d, vis);
-function declareSession(s: Session, d: Decl, vis: number | null): Session {
-  return reconcileWorkspaceDeclaration(s, { followsDefault: false, seen: s.state.layout }, ctxOf(d, vis));
+function declareSession(s: Session, before: Decl, d: Decl, vis: number | null): Session {
+  return reconcileWorkspaceDeclaration(s, { followsDefault: false, seen: s.state.layout, rowMinimum: specOf(before).rowMinimum }, ctxOf(d, vis));
 }
 function dispatchSession(s: Session, commands: Command[], d: Decl, vis: number | null): Session {
   return { ...s, state: applyWorkspaceCommands(s.state, commands, ctxOf(d, vis)) };
@@ -545,7 +545,7 @@ function runSteps(s0: Stored, d0: Decl, v1: number | null, v2: number, steps: St
     let sized = true;
     if (current.k === 'declare') {
       run.d = applyChange(run.d, current.change);
-      run.s = declareSession(run.s, run.d, run.vis);
+      run.s = declareSession(run.s, dBefore, run.d, run.vis);
     } else {
       const resolved = current.commands.reduce<{ state: WorkspaceState; list: Command[]; sized: boolean }>((acc, cmd) => {
         const next = resolve(cmd, acc.state);

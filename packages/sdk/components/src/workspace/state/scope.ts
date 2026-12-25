@@ -3,7 +3,7 @@ import { applyCommand } from './commands';
 import { initializedWorkspace, normalizeWorkspace, readWorkspace, restoreWorkspace } from './read';
 import { awaitsViewport, limitOpenedRows, resolveRowLimits } from './rows';
 import { sameStored } from './sameState';
-import type { Command, Ctx, Viewport, WorkspaceState } from './types';
+import type { Command, Ctx, Viewport, WorkspaceSpec, WorkspaceState } from './types';
 
 export type ScopeOpening = Readonly<{ state: WorkspaceState; hasStoredState: boolean }>;
 type Opened = Readonly<{ state: WorkspaceState; opened: ScopeOpening }>;
@@ -27,10 +27,10 @@ export function settleWaitingRows({ state, opened }: Opened, ctx: Ctx & { viewpo
 
 /**
  * The state after the menu declared other panels, heights or a new default layout. An arrangement nobody touched opens anew from the new
- * default. `seen` is the layout the person was reading. `stores` says whether that left something else to store, which a limit is not.
+ * default. `seen` is the layout the person was reading, drawn with the minimums `rowMinimum`. `stores` says whether that left something else to store, which a limit is not.
  */
-export function reconcileWorkspaceDeclaration({ state, opened }: Opened, { followsDefault, seen }: { followsDefault: boolean; seen: Layout }, ctx: Ctx): Opened & { stores: boolean } {
-  const next = followsDefault ? readWorkspace(null, ctx.spec, ctx) : normalizeWorkspace(state, ctx, 'live', seen);
+export function reconcileWorkspaceDeclaration({ state, opened }: Opened, { followsDefault, seen, rowMinimum }: { followsDefault: boolean; seen: Layout; rowMinimum: WorkspaceSpec['rowMinimum'] }, ctx: Ctx): Opened & { stores: boolean } {
+  const next = followsDefault ? readWorkspace(null, ctx.spec, ctx) : normalizeWorkspace(state, { ...ctx, before: { layout: seen, rowMinimum } }, 'live', seen);
   return { state: next, opened: followsDefault ? { ...opened, state: next } : opened, stores: !sameStored(state, next) };
 }
 

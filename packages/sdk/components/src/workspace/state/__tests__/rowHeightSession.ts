@@ -18,6 +18,10 @@ export type Declared = {
   /** Of every row that holds `detail`. The others have 200. */
   minimum: number;
   revision: number;
+  /** Panels a dispatch deletes: `store.ts` takes them out of the declared ones for all its commands, before the menu declares again. */
+  deleted?: readonly string[];
+  /** The height one row fills the area with, which automatic rows share. */
+  oneRow?: number;
 };
 /** What the workspace knows of its area; `null` while it is narrow or not measured yet. */
 export type Area = number | null;
@@ -37,7 +41,7 @@ export function specOf(d: Declared): WorkspaceSpec {
   const panelIds = declaredIds(d);
   const preset = (id: string, sizes: number[]) => ({ id, layout: split('column', sizes, group('main', 'tab'), members) });
   return {
-    primaryId: 'main', panelIds, initialMode: 'stack', initialPreset: d.revision % 2 ? 'wide' : 'base',
+    primaryId: 'main', panelIds: d.deleted ? panelIds.filter(id => !d.deleted?.includes(id)) : panelIds, initialMode: 'stack', initialPreset: d.revision % 2 ? 'wide' : 'base',
     presets: [preset('base', [3, 1]), preset('wide', [1, 4])],
     below: d.shown.low ? ['low'] : [],
     sharedRows: [{ id: 'details', panels: MEMBERS.filter(id => d.shown[id]) }],
@@ -48,7 +52,7 @@ export function specOf(d: Declared): WorkspaceSpec {
   };
 }
 /** The fit height and the height of one row are held still, so that only the visible height differs between two histories. */
-export const ctxOf = (d: Declared, area: Area): Ctx => ({ spec: specOf(d), viewport: area === null ? null : { visible: area, fitBaseline: 860, oneRow: 300 } });
+export const ctxOf = (d: Declared, area: Area): Ctx => ({ spec: specOf(d), viewport: area === null ? null : { visible: area, fitBaseline: 860, oneRow: d.oneRow ?? 300 } });
 
 /** `apart`: every panel of the row stands on its own, as in a row that members share. */
 export type Row = { panels: string[]; px: number | undefined; apart: boolean };
@@ -88,7 +92,7 @@ export function enter(s: Session, scope: string, before: Declared, d: Declared, 
 export const followsDefault = (s: Session, before: Declared, d: Declared) => before.revision !== d.revision && !s.opened.hasStoredState && !s.edited;
 
 export function declare(s: Session, before: Declared, d: Declared, area: Area): Session {
-  return observe({ ...s, ...reconcileWorkspaceDeclaration(s, { followsDefault: followsDefault(s, before, d), seen: s.state.layout }, ctxOf(d, area)) }, d, area);
+  return observe({ ...s, ...reconcileWorkspaceDeclaration(s, { followsDefault: followsDefault(s, before, d), seen: s.state.layout, rowMinimum: specOf(before).rowMinimum }, ctxOf(d, area)) }, d, area);
 }
 
 export function dispatch(s: Session, commands: readonly Command[], d: Declared, area: Area): Session {

@@ -12,7 +12,7 @@ import { normalizeWorkspace } from './read';
 import { keepSameState } from './sameState';
 import { allocateStackRows, applyRowMinimums, carryAutomaticRows, carryRows, clampRow, drawnPx, drawnRows, enteringStackWeights, fitFromStack, fitRows, layoutRows, layoutWithRowPx, newlyAsked, reopenRows, rowMemberIds, sharedDeclaration, sizeSharedSplit, storedRows, withDeclaredPreferencesSeen } from './rows';
 import { matchesPlacement, projectDeparturesToStack, restorePlacement, sameStructure } from './placement';
-import { keepLimits, carryOpened, carryRaised, carryWhole, half, insertAtPlace, keepFronts, screenWith, wholeOf, withOwnFronts, withPlacesOf, withWhole, type Placement } from './wholeLayout';
+import { keepLimits, carryOpened, carryRaised, carryWhole, half, heldBy, insertAtPlace, keepFronts, screenWith, wholeOf, withOwnFronts, withPlacesOf, withWhole, type Placement } from './wholeLayout';
 import type { Box, Command, Ctx, Edge, PanelIntent, WorkspaceSpec, WorkspaceState } from './types';
 
 function setIntent(state: WorkspaceState, id: string, intent: PanelIntent | undefined): WorkspaceState {
@@ -468,16 +468,19 @@ function applyStepCommand(state: WorkspaceState, command: Command, ctx: Ctx): Wo
     return reduceCommand(state, command, ctx);
   }
   // These say themselves what the whole is; every other command is an edit of the screen.
-  const replaced = command.type === 'mode' || command.type === 'preset' || command.type === 'reset' || command.type === 'delete';
+  const anew = command.type === 'mode' || command.type === 'preset' || command.type === 'reset';
+  const replaced = anew || command.type === 'delete';
   // The first command of the user takes in the panels nobody placed, where they stand.
   const opened = state.wholeLayout && command.type !== 'mode' ? carryWhole(state, state, ctx.spec) : state;
   const seen = replaced ? opened : answerPreferences(opened, ctx);
   const next = recordUserEdit(seen, reduceCommand(seen, command, ctx), command);
   if (next === seen) return state;
   const placement = placementOf(command, seen);
-  const carried = withOwnFronts(carryWhole(replaced ? next : seen, next, ctx.spec, placement, placed => normalizeWorkspace(placed, ctx)), ctx.spec);
+  // A new arrangement gave every row its limit anew.
+  const held = heldBy(anew ? next : state);
+  const carried = withOwnFronts(carryWhole(replaced ? next : seen, next, ctx.spec, placement, placed => normalizeWorkspace(placed, ctx), held), ctx.spec);
   // Rows read from the whole again keep the limits of the screen. These commands give rows new numbers, so there only what they gave counts.
-  const gives = (replaced && command.type !== 'delete') || command.type === 'resizeRow' || (command.type === 'engineEdit' && command.edit.kind === 'resizeRow');
+  const gives = anew || command.type === 'resizeRow' || (command.type === 'engineEdit' && command.edit.kind === 'resizeRow');
   const edited = keepLimits(carried.layout, next.layout, ctx);
   // Panels that got a row of their own got its number too. A group moves with the height of its row.
   const stood = placement && !movesRow(command, seen) ? removePanels(seen.layout, new Set(placement.ids)).layout ?? seen.layout : seen.layout;
@@ -504,13 +507,18 @@ function placementOf(command: Command, state: WorkspaceState): Placement | undef
   if (command.type === 'moveBelow') return { ids: [command.panelId], target: { rowAt: layoutRows(state.layout).length } };
   if (command.type !== 'engineEdit' || command.edit.kind !== 'drop') return undefined;
   const { panels, whole, target, tabIndex } = command.edit;
-  const first = itemAt(panels, 0);
+  const [first] = panels;
+  if (first === undefined) return undefined;
   const own = whole && locatePanel(state.layout, first) ? locatePanel(wholeOf(state), first)?.group : undefined;
   return { ids: own?.panels ?? panels, front: own?.active, target, tabIndex, native: true };
 }
 
 export function applyCommand(state: WorkspaceState, command: Command, ctx: Ctx): WorkspaceState {
-  const next = editWorkspace(state, command, ctx);
+  const ids = placementOf(command, state)?.ids;
+  const moved = ids && { ids, withRow: movesRow(command, state) };
+  // These follow a new declaration, and the minimums of the one before are not known here.
+  const rowMinimum = command.type === 'stage' || command.type === 'constraints' ? undefined : ctx.spec.rowMinimum;
+  const next = editWorkspace(state, command, { ...ctx, before: ctx.before ?? { layout: state.layout, rowMinimum, moved } });
   // These two build the arrangement from the declaration, also when it is the one in use.
   return command.type === 'preset' || command.type === 'reset' ? keepSameState(state, next) : next;
 }

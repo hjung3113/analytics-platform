@@ -20,6 +20,8 @@ export type Declaration = Readonly<{
   identity: string;
   ids: readonly string[];
   defaultLayoutRevision?: string;
+  /** The minimums its rows are drawn with. */
+  rowMinimum?: WorkspaceSpec['rowMinimum'];
 }>;
 
 export type Opening = Readonly<{

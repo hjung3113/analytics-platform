@@ -7,25 +7,30 @@
 //   Exception, with steps: the parts of one row of the whole layout share its one limit, so in a window lower than the wished heights a part can change
 //   height when its sibling leaves or returns, never above the sum of the parts as drawn, until the next opening.
 // 3 After an opening, drawn = max(minimum, min(stored, visible)).
-// 4 An observation changes no stored height except of a row that waits for an entry proportion.
-// 5 A preference is recorded only when the row, the shared memory and the whole layout hold it.
-// 6 A dragged height is not limited before the next opening, and a declaration changes no shared row whose own members stayed.
-//   Exceptions, with steps: a row without a height of its own in the whole layout opens again at each step; a height only a minimum raised goes back;
-//   a member that leaves or returns divides its row. Without steps, a panel that leaves gives every shared row its remembered height again (#3647).
+// 4 An observation changes no stored height except of a row that waits for an entry proportion, in the holder that waits.
+// 5 A preference is recorded when the row, the shared memory and the whole layout hold it, and then only. One rule stands beside it: a height that the
+//   person's own action sets or restores comes before a preference declared earlier.
+// 6 A dragged row is drawn at the height of the drag until it is divided, takes an answer or is opened again, and a declaration changes no shared row whose
+//   own members stayed. With steps such a row is taken from the whole layout again when the step shows other panels of it. Without steps, a panel that
+//   leaves gives every shared row its remembered height again, if no ordinary tab comes with it (#3647).
 //
-// Each sequence of events runs twice, with two histories of the visible height. Laws 1 and 4 to 6 compare states, and law 1 goes on with the other rows
-// when a number was worked out from the screen. Law 2 compares the drawing with `rowHeightLimits`, which works out one height for every row from the
-// events and never reads a limit from the state. `rowHeights.sequences` holds fixed sequences with the drawn heights written out.
-import { isDeepStrictEqual } from 'node:util';
+// Each sequence of events runs twice, with two histories of the visible height. Law 1 compares every stored height of the two: one may differ only in the
+// row and the holder where it was worked out from the screen, or that took its number from there. Law 2 compares the drawing with `rowHeightLimits`, which
+// works out one height for every row from the events and never reads a limit from the state.
+//
+// After an event the expectation reads which rows there are, their weights and their stored heights from the engine, except the height of a drag and the end
+// of an undo record, which the event decides. So a wrong division, record or default height is not seen here by law 2 alone: law 1 (between the histories),
+// law 6 and the literal heights of `rowHeights.sequences` («what the expectation reads from the engine») own those.
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { locatePanel } from '../../../dock/engine/tree';
-import { serializePreference } from '../storage';
+import { flattenOf, removePanels, type Slot } from '../../../dock/engine/edit';
+import { locatePanel, type Layout } from '../../../dock/engine/tree';
+import { matchesPlacement } from '../placement';
 import type { Command, WorkspaceState } from '../types';
 import { carryWhole, wholeOf } from '../wholeLayout';
 import { declare, declaredIds, dispatch, drawnHeights, enter, followsDefault, group, isAutomatic, minimumOf, MEMBERS, observe, open, panelsOf, preferenceOf, rowsIn, specOf, split, UNIVERSE,
   type Area, type Declared, type PanelId, type Session } from './rowHeightSession';
-import { anewAt, drawnAt, follow, observedAt, sharesOf, type Gesture, type History } from './rowHeightLimits';
+import { anewAt, askedAnew, drawnAt, enteredAt, follow, observedAt, sharesOf, type Gesture, type History } from './rowHeightLimits';
 
 const only = (process.env.HEIGHT_LAWS ?? '').split(',').filter(Boolean);
 const law = (id: number) => only.length === 0 || only.includes(String(id));
@@ -65,6 +70,8 @@ type Act =
   | { do: 'move' | 'split' | 'drop'; id: PanelId; to: PanelId; at: 'center' | 'top' | 'bottom' | 'left' | 'right'; whole: boolean }
   | { do: 'dropBelow'; id: PanelId; row: number }
   | { do: 'resize' | 'dockResize'; row: number; px: number }
+  /** A drag that ends at the stored height, which is no height the person sees while the row is limited. */
+  | { do: 'resizeToStored'; row: number }
   | { do: 'reorder' | 'reset' }
   | { do: 'mode'; mode: 'fit' | 'stack' }
   | { do: 'preset'; id: 'base' | 'wide' };
@@ -86,6 +93,7 @@ const act: fc.Arbitrary<Act> = fc.oneof(
   { weight: 4, arbitrary: fc.record({ do: fc.constantFrom('move' as const, 'split' as const, 'drop' as const), id: panel, to: panel, at: fc.constantFrom('center' as const, 'top' as const, 'bottom' as const, 'left' as const, 'right' as const), whole: fc.boolean() }) },
   { weight: 1, arbitrary: fc.record({ do: fc.constant('dropBelow' as const), id: panel, row: fc.nat(3) }) },
   { weight: 3, arbitrary: fc.record({ do: fc.constantFrom('resize' as const, 'dockResize' as const), row: fc.nat(3), px: heights }) },
+  { weight: 1, arbitrary: fc.record({ do: fc.constant('resizeToStored' as const), row: fc.nat(3) }) },
   { weight: 1, arbitrary: fc.record({ do: fc.constantFrom('reorder' as const, 'reset' as const) }) },
   { weight: 1, arbitrary: fc.record({ do: fc.constant('mode' as const), mode: fc.constantFrom('fit' as const, 'stack' as const, 'stack' as const) }) },
   { weight: 1, arbitrary: fc.record({ do: fc.constant('preset' as const), id: fc.constantFrom('base' as const, 'wide' as const) }) },
@@ -138,6 +146,7 @@ function commandOf(a: Act, s: Session, reach: number): Command | undefined {
       if (layout.mode !== 'stack' || a.row >= layout.rows.length) return undefined;
       return { type: 'engineEdit', edit: { kind: 'resizeRow', index: a.row, heights: layout.rows.map(({ px }, at) => at === a.row ? Math.min(a.px, reach) : px ?? 360) } };
     }
+    case 'resizeToStored': return undefined;
     case 'reorder': {
       if (layout.mode !== 'stack' || layout.rows.length < 2) return undefined;
       const nodes = layout.rows.map(({ node }) => node).reverse();
@@ -148,13 +157,13 @@ function commandOf(a: Act, s: Session, reach: number): Command | undefined {
     case 'reset': return { type: 'reset' };
   }
 }
-const draggedRow = (a: Act) => a.do === 'resize' || a.do === 'dockResize' ? a.row : undefined;
+const draggedBy = (a: Act) => a.do === 'resize' || a.do === 'dockResize' ? { row: a.row, px: a.px } : undefined;
 function gestureOf(a: Act, s: Session, d: Declared): Gesture {
   // The first command takes the panels nobody placed into the whole layout, where they stand.
   const all = rowsIn(wholeOf(s.state.wholeLayout ? carryWhole(s.state, s.state, specOf(d)) : s.state));
   const asGroup = (a.do === 'drop' && a.whole) || (a.do === 'moveBelow' && all.some(({ panels }) => panels.length === 1 && panels[0] === a.id));
   const moves = a.do === 'moveBelow' || a.do === 'move' || a.do === 'split' || a.do === 'drop' || a.do === 'dropBelow';
-  return { dragged: draggedRow(a), moved: a.do === 'drop' && a.whole ? groupOf(s, a.id) : moves ? [a.id] : [], asGroup, command: true, keepsPlaces: a.do === 'hide' || a.do === 'show' };
+  return { command: a.do, ...('id' in a ? { id: a.id } : {}), dragged: draggedBy(a), moved: a.do === 'drop' && a.whole ? groupOf(s, a.id) : moves ? [a.id] : [], asGroup };
 }
 
 function declaredAfter(d: Declared, e: Extract<Event, { on: 'declare' | 'open' }>): Declared {
@@ -165,43 +174,62 @@ function declaredAfter(d: Declared, e: Extract<Event, { on: 'declare' | 'open' }
 // ---- law 2: how high a row is drawn ---------------------------------------------------------------------------------------------------------
 /** What was checked: rows compared between the histories and rows `free` of it, drawn rows, drawn rows after a drag, dispatches of two commands. */
 const counts = { runs: 0, compared: 0, drawn: 0, dragged: 0, batches: 0, free: 0, ended: {} as Record<string, number> };
-const rowsOf = (s: Session) => rowsIn(s.state.layout);
 
 function checkDrawn(s: Session, history: History, d: Declared, area: Area, label: string): void {
   if (area === null || !law(2) || s.state.layout.mode !== 'stack') return;
   const drawn = drawnHeights(s, d, area);
   history.screen.forEach((row, at) => {
+    expect(rowsOf(s)[at]?.px, `law 2, ${label}: ${row.panels.join('+')} stores`).toBe(row.px);
     if (row.px === undefined) return;
     counts.drawn += 1;
     expect(drawn[at], `law 2, ${label}: ${row.panels.join('+')} holds ${row.px} and is drawn on ${area}`).toBe(drawnAt(row, minimumOf(d, row.panels), area));
   });
 }
 
-// ---- law 1: what a session stores -----------------------------------------------------------------------------------------------------------
+// ---- laws 1 and 4: what a session stores ----------------------------------------------------------------------------------------------------
+type Numbered = { panels: string[]; px: number | undefined };
+/** One stored height: of a row of `holder`, of the place a panel left, or the one that members share. */
+type Cell = Numbered & { holder: string };
 const samePanels = (left: { panels: string[] }, right: { panels: string[] }) => left.panels.length === right.panels.length && left.panels.every(id => right.panels.includes(id));
+const meets = (left: { panels: string[] }, right: { panels: string[] }) => left.panels.some(id => right.panels.includes(id));
 const isMember = (id: string) => (MEMBERS as readonly string[]).includes(id);
-const holdersOf = ({ layout, wholeLayout, hiddenLayout, otherMode }: WorkspaceState) =>
-  ({ screen: rowsIn(layout), whole: rowsIn(wholeLayout), undo: rowsIn(hiddenLayout?.base), kept: rowsIn(otherMode?.layout) });
-/** What the holders store, without the numbers of the panels in `free`. The height that members share is one of their numbers. */
-const storedOf = (state: WorkspaceState, free: ReadonlySet<string>) => ({
-  mode: state.layout.mode, memory: [...free].some(isMember) ? 'free' : state.sharedRows?.details?.height,
-  seen: Object.fromEntries(Object.entries(state.preferredSeen ?? {}).filter(([id]) => !free.has(id))),
-  ...Object.fromEntries(Object.entries(holdersOf(state)).map(([holder, rows]) => [holder, rows.map(({ panels, px }) => [panels, panels.some(id => free.has(id)) ? 'free' : px])])),
-});
-const serialized = (state: WorkspaceState) => serializePreference(state);
-const unsizedIn = (s: Session) => rowsOf(s).flatMap(({ panels, px }) => px === undefined ? panels : []);
-/** The panels of the rows that wait for their entry proportion. */
-const waitingIn = (s: Session, d: Declared) => isAutomatic(s, d) ? [] : unsizedIn(s);
-/** The panels that stand in one row with one of `free` in any holder: their number comes from the same row. */
-function withRowmates(free: Iterable<string>, states: WorkspaceState[]): Set<string> {
-  const all = new Set(free);
-  const rows = states.flatMap(state => Object.values(holdersOf(state)).flat());
-  for (let size = -1; size !== all.size;) {
-    size = all.size;
-    rows.filter(({ panels }) => panels.some(id => all.has(id))).forEach(({ panels }) => { panels.forEach(id => all.add(id)); });
-  }
-  return all;
+const rowsOf = (s: Session) => rowsIn(s.state.layout);
+function cellsOf(state: WorkspaceState): Cell[] {
+  const rows = (holder: string, layout: Layout | undefined) => rowsIn(layout).map(({ panels, px }): Cell => ({ holder, panels, px }));
+  const place = (holder: string, id: string, share: Slot['share'] | undefined): Cell[] => share && 'px' in share ? [{ holder, panels: [id], px: share.px }] : [];
+  return [
+    ...rows('screen', state.layout), ...rows('whole', wholeOf(state)), ...rows('kept', state.otherMode?.layout), ...rows('undo', state.hiddenLayout?.base),
+    ...(state.memory?.departures ?? []).flatMap(({ panelId, slot }) => place('left', panelId, slot.share)),
+    ...Object.entries(state.panels ?? {}).flatMap(([id, { slot }]) => place('hidden', id, slot?.share)),
+    { holder: 'memory', panels: [], px: state.sharedRows?.details?.height },
+  ];
 }
+type Differing = Omit<Cell, 'px'> & { px: [number | undefined, number | undefined] };
+/** The cells that do not hold the same number in both states. One that only one of them has holds none in the other. */
+function differences(mine: WorkspaceState, theirs: WorkspaceState): Differing[] {
+  const cells = new Map<string, Differing>();
+  [mine, theirs].forEach((state, side) => {
+    for (const { holder, panels, px } of cellsOf(state)) {
+      const key = JSON.stringify([holder, [...panels].sort()]);
+      const cell = cells.get(key) ?? { holder, panels, px: [undefined, undefined] };
+      cell.px[side as 0 | 1] = px;
+      cells.set(key, cell);
+    }
+  });
+  return [...cells.values()].filter(({ px }) => px[0] !== px[1]);
+}
+/**
+ * Whether the number of `cell` can be that of `source`, which differed before: in one history at least it still is, or `cell` holds a part or the sum of
+ * it (`isSum`: a row of the whole layout that stands on screen as several), or it is a row that waited in one history and has its number since this event.
+ */
+function comesFrom(cell: Differing, source: Differing, isSum: boolean): boolean {
+  const shared = cell.holder === 'memory' || source.holder === 'memory';
+  if (!(shared ? [...cell.panels, ...source.panels].every(isMember) : meets(cell, source))) return false;
+  return cell.px.some((px, at) => px === source.px[at]) || (!shared && (isSum || !samePanels(cell, source) || source.px.includes(undefined)));
+}
+const unsizedIn = (s: Session) => rowsOf(s).filter(({ px }) => px === undefined);
+/** The rows that wait for their entry proportion. */
+const waitingIn = (s: Session, d: Declared) => isAutomatic(s, d) ? [] : unsizedIn(s);
 
 // ---- laws 3 to 6 ----------------------------------------------------------------------------------------------------------------------------
 function checkOpened(s: Session, d: Declared, area: Area, label: string): void {
@@ -213,67 +241,102 @@ function checkOpened(s: Session, d: Declared, area: Area, label: string): void {
 }
 function checkObserved(before: Session, after: Session, d: Declared, area: Area, label: string): void {
   if (!law(4)) return;
-  const waiting = area === null ? [] : waitingIn(before, d);
-  const free = withRowmates(waiting, [before.state]);
-  expect(storedOf(after.state, free), `law 4, ${label}: an observation changed a stored height`).toEqual(storedOf(before.state, free));
-  if (waiting.length === 0) return;
+  const waits = area === null ? [] : waitingIn(before, d);
+  const now = cellsOf(after.state);
+  const isWaiting = ({ holder, panels, px }: Cell) => px === undefined && (holder === 'screen' || holder === 'whole') && waits.some(row => meets(row, { panels }));
+  expect(now, `law 4, ${label}: an observation changed a stored height`).toEqual(cellsOf(before.state).map((cell, at) => isWaiting(cell) ? { ...cell, px: now[at]?.px } : cell));
+  if (waits.length === 0) return;
   expect(waitingIn(after, d), `law 4, ${label}: a row still waits`).toEqual([]);
   // An opening nobody touched gets the heights it would have got if the area had been known at once.
   if (before.state === before.opened.state) expect(rowsOf(after), `law 4, ${label}: an entry proportion`).toEqual(rowsOf(open(before.scope, before.records, d, area)));
 }
-function checkRecorded(before: Session, after: Session, d: Declared, label: string, command?: Act['do']): void {
+
+/**
+ * Law 5, both ways: every panel in a row has its preference recorded, and one that is recorded now has its height in every holder. The one rule beside it:
+ * a height that the person's own action sets or restores (`act`) comes before a preference declared earlier. An automatic row has no height until then.
+ */
+function checkRecorded(before: Session, after: Session, d: Declared, label: string, act?: Act): void {
+  const { layout, wholeLayout, sharedRows, preferredSeen } = after.state;
   if (!law(5)) return;
-  const { sharedRows, wholeLayout, hiddenLayout, preferredSeen } = after.state;
-  for (const [id, asked] of Object.entries(preferredSeen ?? {})) {
-    if (asked <= (before.state.preferredSeen?.[id] ?? 0)) continue;
-    const holding = (layout: WorkspaceState['layout'] | undefined) => rowsIn(layout).find(({ panels }) => panels.includes(id));
-    const [row, whole, undo] = [holding(after.state.layout), holding(wholeLayout), holding(hiddenLayout?.base)];
-    // The undo of a hide gives the saved height back, whatever the panel declared meanwhile (`commands.reopenDeclaration`).
-    const saved = holding(before.state.hiddenLayout?.base);
-    if (command === 'show' && saved && row && row.px === saved.px) continue;
-    expect(row ?? whole ?? undo, `law 5, ${label}: ${id} asked ${asked} and no row holds it`).toBeDefined();
-    const memory = sharedRows?.details?.height;
-    // A row without a height takes the remembered one, else the preference, when it gets one.
-    for (const [holder, own] of Object.entries({ row, whole, undo })) if (own) expect(own.px ?? (own.apart && own.panels.every(isMember) ? memory : undefined) ?? asked, `law 5, ${label}: ${id} asked ${asked}, ${holder}`).toBeGreaterThanOrEqual(asked);
-    if (memory !== undefined && row?.apart && row.panels.every(isMember)) expect(memory, `law 5, ${label}: ${id} in the shared memory`).toBeGreaterThanOrEqual(asked);
+  const recorded = Object.entries(preferredSeen ?? {}).filter(([id, px]) => px !== before.state.preferredSeen?.[id]).map(([id]) => id);
+  expect(recorded.filter(id => !rowsOf(after).some(({ panels }) => panels.includes(id))), `law 5, ${label}: recorded without a row`).toEqual([]);
+  if (layout.mode === 'fit') return;
+  const undone = act?.do === 'show' && !!before.state.hiddenLayout?.hidden.includes(act.id);
+  for (const row of rowsOf(after)) for (const id of row.panels) {
+    const asked = d.prefs[id as PanelId];
+    expect(preferredSeen?.[id], `law 5, ${label}: ${id} stands in a row and asks ${asked}`).toBe(asked);
+    if (asked === undefined || asked <= (before.state.preferredSeen?.[id] ?? 0)) continue;
+    const frozen = act !== undefined && unsizedIn(before).some(old => old.panels.includes(id));
+    if (undone || frozen || row.px === undefined) continue;
+    const memory = row.apart && row.panels.every(isMember) ? sharedRows?.details?.height : undefined;
+    const holders = [row.px, rowsIn(wholeLayout).find(({ panels }) => panels.includes(id))?.px, memory];
+    for (const px of holders) expect(px ?? asked, `law 5, ${label}: ${id} asked ${asked}, in ${JSON.stringify(holders)}`).toBeGreaterThanOrEqual(asked);
   }
 }
-function checkDeclared(before: Session, after: Session, d0: Declared, d: Declared, label: string): void {
-  if (!law(6) || before.state.layout.mode === 'fit') return;
+
+/** The panels that came to the screen with no valid record of a place, and with no declared row or a mark that they once had another: they become tabs. */
+function ordinaryArrivals(before: Session, after: Session): string[] {
+  const { memory, layout } = before.state;
+  const now = panelsOf(after);
+  const rest = removePanels(layout, new Set(panelsOf(before).filter(id => !now.includes(id)))).layout;
+  return now.filter(id => !panelsOf(before).includes(id)).filter(id => {
+    const record = memory?.departures?.find(({ panelId }) => panelId === id);
+    if (record && rest && !flattenOf(record.slot) && matchesPlacement(rest, record)) return false;
+    return id === 'extra' || !!record || !!memory?.marked?.includes(id);
+  });
+}
+/** #3647, without steps: when a panel leaves and no ordinary tab comes, every shared row takes its remembered height again. */
+const remembersAgain = (before: Session, after: Session, d: Declared) => !d.steps && before.state.sharedRows?.details?.height !== undefined
+  && panelsOf(before).some(id => !panelsOf(after).includes(id)) && ordinaryArrivals(before, after).length === 0;
+
+/** With steps, a step whose panels of the whole layout are not those on screen takes its rows from the whole layout again. */
+function stepsAnew(before: Session, after: Session): boolean {
   const [was, now] = [panelsOf(before), panelsOf(after)];
-  const arrived = now.filter(id => !was.includes(id));
-  const departed = was.filter(id => !now.includes(id));
+  const shown = rowsIn(wholeOf(before.state)).flatMap(({ panels }) => panels).filter(id => now.includes(id));
+  return was.length !== shown.length || was.some(id => !shown.includes(id));
+}
+function checkDeclared(before: Session, after: Session, d: Declared, label: string): void {
+  if (!law(6) || before.state.layout.mode === 'fit' || isAutomatic(after, d)) return;
+  const [again, anew] = [remembersAgain(before, after, d), d.steps && stepsAnew(before, after)];
+  const remembered = before.state.sharedRows?.details?.height;
+  const whole = anew ? sharesOf(wholeOf(before.state), panelsOf(after), after.state, d) : [];
   for (const row of rowsOf(after)) {
-    const old = rowsOf(before).find(({ panels }) => panels.length === row.panels.length && panels.every(id => row.panels.includes(id)));
+    const old = rowsOf(before).find(other => samePanels(other, row));
     if (!old || old.px === undefined || !row.apart || !row.panels.every(isMember)) continue;
-    const own = rowsIn(before.state.wholeLayout ?? before.state.layout).find(({ panels }) => row.panels.some(id => panels.includes(id)));
-    // With steps, a row without a height of its own in the whole layout opens again at every step, by the same rules.
-    if (d.steps && own?.px === undefined) continue;
-    const minimum = minimumOf(d, row.panels);
-    const remembered = before.state.sharedRows?.details?.height;
-    // #3647, without steps: a panel that leaves gives every shared row its remembered height again, unless an ordinary tab arrives too.
-    const again = !d.steps && departed.length > 0 && remembered !== undefined;
-    const bases = again ? [remembered, ...(arrived.length > 0 ? [old.px] : [])] : [old.px];
-    const asked = preferenceOf(d, row.panels) ?? 0;
-    const owed = asked > (preferenceOf(d0, row.panels) ?? 0) || row.panels.some(id => (before.state.preferredSeen?.[id] ?? 0) < (d.prefs[id as PanelId] ?? 0));
-    // With steps, a member that leaves or returns to a column of the row divides it anew. And the whole layout does not take a height that only a
-    // minimum raised, so the row goes back to its own once that minimum has ended.
-    const siblings = own?.panels.some(id => !row.panels.includes(id) && (arrived.includes(id) || departed.includes(id)));
-    const share = d.steps && (siblings || (old.px === RAISED_MINIMUM && minimum < RAISED_MINIMUM))
-      ? sharesOf(before.state.wholeLayout, now, after.state, d).find(({ panels }) => panels.some(id => row.panels.includes(id)))?.px : undefined;
-    if (share !== undefined) bases.push(share);
-    const allowed = bases.flatMap(px => [Math.max(px, minimum), ...(owed ? [Math.max(px, minimum, asked)] : [])]);
-    expect(allowed, `law 6, ${label}: ${row.panels.join('+')} kept its members`).toContain(row.px);
+    // A row without a height of its own in the whole layout opens there as for the first time.
+    const own = anew ? whole.find(other => meets(other, row))?.px ?? remembered ?? preferenceOf(d, row.panels) ?? 360 : again ? remembered ?? 0 : old.px;
+    expect(row.px, `law 6, ${label}: ${row.panels.join('+')} kept its members`).toBe(Math.max(own, minimumOf(d, row.panels), askedAnew(before, d, row.panels) ?? 0));
   }
 }
-/** The height the person dragged a row to, for as long as that row is there. */
-type Drag = { panels: string[]; px: number };
-/** With steps, the panels of one row of the whole layout share its height, so a drag of a part ends when another part leaves or returns. */
-const stillWhole = (drags: Drag[], before: Session, after: Session) => drags.filter(({ panels }) => {
+
+/** A declaration places no panel. */
+const declared: Gesture = { moved: [], asGroup: false };
+/** The height the person dragged a row to, and with steps the panels on screen of its row of the whole layout. */
+type Drag = { panels: string[]; px: number; beside: string[] };
+const besideOf = (row: { panels: string[] }, s: Session) => rowsIn(wholeOf(s.state)).filter(other => meets(other, row)).flatMap(({ panels }) => panels).filter(id => panelsOf(s).includes(id)).sort();
+/**
+ * The drag of a row after an event: it goes on with the row, also when another panel comes into it, until the row is divided, takes an answer or is opened again.
+ * With steps, the parts of one row of the whole layout share its height, so a part is divided anew when another part leaves or returns.
+ */
+function followDrag({ panels, px, beside }: Drag, before: Session, after: Session, d: Declared, { command, moved, asGroup }: Gesture, undo: History['undo']): Drag[] {
   const [was, now] = [panelsOf(before), panelsOf(after)];
-  const own = rowsIn(before.state.wholeLayout).filter(row => row.panels.some(id => panels.includes(id))).flatMap(row => row.panels);
-  return own.every(id => panels.includes(id) || was.includes(id) === now.includes(id));
-});
+  // A group that keeps a row to itself moves with its height. In another row it takes the height of that row.
+  const own = asGroup && rowsOf(after).some(row => samePanels(row, { panels: moved }) && samePanels(row, { panels })) ? panels : panels.filter(id => !moved.includes(id));
+  const [row, ...others] = rowsOf(after).filter(other => meets(other, { panels: own }));
+  if (!own.length || others.length) return [];
+  // A row that is away comes back as it was, by the undo record or the whole layout. There, a part leaves its height to the parts that stay, and a new
+  // arrangement of the screen opens it again.
+  const kept = d.steps ? command !== 'reorder' && beside.every(id => panels.includes(id)) : undo;
+  if (!row) return kept ? [{ panels, px, beside }] : [];
+  const changed = was.length !== now.length || was.some(id => !now.includes(id));
+  const whole = rowsIn(wholeOf(before.state)).filter(other => meets(other, { panels: own }));
+  const divided = d.steps && moved.length === 0 && besideOf(row, after).join() !== beside.join();
+  const unplaced = d.steps && changed && whole.length === 0;
+  const memberCame = row.panels.some(id => isMember(id) && !was.includes(id)) && row.panels.every(isMember);
+  const remembered = !d.steps && before.state.sharedRows?.details?.height !== undefined && row.panels.every(isMember) && (memberCame || remembersAgain(before, after, d));
+  const answered = Math.max(minimumOf(d, row.panels), askedAnew(before, d, row.panels) ?? 0) > px;
+  return divided || unplaced || remembered || answered ? [] : [{ panels: row.panels, px, beside: besideOf(row, after) }];
+}
 function checkDragged(drags: Drag[], s: Session, d: Declared, area: Area, label: string): void {
   if (!law(6) || area === null) return;
   const drawn = drawnHeights(s, d, area);
@@ -281,7 +344,7 @@ function checkDragged(drags: Drag[], s: Session, d: Declared, area: Area, label:
     const drag = drags.find(other => samePanels(other, row));
     if (!drag) return;
     counts.dragged += 1;
-    expect(drawn[at], `law 6, ${label}: ${row.panels.join('+')} was dragged to ${drag.px}`).toBeGreaterThanOrEqual(drag.px);
+    expect(drawn[at], `law 6, ${label}: ${row.panels.join('+')} was dragged to ${drag.px}`).toBe(drag.px);
   });
 }
 
@@ -298,62 +361,62 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
   const events = drawnEvents.map((e): Event => e.on === 'area' ? { ...e, areas: [n.area(e.areas[0]), n.area(e.areas[1])] }
     : e.on === 'declare' ? { ...e, prefs: n.prefs(e.prefs) } : e);
   const record = recordOf(first);
+  const records: Session['records'] = record === undefined ? {} : { A: record };
   const sides = begin.map((area): Side => {
-    const s = open('A', record === undefined ? {} : { A: record }, d, area);
+    const s = open('A', records, d, area);
     checkOpened(s, d, area, 'open');
     return { s, area, history: anewAt(s, area), drags: [] };
   }) as [Side, Side];
-  /** By scope, the panels whose number was worked out from the screen, so that it may differ between the two histories. */
-  const freed: Record<string, Set<string>> = {};
-  /** The scopes where only one history follows the default arrangement, so that only the screen is comparable. */
+  /** By scope, the stored heights that differ between the two histories, each because it comes from the screen. */
+  const free: Record<string, Differing[]> = {};
+  /** The rows whose number this event worked out from the screen. */
+  let spent: string[][] = [];
+  /** The scopes where only one history follows the default arrangement, so that only the arrangement on screen is comparable. */
   const parted = new Set<string>();
+  const editedInOne = new Set<string>();
   counts.runs += 1;
-  const compare = (label: string) => {
-    if (!law(1)) return;
+  const compare = (label: string, opens = false) => {
     const [mine, theirs] = [sides[0].s, sides[1].s];
-    const states = [mine.state, theirs.state];
-    // Automatic rows that only one history has frozen are the look of its screen, and so is the number of a row that came to stand beside them.
-    if (isAutomatic(mine, d) !== isAutomatic(theirs, d)) end('automatic rows frozen', sides.flatMap(({ s }) => isAutomatic(s, d) ? unsizedIn(s) : []));
-    const free = freed[mine.scope] ?? new Set();
-    if ([...free].some(isMember)) {
-      // A row that took the height the members share took the number of the freed member.
-      rowsOf(mine).forEach(({ panels, px }, at) => {
-        if (panels.some(isMember) && px === mine.state.sharedRows?.details?.height && rowsOf(theirs)[at]?.px === theirs.state.sharedRows?.details?.height) panels.forEach(id => free.add(id));
-      });
+    const { scope } = mine;
+    if (law(1)) {
+      // Automatic rows that only one history has frozen are the look of its screen.
+      if (isAutomatic(mine, d) !== isAutomatic(theirs, d)) end('automatic rows frozen', sides.flatMap(({ s }) => isAutomatic(s, d) ? unsizedIn(s) : []));
+      // An opening reads what was saved, which can still differ where the two screens had become the same.
+      const [saved, other] = [mine, theirs].map(({ records }) => JSON.parse(records[scope] ?? '{"layout":{"mode":"stack","rows":[]}}') as WorkspaceState) as [WorkspaceState, WorkspaceState];
+      const from = [...free[scope] ?? [], ...opens ? differences(saved, other) : []];
+      const waiting = sides.flatMap(({ s }) => waitingIn(s, d));
+      const rows = parted.has(scope) ? [] : differences(mine.state, theirs.state);
+      const now = rows.filter(cell => cell.holder === 'screen' && [...waiting, ...spent.map(panels => ({ panels }))].some(row => meets(row, cell)));
+      // Whether an answer is higher than a row of the undo record, which ends it, depends on heights that already differ.
+      const undone = !mine.state.hiddenLayout !== !theirs.state.hiddenLayout && from.some(({ holder }) => holder === 'undo');
+      const unexplained = rows.filter(cell => !now.includes(cell) && !(undone && cell.holder === 'undo') && ![...from, ...now].some(source => comesFrom(cell, source, cell.holder === 'whole' && rowsOf(mine).filter(row => meets(row, cell)).length > 1)));
+      expect(unexplained, `law 1, ${label}: stored on ${sides[0].area}, and on ${sides[1].area}`).toEqual([]);
+      const seen = ({ state }: Session) => ({ mode: state.layout.mode, rows: rowsOf({ ...mine, state }).map(({ panels }) => panels), ...(parted.has(scope) ? {} : { seen: state.preferredSeen ?? {} }) });
+      expect(seen(theirs), `law 1, ${label}: the arrangement and the recorded preferences`).toEqual(seen(mine));
+      // A preset or reset whose proportion waits differs from the arrangement it finds, which the measured one can equal. Nothing else is an edit in one history.
+      const unlike = mine.edited !== theirs.edited || mine.opened.hasStoredState !== theirs.opened.hasStoredState;
+      if (unlike && !editedInOne.has(scope)) expect(rows.length + from.length + Number(parted.has(scope)), `law 1, ${label}: an edit in one history only`).toBeGreaterThan(0);
+      const differing = rows.filter(({ holder }) => holder === 'screen').length;
+      counts.compared += rowsOf(mine).length - differing;
+      counts.free += differing;
+      free[scope] = rows;
+      if (unlike) editedInOne.add(scope); else editedInOne.delete(scope);
     }
-    const waiting = sides.flatMap(({ s }) => waitingIn(s, d));
-    // A freed height decides whether the undo record is still lower than an answer, and whether the whole layout says more than the screen.
-    const [undo, other] = states.map(({ hiddenLayout }) => rowsIn(hiddenLayout?.base));
-    if (free.size + waiting.length > 0 && undo?.length !== other?.length) [...undo ?? [], ...other ?? []].forEach(({ panels }) => { panels.forEach(id => free.add(id)); });
-    const kept = withRowmates(free, states);
-    // A row that waits in one history only is compared when it has its number.
-    const all = withRowmates([...kept, ...waiting], states);
-    const apart = (['wholeLayout', 'hiddenLayout'] as const).filter(holder => all.size > 0 && (parted.has(mine.scope) || !mine.state[holder] !== !theirs.state[holder]));
-    const without = (state: WorkspaceState): WorkspaceState => ({ ...state, ...Object.fromEntries(apart.map(holder => [holder, undefined])) });
-    const compared = rowsOf(mine).filter(({ panels }) => !panels.some(id => all.has(id))).length;
-    counts.compared += compared;
-    counts.free += rowsOf(mine).length - compared;
-    expect(storedOf(without(theirs.state), all), `law 1, ${label}: stored on ${sides[1].area}, and on ${sides[0].area}`).toEqual(storedOf(without(mine.state), all));
-    // A preset or reset whose proportion waits differs from the arrangement it finds, which the measured one can equal. Nothing else is an edit in one history.
-    const unlike = mine.edited !== theirs.edited || mine.opened.hasStoredState !== theirs.opened.hasStoredState;
-    if (unlike) expect(all.size, `law 1, ${label}: an edit in one history only`).toBeGreaterThan(0);
-    // From the event on that brought both histories to the same numbers, they are compared again.
-    freed[mine.scope] = !unlike && isDeepStrictEqual(serialized(mine.state), serialized(theirs.state)) ? new Set() : kept;
+    spent = [];
   };
-  const end = (why: Ended, panels: string[]) => {
-    if (panels.length === 0) return;
-    const scope = sides[0].s.scope;
-    freed[scope] = new Set([...freed[scope] ?? [], ...panels]);
+  const end = (why: Ended, rows: { panels: string[] }[]) => {
+    if (rows.length === 0) return;
+    spent.push(...rows.map(({ panels }) => panels));
     counts.ended[why] = (counts.ended[why] ?? 0) + 1;
   };
-  /** The rows that had no number before the event and got one from it, or left. */
+  /** The rows that had no number before the event and got one from it. */
   const spend = (before: Session[], dBefore: Declared) => {
     before.forEach((s, at) => {
-      const now = unsizedIn(sides[at as 0 | 1].s);
-      const spent = unsizedIn(s).filter(id => !now.includes(id));
-      if (!isAutomatic(s, dBefore)) end('proportion used up while unmeasured', spent);
+      const now = rowsOf(sides[at as 0 | 1].s).filter(({ px }) => px !== undefined);
+      const given = now.filter(row => unsizedIn(s).some(old => meets(old, row)));
+      if (!isAutomatic(s, dBefore)) end('proportion used up while unmeasured', given);
       // They are frozen at the heights they were drawn at.
-      else if (sides[0].area !== sides[1].area) end('automatic rows frozen', spent);
+      else if (sides[0].area !== sides[1].area) end('automatic rows frozen', given);
     });
   };
   compare('open');
@@ -377,18 +440,18 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
       return;
     }
     if (e.on === 'act') {
+      const dBatch = d;
       const batches = sides.map(({ s }) => ({ from: s, commands: [] as Command[] }));
       for (const act of e.acts) {
         const before = sides.map(({ s }) => s);
         const reach = Math.min(...sides.map(({ area }) => area ?? Infinity));
-        const a: Act = act.do === 'resize' || act.do === 'dockResize' ? { ...act, px: n.next(Math.min(act.px, reach), -1) } : act;
+        const stored = act.do === 'resizeToStored' ? before.map(s => rowsOf(s)[act.row]?.px) : [];
+        const a: Act = act.do === 'resize' || act.do === 'dockResize' ? { ...act, px: n.next(Math.min(act.px, reach), -1) }
+          : act.do === 'resizeToStored' && stored[0] !== undefined && stored[0] === stored[1] && stored[0] <= reach ? { do: 'resize', row: act.row, px: stored[0] } : act;
         const commands = sides.map(({ s }) => commandOf(a, s, reach));
-        const row = draggedRow(a);
+        const drag = draggedBy(a);
         // A drag that ends where the row is drawn is no drag, and the two histories do not draw it at the same height.
-        if (row !== undefined && sides.some(({ s, area }) => {
-          const px = Math.max(minimumOf(d, rowsOf(s)[row]?.panels ?? []), Math.min(a.do === 'resize' || a.do === 'dockResize' ? a.px : 0, reach));
-          return [drawnHeights(s, d, area ?? 1_000_000)[row], rowsOf(s)[row]?.px].includes(px);
-        })) continue;
+        if (drag && sides.some(({ s, area }) => drawnHeights(s, d, area ?? 1_000_000)[drag.row] === Math.max(minimumOf(d, rowsOf(s)[drag.row]?.panels ?? []), drag.px))) continue;
         const dAct = a.do === 'delete' && a.id !== 'main' ? { ...d, shown: { ...d.shown, [a.id]: false } } : d;
         sides.forEach((side, at) => {
           const command = commands[at];
@@ -396,23 +459,19 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
           const s0 = side.s;
           batches[at]?.commands.push(command);
           side.s = dispatch(s0, [command], dAct, side.area);
+          const gesture = gestureOf(a, s0, d);
           const anew = a.do === 'preset' || a.do === 'reset';
           // A preset or reset that finds the same heights still gives them anew.
           if (side.s.state === s0.state && !anew) return;
           // A panel that a preset leaves away keeps its record; a reset forgets it.
           if (anew) side.history = anewAt(side.s, side.area, a.do === 'preset' ? side.history.left : undefined);
-          // Rows that enter Stack or come back to it are answers of that moment, as at an opening (12-08-height-mode-switch).
-          else if (a.do === 'mode' && a.mode === 'stack' && s0.state.layout.mode === 'fit') side.history = anewAt(side.s, side.area, side.history.left);
-          else side.history = follow(side.history, s0, side.s, side.area, dAct, d, gestureOf(a, s0, d));
-          checkRecorded(s0, side.s, dAct, label, a.do);
+          else if (a.do === 'mode' && a.mode === 'stack' && s0.state.layout.mode === 'fit') side.history = enteredAt(s0, side.s, side.area, dAct, side.history.left);
+          else side.history = follow(side.history, s0, side.s, side.area, dAct, d, gesture);
+          checkRecorded(s0, side.s, dAct, label, a);
           checkDrawn(side.s, side.history, dAct, side.area, label);
-          const { moved } = gestureOf(a, s0, d);
-          // A panel that is moved gives an answer to the row it gets, and divides or joins the ones it leaves and enters.
-          const touched = new Set([...rowsOf(s0), ...rowsOf(side.s)].filter(({ panels }) => panels.some(id => moved.includes(id))).flatMap(({ panels }) => panels));
-          side.drags = anew || a.do === 'mode' ? [] : side.drags.filter(({ panels }) => !panels.some(id => touched.has(id) || (a.do === 'delete' && id === a.id)));
-          const target = row === undefined ? undefined : rowsOf(s0)[row];
-          if (target && (a.do === 'resize' || a.do === 'dockResize')) side.drags = [...side.drags.filter(({ panels }) => !panels.some(id => target.panels.includes(id))), { panels: target.panels, px: Math.max(a.px, minimumOf(d, target.panels)) }];
-          side.drags = stillWhole(side.drags, s0, side.s);
+          side.drags = anew || a.do === 'mode' ? [] : side.drags.flatMap(old => followDrag(old, s0, side.s, dAct, gesture, side.history.undo));
+          const target = drag && rowsOf(s0)[drag.row];
+          if (target) side.drags = [...side.drags.filter(old => !meets(old, target)), { panels: target.panels, px: Math.max(drag.px, minimumOf(d, target.panels)), beside: besideOf(target, side.s) }];
           checkDragged(side.drags, side.s, dAct, side.area, label);
         });
         d = dAct;
@@ -422,18 +481,22 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
           const [mine, theirs] = sides.map(({ s }) => JSON.stringify(rowsOf(s)));
           // With steps, a row of the whole that shows some of its parts needs a height at once, so the proportion cannot wait.
           const [left, right] = sides.map(({ s }) => rowsOf(s).map(({ px }) => px));
-          const spent = (own: Side, px?: number, other?: number) => own.area === null && px === 360 && other !== px;
-          if (d.steps) end('proportion used up while unmeasured', rowsOf(sides[0].s).flatMap(({ panels }, at) => spent(sides[0], left?.[at], right?.[at]) || spent(sides[1], right?.[at], left?.[at]) ? panels : []));
-          if (sizes[0] !== sizes[1] && mine !== theirs) end('proportion as seen in Fit', sides.flatMap(({ s }) => rowsOf(s).flatMap(({ panels }) => panels)));
+          const at360 = (own: Side, px?: number, other?: number) => own.area === null && px === 360 && other !== px;
+          if (d.steps) end('proportion used up while unmeasured', rowsOf(sides[0].s).flatMap(({ panels }, at) => at360(sides[0], left?.[at], right?.[at]) || at360(sides[1], right?.[at], left?.[at]) ? [{ panels }] : []));
+          if (sizes[0] !== sizes[1] && mine !== theirs) end('proportion as seen in Fit', sides.flatMap(({ s }) => rowsOf(s)));
         }
         compare(label);
       }
-      // Two commands of one dispatch are reduced before anything is observed. That gives the same heights and limits as one after the other.
+      // Two commands of one dispatch are reduced before anything is observed or declared, and a deleted panel is undeclared for all of them.
       batches.forEach(({ from, commands }, at) => {
-        const side = sides[at as 0 | 1];
-        if (!law(2) || commands.length < 2 || commands.some(({ type }) => type === 'delete')) return;
+        const { area } = sides[at as 0 | 1];
+        if (!law(2) || commands.length < 2) return;
         counts.batches += 1;
-        expect(dispatch(from, commands, d, side.area).state, `law 2, ${label}: in one dispatch on ${side.area}`).toEqual(side.s.state);
+        const deleted = commands.flatMap(command => command.type === 'delete' ? [command.panelId] : []);
+        const narrowed = deleted.length ? { ...dBatch, deleted } : dBatch;
+        const [together, apart] = [dispatch(from, commands, narrowed, area), commands.reduce((s, command) => dispatch(s, [command], narrowed, area), from)]
+          .map(s => declare(s, narrowed, d, area).state);
+        expect(together, `law 2, ${label}: in one dispatch on ${area}`).toEqual(apart);
       });
       return;
     }
@@ -453,16 +516,11 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
         checkOpened(side.s, d, side.area, label);
       } else {
         side.s = declare(s0, dBefore, d, side.area);
-        side.history = anewDefault ? anewAt(side.s, side.area) : follow(side.history, s0, side.s, side.area, d, dBefore, { moved: [], asGroup: false, command: false });
-        if (!anewDefault) { checkDeclared(s0, side.s, dBefore, d, label); checkRecorded(s0, side.s, d, label); }
+        side.history = anewDefault ? anewAt(side.s, side.area) : follow(side.history, s0, side.s, side.area, d, dBefore, declared);
+        if (!anewDefault) { checkDeclared(s0, side.s, d, label); checkRecorded(s0, side.s, d, label); }
       }
       checkDrawn(side.s, side.history, d, side.area, label);
-      // Without steps, a panel that left and comes back gets a new answer, or what its record says (law 2).
-      // A shared row takes the remembered height with it (#3647).
-      const left = d.steps ? [] : panelsOf(s0).filter(id => !declaredIds(d).includes(id));
-      const again = left.length > 0 && s0.state.sharedRows?.details?.height !== undefined;
-      side.drags = anewDefault ? [] : side.drags.filter(({ panels }) => !panels.some(id => left.includes(id)) && !(again && panels.every(isMember)));
-      side.drags = stillWhole(side.drags, s0, side.s);
+      side.drags = anewDefault || e.on === 'open' ? [] : side.drags.flatMap(old => followDrag(old, s0, side.s, d, declared, side.history.undo));
       checkDragged(side.drags, side.s, d, side.area, label);
     });
     if (e.on === 'declare' && !before.every(s => followsDefault(s, dBefore, d))) spend(before, dBefore);
@@ -470,10 +528,9 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
     const follows = before.map(s => e.on === 'declare' ? followsDefault(s, dBefore, d) : s.edited);
     if (follows[0] !== follows[1]) {
       parted.add(before[0]?.scope ?? '');
-      end('edited in one history', sides.flatMap(({ s }) => panelsOf(s)));
+      end('edited in one history', sides.flatMap(({ s }) => rowsOf(s)));
     }
-    if (e.on === 'open') before.filter(s => s.edited).forEach(s => { freed[s.scope] = new Set([...freed[s.scope] ?? [], ...waitingIn(s, dBefore)]); });
-    compare(label);
+    compare(label, e.on === 'open');
   });
 }
 

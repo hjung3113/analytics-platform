@@ -57,12 +57,13 @@ function withOwnWhole(state: WorkspaceState, spec: WorkspaceSpec): WorkspaceStat
 /** `seen` is the layout the user was reading, when the caller has already taken panels out of `state`. */
 export function normalizeWorkspace(
   input: WorkspaceState,
-  ctx: Ctx,
+  given: Ctx,
   origin: RowHeightOrigin = 'live',
   seen?: Layout,
   edited = false,
 ): WorkspaceState {
-  const { spec } = ctx;
+  const { spec } = given;
+  const ctx: Ctx = origin === 'live' ? { ...given, before: given.before ?? { layout: seen ?? input.layout, rowMinimum: spec.rowMinimum } } : given;
   const state = withoutDroppedPutAway(origin === 'stored' || origin === 'opened' || (spec.awayIds && input.hiddenLayout) ? withOwnWhole(input, spec) : input, spec);
   const preset = presetOf(spec, state.preset)?.id ?? spec.initialPreset;
   const layout = repairedLayout(state.layout);

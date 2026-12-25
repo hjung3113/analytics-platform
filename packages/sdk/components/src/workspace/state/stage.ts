@@ -9,7 +9,7 @@ import { captureDepartures, comparePlacementTargets, departureLimit, matchesPlac
 import { normalizeTree } from '../../dock/engine/normalize';
 import { presetNeighbour, presetOf, presetRoot, singleGroup } from './preset';
 import { allocateStackRows, applyRowMinimums, carryRows, layoutRows, NEW_ROW_HEIGHT, answerRow, sharedDeclaration, unsizeSharedRows } from './rows';
-import { alreadyShown, carryRaised, carryWhole, keepLimits, notLowered, project, wholeOf, withWhole, without } from './wholeLayout';
+import { alreadyShown, carryRaised, carryWhole, heldBy, keepLimits, notLowered, project, wholeOf, withWhole, without } from './wholeLayout';
 import type { Ctx, PlacementMemory, RowHeightOrigin, SharedRow, WorkspaceSpec, WorkspaceState } from './types';
 
 const half: Share = { ofTarget: FULL / 2 };
@@ -483,7 +483,7 @@ export function reconcileStage(
   // A step is no edit, so the whole keeps every place. Only an arrival whose own record or mark says where it was enters it.
   const recorded = arrivals.some(id => restored.has(id) || marked?.includes(id));
   const next = !whole ? shown
-    : recorded ? carryWhole(shown, shown, spec) : withWhole(shown, whole);
+    : recorded ? carryWhole(shown, shown, spec, undefined, undefined, heldBy(state)) : withWhole(shown, whole);
   return final.layout === state.layout && final.preferredSeen === state.preferredSeen && memory === oldMemory && next.wholeLayout === state.wholeLayout
     ? state : next;
 }
