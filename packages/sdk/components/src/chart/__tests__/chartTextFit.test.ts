@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { fitAxisNames, fitName, fitParts, leastName, leastNameWidth, leastParts, nameGutter, nameIndex, nameStrip, placeValues, type ValueBar, type ValueObstacle } from '../chartTextFit';
+import { fitAxisNames, fitName, fitParts, fittedWidth, leastName, leastNameWidth, leastParts, nameGutter, nameIndex, nameStrip, placeValues, type ValueBar, type ValueObstacle } from '../chartTextFit';
 import { setChartTextMeasurer, type ChartTextFont } from '../chartTextMeasure';
 
 const font: ChartTextFont = { fontFamily: 'test', fontSize: 11, fontWeight: 400 };
@@ -74,6 +74,10 @@ describe('fitParts gives way in one order', () => {
     [5, '', ''],
   ])('at %spx', (width, name, value) => {
     expect(fitParts(parts, width, ['Inspection', 'Repair'], font)).toEqual({ name, value });
+  });
+  it('measures the gap a renderer draws beside a value without a name, and none where the caller has none', () => {
+    expect(fittedWidth({ name: '', value: '1,234' }, font)).toBe(fittedWidth({ name: 'ab', value: '1,234' }, font, ''));
+    expect(fittedWidth({ name: '', value: '1,234' }, font, '')).toBe(50);
   });
   it('drops the value for a name that would read as another beside it', () => {
     expect(fitParts({ name: 'Line one north', value: '1,234' }, 130, ['Line two north'], font)).toEqual({ name: 'Line one nor…', value: '' });

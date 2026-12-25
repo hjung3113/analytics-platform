@@ -11,8 +11,11 @@ import { QueryPanelContentContext } from '../workspace/panelContext';
 import { ChartBoundsLegend } from './ChartBoundsLegend';
 import { ChartUnitLine } from './ChartUnitLine';
 import { placeUnits, unitTexts, valueWithUnit, withUnit } from './chartUnit';
+import { useSameValue } from './chartDrawing';
 import { ChartTableToggle } from './ChartInteractionToolbar';
 import { chartDiagnostic } from './chartRows';
+import { HIDDEN_NAME, othersIn } from './chartTextFit';
+import { FittedText } from './FittedText';
 import type { ChartBoundLabels } from './chartBounds';
 import { IntervalTable } from './canvasChartTable';
 import { statusGlyph, statusText, type ChartStatus } from './chartStatus';
@@ -169,6 +172,8 @@ export function SmallMultiplesGrid({ title, unit, series, columns = DEFAULT_COLU
       .sort((a, b) => sort.compare(a.source, b.source))
       .map(({ tile }) => tile);
   }, [inputTiles, series, sort]);
+  const labels = useSameValue(series.map(item => item.label));
+  const tileNames = useMemo(() => othersIn(labels), [labels]);
   const priorResult = useContext(QueryPanelContentContext) === 'prior';
   const canSelect = !!analysisSelectionOutput && !selectionDisabled && !priorResult;
   const available = useMemo(() => canSelect ? [...new Set(series.flatMap(s => s.selectionValue ? [s.selectionValue] : []))].sort() : undefined, [series, canSelect]);
@@ -357,7 +362,7 @@ export function SmallMultiplesGrid({ title, unit, series, columns = DEFAULT_COLU
                     !paint && (pressed ? 'border-border-selected' : 'border-transparent'))}>
                   {pressed && <RowSelectionBar />}
                   <span className={cn('flex min-w-0 shrink-0 items-center gap-1.5', !independent && 'h-lh', compact ? 'text-tiny leading-3' : 'text-xs')}>
-                    <span className="min-w-0 truncate">{tile.label}</span>
+                    <FittedText name={tile.label} others={tileNames} nothing={HIDDEN_NAME} />
                     {status && <span aria-hidden className={cn('ml-auto shrink-0', iconTone[status.tone])}>
                       {status.tone === 'neutral' ? statusGlyph(status) : <TriangleAlert className={compact ? 'size-3' : 'size-3.5'} />}
                     </span>}
