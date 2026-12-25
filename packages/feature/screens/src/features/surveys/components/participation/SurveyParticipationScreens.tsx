@@ -18,7 +18,7 @@ import {
   type SurveyResponseSubmission,
   surveyResponseSubmissionSchema,
 } from '@ap/feature-shared';
-import { Button, EmptyState, PageShell, Skeleton, SkeletonRows } from '@ap/ui';
+import { Button, EmptyState, PageShell, Skeleton, SkeletonRows, useFormSurface } from '@ap/ui';
 import * as React from 'react';
 import {
   useAnswerableSurveys,
@@ -30,6 +30,7 @@ import { type RespondentAnswer, RespondentQuestion } from '../respond/Respondent
 import { getVisibleRespondentQuestions } from '../respond/branching';
 import { countNonEmptyRespondentAnswers } from '../respond/progress';
 import { useSurveyManageAnySystemGate } from '../../routes/SurveyPermissionGate';
+import { RereadFailedNotice, rereadFailure } from '../../../voc/components/detail/RereadFailedNotice';
 
 type Variant = 'page' | 'embedded';
 const MANAGEMENT_PATH = '/surveys';
@@ -386,6 +387,43 @@ export function RespondSurveyScreen({
   const builtSubmission = buildSurveyResponseSubmission(visibleQuestions, answers);
   const payloadToken = JSON.stringify(builtSubmission.body);
   const { key: idempotencyKey } = useIdempotencyKey(payloadToken);
+  const pageRef = React.useRef<HTMLElement>(null);
+
+  // A refused read takes the form out of the cache: the written answers go with it.
+  if (form.isError && !form.data && Object.keys(answers).length > 0) setAnswers({});
+
+  const closedOnSubmit =
+    submit.error instanceof ApiError &&
+    submit.error.status === 409 &&
+    (submit.error.code === 'conflict.survey_not_open' ||
+      submit.error.code === 'conflict.survey_response_already_submitted')
+      ? submit.error
+      : null;
+
+  function send(): void {
+    const validation = buildSurveyResponseSubmission(visibleQuestions, answers);
+    setFieldErrors(validation.errors);
+    if (validation.body.answers.length === 0) {
+      setValidationSummary(SURVEY_PARTICIPATION_COPY.noAnswers);
+      return;
+    }
+    if (Object.keys(validation.errors).length > 0) {
+      setValidationSummary(SURVEY_PARTICIPATION_COPY.validationSummary);
+      return;
+    }
+    setValidationSummary(null);
+    const body = surveyResponseSubmissionSchema.parse(validation.body);
+    submit.mutate({ body, idempotencyKey });
+  }
+  const surface = useFormSurface({
+    values: null,
+    dirty: countNonEmptyRespondentAnswers(allQuestions, answers) > 0,
+    // Only while the form is on screen: a sent response, a closed survey or a refused read has nothing left to lose.
+    active: form.data !== undefined && !submit.isSuccess && closedOnSubmit === null,
+    // The page moves the focus itself.
+    modal: true,
+    onSubmit: send,
+  });
 
   // A submitted response outlives the form query: a later refetch answers 409 already-submitted.
   if (submit.isSuccess) {
@@ -410,7 +448,7 @@ export function RespondSurveyScreen({
       </Frame>
     );
   }
-  if (form.isError || !form.data) {
+  if (!form.data) {
     if (
       form.error instanceof ApiError &&
       form.error.status === 409 &&
@@ -452,16 +490,11 @@ export function RespondSurveyScreen({
     );
   }
 
-  if (
-    submit.error instanceof ApiError &&
-    submit.error.status === 409 &&
-    (submit.error.code === 'conflict.survey_not_open' ||
-      submit.error.code === 'conflict.survey_response_already_submitted')
-  ) {
+  if (closedOnSubmit) {
     return (
       <RespondentPageMessage
         variant={variant}
-        message={errorMapper(submit.error.envelope).message}
+        message={errorMapper(closedOnSubmit.envelope).message}
       />
     );
   }
@@ -471,6 +504,7 @@ export function RespondSurveyScreen({
       : mapUnknownError(submit.error).message
     : null;
   const showSummary = submitError ?? validationSummary;
+  const failure = rereadFailure(form);
 
   return (
     <Frame variant={variant} layout="centered">
@@ -479,8 +513,11 @@ export function RespondSurveyScreen({
         className="w-full max-w-xl py-8"
         data-testid="survey-respondent-page"
       >
+        {failure && <RereadFailedNotice failure={failure} detailRef={pageRef} />}
         <section
-          className="rounded-md border border-border-subtle bg-surface-card p-6"
+          ref={pageRef}
+          tabIndex={-1}
+          className="outline-hidden rounded-md border border-border-subtle bg-surface-card p-6"
           data-testid="survey-respondent-form"
         >
           <header>
@@ -496,23 +533,8 @@ export function RespondSurveyScreen({
             </p>
           </header>
           <form
+            {...surface.formProps}
             className="mt-6 space-y-6"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const validation = buildSurveyResponseSubmission(visibleQuestions, answers);
-              setFieldErrors(validation.errors);
-              if (validation.body.answers.length === 0) {
-                setValidationSummary(SURVEY_PARTICIPATION_COPY.noAnswers);
-                return;
-              }
-              if (Object.keys(validation.errors).length > 0) {
-                setValidationSummary(SURVEY_PARTICIPATION_COPY.validationSummary);
-                return;
-              }
-              setValidationSummary(null);
-              const body = surveyResponseSubmissionSchema.parse(validation.body);
-              submit.mutate({ body, idempotencyKey });
-            }}
           >
             {visibleQuestions.map((question) => (
               <div key={question.id}>
@@ -562,6 +584,7 @@ export function RespondSurveyScreen({
           </form>
         </section>
       </Landmark>
+      {surface.confirmation}
     </Frame>
   );
 }

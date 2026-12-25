@@ -22,7 +22,7 @@ interface GateRead {
  * failure is kept here: `waiting` is only the time before the first outcome in this mount, and a re-read never returns to it. A failure
  * from before the mount is not an outcome of the read that runs now, so it counts as `waiting`.
  */
-function useReadOutcome(read: GateRead, target: string): ReadOutcome {
+export function useReadOutcome(read: GateRead, target: string): ReadOutcome {
   const [last, setLast] = useState<{ target: string; failure: 'refused' | 'failed' | null }>({ target, failure: null });
   let failure = last.target === target ? last.failure : null;
   if (read.data !== undefined) failure = null;

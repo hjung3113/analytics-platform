@@ -11,6 +11,7 @@ import {
   DialogTitle,
   FormField,
   Textarea,
+  useFormSurface,
   useValidatedSubmit,
 } from '@ap/ui';
 import { Loader2 } from 'lucide-react';
@@ -184,9 +185,22 @@ export function TaskRequestDecisionDialog({
   }, [opening.key, serverReasonError]);
   const fieldError = errors.reason ?? serverReasonError;
   const submit = handleSubmit({ reason: content?.value ?? '' });
+  const surface = useFormSurface({
+    values: null,
+    dirty: (liveDialog?.value ?? '').trim() !== '',
+    active: liveDialog !== null,
+    modal: true,
+    onClose: dismiss,
+    // The form below keeps its own submit: the panel's handler takes the event.
+    onSubmit: () => undefined,
+  });
+  function requestDismiss() {
+    if (!isSubmitting && !successfulClose) surface.requestExit();
+  }
 
   return (
-    <Dialog open={liveDialog !== null} onOpenChange={(open) => !open && dismiss()}>
+    <>
+    <Dialog open={liveDialog !== null} onOpenChange={(open) => !open && requestDismiss()}>
       {content && (
         <DialogContent
           key={opening.key}
@@ -231,6 +245,7 @@ export function TaskRequestDecisionDialog({
           </DialogHeader>
           {successfulClose && recovery}
           <form
+            {...surface.formProps}
             onSubmit={(event) => {
               if (isSubmitting || successfulClose) {
                 event.preventDefault();
@@ -279,7 +294,7 @@ export function TaskRequestDecisionDialog({
                       ? TASK_REQUEST_COPY.decisionComplete
                       : undefined
                 }
-                onClick={dismiss}
+                onClick={requestDismiss}
                 data-testid="task-request-decision-cancel"
               >
                 취소
@@ -298,5 +313,7 @@ export function TaskRequestDecisionDialog({
         </DialogContent>
       )}
     </Dialog>
+    {surface.confirmation}
+    </>
   );
 }

@@ -4,7 +4,7 @@ import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { type ApiError, ApiParseError } from '../../../lib/api/types';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
 import { withdrawOnRefusal } from '../../../lib/query/refused-read';
-import type { ListSurveysQuery } from '@ap/feature-shared';
+import type { ListSurveysQuery, SurveyRespondentFormDto } from '@ap/feature-shared';
 import {
   type AnswerableSurveysResponse,
   type MySurveyResponsesResponse,
@@ -116,6 +116,7 @@ export function useSurveyRespondentForm(surveyId: string) {
       ).data,
     enabled: Boolean(surveyId),
     retry: false,
+    behavior: withdrawOnRefusal<SurveyRespondentFormDto>(),
   });
 }
 

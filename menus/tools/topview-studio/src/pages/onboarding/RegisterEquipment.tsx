@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { useMenuAction, usePlatform } from '@ap/kernel';
 import {
-  Button, Callout, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FieldLabel, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, useImeEnterGuard,
+  Button, Callout, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FieldLabel, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, useFormSurface,
 } from '@ap/ui';
 import { EQUIPMENT_LABEL_MAX, WINDOW_IMPORT_PERMISSION, registerEquipment, type FleetRowDto } from '../../endpoints';
 import { equipmentIdProblem, registerFailure } from '../../model/onboarding';
@@ -32,8 +32,7 @@ function RegisterEquipmentDialog({ rows, onClose }: { rows: readonly FleetRowDto
   const idInput = useRef<HTMLInputElement>(null);
   const [equipmentId, setEquipmentId] = useState('');
   const [label, setLabel] = useState('');
-  // The Enter that confirms a Korean composition (Safari: right after compositionend) does not submit (#2236).
-  const ime = useImeEnterGuard();
+
   const [pair, setPair] = useState('');
   const [failure, setFailure] = useState<string | null>(null);
   // The id rule shows once the field is left or a submit is tried, not on every keystroke (UX-11).
@@ -60,18 +59,20 @@ function RegisterEquipmentDialog({ rows, onClose }: { rows: readonly FleetRowDto
     setFailure(null);
     try {
       const result = await run.run({ equipmentId, label: label.trim(), vendorId: chosen.vendorId, modelId: chosen.modelId });
-      if (result.outcome === 'ok') { toast('설비를 등록했습니다'); onClose(); return; }
+      if (result.outcome === 'ok') { surface.markSaved(); toast('설비를 등록했습니다'); onClose(); return; }
       refocus.current = true;
       setFailure(registerFailure(result));
     } catch { refocus.current = true; setFailure('등록하지 못했습니다. 다시 시도하세요.'); }
   };
-  return <Dialog open onOpenChange={(next) => { if (!next && !run.pending) onClose(); }}>
+  // Its form props also keep the Enter that confirms a Korean composition (Safari: right after compositionend) from submitting (#2236).
+  const surface = useFormSurface({ values: null, dirty: equipmentId.trim() !== '' || label.trim() !== '', modal: true, onClose, onSubmit: submit });
+  return <><Dialog open onOpenChange={(next) => { if (!next && !run.pending) surface.requestExit(); }}>
     <DialogContent className="break-keep" onOpenAutoFocus={(event) => { event.preventDefault(); idInput.current?.focus(); }}>
       <DialogHeader>
         <DialogTitle>{TITLE}</DialogTitle>
         <DialogDescription>등록한 설비는 Fleet에 «관측 없음»으로 나타납니다. 그다음 Sample Window를 가져옵니다.</DialogDescription>
       </DialogHeader>
-      <form noValidate id="register-equipment-form" className="space-y-3" onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} aria-busy={run.pending || undefined} onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+      <form {...surface.formProps} id="register-equipment-form" className="space-y-3" aria-busy={run.pending || undefined}>
         <div className="space-y-1"><FieldLabel htmlFor="register-equipment-id" required>설비 ID</FieldLabel>
           <Input ref={idInput} inputSize="toolbar" id="register-equipment-id" autoComplete="off" spellCheck={false} placeholder="PM01" value={equipmentId} disabled={run.pending} aria-required
             aria-invalid={shownIdProblem ? true : undefined} aria-describedby={shownIdProblem ? 'register-equipment-id-error' : undefined}
@@ -90,10 +91,10 @@ function RegisterEquipmentDialog({ rows, onClose }: { rows: readonly FleetRowDto
         {failure && <Callout tone="red"><span role="alert">{failure}</span></Callout>}
       </form>
       <DialogFooter>
-        <Button size="toolbar" variant="secondary" disabled={run.pending} onClick={onClose}>취소</Button>
+        <Button size="toolbar" variant="secondary" disabled={run.pending} onClick={() => surface.requestExit()}>취소</Button>
         <Button size="toolbar" variant="primary" type="submit" form="register-equipment-form" disabled={reason !== null || run.pending}
           aria-describedby={reason ? 'register-equipment-reason' : undefined}>{run.pending ? '등록하는 중…' : '등록'}</Button>
       </DialogFooter>
     </DialogContent>
-  </Dialog>;
+  </Dialog>{surface.confirmation}</>;
 }

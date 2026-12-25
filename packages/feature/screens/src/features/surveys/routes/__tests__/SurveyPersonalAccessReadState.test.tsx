@@ -649,6 +649,8 @@ describe('Shared Outcome survey read — projection, deduplication, reconciliati
     expect(requests[2]?.key).not.toBe(requests[1]?.key);
 
     await user.click(screen.getByRole('button', { name: '취소' }));
+    // The typed reason is asked about first (#4801).
+    await user.click(await screen.findByRole('button', { name: '버리기' }));
     await user.click(screen.getByRole('button', { name: decision.open }));
     await user.type(screen.getByTestId('follow-up-decision-reason'), '재시도 사유  변경');
     await user.click(submit());
@@ -1494,6 +1496,8 @@ describe('Shared Outcome survey read — projection, deduplication, reconciliati
     expect(await screen.findByTestId('follow-up-mark-dialog')).toBeInTheDocument();
     expect(screen.getByTestId('follow-up-decision-reason')).toHaveValue('네트워크 오류 전 사유');
     await user.click(screen.getByRole('button', { name: '취소' }));
+    // The typed reason is asked about first (#4801).
+    await user.click(await screen.findByRole('button', { name: '버리기' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
     // Reopen reason on response #7 survives network error and clears on disagreement.

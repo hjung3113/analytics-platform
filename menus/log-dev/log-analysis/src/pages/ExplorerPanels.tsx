@@ -3,7 +3,7 @@ import { Info } from 'lucide-react';
 import { formatNumber, type ActionResult } from '@ap/contracts';
 import { useI18n, useMenuAction, useMenuQuery, useMessages, usePlatform, useUnsavedGuard, type Lang } from '@ap/kernel';
 import { DetailDrawer, OutcomeView, StateMessage } from '@ap/components';
-import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger, Input, Label, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, Skeleton, Textarea } from '@ap/ui';
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger, Input, Label, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, Skeleton, Textarea, useFormSurface } from '@ap/ui';
 import { usePageKeys } from './pageKeys';
 import { EVIDENCE_REFS_MAX, evidenceAdd, evidenceHandoff, evidenceRemove, investigationCreate, investigationDetailEndpoint, investigationsEndpoint, parsedEndpoint, windowEndpoint, type EvidenceRef, type HandoffResult, type Investigation, type InvestigationSummary, type SampleSet, type SourceAnswer, type SourceState } from '../endpoints';
 import { evidenceFor, exportRange, sourceReadable } from './explorerModel';
@@ -412,6 +412,10 @@ function withoutCopiedFiles(text: string, files: SampleSet['files']): string {
   }).join('\n');
 }
 
+const copiedFileLines = (files: SampleSet['files']) => files.slice().sort((a, b) => a.order - b.order).map(file => file.fileRef + '\t' + file.sha256).join('\n');
+/** Whether a field holds something its writer put there, not an empty or a copied value. */
+const typedOver = (value: string, copied: string) => value.trim() !== '' && value !== copied;
+
 export function SampleDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { user, revision, scope } = usePlatform();
   const identity = JSON.stringify([user.id, revision, scope.scopeId]);
@@ -451,6 +455,8 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
   // An unknown answer is uncertain: the next click resends the same request (same idempotency key), never a new create.
   const [retry, setAgain] = useState<{ run: () => Promise<ActionResult<{ id: string }>>; source: SampleSet | null } | null>(null);
   const again = retry && (retry.source === null || retry.source === copied) ? retry : null;
+  const typedSource = typedOver(sourceOwner, copied?.sourceOwner ?? '') || typedOver(text, copied ? copiedFileLines(copied.files) : '');
+  const surface = useFormSurface({ values: null, dirty: title.trim() !== '' || typedSource, active: open, modal: true, onClose: () => onOpenChange(false), onSubmit: () => undefined });
 
   function discardCopied() {
     if (!copied) return;
@@ -513,7 +519,7 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
     prefilledSourceId.current = selectedSourceId;
     setCopied(selectedSampleSet);
     setOwner(selectedSampleSet.sourceOwner);
-    setText(selectedSampleSet.files.slice().sort((a, b) => a.order - b.order).map(file => file.fileRef + '\t' + file.sha256).join('\n'));
+    setText(copiedFileLines(selectedSampleSet.files));
     setError(null);
     setFieldErrors({});
     setAgain(null);
@@ -527,10 +533,13 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
     setManualOpen(true);
   }
 
+  // A chosen Source replaces the owner and the file list, never the title.
+  const requestRecentSource = (id: string) => { if (typedSource) surface.requestExit(() => chooseRecentSource(id)); else chooseRecentSource(id); };
+
   const edit = (set: (value: string) => void) => (value: string) => { set(value); setAgain(null); setError(null); setFieldErrors({}); };
   const editSource = (set: (value: string) => void) => (value: string) => { if (selectedSourceId) prefilledSourceId.current = selectedSourceId; edit(set)(value); };
   function settle(r: ActionResult<{ id: string }>, source: SampleSet | null) {
-    if (r.outcome === 'ok' && r.data) { setAgain(null); setTitle(''); setOwner(''); setText(''); setCopied(null); setError(null); setFieldErrors({}); setSelectedSourceId(null); setManualOpen(false); onOpenChange(false); navigate(linkTo('log-explorer-view', { params: { investigationId: r.data.id } })); return; }
+    if (r.outcome === 'ok' && r.data) { surface.markSaved(); setAgain(null); setTitle(''); setOwner(''); setText(''); setCopied(null); setError(null); setFieldErrors({}); setSelectedSourceId(null); setManualOpen(false); onOpenChange(false); navigate(linkTo('log-explorer-view', { params: { investigationId: r.data.id } })); return; }
     if ((r.outcome === 'unknown' || r.outcome === 'error') && r.retry) { setAgain({ run: r.retry, source }); setError(msg(r.outcome === 'unknown' ? 'createUnknown' : 'createRetryError')); return; }
     setAgain(null);
     const mapped = sampleFieldErrors(r.fieldErrors, lang);
@@ -574,7 +583,7 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
   }
   const fileErrors = Object.entries(fieldErrors).filter(([key]) => key.startsWith('file:'));
   const filesDescribedBy = [fieldErrors.files ? 'explorer-files-error' : '', ...fileErrors.map(([key]) => `explorer-files-line-${key.split(':')[1]}-${key.split(':')[2]}-error`)].filter(Boolean).join(' ') || undefined;
-  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent closeLabel={kt('close')}><DialogHeader><DialogTitle>{t('createInvestigation')}</DialogTitle><DialogDescription>{t('createInvestigationDescription')}</DialogDescription></DialogHeader>
+  return <><Dialog open={open} onOpenChange={next => { if (next) onOpenChange(next); else surface.requestExit(); }}><DialogContent closeLabel={kt('close')}><DialogHeader><DialogTitle>{t('createInvestigation')}</DialogTitle><DialogDescription>{t('createInvestigationDescription')}</DialogDescription></DialogHeader>
     <InvestigationDetailRetryNotice />
     <section aria-labelledby="explorer-recent-heading" className="grid gap-2">
       <h3 id="explorer-recent-heading" className="text-sm font-semibold">{t('recentSources')}</h3>
@@ -582,7 +591,7 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
       {recentNotice && <OutcomeView compact response={recentAnswer} onRetry={recent.refetch} emptyText={t('recentSourcesEmpty')}>{() => null}</OutcomeView>}
       {!recentLoading && !recentNotice && recentSources.length === 0 && <p className="text-xs text-text-secondary">{t('recentSourcesEmpty')}</p>}
       {recentSources.length > 0 && <ul className="grid gap-1">{recentSources.map(source => <li key={source.id}>
-        <Button type="button" variant={selectedSourceId === source.id ? 'secondary' : 'ghost'} size="sm" onClick={() => chooseRecentSource(source.id)}>{source.title}</Button>
+        <Button type="button" variant={selectedSourceId === source.id ? 'secondary' : 'ghost'} size="sm" onClick={() => requestRecentSource(source.id)}>{source.title}</Button>
       </li>)}</ul>}
       {selectedSourceId && (selectedSource.status === 'loading' || selectedSource.status === 'refreshing') && <p role="status" className="text-xs text-text-secondary">{t('recentSourceLoading')}</p>}
       {selectedAnswer && selectedAnswer.outcome !== 'ok' && <OutcomeView compact response={selectedAnswer} onRetry={selectedSource.refetch}>{() => null}</OutcomeView>}
@@ -599,6 +608,7 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
     {fieldErrors.files && <p id="explorer-files-error" className="text-xs text-text-danger-label">{t(fieldErrors.files.key, fieldErrors.files.params)}</p>}
     {fileErrors.sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true })).map(([key, ref]) => { const [, line, field] = key.split(':'); return <p key={key} id={`explorer-files-line-${line}-${field}-error`} className="text-xs text-text-danger-label">{t('sampleFileLineError', { line, field: t(field === 'fileRef' ? 'fieldFileRef' : 'fieldSha256'), message: t(ref.key, ref.params) })}</p>; })}
     {error && <p role="alert" className="text-sm">{t(error.key, error.params)}</p>}{!can(investigationCreate.permission) && <p className="text-xs text-text-secondary">{t('roundInvestigationPermission')}</p>}
-    <DialogFooter><Button variant="ghost" onClick={() => onOpenChange(false)}>{kt('cancel')}</Button><Button disabled={!!detailRetry || create.pending || !can(investigationCreate.permission)} onClick={submit}>{again ? t('roundInvestigationRetry') : t('createInvestigation')}</Button></DialogFooter>
-  </DialogContent></Dialog>;
+    <DialogFooter><Button variant="ghost" onClick={() => surface.requestExit()}>{kt('cancel')}</Button><Button disabled={!!detailRetry || create.pending || !can(investigationCreate.permission)} onClick={submit}>{again ? t('roundInvestigationRetry') : t('createInvestigation')}</Button></DialogFooter>
+  </DialogContent></Dialog>{surface.confirmation}</>;
+
 }

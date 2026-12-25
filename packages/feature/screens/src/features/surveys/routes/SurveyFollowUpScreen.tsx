@@ -8,7 +8,7 @@ import {
   type OutcomeFollowUpSelection,
   SurveyFollowUpUnavailable,
 } from '../components/results/OutcomeFollowUpReview';
-import { ReadFailed, SurveyUnread } from '../components/SurveyUnread';
+import { ReadFailed, SurveyUnread, useSurveyUnread } from '../components/SurveyUnread';
 import { SurveyPermissionDeniedState } from '../components/results/SurveyPermissionDeniedState';
 import { SurveyResultHeader } from '../components/results/SurveyResultHeader';
 import {
@@ -47,16 +47,17 @@ export function SurveyFollowUpScreen({
   const denial = useSurveyReadDenial(surveyId, canReadOutcome ? outcomeRead : undefined);
   const state = classifyOutcomeRead(outcomeRead, denial);
   useSurveyHostTitle(surveyQuery, gate.canRead);
+  const unread = useSurveyUnread(surveyQuery);
 
   // A survey that settled without data is told first: its refusal moves the gate to a check that has no answer yet.
-  if (!surveyQuery.data && surveyQuery.isError) {
+  if (unread) {
     return <SurveyUnread query={surveyQuery} denied={<SurveyPermissionDeniedState />} />;
   }
   if (!surveyQuery.data || gate.gateState === 'loading') {
     return <div className="p-6 text-sm text-text-muted">불러오는 중…</div>;
   }
   if (!gate.canRead && gate.failure) {
-    return <ReadFailed title={SURVEY_RESULTS_COPY.permissionCheckFailed} onRetry={gate.failure.onRetry} />;
+    return <ReadFailed title={SURVEY_RESULTS_COPY.permissionCheckFailed} failure={gate.failure} />;
   }
   if (!gate.canRead) return <SurveyPermissionDeniedState />;
   // One frame for every state below, so the notice comes and goes without moving the review and its unsaved reason.

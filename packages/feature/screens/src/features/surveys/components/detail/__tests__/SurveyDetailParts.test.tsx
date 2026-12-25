@@ -9,7 +9,7 @@ import {
   installSurveysFetch,
 } from '../../../__tests__/surveys-seam-fixtures';
 import { type HostSeam, HostSeamProvider } from '../../../../../lib/host/host-seam';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useSurveyDetailParts } from '../SurveyDetailParts';
@@ -52,9 +52,21 @@ function mount(surveyId: string, onClose = vi.fn(), seamOverrides: Partial<HostS
 }
 
 beforeEach(installSurveysFetch);
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  onlineManager.setOnline(true);
+});
 
 describe('useSurveyDetailParts', () => {
+  it('says that a survey first opened offline could not be read, not that it does not exist (#4801)', async () => {
+    onlineManager.setOnline(false);
+    mount(S1_ID);
+    expect(screen.getByTestId('view')).toHaveTextContent('error');
+    expect(screen.getByText('데이터를 불러오지 못했습니다.')).toBeInTheDocument();
+    expect(screen.queryByText('설문을 찾을 수 없습니다.')).toBeNull();
+    act(() => onlineManager.setOnline(true));
+    await waitFor(() => expect(screen.getByTestId('view')).toHaveTextContent('full'));
+  });
   it('shows the loading skeleton first, then the full detail with the display id and title', async () => {
     mount(S1_ID);
     expect(screen.getByTestId('view')).toHaveTextContent('loading');

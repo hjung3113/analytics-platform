@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { SavedView, SavedViewListItem, SavedViewEntry, ViewApproval } from '@ap/contracts';
 import { formatListTime, useI18n, useMessages } from '@ap/kernel';
 import { Input } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { SegmentedRadio } from '../RadioGroup';
-import { ViewDetail, ViewRow, rowHasReason, useRowElements, useVanishedLayers } from './ViewParts';
+import { ViewDetail, ViewRow, leaveDetail, rowHasReason, useRowElements, useVanishedLayers, type LeaveDetail } from './ViewParts';
 import { approvalText } from './text';
 import { type ApprovalRequestInfo, type ViewDecideHandler, type ViewDiagnosis, type ViewRevokeHandler } from './viewInfo';
 
@@ -42,6 +42,8 @@ export type QueuePanelProps = ApprovalQueueProps & {
   onReasonsChange?: (id: string | null) => void;
   /** Row elements shared with the host so it can return focus; own ones when absent. */
   elements?: ReturnType<typeof useRowElements>;
+  /** The open detail's exit request, for the host's own ways out; an own one when absent. */
+  leave?: LeaveDetail;
 };
 
 const involves = (entry: SavedViewEntry, request: ApprovalRequestInfo | undefined, userId: string): boolean =>
@@ -55,7 +57,7 @@ export function ApprovalQueue(props: ApprovalQueueProps) {
   return <QueuePanel {...props} />;
 }
 
-export function QueuePanel({ items, requests, diagnoses, currentUserId, defaultStatus = 'pending', selectedId: controlledId, onSelectedChange, reasonsId: controlledReasons, onReasonsChange, elements, onOpenReview, onDecide, onRevoke, onMigrate, personName = id => id, groupName = id => id, describeView, formatTime: suppliedFormatTime, onDone }: QueuePanelProps) {
+export function QueuePanel({ items, requests, diagnoses, currentUserId, defaultStatus = 'pending', selectedId: controlledId, onSelectedChange, reasonsId: controlledReasons, onReasonsChange, elements, leave: hostLeave, onOpenReview, onDecide, onRevoke, onMigrate, personName = id => id, groupName = id => id, describeView, formatTime: suppliedFormatTime, onDone }: QueuePanelProps) {
   const { tx, lang } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   const formatTime = suppliedFormatTime ?? formatListTime;
@@ -69,16 +71,21 @@ export function QueuePanel({ items, requests, diagnoses, currentUserId, defaultS
   const setReasonsId = (id: string | null) => { setOwnReasons(id); onReasonsChange?.(id); };
   const ownEls = useRowElements();
   const els = elements ?? ownEls;
+  const ownLeave = useRef<LeaveDetail['current']>(null);
+  const leave = hostLeave ?? ownLeave;
   const search = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const settle = useRef<{ id: string; neighbours: string[] } | null>(null);
 
   const entries = useMemo(() => items.filter((item): item is SavedViewEntry => item.denied !== true && involves(item, requests?.[item.view.id], currentUserId)), [items, requests, currentUserId]);
-  const visible = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    return entries.filter(({ view }) => (status === 'all' || view.approval === status)
+  const matching = useCallback((byStatus: ApprovalQueueStatus, byQuery: string) => {
+    const needle = byQuery.trim().toLowerCase();
+    return entries.filter(({ view }) => (byStatus === 'all' || view.approval === byStatus)
       && (needle === '' || [view.name, personName(view.ownerId), personName(requests?.[view.id]?.requestedBy ?? view.ownerId)].some(text => text.toLowerCase().includes(needle))));
-  }, [entries, status, query, requests, personName]);
+  }, [entries, requests, personName]);
+  const visible = useMemo(() => matching(status, query), [matching, status, query]);
+  // A filter closes the open detail only when it drops that row.
+  const narrow = (next: readonly SavedViewEntry[], apply: () => void) => { if (next.some(entry => entry.view.id === selectedId)) apply(); else leaveDetail(leave, apply); };
 
   // After a decision the opened row may leave this list; focus must not fall to the page.
   useEffect(() => {
@@ -98,16 +105,17 @@ export function QueuePanel({ items, requests, diagnoses, currentUserId, defaultS
   const closeDetail = (focusId: string) => { select(null); requestAnimationFrame(() => els.focusRow(focusId)); };
   const onKeyDown = (event: KeyboardEvent) => {
     // A host that controls the layers closes them itself, from anywhere in its surface.
-    if (event.key !== 'Escape' || controlledId !== undefined) return;
+    // The question over a typed reason sits outside this element and keeps its own Escape.
+    if (event.key !== 'Escape' || controlledId !== undefined || !event.currentTarget.contains(event.target as Node)) return;
     if (reasonsId) { event.preventDefault(); event.stopPropagation(); const id = reasonsId; setReasonsId(null); els.focusReason(id); }
-    else if (selectedId) { event.preventDefault(); event.stopPropagation(); closeDetail(selectedId); }
+    else if (selectedId) { event.preventDefault(); event.stopPropagation(); leaveDetail(leave, () => closeDetail(selectedId)); }
   };
 
   return <div ref={root} className="grid min-h-0 gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]" onKeyDown={onKeyDown}>
     <div className="flex min-h-0 flex-col gap-2">
-      <Input ref={search} type="search" aria-label={m('svQueueSearch')} placeholder={m('svQueueSearch')} value={query} onChange={event => setQuery(event.target.value)} />
+      <Input ref={search} type="search" aria-label={m('svQueueSearch')} placeholder={m('svQueueSearch')} value={query} onChange={event => { const next = event.target.value; narrow(matching(status, next), () => setQuery(next)); }} />
       <SegmentedRadio<ApprovalQueueStatus>
-        label={m('svQueueStatus')} value={status} onChange={setStatus}
+        label={m('svQueueStatus')} value={status} onChange={next => narrow(matching(next, query), () => setStatus(next))}
         options={[
           { value: 'pending', label: m('svQueuePending') },
           ...(['approved', 'rejected'] as ViewApproval[]).map(value => ({ value: value as ApprovalQueueStatus, label: approvalText(value, lang) })),
@@ -122,16 +130,16 @@ export function QueuePanel({ items, requests, diagnoses, currentUserId, defaultS
             const request = requests?.[view.id];
             return <ViewRow
               key={view.id} entry={entry} selected={view.id === selectedId} diagnosis={diagnoses?.[view.id]} reasonsOpen={reasonsId === view.id}
-              onSelect={() => select(view.id)} onToggleReasons={() => setReasonsId(reasonsId === view.id ? null : view.id)}
+              onSelect={() => { if (view.id !== selectedId) leaveDetail(leave, () => select(view.id)); }} onToggleReasons={() => setReasonsId(reasonsId === view.id ? null : view.id)}
               rowRef={els.rowRef(view.id)} reasonRef={els.reasonRef(view.id)} personName={personName} formatTime={formatTime}
               meta={request ? `${personName(request.requestedBy)} · v${request.targetVersion}` : undefined} />;
           })}
         </ul>}
     </div>
     {selected && <ViewDetail
-      key={selected.view.id} entry={selected} currentUserId={currentUserId} request={requests?.[selected.view.id]} diagnosis={diagnoses?.[selected.view.id]}
+      key={selected.view.id} entry={selected} leave={leave} currentUserId={currentUserId} request={requests?.[selected.view.id]} diagnosis={diagnoses?.[selected.view.id]}
       personName={personName} groupName={groupName} describeView={describeView} formatTime={formatTime} onOpenReview={onOpenReview} onDecide={onDecide} onRevoke={onRevoke} onMigrate={onMigrate}
-      onClose={() => closeDetail(selected.view.id)}
+      onClose={() => leaveDetail(leave, () => closeDetail(selected.view.id))}
       onDone={(kind, name) => {
         const at = visible.findIndex(entry => entry.view.id === selected.view.id);
         settle.current = { id: selected.view.id, neighbours: [visible[at + 1], visible[at - 1]].flatMap(entry => entry ? [entry.view.id] : []) };

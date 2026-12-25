@@ -26,6 +26,7 @@ import {
   EmptyState,
   ListShell,
   Textarea,
+  useFormSurface,
 } from '@ap/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useState } from 'react';
@@ -426,6 +427,7 @@ function FollowUpDecisionEditor({
           tone: 'success',
           message: action === 'mark' ? '후속 조치 없음으로 기록했습니다.' : '후속 조치를 다시 열었습니다.',
         });
+        surface.markSaved();
         onSuccess();
       });
     } catch (error) {
@@ -446,17 +448,22 @@ function FollowUpDecisionEditor({
     }
   }
 
+  const surface = useFormSurface({ values: null, dirty: reason.trim() !== '', modal: true, onClose: onCancel, onSubmit: submit });
+
   return (
-    <DecisionReasonDialog
-      action={action}
-      notice={notice}
-      onClose={onCancel}
-      onSubmit={() => void submit()}
-      pending={attempt.pending}
-      readFailure={readFailure}
-      reason={reason}
-      setReason={(value) => { if (!attempt.pending) setReason(value); }}
-    />
+    <>
+      <DecisionReasonDialog
+        action={action}
+        notice={notice}
+        onClose={() => surface.requestExit()}
+        onSubmit={() => void submit()}
+        pending={attempt.pending}
+        readFailure={readFailure}
+        reason={reason}
+        setReason={(value) => { if (!attempt.pending) setReason(value); }}
+      />
+      {surface.confirmation}
+    </>
   );
 }
 

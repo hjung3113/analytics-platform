@@ -376,6 +376,10 @@ export function useSurveyDetailParts({
         </div>,
       );
     }
+  }
+
+  // Also without an error: a first read that waits for the network (`paused`) has no answer yet, which says nothing about the Survey.
+  if (isError || !data) {
     return frame(
       { kind: 'error' },
       <div className="flex h-full flex-col items-center justify-center px-6 py-16 text-center">
@@ -383,8 +387,6 @@ export function useSurveyDetailParts({
       </div>,
     );
   }
-
-  if (!data) return frame({ kind: 'not-found' }, <SurveyNotFound onClose={onClose} />);
 
   // 3. Full detail. Independent of the document-title release above: a refetch must not blank the drawer's title.
   const pieces = surveyDetailPieces({
