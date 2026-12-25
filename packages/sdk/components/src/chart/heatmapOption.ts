@@ -14,7 +14,7 @@ import { sameDrawing } from './chartDrawing';
 import { ownDecimals } from './chartNumbers';
 import type { FitNames } from './chartTextLayout';
 import { cellValuesFit } from './chartTextFit';
-import { chartTextInkHeight, createTextWidths, getChartFontGeneration, type ChartTextFont, type TextWidthOf, type TextWidths } from './chartTextMeasure';
+import { createTextWidths, getChartFontGeneration, plainNumberHeight, type ChartTextFont, type TextWidthOf, type TextWidths } from './chartTextMeasure';
 import { drawnTickLabels, shortestLabelPitch, timeLabelsFit } from './chartTimeLabels';
 import { itemAt } from '../itemAt';
 import { heatmapRampScale, type HeatmapRampScale } from './heatmapScale';
@@ -47,6 +47,12 @@ export type HeatmapCategory = {
    * a glyph. For judgements with a direction, `top` above a limit and `bottom` below one stay apart without colour. Default: none.
    */
   statusEdge?: HeatmapStatusEdge;
+  /**
+   * Set when `label` already names the judgement that `statusEdge` marks, in other words than the status does («Over» for «Above the upper
+   * limit»): the legend then shows the mark on this category and does not list the status beside it. It holds for one judgement; a category
+   * whose cells carry several lists each. Equal names need no declaration. Default: both are named.
+   */
+  coversStatus?: boolean;
 };
 export type HeatmapSpec = ChartReferenceOptions & {
   kind: 'heatmap';
@@ -241,9 +247,9 @@ export function buildHeatmapOption({ spec, columnTimes = heatmapColumnTimes(spec
     };
     /** A label between the band and the ring opposite. */
     const fitsEdge = (text: string, box: { width: number; height: number }) => {
-      const { font, widthOf } = labelFont();
+      const { width, height } = labelBox(text, undefined);
       const { ring, band } = heatmapEdgeFrame(box);
-      return cellValuesFit([{ width: labelBox(text, undefined).width, height: chartTextInkHeight(text, font, widthOf), padding: CHART_MARKS.heatmapLabelPadding, covered: { width: 2 * ring, height: ring + band } }], box);
+      return cellValuesFit([{ width, height: plainNumberHeight(text, labelFont().font) ?? height, padding: CHART_MARKS.heatmapLabelPadding, covered: { width: 2 * ring, height: ring + band } }], box);
     };
     type StatusPaint = ReturnType<typeof paint.status>;
     const labelPadding = (cell: { width: number; height: number }, statusPaint: StatusPaint | undefined) => {
@@ -341,7 +347,7 @@ export function buildHeatmapOption({ spec, columnTimes = heatmapColumnTimes(spec
           ...(marker && { rich: { ...marker.rich, statusGap: { height: CHART_MARKS.heatmapStatusLabelGap, lineHeight: CHART_MARKS.heatmapStatusLabelGap }, markGap: { width: CHART_MARKS.heatmapStatusInlineGap } } }),
           ...(category ? categoryLabelPaint(category) : labelPaint(fill ?? surface)),
           textBorderWidth: 0,
-          // To the middle of the room the band leaves. This is also where the data says which edge: a held drawing compares equal without it.
+          // To the middle of the room the band leaves.
           ...(edge && { offset: [0, (edge === 'top' ? 1 : -1) * (CHART_MARKS.heatmapEdgeBand - CHART_MARKS.heatmapEdgeRing) / 2] }),
         },
       };

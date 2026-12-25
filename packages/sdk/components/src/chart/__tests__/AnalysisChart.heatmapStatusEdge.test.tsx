@@ -6,6 +6,7 @@ import { SVGRenderer } from 'echarts/renderers';
 import { useContext } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
+import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
 import { AnalysisChart } from '../AnalysisChart';
 import type { EChartProps } from '../EChart';
 import { HEATMAP_CATEGORY_TOKENS } from '../heatmapCategories';
@@ -31,14 +32,14 @@ let engine: ReturnType<typeof echarts.init> | undefined;
 beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ measureText: (text: string) => ({ width: [...text].reduce((sum, letter) => sum + (letter.charCodeAt(0) > 255 ? 12 : 7), 0) }) } as never);
 });
-afterEach(() => { cleanup(); engine?.dispose(); engine = undefined; vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); engine?.dispose(); engine = undefined; vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 const over = { tone: 'danger', label: 'HTM 상한 초과', reason: '상한 4' } as const;
 const under = { tone: 'warning', label: 'HTM 하한 미달' } as const;
 const categories: HeatmapSpec['categories'] = [
   { id: 'normal', label: { ko: '정상', en: 'Normal' }, tone: 'success' },
-  { id: 'over', label: { ko: '상한 초과', en: 'Over' }, tone: 'danger', statusEdge: 'top' },
-  { id: 'under', label: { ko: '하한 미달', en: 'Under' }, tone: 'warning', statusEdge: 'bottom' },
+  { id: 'over', label: { ko: '상한 초과', en: 'Over' }, tone: 'danger', statusEdge: 'top', coversStatus: true },
+  { id: 'under', label: { ko: '하한 미달', en: 'Under' }, tone: 'warning', statusEdge: 'bottom', coversStatus: true },
 ];
 const both: HeatmapCell[] = [
   { x: 'A', y: 'R1', value: 9.1, category: 'over', status: over },
@@ -116,6 +117,33 @@ describe('the edge a category marks', () => {
     for (const edge of edges) expect(edge).toBeCloseTo(Math.round(edge));
   });
 
+  /** The four outer and four inner sides of the ring, and the two horizontal sides of the band, in device pixels. */
+  const deviceEdges = (list: Drawn[], ratio: number) => list.filter(item => item.type === 'rect' && item.z === 4).flatMap(({ shape, style }) => {
+    const sides = (by: number) => [shape.x - by, shape.y - by, shape.x + shape.width + by, shape.y + shape.height + by];
+    return (style.fill === 'none' ? [...sides(style.lineWidth / 2), ...sides(-style.lineWidth / 2)] : sides(0)).map(at => at * ratio);
+  });
+  it.each([
+    { ratio: 1, ring: 1, band: 3 }, { ratio: 1.25, ring: 1, band: 4 }, { ratio: 1.5, ring: 2, band: 5 }, { ratio: 2, ring: 2, band: 6 }, { ratio: 0.33, ring: 1, band: 2 },
+  ])('puts both sides of ring and band on whole device pixels at $ratio: $ring and $band of them', async ({ ratio, ring, band }) => {
+    vi.stubGlobal('devicePixelRatio', ratio);
+    await mount();
+    const { list } = draw([33.3, 17.4]);
+    const edges = deviceEdges(list, ratio);
+    expect(edges).toHaveLength(2 * (8 + 4));
+    for (const edge of edges) expect(edge).toBeCloseTo(Math.round(edge));
+    const marks = list.filter(item => item.type === 'rect' && item.z === 4);
+    expect(marks.map(({ shape, style }) => Math.round((style.fill === 'none' ? style.lineWidth : shape.height) * ratio * 1000) / 1000)).toEqual([ring, band, ring, band]);
+  });
+
+  it.each([1.25, 1.5])('thins the marks of a low cell in proportion at %s, and draws them all', async ratio => {
+    vi.stubGlobal('devicePixelRatio', ratio);
+    await mount();
+    const { list } = draw([5, 5]);
+    const marks = list.filter(item => item.type === 'rect' && item.z === 4);
+    expect(marks).toHaveLength(4);
+    for (const { shape, style } of marks) expect(style.fill === 'none' ? style.lineWidth : shape.height).toBeCloseTo(style.fill === 'none' ? 5 / 12 : 5 / 4);
+  });
+
   it.each([
     { size: [48, 18] as const, value: 1234, shown: true }, { size: [32, 15] as const, value: 1234, shown: true },
     { size: [32, 15] as const, value: 12345, shown: false }, { size: [48, 14] as const, value: 1234, shown: false },
@@ -142,6 +170,26 @@ describe('the edge a category marks', () => {
     draw([48, 15]);
     const labels = (plot.option.series as { data: { label: { formatter: () => string } }[] }[])[0]!.data.map(item => item.label.formatter());
     expect(labels).toEqual(['', '', '3초']);
+  });
+
+  it.each([
+    { name: 'two lines', text: () => '12\nms', height: 30 }, { name: 'a grouped number', text: () => '1,234', height: 18 }, { name: 'a plain number', text: () => '1234', height: 15 },
+  ])('writes $name in a banded cell from $height px on, and not a pixel lower', async ({ text, height }) => {
+    await mount(spec(both, { valueFormat: text }));
+    const written = () => (plot.option.series as { data: { label: { formatter: () => string } }[] }[])[0]!.data.slice(0, 2).map(item => item.label.formatter());
+    draw([48, height]);
+    expect(written()).toEqual([text(), text()]);
+    draw([48, height - 1]);
+    expect(written()).toEqual(['', '']);
+  });
+
+  it('gives a missing word of two lines the room of both', async () => {
+    await mount(spec([{ x: 'A', y: 'R1', value: null, category: 'over', status: over }], { nullLabel: '미\n측정' }));
+    const written = () => (plot.option.series as { data: { label: { formatter: () => string } }[] }[])[0]!.data[0]!.label.formatter();
+    draw([48, 30]);
+    expect(written()).toBe('미\n측정');
+    draw([48, 29]);
+    expect(written()).toBe('');
   });
 
   it('draws the selection outline outside and over the band', async () => {
@@ -196,6 +244,35 @@ describe('the edge a category marks', () => {
     expect(JSON.stringify(plot.option.series)).not.toBe(before);
   });
 
+  describe('in a declared panel, which keeps an equal drawing', () => {
+    const inPanel = (next: HeatmapSpec) => <I18nProvider><DeclaredQueryPanelContext.Provider value={{ trust: null, lang: 'ko' }}>
+      <AnalysisChart chartId="edge" title="Edge" unit="s" spec={next} />
+    </DeclaredQueryPanelContext.Provider></I18nProvider>;
+    const strokes = () => { const { list, cell } = draw([48, 18]); return marksIn(list, cell(0)).map(({ style }) => style.fill === 'none' ? (style as unknown as { stroke: string }).stroke : style.fill); };
+    const root = document.documentElement;
+    afterEach(() => { root.removeAttribute('data-theme'); root.style.removeProperty('--chart-status-critical'); });
+
+    it('redraws the band when only the tone of the judgement changes, and holds an equal one', async () => {
+      const { rerender } = render(inPanel(spec()));
+      await screen.findByRole('img');
+      const before = plot.option;
+      const danger = strokes();
+      rerender(inPanel(spec(both.map(cell => ({ ...cell })))));
+      expect(plot.option).toBe(before);
+      rerender(inPanel(spec(both.map(cell => cell.category === 'over' ? { ...cell, status: { ...over, tone: 'warning' } } : cell))));
+      expect(strokes()).toEqual([token('chart-status-warn'), token('chart-status-warn')]);
+      expect(strokes()).not.toEqual(danger);
+    });
+
+    it('redraws the band when a theme changes only its colour', async () => {
+      render(inPanel(spec()));
+      await screen.findByRole('img');
+      act(() => { root.style.setProperty('--chart-status-critical', '90 0 0'); root.setAttribute('data-theme', 'violet'); });
+      await act(() => Promise.resolve());
+      expect(strokes()).toEqual(['rgb(90,0,0)', 'rgb(90,0,0)']);
+    });
+  });
+
   it.each(['danger', 'warning', 'neutral'] as const)('keeps a %s band at 3:1 or more on every category fill', tone => {
     const paint = heatmapOutlineColors(token, token('text-primary'));
     for (const { fill } of Object.values(HEATMAP_CATEGORY_TOKENS)) {
@@ -223,6 +300,42 @@ describe('the words beside the edge', () => {
     // One judgement emphasised: the other cells keep their category and lose their status.
     container = await show(both.map(({ status, ...cell }) => cell.category === 'over' ? { ...cell, status } : cell));
     expect(swatches(container)).toEqual({ 정상: '', '상한 초과': '3px 1px 1px', '하한 미달': '' });
+  });
+
+  describe('when the category does not cover the judgement', () => {
+    const equipment: HeatmapSpec['categories'] = [{ id: 'eq', label: { ko: '설비', en: 'Equipment' }, tone: 'danger', statusEdge: 'top' }];
+    const judged = (...statuses: HeatmapCell['status'][]): HeatmapSpec => spec(statuses.map((status, index) => ({ x: 'ABC'[index]!, y: 'R1', value: 1, category: 'eq', status })), { categories: equipment });
+    /** Each marked or plain swatch of the category legend with its name and its colour. */
+    const entries = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('span[aria-hidden]')]
+      .filter(swatch => swatch.style.backgroundColor && !swatch.style.border.includes('dashed'))
+      .map(swatch => [swatch.parentElement!.textContent, swatch.style.borderWidth, swatch.style.borderColor]);
+    const [danger, warning] = [token('chart-status-critical'), token('chart-status-warn')].map(color => { const probe = document.createElement('i'); probe.style.borderColor = color; return probe.style.borderColor; });
+    const mark = '3px 1px 1px';
+
+    it.each(['full', 'standard'] as const)('names both, each judgement on its own paint (%s)', async chrome => {
+      const { container } = render(<I18nProvider><AnalysisChart chartId="edge" title="Edge" unit="s" chrome={chrome}
+        spec={judged({ tone: 'danger', label: '상한 초과' }, { tone: 'warning', label: '상한 근접' }, { tone: 'danger', label: '상한 초과' })} /></I18nProvider>);
+      await screen.findByRole('img');
+      expect(entries(container)).toEqual([['설비', '', ''], ['상한 초과', mark, danger], ['상한 근접', mark, warning]]);
+    });
+
+    it('lists a judgement of the same name once, and another beside it', async () => {
+      const { container } = await mount(judged({ tone: 'danger', label: '설비' }, { tone: 'warning', label: '상한 근접' }));
+      expect(entries(container)).toEqual([['설비', mark, danger], ['상한 근접', mark, warning]]);
+    });
+
+    it('names every judgement of a category that says it covers one but has two', async () => {
+      const { container } = await mount({ ...judged({ tone: 'danger', label: '상한 초과' }, { tone: 'warning', label: '상한 근접' }), categories: equipment.map(item => ({ ...item, coversStatus: true })) });
+      expect(entries(container)).toEqual([['설비', '', ''], ['상한 초과', mark, danger], ['상한 근접', mark, warning]]);
+    });
+
+    it('names the judgement in the checkbox of a cell without a reading, once', async () => {
+      await mount(judged({ tone: 'danger', label: '상한 초과', reason: '상한 4' }, { tone: 'danger', label: '설비', reason: '상한 5' }, undefined));
+      fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+      expect(screen.getAllByRole('checkbox').map(box => box.getAttribute('aria-label'))).toEqual([
+        '선택 R1 · A · 설비 · 상한 초과 · 상한 4', '선택 R1 · B · 설비 · 상한 5', '선택 R1 · C · 설비',
+      ]);
+    });
   });
 
   it('still lists a status that no edge marks', async () => {

@@ -41,7 +41,7 @@ import { bareUnit, placeUnits, unitLineText, unitTexts, valueWithUnit, withUnit 
 import { HeatmapRampLegend, WhenShown } from './chartLegendText';
 import { ChartStatusLegend } from './ChartStatusLegend';
 import { ChartStatusText } from './ChartStatusText';
-import { distinctStatuses, statusBorderColor, statusColor, statusLabel, statusText, type ChartStatus, type HeatmapStatusEdge } from './chartStatus';
+import { distinctStatuses, statusBorderColor, statusColor, statusKey, statusLabel, statusText, type ChartStatus, type HeatmapStatusEdge } from './chartStatus';
 import { AnalysisChartPart, ChartHeading, ChartTrustFooter, ChartLegendLabel, ChartLegendLayout } from './analysisChartFrameParts';
 import { DeclaredQueryPanelContext, useEmbeddedChrome, useInWorkspacePanel, WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { useHeldDrawing, useSameValue } from './chartDrawing';
@@ -341,11 +341,17 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   const showLegend = !(empty && p.emptyContent != null);
   const statusLegend = useMemo(() => distinctStatuses(cells.map(c => c.status)), [cells]);
   const hasStatuses = statusLegend.length > 0;
-  // An edge stands in the legend on its category's swatch, so its status is not listed a second time.
-  const { listedStatuses, edgeStatuses } = useMemo(() => ({
-    listedStatuses: distinctStatuses(cells.map((cell, index) => rows[index]?.statusEdge ? undefined : cell.status)),
-    edgeStatuses: new Map(cells.flatMap((cell, index) => cell.status && rows[index]?.statusEdge ? [[cell.category, cell.status] as const] : [])),
-  }), [cells, rows]);
+  // A status marked on an edge stands in the legend with its category, whose fill it is drawn on.
+  const { listedStatuses, edgeStatuses } = useMemo(() => {
+    const byCategory = new Map<string | undefined, ChartStatus[]>();
+    cells.forEach(({ category, status }, index) => {
+      if (!status || !rows[index]?.statusEdge) return;
+      const statuses = byCategory.get(category);
+      if (statuses) statuses.push(status); else byCategory.set(category, [status]);
+    });
+    for (const [category, statuses] of byCategory) byCategory.set(category, distinctStatuses(statuses));
+    return { listedStatuses: distinctStatuses(cells.map((cell, index) => rows[index]?.statusEdge ? undefined : cell.status)), edgeStatuses: byCategory };
+  }, [cells, rows]);
   const summaryStatusColors = useMemo(() => {
     void themeRevision;
     const colors = new Map<ChartStatus['tone'], string>();
@@ -624,8 +630,8 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     return values;
   });
   const tableSelectionLabel = (row: ChartRow) => {
-    if (!row.reading) return row.label;
-    const value = row.value === null ? undefined : valueText(row.value);
+    if (!row.reading && !row.statusEdge) return row.label;
+    const value = !row.reading || row.value === null ? undefined : valueText(row.value);
     const status = row.status?.label === row.categoryLabel ? row.status?.reason : row.status && statusLabel(row.status);
     return [row.label, value, status, heatmapReadingDetail(row)].filter(Boolean).join(' · ');
   };
@@ -662,14 +668,19 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     }
     exportGate.say(m('chartExportedCsv', { chartId: p.chartId }));
   }
-  const edgeMark = ({ id, tone, statusEdge }: HeatmapCategory): EdgeMark | undefined => {
-    const status = edgeStatuses.get(id);
-    return status && statusEdge && { edge: statusEdge, color: statusBorderColor(status, token(HEATMAP_CATEGORY_TOKENS[tone].fill)) };
+  /** A category, marked by the judgement its name conveys, then each other judgement marked on its cells. */
+  const categoryEntries = ({ id, label, tone, statusEdge, coversStatus }: HeatmapCategory) => {
+    const statuses = edgeStatuses.get(id) ?? [];
+    const name = label[lang];
+    const conveyed = statuses.find(status => status.label === name) ?? (coversStatus && statuses.length === 1 ? statuses[0] : undefined);
+    const fill = token(HEATMAP_CATEGORY_TOKENS[tone].fill);
+    const entry = (key: string, name: string, status: ChartStatus | undefined) => <span key={key} className={cn('inline-flex items-center gap-1', chrome === 'standard' && 'min-w-0 max-w-full')}>
+      <Swatch color={fill} fixed={chrome === 'standard'} mark={status && statusEdge && { edge: statusEdge, color: statusBorderColor(status, fill) }} />
+      {chrome === 'standard' ? <ChartLegendLabel name={name} /> : name}
+    </span>;
+    return [entry(id, name, conveyed), ...statuses.filter(status => status !== conveyed).map(status => entry(JSON.stringify([id, statusKey(status)]), status.label, status))];
   };
-  const categoryLegend = spec.kind === 'heatmap' && spec.categories?.map(category => <span key={category.id} className={cn('inline-flex items-center gap-1', chrome === 'standard' && 'min-w-0 max-w-full')}>
-    <Swatch color={token(HEATMAP_CATEGORY_TOKENS[category.tone].fill)} fixed={chrome === 'standard'} mark={edgeMark(category)} />
-    {chrome === 'standard' ? <ChartLegendLabel name={category.label[lang]} /> : category.label[lang]}
-  </span>);
+  const categoryLegend = spec.kind === 'heatmap' && spec.categories?.flatMap(categoryEntries);
   const thresholdColors: readonly ThemeColorToken[] = [colors.good, colors.warn, colors.critical];
   const rampLegend = ramp && <HeatmapRampLegend ramp={ramp} lang={lang} menuFormat={spec.valueFormat} inline
     pivot={scale?.type === 'diverging' ? { value: scale.pivot, label: scale.pivotLabel } : undefined} />;

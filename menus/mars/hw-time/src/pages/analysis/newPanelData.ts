@@ -12,8 +12,8 @@ type Checks = ReturnType<HwTimeFilter['selectionFor']>;
 /** Over marks the top edge of a cell and under the bottom edge, so the two stay apart without colour (#4647). */
 export const VERDICT_CATEGORIES: readonly HeatmapCategory[] = [
   { id: 'normal', label: N.normal, tone: 'success' },
-  { id: 'over', label: N.over, tone: 'danger', statusEdge: 'top' },
-  { id: 'under', label: N.under, tone: 'warning', statusEdge: 'bottom' },
+  { id: 'over', label: N.over, tone: 'danger', statusEdge: 'top', coversStatus: true },
+  { id: 'under', label: N.under, tone: 'warning', statusEdge: 'bottom', coversStatus: true },
   { id: 'unjudgeable', label: N.unjudgeable, tone: 'neutral' },
 ];
 

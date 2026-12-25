@@ -29,8 +29,8 @@ it('declares four translated category legend entries and maps every server statu
     const spec = JSON.parse(screen.getByTestId(id).textContent!);
     expect(spec.categories).toEqual([
       { id: 'normal', label: N.normal, tone: 'success' },
-      { id: 'over', label: N.over, tone: 'danger', statusEdge: 'top' },
-      { id: 'under', label: N.under, tone: 'warning', statusEdge: 'bottom' },
+      { id: 'over', label: N.over, tone: 'danger', statusEdge: 'top', coversStatus: true },
+      { id: 'under', label: N.under, tone: 'warning', statusEdge: 'bottom', coversStatus: true },
       { id: 'unjudgeable', label: N.unjudgeable, tone: 'neutral' },
     ]);
     expect(spec.cells.map((cell: { category: string }) => cell.category)).toEqual(HTM_STATUSES);

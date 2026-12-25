@@ -96,12 +96,17 @@ function heatmapCellMarks<T extends { value: (number | null)[] }>(
   items: readonly T[],
   symbolSize: number[],
   drawCell: (item: T, cell: HeatmapRect, api: HeatmapCellApi) => object,
+  /** What `drawCell` paints with, written into the data: a held drawing compares data, and any two functions as equal. */
+  drawnWith?: (item: T) => object,
 ) {
   const [width = 0, height = 0] = symbolSize;
   const unmeasured = width === 0 && height === 0;
   return {
     id, type: 'custom', z, silent: true, animation: false, clip: true, tooltip: { show: false }, emphasis: { disabled: true },
-    data: items.map((c, index) => [c.value[0], c.value[1], index]),
+    data: items.map((c, index) => {
+      const value = [c.value[0], c.value[1], index];
+      return drawnWith ? { value, ...drawnWith(c) } : value;
+    }),
     renderItem: (params: { coordSys?: { width: number; height: number } } | null, api: HeatmapCellApi) => {
       // The band size uses the absolute axis span even when margins leave a negative grid dimension.
       const grid = params?.coordSys;
@@ -217,15 +222,25 @@ export function heatmapEdgeFrame({ width, height }: { width: number; height: num
   const share = Math.min(1, Math.max(0, height) / CHART_MARKS.heatmapEdgeFullHeight);
   return { ring: Math.min(CHART_MARKS.heatmapEdgeRing * share, Math.max(0, width) / 4), band: CHART_MARKS.heatmapEdgeBand * share };
 }
+/** The frame as drawn: marks of full width are whole device pixels, at least one, and the band is thicker than the ring. Thinned marks keep their proportion. */
+function snappedEdgeFrame(cell: { width: number; height: number }, ratio: number) {
+  const { ring, band } = heatmapEdgeFrame(cell);
+  const ringPixels = Math.max(1, Math.round(CHART_MARKS.heatmapEdgeRing * ratio));
+  const bandPixels = Math.max(ringPixels + 1, Math.round(CHART_MARKS.heatmapEdgeBand * ratio));
+  return {
+    ring: ring === CHART_MARKS.heatmapEdgeRing ? ringPixels / ratio : ring,
+    band: band === CHART_MARKS.heatmapEdgeBand ? bandPixels / ratio : band,
+  };
+}
 
 /** Statuses told apart by where the cell is marked: a ring, and a band on one edge. A missing reading keeps its dash in the ring. */
 export function heatmapStatusEdges(items: readonly (HeatmapRingItem & { edge: HeatmapStatusEdge })[], symbolSize: number[], takenSeriesIds: Set<string>) {
   if (!items.length) return [];
   return [heatmapCellMarks(helperSeriesId('__statusEdge', takenSeriesIds), 4, items, symbolSize, ({ value, stroke, edge }, cell, api) => {
-    const { ring, band } = heatmapEdgeFrame(cell);
     const radius = heatmapCellRadius(cell.width, cell.height);
     // On whole device pixels: a 1px line that falls between two is drawn over both at half strength, and the ring fades.
     const ratio = api.getDevicePixelRatio?.() || 1;
+    const { ring, band } = snappedEdgeFrame(cell, ratio);
     const snap = (at: number) => Math.round(at * ratio) / ratio;
     const [x, y] = [snap(cell.x), snap(cell.y)];
     const width = Math.max(1 / ratio, snap(cell.x + cell.width) - x);
@@ -238,7 +253,7 @@ export function heatmapStatusEdges(items: readonly (HeatmapRingItem & { edge: He
         { type: 'rect', shape: { x, y: edge === 'top' ? y : y + height - band, width, height: band, r: edge === 'top' ? [radius, radius, 0, 0] : [0, 0, radius, radius] }, style: { fill: stroke }, blur },
       ],
     };
-  })];
+  }, ({ stroke, edge }) => ({ stroke, edge }))];
 }
 
 type HeatmapSelectionItem = { x: number; y: number; dashed: boolean };
