@@ -70,7 +70,7 @@ JS=$(curl -fsS "$HOST/" | grep -o '/assets/[^"]*\.js' | head -n 1); if [ -n "$JS
 1. `.env.production`을 안전한 위치에 백업하고, 두 `STORAGE_S3_*` 키를 새 난수로 채웁니다. root user/password와 각각 다른 값이어야 하며 파일은 0600으로 유지합니다.
 2. `bash scripts/release/production-preflight.sh .env.production`을 실행합니다.
 3. `$P run --rm minio-bootstrap`으로 계정·정책을 먼저 적용합니다. 실패하면 backend를 바꾸지 않고 이미지의 `mc` 지원과 설정을 확인합니다.
-4. `$P up -d --force-recreate backend`로 새 키를 반영합니다. `restart`만으로 환경 변수는 바뀌지 않습니다. 첨부 파일 업로드·조회·삭제를 확인하고, 새 계정으로 다른 버킷 접근·버킷 삭제·관리 API가 거부되는지 확인합니다.
+4. `$P up -d --no-deps --force-recreate backend`로 새 키를 반영합니다. `--no-deps`는 migrate 작업을 빼려고 붙입니다. 키 교체에는 필요 없고, 이전 릴리스로 되돌린 설치에서는 그 작업이 [작업 큐 버전](backup-restore-upgrade.md#job-queue-schema-version)을 올려 backend가 뜨지 않습니다. `restart`만으로 환경 변수는 바뀌지 않습니다. 첨부 파일 업로드·조회·삭제를 확인하고, 새 계정으로 다른 버킷 접근·버킷 삭제·관리 API가 거부되는지 확인합니다.
 5. 종전 root 키가 backend에 노출되었던 설치는 점검 창에서 root password도 교체하고 `$P up -d minio` 후 `$P run --rm minio-bootstrap`을 다시 실행합니다. 백업 작업의 root 설정도 함께 맞춥니다.
 
 다음 서비스 키 교체는 새 access key로 1~4단계를 반복한 뒤, 이전 서비스 계정을 관리자가 `mc admin user svcacct rm <alias> <old-access-key>`로 폐기합니다. 같은 access key의 secret만 갱신하면 계정 갱신과 backend 재생성 사이에 기존 프로세스의 요청이 실패하므로 점검 창에서만 수행합니다. 실패 시 이전 서비스 키와 정책을 bootstrap으로 복구하고 backend를 재생성합니다.

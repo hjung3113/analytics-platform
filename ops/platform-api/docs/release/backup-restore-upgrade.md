@@ -136,9 +136,12 @@ its own values):
     RELEASE_POSTGRES_VOLUME=<project>_postgres RELEASE_MINIO_VOLUME=<project>_minio \
       docker compose -p <project> --env-file <env> -f <compose> -f <pin file> up -d --no-deps --force-recreate backend edge
 
-Each command names both volumes, because a value in front of a command reaches only that command, and recreates its containers, so
-the pair also works again after a way back. `--no-deps` leaves out the two one-shot jobs. The restore has already compared the journal with the migrate image, so
-`migrate` has nothing to apply, and it has already run `minio-bootstrap` on the new volume.
+Each command names both volumes, because a value in front of a command reaches only that command, and recreates its containers.
+To use the pair again after a way back it needs the pin file this restore wrote, and the way back overwrites that file or moves it
+away: copy it to the backup directory first, and before you switch again put it back in place, keeping
+the earlier pin file for the next way back. `--no-deps` leaves out the two one-shot jobs. The restore has already compared the journal with the migrate image, so
+`migrate` has no migration to apply (it would only raise the [job queue schema version](#job-queue-schema-version), which an older
+backend refuses), and it has already run `minio-bootstrap` on the new volume.
 
 **Later-start rule: if `docker-compose.restore-<project>.yml` exists, every compose command for that project uses both `-f` files; `upgrade.sh` keeps the pin file current.** The pin file is installation state: git-ignored, and backed up together with `.env.production`. To keep the
 project name `platform-api` instead, run the restore with `--project platform-api --replace-live` and
