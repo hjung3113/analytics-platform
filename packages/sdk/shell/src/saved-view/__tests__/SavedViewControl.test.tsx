@@ -3220,6 +3220,185 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
         }, 15_000);
       });
 
+      describe('«나만» after a share whose answer was lost (#4799)', () => {
+        const ASK = '«나만»으로 바꿀까요?';
+        const GROUP_FACT = `"${NAME}" 뷰는 지금 그룹(야간조)과 공유 중입니다.`;
+        const DONE = `"${NAME}" 뷰는 이제 나만 볼 수 있습니다.`;
+        const SAVED = `"${NAME}" 뷰를 저장했습니다.`;
+        const SHARED = { kind: 'groups', groupIds: ['g1'] };
+        const change = (store: FakeViewStore, next: object) => {
+          const view = made(store);
+          if (!view) throw new Error('the new view is not stored');
+          store.rows.set(view.id, { ...view, ...next, version: view.version + 1 } as typeof view);
+        };
+        /** The first share is applied (as `applied`, when given) but reported as failed, and the person picks «나만». */
+        async function lost(applied?: object) {
+          const { user, store } = await asked();
+          const { setVisibility } = store;
+          store.setVisibility = async (...args) => {
+            store.setVisibility = setVisibility;
+            // The list that the save asked for is read before the share, so it holds «나만».
+            await new Promise(done => setTimeout(done, 20));
+            await setVisibility(...args);
+            if (applied) change(store, applied);
+            return { ok: false, reason: 'unavailable' };
+          };
+          await share(user);
+          await sharePicker().findByRole('alert');
+          await user.click(sharePicker().getByRole('radio', { name: '나만' }));
+          store.calls.length = 0;
+          return { user, store };
+        }
+        const question = async () => within(await screen.findByRole('alertdialog', { name: ASK }));
+        const answer = async (user: ReturnType<typeof userEvent.setup>, name: '«나만»으로 바꾸기' | '취소') => user.click((await question()).getByRole('button', { name }));
+        const listed = async (user: ReturnType<typeof userEvent.setup>) => {
+          await user.click(selector());
+          return screen.findByRole('button', row(NAME));
+        };
+
+        it('names the group and writes only after the person agrees; the list shows the result', async () => {
+          const { user, store } = await lost();
+          await share(user);
+          expect((await question()).getByText(GROUP_FACT)).toBeVisible();
+          expect(store.calls).toEqual([]);
+          expect(made(store)).toMatchObject({ visibility: SHARED });
+          expect(toasts()).not.toContain(SAVED);
+          await answer(user, '«나만»으로 바꾸기');
+          await expectSwitched();
+          expect(store.calls).toEqual(['setVisibility']);
+          expect(made(store)).toMatchObject({ panels: edited, visibility: { kind: 'private' } });
+          expect(toasts()).toContain(DONE);
+          expect(toasts()).not.toContain(SAVED);
+          expect(await listed(user)).toHaveTextContent('나만');
+        }, 15_000);
+
+        it('leaves the sharing as it is on Cancel: the picker says it, the list shows it, and closing stays on the screen', async () => {
+          const { user, store } = await lost();
+          const read = gateOf();
+          store.getHold.set(made(store)?.id ?? '', read.promise);
+          await share(user);
+          // A browser takes the focus from a button that becomes disabled; jsdom leaves it there, and blurs only an enabled one.
+          const pressed = sharePicker().getByRole<HTMLButtonElement>('button', { name: '공유 대상 저장' });
+          act(() => { pressed.disabled = false; pressed.blur(); pressed.disabled = true; });
+          expect(document.body).toHaveFocus();
+          read.release();
+          await answer(user, '취소');
+          await waitFor(() => expect(sharePicker().getByRole('alert')).toHaveTextContent(GROUP_FACT));
+          await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+          expect(screen.getByRole('dialog', { name: '공유 대상' })).toContainElement(document.activeElement as HTMLElement);
+          expect(sharePicker().getByRole('radio', { name: '나만' })).toBeChecked();
+          await cancel(user);
+          await expectStayed(NAME);
+          expect(store.calls).toEqual([]);
+          expect(made(store)).toMatchObject({ visibility: SHARED });
+          expect(toasts()).not.toContain(SAVED);
+          const shown = await listed(user);
+          expect(shown).toHaveTextContent('야간조');
+          expect(shown).not.toHaveTextContent('나만');
+        }, 15_000);
+
+        const REQUESTED = `"${NAME}" 뷰는 지금 공식 등록 승인을 기다리고 있습니다. «나만»으로 바꾸면 공식 등록 신청이 취소됩니다.`;
+        it.each([
+          ['people', { visibility: { kind: 'people', userIds: ['u7', 'u8'] } }, `"${NAME}" 뷰는 지금 2명과 공유 중입니다.`, ['setVisibility']],
+          ['a group the list does not know', { visibility: { kind: 'groups', groupIds: ['g1', 'g9'] } }, `"${NAME}" 뷰는 지금 그룹 2개와 공유 중입니다.`, ['setVisibility']],
+          ['an official request', { visibility: { kind: 'private' }, approval: 'pending' }, REQUESTED, ['withdraw']],
+          ['a group and an official request', { approval: 'pending' }, `${GROUP_FACT} ${REQUESTED}`, ['withdraw', 'setVisibility']],
+        ] as const)('names %s and takes all of it back', async (_name, applied, text, calls) => {
+          const { user, store } = await lost(applied);
+          await share(user);
+          expect((await question()).getByText(text)).toBeVisible();
+          expect(store.calls).toEqual([]);
+          await answer(user, '«나만»으로 바꾸기');
+          await expectSwitched();
+          expect(store.calls).toEqual(calls);
+          expect(made(store)).toMatchObject({ visibility: { kind: 'private' }, approval: 'none' });
+          expect(toasts()).toContain(DONE);
+        }, 15_000);
+
+        it('asks nothing and writes nothing over an approved view: the picker says why', async () => {
+          const { user, store } = await lost({ visibility: { kind: 'official' }, approval: 'approved' });
+          await share(user);
+          await waitFor(() => expect(sharePicker().getByRole('alert')).toHaveTextContent('공식 뷰로 등록되어 있어 여기서 «나만»으로 바꿀 수 없습니다'));
+          expect(screen.queryByRole('alertdialog')).toBeNull();
+          await cancel(user);
+          await expectStayed(NAME);
+          expect(store.calls).toEqual([]);
+          expect(toasts()).not.toContain(SAVED);
+        }, 15_000);
+
+        it('refuses the answer when another tab changed the sharing behind the question, and asks again about the new state', async () => {
+          const { user, store } = await lost();
+          await share(user);
+          await question();
+          change(store, { visibility: { kind: 'people', userIds: ['u7'] } });
+          await answer(user, '«나만»으로 바꾸기');
+          await waitFor(() => expect(sharePicker().getByRole('alert')).toHaveTextContent(CONFLICT));
+          expect(made(store)).toMatchObject({ visibility: { kind: 'people', userIds: ['u7'] } });
+          await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+          await share(user);
+          expect((await question()).getByText(`"${NAME}" 뷰는 지금 1명과 공유 중입니다.`)).toBeVisible();
+          await answer(user, '«나만»으로 바꾸기');
+          await expectSwitched();
+          expect(made(store)).toMatchObject({ visibility: { kind: 'private' } });
+        }, 15_000);
+
+        it('keeps the sharing when the withdrawal went through and the sharing could not be changed', async () => {
+          const { user, store } = await lost({ approval: 'pending' });
+          const { setVisibility } = store;
+          store.setVisibility = async () => { store.setVisibility = setVisibility; return { ok: false, reason: 'unavailable' }; };
+          await share(user);
+          await answer(user, '«나만»으로 바꾸기');
+          await waitFor(() => expect(sharePicker().getByRole('alert')).toHaveTextContent('공유 대상은 바꾸지 못했습니다'));
+          expect(toasts()).not.toContain(DONE);
+          await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+          await share(user);
+          expect((await question()).getByText(GROUP_FACT)).toBeVisible();
+          await answer(user, '«나만»으로 바꾸기');
+          await expectSwitched();
+          expect(made(store)).toMatchObject({ visibility: { kind: 'private' }, approval: 'none' });
+        }, 15_000);
+
+        it.each([
+          ['fails', (store: FakeViewStore) => { store.failGet = true; }],
+          ['is denied', (store: FakeViewStore) => { store.denied.add(made(store)?.id ?? ''); }],
+        ] as const)('says that the sharing could not be checked when the read %s', async (_name, breakRead) => {
+          const { user, store } = await lost();
+          breakRead(store);
+          await share(user);
+          await waitFor(() => expect(sharePicker().getByRole('alert')).toHaveTextContent('지금 누가 볼 수 있는지 확인하지 못했습니다'));
+          expect(sharePicker().getByRole('alert')).not.toHaveTextContent('저장했지만');
+          expect(screen.queryByRole('alertdialog')).toBeNull();
+          expect(toasts()).not.toContain(SAVED);
+          expect(store.calls).toEqual([]);
+        }, 15_000);
+
+        it('asks nothing when the stored view is private: one read ends the step', async () => {
+          const { user, store } = await lost({ visibility: { kind: 'private' } });
+          const { id } = made(store) ?? { id: '' };
+          const get = vi.spyOn(store, 'get');
+          await share(user);
+          await expectSwitched();
+          expect(get.mock.calls.filter(([read]) => read === id)).toHaveLength(1);
+          expect(store.calls).toEqual([]);
+          expect(toasts()).toContain(SAVED);
+        }, 15_000);
+
+        it('writes nothing when the menu is left with the question open, and the waiting switch never happens', async () => {
+          const answers: unknown[] = [];
+          switchSave.heard = heard => answers.push(heard);
+          const { user, store } = await lost();
+          await share(user);
+          await question();
+          await act(async () => { platform.navigate(`/live?scopeId=MEM&${period}`); });
+          expect(platform.route?.menu.id).toBe('live');
+          await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+          await closed();
+          expect(store.calls).toEqual([]);
+          expect(made(store)).toMatchObject({ visibility: SHARED });
+          expect(answers).toEqual([false]);
+        }, 15_000);
+      });
+
       it('never switches once the menu was left with the share step open', async () => {
         const answers: unknown[] = [];
         switchSave.heard = answer => answers.push(answer);
