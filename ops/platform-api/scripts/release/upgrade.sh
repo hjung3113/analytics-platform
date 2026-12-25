@@ -18,7 +18,7 @@
 #      the job queue schema version of the database must be the one the installed backend image needs (refuses, naming the way out)
 #   2. current images (backend, migrate, and the running edge's web image) tagged :pre-<UTC timestamp> (the rollback set)
 #   3. stop the backend (writers and jobs), backup.sh --keep-stopped (under this script's maintenance lock), verify-backup.sh; either failing
-#      (or an interruption) = stop here, printing the safe restart (`start backend`; with `local`, `up -d` would run the new migrate image)
+#      (or an interruption) = stop here, printing the safe restart (`docker start` of the container; with `local`, `up -d` would run the new migrate image)
 #   4. only now the new images take the :local tags, then the migrate job runs (drizzle-kit migrate, then the job queue schema version, raised only because this script asks for it); a non-zero exit leaves
 #      the backend stopped and prints the restore command for the matching backup and the image rollback command
 #   5. docker compose up -d, then /health/ready must return 200; if it does not, the stack stays up on the new images over the
@@ -206,16 +206,16 @@ print_stopped() { # the last lines of a failed run whose maintenance work has se
   bk_log "UPGRADE STOPPED (exit $rc). The backend was not started again by this script."
   { [ "$QUIESCED" -eq 1 ] && [ "$BACKUP_DONE" -eq 0 ]; } || return 0
   [ "$BACKEND_WAS_RUNNING" -eq 1 ] || { bk_log 'This run migrated nothing. Whether the installation may be started as it was: backup-restore-upgrade.md, «The backend was not running when the script started».'; return 0; }
-  # Stopped in step 3: nothing was migrated. Only `start backend` restarts the existing container without a migration.
-  bk_log "Nothing was migrated. To serve again without upgrading, restart the existing container: $(dc_hint) start backend"
+  # Stopped in step 3: nothing was migrated. Only `docker start` restarts the existing container without a migration.
+  bk_log "Nothing was migrated. To serve again without upgrading, restart the existing container: $(bk_start_backend_cmd)"
   # `up -d` runs the images of the pin file, so moving :local back is no way out here.
   if [ "$HAS_PINS" -eq 1 ] && [ "$PINS_MATCH" -eq 0 ]; then print_pins_unmatched "$PINS_FILE"; return 0; fi
   [ "$TARGET" = local ] || return 0
   if [ -n "$PRE_MIGRATE" ]; then
     print_snapshot_rollback
-    bk_log "   Target local: the :local tags already hold the new images, so \`up -d\` would first run the NEW migrate image on a database without a verified backup. Use \`start backend\` only, or first move :local back: $(image_rollback_cmd)"
+    bk_log "   Target local: the :local tags already hold the new images, so \`up -d\` would first run the NEW migrate image on a database without a verified backup. Use \`$(bk_start_backend_cmd)\` only, or first move :local back: $(image_rollback_cmd)"
   else
-    bk_log "   Target local: the :local tags already hold the new images, so \`up -d\` would first run the NEW migrate image on a database without a verified backup (no :pre-$TS migrate tag was taken). Use \`start backend\` only."
+    bk_log "   Target local: the :local tags already hold the new images, so \`up -d\` would first run the NEW migrate image on a database without a verified backup (no :pre-$TS migrate tag was taken). Use \`$(bk_start_backend_cmd)\` only."
   fi
 }
 print_previous_start() { # print_previous_start [unsettled]; last, because the job queue schema version may have to go back first

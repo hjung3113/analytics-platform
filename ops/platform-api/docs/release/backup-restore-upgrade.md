@@ -59,7 +59,7 @@ container) before it releases; if it cannot confirm the child stopped, it keeps 
 docker call and then restarts the backend and releases. SIGKILL leaves the lock: use the stale-lock procedure. Because the refusal is a non-zero exit, the cron line below mails it.
 
 How it stays consistent: the script stops `backend` (the HTTP writers and the pg-boss jobs are one process), dumps the
-database, mirrors the bucket, then starts `backend` again; downtime is printed and recorded as `backendDowntimeSeconds`.
+database, mirrors the bucket, then starts that container again (`docker start <project>-backend-1`, no one-shot job runs); downtime is printed and recorded as `backendDowntimeSeconds`.
 `edge` and the data services stay up and the edge answers 502 meanwhile. The bucket mirror uses the
 MinIO server image the stack already uses (`MINIO_IMAGE` of the stack env, run with entrypoint `mc`, never pulled: `backup.sh` and `restore.sh` refuse before stopping anything when it is unset or not on the host, see run-guide «MinIO 이미지»; `BACKUP_MC_IMAGE` overrides it); the MinIO key reaches `mc` as an exported
 `MC_HOST_bk` variable, never as an argument. After the capture the script verifies the new directory
@@ -254,9 +254,9 @@ The nested backup still records the containers' images, so preloaded `:local` ta
    `edge` container** (not the mutable `:local` tag).
 3. Stops `backend`, runs `backup.sh --keep-stopped` and `verify-backup.sh`, all under the maintenance lock. If either fails the script stops: nothing is
    migrated and the backend stays stopped. The same holds after an INT/TERM during this step. If the backend was running when the script
-   started ([otherwise](#the-backend-was-not-running-when-the-script-started)) and the script did not keep the lock: to serve again without upgrading, restart only the existing container: `docker compose -p <project> --env-file <env> -f <compose> start backend` (the script
-   prints it with its own values). With `upgrade.sh local` the `:local` tags already hold the new images, so `up -d` would
-   first run the new migrate image on a database without a verified backup: use `start backend` only, or first move `:local`
+   started ([otherwise](#the-backend-was-not-running-when-the-script-started)) and the script did not keep the lock: to serve again without upgrading, restart only the existing container: `docker start <project>-backend-1` (the script
+   prints it with its own project name). With `upgrade.sh local` the `:local` tags already hold the new images, so `up -d` would
+   first run the new migrate image on a database without a verified backup: use that `docker start` only, or first move `:local`
    back to the `:pre-<UTC timestamp>` images the script printed in step 2 (it prints the `docker tag` commands) and
    restore the previous snapshot pointer for a declaration-backed install.
 4. Moves the new backend, migrate and web images onto the `:local` tags together and runs the `migrate` job. On a non-zero exit
@@ -338,8 +338,8 @@ tables, but the version number has to be put back by hand first. `upgrade.sh` re
 it gives the statement with the installation's own values when the version moved, and says so when it could not read it.
 
 After the first installation only two things raise the number: the migration itself, once, and the migrate call inside
-`upgrade.sh`. The identity cutover only applies the migrations, so it does not raise a number that was put back. Every other start of the migrate job (`up -d`, `start backend` in
-the nightly `backup.sh`, `run --rm set-actor-role`, a restored stack) leaves it as it is, also when the migrate image is
+`upgrade.sh`. The identity cutover only applies the migrations, so it does not raise a number that was put back. Every other start of the migrate job (`up -d`, `compose start backend`,
+`run --rm set-actor-role`, a restored stack) leaves it as it is, also when the migrate image is
 newer than the backend, and prints one line when it is lower than that image's own. So an installation that went back keeps
 running on the lower number until `upgrade.sh` runs again.
 
