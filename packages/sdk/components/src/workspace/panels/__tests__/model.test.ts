@@ -55,7 +55,7 @@ const ORDERS = {
 const configuration = panelSlots(CONFIGURATION), hwTime = panelSlots(HW_TIME), orders = panelSlots(ORDERS);
 
 type Page = PanelNow['page'];
-const at = (page: Page = {}, more: Partial<PanelNow> = {}): PanelNow => ({ owner: 'u1:MEM', depth: 3, query: 'q1', page, ...more });
+const at = (page: Page = {}, more: Partial<PanelNow> = {}): PanelNow => ({ owner: 'u1:1:MEM', depth: 3, query: 'q1', page, ...more });
 const instance = (id: string, panel = id, inputs: PanelInstanceInput[] = [], outputs: PanelInstanceOutput[] = []): PanelInstance =>
   ({ id, source: { kind: 'declared', panel }, inputs, outputs });
 const graph = (...instances: PanelInstance[]): MenuViewPanels => ({ version: 1, instances });
@@ -700,33 +700,46 @@ describe('W1–W5: drill, query, Scope and user', () => {
     const kept = act(hwTime, base(), now, { kind: 'edit', instance: { ...held, inputs: [{ ...hold('held-source.motionEquipment', set('1')), use: 'highlight' }] }, connections: true }).state;
     for (const [next, drawn] of [[deeper, 'trend F, '], [other, '']] as const) expect(shape(hwTime, settle(hwTime, kept, next), next)).toBe(`${drawn}table H1, pareto F, chart-1 F`);
     // Another Scope still clears it, and with it the rule.
-    const scope = at({}, { owner: 'u1:FAB' });
+    const scope = at({}, { owner: 'u1:1:FAB' });
     expect(settle(hwTime, kept, scope).kept).toBe(false);
   });
 
-  describe('a made chart a view holds stays until it is closed (#4733)', () => {
+  describe('a made chart a view holds stays until it is closed or the view lets it go (#4733)', () => {
     const now = at({}, { depth: 2 }), VIEW = graph(chart('chart-1'), instance('pareto'));
     const changes = [['a step', { ...now, depth: 3 }], ['another period', { ...now, query: 'q2' }]] as const;
     const ids = (state: PanelState, then: PanelNow) => saved(hwTime, state, then)?.instances.map(({ id }) => id) ?? [];
+    const make = (state: PanelState, id: string, pinned = false) => act(hwTime, state, now, { kind: 'chart', instance: chart(id), ...(pinned && { pinned }) }).state;
+    const start = settle(hwTime, null, now);
 
     it.each(changes)('opened from a view, through %s: a save still writes it, and an unpinned list panel goes', (_name, then) => {
       expect(ids(settle(hwTime, opened(hwTime, VIEW, now), then), then)).toEqual(['chart-1']);
     });
     it.each(changes)('added without a pin and saved to a view, through %s', (_name, then) => {
-      const added = act(hwTime, settle(hwTime, null, now), now, { kind: 'chart', instance: chart('chart-1') }).state;
+      const added = make(start, 'chart-1');
       expect(ids(settle(hwTime, added, then), then)).toEqual([]);
       const bound = act(hwTime, added, now, { kind: 'bound', viewId: 'A', stored: saved(hwTime, added, now) }).state;
       expect(ids(settle(hwTime, bound, then), then)).toEqual(['chart-1']);
     });
     it('added without a pin while the view was being saved: no view holds it, so a step closes it', () => {
-      const first = act(hwTime, settle(hwTime, null, now), now, { kind: 'chart', instance: chart('chart-1') }).state;
-      const both = act(hwTime, first, now, { kind: 'chart', instance: chart('chart-2') }).state;
-      const bound = act(hwTime, both, now, { kind: 'bound', viewId: 'A', stored: saved(hwTime, first, now) }).state;
+      const first = make(start, 'chart-1'), both = make(first, 'chart-2');
+      const bound = act(hwTime, both, now, { kind: 'bound', viewId: 'A', stored: saved(hwTime, first, now), taken: first.entries }).state;
       expect(ids(settle(hwTime, bound, changes[0][1]), changes[0][1])).toEqual(['chart-1']);
     });
-    it('handed over at a Scope change, where no view opens', () => {
-      const { state } = act(hwTime, settle(hwTime, null, now), now, { kind: 'open', outcome: VIEW, viewId: null });
-      expect(ids(settle(hwTime, state, changes[0][1]), changes[0][1])).toEqual(['chart-1']);
+    it.each([['made', make(start, 'chart-1')], ['opened', opened(hwTime, VIEW, now)]])('a %s chart closed while the view was being saved: another one under its id is not held, and an edited one still is', (_name, first) => {
+      const pressed = make(first, 'chart-2'), bind = (state: PanelState) => act(hwTime, state, now, { kind: 'bound', viewId: 'A', stored: saved(hwTime, pressed, now), taken: pressed.entries }).state;
+      const again = make(act(hwTime, pressed, now, { kind: 'close', slot: 'saved-instance-chart-1' }).state, 'chart-1');
+      expect(ids(settle(hwTime, bind(again), changes[0][1]), changes[0][1])).toEqual(['chart-2']);
+      const edited = act(hwTime, pressed, now, { kind: 'edit', instance: chart('chart-1', { ...CHART, stack: 'stack' }) }).state;
+      expect(ids(settle(hwTime, bind(edited), changes[0][1]), changes[0][1])).toEqual(['chart-1', 'chart-2']);
+    });
+    it('a view that is gone leaves the user\'s own pin to decide', () => {
+      const both = make(make(start, 'chart-1'), 'chart-2', true);
+      const held = act(hwTime, both, now, { kind: 'bound', viewId: 'A', stored: saved(hwTime, both, now) }).state;
+      const gone = act(hwTime, held, now, { kind: 'bound', viewId: null, stored: null }).state;
+      expect([ids(gone, now), ids(settle(hwTime, gone, changes[0][1]), changes[0][1])]).toEqual([['chart-1', 'chart-2'], ['chart-2']]);
+      // Only the selection went: the view still holds them.
+      const cleared = act(hwTime, held, now, { kind: 'bound', viewId: null }).state;
+      expect(ids(settle(hwTime, cleared, changes[0][1]), changes[0][1])).toEqual(['chart-1', 'chart-2']);
     });
     it('goes when the user closes it', () => {
       const closed = act(hwTime, opened(hwTime, VIEW, now), now, { kind: 'close', slot: 'saved-instance-chart-1' }).state;
@@ -747,7 +760,7 @@ describe('W1–W5: drill, query, Scope and user', () => {
     expect(saved(hwTime, settle(hwTime, opened(hwTime, stored, at()), deeper), deeper)).toEqual(graph(held, record));
   });
 
-  it.each([['W4: Scope', 'u1:FAB'], ['W5: user', 'u2:MEM']])('%s change clears the panels and the view; what the address names opens', (_name, owner) => {
+  it.each([['W4: Scope', 'u1:1:FAB'], ['W5: session revision', 'u1:2:MEM'], ['W5: user', 'u2:1:MEM']])('%s change clears the panels and the view; what the address names opens', (_name, owner) => {
     const now = at({ pins: ['donut'] });
     const before = act(hwTime, opened(hwTime, graph(held, record), now), now, { kind: 'add', panel: 'table' }).state;
     const next = { ...now, owner };
@@ -942,8 +955,8 @@ describe('W6–W9, W14, W15, P14: saved graphs', () => {
     expect(edited.lifetime).toBe(added.lifetime);
     const stored = saved(hwTime, edited, now);
     const bound = act(hwTime, edited, now, { kind: 'bound', viewId: 'A', stored }).state;
-    // Only which view holds the panels, and what it holds of each, changes (#4638), and so the made chart stays from now on (#4733).
-    expect({ ...bound, entries: unmarked(bound.entries) }).toEqual({ ...edited, viewId: 'A', heldBy: 'A', entries: unmarked(edited.entries).map(entry => ({ ...entry, pinned: true })) });
+    // Only which view holds the panels, and what it holds of each, changes (#4638).
+    expect({ ...bound, entries: unmarked(bound.entries) }).toEqual({ ...edited, viewId: 'A', heldBy: 'A', entries: unmarked(edited.entries) });
     expect(apply(hwTime, bound, now, { kind: 'bound', viewId: 'A', stored })).toEqual({ state: bound });
   });
 
@@ -980,7 +993,7 @@ describe('W6–W9, W14, W15, P14: saved graphs', () => {
       ['another view opens', () => act(hwTime, made, now, { kind: 'open', outcome: null, viewId: 'A' }).state],
       ['the new view opens again', () => act(hwTime, made, now, { kind: 'open', outcome: null, viewId: 'B' }).state],
       ['other conditions', () => settle(hwTime, made, at({}, { query: 'q2' }))],
-      ['another Scope', () => settle(hwTime, made, at({}, { owner: 'u1:MEM2' }))],
+      ['another Scope', () => settle(hwTime, made, at({}, { owner: 'u1:1:MEM2' }))],
     ])('goes when %s', (_name, next) => { expect(next().handover).toBeUndefined(); });
   });
 
@@ -1031,7 +1044,7 @@ describe('W14: a whole graph that cannot be read', () => {
     const bind = (viewId: string | null) => act(hwTime, state, at(), { kind: 'bound', viewId }).state.notice;
     expect([bind('A'), bind('B'), bind(null)]).toEqual(['unreadable', null, null]);
     expect(opened(hwTime, null, at()).notice).toBeNull();
-    expect(settle(hwTime, state, at({}, { owner: 'u2:MEM' })).notice).toBeNull();
+    expect(settle(hwTime, state, at({}, { owner: 'u2:1:MEM' })).notice).toBeNull();
   });
 
   it.each([['a drill', { depth: 2 }], ['a query change', { query: 'q2' }]])('%s closes panels but keeps the mark, with the panels changed or not', (_name, move) => {
@@ -1387,7 +1400,7 @@ describe('what a menu that draws its own role panels reads from the model', () =
       ['a drill after an edited connection', FOLLOWS, [edit([from('held-source')]), up], ['moduleMotions']],
       ['a query change after an edited connection', FOLLOWS, [edit([from('held-source')]), { query: 'q2' }], ['moduleMotions']],
       ['a query change', graph(CHART, TABLE), [holdIt(), { query: 'q2' }, { kind: 'add', panel: 'moduleMotions' }], []],
-      ['another owner', graph(CHART, TABLE), [holdIt(), { owner: 'u2:MEM' }, { kind: 'add', panel: 'moduleMotions' }], []],
+      ['another owner', graph(CHART, TABLE), [holdIt(), { owner: 'u2:1:MEM' }, { kind: 'add', panel: 'moduleMotions' }], []],
     ])('%s', (_name, outcome, steps, kept) => {
       let now = at(), state = opened(rules, outcome, now);
       for (const step of steps) {
@@ -1577,7 +1590,7 @@ describe('every event changes only what its row names', () => {
       { moduleMotions: undefined, 'chart-1': undefined, table: undefined, 'table-2': undefined, pareto: 'user follows', notice: null, viewId: 'B' }]],
     drill: [['one step up', { depth: 2 }, { moduleMotions: undefined, 'table-2': undefined }]],
     query: [['other conditions', { query: 'q2' }, { moduleMotions: undefined, table: undefined, 'table-2': undefined, viewId: null }]],
-    owner: [['another Scope', { owner: 'u1:FAB' },
+    owner: [['another Scope', { owner: 'u1:1:FAB' },
       { moduleMotions: undefined, 'chart-1': undefined, table: undefined, 'table-2': undefined, notice: null, viewId: null }]],
   } satisfies Record<PanelEvent['kind'] | 'drill' | 'query' | 'owner', readonly EventRow[]>;
 
@@ -1919,8 +1932,8 @@ describe('unsaved', () => {
     ['drill with a chart kept through it', VIEW, [{ kind: 'chart', instance: chart('chart-2'), pinned: true }, { now: { depth: 4 } }], 'costly'],
     ['period', VIEW, [{ now: { query: 'q2' } }], null],
     ['period with a chart kept through it', VIEW, [{ kind: 'chart', instance: chart('chart-2'), pinned: true }, { now: { query: 'q2' } }], 'costly'],
-    ['Scope', VIEW, [CHART_ADDED, { now: { owner: 'u1:FND' } }], null],
-    ['Scope whose panels are handed over without a view', null, [{ now: { owner: 'u1:FND' } }, { kind: 'open', outcome: VIEW, viewId: null }], 'costly'],
+    ['Scope', VIEW, [CHART_ADDED, { now: { owner: 'u1:1:FND' } }], null],
+    ['Scope whose panels are handed over without a view', null, [{ now: { owner: 'u1:1:FND' } }, { kind: 'open', outcome: VIEW, viewId: null }], 'costly'],
   ])('%s', (_event, view, steps, expected) => { expect(play(view, steps)).toBe(expected); });
 
   it('says which view holds the panels, also after only the selection went', () => {

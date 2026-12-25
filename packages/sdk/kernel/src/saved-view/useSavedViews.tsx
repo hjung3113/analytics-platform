@@ -392,14 +392,19 @@ function useSavedViewController(
   const takeContent = useCallback((view: RestorableEntry['view'], scopeId: string | null, since: number | null = null) => {
     const version = Math.min(view.version, since ?? view.version);
     const keptAt = key !== null && paneId === null && tab.id ? openVersionKey(key) : null;
-    openView.current = { entry: entryGen, keptAt, scopeId, view, version, conflict: 'none' };
+    openView.current = { entry: entryGen, keptAt, scopeId, revision, view, version, conflict: 'none' };
     keepOpenVersion(keptAt, view.id, version);
-  }, [entryGen, key, paneId, tab.id]);
-  /** The record of this screen's open view, or null while the screen has not taken its content. */
-  const readOpenView = useCallback((id: string | null) => {
+  }, [entryGen, key, paneId, tab.id, revision]);
+  /** What this screen's record says of the view, also from before the session was renewed. */
+  const readRecord = useCallback((id: string | null) => {
     const { current } = openView;
     return current && current.entry === entryGen && current.view.id === id && support && isOpenable(current.view, support) ? current : null;
   }, [entryGen, support]);
+  /** The record of this screen's open view, or null while the screen has not taken its content. */
+  const readOpenView = useCallback((id: string | null) => {
+    const open = readRecord(id);
+    return open?.revision === revision ? open : null;
+  }, [readRecord, revision]);
   const deliverSelection = useCallback((delivery: SelectionDelivery) => {
     switch (delivery.kind) {
       case 'clear':
@@ -544,7 +549,7 @@ function useSavedViewController(
     if (entry && app) entry.setRevisionReader(app.internal.currentRevision);
     entry?.send({ type: 'activate', key: entryKey, generation: gen });
   });
-  const judgementState = useRef<SelectionState>({ entry: null, scope: currentScope, traversal: { kind: 'none' } });
+  const judgementState = useRef<SelectionState>({ entry: null, scope: currentScope, revision, traversal: { kind: 'none' } });
   const confirmationRequest = selectionPhase.kind === 'held' && selectionPhase.stage === 'confirmation' ? selectionPhase.request : null;
   const released = useMainMetadata(main => confirmationRequest !== null && main?.leave.released(confirmationRequest)) === true;
   const isCurrentArrival = useMainMetadata(main => selectionPhase.kind === 'held' ? main?.isCurrentArrival : null);
@@ -720,7 +725,7 @@ function useSavedViewController(
   const defaultOnEntry = explicitEntry ? null : defaultId;
   useEffect(() => {
     const judgement = judgeSelection({ id: selectedId, view: selected?.view ?? null, binding: selection }, applied, comparisonSupport, {
-      state: judgementState.current, entry: entryGen, scope: currentScope, traversal, resumed, list, sidebar, drillPath, anchor,
+      state: judgementState.current, entry: entryGen, scope: currentScope, revision, traversal, resumed, list, sidebar, drillPath, anchor,
     });
     judgementState.current = judgement.state;
     if (judgement.kind === 'clear') clearSelection();
@@ -728,9 +733,9 @@ function useSavedViewController(
       if (selection.earlier) keepSelection(selectedId);
       // Conditions other than the view's stay on the screen, and they are from the version this tab had open.
       const since = key !== null && selected && comparisonSupport && differs(selected.view, applied, comparisonSupport, anchor, currentScope)
-        ? readOpenView(selected.view.id)?.version ?? readOpenVersion(openVersionKey(key), selected.view.id) : null;
+        ? readRecord(selected.view.id)?.version ?? readOpenVersion(openVersionKey(key), selected.view.id) : null;
       if (judgement.delivery === 'restore') deliverSelection({ kind: 'restore', view: judgement.view, scopeId: currentScope, since });
-      else if (selected && comparisonSupport && sidebar === 'none' && openView.current?.entry !== entryGen && isOpenable(selected.view, comparisonSupport)) {
+      else if (selected && comparisonSupport && sidebar === 'none' && (openView.current?.entry !== entryGen || openView.current.revision !== revision) && isOpenable(selected.view, comparisonSupport)) {
         // A condition set has nothing to hand to the screen. A menu view gets here once it was updated to this menu's schema.
         if (selected.view.kind === 'menu-view') deliverSelection({ kind: 'restore', view: selected.view, scopeId: currentScope, since });
         else takeContent(selected.view, currentScope, since);
@@ -739,7 +744,7 @@ function useSavedViewController(
     if (judgement.kind !== 'wait' && judgement.delivery === 'consider-default' && defaultOnEntry !== null) {
       selectionRunner.send({ type: 'listed-default', id: defaultOnEntry }, { readView: (_key, id) => { void apply(id, 'default'); } });
     }
-  }, [comparisonSupport, list, entryGen, retry, selectionRunner, selection, selected, selectedId, applied, anchor, apply, clearSelection, deliverSelection, keepSelection, takeContent, readOpenView, key, currentScope, sidebar, drillPath, traversal, resumed, defaultOnEntry]);
+  }, [comparisonSupport, list, entryGen, retry, selectionRunner, selection, selected, selectedId, applied, anchor, apply, clearSelection, deliverSelection, keepSelection, takeContent, readRecord, key, currentScope, revision, sidebar, drillPath, traversal, resumed, defaultOnEntry]);
 
   const select = useCallback<SavedViews['select']>((id, options) => {
     if (options?.via !== 'my-menus') return apply(id, 'selected');
@@ -779,7 +784,8 @@ function useSavedViewController(
     let holds: (() => boolean) | null = null;
     const landed = ({ kind }: SavedViewEntry['view']) => { if (kind === 'menu-view' && panels !== undefined) holds = () => false; };
     const bind = (viewId: string | null, created = false) => {
-      panelSlots?.changeViewId(PANELS_SLOT, PANELS_SLOT, viewId, panels, created);
+      // The value as the screen gave it, not the copy that is written: by it the screen knows which panels it was (#4733).
+      panelSlots?.changeViewId(PANELS_SLOT, PANELS_SLOT, viewId, panelCapture?.value, created);
       const by = holder();
       holds = () => holder() === by;
     };

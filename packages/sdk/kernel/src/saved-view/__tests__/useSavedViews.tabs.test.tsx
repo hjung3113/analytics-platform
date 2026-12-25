@@ -26,6 +26,9 @@ const GROUPED: TableViewState = { groups: { basis: 'b', items: [{ id: 'u:1', lab
 const chart: MenuViewPanels = { version: 1, instances: [{ id: 'chart-1', source: { kind: 'declared', panel: 'trend' }, inputs: [], outputs: [] }] };
 
 let views: SavedViews;
+const listeners = new Set<() => void>();
+/** The server renews the session: the same user, at another revision. */
+const renew = () => move(() => { listeners.forEach(listener => listener()); });
 let tabs: ReturnType<typeof useMainTab>;
 let platform: ReturnType<typeof useHostPlatform>;
 let shown: { panels: MenuViewPanels | null; make: (panels: MenuViewPanels | null) => void };
@@ -44,9 +47,9 @@ function Page() {
   shown = { panels, make };
   return null;
 }
+function Tabs() { tabs = useMainTab(); return null; }
 /** The selector and the support stand above the outlet; a tab or a menu of its own is another screen in it. */
 function Frame() {
-  tabs = useMainTab();
   platform = useHostPlatform();
   views = useSavedViews();
   const tab = useTabKey();
@@ -65,9 +68,9 @@ const screen = () => ({ view: views.selected?.view.id ?? null, panels: shown.pan
 const OPEN = { view: 'chart', panels: 1, modified: false }, NONE = { view: null, panels: 0, modified: false }, NONE_OF_VIEW = { ...OPEN, panels: 0 };
 const storedPanels = (store: ReturnType<typeof createFakeSavedViewStore>, id = 'chart') => { const view = store.rows.get(id)!; return view.kind === 'menu-view' ? view.panels?.instances.length ?? 0 : null; };
 
-function draw(store: ReturnType<typeof createFakeSavedViewStore>, address?: string) {
+function draw(store: ReturnType<typeof createFakeSavedViewStore>, address?: string, mainTabs = true) {
   if (address) window.history.replaceState(null, '', address);
-  return render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} savedViews={store} mainTabs><Frame /></PlatformProvider></I18nProvider>);
+  return render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } })} registry={registry} savedViews={store} mainTabs={mainTabs}>{mainTabs && <Tabs />}<Frame /></PlatformProvider></I18nProvider>);
 }
 const view = (menuId: string, id = 'chart', q = '1', menuSchemaVersion = 1, more: { version?: number; panels?: MenuViewPanels } = {}) => testSavedView<'menu-view'>({
   id, name: id, kind: 'menu-view', menuId, menuSchemaVersion, context: {}, page: [['q', q]], chartOptions: {}, layout: null, panels: chart, tables: { rows: GROUPED }, ...more,
@@ -313,6 +316,41 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
     await quiet();
     expect(views.selected?.view).toMatchObject({ name: 'again', version: 5 });
     expect([await save(), storedPanels(store)]).toEqual(['conflict', 3]);
+  });
+
+  it.each([['tabs', true], ['no tabs', false]])('a renewed session hands the panels of the open view out again, in an app with %s; a newer copy of another window is still a conflict for conditions changed before (#4733)', async (_name, mainTabs) => {
+    const store = createFakeSavedViewStore([view(menuId)]);
+    draw(store, at('1'), mainTabs);
+    await waitFor(() => expect(views.status).toBe('ready'));
+    await pick('chart');
+    act(() => { shown.make(null); });
+    await renew();
+    expect(screen()).toEqual(OPEN);
+    expect([await save(), storedPanels(store)]).toEqual(['saved', 1]);
+    await edit('9');
+    await store.update('chart', { panels: charts('x', 'y') }, { expectedVersion: 2 });
+    await renew();
+    expect(screen()).toEqual({ ...OPEN, panels: 2, modified: true });
+    expect([await save(), storedPanels(store)]).toEqual(['conflict', 2]);
+    expect([await save(), storedPanels(store)]).toEqual(['saved', 2]);
+  });
+
+  it('a view that is of another menu version when the session is renewed is not written, since the screen has none of its panels (#4733)', async () => {
+    const store = await mount();
+    store.rows.set('chart', view(menuId, 'chart', '1', 2, { version: 2 }));
+    await renew();
+    await act(async () => { expect(await views.saveToSelected()).toEqual({ ok: false, reason: 'unavailable', code: 'stale-schema' }); });
+    expect([storedPanels(store), store.calls]).toEqual([1, []]);
+  });
+
+  it('a condition set is saved over after the session was renewed (#4733)', async () => {
+    const store = createFakeSavedViewStore([testSavedView({ id: 'set', kind: 'condition-set', context: {} })]);
+    draw(store, at('1'));
+    await waitFor(() => expect(views.status).toBe('ready'));
+    await pick('set');
+    await renew();
+    expect(views.selected?.view.id).toBe('set');
+    expect(await save()).toBe('saved');
   });
 
   it.each(['its own', 'an earlier version\'s'])('a view of another menu version that comes back by %s selection is never saved over', async from => {

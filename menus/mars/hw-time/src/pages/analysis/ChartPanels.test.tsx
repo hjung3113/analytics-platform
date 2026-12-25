@@ -229,15 +229,16 @@ it('keeps a chart added without a pin once a view holds it (#4733)', async () =>
   expect((await drillAndOverwrite()).panels?.instances).toEqual(BOTH);
 });
 
-it('keeps the charts of an opened view, and one made since, when the session is renewed, and a save then writes them (#4733)', async () => {
+it('opens the charts of the view again when the session is renewed, without one made since, and a save then keeps them (#4733)', async () => {
   const listeners = new Set<() => void>();
   await mount(BOTH, { page: step3, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
   await create('막대', 'Module 평균 동작시간');
   await waitFor(() => expect(screen.getAllByText('Module 단계에서 그릴 수 있습니다.')).toHaveLength(3));
   await act(async () => { listeners.forEach(listener => listener()); });
   await waitFor(() => expect(views.status).toBe('ready'));
-  expect((await drillAndOverwrite()).panels?.instances).toEqual([...BOTH, bar('chart-3', 'moduleSeconds')]);
-  expect(points('chart-3')).toEqual([['moduleSeconds', [['PHOTO0103', 20], ['PHOTO0105', 20]]]]);
+  await waitFor(() => expect(screen.getAllByText('Module 단계에서 그릴 수 있습니다.')).toHaveLength(2));
+  expect((await drillAndOverwrite()).panels?.instances).toEqual(BOTH);
+  expect(points('chart-1')).toEqual([['moduleSeconds', [['PHOTO0103', 20], ['PHOTO0105', 20]]]]);
 });
 
 it('refuses a generated chart past the saved panel limit', async () => {

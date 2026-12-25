@@ -6,7 +6,7 @@ import { CASES, DAY, follow, FOREIGN, hold, instance, LIVE, PAGE, REGISTERED, RU
 
 const FACTS: SettingsFacts = { uses: panel => REGISTERED[panel]?.reads ?? {}, read: ({ key, shape }) => LIVE[key]?.shape === shape ? LIVE[key]! : null };
 const settings = (rules: PanelSlotRules, state: PanelState, now: PanelNow, slot: string) => settingsOf(rules, state, now, slot, FACTS);
-const at = ({ pins, ...more }: NonNullable<SettingsCase['now']> = {}): PanelNow => ({ owner: 'u1:MEM', depth: 3, query: 'q1', uses: Object.fromEntries(Object.entries(REGISTERED).map(([id, { reads = {} }]) => [id, reads])), page: { ...PAGE, ...(pins && { pins }) }, ...more });
+const at = ({ pins, ...more }: NonNullable<SettingsCase['now']> = {}): PanelNow => ({ owner: 'u1:1:MEM', depth: 3, query: 'q1', uses: Object.fromEntries(Object.entries(REGISTERED).map(([id, { reads = {} }]) => [id, reads])), page: { ...PAGE, ...(pins && { pins }) }, ...more });
 const act = (rules: PanelSlotRules, state: PanelState | null, now: PanelNow, event: PanelEvent): PanelState => {
   const result = apply(rules, state, now, event);
   if ('refused' in result) throw new Error(`${event.kind} refused: ${result.refused}`);

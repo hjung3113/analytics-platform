@@ -53,7 +53,8 @@ export function useSavedViewPanels(options: {
     viewId: string | null,
     /**
      * The panels a save wrote to the view that holds them, as they were when it started: whatever differs now is in no view (#4638). `null`: nothing holds
-     * the panels, because the save wrote none or their view can no longer be read. Left out: what held the panels still does.
+     * the panels, because the save wrote none or their view can no longer be read. Left out: what held the panels still does. It is the very object `value` was
+     * at the start, so a panel closed since is told apart from another one that took its id (#4733).
      */
     stored?: MenuViewPanels | null,
     /** `true` when this save made the view, `false` when it wrote over one (#4680). Left out: no save. */

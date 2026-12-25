@@ -100,6 +100,8 @@ const viewOf = (graph: MenuViewPanels | null, over: { id?: string; to?: string; 
   context: { from: RANGE.from, to: over.to ?? RANGE.to }, page: over.page ?? [], chartOptions: {}, layout: null, panels: graph,
 });
 const plain = (id: string, panel = id): PanelInstance => ({ id, source: { kind: 'declared', panel }, inputs: [], outputs: [] });
+const madeChart = (id: string, field = 'quantity'): PanelInstance =>
+  ({ id, source: { kind: 'chart', config: { version: 1, kind: 'bar', x: { field: 'storeId', type: 'category' }, measures: [{ field }] } }, inputs: [], outputs: [] });
 const open = (id: string) => act(async () => { expect(await views.select(id)).toMatchObject({ ok: true }); });
 /** The scope whose layout waits for the new view. No workspace is mounted here, so the hook captured the stored one. */
 function handedFrom() {
@@ -306,17 +308,123 @@ describe('focus', () => {
 });
 
 describe('owner', () => {
-  it('keeps the panels of the opened view and those made since when the session is renewed (#4733)', async () => {
-    const store = createFakeSavedViewStore([viewOf({ version: 1, instances: [plain('bars')] })]);
-    await mount('', { rules: PINNED }, store);
+  /** The store does the write at once; its answer waits. */
+  function lateAnswer(store: ReturnType<typeof createFakeSavedViewStore>, method: 'save' | 'update' | 'list') {
+    const original = store[method].bind(store) as (...args: unknown[]) => Promise<unknown>;
+    let answer = () => {};
+    const waits = new Promise<void>(done => { answer = done; });
+    Object.assign(store, { [method]: async (...args: unknown[]) => { const result = await original(...args); await waits; return result; } });
+    return () => act(async () => { Object.assign(store, { [method]: original }); answer(); });
+  }
+  const overwrite = async () => { let result!: Awaited<ReturnType<SavedViews['saveToSelected']>>; await act(async () => { result = await views.saveToSelected(); }); return result.ok ? 'saved' : result.reason; };
+  const storedIds = (store: ReturnType<typeof createFakeSavedViewStore>, id = 'view') => { const row = store.rows.get(id); return row?.kind === 'menu-view' ? row.panels?.instances.map(instance => instance.id) ?? [] : null; };
+  const CHARTS: MenuViewPanels = { version: 1, instances: [madeChart('chart-1'), plain('bars')] };
+
+  it('a renewed session opens the stored panels of the view again, without what was made since, and a save after it keeps them (#4733)', async () => {
+    const store = createFakeSavedViewStore([viewOf(CHARTS)]);
+    await mount('', { rules: PINNED, depth: 2 }, store);
     await open('view');
-    act(() => { panels.add('table'); });
-    const { revision } = platform, before = slots();
-    expect(before).toHaveLength(2);
+    act(() => { panels.addChart(madeChart('chart-2'), { pin: true }); });
+    const { revision } = platform;
     await renew();
-    expect([platform.revision > revision, slots()]).toEqual([true, before]);
-    await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
-    expect(store.rows.get('view')).toMatchObject({ panels: { instances: [{ id: 'bars' }, { id: 'table' }] } });
+    expect([platform.revision > revision, slots(), views.unsavedPanels]).toEqual([true, ['saved-instance-chart-1', 'bars'], null]);
+    expect([await overwrite(), storedIds(store)]).toEqual(['saved', ['chart-1', 'bars']]);
+  });
+
+  it.each([['before', true], ['after', false]])('a view saved with a new chart whose answer comes after a renewal, %s the views are read again: a step and the next save keep the chart (#4733)', async (_name, listLast) => {
+    const store = createFakeSavedViewStore([viewOf(null)]);
+    const render = await mount('', { rules: PINNED, depth: 2 }, store);
+    await open('view');
+    act(() => { panels.addChart(madeChart('chart-1')); });
+    const answer = lateAnswer(store, 'update');
+    await act(async () => { void views.saveToSelected(); });
+    expect(storedIds(store)).toEqual(['chart-1']);
+    const list = listLast ? lateAnswer(store, 'list') : async () => {};
+    await renew();
+    await answer();
+    await list();
+    await render({ depth: 3 });
+    expect([slots(), await overwrite(), storedIds(store)]).toEqual([['saved-instance-chart-1'], 'saved', ['chart-1']]);
+  });
+
+  it('a new view whose answer comes after a renewal keeps its chart, and the view that is open keeps its own (#4733)', async () => {
+    const store = createFakeSavedViewStore([viewOf(CHARTS)]);
+    const render = await mount('', { rules: PINNED, depth: 2 }, store);
+    await open('view');
+    act(() => { panels.addChart(madeChart('chart-2')); });
+    const answer = lateAnswer(store, 'save');
+    await act(async () => { void views.saveAs({ name: 'new', kind: 'menu-view' }); });
+    const made = [...store.rows.keys()].find(id => id !== 'view')!;
+    await renew();
+    await answer();
+    await render({ depth: 3 });
+    expect([views.selected?.view.id, slots(), await overwrite()]).toEqual(['view', ['saved-instance-chart-1'], 'saved']);
+    expect([storedIds(store), storedIds(store, made)]).toEqual([['chart-1'], ['chart-1', 'bars', 'chart-2']]);
+  });
+
+  it('a value held before a renewal is neither shown nor stored after it, when its read is refused then (#4733)', async () => {
+    const store = createFakeSavedViewStore([viewOf(CHARTS)]);
+    const render = await mount('', { rules: PINNED, depth: 2, hold: { day: DAYS } }, store);
+    await open('view');
+    await act(async () => { panels.add('table', { day: DAYS }); });
+    expect(JSON.stringify([panels.open, panels.graph])).toContain(DAYS.to);
+    await render({ status: 'denied', hold: { day: null } });
+    const list = lateAnswer(store, 'list');
+    await renew();
+    expect(JSON.stringify([panels.open, panels.graph])).not.toContain(DAYS.to);
+    await list();
+    expect(JSON.stringify([panels.open, panels.graph])).not.toContain(DAYS.to);
+    expect([await overwrite(), storedIds(store)]).toEqual(['saved', ['chart-1', 'bars']]);
+    expect(JSON.stringify(store.rows.get('view'))).not.toContain(`"value"`);
+  });
+
+  it('until the view is read again after a renewal, and when that fails, nothing is saved over it (#4733)', async () => {
+    const store = createFakeSavedViewStore([viewOf(CHARTS)]);
+    await mount('', { rules: PINNED, depth: 2 }, store);
+    await open('view');
+    const list = lateAnswer(store, 'list');
+    await renew();
+    expect([await overwrite(), storedIds(store)]).toEqual(['unavailable', ['chart-1', 'bars']]);
+    await list();
+    expect([slots(), await overwrite()]).toEqual([['saved-instance-chart-1', 'bars'], 'saved']);
+    const read = store.list.bind(store);
+    store.list = () => Promise.reject(new Error('offline'));
+    await renew();
+    expect([views.status, await overwrite(), storedIds(store)]).toEqual(['unavailable', 'unavailable', ['chart-1', 'bars']]);
+    store.list = read;
+    await renew();
+    expect([slots(), await overwrite(), storedIds(store)]).toEqual([['saved-instance-chart-1', 'bars'], 'saved', ['chart-1', 'bars']]);
+  });
+
+  it.each([[false, []], [true, ['saved-instance-chart-1']]])('deleting the view that holds a chart leaves the user\'s own pin (%s) to decide what a step closes (#4733)', async (pin, left) => {
+    const store = createFakeSavedViewStore();
+    const render = await mount('', { rules: PINNED, depth: 2 }, store);
+    act(() => { panels.addChart(madeChart('chart-1'), { pin }); });
+    await savedPanels();
+    await render({ depth: 3 });
+    expect(slots()).toEqual(['saved-instance-chart-1']);
+    const { id, version } = views.selected!.view;
+    await act(async () => { expect(await views.remove(id, { expectedVersion: version })).toMatchObject({ ok: true }); });
+    expect([slots(), views.unsavedPanels]).toEqual([['saved-instance-chart-1'], 'costly']);
+    await render({ depth: 2 });
+    expect(slots()).toEqual(left);
+  });
+
+  it('a chart that takes the id of one closed while the view was being saved is not the one the view holds (#4733)', async () => {
+    const store = createFakeSavedViewStore([viewOf(null)]);
+    const render = await mount('', { rules: PINNED, depth: 2 }, store);
+    await open('view');
+    act(() => { panels.addChart(madeChart('chart-1')); });
+    act(() => { panels.addChart(madeChart('chart-2')); });
+    const answer = lateAnswer(store, 'update');
+    await act(async () => { void views.saveToSelected(); });
+    await act(async () => panels.close('saved-instance-chart-1'));
+    act(() => { panels.addChart(madeChart('chart-1', 'other')); });
+    act(() => { panels.edit(madeChart('chart-2', 'edited')); });
+    await answer();
+    expect([storedIds(store), views.unsavedPanels]).toEqual([['chart-1', 'chart-2'], 'costly']);
+    await render({ depth: 3 });
+    expect(slots()).toEqual(['saved-instance-chart-2']);
   });
 
   it.each([['another Scope', ['MEM2']], ['another Scope and back', ['MEM2', 'MEM']]])('a save over the open view after %s keeps its panels (#4733)', async (_name, scopes) => {

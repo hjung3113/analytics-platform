@@ -5,7 +5,7 @@ import { COMPONENTS_MESSAGES } from '../../messages';
 import type { AnalysisPanelDraft } from '../PanelAdd';
 import type { PanelWorkspaceProps } from '../PanelWorkspace';
 import { captureLayout, type LayoutHandover } from '../layoutHandover';
-import { apply, settle, unsavedOf, type PanelEvent, type PanelNow, type PanelRefusal, type PanelRules, type PanelSlotRules, type PanelState, type RevealOptions } from './model';
+import { apply, settle, unsavedOf, type Entries, type PanelEvent, type PanelNow, type PanelRefusal, type PanelRules, type PanelSlotRules, type PanelState, type RevealOptions } from './model';
 import { project, settingsOf, type OpenPanel, type PanelOffer, type PanelSelection, type PanelSettings } from './projection';
 
 export type PanelStatus = 'ready' | 'pending' | 'denied';
@@ -121,7 +121,7 @@ export function useWorkspacePanels<P extends PanelRules>(rules: PanelSlotRules<P
 export function useWorkspacePanels<F, P extends PanelRules>(rules: PanelSlotRules<P>, options: WorkspacePanelsOptions<F> & { useFacts: NonNullable<WorkspacePanelsOptions<F>['useFacts']> }): WorkspacePanels<F, P>;
 export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePanelsOptions<unknown> = {}): WorkspacePanels<unknown> {
   const { depth, hold, titles = {}, useFacts = noFacts, status: ownStatus, away, onClosed, focusReturn, saveBlocked } = options;
-  const { session, global, route, registry, pageParams, setPage, toast } = usePlatform();
+  const { session, revision, global, route, registry, pageParams, setPage, toast } = usePlatform();
   const { tx } = useI18n();
   const context = useQueryContext();
   // An Open puts the panels in place before its address arrives. Both updates belong to one event, so this turns false no earlier.
@@ -136,8 +136,8 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
     // A key listed both as a filter and as a highlight filters.
     [id, Object.fromEntries((['highlight', 'filter'] as const).flatMap(use => [...queryInputs.page ?? [], ...displayInputs.page ?? []].flatMap(({ key, selection }) => selection === use ? [[key, use] as const] : [])))])), [registry, menuId]);
   const base: PanelNow = {
-    // Not the session revision: a renewal reads the bodies again, but the view stays open and a save after it writes these panels (#4733).
-    owner: JSON.stringify([session.user.id, global.scopeId]), depth, query: JSON.stringify(context), arriving, uses, ...(ownStatus && { status: ownStatus }), ...(away && { away }),
+    // A renewed session may allow less, so nothing taken before it stays: the selected view opens its stored panels again (#4733).
+    owner: JSON.stringify([session.user.id, revision, global.scopeId]), depth, query: JSON.stringify(context), arriving, uses, ...(ownStatus && { status: ownStatus }), ...(away && { away }),
     page: Object.fromEntries(pageKeysOf(rules).map(key => [key, pageParams(key)])),
   };
   const first = settle(rules, held.panels, base);
@@ -153,6 +153,9 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
   if (panels !== held.panels || moved) setHeld(state);
   const { open, graph, offers, reveal, selection: selected, pins, away: awaySlots } = project(rules, panels, now);
 
+  /** The panels each graph a save can take was read from. */
+  const [readFrom] = useState(() => new WeakMap<MenuViewPanels, Entries>());
+  useLayoutEffect(() => { if (graph) readFrom.set(graph, panels.entries); });
   const live = useRef<Live | null>(null);
   useLayoutEffect(() => { live.current = { state, now, refused: refusedEdit !== undefined, alive: true, returning: live.current?.returning ?? false }; });
   useLayoutEffect(() => () => { if (live.current) live.current.alive = false; }, []);
@@ -237,7 +240,7 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
     onViewIdChange: (viewId, stored, created) => {
       const before = (live.current?.state.panels ?? panels).viewId;
       const handover = created && rules.declaration.layoutPerView ? captureLayout(readLayout.current, layoutScope(before)) : undefined;
-      receive({ kind: 'bound', viewId, ...(stored !== undefined && { stored }), ...(handover && { handover }) });
+      receive({ kind: 'bound', viewId, ...(stored !== undefined && { stored, taken: stored ? readFrom.get(stored) : undefined }), ...(handover && { handover }) });
     },
   });
 
