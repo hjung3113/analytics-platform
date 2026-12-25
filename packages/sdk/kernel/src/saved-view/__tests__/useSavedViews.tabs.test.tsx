@@ -62,17 +62,28 @@ const show = (tab: string, address: string) => move(() => { tabs.activate(tab, a
 const pick = async (id: string) => { await act(async () => { expect(await views.select(id)).toMatchObject({ ok: true }); }); await quiet(); };
 /** What the person sees: the view named as open, its panels, and whether they are told apart. */
 const screen = () => ({ view: views.selected?.view.id ?? null, panels: shown.panels?.instances.length ?? 0, modified: views.state.modified });
-const OPEN = { view: 'chart', panels: 1, modified: false }, NONE = { view: null, panels: 0, modified: false };
+const OPEN = { view: 'chart', panels: 1, modified: false }, NONE = { view: null, panels: 0, modified: false }, NONE_OF_VIEW = { ...OPEN, panels: 0 };
 const storedPanels = (store: ReturnType<typeof createFakeSavedViewStore>, id = 'chart') => { const view = store.rows.get(id)!; return view.kind === 'menu-view' ? view.panels?.instances.length ?? 0 : null; };
 
 function draw(store: ReturnType<typeof createFakeSavedViewStore>, address?: string) {
   if (address) window.history.replaceState(null, '', address);
   return render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} savedViews={store} mainTabs><Frame /></PlatformProvider></I18nProvider>);
 }
-const view = (menuId: string, id = 'chart', q = '1') => testSavedView<'menu-view'>({
-  id, name: id, kind: 'menu-view', menuId, menuSchemaVersion: 1, context: {}, page: [['q', q]], chartOptions: {}, layout: null, panels: chart, tables: { rows: GROUPED },
+const view = (menuId: string, id = 'chart', q = '1', menuSchemaVersion = 1) => testSavedView<'menu-view'>({
+  id, name: id, kind: 'menu-view', menuId, menuSchemaVersion, context: {}, page: [['q', q]], chartOptions: {}, layout: null, panels: chart, tables: { rows: GROUPED },
 });
 const TWO = '/mars/other?v=1';
+const charts = (...ids: string[]): MenuViewPanels => ({ version: 1, instances: ids.map(id => ({ ...chart.instances[0]!, id })) });
+const edit = (q: string) => move(() => { platform.setPage({ q }); });
+const save = async () => { let result!: Awaited<ReturnType<SavedViews['saveToSelected']>>; await act(async () => { result = await views.saveToSelected(); }); await quiet(); return result.ok ? 'saved' : result.reason; };
+const reload = async (store: ReturnType<typeof createFakeSavedViewStore>, address?: string) => { cleanup(); draw(store, address); await waitFor(() => expect(views.status).toBe('ready')); await quiet(); };
+/** Holds the next write until the answer is given: it lands only then. */
+function holdUpdate(store: ReturnType<typeof createFakeSavedViewStore>) {
+  const { update } = store;
+  let release = () => {};
+  store.update = (...args) => new Promise(done => { release = () => { store.update = update; void update.apply(store, args).then(done); }; });
+  return async () => { await act(async () => { release(); }); await quiet(); };
+}
 
 beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage());
@@ -135,17 +146,11 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
     const store = await mount();
     await open('b', at('1'));
     expect(screen()).toEqual(NONE);
-    cleanup();
-    draw(store);
-    await waitFor(() => expect(views.status).toBe('ready'));
-    await quiet();
+    await reload(store);
     expect(screen()).toEqual(NONE);
     await show('a', at('1'));
     expect(screen()).toEqual(OPEN);
-    cleanup();
-    draw(store);
-    await waitFor(() => expect(views.status).toBe('ready'));
-    await quiet();
+    await reload(store);
     expect(screen()).toEqual(OPEN);
     await show('b', at('1'));
     expect(screen()).toEqual(NONE);
@@ -185,6 +190,202 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
     expect([...store.rows.keys()].map(id => storedPanels(store, id))).toEqual([1, 1, 1]);
   });
 
+  it('a save that lands late never lets another tab with the same view save its older charts over it', async () => {
+    const store = await mount();
+    await open('b', at('1'));
+    await pick('chart');
+    await show('a', at('1'));
+    act(() => { shown.make(charts('chart-1', 'chart-2')); });
+    const land = holdUpdate(store);
+    act(() => { void views.saveToSelected(); });
+    await show('b', at('1'));
+    expect(screen()).toEqual(OPEN);
+    await land();
+    expect([storedPanels(store), screen()]).toEqual([2, { ...OPEN, modified: true }]);
+    act(() => { shown.make(charts('chart-3')); });
+    expect([await save(), storedPanels(store)]).toEqual(['conflict', 2]);
+    await show('a', at('1'));
+    expect(screen()).toEqual({ ...OPEN, panels: 2 });
+  });
+
+  it('a save that lands after its tab was left and shown again does not belong to the charts opened since', async () => {
+    const store = await mount();
+    act(() => { shown.make(charts('chart-1', 'chart-2')); });
+    const land = holdUpdate(store);
+    act(() => { void views.saveToSelected(); });
+    await open('b', at('2'));
+    await show('a', at('1'));
+    await land();
+    expect(screen()).toEqual({ ...OPEN, modified: true });
+    expect([await save(), storedPanels(store)]).toEqual(['conflict', 2]);
+    // The person was told, so the next press goes over what was read since (§21.2).
+    expect([await save(), storedPanels(store)]).toEqual(['saved', 1]);
+  });
+
+  it('a list read that brings a newer version does not give it to the open charts, and a name of its own does', async () => {
+    const store = await mount();
+    await act(async () => { expect(await views.update('chart', { name: 'renamed' }, { expectedVersion: 1 })).toMatchObject({ ok: true }); });
+    await quiet();
+    act(() => { shown.make(charts('chart-1', 'chart-2')); });
+    expect([await save(), storedPanels(store)]).toEqual(['saved', 2]);
+    // Another window of the person saves.
+    await store.update('chart', { panels: charts('x', 'y', 'z') }, { expectedVersion: 3 });
+    await act(async () => { views.refresh(); });
+    await quiet();
+    await act(async () => { expect(await views.update('chart', { name: 'again' }, { expectedVersion: 4 })).toMatchObject({ ok: true }); });
+    await quiet();
+    expect(views.selected?.view).toMatchObject({ name: 'again', version: 5 });
+    expect([await save(), storedPanels(store)]).toEqual(['conflict', 3]);
+  });
+
+  it.each(['its own', 'an earlier version\'s'])('a view of another menu version that comes back by %s selection is never saved over', async from => {
+    tableKept = GROUPED;
+    sessionStorage.setItem(`platform:saved-view:main-selected:v2:${JSON.stringify(['u1', menuId, ...(from === 'its own' ? ['a'] : [])])}`, 'chart');
+    const store = createFakeSavedViewStore([view(menuId, 'chart', '1', 2)]);
+    await reload(store, at('1'));
+    expect(screen()).toEqual(NONE_OF_VIEW);
+    await edit('9');
+    expect([await save(), storedPanels(store), store.calls]).toEqual(['unavailable', 1, []]);
+    await open('b', at('1'));
+    await reload(store);
+    expect(screen()).toEqual(NONE);
+    await show('a', at('9'));
+    expect([await save(), storedPanels(store), store.calls]).toEqual(['unavailable', 1, []]);
+  });
+
+  it('a view that a newer menu version updates opens with its charts, and only then can be saved', async () => {
+    tableKept = GROUPED;
+    sessionStorage.setItem(`platform:saved-view:main-selected:v2:${JSON.stringify(['u1', menuId, 'a'])}`, 'chart');
+    const store = createFakeSavedViewStore([view(menuId, 'chart', '1', 2)]);
+    await reload(store, at('1'));
+    await act(async () => { expect(await views.update('chart', { menuSchemaVersion: 1 }, { expectedVersion: 1 })).toMatchObject({ ok: true }); });
+    await quiet();
+    expect(screen()).toEqual(OPEN);
+    act(() => { shown.make(charts('chart-1', 'chart-2')); });
+    expect([await save(), storedPanels(store)]).toEqual(['saved', 2]);
+  });
+
+  it.each(['its card', 'an undone close', 'its card after a reload'])('a changed view is there again when its tab comes back by %s', async way => {
+    const store = await mount();
+    await edit('9');
+    expect(screen()).toEqual({ ...OPEN, modified: true });
+    await open('b', at('2'));
+    if (way === 'an undone close') act(() => { tabs.forget('a'); });
+    if (way === 'its card after a reload') await reload(store);
+    await show('a', at('9'));
+    expect(screen()).toEqual({ ...OPEN, modified: true });
+    expect([await save(), storedPanels(store), store.rows.get('chart')]).toEqual(['saved', 1, expect.objectContaining({ page: [['q', '9']] })]);
+  });
+
+  it.each(['its card', 'its card after a reload'])('a tab brought back by %s never saves its older conditions over what another tab saved since', async way => {
+    const store = await mount();
+    await open('b', at('1'));
+    await pick('chart');
+    await edit('2');
+    act(() => { shown.make(charts('chart-1', 'chart-2')); });
+    expect(await save()).toBe('saved');
+    if (way === 'its card after a reload') await reload(store);
+    await show('a', at('1'));
+    expect(screen()).toEqual({ ...OPEN, panels: 2, modified: true });
+    // A name given here is no reason to forget what the conditions are from.
+    await act(async () => { expect(await views.update('chart', { name: 'renamed' }, { expectedVersion: 2 })).toMatchObject({ ok: true }); });
+    await quiet();
+    expect([await save(), storedPanels(store), store.rows.get('chart')]).toEqual(['conflict', 2, expect.objectContaining({ page: [['q', '2']] })]);
+    expect([await save(), storedPanels(store), store.rows.get('chart')]).toEqual(['saved', 2, expect.objectContaining({ page: [['q', '1']] })]);
+  });
+
+  it('a tab that left while its save was under way comes back to what it saved, and saves on', async () => {
+    const store = await mount([view(menuId), view(menuId, 'second', '2')]);
+    await edit('9');
+    const land = holdUpdate(store);
+    act(() => { void views.saveToSelected(); });
+    await edit('8');
+    await open('b', at('2'));
+    await pick('second');
+    await land();
+    await show('a', at('8'));
+    expect(screen()).toEqual({ ...OPEN, modified: true });
+    expect([await save(), storedPanels(store), store.rows.get('chart')]).toEqual(['saved', 1, expect.objectContaining({ page: [['q', '8']] })]);
+  });
+
+  it('a changed view stays when the person goes on before the list of views is read', async () => {
+    const store = await mount();
+    await edit('9');
+    await open('b', at('2'));
+    let answer = () => {};
+    store.listHold = new Promise(done => { answer = done; });
+    await show('a', at('9'));
+    await edit('8');
+    await act(async () => { answer(); });
+    await quiet();
+    expect(screen()).toEqual({ ...OPEN, modified: true });
+  });
+
+  it.each(['a reload', 'Back', 'an address of the person\'s own'])('after %s a changed view still gives way to the address', async way => {
+    const store = await mount();
+    await edit('9');
+    if (way === 'a reload') await reload(store);
+    else {
+      await open('b', at('2'));
+      if (way === 'Back') await move(() => { window.history.back(); });
+      else { await show('a', TWO); await move(() => { platform.navigate(at('9')); }); }
+    }
+    expect(screen()).toEqual(NONE);
+  });
+
+  it.each(['its card', 'Back'])('a default view that answers after its tab was left by %s leaves the shown tab as it is', async way => {
+    const store = await mount([view(menuId), view(menuId, 'late', '3')]);
+    store.defaults.set(`u1:${menuId}`, 'late');
+    let answer = () => {};
+    store.getHold.set('late', new Promise(done => { answer = done; }));
+    await open('b', `/mars/${menuId}`);
+    expect(store.reads).toContain('get');
+    if (way === 'Back') await move(() => { window.history.back(); });
+    else await show('a', at('1'));
+    await edit('9');
+    await act(async () => { answer(); });
+    await quiet();
+    expect(screen()).toEqual({ ...OPEN, modified: true });
+    // Its own tab still opens the default, from a screen of another menu.
+    await open('c', TWO);
+    await show('b', `/mars/${menuId}`);
+    expect(screen()).toEqual({ ...OPEN, view: 'late' });
+  });
+
+  describe('a selection kept by a version before live tabs', () => {
+    const earlier = `platform:saved-view:main-selected:v2:${JSON.stringify(['u1', menuId])}`;
+    const oldest = `platform:saved-view:selected:u1:${menuId}`;
+    async function first(key: string, q = '1') {
+      tableKept = GROUPED;
+      sessionStorage.setItem(key, 'chart');
+      const store = createFakeSavedViewStore([view(menuId)]);
+      await reload(store, at(q));
+      return store;
+    }
+
+    it.each([earlier, oldest])('is taken once, by the first tab that opens it (%s)', async key => {
+      const store = await first(key);
+      expect(screen()).toEqual(OPEN);
+      await open('b', at('1'));
+      expect(screen()).toEqual(NONE);
+      await reload(store);
+      expect(screen()).toEqual(NONE);
+      await show('a', at('1'));
+      expect(screen()).toEqual(OPEN);
+      expect([await save(), storedPanels(store), sessionStorage.getItem(key)]).toEqual(['saved', 1, 'chart']);
+    });
+
+    it.each(['the address refused it', 'the person cleared it', 'the person chose another view'])('is not offered to a later document once %s', async how => {
+      const store = await first(earlier, how === 'the address refused it' ? '2' : '1');
+      if (how === 'the person cleared it') act(() => { views.clearSelection(); });
+      if (how === 'the person chose another view') { store.rows.set('second', view(menuId, 'second')); await pick('second'); }
+      await open('b', at('1'));
+      await reload(store);
+      expect(screen()).toEqual(NONE);
+      expect(sessionStorage.getItem(earlier)).toBe('chart');
+    });
+  });
+
   it('table values that still wait in one tab never reach the table of a new one', async () => {
     tableReady = false;
     await mount();
@@ -202,19 +403,4 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
     await show('a', at('1'));
     expect(screen()).toEqual(OPEN);
   });
-});
-
-it('the first tab still reads the selection an earlier version kept, and a second tab does not', async () => {
-  tableKept = GROUPED;
-  sessionStorage.setItem('platform:saved-view:main-selected:v2:["u1","plain"]', 'chart');
-  expect(session.user.id).toBe('u1');
-  const store = createFakeSavedViewStore([view('plain')]);
-  draw(store, '/mars/plain?v=1&q=1');
-  await waitFor(() => expect(views.status).toBe('ready'));
-  await quiet();
-  expect(screen()).toEqual(OPEN);
-  await open('b', '/mars/plain?v=1&q=1');
-  expect(screen()).toEqual(NONE);
-  await show('a', '/mars/plain?v=1&q=1');
-  expect(screen()).toEqual(OPEN);
 });

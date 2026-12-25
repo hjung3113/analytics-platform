@@ -1743,6 +1743,26 @@ it('KER-18 held view selection raises no failure warning and selects only after 
   await waitFor(() => expect(selector()).toHaveAccessibleName('저장된 뷰: ETCH 뷰'));
 });
 
+it.each(['현재 뷰에 저장', '새 뷰로 저장'])('says why a view of another menu version is not saved over (%s, #4725)', async item => {
+  window.sessionStorage.setItem('platform:saved-view:selected:u1:home', 'l1');
+  const store = createFakeViewStore([{ ...L1, menuSchemaVersion: 2 } as never]);
+  mount(store, `/?scopeId=MEM&${period}&roomNames=PHOTO`, <GlobalContextBar />);
+  await waitFor(() => expect(selector()).toHaveAccessibleName('저장된 뷰: 포토 뷰'));
+  act(() => platform.setGlobal({ roomNames: ['ETCH'] }));
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: '저장' }));
+  await user.click(await screen.findByRole('menuitem', { name: item }));
+  const reason = '메뉴 화면 버전이 달라 적용하지 못했습니다. 뷰 관리에서 확인하세요.';
+  if (item === '현재 뷰에 저장') await waitFor(() => expect(toasts()).toContain(reason));
+  else {
+    const dialog = within(await screen.findByRole('dialog'));
+    await user.click(dialog.getByRole('radio', { name: /현재 뷰 갱신/ }));
+    await user.click(dialog.getByRole('button', { name: '저장' }));
+    expect(await dialog.findByText(new RegExp(reason))).toBeTruthy();
+  }
+  expect(store.rows.get('l1')).toMatchObject({ version: L1.version, context: L1.context });
+});
+
 describe('a view saved in another Scope (#2175)', () => {
   const MEM = viewOf({ id: 'm1', name: '포토 뷰', kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1, page: [], chartOptions: {}, layout: null, panels: null, savedScopeId: 'MEM', context: { from: '2026-09-25T09:00:00', to: '2026-09-26T09:00:00', roomNames: ['PHOTO'] } } as never);
 

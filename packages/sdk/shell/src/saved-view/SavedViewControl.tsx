@@ -122,8 +122,9 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   };
   const blockedMessage = saveBlock?.reasons ?? m('savedViewBlocked');
   const fail = (reason: Extract<Result<never>, { ok: false }>['reason']) => failureText({ ok: false, reason }, tx);
-  const report = (result: Result<unknown> & { code?: 'blocked' }, done: string): boolean => {
-    if (result.ok) toast(done); else toast(result.code === 'blocked' ? blockedMessage : fail(result.reason), { tone: 'warning' });
+  const refusal = (code: 'blocked' | 'stale-schema') => code === 'blocked' ? blockedMessage : m('savedViewStaleSchema');
+  const report = (result: Result<unknown> & { code?: 'blocked' | 'stale-schema' }, done: string): boolean => {
+    if (result.ok) toast(done); else toast(result.code ? refusal(result.code) : fail(result.reason), { tone: 'warning' });
     return result.ok;
   };
   const pickFailed = useSavedViewPickWarning(toast);
@@ -342,7 +343,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
       return done;
     } else result = await saving.saveAs({ name: input.name, kind: input.unit, myMenu: input.myMenu, isCurrent: () => isCurrentAttempt(attempt) });
     if (!isCurrentAttempt(attempt)) return done;
-    if (!result.ok && 'code' in result) return { ...result, detail: blockedMessage };
+    if (!result.ok && 'code' in result) return { ...result, detail: refusal(result.code) };
     if (result.ok) {
       toast(input.mode === 'update' ? updatedMessage(saving) : m('savedViewSavedAs', { name: input.name }));
       dispatchSaveShare({ type: 'saved', attempt });

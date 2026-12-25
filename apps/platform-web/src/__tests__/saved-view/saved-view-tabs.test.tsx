@@ -172,3 +172,14 @@ it('a closed tab that «실행 취소» brings back has its view and its chart',
   await waitFor(() => { expect(cards()).toHaveLength(2); });
   expect(await seen()).toEqual(OPEN);
 });
+
+it('a view changed in its tab is there with its chart and the changed mark when the tab comes back, and a save keeps the chart', async () => {
+  await click(control('button', 'PM2 단계로 이동'));
+  expect(await seen()).toEqual({ ...OPEN, changed: true });
+  await newTab();
+  await click(cards()[0]!);
+  expect(await seen()).toEqual({ ...OPEN, changed: true });
+  await saveOver(true);
+  expect(await seen()).toEqual(OPEN);
+  expect(store.rows.get('Chart')).toMatchObject({ page: expect.arrayContaining([['drillModule', 'PM2']]) });
+});
