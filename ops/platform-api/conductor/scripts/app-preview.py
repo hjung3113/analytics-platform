@@ -83,22 +83,40 @@ def state_dir():
     return path
 
 
+def node_version(bin_dir):
+    """What `<bin_dir>/node --version` prints (`v26.7.0`), or why that node cannot be used."""
+    node = Path(bin_dir) / 'node'
+    if not node.exists():
+        return 'no node'
+    try:
+        proc = subprocess.run([str(node), '--version'], capture_output=True, text=True, errors='replace', timeout=5)
+    except subprocess.TimeoutExpired:
+        return 'a node that does not answer --version'
+    except OSError as exc:
+        return f'a node that does not start ({exc.strerror})'
+    if proc.returncode != 0:
+        return f'a node that fails (exit code {proc.returncode})'
+    return proc.stdout.strip() or 'a node that prints no version'
+
+
 def node_bin_dir(checkout):
     """The bin directory of the Node major the checkout's .nvmrc names: Homebrew's node@<major>, else the `node` on PATH.
-    Neither has it: fail, because a preview on another major is not the checkout under test."""
+    Neither runs with it: fail, because a preview on another major is not the checkout under test."""
     nvmrc = checkout / '.nvmrc'
-    wanted = re.match(r'v?(\d+)', nvmrc.read_text().strip()) if nvmrc.is_file() else None
+    text = nvmrc.read_text().strip() if nvmrc.is_file() else ''
+    wanted = re.fullmatch(r'v?([0-9]+)(\.[0-9]+\.[0-9]+)?', text)
     if not wanted:
-        fail(f'no Node version in {nvmrc}', 2)
+        fail(f'{nvmrc} must hold a Node version such as 26 or 26.7.0; found {text!r}', 2)
     major = wanted.group(1)
     homebrew = Path(os.environ.get('HOMEBREW_PREFIX') or '/opt/homebrew') / 'opt' / f'node@{major}' / 'bin'
-    if (homebrew / 'node').exists():
+    in_homebrew = node_version(homebrew)
+    if in_homebrew.startswith(f'v{major}.'):
         return str(homebrew)
     node = shutil.which('node')
-    found = subprocess.run([node, '--version'], capture_output=True, text=True).stdout.strip() if node else 'no node'
-    if node and found.startswith(f'v{major}.'):
+    on_path = node_version(Path(node).parent) if node else 'no node'
+    if on_path.startswith(f'v{major}.'):
         return str(Path(node).parent)
-    fail(f'this checkout needs Node {major} (.nvmrc); found {found} on PATH and no {homebrew}', 2)
+    fail(f'this checkout needs Node {major} (.nvmrc); found {in_homebrew} in {homebrew} and {on_path} on PATH', 2)
 
 
 def free_port():

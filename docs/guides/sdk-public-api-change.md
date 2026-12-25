@@ -6,6 +6,7 @@
 
 - [packages/AGENTS.md](../../packages/AGENTS.md)와 [packages/sdk/AGENTS.md](../../packages/sdk/AGENTS.md)를 먼저 읽습니다. 뒤의 글이 공개 API 변경의 원본입니다.
 - 바꿀 패키지의 `README.md`와 `AGENTS.md`를 읽습니다(`packages/sdk/<패키지>/`).
+- 새 워크트리에서는 저장소 루트에서 `pnpm install`을 먼저 실행합니다.
 - 이슈 하나에서 시작합니다. 변경 조각 파일 이름이 이슈 번호입니다.
 - SDK 다섯은 `contracts`·`kernel`·`ui`·`components`·`shell`입니다([`tooling/sdk/sdk-exports.mjs`](../../tooling/sdk/sdk-exports.mjs) `SDK_PACKAGES`).
 

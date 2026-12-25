@@ -330,7 +330,8 @@ ${grant(THROWAWAY)}`,
   }
   console.log('ok - integration requires each of the three DB environment inputs');
   // #4771: the file `verify-db.sh create` writes goes through the wrapper and its guard, and hands the run the admin URL
-  // of the same server on another database. The ordinary .env cannot supply that URL. psql and pnpm are stubs.
+  // of the same server on another database. The ordinary .env cannot supply that URL. psql and pnpm are stubs that log
+  // their arguments and the libpq variables they see; psql lists the databases of ISSUE_DATABASES.
   const issueRoot = join(dir, 'issue-root');
   const issueBin = join(dir, 'issue-bin');
   for (const path of [
@@ -342,17 +343,27 @@ ${grant(THROWAWAY)}`,
   }
   writeFileSync(
     join(issueRoot, 'ops/platform-api/.env'),
-    `WORKSPACE_ID=test\nexport CI_PG_ADMIN_URL=postgres://u:${PASSWORD}@db.invalid:5432/postgres\n`,
+    `WORKSPACE_ID=test\nexport CI_PG_ADMIN_URL=postgres://u:${PASSWORD}@db.invalid:5432/postgres\nPGHOSTADDR=192.0.2.1\nexport PGSERVICE=other\n`,
   );
   writeFileSync(
     join(issueRoot, 'apps/platform-api/migrations/meta/_journal.json'),
     '{"entries":[]}',
   );
-  writeFileSync(join(issueBin, 'psql'), '#!/bin/sh\nexit 0\n');
+  const issueLog = join(dir, 'issue-calls.log');
+  const logCall = `const [tool, ...args] = [process.argv[1].split('/').pop(), ...process.argv.slice(2)];
+const libpq = Object.keys(process.env).filter((key) => key.startsWith('PG') && key !== 'PGPASSWORD');
+require('node:fs').appendFileSync(${JSON.stringify(issueLog)}, JSON.stringify({ tool, args, libpq }) + '\\n');
+`;
+  writeFileSync(
+    join(issueBin, 'psql'),
+    `#!/usr/bin/env node
+${logCall}if (args.some((arg) => arg.startsWith('SELECT datname FROM pg_database'))) console.log(process.env.ISSUE_DATABASES ?? '');
+`,
+  );
   writeFileSync(
     join(issueBin, 'pnpm'),
     `#!/usr/bin/env node
-if (process.argv[2] === 'exec') process.stdout.write(JSON.stringify([process.env.DATABASE_URL, process.env.CI_PG_ADMIN_URL]));
+${logCall}if (args[0] === 'exec') process.stdout.write(JSON.stringify([process.env.DATABASE_URL, process.env.CI_PG_ADMIN_URL]));
 `,
   );
   for (const bin of ['psql', 'pnpm']) chmodSync(join(issueBin, bin), 0o755);
@@ -365,9 +376,20 @@ if (process.argv[2] === 'exec') process.stdout.write(JSON.stringify([process.env
     CI_PG_ADMIN_URL: '',
   };
   const verifyDb = fileURLToPath(new URL('../conductor/scripts/verify-db.sh', import.meta.url));
-  const created = spawnSync('bash', [verifyDb, 'create', '4771'], {
-    env: issueCaller,
-    encoding: 'utf8',
+  /** Runs verify-db.sh and returns the result with the psql and pnpm calls it made. */
+  const runVerifyDb = (args, extraEnv = {}) => {
+    writeFileSync(issueLog, '');
+    const result = spawnSync('bash', [verifyDb, ...args], {
+      env: { ...issueCaller, ...extraEnv },
+      encoding: 'utf8',
+    });
+    const calls = readFileSync(issueLog, 'utf8').split('\n').filter(Boolean).map(JSON.parse);
+    return { ...result, calls };
+  };
+  const created = runVerifyDb(['create', '4771'], {
+    PGHOSTADDR: '192.0.2.1',
+    PGSERVICE: 'other',
+    PGOPTIONS: '-c search_path=other',
   });
   assert.equal(created.status, 0, `${created.stdout}${created.stderr}`);
   const issueEnvFile = join(issueCaller.WAVE_STATE, 'env.verify.4771');
@@ -388,6 +410,56 @@ if (process.argv[2] === 'exec') process.stdout.write(JSON.stringify([process.env
   process.stdout.write(
     'ok - the issue DB env file supplies its own CI_PG_ADMIN_URL to the integration run\n',
   );
+  // Neither the caller's shell nor the ordinary .env can point psql or the migration at another server.
+  assert.deepEqual(
+    [...new Set(created.calls.map(({ tool }) => tool))].sort(),
+    ['pnpm', 'psql'],
+    'both clients ran',
+  );
+  for (const { tool, args, libpq } of created.calls) {
+    assert.deepEqual(libpq, [], `${tool} ${args.join(' ')} sees libpq variables`);
+  }
+  assert.doesNotMatch(readFileSync(issueEnvFile, 'utf8'), /^(export )?PG/m);
+  process.stdout.write('ok - verify-db.sh create runs without libpq variables\n');
+  // `create` refuses a name whose clones could not be made, or that a cleanup would take for a clone; `drop` still
+  // takes both, for databases made before the check.
+  const atLimit = 'a'.repeat(35 - 'platform_'.length);
+  assert.equal(runVerifyDb(['create', atLimit]).status, 0, 'a name of 35 characters is accepted');
+  for (const [name, expected] of [
+    [`${atLimit}a`, /35 characters or fewer/],
+    ['12_c0a1b2c3d_1', /_c<8 hex>_<number>/],
+    ['c0a1b2c3d_1', /_c<8 hex>_<number>/],
+  ]) {
+    const refused = runVerifyDb(['create', name]);
+    assert.equal(refused.status, 2, `create ${name}: exit`);
+    assert.match(refused.stderr, expected);
+    assert.deepEqual(refused.calls, [], `create ${name}: no database client ran`);
+    assert.equal(runVerifyDb(['drop', name]).status, 0, `drop ${name}: exit`);
+  }
+  process.stdout.write('ok - verify-db.sh create refuses names that clones cannot share\n');
+  // `drop` takes the target and the clones a killed run of it left, and no other database.
+  const own = ['platform_12', 'platform_12_c0a1b2c3d_1', 'platform_12_c0a1b2c3d_2_cdeadbeef_10'];
+  const others = [
+    'postgres',
+    'platform',
+    'platform_1_c0a1b2c3d_1',
+    'platform_123',
+    'platform_123_c0a1b2c3d_1',
+    'platform_12-b_c0a1b2c3d_1',
+    'platform_12_c0a1b2c3d_1_b',
+    'platform_12_c0a1b2c_1',
+    'platformx12_c0a1b2c3d_1',
+    'platform_boot_0a1b2c3d4e5f',
+  ];
+  const dropped = runVerifyDb(['drop', '12'], {
+    ISSUE_DATABASES: [...others, ...own].join('\n'),
+  });
+  assert.equal(dropped.status, 0, `${dropped.stdout}${dropped.stderr}`);
+  const statements = dropped.calls.flatMap(({ args }) => args).join('\n');
+  const named = (pattern) => [...statements.matchAll(pattern)].map(([, name]) => name).sort();
+  assert.deepEqual(named(/DROP DATABASE IF EXISTS "([^"]+)"/g), own);
+  assert.deepEqual(named(/pg_terminate_backend.* datname='([^']+)'/g), own);
+  process.stdout.write('ok - verify-db.sh drop takes the clones of its own target only\n');
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }
