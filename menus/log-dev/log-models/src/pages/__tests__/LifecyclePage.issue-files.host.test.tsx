@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StrictMode } from 'react';
 import { groupId, spaceId, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, type ActionResponse, type ApiResponse, type RoundWorkspace, type RowReference } from '@ap/contracts';
@@ -1503,3 +1504,538 @@ it.each(surfaces)('waits for first-page reproof before sending an explicitly sav
   expect(firstAttachmentReads(host)).toHaveLength(before + 1);
   expect(host.uploads).toHaveBeenCalledOnce();
 });
+
+const refusedLists = {
+  forbidden: { ...ok(null), outcome: 'forbidden' },
+  too_large: { ...ok(null), outcome: 'too_large' },
+} as const;
+const seedChip = /synthetic-sample-01\.log.*3.*7/;
+const seedPreview = `${SEED_NAME} 미리보기`;
+
+function holdPreviews(host: FilesHost) {
+  const answered = deferred<void>();
+  const signals: AbortSignal[] = [];
+  const next = host.queries.getMockImplementation()!;
+  host.queries.mockImplementation(async (request, signal) => {
+    if (request.endpoint === 'logLifecycle.issueAttachmentPreview') {
+      if (signal) signals.push(signal);
+      await answered.promise;
+    }
+    return next(request, signal);
+  });
+  return { signals, answer: () => answered.resolve() };
+}
+
+async function openHeldPreview(region: HTMLElement, signals: AbortSignal[]) {
+  fireEvent.click(within(region).getByRole('button', { name: seedPreview }));
+  await screen.findByRole('dialog', { name: SEED_NAME }, wait);
+  await waitFor(() => expect(signals.some(signal => !signal.aborted)).toBe(true), wait);
+}
+
+async function expectFilesWithdrawn(host: FilesHost, signals: AbortSignal[], draft: string) {
+  expect(screen.queryByRole('dialog', { name: SEED_NAME })).toBeNull();
+  expect(signals.every(signal => signal.aborted)).toBe(true);
+  const region = await attachmentRegion();
+  expectPickerLocked(region, unavailableFiles);
+  expect(within(region).queryByRole('button', { name: '다시 시도' })).toBeNull();
+  const activity = within(activityRegion());
+  expect(activity.queryByRole('button', { name: seedChip })).toBeNull();
+  expect(activity.queryByRole('button', { name: seedPreview })).toBeNull();
+  expect(activity.getByText('이름 없는 파일').parentElement).toHaveTextContent(/^이름 없는 파일 · 3–7행$/);
+  expect(activity.getByRole('button', { name: '인용 제거' })).toBeEnabled();
+  const editor = activity.getByRole('textbox', { name: '댓글 작성' });
+  expect(editor).toHaveTextContent(draft);
+  const send = activity.getByRole('button', { name: '댓글 남기기' });
+  expect(send).toBeDisabled();
+  expect(send).toHaveAccessibleDescription(/^인용한 파일을 열 수 없습니다\./);
+  fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true });
+  expect(host.actions.mock.calls.some(([request]) => request.action === 'logLifecycle.validationIssueComment')).toBe(false);
+}
+
+async function expectFilesRestored(host: FilesHost, draft: string) {
+  host.queries.mockImplementation(host.query);
+  await act(async () => host.refreshActivity());
+  await within(await attachmentRegion()).findByRole('button', { name: seedPreview }, wait);
+  expect(screen.queryByRole('dialog', { name: SEED_NAME })).toBeNull();
+  const activity = within(activityRegion());
+  expect(await activity.findByRole('button', { name: seedChip }, wait)).toBeEnabled();
+  expect(activity.getByRole('textbox', { name: '댓글 작성' })).toHaveTextContent(draft);
+  fireEvent.click(activity.getByRole('button', { name: '댓글 남기기' }));
+  await waitFor(() => expect(host.actions.mock.calls.find(([request]) => request.action === 'logLifecycle.validationIssueComment')?.[0].input)
+    .toMatchObject({ issueId: ITEM, references: [{ attachmentId: SEED_ID, rowFrom: 3, rowTo: 7 }] }), wait);
+}
+
+it.each(surfaces.flatMap(surface => (['forbidden', 'too_large'] as const).map(loss => [surface, loss] as const)))(
+  'withdraws the open preview and the cited name when the attachment list is refused (%s, %s)', async (surface, loss) => {
+    const host = mount('admin', ITEM, undefined, surface);
+    const draft = 'Keep this text through the refusal';
+    await citeFile(SEED_NAME);
+    await pasteComment(draft);
+    expect(within(activityRegion()).getByRole('button', { name: seedChip })).toBeEnabled();
+
+    const list = deferred<ApiResponse<never>>();
+    host.queries.mockImplementation((request, signal) => attachmentRoute(request) ? list.promise : host.query(request, signal));
+    const previews = holdPreviews(host);
+    const region = await attachmentRegion();
+    await openHeldPreview(region, previews.signals);
+    await act(async () => host.refreshActivity());
+    // Re-reading alone leaves the preview open.
+    expect(screen.getByRole('dialog', { name: SEED_NAME })).toBeVisible();
+
+    await act(async () => list.resolve(refusedLists[loss]));
+    await expectFilesWithdrawn(host, previews.signals, draft);
+    await act(async () => previews.answer());
+    expect(screen.queryByRole('dialog', { name: SEED_NAME })).toBeNull();
+    await expectFilesRestored(host, draft);
+  },
+);
+
+it.each(['forbidden', 'too_large'] as const)('withdraws the open preview and the cited name when a later attachment page is refused (%s)', async loss => {
+  const host = mount('admin');
+  const later = deferred<ApiResponse<never>>();
+  host.queries.mockImplementation(async (request, signal) => {
+    const route = attachmentRoute(request);
+    if (route?.cursor) return later.promise;
+    const result = await host.query(request, signal);
+    return route ? ok({ ...(result.data as object), olderCursor: earlierCursor }) : result;
+  });
+  const draft = 'Keep this text through the later refusal';
+  await citeFile(SEED_NAME);
+  await pasteComment(draft);
+  const previews = holdPreviews(host);
+  fireEvent.click(await screen.findByRole('button', { name: '이전 첨부 보기' }, wait));
+  await openHeldPreview(await attachmentRegion(), previews.signals);
+
+  await act(async () => later.resolve(refusedLists[loss]));
+  await expectFilesWithdrawn(host, previews.signals, draft);
+  await act(async () => previews.answer());
+  await expectFilesRestored(host, draft);
+});
+
+it('sends the comment without references once its citation is removed under a refused list', async () => {
+  const host = mount('admin');
+  const draft = 'Send this without the cited rows';
+  await citeFile(SEED_NAME);
+  await pasteComment(draft);
+  host.queries.mockImplementation((request, signal) => attachmentRoute(request)
+    ? Promise.resolve(refusedLists.too_large) : host.query(request, signal));
+  await act(async () => host.refreshActivity());
+  await expectFilesWithdrawn(host, [], draft);
+
+  const activity = within(activityRegion());
+  fireEvent.click(activity.getByRole('button', { name: '인용 제거' }));
+  expect(activity.queryByText('이름 없는 파일')).toBeNull();
+  const send = activity.getByRole('button', { name: '댓글 남기기' });
+  expect(send).toBeEnabled();
+  fireEvent.click(send);
+  await waitFor(() => expect(within(activityRegion()).getByText(draft).closest('li')).not.toBeNull(), wait);
+  const sent = host.actions.mock.calls.filter(([request]) => request.action === 'logLifecycle.validationIssueComment');
+  expect(sent).toHaveLength(1);
+  expect((sent[0]![0].input as { references?: unknown[] }).references ?? []).toEqual([]);
+  expectPickerLocked(await attachmentRegion(), unavailableFiles);
+});
+
+it('hides posted citations and their openers while the attachment list is refused', async () => {
+  const host = mount('admin');
+  await citeFile(SEED_NAME);
+  await pasteComment('Posted with cited rows');
+  fireEvent.click(within(activityRegion()).getByRole('button', { name: '댓글 남기기' }));
+  const posted = () => waitFor(() => {
+    const entry = within(activityRegion()).getByText('Posted with cited rows').closest('li');
+    expect(entry).not.toBeNull();
+    return within(entry!);
+  }, wait);
+  // The fixture names every posted reference after the uploaded file.
+  const chip = /rows-0412\.csv.*3.*7/;
+  await (await posted()).findByRole('button', { name: chip }, wait);
+
+  host.queries.mockImplementation((request, signal) => attachmentRoute(request)
+    ? Promise.resolve(refusedLists.forbidden) : host.query(request, signal));
+  await act(async () => host.refreshActivity());
+  expectPickerLocked(await attachmentRegion(), unavailableFiles);
+  expect((await posted()).queryByRole('button', { name: chip })).toBeNull();
+  expect(within(activityRegion()).queryByRole('button', { name: seedPreview })).toBeNull();
+
+  host.queries.mockImplementation(host.query);
+  await act(async () => host.refreshActivity());
+  expect(await (await posted()).findByRole('button', { name: chip }, wait)).toBeEnabled();
+});
+
+describe('keyboard focus after a refusal closes the preview', () => {
+  // The fixture names every posted reference after the uploaded file.
+  const postedChip = /rows-0412\.csv.*3.*7/;
+  const openers = {
+    'activity entry': () => within(activityRegion()).getByRole('button', { name: seedPreview }),
+    'attachment row': () => within(screen.getByRole('region', { name: '첨부' })).getByRole('button', { name: seedPreview }),
+    'draft citation': () => within(activityRegion()).getByRole('button', { name: seedChip }),
+    'posted citation': () => within(activityRegion()).getByRole('button', { name: postedChip }),
+  };
+  const prepare = {
+    'activity entry': async () => {},
+    'attachment row': async () => {},
+    'draft citation': () => citeFile(SEED_NAME),
+    'posted citation': async () => {
+      await citeFile(SEED_NAME);
+      await pasteComment('Posted with cited rows');
+      fireEvent.click(within(activityRegion()).getByRole('button', { name: '댓글 남기기' }));
+      await waitFor(() => expect(within(activityRegion()).getByText('Posted with cited rows').closest('li')).not.toBeNull(), wait);
+    },
+  };
+  const names = ['activity entry', 'attachment row', 'draft citation', 'posted citation'] as const;
+  const drawer = () => activityRegion().closest<HTMLElement>('[role="dialog"]')!;
+  async function openFrom(name: typeof names[number]) {
+    await within(await attachmentRegion()).findByRole('button', { name: seedPreview }, wait);
+    await prepare[name]();
+    // A re-read after posting conceals the drawer, so take the opener once it can hold focus.
+    const opener = await waitFor(() => {
+      const control = openers[name]();
+      act(() => control.focus());
+      expect(control).toHaveFocus();
+      return control;
+    }, wait);
+    fireEvent.click(opener);
+    const dialog = await screen.findByRole('dialog', { name: /\.(log|csv)$/ }, wait);
+    await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement), wait);
+    return { opener, dialog };
+  }
+
+  it.each(names)('stays in the drawer when the %s that opened it is gone', async name => {
+    const user = userEvent.setup();
+    const host = mount('admin');
+    const { opener, dialog } = await openFrom(name);
+    host.queries.mockImplementation((request, signal) => attachmentRoute(request)
+      ? Promise.resolve(refusedLists.forbidden) : host.query(request, signal));
+    await act(async () => host.refreshActivity());
+    await waitFor(() => expect(dialog).not.toBeInTheDocument(), wait);
+    expect(opener).not.toBeInTheDocument();
+
+    await waitFor(() => expect(drawer()).toContainElement(document.activeElement as HTMLElement), wait);
+    await user.tab();
+    expect(drawer()).toContainElement(document.activeElement as HTMLElement);
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('button', { name: '상세 닫기' })).toBeNull(), wait);
+  });
+
+  it.each(names)('returns to the %s when it is closed by hand', async name => {
+    const user = userEvent.setup();
+    mount('admin');
+    const { opener, dialog } = await openFrom(name);
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(dialog).not.toBeInTheDocument(), wait);
+    await waitFor(() => expect(opener).toHaveFocus(), wait);
+    expect(screen.getByRole('button', { name: '상세 닫기' })).toBeVisible();
+  });
+});
+
+describe('a withdrawn attachment list', () => {
+  const SHEET = 'Synthetic-Sheet';
+  const postedText = 'Posted with cited rows';
+  const draft = 'Draft kept through the withdrawal';
+  const postedChip = /rows-0412\.csv.*3.*7/;
+  const transientError = { ...ok(null), outcome: 'error', recovery: { retryable: true } } as ApiResponse<never>;
+  const transientTimeout = { ...ok(null), outcome: 'timeout', recovery: { retryable: true } } as ApiResponse<never>;
+  const lost = {
+    ...refusedLists,
+    'non-retryable error': { ...ok(null), outcome: 'error', recovery: { retryable: false } } as ApiResponse<never>,
+  } as const;
+  const losses = ['forbidden', 'too_large', 'non-retryable error'] as const;
+  type AttachmentAnswer = (cursor: string | undefined) => ApiResponse<never> | Promise<ApiResponse<never>> | undefined;
+
+  /** Serve sheet windows, and let a case answer the attachment list; every other read keeps the fixture's answer. */
+  function answerList(host: FilesHost, attachments: AttachmentAnswer = () => undefined) {
+    host.queries.mockImplementation(async (request, signal) => {
+      const route = attachmentRoute(request);
+      const listed = route && attachments(route.cursor);
+      if (listed) return listed;
+      const response = await host.query(request, signal);
+      if (request.endpoint !== 'logLifecycle.issueAttachmentPreview') return response;
+      return ok({ ...(response.data as object), format: 'sheet', encoding: null, delimiter: null, sheet: SHEET, sheets: [{ name: SHEET }] });
+    });
+  }
+  const paged = async (host: FilesHost, attachments: AttachmentAnswer) => {
+    const first = ok({ rows: [{ kind: 'attachment', id: SEED_ID, attachmentId: SEED_ID, fileName: SEED_NAME, sizeBytes: 1,
+      action: 'attached', reason: null, actorId: ACTOR, at: AT }], olderCursor: earlierCursor });
+    answerList(host, cursor => cursor ? attachments(cursor) : first);
+    await act(async () => host.refreshActivity());
+  };
+  const sendButton = () => within(activityRegion()).getByRole('button', { name: '댓글 남기기' });
+  const postedEntry = () => within(within(activityRegion()).getByText(postedText).closest('li')!);
+  const commentCalls = (host: FilesHost) => host.actions.mock.calls.filter(([request]) => request.action === 'logLifecycle.validationIssueComment');
+
+  /** Leave one posted citation and one cited draft on the open issue. */
+  async function citeAndDraft(host: FilesHost) {
+    answerList(host);
+    await citeFile(SEED_NAME);
+    await pasteComment(postedText);
+    fireEvent.click(sendButton());
+    await waitFor(() => expect(postedEntry().getByRole('button', { name: postedChip })).toBeEnabled(), wait);
+    await within(await attachmentRegion()).findByRole('button', { name: seedPreview }, wait);
+    await citeFile(SEED_NAME);
+    await pasteComment(draft);
+    await expectNamed();
+  }
+  async function expectNamed() {
+    const chip = await within(activityRegion()).findByRole('button', { name: seedChip }, wait);
+    expect(chip).toHaveAccessibleName(expect.stringContaining(SHEET));
+    expect(sendButton()).toBeEnabled();
+    expect(await postedEntry().findByRole('button', { name: postedChip }, wait)).toBeEnabled();
+    expect(within(activityRegion()).getByRole('button', { name: seedPreview })).toBeEnabled();
+  }
+  async function expectWithdrawn(host: FilesHost) {
+    // The activity answers on its own read, so wait for it: its openers return only with its rows.
+    await waitFor(() => expect(within(activityRegion()).getByText(postedText)).toBeVisible(), wait);
+    await within(activityRegion()).findByRole('link', { name: SEED_NAME }, wait);
+    const activity = within(activityRegion());
+    expect(activity.queryByRole('button', { name: seedChip })).toBeNull();
+    expect(activity.getByText('이름 없는 파일').parentElement).toHaveTextContent(/^이름 없는 파일 · 3–7행$/);
+    expect(activityRegion()).not.toHaveTextContent(SHEET);
+    expect(activity.getByRole('button', { name: '인용 제거' })).toBeEnabled();
+    expect(sendButton()).toBeDisabled();
+    expect(sendButton()).toHaveAccessibleDescription(/^인용한 파일을 열 수 없습니다\./);
+    expect(postedEntry().queryByRole('button', { name: postedChip })).toBeNull();
+    expect(activity.queryByRole('button', { name: seedPreview })).toBeNull();
+    const sent = commentCalls(host).length;
+    fireEvent.keyDown(activity.getByRole('textbox', { name: '댓글 작성' }), { key: 'Enter', ctrlKey: true });
+    expect(commentCalls(host)).toHaveLength(sent);
+    expect(activity.getByRole('textbox', { name: '댓글 작성' })).toHaveTextContent(draft);
+  }
+
+  async function expectHeldUntilReadable(host: FilesHost) {
+    await expectWithdrawn(host);
+
+    const rereading = deferred<ApiResponse<never>>();
+    answerList(host, () => rereading.promise);
+    await act(async () => host.refreshActivity());
+    await expectWithdrawn(host);
+
+    await act(async () => rereading.resolve(transientError));
+    await within(await attachmentRegion()).findByRole('button', { name: '다시 시도' }, wait);
+    await expectWithdrawn(host);
+
+    answerList(host, () => transientTimeout);
+    await act(async () => host.refreshActivity());
+    const retry = await within(await attachmentRegion()).findByRole('button', { name: '다시 시도' }, wait);
+    await expectWithdrawn(host);
+
+    answerList(host);
+    fireEvent.click(retry);
+    await expectNamed();
+  }
+
+  it.each(losses)('stays withdrawn through a re-read and a transient failure until a readable answer (%s)', async loss => {
+    const host = mount('admin');
+    await citeAndDraft(host);
+    answerList(host, () => lost[loss]);
+    await act(async () => host.refreshActivity());
+    await expectHeldUntilReadable(host);
+  });
+
+  it.each(losses)('stays withdrawn after a later page is lost until a readable answer (%s)', async loss => {
+    const host = mount('admin');
+    await citeAndDraft(host);
+    await paged(host, () => lost[loss]);
+    fireEvent.click(await screen.findByRole('button', { name: '이전 첨부 보기' }, wait));
+    await waitFor(() => expectPickerLocked(screen.getByRole('region', { name: '첨부' }), unavailableFiles), wait);
+    await expectHeldUntilReadable(host);
+  });
+
+  it.each(surfaces)('stays withdrawn when the same issue is closed and reopened, and leaves another issue alone (%s)', async surface => {
+    const host = mount('admin', ITEM, undefined, surface);
+    await citeAndDraft(host);
+    answerList(host, () => lost.forbidden);
+    await act(async () => host.refreshActivity());
+    await expectWithdrawn(host);
+    await closeIssue();
+
+    // The other issue never lost its list, so a transient failure there keeps its openers.
+    answerList(host, () => transientError);
+    changeIssueUrl({ issue: OTHER_ITEM });
+    await screen.findByText('Other validation issue', {}, wait);
+    await within(await attachmentRegion()).findByRole('button', { name: '다시 시도' }, wait);
+    expect(await within(activityRegion()).findByRole('button', { name: seedPreview }, wait)).toBeEnabled();
+    await closeIssue();
+
+    const reopened = deferred<ApiResponse<never>>();
+    answerList(host, () => reopened.promise);
+    changeIssueUrl({ issue: ITEM });
+    await screen.findByText('Synthetic validation issue', {}, wait);
+    await expectWithdrawn(host);
+    await act(async () => reopened.resolve(transientError));
+    await within(await attachmentRegion()).findByRole('button', { name: '다시 시도' }, wait);
+    await expectWithdrawn(host);
+
+    answerList(host);
+    await act(async () => host.refreshActivity());
+    await expectNamed();
+  });
+
+  it('does not carry the withdrawal into a new session', async () => {
+    const host = mount('admin');
+    await citeAndDraft(host);
+    answerList(host, () => lost.forbidden);
+    await act(async () => host.refreshActivity());
+    await expectWithdrawn(host);
+
+    answerList(host, () => transientError);
+    host.changeSession();
+    await within(await attachmentRegion()).findByRole('button', { name: '다시 시도' }, wait);
+    expect(await within(activityRegion()).findByRole('button', { name: seedPreview }, wait)).toBeEnabled();
+  });
+
+  it('keeps the names through a transient failure when no list was lost', async () => {
+    const host = mount('admin');
+    await citeAndDraft(host);
+    answerList(host, () => transientError);
+    await act(async () => host.refreshActivity());
+    await within(await attachmentRegion()).findByRole('button', { name: '다시 시도' }, wait);
+    await expectNamed();
+  });
+});
+
+const chooseActivity = (name: string) => fireEvent.click(within(activityRegion()).getByRole('radio', { name }));
+
+it.each(['forbidden', 'hidden'] as const)('keeps the composer under the attachment filter when both attachment reads answer %s', async loss => {
+  const host = mount('admin');
+  const draft = 'Send this under the attachment filter';
+  await citeFile(SEED_NAME);
+  await pasteComment(draft);
+  chooseActivity('첨부');
+  await within(activityRegion()).findByRole('link', { name: SEED_NAME }, wait);
+  host.queries.mockImplementation((request, signal) => attachmentRoute(request)
+    ? Promise.resolve(terminalFiles[loss]) : host.query(request, signal));
+  await act(async () => host.refreshActivity());
+  await waitFor(() => expect(within(activityRegion()).queryByRole('link', { name: SEED_NAME })).toBeNull(), wait);
+  expect(await within(activityRegion()).findByText(loss === 'forbidden'
+    ? '이 Scope에 접근 권한이 없습니다' : '이 항목의 활동을 찾을 수 없거나 읽을 수 없습니다.', {}, wait)).toBeVisible();
+
+  const activity = within(activityRegion());
+  expect(activity.getByRole('textbox', { name: '댓글 작성' })).toHaveTextContent(draft);
+  expect(activity.getByText('이름 없는 파일')).toBeVisible();
+  const send = activity.getByRole('button', { name: '댓글 남기기' });
+  expect(send).toBeDisabled();
+  expect(send).toHaveAccessibleDescription(/^인용한 파일을 열 수 없습니다\./);
+  fireEvent.click(activity.getByRole('button', { name: '인용 제거' }));
+  expect(send).toBeEnabled();
+  fireEvent.click(send);
+  await waitFor(() => expect(host.actions.mock.calls.filter(([request]) => request.action === 'logLifecycle.validationIssueComment')
+    .map(([request]) => (request.input as { references?: unknown[] }).references ?? [])).toEqual([[]]), wait);
+});
+
+it('removes the composer when another activity filter is refused', async () => {
+  const host = mount('admin');
+  await attachmentRegion();
+  await pasteComment('Text kept by the issue host');
+  host.queries.mockImplementation((request, signal) => {
+    const { categories } = request.params as { categories?: string[] };
+    return request.endpoint === 'logLifecycle.validationIssueActivity' && categories?.[0] === 'comment'
+      ? Promise.resolve(terminalFiles.forbidden) : host.query(request, signal);
+  });
+  chooseActivity('댓글');
+  expect(await within(activityRegion()).findByText('이 Scope에 접근 권한이 없습니다', {}, wait)).toBeVisible();
+  expect(within(activityRegion()).queryByRole('textbox', { name: '댓글 작성' })).toBeNull();
+});
+
+describe('a cited draft when the activity is refused too', () => {
+  const draft = 'Keep this under every filter';
+  const refusalText = {
+    forbidden: '이 Scope에 접근 권한이 없습니다',
+    hidden: '이 항목의 활동을 찾을 수 없거나 읽을 수 없습니다.',
+  } as const;
+  const isActivity = (request: Parameters<FilesHost['query']>[0]) => request.endpoint === 'logLifecycle.validationIssueActivity';
+  const refuseAll = async (host: FilesHost, loss: keyof typeof refusalText) => {
+    host.queries.mockImplementation((request, signal) => isActivity(request)
+      ? Promise.resolve(terminalFiles[loss]) : host.query(request, signal));
+    await act(async () => host.refreshActivity());
+  };
+  const expectRefused = async (loss: keyof typeof refusalText) => {
+    expect(await within(activityRegion()).findByText(refusalText[loss], {}, wait)).toBeVisible();
+    expectPickerLocked(await attachmentRegion(), unavailableFiles);
+  };
+  const expectText = () => expect(within(activityRegion()).getByRole('textbox', { name: '댓글 작성' })).toHaveTextContent(draft);
+
+  it.each((['전체', '댓글', '이력'] as const).flatMap(name => (['forbidden', 'hidden'] as const).map(loss => [name, loss] as const)))(
+    'keeps the composer through the citation removal under %s when both reads answer %s', async (name, loss) => {
+      const host = mount('admin');
+      await citeFile(SEED_NAME);
+      await pasteComment(draft);
+      if (name !== '전체') chooseActivity(name);
+      await within(activityRegion()).findByRole('link', { name: SEED_NAME }, wait);
+      await refuseAll(host, loss);
+      await expectRefused(loss);
+
+      expectText();
+      const activity = within(activityRegion());
+      expect(activity.getByText('이름 없는 파일').parentElement).toHaveTextContent(/^이름 없는 파일 · 3–7행$/);
+      const send = () => within(activityRegion()).getByRole('button', { name: '댓글 남기기' });
+      expect(send()).toBeDisabled();
+      expect(send()).toHaveAccessibleDescription(/^인용한 파일을 열 수 없습니다\./);
+
+      fireEvent.click(activity.getByRole('button', { name: '인용 제거' }));
+      expect(activity.queryByText('이름 없는 파일')).toBeNull();
+      expectText();
+      // The removal does not end the withdrawal, so another refused read keeps the composer too.
+      await act(async () => host.refreshActivity());
+      await expectRefused(loss);
+      expectText();
+      expect(send()).toBeEnabled();
+      fireEvent.click(send());
+      await waitFor(() => expect(host.actions.mock.calls.filter(([request]) => request.action === 'logLifecycle.validationIssueComment')
+        .map(([request]) => (request.input as { references?: unknown[] }).references ?? [])).toEqual([[]]), wait);
+    },
+  );
+
+  it('keeps the uncited text when the issue is reopened, and carries nothing into a new session', async () => {
+    const host = mount('admin');
+    await citeFile(SEED_NAME);
+    await pasteComment(draft);
+    await refuseAll(host, 'forbidden');
+    await expectRefused('forbidden');
+    fireEvent.click(within(activityRegion()).getByRole('button', { name: '인용 제거' }));
+    await closeIssue();
+    changeIssueUrl({ issue: ITEM });
+    await screen.findByText('Synthetic validation issue', {}, wait);
+    await expectRefused('forbidden');
+    expectText();
+
+    host.changeSession();
+    await waitFor(() => expect(activityRegion()?.querySelector('[role="textbox"]') ?? null).toBeNull(), wait);
+    await expectRefused('forbidden');
+    expect(within(activityRegion()).queryByRole('textbox', { name: '댓글 작성' })).toBeNull();
+  });
+
+  it('removes the composer of a cited draft when only the activity is refused', async () => {
+    const host = mount('admin');
+    await citeFile(SEED_NAME);
+    await pasteComment(draft);
+    host.queries.mockImplementation((request, signal) => isActivity(request) && !attachmentRoute(request)
+      ? Promise.resolve(terminalFiles.forbidden) : host.query(request, signal));
+    await act(async () => host.refreshActivity());
+    expect(await within(activityRegion()).findByText(refusalText.forbidden, {}, wait)).toBeVisible();
+    expect(await within(await attachmentRegion()).findByRole('link', { name: SEED_NAME }, wait)).toBeVisible();
+    expect(within(activityRegion()).queryByRole('textbox', { name: '댓글 작성' })).toBeNull();
+  });
+});
+
+const listFailures = [
+  ['unmarked error', { ...ok(null), outcome: 'error' }, false],
+  ['unmarked timeout', { ...ok(null), outcome: 'timeout' }, false],
+  ['retryable error', { ...ok(null), outcome: 'error', recovery: { retryable: true } }, true],
+] as const;
+it.each((['first', 'later'] as const).flatMap(page => listFailures.map(([name, response, offered]) => [page, name, offered, response] as const)))(
+  'offers Retry for a failed %s attachment page only on an explicit flag (%s: %s)', async (page, _name, offered, response) => {
+    const host = mount('admin');
+    await within(await attachmentRegion()).findByRole('link', { name: SEED_NAME }, wait);
+    host.queries.mockImplementation(async (request, signal) => {
+      const route = attachmentRoute(request);
+      if (route && (page === 'first' || route.cursor)) return response as ApiResponse<never>;
+      const result = await host.query(request, signal);
+      return route ? ok({ ...(result.data as object), olderCursor: earlierCursor }) : result;
+    });
+    await act(async () => host.refreshActivity());
+    if (page === 'later') fireEvent.click(await screen.findByRole('button', { name: '이전 첨부 보기' }, wait));
+    const region = within(await attachmentRegion());
+    expect(await region.findByText('첨부 목록을 불러오지 못했습니다.', {}, wait)).toBeVisible();
+    expect(region.queryAllByRole('button', { name: '다시 시도' })).toHaveLength(offered ? 1 : 0);
+    if (page === 'later') expect(region.getByRole('link', { name: SEED_NAME })).toBeVisible();
+  },
+);
