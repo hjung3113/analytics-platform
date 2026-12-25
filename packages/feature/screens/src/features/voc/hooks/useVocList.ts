@@ -1,7 +1,9 @@
 import { apiClient } from '../../../lib/api/client';
 import type { VocListItem } from '@ap/feature-shared';
-import { type UseQueryResult, hashKey, keepPreviousData, useQuery } from '@tanstack/react-query';
+import { type Query, type QueryClient, type UseQueryResult, hashKey, keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef } from 'react';
+import { isListForbidden } from '../../../lib/cross-system/useListDenial';
+import { isFinalAnswer, withdrawOnRefusal } from '../../../lib/query/refused-read';
 
 export interface UseVocListParams {
   view: 'inbox' | 'my' | 'triage';
@@ -83,6 +85,15 @@ export async function fetchVocListPage(
   return res.data;
 }
 
+/**
+ * The cached triage lists that a refused read of one of them covers. A 403 is about the reader, so it holds for every tab, filter, pin and
+ * page. It can also be about one Managed System only; the lists of the others are dropped with it, which is on the safe side: they are read
+ * again when opened. Any other final answer (an unknown filter, a cursor that is not accepted) is about that one request.
+ */
+export function listsRefusedWith(client: QueryClient, error: unknown): Query[] {
+  return isListForbidden(error) ? client.getQueryCache().findAll({ queryKey: ['vocs', 'triage'] }) : [];
+}
+
 export function useVocList(params: UseVocListParams): UseQueryResult<VocListPage> {
   const { view, managedSystemId, tab, q, filters, sort, cursor, limit, pinVocId, enabled } = params;
 
@@ -100,7 +111,9 @@ export function useVocList(params: UseVocListParams): UseQueryResult<VocListPage
   ] as const;
 
   const contextKey = view === 'triage' ? hashKey(queryKey.slice(0, -1)) : '';
-  const retainedPage = useRef<{ contextKey: string; data: VocListPage } | null>(null);
+  const client = useQueryClient();
+  // The query and not its data, so that a refusal that drops the answer drops it here too.
+  const retainedPage = useRef<{ contextKey: string; query: Query<VocListPage> } | null>(null);
   if (retainedPage.current?.contextKey !== contextKey) retainedPage.current = null;
 
   const query = useQuery({
@@ -127,15 +140,22 @@ export function useVocList(params: UseVocListParams): UseQueryResult<VocListPage
               : undefined
         : keepPreviousData,
     staleTime: 30_000,
-    retry: 1,
+    // A refusal is final, as in `useVocDetail`. A retry would keep the read open, and leaving the list then restores the rows from before it.
+    retry: (failureCount, error) => !isFinalAnswer(error) && failureCount < 1,
+    // The retained query can have left the cache, which forgets an unused list after a while.
+    behavior: withdrawOnRefusal<VocListPage>((error) => [
+      ...listsRefusedWith(client, error),
+      ...(isListForbidden(error) && retainedPage.current ? [retainedPage.current.query as unknown as Query] : []),
+    ]),
   });
   // Placeholder data disappears on error. Retain only a real successful page
   // from this full non-pin context; the failed query still cannot settle exclusions.
   if (view === 'triage' && query.isSuccess && !query.isPlaceholderData) {
-    retainedPage.current = { contextKey, data: query.data };
+    const answered = client.getQueryCache().get<VocListPage>(hashKey(queryKey));
+    if (answered) retainedPage.current = { contextKey, query: answered };
   }
-  if (view === 'triage' && query.isError && !query.data && retainedPage.current) {
-    const data = retainedPage.current.data;
+  const data = retainedPage.current?.query.state.data;
+  if (view === 'triage' && query.isError && !query.data && data) {
     return new Proxy(query, {
       get(target, property, receiver) {
         if (property === 'data') return data;

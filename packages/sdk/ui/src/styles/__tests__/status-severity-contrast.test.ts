@@ -312,7 +312,7 @@ it.each(['blue', 'violet'])('keeps the %s table highlight edge distinct and its 
   const accent = resolveRgb(props, '--accent-primary');
   const card = resolveRgb(props, '--surface-card');
 
-  expect(accent).toEqual(resolveRgb(props, '--chart-selection-outline'));
+  // #4639: the chart selection line no longer follows the accent (theme-roles.node.test.ts pins its blue).
   for (const surface of ['--surface-card', '--surface-row-hover', '--surface-row-selected']) {
     expect(contrastRatio(accent, resolveRgb(props, surface)), surface).toBeGreaterThanOrEqual(3);
   }

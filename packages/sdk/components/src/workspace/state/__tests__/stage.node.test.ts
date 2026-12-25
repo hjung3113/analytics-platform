@@ -44,7 +44,7 @@ it('fills an automatic pair after replacing a below panel without storing px (D1
   const context = ctx(spec(['trend', 'b'], { below: ['b'] }));
   const changed = reconcileStage(original, context);
   expect(heights(changed.layout)).toEqual([undefined, undefined]);
-  expect(heights(layoutWithRowPx(changed, context))).toEqual([357, 357]);
+  expect(heights(layoutWithRowPx(changed, context))).toEqual([356, 356]);
 });
 
 it('processes lower rows, then shared rows, then splits, while reserving ordinary tabs (C1, C4)', () => {
@@ -71,7 +71,7 @@ it('leaves fit row weights proportional when a departing declared split was actu
 
 it.each([
   { name: 'remembered', initial: [480, 360], memory: 555, stored: [480, 555], visible: [480, 555] },
-  { name: 'automatic', initial: [], memory: undefined, stored: [undefined, undefined], visible: [357, 357] },
+  { name: 'automatic', initial: [], memory: undefined, stored: [undefined, undefined], visible: [356, 356] },
 ])('keeps $name shared heights when a split extends the row (R3-2)', ({ initial, memory, stored, visible }) => {
   const original = state({ mode: 'stack', rows: [
     { node: group('trend'), ...(initial[0] !== undefined ? { px: initial[0] } : {}) },

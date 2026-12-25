@@ -1,10 +1,11 @@
 import { expect, it } from 'vitest';
 import { activate } from '../../../dock/engine/edit';
 import type { FreeBranch, FreeGroup, StackRow } from '../../../dock/engine/tree';
+import { DOCK_GAP } from '../../../dock/layoutGeometry';
 import { rowPreferredOf } from '../../../dock/workspaceGeometry';
 import { applyCommand } from '../commands';
 import { readWorkspace } from '../read';
-import { automaticRows, STACK_GAP } from '../rows';
+import { automaticRows } from '../rows';
 import { settleViewport } from '../scope';
 import type { Ctx, WorkspaceState } from '../types';
 
@@ -19,7 +20,7 @@ it('replays at the reopen viewport whether first measurement came before or afte
     spec: {
       panelIds: ['primary', 'a', 'b', 'other'], primaryId: 'primary', initialPreset: 'base',
       presets: [{ id: 'base', layout: split('column', first, group('other')) }],
-      below: ['other'], preferredHeights, rowPreferred: rowPreferredOf(preferredHeights, new Map(), STACK_GAP),
+      below: ['other'], preferredHeights, rowPreferred: rowPreferredOf(preferredHeights, new Map(), DOCK_GAP),
     },
     viewport: null,
   };
@@ -38,7 +39,7 @@ it('replays at the reopen viewport whether first measurement came before or afte
 
   const expected = hide(initial, 'b', measured);
   const heights = ({ layout }: WorkspaceState) => layout.mode === 'stack' && layout.rows.map(row => row.px);
-  expect(heights(expected)).toEqual([247, 640, 247]);
+  expect(heights(expected)).toEqual([246, 640, 246]);
   // The same viewport also validates a single hide whose actual settled heights differ from replay.
   const measuredAfterHide = reload(measure(hide(initial, 'b', unmeasured)));
   expect(heights(measuredAfterHide)).toEqual([360, 640, 360]);

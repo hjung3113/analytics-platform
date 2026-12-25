@@ -251,7 +251,7 @@ it.each([
   ['warning', 'accent-warn-soft', 'text-text-warning-label'],
   ['danger', 'accent-danger-soft', 'text-text-danger-label'],
   ['neutral', 'accent-neutral-soft', 'text-text-secondary'],
-  ['info', 'accent-primary-soft', 'text-text-info-label'],
+  ['info', 'accent-info-soft', 'text-text-info-label'],
 ] as const)('uses existing paired tokens with at least 4.5:1 value text contrast for %s', async (tone, fill, text) => {
   mount({ ...heat, categories: [{ id: 'c', label: { ko: '범주', en: 'Category' }, tone }], cells: [{ ...itemAt(heat.cells, 0), category: 'c' }] });
   await screen.findByRole('img');

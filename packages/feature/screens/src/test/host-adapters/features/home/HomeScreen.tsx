@@ -95,7 +95,7 @@ export function HomeScreen({
             <TabsTrigger value="inbox" className="gap-2">
               {HOME_INBOX_COPY.tabs.inbox}
               {unreadBadge !== undefined && (
-                <span className="inline-flex min-w-4 items-center justify-center rounded-full bg-accent-primary px-1 text-caption font-semibold leading-4 text-white">
+                <span className="inline-flex min-w-4 items-center justify-center rounded-full bg-accent-primary px-1 text-caption font-semibold leading-4 text-text-on-accent">
                   {unreadBadge}
                 </span>
               )}

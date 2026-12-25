@@ -206,7 +206,7 @@ describe('leave confirmation (06 §6.4, §26)', () => {
     expect(stay()).toHaveFocus();
     if (action === 'stay') await user.click(stay());
     if (action === 'Escape') await user.keyboard('{Escape}');
-    if (action === 'overlay') fireEvent.pointerDown(document.querySelector('.bg-black\\/80[data-state="open"]')!, { button: 0 });
+    if (action === 'overlay') fireEvent.pointerDown(document.querySelector('.bg-scrim-modal[data-state="open"]')!, { button: 0 });
     await waitFor(() => expect(input).toHaveFocus());
     expect(input).toHaveValue('대상');
     expect(input).toHaveAttribute('aria-activedescendant', active);

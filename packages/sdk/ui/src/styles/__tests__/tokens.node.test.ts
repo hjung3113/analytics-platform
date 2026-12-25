@@ -69,7 +69,7 @@ function contrast(foreground: string, background: string): number {
 
 it('keeps small semantic labels readable on their soft fills and card/row states', () => {
   const softFills = {
-    success: 'accent-success-soft', info: 'accent-primary-soft',
+    success: 'accent-success-soft', info: 'accent-info-soft',
     warning: 'accent-warn-soft', danger: 'accent-danger-soft',
   };
   for (const [tone, soft] of Object.entries(softFills)) {
@@ -121,7 +121,7 @@ it('leaves reduced motion to the shared compat rule (06 §26, #289)', () => {
 
 it('keeps the violet theme to the accent-primary family and readable (#2723)', () => {
   const violet = values('../themes.css');
-  expect([...violet.keys()].sort()).toEqual(['--accent-primary-hover', '--accent-primary-soft', '--border-selected', '--color-neon-lime', '--surface-row-selected']);
+  expect([...violet.keys()].sort()).toEqual(['--accent-primary-hover', '--accent-primary-label', '--accent-primary-soft', '--border-selected', '--color-neon-lime', '--surface-row-selected']);
   const themed = (name: string): number[] => {
     const value = violet.get(`--${name}`) ?? palette.get(`--${name}`)!;
     const alias = /^var\(--([\w-]+)\)$/.exec(value);
