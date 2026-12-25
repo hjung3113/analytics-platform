@@ -4,7 +4,7 @@ import {
   registerNoticeHost,
   undoNoticeRenderer,
 } from '../../../../../test/notice-host';
-import type { MeResponse } from '../../../../../lib/api/me';
+import { ME_QUERY_KEY, type MeResponse, useMeBridge } from '../../../../../lib/api/me';
 import type { TipTapDoc, TipTapEditor } from '@ap/ui';
 import type { VocDetailEnvelope, VocListItem } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -80,7 +80,7 @@ noticeHost.notify.mockImplementation((notice) => {
 beforeAll(registerNoticeHost);
 
 import { VOC_TRIAGE_PUBLIC_UPDATE_COPY } from '../../../../../lib/copy/voc';
-import { VocTriageScreen } from '../VocTriageScreen';
+import { VocTriageScreen, type VocTriageScreenProps } from '../VocTriageScreen';
 import { jsonResponse } from '../../../../../test/json-response';
 
 const VOC_ID = '10000000-0000-4000-8000-000000000001';
@@ -146,6 +146,11 @@ function makeDetail(
   };
 }
 
+/** `TriageScreen` hands the workbench the answer of the shared session read, so what that read loses, the workbench loses. */
+function WithSessionRead(props: VocTriageScreenProps) {
+  return <VocTriageScreen {...props} me={useMeBridge().data ?? null} />;
+}
+
 let undoRenderer: ((id: string | number) => ReactNode) | null = null;
 
 function setup({
@@ -154,12 +159,14 @@ function setup({
   actorRole = 'developer',
   items: suppliedItems,
   seededDetail,
+  Screen = VocTriageScreen,
 }: {
   status?: VocListItem['reporter_facing_status'];
   detailStatus?: VocDetailEnvelope['reporter_facing_status'];
   actorRole?: MeResponse['actor']['role_level'];
   items?: VocListItem[];
   seededDetail?: VocDetailEnvelope;
+  Screen?: typeof WithSessionRead;
 } = {}) {
   const requests: Array<{
     url: string;
@@ -241,10 +248,11 @@ function setup({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   if (seededDetail !== undefined) client.setQueryData(['voc', seededDetail.id], seededDetail);
+  if (Screen === WithSessionRead) client.setQueryData(ME_QUERY_KEY, ME);
   const onProcessed = vi.fn();
   const rendered = render(
     <QueryClientProvider client={client}>
-      <VocTriageScreen
+      <Screen
         items={items}
         selectedId={VOC_ID}
         activeTab="untriaged"
@@ -385,6 +393,27 @@ describe('VOC triage confirm and Public Update', () => {
     await act(async () => client.refetchQueries({ queryKey: ['voc', VOC_ID], exact: true }));
     expect(await screen.findByText(VOC_TRIAGE_PUBLIC_UPDATE_COPY.loadError)).toBeInTheDocument();
     expect(screen.queryByTestId('editor-public-update')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { read: '/me', queryKey: ME_QUERY_KEY },
+    { read: 'the VOC', queryKey: ['voc', VOC_ID] },
+  ])('keeps the dialog and the typed text after a 401 on $read (#4757)', async ({ queryKey }) => {
+    const { client } = setup({ Screen: WithSessionRead });
+    confirmTriage();
+    await waitForPublicUpdateDialog();
+    const editor = screen.getByTestId('editor-public-update');
+    fireEvent.change(editor, { target: { value: '작성 중인 답변' } });
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ code: 'auth.session_invalid', message: 'no' }, 401)));
+    await act(async () => {
+      await client.refetchQueries({ queryKey, exact: true });
+      // The query client tells its observers in a later task.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+    expect(client.getQueryState(queryKey)?.status).toBe('error');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByTestId('editor-public-update')).toBe(editor);
+    expect(editor).toHaveValue('작성 중인 답변');
   });
 
   it('blocks publish until the post-confirm detail refetch replaces the cached If-Match version', async () => {

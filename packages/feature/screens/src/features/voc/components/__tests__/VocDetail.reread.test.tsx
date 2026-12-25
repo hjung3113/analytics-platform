@@ -101,8 +101,10 @@ const TRANSIENT: [string, Answer][] = [
 const REFUSED: [string, Answer][] = [
   ['403', failWith(403, 'permission.denied')],
   ['404', failWith(404, 'not_found.record')],
-  ['401', failWith(401, 'auth.session_invalid')],
 ];
+/** About the session, not about the record: only the host ends a session (CPBR-24), so the content waits for its check. */
+const SESSION_401: [string, Answer] = ['401', failWith(401, 'auth.session_invalid')];
+const KEPT = [...TRANSIENT, SESSION_401];
 
 type Read = 'detail' | 'me' | 'public';
 const KEYS: Record<Read, readonly string[]> = { detail: ['voc', VOC_ID], me: ['me'], public: ['voc-public', VOC_ID] };
@@ -215,7 +217,7 @@ const expectWithdrawn = () => {
 };
 
 describe('a re-read that fails while the detail is on screen', () => {
-  const detailCases = Object.keys(SURFACES).flatMap((surface) => TRANSIENT.map(([name, answer]) => ({ surface, name, answer })));
+  const detailCases = Object.keys(SURFACES).flatMap((surface) => KEPT.map(([name, answer]) => ({ surface, name, answer })));
   it.each(detailCases)('$surface: $name keeps the fields, text and focus, says so, and reads again', async ({ surface, answer }) => {
     const { expectKept } = await openWithDraft(surface);
     await reread('detail', answer);
@@ -228,9 +230,11 @@ describe('a re-read that fails while the detail is on screen', () => {
     expectKept();
   });
 
-  it.each(['reporter detail', 'reading pane'])('%s: a failed session re-read keeps the field, says so, and reads again', async (surface) => {
+  const meCases = ['reporter detail', 'reading pane'].flatMap((surface) =>
+    [{ name: '503', answer: failWith(503) }, { name: '401', answer: SESSION_401[1] }].map((failure) => ({ surface, ...failure })));
+  it.each(meCases)('$surface: $name on the session read keeps the field, says so, and reads again', async ({ surface, answer }) => {
     const { expectKept } = await openWithDraft(surface);
-    await reread('me', failWith(503));
+    await reread('me', answer);
     expectKept();
     await waitFor(() => expect(notice()).toBeTruthy());
     answers.me = () => json(SESSION);
@@ -239,18 +243,18 @@ describe('a re-read that fails while the detail is on screen', () => {
     expectKept();
   });
 
-  it('reading pane: a failed re-read of the public projection keeps the reporter detail', async () => {
+  it.each(KEPT)('reading pane: %s on the public projection keeps the reporter detail', async (_name, answer) => {
     const { expectKept } = await openWithDraft('reading pane');
-    await reread('public', failWith(503));
+    await reread('public', answer);
     expect(client.getQueryState(KEYS.public)?.status).toBe('error');
     expectKept();
   });
 
-  it("reading pane: another reporter's VOC stays readable and the failure is announced", async () => {
+  it.each(KEPT)("reading pane: another reporter's VOC stays readable after %s and the failure is announced", async (_name, answer) => {
     answers.public = () => json({ ...PUBLIC_VIEW, mine: false });
     mount(<VocReadingPane vocId={VOC_ID} />);
     const heading = await screen.findByRole('heading', { name: TITLE });
-    await reread('public', failWith(503));
+    await reread('public', answer);
     await waitFor(() => expect(notice()).toBeTruthy());
     expect(screen.getByRole('heading', { name: TITLE })).toBe(heading);
   });
@@ -304,12 +308,6 @@ describe('a re-read that is refused', () => {
     expect(await screen.findByTestId('editor-reporter-reply')).toHaveValue('');
   });
 
-  it.each(['reporter detail', 'reading pane'])('%s: an ended session withdraws the content', async (surface) => {
-    await openWithDraft(surface);
-    await reread('me', failWith(401, 'auth.session_invalid'));
-    await waitFor(expectWithdrawn);
-  });
-
   it.each(['reporter detail', 'reading pane'])('%s: a session read refused with 403 withdraws the content', async (surface) => {
     await openWithDraft(surface);
     await reread('me', failWith(403, 'permission.denied'));
@@ -345,7 +343,6 @@ describe('a refusal belongs to the answer, not to the mount', () => {
   const reads = [
     ...Object.keys(SURFACES).map((surface) => ({ surface, read: 'detail' as Read, refusal: failWith(403, 'permission.denied') })),
     { surface: 'reading pane', read: 'public' as Read, refusal: failWith(403, 'permission.denied') },
-    ...['reporter detail', 'reading pane'].map((surface) => ({ surface, read: 'me' as Read, refusal: failWith(401, 'auth.session_invalid') })),
   ];
 
   it.each(reads)('$surface: a refused $read read, a 503 and a new mount do not bring it back', async ({ surface, read, refusal }) => {
@@ -378,6 +375,14 @@ describe('a refusal belongs to the answer, not to the mount', () => {
     });
     expectWithdrawn();
     expect(asked).toBe(1);
+  });
+
+  it.each(Object.keys(SURFACES))('%s: a 401 keeps the content and is not asked again either', async (surface) => {
+    const { expectKept } = await openWithDraft(surface);
+    const asked = vi.fn(SESSION_401[1]);
+    await reread('detail', asked);
+    expectKept();
+    expect(asked).toHaveBeenCalledTimes(1);
   });
 
   it.each(Object.keys(SURFACES))('%s: a refusal another reader took while it was closed counts', async (surface) => {
