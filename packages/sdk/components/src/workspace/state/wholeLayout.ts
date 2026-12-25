@@ -16,7 +16,8 @@
 //   it may reach the whole width or height. A height mode the user returns to takes in its newer panels in the same way (`withPlacesOf`).
 //   Where the neighbour's panels stand in several rows of a kept Stack arrangement, the panel opens beside the last of them, or the first when it
 //   stood before them. Where another shown panel stands between them, it opens beside the smallest part that holds them all.
-// - Row heights that only a minimum or a measurement raised are shown and not carried.
+// - A row height that answered a preference (`preferredHeight`) is written here too, because the preference is answered once (`carryRaised`). It is the
+//   only thing a step changes here. A height that only a minimum raised, a cap of the drawing or an automatic height is shown and not carried.
 import { itemAt, lastAt } from '../../itemAt';
 import { activate, insert, insertDrop, removePanels, type Part, type Share, type Target } from '../../dock/engine/edit';
 import { CAP, FULL, allot, sumWeights } from '../../dock/engine/shares';
@@ -259,6 +260,41 @@ function withFirstHeights(whole: Layout, view: Layout, absent: Absence): Layout 
     return px === undefined ? row : { ...row, px };
   });
   return rows.every((row, index) => row === whole.rows[index]) ? whole : { mode: 'stack', rows };
+}
+
+/**
+ * `state`, whose rows were just sized from `before`, with the heights that a preference raised in the whole layout as well. Only the preference puts a
+ * row above its own height and the minimum. A row that had no height yet is left out: it opens by the same rules at every step. The row of the whole
+ * is the one that holds panels of the raised row. A raised row of panels nobody placed has none there. When the row of the whole stands on screen as
+ * the rows of a column, the others of that column keep their heights.
+ */
+export function carryRaised(before: Layout, state: WorkspaceState, spec: WorkspaceSpec): WorkspaceState {
+  const { layout, wholeLayout: whole } = state;
+  if (!spec.awayIds || whole?.mode !== 'stack' || layout.mode !== 'stack' || before.mode !== 'stack' || layout === before) return state;
+  const raised = layout.rows.filter(({ node, px }, index) => {
+    const old = itemAt(before.rows, index).px;
+    return px !== undefined && old !== undefined && px > keepRowPx(old, node, spec);
+  });
+  if (!raised.length) return state;
+  const absent = absenceIn(whole, new Set(layoutPanelOrder(layout)), state, spec);
+  /** The height of a row of the whole that is `px` high and shows `part`. */
+  const heightFor = (part: FreeNode, px: number | undefined) => {
+    const answer = raised.find(({ node }) => panelOrder(node).some(id => locate(part, id)))?.px;
+    return answer === undefined || answer <= (px ?? 0) ? px : answer;
+  };
+  const rows = whole.rows.map((row): StackRow => {
+    const part = shownPart(row.node, absent);
+    if (!part) return row;
+    if (part.type === 'branch' && part.dir === 'column') {
+      const old = row.px === undefined ? undefined : allot(row.px, part.sizes);
+      const own = part.children.map((node, at) => ({ node: node as StackRow['node'], px: heightFor(node, old?.[at]) }));
+      const fitted = fitLayout({ mode: 'stack', rows: [row] }, { mode: 'stack', rows: own }, undefined, absent, spec);
+      return itemAt(layoutRows(fitted), 0);
+    }
+    const px = heightFor(part, row.px);
+    return px === row.px ? row : { ...row, px };
+  });
+  return rows.every((row, index) => row === whole.rows[index]) ? state : { ...state, wholeLayout: { mode: 'stack', rows } };
 }
 
 /**

@@ -1,10 +1,10 @@
 // #4493: `wholeLayout` holds the places of the panels that are not on screen. When it is trusted, what an older version may have done to the
 // record meanwhile, and what is left when nothing fits.
 import { describe, expect, it } from 'vitest';
-import type { FreeNode, Layout } from '../../../dock/engine/tree';
+import { panelOrder, type FreeNode, type Layout } from '../../../dock/engine/tree';
 import { applyCommand } from '../commands';
 import type { Command, Ctx, WorkspaceState } from '../types';
-import { carryView, withPlacesOf } from '../wholeLayout';
+import { carryRaised, carryView, withPlacesOf } from '../wholeLayout';
 import { box, column, draw, frontOf, group, layoutOf, panelsOf, reload, row, stage, visit } from './steps.inputs';
 
 const ids = ['p', 'a', 'b', 'c'];
@@ -276,5 +276,146 @@ describe('the other records of a workspace with steps', () => {
     const opened = reload(stored(), unstepped);
     expect(opened).not.toHaveProperty('wholeLayout');
     expect(draw(opened.layout)).toBe(draw(start('fit').layout));
+  });
+});
+
+describe('a row that a preferred height raised', () => {
+  const heights: Record<string, number> = { b: 430, e: 600, f: 700 };
+  /** The step with `shown`, which lacks `away`. A row asks for the highest preference of its panels. */
+  const at = (shown: readonly string[], { away = [], spec = {}, visible = 900, asks = heights }: { away?: string[]; spec?: Partial<Ctx['spec']>; visible?: number; asks?: Record<string, number> } = {}): Ctx => ({
+    viewport: { visible, fitBaseline: visible, oneRow: visible },
+    spec: {
+      ...full.spec, panelIds: [...shown], awayIds: new Set(away), initialMode: 'stack',
+      preferredHeights: new Map(Object.entries(asks).filter(([id]) => shown.includes(id))),
+      rowPreferred: node => Math.max(...panelOrder(node).map(id => asks[id] ?? 0)) || undefined,
+      ...spec,
+    },
+  });
+  const rows = (...all: [FreeNode, number][]): WorkspaceState => ({ version: 2, preset: 'base', layout: { mode: 'stack', rows: all.map(([node, px]) => ({ node, px })) as never } });
+  const height = (layout: Layout, id: string) => layout.mode === 'stack' ? layout.rows.find(({ node }) => panelOrder(node).includes(id))?.px : undefined;
+  /** `layout` with the row of `id` as high as `px`: the only thing a raise changes. */
+  const except = (layout: Layout, id: string, px: number) => layout.mode === 'stack'
+    ? { ...layout, rows: layout.rows.map(each => panelOrder(each.node).includes(id) ? { ...each, px } : each) } : layout;
+  /** `b` opens as a tab of `a`, where the preset has it. */
+  const tabs = { presets: [{ id: 'base', layout: column([1, 1], group('p'), group('a', 'b')) }] };
+
+  describe('by a tab that nobody placed', () => {
+    const [first, last] = [at(['p', 'a', 'c'], { away: ['d'], spec: tabs }), at(['p', 'd', 'a', 'c', 'b'], { spec: tabs })];
+    const earlier = at(['p', 'a', 'c', 'b'], { away: ['d'], spec: tabs });
+    const begin = () => stage(applyCommand(rows([row([1, 1], group('p'), group('d')), 400], [group('a'), 300], [group('c'), 300]), { type: 'resizeRow', index: 1, px: 238 }, at(['p', 'd', 'a', 'c'])), first);
+
+    it('has that height at every step, and after a save', () => {
+      const raised = stage(begin(), last);
+      expect(draw(raised.layout, { sizes: false })).toContain('(a b)');
+      const back = stage(raised, earlier);
+      expect([raised, back, stage(back, last), visit(reload(raised, last), earlier), visit(visit(raised, earlier), last)].map(({ layout }) => height(layout, 'a'))).toEqual([430, 430, 430, 430, 430]);
+    });
+
+    it('changes only that height of the whole, which does not take the tab in', () => {
+      const before = begin();
+      const raised = stage(before, earlier);
+      expect(height(raised.layout, 'b')).toBe(430);
+      expect(raised.wholeLayout).toEqual(except(before.wholeLayout!, 'a', 430));
+      expect(raised.memory).toEqual(before.memory);
+    });
+
+    it('keeps the height the user gives it afterwards, and rises again only for a higher preference', () => {
+      const raised = stage(begin(), last);
+      const lowered = applyCommand(raised, { type: 'resizeRow', index: 1, px: 260 }, last);
+      const visited = visit(visit(lowered, earlier), last);
+      expect([lowered, visited].map(({ layout }) => height(layout, 'a'))).toEqual([260, 260]);
+      const asks = { ...heights, b: 520 };
+      const again = stage(visited, at(last.spec.panelIds, { spec: tabs, asks }));
+      expect(height(stage(again, at(earlier.spec.panelIds, { away: ['d'], spec: tabs, asks })).layout, 'a')).toBe(520);
+    });
+
+    it('has that height at every step when the first measurement raised it', () => {
+      const opened = reload(begin(), { ...earlier, viewport: null });
+      expect(height(opened.layout, 'a')).toBe(238);
+      const measured = applyCommand(opened, { type: 'restoreRows' }, earlier);
+      expect([measured, stage(measured, last)].map(({ layout }) => height(layout, 'a'))).toEqual([430, 430]);
+    });
+
+    it.each<[string, Command, string]>([
+      ['hide', { type: 'hide', panelId: 'a' }, 'b'], ['show', { type: 'show', panelId: 'c' }, 'b'], ['move', { type: 'moveBelow', panelId: 'c' }, 'b'],
+    ])('has that height at every step when a %s before the first measurement raised it', (kind, command, id) => {
+      const asks = {};
+      const here = at(['p', 'a', 'c', 'b'], { away: ['d'], spec: tabs, asks });
+      const start = stage(rows([row([1, 1], group('p'), group('d')), 400], [group('c'), 300], [group('a', 'b'), 238]), here);
+      const opened = kind === 'show' ? applyCommand(start, { type: 'hide', panelId: 'c' }, here) : start;
+      const edited = applyCommand(opened, command, earlier);
+      expect([edited, stage(edited, last)].map(({ layout }) => height(layout, id))).toEqual([430, 430]);
+    });
+
+    it('has that height when the user returns to this height mode', () => {
+      const fit = applyCommand(begin(), { type: 'mode', mode: 'fit' }, first);
+      const stack = applyCommand(stage(fit, last), { type: 'mode', mode: 'stack' }, last);
+      expect([stack, stage(stack, earlier)].map(({ layout }) => height(layout, 'a'))).toEqual([430, 430]);
+    });
+  });
+
+  describe('by a member of a shared row', () => {
+    const shared = { sharedRows: [{ id: 'answers', panels: ['a', 'b', 'e', 'f'] }] };
+    const step = (...shown: string[]) => at(shown, { spec: shared, visible: 600 });
+    const start: WorkspaceState = { ...rows([group('p'), 400], [group('a'), 300]), sharedRows: { answers: { height: 300 } } };
+    const both = ({ layout, sharedRows }: WorkspaceState, id: string) => [height(layout, id), sharedRows?.answers?.height];
+
+    it.each<[string, Ctx[], string, number]>([
+      ['an unrelated panel arrives', [step('p', 'a', 'b', 'c')], 'a', 430],
+      ['a third member arrives', [step('p', 'a', 'b', 'e'), step('p', 'a', 'b', 'e', 'c')], 'a', 600],
+      ['the member leaves', [step('p', 'a')], 'a', 430],
+      ['the other member leaves', [step('p', 'b')], 'b', 430],
+    ])('stays as high as its remembered height when %s', (_, steps, id, px) => {
+      const raised = stage(start, step('p', 'a', 'b'));
+      expect(both(raised, 'a')).toEqual([430, 430]);
+      expect(both(steps.reduce(stage, raised), id)).toEqual([px, px]);
+    });
+
+    it('stays as high as its remembered height when a member is hidden and shown', () => {
+      const here = step('p', 'a', 'b');
+      const hidden = applyCommand(stage(start, here), { type: 'hide', panelId: 'a' }, here);
+      const shown = applyCommand(hidden, { type: 'show', panelId: 'a' }, here);
+      expect([both(hidden, 'b'), both(stage(hidden, step('p', 'a', 'b', 'c')), 'b'), both(shown, 'a')]).toEqual([[430, 430], [430, 430], [430, 430]]);
+    });
+  });
+
+  it('leaves out a height that only a minimum gave, also beside a raised row', () => {
+    const start = stage(rows([group('p'), 250], [group('a'), 238], [group('c'), 260]), at(['p', 'a', 'c']));
+    const higher = at(['p', 'a', 'c', 'b'], { spec: { ...tabs, rowMinimum: () => 350 } });
+    const raised = stage(start, higher);
+    expect(['p', 'a', 'c'].map(id => height(raised.layout, id))).toEqual([350, 430, 350]);
+    expect(raised.wholeLayout).toEqual(except(start.layout, 'a', 430));
+  });
+
+  it('changes nothing in the whole for a raised row of panels nobody placed', () => {
+    const below = { below: ['b'] };
+    const start = stage(rows([group('p'), 250], [group('a'), 238]), at(['p', 'a']));
+    const opened = stage(start, at(['p', 'a', 'b'], { spec: below, asks: {} }));
+    const raised = stage(opened, at(['p', 'a', 'b'], { spec: below }));
+    expect([opened, raised].map(({ layout }) => height(layout, 'b'))).toEqual([360, 430]);
+    expect(raised.wholeLayout).toEqual(start.layout);
+  });
+
+  it('never lowers a row of the whole', () => {
+    const [low, high, whole] = [238, 430, 500].map(px => rows([group('p'), 250], [group('a', 'b'), px]));
+    const state = { ...high!, wholeLayout: whole!.layout };
+    expect(carryRaised(low!.layout, state, at(['p', 'a', 'b']).spec)).toBe(state);
+  });
+
+  it('carries two raised rows, each to the row that holds its panels', () => {
+    const asks = { a: 500, c: 620 };
+    const start = stage(rows([group('d'), 210], [group('p'), 220], [row([1, 3], group('a', 'e'), group('b')), 238], [group('c'), 240]), at(['d', 'p', 'a', 'e', 'b', 'c'], { asks: {} }));
+    const raised = stage(start, at(['p', 'a', 'c'], { away: ['d', 'e', 'b'], asks }));
+    expect(raised.wholeLayout).toEqual(except(except(start.layout, 'a', 500), 'c', 620));
+  });
+
+  it('keeps the raised row and its neighbour when they are one row beside an absent panel', () => {
+    const beside = row([1, 1], group('a'), column([1, 1], group('b'), group('c')));
+    const [every, some] = [at(['p', 'a', 'b', 'c'], { asks: {} }), at(['p', 'b', 'c'], { away: ['a'] })];
+    const start = stage(rows([group('p'), 300], [beside, 600]), every);
+    const raised = stage(start, some);
+    const seen = [raised, stage(stage(raised, at(['p', 'a', 'b', 'c'])), some)];
+    expect(seen.map(({ layout }) => ['p', 'b', 'c'].map(id => height(layout, id)))).toEqual([[300, 430, 300], [300, 430, 300]]);
+    expect(draw(raised.wholeLayout!, { sizes: false })).toBe(draw(start.layout, { sizes: false }));
   });
 });
