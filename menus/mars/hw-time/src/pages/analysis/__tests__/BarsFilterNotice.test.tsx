@@ -100,6 +100,26 @@ it('shares one line between bars of one type and of every type when one Module t
   expect(screen.queryByText(text)).toBeNull();
 });
 
+it('says the same for the same checks when two types list their shared Modules in another order', async () => {
+  const respond = (request: MenuQuery) => {
+    if (request.endpoint !== 'hwTime.hierarchy') return sharedModules(request);
+    const types: HwTimeModuleType[] = [['TA', ['Shared1', 'Shared2']], ['TB', ['Shared2', 'Shared1']]].map(([id, modules]) => ({
+      id: id as string, modules: modules as string[], motions: ['Chuck'], modulesByMotion: { Chuck: modules as string[] } }));
+    return { ...answer(request), data: types };
+  };
+  // Every pair is measured, so each panel misses both Modules.
+  const measured = (request: MenuQuery) => {
+    const response = respond(request);
+    if (request.endpoint !== 'hwTime.matrix') return response;
+    const data = response.data as HwTimeMatrix;
+    return { ...response, data: { ...data, cells: data.cells.map(cell => ({ ...cell, motions: { Chuck: { ...cell.motions.Chuck, value: 5 } } })) } };
+  };
+  await renderOverview('&moduleType=TB&module=~none', measured, { waitForData: false });
+  const text = '계층에서 체크 해제함: Shared1 · Shared2';
+  for (const id of ['previous', 'current']) expect(await (await panel(id)).findByText(text)).toBeTruthy();
+  expect(screen.getAllByRole('group', { name: '체크 해제로 가려진 결과' })).toHaveLength(1);
+});
+
 it('brings a Motion back to the legend as the person left it: off, and able to be turned on', async () => {
   const onlyChuck = (request: MenuQuery) => ['Dechuck', 'Pump', 'Vent', 'Transfer'].reduce((respond, motion) => {
     if (request.endpoint !== 'hwTime.matrix') return respond;

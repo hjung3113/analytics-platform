@@ -38,18 +38,12 @@ const nothingChecked = ({ modules, motions }: CheckedAxes) => modules.length ===
 
 /** How a panel hidden by checks comes back: what its notice says and what its button turns on. */
 export type RecoveryPlan = {
-  /** Equal for plans that say the same and turn on the same checks. A Module ID is one check for every type; a Motion belongs to its type. */
+  /** The checks it turns on. A Module ID is one check for every type; a Motion belongs to its type. The names follow from it, so equal ids say the same. */
   id: string;
   /** The checkbox of every type is off: the notice names nothing and the button does what the hierarchy head does. */
   all: boolean;
   names: readonly string[];
   restores: readonly FilterExclusion[];
-};
-
-const planOf = (all: boolean, names: readonly string[], restores: readonly FilterExclusion[]): RecoveryPlan => {
-  const modules = [...new Set(restores.flatMap(restore => restore.modules))].sort();
-  const motions = restores.flatMap(({ typeId, motions }) => motions.map(motion => motionKey(typeId, motion))).sort();
-  return { id: JSON.stringify([names, modules, motions]), all, names, restores };
 };
 
 /**
@@ -58,21 +52,23 @@ const planOf = (all: boolean, names: readonly string[], restores: readonly Filte
  */
 export function recoveryPlan(exclusions: readonly FilterExclusion[], { types, selectionFor }: Pick<HwTimeFilter, 'types' | 'selectionFor'>): RecoveryPlan {
   const isOff = (type: HwTimeModuleType) => typeCheck(type, selectionFor(type.id)) === false;
-  if (types.length > 0 && types.every(isOff)) {
-    return planOf(true, [], types.map(({ id, modules, motions }) => ({ typeId: id, modules, motions })));
-  }
-  const names = new Set<string>();
-  const restores: FilterExclusion[] = [];
-  for (const type of types) {
+  const all = types.length > 0 && types.every(isOff);
+  const restores = types.flatMap(type => {
+    if (all) return [{ typeId: type.id, modules: type.modules, motions: type.motions }];
     const own = exclusions.filter(({ typeId }) => typeId === type.id);
-    if (own.length === 0) continue;
-    const off = isOff(type);
-    const modules = type.modules.filter(id => own.some(exclusion => exclusion.modules.includes(id)));
-    const motions = off ? type.motions : type.motions.filter(id => own.some(exclusion => exclusion.motions.includes(id)));
-    for (const name of off ? [type.id, ...modules] : [...modules, ...motions]) names.add(name);
-    restores.push({ typeId: type.id, modules, motions });
-  }
-  return planOf(false, [...names], restores);
+    if (own.length === 0) return [];
+    return [{ typeId: type.id, modules: type.modules.filter(id => own.some(({ modules }) => modules.includes(id))),
+      motions: isOff(type) ? type.motions : type.motions.filter(id => own.some(({ motions }) => motions.includes(id))) }];
+  });
+  const modules = new Set(restores.flatMap(restore => restore.modules));
+  const motions = new Set(restores.flatMap(({ typeId, motions }) => motions.map(id => motionKey(typeId, id))));
+  // From the checks alone, not from the panel that misses them: the same button never comes with two sentences.
+  const names = all ? [] : [...new Set(types.flatMap(type => {
+    const ownModules = type.modules.filter(id => modules.has(id));
+    const ownMotions = type.motions.filter(id => motions.has(motionKey(type.id, id)));
+    return ownMotions.length > 0 && isOff(type) ? [type.id, ...ownModules] : [...ownModules, ...ownMotions];
+  }))];
+  return { id: JSON.stringify([[...modules].sort(), [...motions].sort()]), all, names, restores };
 }
 
 export type HwTimeFilter = {
