@@ -12,8 +12,8 @@ import { tabsText } from './text';
 
 /** Why a change was not made, in words. `retry`: the same change may go through the next time. */
 export type LayoutRefusal = { answer: Exclude<LayoutAnswer['answer'], 'saved' | 'unchanged'>; message: string; retry: boolean };
-/** A layout in the list. `screens` and `when` tell two of one name apart. */
-export type LayoutRow = LayoutItem & { about: string };
+/** A layout in the list. `about` tells two of one name apart: the `titles` of its screens and `when`, the period of the first one. */
+export type LayoutRow = LayoutItem & { about: string; titles: string; when: string | null };
 /** The layout of an open tab, for its card: `name` is null where the tab says it already. */
 export type LayoutMark = { name: string; changed: boolean };
 
@@ -40,7 +40,7 @@ export function useSavedLayouts({ tabs, shown, last, onList }: {
   })), [held, board]);
   const rows = useMemo(() => {
     const names = tabNames(registry, board.sheets.map(sheet => ({ ...sheet, name: '' })), new Map(), { lang, tx, unknown });
-    return layoutList(board, tabs).map((item): LayoutRow => { const name = names.get(item.id); return { ...item, about: [name?.title, name?.when].filter(Boolean).join(' · ') }; });
+    return layoutList(board, tabs).map((item): LayoutRow => { const { title: titles = '', when = null } = names.get(item.id) ?? {}; return { ...item, titles, when, about: [titles, when].filter(Boolean).join(' · ') }; });
   }, [registry, board, tabs, lang, tx, unknown]);
 
   const reload = () => { reloadBoardSession(userId, prefix); };

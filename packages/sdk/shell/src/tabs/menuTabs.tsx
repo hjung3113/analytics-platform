@@ -9,6 +9,7 @@ import { SHELL_MESSAGES } from '../messages';
 import { useForPerson, useTabsOwner } from './forPerson';
 import type { ShownTab } from './liveTabs';
 import { usePickInPlace, type LiveTabsHandle, type MenuTabs } from './menuPick';
+import { RAIL_BUTTON } from './railButton';
 import { useShownTab } from './useShownTab';
 
 // The start-up chunk carries no board code (ADR-0190): the list and its strip come with the first need of a second tab, or ahead of it.
@@ -109,7 +110,7 @@ export function useMenuTabs({ hidden, onSide }: { hidden: boolean; onSide: () =>
 
   const strip = (stacked: boolean): ReactNode => enabled && <><KeepLastScreens key={owner} last={last} />
     {!attached && !several && !hidden && railHost && createPortal(<button ref={standIn} type="button" aria-label={m('tabLayouts')} title={m('tabLayouts')} aria-haspopup="dialog" onClick={openLayouts}
-      className="grid size-8 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover"><PanelsTopLeft className="size-4" aria-hidden /></button>, railHost)}
+      className={RAIL_BUTTON}><PanelsTopLeft className="size-4" aria-hidden /></button>, railHost)}
     {(several || asked || ready) && <ShellBoundary fallback={<GiveUp onGiveUp={runWaiting} />}>
     <ScreenPartBody module={liveTabsModule} pending={several && !hidden && <div aria-hidden className={STRIP_HEIGHT} />}>
       {({ LiveTabs }) => <LiveTabs key={owner} owner={owner} last={last} attach={attach} inPlace={inPlace} hidden={hidden} stacked={stacked} railHost={railHost} onShare={setShare} onSide={onSide} />}

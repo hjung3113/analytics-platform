@@ -5,6 +5,7 @@ import { useHostPlatformSelector, useMainTab } from '@ap/kernel/host';
 import { Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Popover, PopoverContent, PopoverTrigger, useImeEnterGuard } from '@ap/ui';
 import { boardText } from '../board/text';
 import { SHELL_MESSAGES } from '../messages';
+import { FOCUS_RING, RAIL_BUTTON } from './railButton';
 import type { TabName } from './tabNames';
 import { tabsText } from './text';
 import { useRunOnClose } from './useRunOnClose';
@@ -14,7 +15,6 @@ import type { LayoutMark, LayoutRefusal, LayoutRow, SavedLayouts } from './useSa
 const SEARCH_ABOVE = 6;
 /** Room for the names of two screens. */
 const NAME_LENGTH = 80;
-const FOCUS_RING = 'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring';
 
 /** The mark of a tab that has a saved layout: the dot, a shape beside the glyph, says that the tab changed since. The words are in the name of what it stands in. */
 export function LayoutGlyph({ changed, className }: { changed: boolean; className?: string }) {
@@ -54,7 +54,7 @@ export function LayoutMenu({ ref, layouts, open, onOpenChange, rail, name, mark,
   return <Popover open={open} onOpenChange={next => { if (next) { picked.clear(); layouts.reload(); } onOpenChange(next); }}>
     <PopoverTrigger asChild>
       {rail
-        ? <button ref={trigger} type="button" aria-label={railName} title={railName} className={cn('grid size-8 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover', FOCUS_RING)}>
+        ? <button ref={trigger} type="button" aria-label={railName} title={railName} className={RAIL_BUTTON}>
           {mark ? <LayoutGlyph changed={mark.changed} className="size-4" /> : <PanelsTopLeft className="size-4" aria-hidden />}
         </button>
         : <Button ref={trigger} type="button" variant="ghost" size="sm" aria-label={label} title={label}><PanelsTopLeft className="mr-1.5 size-4" aria-hidden />{text.layouts.button}</Button>}
@@ -211,7 +211,7 @@ function Stores({ id, screens }: { id: string; screens: number }) {
   </div>;
 }
 
-function Row({ row: { id, name, about, screens, tab, changed, opens }, twin, onOpen, onRename, onRemove }: { row: LayoutRow; twin: boolean; onOpen: () => void; onRename: () => void; onRemove: () => void }) {
+function Row({ row: { id, name, about, titles, when, screens, tab, changed, opens }, twin, onOpen, onRename, onRemove }: { row: LayoutRow; twin: boolean; onOpen: () => void; onRename: () => void; onRemove: () => void }) {
   const { layouts: text } = tabsText(useI18n().lang);
   const menu = useRef<HTMLButtonElement>(null);
   const picked = useRunOnClose();
@@ -221,8 +221,11 @@ function Row({ row: { id, name, about, screens, tab, changed, opens }, twin, onO
     <button type="button" data-layout={id} aria-label={`${name}, ${about}, ${does}`} title={`${name}\n${about}`} onClick={onOpen}
       className={cn('flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-surface-row-hover', FOCUS_RING)}>
       <PanelsTopLeft className="size-4 shrink-0 text-text-muted" aria-hidden />
-      <span className="grid min-w-0 flex-1"><span className="truncate text-sm text-text-primary">{name}</span><span className="truncate text-caption text-text-secondary">{about}</span></span>
-      <span className="shrink-0 text-caption text-text-secondary">{does}</span>
+      <span className="grid min-w-0 flex-1">
+        <span data-line className="flex min-w-0 items-baseline gap-2"><span className="min-w-0 flex-1 truncate text-sm text-text-primary">{name}</span><span className="shrink-0 text-caption text-text-secondary">{does}</span></span>
+        {/* The period tells two layouts of the same screens apart, so the screens are cut first. */}
+        <span data-line className="flex min-w-0 text-caption text-text-secondary"><span className="min-w-0 truncate">{titles}</span>{when && <span className="shrink-0 whitespace-pre">{` · ${when}`}</span>}</span>
+      </span>
     </button>
     <DropdownMenu modal={false} onOpenChange={open => { if (open) picked.clear(); }}>
       <DropdownMenuTrigger asChild><Button ref={menu} type="button" variant="ghost" size="icon-sm" aria-label={menuName} title={menuName}><MoreHorizontal className="size-3.5" aria-hidden /></Button></DropdownMenuTrigger>

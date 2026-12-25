@@ -83,3 +83,16 @@ it('keeps the focus on «탭 배치» when its code comes while a person is on i
   await arrive();
   expect([early.isConnected, document.activeElement === button()]).toEqual([false, true]);
 });
+
+it('draws «탭 배치» the same before and after its code comes, with a ring for the keyboard', async () => {
+  await shell.start('/mars/a?v=1');
+  const button = () => screen.getByRole('button', { name: /^탭 배치 저장 및 열기/ });
+  const early = button();
+  const look = early.className;
+  await shell.click(early);
+  await arrive();
+  await act(async () => { fireEvent.keyDown(await screen.findByRole('textbox', { name: '배치 이름' }), { key: 'Escape' }); });
+  await shell.settle();
+  expect([early.isConnected, look]).toEqual([false, button().className]);
+  expect(look).toContain('focus-visible:ring-focus-ring');
+});

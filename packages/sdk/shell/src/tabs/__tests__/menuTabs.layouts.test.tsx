@@ -333,6 +333,20 @@ describe('the list', () => {
     expect([saved(), document.activeElement]).toEqual([['아침: a', '저녁: news'], layoutRow(/^저녁/)]);
   });
 
+  it('gives the screens and the period a line of their own, and cuts the screens before the period', async () => {
+    write(sheet('s1', '아침', at('a'), at('b'), at('c')));
+    await two();
+    await openPanel();
+    const button = layoutRow(/^아침/);
+    const [first, second] = [...button.querySelectorAll('[data-line]')];
+    const [screens, period] = [...second?.children ?? []];
+    expect([first?.textContent, screens?.textContent, period?.textContent]).toEqual(['아침화면 3개 · 분석 보드에서 열기', '메뉴 a | 메뉴 b | 메뉴 c', expect.stringMatching(/^ · 2026-09-25/)]);
+    expect([screens.classList.contains('truncate'), period.classList.contains('truncate'), period.classList.contains('shrink-0')]).toEqual([true, false, true]);
+    // Both names still say it in one piece.
+    const about = `${screens.textContent}${period.textContent}`;
+    expect([button.getAttribute('aria-label'), button.title]).toEqual([`아침, ${about}, 화면 3개 · 분석 보드에서 열기`, `아침\n${about}`]);
+  });
+
   it('has a search over names and screens for more than six, and tells two of one name apart', async () => {
     write(...Array.from({ length: 5 }, (_, i) => sheet(`s${i}`, `배치 ${i}`, at('a'))), sheet('t1', '같은', at('b')), sheet('t2', '같은', at('c')));
     await two();
