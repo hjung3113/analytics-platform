@@ -71,6 +71,11 @@ describe('findStartOffenders (#4380)', () => {
     ['menu message table', 'C:\\repo\\menus\\mars\\hw-time\\src\\messages.ts'],
     ['menu screen', '/repo/menus/log-dev/log-models/src/pages/vf-item/VfItemViewBody.tsx'],
     ['menu screen', '/repo/menus/mars/hw-time/src/pages/analysis/lentTrendInputs.ts'],
+    // #4648: the built-in features sit one level deep, at platform/<feature>/.
+    ['menu message table', '/repo/platform/improvement-items/src/messages.ts'],
+    ['menu message table', 'C:\\repo\\platform\\notice-voc\\src\\messages.ts'],
+    ['menu screen', '/repo/platform/improvement-items/src/pages/ImprovementItems.tsx'],
+    ['menu screen', '/repo/platform/admin/src/pages/access/AccessPage.tsx'],
     // #4380 second cut: the parts that left the start may not come back through a static import.
     ['shell condition bar', '/repo/packages/sdk/shell/src/context/QueryBar.tsx'],
     ['shell condition bar', 'C:\\repo\\packages\\sdk\\shell\\src\\context\\TargetPicker.tsx'],
@@ -101,7 +106,9 @@ describe('findStartOffenders (#4380)', () => {
       { id: '/repo/packages/sdk/shell/src/messages.ts', renderedBytes: 1 },
       { id: '/repo/packages/sdk/shell/src/saved-view/ApprovalReviewFrame.tsx', renderedBytes: 1 },
       { id: '/repo/packages/sdk/components/src/saved-view/ApprovalReviewPanel.tsx', renderedBytes: 1 },
-      { id: '/repo/platform/improvement-items/src/messages.ts', renderedBytes: 1 },
+      { id: '/repo/platform/improvement-items/src/start-text.ts', renderedBytes: 1 },
+      { id: '/repo/platform/improvement-items/src/HomeAssignments.tsx', renderedBytes: 1 },
+      { id: '/repo/apps/platform-web/src/pages/Example.tsx', renderedBytes: 1 },
       { id: '/repo/menus/log-dev/log-knowledge/src/manifestLabels.ts', renderedBytes: 1 },
       { id: '/repo/menus/log-dev/log-models/src/start-board-review-slot.ts', renderedBytes: 1 },
     ] }).modules).toEqual([]);

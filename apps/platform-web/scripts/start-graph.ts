@@ -14,8 +14,9 @@ import type { Plugin, Rollup } from 'vite';
 export const START_BUDGET_GZIP_KB = 504;
 
 const FORBIDDEN: { label: string; test: (id: string) => boolean }[] = [
-  { label: 'menu message table', test: id => /\/menus\/[^/]+\/[^/]+\/src\/messages\.ts$/.test(id) },
-  { label: 'menu screen', test: id => /\/menus\/[^/]+\/[^/]+\/src\/pages\//.test(id) },
+  // Menus live at menus/<system>/<group>/ and platform/<feature>/ (#4648).
+  { label: 'menu message table', test: id => /\/(menus\/[^/]+|platform)\/[^/]+\/src\/messages\.ts$/.test(id) },
+  { label: 'menu screen', test: id => /\/(menus\/[^/]+|platform)\/[^/]+\/src\/pages\//.test(id) },
   // The parts that left the start in the second cut (#4380): each loads in its own chunk beside the screen that draws it. Their words go with them (#4639).
   { label: 'shell condition bar', test: id => /\/packages\/sdk\/shell\/src\/context\/((QueryBar|TargetPicker|ShareControl|QueryHistoryControl|ContextBarLayout|GlobalContextBar)\.tsx|text\.ts)$/.test(id) },
   { label: 'saved views', test: id => /\/packages\/sdk\/shell\/src\/saved-view\/(SavedViewControl\.tsx|text\.ts)$/.test(id) || /\/packages\/sdk\/components\/src\/saved-view\/(ViewSelector|ShareTargetPicker|SaveViewDialog|ViewManagement)\.tsx$/.test(id) },
