@@ -22,8 +22,8 @@
 #   4. only now the new images take the :local tags, then the migrate job runs (drizzle-kit migrate, then the job queue schema version, raised only because this script asks for it); a non-zero exit leaves
 #      the backend stopped and prints the restore command for the matching backup and the image rollback command
 #   5. docker compose up -d, then /health/ready must return 200; if it does not, the stack stays up on the new images over the
-#      migrated database and the script prints the `stop backend edge` command to run before any restore. If `up -d` itself does
-#      not finish, it prints which of backend and edge run, that stop command when one does, and how to go on with the new release
+#      migrated database and the script prints the `stop backend edge` command to run before any restore. If `up -d` itself fails
+#      or is interrupted, it prints which of backend and edge run, that stop command when one does, and how to go on with the new release
 # When the backend was not running at the start, a failure from step 3 on prints one block (go on, go back) and no
 # start command.
 # A restored installation has docker-compose.restore-<project>.yml (restore.sh) pinning the three images by immutable id.
@@ -104,7 +104,7 @@ MIGRATE_STARTED=0
 MIGRATED=0
 QUIESCED=0
 STACK_STARTED=0 # 1: the last `up -d` was called
-STACK_UP=0      # 1: and it finished
+STACK_UP=0      # 1: and it finished without an error or a signal
 RESTORE_CMD=''
 QUEUE_BEFORE=''
 BACKEND_ID=''
@@ -200,7 +200,7 @@ print_backend_was_stopped() { # the only way-back text of a failed run that foun
   fi
   [ "$HAS_PINS" -eq 0 ] || print_pins_state
 }
-print_start_unfinished() { # print_start_unfinished <rc> <restore advice>: the last `up -d` failed or was interrupted; docker says what runs now
+print_start_unfinished() { # print_start_unfinished <rc> <restore advice>: the last `up -d` failed or was interrupted (a signal is noted only after it ended, so it may have finished); docker says what runs now
   local names svc up='' down='' state stop='Stop it' go='run upgrade.sh again with the same arguments.'
   # Plain `docker ps`: a restarting container counts too, it can come up and take writes. Never a one-off `run`.
   if names="$(docker ps --filter "label=com.docker.compose.project=$PROJECT" --filter 'label=com.docker.compose.oneoff=False' \
@@ -214,7 +214,7 @@ print_start_unfinished() { # print_start_unfinished <rc> <restore advice>: the l
     state='Docker could not be asked whether backend and edge are running.'
     stop='If one is, stop it'
   fi
-  bk_log "UPGRADE STOPPED (exit $1). The last \`up -d\` did not finish on the new images over the migrated database. $state"
+  bk_log "UPGRADE STOPPED (exit $1). The last \`up -d\`, on the new images over the migrated database, failed or was interrupted. $state"
   [ -z "$stop" ] || bk_log "   $stop $2"
   # The pin file still names the previous images, and a run that found the backend stopped prints no start command (#4731).
   if [ "$HAS_PINS" -eq 0 ] && [ "$BACKEND_WAS_RUNNING" -eq 1 ]; then go="start it: $(dc_hint) up -d"; fi
@@ -304,7 +304,6 @@ on_exit() {
   # Decided before the cleanup below removes .new-<ts>: already gone here means the mv happened (a signal can skip its assignment).
   [ -z "$PINS_PRE" ] || [ -e "$PINS_NEW" ] || PINS_SWAPPED=1
   if [ "$rc" -ne 0 ] && { [ "$BACKUP_DONE" -eq 1 ] || { [ "$QUIESCED" -eq 1 ] && [ "$BACKEND_WAS_RUNNING" -eq 0 ]; }; }; then failed_late=1; print_rollback; fi
-  [ ! -e "$tmp/up" ] || STACK_UP=1
   [ -z "$PINS_NEW" ] || rm -f -- "$PINS_NEW"
   if settle_children; then
     [ "$failed_late" -eq 0 ] || print_previous_start
@@ -447,7 +446,8 @@ MIGRATE_MAY_RUN=0
 # 5. Start and check readiness.
 bk_log 'starting the stack'
 STACK_STARTED=1
-( bk_dc up -d >/dev/null; : >"$tmp/up" ) # one step: a signal that waited for `up -d` cannot come between it and its mark
+bk_dc up -d >/dev/null # in the foreground, never in a subshell: a signal to the group must wait here before on_exit removes the pins and the lock
+STACK_UP=1
 ready=0
 i=0
 while [ "$i" -lt 60 ]; do

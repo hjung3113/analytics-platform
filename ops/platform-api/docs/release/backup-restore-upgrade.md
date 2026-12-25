@@ -269,8 +269,8 @@ The nested backup still records the containers' images, so preloaded `:local` ta
    stops, but the stack stays **up**: backend and edge run on the new images over the migrated database
    (`restart: unless-stopped`) and may still become ready and take writes. Before starting a restore, stop them:
    `docker compose -p <project> --env-file <env> -f <compose> stop backend edge` (printed with the script's values).
-   If `up -d` itself fails or is interrupted (an unhealthy backend makes it fail, because edge waits for it), the stack may be up in
-   part or not at all: the script asks docker and prints which of backend and edge run (a restarting one counts), and that stop
+   If `up -d` itself fails or is interrupted (an unhealthy backend makes it fail, because edge waits for it), the stack may be up fully,
+   in part or not at all: the script asks docker and prints which of backend and edge run (a restarting one counts), and that stop
    command when one does. To go on with the new release, correct the cause, then run the `up -d` it prints; with a pin file, which
    still names the previous images, or when the backend [was not running](#the-backend-was-not-running-when-the-script-started)
    at the start, it prints to run `upgrade.sh` again with the same arguments instead.
@@ -313,7 +313,7 @@ always about the volumes you are about to start:
    were in use before. Put back the pin file that was in place when you left these volumes. If their last upgrade is case 2, do
    not switch.
 2. **Their last upgrade is not settled, or new images were started without `upgrade.sh`.** An upgrade is settled when it has
-   replaced the pin file (without one: printed `UPGRADE OK`, or the backend was ready after the `up -d` it printed to go on), or when the way back it printed was taken on these volumes and the backend was ready after it. New images
+   replaced the pin file (without one: printed `UPGRADE OK`, or the `up -d` it printed to go on ended without an error and backend and edge were ready after it), or when the way back it printed was taken on these volumes and the backend was ready after it. New images
    started without `upgrade.sh` are settled the same way. A run that ended before its line `running the migrate job` did
    not change the database and does not count: look at the run before it. Until it is settled do not run `up -d` or `run` on a
    guess, with or without the pin file: the database can already be on the newer release.
