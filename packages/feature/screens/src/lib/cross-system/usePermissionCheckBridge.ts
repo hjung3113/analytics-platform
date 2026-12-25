@@ -4,6 +4,7 @@
 import { useQuery, type QueryFunctionContext, type UseQueryOptions } from '@tanstack/react-query';
 
 import { fetchPermissionCheckViaClient, type PermissionCheckResponse } from '../api/permission-reads';
+import { withdrawOnRefusal } from '../query/refused-read';
 
 export interface UsePermissionCheckArgs {
   capability: string;
@@ -27,6 +28,8 @@ export function permissionCheckQueryOptions(args: UsePermissionCheckArgs) {
       }),
     retry: false as const,
     staleTime: 30_000,
+    // A refused check takes the former answer with it for every reader of the key; a passing failure or a 401 keeps it.
+    behavior: withdrawOnRefusal<PermissionCheckResponse>(),
   };
 }
 

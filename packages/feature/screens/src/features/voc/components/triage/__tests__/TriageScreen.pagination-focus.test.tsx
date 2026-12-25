@@ -9,7 +9,7 @@ const api = vi.hoisted(() => ({ apiClient: vi.fn() }));
 vi.mock('../../../../../lib/api/client', async (original) => ({ ...(await original<typeof import('../../../../../lib/api/client')>()), apiClient: api.apiClient }));
 vi.mock('../VocTriageScreen', () => ({ VocTriageScreen: ({ items, queueFooter }: VocTriageScreenProps) => <TriageQueue vocs={items} selectedId={null} onSelect={vi.fn()}>{queueFooter}</TriageQueue> }));
 vi.mock('../../../../../lib/api/nav', () => ({ fetchNavCounts: async () => ({ counts: {} }) }));
-vi.mock('../../../../../lib/api/me', () => ({ useMeBridge: () => ({ isLoading: false }) }));
+vi.mock('../../../../../lib/api/me', () => ({ useMeBridge: () => ({ isLoading: false, data: { workspace_id: 'ws-1', actor: { id: 'actor-1', external_id: 'x', email: 'x@example.test', display_name: '운영자', role_level: 'developer' } } }) }));
 vi.mock('../../../../../lib/cross-system/usePermissionCheckBridge', () => ({ usePermissionCheckBridge: () => ({ isPending: false, data: { state: 'approved' } }) }));
 import { TriageScreen } from '../TriageScreen';
 
