@@ -2,7 +2,7 @@ import { catalogMessages, commonMessages, fileMessages, itemMessages } from '../
 import { SearchX } from 'lucide-react';
 import { useEffect, useLayoutEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { isLostRead, type ApiResponse } from '@ap/contracts';
-import { formatSummaryTime, PeopleNamesScope, PlatformLink, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, useQueryContext, type PageProps } from '@ap/kernel';
+import { formatSummaryTime, PeopleNamesScope, PlatformLink, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, useQueryContext, useUnsavedGuard, type PageProps } from '@ap/kernel';
 import { ActorName, DetailDrawer, DetailRegions, FileAttachmentRegion, OutcomeView, PageKeyWarning, PlatformPage, QueryView, ReturnLink, StateMessage, useFileAttachments, usePageKeyRules, type FileCitationDraft } from '@ap/components';
 import { Button, Callout } from '@ap/ui';
 import { isUuid, ITEM_PUBLISH_PERMISSION, itemAttachFiles, itemAttachmentPreviewEndpoint, itemComment, itemDeleteFile, itemDetailEndpoint, type ItemDetail as ItemDetailData, type ItemDetailParams } from '../../endpoints';
@@ -167,6 +167,9 @@ function ItemInputOwner({ itemId, ready, children }: { itemId: string; ready: bo
   const [draft, updateDraft] = useState<FileCitationDraft | null>(null);
   const comments = useItemComments(itemId, () => updateDraft(null));
   const choices = useAssessChoices(itemId, ready);
+  // The comment lives as long as this Item's screen, so leaving the pathname (or the tab, or the side screen) loses it; another Revision or
+  // a drawer of the Item keeps it. An open state choice asks through its own guard, and the Kernel puts both into one question.
+  useUnsavedGuard(comments.unsent || (draft?.citations.length ?? 0) > 0);
   return children({ comments, choices, draft, updateDraft });
 }
 

@@ -288,6 +288,9 @@ function LifecycleVfItemDetail({ parts }: { parts: Parameters<NonNullable<Presen
 
 function IssueCommentScope({ children }: { children: React.ReactNode }) {
   const comments = useIssueComments(protectedLifecycleApi);
+  // The drafts live as long as this screen, so leaving the pathname (or the tab, or the side screen) loses them; closing or changing the
+  // drawer keeps them. An open state change asks through its own guard, and the Kernel puts both into one question.
+  useUnsavedGuard(comments.unsent);
   return <IssueCommentHost.Provider value={comments}>{children}</IssueCommentHost.Provider>;
 }
 
