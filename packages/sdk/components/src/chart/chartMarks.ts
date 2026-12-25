@@ -69,6 +69,10 @@ export const CHART_MARKS = {
   heatmapStatusLabelGap: 2,
   heatmapStatusInlineGap: 4,
   heatmapUnknownWidth: 1,
+  /** A judgement marked by an edge (#4647): a closed ring, and a band on the declared edge that includes it. Thinner in proportion in cells lower than `heatmapEdgeFullHeight`. */
+  heatmapEdgeRing: 1,
+  heatmapEdgeBand: 3,
+  heatmapEdgeFullHeight: 12,
   barMaxWidth: 40,
   barCategoryGap: '35%',
   barGap: '12%',
