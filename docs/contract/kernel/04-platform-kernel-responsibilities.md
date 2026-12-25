@@ -30,12 +30,15 @@ Platform Kernel이 소유해야 하는 UI 책임:
 
 화면 없는 「예정」 메뉴(`component`도 `moduleScreen`도 없음)는 최근 방문과 공간의 마지막 화면(`space-last`, 홈의 「이어서」)에 기록하지 않는다. 예전 빌드가 저장한 값도 읽기에서 걸러 `useRecentLinks`·`recentHref`·`spaceResume`·`spaceEntry`에서 제외하고, `navHidden` 메뉴는 즐겨찾기 목록(`favorites`) 읽기에서 제외한다. 저장 목록 자체는 지우지 않으며 직접 주소는 그대로 연다. 화면이 있는 `navHidden` 상세 메뉴의 최근 방문은 그대로 노출한다.
 
-현재 구현: 즐겨찾기·최근 방문(12건)·마지막 Scope 제안·사이드바 접힘·언어·움직임·표 열 설정은 브라우저 localStorage에 저장된다(기기 간 동기 없음).
-조립이 `PlatformProvider serverPreferences`를 켜면(실서버 조립) Kernel이 즐겨찾기·최근·마지막 Scope·언어·움직임·표 열을 서버 포트로 읽고 쓰며 위 1회 이전을 실행한다(이전 후보·원본 보존·알려진 한계는 [ADR-0098 §6](../../adr/0098-adapter-preferences-people-notices-ports.md)).
+현재 구현: 즐겨찾기·최근 방문(12건)·마지막 Scope 제안·사이드바 접힘·언어·움직임·테마·표 열 설정은 브라우저 localStorage에 저장된다(기기 간 동기 없음).
+조립이 `PlatformProvider serverPreferences`를 켜면(실서버 조립) Kernel이 즐겨찾기·최근·마지막 Scope·언어·움직임·테마·표 열을 서버 포트로 읽고 쓰며 위 1회 이전을 실행한다(이전 후보·원본 보존·알려진 한계는 [ADR-0098 §6](../../adr/0098-adapter-preferences-people-notices-ports.md)).
 사이드바 접힘은 아직 브라우저에 있다.
 서버 모드의 최근 방문은 메뉴에 들어갈 때 바로 저장하고, 같은 메뉴 안의 주소 변경은 1초 뒤 한 번만 저장한다(화면은 바로 최신 목록을 읽는다).
 그 1초 안에 탭을 닫으면 메뉴 항목은 남고 마지막 주소 변경은 남지 않는다(`pagehide` 전송 없음 — 포트에 keepalive가 없다).
-**계약(Decided, [ADR-0098](../../adr/0098-adapter-preferences-people-notices-ports.md))**: 즐겨찾기·최근·마지막 Scope·언어·움직임·표 열(`favorites`·`recents`·`lastScope`·`lang`·`motion`·`columns:<preferenceKey>`)은 서버가 사용자별로 보존한다. 움직임 설정은 브라우저의 `platform:motion` 또는 계정의 `motion`에 `follow`·`on`·`reduce`로 저장한다. 계정 값이 아직 없으면 브라우저 값을 사용한다.
+**계약(Decided, [ADR-0098](../../adr/0098-adapter-preferences-people-notices-ports.md))**: 즐겨찾기·최근·마지막 Scope·언어·움직임·테마·표 열(`favorites`·`recents`·`lastScope`·`lang`·`motion`·`theme`·`columns:<preferenceKey>`)은 서버가 사용자별로 보존한다. 움직임 설정은 브라우저의 `platform:motion` 또는 계정의 `motion`에 `follow`·`on`·`reduce`로 저장한다. 계정 값이 아직 없으면 브라우저 값을 사용한다.
+테마(#4639)는 브라우저의 `platform:theme` 또는 계정의 `theme`에 기본 제공 이름(`blue`·`violet`·`green`)이나 직접 만든 테마 객체(`version: 1`, `from`, `accent`·`name`·`chart`는 선택)로 저장한다. 값의 형태와 읽기 규칙은 `@ap/contracts`의 `parseThemePreference`가 정한다. 읽지 못하는 값은 기본 테마로 보이고, 사용자가 다시 고를 때까지 저장된 값을 바꾸지 않는다.
+첫 화면용 복사본 `platform:theme-last`에는 서버가 확인했거나 브라우저에서 고른 테마를 사용자 id와 함께 둔다. 저장 중인 테마는 쓰지 않고, id가 없으면 읽지 않으며, 계정으로 가져오지 않는다. 운영 빌드는 `apps/platform-web/scripts/last-theme.ts`의 스크립트로 세션 확인 전에 누구의 값이든 적용하고, 확인되면 다른 사용자의 테마를 걷어낸다.
+`revertOnFailure` 저장이 실패하면 서버 확인 값으로 되돌려 알리고 나머지 키는 한 번 더 보낸다. 없으면 값을 두고 나중에 보낸다. 컨트롤러는 어댑터·계정당 하나다.
 포트 `readPreferences`·`patchPreferences`(키 패치, `null`은 값·`remove`는 삭제, 겹침 거부)·`importPreferences`(1회 원자 가져오기: 서버 값이 이기고 없는 키만, `importedAt`이 완료 확인, 완료 뒤 영구 no-op)가 `PlatformAdapter`에 있고 mock·HTTP 어댑터가 구현한다.
 가져오기는 인증된 첫 읽기 성공 뒤 일반 쓰기 전에 하고, 확인 전에는 로컬 데이터를 지우지 않으며 다른 사용자 키를 가져오지 않는다.
 탭 안 상태(공간 마지막 화면·활용 세션, `sessionStorage`)와 보드 레이아웃·데이터·필터·이력은 서버 설정이 아니다.
