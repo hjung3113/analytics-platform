@@ -130,7 +130,7 @@ The script prints the manifest's backup time (`createdAt`) and the count of acti
 `.env.production`, and change or unset the same variables where the shell exports them: an exported value wins over the file.
 Stop the old stack's `edge` (and `backend`), then start the restored stack on the published port:
 `RELEASE_POSTGRES_VOLUME=platform-restore_postgres RELEASE_MINIO_VOLUME=platform-restore_minio docker compose --env-file .env.production -f docker-compose.production.yml -f docker-compose.restore-platform-restore.yml -p platform-restore up -d --force-recreate`
-(the script prints the exact command). It names both volumes and recreates the containers, so it also works again after a way back, but only with the pin file this restore wrote, which the way back overwrites or moves away: copy it to the backup directory before the way back, and before you switch again put it back in place, keeping the earlier pin file for the next way back. Before you switch again, check that no unfinished upgrade is left on the restored volumes ([Starting a restored installation](#starting-a-restored-installation)). **Later-start rule: if `docker-compose.restore-<project>.yml` exists, every compose command for that project uses both `-f` files; `upgrade.sh` keeps the pin file current.** Before a later start, read that section too. The pin file is installation state: git-ignored, and backed up together with `.env.production`. To keep the
+(the script prints the exact command). It names both volumes and recreates the containers, so it also works again after a way back, but only with the pin file that is in place before the way back (this restore wrote it, a later upgrade may have replaced it), because the way back overwrites or moves it away: copy it to the backup directory before the way back, and before you switch again put it back in place, keeping the earlier pin file for the next way back. Before you switch again, check that no unsettled upgrade is left on the restored volumes ([Starting a restored installation](#starting-a-restored-installation)). **Later-start rule: if `docker-compose.restore-<project>.yml` exists, every compose command for that project uses both `-f` files; `upgrade.sh` keeps the pin file current.** Before a later start, read that section too. The pin file is installation state: git-ignored, and backed up together with `.env.production`. To keep the
 project name `platform-api` instead, run the restore with `--project platform-api --replace-live` and
 `RESTORE_CONFIRM=platform-api`: the live containers are stopped first, the live volumes stay untouched, and
 the script prints the command that goes back to them (see «Way back» below). A pin file the installation already had is
@@ -287,10 +287,11 @@ always about the volumes you are about to start:
    `restore.sh` printed. It names both volumes and recreates the containers; an ordinary start can bring back the volumes that
    were in use before. Put back the pin file that was in place when you left these volumes. If their last upgrade is case 2, do
    not switch.
-2. **Their last upgrade did not finish, or new images were started without `upgrade.sh`.** An upgrade is finished when it has
-   replaced the pin file. A run that ended before its line `stopping backend` changed nothing and does not count: look at the run
-   before it. In this case do not run `up -d` or `run` with or without the pin file on a
-   guess, because the database can already be on the newer release.
+2. **Their last upgrade is not settled, or new images were started without `upgrade.sh`.** An upgrade is settled when it has
+   replaced the pin file, or when the way back it printed was taken on these volumes and the backend was ready after it. New images
+   started without `upgrade.sh` are settled the same way. A run that ended before its line `stopping backend` had started no
+   backup and no migration and does not count: look at the run before it. Until it is settled do not run `up -d` or `run` on a
+   guess, with or without the pin file: the database can already be on the newer release.
    - *The project still uses these volumes:* what that run printed at its end decides. Correct the cause and run `upgrade.sh`
      again with the same arguments, or take the way back it printed. Without such output run `upgrade.sh` too: before it stops
      anything it compares the database with the installed backend, and says what to do when they do not fit.
@@ -298,7 +299,7 @@ always about the volumes you are about to start:
      the backup taken before the first failed upgrade into a new project, with the images its `manifest.json` names. When they come
      from two releases, follow «Restore a backup taken from an installation that was rolled back» under
      [Job queue schema version](#job-queue-schema-version).
-3. **It only was stopped:** the last start was ready, also after a finished upgrade or a finished way back, and
+3. **It only was stopped:** the last start was ready, no upgrade is left as in case 2, and
    `RELEASE_POSTGRES_VOLUME` and `RELEASE_MINIO_VOLUME` still name these volumes. Start it with both files. The pin file is
    `docker-compose.restore-<project>.yml` in the directory of the compose file; give it with that path:
 
