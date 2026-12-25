@@ -915,6 +915,14 @@ describe('upgrade.sh ordering (stub docker)', () => {
       assert.equal(r.code, 0, r.err);
     }
   });
+  test('#4792: a wrong BACKUP_ROOT is refused before docker is asked for its version', () => {
+    for (const root of ['', 'relative/backups', '/srv/../backups', '/']) {
+      const r = go({ BACKUP_ROOT: root });
+      assert.equal(r.code, 2, r.err);
+      assert.match(r.err, /BACKUP_ROOT/);
+      assert.deepEqual(r.calls, []);
+    }
+  });
   test('only the explicit migrate call of the upgrade asks to raise the job queue schema version', () => {
     for (const env of [{}, { STUB_MIGRATE_RC: '1' }, { STUB_READY_RC: '1' }]) {
       const r = go({ ...env, STUB_QUEUE_AFTER: '49' });

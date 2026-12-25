@@ -24,12 +24,16 @@ bk_sha256_text() { # reads stdin
 bk_size() { wc -c <"$1" | tr -d ' '; }
 
 # BACKUP_ROOT: required, absolute, not "/", owned by the operator, not world-writable. Created 0700 when missing.
-bk_check_root() {
+bk_check_root_value() { # the setting alone: nothing is read or created
   local root="${BACKUP_ROOT:-}"
   [ -n "$root" ] || bk_die 'set BACKUP_ROOT to the directory that holds the backups (absolute path, operator-owned)' 2
   case "$root" in /*) ;; *) bk_die "BACKUP_ROOT must be an absolute path, not '$root'" 2 ;; esac
   case "$root" in */..|*/../*|*/.|*/./*) bk_die 'BACKUP_ROOT must not contain . or .. segments' 2 ;; esac
   [ "$root" != / ] || bk_die 'BACKUP_ROOT must not be /' 2
+}
+bk_check_root() { # creates a missing BACKUP_ROOT
+  local root="${BACKUP_ROOT:-}"
+  bk_check_root_value
   if [ ! -e "$root" ]; then
     mkdir -p "$root" && chmod 700 "$root" || bk_die "could not create BACKUP_ROOT $root"
   fi

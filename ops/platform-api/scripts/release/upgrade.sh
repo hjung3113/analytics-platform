@@ -81,6 +81,7 @@ done
 [ -n "$TARGET" ] || bk_die 'usage: upgrade.sh <local | new-image-tag> (see --help)' 2
 [[ "$TARGET" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || bk_die "invalid image tag '$TARGET'" 2
 [[ "$PROJECT" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || bk_die "invalid compose project name '$PROJECT'" 2
+bk_check_root_value
 [ -f "$ENV_FILE" ] || bk_die "env file not found: $ENV_FILE (--env-file)" 2
 [ -f "$COMPOSE_FILE" ] || bk_die "compose file not found: $COMPOSE_FILE" 2
 command -v docker >/dev/null 2>&1 || bk_die 'docker is required' 2
