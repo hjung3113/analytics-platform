@@ -5,7 +5,7 @@ import type { UnsavedPanels } from './useSavedViewPanels';
 declare const process: { env: { NODE_ENV?: string } };
 type SaveBlock = string | Text;
 const NO_SAVE_BLOCKS: readonly SaveBlock[] = [];
-type Slot = { value: unknown; heldBy?: string | null; staysInTab?: boolean; resumed?: boolean; ready?: boolean | undefined; edit?: object | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: never, viewId: string) => void; onViewIdChange?: (viewId: string | null, stored?: unknown, created?: boolean) => void; accepts?: (value: never) => boolean; project?: (value: never) => unknown };
+type Slot = { value: unknown; heldBy?: string | null; staysInTab?: boolean; resumed?: boolean; ready?: boolean | undefined; edit?: object | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: never, viewId: string) => void; onViewIdChange?: (viewId: string | null, stored?: unknown, created?: boolean) => boolean | void; accepts?: (value: never) => boolean; project?: (value: never) => unknown };
 export type ViewSlots = ReturnType<typeof createScreenSlots>;
 export const saveBlockKey = (reason: SaveBlock): string =>
   JSON.stringify(typeof reason === 'string' ? [reason, reason] : [reason.ko, reason.en]);
@@ -34,13 +34,16 @@ const keeps = (entry: Slot, saved: unknown): boolean => entry.resumed === true &
 /** Internal field/key mechanism: a typed host hook owns each field's validation and compatibility. */
 function createScreenSlots(endedEdits: WeakSet<object>) {
   const fields = new Map<string, Map<string, Slot[]>>();
+  /** The registration that left a key last, for an answer that comes while its tab is hidden. */
+  const left = new Map<string, Slot>();
+  const slotKey = (field: string, key: string) => JSON.stringify([field, key]);
   const listeners = new Set<() => void>();
   let revision = 0;
   let applied: { token: object; viewId: string; fields: Record<string, Record<string, unknown> | undefined>; consumed: Set<string>; onKept: (() => void) | undefined } | null = null;
   const emit = () => { revision += 1; listeners.forEach(listener => listener()); };
   const applyKey = (field: string, key: string) => {
     if (!applied) return;
-    const tokenKey = JSON.stringify([field, key]);
+    const tokenKey = slotKey(field, key);
     const entries = fields.get(field)?.get(key);
     const values = applied.fields[field];
     if (!entries?.length || !values || !Object.hasOwn(values, key) || applied.consumed.has(tokenKey)) return;
@@ -73,7 +76,7 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
       emit(); applyKey(field, key);
       return () => {
         const rest = (keys.get(key) ?? []).filter(item => item !== entry);
-        if (rest.length) keys.set(key, rest); else keys.delete(key);
+        if (rest.length) keys.set(key, rest); else { keys.delete(key); left.set(slotKey(field, key), entry); }
         emit();
       };
     },
@@ -100,12 +103,14 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
         value: entry?.value as T | undefined, vacated: entry === undefined && fields.has(field), isCurrent: () => current() === entry && entry?.lifetime === lifetime,
         /**
          * For a save that lands after its screen was left (#4523): `viewId` holds what was taken here, and `selected` is the view that is selected there. It is
-         * told to the registration that shows the same arrangement again, else to the one that had it, whose tab may keep it. Whether one took it.
+         * told to the registration that shows the same arrangement, else to the one that showed it last, whose tab may keep it. Whether one took it; one that
+         * returns nothing did. Null for a screen that names no arrangement: there is nothing to credit.
          */
-        credit(viewId: string, stored: unknown, selected: string | null): boolean {
-          const to = current() ?? entry;
-          if (lifetime === undefined || to?.lifetime !== lifetime || to.heldBy !== heldBy || !to.onViewIdChange) return false;
-          to.onViewIdChange(viewId, stored, false);
+        credit(viewId: string, stored: unknown, selected: string | null): boolean | null {
+          if (lifetime === undefined) return null;
+          const to = current() ?? left.get(slotKey(field, key));
+          if (to?.lifetime !== lifetime || to.heldBy !== heldBy || !to.onViewIdChange) return false;
+          if (to.onViewIdChange(viewId, stored, false) === false) return false;
           if (selected !== viewId) to.onViewIdChange(selected);
           return true;
         },

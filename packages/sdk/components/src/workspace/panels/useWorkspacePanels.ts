@@ -209,16 +209,16 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
     });
     return opened;
   };
-  const keepWork = (kept: PanelState, at: PanelNow) => { work?.keep(kept, unsavedOf(rules, kept, at, false) === 'costly'); };
-  /** An answer of the saved view, not a gesture. */
-  const receive = (event: PanelEvent, change?: { focus: null }) => {
+  const keepWork = (kept: PanelState, at: PanelNow): boolean => work?.keep(kept, unsavedOf(rules, kept, at, false) === 'costly') ?? false;
+  /** An answer of the saved view, not a gesture. Whether panels that are shown, or that a tab keeps, took it. */
+  const receive = (event: PanelEvent, change?: { focus: null }): boolean => {
     const current = live.current;
-    if (!current) return;
+    if (!current) return false;
     const result = apply(rules, current.state.panels, current.now, event);
-    if (!('state' in result)) return;
+    if (!('state' in result)) return false;
     commit(current, result.state, change);
     // Taken down with its tab: the panels the tab keeps change by the same rule (#4523).
-    if (!current.alive) keepWork(result.state, current.now);
+    return current.alive || keepWork(result.state, current.now);
   };
 
   const layoutScope = (viewId: string | null) => JSON.stringify([global.scopeId, viewId]);
@@ -260,7 +260,7 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
       if (stored === undefined || created) resumed.current = false;
       const before = (live.current?.state.panels ?? panels).viewId;
       const handover = created && rules.declaration.layoutPerView ? captureLayout(readLayout.current, layoutScope(before)) : undefined;
-      receive({ kind: 'bound', viewId, ...(stored !== undefined && { stored, taken: stored ? readFrom.get(stored) : undefined }), ...(handover && { handover }) });
+      return receive({ kind: 'bound', viewId, ...(stored !== undefined && { stored, taken: stored ? readFrom.get(stored) : undefined }), ...(handover && { handover }) });
     },
   });
 

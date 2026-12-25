@@ -1938,6 +1938,8 @@ describe('unsaved', () => {
 
   // What the person closed is judged against the graph that was opened or saved (#4523).
   const ONLY_CHART = graph(chart('chart')), CLOSE_PARETO: PanelEvent = { kind: 'close', slot: 'pareto' };
+  const PAIR = graph(instance('pareto'), instance('donut')), THREE = graph(follows(), instance('pareto'), instance('donut'), RECORD);
+  const CLOSE_DONUT: PanelEvent = { kind: 'close', slot: 'donut' }, ADD_DONUT: PanelEvent = { kind: 'add', panel: 'donut' };
   it.each<[event: string, view: MenuViewPanels | null, steps: readonly Step[], 'costly' | 'easy' | null]>([
     ['the only panel', ONLY_CHART, [CLOSE_CHART], 'easy'],
     ['one, and another edited', VIEW, [CLOSE_PARETO, shapeTo(STACKED)], 'costly'],
@@ -1951,6 +1953,17 @@ describe('unsaved', () => {
     ['one, and the address opens it again as the view holds it', graph(instance('pareto'), chart('chart')), [CLOSE_PARETO, { now: { page: { ...D3.page, pins: ['pareto'] } } }], null],
     ['one, and a new chart of the same id', ONLY_CHART, [CLOSE_CHART, CHART_ADDED], 'costly'],
     ['one, then a new chart of the same id', ONLY_CHART, [CLOSE_CHART, CHART_ADDED, CLOSE_CHART], 'easy'],
+    // The place is the one in the graph that was opened or saved, in whichever sequence the panels were closed.
+    ['two, the first one first, and added in the order of the view', PAIR, [CLOSE_PARETO, CLOSE_DONUT, ADD, ADD_DONUT], null],
+    ['two, the second one first, and added in the order of the view', PAIR, [CLOSE_DONUT, CLOSE_PARETO, ADD, ADD_DONUT], null],
+    ['two, the first one first, and added the other way round', PAIR, [CLOSE_PARETO, CLOSE_DONUT, ADD_DONUT, ADD], 'easy'],
+    ['two, the second one first, and added the other way round', PAIR, [CLOSE_DONUT, CLOSE_PARETO, ADD_DONUT, ADD], 'easy'],
+    ['the first of two, which then stands after the second', PAIR, [CLOSE_PARETO, ADD], 'easy'],
+    ['the last two of three, and added in the order of the view', THREE, [CLOSE_PARETO, CLOSE_DONUT, ADD, ADD_DONUT], null],
+    ['the first two of three, which then stand after the third', THREE, [{ kind: 'close', slot: 'table' }, CLOSE_PARETO, { kind: 'add', panel: 'table' }, ADD], 'easy'],
+    ['two the save had taken, and added in its order', null, [ADD, ADD_DONUT, 'press', CLOSE_PARETO, CLOSE_DONUT, { land: 'A' }, ADD, ADD_DONUT], null],
+    ['two the save had taken, and added the other way round', null, [ADD, ADD_DONUT, 'press', CLOSE_PARETO, CLOSE_DONUT, { land: 'A' }, ADD_DONUT, ADD], 'easy'],
+    ['two that a save took in another order than the view had, and added in its order', PAIR, [CLOSE_PARETO, ADD, 'press', CLOSE_DONUT, CLOSE_PARETO, { land: 'A' }, ADD_DONUT, ADD], null],
     ['by a drill', graph(instance('table')), [{ now: { depth: 4 } }], null],
     ['by other conditions', graph(instance('table')), [{ now: { query: 'q2' } }], null],
   ])('closed: %s', (_event, view, steps, expected) => { expect(play(view, steps)).toBe(expected); });

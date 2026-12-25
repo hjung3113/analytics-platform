@@ -2,9 +2,9 @@ import { StrictMode, useLayoutEffect, useState } from 'react';
 import { act, cleanup, render } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { groupId, spaceId, type MenuViewPanels, type SavedViewSupport, type Session } from '@ap/contracts';
+import { addressStateId, groupId, spaceId, type AddressStateStore, type MenuViewPanels, type SavedViewSupport, type Session } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, useSavedViewPanels, useSavedViewSupport, useTabWork, useUnsavedGuard } from '../../index';
-import { PaneScreenProvider, SideScreenProvider, useHostPlatform, useLeaveRequest, useMainTabOptional, useSavedViews, type LeaveRequest, type PaneScreen } from '../../host';
+import { PaneScreenProvider, SideScreenProvider, useHostPlatform, useLeaveRequest, useMainTabOptional, useSavedViews, useShareArrival, type LeaveRequest, type PaneScreen } from '../../host';
 import { createFakeSavedViewStore, memoryStorage, noContext, testAdapter, testSession, testSpace } from '../../testing';
 
 // What a live tab keeps of a screen while another tab is shown, and who is asked about it (#4523).
@@ -225,6 +225,70 @@ it('refusing that jump leaves both tabs and what each kept', async () => {
   expect([tabs.tab, reloadAsks()]).toEqual(['b', true]);
   await show('a', [beside('second')]);
   expect([shown.main!.made, shown.side!.made]).toEqual(['main chart', 'side chart']);
+});
+
+// A short address that is still being read, or cannot be read, names no menu, though its path is one of a menu.
+const LOGICAL = '/mars/first?v=1&q=short', COLD = '/mars/first?s=' + addressStateId(LOGICAL);
+let arrival: ReturnType<typeof useShareArrival> | null = null;
+function Share() { arrival = useShareArrival(); return null; }
+/** As the shell's outlet: the share screen reads the address, and the menu is drawn once it is read. */
+function ShareOutlet() {
+  if (useHostPlatform().platformScreen === 'share') return <Share />;
+  arrival = null;
+  return <Outlet at="main" />;
+}
+async function mountShort(open: AddressStateStore['open'] = async () => ({ ok: false, reason: 'unavailable' })) {
+  const states: AddressStateStore = { put: async href => ({ ok: true, value: { id: addressStateId(href) } }), open };
+  render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} savedViews={store} mainTabs addressMode="state" addressStates={states}>
+    <Leave /><ShareOutlet /><Side />
+  </PlatformProvider></I18nProvider>);
+  await settle(() => {});
+}
+
+it('a link to a short address of the same menu that cannot be read ends no work: Back shows it again', async () => {
+  await mountShort();
+  await settle(() => { shown.main!.make('chart'); });
+  await settle(() => { shown.main!.navigate(COLD); });
+  expect([leave, arrival?.kind, reloadAsks()]).toEqual([null, 'unavailable', true]);
+  await settle(() => { window.history.back(); });
+  expect([leave, arrival, shown.main!.made]).toEqual([null, null, 'chart']);
+});
+
+it('one that is read as the same screen keeps its work', async () => {
+  await mountShort(async () => ({ ok: true, value: { href: LOGICAL } }));
+  await settle(() => { shown.main!.make('chart'); });
+  await settle(() => { shown.main!.navigate(COLD); });
+  expect([leave, arrival, shown.main!.made]).toEqual([null, null, 'chart']);
+});
+
+it('a jump to such an entry of another tab asks nothing and ends nothing there', async () => {
+  await mountShort();
+  await settle(() => { tabs.activate('b', COLD, []); });
+  await show('a');
+  await show('b', [beside('second')]);
+  await settle(() => { shown.main!.make('main chart'); });
+  await settle(() => { shown.side!.make('side chart'); });
+  await show('a');
+  await settle(() => { window.history.go(-3); });
+  expect([leave, arrival?.kind, tabs.tab, reloadAsks()]).toEqual([null, 'unavailable', 'b', true]);
+  await settle(() => { window.history.go(2); });
+  expect([leave, tabs.tab, shown.main!.made, shown.side!.made]).toEqual([null, 'b', 'main chart', 'side chart']);
+});
+
+it('an entry of another tab that is read then ends what it does not show', async () => {
+  let read: () => void = () => {};
+  const waits = new Promise<void>(done => { read = done; });
+  await mountShort(async () => { await waits; return { ok: true, value: { href: LOGICAL } }; });
+  await show('b', [beside('second')]);
+  await settle(() => { shown.main!.make('main chart'); });
+  await settle(() => { shown.side!.make('side chart'); });
+  await show('a');
+  await settle(() => { tabs.activate('b', COLD, []); });
+  expect([arrival?.kind, reloadAsks()]).toEqual(['loading', true]);
+  await settle(() => { read(); });
+  expect([arrival, shown.main!.made]).toEqual([null, 'main chart']);
+  await settle(() => { tabs.setSide(beside('second')); });
+  expect(shown.side!.made).toBe(null);
 });
 
 it('a host without live tabs and a board pane keep nothing: leaving asks as before', async () => {

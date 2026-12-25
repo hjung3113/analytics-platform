@@ -52,7 +52,10 @@ export function useSavedViewPanels(options: {
   onOpen(outcome: SavedViewPanelsOutcome, viewId?: string): void;
   /** While set, saving the current conditions as a new view or over the selected view is blocked. */
   saveBlocked?: string | Text | undefined;
-  /** A committed save binds the mounted panels to the saved menu view. Clearing the selection or opening a condition set only detaches the selection: what holds the panels still does. The first argument is the selected menu view. */
+  /**
+   * A committed save binds the mounted panels to the saved menu view. Clearing the selection or opening a condition set only detaches the selection: what holds the panels still does. The first argument is the selected menu view.
+   * A save can also land after the screen was taken down. Return `false` when nothing took it then, as `useTabWork`'s `keep` says: the view is not counted as saved from these panels. Returning nothing counts as taken.
+   */
   onViewIdChange?(
     viewId: string | null,
     /**
@@ -63,7 +66,7 @@ export function useSavedViewPanels(options: {
     stored?: MenuViewPanels | null,
     /** `true` when this save made the view, `false` when it wrote over one (#4680). Left out: no save. */
     created?: boolean,
-  ): void;
+  ): boolean | void;
 }): void {
   const app = useContext(AppContext);
   const host = useHostPlatformOptional();

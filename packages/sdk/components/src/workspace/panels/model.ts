@@ -89,6 +89,7 @@ export interface PanelNow {
   /** By stored panel name and input key, how the panel receives an input that does not say so itself. Left out: it filters. */
   readonly uses?: Readonly<Record<string, Readonly<Record<string, PanelInstanceInput['use']>>>>;
 }
+interface InView { readonly panel: PanelInstance; readonly place: number }
 export interface PanelEntry {
   readonly instance: PanelInstance;
   readonly by: 'user' | 'address';
@@ -102,13 +103,11 @@ export interface PanelEntry {
   readonly from?: Readonly<Record<string, string>>;
   /** Stands for the role that publishes, whose own id another panel of the user has. Not drawn until a view opens it. Never saved. */
   readonly role?: true;
-  /** The panel as the view that was opened or saved holds it; without it no view holds the panel. Never saved, and never compared for «수정됨»; see `levelOf`. */
-  readonly inView?: PanelInstance;
+  /** The panel as the view that was opened or saved holds it, and its `place` in that graph; without it no view holds the panel. Never saved, and never compared for «수정됨»; see `levelOf`. */
+  readonly inView?: InView;
   /** The strongest gesture since the panel was last as `inView`: how hard its change is to make again. Never saved; see `levelOf`. */
   readonly unsaved?: UnsavedPanels;
 }
-/** `after`: the panels of the view that stood before it, by id. */
-interface ClosedPanel extends PanelEntry { readonly after: readonly string[] }
 export interface RevealOptions { readonly restoreHidden?: true; readonly focus?: true; readonly exitMaximize?: true }
 interface Reveal extends RevealOptions { readonly slot: string; /** Comes forward once its panel is ready with this item. */ readonly waits?: string }
 export interface PanelState {
@@ -124,7 +123,7 @@ export interface PanelState {
   /** The view whose panels `inView` are. It stays when only the selection goes, so it can differ from `viewId` (#4638). */
   readonly heldBy: string | null;
   /** The panels the person closed. One with `inView` is missing from what the view holds, and counts as a change (#4523); one without can be in the graph a save took before. Never saved. */
-  readonly closed: readonly ClosedPanel[];
+  readonly closed: Entries;
   /** Ties a save answer to this arrangement; an edit keeps it. */
   readonly lifetime: object;
   /** `unreadable`: the graph of `viewId` could not be read. `replaced`: the user changed panels since, and no save has confirmed it. */
@@ -604,7 +603,7 @@ function samePanel(rules: PanelSlotRules, open: Entries, left: PanelEntry, right
 function levelOf(rules: PanelSlotRules, open: Entries, entry: PanelEntry, now: PanelNow): UnsavedPanels | undefined {
   const { instance, inView, unsaved } = entry;
   if (isRecord(rules, entry)) return undefined;
-  if (inView) return unsaved && !samePanel(rules, open, entry, { instance: inView, by: 'user' }, now) ? unsaved : undefined;
+  if (inView) return unsaved && !samePanel(rules, open, entry, { instance: inView.panel, by: 'user' }, now) ? unsaved : undefined;
   if (instance.source.kind === 'chart') return UNSAVED.chart;
   return unsaved === 'costly' && samePanel(rules, open, entry, byUser(rules, bare(instance.id, instance.source.panel)), now) ? 'easy' : unsaved;
 }
@@ -618,29 +617,32 @@ function released(entry: PanelEntry): PanelEntry {
   const { inView, ...rest } = entry;
   return inView ? { ...rest, unsaved: entry.unsaved ?? 'costly' } : entry;
 }
+function inGraph(stored: MenuViewPanels | null, id: string): InView | undefined {
+  const place = stored?.instances.findIndex(instance => instance.id === id) ?? -1, panel = stored?.instances[place];
+  return panel && { panel, place };
+}
 /**
  * The panels as the graph `stored` holds them; one it does not list was made after it was taken. A user's panel that differs from it was changed after
  * it was taken, also when that change led back to what was held before and so left no mark. A chart made since under the id of a closed one is not in it.
  */
 const heldAs = (rules: PanelSlotRules, entries: Entries, stored: MenuViewPanels | null, now: PanelNow, taken: Entries = entries): Entries => entries.map(entry => {
   const { id } = entry.instance, was = taken.find(other => other.instance.id === id);
-  const inView = was && was.made !== entry.made ? undefined : stored?.instances.find(instance => instance.id === id);
+  const inView = was && was.made !== entry.made ? undefined : inGraph(stored, id);
   return inView ? rated(rules, entries, { ...entry, inView, ...(entry.by === 'user' && { unsaved: entry.unsaved ?? 'costly' }) }, now) : released(entry);
 });
 const sameEntry = (left: PanelEntry, right: PanelEntry) => left.instance.id === right.instance.id && left.made === right.made;
 /** The closed panels once `target` is one of them. A second one of the same name still misses what the view holds of the first. */
-function closing({ entries, closed }: PanelState, target: PanelEntry): readonly ClosedPanel[] {
+function closing({ closed }: PanelState, target: PanelEntry): Entries {
   const before = closed.find(gone => sameEntry(gone, target));
-  const gone = target.inView || !before ? { ...target, after: entries.slice(0, entries.indexOf(target)).flatMap(({ inView, instance }) => inView ? [instance.id] : []) } : before;
-  return [...closed.filter(other => other !== before), gone];
+  return [...closed.filter(other => other !== before), target.inView || !before ? target : before];
 }
-/** A closed panel that is back as the view holds it, in its place among the others, is the view's again. Where the address puts the one it opens is no difference. */
+/** A closed panel that is back as the view holds it, among the open ones in the order of the view, is the view's again. Where the address puts the one it opens is no difference. */
 function returned(rules: PanelSlotRules, state: PanelState, now: PanelNow): PanelState {
   let { entries, closed } = state;
   for (const gone of state.closed) {
     const { inView } = gone, at = entries.findIndex(entry => !entry.inView && sameEntry(entry, gone)), back = entries[at];
-    if (!inView || !back || !samePanel(rules, entries, back, { instance: inView, by: 'user' }, now)) continue;
-    if (back.by === 'user' && entries.some((entry, index) => entry.inView && index < at !== gone.after.includes(entry.instance.id))) continue;
+    if (!inView || !back || !samePanel(rules, entries, back, { instance: inView.panel, by: 'user' }, now)) continue;
+    if (back.by === 'user' && entries.some((entry, index) => entry.inView && index < at !== entry.inView.place < inView.place)) continue;
     const { unsaved: _unsaved, ...rest } = back;
     entries = entries.map(entry => entry === back ? { ...rest, inView } : entry);
     closed = closed.filter(other => other !== gone);
@@ -648,8 +650,8 @@ function returned(rules: PanelSlotRules, state: PanelState, now: PanelNow): Pane
   return entries === state.entries ? state : { ...state, entries, closed };
 }
 /** The closed panels after a save took `taken` and stored it: one it lists was closed afterwards, and one it does not list is over. */
-const closedSince = ({ entries, closed }: PanelState, stored: MenuViewPanels | null, taken: Entries | undefined): readonly ClosedPanel[] => closed.flatMap(gone => {
-  const inView = stored?.instances.find(({ id }) => id === gone.instance.id);
+const closedSince = ({ entries, closed }: PanelState, stored: MenuViewPanels | null, taken: Entries | undefined): Entries => closed.flatMap(gone => {
+  const inView = inGraph(stored, gone.instance.id);
   return inView && !entries.some(entry => sameEntry(entry, gone)) && (!taken || taken.some(entry => sameEntry(entry, gone))) ? [{ ...gone, inView }] : [];
 });
 /**
@@ -787,7 +789,7 @@ export function apply(rules: PanelSlotRules, given: PanelState | null, now: Pane
     case 'open': {
       const { outcome, viewId } = event;
       const instances = outcome === 'unreadable' || !outcome ? [] : outcome.instances;
-      return { state: { ...fresh(now, state), reveal: { ...reveal, queue: [] }, viewId, heldBy: viewId, notice: outcome === 'unreadable' ? outcome : null, entries: instances.map(instance => ({ instance, by: 'user', ...(viewId !== null && { inView: instance }) })) } };
+      return { state: { ...fresh(now, state), reveal: { ...reveal, queue: [] }, viewId, heldBy: viewId, notice: outcome === 'unreadable' ? outcome : null, entries: instances.map((instance, place) => ({ instance, by: 'user', ...(viewId !== null && { inView: { panel: instance, place } }) })) } };
     }
     case 'bound': {
       const { viewId, stored, taken } = event;

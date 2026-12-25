@@ -68,10 +68,11 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   const tabOwner = useMemo(() => ({ id: historyOwner(location.absoluteUrl('/'), userId), userId }), [location, userId]);
   /** What an entry shows; null at an address that names no menu, such as the board or a short one still being read. */
   const shownBy = useCallback((url: string, tab: string, side: PaneScreen | null): ShownEntry | null => {
+    if (pendingAddressFor(url) !== null) return null;
     const [path = ''] = url.split('?');
     const route = matchRoute(path);
     return route && { tab, main: screenName(route.menu.id, route.params), side: side && screenName(side.menuId, side.params) };
-  }, [matchRoute]);
+  }, [matchRoute, pendingAddressFor]);
   const losesWork = useCallback((url: string, stamp: TabStamp | undefined) => {
     const shown = mainTabs ? shownBy(url, mainAddress.screenKey(tabOwner, { stamp }), besideOf(stamp)) : null;
     return shown !== null && tabMemory.loses(shown);

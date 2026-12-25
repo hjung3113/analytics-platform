@@ -68,15 +68,16 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register'>) {
         /** What a person made in a screen. Lives for the `renewal`. */
         work: {
           read: (at: WorkPlace): unknown => (isCurrent() ? works.find(work => samePlace(work, at))?.value : undefined),
-          /** `mount` draws the screen, or drew it last: its late answer still changes the work it left, and nothing once that work is gone or drawn again. */
-          put(at: WorkPlace, mount: object, value: unknown, unsaved: boolean, drawn: boolean) {
-            if (!isCurrent()) return;
+          /** `mount` draws the screen, or drew it last: its late answer still changes the work it left, and nothing once that work is gone or drawn again. Whether it was taken. */
+          put(at: WorkPlace, mount: object, value: unknown, unsaved: boolean, drawn: boolean): boolean {
+            if (!isCurrent()) return false;
             // The address moved on before the screen was taken down: what it showed is retired.
-            if (drawn && shown?.tab === at.tab && shown[at.place] !== at.screen) return;
+            if (drawn && shown?.tab === at.tab && shown[at.place] !== at.screen) return false;
             const kept = works.find(work => samePlace(work, at));
-            if (!drawn && (kept?.mount !== mount || kept.drawn)) return;
+            if (!drawn && (kept?.mount !== mount || kept.drawn)) return false;
             works = [...works.filter(work => work !== kept), { ...at, mount, value, unsaved, drawn }];
             sync();
+            return true;
           },
           /** The screen is taken down. Its work stays when the address shows another tab or no menu, and goes with a screen its own entry still names. */
           leave(at: WorkPlace, mount: object) {

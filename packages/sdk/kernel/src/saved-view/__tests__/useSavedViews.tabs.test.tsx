@@ -479,6 +479,30 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
     expect([await save(), storedPanels(store), store.rows.get('chart')]).toEqual(['saved', 1, expect.objectContaining({ page: [['q', '8']] })]);
   });
 
+  // These panels name no arrangement, so the save has nothing to credit: only the record it went over says whose version it is.
+  it.each<[string, address: string, (store: ReturnType<typeof createFakeSavedViewStore>) => Promise<unknown>]>([
+    ['the session was renewed', at('8'), async () => { await open('b', at('2')); await renew(); }],
+    ['its tab went to another Scope', `${at('8')}&scopeId=MEM2`, async () => { await move(() => { platform.setGlobal({ scopeId: 'MEM2' }); }); await pick('chart'); await edit('8'); await open('b', at('2')); }],
+    ['its tab went to another Scope, whose views were not read yet', `${at('8')}&scopeId=MEM2`, async store => {
+      let answer = () => {};
+      store.listHold = new Promise(done => { answer = done; });
+      await move(() => { platform.setGlobal({ scopeId: 'MEM2' }); });
+      await open('b', at('2'));
+      store.listHold = null;
+      await act(async () => { answer(); });
+    }],
+  ])('a save that lands in a hidden tab after %s is a conflict for the next one', async (_name, address, end) => {
+    const store = await mount();
+    await edit('9');
+    const land = holdUpdate(store);
+    act(() => { void views.saveToSelected(); });
+    await edit('8');
+    await end(store);
+    await land();
+    await show('a', address);
+    expect([screen().view, await save(), store.rows.get('chart')]).toEqual(['chart', 'conflict', expect.objectContaining({ page: [['q', '9']] })]);
+  });
+
   it('a changed view stays when the person goes on before the list of views is read', async () => {
     const store = await mount();
     await edit('9');

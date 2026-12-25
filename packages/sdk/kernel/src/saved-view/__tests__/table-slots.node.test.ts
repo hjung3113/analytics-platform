@@ -89,3 +89,14 @@ it.each<[string, shown: { lifetime: object; heldBy: string | null } | null, left
   if (shown) slots.register('panels', 'panels', { ...slot, ...shown });
   expect([capture.credit('view', capture.value, selected), heard]).toEqual([told.length > 0, told]);
 });
+
+it.each<[string, lifetime: object | undefined, credited: boolean | null, told: unknown[][]]>([
+  ['a registration whose tab keeps it no more took nothing', ARRANGEMENT, false, [['view', TAKEN, false]]],
+  ['a screen that names no arrangement has nothing to credit', undefined, null, []],
+])('credit of a late save: %s', (_name, lifetime, credited, told) => {
+  const slots = createViewSlotStore().screen('main'), heard: unknown[][] = [];
+  const leave = slots.register('panels', 'panels', { value: TAKEN, heldBy: 'view', ...(lifetime && { lifetime }), apply: () => {}, onViewIdChange: (...args: unknown[]) => { heard.push(args); return false; } });
+  const capture = slots.captureSlot<string[]>('panels', 'panels');
+  leave();
+  expect([capture.credit('view', capture.value, 'other'), heard]).toEqual([credited, told]);
+});
