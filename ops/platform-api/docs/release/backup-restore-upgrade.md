@@ -353,8 +353,7 @@ always about the volumes you are about to start:
    not switch.
 2. **Their last upgrade is not settled, or new images were started without `upgrade.sh`.** An upgrade is settled when it has
    replaced the pin file (without one: printed `UPGRADE OK`, or the `up -d --no-build` it printed to go on ended without an error and backend and edge were ready after it), or when the way back it printed was taken on these volumes and the backend was ready after it. New images
-   started without `upgrade.sh` are settled the same way, by a later run: one that replaced the pin file, or one whose printed
-   instructions were followed on these volumes until the backend was ready. A run that ended before its line `running the migrate job` did
+   started without `upgrade.sh` are settled by a later run of `upgrade.sh` that is itself settled in this sense. A run that ended before its line `running the migrate job` did
    not change the database and does not count: look at the run before it. Until it is settled do not run `up -d` or `run` on a
    guess, with or without the pin file: the database can already be on the newer release.
    - *The project still uses these volumes:* what that run printed at its end decides. Correct the cause and run `upgrade.sh`
@@ -438,7 +437,9 @@ that the backup holds a pair that can start. When they differ it refuses:
   release's pair before `up -d`, the new release's pair before `upgrade.sh`
   ([Upgrade](#upgrade), «Declaration-backed release inputs»).
 
-*Restore a backup taken before the first upgrade.* Nothing to do by hand: its version matches the previous images.
+*Restore a backup taken before the first upgrade.* Its version matches the previous images, so there is no number to put back.
+`restore.sh` starts that previous backend: with a declaration bundle, select the previous release's snapshot and bundle first
+([Upgrade](#upgrade), «Declaration-backed release inputs»).
 
 *Restore a backup taken from an installation that was rolled back.* Its journal is newer than its backend, after any release
 and not only this one, so `restore.sh` refuses the previous migrate image. Give it the migrate image of the release that was

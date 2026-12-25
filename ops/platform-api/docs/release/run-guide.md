@@ -160,7 +160,7 @@ Admin이 되어도 **Scope가 필요한 분석 메뉴는 열리지 않습니다.
 
 ## 메뉴 조립 연결 (선택, #1881)
 
-기본 비활성입니다. 저장소 밖에서 만든 메뉴 조립(선언 묶음·스냅샷·데이터 서버 연결)을 운영 스택에 붙입니다. 운영 compose 원본이 이미 `MENU_*`를 비어 있는 기본값으로 backend에 넘기고 읽기 전용 마운트 둘을 갖고 있으므로, `.env.production`만 채우면 됩니다. `upgrade.sh`·백업 스크립트는 compose 파일 하나만 읽기 때문에 override 파일 대신 원본에 둔 것입니다.
+기본 비활성입니다. 저장소 밖에서 만든 메뉴 조립(선언 묶음·스냅샷·데이터 서버 연결)을 운영 스택에 붙입니다. 운영 compose 원본이 이미 `MENU_*`를 비어 있는 기본값으로 backend에 넘기고 읽기 전용 마운트 둘을 갖고 있으므로, `.env.production`만 채우면 됩니다. override 파일 없이 원본 하나로 끝나게 하려고 원본에 둔 것입니다. 따로 쓰는 override 파일이 있으면 `upgrade.sh`와 `backup.sh`를 부를 때 `BK_COMPOSE_OVERRIDE`에 그 경로를 줍니다.
 
 1. 호스트에 디렉터리 둘을 만듭니다. 선언 묶음(`menu-declarations.json`), 앱 빌드가 쓴 `menu-declarations.snapshot.json`, 교체할 `platform-systems.json`(선택)은 `MENU_ASSEMBLY_DIR`에, 전달기 신원 키는 `MENU_KEY_DIR`에 둡니다. 신원 키는 묶음에 envelope 목적지가 있을 때만 필요합니다(연결기만 쓰는 묶음은 키 없이 올라갑니다). 키 파일은 backend 컨테이너의 실행 사용자(이미지의 `USER node`, 보통 uid/gid 1000)가 읽어야 합니다. 마운트는 호스트의 소유자·모드를 그대로 가져가므로 `chown -R 1000:1000 "$MENU_KEY_DIR" && chmod 0700 "$MENU_KEY_DIR" && chmod 0600 "$MENU_KEY_DIR"/<키 파일>`처럼 맞춥니다. 운영자 계정으로 읽힌다고 컨테이너에서 읽히는 것은 아닙니다(root 소유 0600이면 읽지 못합니다). 다른 uid로 실행하면 `.env.production`에 `MENU_RUNTIME_UID`·`MENU_RUNTIME_GID`를 적어 preflight가 그 사용자로 검사하게 합니다.
 2. `.env.production`에 [`.env.production.example`](../../.env.production.example)의 `MENU_*` 항목을 채웁니다. 파일 경로는 컨테이너 안 경로입니다(`/menu-assembly/…`, `/menu-identity/…`). 교체 업무 시스템 파일은 `PLATFORM_SYSTEMS_FILE=/menu-assembly/platform-systems.json`.

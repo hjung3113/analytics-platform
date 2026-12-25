@@ -194,6 +194,12 @@ describe('backup.sh refusals', () => {
     assert.equal(bash(BACKUP, ['--nope'], { BACKUP_ROOT: tmp() }).code, 2);
     assert.equal(bash(BACKUP, ['--help'], {}).code, 0);
   });
+  test('upgrade.sh --help prints its whole header, not the code after it', () => {
+    const r = bash(UPGRADE, ['--help'], {});
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.err, /^Upgrade entry point/);
+    assert.match(r.err, /finish the identity cutover first \(\S+\)\.\s*$/);
+  });
 });
 
 describe('retention', () => {
@@ -808,6 +814,21 @@ describe('upgrade.sh ordering (stub docker)', () => {
         assert.ok(steps[0] >= 0 && steps[0] < steps[1] && steps[1] < steps[2], r.err);
       });
     }
+    test('database newer, with an override file: every printed command keeps it, the rerun too', () => {
+      const override = join(tmp(), 'site override.yml');
+      writeFileSync(override, 'services: {}\n');
+      const r = go({
+        STUB_QUEUE_BEFORE: '49',
+        STUB_BACKEND_QUEUE: '30',
+        BK_COMPOSE_OVERRIDE: override,
+      });
+      assertUntouched(r);
+      const quoted = override.replace(' ', '\\ ');
+      const steps = r.err.split('\n').filter((line) => /^\S* *[123]\. /.test(line));
+      assert.equal(steps.length, 3, r.err);
+      for (const line of steps.slice(0, 2)) assert.ok(line.includes(` -f ${quoted} `), line);
+      assert.ok(steps[2].includes(` BK_COMPOSE_OVERRIDE=${quoted} BACKUP_ROOT=`), steps[2]);
+    });
     test('database older: refused, previous images first, no statement', () => {
       const r = go({ STUB_QUEUE_BEFORE: '30', STUB_BACKEND_QUEUE: '49' });
       assertUntouched(r);
@@ -882,14 +903,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
 
   // Nothing that changes the running installation may be in the call log of a refused check.
   const assertNothingTouched = (r) => {
-    for (const re of [
-      / stop /,
-      /pg_dump/,
-      /^tag /,
-      MIGRATE_RUN,
-      / up -d/,
-      /(^| )start \S*backend/,
-    ])
+    for (const re of [/ stop /, /pg_dump/, /^tag /, MIGRATE_RUN, / up -d/, /(^| )start \S*backend/])
       assert.equal(idx(r.calls, re), -1, `${re}:\n${r.log}`);
     assert.deepEqual(readdirSync(r.root), []);
     assert.match(r.err, /nothing was stopped/);
