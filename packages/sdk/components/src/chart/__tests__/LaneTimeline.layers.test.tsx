@@ -64,8 +64,8 @@ it('opens a token-sized gap between painted rows while retaining the label pitch
   expect(bands).toContainEqual(['fillRect', 112, 2, expect.any(Number), 20]);
   expect(bands).toContainEqual(['fillRect', 112, 26, expect.any(Number), 20]);
   expect(logs.get(overlayCanvas())).toContainEqual(['strokeRect', 113, 27, expect.any(Number), 18]);
-  expect(screen.getByText('A')).toHaveClass('h-6');
-  expect(screen.getByText('B')).toHaveClass('h-6');
+  expect(screen.getByTitle('A')).toHaveClass('h-6');
+  expect(screen.getByTitle('B')).toHaveClass('h-6');
 });
 
 it('spaces rows without opening a seam between touching intervals', () => {
