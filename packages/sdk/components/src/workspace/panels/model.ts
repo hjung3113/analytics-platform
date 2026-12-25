@@ -74,7 +74,7 @@ export interface PanelSlotRules<P extends PanelRules = PanelRules> {
 
 type Held = Readonly<Record<string, AnalysisSelection>>;
 export interface PanelNow {
-  /** User, session revision and Scope. */
+  /** User and Scope. */
   readonly owner: string;
   readonly depth?: number;
   readonly query: string;
@@ -94,7 +94,7 @@ export interface PanelEntry {
   readonly by: 'user' | 'address';
   /** Inputs it does not list follow whichever panel publishes now. */
   readonly draft?: true;
-  /** A made chart that stays through drill and query. Never saved. */
+  /** A made chart that stays through drill and query: added so, opened, or held by a view (`staying`). Never saved. */
   readonly pinned?: true;
   /** By input key, the slot this session's hold took its value from, for `closeSource: false`; see `takenFrom`. Never saved. */
   readonly from?: Readonly<Record<string, string>>;
@@ -602,6 +602,11 @@ function rated(rules: PanelSlotRules, open: Entries, entry: PanelEntry, now: Pan
   const { unsaved, ...rest } = entry, level = levelOf(rules, open, entry, now);
   return level === unsaved ? entry : { ...rest, ...(level && { unsaved: level }) };
 }
+/**
+ * A made chart that a graph handed over or a view holds stays until the user closes it (#4733). No graph stores a chart's pin, so a step that
+ * closed it would leave it out of the next save over the view. A list panel's pin is in the address, which the view keeps too.
+ */
+const staying = (entry: PanelEntry): PanelEntry => entry.instance.source.kind === 'chart' ? { ...entry, pinned: true } : entry;
 /** A view let go of the panel. What it held is not made by one gesture, unless it is what the list adds. */
 function released(entry: PanelEntry): PanelEntry {
   const { inView, ...rest } = entry;
@@ -613,7 +618,7 @@ function released(entry: PanelEntry): PanelEntry {
  */
 const heldAs = (rules: PanelSlotRules, entries: Entries, stored: MenuViewPanels | null, now: PanelNow): Entries => entries.map(entry => {
   const inView = stored?.instances.find(({ id }) => id === entry.instance.id);
-  return inView ? rated(rules, entries, { ...entry, inView, ...(entry.by === 'user' && { unsaved: entry.unsaved ?? 'costly' }) }, now) : released(entry);
+  return inView ? rated(rules, entries, { ...staying(entry), inView, ...(entry.by === 'user' && { unsaved: entry.unsaved ?? 'costly' }) }, now) : released(entry);
 });
 /** The hardest to make again of what the user made, no view holds and the address alone would not open again. `refused`: a settings edit that could not be applied. */
 export function unsavedOf(rules: PanelSlotRules, { entries }: PanelState, now: PanelNow, refused: boolean): UnsavedPanels | null {
@@ -746,7 +751,7 @@ export function apply(rules: PanelSlotRules, given: PanelState | null, now: Pane
     case 'open': {
       const { outcome, viewId } = event;
       const instances = outcome === 'unreadable' || !outcome ? [] : outcome.instances;
-      return { state: { ...fresh(now, state), reveal: { ...reveal, queue: [] }, viewId, heldBy: viewId, notice: outcome === 'unreadable' ? outcome : null, entries: instances.map(instance => ({ instance, by: 'user', ...(viewId !== null && { inView: instance }) })) } };
+      return { state: { ...fresh(now, state), reveal: { ...reveal, queue: [] }, viewId, heldBy: viewId, notice: outcome === 'unreadable' ? outcome : null, entries: instances.map(instance => staying({ instance, by: 'user', ...(viewId !== null && { inView: instance }) })) } };
     }
     case 'bound': {
       const { viewId, stored } = event;

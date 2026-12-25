@@ -121,7 +121,7 @@ export function useWorkspacePanels<P extends PanelRules>(rules: PanelSlotRules<P
 export function useWorkspacePanels<F, P extends PanelRules>(rules: PanelSlotRules<P>, options: WorkspacePanelsOptions<F> & { useFacts: NonNullable<WorkspacePanelsOptions<F>['useFacts']> }): WorkspacePanels<F, P>;
 export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePanelsOptions<unknown> = {}): WorkspacePanels<unknown> {
   const { depth, hold, titles = {}, useFacts = noFacts, status: ownStatus, away, onClosed, focusReturn, saveBlocked } = options;
-  const { session, revision, global, route, registry, pageParams, setPage, toast } = usePlatform();
+  const { session, global, route, registry, pageParams, setPage, toast } = usePlatform();
   const { tx } = useI18n();
   const context = useQueryContext();
   // An Open puts the panels in place before its address arrives. Both updates belong to one event, so this turns false no earlier.
@@ -136,7 +136,8 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
     // A key listed both as a filter and as a highlight filters.
     [id, Object.fromEntries((['highlight', 'filter'] as const).flatMap(use => [...queryInputs.page ?? [], ...displayInputs.page ?? []].flatMap(({ key, selection }) => selection === use ? [[key, use] as const] : [])))])), [registry, menuId]);
   const base: PanelNow = {
-    owner: JSON.stringify([session.user.id, revision, global.scopeId]), depth, query: JSON.stringify(context), arriving, uses, ...(ownStatus && { status: ownStatus }), ...(away && { away }),
+    // Not the session revision: a renewal reads the bodies again, but the view stays open and a save after it writes these panels (#4733).
+    owner: JSON.stringify([session.user.id, global.scopeId]), depth, query: JSON.stringify(context), arriving, uses, ...(ownStatus && { status: ownStatus }), ...(away && { away }),
     page: Object.fromEntries(pageKeysOf(rules).map(key => [key, pageParams(key)])),
   };
   const first = settle(rules, held.panels, base);

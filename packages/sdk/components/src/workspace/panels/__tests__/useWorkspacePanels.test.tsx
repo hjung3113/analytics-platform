@@ -74,10 +74,14 @@ function Harness({ rules = LINKED, status = 'ready', hold = { time: RANGE }, dir
   return null;
 }
 const BASE = '/mars/demo?v=1&scopeId=MEM&from=2026-11-01T00%3A00%3A00&to=2026-11-02T00%3A00%3A00';
+/** The server renews the session: the same user, at another revision. */
+let renew: () => Promise<void>;
 async function mount(query: string, given: Props = {}, savedViews = createFakeSavedViewStore()) {
   window.history.replaceState(null, '', BASE + query);
   const session = testSession(['analytics:view']);
-  const adapter = testAdapter({ session: () => session });
+  const listeners = new Set<() => void>();
+  const adapter = testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
+  renew = () => act(async () => { listeners.forEach(listener => listener()); });
   let props = given;
   const render = (next: Props = {}) => {
     props = { ...props, ...next };
@@ -302,6 +306,28 @@ describe('focus', () => {
 });
 
 describe('owner', () => {
+  it('keeps the panels of the opened view and those made since when the session is renewed (#4733)', async () => {
+    const store = createFakeSavedViewStore([viewOf({ version: 1, instances: [plain('bars')] })]);
+    await mount('', { rules: PINNED }, store);
+    await open('view');
+    act(() => { panels.add('table'); });
+    const { revision } = platform, before = slots();
+    expect(before).toHaveLength(2);
+    await renew();
+    expect([platform.revision > revision, slots()]).toEqual([true, before]);
+    await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
+    expect(store.rows.get('view')).toMatchObject({ panels: { instances: [{ id: 'bars' }, { id: 'table' }] } });
+  });
+
+  it.each([['another Scope', ['MEM2']], ['another Scope and back', ['MEM2', 'MEM']]])('a save over the open view after %s keeps its panels (#4733)', async (_name, scopes) => {
+    const store = createFakeSavedViewStore([viewOf({ version: 1, instances: [plain('bars')] })]);
+    await mount('', { rules: PINNED }, store);
+    await open('view');
+    for (const scopeId of scopes) await act(async () => platform.setGlobal({ scopeId }));
+    await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
+    expect([slots(), store.rows.get('view')]).toMatchObject([['bars'], { panels: { instances: [{ id: 'bars' }] } }]);
+  });
+
   it('starts from the address again for another Scope', async () => {
     await mount('&local=a');
     await act(async () => { addHeld(); });
