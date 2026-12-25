@@ -395,6 +395,15 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
       dispatchSaveShare({ type: 'share-error', attempt, error: text });
       return false;
     };
+    /** Takes the stored copy as it is now, which another tab can have stored again. `null` when it cannot be read: the picker says why. */
+    const reread = async (id: string): Promise<SavedView | null> => {
+      let now: SavedViewListItem | null;
+      try { now = await store.get(id); } catch { now = null; }
+      if (!isCurrentAttempt(attempt)) return null;
+      if (!now || now.denied) { refused(now ? 'forbidden' : 'unavailable', { saved: true }); return null; }
+      dispatchSaveShare({ type: 'created', attempt, view: storedCopy(now.view) });
+      return now.view;
+    };
     try {
       if (!created) {
         const saved = await saving.saveAs({ name: made.name, kind: made.unit, myMenu: made.myMenu, isCurrent: () => isCurrentAttempt(attempt) });
@@ -414,17 +423,14 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
       if (shared !== null && !shared.ok) {
         if (shared.reason !== 'conflict') return refused(shared.reason, { saved: true });
         // The view changed since this step read it, possibly by this step's own earlier try whose answer was lost: reread it, so a retry goes at
-        // the current version, and a share that is already in place counts as done instead of a refusal (#2046).
-        let now: SavedViewListItem | null;
-        try { now = await store.get(id); } catch { now = null; }
-        if (!isCurrentAttempt(attempt)) return false;
-        // The conflict text says the latest version was loaded: a denied reread says so, a failed or missing one is unavailable.
-        if (now?.denied) return refused('forbidden', { saved: true });
-        const current = latestSaveShare.current;
-        if (!now || current.kind !== 'sharing' || current.created?.id !== id) return refused('unavailable', { saved: true });
-        dispatchSaveShare({ type: 'created', attempt, view: storedCopy(now.view) });
-        if (!shareApplied(now.view, draft.mode === 'official', visibility)) return refused('conflict', { saved: true });
+        // the current version, and a share that is already in place counts as done instead of a refusal (#2046). The conflict text says the latest
+        // version was loaded, so it shows only after a reread that could read it.
+        const now = await reread(id);
+        if (!now) return false;
+        if (!shareApplied(now, draft.mode === 'official', visibility)) return refused('conflict', { saved: true });
       }
+      // «나만» writes nothing, so no version check tells whether a view that an earlier confirm stored is still that copy (#4755).
+      if (shared === null && sharing.created && !(await reread(id))) return false;
       dispatchSaveShare({ type: 'shared', attempt });
       if (shared === null) { toast(m('savedViewSavedAs', { name: made.name })); return true; }
       toast(draft.mode === 'official' ? m('savedViewSavedOfficialRequested', { name: made.name }) : m('savedViewSavedShared', { name: made.name }));

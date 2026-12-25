@@ -3161,6 +3161,63 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
           await expectSwitched();
           expect(made(store)).toMatchObject({ ...change, panels: edited, visibility: SHARED });
         }, 15_000);
+
+        /** The first share is refused for a reason other than a conflict, so no write has met the other tab's version yet; the person then keeps the view private. */
+        async function keptPrivate(change?: object) {
+          const { user, store } = await asked();
+          store.failShare = true;
+          await share(user);
+          await sharePicker().findByRole('alert');
+          if (change) storeAgain(store, change);
+          await user.click(sharePicker().getByRole('radio', { name: '나만' }));
+          return { user, store };
+        }
+
+        it('stays when «나만» ends the step and the view no longer holds the panels on screen', async () => {
+          const { user, store } = await keptPrivate({ panels: theirs });
+          await share(user);
+          await expectStayed(NAME);
+          expect(toasts()).toContain(`"${NAME}" 뷰를 저장했습니다.`);
+          expect(made(store)).toMatchObject({ panels: theirs, visibility: { kind: 'private' } });
+          expect(store.calls).toEqual(['save', 'setVisibility']);
+        }, 15_000);
+
+        it('opens the picked view when «나만» ends the step and no other tab stored the view', async () => {
+          const { user, store } = await keptPrivate();
+          await share(user);
+          await expectSwitched();
+          expect(made(store)).toMatchObject({ panels: edited, visibility: { kind: 'private' } });
+          expect(store.calls).toEqual(['save', 'setVisibility']);
+        }, 15_000);
+
+        it.each([
+          ['fails', (store: FakeViewStore, _id: string, broken: boolean) => { store.failGet = broken; }, '지금은 저장할 수 없습니다'],
+          ['is denied', (store: FakeViewStore, id: string, broken: boolean) => { if (broken) store.denied.add(id); else store.denied.delete(id); }, '저장할 권한이 없습니다'],
+        ] as const)('keeps the step open when the read for «나만» %s, and a retry that can read ends it', async (_name, breakRead, text) => {
+          const { user, store } = await keptPrivate();
+          const { id } = made(store) ?? { id: '' };
+          breakRead(store, id, true);
+          await share(user);
+          await waitFor(() => expect(sharePicker().getByRole('alert')).toHaveTextContent(text));
+          expect(sharePicker().getByRole('radio', { name: '나만' })).toBeChecked();
+          expect(toasts()).not.toContain(`"${NAME}" 뷰를 저장했습니다.`);
+          breakRead(store, id, false);
+          await share(user);
+          await expectSwitched();
+          expect(store.calls).toEqual(['save', 'setVisibility']);
+        }, 15_000);
+
+        it('reads nothing again when «나만» stores the view itself', async () => {
+          const { user, store } = await asked();
+          await user.click(sharePicker().getByRole('radio', { name: '나만' }));
+          const { get } = store;
+          const read: string[] = [];
+          store.get = async id => { read.push(id); return get(id); };
+          await share(user);
+          await expectSwitched();
+          // The switch itself reads the picked view.
+          expect(read).not.toContain(made(store)?.id);
+        }, 15_000);
       });
 
       it('never switches once the menu was left with the share step open', async () => {
