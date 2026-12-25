@@ -1,13 +1,14 @@
 import type { PermissionGrantAdminItem } from '@ap/feature-shared';
 import { managedSystemListSchema } from '@ap/feature-shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { apiRequest } from '../../../lib/api/client';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
-import { adminListDenied, canReadAdminLists, useWorkspaceAdmin, writeAdminList } from '../../../lib/api/admin-read-denial';
+import { adminDataBoundary, adminListDenied, canAcceptAdminWrite, canReadAdminLists, isAdminForbidden, useWorkspaceAdmin, writeAdminList } from '../../../lib/api/admin-read-denial';
 import { VOC_CREATE_TARGETS_QUERY_KEY } from '../../../lib/api/voc-create-targets';
 import type { ManagedSystemDto } from '../../../lib/api/registry-reads';
 import { updateManagedSystem } from '../../../lib/api/registry-writes';
+import { ApiError, isRateLimited, rateLimitWaitSeconds } from '../../../lib/api/types';
 import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors';
 import { envelopeMessage } from '../lib/envelopeMessage';
 import { useDirectPermissionGrant } from '../permissions/useDirectPermissionGrant';
@@ -19,6 +20,28 @@ export type VocSetting = { mode: VocMode; people: string[] };
 const systemsKey = ['managed-systems', 'voc-permissions'] as const;
 export const sameVocSetting = (a: VocSetting, b: VocSetting) => a.mode === b.mode && a.people.length === b.people.length && a.people.every(id => b.people.includes(id));
 export const vocSettingLabel = (setting: VocSetting) => setting.mode === 'open' ? '모두' : `지정 ${setting.people.length}명`;
+export const vocModeLabel = (mode: VocMode | undefined) => mode === 'open' ? '모두' : '지정한 사람만';
+
+export type VocBulkRequest = { id: string; mode: VocMode; idempotencyKey: string; boundary: object };
+const DENIED = 'VOC 등록 권한을 바꿀 수 없습니다. 관리자 권한을 확인하세요.';
+const LOCKED = '수정할 수 없는 시스템입니다.';
+const UNREAD = '시스템의 현재 등록 모드를 확인하지 못했습니다.';
+const BUSY = '다른 변경을 저장하고 있습니다. 끝난 뒤 다시 시도하세요.';
+
+/** The server answered, but with another mode than the one asked for: never a saved state. */
+class OtherModeAnswered extends Error {
+  constructor(answered: VocMode | undefined) { super(`서버가 다른 등록 모드(${vocModeLabel(answered)})를 반환했습니다.`); }
+}
+const failureMessage = (error: unknown) => error instanceof OtherModeAnswered ? error.message : envelopeMessage(error);
+/** Only a 4xx says the write was not applied. A lost answer, a gateway failure or an unreadable body can follow a committed write. */
+const definitelyRefused = (error: unknown) => error instanceof OtherModeAnswered || error instanceof ApiError && error.status >= 400 && error.status < 500;
+
+/** A system the server gives no mode for is open to everyone. */
+const modeIn = (list: readonly ManagedSystemDto[] | undefined, id: string): VocMode => list?.find(s => s.id === id)?.voc_create_mode ?? 'open';
+function editableIn(list: readonly ManagedSystemDto[] | null | undefined, id: string) {
+  const target = list?.find(s => s.id === id);
+  return target !== undefined && target.external_key !== 'platform' && target.archived_at === null;
+}
 
 async function fetchSystems(signal: AbortSignal): Promise<ManagedSystemDto[]> {
   const items: ManagedSystemDto[] = [];
@@ -41,13 +64,18 @@ export function useVocPermissions() {
   const [drafts, setDrafts] = useState<Record<string, VocSetting>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState('');
-  const [undo, setUndo] = useState<Record<string, VocMode> | null>(null);
-  const running = useRef(false);
+  /** The last drawer save, shown where the admin saved. */
+  const [notice, setNotice] = useState<{ id: string; text: string } | null>(null);
+  // The mode a bulk change wrote per system; undo applies only while the server still holds it and nobody saved the system on its own since.
+  const [applied, setApplied] = useState<Readonly<Record<string, VocMode>>>({});
+  const forget = (ids: readonly string[]) => setApplied(current => Object.fromEntries(Object.entries(current).filter(([id]) => !ids.includes(id))));
+  const running = useRef<'save' | 'bulk' | 'undo' | null>(null);
+  // One fresh read of the modes per bulk run, shared by its rows.
+  const runReads = useRef(new WeakMap<AbortSignal, Promise<ManagedSystemDto[] | null>>());
+  // Undo writes whose answer was lost: the old mode on the server then means they arrived.
+  const unconfirmedUndos = useRef(new Set<string>());
   // The mode each draft started from; a save writes the mode only when the admin changed it (a concurrent change by someone else is kept, not reverted).
   const baselines = useRef(new Map<string, VocMode>());
-  // The mode the last bulk wrote per system; undo applies only while the server still holds it.
-  const applied = useRef<Record<string, VocMode>>({});
   // A failed request reuses its key until a refetch (or its own success) confirms the intent, the intent is dropped from the draft, or the screen is left.
   const intents = useRef(new Map<string, string>());
   const keyFor = (intent: string) => {
@@ -58,13 +86,15 @@ export function useVocPermissions() {
   const cacheGrant = (item: PermissionGrantAdminItem) => writeAdminList<PermissionGrantAdminItem[]>(client, permissionGrantsListKey, current => [...(current ?? []).filter(g => g.id !== item.id), item]);
   const add = useDirectPermissionGrant(cacheGrant);
   const remove = useRevokePermission(id => writeAdminList<PermissionGrantAdminItem[]>(client, permissionGrantsListKey, current => (current ?? []).filter(g => g.id !== id)));
-  const activeGrants = (admin.allowed ? (grants.data ?? []) : []).filter(g => g.capability === 'voc.create' && (g.expires_at === null || Date.parse(g.expires_at) > Date.now()));
-  const scopedGrants = (id: string) => activeGrants.filter(g => g.managed_system_id === id);
-  const saved = (id: string, platform = false): VocSetting => ({
-    mode: platform ? 'open' : systems.data?.find(s => s.id === id)?.voc_create_mode ?? 'open',
+  const grantList = admin.allowed ? grants.data : undefined;
+  const activeGrants = useMemo(() => (grantList ?? []).filter(g => g.capability === 'voc.create' && (g.expires_at === null || Date.parse(g.expires_at) > Date.now())), [grantList]);
+  const scopedGrants = useCallback((id: string) => activeGrants.filter(g => g.managed_system_id === id), [activeGrants]);
+  const systemList = systems.data;
+  const saved = useCallback((id: string, platform = false): VocSetting => ({
+    mode: platform ? 'open' : modeIn(systemList, id),
     people: [...new Set(scopedGrants(id).map(g => g.actor_id))],
-  });
-  const known = (id: string) => systems.data?.some(system => system.id === id) === true;
+  }), [systemList, scopedGrants]);
+  const known = useCallback((id: string) => systemList?.some(system => system.id === id) === true, [systemList]);
   const ready = admin.allowed && systems.isSuccess && grants.isSuccess;
   const clearDraft = (id: string) => {
     baselines.current.delete(id);
@@ -73,17 +103,22 @@ export function useVocPermissions() {
   };
   const change = (id: string, setting: VocSetting) => {
     if (running.current) return;
+    setNotice(current => current?.id === id ? null : current);
     if (!baselines.current.has(id)) baselines.current.set(id, saved(id).mode);
     setDrafts(current => ({ ...current, [id]: setting }));
   };
   const refresh = async () => { await Promise.all([admin.refetch(), systems.refetch(), grants.refetch()]); };
-  async function patchMode(id: string, mode: VocMode) {
-    const intent = `mode:${id}:${mode}`;
-    const result = await updateManagedSystem(id, { voc_create_mode: mode }, { idempotencyKey: keyFor(intent) });
-    intents.current.delete(intent);
-    // The cache takes what the server answered; a different answer is a failure, never a saved state.
+  /** Writes one mode. The cache takes what the server answered, and another answer than asked is a failure. */
+  async function patchMode(id: string, mode: VocMode, idempotencyKey: string) {
+    const result = await updateManagedSystem(id, { voc_create_mode: mode }, { idempotencyKey });
     client.setQueryData<ManagedSystemDto[]>(systemsKey, current => current?.map(s => s.id === id ? { ...s, ...result } : s));
-    if (result.voc_create_mode !== mode) throw new Error(`서버가 다른 등록 모드(${result.voc_create_mode === 'open' ? '모두' : '지정한 사람만'})를 반환했습니다`);
+    if (result.voc_create_mode !== mode) throw new OtherModeAnswered(result.voc_create_mode);
+  }
+  /** The same write under a key its retry reuses until the server has answered. */
+  async function patchModeOnce(intent: string, id: string, mode: VocMode) {
+    try { await patchMode(id, mode, keyFor(intent)); }
+    catch (error) { if (error instanceof OtherModeAnswered) intents.current.delete(intent); throw error; }
+    intents.current.delete(intent);
   }
   const invalidate = () => {
     void client.invalidateQueries({ queryKey: ['platform', 'systems-overview'] });
@@ -92,16 +127,12 @@ export function useVocPermissions() {
     void client.invalidateQueries({ queryKey: systemsKey });
     void client.invalidateQueries({ queryKey: permissionGrantsListKey });
   };
-  const editableIn = (list: ManagedSystemDto[] | undefined, id: string) => {
-    const target = list?.find(s => s.id === id);
-    return target !== undefined && target.external_key !== 'platform' && target.archived_at === null;
-  };
   const editable = (id: string) => editableIn(systems.data, id);
   async function save(id: string, platform: boolean) {
     if (running.current || !ready || !canReadAdminLists(client) || platform || !editable(id)) return;
     const draft = drafts[id];
     if (!draft) return;
-    running.current = true; setBusy(true); setNotice('');
+    running.current = 'save'; setBusy(true); setNotice(null);
     const completed: string[] = [];
     let step = '저장된 사람 확인';
     try {
@@ -136,47 +167,117 @@ export function useVocPermissions() {
       const changedByAdmin = draft.mode !== (baselines.current.get(id) ?? draft.mode);
       let kept = false;
       if (server.voc_create_mode !== draft.mode) {
-        if (changedByAdmin) { await patchMode(id, draft.mode); completed.push('등록 모드 저장'); }
+        if (changedByAdmin) { await patchModeOnce(`mode:${id}:${draft.mode}`, id, draft.mode); completed.push('등록 모드 저장'); }
         else kept = true;
       }
       clearDraft(id);
-      setUndo(current => current?.[id] !== undefined ? null : current);
-      setNotice(kept ? `사람 변경을 저장했습니다. 다른 관리자가 등록 모드를 바꿔 서버 값을 유지했습니다(${server.voc_create_mode === 'open' ? '모두' : '지정한 사람만'}).` : 'VOC 등록 권한을 저장했습니다.');
+      forget([id]);
+      setNotice({ id, text: kept ? `사람 변경을 저장했습니다. 다른 관리자가 등록 모드를 바꿔 서버 값을 유지했습니다(${vocModeLabel(server.voc_create_mode)}).` : 'VOC 등록 권한을 저장했습니다.' });
     } catch (error) {
-      setErrors(current => ({ ...current, [id]: `${step} 실패: ${envelopeMessage(error)} 완료: ${completed.join(', ') || '없음'}. 일부 변경이 반영되었을 수 있습니다. 초안을 유지했습니다. 저장을 눌러 다시 시도하세요.` }));
+      setErrors(current => ({ ...current, [id]: `${step} 실패: ${failureMessage(error)} 완료: ${completed.join(', ') || '없음'}. 일부 변경이 반영되었을 수 있습니다. 초안을 유지했습니다. 저장을 눌러 다시 시도하세요.` }));
       await refresh();
-    } finally { invalidate(); running.current = false; setBusy(false); }
+    } finally { invalidate(); running.current = null; setBusy(false); }
   }
-  async function bulk(targets: { id: string; platform: boolean }[], mode: VocMode | null) {
-    if (running.current || !ready || !canReadAdminLists(client)) return false;
-    const previous: Record<string, VocMode> = {};
-    const failed = new Map<string, string>();
-    const changedElsewhere: string[] = [];
-    const values = mode === null ? undo : Object.fromEntries(targets.filter(t => !t.platform && editable(t.id)).map(t => [t.id, mode]));
-    if (!values) return false;
-    running.current = true; setBusy(true); setNotice('');
-    // Decide every system against the latest server modes, not the cached list.
-    const latest = await systems.refetch();
-    const list = latest.isError ? undefined : latest.data;
-    const nameOf = (id: string) => list?.find(s => s.id === id)?.name ?? systems.data?.find(s => s.id === id)?.name ?? id;
-    for (const [id, next] of Object.entries(values)) {
-      if (list === undefined) { failed.set(id, `${nameOf(id)}: 시스템의 현재 등록 모드를 확인하지 못했습니다`); continue; }
-      if (!editableIn(list, id)) { failed.set(id, `${nameOf(id)}: 수정할 수 없는 시스템`); continue; }
-      const before = list.find(s => s.id === id)?.voc_create_mode ?? 'open';
-      // Undo only restores a system the server still holds as this bulk left it.
-      if (mode === null && before !== applied.current[id]) { changedElsewhere.push(nameOf(id)); continue; }
-      if (before === next) continue;
-      try { await patchMode(id, next); previous[id] = before; if (mode !== null) applied.current[id] = next; }
-      catch (error) { failed.set(id, `${nameOf(id)}: ${envelopeMessage(error)}`); }
+
+  /** The modes the server holds now, never the cached ones; null when the read failed. */
+  const readModes = async () => { const latest = await systems.refetch(); return latest.isError ? null : latest.data ?? null; };
+
+  function canSend(id: string): string | null {
+    if (!canReadAdminLists(client)) return DENIED;
+    if (running.current === 'save' || running.current === 'undo') return BUSY;
+    return editable(id) ? null : LOCKED;
+  }
+  /** Fixes the idempotency key and the admin approval of one row's change; the bar resends the same request on a retry. */
+  const prepare = (id: string, mode: VocMode): VocBulkRequest => ({ id, mode, idempotencyKey: mintIdempotencyKey(), boundary: adminDataBoundary(client) });
+
+  async function send({ id, mode, idempotencyKey, boundary }: VocBulkRequest, { signal, attempt }: { signal: AbortSignal; attempt: 'first' | 'after-unapplied' | 'after-unknown' }) {
+    const confirming = attempt === 'after-unknown';
+    // An earlier send of this request may have been applied, so nothing short of an answer to it settles the row.
+    const blocked = (message: string) => ({ kind: confirming ? 'unknown' : 'refused', message } as const);
+    if (!canAcceptAdminWrite(client, boundary)) return blocked(DENIED);
+    let read = runReads.current.get(signal);
+    if (!read) { read = readModes(); runReads.current.set(signal, read); }
+    const list = await read;
+    if (list === null) return blocked(UNREAD);
+    if (!editableIn(list, id)) return blocked(LOCKED);
+    // Already as asked: nothing to send, and nothing this change can claim or undo.
+    if (!confirming && modeIn(list, id) === mode) return { kind: 'gone' } as const;
+    if (signal.aborted || !canAcceptAdminWrite(client, boundary)) return blocked(DENIED);
+    try {
+      await patchMode(id, mode, idempotencyKey);
+    } catch (error) {
+      const message = failureMessage(error);
+      if (isRateLimited(error)) {
+        runReads.current.delete(signal);
+        return { kind: 'retry-after', seconds: rateLimitWaitSeconds(error), message } as const;
+      }
+      if (isAdminForbidden(error)) await admin.refetch();
+      return { kind: definitelyRefused(error) ? 'refused' : 'unknown', message } as const;
     }
-    // Keep failed undo entries retryable; a new bulk operation replaces the previous snapshot.
-    if (mode !== null) applied.current = { ...Object.fromEntries(Object.keys(previous).map(id => [id, mode])) };
-    setUndo(mode === null ? Object.fromEntries(Object.entries(values).filter(([id]) => failed.has(id))) : previous);
-    const elsewhere = changedElsewhere.length > 0 ? ` 다른 관리자가 먼저 바꿔 되돌리지 않음: ${changedElsewhere.join(', ')}.` : '';
-    setNotice(failed.size > 0 ? `일괄 변경 실패 · ${[...failed.values()].join(' / ')}. 완료 ${Object.keys(previous).length}개. 완료된 변경은 되돌릴 수 있습니다.${elsewhere}` : mode === null ? `일괄 변경을 되돌렸습니다.${elsewhere}` : `${Object.keys(previous).length}개 시스템의 등록 모드를 저장했습니다.`);
-    if (failed.size > 0) await refresh();
-    invalidate(); running.current = false; setBusy(false);
-    return failed.size === 0;
+    if (signal.aborted) invalidate();
+    for (const intent of [...intents.current.keys()]) if (intent.startsWith(`undo:${id}:`)) intents.current.delete(intent);
+    unconfirmedUndos.current.delete(id);
+    setApplied(current => ({ ...current, [id]: mode }));
+    return { kind: 'done' } as const;
   }
-  return { systems, grants, denied, actors, ready, known, saved, scopedGrants, activeGrants, drafts, change, clearDraft, errors, busy, notice, undo, save, bulk, refresh };
+
+  function onRunChange(signal: AbortSignal | null) {
+    if (signal) {
+      // A drawer save keeps its own lock; canSend refuses the rows meanwhile.
+      if (running.current === null) { running.current = 'bulk'; setBusy(true); setNotice(null); }
+    } else if (running.current === 'bulk') { invalidate(); running.current = null; setBusy(false); }
+  }
+
+  /** Puts back the systems the server still holds as the bulk change left them, and names the others. */
+  async function undo(ids: readonly string[]) {
+    if (running.current) return { ok: false, reason: 'conflict', detail: BUSY } as const;
+    if (!canReadAdminLists(client)) return { ok: false, reason: 'forbidden', detail: DENIED } as const;
+    running.current = 'undo'; setBusy(true); setNotice(null);
+    try {
+      const boundary = adminDataBoundary(client);
+      const list = await readModes();
+      if (list === null) return { ok: false, reason: 'conflict', detail: UNREAD } as const;
+      const undoneIds: string[] = [];
+      const elsewhere: string[] = [];
+      const savedAlone: string[] = [];
+      const refused: string[] = [];
+      const unconfirmed: string[] = [];
+      for (const id of ids) {
+        const name = list.find(s => s.id === id)?.name ?? id;
+        const wrote = applied[id];
+        if (wrote === undefined) { savedAlone.push(name); continue; }
+        const previous = wrote === 'open' ? 'restricted' : 'open';
+        if (!editableIn(list, id)) { refused.push(`${name}: ${LOCKED}`); continue; }
+        if (modeIn(list, id) !== wrote) {
+          if (unconfirmedUndos.current.delete(id)) undoneIds.push(id);
+          else elsewhere.push(name);
+          continue;
+        }
+        if (!canAcceptAdminWrite(client, boundary)) { refused.push(`${name}: ${DENIED}`); continue; }
+        try {
+          await patchModeOnce(`undo:${id}:${previous}`, id, previous);
+          unconfirmedUndos.current.delete(id);
+          undoneIds.push(id);
+        } catch (error) {
+          if (isAdminForbidden(error)) await admin.refetch();
+          if (definitelyRefused(error)) refused.push(`${name}: ${failureMessage(error)}`);
+          else { unconfirmedUndos.current.add(id); unconfirmed.push(name); }
+        }
+      }
+      const note = [
+        elsewhere.length > 0 && `다른 관리자가 먼저 바꿔 되돌리지 않음: ${elsewhere.join(', ')}.`,
+        savedAlone.length > 0 && `따로 저장해 되돌리지 않음: ${savedAlone.join(', ')}.`,
+        unconfirmed.length > 0 && `확인하지 못함: ${unconfirmed.join(', ')}.`,
+      ].filter(Boolean).join(' ');
+      const rest = { undoneIds, ...(note && { note }) };
+      if (refused.length === 0 && unconfirmed.length === 0) { forget(ids); return { ok: true, value: null, ...rest } as const; }
+      forget(undoneIds);
+      return refused.length > 0
+        ? { ok: false, reason: 'conflict', detail: refused.join(' / '), ...rest } as const
+        : { ok: false, reason: 'unavailable', ...rest } as const;
+    } finally { invalidate(); running.current = null; setBusy(false); }
+  }
+
+  const batch = { canSend, prepare, send, onRunChange, undo: Object.keys(applied).length > 0 ? undo : undefined };
+  return { systems, grants, denied, actors, ready, known, saved, scopedGrants, drafts, change, clearDraft, errors, busy, notice, batch, save, refresh };
 }

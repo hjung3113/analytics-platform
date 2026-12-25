@@ -127,6 +127,7 @@ export function VocPermissionEditor({ row, state }: { row: SystemPermissionRow; 
       {error && <p role="alert" className="text-sm text-text-danger-label">{error}</p>}
       {!state.ready && <div role="alert"><p>저장된 설정을 확인하지 못했습니다.</p><Button size="sm" variant="secondary" disabled={state.busy} onClick={() => void state.refresh()}>설정 다시 불러오기</Button></div>}
     </div>
+    {state.notice?.id === row.id && <p role="status" className="shrink-0 text-sm text-text-secondary">{state.notice.text}</p>}
     <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-border-subtle pt-3">
       {dirty && <Button size="sm" variant="subtle" disabled={state.busy} onClick={() => state.clearDraft(row.id)}>초안 버리기</Button>}
       <Button size="sm" disabled={locked || (!dirty && !error)} onClick={() => void state.save(row.id, row.platform)}>{state.busy ? '저장 중…' : '저장'}</Button>
