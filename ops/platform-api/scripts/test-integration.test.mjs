@@ -456,7 +456,14 @@ ${logCall}if (args[0] === 'exec') process.stdout.write(JSON.stringify([process.e
   const clones = [...otherClones, ...own.slice(1)];
   const dropped = runVerifyDb(['drop', '12'], {
     ISSUE_CLONES: clones.join('\n'),
-    ISSUE_DATABASES: ['postgres', 'platform', 'platform_12', 'platform_123', legacy, ...clones].join('\n'),
+    ISSUE_DATABASES: [
+      'postgres',
+      'platform',
+      'platform_12',
+      'platform_123',
+      legacy,
+      ...clones,
+    ].join('\n'),
   });
   assert.equal(dropped.status, 0, `${dropped.stdout}${dropped.stderr}`);
   const statements = dropped.calls.flatMap(({ args }) => args).join('\n');
