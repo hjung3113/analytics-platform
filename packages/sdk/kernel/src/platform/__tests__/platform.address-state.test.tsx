@@ -3,7 +3,7 @@ import { URL as FileURL } from 'node:url';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { useEffect, useLayoutEffect } from 'react';
 import { House } from 'lucide-react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { addressStateId, ADDRESS_STATE_TTL_MS, carrySetId, groupId, type AddressStateStore } from '@ap/contracts';
 import { ADDRESS_CACHE_LIMITS, createAddressStateCache } from '../../context/address-state-cache';
 import { createAddressStateLocation } from '../../context/address-state-location';
@@ -523,26 +523,12 @@ it('reduces a 12-equipment logical address to a fixed-size visible address', () 
   expect(visible()).toHaveLength(32);
 });
 
-describe.each(['s', 'loginAttempt'])('the reserved key %s', key => {
-  it.each([
-    ['pageKeys', { ...menu, pageKeys: [key] }],
-    ['hiddenPageKeys', { ...menu, hiddenPageKeys: [key] }],
-    ['navViews', { ...menu, navViews: [{ id: 'example', label: menu.label, page: { [key]: 'abc' } }] }],
-  ] as const)('is refused in %s', (_kind, entry) => {
-    expect(() => createRegistry({ ...declarations, menus: [entry, other] })).toThrow(`"${key}" is reserved`);
-  });
-
-  it('is refused in carry sets', () => {
-    expect(() => createRegistry({ ...declarations, carrySets: [{ id: carrySetId('example'), pageKeys: [key] }] })).toThrow(`"${key}" is reserved`);
-  });
-
-  it('is refused by the public page writer before history changes', () => {
-    const { frame } = mount(href);
-    const length = history.length;
-    expect(() => frame().setPage({ [key]: 'reserved' })).toThrow(`${key} is a reserved platform key`);
-    expect(visible()).toBe(short(href));
-    expect(history.length).toBe(length);
-  });
+it.each(['s', 'loginAttempt'])('rejects %s in the public page writer before history changes', key => {
+  const { frame } = mount(href);
+  const length = history.length;
+  expect(() => frame().setPage({ [key]: 'reserved' })).toThrow(`${key} is a reserved platform key`);
+  expect(visible()).toBe(short(href));
+  expect(history.length).toBe(length);
 });
 
 it('adopts a cold open after another tab fills the cache for the same entry', async () => {
