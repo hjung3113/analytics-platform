@@ -253,38 +253,40 @@ The nested backup still records the containers' images, so preloaded `:local` ta
 2. Tags the running images `:pre-<UTC timestamp>` (the rollback set): backend, migrate and the web image of the **running
    `edge` container** (not the mutable `:local` tag).
 3. Stops `backend`, runs `backup.sh --keep-stopped` and `verify-backup.sh`, all under the maintenance lock. If either fails the script stops: nothing is
-   migrated and the backend stays stopped. The same holds after an INT/TERM during this step. You can serve again without
-   upgrading only if the backend was running when the script started, or if no upgrade of this database failed since the last successful one (then, with a
-   pin file, see [Starting a restored installation](#starting-a-restored-installation)). Restart only the existing container:
-   `docker compose -p <project> --env-file <env> -f <compose> start backend`. The script prints it with its own values when the
-   backend was running at the start. With `upgrade.sh local` the `:local` tags already hold the new images, so `up -d` would
+   migrated and the backend stays stopped. The same holds after an INT/TERM during this step. If the backend was running when the script
+   started ([otherwise](#the-backend-was-not-running-when-the-script-started)): to serve again without upgrading, restart only the existing container: `docker compose -p <project> --env-file <env> -f <compose> start backend` (the script
+   prints it with its own values). With `upgrade.sh local` the `:local` tags already hold the new images, so `up -d` would
    first run the new migrate image on a database without a verified backup: use `start backend` only, or first move `:local`
    back to the `:pre-<UTC timestamp>` images the script printed in step 2 (it prints the `docker tag` commands) and
    restore the previous snapshot pointer for a declaration-backed install.
 4. Moves the new backend, migrate and web images onto the `:local` tags together and runs the `migrate` job. On a non-zero exit
    the backend **stays stopped** and the script prints the journal inspection command, the `restore.sh` command for the
-   matching backup and the image rollback tags (backend, migrate and web); see below for a backend that was not running at the start.
+   matching backup and the image rollback tags (backend, migrate and web; [not when it found the backend stopped](#the-backend-was-not-running-when-the-script-started)).
 5. `up -d`, then waits for `/health/ready` 200. If readiness fails within 120 s, the script prints the rollback block and
    stops, but the stack stays **up**: backend and edge run on the new images over the migrated database
    (`restart: unless-stopped`) and may still become ready and take writes. Before starting a restore, stop them:
    `docker compose -p <project> --env-file <env> -f <compose> stop backend edge` (printed with the script's values).
-
-**The backend was not running when the script started.** The script reads this before it stops anything, and refuses when it cannot.
-An earlier upgrade may then have left the database on the newer release, and the script cannot tell. So when such a run fails after
-its line `stopping backend`, it prints one block in place of every other way back in this document, and no start command for the
-previous images: correct the cause and run it again; if an upgrade of this database failed since the last successful one, restore the backup
-taken before the first such failure into a new project; only if none did, use the backup of this run, or start the installation again when the
-run failed in step 3. A successful run prints the same as any other.
 
 **Restored installation (pin file present).** When `docker-compose.restore-<project>.yml` exists next to the compose file,
 steps 4 and 5 never use the old pins: the script writes a temporary pin file with the immutable ids of the target backend,
 migrate and web images (the pin file's existence and these ids are read once, under the maintenance lock, before anything is stopped) and passes it to the `migrate` job and the final `up -d`. After
 `/health/ready` is 200 it replaces the restore pin file atomically with those ids and keeps the previous one as
 `docker-compose.restore-<project>.yml.pre-<UTC timestamp>` (printed). To roll the pins back, move it over the pin file together
-with the image rollback, but only when the pin file named the installed backend at the start of the run ([otherwise](#starting-a-restored-installation)). The rename is the commit point. On any failure before it the original pin file is left untouched; on any failure after it (error or signal) the output says the pin file already names the new images and, under the same condition, prints `mv -f '<pre>' '<pin>'` for the rollback, to run together with the image rollback. Every failure after the backup prints the same rollback block once (restore command, pin-file state, image rollback tags). Without a
+with the image rollback, but only when the pin file named the installed backend at the start of the run ([otherwise](#starting-a-restored-installation)). The rename is the commit point. On any failure before it the original pin file is left untouched; on a failure after it (a signal only during the rename; later ones are ignored) the output says the pin file already names the new images and, under the same condition, prints `mv -f '<pre>' '<pin>'` for the rollback, to run together with the image rollback. Every failure after the backup prints the same rollback block once (restore command, pin-file state, image rollback tags); a run that found the backend stopped prints [its own](#the-backend-was-not-running-when-the-script-started), without `mv -f`. Without a
 pin file nothing of this applies.
 
 No down migrations exist. The script never runs a fixture seed or `bootstrap`.
+
+### The backend was not running when the script started
+
+`upgrade.sh` reads this before it stops anything, and refuses when it cannot. The database may already be on a newer release, so a
+run that fails after its line `stopping backend` prints no start command, but one block in place of every other way back here:
+*go on* (correct the cause, run it again with the same arguments) or *go back* (restore a backup into a new project with the images
+its `manifest.json` names, newest first; `restore.sh` refuses one whose database does not fit them, then take the one before it).
+
+After a failure in step 3 you may also start the installation as it was, but only if the last start was ready and no `upgrade.sh`
+run since then printed `running the migrate job` without `UPGRADE OK`: with a pin file by the command of case 3 below, without one
+by `start backend` (never `up -d` when `:local` already holds new images). Without a backend container there is nothing to start.
 
 ### Starting a restored installation
 
@@ -298,15 +300,14 @@ always about the volumes you are about to start:
    not switch.
 2. **Their last upgrade is not settled, or new images were started without `upgrade.sh`.** An upgrade is settled when it has
    replaced the pin file, or when the way back it printed was taken on these volumes and the backend was ready after it. New images
-   started without `upgrade.sh` are settled the same way. A run that ended before its line `stopping backend` had started no
-   backup and no migration and does not count: look at the run before it. Until it is settled do not run `up -d` or `run` on a
+   started without `upgrade.sh` are settled the same way. A run that ended before its line `running the migrate job` did
+   not change the database and does not count: look at the run before it. Until it is settled do not run `up -d` or `run` on a
    guess, with or without the pin file: the database can already be on the newer release.
    - *The project still uses these volumes:* what that run printed at its end decides. Correct the cause and run `upgrade.sh`
-     again with the same arguments, or take the way back it printed. If a rerun that found the backend stopped fails too, go back
-     only with the backup taken before the first upgrade that failed since the last successful one, in a new project. Without such output run `upgrade.sh` too: before it stops
+     again with the same arguments, or take the way back it printed. Without such output run `upgrade.sh` too: before it stops
      anything it compares the database with the installed backend, and says what to do when they do not fit.
-   - *The project went back to other volumes since:* neither those commands nor `upgrade.sh` reach these volumes any more. Restore
-     the backup taken before the first failed upgrade into a new project, with the images its `manifest.json` names. When they come
+   - *The project went back to other volumes since:* neither those commands nor `upgrade.sh` reach these volumes any more. Go back
+     with the backups of these volumes, [newest first](#the-backend-was-not-running-when-the-script-started). When the images come
      from two releases, follow «Restore a backup taken from an installation that was rolled back» under
      [Job queue schema version](#job-queue-schema-version).
 3. **It only was stopped:** the last start was ready, no upgrade is left as in case 2, and
@@ -319,8 +320,8 @@ always about the volumes you are about to start:
    with both `-f` files in each command.
 
 When the pin file does not name the installed backend, its id cannot be read, or there is no backend container, `upgrade.sh`
-prints no `up -d` with the pin file and no `mv -f` back to it, but «Do NOT start». A failed run that found the backend stopped
-prints none of the three, only where the pin file stands.
+prints no `up -d` with the pin file and no `mv -f` back to it. Once it has stopped the backend it says «Do NOT start» instead, or,
+in a failed run that [found the backend stopped](#the-backend-was-not-running-when-the-script-started), only where the pin file stands.
 
 ### Job queue schema version
 
@@ -398,9 +399,7 @@ order by id desc limit 5` (inside the postgres container). Migrations are applie
   If the failed run raised the job queue schema version while the previous backend container is still there, it refuses and
   prints the commands to run first
   ([Job queue schema version](#job-queue-schema-version)).
-- *Restore the matched set:* if the backend was not running when the failed run started and another upgrade of this database had
-  failed since the last successful one, the backup of this run can hold the newer database: restore the one taken before the first
-  such failure into a new project, with the images its `manifest.json` names. Otherwise retag the `:pre-<ts>` images (backend, migrate, web) to `:local` (a restored installation must not start the previous images from its unchanged pin file once any pending migration was applied: restore the backup into a new project, which writes that project's own pin file; the script prints which case applies) and `restore.sh` the backup the upgrade printed, as above.
+- *Restore the matched set:* newest backup first if the failed run [found the backend stopped](#the-backend-was-not-running-when-the-script-started). Otherwise retag the `:pre-<ts>` images (backend, migrate, web) to `:local` (a restored installation must not start the previous images from its unchanged pin file once any pending migration was applied: restore the backup into a new project, which writes that project's own pin file; the script prints which case applies) and `restore.sh` the backup the upgrade printed, as above.
 - The identity cutover is resumable only for its own case (pre-0076 → platform identity) and not part of this script.
 
 Do not start the backend by hand on a partially migrated database.
