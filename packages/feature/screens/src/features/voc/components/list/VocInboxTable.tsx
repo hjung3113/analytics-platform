@@ -2,7 +2,7 @@
  * VocInboxTable — the VOC inbox list (#4765): one table whose column names stand once above the rows.
  *
  * Ordinary status is a dot and a word, ordinary facts are text on the lower line, and only what needs attention
- * («다시 처리 중», «담당자 없음») keeps a filled badge. `VocRow` draws the other views.
+ * («다시 처리 중», «담당자 없음») keeps a filled badge. The platform mounts no other view of `VocList`; `VocRow` draws those.
  *
  * One markup serves every list width (container queries). `Middle` groups the cells that change place: it has no box while
  * severity and status are columns, and becomes the lower line when the list is narrow.
@@ -16,7 +16,6 @@ import { VOC_INBOX_COPY, managedSystemText } from '../../../../lib/copy/voc';
 import { shortId } from '../../../../lib/identity';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import { ReporterStatusBadge, SEVERITY_LABELS, SeverityBadge, UnassignedBadge } from '../../../../ui/index';
-import { reporterStatusNeedsAttention } from '../../../../ui/badges/ReporterStatusBadge';
 import type { VocListItem } from '@ap/feature-shared';
 import { type AvatarUser, RowSelectionBar, Skeleton, cn, personFallbackLabel } from '@ap/ui';
 import { Paperclip } from 'lucide-react';
@@ -40,6 +39,12 @@ const PLACE = {
 /** In a narrow list severity and status are facts of the lower line; as columns they shed the fact's dot and padding. */
 const FACT_OR_COLUMN = cn(FACT, '@2xl/voc-inbox:block @2xl/voc-inbox:pl-0 @2xl/voc-inbox:before:hidden');
 
+/**
+ * A cell a narrow list has no place for. It is hidden from sight only: without the cell every later cell of the row
+ * would stand under the wrong column name.
+ */
+const COLUMN_ONLY = 'sr-only @2xl/voc-inbox:not-sr-only';
+
 /** A block box: as inline boxes the mark and the word would hang on the text baseline, above the other columns. */
 const BADGE_BOX = 'flex w-fit';
 
@@ -62,8 +67,8 @@ export function VocInboxTable({ children, busy = false }: { children: React.Reac
         <div role="rowgroup">
           <div role="row" className={cn(ROW_GRID, 'relative border-b border-border-subtle bg-surface-sunken py-2 text-xs font-semibold text-text-secondary')}>
             {header('title', PLACE.title)}
-            {header('severity', cn('sr-only @2xl/voc-inbox:not-sr-only', PLACE.severity))}
-            {header('status', cn('sr-only @2xl/voc-inbox:not-sr-only', PLACE.status))}
+            {header('severity', cn(COLUMN_ONLY, PLACE.severity))}
+            {header('status', cn(COLUMN_ONLY, PLACE.status))}
             {header('facts', 'sr-only')}
             {header('owner', PLACE.owner)}
           </div>
@@ -115,7 +120,6 @@ export function VocInboxRow({
   const columnId = useColumnId();
   const rowId = React.useId();
   const cell = (column: Column) => ({ role: 'cell', id: `${rowId}-${column}` });
-  const attention = reporterStatusNeedsAttention(voc.reporter_facing_status);
   const unassigned = voc.owner_user_id === null && voc.owner_team_id === null;
   // The badge already says «담당자 없음», and an empty cell has nothing to name.
   const namedOwner = voc.owner_team_id != null || voc.owner_user_id != null;
@@ -146,32 +150,30 @@ export function VocInboxRow({
       className={cn(
         ROW_GRID,
         ROW_BOX,
-        'cursor-pointer text-left',
+        // The list's scroll box cuts off anything drawn outside the row.
+        'cursor-pointer text-left focus-visible:-outline-offset-2',
         // Hover only on unselected rows so the selected surface stays under the pointer (#2485)
         selected ? 'bg-surface-row-selected' : 'hover:bg-surface-row-hover',
       )}
     >
       <div {...cell('title')} className={PLACE.title}>
         {selected && <RowSelectionBar data-testid="voc-row-left-bar" />}
-        <span className="line-clamp-2 text-sm font-medium break-keep wrap-anywhere text-text-primary" title={voc.title}>
+        <span className="line-clamp-2 user-text text-sm font-medium text-text-primary" title={voc.title}>
           {voc.title}
         </span>
       </div>
       <Middle>
-        <div {...cell('severity')} className={cn(voc.severity != null ? FACT_OR_COLUMN : 'hidden @2xl/voc-inbox:block', PLACE.severity)}>
+        <div {...cell('severity')} className={cn(voc.severity != null ? FACT_OR_COLUMN : COLUMN_ONLY, PLACE.severity)}>
           {voc.severity != null && (
             <SeverityBadge severity={voc.severity} appearance="plain" ariaLabel={SEVERITY_LABELS[voc.severity]} className={BADGE_BOX} />
           )}
         </div>{' '}
-        <div {...cell('status')} className={cn(FACT_OR_COLUMN, attention && 'before:top-1/2', PLACE.status)}>
+        <div {...cell('status')} className={cn(FACT_OR_COLUMN, 'before:top-1/2', PLACE.status)}>
           <ReporterStatusBadge
             status={voc.reporter_facing_status}
             appearance="list"
-            className={cn(
-              BADGE_BOX,
-              // The pill's padding hangs outside the column, so its dot stands under the other dots.
-              attention && '@2xl/voc-inbox:-my-1 @2xl/voc-inbox:-ml-2.5',
-            )}
+            // On the narrow lower line a filled badge stands between facts, so it keeps its padding inside.
+            className={cn(BADGE_BOX, '@max-2xl/voc-inbox:m-0')}
           />
         </div>{' '}
         <div {...cell('facts')} className={cn('row-meta inline text-xs @2xl/voc-inbox:block @2xl/voc-inbox:overflow-x-clip', PLACE.facts)}>
@@ -227,10 +229,10 @@ export function VocInboxRowSkeleton(): React.ReactElement {
       <div role="cell" className={cn(PLACE.title, 'flex h-5 items-center')}>
         <Skeleton className="h-3.5 w-2/3" shape="rounded" />
       </div>
-      <div role="cell" className={cn('hidden @2xl/voc-inbox:block', PLACE.severity)}>
+      <div role="cell" className={cn(COLUMN_ONLY, PLACE.severity)}>
         <Skeleton className="h-3 w-12" shape="rounded" />
       </div>
-      <div role="cell" className={cn('hidden @2xl/voc-inbox:block', PLACE.status)}>
+      <div role="cell" className={cn(COLUMN_ONLY, PLACE.status)}>
         <Skeleton className="h-3 w-16" shape="rounded" />
       </div>
       <div role="cell" className={cn('col-span-full row-start-2 flex h-4 items-center', PLACE.facts)}>

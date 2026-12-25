@@ -1,6 +1,5 @@
 import type { VocDetailEnvelope } from '@ap/feature-shared';
 import { OutlineBadge, ReporterStatusBadge, SeverityBadge } from '../../../../ui/index';
-import { reporterStatusNeedsAttention } from '../../../../ui/badges/ReporterStatusBadge';
 import { PanelSectionTitle } from '@ap/ui';
 import { Layers } from 'lucide-react';
 import type * as React from 'react';
@@ -56,11 +55,7 @@ function SimilarRow({
         {item.severity !== null && <SeverityBadge severity={item.severity} appearance="plain" />}
       </span>
       <span className="flex">
-        <ReporterStatusBadge
-          status={item.reporter_facing_status}
-          appearance="list"
-          {...(reporterStatusNeedsAttention(item.reporter_facing_status) ? { className: '-my-1 -ml-2.5 shrink-0' } : {})}
-        />
+        <ReporterStatusBadge status={item.reporter_facing_status} appearance="list" />
       </span>
     </>
   );
@@ -69,7 +64,7 @@ function SimilarRow({
   ) : (
     <button
       type="button"
-      className={`${rowClass} transition-colors hover:bg-surface-row-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-border-selected`}
+      className={`${rowClass} transition-colors hover:bg-surface-row-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-border-selected`}
       onClick={() => onSelect(item.id)}
     >
       {content}

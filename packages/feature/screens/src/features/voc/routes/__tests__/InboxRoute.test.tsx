@@ -612,17 +612,8 @@ describe('InboxScreen', () => {
     searchState = { view: 'inbox' };
     render(<InboxTestHarness view="inbox" />);
 
-    await waitFor(() => {
-      expect(screen.getByText('피드백 1')).toBeInTheDocument();
-    });
-
-    const row = document.querySelector('[data-list-row]');
-    if (row) {
-      fireEvent.click(row);
-    } else {
-      // Fallback: click the title text directly (VocRow may use different role)
-      fireEvent.click(screen.getByText('피드백 1'));
-    }
+    // The row of `VocInboxTable`, found by the name it takes from its cells.
+    fireEvent.click(await screen.findByRole('row', { name: /^피드백 1 / }));
 
     expect(navigateMock).toHaveBeenCalled();
     const [callArg] = navigations();

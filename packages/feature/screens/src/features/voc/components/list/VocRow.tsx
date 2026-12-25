@@ -1,7 +1,8 @@
 import { RESPONSIBILITY_COPY } from '../../../../lib/copy/tasks';
 import { shortId } from '../../../../lib/identity';
 /**
- * VocRow — single-select row of the VOC lists other than the inbox, which draws `VocInboxTable`.
+ * VocRow — single-select row of `VocList` outside the inbox view, which draws `VocInboxTable`. The platform mounts only
+ * the inbox view, so today only tests and the test host render this row.
  *
  * Mirrors docs/design/history/feedbackops-prototype/screen-voc.jsx `VocRow`: a title line (id · title), a meta line
  * (reporter-status badge · severity badge · managed system · area/"No area" ·

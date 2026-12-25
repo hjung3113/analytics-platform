@@ -579,6 +579,12 @@ test('keeps the small fallback chip centered in the VOC timeline', async ({ page
   }
   await expectSmallTimelineChip(timeline.getByText('이름 확인 불가', { exact: true }));
   await evidence(page, testInfo, 'voc-timeline-empty-avatar');
+
+  // At 1280 the open detail narrows the list under 42rem; a VOC without severity still has a cell under each of the five column names.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const list = page.getByRole('table', { name: 'VOC 목록' });
+  await expect.poll(async () => (await list.boundingBox())?.width ?? Infinity).toBeLessThan(672);
+  await expect(list.getByRole('row', { name: /Sample VOC/ }).getByRole('cell')).toHaveCount(5);
 });
 
 async function expectSmallTimelineChip(name: Locator) {

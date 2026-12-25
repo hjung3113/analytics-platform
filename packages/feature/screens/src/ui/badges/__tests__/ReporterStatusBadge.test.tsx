@@ -57,4 +57,13 @@ describe('ReporterStatusBadge', () => {
     expect(badge.querySelector(`.bg-status-reporter-${status}`)).not.toBeNull();
     expect(/(^| )bg-/.test(badge.className)).toBe(status === 'reopened');
   });
+
+  it('hangs exactly its own padding outside a list column, so its dot stands under the other dots', () => {
+    const { container } = render(<ReporterStatusBadge status="reopened" appearance="list" />);
+    const classes = (container.firstElementChild as Element).className;
+    const step = (name: string) => new RegExp(`(?:^| )${name}-([\\d.]+)(?: |$)`).exec(classes)?.[1];
+    expect(step('px')).toBeDefined();
+    expect(step('-ml')).toBe(step('px'));
+    expect(step('-my')).toBe(step('py'));
+  });
 });
