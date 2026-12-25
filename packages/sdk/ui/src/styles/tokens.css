@@ -60,6 +60,8 @@
   --text-info-label: 0 111 148;      /* #006f94 — 4.52:1 */
   --text-warning-label: 142 85 0;    /* #8e5500 — 4.54:1 */
   --text-danger-label: 178 32 43;    /* #b2202b — 4.51:1 */
+  /* Native placeholder text without its own class (compat.css); the v3 Preflight value (#4639). */
+  --text-placeholder: 156 163 175;   /* #9ca3af */
 
   /* --- Surface tokens --- */
   --surface-canvas: 236 239 243;     /* #eceff3 — page canvas (v3, #2722) */
@@ -88,6 +90,8 @@
   --border-chrome: 227 231 236;           /* #e3e7ec */
   --border-row: 238 241 245;              /* #eef1f5 */
   --border-selected: var(--color-aether-blue);
+  /* A border drawn without a colour class (compat.css); the v3 Preflight value (#4639). */
+  --border-default-fallback: 229 231 235; /* #e5e7eb */
   --focus-ring: var(--color-neon-lime);
   --focus-ring-danger: var(--color-warning-red);
 
@@ -95,7 +99,11 @@
   --accent-primary: var(--color-neon-lime);          /* #1428a0 */
   --accent-primary-hover: 16 32 128;                 /* #102080 */
   --accent-primary-soft: 228 232 246;                /* #1428a0 ≈12% on white */
+  /* Accent text or icon on an accent tint (`accent-primary-soft`, `accent-primary/10`–`/16`). A theme whose accent
+   * falls below 4.5:1 there gives a darker value (#4639). */
+  --accent-primary-label: var(--accent-primary);
   --accent-info: var(--color-cyan-spark);
+  --accent-info-soft: 228 232 246;                   /* the information fill; an accent theme leaves it (#4639) */
   --accent-success: var(--color-emerald);
   --accent-success-soft: 227 245 237;
   --accent-warn: var(--color-amber);
@@ -248,7 +256,16 @@
   --shadow-subtle: rgb(229, 234, 240) 0px 0px 0px 1px inset;
   --shadow-subtle-2: rgba(17, 24, 39, 0.08) 0px 0px 0px 1px;
   --shadow-xl: 0 12px 32px rgba(17, 24, 39, 0.14), 0 2px 6px rgba(17, 24, 39, 0.08);
-  --shadow-focus: 0 0 0 2px #ffffff, 0 0 0 4px var(--color-neon-lime);
+  --shadow-focus: 0 0 0 2px rgb(var(--surface-card)), 0 0 0 4px rgb(var(--focus-ring));
+
+  /* --- Scrims and effects (#4639) --- */
+  /* A scrim is a full colour with its own alpha, so a dark base can change both. */
+  --scrim-modal: rgb(0 0 0 / 0.8);
+  --scrim-palette: rgb(var(--accent-primary) / 0.16);
+  /* Effects that darken a light surface; a dark base reverses them. */
+  --stale-tint-blend: multiply;
+  --skeleton-pulse-brightness: 0.94;
+  --stand-in-brightness: 0.95;
 
   /* --- Typography: font families --- */
   --font-sans: 'Inter Variable', 'Inter', 'Pretendard Variable', 'Pretendard', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;

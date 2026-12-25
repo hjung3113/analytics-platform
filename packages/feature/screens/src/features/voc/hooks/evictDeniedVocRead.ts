@@ -1,5 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { resetNavCounts } from '../../../lib/query/navCounts';
+import { dropAnswer } from '../../../lib/query/refused-read';
 
 const DETAIL_PREFIXES = [
   ['voc'],
@@ -13,7 +14,7 @@ export function evictDeniedVocRead(client: QueryClient, deniedListKeyHash: strin
   const lists = { queryKey: ['vocs'] };
   for (const query of client.getQueryCache().findAll(lists)) {
     // The observer can retain the previous query for search placeholders after removal.
-    query.setState({ data: undefined });
+    dropAnswer(query);
   }
   // Keep the active 403 and its observer in place so settlement cannot start another read.
   client.removeQueries({ ...lists, predicate: (query) => query.queryHash !== deniedListKeyHash });

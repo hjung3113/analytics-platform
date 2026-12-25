@@ -100,14 +100,11 @@ it('P-noop preserves the state and unchanged stack row references', () => {
         for (const [operation, result] of [
           ...results, ['rowProjection', projected === state.layout ? state : { ...state, layout: projected }] as const,
         ]) {
-          // Main rebuilds rows for preset/reset and clones the tree for move-to-new-row,
-          // including a panel already alone in the last row.
-          const rebuildsRows = operation === 'preset' || operation === 'reset' || operation === 'moveBelow';
-          // The legacy collapse/float functions write an entry before stage filters unknown IDs.
-          const legacyUnknownIntent = !spec.panelIds.includes(panelId) && (operation === 'collapse' || operation === 'float');
-          if (!rebuildsRows && !legacyUnknownIntent && isDeepStrictEqual(result, state)) {
+          if (isDeepStrictEqual(result, state)) {
             expect(result, `${mode} ${operation} no-op`).toBe(state);
           }
+          // A preset or reset that changes something builds all rows from the declaration, and a move to a new row clones the tree.
+          const rebuildsRows = operation === 'preset' || operation === 'reset' || operation === 'moveBelow';
           if (!rebuildsRows && result.layout.mode === 'stack' && state.layout.mode === 'stack') {
             for (const row of result.layout.rows) {
               const unchanged = state.layout.rows.find(old => isDeepStrictEqual(old, row));

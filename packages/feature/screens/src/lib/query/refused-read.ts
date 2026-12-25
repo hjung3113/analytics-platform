@@ -1,0 +1,61 @@
+import type { Query, QueryKey, QueryOptions } from '@tanstack/react-query';
+
+import { ApiError } from '../api/types';
+import { UnauthenticatedError } from '../api/unauthenticated';
+
+/** A 401, in either form the reads throw it. */
+function isUnauthenticated(error: unknown): boolean {
+  return error instanceof UnauthenticatedError || (error instanceof ApiError && error.status === 401);
+}
+
+/**
+ * For `retry`: asking again would get the same answer, a 401 included. A timeout (408), a limiter (429), a 5xx, a malformed answer and a
+ * network error may pass. Whether the record leaves the screen is another question: `withdrawsRecord`.
+ */
+export function isFinalAnswer(error: unknown): boolean {
+  if (isUnauthenticated(error)) return true;
+  return error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429;
+}
+
+/**
+ * For the cache and the screen: the server answered that this reader may not have the record, because it is gone or refused. A 401 is about
+ * the session, not about the record: it only starts the host's session check, and the host clears the cache if the session is over (CPBR-24).
+ * Until then the content and any typed text stay. `isLostRead` of `@ap/contracts` cannot be used here: it reads the outcome of an adapter
+ * envelope, and these reads throw an `ApiError` with an HTTP status.
+ */
+export function withdrawsRecord(error: unknown): boolean {
+  return isFinalAnswer(error) && !isUnauthenticated(error);
+}
+
+/** Takes the answer out of a cached query and leaves the query to its observers. A success without data is no state, so it becomes pending. */
+export function dropAnswer(query: Pick<Query, 'state' | 'setState'>): void {
+  query.setState({ data: undefined, ...(query.state.status === 'success' ? { status: 'pending' as const } : {}) });
+}
+
+/** A name of its own: query-core does not export its type for this option, and declarations need one. */
+export interface RefusalBehavior<TData> {
+  onFetch: NonNullable<QueryOptions<TData, Error, TData, QueryKey>['behavior']>['onFetch'];
+}
+
+/**
+ * Query option `behavior`: a refused read takes the cached answer with it, for every observer and every later mount (#4757). TanStack Query
+ * keeps `data` when a re-read fails, so without this a transient failure after the refusal would show the withdrawn answer again. With it,
+ * `isError` with `data` means a failure that may pass or a 401, and `isError` without `data` means there is nothing to show.
+ * Pair it with a `retry` that does not ask again after a refusal (`isFinalAnswer`). It is an option, not a wrapper of `queryFn`, because
+ * a `queryFn` is not given its query or client in this version of TanStack Query.
+ */
+export function withdrawOnRefusal<TData>(): RefusalBehavior<TData> {
+  return {
+    onFetch: (context, query) => {
+      const read = context.fetchFn;
+      context.fetchFn = async () => {
+        try {
+          return await read();
+        } catch (error) {
+          if (withdrawsRecord(error)) dropAnswer(query);
+          throw error;
+        }
+      };
+    },
+  };
+}

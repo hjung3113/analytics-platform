@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import type { CustomGroupTarget, SavedViewListItem } from '@ap/contracts';
 import { customGroupItemId, customGroupReadState, useMessages } from '@ap/kernel';
 import { useCustomGroupList, useHostPlatformSelector } from '@ap/kernel/host';
-import { SHELL_MESSAGES } from '../messages';
+import { CONDITION_MESSAGES } from './text';
 
 export type GroupOption = { id: string; label: string; target?: CustomGroupTarget; reason?: string; reasonWord?: string };
 export type BlockedGroup = { id: string; reason: string };
@@ -18,7 +18,7 @@ export type CustomGroupOptions = {
 const GROUP_REASON_WORD = {
   'not-found': 'targetGroupReasonNotFound', forbidden: 'targetGroupReasonForbidden', 'scope-mismatch': 'targetGroupReasonScope',
   loading: 'targetGroupReasonLoading', unavailable: 'targetGroupReasonUnavailable', 'store-unavailable': 'targetGroupReasonNoStore',
-} as const satisfies Record<string, keyof typeof SHELL_MESSAGES>;
+} as const satisfies Record<string, keyof typeof CONDITION_MESSAGES>;
 
 /**
  * Resolves the chosen custom groups against the user's saved groups (ADR-0164). The query bar owns it, so the blocked result lives as
@@ -27,7 +27,7 @@ const GROUP_REASON_WORD = {
  */
 export function useCustomGroupOptions({ scopeId, selectedGroupIds, canEditCondition }: { scopeId: string | null; selectedGroupIds: readonly string[]; canEditCondition: boolean }): CustomGroupOptions {
   const savedViewStore = useHostPlatformSelector(platform => platform.savedViewStore);
-  const m = useMessages(SHELL_MESSAGES);
+  const m = useMessages(CONDITION_MESSAGES);
   const current = useCustomGroupList(scopeId, canEditCondition);
   const { remember } = current;
   const optionsById = useMemo(() => {

@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { isAnswered, type ActionResult, type ApiResponse, type FieldError, type Text } from '@ap/contracts';
+import { isAnswered, isLostRead, type ActionResult, type ApiResponse, type FieldError, type Text } from '@ap/contracts';
 import { useI18n, useMenuAction, useMenuFetch, type QueryState } from '@ap/kernel';
 import { DetailDrawer, OutcomeView } from '@ap/components';
 import { Button, Callout, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, useImeEnterGuard, useValidatedSubmit } from '@ap/ui';
@@ -8,7 +8,6 @@ import { commonMessages, modelsMessages, specMessages } from '../../messages';
 import { ChangeComparison } from './ChangeComparison';
 import { targetOf } from './specModel';
 import { SpecField, SpecSelect, specFieldErrors, type FieldRoute } from './SpecControls';
-import { isLostRead } from '../lostRead';
 import { useFocusKeeper } from '../useFocusKeeper';
 import { heldAnswer, isNextAnswer, isRunning, isSameAnswer, useStopEnded, type HeldAnswer } from './nextAnswer';
 /** Change wire errors (a replacement repeats the same shape under `replacement`) land on the editor that owns them. */
