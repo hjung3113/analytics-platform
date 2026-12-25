@@ -18,7 +18,7 @@
 #      the job queue schema version of the database must be the one the installed backend image needs (refuses, naming the way out)
 #   2. current images (backend, migrate, and the running edge's web image) tagged :pre-<UTC timestamp> (the rollback set)
 #   3. stop the backend (writers and jobs), backup.sh --keep-stopped (under this script's maintenance lock), verify-backup.sh; either failing
-#      (or an interruption) = stop here, printing the safe restart (`start backend`; with `local`, `up -d` would run the new migrate image)
+#      (or an interruption) = stop here, printing the safe restart (`start backend`, only when the backend was running at the start; with `local`, `up -d` would run the new migrate image)
 #   4. only now the new images take the :local tags, then the migrate job runs (drizzle-kit migrate, then the job queue schema version, raised only because this script asks for it); a non-zero exit leaves
 #      the backend stopped and prints the restore command for the matching backup and the image rollback command
 #   5. docker compose up -d, then /health/ready must return 200; if it does not, the stack stays up on the new images over the
@@ -104,6 +104,7 @@ STACK_STARTED=0
 RESTORE_CMD=''
 QUEUE_BEFORE=''
 BACKEND_ID=''
+BACKEND_WAS_RUNNING=0 # 1: the installed images and this database worked together when this run started
 PINS_BACKEND='' # the backend image id the pin file names (empty: could not be read)
 PINS_MATCH=0    # 1 only when that is the installed backend image: the one case in which the pin file is a way back
 
@@ -176,6 +177,16 @@ print_pins_unmatched() { # print_pins_unmatched <pin file>: why it is no way bac
   [ -n "$BACKEND_ID" ] || why='may not fit this database: there is no installed backend container to compare its images with'
   bk_log "   restore pin file $1 $why. Do NOT start $PROJECT with it. To go back to $back, restore a backup taken before the first failed upgrade into a new project (restore.sh writes that project's own pin file)."
 }
+print_backend_was_stopped() { # in place of every start command for the previous images when the backend was not running at the start (#4731)
+  bk_log "   The backend was not running when this run started, so this script cannot tell whether the previous images still fit this database and prints no start command for them."
+  if [ "$BACKUP_DONE" -eq 1 ]; then
+    bk_log "   If an earlier upgrade migrated this database and did not finish, the backup above already holds the newer database: go back with a backup taken before the first failed upgrade. Otherwise the backup above is the way back."
+  elif [ "$HAS_PINS" -eq 1 ]; then
+    bk_log "   If an earlier upgrade did not finish, the database may already be on the newer release: what the last such run printed decides. Otherwise follow backup-restore-upgrade.md, Starting a restored installation."
+  else
+    bk_log "   If an earlier upgrade did not finish, the database may already be on the newer release: what the last such run printed decides. Otherwise start the installation as after any other stop."
+  fi
+}
 print_stopped() { # the last lines of a failed run whose maintenance work has settled: what state the stack is in now
   local rc="$1"
   if [ "$STACK_STARTED" -eq 1 ]; then
@@ -184,7 +195,18 @@ print_stopped() { # the last lines of a failed run whose maintenance work has se
   fi
   bk_log "UPGRADE STOPPED (exit $rc). The backend was not started again by this script."
   { [ "$QUIESCED" -eq 1 ] && [ "$BACKUP_DONE" -eq 0 ]; } || return 0
-  # Stopped in step 3: nothing was migrated. Only `start backend` restarts the existing container without a migration.
+  # Stopped in step 3: this run migrated nothing. Only `start backend` restarts the existing container without a migration.
+  if [ "$BACKEND_WAS_RUNNING" -eq 0 ]; then
+    bk_log 'This run migrated nothing.'
+    print_backend_was_stopped
+    if [ "$HAS_PINS" -eq 1 ]; then
+      [ "$PINS_MATCH" -eq 1 ] || print_pins_unmatched "$PINS_FILE"
+    elif [ "$TARGET" = local ]; then
+      print_snapshot_rollback
+      bk_log "   Target local: the :local tags already hold the new images, so \`up -d\` would first run the NEW migrate image on a database without a verified backup.${PRE_BACKEND:+ The installed images are tagged :pre-$TS.}"
+    fi
+    return 0
+  fi
   bk_log "Nothing was migrated. To serve again without upgrading, restart the existing container: $(dc_hint) start backend"
   # `up -d` runs the images of the pin file, so moving :local back is no way out here.
   if [ "$HAS_PINS" -eq 1 ] && [ "$PINS_MATCH" -eq 0 ]; then print_pins_unmatched "$PINS_FILE"; return 0; fi
@@ -216,8 +238,8 @@ print_previous_start() { # print_previous_start [unsettled]; last, because the j
       bk_log "   The migrate job moved the job queue schema from version $QUEUE_BEFORE to $now. To start the previous backend image on this database, first run: $(dc_hint) stop backend; $(dc_hint) exec -T postgres psql -U postgres -d platform -c 'update pgboss.version set version = $QUEUE_BEFORE' (backup-restore-upgrade.md, Job queue schema version)"
     fi
   fi
-  # A start command only when the pin file still names the images this run found installed and it applied no migration.
-  { [ "$PINS_MATCH" -eq 1 ] && [ "$PINS_SWAPPED" -eq 0 ] && [ "$MIGRATED" -eq 0 ]; } || return 0
+  # A start command only when the backend was running at the start, the pin file still names its image and this run applied no migration.
+  { [ "$BACKEND_WAS_RUNNING" -eq 1 ] && [ "$PINS_MATCH" -eq 1 ] && [ "$PINS_SWAPPED" -eq 0 ] && [ "$MIGRATED" -eq 0 ]; } || return 0
   if [ "$MIGRATE_STARTED" -eq 1 ] && [ "$pending" != 0 ]; then
     bk_log "   $pins_kept. ${when}Start $PROJECT with it only if the migration journal shows none of the $pending pending migration(s) applied ($(dc_hint) exec -T postgres psql -U postgres -d platform -c 'select id, hash, created_at from drizzle.__drizzle_migrations order by id desc limit 5'): $(bk_dc_hint "$PINS_FILE") up -d; otherwise restore the backup above into a new project."
   else
@@ -230,6 +252,7 @@ print_rollback() { # the one place that tells how to go back after a failure pas
   bk_log "Rollback: restore the matching data and release inputs:"
   print_snapshot_rollback
   bk_log "   $RESTORE_CMD"
+  [ "$BACKEND_WAS_RUNNING" -eq 1 ] || print_backend_was_stopped
   if [ "$HAS_PINS" -eq 1 ]; then
     if [ "$PINS_MATCH" -eq 0 ]; then
       local pins="$PINS_FILE"
@@ -246,7 +269,7 @@ print_rollback() { # the one place that tells how to go back after a failure pas
     elif [ "$MIGRATED" -eq 1 ]; then
       # The database of $PROJECT already has migrations the previous images do not know: starting them on it is the
       # mismatch the pin file exists to prevent.
-      bk_log "   restore pin file $PINS_FILE is unchanged (it still names the previous images). Do NOT start $PROJECT with it: its database is already migrated. Go back by restoring the backup above into a new project (restore.sh writes that project's own pin file)."
+      bk_log "   restore pin file $PINS_FILE is unchanged (it still names the previous images). Do NOT start $PROJECT with it: its database is already migrated.$([ "$BACKEND_WAS_RUNNING" -eq 0 ] || printf %s " Go back by restoring the backup above into a new project (restore.sh writes that project's own pin file).")"
     fi # still on the previous images, nothing known to be applied: print_previous_start says whether and how to start them
   fi
   [ -z "$PRE_BACKEND" ] || bk_log "   image rollback: $(image_rollback_cmd)"
@@ -278,8 +301,11 @@ on_exit() {
 }
 # The backup of step 3 pairs this database with the installed backend image, and the way back relies on that pair. An earlier
 # upgrade that did not finish, or new images started without this script, leave a pair that cannot start.
-check_installed_backend() { # sets BACKEND_ID (empty without a backend container); refuses unless QUEUE_BEFORE is what that image needs
-  local cid needs
+check_installed_backend() { # sets BACKEND_WAS_RUNNING and BACKEND_ID (empty without a backend container); refuses unless QUEUE_BEFORE is what that image needs
+  local cid needs running
+  # Fail closed: an error is not "backend stopped". Read before this run stops it.
+  running="$(bk_dc ps --status running --services)" || bk_die 'could not read the backend state (docker compose ps failed); nothing was stopped'
+  if printf '%s\n' "$running" | grep -qx backend; then BACKEND_WAS_RUNNING=1; fi
   cid="$(bk_dc ps -a -q backend)" || bk_die 'could not ask docker for the backend container; nothing was stopped'
   [ -n "$cid" ] || return 0
   BACKEND_ID="$(bk_container_image backend)" || bk_die 'could not read the image of the installed backend container; nothing was stopped'

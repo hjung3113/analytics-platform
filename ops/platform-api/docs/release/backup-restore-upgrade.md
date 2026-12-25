@@ -259,6 +259,9 @@ The nested backup still records the containers' images, so preloaded `:local` ta
    first run the new migrate image on a database without a verified backup: use `start backend` only, or first move `:local`
    back to the `:pre-<UTC timestamp>` images the script printed in step 2 (it prints the `docker tag` commands) and
    restore the previous snapshot pointer for a declaration-backed install.
+   These ways to start hold only when the backend was running when the script started. If it was not, an earlier upgrade may have
+   left the database on the newer release, so on any failure the script prints no start command for the previous images and says what decides.
+   It refuses before stopping anything when it cannot read whether the backend runs.
 4. Moves the new backend, migrate and web images onto the `:local` tags together and runs the `migrate` job. On a non-zero exit
    the backend **stays stopped** and the script prints the journal inspection command, the `restore.sh` command for the
    matching backup and the image rollback tags (backend, migrate and web).
@@ -293,7 +296,9 @@ always about the volumes you are about to start:
    backup and no migration and does not count: look at the run before it. Until it is settled do not run `up -d` or `run` on a
    guess, with or without the pin file: the database can already be on the newer release.
    - *The project still uses these volumes:* what that run printed at its end decides. Correct the cause and run `upgrade.sh`
-     again with the same arguments, or take the way back it printed. Without such output run `upgrade.sh` too: before it stops
+     again with the same arguments, or take the way back it printed. If that rerun fails too, it names no start command for the
+     previous images (the backend was not running when it started): go back with a backup taken before the first failed upgrade
+     that migrated. Without such output run `upgrade.sh` too: before it stops
      anything it compares the database with the installed backend, and says what to do when they do not fit.
    - *The project went back to other volumes since:* neither those commands nor `upgrade.sh` reach these volumes any more. Restore
      the backup taken before the first failed upgrade into a new project, with the images its `manifest.json` names. When they come
@@ -309,7 +314,8 @@ always about the volumes you are about to start:
    with both `-f` files in each command.
 
 When the pin file does not name the installed backend, its id cannot be read, or there is no backend container, `upgrade.sh`
-prints no `up -d` with the pin file and no `mv -f` back to it, but «Do NOT start».
+prints no `up -d` with the pin file and no `mv -f` back to it, but «Do NOT start». When the backend was not running at the start
+of a run that fails, it prints no `up -d` with a matching pin file either.
 
 ### Job queue schema version
 
