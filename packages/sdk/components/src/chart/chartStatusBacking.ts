@@ -128,18 +128,13 @@ export function barStatusBackingSeries(input: ChartOptionInput, statuses: Readon
       const backing = piece.backing ? ring.backing : 0;
       const edgeRoom = Math.min(piece.nativeBorder + (piece.stroke ? border + backing : 0), shortSide / 4);
       const highlight = piece.highlighted ? Math.min(HIGHLIGHT_WIDTH, (shortSide - 2 * edgeRoom) / 4) : 0;
-      const children: BarOverlayElement[] = [
-        ...(piece.backing && backing ? [{ type: 'rect' as const, name: BAR_STATUS_OUTLINE, shape: rect(statusInset + border + backing / 2), style: { fill: 'none', stroke: piece.backing, lineWidth: backing }, blur: { style: { opacity: 1 } } }] : []),
-        ...(piece.stroke ? [{ type: 'rect' as const, name: BAR_STATUS_OUTLINE, ignore: !border, shape: rect(statusInset + border / 2), style: { fill: 'none', stroke: piece.stroke, lineWidth: border }, blur: { style: { opacity: 1 } } }] : []),
-      ];
-      if (piece.highlighted && shortSide > 0) {
-        // Keep the highlight inside the existing cue and leave room for the fill.
-        const lineWidth = highlight;
-        children.push({
-          type: 'rect', shape: rect(edgeRoom + lineWidth / 2),
-          style: { fill: 'none', stroke: input.palette.selection, lineWidth, lineDash: [4, 2] },
-        });
-      }
+      // The engine keeps the name of the element that stood in the same position before, so each stroke has a position of its own, drawn or not.
+      const stroke = (paint: string | undefined, lineWidth: number, inset: number, cue: { name?: string; lineDash?: number[] }): BarOverlayElement => ({
+        type: 'rect', name: cue.name, ignore: !paint || !(lineWidth > 0), shape: rect(inset + lineWidth / 2), style: { fill: 'none', stroke: paint, lineWidth, lineDash: cue.lineDash }, ...(cue.name ? { blur: { style: { opacity: 1 } } } : {}),
+      });
+      const children = [stroke(piece.backing, backing, statusInset + border, { name: BAR_STATUS_OUTLINE }), stroke(piece.stroke, border, statusInset, { name: BAR_STATUS_OUTLINE })];
+      // Keep the highlight inside the existing cue and leave room for the fill.
+      if (piece.highlighted || piece.selected) children.push(stroke(piece.highlighted ? input.palette.selection : undefined, highlight, edgeRoom, { lineDash: [4, 2] }));
       const plot = params.coordSys?.type === 'cartesian2d' ? params.coordSys as LabelRect & typeof params.coordSys : undefined;
       const visible = piece.selected && plot && graphic.clipRectByRect(full, plot);
       const bleed = piece.selected ? barSelectionBleed(piece.selected.innerStroke) : 0;
@@ -168,7 +163,7 @@ export function barStatusBackingSeries(input: ChartOptionInput, statuses: Readon
           }
         }
       }
-      if (!children.length) return;
+      if (!piece.stroke && children.every(({ ignore }) => ignore)) return;
       // Selected bars can extend a stroke beyond a fully visible edge. Preserve plot clipping for status and range cuts.
       const clipPath = decoration && plot ? barSelectionClip(full, plot, bleed) : undefined;
       // The engine hands an element the place of the one that stood in its position before, and that can be a chip.

@@ -257,6 +257,70 @@ describe('a status glyph is drawn whole in the plot or left out', () => {
     expect(meet(drawn(byEngine(option)))).toHaveLength(1);
     expect(meet(drawn(option))).toEqual([]);
   });
+  it.each([['grows', [80, 100], [11, 18.5]], ['shrinks', [120, 70], [10, 11]]] as const)('keeps off the outlines of highlighted pieces on an engine that %s as on a new one', (_, sizes, values) => {
+    // At one of the two sizes the outline has a backing, at the other it has none.
+    const option = (plot: number) => inPlot(bars([{ id: 'a', values: [values[0]] }, { id: 'b', values: [values[1]] }], 'ab', { highlightedValues: ['LK1'] }), [plot, 60], [0, 100]);
+    const outlines = (chart: echarts.ECharts) => (chart.getZr().storage.getDisplayList(true) as unknown as { type: string; name?: string; ignore?: boolean; z: number; style: { stroke?: string; lineWidth: number; lineDash?: unknown } }[])
+      .filter(({ type, ignore, z }) => type === 'rect' && !ignore && z === 3).map(({ name, style: { stroke, lineWidth, lineDash } }) => ({ name, stroke, lineWidth, dashed: !!lineDash }));
+    const state = (chart: echarts.ECharts) => ({ outlines: outlines(chart), texts: textOwners(chart) });
+    const [used, fresh] = [engineFor(500, 260), engineFor(500, 260)];
+    try {
+      for (const plot of sizes) used.setOption(rooted(option(plot)));
+      fresh.setOption(rooted(option(sizes[1])));
+      expect(state(used)).toEqual(state(fresh));
+      expect(state(fresh).outlines.filter(({ dashed }) => dashed)).toHaveLength(2);
+    } finally { used.dispose(); fresh.dispose(); }
+  });
+  it('leaves out a glyph whose chip is higher than the plot', () => {
+    const chart = engineFor(320, 90);
+    try {
+      chart.setOption(rooted({ ...bars([{ id: 'a', values: [1] }], 'a'), xAxis: { ...bars([{ id: 'a', values: [1] }], 'a').xAxis as object, min: 0, max: 20 } }));
+      const now = seen(chart);
+      expect(now.plot.height, 'the plot is lower than a chip').toBeLessThan(14);
+      expect(now.glyphs).toEqual([]);
+    } finally { chart.dispose(); }
+    for (const horizontal of [true, false]) {
+      const size = horizontal ? [100, 8] as const : [8, 100] as const;
+      expect(drawn(inPlot(bars([{ id: 'a', values: [1] }], 'a', { horizontal }), size, [0, 20], horizontal ? 'xAxis' : 'yAxis')).glyphs).toEqual([]);
+    }
+  });
+  it.each([['columns', false], ['rows', true]] as const)('moves no glyph onto the track of the bar beside its own: %s', (_, horizontal) => {
+    const option = inPlot(bars([1, 40, 75, 60].map((value, i) => ({ id: itemAt(['a', 'b', 'c', 'd'], i), values: [value] })), 'a', { horizontal, stacked: false }), horizontal ? [165, 24] : [24, 165], [0, 100], horizontal ? 'xAxis' : 'yAxis');
+    const { glyphs, bars: [own] } = drawn(option);
+    const middles = glyphs.map(({ box }) => horizontal ? box.y + box.height / 2 : box.x + box.width / 2);
+    const [low, size] = horizontal ? [own!.y, own!.height] : [own!.x, own!.width];
+    expect(middles.filter(middle => middle < low || middle > low + size)).toEqual([]);
+  });
+  it('centres a moved glyph on a column narrower than its chip', () => {
+    const option = inPlot(bars([40, 1, 75, 60].map((value, i) => ({ id: itemAt(['a', 'b', 'c', 'd'], i), values: [value] })), 'b', { horizontal: false, stacked: false }), [60, 165], [0, 100], 'yAxis');
+    const { glyphs, bars: pieces } = drawn(option);
+    const own = itemAt(pieces, 1);
+    expect(own.width).toBeLessThan(18);
+    expect(glyphs.map(({ box }) => box.x + box.width / 2 - own.x - own.width / 2)).toEqual([expect.closeTo(0, 6)]);
+  });
+  it('writes a glyph right beside the one before it where the row has no px between them', () => {
+    // Behind the bars 21px long there is room for two chips of 18px, but not for the px between them.
+    const place = (room: number) => drawn(inPlot(bars([{ id: 'a', values: [10] }, { id: 'b', values: [11] }], 'ab'), [21 + room, 60], [0, 21 + room]));
+    expect([place(47), place(42), place(35)].map(({ glyphs }) => letters(glyphs))).toEqual(['ab', 'ab', 'a']);
+    expect(faults(place(42))).toEqual([]);
+    const roomy = place(47);
+    const [first = NaN, second = NaN] = roomy.glyphs.map(({ box }) => box.x - roomy.plot.x).sort((x, y) => x - y);
+    expect(first).toBeGreaterThan(22);
+    expect(second - first - 18).toBeCloseTo(5, 6);
+  });
+  it('moves no glyph past a piece that has room for a glyph of its own', () => {
+    const place = (next: number) => letters(drawn(inPlot(bars([{ id: 'a', values: [3] }, { id: 'b', values: [next] }], 'a'), [120, 60], [0, 120])).glyphs);
+    expect([place(10), place(60)]).toEqual(['a', '']);
+  });
+  it('gives a glyph the room of one that has no place yet', () => {
+    const option = inPlot(bars([{ id: 'a', values: [-1] }, { id: 'b', values: [-1] }], 'ab', { horizontal: false }), [40, 125], [-11, 20], 'yAxis');
+    const now = drawn(option);
+    expect(letters(now.glyphs)).toBe('ab');
+    expect(faults(now)).toEqual([]);
+    // The room the second still asked for would push the first further down.
+    expect(now.glyphs.map(({ box }) => box.y).sort((x, y) => x - y)).toEqual([expect.closeTo(109.68, 1), expect.closeTo(128.68, 1)]);
+    for (const { box } of now.glyphs) expect(now.bars.filter(bar => overlaps(bar, box))).toEqual([]);
+  });
   it.each([['rows', true], ['columns', false]] as const)('holds at every size of a small plot: %s', (_, horizontal) => {
     for (const stacked of [true, false]) for (let along = 20; along <= 200; along += 30) for (const across of [24, 50, 90]) {
       const size = horizontal ? [along, across] as const : [across, along] as const;

@@ -329,20 +329,19 @@ function paintedOwners(ecModel: GlobalModel, api: Api): Map<Element, Paint> {
 
 const shared = (a: Rect, b: Rect) => Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
 /**
- * The places of the texts that are moved. A move is allowed when the text then covers no other owner more than where the engine drew both, or,
- * to a `clear` place, when it covers nothing at all.
+ * The places of the labels that are moved. A move is allowed when the text then covers no other owner more than where the engine drew both.
  */
 function movesOver(painted: Map<Element, Paint>, yields: ReadonlySet<Element>) {
   const drawn = new Map(painted);
   const cover = (box: Rect, boxes: readonly Rect[] = []) => boxes.reduce((sum, each) => sum + shared(box, each), 0);
   return {
-    allows(text: Element, box: Rect, clear = false) {
+    allows(text: Element, box: Rect) {
       const engine = drawn.get(text)?.boxes[0];
       if (!engine) return false;
       for (const [owner, { boxes }] of painted) {
         if (owner === text || owner === text.__hostTarget || yields.has(owner)) continue;
         const now = cover(box, boxes);
-        if (now > 0.01 && (clear || now > cover(engine, drawn.get(owner)?.boxes) + 0.01)) return false;
+        if (now > 0.01 && now > cover(engine, drawn.get(owner)?.boxes) + 0.01) return false;
       }
       return true;
     },
@@ -439,13 +438,10 @@ function measureValues(values: readonly PlacedValue[], bars: ValueBar[], font: C
 
 /** A status glyph on the bar it belongs to. `id`: of its series. */
 type Glyph = { text: Element; bar: ValueBar; id: string };
-/** What one side of the chart is along the bars: px that run with the value, as in a `ValueBar`, so upright bars count upwards. */
-type Along = (box: Rect) => { from: number; to: number };
-const lengthOf = ({ from, to }: ValueBar) => Math.abs(to - from);
+type Span = { from: number; to: number };
+const lengthOf = ({ from, to }: Span) => Math.abs(to - from);
 /** One order for the glyphs of a chart whatever the order they are drawn in: by their place, and by series where two share it. */
 const byPlace = (a: Glyph, b: Glyph) => a.bar.to - b.bar.to || a.bar.from - b.bar.from || a.bar.center - b.bar.center || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-/** The status outline of a bar piece: the box it goes round, and its strokes. */
-type Outline = { round: Rect; strokes: readonly Rect[] };
 /** The letter of a glyph without its chip: an outline may touch the chip, which leaves the letter whole. */
 function letterOf(text: Element): Rect | undefined {
   const line = text.childrenRef?.().find(({ type }) => type === 'tspan');
@@ -456,103 +452,119 @@ function letterOf(text: Element): Rect | undefined {
 }
 /** Whether two boxes meet by more than an error of rounding. */
 const meets = (a: Rect, b: Rect) => shared(a, b) > 0.01;
-/** Px that a box has to move to lie in the plot, by which an error of rounding is none. */
-const intoPlot = (from: number, size: number, low: number, length: number) => {
-  const shift = intoRoom(from, from + size, low, low + length);
-  return Math.abs(shift) > 0.01 ? shift : 0;
-};
+const holds = (room: Span, { from, to }: Span) => from >= room.from - 0.01 && to <= room.to + 0.01;
+const isStatus = ({ style }: Element) => !!style.text?.startsWith('{status|');
 
-/**
- * How far along its row a status may go and still be read as that of its own bar: up to the next piece that has room for a status of its
- * own.
- */
-function rowEnd({ text, bar: own }: Glyph, size: number, direction: number, bars: readonly ValueBar[], hosts: ReadonlyMap<Element, number>, plot: { from: number; to: number }) {
-  let limit = direction > 0 ? plot.to : -plot.from;
-  for (const [element, index] of hosts) {
-    const { from, to, center, thickness } = bars[index] ?? own;
-    const [near, far] = [direction * from, direction * to].sort((a, b) => a - b) as [number, number];
-    if (element === text.__hostTarget || Math.abs(center - own.center) >= thickness / 2 || far <= Math.max(direction * own.from, direction * own.to)) continue;
-    if (inked(element.style.fill) && far - near >= size) limit = Math.min(limit, near);
-  }
-  return limit;
-}
-
-/** A status without room where the engine drew it: which way it may go along its bar, from where and how far. */
-type Homeless = { text: Element; box: Rect; /** It has to move along the bar. */ leaning: boolean; direction: number; start: number; limit: number };
-const hideGlyph = (text: Element, painted: Map<Element, Paint>) => {
-  text.ignore = true;
-  text.markRedraw();
-  painted.delete(text);
-};
-/**
- * Moves the statuses without room one after another along their bars, each to the first clear place; two that moved together would cover each
- * other as before. A place that a later move leaves is offered again. One without such a place is left out, and what is placed later may use its room.
- */
-function placeStatuses(homeless: readonly Homeless[], painted: Map<Element, Paint>, moves: Moves, along: Along, vertical: boolean) {
-  let waiting = homeless;
-  for (let before = Infinity; waiting.length < before;) {
-    before = waiting.length;
-    waiting = waiting.filter(({ text, box, leaning, direction, start, limit }) => {
-      const spanOf = (other: Rect) => { const { from, to } = along(other); return direction > 0 ? { near: from, far: to } : { near: -to, far: -from }; };
-      const { near, far } = spanOf(box);
-      const starts = [start];
-      for (const [owner, { boxes }] of painted) if (owner !== text) for (const other of boxes) {
-        if (vertical ? other.x < box.x + box.width && box.x < other.x + other.width : other.y < box.y + box.height && box.y < other.y + other.height) starts.push(spanOf(other).far + VALUE_DISTANCE);
-      }
-      const free = starts.filter(at => at >= start && at + far - near <= limit).sort((a, b) => a - b);
-      const place = (leaning ? free : [near, ...free]).map(at => {
-        const shift = direction * (at - near);
-        return vertical ? { ...box, y: box.y - shift } : { ...box, x: box.x + shift };
-      }).find(each => moves.allows(text, each, true));
-      if (!place) return true;
-      const drawn = painted.get(text)?.boxes[0] ?? box;
-      text.__hostTarget?.setTextConfig({ offset: [place.x - drawn.x, place.y - drawn.y] });
-      moves.accept(text, place);
-      return false;
-    });
-  }
-  for (const { text } of waiting) hideGlyph(text, painted);
-}
-
-/**
- * Leaves each glyph that has room where the engine drew it, and answers with the others: those that hang over an edge of the plot, those
- * whose letter the status outline of another piece would cut, because the outlines are painted over the glyphs, and, of glyphs that meet inside the
- * plot, those on the shorter pieces, because a glyph is read best on a piece that holds it.
- */
-function homelessStatuses(glyphs: readonly Glyph[], outlines: readonly Outline[], painted: ReadonlyMap<Element, Paint>, along: Along, area: Rect, vertical: boolean, limitOf: (glyph: Glyph, size: number, direction: number) => number): Homeless[] {
-  const moved = new Set(glyphs.map(({ text }) => text));
-  // The glyphs on the points of a line keep their place.
-  const settled = [...painted].flatMap(([owner, { boxes }]) => !moved.has(owner) && owner.style.text?.startsWith('{status|') ? boxes : []);
-  const leaning: Homeless[] = [];
-  const met: Homeless[] = [];
-  const plot = along(area);
-  const isCut = ({ text, bar }: Glyph) => {
-    const letter = letterOf(text);
-    return !!letter && outlines.some(({ round, strokes }) => {
-      if (!meets(round, letter)) return false;
-      const { from, to } = along(round);
-      const [middle, center] = [(from + to) / 2, vertical ? round.x + round.width / 2 : round.y + round.height / 2];
-      const own = Math.abs(middle - (bar.from + bar.to) / 2) <= lengthOf(bar) / 2 && Math.abs(center - bar.center) <= bar.thickness / 2;
-      return !own && strokes.some(stroke => meets(stroke, letter));
-    });
+type Spot = { owner: Element; box: Rect };
+/** Px across the bars of one strip of the index: about a row, so that a glyph meets the paint of its own track and of little else. */
+const STRIP = 16;
+/** What is painted within `sides`, the plot across the bars, found by its place there. */
+function spotsAcross(across: (box: Rect) => Span, sides: Span) {
+  const strips = new Map<number, Spot[]>();
+  const stripsOf = (box: Rect) => {
+    const { from, to } = across(box);
+    const [first, last] = [Math.floor(Math.max(from, sides.from) / STRIP), Math.floor(Math.min(to, sides.to) / STRIP)];
+    return last >= first ? Array.from({ length: last - first + 1 }, (_, i) => first + i) : [];
   };
-  for (const glyph of [...glyphs].sort((a, b) => lengthOf(b.bar) - lengthOf(a.bar) || byPlace(a, b))) {
-    const { text, bar } = glyph;
-    const box = painted.get(text)?.boxes[0];
-    if (!box) continue;
-    const [x, y] = [intoPlot(box.x, box.width, area.x, area.width), intoPlot(box.y, box.height, area.y, area.height)];
-    // Across the bars a glyph only comes back over the edge.
-    const inside = vertical ? { ...box, x: box.x + x } : { ...box, y: box.y + y };
-    const size = vertical ? box.height : box.width;
-    const lean = Math.sign(vertical ? -y : x);
-    if (!x && !y && !settled.some(other => meets(other, box)) && !isCut(glyph)) { settled.push(box); continue; }
-    const direction = lean || (bar.to < bar.from ? -1 : 1);
-    const start = lean ? (direction > 0 ? plot.from : -plot.to) : Math.max(direction * bar.from, direction > 0 ? plot.from : -plot.to);
-    (lean ? leaning : met).push({ text, box: inside, leaning: lean !== 0, direction, start, limit: limitOf(glyph, size, direction) });
+  return {
+    add(owner: Element, box: Rect) {
+      for (const at of stripsOf(box)) {
+        const strip = strips.get(at);
+        if (strip) strip.push({ owner, box }); else strips.set(at, [{ owner, box }]);
+      }
+    },
+    /** All that lies beside a box along the bars; what spans two strips can come twice. */
+    beside(box: Rect): Spot[] {
+      const { from, to } = across(box);
+      return stripsOf(box).flatMap(at => strips.get(at) ?? []).filter(spot => { const other = across(spot.box); return other.from < to && from < other.to; });
+    },
+  };
+}
+
+/**
+ * Leaves each status glyph that has room where the engine drew it, moves the others one after another along their own bars, each to the first
+ * clear place, and leaves out those without one. Without room are those that hang over an edge of the plot, those whose letter the status
+ * outline of another piece would cut, because the outlines are painted over the glyphs, and, of glyphs that meet inside the plot, those on the
+ * shorter pieces, because a glyph is read best on a piece that holds it. A place lies in the plot both ways, with the middle of the glyph on its own bar.
+ */
+function placeStatuses(glyphs: readonly Glyph[], painted: Map<Element, Paint>, yields: ReadonlySet<Element>, bars: readonly ValueBar[], hosts: ReadonlyMap<Element, number>, area: Rect, vertical: boolean) {
+  /** Px that run with the value, as in a `ValueBar`, so upright bars count upwards. */
+  const along = ({ x, y, width, height }: Rect): Span => vertical ? { from: -(y + height), to: -y } : { from: x, to: x + width };
+  const across = ({ x, y, width, height }: Rect): Span => vertical ? { from: x, to: x + width } : { from: y, to: y + height };
+  const [plot, sides] = [along(area), across(area)];
+  const inPlot = (box: Rect) => holds(plot, along(box)) && holds(sides, across(box));
+  // Pieces do not cover each other, so a glyph within its own meets nothing but the glyph of a point on a line.
+  const points = glyphs.length > 0 && [...painted.keys()].some(owner => isStatus(owner) && !(owner.__hostTarget && hosts.has(owner.__hostTarget)));
+  const open = glyphs.flatMap(glyph => {
+    const box = painted.get(glyph.text)?.boxes[0];
+    const { from, to, center, thickness } = glyph.bar;
+    const whole = box && !points && inPlot(box) && holds({ from: Math.min(from, to), to: Math.max(from, to) }, along(box)) && holds({ from: center - thickness / 2, to: center + thickness / 2 }, across(box));
+    return box && !whole ? [{ ...glyph, box }] : [];
+  });
+  if (!open.length) return;
+  // Until it has its place, a glyph takes no room from another.
+  for (const { text } of open) painted.delete(text);
+  const spots = spotsAcross(across, sides);
+  for (const [owner, { boxes }] of painted) if (!yields.has(owner)) for (const box of boxes) spots.add(owner, box);
+  const settle = (text: Element, box: Rect) => {
+    painted.set(text, { boxes: [box], kind: 'text' });
+    spots.add(text, box);
+  };
+
+  const isOwn = (outline: Element, { from, to, center, thickness }: ValueBar) => {
+    const round = outline.getBoundingRect();
+    const [length, width] = [along(round), across(round)];
+    return Math.abs(length.from + length.to - from - to) <= Math.abs(to - from) && Math.abs(width.from + width.to - 2 * center) <= thickness;
+  };
+  const homeless = open.sort((a, b) => lengthOf(b.bar) - lengthOf(a.bar) || byPlace(a, b)).flatMap(glyph => {
+    const { text, bar, box } = glyph;
+    const letter = letterOf(text);
+    const taken = ({ owner, box: other }: Spot) => isStatus(owner) ? meets(other, box) : owner.name === BAR_STATUS_OUTLINE && !!letter && meets(other, letter) && !isOwn(owner, bar);
+    if (inPlot(box) && !spots.beside(box).some(taken)) { settle(text, box); return []; }
+    const { from, to } = along(box);
+    const lean = holds(plot, { from, to }) ? 0 : Math.sign(intoRoom(from, to, plot.from, plot.to));
+    return [{ ...glyph, /** It has to move along the bar. */ leans: lean !== 0, direction: lean || (bar.to < bar.from ? -1 : 1) }];
+  }).sort((a, b) => Number(b.leans) - Number(a.leans) || a.direction - b.direction || a.direction * byPlace(a, b));
+  if (!homeless.length) return;
+
+  /** The bars of each row or column, those side by side apart. */
+  const tracks = new Map<number, { host: Element; bar: ValueBar }[]>();
+  for (const [host, index] of hosts) {
+    const bar = bars[index];
+    const track = bar && tracks.get(bar.center);
+    if (track) track.push({ host, bar }); else if (bar) tracks.set(bar.center, [{ host, bar }]);
   }
-  const order = new Map([...glyphs].sort(byPlace).map(({ text }, i) => [text, i]));
-  const inOrder = (a: Homeless, b: Homeless) => a.direction - b.direction || a.direction * ((order.get(a.text) ?? 0) - (order.get(b.text) ?? 0));
-  return [...leaning.sort(inOrder), ...met.sort(inOrder)];
+  for (const { text, bar, box, leans, direction } of homeless) {
+    const spanOf = ({ from, to }: Span) => { const [near, far] = [direction * from, direction * to].sort((a, b) => a - b) as [number, number]; return { near, far }; };
+    // Its middle has to lie on its own bar, else it reads as the status of the next. The engine writes it beside a column that is narrower than the glyph.
+    const { from, to } = across(box);
+    const onTrack = (middle: number) => Math.abs(middle - bar.center) <= bar.thickness / 2;
+    const toBar = onTrack((from + to) / 2) ? 0 : bar.center - (from + to) / 2;
+    const shift = toBar + (holds(sides, { from: from + toBar, to: to + toBar }) ? 0 : intoRoom(from + toBar, to + toBar, sides.from, sides.to));
+    const inside = vertical ? { ...box, x: box.x + shift } : { ...box, y: box.y + shift };
+    const { near, far } = spanOf(along(box));
+    const [own, room] = [spanOf(bar), spanOf(plot)];
+    const start = leans ? room.near : Math.max(direction * bar.from, room.near);
+    // To be read as the status of its own bar, it stops at the next piece that has room for a status of its own.
+    const limit = (tracks.get(bar.center) ?? []).reduce((end, { host, bar: other }) => {
+      const span = spanOf(other);
+      return host !== text.__hostTarget && span.far > own.far && inked(host.style.fill) && span.far - span.near >= far - near ? Math.min(end, span.near) : end;
+    }, room.far);
+    const others = spots.beside(inside);
+    // Some px behind what stands before it where the row has them, else right beside it.
+    const free = [VALUE_DISTANCE, 0].flatMap(gap => [start, ...others.map(other => spanOf(along(other.box)).far + gap)].filter(at => at >= start && at + far - near <= limit).sort((a, b) => a - b));
+    const place = !onTrack((from + to) / 2 + shift) ? undefined : (leans ? free : [near, ...free]).map(at => {
+      const step = direction * (at - near);
+      return vertical ? { ...inside, y: inside.y - step } : { ...inside, x: inside.x + step };
+    }).find(each => inPlot(each) && !others.some(other => other.owner !== text.__hostTarget && meets(other.box, each)));
+    if (place) {
+      text.__hostTarget?.setTextConfig({ offset: [place.x - box.x, place.y - box.y] });
+      settle(text, place);
+    } else {
+      text.ignore = true;
+      text.markRedraw();
+    }
+  }
 }
 
 /** Writes the value of a plain bar in its place, or hides it. The engine sets all of this again in its next pass. */
@@ -721,9 +733,7 @@ function placeTexts(ecModel: GlobalModel, api: Api) {
   const moves = movesOver(painted, yields);
   containReferences(references, painted, moves, area);
   // The glyph of a tiny bar would lean over the names.
-  const along: Along = ({ x, y, width, height }) => vertical ? { from: -(y + height), to: -y } : { from: x, to: x + width };
-  const outlines = [...painted].flatMap(([element, { boxes }]): Outline[] => element.name === BAR_STATUS_OUTLINE ? [{ round: element.getBoundingRect(), strokes: boxes }] : []);
-  placeStatuses(homelessStatuses(glyphs, outlines, painted, along, area, vertical, (glyph, size, direction) => rowEnd(glyph, size, direction, bars, hosts, along(area))), painted, moves, along, vertical);
+  placeStatuses(glyphs, painted, yields, bars, hosts, area, vertical);
 
   const obstacleOf = (box: Rect): ValueObstacle => vertical
     ? { from: -(box.y + box.height), to: -box.y, center: box.x + box.width / 2, thickness: box.width }
