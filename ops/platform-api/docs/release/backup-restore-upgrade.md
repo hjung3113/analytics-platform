@@ -290,9 +290,9 @@ you *go on* with `upgrade.sh local` after such a restore, `:local` must name the
 
 After a failure in step 3 you may also start the installation as it was, if the script ended without `The maintenance lock is KEPT`
 (otherwise first do what it says there) and the installation is in neither case 1 (never switched to since its restore) nor case 2
-(applies without a pin file too) [below](#starting-a-restored-installation). With or without a pin file, run the `start backend` command of step 3 (add `edge` if it was stopped
-too). It starts the existing containers with the image and settings they already have; `up -d` would recreate them with what
-`:local`, the pin file and the env file say now. Without a backend container there is nothing to start.
+(applies without a pin file too) [below](#starting-a-restored-installation). With or without a pin file, start only the existing container:
+`docker start "$(docker compose -p <project> --env-file <env> -f <compose> ps -a -q backend)"` (then the same with `edge` if it was stopped too). It keeps its image and settings.
+`compose start backend` also runs the existing `migrate` and `minio-bootstrap` containers again; `up -d` recreates with what `:local`, the pin file and the env file say now. Without a backend container there is nothing to start.
 
 ### Starting a restored installation
 
