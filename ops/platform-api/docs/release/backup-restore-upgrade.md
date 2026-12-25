@@ -318,16 +318,18 @@ To move data, take a backup and [restore it into a new project](#restore-into-an
    before the migration. When this part fails, the script stops here too: nothing is migrated and the backend stays stopped.
    In both cases below the command it prints recreates the two containers (`--force-recreate`): compose older than 2.32 leaves them on the
    volumes they have when only a volume name changed. An exported volume variable wins over the env file only. The command holds the `-f` files of this
-   run: when the earlier volumes come from another compose file or override, name that one in the command and for the rerun (`--compose-file`, `BK_COMPOSE_OVERRIDE`).
+   run: when the earlier volumes come from another compose file or override, name that one in the command.
    - *They did not become ready, or their start was interrupted:* the start above no longer holds. Correct the cause, make sure that the volume settings (`RELEASE_POSTGRES_VOLUME`
      and `RELEASE_MINIO_VOLUME`, or the volumes of a compose file or an override) name the volumes that were in use before this run, and start both with
      the command it prints. After an interrupted start the first run of that command may only clean up and fail: run it once more then. If it fails again,
-     correct the cause it names. Only when it has succeeded, run `upgrade.sh` again with the same arguments, or start the backend if it was running when the script started. If it was not, the other way is
+     correct the cause it names. Only when it has succeeded, run `upgrade.sh` again for the same version and project, with the env file, compose file and
+     override used for that command (`--env-file`, `--compose-file`, `BK_COMPOSE_OVERRIDE`), or start the backend if it was running when the script started. If it was not, the other way is
      to go back as described [there](#the-backend-was-not-running-when-the-script-started).
    - *Postgres runs another database, minio does not have the attachment bucket that was backed up, or one of them cannot be read:* start nothing and do not
      run the script again as it is: the containers may be on other volumes now. The run did not change or remove the volumes that were in use before.
      If a volume setting was changed (the two variables, a compose file or an override), name the earlier volumes again, then start `postgres` and `minio`
-     with the command it prints, which moves them back. Only when that command has succeeded, run `upgrade.sh` again with the same arguments, or start the backend if it was running when
+     with the command it prints, which moves them back. Only when that command has succeeded, run `upgrade.sh` again for the same version and project, with the env file, compose file and
+     override used for that command (`--env-file`, `--compose-file`, `BK_COMPOSE_OVERRIDE`), or start the backend if it was running when
      the script started. If no volume setting was changed, or that does not help, restore the backup it names into a new project.
 4. Moves the backend, migrate and web image ids read before the check onto the `:local` tags together and runs the `migrate` job. On a non-zero exit
    the backend **stays stopped** and the script prints the journal inspection command and, if the backend was running

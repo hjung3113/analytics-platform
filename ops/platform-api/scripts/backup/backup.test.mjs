@@ -1240,25 +1240,28 @@ describe('upgrade.sh ordering (stub docker)', () => {
         err,
       );
     };
-    // The two volume variables against the env file, and the files that the printed command and the rerun hold.
+    // The files of the way back, not the arguments of the failed run: those can name the other volumes again.
+    const RERUN =
+      'run upgrade.sh again for the same version and project, with the env file, compose file and override used for that command (--env-file, --compose-file, BK_COMPOSE_OVERRIDE)';
+    // The two volume variables against the env file, and the files that the printed command holds.
     const assertVolumeSettings = (r) => {
       for (const text of [
         `RELEASE_POSTGRES_VOLUME and RELEASE_MINIO_VOLUME, where an exported value wins over the one in ${r.envFile}; or the volumes of a compose file or an override)`,
-        'The command below holds the -f files of this run: when the earlier volumes come from another compose file or override, name that one there and for the rerun (--compose-file, BK_COMPOSE_OVERRIDE).',
+        'The command below holds the -f files of this run: when the earlier volumes come from another compose file or override, name that one there.',
       ])
         assertInOrder(r.err, [text, ' up -d --force-recreate ']);
     };
     // Nothing starts and nothing is run again before the earlier volumes are named; without a changed volume only the restore is left.
     const assertUnconfirmed = (r, state, { pins, pinFile, dataUp }) => {
       assert.deepEqual(printedStarts(r.err), [dataUp]);
-      assert.doesNotMatch(r.err, /Go on|To serve again|mv -f/);
+      assert.doesNotMatch(r.err, /Go on|same arguments|To serve again|mv -f/);
       assertInOrder(r.err, [
         'Do NOT start platform-api or run upgrade.sh on it again as it is now',
         'did not change or remove the volumes that were in use before',
         'If a volume setting was changed (RELEASE_POSTGRES_VOLUME',
         '1. Name the volumes that were in use before this run again. Without this do neither',
         dataUp,
-        '3. Only when that command has succeeded, run upgrade.sh again with the same arguments',
+        `3. Only when that command has succeeded, ${RERUN}`,
         ...(state === 'running' ? ['docker start platform-api-backend-1\n'] : []),
         'If no volume setting was changed, or that does not help: restore the verified backup',
         'scripts/backup/restore.sh ',
@@ -1303,11 +1306,12 @@ describe('upgrade.sh ordering (stub docker)', () => {
             assertInOrder(last, [
               dataUp,
               'After an interrupted start the first run of this command may only clean up and fail: run it once more then. If it fails again, correct the cause it names.\n',
-              'Only when it has succeeded, run upgrade.sh again',
+              `Only when it has succeeded, ${RERUN}`,
             ]);
             // In the whole output: a rerun is named once, after that command.
-            const reruns = [...r.err.matchAll(/upgrade\.sh again|same arguments|Go on/g)];
-            assert.equal(r.err.split('same arguments').length, 2, r.err);
+            const reruns = [...r.err.matchAll(/upgrade\.sh again|Go on/g)];
+            assert.equal(reruns.length, 1, r.err);
+            assert.doesNotMatch(r.err, /same arguments/);
             for (const rerun of reruns) assert.ok(rerun.index > r.err.indexOf(dataUp), r.err);
             const back = last.indexOf('docker start platform-api-backend-1');
             assert.equal(back > last.indexOf(dataUp), state === 'running', r.err);
