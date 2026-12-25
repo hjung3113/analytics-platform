@@ -104,7 +104,7 @@ let linked: boolean;
 let respond: () => ActionResponse<never> | Promise<ActionResponse<never>>;
 let writes: MenuAction[];
 /** The answer to a read of the Round's 사람 등록 항목; a refusal comes before the list. */
-let issueRefusal: ApiResponse<never> | null;
+let issueRefusal: ApiResponse<never> | Promise<ApiResponse<never>> | null;
 let issueList: (params: Record<string, unknown>) => { rows: ValidationIssueRow[]; nextCursor?: string } | Promise<{ rows: ValidationIssueRow[] }>;
 /** Reads of the Round's 사람 등록 항목 lists. */
 let tableReads: number;
@@ -151,7 +151,7 @@ function mount() {
       const params = query.params as Record<string, unknown>;
       switch (query.endpoint) {
         case 'logLifecycle.vfReviewItems': return params.itemId && targetRead ? targetRead : ok(review(params.itemId, linked));
-        case 'logLifecycle.validationIssues': tableReads += 1; if (params.limit === 10) gateIssueReads += 1; return issueRefusal ?? ok(await issueList(params));
+        case 'logLifecycle.validationIssues': tableReads += 1; if (params.limit === 10) gateIssueReads += 1; return (await issueRefusal) ?? ok(await issueList(params));
         case 'logLifecycle.roundWorkspace': return ok(workspace);
         case 'logLifecycle.projectDetail': return ok(project);
         case 'logLifecycle.roundDetail': return ok(round);
@@ -582,9 +582,14 @@ describe('the project workspace, whose Gate stage mounts a new Round view', () =
     const settle = await sendAndClose();
     fireEvent.click(await screen.findByRole('button', { name: 'Gate' }, wait));
     await screen.findByText(EXISTING, {}, wait);
-    issueRefusal = refusals[403];
+    const refusal = deferred<ApiResponse<never>>();
+    issueRefusal = refusal.promise;
+    const before = gateIssueReads;
     await settle();
-    await waitFor(() => expect(screen.queryByText(EXISTING)).toBeNull(), wait);
+    await waitFor(() => expect(gateIssueReads).toBe(before + 1), wait);
+    // The row is hidden while the re-read runs, so only its absence after the refusal proves that the list is dropped.
+    await act(async () => { refusal.resolve(refusals[403]); await refusal.promise; });
+    expect(screen.queryByText(EXISTING)).toBeNull();
     expect(screen.getByRole('textbox', { name: /결정 사유/ })).toBeVisible();
   });
 

@@ -173,7 +173,8 @@ export function mountVfRound({ review, reads = {}, live = {}, actions = {}, issu
   review(params: Record<string, unknown>): Answer; reads?: Record<string, unknown>;
   /**
    * Reads answered once per read instance, as the Round's protected reads are: a remount reads again, a re-render does not. A create or
-   * link answered `ok` invalidates `vfReviewItems`, as the Kernel does, so a read that follows it (`refreshIds`) is answered again.
+   * link invalidates `vfReviewItems` on every answer except `invalid` and `error`, as the Kernel does, so a read that follows it
+   * (`refreshIds`) is answered again.
    */
   live?: Record<string, () => unknown>;
   actions?: Record<string, Run>;
@@ -224,7 +225,7 @@ export function mountVfRound({ review, reads = {}, live = {}, actions = {}, issu
           pending: false,
           run: name !== 'vfItemCreateIssue' && name !== 'vfItemLinkIssue' ? runOf(name) : async (...input: Parameters<Run>) => {
             const result = await runOf(name)(...input);
-            if (result.outcome === 'ok') setReviewEpoch(old => old + 1);
+            if (result.outcome !== 'invalid' && result.outcome !== 'error') setReviewEpoch(old => old + 1);
             return result;
           },
         }),
