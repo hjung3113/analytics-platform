@@ -238,7 +238,7 @@ describe('one-time login return (#2195)', () => {
 });
 
 /** What the server does with a finished login: opens the sanitized `return_to` in this tab. */
-const finishLogin = (href: string) => { history.replaceState(null, '', sanitizeReturnTo(new URL(href, location.origin).searchParams.get('return_to') ?? undefined)); };
+const finishLogin = (href: string) => { history.replaceState(null, '', sanitizeReturnTo(new URL(href, location.origin).searchParams.get('return_to') ?? '')); };
 /** Storage that can be read but neither written nor cleared, until `restore()`. */
 const blockWrites = () => {
   const storage = Object.getPrototypeOf(window.sessionStorage);
@@ -280,7 +280,7 @@ describe('login return bound to its login attempt (#3389)', () => {
   it('keeps the attempt when the server asks for the login again', async () => {
     finishLogin(loginHref({ pathname: path, search: older }, undefined, 'u1'));
     const again = await createRealAssembly({ bootstrap: async () => ({ kind: 'login' }), where: () => location })();
-    if (!('redirect' in again)) throw new Error('Expected a login redirect');
+    if (!('redirect' in again) || again.redirect === undefined) throw new Error('Expected a login redirect');
     finishLogin(again.redirect);
     await boot();
     expect(location.pathname + location.search).toBe(path + older);
