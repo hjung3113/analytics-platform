@@ -66,8 +66,8 @@ export function FittedText({ name = '', value = '', share = '', gap = '', others
   return <span ref={attach} title={titled || cut ? whole.text : undefined} className={`relative block min-w-0 whitespace-nowrap ${className}`}>
     <span className="block overflow-hidden text-transparent forced-colors:opacity-0">{whole.text}</span>
     <span aria-hidden className={`pointer-events-none absolute inset-y-0 -right-px flex flex-wrap content-start overflow-clip ${centred ? '-left-px justify-center' : 'left-0'}`}>
-      {/* Nothing wide stands first, so that a figure alone can leave the line too. */}
-      <span className="w-0" />
+      {/* One line high and 0px wide, it holds the first line, so that a figure alone leaves to a line below the box too. */}
+      <span className="h-lh w-0" />
       {head && <PaintedText text={head} className="max-w-full overflow-hidden" />}
       {figure && <PaintedText text={(head && whole.gap) + figure} className="whitespace-pre" />}
       {part && <PaintedText text={PART_GAP + part} className="whitespace-pre" />}

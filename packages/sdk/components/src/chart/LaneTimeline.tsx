@@ -28,7 +28,7 @@ import { laneImageBlob } from './chartImageCopy';
 import type { LaneItem } from './laneTimelineModel';
 import { AnalysisSectionContext } from '../archetypes/AnalysisSectionContext';
 import { PaintedText } from './FittedText';
-import { showGutterName } from './gutterName';
+import { clearGutterName, showGutterName } from './gutterName';
 import { useShownInputs } from './usePanelShown';
 import { useRangeBrush, type RangeBrushOptions } from './useRangeBrush';
 import { chartToolVariant } from './chartChrome';
@@ -223,8 +223,9 @@ export function LaneTimeline(props: LaneTimelineProps) {
     <div className="scrollbar-panel overflow-x-auto">
       <div className="min-w-[352px]">
         <canvas ref={axis} aria-hidden className="block w-full" />
-        <div ref={scroll} data-lane-scroll className="relative scrollbar-panel overflow-y-auto overscroll-contain">
+        <div ref={scroll} data-lane-scroll onScroll={() => clearGutterName(canvas.current)} className="relative scrollbar-panel overflow-y-auto overscroll-contain">
           <div className="sticky top-0 h-0"><canvas ref={canvas} role="img" aria-label={props.ariaLabel} className="block w-full touch-pan-y"
+            onPointerLeave={() => clearGutterName(canvas.current)}
             onPointerMove={event => {
               const { left, top } = event.currentTarget.getBoundingClientRect();
               const row = Math.floor((event.clientY - top + (scroll.current?.scrollTop ?? 0)) / ROW_HEIGHT);

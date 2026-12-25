@@ -196,6 +196,22 @@ describe('names in the 112px gutter', () => {
     const over = (clientX: number, clientY: number) => { fireEvent.pointerMove(plot, { clientX, clientY }); return plot.title; };
     expect([over(20, 12), over(20, 36), over(20, 12), over(200, 12)]).toEqual([names[0], '', names[0], '']);
   });
+  it.each(['lane chart', 'ordered track'])('names no row that is no longer under the pointer after a scroll or when it leaves: %s', kind => {
+    const names = ['Loading robot of the north line', 'Loading robot of the south line', 'Washer'];
+    const { container } = render(<I18nProvider>{kind === 'lane chart'
+      ? <LaneTimeline ariaLabel="Plot" lanes={names.map(label => ({ id: label, label, segments: label === 'Washer' ? [{ id: label, start: 0, end: 10 }] : [] }))} />
+      : <OrderedIntervalTrack ariaLabel="Plot" domain={[0, 10]} states={{ ok: { label: 'ok', colorToken: 'chart-series-1' } }} lanes={names.map(label => ({ laneKey: label, label }))} items={[]} />}</I18nProvider>);
+    const plot = screen.getByRole<HTMLCanvasElement>('img', { name: 'Plot' });
+    const over = () => { fireEvent.pointerMove(plot, { clientX: 20, clientY: 12 }); return plot.title; };
+    expect(over()).toBe(names[0]);
+    const scroller = container.querySelector('[data-lane-scroll], [data-ordered-scroll]')!;
+    scroller.scrollTop = 24;
+    fireEvent.scroll(scroller);
+    expect(plot.title).toBe('');
+    expect(over()).toBe(names[1]);
+    fireEvent.pointerLeave(plot);
+    expect(plot.title).toBe('');
+  });
   it('fits no lane name in a panel that was never shown', () => {
     const measured: string[] = [];
     setChartTextMeasurer(text => { measured.push(text); return [...text].length * 10; });

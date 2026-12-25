@@ -20,7 +20,7 @@ import { fitName, fitRowNames } from './chartTextFit';
 import { elementTextFont, useChartFontGeneration } from './chartTextMeasure';
 import { itemAt } from '../itemAt';
 import { useSameValue } from './chartDrawing';
-import { showGutterName } from './gutterName';
+import { clearGutterName, showGutterName } from './gutterName';
 import { useShownInputs } from './usePanelShown';
 
 type PlotProps = Pick<
@@ -622,6 +622,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
         className="relative scrollbar-panel overflow-y-auto"
         onScroll={(event) => {
           setTop(event.currentTarget.scrollTop);
+          clearGutterName(canvas.current);
           props.onHover(null, 0, 0);
         }}
       >
@@ -637,7 +638,10 @@ export function OrderedIntervalPlot(props: PlotProps) {
               showGutterName(event.currentTarget, inGutter ? labels[row] : undefined, gutter.current?.rows[row]);
               props.onHover(hit ?? null, event.clientX, event.clientY);
             }}
-            onPointerLeave={() => props.onHover(null, 0, 0)}
+            onPointerLeave={(event) => {
+              clearGutterName(event.currentTarget);
+              props.onHover(null, 0, 0);
+            }}
             onPointerDown={(event) => {
               if (
                 event.button !== 0 ||

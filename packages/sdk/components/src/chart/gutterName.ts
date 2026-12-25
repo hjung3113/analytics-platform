@@ -6,3 +6,5 @@ export function showGutterName(canvas: HTMLCanvasElement, name: string | undefin
   const title = name !== undefined && drawn !== name ? name : '';
   if (canvas.title !== title) canvas.title = title;
 }
+/** For a scroll and a pointer that leaves: another row stands under the pointer, or none. The next pointer move names it. */
+export const clearGutterName = (canvas: HTMLCanvasElement | null) => { if (canvas) showGutterName(canvas, undefined, undefined); };

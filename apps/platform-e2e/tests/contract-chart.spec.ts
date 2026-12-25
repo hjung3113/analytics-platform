@@ -571,27 +571,37 @@ test.describe('차트 카탈로그 — 종류별 상호작용 (06 §16, #530)', 
     const entry = page.getByRole('region', { name: '판정 비율 도넛', exact: true }).getByRole('group', { name: '범례', exact: true }).locator('[title*=" · "]').first();
     await expect(entry).toBeVisible();
     // All within one task, so no size reaches the chart in between: what is painted at each width is what the page alone makes of the last fit.
-    const seen = await entry.evaluate(element => {
-      const host = element as HTMLElement;
-      const figures = [...host.querySelectorAll<HTMLElement>('[data-painted-text]')].slice(1);
+    const sweep = (target: Locator, { unnamed = false, figuresFrom = 1 } = {}) => target.evaluate((element, { unnamed, figuresFrom }) => {
+      const host = (unnamed ? element.cloneNode(true) : element) as HTMLElement;
+      // The key of a slice without a name: the same line, of which the name is not painted.
+      if (unnamed) { host.querySelector('[data-painted-text]')?.remove(); element.after(host); }
+      const figures = [...host.querySelectorAll<HTMLElement>('[data-painted-text]')].slice(unnamed ? 0 : figuresFrom);
       const states = new Set<string>();
       const cut: string[] = [];
-      for (let width = Math.ceil(host.getBoundingClientRect().width); width >= 8; width -= 1) {
+      for (let width = Math.ceil(element.getBoundingClientRect().width); width >= 8; width -= 0.25) {
         host.style.width = `${width}px`;
         const line = figures[0]?.parentElement?.getBoundingClientRect();
         if (!line) return { states: [], cut: ['no figure'] };
         states.add(figures.map(figure => {
           const box = figure.getBoundingClientRect();
           if (box.top >= line.bottom - 0.5) return 'left out';
-          if (box.right > line.right + 0.5 || box.bottom > line.bottom + 0.5) cut.push(`${width}px: ${figure.dataset.paintedText}`);
+          if (box.left < line.left - 0.5 || box.right > line.right + 0.5 || box.bottom > line.bottom + 0.5) cut.push(`${width}px: ${figure.dataset.paintedText}`);
           return 'whole';
         }).join(', '));
       }
-      host.style.width = '';
+      if (unnamed) host.remove(); else host.style.width = '';
       return { states: [...states], cut };
-    });
+    }, { unnamed, figuresFrom });
+    const seen = await sweep(entry);
     expect(seen.cut).toEqual([]);
     expect(seen.states).toEqual(['whole, whole', 'whole, left out', 'left out, left out']);
+    const unnamed = await sweep(entry, { unnamed: true });
+    expect(unnamed.cut).toEqual([]);
+    expect(unnamed.states).toEqual(['whole, whole', 'whole, left out', 'left out, left out']);
+    // The amount in the ring stands in the middle of its room and has no name beside it.
+    const amount = await sweep(page.getByTestId('donut-centre').locator('.t-card-title'), { figuresFrom: 0 });
+    expect(amount.cut).toEqual([]);
+    expect(amount.states).toEqual(['whole', 'left out']);
   });
   test('kind 딥링크·새로고침·뒤로·앞으로', async ({ page }, testInfo) => {
     await signInAs(page, 'engineer');
