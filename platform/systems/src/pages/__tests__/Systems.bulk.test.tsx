@@ -156,14 +156,14 @@ describe('confirmation', () => {
     await mount();
     const drawer = await draftOf(B);
     fireEvent.click(within(drawer).getByRole('button', { name: '상세 닫기' }));
-    expect(within(row(B)).getByText('미저장 · 지정 0명')).toBeTruthy();
+    expect(within(row(B)).getByText('미저장')).toBeTruthy();
     const dialog = await ask('지정한 사람만으로', '생산 분석', '설비 점검');
     expect(fact(dialog, /^미저장 초안 1개$/)?.textContent).toContain('설비 점검: 저장된 설정에서 바꿉니다. 초안에 적은 내용은 적용하지 않고 남겨 둡니다.');
     fireEvent.click(within(dialog).getByRole('button', { name: '취소' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     press('모두로');
     expect(isOff(within(await screen.findByRole('dialog')).getByRole('button', { name: '0개 시스템에 적용' }))).toBe(true);
-    expect(within(row(B)).getByText('미저장 · 지정 0명')).toBeTruthy();
+    expect(within(row(B)).getByText('미저장')).toBeTruthy();
   });
 });
 
@@ -209,6 +209,9 @@ describe('drawer', () => {
     expect(bar()?.textContent).not.toContain('저장했습니다');
     fireEvent.click(within(drawer).getByRole('button', { name: '상세 닫기' }));
     await waitFor(() => expect(bar()?.textContent).toContain('설비 점검 · VOC 등록 권한을 저장했습니다.'));
+    await pick('교대 일지');
+    const [saved, count] = [within(bar()).getByText(/저장했습니다/), within(bar()).getByTestId('selected-count')];
+    expect(saved.compareDocumentPosition(count) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(within(row(B)).getByText('설비 점검'));
     expect(within(await screen.findByRole('dialog')).getByText('VOC 등록 권한을 저장했습니다.')).toBeTruthy();
   });

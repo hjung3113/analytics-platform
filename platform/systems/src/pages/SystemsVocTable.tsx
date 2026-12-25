@@ -26,16 +26,16 @@ export function SystemsVocTable({ rows, status, openId, onOpen, notice, bulk }: 
   const deselect = (ids: readonly string[]) => setSelectedIds(current => current.filter(id => !ids.includes(id)));
   // Base widths leave the setting in view beside the open drawer; a wide card stretches them.
   const columns = useMemo((): PlatformColumn<Row>[] => [
-    { id: 'business', header: m('systemsBusinessSystem'), size: 150, cellKind: 'longText', value: row => row.business ?? '', isCellEmpty: row => row.business === null, cell: () => '—' },
+    { id: 'business', header: m('systemsBusinessSystem'), size: 108, cellKind: 'longText', value: row => row.business ?? '', isCellEmpty: row => row.business === null, cell: () => '—' },
     {
-      id: 'name', header: m('systemsTrackedSystem'), size: 180, hideable: false, exportValue: row => row.name,
+      id: 'name', header: m('systemsTrackedSystem'), size: 124, hideable: false, exportValue: row => row.name,
       cell: row => <span className="flex min-w-0 items-center gap-2">
         <span className="truncate" title={row.name}>{row.name}</span>
         {row.archived && <StatusBadge tone="neutral" className="shrink-0">{m('systemsArchived')}</StatusBadge>}
       </span>,
     },
     { id: 'link', header: m('systemsLink'), size: 110, cellKind: 'badge', value: row => row.linkText, cell: row => row.link },
-    { id: 'voc', header: m('systemsVocCreate'), size: 310, value: row => row.vocRank, exportValue: row => row.vocText, cell: row => row.voc },
+    { id: 'voc', header: m('systemsVocCreate'), size: 252, value: row => row.vocRank, exportValue: row => row.vocText, cell: row => row.voc },
   ], [m]);
   return <PlatformDataTable<Row> title={m('systemsBusinessSystemsAndTheirTrackedSystems')} hideTitle ariaLabel={m('systemsBusinessSystemsAndTheirTrackedSystems')}
     compact compactDescription={status}
@@ -47,7 +47,7 @@ export function SystemsVocTable({ rows, status, openId, onOpen, notice, bulk }: 
       // While a run is on, rows may leave the selection but none may join it.
       onChange: next => setSelectedIds(current => running.current ? current.filter(id => next.includes(id)) : next),
       bar: (ids, { hiddenCount }) => <>
-        {notice && <p role="status" className="border-border-subtle has-[+[data-batch-bar-empty]]:border-t has-[+[data-batch-bar-empty]]:px-3 has-[+[data-batch-bar-empty]]:py-2">{notice}</p>}
+        {notice && <p role="status">{notice}</p>}
         <BatchActionBar rows={rows} selectedIds={ids} getRowId={getRowId} getRowLabel={getRowLabel}
           actions={bulk.actions.map(({ mode, label }) => ({
             id: mode, label, reason: 'forbidden' as const,

@@ -62,13 +62,14 @@ export function SystemVocPermissions<R extends SystemPermissionRow>(props: Props
   return <VocPermissionsBody {...props} />;
 }
 
-function VocCell({ setting, draft }: { setting: VocSetting | null; draft: VocSetting | null }) {
+function VocCell({ setting, hasDraft }: { setting: VocSetting | null; hasDraft: boolean }) {
   if (setting === null) return <StatusBadge tone="neutral">확인 필요</StatusBadge>;
   const adminOnly = setting.mode === 'restricted' && setting.people.length === 0;
   return <span className="inline-flex items-center gap-2 whitespace-nowrap">
     <StatusBadge tone={adminOnly ? 'warning' : setting.mode === 'restricted' ? 'info' : 'neutral'}>{vocSettingLabel(setting)}</StatusBadge>
     {adminOnly && <span className="text-xs text-text-warning-label">Admin만 등록 가능</span>}
-    {draft && <StatusBadge tone="warning" dot>미저장 · {vocSettingLabel(draft)}</StatusBadge>}
+    {/* The drawer says what the draft holds; here it would push the setting out of a narrow card. */}
+    {hasDraft && <StatusBadge tone="warning" dot>미저장</StatusBadge>}
   </span>;
 }
 
@@ -88,7 +89,7 @@ function VocPermissionsBody<R extends SystemPermissionRow>({ rows, renderList, r
       mode: setting?.mode ?? null,
       vocText: setting ? vocSettingLabel(setting) : '확인 필요',
       vocRank: setting === null ? -1 : setting.mode === 'open' ? 0 : 1 + setting.people.length,
-      voc: <VocCell setting={setting} draft={setting && draft && !sameVocSetting(draft, setting) ? draft : null} />,
+      voc: <VocCell setting={setting} hasDraft={setting !== null && draft !== undefined && !sameVocSetting(draft, setting)} />,
       lockReason: row.platform ? '플랫폼은 항상 모두 · 일괄 변경 제외'
         : row.archived ? '보관된 시스템 · 일괄 변경 제외'
         // A failed read in the middle of a run must not drop the waiting rows unreported: the run refuses each by name.
