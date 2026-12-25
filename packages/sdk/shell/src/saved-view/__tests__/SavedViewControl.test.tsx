@@ -7,6 +7,7 @@ import { groupId, spaceId, type GroupMember, type MenuViewPanels, type PlatformA
 import { I18nProvider, PlatformProvider, createRegistry, diagnoseSavedView, useSavedViewPanels, useSavedViewSupport, useUnsavedGuard, type UnsavedPanels } from '@ap/kernel';
 import { PaneQueryDraftProvider, PaneScreenProvider, useHostPlatform, useLeaveRequest } from '@ap/kernel/host';
 import { ToastProbe, createFakeSavedViewStore as createFakeViewStore, memoryStorage, noContext, testAdapter, testSavedView as viewOf, testSession, testSpace, testViewCapabilities as ALL, useTestSavedViewTableSlots, useToastsForTest, type FakeSavedViewStore as FakeViewStore } from '@ap/kernel/testing';
+import type { ViewSelectorProps } from '@ap/components';
 import { AppSidebar } from '../../frame/AppSidebar';
 import { GlobalContextBar } from '../../context/GlobalContextBar';
 import { AppShell } from '../../frame/AppShell';
@@ -15,6 +16,17 @@ import { AppShell } from '../../frame/AppShell';
 vi.mock('@ap/kernel', async importOriginal => {
   const actual = await importOriginal<typeof import('@ap/kernel')>();
   return { ...actual, diagnoseSavedView: vi.fn(actual.diagnoseSavedView) };
+});
+
+// Passes through to the real selector; one test hears what a save that its switch question started answers (#4755).
+const switchSave = vi.hoisted((): { heard: ((answer: void | boolean) => void) | null } => ({ heard: null }));
+vi.mock('@ap/components', async importOriginal => {
+  const actual = await importOriginal<typeof import('@ap/components')>();
+  const listened = (ask: NonNullable<ViewSelectorProps['onAskSwitch']>) => () => {
+    const { onSaveAs, ...saves } = ask();
+    return { ...saves, onSaveAs: async () => { const answer = await onSaveAs?.(); switchSave.heard?.(answer); return answer; } };
+  };
+  return { ...actual, ViewSelector: (props: ViewSelectorProps) => actual.ViewSelector(switchSave.heard && props.onAskSwitch ? { ...props, onAskSwitch: listened(props.onAskSwitch) } : props) };
 });
 
 // One declaration of menu keys: capture, restore and diagnose all read it the same way.
@@ -47,7 +59,7 @@ const selector = () => screen.getByRole('button', { name: /^저장된 뷰:/, hid
 const toasts = () => Array.from(screen.getByRole('list', { name: 'toasts', hidden: true }).querySelectorAll('li'), li => li.textContent);
 const gateOf = () => { let release: () => void = () => {}; const promise = new Promise<void>(resolve => { release = resolve; }); return { promise, release }; };
 beforeEach(() => { support = baseSupport; vi.stubGlobal('localStorage', memoryStorage()); localStorage.setItem('platform:query-bar-collapsed:v1:u1:home', 'false'); /* these tests drive the open editor; the arrival default is pinned in QueryBar.test.tsx (#1892) */ vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }); window.sessionStorage.clear(); });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
+afterEach(() => { cleanup(); switchSave.heard = null; vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
 describe('saved view delete Undo', () => {
   const deleted = { id: L1.id, version: 4 };
@@ -3101,8 +3113,61 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
         await expectOver(user, '저장본과 같게 만들기');
       }, 15_000);
 
+      describe('another tab stores the new view again before the share is done', () => {
+        const theirs = { version: 1 as const, instances: [{ id: 'theirs', source: { kind: 'declared' as const, panel: 'theirs' }, inputs: [], outputs: [] }] };
+        const reordered = { instances: edited.instances.map(instance => Object.fromEntries(Object.entries(instance).reverse())), version: 1 as const };
+        const storeAgain = (store: FakeViewStore, change: object) => {
+          const view = made(store);
+          if (!view) throw new Error('the new view is not stored');
+          store.rows.set(view.id, { ...view, ...change, version: view.version + 1 } as typeof view);
+        };
+        /** The first share is refused after the view was stored, the other tab stores it, and the retry is told of the conflict. */
+        async function conflicted(change: object) {
+          const { user, store } = await asked();
+          store.failShare = true;
+          await share(user);
+          await sharePicker().findByRole('alert');
+          store.failShare = false;
+          storeAgain(store, change);
+          await share(user);
+          await waitFor(() => expect(sharePicker().getByRole('alert')).toHaveTextContent(CONFLICT));
+          return { user, store };
+        }
+        const SHARED = { kind: 'groups', groupIds: ['g1'] };
+
+        it('shares it and stays when it no longer holds the panels on screen', async () => {
+          const { user, store } = await conflicted({ panels: theirs });
+          await share(user);
+          await expectStayed(NAME);
+          expect(toasts()).toContain(`"${NAME}" 뷰를 저장하고 공유 대상을 정했습니다.`);
+          expect(made(store)).toMatchObject({ panels: theirs, visibility: SHARED });
+        }, 15_000);
+
+        it('stays when the conflict finds the share in place on other panels', async () => {
+          const { user, store } = await asked();
+          const { setVisibility } = store;
+          store.setVisibility = async (...args) => { await setVisibility(...args); storeAgain(store, { panels: theirs }); return { ok: false, reason: 'conflict' }; };
+          await share(user);
+          await expectStayed(NAME);
+          expect(made(store)).toMatchObject({ panels: theirs, visibility: SHARED });
+        }, 15_000);
+
+        it.each([
+          ['its conditions', { context: { roomNames: ['ETCH'] } }],
+          ['the key order of its panels', { panels: reordered }],
+        ])('opens the picked view when only %s changed', async (_name, change) => {
+          const { user, store } = await conflicted(change);
+          await share(user);
+          await expectSwitched();
+          expect(made(store)).toMatchObject({ ...change, panels: edited, visibility: SHARED });
+        }, 15_000);
+      });
+
       it('never switches once the menu was left with the share step open', async () => {
+        const answers: unknown[] = [];
+        switchSave.heard = answer => answers.push(answer);
         const { store } = await asked();
+        expect(answers).toEqual([]);
         const get = vi.spyOn(store, 'get');
         await act(async () => { platform.navigate(`/live?scopeId=MEM&${period}`); });
         expect(platform.route?.menu.id).toBe('live');
@@ -3110,6 +3175,8 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
         expect(get).not.toHaveBeenCalled();
         expect(store.calls).toEqual([]);
         expect(platform.route?.menu.id).toBe('live');
+        // Not only no switch: the save that the question waits for has ended.
+        expect(answers).toEqual([false]);
       }, 15_000);
     });
 

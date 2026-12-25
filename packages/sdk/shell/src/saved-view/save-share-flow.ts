@@ -1,5 +1,8 @@
+import type { MenuViewPanels } from '@ap/contracts';
+
 type PendingSave = { unit: 'condition-set' | 'menu-view'; name: string; myMenu?: true };
-type CreatedView = { id: string; version: number };
+/** The stored copy as it was last read. A condition set holds no panels. */
+type CreatedView = { id: string; version: number; panels?: MenuViewPanels | null | undefined };
 type SettleSave = (ok: boolean) => void;
 type SaveOutcome = { kind: 'unfinished' } | { kind: 'saved' } | { kind: 'share-requested'; pending: PendingSave };
 
@@ -10,8 +13,9 @@ type Idle = { kind: 'idle' };
 type Open = { attempt: SaveShareAttempt; resolve: SettleSave } & (
   | { kind: 'saving'; outcome: SaveOutcome }
   | { kind: 'handing-off'; pending: PendingSave }
-  | { kind: 'sharing'; pending: PendingSave; created?: CreatedView; error: string | null }
-  | { kind: 'shared' }
+  /** `savedPanels` are those of the first save; `created` is the copy that the next share goes to, which after a conflict can hold the panels of another tab. */
+  | { kind: 'sharing'; pending: PendingSave; savedPanels?: CreatedView['panels']; created?: CreatedView; error: string | null }
+  | { kind: 'shared'; holdsPanels: boolean }
 );
 
 export type SaveShareState = Idle | Open;
@@ -34,6 +38,18 @@ type Transition = { state: SaveShareState; settle?: { resolve: SettleSave; ok: b
 export function isSaveShareAttempt(state: SaveShareState, attempt: SaveShareAttempt): state is Open {
   return state.kind !== 'idle' && state.attempt === attempt;
 }
+
+/** Equal as stored JSON: the order of record keys is no difference. */
+function sameJson(left: unknown, right: unknown): boolean {
+  if (left === right) return true;
+  if (typeof left !== 'object' || typeof right !== 'object' || left === null || right === null || Array.isArray(left) !== Array.isArray(right)) return false;
+  const peer = new Map(Object.entries(right));
+  const entries = Object.entries(left);
+  return entries.length === peer.size && entries.every(([key, value]) => peer.has(key) && sameJson(value, peer.get(key)));
+}
+
+/** Whether the shared copy still holds the panels that the first save stored; without panels there is nothing to lose. */
+const holdsPanels = (saved: CreatedView['panels'], shared: CreatedView | undefined) => saved == null || sameJson(saved, shared?.panels);
 
 /** The only way from an open state back to idle: the state that held the answer is gone once it is given. */
 const end = ({ resolve }: Open, ok: boolean): Transition => ({ state: { kind: 'idle' }, settle: { resolve, ok } });
@@ -70,15 +86,17 @@ export function reduceSaveShare(state: SaveShareState, event: SaveShareEvent): T
         ? { state: { kind: 'sharing', attempt, resolve: state.resolve, pending: state.pending, error: null } }
         : { state };
     case 'created':
-      return state.kind === 'sharing' ? { state: { ...state, created: event.view } } : { state };
+      return state.kind === 'sharing' ? { state: { ...state, savedPanels: state.created ? state.savedPanels : event.view.panels, created: event.view } } : { state };
     case 'share-error':
       return state.kind === 'sharing' && state.error !== event.error
         ? { state: { ...state, error: event.error } }
         : { state };
     case 'shared':
-      return state.kind === 'sharing' ? { state: { kind: 'shared', attempt, resolve: state.resolve } } : { state };
+      return state.kind === 'sharing' ? { state: { kind: 'shared', attempt, resolve: state.resolve, holdsPanels: holdsPanels(state.savedPanels, state.created) } } : { state };
     case 'close-share':
-      return state.kind === 'sharing' || state.kind === 'shared' ? end(state, state.kind === 'shared') : { state };
+      if (state.kind === 'sharing') return end(state, false);
+      // The share is done either way. A switch would drop panels that the stored copy no longer holds (#4755).
+      return state.kind === 'shared' ? end(state, state.holdsPanels) : { state };
     case 'leave':
       return end(state, false);
   }

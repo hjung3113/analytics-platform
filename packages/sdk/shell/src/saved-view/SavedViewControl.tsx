@@ -56,6 +56,9 @@ function shareApplied(view: SavedView, official: boolean, wanted: ViewVisibility
   return false;
 }
 
+/** The copy the share step goes to: its panels tell whether a switch after the share would lose any (#4755). */
+const storedCopy = (view: SavedView) => ({ id: view.id, version: view.version, panels: view.kind === 'menu-view' ? view.panels : undefined });
+
 type SaveStart = ReturnType<SavedViews['startSave']>;
 type Overwrite = ReturnType<SaveStart['overwrite']>;
 type OverwriteLoss = NonNullable<Overwrite['loss']>;
@@ -397,7 +400,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
         const saved = await saving.saveAs({ name: made.name, kind: made.unit, myMenu: made.myMenu, isCurrent: () => isCurrentAttempt(attempt) });
         if (!isCurrentAttempt(attempt)) return false;
         if (!saved.ok) return 'code' in saved ? false : refused(saved.reason, { saved: false });
-        created = { id: saved.value.view.id, version: saved.value.view.version };
+        created = storedCopy(saved.value.view);
         dispatchSaveShare({ type: 'created', attempt, view: created });
       }
       const { id, version } = created;
@@ -419,7 +422,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
         if (now?.denied) return refused('forbidden', { saved: true });
         const current = latestSaveShare.current;
         if (!now || current.kind !== 'sharing' || current.created?.id !== id) return refused('unavailable', { saved: true });
-        dispatchSaveShare({ type: 'created', attempt, view: { id, version: now.view.version } });
+        dispatchSaveShare({ type: 'created', attempt, view: storedCopy(now.view) });
         if (!shareApplied(now.view, draft.mode === 'official', visibility)) return refused('conflict', { saved: true });
       }
       dispatchSaveShare({ type: 'shared', attempt });

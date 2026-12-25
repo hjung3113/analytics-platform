@@ -38,7 +38,7 @@ const previous = Symbol();
 const saving: SaveShareState = { kind: 'saving', attempt, resolve: vi.fn(), outcome: { kind: 'unfinished' } };
 const handingOff: SaveShareState = { kind: 'handing-off', attempt, resolve: vi.fn(), pending };
 const sharing: SaveShareState = { kind: 'sharing', attempt, resolve: vi.fn(), pending, error: null };
-const shared: SaveShareState = { kind: 'shared', attempt, resolve: vi.fn() };
+const shared: SaveShareState = { kind: 'shared', attempt, resolve: vi.fn(), holdsPanels: true };
 
 it.each([
   { state: saving, event: { type: 'saved', attempt: previous } },
@@ -86,6 +86,28 @@ it.each<[string, Step[], boolean]>([
   expect(settled).toEqual([...steps.slice(1).map(() => undefined), { resolve, ok }]);
   expect(state).toEqual(idle);
   for (const step of [{ type: 'close-save' }, { type: 'close-share' }, { type: 'leave' }] satisfies Step[]) expect(run(state, step)).toEqual({ state: idle });
+});
+
+const panels = (id: string) => ({ version: 1 as const, instances: [{ id, source: { kind: 'declared' as const, panel: id }, inputs: [], outputs: [] }] });
+const mine = panels('mine');
+const reordered = { instances: [{ outputs: [], inputs: [], source: { panel: 'mine', kind: 'declared' as const }, id: 'mine' }], version: 1 as const };
+it.each([
+  ['the first save, with no reread', [mine], true],
+  ['the same panels at a newer version', [mine, mine], true],
+  ['the same panels in another key order', [mine, reordered], true],
+  ['other panels', [mine, panels('theirs')], false],
+  ['no panels any more', [mine, null], false],
+  ['the same panels again at the latest reread', [mine, panels('theirs'), mine], true],
+  ['other panels at the latest reread only', [mine, mine, panels('theirs')], false],
+  ['panels where the first save had none', [null, panels('theirs')], true],
+  ['a condition set', [undefined, undefined], true],
+])('answers a finished share by whether the copy holds the panels of the first save: %s (#4755)', (_name, copies, ok) => {
+  const resolve = vi.fn();
+  let state: SaveShareState = { kind: 'sharing', attempt, resolve, pending, error: null };
+  copies.forEach((held, at) => { ({ state } = reduceSaveShare(state, { type: 'created', attempt, view: { id: 'copy', version: at + 1, panels: held } })); });
+  ({ state } = reduceSaveShare(state, { type: 'shared', attempt }));
+  expect(state.kind).toBe('shared');
+  expect(reduceSaveShare(state, { type: 'close-share', attempt })).toEqual({ state: idle, settle: { resolve, ok } });
 });
 
 it('refuses a second opener at once and keeps the open attempt', () => {
