@@ -280,7 +280,7 @@ export type PanelWorkspaceProps = {
 };
 
 const DEFAULT_COMPACT_BELOW = 900;
-/** px: the visible height assumed until the first measure (and where nothing can be measured). */
+/** px: the visible height the rows are painted for until the first measure (and where nothing can be measured). No row height is worked out from it. */
 const DEFAULT_VISIBLE = 900;
 /** px: the toolbar row and its gap, for the baseline of a workspace that has not been shown fitted yet. */
 const TOOLBAR_CHROME = 48;
@@ -303,6 +303,10 @@ const panelRemove = (id: string, primaryId: string, panel: PanelWorkspacePanel |
   if (panel?.keep) return { remove: () => {}, blocked: panel.keep.reason };
   return { remove: onRemove => removePanel(id, onRemove), blocked: null };
 };
+
+/** `viewport` when it holds for the workspace as it is known now, or `null`: a render and a command alike wait for the next measurement then. */
+const validViewport = (viewport: Viewport | null, { narrow, visible }: { narrow: boolean; visible: number | null }): Viewport | null =>
+  !narrow && viewport !== null && viewport.visible === visible ? viewport : null;
 
 /** Development-only diagnostics; production renders on with the repair rules of the state. */
 function useDevChecks(props: PanelWorkspaceProps) {
@@ -431,8 +435,9 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   // Below `compactBelow` the declared compact arrangement is shown in memory.
   // Only the side of `compactBelow` is state: a resize that stays on one side re-renders nothing (#823).
   const [narrow, setNarrow] = useState(false);
-  // An area measured at another height or on the other side is no longer the one this render has: what needs it waits for the next.
-  const observed = !narrow && viewport !== null && viewport.visible === visible ? viewport : null;
+  // The next time the workspace is wide it measures again, also at the same visible height.
+  if (narrow && viewport !== null) setViewport(null);
+  const observed = validViewport(viewport, { narrow, visible });
   const ctx: Ctx = { spec, viewport: observed };
   const scopeKey = persistenceScope ?? null;
   const writable = keys !== null && !readOnly;
@@ -507,13 +512,13 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       && !opening.opened.hasStoredState && edit === null;
     const current = { state: afterDeletes, opened: opening.opened };
     const reconciled = followDefault || declarationChanged
-      ? reconcileWorkspaceDeclaration(current, { followsDefault: followDefault, seen: storedState.layout }, ctx) : current;
+      ? reconcileWorkspaceDeclaration(current, { followsDefault: followDefault, seen: storedState.layout }, ctx) : { ...current, stores: false };
     const deletedChange = afterDeletes !== storedState;
     const memoryDeleteWrite = deletedChange && (edit !== null || opening.opened.hasStoredState);
     const storedDeleteWrite = !memoryDeleteWrite && deleteIds.length > 0 && writable
       && storedWorkspaceDeletesPanels(read().input, deleteIds, ctx);
     const shouldWrite = memoryDeleteWrite || storedDeleteWrite
-      || (edit !== null && reconciled.state !== storedState);
+      || (edit !== null && reconciled.stores);
     // Even a consumed token marks this opening as edited.
     const nextEdit = shouldWrite ? { consumed: false } : edit;
     setView({
@@ -570,8 +575,8 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       setPeek(null);
     }
   }, []);
-  const live = useRef({ arrangement, narrow, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId });
-  useLayoutEffect(() => { live.current = { arrangement, narrow, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId }; });
+  const live = useRef({ arrangement, narrow, visible, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId });
+  useLayoutEffect(() => { live.current = { arrangement, narrow, visible, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId }; });
   const handleRef = useWorkspacePreference({
     keys,
     storage,
@@ -597,13 +602,15 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     const padding = page ? parseFloat(getComputedStyle(page).paddingBottom) || 0 : 0;
     return Math.floor(area - offset - above - padding);
   }, []);
-  const readViewport = useCallback((): Viewport => ({
-    visible: live.current.maxRow,
-    fitBaseline: lastFit.current ?? Math.max(NEW_ROW_HEIGHT, live.current.maxRow - TOOLBAR_CHROME),
-    oneRow: oneRowHeight(),
-  }), [oneRowHeight]);
+  /** The area as it is now, or `null` when it cannot be known: the workspace is narrow or has no visible height yet. */
+  const readViewport = useCallback((): Viewport | null => {
+    const { narrow, visible } = live.current;
+    if (visible === null) return null;
+    const fitBaseline = lastFit.current ?? Math.max(NEW_ROW_HEIGHT, visible - TOOLBAR_CHROME);
+    return validViewport({ visible, fitBaseline, oneRow: oneRowHeight() }, { narrow: narrow || narrowNow.current, visible });
+  }, [oneRowHeight]);
   const dispatch = useCallback((...commands: Command[]) => {
-    const { arrangement, derived, compactCtx, narrow } = live.current;
+    const { arrangement, derived, compactCtx } = live.current;
     if (arrangement !== null) {
       setCompactEdit(previous => ({
         arrangement,
@@ -611,13 +618,13 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
           compactStateOf(previous, arrangement) ?? derived),
       }));
     } else {
-      handleRef.current?.dispatch(commands, () => (narrow ? null : readViewport()));
+      handleRef.current?.dispatch(commands, readViewport);
     }
   }, [readViewport, handleRef]);
   const projectMove = (edit: MoveEdit) => projectFitDrop(view.state, { spec, viewport: null }, edit);
   const moveScope = useMemo(() => ({ dragScope, scopeKey, panelIdentity }), [dragScope, scopeKey, panelIdentity]);
   const removePanel = useCallback((id: string, onRemove?: () => void) => {
-    const { arrangement, narrow, derived, compactCtx, panels: livePanels, primaryId: livePrimary } = live.current;
+    const { arrangement, derived, compactCtx, panels: livePanels, primaryId: livePrimary } = live.current;
     if (id === livePrimary) return;
     const panel = livePanels.find(candidate => candidate.id === id);
     if (panel?.keep) return;
@@ -626,7 +633,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     setMaximized(current => current === id ? null : current);
     setPeek(current => current?.panelId === id ? null : current);
     const command: Command = { type: 'delete', panelId: id };
-    handleRef.current?.dispatch([command], () => (narrow ? null : readViewport()), 'ifTouched');
+    handleRef.current?.dispatch([command], readViewport, 'ifTouched');
     if (arrangement !== null) {
       const compactRemoval = { ...compactCtx, spec: { ...compactCtx.spec, panelIds: compactCtx.spec.panelIds.filter(panelId => panelId !== id) } };
       setCompactEdit(previous => ({
@@ -743,7 +750,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     if (!element || narrowNow.current || visible === null) return;
     const measure = () => {
       const next = readViewport();
-      setViewport(previous => previous?.visible === next.visible && previous.fitBaseline === next.fitBaseline && previous.oneRow === next.oneRow ? previous : next);
+      if (next) setViewport(previous => previous?.visible === next.visible && previous.fitBaseline === next.fitBaseline && previous.oneRow === next.oneRow ? previous : next);
     };
     let deferred = false;
     const dockElement = () => fitSlot.current?.querySelector('[data-dock-layout]') ?? null;

@@ -36,11 +36,12 @@ async function mount(steps: boolean, first: View, width: number, height: number,
     panels={ids.map(id => ({ id, primary: id === 'main', title: text(id), render: () => null,
       ...(id === 'detail' || id === 'peer' ? { placement: { row: 'details' } } : id === 'low' ? { placement: 'below' as const } : {}),
       ...(asked[id] === undefined ? {} : { preferredHeight: asked[id] - HEAD }) }))} /></ScopeProviders>;
-  const size = (nextWidth: number, nextHeight: number) => {
+  /** `box` is the height of the workspace itself, which a page with other content above gives it. */
+  const size = (nextWidth: number, nextHeight: number, box = nextHeight) => {
     vi.stubGlobal('innerHeight', nextHeight);
     // In the order of a browser frame.
     act(() => { window.dispatchEvent(new Event('resize')); });
-    observer.resize(nextWidth, nextHeight);
+    observer.resize(nextWidth, box);
   };
   vi.stubGlobal('innerHeight', height);
   observer.resize(width, height);
@@ -93,5 +94,24 @@ describe.each([['without steps', false], ['with steps', true]] as const)('the ro
     events(app);
     expect(app.drawn()).toEqual([400, 900]);
     expect(app.stored(last)).toEqual({ rows: [400, 900], memory: 900 });
+  });
+
+  it('a reset before the first measurement is drawn up to that measurement', async () => {
+    const view = { ids: [...three, 'low'], asked: { detail: 900 } };
+    const app = await mount(steps, view, WIDE, 0, shownDetail);
+    fireEvent.click(screen.getByRole('button', { name: '기본 배치' }));
+    app.size(WIDE, 300);
+    expect(app.drawn()).toEqual([300, 300, 300]);
+    expect(app.stored(view)?.rows).toEqual([360, 900, 360]);
+  });
+
+  it('widening again takes a new measurement, also when the visible height is the one of before', async () => {
+    const view = { ids: three, asked: { main: 400 } };
+    const app = await mount(steps, { ...view, revision: '1' }, WIDE, 900, undefined);
+    // The fit height that the narrow view shows is the one the proportions of the new default are worked out from.
+    app.size(NARROW, 900, 1400);
+    app.show({ ...view, revision: '2' });
+    app.size(WIDE, 900, 1400);
+    expect(app.stored({ ...view, revision: '2' })?.rows).toEqual([400, 700]);
   });
 });

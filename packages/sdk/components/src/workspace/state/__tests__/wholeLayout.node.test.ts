@@ -398,7 +398,8 @@ describe('a row that a preferred height raised', () => {
 
   it('never lowers a row of the whole', () => {
     const [low, high, whole] = [238, 430, 500].map(px => rows([group('p'), 250], [group('a', 'b'), px]));
-    const state = { ...high!, wholeLayout: whole!.layout };
+    // The raise is answered, and the whole is taller already.
+    const state = { ...high!, wholeLayout: whole!.layout, preferredSeen: { b: 430 } };
     expect(carryRaised(low!, state, at(['p', 'a', 'b']))).toBe(state);
   });
 

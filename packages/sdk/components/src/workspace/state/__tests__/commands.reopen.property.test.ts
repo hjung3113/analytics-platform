@@ -4,6 +4,7 @@ import { activate } from '../../../dock/engine/edit';
 import { readingOrder, type FreeBranch, type FreeGroup, type Layout } from '../../../dock/engine/tree';
 import { applyCommand } from '../commands';
 import { readWorkspace } from '../read';
+import { layoutForDisplay } from '../rows';
 import { applyWorkspaceCommands } from '../scope';
 import { standaloneWorkspaceKeys } from '../storage';
 import { readRawRecord, writeRawBaseRecord } from './seedStorage';
@@ -44,6 +45,9 @@ function reload(state: WorkspaceState, ctx: Ctx, salt: number): WorkspaceState {
 
 /** Without the limits: they say what a row was drawn at when it got its height, and a reload gives them anew. */
 const asStored = (layout: Layout): unknown => JSON.parse(JSON.stringify(layout));
+
+/** The rows on a screen lower than the one of the commands. */
+const drawn = (state: WorkspaceState, ctx: Ctx): Layout => layoutForDisplay(state, ctx, 300);
 
 function withoutReopen(state: WorkspaceState): WorkspaceState {
   const { hiddenLayout: _record, ...rest } = state;
@@ -92,8 +96,10 @@ describe.each([
       const afterHides = input.ids.reduce((state, id, index) =>
         reload(run(state, hide(id)), ctx, input.salt + index), start);
       const hidden = run(afterHides, { type: 'activate', panelId: 'f' });
+      const hiddenLive = run(start, ...input.ids.map(hide), { type: 'activate', panelId: 'f' });
       for (const order of permutations(input.ids)) {
         let state = hidden;
+        let live = hiddenLive;
         let remaining = input.ids;
         for (const [index, id] of order.entries()) {
           remaining = remaining.filter(other => other !== id);
@@ -102,9 +108,14 @@ describe.each([
           const layout = activate(selectedTabs(state.layout).reduce(activate, expected.layout), id);
           const shown = run(state, show(id));
           expect(asStored(shown.layout)).toEqual(asStored(layout));
+          // Without a reload in between, the limits are the same too. After one, the rows are drawn as after a reload of the expected layout.
+          live = run(live, show(id));
+          expect(live.layout).toEqual(activate(selectedTabs(live.layout).reduce(activate, expected.layout), id));
+          expect(drawn(live, ctx)).toEqual(drawn({ ...expected, layout }, ctx));
           for (const stillHidden of remaining) expect(shown.panels?.[stillHidden]).toEqual(hidden.panels?.[stillHidden]);
           state = reload(shown, ctx, input.salt + index);
           expect(asStored(state.layout)).toEqual(asStored(layout));
+          expect(drawn(state, ctx)).toEqual(drawn(reload({ ...expected, layout }, ctx, input.salt), ctx));
           expect(state.hiddenLayout?.hidden).toEqual(remaining.length ? remaining : undefined);
         }
       }

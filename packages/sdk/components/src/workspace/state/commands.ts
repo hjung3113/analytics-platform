@@ -10,9 +10,9 @@ import { mark, recordUserEdit, stillEntered, withoutDeleted } from './otherMode'
 import { presetNeighbour, presetOf, presetRoot, singleGroup } from './preset';
 import { normalizeWorkspace } from './read';
 import { keepSameState } from './sameState';
-import { allocateStackRows, applyRowMinimums, carryAutomaticRows, carryRows, clampRow, drawnPx, drawnRows, enteringStackWeights, fitFromStack, fitRows, layoutRows, layoutWithRowPx, newlyAsked, reopenRows, rowMemberIds, sharedDeclaration, sizeSharedSplit, withDeclaredPreferencesSeen } from './rows';
+import { allocateStackRows, applyRowMinimums, carryAutomaticRows, carryRows, clampRow, drawnPx, drawnRows, enteringStackWeights, fitFromStack, fitRows, layoutRows, layoutWithRowPx, newlyAsked, reopenRows, rowMemberIds, sharedDeclaration, sizeSharedSplit, storedRows } from './rows';
 import { matchesPlacement, projectDeparturesToStack, restorePlacement, sameStructure } from './placement';
-import { keepLimits, carryRaised, carryWhole, half, insertAtPlace, keepFronts, screenWith, wholeOf, withOwnFronts, withPlacesOf, withWhole, type Placement } from './wholeLayout';
+import { keepLimits, carryOpened, carryRaised, carryWhole, half, insertAtPlace, keepFronts, screenWith, wholeOf, withOwnFronts, withPlacesOf, withWhole, type Placement } from './wholeLayout';
 import type { Box, Command, Ctx, Edge, PanelIntent, WorkspaceSpec, WorkspaceState } from './types';
 
 function setIntent(state: WorkspaceState, id: string, intent: PanelIntent | undefined): WorkspaceState {
@@ -177,7 +177,7 @@ function arrangePreset(state: WorkspaceState, id: string, mode: Layout['mode'], 
   const rows = mode === 'stack' ? fitRows(root) : undefined;
   const layout: Layout = rows ? { mode: 'stack', rows } : { mode: 'fit', root };
   const arranged = { ...restore(state), preset: preset?.id ?? id, layout };
-  const stage = normalizeWorkspace(rows ? withDeclaredPreferencesSeen(arranged, spec) : arranged, { ...ctx, viewport: null }, 'entry');
+  const stage = normalizeWorkspace(arranged, { ...ctx, viewport: null }, 'entry');
   return allocateStackRows(stage, ctx, { entering: enteringStackWeights(stage.layout, root) });
 }
 
@@ -196,7 +196,7 @@ function changeMode(state: WorkspaceState, mode: Layout['mode'], ctx: Ctx): Work
   }
   if (mode === 'fit') return { ...state, layout: { mode, root } };
   const layout = { mode, rows: fitRows(root) } as const;
-  return allocateStackRows(withDeclaredPreferencesSeen(projectDeparturesToStack(state, layout), spec), ctx, {
+  return allocateStackRows(projectDeparturesToStack(state, layout), ctx, {
     entering: enteringStackWeights(layout, root),
   });
 }
@@ -233,7 +233,7 @@ function switchMode(state: WorkspaceState, mode: Layout['mode'], ctx: Ctx): Work
   const settled = finishEdit(state, restored ?? changeMode(state, mode, ctx), ctx, false);
   // The minimums and preferences of now belong to the opening.
   const next = restored ? { ...settled, layout: reopenRows(settled.layout, ctx) } : settled;
-  return { ...next, otherMode: { preset: state.preset, layout: state.layout, entered: next.layout } };
+  return { ...next, otherMode: { preset: state.preset, layout: state.layout, entered: storedRows(next.layout) } };
 }
 
 /**
@@ -261,7 +261,7 @@ function switchWholeMode(state: WorkspaceState, mode: Layout['mode'], ctx: Ctx):
   // A row that comes back as the rows of its column opens as each of them.
   const shown = { ...settled, layout: keepFronts(kept ? reopenRows(settled.layout, ctx) : settled.layout, state.layout) };
   const switched = carryWhole(shown, shown, spec);
-  return { ...switched, otherMode: { preset: state.preset, layout: wholeOf(carryWhole(state, state, spec)), entered: wholeOf(switched) } };
+  return { ...switched, otherMode: { preset: state.preset, layout: wholeOf(carryWhole(state, state, spec)), entered: storedRows(wholeOf(switched)) } };
 }
 
 function resizeRow(state: WorkspaceState, index: number, px: number, ctx: Ctx): WorkspaceState {
@@ -478,7 +478,8 @@ function applyStepCommand(state: WorkspaceState, command: Command, ctx: Ctx): Wo
   const gives = (replaced && command.type !== 'delete') || command.type === 'resizeRow' || (command.type === 'engineEdit' && command.edit.kind === 'resizeRow');
   const edited = keepLimits(carried.layout, next.layout, ctx);
   const layout = gives ? edited : keepLimits(edited, seen.layout, ctx);
-  return layout === carried.layout ? carried : { ...carried, layout };
+  const shown = layout === carried.layout ? carried : { ...carried, layout };
+  return replaced ? shown : carryOpened(seen, shown, ctx);
 }
 
 /**

@@ -20,7 +20,7 @@
 //   only thing a step changes here. A height that only a minimum raised or an automatic height is shown and not carried. A row has its limit here too.
 import { itemAt, lastAt } from '../../itemAt';
 import { activate, insert, insertDrop, removePanels, type Part, type Share, type Target } from '../../dock/engine/edit';
-import { divideSize, joinSizes, LIMIT, sameSize, sizeOf, type RowLimit, type RowSize } from '../../dock/engine/rowLimit';
+import { atLeast, divideSize, joinSizes, sameSize, sizeOf, type RowSize } from '../../dock/engine/rowLimit';
 import { CAP, FULL, sumWeights } from '../../dock/engine/shares';
 import { locate, locatePanel, nodeAt, panelOrder, readingOrder, type FreeBranch, type FreeGroup, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
 import { intentOf, layoutPanelOrder } from './layoutPanels';
@@ -257,7 +257,7 @@ const samePanels = (left: FreeNode, right: FreeNode) => {
 };
 /** The size of the row that `rows` with `sizes` are parts of. Its limit is what they are drawn at together; a row that stands for it alone has the same. */
 const joinDrawn = (rows: readonly StackRow[], sizes: readonly RowSize[], spec: WorkspaceSpec): RowSize => sizes.length === 1 ? itemAt(sizes, 0)
-  : joinSizes(sizes.map((size, at) => atLeast(size, keepRowPx(0, itemAt(rows, at).node, spec))));
+  : joinSizes(sizes, rows.map(({ node }) => keepRowPx(0, node, spec)));
 const sharePanels = (left: FreeNode, right: FreeNode) => panelOrder(left).some(id => panelOrder(right).includes(id));
 
 /**
@@ -279,13 +279,6 @@ export function keepLimits(layout: Layout, screen: Layout, { spec, viewport }: C
 }
 const sizeIn = (layout: Layout | null, node: FreeNode): RowSize =>
   sizeOf((layout?.mode === 'stack' && layout.rows.find(row => samePanels(row.node, node))) || {});
-/** `size` with a limit that is no lower than the row is drawn at in any case. */
-function atLeast(size: RowSize, minimum: number): RowSize {
-  const { [LIMIT]: limit } = size;
-  if (limit === undefined) return size;
-  const raised: RowLimit = typeof limit === 'number' ? Math.max(limit, minimum) : { ...limit, least: Math.max(limit.least, minimum) };
-  return { ...size, [LIMIT]: raised };
-}
 
 /** `whole` with the height a row has in `view` where it has none of its own. A row that stands in `view` as the rows of its column gets none. */
 function withFirstHeights(whole: Layout, view: Layout, absent: Absence): Layout {
@@ -334,6 +327,19 @@ export function carryRaised(before: WorkspaceState, state: WorkspaceState, ctx: 
     return size === row ? row : { node: row.node, ...size };
   });
   return rows.every((row, index) => row === whole.rows[index]) ? state : { ...state, wholeLayout: { mode: 'stack', rows } };
+}
+
+/**
+ * `state`, whose whole layout still has the heights from before the command, with the answers its rows gave on screen: a panel that a command opened
+ * takes its row from the whole, and a preference declared while it had no row is answered there.
+ */
+export function carryOpened(before: WorkspaceState, state: WorkspaceState, ctx: Ctx): WorkspaceState {
+  const { layout, wholeLayout: whole } = state;
+  if (whole?.mode !== 'stack' || layout.mode !== 'stack') return state;
+  const given = project(whole, new Set(layoutPanelOrder(layout)), state, ctx.spec);
+  const rows = layout.rows.map(({ node }): StackRow => ({ node, ...sizeIn(given, node) }));
+  const next = carryRaised({ ...before, layout: { mode: 'stack', rows } }, state, ctx);
+  return next === state ? state : withWhole(next, wholeOf(next));
 }
 
 /**

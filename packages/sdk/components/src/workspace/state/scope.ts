@@ -2,6 +2,7 @@ import type { Layout } from '../../dock/engine/tree';
 import { applyCommand } from './commands';
 import { initializedWorkspace, normalizeWorkspace, readWorkspace, restoreWorkspace } from './read';
 import { awaitsViewport, limitOpenedRows, resolveRowLimits } from './rows';
+import { sameStored } from './sameState';
 import type { Command, Ctx, Viewport, WorkspaceState } from './types';
 
 export type ScopeOpening = Readonly<{ state: WorkspaceState; hasStoredState: boolean }>;
@@ -26,12 +27,11 @@ export function settleWaitingRows({ state, opened }: Opened, ctx: Ctx & { viewpo
 
 /**
  * The state after the menu declared other panels, heights or a new default layout. An arrangement nobody touched opens anew from the new
- * default. `seen` is the layout the person was reading.
+ * default. `seen` is the layout the person was reading. `stores` says whether that left something else to store, which a limit is not.
  */
-export function reconcileWorkspaceDeclaration({ state, opened }: Opened, { followsDefault, seen }: { followsDefault: boolean; seen: Layout }, ctx: Ctx): Opened {
-  if (!followsDefault) return { state: normalizeWorkspace(state, ctx, 'live', seen), opened };
-  const next = readWorkspace(null, ctx.spec, ctx);
-  return { state: next, opened: { ...opened, state: next } };
+export function reconcileWorkspaceDeclaration({ state, opened }: Opened, { followsDefault, seen }: { followsDefault: boolean; seen: Layout }, ctx: Ctx): Opened & { stores: boolean } {
+  const next = followsDefault ? readWorkspace(null, ctx.spec, ctx) : normalizeWorkspace(state, ctx, 'live', seen);
+  return { state: next, opened: followsDefault ? { ...opened, state: next } : opened, stores: !sameStored(state, next) };
 }
 
 export const applyWorkspaceCommands = (state: WorkspaceState, commands: readonly Command[], ctx: Ctx): WorkspaceState =>

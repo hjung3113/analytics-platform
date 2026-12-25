@@ -1,4 +1,4 @@
-import { isWaiting, LIMIT, limitAt, resolveLimit, sizeOf, type RowSize } from '../../dock/engine/rowLimit';
+import { heightAt, isWaiting, LIMIT, resolveLimit, sizeOf, type RowSize } from '../../dock/engine/rowLimit';
 import { roundProduct, sumWeights } from '../../dock/engine/shares';
 import { isColumn, isStackRowNode, panelOrder, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
 import { roundDockInput } from '../../dock/schema';
@@ -57,25 +57,20 @@ export function answerRow(row: StackRow, px: number, { spec, viewport }: Ctx): S
   return answered(row, px, viewport?.visible, row.px !== undefined && px > row.px ? drawnBefore(row, spec, viewport?.visible) : 0);
 }
 
-/** The height `row` was drawn at, with a minimum only when it already had it. */
-export function drawnBefore(row: StackRow, spec: WorkspaceSpec, visible?: number): number {
+/** The height `row` was drawn at, with a minimum only when it already had it. A limit that waits counts for as much as it is certain to be. */
+export function drawnBefore(row: StackRow, spec: WorkspaceSpec, visible = 0): number {
   const minimum = rowMinimum(row.node, spec);
-  return Math.max((row.px ?? 0) < minimum ? 0 : minimum, limitedPx(row, visible));
+  return Math.max((row.px ?? 0) < minimum ? 0 : minimum, heightAt(row, visible));
 }
 
 function answered<T extends RowSize>({ [LIMIT]: _before, ...row }: T, px: number, visible: number | undefined, least: number): T {
-  const limit = visible === undefined ? { least, fixed: 0, share: 1 } : Math.max(visible, least);
+  const limit = visible === undefined ? { least, of: 1 } : Math.max(visible, least);
   return (typeof limit === 'number' && px <= limit ? { ...row, px } : { ...row, px, [LIMIT]: limit }) as T;
-}
-
-/** The height of a row under its limit. A limit that waits counts for as much as it is certain to be when the area is not known. */
-function limitedPx({ px = 0, [LIMIT]: limit }: RowSize, visible = 0): number {
-  return limit === undefined ? px : Math.min(px, limitAt(limit, visible));
 }
 
 /** The height `row` is drawn at while `visible` px of it can be seen; a limit that waits follows them. */
 export function drawnPx(row: StackRow, spec: WorkspaceSpec, visible: number): number | undefined {
-  return row.px === undefined ? undefined : Math.max(rowMinimum(row.node, spec), limitedPx(row, visible));
+  return row.px === undefined ? undefined : Math.max(rowMinimum(row.node, spec), heightAt(row, visible));
 }
 
 /** `rows` at the heights they are drawn at. */
@@ -170,6 +165,10 @@ const openRow = <T extends RowSize>(row: T, { viewport }: Ctx): T =>
 
 /** Every height of an opened state is an answer again, given at this opening. */
 export const limitOpenedRows = (state: WorkspaceState, ctx: Ctx): WorkspaceState => mapRowSizes(state, row => openRow(row, ctx));
+
+/** `layout` as it is stored: without the limits, for a copy that is never drawn. */
+export const storedRows = (layout: Layout): Layout =>
+  layout.mode === 'stack' ? { ...layout, rows: layout.rows.map(({ [LIMIT]: _limit, ...row }) => row) } : layout;
 
 /** A Stack layout that was kept while the workspace was in Fit comes back as at an opening. */
 export const reopenRows = (layout: Layout, ctx: Ctx): Layout =>
@@ -281,14 +280,18 @@ export function allocateStackRows(
   return answers ? withDeclaredPreferencesSeen(sized, spec) : sized;
 }
 
-/** Record current declarations while retaining entries for panels outside the catalog. */
+/**
+ * Record the declarations that a row now answers, and the end of those withdrawn, while retaining entries for panels outside the catalog. A panel without
+ * a row has its answer still to come, unless the undo record of its hide says which row it returns to.
+ */
 export function withDeclaredPreferencesSeen(state: WorkspaceState, spec: WorkspaceSpec): WorkspaceState {
   const previous = state.preferredSeen;
   const seen = new Map(Object.entries(previous ?? {}));
+  const held = new Set([...layoutRows(state.layout).flatMap(({ node }) => panelOrder(node)), ...state.hiddenLayout?.hidden ?? []]);
   for (const id of spec.panelIds) {
     const asked = spec.preferredHeights?.get(id);
-    if (validPreferred(asked)) seen.set(id, roundDockInput(asked));
-    else seen.delete(id);
+    if (!validPreferred(asked)) seen.delete(id);
+    else if (held.has(id)) seen.set(id, roundDockInput(asked));
   }
   if (seen.size === Object.keys(previous ?? {}).length && [...seen].every(([id, px]) => previous?.[id] === px)) return state;
   const { preferredSeen: _previous, ...base } = state;
