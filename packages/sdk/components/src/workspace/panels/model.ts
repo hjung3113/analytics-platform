@@ -94,8 +94,10 @@ export interface PanelEntry {
   readonly by: 'user' | 'address';
   /** Inputs it does not list follow whichever panel publishes now. */
   readonly draft?: true;
-  /** A made chart that stays through drill and query. Never saved. */
+  /** A made chart the user pinned as it was added: it stays through drill and query. One a view holds stays too, by `inView` alone; see `keepEntries`. Never saved. */
   readonly pinned?: true;
+  /** Which made chart it is: another one can take its id once it is closed. An opened one has none. Never saved. */
+  readonly made?: object;
   /** By input key, the slot this session's hold took its value from, for `closeSource: false`; see `takenFrom`. Never saved. */
   readonly from?: Readonly<Record<string, string>>;
   /** Stands for the role that publishes, whose own id another panel of the user has. Not drawn until a view opens it. Never saved. */
@@ -138,8 +140,8 @@ export type PanelEvent =
   | { readonly kind: 'edit'; readonly instance: PanelInstance; readonly connections?: boolean }
   | { readonly kind: 'chart'; readonly instance: PanelInstance; readonly pinned?: boolean }
   | { readonly kind: 'open'; readonly outcome: SavedViewPanelsOutcome; readonly viewId: string | null }
-  /** `viewId` is the selected view. `stored` is the graph a save wrote, as it was at the press, or `null` when nothing holds the panels any more. Left out, what holds them stays. `handover`: the save made this view, and this was the layout then. */
-  | { readonly kind: 'bound'; readonly viewId: string | null; readonly stored?: MenuViewPanels | null; readonly handover?: CapturedLayout | undefined }
+  /** `viewId` is the selected view. `stored` is the graph a save wrote, as it was at the press, or `null` when nothing holds the panels any more. Left out, what holds them stays. `handover`: the save made this view, and this was the layout then. `taken`: the entries `stored` was read from; left out, they are the ones here. */
+  | { readonly kind: 'bound'; readonly viewId: string | null; readonly stored?: MenuViewPanels | null; readonly taken?: Entries | undefined; readonly handover?: CapturedLayout | undefined }
   /** A workspace has opened the layout of the new view with this value. */
   | { readonly kind: 'taken'; readonly handover: CapturedLayout }
   | { readonly kind: 'show'; readonly slot: string; readonly options?: RevealOptions }
@@ -413,10 +415,14 @@ const fresh = (now: PanelNow, last: PanelState | null): PanelState => ({
   owner: now.owner, settled: null, entries: [], kept: false, viewId: null, heldBy: null, lifetime: {}, notice: null,
   reveal: { seq: last?.reveal.seq ?? 0, queue: [], items: {} }, dropped: { ids: [], seq: last?.dropped.seq ?? 0 },
 });
-/** What a drill or a query change leaves open. */
+/**
+ * What a drill or a query change leaves open. A made chart that a view holds stays until the user closes it or the view is gone (#4733): no graph
+ * stores a chart's pin, so a step that closed it would leave it out of the next save over the view. A list panel's pin is in the address, which
+ * the view keeps too.
+ */
 function keepEntries(rules: PanelSlotRules, entries: Entries, keep: Keep, now: PanelNow): Entries {
   const stays = entries.filter(entry => {
-    if (entry.by === 'address' || entry.pinned || isRecord(rules, entry)) return true;
+    if (entry.by === 'address' || entry.pinned || (entry.inView && entry.instance.source.kind === 'chart') || isRecord(rules, entry)) return true;
     const panel = declOf(rules, entry.instance);
     return keep === 'held' && holdsSelection(entry.instance) && (!panel || familyOf(rules, entries, panel).indexOf(entry) < 2);
   });
@@ -609,10 +615,11 @@ function released(entry: PanelEntry): PanelEntry {
 }
 /**
  * The panels as the graph `stored` holds them; one it does not list was made after it was taken. A user's panel that differs from it was changed after
- * it was taken, also when that change led back to what was held before and so left no mark.
+ * it was taken, also when that change led back to what was held before and so left no mark. A chart made since under the id of a closed one is not in it.
  */
-const heldAs = (rules: PanelSlotRules, entries: Entries, stored: MenuViewPanels | null, now: PanelNow): Entries => entries.map(entry => {
-  const inView = stored?.instances.find(({ id }) => id === entry.instance.id);
+const heldAs = (rules: PanelSlotRules, entries: Entries, stored: MenuViewPanels | null, now: PanelNow, taken: Entries = entries): Entries => entries.map(entry => {
+  const { id } = entry.instance, was = taken.find(other => other.instance.id === id);
+  const inView = was && was.made !== entry.made ? undefined : stored?.instances.find(instance => instance.id === id);
   return inView ? rated(rules, entries, { ...entry, inView, ...(entry.by === 'user' && { unsaved: entry.unsaved ?? 'costly' }) }, now) : released(entry);
 });
 /** The hardest to make again of what the user made, no view holds and the address alone would not open again. `refused`: a settings edit that could not be applied. */
@@ -741,7 +748,7 @@ export function apply(rules: PanelSlotRules, given: PanelState | null, now: Pane
     }
     case 'chart': {
       const instance = { ...event.instance, id: freeId(rules, entries, event.instance.id) };
-      return done(place(rules, entries, { instance, by: 'user', ...(event.pinned && { pinned: true as const }) }), { made: instance.id, reveal: show(slotOf(rules, instance)) });
+      return done(place(rules, entries, { instance, by: 'user', made: {}, ...(event.pinned && { pinned: true as const }) }), { made: instance.id, reveal: show(slotOf(rules, instance)) });
     }
     case 'open': {
       const { outcome, viewId } = event;
@@ -749,10 +756,10 @@ export function apply(rules: PanelSlotRules, given: PanelState | null, now: Pane
       return { state: { ...fresh(now, state), reveal: { ...reveal, queue: [] }, viewId, heldBy: viewId, notice: outcome === 'unreadable' ? outcome : null, entries: instances.map(instance => ({ instance, by: 'user', ...(viewId !== null && { inView: instance }) })) } };
     }
     case 'bound': {
-      const { viewId, stored } = event;
+      const { viewId, stored, taken } = event;
       const handover = event.handover ?? (viewId === state.viewId ? state.handover : undefined);
       const dropped = viewId === state.viewId ? state.dropped : { ...state.dropped, ids: [] };
-      const held = (list: Entries): Entries => stored === undefined ? list : heldAs(rules, list, stored, now);
+      const held = (list: Entries): Entries => stored === undefined ? list : heldAs(rules, list, stored, now, taken);
       const heldBy = stored === undefined ? state.heldBy : viewId ?? (stored && state.heldBy);
       if (state.notice !== 'replaced') return { state: viewId === state.viewId && stored === undefined ? state : { ...state, viewId, handover, heldBy, notice: viewId === state.viewId ? state.notice : null, dropped, entries: held(entries) } };
       // The save wrote these panels in place of the unreadable ones. Nothing changes on screen: what the address opened and the save wrote is the user's now.

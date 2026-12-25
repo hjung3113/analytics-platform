@@ -273,6 +273,8 @@ jobs:
           node --test tooling/test-support/node-project-setup.test.mjs
           # #4451: the `vmForks` jsdom project (file assignment, missing Node globals, process guard).
           node --test tooling/test-support/vm-project-setup.test.mjs
+          # #4716: the wait for late 0 ms timers at the end of a jsdom test file, and which packages have it.
+          node --test tooling/test-support/late-timers-setup.test.mjs
       - name: Check test count ratchet
         if: ${{ env.DOCS_ONLY != 'true' }}
         env:

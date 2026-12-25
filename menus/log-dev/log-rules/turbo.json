@@ -5,6 +5,7 @@
     "test": {
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/tooling/test-support/late-timers-setup.mjs",
         "$TURBO_ROOT$/apps/platform-api/src/modules/log-rules/domain/catalog-params.ts",
         "$TURBO_ROOT$/apps/platform-api/src/modules/log-rules/domain/coverage-params.ts",
         "$TURBO_ROOT$/apps/platform-api/src/modules/log-rules/menu.ts",

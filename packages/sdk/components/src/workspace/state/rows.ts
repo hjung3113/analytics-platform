@@ -142,6 +142,28 @@ function reusePx(row: StackRow, px: number): StackRow {
   return row.px === px ? row : { ...row, px };
 }
 
+const answeredHeight = ({ preferredSeen }: WorkspaceState, id: string): number | undefined =>
+  preferredSeen && Object.hasOwn(preferredSeen, id) ? preferredSeen[id] : undefined;
+
+/** Whether the panel declares a height that no row has answered yet: a first one, or a higher one than before. */
+function asksAnew(state: WorkspaceState, spec: WorkspaceSpec, id: string): boolean {
+  const declaration = spec.preferredHeights?.get(id);
+  return validPreferred(declaration) && declaration > (answeredHeight(state, id) ?? 0);
+}
+
+/** `spec` with only the preferences already answered in `state`, or `undefined` when no other is declared. */
+export function withoutNewPreferences(state: WorkspaceState, spec: WorkspaceSpec): WorkspaceSpec | undefined {
+  const asking = spec.panelIds.filter(id => asksAnew(state, spec, id));
+  if (!asking.length) return undefined;
+  const preferredHeights = new Map(spec.preferredHeights);
+  for (const id of asking) {
+    const seen = answeredHeight(state, id);
+    if (seen === undefined) preferredHeights.delete(id);
+    else preferredHeights.set(id, seen);
+  }
+  return { ...spec, preferredHeights };
+}
+
 export function allocateStackRows(
   state: WorkspaceState,
   ctx: Ctx,
@@ -155,16 +177,12 @@ export function allocateStackRows(
   const allocations = entering && viewport ? entering.map(weight => roundProduct(extent, weight, sumWeights(entering))) : [];
   let next = state;
   let sharedRows = state.sharedRows;
-  const preferred = state.preferredSeen;
   const rows = layout.rows.map((row, index) => {
     const shared = sharedDeclaration(row.node, spec.sharedRows)?.id;
     const sharedHeight = shared === undefined ? undefined : state.sharedRows?.[shared]?.height;
     const asked = rowPreferred(row.node, spec);
     const ids = panelOrder(row.node);
-    const newPreference = ids.some((id) => {
-      const declaration = spec.preferredHeights?.get(id);
-      return validPreferred(declaration) && declaration > ((preferred && Object.hasOwn(preferred, id) ? preferred[id] : undefined) ?? 0);
-    });
+    const newPreference = ids.some(id => asksAnew(state, spec, id));
     let height = row.px;
     if (height === undefined) {
       if (origin === 'stored' && sharedHeight !== undefined) height = sharedHeight;

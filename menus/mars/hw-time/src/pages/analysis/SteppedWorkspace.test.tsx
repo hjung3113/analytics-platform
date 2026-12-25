@@ -1171,8 +1171,8 @@ describe('HW Time approved stepped workspace', () => {
     expect(check('TR').getAttribute('aria-checked')).toBe('true');
   });
   it('show all restores both filter axes after every leaf is excluded', async () => {
-    await renderOverview('&moduleType=PM&module=~none&motion=~none');
-    fireEvent.click(screen.getByRole('button', { name: '모두 보이기' })); await settle();
+    await renderOverview('&moduleType=PM&module=~none&motion=~none', answer, { waitForData: false });
+    fireEvent.click(await screen.findByRole('button', { name: '모두 보이기' })); await settle();
     expect(screen.queryByRole('button', { name: '모두 보이기' })).toBeNull();
     expect(within(tree()).getByRole('checkbox', { name: 'Pump' }).getAttribute('aria-checked')).toBe('true');
     fireEvent.click(within(tree()).getByRole('button', { name: 'Pump 펼치기' }));
@@ -1303,9 +1303,9 @@ describe('HW Time approved stepped workspace', () => {
     expect(screen.getByRole('tab', { name: 'trend' }).getAttribute('aria-selected')).toBe('true');
     expect(new URLSearchParams(window.history.state.apHidden.pairs).get('trend')).toBe(target);
   });
-  it('keeps drill and trend ahead of equipment comparison in keyboard point actions', async () => {
+  it('puts the next screens before drill, trend and equipment comparison in keyboard point actions', async () => {
     await renderOverview('&moduleType=PM');
-    expect(chart().actions).toEqual(['Chuck로 내려가기', 'HTM 추세 열기', '다른 설비와 비교']);
+    expect(chart().actions).toEqual(['모듈 상세', '회차 원본', 'Chuck로 내려가기', 'HTM 추세 열기', '다른 설비와 비교']);
     fireEvent.click(screen.getByRole('button', { name: 'point action hw-current drill' })); await settle();
     expect(new URLSearchParams(window.location.search).get('drillMotion')).toBe('Chuck');
     expect(config().ids).not.toContain('trend');

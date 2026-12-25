@@ -151,6 +151,8 @@ export type CommitOptions = {
   carryProof?: CarryProof;
   analysisSelection?: boolean;
   preserveSelectionUndo?: boolean;
+  /** Another view of the shown step (`drill.viewKeys`): the main screen keeps its scroll place. */
+  keepsScroll?: boolean;
   focus?: PageFocus;
   /** An alias redirect keeps the query and adds missing keys from a retired menu's preset (#2330). */
   redirectPage?: Readonly<Record<string, string>>;
