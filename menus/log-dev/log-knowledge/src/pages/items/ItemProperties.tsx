@@ -3,6 +3,7 @@ import { useI18n } from '@ap/kernel';
 import { FieldList, FieldRow } from '@ap/ui';
 import type { AssessmentDimension, ItemDetail } from '../../endpoints';
 import { AssessControl } from './AssessFields';
+import type { RationaleDraft } from './ItemWriteDrawer';
 import { OwnerChip, StateBadge, TypeBadge } from './ItemBadges';
 
 /** What a publisher can do from the properties column; absent for a reader and on an archived Item. */
@@ -21,14 +22,14 @@ export type PropertiesWrite = {
  * assessment axes). An assessment row's value is the publisher's state-change control, which shows the current state itself; a reader
  * and an archived Item get the plain badge. The lists (subjects, links, Revisions) are body sections.
  */
-export function ItemProperties({ detail, write }: { detail: ItemDetail; write: PropertiesWrite | null }) {
+export function ItemProperties({ detail, write, rationales }: { detail: ItemDetail; write: PropertiesWrite | null; rationales?: RationaleDraft }) {
   const { tx } = useI18n();
   const { item, revision } = detail;
   // An assessment judges the Item as its latest Revision states it: an older Revision is reading only.
   const assessReason = write?.waitingReason ?? (revision.revisionNo === item.latestRevisionNo ? undefined : tx(itemMessages.assessLatestOnly));
   const current: Record<AssessmentDimension, string> = { verification: item.verificationState, processing: item.processingState };
   const state = (axis: AssessmentDimension) => write
-    ? <AssessControl axis={axis} item={item} disabledReason={assessReason} reloading={write.reloading} onConflict={write.onConflict} autoOpen={axis === 'verification' && write.openVerification} />
+    ? <AssessControl axis={axis} item={item} disabledReason={assessReason} reloading={write.reloading} onConflict={write.onConflict} rationales={rationales} autoOpen={axis === 'verification' && write.openVerification} />
     : <StateBadge axis={axis} value={current[axis]} />;
   return <FieldList>
     <FieldRow layout="property" label={tx(itemMessages.owner)}><OwnerChip owner={item.owner} /></FieldRow>

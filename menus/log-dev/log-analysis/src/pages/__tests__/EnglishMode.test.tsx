@@ -141,7 +141,7 @@ describe('Log explorer English mode (#3722)', { timeout: 15_000 }, () => {
     expect(await screen.findByRole('button', { name: 'Evidence basket · 0' })).toBeTruthy();
     expect(screen.getByRole('combobox', { name: 'Sample set' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'New investigation' })).toBeTruthy();
-    expect(screen.getByText('Synthetic data')).toBeTruthy();
+    expect(await screen.findByText('Synthetic data')).toBeTruthy();
     expect(screen.getByText(/2 files · File order → Line number/)).toBeTruthy();
 
     const table = screen.getByRole('table', { name: 'Source events' });

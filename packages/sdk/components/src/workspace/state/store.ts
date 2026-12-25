@@ -25,6 +25,8 @@ export type Declaration = Readonly<{
 export type Opening = Readonly<{
   scope: Scope;
   opened: ScopeOpening;
+  /** The scope has a record of its own, readable or not, and does not start from the unscoped one. */
+  own?: boolean;
   viewportSettled?: true;
   at: number;
 }>;
@@ -85,12 +87,16 @@ function getOrCreatePaneState(owner: PaneOwner | undefined, key: string | null):
 
 type WorkspaceRecord = Readonly<{
   input: unknown;
+  /** The scope has a record of its own, readable or not. */
+  own: boolean;
   at: number;
 }>;
 
 export interface WorkspaceHandle {
   present(view: PaneView, env: PaneEnv): void;
   dispatch(commands: readonly Command[], measure: () => Viewport | null, mint?: MintPolicy): void;
+  /** The newest view of the pane, also before it has rendered. */
+  newest(): PaneView | null;
   retarget(storage: PanelWorkspaceStorage | undefined): void;
   release(): void;
 }
@@ -196,7 +202,8 @@ function reopenReader(
   const opened = openScope({ spec: env.spec, viewport: env.viewport }, input);
   const nextView: PaneView = {
     rev: ++nextRev,
-    opening: { scope, opened, at: stamp },
+    // A sibling's edit is a record of this scope.
+    opening: { scope, opened, own: scope !== null, at: stamp },
     state: opened.state,
     caps: null,
     edit: null,
@@ -340,10 +347,11 @@ export function readWorkspaceRecord(
   scope: Scope,
 ): WorkspaceRecord {
   const at = clock;
-  if (!keys) return { input: null, at };
+  if (!keys) return { input: null, own: false, at };
   const target = resolveTarget(storage);
   const entry = registry.get(keys.current);
   const refused = entry?.target === target ? entry : undefined;
+  let own = false;
   try {
     let scopedValue: string | undefined;
     if (scope !== null) {
@@ -356,13 +364,14 @@ export function readWorkspaceRecord(
         }
       }
       scopedValue = index.get(scope);
+      own = scopedValue !== undefined;
     }
     const basePending = entry?.pending.get(null);
     const value = scopedValue
       ?? (basePending ? serializePreference(basePending.state) : currentBase(target, keys, refused));
-    return { input: value === null ? null : JSON.parse(value) as unknown, at };
+    return { input: value === null ? null : JSON.parse(value) as unknown, own, at };
   } catch {
-    return { input: null, at };
+    return { input: null, own, at };
   }
 }
 
@@ -409,6 +418,7 @@ export function createMemoryHandle(
       pane.view = nextView;
       onView?.(nextView, false);
     },
+    newest: () => pane.view,
     retarget: () => {},
     release: () => {},
   };
@@ -537,6 +547,7 @@ export function holdWorkspace(
       }
       state.onView(pane.view, false);
     },
+    newest: () => pane.view,
     retarget(nextStorage) {
       setTarget(heldEntry, nextStorage);
     },

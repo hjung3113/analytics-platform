@@ -502,7 +502,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const headingNode = <TooltipProvider><Tooltip open={headingTooltipOpen} onOpenChange={open => {
     if (!open || !programmaticHeadingFocus.current) setHeadingTooltipOpen(open);
   }}><TooltipTrigger asChild>
-    <Heading ref={heading} tabIndex={0} title={typeof titleResolved === 'string' ? titleResolved : undefined} className={cn('truncate text-text-primary', headInLine ? 't-card-title max-w-40 shrink-0' : ['t-section-title min-w-28 shrink', headerYield.stages && 'max-w-0'])}>{titleResolved}</Heading>
+    <Heading ref={heading} data-platform-page-title tabIndex={0} title={typeof titleResolved === 'string' ? titleResolved : undefined} className={cn('truncate text-text-primary', headInLine ? 't-card-title max-w-40 shrink-0' : ['t-section-title min-w-28 shrink', headerYield.stages && 'max-w-0'])}>{titleResolved}</Heading>
   </TooltipTrigger><TooltipContent portal>{titleResolved}</TooltipContent></Tooltip></TooltipProvider>;
   // The line has no room for a button with a text, so there the page's own action leads the `⋯`.
   const primaryInMenu = headInLine ? primaryAction : null;

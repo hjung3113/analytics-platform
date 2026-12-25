@@ -2557,7 +2557,7 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
         requestDigest: H('a'),
         requestedByActorId: admin.id,
         idempotencyKey: randomUUID(),
-      })).rejects.toMatchObject({ code: '23514', constraint: 'execution_request_state_check' });
+      })).rejects.toMatchObject({ cause: { code: '23514', constraint: 'execution_request_state_check' } });
     });
 
     const updateRequestAsApp = (id: string, assignments: string) => dbHandle.pool.query(

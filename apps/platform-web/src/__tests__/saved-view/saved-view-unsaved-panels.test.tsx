@@ -236,7 +236,7 @@ const THINGS: Record<string, Thing> = {
   // The pin is a page value, whose change already asks with no view and with a menu view. A condition set does not hold it, and Back returns to it.
   'a pinned list panel': { extra: table, change: () => addListed(true), asks: { ...every(OPEN), 'condition set': [] } },
   'a list panel without a pin': { extra: table, change: () => addListed(false), asks: every(OPEN) },
-  'a held value': { extra: [...table, ['motionEquipment', 'PHOTO0105']], change: () => tabMenu('table', /^분석 선택 붙잡기 · /), asks: every(OPEN) },
+  'a held value': { extra: [...table, ['motionEquipment', 'PHOTO0105']], change: () => tabMenu('table', /^분석 선택 유지 · /), asks: every(OPEN) },
   'a made chart': { extra: table, change: makeChart, asks: every(ALL) },
   'an accepted settings edit': { extra: table, change: editTable, asks: every(ALL) },
   'a refused edit': { extra: table, change: refuseEdit, stored: true, asks: every(ALL) },
@@ -503,7 +503,7 @@ it('Configuration as the edited source: a panel that holds a period asks before 
   await mount(CONFIGURATION);
   const before = dockPanels();
   await inBar('새 패널', button => { fireEvent.keyDown(button, { key: 'ArrowDown' }); });
-  fireEvent.click(await waitFor(() => control('[role=menuitem]', 'HW Time · 붙잡기')));
+  fireEvent.click(await waitFor(() => control('[role=menuitem]', 'HW Time · 선택 유지')));
   await settle();
   const held = dockPanels();
   expect(held).toHaveLength(before.length + 1);

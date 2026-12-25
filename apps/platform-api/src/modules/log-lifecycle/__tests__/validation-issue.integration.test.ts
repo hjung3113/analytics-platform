@@ -125,12 +125,12 @@ describe.skipIf(!runIntegration)('human validation issue storage (#1808 N1; migr
   it('enforces round/attempt/result ownership in services and composite FKs', async () => {
     const issue = await create();
     await expect(run('linkOccurrence', { issueId: issue.id, roundId: secondRoundId, attemptId, ruleResultId })).rejects.toMatchObject({ code: 'validation.failed' });
-    await expect(app.db.insert(validationIssueOccurrences).values({ workspaceId: WORKSPACE, projectId, issueId: issue.id, roundId: secondRoundId, requestId, attemptId, ruleResultId, linkerActorId: caller.actor_id })).rejects.toMatchObject({ code: '23503' });
+    await expect(app.db.insert(validationIssueOccurrences).values({ workspaceId: WORKSPACE, projectId, issueId: issue.id, roundId: secondRoundId, requestId, attemptId, ruleResultId, linkerActorId: caller.actor_id })).rejects.toMatchObject({ cause: { code: '23503' } });
     const different = await seedAttempt(secondRoundId);
     // The Round and request match, but the attempt belongs to another request: the (workspace, request, attempt) key refuses it.
-    await expect(app.db.insert(validationIssueOccurrences).values({ workspaceId: WORKSPACE, projectId, issueId: issue.id, roundId, requestId, attemptId: different.attemptId, linkerActorId: caller.actor_id })).rejects.toMatchObject({ code: '23503' });
+    await expect(app.db.insert(validationIssueOccurrences).values({ workspaceId: WORKSPACE, projectId, issueId: issue.id, roundId, requestId, attemptId: different.attemptId, linkerActorId: caller.actor_id })).rejects.toMatchObject({ cause: { code: '23503' } });
     await expect(run('linkOccurrence', { issueId: issue.id, roundId, attemptId, ruleResultId: different.ruleResultId })).rejects.toMatchObject({ code: 'validation.failed' });
-    await expect(app.db.insert(validationIssueOccurrences).values({ workspaceId: WORKSPACE, projectId, issueId: issue.id, roundId, requestId, attemptId, ruleResultId: different.ruleResultId, linkerActorId: caller.actor_id })).rejects.toMatchObject({ code: '23503' });
+    await expect(app.db.insert(validationIssueOccurrences).values({ workspaceId: WORKSPACE, projectId, issueId: issue.id, roundId, requestId, attemptId, ruleResultId: different.ruleResultId, linkerActorId: caller.actor_id })).rejects.toMatchObject({ cause: { code: '23503' } });
     await expect(run('create', { projectId: await seedProject(), firstRoundId: roundId, title: 'Cross project', body: 'Synthetic' })).rejects.toMatchObject({ code: 'not_found.record' });
     const valid = await run('linkOccurrence', { issueId: issue.id, roundId, attemptId, ruleResultId });
     expect(valid.added).toBe(true);
@@ -168,10 +168,10 @@ describe.skipIf(!runIntegration)('human validation issue storage (#1808 N1; migr
     expect(comments?.rows).toEqual(expect.arrayContaining([expect.objectContaining({ id: original.id, body: 'Original' }), expect.objectContaining({ id: corrected.id, body: 'Correction', correctsCommentId: original.id })]));
     const second = await create();
     await expect(run('commentIssue', { issueId: second.id, body: 'Wrong target', correctsCommentId: original.id })).rejects.toMatchObject({ code: 'validation.failed' });
-    await expect(app.db.insert(validationIssueComments).values({ workspaceId: WORKSPACE, issueId: second.id, authorActorId: caller.actor_id, body: 'Wrong target', correctsCommentId: original.id })).rejects.toMatchObject({ code: '23503' });
+    await expect(app.db.insert(validationIssueComments).values({ workspaceId: WORKSPACE, issueId: second.id, authorActorId: caller.actor_id, body: 'Wrong target', correctsCommentId: original.id })).rejects.toMatchObject({ cause: { code: '23503' } });
     const discussion = await run('commentRound', { roundId, body: 'Round original' });
     await run('commentRound', { roundId, body: 'Round correction', correctsCommentId: discussion.id });
-    await expect(app.db.insert(roundComments).values({ workspaceId: WORKSPACE, roundId: secondRoundId, authorActorId: caller.actor_id, body: 'Wrong round', correctsCommentId: discussion.id })).rejects.toMatchObject({ code: '23503' });
+    await expect(app.db.insert(roundComments).values({ workspaceId: WORKSPACE, roundId: secondRoundId, authorActorId: caller.actor_id, body: 'Wrong round', correctsCommentId: discussion.id })).rejects.toMatchObject({ cause: { code: '23503' } });
     expect((await reader.activity(other, issue.id, {}, ['comment']))?.rows).toHaveLength(2);
   });
   it('projects field corrections while keeping originals and field-bound provenance', async () => {
@@ -180,7 +180,7 @@ describe.skipIf(!runIntegration)('human validation issue storage (#1808 N1; migr
     await run('correctField', { issueId: issue.id, field: 'title', body: 'Final title', correctsEventId: event.id });
     expect(await reader.detail(caller, issue.id)).toMatchObject({ title: 'Final title' });
     expect((await app.pool.query('select title from log_lifecycle.validation_issue where id = $1', [issue.id])).rows[0]).toMatchObject({ title: 'Original title' });
-    await expect(app.db.insert(validationIssueEvents).values({ workspaceId: WORKSPACE, issueId: issue.id, actorId: caller.actor_id, kind: 'field_corrected', field: 'body', body: 'Wrong field', correctsEventId: event.id })).rejects.toMatchObject({ code: '23503' });
+    await expect(app.db.insert(validationIssueEvents).values({ workspaceId: WORKSPACE, issueId: issue.id, actorId: caller.actor_id, kind: 'field_corrected', field: 'body', body: 'Wrong field', correctsEventId: event.id })).rejects.toMatchObject({ cause: { code: '23503' } });
   });
   it('orders corrections by insertion time after an older transaction waited', async () => {
     const issue = await create();

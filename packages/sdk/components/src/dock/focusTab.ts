@@ -43,10 +43,31 @@ function focusWhenDrawn(find: () => HTMLElement | null | undefined, focus: (elem
  * dependency direction forbids `@ap/shell` importing it from here.
  */
 export function focusTabSoon(root: () => HTMLElement | null | undefined, panelId: string, placement?: RowPlacement): () => void {
-  return focusWhenDrawn(() => workspaceTab(root(), panelId), tab => {
+  return focusTabWhenDrawn(root, () => workspaceTab(root(), panelId), placement);
+}
+
+function focusTabWhenDrawn(root: () => HTMLElement | null | undefined, find: () => HTMLElement | undefined, placement?: RowPlacement): () => void {
+  return focusWhenDrawn(find, tab => {
     const element = root();
     focusRevealing(tab, element, element?.dataset.workspaceMode === 'stack', placement);
   }, () => root()?.isConnected === true && (!placement || placement.isCurrent()));
+}
+
+/**
+ * Call before `panelId` is hidden or deleted. The returned function then moves focus to the tab in front of the group it left, or to the
+ * tab of `primaryId` when no other panel of that group is left. The tab is read from the drawn dock once the panel is gone from it: which tab
+ * comes to the front depends on the command, on what the menu drops along with it, and on the display (a narrow workspace shows one group).
+ */
+export function focusGroupAfterLeave(root: () => HTMLElement | null | undefined, panelId: string, primaryId: () => string): () => void {
+  const groupTabs = (tab: HTMLElement | undefined) => Array.from(tab?.closest('[role="tablist"]')?.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]') ?? []);
+  const others = groupTabs(workspaceTab(root(), panelId)).flatMap(({ dataset: { tabPanelId: id } }) => id === undefined || id === panelId ? [] : [id]);
+  return () => {
+    focusTabWhenDrawn(root, () => {
+      if (workspaceTab(root(), panelId)) return undefined;
+      const left = others.map(id => workspaceTab(root(), id)).find(tab => tab !== undefined);
+      return left ? groupTabs(left).find(tab => tab.getAttribute('aria-selected') === 'true') : workspaceTab(root(), primaryId());
+    });
+  };
 }
 
 /** Focuses the element `find` returns once it is rendered and visible, like `focusTabSoon` (a chip appears after the layout change). */

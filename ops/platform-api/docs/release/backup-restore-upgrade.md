@@ -102,7 +102,7 @@ with `RESTORE_IMAGE_MISMATCH_OK=1`: the edge is pinned too, and an unpinned edge
 The checked image ids are pinned in `docker-compose.restore-<project>.yml`, written next to the compose file
 (`backend`, `minio-bootstrap`, `migrate`, `cutover`, `set-role-passwords`, `bootstrap`, `set-actor-role`, `edge`; `pull_policy: never`).
 Every target call uses it, so the image that starts is the one that was checked. **Keep the file**: it is part of the restored
-installation; a failed restore deletes it.
+installation. Until the restore is verified the ids are in a temporary `<pin file>.new-<UTC timestamp>`, which a failed restore tries to delete; if it cannot, it warns with the path of the file.
 
 What it does, in order: verify the backup files; start an empty Postgres (no `init.sql`; docker compose 2.24+ for the
 override); apply `globals.sql` and stop on the first error (only the `postgres` role lines are skipped); create database
@@ -123,21 +123,62 @@ uses the operator's real settings** from `.env.production`. It never runs
 
 The script prints the manifest's backup time (`createdAt`) and the count of active API tokens (unrevoked, with no expiry or an expiry still in the future), followed by a warning to reconcile access before switching traffic. Restore never revokes tokens automatically.
 
-**Reconcile access before traffic.** Re-revoke API tokens and re-apply every capability grant/deny and role change made after the printed backup time, before traffic goes to the restored stack. Revocations after the backup and their audit rows are not in the dump; tokens without `expires_at` never expire. Use the original stack's records or operator records to identify those changes; the restored audit trail cannot supply them. Start only the restored database for this operator work, using the printed volume settings and both compose files, before starting the serving backend/edge.
+**Reconcile access before traffic.** Re-revoke API tokens and re-apply every capability grant/deny and role change made after the printed backup time, before traffic goes to the restored stack. Revocations after the backup and their audit rows are not in the dump; tokens without `expires_at` never expire. Use the original stack's records or operator records to identify those changes; the restored audit trail cannot supply them. Start only the restored database for this operator work, before starting the serving backend/edge, with both compose files and the two target values in front of the command:
+`RELEASE_POSTGRES_VOLUME=platform-restore_postgres RELEASE_MINIO_VOLUME=platform-restore_minio docker compose --env-file .env.production -f docker-compose.production.yml -f docker-compose.restore-platform-restore.yml -p platform-restore up -d --force-recreate --no-deps --wait postgres`.
 
 **Switch traffic.** Put the two printed lines `RELEASE_POSTGRES_VOLUME=…` and `RELEASE_MINIO_VOLUME=…` into
-`.env.production`. Stop the old stack's `edge` (and `backend`), then start the restored stack on the published port:
-`docker compose --env-file .env.production -f docker-compose.production.yml -f docker-compose.restore-platform-restore.yml -p platform-restore up -d`
-(the script prints the exact command). **Later-start rule: if `docker-compose.restore-<project>.yml` exists, every compose command for that project uses both `-f` files; `upgrade.sh` keeps the pin file current.** The pin file is installation state: git-ignored, and backed up together with `.env.production`. To keep the
+`.env.production`, and change or unset the same variables where the shell exports them: an exported value wins over the file.
+Stop the old stack's `edge` (and `backend`), then start the restored stack on the published port:
+`RELEASE_POSTGRES_VOLUME=platform-restore_postgres RELEASE_MINIO_VOLUME=platform-restore_minio docker compose --env-file .env.production -f docker-compose.production.yml -f docker-compose.restore-platform-restore.yml -p platform-restore up -d --force-recreate`
+(the script prints the exact command). It names both volumes and recreates the containers, so it also works again after a way back. **Later-start rule: if `docker-compose.restore-<project>.yml` exists, every compose command for that project uses both `-f` files; `upgrade.sh` keeps the pin file current.** The pin file is installation state: git-ignored, and backed up together with `.env.production`. To keep the
 project name `platform-api` instead, run the restore with `--project platform-api --replace-live` and
-`RESTORE_CONFIRM=platform-api`: the live containers are stopped first, the live volumes stay untouched, and the old
-values of the two `RELEASE_*` variables are the rollback.
+`RESTORE_CONFIRM=platform-api`: the live containers are stopped first, the live volumes stay untouched, and
+the script prints the command that goes back to them (see «Way back» below). A pin file the installation already had is
+replaced only after verification and kept as `docker-compose.restore-<project>.yml.pre-<UTC timestamp>` (the script prints the path).
+
+**Way back after `--replace-live`.** After a failed or a successful run, use the command the script prints: it sets the old
+`RELEASE_*` values (the volume names compose resolved before the restore), uses the pin file the installation had before (none if there was none) and recreates the containers (`--force-recreate`). The `RELEASE_*`
+values alone are not enough on compose older than 2.32, because the existing containers stay on the restored volumes. If
+you already put the two printed lines into `.env.production`, put the old values back there too,
+and in the shell if it exports the two variables.
+
+The old volumes need the images that ran on them. With the complete output of the run (otherwise see «Output lost or cut off» below):
+
+- After a failed run the earlier pin file is unchanged; there is nothing to do. Exception: if the script warns that it could not
+  read the pin file, compare it with the printed `.pre-` copy before using it and put the copy back if they differ.
+- After a successful run, stop the stack, then put the earlier pin file back with the printed `mv` before the start command.
+  If there was no earlier pin file, move the new one away instead.
+- Without an earlier pin file (failed or successful run) the start uses whatever `platform-release-{backend,migrate,web}:local`
+  name now. These tags must name the images that ran before: retag them first if they were changed for the restore.
+
+**Output lost or cut off.** Use these steps when a `--replace-live` run ended and you do not have all of its output, also when
+`RESTORE VERIFIED` or `RESTORE FAILED` is there but the lines after it are missing. Neither the exit code nor the last line you see tells which
+pin file is in place; the files next to the compose file do. If the output is complete and says that nothing was stopped or started, there is nothing to go back from.
+
+1. Make sure no backup, upgrade or restore of this project is running, and wait for one that is. If the lock directory is there, its
+   owner file names the holder; remove a stale lock only as described in «One maintenance lock» above.
+2. Stop the stack: `docker compose --env-file .env.production -f docker-compose.production.yml -p platform-api stop`.
+3. Look for `docker-compose.restore-<project>.yml.new-<UTC timestamp>` and `….pre-<UTC timestamp>` of this run: the time in the name lies
+   between its start and its end (the modification time of the copy is older). If another restore or upgrade of this project ran after it, that
+   later run decides the pin file: go by its output instead.
+   - `.new-` is there: the pin file was not replaced. Leave it as it is and do not use the `.pre-` copy, which may be incomplete.
+     Remove both files of this run, the `.pre-` copy first.
+   - Only `.pre-` is there: the pin file was replaced. Put the copy back with `mv -f` over `docker-compose.restore-<project>.yml`.
+   - Neither is there: an earlier pin file, if there was one, is still in place. If the installation had none before the run, move a
+     pin file that is there now away and check the `:local` tags as described above.
+4. Start with the volume names the installation used before the run (the script changes neither `.env.production` nor the
+   shell), with both `-f` files if there is a pin file now, and with `up -d --force-recreate`.
+
+A restore into a new project whose name already had a pin file also keeps that file as `.pre-<UTC timestamp>` and prints where
+it is. It prints no way back, because no live stack was replaced.
 
 **Failed restore.** The script stops at the first failing step, prints the reason, stops the target's containers (nothing
-keeps running on unverified data) and keeps the half-built target volumes for inspection. The source backup and the live volumes are unchanged, so the live stack keeps running (or, after
-`--replace-live`, start it again with the original env). Fix the cause (damaged file → use the previous backup; password or
-env problem → fix `.env.production`) and restore into a new `--project` name. Remove a failed target only after inspecting it:
-`docker compose -p <target> down; docker volume rm <target>_postgres <target>_minio`.
+keeps running on unverified data) and, if the target was started, keeps the half-built target volumes for inspection. The source backup and the live volumes are unchanged, so the live stack keeps running (or, after
+`--replace-live`, start it again with the printed command, see «Way back» above; it is also printed when stopping the live stack failed or was interrupted). Fix the cause (damaged file → use the previous backup; password or
+env problem → fix `.env.production`) and restore into a new `--project` name. If the script warns that it could not stop the target, stop it with the printed
+command first, before you start the live stack. Ctrl-C during the cleanup ends a hung `docker` call; the script still prints its text and releases the lock.
+Remove a failed target only after inspecting it, with the printed `down && docker volume rm` command. After `--replace-live` never run that `down`,
+because the live stack has the same project name: once the live stack runs again, only `docker volume rm` the two target volumes.
 
 ## Upgrade
 

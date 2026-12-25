@@ -26,6 +26,8 @@ export type Arrival = ReadArrival & {
   visitKey: symbol;
   origin?: { proofs: OriginProofs; record: OriginRecord };
   traversal?: MainTraversal;
+  /** Its tab was brought back to the address the person left it at, so what was open there still is (ADR-0190). Stays through repairs of the entry. */
+  resumed?: true;
   shareNotice?: ShareNotice;
 };
 /** `stamp`: what the browser's entry itself says about its tab, whoever its owner is; `seen` decides what it means now (ADR-0190). `window`: the settings window is open over the screen (ADR-0191); `arrival.url` never holds its key. `over`: the earlier screen the entry shows. `paired`: this document knows that the window's entry and the one behind it, of which this is one, are the pair that opening made. */

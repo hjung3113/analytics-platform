@@ -292,6 +292,25 @@ describe('createRegistry validation (platform-packages.md §5)', () => {
     });
   });
 
+  describe('drill viewKeys', () => {
+    const withView = (viewKeys: string[], extra: object = {}) => menu('a', '/a', {
+      primary: true, pageKeys: ['room', 'basis', 'source', 'returnTo'], contextResetKeys: ['room', 'basis'],
+      drill: { levels: [{ ...level('room'), basisKey: 'basis', bases: [{ id: 'day', label: 'Day' }] }], viewKeys, ...extra },
+    });
+    it('accepts a declared page key, also one a drill step resets', () => {
+      expect(() => createRegistry({ spaces: homeA, groups, menus: [withView(['source'], { resetKeys: ['source'] })] })).not.toThrow();
+    });
+    it.each([
+      ['an undeclared page key', ['ghost'], /Menu "a" drill viewKey "ghost" is not a declared pageKeys entry/],
+      ['a duplicate', ['source', 'source'], /Menu "a" drill viewKey "source" is duplicated/],
+      ['a drill level key', ['room'], /Menu "a" drill viewKey "room" is a drill level key, a basisKey or returnTo/],
+      ['a basisKey', ['basis'], /Menu "a" drill viewKey "basis" is a drill level key, a basisKey or returnTo/],
+      ['returnTo', ['returnTo'], /Menu "a" drill viewKey "returnTo" is a drill level key, a basisKey or returnTo/],
+    ])('rejects %s', (_name, keys, message) => {
+      expect(() => createRegistry({ spaces: homeA, groups, menus: [withView(keys)] })).toThrow(message);
+    });
+  });
+
   it('allows §6.1 screen-state page keys (sort, page, tab, bucket, bin)', () => {
     expect(() => createRegistry({ spaces: homeA, groups, menus: [menu('a', '/a', { primary: true, pageKeys: ['sort', 'page', 'tab', 'bucket', 'bin'] })] })).not.toThrow();
     expect(() => createRegistry({ spaces: homeA, groups, menus: [menu('a', '/a', { primary: true, pageKeys: ['q', 'status', 'maker', 'focus', 'sort', 'page', 'tab'] })] })).not.toThrow();

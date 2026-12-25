@@ -6,6 +6,7 @@ import Fastify, {
   type FastifyBaseLogger,
   type FastifyInstance,
   type FastifyRequest,
+  LogController,
   type RawReplyDefaultExpression,
   type RawRequestDefaultExpression,
   type RawServerDefault,
@@ -22,8 +23,9 @@ import type { Logger as PinoLogger } from 'pino';
 import type { AppConfig } from '../config.js';
 import type { Db } from '../db/client.js';
 import { resolveCorrelationId } from '../lib/correlation-id.js';
+import { HttpError } from '../lib/errors.js';
 import { registerHttpErrorHandler } from '../lib/http-error-handler.js';
-import { reqLogSerializer } from '../lib/logger.js';
+import { errLogSerializer, reqLogSerializer } from '../lib/logger.js';
 import { createRateLimitActorCache } from '../lib/rate-limit-actor-cache.js';
 import { createPgRateLimitStore } from '../lib/rate-limit-pg-store.js';
 import { buildRateLimitTiers } from '../lib/rate-limit-tiers.js';
@@ -71,6 +73,15 @@ export interface CoreRequestGatesOptions {
 }
 
 /**
+ * Trusts the `hops` nearest addresses: the connecting peer is hop 0, then `X-Forwarded-For` from its right end. Fastify
+ * reads a bare number as «trust nobody» (#4701), so the count is a function. The server cannot tell a proxy from a
+ * client that connects directly, so production must expose only the edge proxy.
+ */
+function trustNearestHops(hops: number): false | ((address: string, hop: number) => boolean) {
+  return hops > 0 && ((_address, hop) => hop < hops);
+}
+
+/**
  * Builds the single root Fastify instance and installs the pre-module root hooks:
  * correlation ID, per-route request body timeout, auth-context store, Zod compilers,
  * helmet, cookie, cross-site guard and global multipart ceiling.
@@ -101,7 +112,8 @@ export async function createCoreFastifyApp(opts: CoreFastifyAppOptions): Promise
             // Issue #390: req.url carries the one-time OIDC authorization
             // code on /auth/callback — same req serializer as
             // createRootLogger (redactSensitiveQuery on the url value only).
-            serializers: { req: reqLogSerializer },
+            // A failed query is logged without its statement, parameters or the values PostgreSQL quotes.
+            serializers: { req: reqLogSerializer, err: errLogSerializer },
           },
         }),
     // #1266 b3: bound the time a client may take to send a full request. Node's limit is one per server, so it is the
@@ -113,7 +125,6 @@ export async function createCoreFastifyApp(opts: CoreFastifyAppOptions): Promise
     // rather than let them grow with the backstop; requestTimeout is passed here too because Node refuses a
     // headersTimeout above the requestTimeout it is created with.
     http: { requestTimeout, headersTimeout: config.HTTP_REQUEST_TIMEOUT_MS },
-    disableRequestLogging: config.NODE_ENV === 'test',
     // F-009 + Review HTTP-H-2: `trustProxy: true` is too permissive — it
     // trusts the entire X-Forwarded-For chain, so any client can spoof
     // `req.ip` and reset their anon rate-limit bucket (and the IP recorded
@@ -123,12 +134,21 @@ export async function createCoreFastifyApp(opts: CoreFastifyAppOptions): Promise
     // `TRUSTED_PROXY_HOPS` to the proxies in front of the server: 2 for the release topology (company
     // TLS ingress -> edge nginx -> backend), 1 when a single proxy terminates TLS. With too low a value
     // every anonymous request shares the proxy's address and one rate-limit bucket.
-    trustProxy: config.NODE_ENV === 'production' ? Math.max(config.TRUSTED_PROXY_HOPS, 0) : false,
+    trustProxy: trustNearestHops(config.NODE_ENV === 'production' ? config.TRUSTED_PROXY_HOPS : 0),
+    // #4701: a path parameter over the length limit is an unknown route (the 404 of its prefix, with the common headers).
+    // Fastify's own callback answers a raw 414 before any hook runs. An own key with no callback turns it off; the option
+    // type has no «none» value (`exactOptionalPropertyTypes`), hence the cast.
+    routerOptions: { onMaxParamLength: undefined as never },
     // #620 / platform ADR-0069 decision 3: Correlation ID. The id is the Fastify reqId; the log
     // field is `request_id` (FO ADR-0013) and every response echoes it below.
     genReqId: resolveCorrelationId,
-    requestIdLogLabel: 'request_id',
+    logController: new LogController({
+      disableRequestLogging: config.NODE_ENV === 'test',
+      requestIdLogLabel: 'request_id',
+    }),
   }).withTypeProvider<ZodTypeProvider>();
+  // #4701: no route serves QUERY. As a method with a body, Fastify refuses it for its media type before the 404.
+  app.addHttpMethod('QUERY', { hasBody: false, overrideExisting: true });
 
   app.addHook('onSend', async (req, reply) => {
     reply.header('X-Correlation-Id', req.id);
@@ -255,11 +275,10 @@ export async function installCoreRequestGates(opts: CoreRequestGatesOptions): Pr
       req.url === '/health' || req.url === '/health/live' || req.url === '/health/ready',
     keyGenerator: actorAwareKeyGenerator,
     store: createPgRateLimitStore(pool, 'global') as never,
-    errorResponseBuilder: (_req, ctx) => ({
-      code: 'rate_limited.actor',
-      message: 'rate limit exceeded',
-      detail: { retry_after_seconds: Math.ceil(ctx.ttl / 1000) },
-    }),
+    // The plugin throws this value. It must be an Error: Fastify sends any other value that a route-level errorHandler
+    // rethrows as a normal 200 body (#3987).
+    errorResponseBuilder: (_req, ctx) =>
+      new HttpError('rate_limited.actor', 'rate limit exceeded', { retry_after_seconds: Math.ceil(ctx.ttl / 1000) }),
     addHeadersOnExceeding: {
       'x-ratelimit-limit': true,
       'x-ratelimit-remaining': true,

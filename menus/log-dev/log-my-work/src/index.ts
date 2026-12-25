@@ -13,7 +13,7 @@ const GROUP = groupId('logMyWork');
 export const manifests: MenuEntry[] = [
   {
     id: 'log-my-queue', primary: true, sidebarHidden: true, group: GROUP, label: messages.title, keywords: { ko: ['내 검증 대기', '내 로그 검증 대기', '내가 검수할 것'], en: ['My VF review queue', 'My log validation queue', 'My review work'] },
-    description: { ko: '내가 결정할 수 있는 로그 검증 항목', en: 'Log validation items I can decide' },
+    description: { ko: '내가 결정할 로그 검증 항목', en: 'Log validation items I can decide' },
     path: '/log/my-queue', icon: Inbox, permission: MY_QUEUE_PERMISSION, requiresScope: false, pageType: 'overview',
     // A direct denied address can request the existing decide capability (L-03, #3764).
     requiredCapability: {

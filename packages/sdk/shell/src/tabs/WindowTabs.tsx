@@ -3,24 +3,19 @@ import { createPortal } from 'react-dom';
 import { RETURN_TO_KEY } from '@ap/contracts';
 import { pathFor, UNDO_WINDOW_MS, useI18n } from '@ap/kernel';
 import { paneHref, useHostPlatformSelector, useMainTab } from '@ap/kernel/host';
-import { motionScroll } from '@ap/ui';
 import { moveSheet, newSheet, type Sheet } from '../board/boardModel';
 import { useForPerson } from './forPerson';
 import { MAX_LIVE_TABS, onTabs, screensOf, shareOf, showTab, startTabs, withShare, type ShownTab } from './liveTabs';
 import { useLiveTabs } from './liveTabsSession';
-import { useShownTab, type LiveTabsHandle, type MenuPick, type PickOutcome } from './menuTabs';
+import type { LiveTabsHandle, MenuPick, PickOutcome } from './menuPick';
 import { TabList } from './TabList';
 import { landMove, planMove, type FocusSpot, type MenuFacts, type TabAction } from './tabMoves';
 import { tabNames } from './tabNames';
 import { tabsText } from './text';
 import { TabStrip } from './TabStrip';
+import { useShownTab } from './useShownTab';
+import { useTabScroll } from './useTabScroll';
 
-/** What scrolls in the content area: the first screen, the one beside it, and both together where they are stacked. */
-const SCROLLERS = ['#platform-main', '[data-side-scroll]', '[data-board-window-area]'];
-/** All tabs share one scrollport, so a tab would open where the one before it stood. */
-const toTop = () => {
-  for (const element of SCROLLERS.map(selector => document.querySelector(selector))) if (element) motionScroll(element, () => { element.scrollTop = 0; });
-};
 /** How long the tab a menu click led to stays marked. */
 const FLASH_MS = 1200;
 
@@ -31,6 +26,8 @@ type Props = {
   attach: (handle: LiveTabsHandle | null) => void;
   inPlace: (pick: MenuPick) => PickOutcome;
   hidden: boolean;
+  /** The two screens stand over each other and scroll together. */
+  stacked: boolean;
   railHost: HTMLElement | null;
   /** The width of the first screen in the shown tab, in percent. */
   onShare: (share: number) => void;
@@ -39,10 +36,12 @@ type Props = {
 };
 
 /** The live tabs of one person (`owner`, its key): keeps the list with what the history entry shows, opens and closes tabs, and draws the strip. */
-export function LiveTabs({ owner, last, attach, inPlace, hidden, railHost, onShare, onSide }: Props) {
+export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, railHost, onShare, onSide }: Props) {
   const main = useMainTab();
   const { tabs, update } = useLiveTabs(owner);
   const shown = useShownTab();
+  // Before `attach`, which can open a tab at once: the place of the shown one is written down by then.
+  const { onReturn } = useTabScroll(shown, stacked);
   const { registry, toast, pageNavigation } = useHostPlatformSelector(({ registry, toast, pageNavigation }) => ({ registry, toast, pageNavigation }), 'shallow');
   const forPerson = useForPerson();
   const { lang, tx } = useI18n();
@@ -79,12 +78,6 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, railHost, onSha
     if (document.activeElement === document.body) document.getElementById('platform-main')?.focus({ preventScroll: true });
   }, [landing, onSide, pageNavigation]);
   const onScreen = shown.screens.length > 0;
-  // By every way, Back too. From an address of no menu, such as the board, the same tab comes back.
-  const drawn = useRef(onScreen ? shown.tab : null);
-  useLayoutEffect(() => {
-    if (onScreen && drawn.current !== shown.tab) toTop();
-    drawn.current = onScreen ? shown.tab : null;
-  }, [shown.tab, onScreen]);
   useLayoutEffect(() => {
     if (flash === null) return;
     const timer = setTimeout(() => { setFlash(null); }, FLASH_MS);
@@ -138,7 +131,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, railHost, onSha
       case 'show': {
         const { sheet, replace } = write;
         const [, side] = screensOf(sheet);
-        main.activate(sheet.id, hrefOf(sheet), side ? [side] : [], { replace, onWritten: () => { land(sheet.id); } });
+        main.activate(sheet.id, hrefOf(sheet), side ? [side] : [], { replace, onWritten: () => { onReturn(sheet.id); land(sheet.id); } });
         break;
       }
       case 'none': land(shown.tab);
@@ -159,7 +152,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, railHost, onSha
     const name = nameOf(id);
     const undo = forPerson((back: boolean) => { actions.current.act({ do: 'reopen', id, show: back }, { callerGone: true }); });
     const wasShown = id === shown.tab;
-    act({ do: 'close', id }, { onDone: () => { toast(text.closed(name), { action: { label: text.undo, onAction: () => { undo(wasShown); } }, durationMs: UNDO_WINDOW_MS }); } });
+    act({ do: 'close', id }, { onDone: () => { main.forget(id); toast(text.closed(name), { action: { label: text.undo, onAction: () => { undo(wasShown); } }, durationMs: UNDO_WINDOW_MS }); } });
   };
 
   useLayoutEffect(() => {

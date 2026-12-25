@@ -7,6 +7,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { HwTimeRuns } from '../../../endpoints';
 import { answer, openPanelPicker, renderOverview, settle } from '../test-support';
 
+await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).mockEchartsCanvas(); });
+
 const step = '&moduleType=PM&drillMotion=Chuck&drillModule=PM1';
 const view = (id: string) => testSavedView({
   id, name: id, kind: 'menu-view', menuId: 'hw-time', menuSchemaVersion: 1, savedScopeId: 'MEM',
@@ -73,14 +75,24 @@ it('closes the Runs table when the same saved view is opened again', async () =>
   expect(runs()).toBeNull();
 });
 
-// A step change resets the panel configuration without opening a view.
-it('keeps the Runs choice through a step up and back', async () => {
+const back = async () => {
+  await act(async () => { history.back(); await new Promise(resolve => setTimeout(resolve, 60)); });
+  await settle();
+};
+
+// A step change resets the panel configuration without opening a view. The runs are a view of their Module, held by the address (#4381).
+it('ends the Runs choice with a step up, and Back returns to it', async () => {
   await openRunsInA();
+  fireEvent.click(screen.getByRole('button', { name: 'Motion: Chuck' }));
+  await settle();
+  expect(runs()).toBeNull();
+  await back();
+  expect(runs()).not.toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Motion: Chuck' }));
   await settle();
   fireEvent.click(within(screen.getByRole('tree')).getByText('PM1', { exact: true }));
   await settle();
-  expect(runs()).not.toBeNull();
+  expect(runs()).toBeNull();
 });
 
 // What the raw table shows, by the tables that are open (#4493 P12). Deleting the table that shows Runs is left out: it is fault X2.
@@ -146,6 +158,16 @@ it.each([
   expect([tables(), front()]).toEqual([own, fronts[1]]);
 });
 
+it('goes back through own rows and Runs to the screen without a table', async () => {
+  await openTables('none');
+  await showRuns();
+  await showOwnRows();
+  await back();
+  expect(tables()).toEqual({ 'run-source': 'runs' });
+  await back();
+  expect(tables()).toEqual({});
+});
+
 it('ends the Runs choice when its temporary table is deleted, so a table opened later shows its own rows', async () => {
   await openTables('none');
   await showRuns();
@@ -157,16 +179,15 @@ it('ends the Runs choice when its temporary table is deleted, so a table opened 
 
 it.each([
   { open: 'pinned', up: { table: 'own rows' }, down: { table: 'runs' } },
-  // The drill closes an unpinned table; the choice stays and shows in the temporary one.
+  // The drill closes an unpinned table; the runs then show in the temporary one.
   { open: 'following', up: {}, down: { 'run-source': 'runs' } },
   { open: 'held', up: { table: 'own rows' }, down: { 'run-source': 'runs', table: 'own rows' } },
-] as const)('keeps the Runs choice through a step up and back with these tables open: $open', async ({ open: arrangement, up, down }) => {
+] as const)('returns to the Runs with Back after a step up with these tables open: $open', async ({ open: arrangement, up, down }) => {
   await openTables(arrangement);
   await showRuns();
   await press('Motion: Chuck');
   expect(tables()).toEqual(up);
-  fireEvent.click(within(screen.getByRole('tree')).getByText('PM1', { exact: true }));
-  await settle();
+  await back();
   expect(tables()).toEqual(down);
 });
 
@@ -217,25 +238,32 @@ it('says «이미 있음» on the «원본 표» row beside a held table and ope
   expect(new URLSearchParams(location.search).getAll('pins')).toEqual([]);
 });
 
-it('starts a new date range store when another saved view is opened', async () => {
-  const frames = vi.spyOn(await import('@ap/components'), 'AnalysisChartFrame');
+it('treats a dragged range as a Brush range: no view stores it, and opening one with the same conditions keeps it', async () => {
+  let views: ReturnType<typeof useSavedViews> | undefined;
+  function Probe() { views = useSavedViews(); return null; }
   await renderOverview(step, request => {
     const response = answer(request);
     if (request.endpoint !== 'hwTime.runs') return response;
     const data = response.data as HwTimeRuns;
     return { ...response, data: { ...data, daily: [...data.daily, ...data.daily.map(row => ({ ...row, at: '2026-09-20T00:00:00' }))] } };
-  }, { savedViews: createFakeSavedViewStore([view('A'), view('B')]), children: <Views /> });
+  }, { savedViews: createFakeSavedViewStore([view('A'), view('B')]), children: <><Views /><Probe /></>, realChart: 'hw-overview-runs-trend' });
   await waitFor(() => expect(current()).toContain('ready'));
   await open('A');
-  const summary = () => screen.getByRole('region', { name: '분석 선택 요약' }).textContent;
-  const whole = summary();
-  act(() => frames.mock.calls.filter(([props]) => props.chartId === 'hw-overview-runs-trend')
-    .at(-1)?.[0].directRange?.onChange({ from: '09-19', to: '09-19' }));
+  const range = () => new URLSearchParams(location.search).get('trendRange');
+  const handle = await screen.findByRole('slider', { name: '구간 끝' });
+  fireEvent.keyDown(handle, { key: 'ArrowLeft' });
+  fireEvent.keyUp(handle, { key: 'ArrowLeft' });
   await settle();
-  const ranged = summary();
-  expect(ranged).not.toBe(whole);
+  expect(range()).toBe('09-19/09-19');
+  fireEvent.click(screen.getByRole('button', { name: 'Save as' }));
+  await waitFor(() => expect(current()).not.toBe('ready:A'));
+  await settle();
+  const copy = views?.selected?.view;
+  expect(copy?.name).toBe('Copy');
+  expect(JSON.stringify(copy)).not.toMatch(/trendRange|09-19\/09-19/);
   await open('B');
-  expect(summary()).toBe(whole);
+  expect(range()).toBe('09-19/09-19');
+  expect(screen.getByRole('region', { name: '분석 선택 요약' }).textContent).toContain('2026-09-19 ·');
 });
 
 it.each(['remove table', 'Motion: Chuck'])('opens no table after going back to own rows, then «%s»', async gesture => {

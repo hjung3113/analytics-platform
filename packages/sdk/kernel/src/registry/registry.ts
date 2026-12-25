@@ -595,6 +595,14 @@ export function createRegistry({ spaces, groups, menus: menusIn, permissions: de
         if (basisKeys.has(key)) fail(`Menu "${m.id}" drill resetKey "${key}" is a drill basisKey`);
         if (key === RETURN_TO_KEY) fail(`Menu "${m.id}" drill resetKey "${RETURN_TO_KEY}" cannot be reset by a drill step`);
       }
+      const seenView = new Set<string>();
+      for (const key of m.drill.viewKeys ?? []) {
+        const prefix = `Menu "${m.id}" drill viewKey "${key}"`;
+        if (seenView.has(key)) fail(`${prefix} is duplicated`);
+        seenView.add(key);
+        if (!m.pageKeys.includes(key)) fail(`${prefix} is not a declared pageKeys entry`);
+        if (seen.has(key) || basisKeys.has(key) || key === RETURN_TO_KEY) fail(`${prefix} is a drill level key, a basisKey or returnTo`);
+      }
     }
     // A repeated key holds a list; a drill level, a condition-preset holder and a navView preset key hold exactly one value (plan-review P1).
     if (m.repeatedPageKeys?.length) {

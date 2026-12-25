@@ -12,6 +12,7 @@ import { z } from 'zod';
 import type { AppConfig } from '../../config.js';
 import { HttpError } from '../../lib/errors.js';
 import { SESSION_COOKIE_NAME } from '../../middleware/require-session.js';
+import { VALIDATION_QUEUE_ROUTE_PREFIX, workerRoutes } from '../../modules/log-lifecycle/worker-routes.js';
 import { DATA_FILE_BODY_TIMEOUT_MS } from '../../modules/platform-port/index.js';
 import {
   TOKEN_MUTATION_SUFFIX,
@@ -249,6 +250,47 @@ describe('core-transport root Fastify setup (#4466 slice 1)', () => {
     // Health probes are exempt from the global limiter even from an exhausted IP.
     const health = await app.inject({ method: 'GET', url: '/health/ready', remoteAddress: '192.0.2.10' });
     expect(health.statusCode).toBe(200);
+  });
+
+  // #3987: a route-level errorHandler that rethrows must not turn the limiter's refusal into a 200 body.
+  it.each([
+    '/claim',
+    '/vf-followups/claim',
+    `/vf-followups/${TOKEN_ID}/heartbeat`,
+    `/vf-followups/${TOKEN_ID}/result`,
+    `/requests/${TOKEN_ID}/attempts/1/vf-review-snapshots`,
+  ])('answers 429 with the limiter body and headers on the worker route %s', async (path) => {
+    const built = await createTransportApp();
+    app = built.app as unknown as FastifyInstance;
+    // The limiter refuses before any handler, so the services are never reached.
+    await app.register(workerRoutes, {
+      prefix: VALIDATION_QUEUE_ROUTE_PREFIX,
+      sessionService: {} as never,
+      queue: {} as never,
+      roundLog: {} as never,
+      vfSnapshots: {} as never,
+      vfFollowups: {} as never,
+      workspaceId: WORKSPACE_ID,
+    });
+    await app.ready();
+
+    const call = () => built.app.inject({ method: 'POST', url: `${VALIDATION_QUEUE_ROUTE_PREFIX}${path}` });
+    for (let i = 0; i < 50; i += 1) expect((await call()).statusCode).toBe(401);
+    const refused = await call();
+
+    expect(refused.statusCode, refused.body).toBe(429);
+    expect(refused.json()).toEqual({
+      code: 'rate_limited.actor',
+      message: 'rate limit exceeded',
+      detail: { retry_after_seconds: 60 },
+    });
+    expect(refused.headers).toMatchObject({
+      'content-type': 'application/json; charset=utf-8',
+      'retry-after': '60',
+      'x-ratelimit-limit': '50',
+      'x-ratelimit-remaining': '0',
+      'x-ratelimit-reset': '60',
+    });
   });
 
   it('rejects cross-site state-changing requests carrying the session cookie before the handler runs', async () => {

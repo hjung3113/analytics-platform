@@ -77,6 +77,9 @@ function run(cmd, args, env = {}, extra = {}) {
   });
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
+// Shell text for a stub tool: hangs until a signal ends it, and sends Ctrl-C to the whole process group as a terminal does.
+// The script must run in its own group (`detached`). A tool that ignores the signal goes on after 5 s.
+const HANG_UNTIL_CTRL_C = '(sleep 0.3; kill -INT 0) & exec sleep 5';
 const bash = (script, args, env) => run('bash', [script, ...args], env);
 
 // A hand-built backup directory in the exact manifest layout backup.sh writes.
@@ -295,6 +298,41 @@ describe('journal comparison', () => {
   });
 });
 
+// `docker compose config` for the restore stubs. It never reads the shell or the env file for the volume names: a test names
+// what compose would report (STUB_LIVE_PG, STUB_LIVE_MINIO, as YAML scalars). It records the shell values it was given.
+const DEFAULT_PG = 'feedbackops-release-1060_release-postgres-data';
+const DEFAULT_MINIO = 'feedbackops-release-1060_release-minio-data';
+const CONFIG_SECRET = 'config-secret-0123456789';
+const CONFIG_STUB = `case "$*" in *" config")
+  printf 'pg=%s minio=%s\\n' "\${RELEASE_POSTGRES_VOLUME-unset}" "\${RELEASE_MINIO_VOLUME-unset}" >>"\${STUB_CONFIG_LOG:-/dev/null}"
+  cat <<YAML
+name: any
+services:
+  postgres:
+    environment:
+      POSTGRES_PASSWORD: ${CONFIG_SECRET}
+    volumes:
+      - type: volume
+        source: release-postgres-data
+networks:
+  default:
+    name: any_default
+volumes:
+  release-minio-data:
+    name: \${STUB_LIVE_MINIO-${DEFAULT_MINIO}}
+    labels:
+      platform.release.owner: operator
+  release-postgres-data:
+    name: \${STUB_LIVE_PG-${DEFAULT_PG}}
+    labels:
+      platform.release.owner: operator
+x-logging:
+  name: not-a-volume
+YAML
+  echo "config problem ${CONFIG_SECRET}" >&2
+  exit "\${STUB_CONFIG_RC:-0}" ;;
+esac`;
+
 describe('restore.sh refusals', () => {
   const env = (extra = {}) => ({ ...extra });
   test('usage', () => {
@@ -351,6 +389,7 @@ describe('restore.sh refusals', () => {
       writeFileSync(
         join(bin, 'docker'),
         `#!/usr/bin/env bash
+${CONFIG_STUB}
 case "$*" in
   "volume inspect "*) [ "$3" = "$STUB_EXISTING_VOLUME" ] && exit 0 || exit 1 ;;
   "compose version --short") echo 2.29.1 ;;
@@ -375,7 +414,7 @@ exit 0
       const r = bash(
         RESTORE,
         [s.dir, '--project', 'foo', '--env-file', s.envFile, '--compose-file', COMPOSE],
-        base(s, { RELEASE_POSTGRES_VOLUME: 'foo_postgres' }),
+        base(s, { RELEASE_POSTGRES_VOLUME: 'foo_postgres', STUB_LIVE_PG: 'foo_postgres' }),
       );
       assert.notEqual(r.code, 0);
       assert.match(r.err, /source\/live volume/);
@@ -719,9 +758,18 @@ function writeRestoreStubFile(bin, logFile) {
     join(bin, 'docker'),
     `#!/usr/bin/env bash
 printf '%s\\n' "$*" >>"${logFile}"
-for a in "$@"; do case "$a" in *docker-compose.restore-*.yml) [ -f "$a" ] && cp "$a" "\${STUB_CAPTURE_DIR:?}/pins.yml" ;; *no-init.override.yml) [ -f "$a" ] && cp "$a" "\${STUB_CAPTURE_DIR:?}/verify.yml" ;; esac; done
+for a in "$@"; do case "$a" in *docker-compose.restore-*.yml|*docker-compose.restore-*.yml.new-*) if [ -f "$a" ]; then cp "$a" "\${STUB_CAPTURE_DIR:?}/pins.yml"; fi ;; *no-init.override.yml) [ -f "$a" ] && cp "$a" "\${STUB_CAPTURE_DIR:?}/verify.yml" ;; esac; done
+case "$*" in "compose "*" -p "*)
+  pins=none # did this call get the new pin file, and did the file exist?
+  for a in "$@"; do case "$a" in *docker-compose.restore-*.yml.new-*) if [ -f "$a" ]; then pins=new; else pins=gone; fi ;; esac; done
+  printf '%s %s\\n' "$pins" "$*" >>"\${STUB_CAPTURE_DIR:?}/compose-calls" ;;
+esac
 case "$*" in *" -p "*" stop") if [ -n "\${STUB_LOCK_OWNER:-}" ]; then if [ -f "\$STUB_LOCK_OWNER" ]; then echo "stop held"; else echo "stop free"; fi >>"\${STUB_LOCK_LOG:?}"; fi ;; esac
+${CONFIG_STUB}
+case "$*" in *"\${STUB_TERM_ON:-@@none@@}") kill -TERM "\$PPID" ;; esac
+case "$*" in *" -p "*" stop") if [ -n "\${STUB_HANG_CLEANUP_STOP:-}" ] && grep -q ' up -d' "${logFile}"; then ${HANG_UNTIL_CTRL_C}; fi ;; esac
 case "$*" in
+  *" stop") [ -z "\${STUB_STOP_SIGNAL:-}" ] || kill -s "\$STUB_STOP_SIGNAL" "\$PPID"; exit "\${STUB_STOP_RC:-0}" ;;
   "volume inspect "*) exit 1 ;;
   "compose version --short") echo 2.29.1; exit 0 ;;
   "image inspect --format"*platform-release-backend*) echo "\${STUB_BACKEND_ID:-sha256:b}"; exit 0 ;;
@@ -1691,7 +1739,16 @@ describe('b10b F2 signal inside the backend stop (stub docker)', () => {
 describe('b10b restore: web image, verification isolation, --replace-live lock (stub docker)', () => {
   function restoreRun(
     extraEnv = {},
-    { backupOpts = {}, args = [], project = 'restored', composeDir: givenComposeDir } = {},
+    {
+      backupOpts = {},
+      args = [],
+      project = 'restored',
+      composeDir: givenComposeDir,
+      envLines = '',
+      earlierPins,
+      extraBin = '',
+      detached = false,
+    } = {},
   ) {
     const bin = tmp();
     const log = join(tmp(), 'calls.log');
@@ -1699,12 +1756,14 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
     const envFile = join(tmp(), 'env');
     writeFileSync(
       envFile,
-      'MINIO_IMAGE=site/minio:test\nPOSTGRES_PASSWORD=x\nNOTIFICATION_EMAIL_CHANNEL=smtp\nSMTP_HOST=relay.example\n',
+      `MINIO_IMAGE=site/minio:test\nPOSTGRES_PASSWORD=x\nNOTIFICATION_EMAIL_CHANNEL=smtp\nSMTP_HOST=relay.example\n${envLines}`,
     );
     const dir = makeBackup(tmp(), undefined, backupOpts);
     const composeDir = givenComposeDir ?? tmp();
     const compose = join(composeDir, 'docker-compose.production.yml');
     copyFileSync(COMPOSE, compose);
+    const pinFile = join(composeDir, `docker-compose.restore-${project}.yml`);
+    if (earlierPins) writeFileSync(pinFile, earlierPins);
     const capture = tmp();
     const r = run(
       'bash',
@@ -1720,20 +1779,41 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
         ...args,
       ],
       {
-        PATH: `${bin}:${process.env.PATH}`,
+        PATH: `${extraBin ? `${extraBin}:` : ''}${bin}:${process.env.PATH}`,
         STUB_BACKUP_DIR: dir,
         STUB_CAPTURE_DIR: capture,
+        STUB_CONFIG_LOG: join(capture, 'config.log'),
         BACKUP_MAINTENANCE_DIR: tmp(),
         ...extraEnv,
       },
+      { detached },
     );
     const read = (f) =>
       existsSync(join(capture, f)) ? readFileSync(join(capture, f), 'utf8') : '';
+    const composeCalls = readCalls(join(capture, 'compose-calls'));
+    // From the start of the target to its last stop.
+    const targetCalls = composeCalls.slice(
+      composeCalls.findIndex((c) =>
+        c.endsWith(' up -d --force-recreate --no-deps --wait postgres'),
+      ),
+      composeCalls.findLastIndex((c) => c.endsWith(' stop')) + 1,
+    );
     return {
       ...r,
       calls: readCalls(log),
-      pinsKept: existsSync(join(composeDir, `docker-compose.restore-${project}.yml`)),
+      envFile,
+      compose,
+      configEnv: read('config.log'),
+      dc: `docker compose -p ${project} --env-file ${envFile} -f ${compose}`,
+      targetCalls: composeCalls.some((c) => / up -d/.test(c)) ? targetCalls : [],
+      pinFile,
+      pinFiles: readdirSync(composeDir).filter((f) => f.includes('.restore-')),
+      pinsKept: existsSync(pinFile),
       pins: read('pins.yml'),
+      // `config` reads the live volume names before the new pin file exists.
+      callsWithoutPins: composeCalls
+        .filter((c) => !c.startsWith('new ') && !c.endsWith(' config'))
+        .join('\n'),
       verify: read('verify.yml'),
     };
   }
@@ -1745,6 +1825,7 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
     assert.match(query, /n\.nspname not in \('pg_catalog','information_schema','public'\)/);
     assert.match(query, /n\.nspname !~ '\^pg_'/);
   });
+  const CLEANUP_TEXT = /half-built|docker volume rm| down\b/;
   const anyStart = (c) => / up -d/.test(c) || / run --rm/.test(c) || /(^| )start( |$)/.test(c);
 
   test('F3: a missing web image is a refusal for a legacy manifest, before anything starts or is written', () => {
@@ -1830,6 +1911,7 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
     assert.equal(r.pinsKept, false);
     assert.deepEqual(readdirSync(composeDir), ['docker-compose.production.yml']);
     assert.equal(r.calls.findIndex(anyStart), -1);
+    assert.doesNotMatch(r.err, CLEANUP_TEXT);
     assert.ok(existsSync(join(maint, 'restored.lock', 'owner')), 'the holder lock stays');
   });
   test('--replace-live holds the maintenance lock while the live stack is stopped, to the end', () => {
@@ -1870,6 +1952,8 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
       -1,
       'nothing was stopped or started',
     );
+    assert.doesNotMatch(r.err, CLEANUP_TEXT);
+    assert.doesNotMatch(r.err, /--force-recreate/, 'the live stack was not touched: no way back');
     assert.ok(existsSync(join(maint, 'platform-api.lock', 'owner')), 'the foreign lock stays');
   });
   test('a failed --replace-live restore releases the lock it took', () => {
@@ -1884,6 +1968,496 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
     );
     assert.notEqual(r.code, 0);
     assert.deepEqual(readdirSync(maint), []);
+  });
+
+  // #4712: with the live project name the existing containers are on the live volumes (and after the restore on the target ones).
+  const live = { args: ['--replace-live'], project: 'platform-api' };
+  const confirm = { RESTORE_CONFIRM: 'platform-api' };
+  for (const [name, env, opts] of [
+    ['--replace-live', confirm, live],
+    ['a new project', {}, {}],
+  ]) {
+    test(`#4712 every target start recreates only its own container: ${name}`, () => {
+      const r = restoreRun(env, opts);
+      assert.equal(r.code, 0, r.err);
+      const ups = r.calls.filter((c) => / up /.test(c));
+      assert.deepEqual(
+        ups.map((c) => c.split(' ').at(-1)),
+        ['postgres', 'minio', 'backend'],
+      );
+      for (const up of ups) {
+        assert.match(up, / --force-recreate /);
+        assert.match(up, / --no-deps /);
+      }
+    });
+  }
+
+  const COMMAND = String.raw`docker compose -p platform-api --env-file \S+/env -f \S+/docker-compose\.production\.yml`;
+  const wayBack = (pg, minio) =>
+    new RegExp(
+      `^\\[restore\\]   RELEASE_POSTGRES_VOLUME=${pg} RELEASE_MINIO_VOLUME=${minio} ${COMMAND} up -d --force-recreate$`,
+      'gm',
+    );
+  const SWITCH_OVER = new RegExp(
+    `^\\[restore\\]   RELEASE_POSTGRES_VOLUME=platform-api_postgres RELEASE_MINIO_VOLUME=platform-api_minio ${COMMAND} -f \\S+/docker-compose\\.restore-platform-api\\.yml up -d --force-recreate$`,
+    'm',
+  );
+  // [case, shell, env file, names as compose reports them (YAML scalars), the same names in the command]
+  for (const [name, env, envLines, reported, [pg, minio] = reported] of [
+    [
+      'set in the shell only',
+      { RELEASE_POSTGRES_VOLUME: 'old-pg', RELEASE_MINIO_VOLUME: 'old-minio' },
+      '',
+      ['old-pg', 'old-minio'],
+    ],
+    [
+      'set in the env file only',
+      {},
+      'RELEASE_POSTGRES_VOLUME=old-pg\nRELEASE_MINIO_VOLUME=old-minio\n',
+      ['old-pg', 'old-minio'],
+    ],
+    [
+      'set in both',
+      { RELEASE_POSTGRES_VOLUME: 'shell-pg', RELEASE_MINIO_VOLUME: 'shell-minio' },
+      'RELEASE_POSTGRES_VOLUME=file-pg\nRELEASE_MINIO_VOLUME=file-minio\n',
+      ['shell-pg', 'shell-minio'],
+    ],
+    [
+      'an empty shell value over a file value',
+      { RELEASE_MINIO_VOLUME: '' },
+      'RELEASE_POSTGRES_VOLUME=file-pg\nRELEASE_MINIO_VOLUME=file-minio\n',
+      ['file-pg', DEFAULT_MINIO],
+    ],
+    [
+      'a quoted file value with an inline comment',
+      {},
+      'RELEASE_POSTGRES_VOLUME="1060" # kept\nRELEASE_MINIO_VOLUME=\'2060\' # kept\n',
+      ['"1060"', "'2060'"],
+      ['1060', '2060'],
+    ],
+    ['set nowhere', {}, '', [DEFAULT_PG, DEFAULT_MINIO]],
+  ]) {
+    test(`#4712 --replace-live prints the way back to the volumes compose reports: ${name}`, () => {
+      const names = { STUB_LIVE_PG: reported[0], STUB_LIVE_MINIO: reported[1] };
+      const opts = { ...live, envLines };
+      const failed = restoreRun({ ...confirm, ...env, ...names, STUB_PGRESTORE_RC: '1' }, opts);
+      assert.notEqual(failed.code, 0);
+      assert.equal(failed.err.match(wayBack(pg, minio))?.length, 1, failed.err);
+
+      const ok = restoreRun({ ...confirm, ...env, ...names }, opts);
+      assert.equal(ok.code, 0, ok.err);
+      assert.equal(ok.err.match(wayBack(pg, minio))?.length, 1, ok.err);
+      const switchOver = ok.err.search(SWITCH_OVER);
+      assert.notEqual(switchOver, -1, ok.err);
+      assert.ok(ok.err.search(wayBack(pg, minio)) > switchOver, 'after the switch-over command');
+
+      // Compose is asked once, about this installation, with the operator's own shell values, before the live stack stops.
+      const configs = ok.calls.filter((c) => c.endsWith(' config'));
+      assert.deepEqual(configs, [
+        `compose --env-file ${ok.envFile} -f ${ok.compose} -p platform-api config`,
+      ]);
+      assert.ok(
+        ok.calls.indexOf(configs[0]) < ok.calls.findIndex((c) => c.endsWith(' stop')),
+        ok.calls.join('\n'),
+      );
+      const { RELEASE_POSTGRES_VOLUME = 'unset', RELEASE_MINIO_VOLUME = 'unset' } = env;
+      assert.equal(ok.configEnv, `pg=${RELEASE_POSTGRES_VOLUME} minio=${RELEASE_MINIO_VOLUME}\n`);
+      for (const r of [failed, ok]) assert.ok(!(r.out + r.err).includes(CONFIG_SECRET), r.err);
+    });
+  }
+
+  for (const [name, env] of [
+    ['compose config fails', { STUB_CONFIG_RC: '1' }],
+    ['no Postgres volume name', { STUB_LIVE_PG: '' }],
+    ['no MinIO volume name', { STUB_LIVE_MINIO: '""' }],
+  ]) {
+    test(`#4712 unknown live volumes refuse the restore before anything is stopped or started: ${name}`, () => {
+      const r = restoreRun({ ...confirm, ...env }, live);
+      assert.equal(r.code, 1, r.err);
+      assert.match(r.err, /REFUSING: could not read the volume names .* Nothing was stopped/);
+      assert.match(r.err, /`release-postgres-data` and `release-minio-data`/);
+      assert.equal(
+        r.calls.findIndex((c) => c.endsWith(' stop') || anyStart(c)),
+        -1,
+        r.calls.join('\n'),
+      );
+      assert.ok(!(r.out + r.err).includes(CONFIG_SECRET), r.err);
+    });
+  }
+
+  for (const [name, env, code] of [
+    ['fails', { STUB_STOP_RC: '1' }, 1],
+    ['is interrupted', { STUB_STOP_SIGNAL: 'TERM' }, 143],
+  ]) {
+    test(`#4712 a stop of the live stack that ${name} still prints the way back`, () => {
+      const r = restoreRun({ ...confirm, ...env }, live);
+      assert.equal(r.code, code, r.err);
+      assert.equal(r.calls.findIndex(anyStart), -1);
+      assert.match(r.err, /containers may be stopped/);
+      assert.equal(r.err.match(wayBack(DEFAULT_PG, DEFAULT_MINIO))?.length, 1, r.err);
+      assert.doesNotMatch(r.err, CLEANUP_TEXT, 'the target was never started');
+    });
+  }
+
+  test('#4712 the cleanup of a failed --replace-live restore never offers down', () => {
+    const r = restoreRun({ ...confirm, STUB_PGRESTORE_RC: '1' }, live);
+    assert.doesNotMatch(r.err, / down\b/);
+    const cleanup = r.err.search(
+      /once the live stack runs again: docker volume rm platform-api_postgres platform-api_minio$/m,
+    );
+    assert.ok(cleanup > r.err.search(wayBack(DEFAULT_PG, DEFAULT_MINIO)), r.err);
+  });
+
+  test('#4712 a new project: no way back, its own cleanup, and the target volumes in the switch-over command', () => {
+    const names = { STUB_LIVE_PG: 'old-pg', STUB_LIVE_MINIO: 'old-minio' };
+    const failed = restoreRun({ ...names, STUB_PGRESTORE_RC: '1' });
+    assert.doesNotMatch(failed.err, /--force-recreate|old-pg/);
+    // Pasted into a shell, the volumes go only after a successful `down`, and no placeholder is left to fill in.
+    assert.match(
+      failed.err,
+      /^\[restore\] {3}docker compose -p restored --env-file \S+\/env -f \S+\/docker-compose\.production\.yml down && docker volume rm restored_postgres restored_minio$/m,
+    );
+    const running = restoreRun({ ...names, STUB_STOP_RC: '1' });
+    assert.match(
+      running.err,
+      /stop it yourself: docker compose -p restored --env-file \S+\/env -f \S+\/docker-compose\.production\.yml stop$/m,
+    );
+    const ok = restoreRun(names);
+    assert.doesNotMatch(ok.err, /old-pg/);
+    assert.match(
+      ok.err,
+      /^\[restore\] {3}RELEASE_POSTGRES_VOLUME=restored_postgres RELEASE_MINIO_VOLUME=restored_minio docker compose -p restored .* up -d --force-recreate$/m,
+    );
+    assert.match(ok.err, /exported in the shell .* change or unset them too/);
+  });
+
+  describe('the pin file the installation already had (#4711)', () => {
+    const PIN = 'docker-compose.restore-platform-api.yml';
+    const EARLIER = '# earlier pins\nservices:\n  backend:\n    image: sha256:earlier\n';
+    const names = { STUB_LIVE_PG: 'old-pg', STUB_LIVE_MINIO: 'old-minio' };
+    const replaceLive = (extraEnv = {}, opts = {}) =>
+      restoreRun({ ...confirm, ...names, ...extraEnv }, { ...live, ...opts });
+    // The way back is printed once, as a line of its own, with the pin file only when the installation had one.
+    const wayBackLines = (r) => r.err.split('\n').filter((l) => /=old-pg .* up -d/.test(l));
+    const assertWayBack = (r, pinArgs) =>
+      assert.deepEqual(
+        wayBackLines(r),
+        [
+          `[restore]   RELEASE_POSTGRES_VOLUME=old-pg RELEASE_MINIO_VOLUME=old-minio ${r.dc}${pinArgs} up -d --force-recreate`,
+        ],
+        r.err,
+      );
+    // A tool that runs `body` when it is about the pin file, and is the real tool otherwise.
+    function fakeTool(tool, arg, body) {
+      const bin = tmp();
+      writeFileSync(
+        join(bin, tool),
+        `#!/usr/bin/env bash\ncase "$*" in *${arg}*) ${body} ;; esac\nexec /bin/${tool} "$@"\n`,
+      );
+      chmodSync(join(bin, tool), 0o755);
+      return bin;
+    }
+    const failing = (tool, arg) => ({ extraBin: fakeTool(tool, arg, 'exit 1') });
+    const signalled = (tool, arg) => ({
+      extraBin: fakeTool(tool, arg, `/bin/${tool} "$@"; kill -TERM "$PPID"; exit 0`),
+    });
+
+    for (const [step, code, targetStarted, env, opts] of [
+      ['stopping the live stack fails', 1, false, { STUB_STOP_RC: '1' }],
+      ['a signal while the live stack is stopped', 143, false, { STUB_STOP_SIGNAL: 'TERM' }],
+      ['pg_restore fails', 1, true, { STUB_PGRESTORE_RC: '1' }],
+      [
+        'a signal during verification',
+        143,
+        true,
+        { STUB_TERM_ON: ' up -d --force-recreate --no-deps backend' },
+      ],
+      ['the copy of the earlier pin file fails', 1, true, {}, failing('cp', '.yml.pre-')],
+      ['the final mv fails', 1, true, {}, failing('mv', '.yml.new-')],
+    ]) {
+      test(`${step}: the earlier pin file is unchanged and the way back uses it`, () => {
+        const r = replaceLive(env, { earlierPins: EARLIER, ...opts });
+        assert.equal(r.code, code, r.err);
+        assert.match(r.err, /RESTORE FAILED/);
+        assert.doesNotMatch(r.err, /RESTORE VERIFIED/);
+        assert.deepEqual(r.pinFiles, [PIN]);
+        assert.equal(readFileSync(r.pinFile, 'utf8'), EARLIER);
+        assertWayBack(r, ` -f ${r.pinFile}`);
+        assert.equal(r.callsWithoutPins, '', 'compose always had the new pins, the last stop too');
+        assert.equal(r.targetCalls.length > 1, targetStarted, 'the target calls were recorded');
+        assert.doesNotMatch(r.pins, /sha256:earlier/, 'the target never used the earlier pins');
+      });
+      if (step.includes('earlier')) continue;
+      test(`${step}, no earlier pin file: none is left and the way back names the images it needs`, () => {
+        const r = replaceLive(env, opts);
+        assert.equal(r.code, code, r.err);
+        assert.match(r.err, /RESTORE FAILED/);
+        assert.deepEqual(r.pinFiles, []);
+        assertWayBack(r, '');
+        assert.match(r.err, /:local tags must name the images that ran before/);
+      });
+    }
+
+    test('a refusal before the live stack is stopped leaves the pin file and prints no start command', () => {
+      const r = replaceLive({ BACKUP_MC_IMAGE: 'CHANGE_ME' }, { earlierPins: EARLIER });
+      assert.equal(r.code, 1, r.err);
+      assert.deepEqual(r.pinFiles, [PIN]);
+      assert.equal(readFileSync(r.pinFile, 'utf8'), EARLIER);
+      assert.doesNotMatch(r.err, / up -d/);
+    });
+
+    for (const [name, opts] of [
+      ['success', {}],
+      ['a signal at the copy is held off', signalled('cp', '.yml.pre-')],
+      ['a signal at the final mv is held off', signalled('mv', '.yml.new-')],
+      [
+        'the final mv renames and then returns an error',
+        { extraBin: fakeTool('mv', '.yml.new-', '/bin/mv "$@"; exit 46') },
+      ],
+      [
+        'the final mv puts the content in place, leaves the temporary file and returns an error',
+        { extraBin: fakeTool('mv', '.yml.new-', '/bin/cp -- "$3" "$4"; exit 1') },
+      ],
+    ]) {
+      test(`${name}: the pin file names the verified images, the earlier one is kept and the way back restores it`, () => {
+        const r = replaceLive({}, { earlierPins: EARLIER, ...opts });
+        assert.equal(r.code, 0, r.err);
+        assert.match(r.err, /RESTORE VERIFIED/);
+        assert.doesNotMatch(r.err, /RESTORE FAILED/);
+        assert.equal(r.pinFiles.length, 2, r.pinFiles.join(','));
+        const pre = r.pinFiles.find((f) => f !== PIN);
+        assert.match(pre, /\.yml\.pre-\d{8}T\d{6}Z$/);
+        const prePath = join(dirname(r.pinFile), pre);
+        assert.equal(readFileSync(prePath, 'utf8'), EARLIER);
+        const pins = readFileSync(r.pinFile, 'utf8');
+        for (const id of ['sha256:b', 'sha256:m', 'sha256:w']) assert.ok(pins.includes(id), pins);
+        assert.doesNotMatch(pins, /sha256:earlier|\.new-/);
+        const putBack = r.err.indexOf(`\n[restore]   mv -f ${prePath} ${r.pinFile}\n`);
+        assert.ok(putBack >= 0 && putBack < r.err.indexOf(wayBackLines(r)[0]), r.err);
+        assertWayBack(r, ` -f ${r.pinFile}`);
+        assert.equal(r.callsWithoutPins, '');
+        assert.match(r.targetCalls.at(-1), / stop$/);
+      });
+    }
+
+    // The swap is judged by the file at its destination, not by what is left of the temporary one.
+    for (const earlierPins of [EARLIER, undefined]) {
+      const suffix = earlierPins ? 'with an earlier pin file' : 'without an earlier pin file';
+      const assertNotSwapped = (r) => {
+        assert.equal(r.code, 1, r.err);
+        assert.match(r.err, /REFUSING: could not put the new pin file in place/);
+        assert.match(r.err, /RESTORE FAILED/);
+        assert.doesNotMatch(r.err, /RESTORE VERIFIED|Switch traffic/);
+        assertWayBack(r, earlierPins ? ` -f ${r.pinFile}` : '');
+      };
+
+      test(`the temporary pin file is gone but was not put in place, ${suffix}: a failure`, () => {
+        const r = replaceLive(
+          {},
+          { earlierPins, extraBin: fakeTool('mv', '.yml.new-', '/bin/rm -f -- "$3"; exit 1') },
+        );
+        assertNotSwapped(r);
+        assert.deepEqual(r.pinFiles, earlierPins ? [PIN] : []);
+        if (earlierPins) assert.equal(readFileSync(r.pinFile, 'utf8'), EARLIER);
+      });
+
+      // Root searches every directory: the permission proves nothing there (the test above covers the decision).
+      test(
+        `the directory of the pin file cannot be searched at the final mv, ${suffix}: a failure`,
+        { skip: process.getuid?.() === 0 },
+        () => {
+          const composeDir = tmp();
+          let r;
+          try {
+            r = replaceLive(
+              {},
+              {
+                earlierPins,
+                composeDir,
+                extraBin: fakeTool('mv', '.yml.new-', `chmod 600 '${composeDir}'`),
+              },
+            );
+          } finally {
+            chmodSync(composeDir, 0o700);
+          }
+          assertNotSwapped(r);
+          assert.match(r.err, /WARNING: could not remove \S+\.yml\.new-\d{8}T\d{6}Z/);
+          assert.equal(existsSync(r.pinFile), Boolean(earlierPins));
+          if (earlierPins) assert.equal(readFileSync(r.pinFile, 'utf8'), EARLIER);
+        },
+      );
+    }
+
+    test(
+      'a pin file that cannot be read after a failed mv is not called unchanged, and its copy is kept',
+      { skip: process.getuid?.() === 0 },
+      () => {
+        const r = replaceLive(
+          {},
+          {
+            earlierPins: EARLIER,
+            extraBin: fakeTool('mv', '.yml.new-', '/bin/mv "$@"; chmod 000 "$4"; exit 1'),
+          },
+        );
+        assert.equal(r.code, 1, r.err);
+        assert.doesNotMatch(r.err, /RESTORE VERIFIED|is unchanged \(it still names/);
+        const pre = r.pinFiles.find((f) => f.includes('.pre-'));
+        assert.ok(pre, `no copy of the earlier pin file: ${r.pinFiles}`);
+        const prePath = join(dirname(r.pinFile), pre);
+        assert.equal(readFileSync(prePath, 'utf8'), EARLIER);
+        assert.ok(r.err.includes('could not be read') && r.err.includes(prePath), r.err);
+      },
+    );
+
+    for (const [name, body, detached] of [
+      ['fails', 'exit 1', false],
+      ['hangs until Ctrl-C', HANG_UNTIL_CTRL_C, true],
+    ]) {
+      test(`a removal of the lock owner that ${name} after the swap: the whole result, then a warning with the lock path`, () => {
+        const maint = tmp();
+        const r = replaceLive(
+          { BACKUP_MAINTENANCE_DIR: maint },
+          {
+            earlierPins: EARLIER,
+            extraBin: fakeTool('rm', 'platform-api.lock/owner', body),
+            detached,
+          },
+        );
+        assert.equal(r.code, 0, r.err);
+        assert.match(r.err, /RESTORE VERIFIED/);
+        assert.match(r.err, /WARNING: this restore brings back the state of/);
+        assert.match(r.err, SWITCH_OVER);
+        const pre = r.pinFiles.find((f) => f.includes('.pre-'));
+        const prePath = join(dirname(r.pinFile), pre);
+        assert.equal(readFileSync(prePath, 'utf8'), EARLIER);
+        assert.match(readFileSync(r.pinFile, 'utf8'), /image: sha256:b\n/);
+        assert.ok(r.err.includes(`earlier pin file is kept: ${prePath}\n`), r.err);
+        assert.ok(r.err.includes(`\n[restore]   mv -f ${prePath} ${r.pinFile}\n`), r.err);
+        assertWayBack(r, ` -f ${r.pinFile}`);
+        const lock = join(maint, 'platform-api.lock');
+        assert.ok(existsSync(join(lock, 'owner')), 'the stub kept the lock');
+        const warned = r.err.indexOf(`WARNING: the maintenance lock ${lock} `);
+        assert.ok(warned > r.err.indexOf(wayBackLines(r)[0]), r.err);
+      });
+    }
+
+    // Both signals keep their default action here, which ends the script: node resets them for a child it starts.
+    for (const [name, stderr, afterSwap] of [
+      [
+        'a log file at its size limit (SIGXFSZ)',
+        (log) => `ulimit -c 0 -f 1024\nexec 2>>'${log}'`,
+        // Ignored in this stub only: if it died of the signal, the script would report that to the full log before its trap.
+        (log) => `trap '' XFSZ; head -c 2000000 /dev/zero >>'${log}'`,
+      ],
+      [
+        'a pipe whose reader has ended (SIGPIPE)',
+        (log) => `exec 2> >(exec sed '/^swapped$/q' >'${log}')`,
+        // Go on only when a write fails, so the reader is gone for certain.
+        () =>
+          `trap '' PIPE; echo swapped >&2; for i in {1..100}; do echo >&2 || exit 0; sleep 0.05; done; exit 1`,
+      ],
+    ]) {
+      test(`a result that cannot be written after the swap, ${name}: exit 1, the new pin file and the copy stay, the lock is released`, () => {
+        const maint = tmp();
+        const dir = tmp();
+        const errLog = join(dir, 'stderr.log');
+        const setup = join(dir, 'setup.sh');
+        writeFileSync(setup, `unset BASH_ENV\n${stderr(errLog)}\n`);
+        const body = `/bin/mv "$@"; ${afterSwap(errLog)}; exit 0`;
+        const r = replaceLive(
+          { BASH_ENV: setup, BACKUP_MAINTENANCE_DIR: maint },
+          { earlierPins: EARLIER, extraBin: fakeTool('mv', '.yml.new-', body) },
+        );
+        const written = readFileSync(errLog, 'utf8').replaceAll('\0', '');
+        assert.match(written, /ok: \/health\/ready 200/);
+        assert.doesNotMatch(written, /RESTORE VERIFIED|RESTORE FAILED/);
+        assert.equal(r.code, 1, written);
+        assert.match(readFileSync(r.pinFile, 'utf8'), /image: sha256:b\n/);
+        assert.equal(r.pinFiles.length, 2, r.pinFiles.join(','));
+        const pre = r.pinFiles.find((f) => f.includes('.pre-'));
+        assert.equal(readFileSync(join(dirname(r.pinFile), pre), 'utf8'), EARLIER);
+        assert.deepEqual(readdirSync(maint), [], 'lock released');
+      });
+    }
+
+    test('success without an earlier pin file: no copy; the way back moves the new one away and names the images it needs', () => {
+      const r = replaceLive();
+      assert.equal(r.code, 0, r.err);
+      assert.deepEqual(r.pinFiles, [PIN]);
+      assert.match(readFileSync(r.pinFile, 'utf8'), /image: sha256:b\n/);
+      assert.doesNotMatch(r.err, /\.pre-\d/);
+      const back = r.err.slice(r.err.indexOf('Way back to the old volumes'));
+      assert.match(back, /move the pin file \S+ away/);
+      assert.match(back, /:local tags must name the images that ran before/);
+      assertWayBack(r, '');
+    });
+
+    test('a restore into a new project prints where the earlier pin file is, and no way back', () => {
+      const r = restoreRun(names, { earlierPins: EARLIER });
+      assert.equal(r.code, 0, r.err);
+      const pre = r.pinFiles.find((f) => f.includes('.pre-'));
+      assert.ok(pre, `no copy of the earlier pin file: ${r.pinFiles}`);
+      assert.ok(
+        r.err.includes(`earlier pin file is kept: ${join(dirname(r.pinFile), pre)}`),
+        r.err,
+      );
+      assert.doesNotMatch(r.err, /way back|old-pg|mv -f/i);
+    });
+
+    test('Ctrl-C ends a hung stop of the target; the cleanup, the text and the exit code stay', () => {
+      const maint = tmp();
+      const r = replaceLive(
+        { STUB_PGRESTORE_RC: '7', STUB_HANG_CLEANUP_STOP: '1', BACKUP_MAINTENANCE_DIR: maint },
+        { earlierPins: EARLIER, detached: true },
+      );
+      assert.equal(r.code, 7, r.err);
+      assert.match(r.err, /WARNING: could not stop the target project/);
+      const check = r.err.indexOf('make sure the target is stopped');
+      assert.ok(check >= 0 && check < r.err.indexOf(' up -d'), r.err);
+      assertWayBack(r, ` -f ${r.pinFile}`);
+      assert.deepEqual(r.pinFiles, [PIN]);
+      assert.deepEqual(readdirSync(maint), [], 'lock released');
+    });
+
+    test('Ctrl-C ends a hung removal after the swap; the restore is still reported as verified', () => {
+      const maint = tmp();
+      const r = replaceLive(
+        { BACKUP_MAINTENANCE_DIR: maint },
+        { extraBin: fakeTool('rm', '.restore-tmp-', HANG_UNTIL_CTRL_C), detached: true },
+      );
+      assert.equal(r.code, 0, r.err);
+      assert.match(r.err, /WARNING: could not remove \S+\.restore-tmp-/);
+      assert.match(r.err, /RESTORE VERIFIED/);
+      assert.deepEqual(readdirSync(maint), [], 'lock released');
+    });
+
+    test('a failed rm in the cleanup is a warning: the text, the lock release and the exit code stay', () => {
+      const maint = tmp();
+      const r = replaceLive(
+        { STUB_PGRESTORE_RC: '7', BACKUP_MAINTENANCE_DIR: maint },
+        { earlierPins: EARLIER, ...failing('rm', '.yml.new-') },
+      );
+      assert.equal(r.code, 7, r.err);
+      assert.match(r.err, /WARNING: could not remove \S+\.yml\.new-\d{8}T\d{6}Z/);
+      assertWayBack(r, ` -f ${r.pinFile}`);
+      assert.deepEqual(readdirSync(maint), [], 'lock released');
+    });
+
+    test('a pin path that is no regular file is refused before anything is stopped', () => {
+      const composeDir = tmp();
+      mkdirSync(join(composeDir, PIN));
+      const r = replaceLive({}, { composeDir });
+      assert.equal(r.code, 1, r.err);
+      assert.match(
+        r.err,
+        /REFUSING: \S+restore-platform-api\.yml exists and is not a regular file/,
+      );
+      assert.equal(
+        r.calls.findIndex((c) => / stop$/.test(c) || anyStart(c)),
+        -1,
+      );
+      assert.deepEqual(readdirSync(join(composeDir, PIN)), []);
+    });
   });
 });
 

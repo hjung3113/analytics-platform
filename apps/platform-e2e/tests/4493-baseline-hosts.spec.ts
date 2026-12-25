@@ -168,7 +168,7 @@ test.describe('4493 baseline hosts', () => {
     expect(g01Trend.x + g01Trend.width).toBeLessThanOrEqual(g01Live.x + 1);
 
     await page.getByRole('button', { name: '새 패널', exact: true }).dispatchEvent('keydown', { key: 'ArrowDown' });
-    await page.getByRole('menuitem', { name: 'HW Time · 붙잡기' }).click();
+    await page.getByRole('menuitem', { name: 'HW Time · 선택 유지' }).click();
     await expect(panel(page, 'hw-time-trend-comparison')).toBeVisible();
     await expect.poll(async () => [(await groupBox(page, 'matrix')).height, (await groupBox(page, 'trend')).height, (await groupBox(page, 'hw-time-trend')).height, (await groupBox(page, 'hw-time-trend-comparison')).height]).toEqual([360, 460, 460, 460]);
     const g01MatrixAfter = await groupBox(page, 'matrix');
@@ -222,7 +222,7 @@ test.describe('4493 baseline hosts', () => {
     await expect(page).toHaveURL(/hwDays=/);
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: '새 패널', exact: true }).dispatchEvent('keydown', { key: 'ArrowDown' });
-    await page.getByRole('menuitem', { name: 'HW Time · 붙잡기' }).click();
+    await page.getByRole('menuitem', { name: 'HW Time · 선택 유지' }).click();
     await expect(panel(page, 'hw-time-trend-comparison')).toBeVisible();
     await expect(page.locator('[data-analysis-source-highlighted]')).toHaveCount(0);
     await page.locator('[data-analysis-chip-edit="hwDays"]').hover();

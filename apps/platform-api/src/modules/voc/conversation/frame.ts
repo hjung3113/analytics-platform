@@ -3,6 +3,7 @@ import { type FeatureSurface, SHARED_ALLOWLISTS } from '@ap/feature-shared';
 import type { Db } from '../../../db/client.js';
 import type { Tx } from '../../../db/tx.js';
 import { HttpError } from '../../../lib/errors.js';
+import { pgError } from '../../../lib/pg-unique-violation.js';
 import { sanitizeRichContentOrThrow } from '../../../lib/rich-content/sanitize-or-throw.js';
 import type { RoleLevel } from '../../auth/session-service.js';
 import type { IdempotencyService } from '../../core/idempotency/idempotency-service.js';
@@ -116,27 +117,13 @@ export function sanitizeOrThrow(
  * expected Postgres error code for application-level RAISE EXCEPTION.
  */
 export function isTriggerActorMismatchError(err: unknown): boolean {
-  if (err === null || typeof err !== 'object') return false;
-  const e = err as Record<string, unknown>;
-  // pg-node surfaces the message on `message` and the sqlstate on `code`.
+  const e = pgError(err);
+  if (!e) return false;
   // The trigger RAISE EXCEPTION message is 'voc_reporter_reply_actor_must_be_reporter'
   // (migration 0010 function voc_reporter_reply_actor_check).
-  if (
-    typeof e.message === 'string' &&
-    e.message.includes('voc_reporter_reply_actor_must_be_reporter')
-  ) {
-    return true;
-  }
+  if (e.message.includes('voc_reporter_reply_actor_must_be_reporter')) return true;
   // Belt-and-suspenders: also match on legacy message variant.
-  if (
-    typeof e.message === 'string' &&
-    e.message.includes('voc_reporter_reply.actor_must_match_reporter')
-  ) {
-    return true;
-  }
+  if (e.message.includes('voc_reporter_reply.actor_must_match_reporter')) return true;
   // Belt-and-suspenders: also match on routine / constraint name if present.
-  if (typeof e.routine === 'string' && e.routine.includes('enforce_reporter_reply_actor')) {
-    return true;
-  }
-  return false;
+  return e.routine?.includes('enforce_reporter_reply_actor') === true;
 }

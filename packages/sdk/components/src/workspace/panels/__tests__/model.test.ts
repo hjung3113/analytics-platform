@@ -4,6 +4,7 @@ import {
   type PanelInstance, type PanelInstanceInput, type PanelInstanceOutput,
 } from '@ap/contracts';
 import { apply, panelSlots, settle, unsavedOf, type PanelApplied, type PanelEvent, type PanelNow, type PanelRule, type PanelSlotDeclaration, type PanelSlotRules, type PanelState } from '../model';
+import type { CapturedLayout } from '../../layoutHandover';
 import { project, settingsOf, type SettingsFacts } from '../projection';
 
 /** A page and a Registry that say nothing of a panel's inputs. */
@@ -703,6 +704,49 @@ describe('W1–W5: drill, query, Scope and user', () => {
     expect(settle(hwTime, kept, scope).kept).toBe(false);
   });
 
+  describe('a made chart a view holds stays until it is closed or the view lets it go (#4733)', () => {
+    const now = at({}, { depth: 2 }), VIEW = graph(chart('chart-1'), instance('pareto'));
+    const changes = [['a step', { ...now, depth: 3 }], ['another period', { ...now, query: 'q2' }]] as const;
+    const ids = (state: PanelState, then: PanelNow) => saved(hwTime, state, then)?.instances.map(({ id }) => id) ?? [];
+    const make = (state: PanelState, id: string, pinned = false) => act(hwTime, state, now, { kind: 'chart', instance: chart(id), ...(pinned && { pinned }) }).state;
+    const start = settle(hwTime, null, now);
+
+    it.each(changes)('opened from a view, through %s: a save still writes it, and an unpinned list panel goes', (_name, then) => {
+      expect(ids(settle(hwTime, opened(hwTime, VIEW, now), then), then)).toEqual(['chart-1']);
+    });
+    it.each(changes)('added without a pin and saved to a view, through %s', (_name, then) => {
+      const added = make(start, 'chart-1');
+      expect(ids(settle(hwTime, added, then), then)).toEqual([]);
+      const bound = act(hwTime, added, now, { kind: 'bound', viewId: 'A', stored: saved(hwTime, added, now) }).state;
+      expect(ids(settle(hwTime, bound, then), then)).toEqual(['chart-1']);
+    });
+    it('added without a pin while the view was being saved: no view holds it, so a step closes it', () => {
+      const first = make(start, 'chart-1'), both = make(first, 'chart-2');
+      const bound = act(hwTime, both, now, { kind: 'bound', viewId: 'A', stored: saved(hwTime, first, now), taken: first.entries }).state;
+      expect(ids(settle(hwTime, bound, changes[0][1]), changes[0][1])).toEqual(['chart-1']);
+    });
+    it.each([['made', make(start, 'chart-1')], ['opened', opened(hwTime, VIEW, now)]])('a %s chart closed while the view was being saved: another one under its id is not held, and an edited one still is', (_name, first) => {
+      const pressed = make(first, 'chart-2'), bind = (state: PanelState) => act(hwTime, state, now, { kind: 'bound', viewId: 'A', stored: saved(hwTime, pressed, now), taken: pressed.entries }).state;
+      const again = make(act(hwTime, pressed, now, { kind: 'close', slot: 'saved-instance-chart-1' }).state, 'chart-1');
+      expect(ids(settle(hwTime, bind(again), changes[0][1]), changes[0][1])).toEqual(['chart-2']);
+      const edited = act(hwTime, pressed, now, { kind: 'edit', instance: chart('chart-1', { ...CHART, stack: 'stack' }) }).state;
+      expect(ids(settle(hwTime, bind(edited), changes[0][1]), changes[0][1])).toEqual(['chart-1', 'chart-2']);
+    });
+    it('a view that is gone leaves the user\'s own pin to decide', () => {
+      const both = make(make(start, 'chart-1'), 'chart-2', true);
+      const held = act(hwTime, both, now, { kind: 'bound', viewId: 'A', stored: saved(hwTime, both, now) }).state;
+      const gone = act(hwTime, held, now, { kind: 'bound', viewId: null, stored: null }).state;
+      expect([ids(gone, now), ids(settle(hwTime, gone, changes[0][1]), changes[0][1])]).toEqual([['chart-1', 'chart-2'], ['chart-2']]);
+      // Only the selection went: the view still holds them.
+      const cleared = act(hwTime, held, now, { kind: 'bound', viewId: null }).state;
+      expect(ids(settle(hwTime, cleared, changes[0][1]), changes[0][1])).toEqual(['chart-1', 'chart-2']);
+    });
+    it('goes when the user closes it', () => {
+      const closed = act(hwTime, opened(hwTime, VIEW, now), now, { kind: 'close', slot: 'saved-instance-chart-1' }).state;
+      expect(ids(settle(hwTime, closed, changes[0][1]), changes[0][1])).toEqual([]);
+    });
+  });
+
   it('X3: a pinned table keeps its id across a drill, and address panels follow L1', () => {
     const now = at({ pins: ['table', 'donut'] });
     const state = opened(hwTime, graph(instance('table-2', 'table'), instance('pareto')), now);
@@ -914,6 +958,43 @@ describe('W6–W9, W14, W15, P14: saved graphs', () => {
     // Only which view holds the panels, and what it holds of each, changes (#4638).
     expect({ ...bound, entries: unmarked(bound.entries) }).toEqual({ ...edited, viewId: 'A', heldBy: 'A', entries: unmarked(edited.entries) });
     expect(apply(hwTime, bound, now, { kind: 'bound', viewId: 'A', stored })).toEqual({ state: bound });
+  });
+
+  describe('`handover` waits for the layout of a new view only while that view is selected (#4680)', () => {
+    const now = at();
+    const bind = (state: PanelState, viewId: string | null, handover?: CapturedLayout | false) =>
+      act(hwTime, state, now, { kind: 'bound', viewId, ...(handover !== undefined && { stored: saved(hwTime, state, now) }), ...(handover && { handover }) }).state;
+    const layout = (from: string): CapturedLayout => ({ from, stored: { getItem: () => null, setItem: () => {} } });
+    const first = layout('none'), second = layout('A');
+    const start = opened(hwTime, null, now);
+    const made = bind(bind(start, 'A', first), 'B', second);
+
+    it('is what the last new save captured', () => {
+      expect(bind(start, 'A', first).handover).toBe(first);
+      expect(made.handover).toBe(second);
+    });
+
+    it('stays when the new view is saved over, and through a drill', () => {
+      expect(bind(made, 'B', false).handover).toBe(second);
+      expect(settle(hwTime, made, at({}, { depth: 2 })).handover).toBe(second);
+    });
+
+    it('is taken once, and an answer for an earlier value leaves the later one', () => {
+      const take = (handover: CapturedLayout) => act(hwTime, made, now, { kind: 'taken', handover }).state;
+      expect(take(first)).toBe(made);
+      const taken = take(second);
+      expect(taken.handover).toBeUndefined();
+      expect(bind(taken, 'B', false).handover).toBeUndefined();
+    });
+
+    it.each<[string, () => PanelState]>([
+      ['a save over another view', () => bind(made, 'A', false)],
+      ['the selection is cleared', () => bind(made, null)],
+      ['another view opens', () => act(hwTime, made, now, { kind: 'open', outcome: null, viewId: 'A' }).state],
+      ['the new view opens again', () => act(hwTime, made, now, { kind: 'open', outcome: null, viewId: 'B' }).state],
+      ['other conditions', () => settle(hwTime, made, at({}, { query: 'q2' }))],
+      ['another Scope', () => settle(hwTime, made, at({}, { owner: 'u1:1:MEM2' }))],
+    ])('goes when %s', (_name, next) => { expect(next().handover).toBeUndefined(); });
   });
 
   it('P11, P14: a made chart opens in its own place and a new shape redraws it there, without keeping it through a drill', () => {
@@ -1499,6 +1580,7 @@ describe('every event changes only what its row names', () => {
     select: [['another trend', { kind: 'select', panel: 'trend', item: 'M1/b', linked: true }, { page: { ...page, trend: ['M1/b'] } }]],
     show: [['the made chart', { kind: 'show', slot: 'saved-instance-chart-1' }, {}]],
     revealed: [['what came forward', { kind: 'revealed' }, {}]],
+    taken: [['no layout waits', { kind: 'taken', handover: { from: 'none', stored: { getItem: () => null, setItem: () => {} } } }, {}]],
     bound: [
       ['a save', save, { notice: null }],
       ['a Save As', { kind: 'bound', viewId: 'B' }, { notice: null, viewId: 'B' }],

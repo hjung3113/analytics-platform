@@ -19,6 +19,15 @@ export function useTabKey(): string {
   return useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.screenKey ?? noTab);
 }
 
+const NO_TAB = { key: '', id: '' };
+/** For what a main screen keeps per live tab: `key` as `useTabKey` says it, and `id`, which stays the same after a reload. Both are empty in a pane and in a host without `mainTabs`. */
+export function useMainTabIdentity(paneId: string | null): { key: string; id: string } {
+  const tabs = useContext(MainTabContext);
+  const key = useTabKey();
+  const id = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.tab ?? noTab);
+  return paneId === null ? { key, id } : NO_TAB;
+}
+
 /**
  * The main screen's live tab, in a host that passes `mainTabs` to `PlatformProvider`; it throws in any other.
  * `tab` is the id of the shown live tab.
@@ -35,6 +44,7 @@ export function useTabKey(): string {
  * person is asked about unsaved input in the side screen; `replace` never asks. It belongs to the tab it was drawn for: kept past that
  * tab, it writes nothing. `sideOpenings` grows with each opening or replacement by `setSide` or `useOpenBeside`, so a host can bring
  * the person there; a `replace` write, an edit in the side screen and Back leave it.
+ * `forget` says that a tab was closed: what the person saw in it is gone, also when it is opened again.
  */
 export function useMainTab() {
   const tab = useMainTabOptional();
@@ -53,5 +63,5 @@ export function useMainTabOptional() {
   const several = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.several ?? notSeveral);
   const setSide = useCallback((screen: PaneScreen | null, { replace, onWritten }: SideWriteOptions = {}) => writeSide?.(screenKey, screen, { kind: 'navigate', replace, onWritten, opens: screen !== null && !replace }) ?? false,
     [writeSide, screenKey]);
-  return tabs && { screenKey, tab, several, setSeveral: tabs.setSeveral, open: tabs.open, activate: tabs.activate, side, sideOpenings, setSide };
+  return tabs && { screenKey, tab, several, setSeveral: tabs.setSeveral, open: tabs.open, activate: tabs.activate, forget: tabs.forget, side, sideOpenings, setSide };
 }

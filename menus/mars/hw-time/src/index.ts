@@ -4,12 +4,12 @@ import { contextCapabilities, groupId, menuPermission, NO_FEATURES, type SavedVi
 import { preloadWorkspaceEngines } from '@ap/components';
 import { screenModule, type MenuEntry } from '@ap/kernel';
 import { HW_TIME_CHART_FIELDS } from './chartFields';
-import { panelDeclarations, TREND_RANGE_OUTPUT } from './panels';
+import { answerDeclarations, panelDeclarations, TREND_RANGE_OUTPUT } from './panels';
 import { HW_TIME_CONTEXT, HW_TIME_TARGET_KEYS, MOTION_EQUIPMENT_KEY } from './endpoints';
 import { HW_TIME_DRILL, MOTION_BASIS_KEY } from './shared/historySummary';
 import { CHART_MARK_PAGE_KEYS } from './shared/chartMarkKeys';
 import { HW_TIME_FILTER_HIDDEN_KEYS, HW_TIME_FILTER_KEYS, HW_TIME_FILTER_REPEATED_KEYS } from './shared/useHwTimeFilter';
-import { COMPARE_SOURCE_KEY, WORKBENCH_PAGE_KEYS } from './shared/workbenchAddress';
+import { COMPARE_SOURCE_KEY, TABLE_VIEW_KEY, WORKBENCH_PAGE_KEYS } from './shared/workbenchAddress';
 
 // S0: data only; panel implementations retain their lazy route boundary.
 export { panelDeclarations } from './panels';
@@ -38,12 +38,12 @@ export const manifests: MenuEntry[] = [
     savedViewSupport: SAVED_VIEW_SUPPORT,
     savedViewResetKeys: CHART_MARK_PAGE_KEYS,
     features: { ...NO_FEATURES, board: true, export: true },
-    pageKeys: [...PAGE_KEYS, 'returnTo', MOTION_EQUIPMENT_KEY, TREND_RANGE_OUTPUT.key, ...CHART_MARK_PAGE_KEYS],
+    pageKeys: [...PAGE_KEYS, 'returnTo', MOTION_EQUIPMENT_KEY, TREND_RANGE_OUTPUT.key, ...CHART_MARK_PAGE_KEYS, TABLE_VIEW_KEY],
     repeatedPageKeys: [...HW_TIME_FILTER_REPEATED_KEYS, 'pins', MOTION_EQUIPMENT_KEY, ...CHART_MARK_PAGE_KEYS, COMPARE_SOURCE_KEY],
     hiddenPageKeys: [...HW_TIME_FILTER_HIDDEN_KEYS, ...OPTION_KEYS],
-    contextResetKeys: ['date', 'moduleType', 'drillMotion', MOTION_BASIS_KEY, 'drillModule', 'row', 'sort', 'page', 'focus', 'trend', MOTION_EQUIPMENT_KEY, TREND_RANGE_OUTPUT.key, ...CHART_MARK_PAGE_KEYS, ...WORKBENCH_PAGE_KEYS],
+    contextResetKeys: ['date', 'moduleType', 'drillMotion', MOTION_BASIS_KEY, 'drillModule', 'row', 'sort', 'page', 'focus', 'trend', MOTION_EQUIPMENT_KEY, TREND_RANGE_OUTPUT.key, ...CHART_MARK_PAGE_KEYS, ...WORKBENCH_PAGE_KEYS, TABLE_VIEW_KEY],
     drill: HW_TIME_DRILL,
-    panels: Object.values(panelDeclarations),
+    panels: [...Object.values(panelDeclarations), ...Object.values(answerDeclarations)],
     chartFields: HW_TIME_CHART_FIELDS,
     component: screenModule(() => import('./HwTimePage')),
     preload: preloadWorkspaceEngines,

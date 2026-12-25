@@ -27,9 +27,9 @@ type Abilities = {
   readonly options?: Owned<{ readonly items: readonly PanelOption[] }, PanelOptionValues>;
   /**
    * «이 패널 만든 방법» on every panel the Registry knows, built from its declaration. The state is the open slot id, or the declared key of a panel its depth draws; never in the address.
-   * `back` draws another reverse side for a declared panel id without taking the state. `at` is where it is open, with the open panel unless it is a fixed role.
+   * `except` names declared panels that are drawn without one. `back` draws another reverse side for a declared panel id without taking the state. `at` is where it is open, with the open panel unless it is a fixed role.
    */
-  readonly explain?: true | Owned<{ readonly back?: (panel: string, close: () => void, at: { readonly slot: string; readonly panel?: OpenPanel }) => ReactNode }, string | null>;
+  readonly explain?: true | Owned<{ readonly except?: readonly string[]; readonly back?: (panel: string, close: () => void, at: { readonly slot: string; readonly panel?: OpenPanel }) => ReactNode }, string | null>;
   /** `explain` replaces the `recipe` of `workspace()`. */
   readonly recipe?: never;
 };
@@ -283,8 +283,10 @@ const withinLimit = (open: readonly OpenPanel[], id: string) => open.filter(({ p
 function nextPanels(panels: WorkspacePanels<unknown>, items: readonly PanelAddItem[]): AnalysisPanelAddition {
   return {
     hold: true, returnsOpened: true,
-    items: items.flatMap((item): PanelAddItem[] => {
-      const rule = panels.rules.panels.find(({ key }) => key === item.id), offer = panels.offers[item.id];
+    items: items.flatMap((own): PanelAddItem[] => {
+      const rule = panels.rules.panels.find(({ key }) => key === own.id), offer = panels.offers[own.id];
+      // The model refuses a held value the panel's rule has no input for.
+      const item = rule ? { ...own, holds: Object.keys(rule.inputs) } : own;
       if (rule?.beside === undefined || !offer) return [item];
       const shown = withinLimit(panels.open, item.id);
       if (!offer.hold && !offer.follow && (rule.again === false || !shown.length)) return [];
@@ -330,7 +332,7 @@ function AbilityWorkspace({ persistKey, options, explain, roles, added, toolbar,
   /** A panel its depth draws has another slot at the other steps, so it is explained under its declared key. */
   const nameOf = (slot: string) => open?.find(panel => panel.slot === slot && panel.by === 'role')?.panel ?? slot;
 
-  const registered = (panel: string, slot: string) => menu && open?.find(other => other.slot === slot)?.panel !== null && registry.panels(menu.id).find(({ id }) => id === panel);
+  const registered = (panel: string, slot: string) => menu && !explanation?.except?.includes(panel) && open?.find(other => other.slot === slot)?.panel !== null && registry.panels(menu.id).find(({ id }) => id === panel);
   const withAbilities = <T extends WorkspaceRole<OptionsRender>>(id: string, role: T) => ({
     ...role,
     render: () => {

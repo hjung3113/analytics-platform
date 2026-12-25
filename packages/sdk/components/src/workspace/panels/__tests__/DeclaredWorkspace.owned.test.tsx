@@ -218,10 +218,10 @@ describe('what the types and the first render refuse beside the result of the ho
 
 describe('what a body and a role say', () => {
   it('a body can be a function of the open panel', async () => {
-    const days = (panel: { mode: string | null; slot: string }) => ({ ...bodies.days, title: text(panel.mode === 'hold' ? '붙잡은 날짜' : '날짜'), badge: { tone: 'neutral' as const, description: text(`배지 ${panel.slot}`) } });
+    const days = (panel: { mode: string | null; slot: string }) => ({ ...bodies.days, title: text(panel.mode === 'hold' ? '선택 유지 날짜' : '날짜'), badge: { tone: 'neutral' as const, description: text(`배지 ${panel.slot}`) } });
     await mount(own({ bodies: { ...bodies, days } }));
     await open('held');
-    expect(await screen.findByRole('tab', { name: /^붙잡은 날짜/ })).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: /^선택 유지 날짜/ })).toBeInTheDocument();
     expect(screen.getByText('날짜 본문')).toBeInTheDocument();
   });
 
@@ -290,7 +290,7 @@ describe('what the workspace itself puts in the menu of a function body', () => 
     await mount(own({ panels: rules, bodies: { ...bodies, regions: () => bodies.regions } }));
     await open('source');
     await menu('지역 비중');
-    for (const name of ['숨기기', '삭제']) expect(screen.getByRole('menuitem', { name })).toHaveAccessibleDescription('이 차트에서 붙잡은 패널이 있습니다');
+    for (const name of ['숨기기', '삭제']) expect(screen.getByRole('menuitem', { name })).toHaveAccessibleDescription('이 차트의 선택을 유지 중인 패널이 있습니다');
   });
 
   it('the body reads the mode, the number and whether a pinned panel can be closed', async () => {
@@ -399,6 +399,8 @@ describe('`add` with the menu\'s items', () => {
   it('offers the same items in «새 패널», the other mode of a panel that is open once', async () => {
     await mount(<Owner add={{ items }} />);
     expect(offered()).toEqual([{ id: 'days', again: undefined, slots: undefined }, { id: 'regions', again: undefined, slots: undefined }]);
+    // The rule of «날짜별 주문» has one input. «지역 비중» has none, so it can hold nothing.
+    expect(offer?.items.map(({ holds }) => holds)).toEqual([[STORES], []]);
     await go(() => { offer!.onAdd({ source: 'orders/days', inputs: { [STORES]: { shape: 'set', values: ['south'] } }, mode: 'hold' }); });
     expect(panels.open.map(({ mode }) => mode)).toEqual(['hold']);
     expect(offered()?.[0]).toEqual({ id: 'days', again: 'follow', slots: ['days'] });
@@ -500,7 +502,7 @@ describe('«새 패널» with the menu\'s items offers what the panels allow', (
     }
   });
 
-  const FOLLOW = '날짜 항목', HOLD = '날짜 항목 · 붙잡기';
+  const FOLLOW = '날짜 항목', HOLD = '날짜 항목 · 선택 유지';
   const F = day('days', 'follow'), H = day('days', 'hold'), F2 = day('days-2', 'follow'), H2 = day('days-held', 'hold');
   const DAYS = 'days', SECOND = 'saved-instance-days-2', COPY = 'saved-instance-days-held';
   type Followed = { open: [slot: string, mode: 'follow' | 'hold'][]; shown: string[] };
@@ -615,12 +617,12 @@ describe('`reason`', () => {
   });
 
   it('draws a problem panel in the menu\'s words; without an answer the SDK\'s stay', async () => {
-    const days = (panel: { instance: PanelInstance }) => ({ ...bodies.days, title: text(holdsSelection(panel.instance) ? '붙잡은 날짜' : '날짜') });
+    const days = (panel: { instance: PanelInstance }) => ({ ...bodies.days, title: text(holdsSelection(panel.instance) ? '선택 유지 날짜' : '날짜') });
     await mount(own({ settings: true, bodies: { ...bodies, days }, reason: panel => panel.panel === 'days' ? <p>연결할 수 없는 날짜</p> : undefined }));
     await open('clash');
     expect(await screen.findByText('연결할 수 없는 날짜')).toBeInTheDocument();
     expect(screen.queryByText('날짜 본문')).toBeNull();
-    expect(await menu('붙잡은 날짜')).toContain('패널 설정');
+    expect(await menu('선택 유지 날짜')).toContain('패널 설정');
     await userEvent.keyboard('{Escape}');
     await open('retired');
     expect(await screen.findByText('더 이상 지원하지 않는 화면 설정이 저장되어 있습니다: retired')).toBeInTheDocument();
@@ -636,9 +638,9 @@ describe('`settings: true`', () => {
     await waitFor(() => expect(drawer('날짜별 주문')).not.toBeNull());
     expect(received('날짜별 주문')).toHaveTextContent('매장별 주문 · 고른 매장');
     expect(checked('날짜별 주문')).toEqual(['거르기', '따라가기']);
-    await userEvent.click(within(received('날짜별 주문')).getByRole('radio', { name: '붙잡기' }));
+    await userEvent.click(within(received('날짜별 주문')).getByRole('radio', { name: '선택 유지' }));
     await waitFor(() => expect(received('날짜별 주문')).toHaveTextContent('south'));
-    expect(checked('날짜별 주문')).toEqual(['거르기', '붙잡기']);
+    expect(checked('날짜별 주문')).toEqual(['거르기', '선택 유지']);
   });
 
   it('every fixed role, also one the model does not keep or the Registry does not know; not one that sets its own', async () => {

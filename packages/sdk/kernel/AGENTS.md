@@ -43,7 +43,7 @@ Platform Kernel runtime (contract/kernel.md §4). It knows neither the menu list
 ## Host entry and shared helpers
 
 - Root `usePlatform()` narrows the same runtime value to the menu surface `MenuPlatform` (a `Pick` in `platform.tsx`). When a menu needs a `HostPlatform` field, promote that field to `MenuPlatform`; never grant host import. `adapter` stays on the menu surface (console and audit ports, my-activity session generation).
-- `useSavedViews.tsx` — `@ap/kernel/host` §21 store gateway (write lifecycle, selected version). Delete Undo passes receipt/captured store after unmount; confirmed delete/restore refreshes active selector even if replaced in-session. `update`: raw patch + `expectedVersion`; `saveToSelected`: keeps unsupported fields/page keys and unchanged relative period (`overwritePatch` in `restore.ts`). Test: `__tests__/useSavedViews.test.tsx`.
+- `useSavedViews.tsx` — `@ap/kernel/host` §21 store gateway (write lifecycle, selected version). Delete Undo passes receipt/captured store after unmount; confirmed delete/restore refreshes active selector even if replaced in-session. `update`: raw patch + `expectedVersion`; `saveToSelected`: keeps unsupported fields/page keys and unchanged relative period (`overwritePatch` in `restore.ts`). Overwrites use `open-view.ts`. Tests: `__tests__/useSavedViews*`.
 - Copy rule: [components §23](../../../docs/contract/components/23-design-tokens.md#23-design-tokens), #2174.
 
 ## Verification

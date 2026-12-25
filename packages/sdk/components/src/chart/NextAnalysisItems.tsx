@@ -87,7 +87,8 @@ function usePanelChoices() {
     const preview = { category: item.category, kind: item.kind, previewDescription: item.description && tx(item.description) };
     const follow = { ...preview, id: item.id, label: title, reason, onSelect: () => add(draft) };
     const placed = item.placed ? item.again : undefined;
-    if (!workspace.hold) return placed === 'hold' ? [] : [follow];
+    const canHold = workspace.hold && Object.keys(draft.inputs).every(key => item.holds?.includes(key) ?? true);
+    if (!canHold) return placed === 'hold' ? [] : [follow];
     const hold = {
       ...preview, id: `${item.id}:hold`, panelId: item.id, label: m('chartNextPanelHold', { panel: title }), reason,
       note: m('chartNextPanelHoldNote'), onSelect: () => add({ ...draft, mode: 'hold' }),

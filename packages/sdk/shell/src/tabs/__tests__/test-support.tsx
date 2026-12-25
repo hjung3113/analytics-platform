@@ -5,7 +5,7 @@ import { beforeEach, expect, vi } from 'vitest';
 import { contextCapabilities, groupId, spaceId } from '@ap/contracts';
 import { PlatformPage } from '@ap/components';
 import { I18nProvider, PlatformProvider, createRegistry, useUnsavedGuard } from '@ap/kernel';
-import { useHostPlatform, useMainTab } from '@ap/kernel/host';
+import { useHostPlatform, useMainTab, useRecentScreens } from '@ap/kernel/host';
 import { memoryStorage, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { AppShell } from '../../frame/AppShell';
 import { RouteOutlet } from '../../routing/RouteOutlet';
@@ -21,18 +21,19 @@ const entry = (id: string, extra: object = {}) => ({
   id, path: `/mars/${id}`, group: groupId('g'), label: { ko: `메뉴 ${id}`, en: id }, description: { ko: '', en: '' }, icon: House,
   component: (() => <Page name={id} />) as unknown as React.LazyExoticComponent<ComponentType<{ params: Record<string, string> }>>,
   permission: 'platform:view' as const, requiresScope: false, context: contextCapabilities({ time: 'apply' }), pageType: 'management' as const,
-  features: { export: false, savedView: false, annotate: false, compare: false, board: true }, pageKeys: ['part', 'returnTo'], ...extra,
+  features: { export: false, savedView: false, annotate: false, compare: false, board: true }, pageKeys: ['part', 'tag', 'returnTo'], repeatedPageKeys: ['tag'], ...extra,
 });
 const registry = createRegistry({
   spaces: [testSpace({ homeMenuId: 'a' })],
   groups: [{ id: groupId('g'), label: { ko: '그룹', en: 'G' }, icon: House, space: spaceId('mars') }, { id: groupId('home'), label: { ko: '플랫폼', en: 'P' }, icon: House, space: null }],
-  menus: [entry('a', { primary: true }), entry('b'), entry('c'), entry('b-detail', { navHidden: true, parent: 'b' }), entry('news', { path: '/news', group: groupId('home') }), entry('start', { path: '/home', group: groupId('home'), primary: true })],
+  menus: [entry('a', { primary: true }), entry('b'), entry('c', { contextResetKeys: ['part'], drill: { levels: [{ key: 'part', label: { ko: '부분', en: 'Part' } }] } }), entry('b-detail', { navHidden: true, parent: 'b' }), entry('news', { path: '/news', group: groupId('home') }), entry('start', { path: '/home', group: groupId('home'), primary: true })],
   platformHomeMenuId: 'start',
 });
 
 export let host: ReturnType<typeof useHostPlatform>;
 export let main: ReturnType<typeof useMainTab>;
-function Probe() { host = useHostPlatform(); main = useMainTab(); return null; }
+export let recent: ReturnType<typeof useRecentScreens>;
+function Probe() { host = useHostPlatform(); main = useMainTab(); recent = useRecentScreens(); return null; }
 export const session = testSession(['platform:view']);
 export const otherPerson = { ...session, user: { ...session.user, id: 'another-person' } };
 export const app = (person = session) => <StrictMode><I18nProvider><PlatformProvider adapter={testAdapter({ session: () => person })} registry={registry} mainTabs><Probe /><AppShell><RouteOutlet /></AppShell></PlatformProvider></I18nProvider></StrictMode>;

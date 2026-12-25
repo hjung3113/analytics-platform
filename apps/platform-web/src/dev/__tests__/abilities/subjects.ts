@@ -39,7 +39,7 @@ export const hwTime: Subject = {
     // Applying a period closes its steps.
     period: { at: HW_MODULE, stays: HW.replace('&moduleType=PM', ''), days: ['2026-09-20', '2026-09-21'] },
     // Its module check is in the tree, not in the condition editor.
-    badValue: { at: `${HW}&module=NOPE`, clean: HW, value: 'NOPE', ends: 'no marks', panel: 'tree', resets: '모두 보이기' },
+    badValue: { at: `${HW}&module=NOPE`, clean: HW, value: 'NOPE', ends: 'filtered', panel: 'tree', resets: '모두 보이기' },
     check: { at: `${HW}&drillMotion=Pump`, value: 'PM2' },
     mark: { at: HW_MODULE, panel: 'current', tab: '현재 단계', series: 'Pump', kind: '설비', value: 'ETCH0123', index: 1, other: { value: 'ETCH0125', index: 2 } },
     range: { at: HW_MODULE, panel: 'default-trend', days: [{ at: [0, 0], dates: ['2026-09-19', '2026-09-19'], says: '날짜 09-19 – 09-19' }, { at: [1, 1], dates: ['2026-09-20', '2026-09-20'], says: '날짜 09-20 – 09-20' }] },
@@ -54,7 +54,7 @@ export const hwTime: Subject = {
     trust: { at: HW_MODULE, opens: '회차 원본 보기', says: { 갱신: shown('2026-09-26T00:02:00Z'), '데이터 기준': shown('2026-09-25T23:00:00Z'), 커버리지: '98.7%', 상태: '확정', 원천: 'mart.productivity_hourly' } },
     add: { title: '원본 표', panel: 'table' },
     compare: { title: '다른 설비와 비교', tab: 'ETCH0123 · PM1 · Pump' },
-    held: '원본 표 · 붙잡음',
+    held: '원본 표 · 선택 유지 중',
     make: { measure: 'Module 평균 동작시간', breakdown: '설비' },
     order: { at: HW, choice: '합 큰 순' },
   },

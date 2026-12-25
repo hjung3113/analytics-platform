@@ -105,6 +105,6 @@ export default defineConfig(async ({ mode, command, isPreview = false }) => {
     resolve: { alias: { '@': FEATURE_SRC, ...assemblyAlias(choice) } },
     server: choice.kind === 'real-dev' ? { proxy: realDevProxy(BACKEND_ORIGIN) } : undefined,
     build: { rolldownOptions: { onLog: dropUseClientDirective, ...(e2eBuild && { input: E2E_PAGES }) } },
-    test: { environment: 'jsdom', setupFiles: ['./src/test-setup.ts'], reporters: [...configDefaults.reporters, wholeAbilityRun()] },
+    test: { environment: 'jsdom', setupFiles: ['../../tooling/test-support/late-timers-setup.mjs', './src/test-setup.ts'], reporters: [...configDefaults.reporters, wholeAbilityRun()] },
   };
 });

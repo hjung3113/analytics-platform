@@ -2,6 +2,10 @@
 
 내부 버전이며 발행하지 않는다. SDK 범위는 package.json의 ap.sdk를 따른다.
 
+## 0.6.2 — 2026-12-25
+
+- (#4694) 데이터셋의 결과 검토 라벨과 권한 안내에서 내부 이름을 뺀다(«오탐», «미탐», «변경 수용», «검토 필요»).
+
 ## 0.6.1 — 2026-12-17
 
 - (#4198) Use the same person labels in the dataset list and details, Baseline history, and the owner column’s export value. Baseline history shows the person label on its own.

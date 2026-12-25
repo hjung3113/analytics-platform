@@ -5,7 +5,7 @@ import type { UnsavedPanels } from './useSavedViewPanels';
 declare const process: { env: { NODE_ENV?: string } };
 type SaveBlock = string | Text;
 const NO_SAVE_BLOCKS: readonly SaveBlock[] = [];
-type Slot = { value: unknown; heldBy?: string | null; ready?: boolean | undefined; edit?: object | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: never, viewId: string) => void; onViewIdChange?: (viewId: string | null, stored?: unknown) => void; accepts?: (value: never) => boolean; project?: (value: never) => unknown };
+type Slot = { value: unknown; heldBy?: string | null; ready?: boolean | undefined; edit?: object | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: never, viewId: string) => void; onViewIdChange?: (viewId: string | null, stored?: unknown, created?: boolean) => void; accepts?: (value: never) => boolean; project?: (value: never) => unknown };
 export type ViewSlots = ReturnType<typeof createScreenSlots>;
 export const saveBlockKey = (reason: SaveBlock): string =>
   JSON.stringify(typeof reason === 'string' ? [reason, reason] : [reason.ko, reason.en]);
@@ -123,12 +123,15 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
     },
     /** The view that holds what the last registration shows, selected or not. */
     heldBy: (field: string, key: string): string | null => fields.get(field)?.get(key)?.at(-1)?.heldBy ?? null,
-    changeViewId(field: string, key: string, viewId: string | null, stored?: unknown) {
-      for (const entry of fields.get(field)?.get(key) ?? []) entry.onViewIdChange?.(viewId, stored);
+    changeViewId(field: string, key: string, viewId: string | null, stored?: unknown, created?: boolean) {
+      for (const entry of fields.get(field)?.get(key) ?? []) entry.onViewIdChange?.(viewId, stored, created);
     },
     select(viewId: string | null) { if (applied?.viewId !== viewId) applied = null; },
   };
 }
+/** Whose slots: one main screen of a menu in a Scope. `tab` is what `useTabKey` says: two live tabs of a menu are two screens (ADR-0190). */
+export const slotScreenKey = (menuId: string | undefined, scopeId: string | null | undefined, tab: string, field?: string): string =>
+  JSON.stringify([menuId, scopeId, ...(field || tab ? [field ?? null] : []), ...(tab ? [tab] : [])]);
 export function createViewSlotStore(generation?: string | object) {
   const screens = new Map<string, ViewSlots>();
   const endedEdits = new WeakSet<object>();

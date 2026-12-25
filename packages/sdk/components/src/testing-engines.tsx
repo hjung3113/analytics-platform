@@ -4,8 +4,10 @@
 // before the test's static imports run. This module must never import the chart or dock implementation: the engine would load before the mock.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createContext, useContext, useLayoutEffect, type ComponentProps } from 'react';
+import type { AnalysisChartFrame } from './chart/AnalysisChartFrame';
 import type { DockSurface } from './dock/DockSurface';
 import type { PanelWorkspace } from './workspace/PanelWorkspace';
+import type { MadeChartFrame } from './workspace/panels/MadeChartFrame';
 import { beforeAll, vi, type Mock } from 'vitest';
 
 export type CanvasProbe = { init: Mock<(...args: unknown[]) => void>; dispose: Mock<() => void>; options: unknown[] };
@@ -128,12 +130,13 @@ export function probeDockEngine(): DockEngineProbe {
 /**
  * Lets a test that replaces `PanelWorkspace` on `@ap/components` (`vi.mock`, `vi.spyOn`) also reach the one `DeclaredWorkspace` draws, which it
  * imports inside this package (#4493). The replacement is looked up while rendering; when it draws the real workspace itself, it gets the real one.
+ * A replaced `AnalysisChartFrame` reaches the chart `MadeChartFrame` draws in the same way, and no other chart of this package.
  * Without a replacement nothing changes. Call it from a Vitest setup file or inside `vi.hoisted`.
  */
 export function shareWorkspaceMock(): void {
   // Vitest gives the original module to an import that starts inside a mock's own factory, and this package loads inside the one of `@ap/components`.
   const outsideFactories = AsyncLocalStorage.snapshot();
-  let entry: { PanelWorkspace: typeof PanelWorkspace } | undefined;
+  let entry: { PanelWorkspace: typeof PanelWorkspace; AnalysisChartFrame: typeof AnalysisChartFrame } | undefined;
   let loaded = false;
   const readEntry = async () => { entry = await outsideFactories(() => import('./index')); };
   // A file that imports `@ap/components` before the module that mocks it has read the original one.
@@ -151,5 +154,21 @@ export function shareWorkspaceMock(): void {
       return <Replaced value={true}><Current {...props} /></Replaced>;
     }
     return { ...actual, PanelWorkspace: SharedPanelWorkspace };
+  });
+  // A menu's own charts already come from the replaced entry: only a chart inside `MadeChartFrame` looks it up.
+  const InMadeChart = createContext(false);
+  vi.doMock('./workspace/panels/MadeChartFrame', async importOriginal => {
+    const actual = await importOriginal<{ MadeChartFrame: typeof MadeChartFrame }>();
+    return { ...actual, MadeChartFrame: (props: ComponentProps<typeof MadeChartFrame>) => <InMadeChart value={true}><actual.MadeChartFrame {...props} /></InMadeChart> };
+  });
+  vi.doMock('./chart/AnalysisChartFrame', async importOriginal => {
+    const actual = await importOriginal<{ AnalysisChartFrame: typeof AnalysisChartFrame }>();
+    function SharedAnalysisChartFrame(props: ComponentProps<typeof AnalysisChartFrame>) {
+      const made = useContext(InMadeChart);
+      const Current = entry?.AnalysisChartFrame;
+      if (!made || !Current || Current === SharedAnalysisChartFrame) return <actual.AnalysisChartFrame {...props} />;
+      return <InMadeChart value={false}><Current {...props} /></InMadeChart>;
+    }
+    return { ...actual, AnalysisChartFrame: SharedAnalysisChartFrame };
   });
 }

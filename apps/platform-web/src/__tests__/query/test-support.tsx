@@ -91,6 +91,9 @@ function familyOf(menuId: string) {
 /** Families surveyed in their own file (`endpoint-outcomes.<family>.test.tsx`); this file holds the survey both files run so CI shards spread the survey. */
 export const SEPARATE_SURVEY_FAMILIES: readonly string[] = ['hw-time'];
 
+/** Panels HW Time declares but only its linked layout draws: they have no pin, and the drilled address without pins reads them. */
+export const HW_TIME_LAYOUT_PANELS: readonly string[] = ['motion-breakdown', 'motion-distribution', 'motion-equipment'];
+
 export function addresses(menu: MenuEntry) {
   if (!menu.component) return [];
   const routeKeys = routeParamNames(menu.path);
@@ -136,7 +139,7 @@ export function addresses(menu: MenuEntry) {
     for (const panel of menu.panels ?? []) {
       // The Module step renders the automatic trend under its own dock ID.
       const drill = panel.id === 'trend' && motion ? motion : deepest;
-      if (!panel.endpoints.length) continue;
+      if (!panel.endpoints.length || (menu.id === 'hw-time' && HW_TIME_LAYOUT_PANELS.includes(panel.id))) continue;
       const pinned = new URLSearchParams([...drill, ['pins', panel.id]]);
       // The linked layout replaces the legacy histogram. An alternate trend keeps that read reachable.
       if (menu.id === 'hw-time' && panel.id === 'distribution') pinned.set('trend', 'PM2/Pump');

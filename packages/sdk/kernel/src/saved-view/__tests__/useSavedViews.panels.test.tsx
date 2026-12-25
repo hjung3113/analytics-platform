@@ -641,7 +641,7 @@ describe.each(['before the write', 'while the write is on its way'] as const)('%
     const sent: unknown[][] = [];
     const { update } = store;
     store.update = (...args) => { sent.push(args); return update(...args); };
-    await send(store, 'update', happen, start.saveToSelected);
+    await send(store, 'update', happen, start.overwrite().save);
     expect(sent).toEqual([['saved', expect.objectContaining(onScreen), { expectedVersion: 1 }]]);
     expect(store.rows.get('saved')).toMatchObject({ ...onScreen, version: 2 });
     expect(store.rows.get('other')).toEqual(other);
@@ -703,7 +703,7 @@ it('a pick made after the save started is not dropped by its write (#4592)', asy
   store.getHold.set('other', held.promise);
   let opening!: ReturnType<SavedViews['select']>;
   act(() => { opening = views.select('other'); });
-  await act(async () => { expect(await start.saveToSelected()).toMatchObject({ ok: true }); });
+  await act(async () => { expect(await start.overwrite().save()).toMatchObject({ ok: true }); });
   await act(async () => { held.release(); expect(await opening).toMatchObject({ ok: true }); });
   expect(store.rows.get('saved')).toMatchObject(onScreen);
   expect(views.selected?.view.id).toBe('other');
@@ -716,10 +716,10 @@ it('a newer version saved by someone else is a conflict; the retry of the same s
   store.rows.set('saved', theirs);
   act(() => views.refresh());
   await waitFor(() => expect(views.selected?.view.version).toBe(5));
-  await act(async () => { expect(await start.saveToSelected()).toEqual({ ok: false, reason: 'conflict' }); });
+  await act(async () => { expect(await start.overwrite().save()).toEqual({ ok: false, reason: 'conflict' }); });
   expect(store.rows.get('saved')).toEqual(theirs);
   act(() => setPanels(arrived));
-  await act(async () => { expect(await start.saveToSelected()).toMatchObject({ ok: true }); });
+  await act(async () => { expect(await start.overwrite().save()).toMatchObject({ ok: true }); });
   // What this menu does not support stays as the newer version holds it.
   expect(store.rows.get('saved')).toMatchObject({ version: 6, panels: edited, context: { ...day, roomNames: ['ETCH'] } });
 });
@@ -727,11 +727,11 @@ it('a newer version saved by someone else is a conflict; the retry of the same s
 it('a retry after a conflict asks again about what the newer version would lose (#4592)', async () => {
   const store = await started4592();
   const start = views.startSave();
-  expect(start.overwriteLoss()).toBeNull();
+  expect(start.overwrite().loss).toBeNull();
   store.rows.set('saved', { ...row({ panels: null, panelsUnreadable: true }), version: 5 });
-  await act(async () => { expect(await start.saveToSelected()).toEqual({ ok: false, reason: 'conflict' }); });
+  await act(async () => { expect(await start.overwrite().save()).toEqual({ ok: false, reason: 'conflict' }); });
   await waitFor(() => expect(views.selected?.view.version).toBe(5));
-  expect(start.overwriteLoss()).toEqual({ crossScope: null, unreadablePanels: true });
+  expect(start.overwrite().loss).toEqual({ crossScope: null, unreadablePanels: true });
 });
 
 it('what startSave() returns and values edited in place on the screen change neither the write nor the base of a retry (#4592)', async () => {
@@ -753,13 +753,13 @@ it('what startSave() returns and values edited in place on the screen change nei
   const reread = held4592();
   const { list } = store;
   store.list = async (...args) => { await reread.promise; return list(...args); };
-  await act(async () => { expect(await start.saveToSelected()).toEqual({ ok: false, reason: 'conflict' }); });
-  await act(async () => { expect(await start.saveToSelected()).toEqual({ ok: false, reason: 'conflict' }); });
+  await act(async () => { expect(await start.overwrite().save()).toEqual({ ok: false, reason: 'conflict' }); });
+  await act(async () => { expect(await start.overwrite().save()).toEqual({ ok: false, reason: 'conflict' }); });
   expect(store.rows.get('saved')).toEqual(theirs);
   const held = { context: day, panels: instancesOf('shown'), tables: { raw: { groups: { basis: '[]', items: [{ id: 'u:a', label: 'A', members: ['a'] }] } } } };
   await act(async () => { reread.release(); });
   await waitFor(() => expect(views.selected?.view.version).toBe(2));
-  await act(async () => { expect(await start.saveToSelected()).toMatchObject({ ok: true }); });
+  await act(async () => { expect(await start.overwrite().save()).toMatchObject({ ok: true }); });
   expect(store.rows.get('saved')).toMatchObject({ ...held, version: 3 });
   await act(async () => { expect(await start.saveAs({ name: 'mine', kind: 'menu-view' })).toMatchObject({ ok: true, value: { view: held } }); });
 });
@@ -768,14 +768,14 @@ it('a view deleted after the start is refused by the store and nothing else is w
   const store = await started4592();
   const start = views.startSave();
   store.rows.delete('saved');
-  await act(async () => { expect(await start.saveToSelected()).toEqual({ ok: false, reason: 'unavailable' }); });
+  await act(async () => { expect(await start.overwrite().save()).toEqual({ ok: false, reason: 'unavailable' }); });
   await act(async () => { expect(await start.saveAs({ name: 'mine', kind: 'menu-view' })).toMatchObject({ ok: true, value: { view: onScreen } }); });
 });
 
 it('refuses a started save once the Scope is another one or the screen is gone (#4592)', async () => {
   const store = await started4592();
   const write = async (start: ReturnType<SavedViews['startSave']>) => {
-    expect(await start.saveToSelected()).toEqual({ ok: false, reason: 'unavailable' });
+    expect(await start.overwrite().save()).toEqual({ ok: false, reason: 'unavailable' });
     expect(await start.saveAs({ name: 'mine', kind: 'menu-view' })).toEqual({ ok: false, reason: 'unavailable' });
   };
   const first = views.startSave();
@@ -796,7 +796,7 @@ it('a Scope that is only checked again refuses nothing (#4592)', async () => {
   const start = views.startSave();
   act(() => platform.retryScope());
   expect(platform.scope.status).toBe('validating');
-  await act(async () => { expect(await start.saveToSelected()).toMatchObject({ ok: true }); });
+  await act(async () => { expect(await start.overwrite().save()).toMatchObject({ ok: true }); });
   await waitFor(() => expect(platform.scope.status).toBe('valid'));
   await act(async () => { expect(await start.saveAs({ name: 'mine', kind: 'menu-view' })).toMatchObject({ ok: true }); });
   expect(store.rows.get('saved')).toMatchObject({ version: 2, panels: edited, savedScopeId: 'MEM' });
@@ -816,9 +816,9 @@ it('a save block decides at the start only (#4592)', async () => {
   act(() => setBlock(true));
   const blocked = views.startSave();
   expect(blocked.refused).toEqual({ ok: false, reason: 'invalid', code: 'blocked' });
-  await act(async () => { expect(await start.saveToSelected()).toMatchObject({ ok: true }); });
+  await act(async () => { expect(await start.overwrite().save()).toMatchObject({ ok: true }); });
   act(() => setBlock(false));
-  await act(async () => { expect(await blocked.saveToSelected()).toEqual(blocked.refused); });
+  await act(async () => { expect(await blocked.overwrite().save()).toEqual(blocked.refused); });
   expect(store.calls).toEqual(['update']);
 });
 
@@ -834,7 +834,7 @@ it('no save starts while the page that holds the panels is not mounted, and one 
     expect(await views.saveAs({ name: 'empty', kind: 'menu-view' })).toEqual({ ok: false, reason: 'unavailable' });
   });
   expect(store.calls).toEqual([]);
-  await act(async () => { expect(await start.saveToSelected()).toMatchObject({ ok: true }); });
+  await act(async () => { expect(await start.overwrite().save()).toMatchObject({ ok: true }); });
   expect(store.rows.get('saved')).toMatchObject({ panels: edited });
   act(() => setMounted(true));
   expect(views.startSave().refused).toBeNull();
@@ -870,7 +870,7 @@ it('a condition set started on is overwritten with conditions only (#4592)', asy
   await act(async () => { await views.select('set'); });
   const start = views.startSave();
   act(() => platform.setGlobal(day));
-  await act(async () => { expect(await start.saveToSelected()).toMatchObject({ ok: true }); });
+  await act(async () => { expect(await start.overwrite().save()).toMatchObject({ ok: true }); });
   expect(store.rows.get('set')).toMatchObject({ version: 2, context: {} });
   expect(store.rows.get('set')).not.toHaveProperty('page');
 });
@@ -1037,11 +1037,24 @@ it.each(['a new view', 'the open view'] as const)('a save as %s hands back the p
   bound.mockClear();
   const start = views.startSave();
   let saved!: Promise<Result<SavedViewEntry>>;
-  act(() => { saved = kind === 'a new view' ? start.saveAs({ name: 'copy', kind: 'menu-view' }) : start.saveToSelected(); });
+  act(() => { saved = kind === 'a new view' ? start.saveAs({ name: 'copy', kind: 'menu-view' }) : start.overwrite().save(); });
   act(() => show(more));
   await act(async () => { answer(); expect(await saved).toMatchObject({ ok: true }); });
   expect(bound.mock.calls).toEqual([[openId(), edited]]);
   expect(openId()).not.toBeNull();
+});
+
+it('only a save that made the view says so (#4680)', async () => {
+  const made = vi.fn();
+  function Made() { useSavedViewPanels({ value: edited, onOpen: () => {}, onViewIdChange: (viewId, _stored, created) => made(viewId, created) }); return null; }
+  await mount({ registrations: 0, children: <Made /> });
+  await act(async () => { await views.select('saved'); });
+  made.mockClear();
+  await act(async () => { await views.saveToSelected(); });
+  await act(async () => { await views.saveAs({ name: 'copy', kind: 'menu-view' }); });
+  const copy = openId();
+  act(() => views.clearSelection());
+  expect(made.mock.calls).toEqual([['saved', false], [copy, true], [null, undefined]]);
 });
 
 it('a save as a condition set and a cleared selection hand back no panels; a view that is gone hands back that nothing holds them (#4638)', async () => {
@@ -1140,7 +1153,7 @@ async function overwriting(store: Store, children: ReactNode = <ShownPanels />) 
   bound.mockClear();
   const start = views.startSave();
   let saved!: Promise<Result<SavedViewEntry>>;
-  act(() => { saved = start.saveToSelected(); });
+  act(() => { saved = start.overwrite().save(); });
   return { start, land: () => act(async () => { answer(); expect(await saved).toMatchObject({ ok: true }); }) };
 }
 
@@ -1276,7 +1289,7 @@ it('a save whose reply is older than what is known of its view is no longer what
   store.update = async (...args) => { store.update = update; const reply = await update(...args); await waits; return reply; };
   const start = views.startSave();
   let first!: Promise<Result<SavedViewEntry>>;
-  act(() => { first = start.saveToSelected(); });
+  act(() => { first = start.overwrite().save(); });
   await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: false, reason: 'conflict' }); });
   await waitFor(() => expect(views.selected?.view.version).toBe(2));
   act(() => show(arrived));
@@ -1305,7 +1318,7 @@ it.each<[string, () => Promise<void>, boolean]>([
   land('costly');
   const start = views.startSave();
   let saved!: Promise<Result<SavedViewEntry>>;
-  act(() => { saved = start.saveToSelected(); });
+  act(() => { saved = start.overwrite().save(); });
   await happen();
   await act(async () => { answer(); expect(await saved).toMatchObject({ ok: true }); });
   expect(start.overtaken()).toBe(overtaken);

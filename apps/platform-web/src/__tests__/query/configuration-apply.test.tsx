@@ -54,7 +54,7 @@ it('Configuration uses one real kernel Apply, Context targets, and labelled appl
   await settleQueries();
   await vi.waitFor(() => expect(controls.fields.map(field => field.key)).toEqual(['mode', 'ref', 'asOf']));
   const applies = () => screen.queryAllByRole('button', { name: '적용' });
-  const line = within(screen.getByRole('region', { name: '조회 조건' }));
+  const line = within(await screen.findByRole('region', { name: '조회 조건' }));
   const expandQueryBar = () => line.getByRole('button', { name: '조회 조건 펼치기' });
   const queryEditor = () => within(screen.getByRole('dialog', { name: '조회 조건' }));
   // This address already has applied conditions, so the clean bar starts folded.

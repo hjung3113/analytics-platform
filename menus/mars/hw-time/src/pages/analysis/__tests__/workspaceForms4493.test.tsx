@@ -10,6 +10,8 @@ import type { HwTimeMotionDays } from '../../../endpoints';
 import { answer, openPanelPicker, renderOverview, settle } from '../test-support';
 
 await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).mockEchartsCanvas(); });
+const beside = vi.hoisted(() => ({ another: false }));
+vi.mock('@ap/kernel', async original => ({ ...await original<typeof import('@ap/kernel')>(), useSideBySide: () => beside.another }));
 
 const step3 = '&moduleType=PM&drillMotion=Chuck';
 const step4 = `${step3}&drillModule=PM1`;
@@ -28,6 +30,7 @@ beforeEach(() => {
   vi.stubGlobal('sessionStorage', memoryStorage());
 });
 afterEach(() => {
+  beside.another = false;
   cleanup();
   vi.unstubAllGlobals();
   window.history.replaceState(null, '', '/');
@@ -100,8 +103,7 @@ it.each([
   ['from a start with a trend tab', '&trend=PM2/Pump', [
     { groups: ['tree', 'current+trend'], shares: ['column 20'] },
     classic, classic,
-    { groups: ['tree', 'previous', 'current', 'default-trend', 'motion-breakdown', 'motion-distribution', 'motion-equipment'],
-      shares: ['row 60', 'row 29', 'column 42', 'column 34', 'column 50', 'column 50'] },
+    { groups: linkedGroups, shares: linkedShares },
     classic, classic,
     { groups: ['tree', 'current+trend'], shares: ['column 20'] },
   ]],
@@ -162,22 +164,56 @@ it('returns to the untouched form on each side of a linked drill', async () => {
 it('keeps a stored edit through linked → classic → linked, and after a reload', async () => {
   await mount(step4);
   await command('motion-equipment', '구간 분포 묶음으로 옮기기');
-  expect(layout()).toEqual({
+  const edited = {
     groups: ['tree+previous', 'motion-breakdown+current', 'motion-distribution+motion-equipment', 'default-trend'],
     shares: ['row 60', 'column 44', 'column 52'],
-  });
-  await drill('Chuck');
-  expect(layout()).toEqual({ groups: ['tree+previous', 'current'], shares: ['column 29'] });
-  await drill('PM1');
-  const returned = {
-    groups: ['tree+previous', 'current', 'motion-equipment', 'default-trend', 'motion-breakdown', 'motion-distribution'],
-    shares: ['row 60', 'row 29', 'column 44', 'column 52', 'column 50'],
   };
-  expect(layout()).toEqual(returned);
+  expect(layout()).toEqual(edited);
+  await drill('Chuck');
+  // The equipment table took its space from the distribution. Step 3 lacks both, so the two panels there share it and keep their ratio.
+  expect(layout()).toEqual({ groups: ['tree+previous', 'current'], shares: ['column 44'] });
+  await drill('PM1');
+  expect(layout()).toEqual(edited);
   await reload(step4);
-  expect(layout()).toEqual(returned);
+  expect(layout()).toEqual(edited);
 });
 
+it.each([
+  ['the Module step', step4, linkedGroups, ['motion-breakdown+motion-distribution+tree', 'motion-equipment+previous+current', 'default-trend']],
+  ['the Motion step', step3, classic.groups, ['tree', 'current+previous']],
+  ['the Module step with a raw table', `${step4}&pins=table`, [...linkedGroups, 'table'],
+    ['motion-breakdown+motion-distribution+tree+default-trend', 'motion-equipment+previous+current', 'table']],
+])('shares two groups at %s beside another screen at any width, and stores nothing (#4747)', async (_, search, wide, narrow) => {
+  const at = async (width: number, another: boolean) => {
+    beside.another = another;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(target: Element) { this.callback([{ target, contentRect: new DOMRect(0, 0, width, 700) } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver); }
+      unobserve() {}
+      disconnect() {}
+    });
+    await mount(search);
+    const shown = { compact: compact(), groups: groups(), stored: stored() };
+    cleanup();
+    return shown;
+  };
+  // A docked drawer narrows a screen on its own as much, but the panel that opened it must stay in view.
+  const alone = await at(648, false);
+  expect(alone).toMatchObject({ compact: false, groups: wide });
+  for (const width of [648, 1600]) expect(await at(width, true), `${width}px`).toEqual({ compact: true, groups: narrow, stored: alone.stored });
+});
+
+it('keeps the trend in a tab beside another screen while a raw table is open, whatever happens to the equipment detail (#4747)', async () => {
+  beside.another = true;
+  await mount(`${step4}&pins=table`, { showDetail: true });
+  const arranged = ['motion-breakdown+motion-distribution+tree+default-trend', 'motion-equipment+previous+current', 'table'];
+  expect(groups()).toEqual(arranged);
+  await focusEquipment();
+  expect(groups()).toEqual(arranged);
+  fireEvent.click(await screen.findByRole('button', { name: '상세 닫기' }));
+  await settle();
+  expect(groups()).toEqual(arranged);
+});
 it('shows the compact layout while an equipment is focused, then the stored layout unchanged', async () => {
   await mount(step4, { showDetail: true });
   await command('motion-equipment', '구간 분포 묶음으로 옮기기');

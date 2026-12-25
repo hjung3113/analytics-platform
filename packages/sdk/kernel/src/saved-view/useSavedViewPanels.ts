@@ -4,7 +4,8 @@ import type { Text } from '../i18n';
 import { AppContext, LentPanelPlatformContext, SideScreenContext } from '../platform/contexts';
 import { useHostPlatformOptional, useUnsavedGuard } from '../platform/hooks';
 import type { HostPlatform } from '../platform/types';
-import { saveBlockKey } from './table-slots';
+import { useMainTabIdentity } from '../platform/useMainTab';
+import { saveBlockKey, slotScreenKey } from './table-slots';
 import { resolveSavedViewSupport } from './useSavedViewSupport';
 
 export const PANELS_SLOT = 'panels';
@@ -19,10 +20,11 @@ export function useMainScreenPanelSlots(host: HostPlatform | null) {
   const participates = !lent && host?.paneId === null;
   const menuId = host?.route?.menu?.id;
   const scopeId = host?.global.scopeId;
+  const tab = useMainTabIdentity(host?.paneId ?? null).key;
   // Table selection and cleanup can replace a pending restore. Give panels a separate slot state owned by the main screen.
   return useMemo(
-    () => participates ? registry?.screen(JSON.stringify([menuId, scopeId, PANELS_SLOT])) : undefined,
-    [participates, registry, menuId, scopeId],
+    () => participates ? registry?.screen(slotScreenKey(menuId, scopeId, tab, PANELS_SLOT)) : undefined,
+    [participates, registry, menuId, scopeId, tab],
   );
 }
 
@@ -51,9 +53,12 @@ export function useSavedViewPanels(options: {
     viewId: string | null,
     /**
      * The panels a save wrote to the view that holds them, as they were when it started: whatever differs now is in no view (#4638). `null`: nothing holds
-     * the panels, because the save wrote none or their view can no longer be read. Left out: what held the panels still does.
+     * the panels, because the save wrote none or their view can no longer be read. Left out: what held the panels still does. It is the very object `value` was
+     * at the start, so a panel closed since is told apart from another one that took its id (#4733).
      */
     stored?: MenuViewPanels | null,
+    /** `true` when this save made the view, `false` when it wrote over one (#4680). Left out: no save. */
+    created?: boolean,
   ): void;
 }): void {
   const app = useContext(AppContext);
@@ -98,7 +103,7 @@ export function useSavedViewPanels(options: {
         get edit() { return unsavedNow() ? committed.current.lifetime : undefined; },
         get blocked() { return committed.current.saveBlocked; },
         apply: (outcome, viewId) => committed.current.onOpen(outcome, viewId),
-        onViewIdChange: (viewId, stored) => committed.current.onViewIdChange?.(viewId, stored as MenuViewPanels | null | undefined),
+        onViewIdChange: (viewId, stored, created) => committed.current.onViewIdChange?.(viewId, stored as MenuViewPanels | null | undefined, created),
         // Panels that cannot be read, and a list of none, open as the declared ones, so those are what an untouched screen is compared with (#4493).
         project: outcome => outcome === 'unreadable' || outcome?.instances?.length === 0 ? null : outcome,
         single: true,

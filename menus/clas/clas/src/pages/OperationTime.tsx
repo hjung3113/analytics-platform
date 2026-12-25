@@ -97,7 +97,7 @@ function OperationTimeBody({ data, response, resultPeriod, previousEquipment }: 
           legend: rooms.map(room => ({ label: room, colorToken: roomColor(room) })) }} /> },
     ]}
     breakdown={{ id: 'flow', title: flowTitle, node: data.missingEquipment !== null
-      ? <StateMessage tone="danger" icon={<AlertTriangle className="size-4" aria-hidden />} title={tx({ ko: `요청한 설비 ${data.missingEquipment}는 현재 Scope·room 조건에 없습니다`, en: `The requested equipment ${data.missingEquipment} is not in the current Scope and room conditions` })}
+      ? <StateMessage tone="danger" icon={<AlertTriangle className="size-4" aria-hidden />} title={tx({ ko: `요청한 설비 ${data.missingEquipment}는 현재 Scope와 공정 조건에 없습니다`, en: `The requested equipment ${data.missingEquipment} is not in the current Scope and process conditions` })}
           body={tx({ ko: '다른 설비로 바꿔 그리지 않습니다. 설비 선택을 지우면 순위 1위 설비의 흐름을 봅니다.', en: 'No other equipment is drawn in its place. Clear the selection to see the flow of the top-ranked equipment.' })}
           action={<RecoverButton onRecover={() => setPage({ eqp: null })} label={tx({ ko: '설비 선택 지우기', en: 'Clear equipment selection' })} />} />
       : <div className="space-y-2">

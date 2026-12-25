@@ -172,6 +172,28 @@ it('preserves the fragment only for opted-in replacements and existing arrival r
   expect(write('push', { kind: 'navigate', ...optedIn })).toEqual([expect.objectContaining({ kind: 'push', url: destination })]);
 });
 
+it('knows a tab that was brought back until the person goes somewhere in it', () => {
+  const stamped = (tab: string) => ({ owner: 'user', tab, side: [] });
+  const write = (from: MainAddressEntry, next: string, how: WriteRequest['how'], options: WriteRequest['options']) => {
+    const request: WriteRequest = { next, how, options };
+    const target = prepareWrite(from, request, next, { addressStateMode: false, hiddenKeysFor: () => [], menuFor: () => undefined });
+    const plan = planWrite(from, request, {
+      kind: 'admitted', target, browser: { url: from.arrival.url, state: { apIdx: from.idx, apSeg: seg } },
+      here: from.idx, hereSeg: seg, stamping: true, newSegment: null,
+    });
+    if (plan.kind !== 'ready') throw new Error('Expected a write plan');
+    return plan.nextEntry({ url: next, state: { apIdx: from.idx! + (how === 'push' ? 1 : 0), apSeg: seg } }, env).entry;
+  };
+  const first: MainAddressEntry = { ...entry, stamp: stamped('a') };
+  const back = write(first, destination, 'push', { kind: 'navigate', tab: stamped('b') });
+  expect(back.arrival.resumed).toBe(true);
+  // The address the menu fills in itself is still the same arrival.
+  expect(write(back, destination, 'replace', { kind: 'address-open' }).arrival.resumed).toBe(true);
+  expect(write(back, start, 'push', { kind: 'navigate' }).arrival.resumed).toBeUndefined();
+  // To arrive in a tab by a link is an address of the person's own.
+  expect(write(first, destination, 'push', { kind: 'navigate', tab: stamped('b'), arrives: true }).arrival.resumed).toBeUndefined();
+});
+
 it('discards a rewrite from a stale arrival', () => {
   expect(planRewrite(entry, { kind: 'rewrite-arrival', arrival: { ...entry.arrival } }, state)).toEqual({ kind: 'none' });
 });
