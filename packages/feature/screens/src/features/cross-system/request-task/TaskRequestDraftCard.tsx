@@ -94,7 +94,12 @@ export function TaskRequestDraftCard({
   const { requestExit } = surface;
   React.useLayoutEffect(() => {
     if (!leave) return;
-    leave.current = requestExit;
+    // The card can outlive the exit (a list tab, while the list is not read), so the discarded text goes here.
+    leave.current = (proceed) =>
+      requestExit(() => {
+        resetDraft();
+        proceed();
+      });
     return () => {
       leave.current = null;
     };

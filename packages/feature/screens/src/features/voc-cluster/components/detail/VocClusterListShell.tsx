@@ -285,8 +285,9 @@ export function VocClusterListShell({
       setActiveTab(tab);
     };
     const selected = clusters.find((cluster) => cluster.id === selectedId) ?? selectedDetailQuery.data;
-    // The suggestions put their own panel in the place of the detail.
-    const hidesDetail = tab === 'suggestions' || (selected !== undefined && !matchesTab(tab, selected));
+    // The suggestions put their own panel in the place of the detail. A cluster that is not read may be hidden once it is.
+    const hidesDetail =
+      tab === 'suggestions' || (tab !== 'all' && (selected === undefined || !matchesTab(tab, selected)));
     if (hidesDetail) leaveDraft(leave, change);
     else change();
   }
@@ -481,9 +482,6 @@ function ClusterListBody({
   // error, and refetch-after-error without data); unknown must never render
   // as 0 (ListTabs renders badgeCount only when set).
   const countsKnown = !isPending && !isError;
-  // A tab chooses itself whenever it gets the focus. Only an arrow key, which comes from another tab, may choose that way: the focus an
-  // answered question gives back would ask again after «계속 작성».
-  const focusReturns = React.useRef(false);
   const tabs: ListToolbarTab[] = [
     {
       value: 'all',
@@ -528,27 +526,11 @@ function ClusterListBody({
       testId: 'cluster-tab-suggestions',
     });
   return (
-    <section
-      role="presentation"
-      className="flex min-h-full flex-col"
-      onFocusCapture={(event) => {
-        const from = event.relatedTarget;
-        focusReturns.current = !(from?.role === 'tab' && event.currentTarget.contains(from));
-      }}
-      onFocus={() => {
-        focusReturns.current = false;
-      }}
-      onKeyDown={(event) => {
-        // The question opens during this key press, which must not also press the button the question focuses.
-        if (event.key === 'Enter' && event.target instanceof Element && event.target.role === 'tab') event.preventDefault();
-      }}
-    >
+    <section className="flex min-h-full flex-col">
       <ListToolbar
         tabs={tabs}
         activeTab={activeTab}
-        onTabChange={(next) => {
-          if (!focusReturns.current) onTabChange(next as typeof activeTab);
-        }}
+        onTabChange={(next) => onTabChange(next as typeof activeTab)}
         tabsAriaLabel="반복 VOC 필터"
       />
 
