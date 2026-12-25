@@ -119,7 +119,22 @@ describe('locked rows', () => {
   });
 });
 
+it('names the row checkbox and lock by the label the page gives', async () => {
+  render(frame(<PlatformDataTable<Row> {...base} rows={withLock('r2')} rowLockReason={rowLockReason} getRowLabel={row => row.name} bulkActions={() => null} />));
+  expect(await screen.findByRole('checkbox', { name: '선택 Alpha' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Beta 선택 잠김' })).toHaveAccessibleDescription('Archived');
+});
+
 describe('page-owned selection', () => {
+  it('tells the bar how many selected rows the column filters hide', async () => {
+    const hidden = (_ids: string[], { hiddenCount }: { hiddenCount: number }) => <span data-testid="hidden">{hiddenCount}</span>;
+    const view = render(frame(<Owned initial={['r1', 'r2']} bar={hidden} />));
+    await screen.findByRole('checkbox', { name: '선택 r1' });
+    expect(screen.getByTestId('hidden')).toHaveTextContent('0');
+    view.rerender(frame(<Owned filters={byLine('A')} bar={hidden} />));
+    await waitFor(() => expect(screen.getByTestId('hidden')).toHaveTextContent('1'));
+  });
+
   it('keeps the selection over a column filter, sort and page change', async () => {
     const onChange = vi.fn();
     const view = render(frame(<Owned initial={['r1', 'r2']} onChange={onChange} />));

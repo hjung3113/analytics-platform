@@ -44,12 +44,12 @@ export function SelectionBar({ lang, embedded, count, hidden, collapsed, onKeepV
 }
 
 /** Takes the place of the row checkbox (`rowLockReason`). A focusable button, so the reason is reachable without a pointer. */
-export function RowLock({ rowId, reason }: { rowId: string; reason: string }) {
+export function RowLock({ label, reason }: { label: string; reason: string }) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const reasonId = useId();
   return <>
     <FocusTooltip label={reason} describedBy={reasonId}>
-      <button type="button" aria-disabled="true" aria-label={m('tableRowLocked', { id: rowId })}
+      <button type="button" aria-disabled="true" aria-label={m('tableRowLocked', { id: label })}
         className="inline-flex size-3.5 cursor-default items-center justify-center rounded-xs text-text-muted focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring">
         <Lock aria-hidden className="size-3.5 shrink-0" />
       </button>

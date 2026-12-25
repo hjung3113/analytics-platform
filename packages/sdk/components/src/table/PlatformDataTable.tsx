@@ -59,7 +59,7 @@ export type { TableFilterField } from './filterFields';
 export type { TableExportParams, TableExportRequest, TableSelection } from './useTableSelection';
 
 /** Read by the stable `_select` header renderer from `table.options.meta`. */
-type SelectionMeta = { headerState: 'all' | 'partial' | null; clear: () => void; withholding: boolean; lockReason: (row: unknown) => string | null };
+type SelectionMeta = { headerState: 'all' | 'partial' | null; clear: () => void; withholding: boolean; lockReason: (row: unknown) => string | null; rowLabel: (row: unknown, id: string) => string };
 export { exportScopeIds, tableExportParams } from './useTableSelection';
 
 /** A data cell of the table's cell selection: the same coordinate as TreeMatrix's `MatrixCell` (#2549). */
@@ -177,8 +177,9 @@ export type TableRowSelection = {
    * What the page puts in the bar at the bottom of the card, e.g. a `BatchActionBar`. The table adds the count, how many selected rows the
    * column filters hide, «보이는 항목만 남기기» and «선택 해제». Send only the ids given here. It is called and stays mounted with an empty
    * selection too, so a result or an undo can stay; return `null` for nothing. A Context or session change mounts it anew.
+   * `hiddenCount` is the count the bar shows, for a page that repeats it, e.g. in a confirmation.
    */
-  bar: (selectedIds: string[]) => ReactNode;
+  bar: (selectedIds: string[], context: { hiddenCount: number }) => ReactNode;
 };
 
 type TableBaseProps<T> = {
@@ -209,6 +210,8 @@ type TableBaseProps<T> = {
    *  row lines only). For dense side-by-side comparisons such as the members of a column group. */
   columnDividers?: boolean;
   getRowId: (row: T) => string;
+  /** Accessible name of the row in its checkbox and lock. Default: the row id. */
+  getRowLabel?: (row: T) => string;
   /** Identity of page-owned filters (a query the page holds outside the column filters, e.g. a search); a change returns to page 1 and clears row selection. Default `''`: no page-owned filter. */
   filterKey?: string;
   /**
@@ -613,9 +616,11 @@ function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T>
           onCheckedChange={v => headerState ? clear() : table.toggleAllPageRowsSelected(v === true)} className="size-3.5" />;
       },
       cell: ({ row, table }) => {
-        const reason = (table.options.meta as SelectionMeta).lockReason(row.original);
-        return reason ? <RowLock rowId={row.id} reason={reason} />
-          : <Checkbox aria-label={m('tableSelectRow', { id: row.id })} checked={row.getIsSelected()} onCheckedChange={v => row.toggleSelected(v === true)} className="size-3.5" />;
+        const { lockReason, rowLabel } = table.options.meta as SelectionMeta;
+        const reason = lockReason(row.original);
+        const label = rowLabel(row.original, row.id);
+        return reason ? <RowLock label={label} reason={reason} />
+          : <Checkbox aria-label={m('tableSelectRow', { id: label })} checked={row.getIsSelected()} onCheckedChange={v => row.toggleSelected(v === true)} className="size-3.5" />;
       },
     } as ColumnDef<T>] : []),
     // 크게 widens the DEFAULT widths by the font ratio; a width the user dragged is stored in `preferences.sizing` and wins over it.
@@ -638,7 +643,7 @@ function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T>
     enableSorting: !preview,
     enableColumnResizing: !preview,
     data: data.rows, columns: allColumns, getRowId: p.getRowId, getCoreRowModel: getCoreRowModel(),
-    meta: { headerState, clear: clearSelection, withholding, lockReason: row => rowLockReason?.(row as T) ?? null } satisfies SelectionMeta,
+    meta: { headerState, clear: clearSelection, withholding, lockReason: row => rowLockReason?.(row as T) ?? null, rowLabel: (row, id) => p.getRowLabel?.(row as T) ?? id } satisfies SelectionMeta,
     manualSorting: true, manualPagination: true, enableRowSelection: selectable && isRowLocked ? row => !isRowLocked(row.original) : selectable,
     enableMultiSort: !view.controlled,
     defaultColumn: { size: DEFAULT_COLUMN_WIDTH, minSize: MIN_COLUMN_WIDTH, maxSize: MAX_COLUMN_WIDTH },
@@ -706,6 +711,7 @@ function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T>
     const visible = new Set(passing.map(row => getRowId(row)));
     return selectedIds.filter(id => visible.has(id));
   }, [rowSelection, givenRows, getRowId, selectedIds, effectiveFilters, source.columns, source.filterFields]);
+  const filteredOut = selectedIds.length - visibleSelectedIds.length;
   // The pressed button leaves with the bar's controls, so focus goes to the rows (or the card when an outcome replaced them).
   const leaveSelectionBar = () => (viewport.current ?? section.current)?.focus({ preventScroll: true });
   const changeGroup = (id: string) => {
@@ -865,9 +871,9 @@ function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T>
     {!preview && showPager && <TablePager pager={pager} externalPagination={p.externalPagination} fill={p.fill}
       loading={loading} effectivePage={effectivePage} onPageChange={page => view.change({ page }, 'user')} />}
 
-    {rowSelection && <SelectionBar key={readerIdentity} lang={lang} embedded={embedded} count={selectedCount} hidden={selectedCount - visibleSelectedIds.length} collapsed={hiddenSelected}
+    {rowSelection && <SelectionBar key={readerIdentity} lang={lang} embedded={embedded} count={selectedCount} hidden={filteredOut} collapsed={hiddenSelected}
       onKeepVisible={() => { if (visibleSelectedIds.length === 0) leaveSelectionBar(); rowSelection.onChange(visibleSelectedIds); }}
-      onClear={() => { leaveSelectionBar(); clearSelection(); }}>{rowSelection.bar(selectedIds)}</SelectionBar>}
+      onClear={() => { leaveSelectionBar(); clearSelection(); }}>{rowSelection.bar(selectedIds, { hiddenCount: filteredOut })}</SelectionBar>}
   </section>;
   return hasOutputs ? <TableAnalysisOutputs columns={outputColumns}>{tableSection}</TableAnalysisOutputs> : tableSection;
 }

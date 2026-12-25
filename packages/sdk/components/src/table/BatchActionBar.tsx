@@ -51,6 +51,14 @@ export type BatchSendAttempt =
   /** Confirm an earlier unknown result by replaying with the same key. */
   | 'after-unknown';
 
+/** Without the optional fields, `ok: true` restored every id and `ok: false` none. */
+export type BatchUndoResult = Result<unknown> & {
+  /** The rows this call restored. They leave the result; with `ok: false` the others keep the button. */
+  undoneIds?: readonly string[];
+  /** Shown beside the outcome, e.g. the rows left alone because someone changed them since. */
+  note?: string;
+};
+
 export type BatchAction<Row, Request> = {
   id: string;
   label: string | ((count: number) => string);
@@ -78,7 +86,7 @@ export type BatchAction<Row, Request> = {
    * Offer «일괄 변경 되돌리기» next to the result, for the rows the shown result counts as succeeded, until the next run or clear. `ok: false` is a
    * refusal, so the change stays; `unavailable` or a rejection leaves it open. Both keep the button, so repeating the call must be safe.
    */
-  undo?(succeededIds: readonly string[]): Promise<Result<unknown>>;
+  undo?(succeededIds: readonly string[]): Promise<BatchUndoResult>;
 };
 
 export type BatchActionBarProps<Row, Request> = {
@@ -281,7 +289,7 @@ export function BatchActionBar<Row, Request>({
     held.current = token;
     setNote(null);
     setUndoing(true);
-    let result: Result<unknown>;
+    let result: BatchUndoResult;
     try {
       result = await retryAction.undo(succeededRows.map(row => row.rowId));
     } catch {
@@ -291,13 +299,19 @@ export function BatchActionBar<Row, Request>({
     held.current = null;
     focusAfterUndo.current = true;
     setUndoing(false);
-    if (result.ok) {
+    const undone = new Set(result.undoneIds ?? (result.ok ? succeededRows.map(row => row.rowId) : []));
+    if (result.ok || undone.size > 0) {
       // The undone rows leave the result, so a later retry cannot offer them for undo again.
-      const remaining = new Map([...batch.records].filter(([, attempt]) => attempt.state !== 'settled-ok'));
-      setPhase({ kind: 'idle', batch: summarize(remaining).failures.length > 0 ? { ...batch, records: remaining } : undefined });
-      setNote(t('undone', { count: succeededRows.length }));
-    } else if (result.reason === 'unavailable') setNote(common('actionOutcomeUndoUnknown'));
-    else setNote(common('actionOutcomeUndoFailed', { message: result.detail ?? common('actionOutcomeUndoRefused') }));
+      const remaining = new Map([...batch.records].filter(([id, attempt]) => attempt.state !== 'settled-ok' || !result.ok && !undone.has(id)));
+      const left = summarize(remaining);
+      setPhase({ kind: 'idle', batch: left.failures.length > 0 || left.succeeded > 0 ? { ...batch, records: remaining } : undefined });
+    }
+    setNote([
+      undone.size > 0 || result.ok && !result.note ? t('undone', { count: undone.size }) : null,
+      result.ok ? null : result.reason === 'unavailable' ? common('actionOutcomeUndoUnknown')
+        : common('actionOutcomeUndoFailed', { message: result.detail ?? common('actionOutcomeUndoRefused') }),
+      result.note,
+    ].filter(Boolean).join(' '));
   }
 
   async function execute(target: BatchAction<Row, Request>, mode: RunMode, enteredReason?: string, retryRecords?: AttemptRecords<Request>) {

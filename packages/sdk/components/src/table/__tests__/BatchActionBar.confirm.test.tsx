@@ -176,6 +176,41 @@ describe('undo', () => {
     expect(undoButton()).toHaveFocus();
   });
 
+  it('counts only the rows the undo restored and shows the note about the others', async () => {
+    setup({ undo: async () => ({ ok: true, value: null, undoneIds: ['b'], note: 'Alpha changed since.' }) });
+    press();
+    await waitFor(() => expect(undoButton()).toBeEnabled());
+    fireEvent.click(undoButton());
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('1개를 되돌렸습니다.'));
+    expect(screen.getByRole('status')).toHaveTextContent('Alpha changed since.');
+    expect(screen.queryByRole('button', { name: '일괄 변경 되돌리기' })).toBeNull();
+  });
+
+  it('shows only the note when nothing was left to restore', async () => {
+    setup({ undo: async () => ({ ok: true, value: null, undoneIds: [], note: 'All changed since.' }) });
+    press();
+    await waitFor(() => expect(undoButton()).toBeEnabled());
+    fireEvent.click(undoButton());
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('All changed since.'));
+    expect(screen.getByRole('status')).not.toHaveTextContent('되돌렸습니다');
+  });
+
+  it('keeps only the rows a partly refused undo left, and offers those again', async () => {
+    const undo = vi.fn<NonNullable<BatchAction<Row, Row>['undo']>>()
+      .mockResolvedValueOnce({ ok: false, reason: 'conflict', detail: 'Beta: busy.', undoneIds: ['a'] })
+      .mockResolvedValueOnce(ok);
+    setup({ undo });
+    press();
+    await waitFor(() => expect(undoButton()).toBeEnabled());
+    fireEvent.click(undoButton());
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Beta: busy. 변경은 그대로 남아 있습니다.'));
+    expect(screen.getByRole('status')).toHaveTextContent('1개를 되돌렸습니다.');
+    expect(screen.getByRole('status')).toHaveTextContent('1개 완료 · 0개 실패');
+    fireEvent.click(undoButton());
+    await waitFor(() => expect(undo).toHaveBeenCalledTimes(2));
+    expect(undo.mock.calls).toEqual([[['a', 'b']], [['b']]]);
+  });
+
   it('holds other runs while undoing', async () => {
     const answer = deferred<Result<unknown>>();
     const { send, select } = setup({ undo: () => answer.promise });
