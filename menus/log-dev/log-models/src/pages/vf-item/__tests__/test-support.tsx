@@ -17,7 +17,7 @@ import { vi } from 'vitest';
 import { MenuQueryHost, ProjectScreen as MountedProjectScreen, type Presentation, type ProtectedLifecycleApi, type Project, type ReadState, type RoundDetail, type ScreenProps, type TableParts, type WriteResult } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { manifests } from '../../../index';
 import { ProtectedVfItemDetail } from '../VfItemDetail';
-import type { VfIssueRights } from '../VfIssueLink';
+import { VfIssueDraftScope, type VfIssueRights } from '../VfIssueLink';
 
 const ACTOR = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 const time = { list: (at: string) => at, summary: (at: string) => at, feed: (at: string) => ({ text: at }) };
@@ -54,7 +54,7 @@ export function vfUi(api: () => ScreenProps['api'], issueRights: VfIssueRights =
     sourceView: () => <p>합성 원본</p>,
     vfItemDetail: parts => {
       const source = api();
-      return <ProtectedVfItemDetail key={parts.itemId} {...parts} nested issueRights={issueRights} api={{
+      return <VfIssueDraftScope key={parts.itemId} api={source}><ProtectedVfItemDetail {...parts} nested issueRights={issueRights} api={{
         ...source,
         useSharedRead: source.useRead,
         useRead: <T,>(name: string, params: Record<string, unknown>, enabled = true, readKey?: string) => {
@@ -63,7 +63,7 @@ export function vfUi(api: () => ScreenProps['api'], issueRights: VfIssueRights =
             : value.status === 'error' ? 'blocked' : value.data === null ? 'empty' : 'answered';
           return { ...value, protection: { key: JSON.stringify(params), refreshEpoch: 0, gateClosed: !enabled, outcome } };
         },
-      }} />;
+      }} /></VfIssueDraftScope>;
     },
     ...overrides,
   };

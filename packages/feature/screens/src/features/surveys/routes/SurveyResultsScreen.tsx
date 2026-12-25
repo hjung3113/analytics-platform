@@ -33,17 +33,18 @@ export function SurveyResultsScreen({ surveyId }: { surveyId: string }) {
     !gate.canRead || !survey.data || findingRead === 'unavailable',
   );
 
-  if (survey.isLoading || gate.gateState === 'loading') {
-    return (
-      <ResultsWorkbench>
-        <div className="p-6 text-sm text-text-muted">불러오는 중…</div>
-      </ResultsWorkbench>
-    );
-  }
-  if (!survey.data) {
+  // A survey that settled without data is told first: its refusal moves the gate to a check that has no answer yet.
+  if (!survey.data && survey.isError) {
     return (
       <ResultsWorkbench>
         <SurveyUnread query={survey} denied={<SurveyPermissionDeniedState />} />
+      </ResultsWorkbench>
+    );
+  }
+  if (!survey.data || gate.gateState === 'loading') {
+    return (
+      <ResultsWorkbench>
+        <div className="p-6 text-sm text-text-muted">불러오는 중…</div>
       </ResultsWorkbench>
     );
   }

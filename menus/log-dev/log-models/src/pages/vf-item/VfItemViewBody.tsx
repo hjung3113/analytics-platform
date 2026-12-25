@@ -45,8 +45,8 @@ export default function VfItemViewBody(props: VfItemViewProps) {
   }
   const target = held.session === session && held.input === selection ? held.target : null;
 
-  // The typed text outlives the selection and the Scope, which the generation below does not.
-  return <VfIssueDraftScope key={JSON.stringify([adapterEpoch(adapter), revision, user.id])}>
+  // The typed text and its writes outlive the selection and the Scope, which the generation below does not.
+  return <VfIssueDraftScope key={JSON.stringify([adapterEpoch(adapter), revision, user.id])} api={protectedLifecycleApi}>
     {target ? <MenuQueryHost lang={lang} time={time} ids={lifecycleIds}><PeopleNamesScope>
       <VfItemGeneration key={JSON.stringify([session, target])} {...props} target={target} sessionGeneration={session} />
     </PeopleNamesScope></MenuQueryHost> : null}

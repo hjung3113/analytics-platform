@@ -48,10 +48,13 @@ export function SurveyFollowUpScreen({
   const state = classifyOutcomeRead(outcomeRead, denial);
   useSurveyHostTitle(surveyQuery, gate.canRead);
 
-  if (surveyQuery.isLoading || gate.gateState === 'loading') {
+  // A survey that settled without data is told first: its refusal moves the gate to a check that has no answer yet.
+  if (!surveyQuery.data && surveyQuery.isError) {
+    return <SurveyUnread query={surveyQuery} denied={<SurveyPermissionDeniedState />} />;
+  }
+  if (!surveyQuery.data || gate.gateState === 'loading') {
     return <div className="p-6 text-sm text-text-muted">불러오는 중…</div>;
   }
-  if (!surveyQuery.data) return <SurveyUnread query={surveyQuery} denied={<SurveyPermissionDeniedState />} />;
   if (!gate.canRead && gate.failure) {
     return <ReadFailed title={SURVEY_RESULTS_COPY.permissionCheckFailed} onRetry={gate.failure.onRetry} />;
   }

@@ -130,7 +130,7 @@ export function ProtectedVfItemDetail(props: Props) {
     visible.current = !reading;
     return () => { visible.current = false; };
   }, [reading]);
-  const issueOffer = useVfIssueOffer(api, JSON.stringify([target.roundId, target.requestId, target.attemptId, itemId]), props.onIssueChanged, {
+  const issueOffer = useVfIssueOffer(JSON.stringify([target.roundId, target.requestId, target.attemptId, itemId]), props.onIssueChanged, {
     create: createIssue, link: linkIssue, isVisible: () => visible.current,
   });
   // An answered review can omit the item after a decision conflict or receipt. Keep only the local receipt/draft UI.
@@ -144,10 +144,10 @@ export function ProtectedVfItemDetail(props: Props) {
   const { deleteDraft } = writes;
   const refused = readRefused(query, subject.isLost);
   const linked = !!subject.value?.selected && subject.value.selected.issueLink !== 'none';
-  const { busy: issueBusy, withdraw: withdrawIssueText, retire: retireIssueText } = issueOffer;
+  const { locked: issueLocked, withdraw: withdrawIssueText, retire: retireIssueText } = issueOffer;
   useLayoutEffect(() => { if (refused) withdrawIssueText(); }, [refused, withdrawIssueText]);
   // A write still in flight settles its own text.
-  useLayoutEffect(() => { if (linked && !issueBusy) retireIssueText(); }, [linked, issueBusy, retireIssueText]);
+  useLayoutEffect(() => { if (linked && !issueLocked) retireIssueText(); }, [linked, issueLocked, retireIssueText]);
   useLayoutEffect(() => {
     if (closeMissing) {
       deleteDraft(itemId);

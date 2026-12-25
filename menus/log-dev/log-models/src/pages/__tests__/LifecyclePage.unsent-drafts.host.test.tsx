@@ -20,6 +20,7 @@ import { manifests } from '../../index';
 import { VfItemView, type VfItemSelection } from '../../vf-item-view';
 import LifecyclePage from '../LifecyclePage';
 import { loadCommentEditor } from './comment-editor-support';
+import { deferred } from './criteria-support';
 
 vi.setConfig({ testTimeout: 30_000 });
 const wait = { timeout: 8000 };
@@ -88,8 +89,10 @@ const answer = (over: Partial<ActionResponse<unknown>> = {}) =>
 
 let targetRead: ApiResponse<never> | null;
 let linked: boolean;
-let respond: () => ActionResponse<never>;
+let respond: () => ActionResponse<never> | Promise<ActionResponse<never>>;
 let writes: MenuAction[];
+/** Reads of the Round's 사람 등록 항목 lists. */
+let tableReads: number;
 let platform: ReturnType<typeof usePlatform>;
 let restoreGeometry: () => void;
 
@@ -131,6 +134,7 @@ function mount() {
       const params = query.params as Record<string, unknown>;
       switch (query.endpoint) {
         case 'logLifecycle.vfReviewItems': return params.itemId && targetRead ? targetRead : ok(review(params.itemId, linked));
+        case 'logLifecycle.validationIssues': tableReads += 1; return ok({ rows: [], total: 0 });
         case 'logLifecycle.projectDetail': return ok(project);
         case 'logLifecycle.roundDetail': return ok(round);
         case 'logLifecycle.requests': return ok({ rows: [request], total: 1 });
@@ -174,6 +178,7 @@ beforeEach(() => {
   targetRead = null;
   linked = false;
   writes = [];
+  tableReads = 0;
   respond = () => answer();
 });
 afterEach(() => { cleanup(); restoreGeometry(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -344,6 +349,100 @@ describe.each(hostNames)('the new-issue form of a VF item (%s)', host => {
     await expectBoth();
   });
 
+  /** Sends the title and leaves the answer open. */
+  async function sendHeld() {
+    const mounted = await openForm(host);
+    fireEvent.change(await titleField(), { target: { value: TITLE } });
+    const held = deferred<ActionResponse<never>>();
+    respond = () => held.promise;
+    press('만들어 연결');
+    await waitFor(() => expect(writes).toHaveLength(1), wait);
+    return { ...mounted, settle: (over: Partial<ActionResponse<unknown>> = {}) => act(async () => { held.resolve(answer(over)); await held.promise; }) };
+  }
+  const opened = (itemId: string) => waitFor(() => expect(document.querySelector(`[data-vf-item="${itemId}"]`)).not.toBeNull(), wait);
+
+  it.each([
+    ['the drawer closed', closeDrawer],
+    ['the Scope changed', () => toScope('S2')],
+    ['another item opened', async () => { item('VF-002'); await opened('VF-002'); }],
+  ] as const)('does not ask about text whose send succeeds after %s', async (_name, move) => {
+    const { settle } = await sendHeld();
+    await move();
+    expect(reloadAsks()).toBe(true);
+    await settle();
+    await waitFor(() => expect(reloadAsks()).toBe(false), wait);
+    await expectSilentLeave();
+  });
+
+  it('shows a refusal that came while the drawer was closed, with the text', async () => {
+    const { settle } = await sendHeld();
+    await closeDrawer();
+    await settle({ outcome: 'invalid', data: null, fieldErrors: [{ path: ['title'], code: 'too_long' }] });
+    item('VF-001');
+    expect(await titleField()).toHaveValue(TITLE);
+    expect(screen.getByText('제목이 글자 수 제한을 넘었습니다.')).toBeVisible();
+    expect(await titleField()).toBeEnabled();
+    expect(reloadAsks()).toBe(true);
+  });
+
+  it('gives the answer to the drawer reopened while the send was in flight', async () => {
+    const { settle } = await sendHeld();
+    await closeDrawer();
+    item('VF-001');
+    expect(await titleField()).toHaveValue(TITLE);
+    expect(await titleField()).toBeDisabled();
+    expect(screen.getByRole('button', { name: '만드는 중…' })).toBeDisabled();
+    await settle({ outcome: 'error', data: null });
+    expect(await screen.findByText('연결하지 못했습니다. 다시 시도해 주세요.', {}, wait)).toBeVisible();
+    expect(await titleField()).toBeEnabled();
+    expect(await titleField()).toHaveValue(TITLE);
+  });
+
+  it('holds the send of another item, and says why, until the first answer', async () => {
+    const { settle } = await sendHeld();
+    item('VF-002');
+    await opened('VF-002');
+    fireEvent.click(await offer());
+    fireEvent.change(await titleField(), { target: { value: '둘째 제목' } });
+    const waiting = screen.getByRole('button', { name: '만드는 중…' });
+    expect(waiting).toBeDisabled();
+    fireEvent.submit(waiting.closest('form')!);
+    expect(writes).toHaveLength(1);
+    await settle();
+    await waitFor(() => expect(screen.getByRole('button', { name: '만들어 연결' })).toBeEnabled(), wait);
+    expect(await titleField()).toHaveValue('둘째 제목');
+    respond = () => answer({ outcome: 'error', data: null });
+    press('만들어 연결');
+    await waitFor(() => expect(writes).toHaveLength(2), wait);
+    expect(writes[1]?.input).toMatchObject({ itemId: 'VF-002', title: '둘째 제목' });
+  });
+
+  it('drops the text when the refused send is followed by a refused item', async () => {
+    await openForm(host);
+    await typeBoth();
+    respond = () => { targetRead = refusals[403]; return answer({ outcome: 'forbidden', data: null }); };
+    press('만들어 연결');
+    await waitFor(() => expect(screen.queryByRole('button', { name: '상세 닫기' })).toBeNull(), wait);
+    expect(writes).toHaveLength(1);
+    await waitFor(() => expect(reloadAsks()).toBe(false), wait);
+    await expectSilentLeave();
+  });
+
+  it('keeps the text of a send whose result is not known when the item is refused', async () => {
+    await openForm(host);
+    await typeBoth();
+    respond = () => { targetRead = refusals[403]; return answer({ outcome: 'unknown', data: null }); };
+    press('만들어 연결');
+    await waitFor(() => expect(screen.queryByRole('button', { name: '상세 닫기' })).toBeNull(), wait);
+    expect(reloadAsks()).toBe(true);
+    targetRead = null;
+    // The Round withholds a refused review until its tab is entered again.
+    if (host === 'Round') act(() => { platform.setPage({ view: 'discussion', vfItem: null }); });
+    item('VF-001');
+    await expectBoth();
+    expect(screen.getByText('연결 여부를 확인하지 못했습니다. 다시 읽은 항목에서 확인해 주세요.')).toBeVisible();
+  });
+
   it('is gone in a new session', async () => {
     const { switchSession } = await openForm(host);
     await typeBoth();
@@ -354,6 +453,19 @@ describe.each(hostNames)('the new-issue form of a VF item (%s)', host => {
     item('VF-001');
     await expectUntouched();
   });
+});
+
+it('re-reads the Round’s issue table after an answer that comes once the drawer is closed', async () => {
+  await openForm('Round');
+  fireEvent.change(await titleField(), { target: { value: TITLE } });
+  const held = deferred<ActionResponse<never>>();
+  respond = () => held.promise;
+  press('만들어 연결');
+  await waitFor(() => expect(writes).toHaveLength(1), wait);
+  await closeDrawer();
+  const before = tableReads;
+  await act(async () => { held.resolve(answer()); await held.promise; });
+  await waitFor(() => expect(tableReads).toBeGreaterThan(before), wait);
 });
 
 it('keeps the new-issue form of a VF item across the Round tabs', async () => {

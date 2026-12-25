@@ -269,6 +269,42 @@ describe('a refused read', () => {
   });
 });
 
+describe('while the permission check has no answer', () => {
+  const LOADING = '불러오는 중…';
+  // Without the survey the gate asks about no Managed System: another key, whose answer the screen has not had yet.
+  const holdChecks = () => vi.stubGlobal('fetch', vi.fn(((inner) => (input: RequestInfo | URL, init?: RequestInit) =>
+    new URL(String(input), 'http://localhost').pathname === PATHS.check ? new Promise<Response>(() => {}) : inner(input, init))(globalThis.fetch)));
+
+  it.each([['results', results], ['follow-up', followUp]])('%s: a refused survey shows the refusal at once', async (_name, element) => {
+    open(element);
+    await screen.findByTestId('survey-result-header');
+    client.removeQueries({ queryKey: ['permission-check', 'survey.read', null] });
+    holdChecks();
+    await reread('survey', failWith(403, 'permission.denied'));
+    expect(document.body.textContent).toContain('설문 결과를 볼 권한이 없습니다.');
+    expect(document.body.textContent).not.toContain(LOADING);
+  });
+
+  it.each([['results', results], ['follow-up', followUp]])('%s: a first load says that it loads, before and after the survey answers', async (_name, element) => {
+    let answerSurvey!: (response: Response) => void;
+    const survey = new Promise<Response>((resolve) => { answerSurvey = resolve; });
+    const inner = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+      new URL(String(input), 'http://localhost').pathname === PATHS.survey ? survey : inner(input, init)));
+    holdChecks();
+    open(element);
+    expect(screen.getByText(LOADING)).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain(NOT_FOUND);
+    await act(async () => {
+      answerSurvey((defaults('outcome').survey as Answer)());
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+    expect(client.getQueryData(KEYS.survey)).toBeDefined();
+    expect(screen.getByText(LOADING)).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain(NOT_FOUND);
+  });
+});
+
 describe('a first survey read without an answer', () => {
   it.each([['results', results], ['follow-up', followUp]])('%s: 503 does not say that the survey is missing, and the retry opens it', async (_name, element) => {
     answers.survey = failWith(503);

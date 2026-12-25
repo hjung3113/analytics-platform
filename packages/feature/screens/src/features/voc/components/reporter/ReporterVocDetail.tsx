@@ -14,7 +14,6 @@ import { classifyActorDirectory } from '../../../../lib/cross-system/actorDirect
 import { useSignedInActor } from '../../../../lib/cross-system/useSignedInActor';
 import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
 import { useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceActors';
-import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import { isTipTapDocStructurallyEmpty } from '@ap/feature-shared';
 import { ReporterStatusBadge } from '../../../../ui/index';
@@ -58,8 +57,8 @@ export function ReporterVocDetail({
   const { data, isLoading, isError, error } = detail;
   const me = useSignedInActor();
   const detailLost = isError && data === undefined;
-  // A 403 or 404 on the session read keeps the identity in the cache for other screens, but not this VOC on screen.
-  const actorLost = me.isError && (me.data === undefined || withdrawsRecord(me.error));
+  // A refused session read takes the identity out of the cache (`withdrawOnRefusal`), and this VOC off the screen with it.
+  const actorLost = me.isError && me.data === undefined;
   const root = React.useRef<HTMLDivElement>(null);
   // The composer and ownership guard use two projections of the same session read.
   const session = useMeBridge();
