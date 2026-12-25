@@ -469,8 +469,8 @@ describe('top edge row: mouse access to overflowing chips (#3697)', () => {
   const chips = () => Array.from(bar().querySelectorAll<HTMLElement>('[data-workspace-edge-panel]'));
   const previous = () => screen.queryByRole('button', { name: '이전 접힌 패널 보기' });
   const next = () => screen.queryByRole('button', { name: '다음 접힌 패널 보기' });
-  /** Whether a button lies over this end of the strip. Asked for every chip and key, where a query by role was half the test. */
-  const buttonAt = (side: 'left' | 'right') => document.querySelector(`[data-workspace-edge-scroll="${side}"]`) !== null;
+  /** `previous()` or `next()` without the query by role, which was half the test when asked for every chip and key. It also finds a hidden button. */
+  const buttonAt = (side: 'left' | 'right') => document.querySelector(`[data-workspace-edge-scroll="${side}"]`);
   /** Icon-only chips on a 36px pitch in a `width` px strip; `labelled` is what the labels would need. */
   const geometry = (width: number, { labelled = 9_999, smooth = false } = {}) => {
     let left = 0;
@@ -555,8 +555,8 @@ describe('top edge row: mouse access to overflowing chips (#3697)', () => {
     mount(19);
     fireEvent.click(next()!);
     expect([previous(), next()].map(button => button!.tabIndex)).toEqual([-1, -1]);
-    // `shows` finds the buttons by this attribute.
-    expect([previous(), next()].map(button => button!.dataset.workspaceEdgeScroll)).toEqual(['left', 'right']);
+    expect(buttonAt('left')).toBe(previous());
+    expect(buttonAt('right')).toBe(next());
     expect(Array.from(document.querySelectorAll('button')).filter(button => button.tabIndex === 0)).toEqual([chips()[0]]);
     await userEvent.tab();
     expect(chips()[0]).toHaveFocus();
@@ -635,6 +635,8 @@ describe('top edge row: mouse access to overflowing chips (#3697)', () => {
     for (let press = 0; press < 6; press += 1) fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' });
     fireEvent.click(next()!);
     expect(chips()[6]).toHaveFocus();
+    // The chip is inside the strip, under a button the user sees.
+    expect(previous()).not.toBeNull();
     expect(strip.shows(6)).toBe(false);
     fireEvent.keyDown(chips()[6]!, { key: 'Escape' });
     expect(chips()[6]).toHaveFocus();
