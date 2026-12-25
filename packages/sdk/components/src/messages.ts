@@ -701,6 +701,8 @@ export const COMPONENTS_MESSAGES = {
   tableHighlightedRow: { ko: '분석 선택에 포함', en: 'In analysis selection' },
   tableSelectAllPage: { ko: '현재 페이지 전체 선택', en: 'Select all rows on this page' },
   tableSelectRow: { ko: '선택 {id}', en: 'Select {id}' },
+  tableRowLocked: { ko: '{id} 선택 잠김', en: '{id} selection locked' },
+  tableRowOpenHint: { ko: 'Enter 키로 열기', en: 'Press Enter to open' },
   tableActionColumn: { ko: '동작', en: 'Actions' },
   tableColumnMoved: { ko: '{name} {position}번째로 이동', en: '{name} moved to position {position}' },
   tableColumnMoveUp: { ko: '{name} 위로', en: '{name} move up' },
@@ -728,6 +730,9 @@ export const COMPONENTS_MESSAGES = {
   tableSelectedAll: { ko: '전체 {total}행 선택', en: 'All {total} rows selected' },
   tableSelectedCount: { ko: '{count}행 선택', en: '{count} selected' },
   tableClearSelection: { ko: '선택 해제', en: 'Clear selection' },
+  tableSelectionBarCount: { ko: '{count}개 선택', en: '{count} selected' },
+  tableSelectionBarHidden: { ko: '필터로 숨겨진 {count}개 포함', en: '{count} hidden by filters' },
+  tableSelectionBarKeepVisible: { ko: '보이는 항목만 남기기', en: 'Keep visible items only' },
   tableSelectedCollapsedNote: { ko: '접힌 그룹의 {count}행 포함', en: 'includes {count} rows in collapsed groups' },
   tableSelectionPolicy: {
     ko: '선택은 현재 조회 결과 안에서만 유지되며 Context 변경 시 해제됩니다.',

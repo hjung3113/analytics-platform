@@ -7,7 +7,7 @@ Package-wide rules: [components/AGENTS.md](../../AGENTS.md). This guide holds th
 ## Table
 
 ### `table/PlatformDataTable.tsx` — server-paged table
-- The selection column appears only with export, copy or `bulkActions`. The `rowAction` column is pinned right. When 128px does not fit but 72px does, `rowAction(row, { compact })` is called with `compact: true` and stays pinned as a 72px icon-only form (ADR-0037, 06 §15).
+- The selection column appears only with export, copy, `bulkActions` or `rowSelection`. The `rowAction` column is pinned right. When 128px does not fit but 72px does, `rowAction(row, { compact })` is called with `compact: true` and stays pinned as a 72px icon-only form (ADR-0037, 06 §15).
 - `RowAction.tsx` owns the action control (`compact`, icon, accessible name, text; `onClick`, `link` child, `textLink`, `disabled` + `aria-describedby`; it knows no menu name). It renders the same element tree in both forms, so DOM nodes and focus survive compact ↔ regular switches (the tooltip opens only in compact). Menus return one `<RowAction compact={compact} …/>`; never switch element type with `compact ? A : B`.
 - Memoize data-column definitions independent of action width so a width-boundary switch does not rebuild cell content.
 - Optional `isRowMuted(row)` renders data cells of true rows `text-text-muted` (`text-text-secondary` on hover, selected or active) and sets `data-muted="true"`. `_select`, `_action` and cells with their own colour classes are unchanged. It is a visual effect only, so put the meaning in a visible cell such as a status badge (06 §15).

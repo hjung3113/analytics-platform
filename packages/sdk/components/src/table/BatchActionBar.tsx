@@ -1,8 +1,11 @@
 import { useId, useLayoutEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
+import type { Result } from '@ap/contracts';
 import { useMessages } from '@ap/kernel';
 import { Button, FieldLabel, FormField, Input } from '@ap/ui';
 import { X } from 'lucide-react';
+import { COMPONENTS_MESSAGES } from '../messages';
 import type { StatusChangeTarget } from '../status-change/StatusChangeControl';
+import { useInSelectionBar } from './selectionBar';
 import {
   hasRetryableRows, planRun, rememberConfirmations, settledAttempts, waitingRows,
   type AttemptRecords, type ConfirmationLedger, type RunMode,
@@ -27,6 +30,10 @@ const messages = {
   confirmAgain: { ko: '{action} 결과 확인', en: 'Confirm {action} results' },
   clear: { ko: '선택 해제', en: 'Clear selection' },
   unexpected: { ko: '처리 결과를 확인하지 못했습니다.', en: 'Could not confirm the result.' },
+  changedWhileAsking: { ko: '확인하는 동안 선택이나 권한이 바뀌어 보내지 않았습니다. 다시 확인해 주세요.', en: 'The selection or permission changed while you were confirming, so nothing was sent. Confirm again.' },
+  succeededRows: { ko: '완료: {names}', en: 'Succeeded: {names}' },
+  undo: { ko: '일괄 변경 되돌리기', en: 'Undo bulk change' },
+  undone: { ko: '{count}개를 되돌렸습니다.', en: 'Undid {count}.' },
 };
 
 export type BatchRowOutcome =
@@ -61,6 +68,17 @@ export type BatchAction<Row, Request> = {
    * Keep an unknown request until confirmed. A run's result counts only the rows that run planned.
    */
   send(request: Request, ctx: { signal: AbortSignal; attempt: BatchSendAttempt }): Promise<BatchRowOutcome>;
+  /**
+   * Ask before a new run, e.g. with a page-owned dialog. Nothing is prepared, sent or locked before `true`; `false` or a rejection returns
+   * focus to the action's button. If the selection, the action or a `canSend` answer changed meanwhile, nothing is sent and the bar says so.
+   * An explicit retry of failed rows does not ask again.
+   */
+  confirm?(rows: readonly Row[], reason: string | undefined): Promise<boolean>;
+  /**
+   * Offer «일괄 변경 되돌리기» next to the result, for the rows the shown result counts as succeeded, until the next run or clear. `ok: false` is a
+   * refusal, so the change stays; `unavailable` or a rejection leaves it open. Both keep the button, so repeating the call must be safe.
+   */
+  undo?(succeededIds: readonly string[]): Promise<Result<unknown>>;
 };
 
 export type BatchActionBarProps<Row, Request> = {
@@ -110,10 +128,25 @@ function summarize<Request>(records: AttemptRecords<Request>) {
   return { succeeded, failures };
 }
 
+/** What each selected row would answer if the action ran now; equal answers mean the confirmed set still holds. */
+function sendAnswers<Row, Request>(action: BatchAction<Row, Request>, selection: ReadonlyMap<string, unknown>, byId: ReadonlyMap<string, Row>) {
+  return new Map([...selection.keys()].map(id => {
+    const row = byId.get(id);
+    if (row === undefined) return [id, 'gone'] as const;
+    // A throwing check is reported per row by the run itself.
+    try { return [id, action.canSend(row)] as const; } catch { return [id, undefined] as const; }
+  }));
+}
+
 export function BatchActionBar<Row, Request>({
   rows, selectedIds, getRowId, getRowLabel, actions, onRowsSucceeded, onRowsUnavailable, onRunChange, onSuccess, onLeaveDuringWait, onClear, renderToolbar,
 }: BatchActionBarProps<Row, Request>) {
   const t = useMessages(messages);
+  const common = useMessages(COMPONENTS_MESSAGES);
+  // The table's own bar draws the frame, the count and «선택 해제».
+  const inSelectionBar = useInSelectionBar() && !renderToolbar;
+  const compactResults = Boolean(renderToolbar) || inSelectionBar;
+  const managesFocus = compactResults || actions.some(item => item.confirm || item.undo);
   const reasonId = useId();
   const countId = useId();
   const reasonInput = useRef<HTMLInputElement>(null);
@@ -122,7 +155,14 @@ export function BatchActionBar<Row, Request>({
   const progressRef = useRef<HTMLDivElement>(null);
   const summaryRef = useRef<HTMLParagraphElement>(null);
   const retryRef = useRef<HTMLButtonElement>(null);
+  const undoRef = useRef<HTMLButtonElement>(null);
+  const focusAfterUndo = useRef(false);
+  const actionButtonRefs = useRef(new Map<string, HTMLButtonElement>());
   const activeRun = useRef<ActiveRun<Request> | null>(null);
+  /** The open question or running undo. No run starts beside it, and an answer that comes back to another token is ignored. */
+  const held = useRef<object | null>(null);
+  const [undoing, setUndoing] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
   const [confirmations, setConfirmations] = useState<ConfirmationLedger<Request>>(() => new Map());
   const [draft, setDraft] = useState<{ actionId: string; reason: string; showReasonError?: boolean } | null>(null);
   const [phase, setPhase] = useState<RunPhase<Request>>({ kind: 'idle' });
@@ -137,9 +177,10 @@ export function BatchActionBar<Row, Request>({
     return [id, row === undefined ? undefined : getRowLabel(row)] as const;
   }));
   const retryAction = actions.find(item => item.id === phase.batch?.actionId);
-  const current = { byId, selection, actions };
+  const current = { byId, selection, actions, execute };
   const latest = useRef(current);
   useLayoutEffect(() => { latest.current = current; });
+  useLayoutEffect(() => () => { held.current = null; }, []);
   useLayoutEffect(() => {
     if (pending || !onRowsUnavailable) return;
     const missing = selectedIds.filter(id => !byId.has(id) &&
@@ -168,10 +209,18 @@ export function BatchActionBar<Row, Request>({
     const progress = progressRef.current;
     const { activeElement, body } = summary.ownerDocument;
     if (activeElement !== origin && activeElement !== progress && activeElement !== summary && activeElement !== body) return;
-    const retry = retryRef.current;
-    if (!pending && retry && !retry.disabled) retry.focus();
+    const next = [retryRef.current, undoRef.current].find(button => button && !button.disabled);
+    if (!pending && next) next.focus();
     else (progress ?? summary).focus();
   }, [phase, selectedIds.length, pending]);
+  useLayoutEffect(() => {
+    if (undoing || !focusAfterUndo.current) return;
+    focusAfterUndo.current = false;
+    const summary = summaryRef.current;
+    const active = summary?.ownerDocument.activeElement;
+    // Focus the user moved elsewhere meanwhile stays there.
+    if (active === summary?.ownerDocument.body || active === undoRef.current) (undoRef.current ?? summary)?.focus();
+  }, [undoing]);
 
   function press(target: BatchAction<Row, Request>) {
     const current = target.id === action?.id;
@@ -184,20 +233,85 @@ export function BatchActionBar<Row, Request>({
       // The newly mounted field takes over from the standalone action buttons.
       focusOnReveal.current = reasonInput.current === null;
       setDraft({ actionId: target.id, reason: '' });
-    } else void execute(target, 'new', reason);
+    } else if (target.confirm) void ask(target, reason);
+    else void execute(target, 'new', reason);
+  }
+
+  function sharedReasonOf(target: BatchAction<Row, Request>, enteredReason: string | undefined) {
+    return target.reason === 'forbidden' ? undefined : enteredReason?.trim() || undefined;
+  }
+
+  async function ask(target: BatchAction<Row, Request>, enteredReason: string) {
+    if (activeRun.current || held.current || selection.size === 0) return;
+    const question = {};
+    held.current = question;
+    setNote(null);
+    const asked = sendAnswers(target, selection, byId);
+    const askedRows = [...selection.keys()].flatMap(id => {
+      const row = byId.get(id);
+      return row === undefined ? [] : [row];
+    });
+    let yes = false;
+    try {
+      yes = await target.confirm?.(askedRows, sharedReasonOf(target, enteredReason)) === true;
+    } catch {
+      // A dialog that failed or was torn down did not say yes.
+    }
+    if (held.current !== question) return;
+    held.current = null;
+    if (yes) {
+      const live = latest.current;
+      const liveTarget = live.actions.find(item => item.id === target.id);
+      const answers = liveTarget && sendAnswers(liveTarget, live.selection, live.byId);
+      if (liveTarget && answers?.size === asked.size && [...asked].every(([id, answer]) => answers.has(id) && answers.get(id) === answer)) {
+        void live.execute(liveTarget, 'new', enteredReason);
+        return;
+      }
+      setNote(t('changedWhileAsking'));
+    }
+    const button = actionButtonRefs.current.get(target.id);
+    if (button && !button.disabled) button.focus();
+    else summaryRef.current?.focus();
+  }
+
+  async function undoSucceeded() {
+    const batch = phase.batch;
+    if (!retryAction?.undo || !batch || succeededRows.length === 0 || activeRun.current || held.current) return;
+    const token = {};
+    held.current = token;
+    setNote(null);
+    setUndoing(true);
+    let result: Result<unknown>;
+    try {
+      result = await retryAction.undo(succeededRows.map(row => row.rowId));
+    } catch {
+      result = { ok: false, reason: 'unavailable' };
+    }
+    if (held.current !== token) return;
+    held.current = null;
+    focusAfterUndo.current = true;
+    setUndoing(false);
+    if (result.ok) {
+      // The undone rows leave the result, so a later retry cannot offer them for undo again.
+      const remaining = new Map([...batch.records].filter(([, attempt]) => attempt.state !== 'settled-ok'));
+      setPhase({ kind: 'idle', batch: summarize(remaining).failures.length > 0 ? { ...batch, records: remaining } : undefined });
+      setNote(t('undone', { count: succeededRows.length }));
+    } else if (result.reason === 'unavailable') setNote(common('actionOutcomeUndoUnknown'));
+    else setNote(common('actionOutcomeUndoFailed', { message: result.detail ?? common('actionOutcomeUndoRefused') }));
   }
 
   async function execute(target: BatchAction<Row, Request>, mode: RunMode, enteredReason?: string, retryRecords?: AttemptRecords<Request>) {
-    if (activeRun.current || selection.size === 0) return;
-    const sharedReason = target.reason === 'forbidden' ? undefined : enteredReason?.trim() || undefined;
+    if (activeRun.current || held.current || selection.size === 0) return;
+    const sharedReason = sharedReasonOf(target, enteredReason);
     if (mode === 'new' && target.reason === 'required' && !sharedReason) return;
+    setNote(null);
     const prior = retryRecords ?? confirmations.get(target.id) ?? new Map();
     const planned = planRun(selection, prior, sharedReason, mode);
     const controller = new AbortController();
     const unlock = () => onRunChange?.(null);
     const succeededBefore = mode === 'retry' ? summarize(prior).succeeded : 0;
     const run: ActiveRun<Request> = { controller, unlock, onLeaveDuringWait, succeededBefore };
-    if (renderToolbar) runFocusOrigin.current = summaryRef.current?.ownerDocument.activeElement ?? null;
+    if (managesFocus) runFocusOrigin.current = summaryRef.current?.ownerDocument.activeElement ?? null;
     activeRun.current = run;
     onRunChange?.(controller.signal);
     setPhase({ kind: 'running' });
@@ -232,7 +346,9 @@ export function BatchActionBar<Row, Request>({
   function clear() {
     const active = activeRun.current;
     const wait = active?.wait;
-    if (active && !wait) return;
+    if ((active && !wait) || undoing) return;
+    held.current = null;
+    setNote(null);
     runFocusOrigin.current = null;
     active?.controller.abort();
     activeRun.current = null;
@@ -258,6 +374,8 @@ export function BatchActionBar<Row, Request>({
   const waiting = phase.kind === 'waiting' && retryAction ? waitingRows(phase.batch.records, selection) : [];
   const results = phase.batch && summarize(phase.batch.records);
   const report = results && (phase.kind === 'idle' || results.succeeded > 0 || results.failures.length > 0) ? results : null;
+  const succeededRows = phase.kind === 'idle' && phase.batch && retryAction?.undo
+    ? settledAttempts(phase.batch.records).filter(attempt => attempt.state === 'settled-ok') : [];
   const earlierConfirmations = pending ? [] : actions.flatMap(target => {
     const retained = confirmations.get(target.id);
     if (!retained) return [];
@@ -273,12 +391,17 @@ export function BatchActionBar<Row, Request>({
     {actions.map(target => {
       const label = typeof target.label === 'function' ? target.label(displayedSelectionCount) : target.label;
       return <Button key={target.id} type="button" size="toolbar" variant={target.tone === 'danger' ? 'destructive' : 'secondary'}
-        disabled={pending || displayedSelectionCount === 0} onClick={() => press(target)}
+        ref={node => {
+          if (!node) return;
+          actionButtonRefs.current.set(target.id, node);
+          return () => { actionButtonRefs.current.delete(target.id); };
+        }}
+        disabled={pending || undoing || displayedSelectionCount === 0} onClick={() => press(target)}
         className={renderToolbar ? '@max-xl/batch:max-w-36 @max-xl/batch:whitespace-normal' : undefined}>
         {renderToolbar ? <span className="@max-xl/batch:leading-none">{label}</span> : label}
       </Button>;
     })}
-    {onClear && <Button type="button" variant="ghost" size="toolbar" disabled={phase.kind === 'running'} onClick={clear}
+    {onClear && !inSelectionBar && <Button type="button" variant="ghost" size="toolbar" disabled={phase.kind === 'running' || undoing} onClick={clear}
       className={renderToolbar ? '@max-xl/batch:w-8' : undefined}
       aria-label={renderToolbar ? t('clear') : undefined} title={renderToolbar ? t('clear') : undefined}>
       {renderToolbar ? <>
@@ -309,11 +432,13 @@ export function BatchActionBar<Row, Request>({
     </>}
   </>;
   const inToolbar = Boolean(renderToolbar && hasSelection);
-  const resultListProps = renderToolbar ? { tabIndex: 0 } : {};
-  const resultScrollClass = renderToolbar ? ' max-h-24 overflow-y-auto wrap-anywhere' : '';
-  const hasResults = report || earlierConfirmations.length > 0;
+  const resultListProps = compactResults ? { tabIndex: 0 } : {};
+  const resultScrollClass = `${compactResults ? ' max-h-24 overflow-y-auto wrap-anywhere' : ''}${inSelectionBar ? ' basis-full' : ''}`;
+  const hasResults = report || earlierConfirmations.length > 0 || note !== null || undoing;
   const showPanel = renderToolbar ? hasResults || pending && !inToolbar || waiting.length > 0 : hasResults || hasSelection;
-  return <div className={showPanel ? 'space-y-2 border border-border-subtle bg-surface-card p-3' : undefined}>
+  const barEmpty = inSelectionBar && !showPanel && !pending;
+  const frameClass = showPanel ? 'space-y-2 border border-border-subtle bg-surface-card p-3' : undefined;
+  return <div className={inSelectionBar ? 'flex flex-wrap items-center gap-x-3 gap-y-2' : frameClass} data-batch-bar-empty={barEmpty ? '' : undefined}>
     {inToolbar && renderToolbar?.(
       <div className="@container/batch w-full min-w-0">
         <div role="group" aria-labelledby={countId} className="flex min-w-0 items-center gap-2 @max-xl/batch:gap-1">
@@ -353,7 +478,7 @@ export function BatchActionBar<Row, Request>({
       </div>,
     )}
     {hasSelection && !renderToolbar && <div className="flex flex-wrap items-start gap-2" aria-busy={pending}>
-      <span className="flex h-8 items-center text-sm font-medium tabular">{t('selected', { count: displayedSelectionCount })}</span>
+      {!inSelectionBar && <span className="flex h-8 items-center text-sm font-medium tabular">{t('selected', { count: displayedSelectionCount })}</span>}
       <div className="flex min-w-0 flex-col gap-1.5">
         {action && action.reason !== 'forbidden' ? <FormField id={reasonId} label={t('reason')} required={action.reason === 'required'} requiredMark="text" requiredText={t('required')}
           action={actionButtons} {...(reasonError ? { describedBy: reasonErrorId } : {})}>
@@ -364,11 +489,16 @@ export function BatchActionBar<Row, Request>({
         </p>
       </div>
     </div>}
-    <p ref={renderToolbar ? summaryRef : undefined} tabIndex={renderToolbar ? -1 : undefined}
-      role="status" aria-live="polite" className={pending && !inToolbar || report ? 'text-sm' : 'sr-only'}>
+    <p ref={managesFocus ? summaryRef : undefined} tabIndex={managesFocus ? -1 : undefined}
+      role="status" aria-live="polite" className={pending && !inToolbar || report || note !== null || undoing ? 'text-sm' : 'sr-only'}>
       {!inToolbar && progress}
       {report && <span className="block">{t('results', { succeeded: report.succeeded, failed: report.failures.length })}</span>}
+      {undoing && <span className="block">{t('running')}</span>}
+      {note !== null && <span className="block">{note}</span>}
     </p>
+    {succeededRows.length > 0 && <Button ref={undoRef} type="button" variant="secondary" size="toolbar" disabled={undoing} onClick={() => void undoSucceeded()}>{t('undo')}</Button>}
+    {succeededRows.length > 0 && report && report.failures.length > 0 &&
+      <p {...resultListProps} className={`text-sm text-text-secondary${resultScrollClass}`}>{t('succeededRows', { names: succeededRows.map(row => row.label).join(', ') })}</p>}
     {phase.kind === 'waiting' && <ul {...resultListProps} className={`space-y-1 text-sm text-text-secondary${resultScrollClass}`}>
       {waiting.map(row => <li key={row.rowId}>{row.label} · {t('waiting')}</li>)}
     </ul>}
@@ -376,7 +506,7 @@ export function BatchActionBar<Row, Request>({
       <ul {...resultListProps} className={`space-y-1 text-sm text-accent-danger${resultScrollClass}`}>
         {report.failures.map(failure => <li key={failure.rowId}><strong>{failure.label}</strong> · {failure.reason}</li>)}
       </ul>
-      <Button ref={renderToolbar ? retryRef : undefined} type="button" variant="secondary" size="toolbar" disabled={pending || !retryAction || !hasRetryableRows(phase.batch.records, selection)}
+      <Button ref={managesFocus ? retryRef : undefined} type="button" variant="secondary" size="toolbar" disabled={pending || undoing || !retryAction || !hasRetryableRows(phase.batch.records, selection)}
         onClick={() => {
           if (retryAction) void execute(retryAction, 'retry', undefined, phase.batch?.records);
         }}>{t('retry')}</Button>
@@ -387,7 +517,7 @@ export function BatchActionBar<Row, Request>({
         {Array.from(records.values(), attempt =>
           <li key={attempt.rowId}><strong>{attempt.label}</strong> · {attempt.message}</li>)}
       </ul>
-      <Button type="button" variant="secondary" size="toolbar" disabled={selectedCount === 0}
+      <Button type="button" variant="secondary" size="toolbar" disabled={selectedCount === 0 || undoing}
         onClick={() => void execute(target, 'retry', undefined, records)}>
         {t('confirmAgain', { action: typeof target.label === 'function' ? target.label(selectedCount || records.size) : target.label })}
       </Button>

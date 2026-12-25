@@ -1,4 +1,4 @@
-import { Component, createContext, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
+import { Component, createContext, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { flexRender, type Column, type ColumnSizingState, type OnChangeFn, type Row, type Table } from '@tanstack/react-table';
 import type { VirtualItem } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight } from 'lucide-react';
@@ -182,8 +182,23 @@ function ComposedTableViewport({ children, owner, ...geometry }: TableHoldGeomet
   return <><TableHoldGeometry {...geometry} owner={owner} />{children}</>;
 }
 
+const ROW_CONTROL = 'a, button, input, select, textarea, label, summary, [role="button"], [role="checkbox"], [role="link"], [contenteditable="true"]';
+/** Cells with a gesture of their own: the utility columns and, in a grid, the selectable cells. */
+const ROW_OWN_GESTURE = '[data-column="_select"], [data-column="_action"], [data-table-focus-column]';
+
+const modified = (event: MouseEvent | KeyboardEvent) => event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
+
+/** A plain click on the row's own content. React also bubbles clicks out of portals (menus, tooltips), which are not in the row. */
+function opensRow(event: MouseEvent<HTMLElement>) {
+  const { target, currentTarget: row } = event;
+  if (event.defaultPrevented || modified(event) || !(target instanceof Element) || !row.contains(target)) return false;
+  if (target.closest(`${ROW_CONTROL}, ${ROW_OWN_GESTURE}`)) return false;
+  const selection = row.ownerDocument.getSelection();
+  return !selection || selection.isCollapsed || !selection.getRangeAt(0).intersectsNode(row);
+}
+
 type TableBodyProps<T> = {
-  p: Pick<PlatformDataTableProps<T>, 'isRowMuted' | 'onSelectCell' | 'rowAction' | 'showRowActionOverflowCue' | 'columnGroups' | 'editableColumnGroups' | 'urlState' | 'fill' | 'height' | 'ariaLabel' | 'externalPagination' | 'columns' | 'preferenceKey'>;
+  p: Pick<PlatformDataTableProps<T>, 'isRowMuted' | 'onRowOpen' | 'onSelectCell' | 'rowAction' | 'showRowActionOverflowCue' | 'columnGroups' | 'editableColumnGroups' | 'urlState' | 'fill' | 'height' | 'ariaLabel' | 'externalPagination' | 'columns' | 'preferenceKey'>;
   table: Table<T>;
   onColumnSizingChange: OnChangeFn<ColumnSizingState>;
   columnGroups: ColumnGroupModel;
@@ -254,6 +269,7 @@ export function TableBody<T>({
   const { lang } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   const { paths, hasColumnGroups, inWidthGroup } = columnGroups;
+  const rowOpenHintId = `${columnPrefsId}-row-open`;
   const { pan, tableWidth, widthOf, displayedSize, lineClass, cellStyle, groupHeadStyle: groupSpanStyle, renderCells } = columnLayout;
   const rowKey = useCallback((index: number) => itemAt(items, index).key, [items]);
   const resize = useColumnResize(widthOf, onColumnSizingChange, { preferenceKey: p.preferenceKey, tablePresent: !showOutcome });
@@ -285,11 +301,24 @@ export function TableBody<T>({
     const highlighted = highlightedRows?.has(row.id) === true;
     const showHighlightEdge = highlighted && !active && !row.getIsSelected();
     const rowIndex = item ? item.index + Number(!!pinnedRow) : 0;
+    const locked = selectable && !row.getCanSelect();
+    const { onRowOpen } = p;
+    // The row itself is the keyboard target: its first cell can hold a control, and the user can reorder the columns.
+    const openProps = onRowOpen && {
+      tabIndex: 0, 'aria-describedby': rowOpenHintId,
+      onClick: (event: MouseEvent<HTMLDivElement>) => { if (opensRow(event)) onRowOpen(row.original); },
+      onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => {
+        if (event.key !== 'Enter' || event.target !== event.currentTarget || event.repeat || modified(event)) return;
+        event.preventDefault();
+        onRowOpen(row.original);
+      },
+    };
     return <div role="row" key={row.id} ref={item ? measure : undefined} data-index={item?.index}
       aria-rowindex={(groupedItems ? 0 : shownPage * pageSize) + rowIndex + headerRowCount + 1}
-      data-table-focus-row={cellNavigation.rowIndices.get(row.id)} aria-selected={selectable || !p.onSelectCell ? row.getIsSelected() : undefined} aria-current={active ? 'true' : undefined} data-row-id={row.id} data-muted={muted ? 'true' : undefined}
+      data-table-focus-row={cellNavigation.rowIndices.get(row.id)} aria-selected={!locked && (selectable || !p.onSelectCell) ? row.getIsSelected() : undefined} aria-current={active ? 'true' : undefined} data-row-id={row.id} data-muted={muted ? 'true' : undefined}
+      {...openProps}
       // eslint-disable-next-line shadcn/no-inline-styles -- row offset is the virtual item position computed at runtime
-      className={item ? 'group absolute left-0 top-0 flex w-full' : 'group flex w-full'} style={item ? { transform: `translateY(${item.start}px)` } : undefined}>
+      className={cn(item ? 'group absolute left-0 top-0 flex w-full' : 'group flex w-full', onRowOpen && 'cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring')} style={item ? { transform: `translateY(${item.start}px)` } : undefined}>
       {/* The row marker follows the pinned columns at the scrollport's left edge. */}
       {active && <div aria-hidden data-active-row-marker className="sticky left-0 z-[3] w-0">
         <span aria-hidden className="absolute left-0 inset-y-1 w-0.5 rounded-full bg-accent-primary" />
@@ -408,6 +437,7 @@ export function TableBody<T>({
   // Keep one busy wrapper across the outcome/rows switch, matching QueryView.
   const content =
     <div aria-busy={loading} className={p.fill ? 'flex min-h-0 flex-col' : undefined}>
+    {p.onRowOpen && <span id={rowOpenHintId} hidden>{m('tableRowOpenHint')}</span>}
     {showOutcome && !grid ? outcomeContent :
       // eslint-disable-next-line shadcn/no-inline-styles -- viewport max height comes from the height prop or the measured page fit at runtime
       <div ref={viewportRef} data-table-auto-fit={p.height === undefined && !p.fill ? '' : undefined} tabIndex={0} aria-label={SCROLLPORT_LABEL[lang]} className={cn('scrollbar-panel overflow-auto border-t border-border-subtle [overflow-anchor:none]', p.fill && 'min-h-0', chainWheel ? 'overscroll-auto' : 'overscroll-contain')} onScroll={() => updateFade()} {...(grid ? cellNavigation.focusHandlers : {})} style={{ maxHeight: p.height ?? (p.fill ? undefined : fitCap ?? ROW_AREA_FALLBACK) }}>
