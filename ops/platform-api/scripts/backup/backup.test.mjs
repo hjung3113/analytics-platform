@@ -2995,9 +2995,7 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
   });
   // The signal is noted only when the client of the last `up -d` has ended, so a finished start reads as interrupted too.
   // `group`: every process of the run gets it, as from a closed terminal.
-  // The order is proven by its cause, not by time: bash runs a trap only after its foreground child has ended. So the shell that owns
-  // the lock must be the parent of the client, and must sleep again after it took the signal, its traps not begun (`on_exit` first
-  // ignores TERM). A client in the background with `wait` has the same parent, but there the signal starts the traps at once.
+  // The clean-up itself writes down whether the client still lives, so no look at the wrong moment can miss a wrong order.
   for (const [signal, code, group, finished] of [
     ['TERM', 143, false, true],
     ['TERM', 143, false, false],
@@ -3005,79 +3003,63 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
     ['TERM', 143, true, false],
     ['HUP', 129, true, false],
   ]) {
-    test(
-      `${signal} to ${group ? 'the process group' : 'the script'} during up -d, which ${finished ? 'still finishes' : 'does not finish'}: cleanup after the client, then the state docker gives`,
-      { skip: !existsSync('/proc/self/status') && 'reads /proc' },
-      () => {
-        const bin = tmp();
-        const maint = tmp();
-        const dir = tmp();
-        const seen = join(tmp(), 'seen');
-        // The script leads its own group (`detached`). Without one `kill -- -pid` finds no group: it can never reach the test runner.
-        writeFileSync(
-          join(bin, 'docker'),
-          `#!/usr/bin/env bash
+    test(`${signal} to ${group ? 'the process group' : 'the script'} during up -d, which ${finished ? 'still finishes' : 'does not finish'}: cleanup after the client, then the state docker gives`, () => {
+      const bin = tmp();
+      const maint = tmp();
+      const client = join(tmp(), 'client');
+      const order = join(tmp(), 'order');
+      // The script leads its own group (`detached`). Without one `kill -- -pid` finds no group: it can never reach the test runner.
+      // The client then lives until a removal or for about 1 s: room for a wrong order, not what decides. `exec` keeps its pid.
+      writeFileSync(
+        join(bin, 'docker'),
+        `#!/usr/bin/env bash
 case "$*" in *" up -d")
   trap : TERM HUP
   owner="$(sed -n 's/^pid=//p' "${maint}/platform-api.lock/owner")"
-  shell_waits() { # one read of the kernel's record: sleeping, no TERM or HUP left to take, TERM not ignored; the limit only ends a deadlock, as a failure
-    local i s='[[:space:]]+'
-    for i in {1..600}; do
-      if [[ "$(cat "/proc/$owner/status")" =~ State:$s([A-Z]).*ShdPnd:$s([0-9a-f]+).*SigIgn:$s([0-9a-f]+) ]]; then
-        (( (0x\${BASH_REMATCH[3]} & 0x4000) == 0 )) || { echo 'traps begun'; return; }
-        [ "\${BASH_REMATCH[1]}" != S ] || (( 0x\${BASH_REMATCH[2]} & 0x4001 )) || { echo waits; return; }
-      else echo 'shell gone'; return; fi
-      sleep 0.05
-    done
-    echo deadlock
-  }
-  { [ "$PPID" = "$owner" ] && echo 'parent: the shell' || echo "parent: $PPID, not the shell $owner"
-    echo "before: $(shell_waits)"
-    kill -${signal} -- "${group ? '-' : ''}$owner" || exit 99
-    echo "after: $(shell_waits)"
-    ls "${maint}" "${dir}"; } >"${seen}" ;;
+  echo "$$" >"${client}"
+  [ "$PPID" = "$owner" ] && by='the shell' || by='another process'
+  echo "client started by $by" >"${order}"
+  kill -${signal} -- "${group ? '-' : ''}$owner" || exit 99
+  for i in {1..20}; do ! grep -q removed "${order}" || break; sleep 0.05; done ;;
 esac
 PATH="\${PATH#*:}" exec docker "$@"
 `,
-        );
-        chmodSync(join(bin, 'docker'), 0o755);
-        const r = pinned('v2', {
-          dir,
-          extraBin: bin,
-          extraEnv: {
-            ...(finished ? { STUB_UP_RUNNING: 'backend edge' } : { STUB_UP_RC: '130' }),
-            BACKUP_MAINTENANCE_DIR: maint,
-          },
-          detached: true,
-        });
-        const atEnd = readFileSync(seen, 'utf8');
-        assert.match(
-          atEnd,
-          /^parent: the shell$/m,
-          'the shell that owns the lock starts the client itself',
-        );
-        assert.match(atEnd, /^before: waits$/m, 'the shell waits when the signal is sent');
-        assert.match(
-          atEnd,
-          /^after: waits$/m,
-          'the shell took the signal and still waits for the client',
-        );
-        assert.match(atEnd, /^platform-api\.lock$/m, 'the lock is held until the client has ended');
-        assert.match(
-          atEnd,
-          /\.yml\.new-/,
-          'the temporary pin file is there until the client has ended',
-        );
-        assert.equal(r.code, code, r.err);
-        const state = finished ? { state: BOTH_RUN, stop: 'Stop it' } : { state: NONE_RUNS };
-        assert.equal(
-          lastLines(r.err),
-          startFailedLines(r, { pins: true, ...state, again: true, code }),
-        );
-        assert.deepEqual(readdirSync(maint), [], 'the lock is released');
-        assert.ok(!r.files.some((f) => f.includes('.new-')), r.files.join(','));
-      },
-    );
+      );
+      writeFileSync(
+        join(bin, 'rm'),
+        `#!/usr/bin/env bash
+case "$*" in *.yml.new-*) what='pin file' ;; *platform-api.lock/owner) what=lock ;; *) what='' ;; esac
+if [ -n "$what" ]; then
+  kill -0 "$(cat "${client}")" 2>/dev/null && state=alive || state=ended
+  echo "$what removed, client $state" >>"${order}"
+fi
+exec /bin/rm "$@"
+`,
+      );
+      for (const tool of ['docker', 'rm']) chmodSync(join(bin, tool), 0o755);
+      const r = pinned('v2', {
+        extraBin: bin,
+        extraEnv: {
+          ...(finished ? { STUB_UP_RUNNING: 'backend edge' } : { STUB_UP_RC: '130' }),
+          BACKUP_MAINTENANCE_DIR: maint,
+        },
+        detached: true,
+      });
+      // The first line fails for a subshell in between, however the processes are scheduled.
+      assert.deepEqual(readFileSync(order, 'utf8').trimEnd().split('\n'), [
+        'client started by the shell',
+        'pin file removed, client ended',
+        'lock removed, client ended',
+      ]);
+      assert.equal(r.code, code, r.err);
+      const state = finished ? { state: BOTH_RUN, stop: 'Stop it' } : { state: NONE_RUNS };
+      assert.equal(
+        lastLines(r.err),
+        startFailedLines(r, { pins: true, ...state, again: true, code }),
+      );
+      assert.deepEqual(readdirSync(maint), [], 'the lock is released');
+      assert.ok(!r.files.some((f) => f.includes('.new-')), r.files.join(','));
+    });
   }
 
   const upgradeRollbackLines = (err) =>
