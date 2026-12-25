@@ -63,10 +63,10 @@ function OrdersWorkspace({ depth, sort }: { depth: number; sort: string }) {
 
 #### 손으로 쓴 작업 영역 옮기기
 
-`PanelWorkspace`의 `panels`를 직접 쓰던 메뉴를 선언으로 옮길 때 달라지는 것이다. 저장 키, 프리셋 ID, 패널 ID를 그대로 두면 저장된 배치도 그대로 열린다.
+직접 작성한 `panels`와 `presets`를 작업 영역 선언으로 옮긴다. 저장 키, 프리셋 ID, 패널 ID와 저장 범위를 유지하고 기존 배치 선언을 같은 의미로 옮기면, 기존 저장 배치를 이어서 읽는다.
 
-- **출력:** 자리를 따로 적지 않고 `'*'`에 들어가는 패널은 `placement: 'preset'`을 받고, `added`는 항상 `roles` 뒤에 온다. `panels[]`를 그대로 견주던 시험은 이 두 가지를 새 값으로 고친다.
-- **닫힌 역할:** `conditional(역할, false)`도 `title`과 `render`가 있어야 한다. 그릴 것이 없으면 `render: () => null`을 준다. `{ row }`를 선언한 조건부 역할은 어느 트리에도 적지 않아도 된다.
-- **패널 목록:** 변환된 `panels[]`에는 배치 자리의 id가 들어간다. 설정 서랍과 `패널 추가`가 이 배열을 읽고 있었다면 `declaredWorkspace`의 `settings: true`와 `add.shown`으로 바꾼다.
-- **본문의 상태:** 조회 조건이 바뀌어도 본문은 다시 마운트되지 않는다. 처음부터 다시 시작해야 하는 본문은 메뉴가 `render` 안에서 조건으로 만든 `key`를 준다.
-- **시험할 것:** `숨기기`와 `다시 보기`의 자리는 선언이 아니라 [작업 영역이 기억](12-08-toolbar-and-panel-removal.md)하므로 메뉴에서 다시 시험하지 않는다.
+- **출력:** 자리를 따로 적지 않고 `'*'`에 들어가는 패널은 `placement: 'preset'`을 받고, `added`는 항상 `roles` 뒤에 온다. `panels[]`의 값과 순서를 직접 비교하는 시험은 이 두 가지를 새 값으로 고친다.
+- **닫힌 역할:** `conditional(역할, false)`도 `title`과 `render`가 있어야 한다. 그릴 것이 없으면 `render: () => null`을 준다. `placement: { row: … }`로 줄을 지정한 조건부 역할은 어느 트리에도 적지 않아도 된다.
+- **패널 목록:** `panelSlots`로 연 패널은 변환된 `panels[]`에서 패널이 놓인 자리의 ID(`slot`)를 가진다. `패널 추가` 목록의 항목 ID와 다르다. 이 배열을 읽던 설정 서랍은 `settings: true`로, `패널 추가`는 `panels`·`bodies`와 함께 `add: true`나 `add.items`로 바꾼다. `add.shown`에는 고정 역할이 이미 그리고 있는 항목의 ID만 적는다.
+- **본문의 상태:** 같은 패널이 계속 열려 있고 본문의 컴포넌트와 `key`가 같으면, 조회 조건을 바꿔도 본문 상태가 이어진다. 조건이 바뀔 때 초기화하려면 `render`에서 본문에 조건으로 만든 `key`를 준다.
+- **시험할 것:** 숨긴 패널을 다시 열 때의 위치 복원은 [작업 영역이 맡으므로](12-08-toolbar-and-panel-removal.md) 메뉴에서 다시 시험하지 않는다.
