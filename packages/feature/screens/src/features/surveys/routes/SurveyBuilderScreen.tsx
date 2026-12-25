@@ -48,9 +48,9 @@ export function SurveyBuilderView({
     : undefined;
   useSurveyHostTitle(query, gate.canManage);
 
-  if (query.isLoading) return <div className="p-6 text-sm text-text-muted">불러오는 중…</div>;
-  if (!query.data) return <SurveyUnread query={query} />;
-  if (gate.gateState === 'loading') return <div className="p-6 text-sm text-text-muted">불러오는 중…</div>;
+  // A survey that settled without data is told first: its refusal moves the gate to a check that has no answer yet.
+  if (!query.data && query.isError) return <SurveyUnread query={query} />;
+  if (!query.data || gate.gateState === 'loading') return <div className="p-6 text-sm text-text-muted">불러오는 중…</div>;
   if (!gate.canManage && gate.failure) {
     return <ReadFailed title={SURVEY_BUILDER_COPY.permissionCheckFailed} onRetry={gate.failure.onRetry} />;
   }

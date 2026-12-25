@@ -35,7 +35,7 @@ const project = {
 const round = {
   id: ID, projectId: ID, seq: 3, stage: 'alpha', status: 'open', version: '1', createdAt: AT, specPin: null,
   sampleManifestDigest: '', note: null, sampleSet: { sourceOwner: 'team', files: [] }, gateDecisions: [],
-  gateAvailability: { targetStage: 'beta', projectVersion: '7', reasons: [], decisions: {}, basis: {} },
+  gateAvailability: { targetStage: 'beta', projectVersion: '7', reasons: [], decisions: { approved: { allowed: true, reasons: [] }, rejected: { allowed: true, reasons: [] }, exception: { allowed: true, reasons: [] } }, basis: {} },
 } as unknown as RoundDetail;
 const request = {
   id: ID, roundId: ID, roundSeq: 3, projectId: ID, modelId: ID, modelCode: 'SYN-300', softwareLabel: null, priority: 1,
@@ -93,6 +93,8 @@ let respond: () => ActionResponse<never> | Promise<ActionResponse<never>>;
 let writes: MenuAction[];
 /** Reads of the Round's 사람 등록 항목 lists. */
 let tableReads: number;
+/** Those of the Gate panel, which asks for ten. */
+let gateIssueReads: number;
 let platform: ReturnType<typeof usePlatform>;
 let restoreGeometry: () => void;
 
@@ -134,7 +136,7 @@ function mount() {
       const params = query.params as Record<string, unknown>;
       switch (query.endpoint) {
         case 'logLifecycle.vfReviewItems': return params.itemId && targetRead ? targetRead : ok(review(params.itemId, linked));
-        case 'logLifecycle.validationIssues': tableReads += 1; return ok({ rows: [], total: 0 });
+        case 'logLifecycle.validationIssues': tableReads += 1; if (params.limit === 10) gateIssueReads += 1; return ok({ rows: [], total: 0 });
         case 'logLifecycle.projectDetail': return ok(project);
         case 'logLifecycle.roundDetail': return ok(round);
         case 'logLifecycle.requests': return ok({ rows: [request], total: 1 });
@@ -179,6 +181,7 @@ beforeEach(() => {
   linked = false;
   writes = [];
   tableReads = 0;
+  gateIssueReads = 0;
   respond = () => answer();
 });
 afterEach(() => { cleanup(); restoreGeometry(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -466,6 +469,53 @@ it('re-reads the Round’s issue table after an answer that comes once the drawe
   const before = tableReads;
   await act(async () => { held.resolve(answer()); await held.promise; });
   await waitFor(() => expect(tableReads).toBeGreaterThan(before), wait);
+});
+
+describe('the Gate panel opened while a send of the closed drawer is in flight', () => {
+  const REASON = '쓰던 결정 사유';
+  /** Sends the title, closes the drawer and writes a Gate reason before the answer comes. */
+  async function openGate() {
+    await openForm('Round');
+    fireEvent.change(await titleField(), { target: { value: TITLE } });
+    const held = deferred<ActionResponse<never>>();
+    respond = () => held.promise;
+    press('만들어 연결');
+    await waitFor(() => expect(writes).toHaveLength(1), wait);
+    await closeDrawer();
+    fireEvent.mouseDown(screen.getByRole('tab', { name: '결과·결함' }), { button: 0 });
+    fireEvent.click(await screen.findByRole('button', { name: 'Gate 결정' }, wait));
+    const reason = await screen.findByRole<HTMLInputElement>('textbox', { name: /결정 사유/ }, wait);
+    await waitFor(() => expect(reason).toBeEnabled(), wait);
+    fireEvent.click(screen.getByRole('radio', { name: '승인' }));
+    reason.focus();
+    fireEvent.change(reason, { target: { value: REASON } });
+    await waitFor(() => expect(gateIssueReads).toBeGreaterThan(0), wait);
+    const before = gateIssueReads;
+    return {
+      reason,
+      settle: async () => {
+        await act(async () => { held.resolve(answer()); await held.promise; });
+        await waitFor(() => expect(gateIssueReads).toBe(before + 1), wait);
+      },
+    };
+  }
+
+  it('keeps the reason, its field and the focus, and re-reads its issues', async () => {
+    const { reason, settle } = await openGate();
+    await settle();
+    expect(screen.getByRole('textbox', { name: /결정 사유/ })).toBe(reason);
+    expect(reason).toHaveFocus();
+    expect(reason).toHaveValue(REASON);
+  });
+
+  it('keeps the open confirmation', async () => {
+    const { settle } = await openGate();
+    press('Gate 결정 기록');
+    const confirmation = await screen.findByRole('alertdialog', { name: 'Gate 결정 기록' }, wait);
+    await settle();
+    expect(screen.getByRole('alertdialog', { name: 'Gate 결정 기록' })).toBe(confirmation);
+    expect(writes).toHaveLength(1);
+  });
 });
 
 it('keeps the new-issue form of a VF item across the Round tabs', async () => {

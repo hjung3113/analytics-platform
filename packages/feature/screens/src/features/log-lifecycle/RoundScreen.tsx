@@ -761,7 +761,7 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
       ruleLabels={vfRuleLabels} issueLabels={issueLabels} drawerAvailable={!overlay && (!workspace || !gateOpen)}
       resolveVfReport={props.resolveVfReport}
       onItem={openVfItem} onOpenRule={openVfRule} onOpenIssue={openVfIssue} onIssueChanged={onIssueChanged} onAnswer={reportVfTab} onWithdraw={vfAccess.withdraw} />;
-  const gatePanel = (controller = props.gateController) => <GatePanel key={`${issueRefresh}:${props.canGate}`} api={api} ui={ui} round={r} actorId={props.actorId} completedAt={props.roundProof.completedAt ?? null} sharedBasis={sharedBasis}
+  const gatePanel = (controller = props.gateController) => <GatePanel key={String(props.canGate)} issueRefresh={issueRefresh} api={api} ui={ui} round={r} actorId={props.actorId} completedAt={props.roundProof.completedAt ?? null} sharedBasis={sharedBasis}
     basisSurface={{ ui: props.protectedSurface.ui, subject: props.protectedSurface.subject.subject }}
     {...(attempt ? { selectedAttempt: { id: attempt.id, attemptNo: attempt.attemptNo } } : {})} controller={controller}
     readOnly={workspace?.mode === 'gate' && (!props.canGate || r.status === 'closed')}

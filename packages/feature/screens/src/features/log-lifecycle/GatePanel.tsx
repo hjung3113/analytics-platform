@@ -36,6 +36,8 @@ export type GateDraft = { decision: 'approved' | 'rejected' | 'exception' | ''; 
 export function emptyGateDraft(actorId: string): GateDraft { return { decision: '', reason: '', riskActor: actorId, scope: '', until: '', result: null }; }
 type GateProps = Pick<ScreenProps, 'api' | 'ui' | 'actorId'> & { round: RoundDetail; completedAt?: number | null; selectedAttempt?: Pick<Attempt, 'id' | 'attemptNo'>; vfSummary?: ReactNode; readOnly?: boolean;
   sharedBasis?: OwnedRequestRead | undefined;
+  /** Raised when the Round's issues changed: only the issue read starts anew, so a form or confirmation in use stays mounted. */
+  issueRefresh?: number;
   basisSurface?: { ui: Pick<ProtectedPresentation, 'region'>; subject: SubjectHandle<RoundDetail> };
   openRule?(requestId: string, attemptId: string, ruleId: string): void;
   openIssue?(issueId: string): void;
@@ -248,7 +250,7 @@ function StandaloneGatePanel(props: GateProps) {
   const controller = useGateController(props.api.useAction('gateDecide'), props.actorId, 0, true);
   return <GatePanelView {...props} controller={controller} />;
 }
-function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary, sharedBasis, basisSurface, controller, readOnly, openRule, openIssue, openResults }: GateProps & { controller: GateController }) {
+function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary, sharedBasis, issueRefresh = 0, basisSurface, controller, readOnly, openRule, openIssue, openResults }: GateProps & { controller: GateController }) {
   const linkedAdmitted = useContext(LinkedGateAdmitted);
   const { shortUuidsIn } = useHostIds();
   const { tx } = useHostText();
@@ -288,7 +290,7 @@ function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary
     decisive = request.data.attempts.find(attempt => attempt.id === basisAttempt.attemptId);
   }
   const failing = api.useRead<Page<RuleResult>>('ruleResults', { attemptId: reference?.attemptId ?? '', results: ['FAIL'], page: 0, pageSize: 25 }, hasReference);
-  const issues = api.useRead<CursorPage<ValidationIssueRow>>('validationIssues', { roundId: round.id, limit: 10 });
+  const issues = api.useRead<CursorPage<ValidationIssueRow>>('validationIssues', { roundId: round.id, limit: 10 }, true, JSON.stringify([round.id, issueRefresh]));
   const selected = showBasis && decision ? available.decisions[decision] : undefined;
   const reasons = [...new Set([...available.reasons, ...(selected?.reasons ?? [])])];
   const locked = pending || result?.outcome === 'unknown' || result?.outcome === 'error';

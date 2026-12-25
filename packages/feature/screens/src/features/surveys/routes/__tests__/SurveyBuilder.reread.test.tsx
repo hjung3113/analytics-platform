@@ -2,7 +2,7 @@
 // query client over a mocked HTTP: TanStack Query reports `isError` with `data` still present in that state.
 import { S1, installSurveysFetch } from '../../__tests__/surveys-seam-fixtures';
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { type ReactElement, useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -105,6 +105,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  onlineManager.setOnline(true);
   client.clear();
   vi.unstubAllGlobals();
 });
@@ -216,6 +217,18 @@ describe('a first read without an answer', () => {
     expect(document.body.textContent).not.toContain(NOT_FOUND);
     answers.survey = draft;
     fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    expect(await screen.findByTestId('survey-builder')).toBeInTheDocument();
+  });
+});
+
+describe('a first read that waits for the network', () => {
+  it('says that it loads, not that the survey is missing, and opens the editor once online', async () => {
+    onlineManager.setOnline(false);
+    render(tree(builder()));
+    await waitFor(() => expect(client.getQueryState(KEYS.survey)?.fetchStatus).toBe('paused'));
+    expect(document.body.textContent).not.toContain(NOT_FOUND);
+    expect(screen.getByText('불러오는 중…')).toBeInTheDocument();
+    act(() => onlineManager.setOnline(true));
     expect(await screen.findByTestId('survey-builder')).toBeInTheDocument();
   });
 });
