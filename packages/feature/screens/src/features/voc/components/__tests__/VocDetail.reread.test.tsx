@@ -39,6 +39,7 @@ const VOC_ID = '11111111-1111-4111-8111-111111111111';
 const ME = '44444444-4444-4444-8444-444444444444';
 const MS = '33333333-3333-4333-8333-333333333333';
 const LOAD_ERROR = '데이터를 불러오지 못했습니다.';
+const REREAD_ERROR = '최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.';
 const TITLE = '로그인이 안 됩니다';
 
 const doc = (text: string) => ({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
@@ -205,7 +206,7 @@ async function reread(read: Read, answer: Answer) {
     await new Promise((resolve) => setTimeout(resolve, 5));
   });
 }
-const notice = () => screen.queryAllByRole('alert').find((alert) => alert.textContent?.includes(LOAD_ERROR));
+const notice = () => screen.queryAllByRole('alert').find((alert) => alert.textContent?.includes(REREAD_ERROR));
 function readAgain() {
   const shown = notice();
   if (shown === undefined) throw new Error('the failure notice is expected');
@@ -217,6 +218,15 @@ const expectWithdrawn = () => {
 };
 
 describe('a re-read that fails while the detail is on screen', () => {
+  it('says in one alert that the latest did not load and what is shown stays, with the retry in it', async () => {
+    mount(<ReporterVocDetail vocId={VOC_ID} />);
+    await screen.findByTestId('editor-reporter-reply');
+    await reread('detail', failWith(503));
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText(REREAD_ERROR)).toBeVisible();
+    expect(within(alert).getByRole('button', { name: '다시 시도' })).toBeEnabled();
+  });
+
   const detailCases = Object.keys(SURFACES).flatMap((surface) => KEPT.map(([name, answer]) => ({ surface, name, answer })));
   it.each(detailCases)('$surface: $name keeps the fields, text and focus, says so, and reads again', async ({ surface, answer }) => {
     const { expectKept } = await openWithDraft(surface);
@@ -446,7 +456,7 @@ describe('the retry of the notice', () => {
   it('is busy but keeps the focus while it runs, asks once, and announces a second failure', async () => {
     await failed('reporter detail');
     const button = retryButton();
-    const said = within(notice() as HTMLElement).getByText(LOAD_ERROR);
+    const said = within(notice() as HTMLElement).getByText(REREAD_ERROR);
     button.focus();
     let answer: (response: Response) => void = () => undefined;
     const held = new Promise<Response>((resolve) => { answer = resolve; });
@@ -464,7 +474,7 @@ describe('the retry of the notice', () => {
     await waitFor(() => expect(button).not.toHaveAttribute('aria-busy'), slow);
     expect(button).toHaveFocus();
     // A live region speaks when its content changes: the same words are said again by a new element.
-    expect(within(notice() as HTMLElement).getByText(LOAD_ERROR)).not.toBe(said);
+    expect(within(notice() as HTMLElement).getByText(REREAD_ERROR)).not.toBe(said);
   });
 });
 

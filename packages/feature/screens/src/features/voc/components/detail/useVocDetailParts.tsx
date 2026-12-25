@@ -78,7 +78,7 @@ export function useVocDetailParts({
   const { data, isLoading, isError, isSuccess, isFetching, error } = detail;
   const lost = isError && data === undefined;
   const summaryRef = React.useRef<HTMLDivElement>(null);
-  // An error with data is a transient failure: the content stays, and its name with it.
+  // An error with data is a failure that may pass, or a 401: the content stays, and its name with it.
   const documentTitleRecord =
     ((isSuccess && !isFetching) || isError) && data?.id === vocId && 'title' in data
       ? formatRecordDocumentTitle({ displayId: data.display_id, title: data.title })
