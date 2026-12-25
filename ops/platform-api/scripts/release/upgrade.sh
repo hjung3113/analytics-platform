@@ -17,19 +17,21 @@
 #      A one-off container of the backend service on the target image judges the menu bundle and snapshot (lib.sh bk_menu_check;
 #      it ends at once when MENU_DECLARATIONS_FILE is unset). What the new server would refuse, a check that cannot run, or a
 #      compose file that starts another backend image than :local (without a restore pin file) stops here
-#   1. data services up, supported identity (platform, v0.24.0 or later), current journal vs the target migrate image's
+#   1. data services started when they are down (an existing container is not recreated), supported identity (platform, v0.24.0 or later), current journal vs the target migrate image's
 #      journal (read-only compare of applied migration hashes with the hashes of the image's migrations; refuses on divergence);
 #      the job queue schema version of the database must be the one the installed backend image needs (refuses, naming the way out)
 #   2. current images (backend, migrate, and the running edge's web image) tagged :pre-<UTC timestamp> (the rollback set)
 #   3. stop the backend (writers and jobs), backup.sh --keep-stopped (under this script's maintenance lock), verify-backup.sh; either failing
 #      (or an interruption) = stop here, printing the safe restart (`docker start` of the container; with `local`, `up -d` would run the new migrate image)
+#      Then `up -d` of the data services, so that changed images or settings of postgres and minio take effect; a failure, or another
+#      database than the one backed up, = stop here, printing how to start them and the backend again
 #   4. only now the checked image ids take the :local tags, then the migrate job runs (drizzle-kit migrate, then the job queue schema version, raised only because this script asks for it); a non-zero exit leaves
 #      the backend stopped and prints the restore command for the matching backup and the image rollback command
 #   5. docker compose up -d --no-build, then /health/ready must return 200; if it does not, the stack stays up on the new images over the
 #      migrated database and the script prints the `stop backend edge` command to run before any restore. If `up -d` itself fails
 #      or is interrupted, it prints which of backend and edge run, that stop command when one does, and how to go on with the new release
 # When the backend was not running at the start, a failure from step 3 on prints one block (go on, go back) and no
-# start command.
+# start command for the backend.
 # A restored installation has docker-compose.restore-<project>.yml (restore.sh) pinning the three images by immutable id.
 # Then steps 4-5 run with a pin file naming the TARGET image ids (never the old pins); on success it replaces the restore
 # pin file atomically and the previous one is kept as docker-compose.restore-<project>.yml.pre-<UTC timestamp>; on failure
@@ -111,6 +113,8 @@ STACK_STARTED=0 # 1: the last `up -d` was called
 STACK_UP=0      # 1: and it finished without an error or a signal
 RESTORE_CMD=''
 QUEUE_BEFORE=''
+DB_ID=''            # the database cluster that was checked and backed up
+DATA_UNSETTLED=0    # 1: postgres and minio may be down, or on other settings or data than the installation needs
 BACKEND_ID=''
 BACKEND_WAS_RUNNING=0 # 1: the installed images and this database worked together when this run started
 EDGE_ID=''      # the image of the edge container (empty: there is none; `unreadable`: it could not be read)
@@ -238,6 +242,12 @@ print_stopped() { # the last lines of a failed run whose maintenance work has se
     return 0
   fi
   bk_log "UPGRADE STOPPED (exit $rc). The backend was not started again by this script."
+  if [ "$DATA_UNSETTLED" -eq 1 ]; then
+    bk_log "Nothing was migrated. Postgres or minio may be down or on settings that do not fit. Correct the cause, then start them: $(dc_hint) up -d --no-deps --wait postgres minio"
+    if [ "$BACKEND_WAS_RUNNING" -eq 1 ]; then bk_log "   Only then run upgrade.sh again with the same arguments, or serve again without upgrading: $(bk_start_backend_cmd)"
+    else bk_log '   Only then go on or go back as described above.'; fi
+    return 0
+  fi
   { [ "$QUIESCED" -eq 1 ] && [ "$BACKUP_DONE" -eq 0 ]; } || return 0
   [ "$BACKEND_WAS_RUNNING" -eq 1 ] || { bk_log 'This run migrated nothing. Whether the installation may be started as it was: backup-restore-upgrade.md, «The backend was not running when the script started».'; return 0; }
   # Stopped in step 3: nothing was migrated. Only `docker start` restarts the existing container without a migration.
@@ -256,6 +266,7 @@ print_previous_start() { # print_previous_start [unsettled]; last, because the j
   local now='' when='' pins_kept="restore pin file $PINS_FILE is unchanged (it still names the previous images)" read_version="$(dc_hint) exec -T postgres psql -U postgres -d platform -c 'select version from pgboss.version'"
   # A failed run that found the backend stopped: print_rollback said it. A successful one ends in the image rollback like any other.
   [ "$BACKEND_WAS_RUNNING" -eq 1 ] || [ "$ROLLBACK_PRINTED" -eq 0 ] || return 0
+  [ "$DATA_UNSETTLED" -eq 0 ] || return 0 # the data services come first: print_stopped says it
   if [ "${1:-}" = unsettled ]; then
     # The migrate job may still commit: no version or journal read now would be final, so no start command either.
     [ "$PINS_MATCH" -eq 0 ] || bk_log "   $pins_kept."
@@ -339,7 +350,7 @@ on_exit() {
 check_installed_backend() { # sets BACKEND_WAS_RUNNING, BACKEND_NAME (only when running) and BACKEND_ID (empty without a backend container); refuses unless QUEUE_BEFORE is what that image needs
   local cid needs override=''
   bk_read_running_backend
-  cid="$(bk_dc ps -a -q backend)" || bk_die 'could not ask docker for the backend container; nothing was stopped'
+  cid="$(bk_service_container backend)" || bk_die 'could not ask docker for the backend container; nothing was stopped'
   [ -n "$cid" ] || return 0
   BACKEND_ID="$(bk_container_image backend)" || bk_die 'could not read the image of the installed backend container; nothing was stopped'
   needs="$(bk_image_queue_version "$BACKEND_ID")" || bk_die "could not read the job queue schema version that the installed backend image $BACKEND_ID needs; nothing was stopped"
@@ -354,13 +365,23 @@ check_installed_backend() { # sets BACKEND_WAS_RUNNING, BACKEND_NAME (only when 
   else
     bk_log 'This backend image cannot start on this database: new images were started without upgrade.sh. Put the previous images back first, then run upgrade.sh again (backup-restore-upgrade.md, Job queue schema version, «Upgrade that database again»).'
   fi
-  bk_die 'the database does not match the installed backend. Nothing was stopped or changed.'
+  bk_die 'the database does not match the installed backend. Nothing was stopped or migrated.'
+}
+db_cluster_id() { bk_psql -d postgres -c 'select system_identifier from pg_control_system()'; }
+apply_data_settings() { # recreates postgres and minio when their image or settings changed (step 1 only started them)
+  local id
+  DATA_UNSETTLED=1
+  bk_log 'applying the current settings of postgres and minio'
+  bk_dc up -d --no-deps --wait postgres minio >/dev/null \
+    || bk_die 'postgres and minio did not start with their current settings; nothing was migrated and the backend stays stopped'
+  # A changed volume name would put postgres on data that this run neither checked nor backed up.
+  id="$(db_cluster_id)" || bk_die 'could not read which database postgres runs now; nothing was migrated and the backend stays stopped'
+  [ "$id" = "$DB_ID" ] || bk_die 'with its current settings postgres runs another database than the one this run checked and backed up (RELEASE_POSTGRES_VOLUME names its volume); nothing was migrated and the backend stays stopped'
+  DATA_UNSETTLED=0
 }
 compare_pins() { # sets EDGE_ID, PINS_MATCH, PINS_OTHER and PINS_NO_ID; never refuses, it only chooses what is printed
   local svc installed named cid
-  # By label like bk_read_running_backend, stopped ones included: `compose ps -a` also names a one-off `run` container.
-  if ! cid="$(docker ps -a -q --filter "label=com.docker.compose.project=$PROJECT" --filter 'label=com.docker.compose.service=edge' \
-    --filter 'label=com.docker.compose.oneoff=False' 2>/dev/null)"; then
+  if ! cid="$(bk_service_container edge 2>/dev/null)"; then
     EDGE_ID=unreadable
   elif [ -n "$cid" ]; then
     { EDGE_ID="$(docker inspect --format '{{.Image}}' "$cid" 2>/dev/null)" && [[ "$EDGE_ID" =~ ^sha256:[A-Za-z0-9]+$ ]]; } || EDGE_ID=unreadable
@@ -411,10 +432,11 @@ if [ "$HAS_PINS" -eq 0 ]; then
 fi
 
 # 1. Compare journals without changing anything.
-bk_log "project $PROJECT: data services up"
-bk_dc up -d --no-deps --wait postgres minio >/dev/null
+bk_log "project $PROJECT: starting postgres and minio if needed"
+bk_data_services_up
 bk_db_hashes >"$tmp/db" || bk_die 'could not read the migration journal of database platform (a pre-0076 feedbackops install must finish the identity cutover first)'
 QUEUE_BEFORE="$(bk_queue_version)" || bk_die 'could not read the job queue schema version (pgboss.version) of database platform; nothing was stopped'
+DB_ID="$(db_cluster_id)" || bk_die 'could not read the identifier of the database; nothing was stopped'
 check_installed_backend
 if [ "$HAS_PINS" -eq 1 ]; then
   # An earlier upgrade can have started its images without replacing the pin file (it does so only after readiness).
@@ -458,6 +480,8 @@ bash "$BACKUP_SCRIPTS/verify-backup.sh" "$BACKUP_DIR" || bk_die "verification of
 printf -v RESTORE_CMD 'BACKUP_ROOT=%q bash %q %q --project <new-project> --env-file %q --compose-file %q' \
   "$BACKUP_ROOT" "$BACKUP_SCRIPTS/restore.sh" "$BACKUP_DIR" "$ENV_FILE" "$COMPOSE_FILE"
 BACKUP_DONE=1
+# Here and not earlier: a refusal or a failed backup must leave the data services as they were. Not later: the migrate job needs them.
+apply_data_settings
 
 # 4. Migrate with the new images.
 # The checked ids, not the names again: a tag moved since then must not decide what starts (target local included).

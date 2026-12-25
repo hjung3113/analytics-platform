@@ -160,6 +160,12 @@ bk_dc_hint() { # bk_dc_hint [compose file...]: the compose command an operator r
   for file in "$@"; do [ -z "$file" ] || cmd="$cmd -f $(printf '%q' "$file")"; done
   printf '%s\n' "$cmd"
 }
+# For the reads before a refusal and for a backup: starts postgres and minio when they are down or missing, and never recreates a
+# container that is there, whatever its settings are now. upgrade.sh applies changed settings later (apply_data_settings).
+bk_data_services_up() {
+  bk_dc up -d --no-deps --no-recreate --wait postgres minio >/dev/null \
+    || bk_die "postgres and minio could not be started or did not become ready (the message of docker compose is above). Containers that exist were not recreated. After correcting an image or a setting, apply it, then run this again: $(bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}") up -d --no-deps --wait postgres minio"
+}
 # Judges the menu declaration bundle and snapshot of the backend service in the target image, with the code its server starts
 # with (#4655). Silent success when the service has no bundle; 1 with the reason on stderr otherwise.
 # Compose starts it as a one-off container of the `backend` service, so the environment, volumes, user and working directory
@@ -227,11 +233,18 @@ bk_pins_image() { # bk_pins_image <pin file> <service>: the image id it names fo
   [[ "$id" =~ ^sha256:[A-Za-z0-9]+$ ]] || return 1
   printf '%s\n' "$id"
 }
-# Image id (sha256:...) of the container of a compose service, running or not; fails when there is none.
-# With `ok` as second argument the container must also have exited 0 (the last successful migrate run).
+# The one rule for the container of an installed service, stopped ones included. By label: `compose ps -a` also names a one-off
+# `run` container, which can hold another image.
+bk_service_container() { # bk_service_container <service>: its container id(s), newest first; empty when there is none; fails when docker cannot answer
+  docker ps -a -q --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=$1" \
+    --filter 'label=com.docker.compose.oneoff=False'
+}
+# Image id (sha256:...) of the container of an installed service, running or not; fails when there is none.
+# With `ok` as second argument it asks for the last successful migrate run instead: that one may be a one-off, and must have exited 0.
 bk_container_image() { # bk_container_image <service> [ok]
   local cid id code
-  cid="$(bk_dc ps -a -q "$1" 2>/dev/null | head -n 1)" || cid=''
+  if [ "${2:-}" = ok ]; then cid="$(bk_dc ps -a -q "$1" 2>/dev/null | head -n 1)" || cid=''
+  else cid="$(bk_service_container "$1" 2>/dev/null | head -n 1)" || cid=''; fi
   [ -n "$cid" ] || return 1
   if [ "${2:-}" = ok ]; then
     code="$(docker inspect --format '{{.State.ExitCode}}' "$cid" 2>/dev/null)" || return 1

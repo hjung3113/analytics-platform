@@ -438,6 +438,17 @@ exit 0
   });
 });
 
+// Like Compose: a call with a `-f` file that is not there fails before it does anything. Only `exec` with -p goes on: it needs the
+// project name and does not read the files.
+const MISSING_FILE_STUB = `if [ "$1" = compose ]; then
+  prev=''; gone=''; project=''; for arg in "$@"; do
+    if [ -n "\$project" ]; then [ "\$arg" != exec ] || gone=''; break; fi
+    if [ "\$prev" = -p ]; then project="\$arg"; fi
+    if [ "\$prev" = -f ] && [ ! -e "\$arg" ]; then gone="\$arg"; fi
+    prev="\$arg"
+  done
+  [ -z "\$gone" ] || { echo "open \$gone: no such file or directory" >&2; exit 14; }
+fi`;
 // Stub `docker` for the backup/upgrade flows: records every call and answers the queries the scripts make.
 function writeStub(bin, logFile) {
   writeFileSync(
@@ -446,10 +457,17 @@ function writeStub(bin, logFile) {
 printf '%s\\n' "$*" >>"${logFile}"
 printf '%s\\0' "$#" "$@" >>"${logFile}.argv"
 printf '%s\\n' "\${COMPOSE_REMOVE_ORPHANS-unset}" >>"${logFile}.orphans"
+${MISSING_FILE_STUB}
 # The backend service container: STUB_BACKEND_NAMES (empty: none), running until \`compose stop backend\`, which leaves a one-off running.
 names="\$*"; names="\${names#*compose.project=}"; names="\${STUB_BACKEND_NAMES-\${names%% *}-backend-1}"; up="\$names"
 if [ -n "\${STUB_BACKEND_STOPPED:-}" ] || grep -q ' stop backend$' "${logFile}"; then up=''; fi
+# STUB_DATA_CHANGED: the settings of postgres and minio differ from their containers. Like Compose, the first \`up\` that may
+# recreate them does (a line of its own in the log).
+case "$*" in *" up -d"*) case "$*" in *--no-recreate*) ;; *) if [ -n "\${STUB_DATA_CHANGED:-}" ] && ! grep -q '^recreated ' "${logFile}"; then echo 'recreated postgres minio' >>"${logFile}"; fi ;; esac ;; esac
 case "$*" in
+*" up -d --no-deps --wait postgres minio") [ -z "\${STUB_DATA_SIGNAL:-}" ] || kill -s "\$STUB_DATA_SIGNAL" "\$PPID"; exit "\${STUB_DATA_RC:-0}" ;;
+*" up -d "*--no-recreate*" postgres minio") exit "\${STUB_DATA_START_RC:-0}" ;;
+*pg_control_system*) if [ -n "\${STUB_OTHER_DATA:-}" ] && grep -q '^recreated ' "${logFile}"; then echo 7002; else echo 7001; fi; exit 0 ;;
 "compose version --short") echo 2.29.1; exit 0 ;;
 "image inspect --format {{.Id}}"*)
   if [ -n "\${STUB_TAG_MOVES:-}" ] && [ -e "${logFile}.check" ]; then echo sha256:moved; exit 0; fi
@@ -478,6 +496,7 @@ case "$*" in
   done
   printf '%s\\n' "\$img" pgvector/pgvector:pg16 \${STUB_DEPENDENCY_IMAGE:-}; exit "\${STUB_IMAGES_RC:-0}" ;;
 *" config"*) echo '{"services":{"backend":{"environment":{"MENU_DECLARATIONS_FILE":"/m/a.json","DATABASE_PASSWORD":"${SECRET}"}}}}'; exit 0 ;;
+*"--entrypoint node sha256:cbackendrun "*pg-boss*) echo "\${STUB_ONEOFF_QUEUE:-49}"; exit 0 ;;
 *"--entrypoint node sha256:cbackend "*pg-boss*) echo "\${STUB_BACKEND_QUEUE-30}"; exit "\${STUB_BACKEND_QUEUE_RC:-0}" ;;
 "tag "*) exit 0 ;;
 *" up -d --no-build") exit "\${STUB_UP_RC:-0}" ;;
@@ -490,6 +509,21 @@ case "$*" in
 *"ps --status running --services"*) [ -n "\${STUB_PS_RC:-}" ] && exit "\$STUB_PS_RC"; [ -z "\$up\${STUB_ONEOFF_RUNNING:-}" ] || echo backend; exit 0 ;;
 # compose start also runs the existing one-shot containers again: here minio-bootstrap still holds an old root password (#4737).
 *" start backend") echo 'service "minio-bootstrap" did not complete successfully: exit 1' >&2; exit 1 ;;
+# Container ids of a service, newest first: a one-off \`run\` container (backend: STUB_ONEOFF_RUNNING or STUB_ONEOFF_EXITED, edge:
+# STUB_EDGE_ONEOFF, exited), then the service container. \`compose ps -a\` names both too.
+*"ps -a -q "* | "ps "*"service=edge"*)
+  case "$*" in "ps "*) svc="\$*"; svc="\${svc#*compose.service=}"; svc="\${svc%% *}" ;; *) svc="\${@: -1}" ;; esac
+  rc=''; oneoff=''; none=''
+  case "\$svc" in
+    edge) rc="\${STUB_EDGE_PS_RC:-}"; oneoff="\${STUB_EDGE_ONEOFF:-}" ;;
+    backend) rc="\${STUB_BACKEND_CID_RC:-}"; oneoff="\${STUB_ONEOFF_RUNNING:-}\${STUB_ONEOFF_EXITED:-}"; [ -n "\$names" ] || none=1 ;;
+  esac
+  [ -z "\$rc" ] || exit "\$rc"
+  case "$*" in *"compose.project=\${BACKUP_PROJECT:-platform-api} "* | *" -p \${BACKUP_PROJECT:-platform-api} "*) ;; *) exit 0 ;; esac
+  all=''; case "$*" in *"ps -a "*) all=1 ;; esac
+  case "$*" in *oneoff=False*) ;; *) [ -z "\$all" ] || [ -z "\$oneoff" ] || echo "cid-\${svc}run" ;; esac
+  case " \${STUB_NO_CID:-} " in *" \$svc "*) none=1 ;; esac
+  [ -n "\$none" ] || { [ -z "\$all" ] && [ -n "\${STUB_EDGE_STOPPED:-}" ]; } || echo "cid-\$svc"; exit 0 ;;
 # By label: \`-a\` names stopped containers too; without the oneoff filter docker also names a \`run\` container.
 "ps "*"service=backend"*) [ -n "\${STUB_PS_RC:-}" ] && exit "\$STUB_PS_RC"; oneoff="\${STUB_ONEOFF_RUNNING:-}"
   case "$*" in "ps -a "*) up="\$names"; oneoff=1 ;; esac; case "$*" in *oneoff=False*) oneoff='' ;; esac
@@ -503,13 +537,6 @@ case "$*" in
   case "$*" in *oneoff=False*) ;; *) [ -z "\${STUB_ONEOFF_RUNNING:-}" ] || echo backend ;; esac; exit 0 ;;
 "start "*backend*) [ "\$2" = "\${STUB_BACKEND_NAMES-\${2%-backend-1}-backend-1}" ] || { echo "No such container: \$2" >&2; exit 1; }
   if [ -n "\${STUB_LOCK_OWNER:-}" ]; then if [ -f "\$STUB_LOCK_OWNER" ]; then echo held; else echo free; fi >>"\${STUB_LOCK_LOG:?}"; fi; exit "\${STUB_START_RC:-0}" ;;
-# The edge, newest first: an exited one-off \`run\` container (STUB_EDGE_ONEOFF), then the service container. \`compose ps -a\` names both too.
-*"ps -a -q edge" | "ps "*"service=edge"*) [ -z "\${STUB_EDGE_PS_RC:-}" ] || exit "\$STUB_EDGE_PS_RC"
-  case "$*" in *"compose.project=\${BACKUP_PROJECT:-platform-api} "* | *" -p \${BACKUP_PROJECT:-platform-api} "*) ;; *) exit 0 ;; esac
-  all=''; case "$*" in *"ps -a "*) all=1 ;; esac
-  case "$*" in *oneoff=False*) ;; *) [ -z "\$all" ] || [ -z "\${STUB_EDGE_ONEOFF:-}" ] || echo cid-edgerun ;; esac
-  case " \${STUB_NO_CID:-} " in *" edge "*) ;; *) [ -z "\$all" ] && [ -n "\${STUB_EDGE_STOPPED:-}" ] || echo cid-edge ;; esac; exit 0 ;;
-*"ps -a -q"*) case " \${STUB_NO_CID:-} " in *" \${@: -1} "*) exit 0 ;; esac; echo "cid-\${@: -1}"; exit 0 ;;
 *" stop backend"*) if [ -n "\${STUB_BLOCK_DIR:-}" ]; then : >"\$STUB_BLOCK_DIR/reached"; while [ ! -e "\$STUB_BLOCK_DIR/release" ]; do sleep 0.05; done; fi; exit 0 ;;
 *"exec -T minio printenv MINIO_ROOT_USER"*) echo minioadmin; exit 0 ;;
 *"exec -T minio printenv MINIO_ROOT_PASSWORD"*) echo ${SECRET}; exit 0 ;;
@@ -517,7 +544,7 @@ case "$*" in
 *"datname='platform'"*) echo '1 0 2 0'; exit 0 ;;
 *to_regclass*) printf 'core.workspaces\\ndrizzle.__drizzle_migrations\\n'; exit 0 ;;
 *"union all"*) printf 'core.workspaces|1\\ndrizzle.__drizzle_migrations|2\\n'; exit 0 ;;
-*"__drizzle_migrations order by id"*) printf 'h1\\nh2\\n'; exit 0 ;;
+*"__drizzle_migrations order by id"*) [ -z "\${STUB_DIVERGED:-}" ] || { printf 'h1\\nother\\n'; exit 0; }; printf 'h1\\nh2\\n'; exit 0 ;;
 *"exec -T postgres pg_dumpall"*)
   case "$*" in *--globals-only*--no-role-passwords*) echo GLOBALS ;; *) echo "ALTER ROLE platform_app PASSWORD '${ROLE_SECRET}'" ;; esac
   exit 0 ;;
@@ -609,6 +636,11 @@ const NAME_QUERY =
   'ps --filter label=com.docker.compose.project=review_stack --filter label=com.docker.compose.service=backend --filter label=com.docker.compose.oneoff=False --filter status=running --format {{.Names}}';
 // A one-off `run` container of the backend that keeps running.
 const ONEOFF = { ...COMPAT, STUB_ONEOFF_RUNNING: '1' };
+// One that is left over next to (or without) the service container, still running or exited.
+const ONEOFFS = [
+  ['running', { STUB_ONEOFF_RUNNING: '1' }],
+  ['exited', { STUB_ONEOFF_EXITED: '1' }],
+];
 const assertNamedBeforeStop = (calls) => {
   const reads = calls.filter((c) => c.includes('{{.Names}}'));
   // The nested backup of an upgrade asks again after the stop, and finds nothing running.
@@ -892,6 +924,143 @@ describe('upgrade.sh ordering (stub docker)', () => {
       }
     });
   }
+  // A one-off `run` container that is left over: newest, so docker names it first, and it runs another image.
+  for (const [oneoff, left] of ONEOFFS)
+    for (const [service, env] of [
+      ['running', {}],
+      ['stopped', STOPPED],
+      ['absent', { STUB_BACKEND_NAMES: '' }],
+    ])
+      test(`one-off backend ${oneoff}, service container ${service}: compared, tagged and recorded is the service image (#4759)`, () => {
+        const installed = service !== 'absent';
+        const r = go({ ...left, ...env });
+        assert.equal(r.code, 0, r.err);
+        assert.doesNotMatch(r.log, /cbackendrun/);
+        const tags = r.calls.filter((c) => c.includes(' platform-release-backend:pre-'));
+        assert.equal(tags.length, installed ? 1 : 0, r.log);
+        if (installed) assert.match(tags[0], /^tag sha256:cbackend /);
+        assert.ok(
+          manifestOf(r.root).includes(`"backend": "${installed ? 'sha256:cbackend' : ''}"`),
+          manifestOf(r.root),
+        );
+        // The database fits only the one-off container: that is no installed pair.
+        const other = go({ ...left, ...env, STUB_QUEUE_BEFORE: '49', STUB_QUEUE_AFTER: '49' });
+        assert.equal(other.code, installed ? 1 : 0, other.err);
+        if (installed)
+          assert.match(other.err, /is 49, but the installed .* sha256:cbackend needs 30/);
+      });
+  for (const [state, env, web] of [
+    ['an edge service container too', {}, 'sha256:cedge'],
+    ['no edge service container', { STUB_NO_CID: 'edge' }, ''],
+  ])
+    test(`one-off edge, ${state}: tagged and recorded is the service image (#4759)`, () => {
+      const r = go({ STUB_EDGE_ONEOFF: '1', ...env });
+      assert.equal(r.code, 0, r.err);
+      const tags = r.calls.filter((c) => c.includes(' platform-release-web:pre-'));
+      assert.deepEqual(
+        tags.map((c) => c.split(' ')[1]),
+        web ? [web] : [],
+      );
+      assert.equal(/no edge container found/.test(r.err), !web, r.err);
+      assert.ok(manifestOf(r.root).includes(`"web": "${web}"`), manifestOf(r.root));
+    });
+  test('a docker error about the backend container is not «no container»: refused before any stop', () => {
+    const r = go({ STUB_BACKEND_CID_RC: '1' });
+    assert.equal(r.code, 1, r.err);
+    assert.match(r.err, /could not ask docker for the backend container; nothing was stopped/);
+    assert.equal(idx(r.calls, / stop |^tag |pg_dump/), -1, r.log);
+  });
+
+  // Changed settings of postgres or minio: `up` recreates their containers unless it is told not to.
+  describe('data services whose settings changed (#4759)', () => {
+    const CHANGED = { STUB_DATA_CHANGED: '1' };
+    const recreated = (r) => r.calls.filter((c) => c.startsWith('recreated ')).length;
+    const apply = (r) => dcCmd(r.envFile, 'up -d --no-deps --wait postgres minio');
+    for (const [name, env, says] of [
+      [
+        'another queue version',
+        { STUB_QUEUE_BEFORE: '49' },
+        /does not match the installed backend/,
+      ],
+      [
+        'no queue version of the database',
+        { STUB_QUEUE_BEFORE: 'x' },
+        /could not read the job queue/,
+      ],
+      ['no queue version of the image', { STUB_BACKEND_QUEUE: '' }, /could not read the job queue/],
+      ['a divergent journal', { STUB_DIVERGED: '1' }, /diverge/],
+    ])
+      test(`refused for ${name}: they are started, not recreated, and no text denies the start`, () => {
+        const r = go({ ...CHANGED, ...env });
+        assert.equal(r.code, 1, r.err);
+        assert.match(r.err, says);
+        assert.equal(r.calls.filter((c) => / up -d .*postgres minio$/.test(c)).length, 1, r.log);
+        assert.equal(recreated(r), 0, r.log);
+        assert.equal(idx(r.calls, / stop |^tag |pg_dump/), -1, r.log);
+        assert.doesNotMatch(r.err, /stopped or changed|nothing was (changed|started)/i);
+      });
+    test('success: the settings take effect after the verified backup and before the migrate job', () => {
+      const r = go(CHANGED);
+      assert.equal(r.code, 0, r.err);
+      assert.equal(recreated(r), 1, r.log);
+      const at = [/pg_dump /, / mirror /, /^recreated /, /^tag \S+ \S+:local$/, MIGRATE_RUN].map(
+        (re) => idx(r.calls, re),
+      );
+      assert.ok(!at.includes(-1), r.log);
+      assert.deepEqual(
+        at,
+        at.toSorted((a, b) => a - b),
+        r.log,
+      );
+      assert.ok(
+        r.err.indexOf('backup complete') < r.err.indexOf('current settings of postgres and minio'),
+        r.err,
+      );
+    });
+    test('a failed backup: not recreated, the container that is started again finds them as they were', () => {
+      const r = go({ ...CHANGED, STUB_DUMP_RC: '3' });
+      assert.equal(r.code, 1, r.err);
+      assert.equal(recreated(r), 0, r.log);
+      assertStartsContainer(r.err);
+    });
+    for (const [name, code, env, says] of [
+      ['fails', 1, { STUB_DATA_RC: '1' }, /did not start with their current settings/],
+      ['is interrupted', 143, { STUB_DATA_SIGNAL: 'TERM' }, /UPGRADE STOPPED \(exit 143\)/],
+      ['starts another database', 1, { STUB_OTHER_DATA: '1' }, /another database than the one/],
+    ])
+      for (const [state, start] of [
+        ['running', {}],
+        ['stopped', STOPPED],
+      ])
+        test(`the start with the changed settings ${name}, backend ${state} at the start: nothing migrated, the way on`, () => {
+          const r = go({ ...CHANGED, ...env, ...start });
+          assert.equal(r.code, code, r.err);
+          assert.match(r.err, says);
+          assert.equal(idx(r.calls, MIGRATE_RUN), -1, r.log);
+          assert.equal(r.calls.findIndex(startsBackend), -1, r.log);
+          assert.equal(idx(r.calls, /^tag \S+ \S+:local$/), -1, r.log);
+          const last = r.err.slice(r.err.indexOf('UPGRADE STOPPED'));
+          assert.match(last, /The backend was not started again .*\n.* Nothing was migrated\. /);
+          assert.equal(r.err.split(apply(r)).length, 2, r.err);
+          // The backend comes back only after the data services, and only when it ran on this database before.
+          const back = last.indexOf('docker start platform-api-backend-1');
+          assert.equal(back > last.indexOf(apply(r)), state === 'running', r.err);
+          if (state === 'stopped') assert.equal(back, -1, r.err);
+          assert.match(r.err, /scripts\/backup\/restore\.sh /);
+          assert.equal(bash(VERIFY, [r.err.match(/backup\/restore\.sh (\S+) /)[1]], {}).code, 0);
+        });
+    test('they do not become ready at the first start: refused, with the command that applies a correction', () => {
+      const r = go({ ...CHANGED, STUB_DATA_START_RC: '1' });
+      assert.equal(r.code, 1, r.err);
+      assert.match(
+        r.err,
+        /REFUSING: postgres and minio could not be started or did not become ready/,
+      );
+      assert.ok(r.err.includes(apply(r)), r.err);
+      assert.equal(recreated(r), 0, r.log);
+      assert.equal(idx(r.calls, / stop |^tag |pg_dump/), -1, r.log);
+    });
+  });
   // The menu check is a one-off run of the backend service; `docker` only records it here.
   const isMenuCheck = (c) => / run .*--entrypoint sh backend -c /.test(c);
   const checkArgv = (r) => {
@@ -943,9 +1112,10 @@ describe('upgrade.sh ordering (stub docker)', () => {
       / config --quiet$/,
       / run .*--entrypoint sh backend -c /,
       / config --images backend$/,
-      / up -d --no-deps --wait postgres minio$/,
+      / up -d --no-deps --no-recreate --wait postgres minio$/,
       / stop backend$/,
       /pg_dump /,
+      / up -d --no-deps --wait postgres minio$/,
       MIGRATE_RUN,
       / up -d --no-build$/,
     ].map((step) => idx(r.calls, step));
@@ -1360,6 +1530,7 @@ case "$*" in "compose "*" -p "*)
   for a in "$@"; do case "$a" in *docker-compose.restore-*.yml.new-*) if [ -f "$a" ]; then pins=new; else pins=gone; fi ;; esac; done
   printf '%s %s\\n' "$pins" "$*" >>"\${STUB_CAPTURE_DIR:?}/compose-calls" ;;
 esac
+${MISSING_FILE_STUB}
 case "$*" in *" -p "*" stop") if [ -n "\${STUB_LOCK_OWNER:-}" ]; then if [ -f "\$STUB_LOCK_OWNER" ]; then echo "stop held"; else echo "stop free"; fi >>"\${STUB_LOCK_LOG:?}"; fi ;; esac
 ${CONFIG_STUB}
 case "$*" in *"\${STUB_TERM_ON:-@@none@@}") kill -TERM "\$PPID" ;; esac
@@ -1651,6 +1822,29 @@ describe('OPS-04 backup records the images that produced the data (stub docker)'
     const equal = backupRun({ STUB_NO_CID: 'migrate', STUB_TWO_TAGS: '1' });
     assert.equal(equal.code, 0, equal.err);
     assert.match(manifestOf(equal.root), /"migrate": "sha256:imageid"/);
+  });
+  for (const [oneoff, left] of ONEOFFS)
+    for (const [service, env, id] of [
+      ['running', {}, 'sha256:cbackend'],
+      ['stopped', STOPPED, 'sha256:cbackend'],
+      ['absent', { STUB_BACKEND_NAMES: '' }, ''],
+    ])
+      test(`one-off backend ${oneoff}, service container ${service}: the manifest never names the one-off image (#4759)`, () => {
+        const r = backupRun({ ...left, ...env });
+        assert.equal(r.code, 0, r.err);
+        const m = manifestOf(r.root);
+        assert.ok(m.includes(`"backend": "${id}"`), m);
+        assert.ok(m.includes(`"verified": ${id !== ''}`), m);
+      });
+  test('data services whose settings changed are started, not recreated; one that is not ready is refused (#4759)', () => {
+    const r = backupRun({ STUB_DATA_CHANGED: '1' });
+    assert.equal(r.code, 0, r.err);
+    assert.equal(r.calls.filter((c) => / up -d .*postgres minio$/.test(c)).length, 1);
+    assert.ok(!r.calls.some((c) => c.startsWith('recreated ')), r.calls.join('\n'));
+    const failed = backupRun({ STUB_DATA_CHANGED: '1', STUB_DATA_START_RC: '1' });
+    assert.equal(failed.code, 1, failed.err);
+    assert.match(failed.err, /did not become ready.* up -d --no-deps --wait postgres minio$/m);
+    assert.ok(!failed.calls.some((c) => / stop |pg_dump/.test(c)), failed.calls.join('\n'));
   });
   test('the image ids are read before the backend is stopped', () => {
     const r = backupRun();

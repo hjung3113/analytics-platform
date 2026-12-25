@@ -58,6 +58,9 @@ container) before it releases; if it cannot confirm the child stopped, it keeps 
 (`ps`, `docker ps` on the migrate service) and how to clear it. `backup.sh` handles the same signals after the running
 docker call and then restarts the backend and releases. SIGKILL leaves the lock: use the stale-lock procedure. Because the refusal is a non-zero exit, the cron line below mails it.
 
+Before that it starts `postgres` and `minio` when they are down. It never recreates a container that exists: a changed image or
+setting takes effect with the next `up -d` or `upgrade.sh`, not with a backup.
+
 How it stays consistent: the script stops `backend` (the HTTP writers and the pg-boss jobs are one process), dumps the
 database, mirrors the bucket, then starts that container again (`docker start <project>-backend-1`, no one-shot job runs); downtime is printed and recorded as `backendDowntimeSeconds`.
 `edge` and the data services stay up and the edge answers 502 meanwhile. The bucket mirror uses the
@@ -286,6 +289,7 @@ The nested backup still records the containers' images, so preloaded `:local` ta
 
 1. Compares the applied migrations of the database (`drizzle.__drizzle_migrations`, count and hashes) with the migrations of the
    new migrate image (read-only). Refuses if the database holds a migration the image does not know or if they diverge.
+   For these reads it starts `postgres` and `minio` when they are down, without recreating an existing container.
    Also refuses, before anything is stopped, when `pgboss.version` is not the number the installed backend image needs
    ([Job queue schema version](#job-queue-schema-version)).
 2. Tags the running images `:pre-<UTC timestamp>` (the rollback set): backend, migrate and the web image of the **running
@@ -300,6 +304,11 @@ The nested backup still records the containers' images, so preloaded `:local` ta
    pin file that does not name the installed images: `up -d` with it runs the images of that file whatever `:local` names, so another
    release would start on this database, and leaving the file out is no way either
    ([why](#starting-a-restored-installation)). Use only the `docker start`, or go back as the script prints.
+
+   After the verified backup it runs `up -d` for `postgres` and `minio`, so that changed images or settings of theirs take effect
+   before the migration. If they do not become ready, or postgres then runs another database than the one backed up, the script
+   stops here too: nothing is migrated and the backend stays stopped. Correct the cause and start them with the command it prints
+   before you start the backend or run `upgrade.sh` again.
 4. Moves the backend, migrate and web image ids read before the check onto the `:local` tags together and runs the `migrate` job. On a non-zero exit
    the backend **stays stopped** and the script prints the journal inspection command and, if the backend was running
    when the script started ([otherwise](#the-backend-was-not-running-when-the-script-started)), the `restore.sh` command for the matching backup and the image rollback tags (backend, migrate and web).
@@ -327,7 +336,7 @@ No down migrations exist. The script never runs a fixture seed or `bootstrap`.
 ### The backend was not running when the script started
 
 `upgrade.sh` reads this before it stops anything, and refuses when it cannot. The database may already be on a newer release, so a
-run that fails after its line `stopping backend` prints no start command, but one block in place of every other way back here:
+run that fails after its line `stopping backend` prints no start command for the backend, but one block in place of every other way back here:
 *go on* (correct the cause, run it again with the same arguments) or *go back* (restore a backup of the volumes this project
 uses now into a new project with the images its `manifest.json` names, newest first; `restore.sh` refuses one whose database does
 not fit them, then take the one before it). `BACKUP_ROOT` can also hold backups of other projects or of volumes this project used

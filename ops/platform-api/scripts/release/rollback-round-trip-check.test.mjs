@@ -50,6 +50,7 @@ case "$1 $2" in
     ;;
   "tag platform-release-backend:prev") [ "$SCENARIO" != install-tag-fails ] || exit 17 ;;
   "inspect --format") echo sha256:fixture ;;
+  "ps -a") case "$*" in *"service="*"oneoff=False") echo fixture-container ;; esac ;;
   compose\\ *)
     case "$*" in
       *"select hash from drizzle"*) echo fixture-hash ;;
