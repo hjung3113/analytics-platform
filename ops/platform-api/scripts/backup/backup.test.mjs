@@ -459,7 +459,7 @@ case "$*" in
 *" stop backend"*) if [ -n "\${STUB_BLOCK_DIR:-}" ]; then : >"\$STUB_BLOCK_DIR/reached"; while [ ! -e "\$STUB_BLOCK_DIR/release" ]; do sleep 0.05; done; fi; exit 0 ;;
 *"exec -T minio printenv MINIO_ROOT_USER"*) echo minioadmin; exit 0 ;;
 *"exec -T minio printenv MINIO_ROOT_PASSWORD"*) echo ${SECRET}; exit 0 ;;
-*"select version from pgboss.version"*) if grep -q 'run --rm --no-deps migrate' "${logFile}"; then echo "\${STUB_QUEUE_AFTER-30}"; exit "\${STUB_QUEUE_AFTER_RC:-0}"; else echo 30; fi; exit 0 ;;
+*"select version from pgboss.version"*) if grep -q 'run --rm --no-deps .*migrate' "${logFile}"; then echo "\${STUB_QUEUE_AFTER-30}"; exit "\${STUB_QUEUE_AFTER_RC:-0}"; else echo 30; fi; exit 0 ;;
 *"datname='platform'"*) echo '1 0 2 0'; exit 0 ;;
 *to_regclass*) printf 'core.workspaces\\ndrizzle.__drizzle_migrations\\n'; exit 0 ;;
 *"union all"*) printf 'core.workspaces|1\\ndrizzle.__drizzle_migrations|2\\n'; exit 0 ;;
@@ -476,7 +476,7 @@ case "$*" in
 *"--entrypoint sh"*) printf 'h1  0000_a.sql\\nh2  0001_b.sql\\nh3  0002_c.sql\\n'; exit 0 ;;
 *"ps -q --filter label=com.docker.compose.project="*"service=migrate"*) [ -e "\${STUB_MIGRATE_RUNNING:-@@none@@}" ] && echo cid-migrate-run; exit 0 ;;
 "stop cid-migrate-run"*) [ -n "\${STUB_MIGRATE_STUCK:-}" ] || rm -f "\${STUB_MIGRATE_RUNNING:-@@none@@}"; exit 0 ;;
-*"run --rm --no-deps migrate"*)
+*"run --rm --no-deps "*migrate*)
   if [ -n "\${STUB_BLOCK_MIGRATE_DIR:-}" ]; then : >"\${STUB_MIGRATE_RUNNING:?}"; : >"\$STUB_BLOCK_MIGRATE_DIR/reached"; while [ ! -e "\$STUB_BLOCK_MIGRATE_DIR/release" ]; do sleep 0.05; done; fi
   exit "\${STUB_MIGRATE_RC:-0}" ;;
 esac
@@ -486,21 +486,12 @@ exit 0
   chmodSync(join(bin, 'docker'), 0o755);
 }
 
-// Every compose start command in a script's output. One that names no service, or leaves out --no-deps, also runs the migrate
-// job, which may raise the job queue schema above what the previous backend accepts.
-const printedStarts = (err) => err.match(/docker compose -p [^;&\n]* up -d[^;&\n]*/g) ?? [];
-const startCmd = (dc, options = '') =>
-  `${dc} up -d --no-deps${options} --wait postgres minio && ${dc} up -d --no-deps${options} backend edge`;
-// restore.sh: an assignment reaches only the command it stands in front of, so both commands of the pair carry the volumes.
-const restoreStartCmd = (dc, pg, minio) =>
-  startCmd(
-    `RELEASE_POSTGRES_VOLUME=${pg} RELEASE_MINIO_VOLUME=${minio} ${dc}`,
-    ' --force-recreate',
-  );
-function assertStartsWithoutMigrate(err, dc, start = startCmd(dc)) {
-  assert.ok(err.includes(start), err);
-  for (const cmd of printedStarts(err)) assert.match(cmd, / --no-deps /, `runs migrate: ${cmd}`);
-}
+// Every compose start command in a script's output.
+const printedStarts = (err) =>
+  err.match(/docker compose -p ((?!docker compose)[^;&\n])* up -d[^;&\n]*/g) ?? [];
+// The explicit migrate job. Only upgrade.sh asks it to raise the job queue schema version (docker-migrate-entrypoint.sh).
+const MIGRATE_RUN = /run --rm --no-deps (-e \S+ )?migrate/;
+const RAISE = 'RAISE_JOB_QUEUE_VERSION';
 
 describe('upgrade.sh ordering (stub docker)', () => {
   function go(extraEnv = {}, { envName = 'env', composeFile = COMPOSE } = {}) {
@@ -544,12 +535,24 @@ describe('upgrade.sh ordering (stub docker)', () => {
     assert.equal(r.code, 0, r.err);
     const stop = idx(r.calls, /stop backend$/);
     const dump = idx(r.calls, /pg_dump /);
-    const migrate = idx(r.calls, /run --rm --no-deps migrate/);
+    const migrate = idx(r.calls, MIGRATE_RUN);
     const firstStart = r.calls.findIndex(startsBackend);
     assert.ok(stop >= 0 && stop < dump && dump < migrate, r.log);
     assert.ok(firstStart > migrate, `no backend start before the migrate succeeded:\n${r.log}`);
     assert.doesNotMatch(r.log, new RegExp(SECRET));
     assert.doesNotMatch(r.out + r.err, new RegExp(SECRET));
+  });
+  test('only the explicit migrate call of the upgrade asks to raise the job queue schema version', () => {
+    for (const env of [{}, { STUB_MIGRATE_RC: '1' }, { STUB_READY_RC: '1' }]) {
+      const r = go({ ...env, STUB_QUEUE_AFTER: '49' });
+      const asking = r.calls.filter((c) => c.includes(RAISE));
+      assert.equal(asking.length, 1, r.log);
+      assert.match(asking[0], new RegExp(` run --rm --no-deps -e ${RAISE}=1 migrate$`));
+      assert.ok(!r.err.includes(RAISE), 'no printed command carries it');
+    }
+    // backup.sh and restore.sh start services too; the compose files would hand it to every start.
+    for (const file of [BACKUP, RESTORE, LIB, COMPOSE, join(OPS, 'docker-compose.release.yml')])
+      assert.ok(!readFileSync(file, 'utf8').includes(RAISE), file);
   });
   test('a job queue schema the migration moved: the going-back output names the statement for the previous backend', () => {
     const statement = 'update pgboss.version set version = 30';
@@ -740,7 +743,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
       const calls = readFileSync(log, 'utf8').split('\n').filter(Boolean);
       assert.notEqual(r.code, 0);
       assert.equal(
-        calls.findIndex((c) => /run --rm --no-deps migrate/.test(c)),
+        calls.findIndex((c) => MIGRATE_RUN.test(c)),
         -1,
       );
       assert.equal(calls.findIndex(startsBackend), -1);
@@ -951,7 +954,7 @@ describe('restore.sh image pair and cleanup (stub docker)', () => {
     // Only the storage account is provisioned (minio-bootstrap); neither migrate nor the DB bootstrap runs.
     assert.doesNotMatch(
       r.log,
-      /run --rm --no-deps migrate|run --rm --no-deps bootstrap\b|db-bootstrap/,
+      /run --rm --no-deps (-e \S+ )?migrate|run --rm --no-deps bootstrap\b|db-bootstrap/,
     );
     assert.match(r.log, /run --rm --no-deps minio-bootstrap/);
   });
@@ -975,7 +978,7 @@ describe('restore.sh image pair and cleanup (stub docker)', () => {
     assert.notEqual(r.code, 0);
     assert.match(r.err, /1 pending migration/);
     assert.equal(r.calls.findIndex(startsBackend), -1, r.log);
-    assert.doesNotMatch(r.log, /run --rm --no-deps migrate/);
+    assert.doesNotMatch(r.log, MIGRATE_RUN);
   });
   test('F1: mismatch + ack with a divergent journal is refused', () => {
     const r = go({
@@ -1222,8 +1225,7 @@ describe('OPS-05 one maintenance lock per installation (stub docker)', () => {
       'the nested backup ran',
     );
     assert.ok(
-      calls.findIndex((c) => /pg_dump /.test(c)) <
-        calls.findIndex((c) => /run --rm --no-deps migrate/.test(c)),
+      calls.findIndex((c) => /pg_dump /.test(c)) < calls.findIndex((c) => MIGRATE_RUN.test(c)),
     );
     assert.doesNotMatch(stderr, /another maintenance operation/);
     assert.deepEqual(readdirSync(maint), [], 'the lock is released at the end');
@@ -1320,7 +1322,7 @@ describe('N2 upgrade handles the web image with the others (stub docker)', () =>
     const toLocal = r.calls.findIndex(
       (c) => c === 'tag platform-release-web:v2 platform-release-web:local',
     );
-    const migrate = r.calls.findIndex((c) => /run --rm --no-deps migrate/.test(c));
+    const migrate = r.calls.findIndex((c) => MIGRATE_RUN.test(c));
     assert.ok(preWeb >= 0 && preWeb < dump, r.log);
     assert.ok(dump < toLocal && toLocal < migrate, r.log);
     assert.ok(r.calls.includes('tag platform-release-backend:v2 platform-release-backend:local'));
@@ -1656,7 +1658,7 @@ describe('b10b F2 interruption does not release a lock while work may still run 
     );
     assert.match(r.state.stderr, /`up -d` would first run the NEW migrate image/);
     assert.equal(
-      calls(r).findIndex((c) => /run --rm --no-deps migrate/.test(c)),
+      calls(r).findIndex((c) => MIGRATE_RUN.test(c)),
       -1,
       'no migration after the interruption',
     );
@@ -1989,35 +1991,6 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
     assert.doesNotMatch(r.err, /relaypass/);
   });
 
-  test('the printed switch-over, and the printed return to the live stack, never run the migrate job', () => {
-    const done = restoreRun();
-    assert.equal(done.code, 0, done.err);
-    const dc = (r, project) =>
-      r.err.match(new RegExp(`docker compose -p ${project} .*?(?= up -d)`))?.[0];
-    assert.match(dc(done, 'restored') ?? '', / -f \S*docker-compose\.restore-restored\.yml$/);
-    assertStartsWithoutMigrate(
-      done.err,
-      dc(done, 'restored'),
-      restoreStartCmd(dc(done, 'restored'), 'restored_postgres', 'restored_minio'),
-    );
-
-    const failed = restoreRun(
-      { RESTORE_CONFIRM: 'platform-api', STUB_PGRESTORE_RC: '1' },
-      { args: ['--replace-live'], project: 'platform-api' },
-    );
-    assert.notEqual(failed.code, 0);
-    assert.match(failed.err, /was tried for --replace-live/);
-    const replaced = restoreRun(
-      { RESTORE_CONFIRM: 'platform-api' },
-      { args: ['--replace-live'], project: 'platform-api' },
-    );
-    assert.equal(replaced.code, 0, replaced.err);
-    // Both runs had no pin file before, so the way back names none.
-    for (const r of [failed, replaced])
-      assertStartsWithoutMigrate(r.err, r.dc, restoreStartCmd(r.dc, DEFAULT_PG, DEFAULT_MINIO));
-    assert.equal(printedStarts(replaced.err).length, 4, 'the switch-over and the way back');
-  });
-
   test('--replace-live refused by the lock leaves the holder pin file byte-identical', () => {
     const maint = tmp();
     const composeDir = tmp();
@@ -2139,9 +2112,12 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
 
   const COMMAND = String.raw`docker compose -p platform-api --env-file \S+/env -f \S+/docker-compose\.production\.yml`;
   const wayBack = (pg, minio) =>
-    new RegExp(`^\\[restore\\]   ${restoreStartCmd(COMMAND, pg, minio)}$`, 'gm');
+    new RegExp(
+      `^\\[restore\\]   RELEASE_POSTGRES_VOLUME=${pg} RELEASE_MINIO_VOLUME=${minio} ${COMMAND} up -d --force-recreate$`,
+      'gm',
+    );
   const SWITCH_OVER = new RegExp(
-    `^\\[restore\\]   ${restoreStartCmd(`${COMMAND} -f \\S+/docker-compose\\.restore-platform-api\\.yml`, 'platform-api_postgres', 'platform-api_minio')}$`,
+    `^\\[restore\\]   RELEASE_POSTGRES_VOLUME=platform-api_postgres RELEASE_MINIO_VOLUME=platform-api_minio ${COMMAND} -f \\S+/docker-compose\\.restore-platform-api\\.yml up -d --force-recreate$`,
     'm',
   );
   // [case, shell, env file, names as compose reports them (YAML scalars), the same names in the command]
@@ -2268,10 +2244,7 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
     assert.doesNotMatch(ok.err, /old-pg/);
     assert.match(
       ok.err,
-      new RegExp(
-        `^\\[restore\\] {3}${restoreStartCmd('docker compose -p restored .*', 'restored_postgres', 'restored_minio')}$`,
-        'm',
-      ),
+      /^\[restore\] {3}RELEASE_POSTGRES_VOLUME=restored_postgres RELEASE_MINIO_VOLUME=restored_minio docker compose -p restored .* up -d --force-recreate$/m,
     );
     assert.match(ok.err, /exported in the shell .* change or unset them too/);
   });
@@ -2287,7 +2260,9 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
     const assertWayBack = (r, pinArgs) =>
       assert.deepEqual(
         wayBackLines(r),
-        [`[restore]   ${restoreStartCmd(`${r.dc}${pinArgs}`, 'old-pg', 'old-minio')}`],
+        [
+          `[restore]   RELEASE_POSTGRES_VOLUME=old-pg RELEASE_MINIO_VOLUME=old-minio ${r.dc}${pinArgs} up -d --force-recreate`,
+        ],
         r.err,
       );
     // A tool that runs `body` when it is about the pin file, and is the real tool otherwise.
@@ -2647,7 +2622,7 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
   test('pin file present: migrate and the final up use the target ids; the pin file is rewritten and the old one kept', () => {
     const r = pinned('v2');
     assert.equal(r.code, 0, r.err);
-    const migrate = r.calls.find((c) => /run --rm --no-deps migrate/.test(c));
+    const migrate = r.calls.find((c) => MIGRATE_RUN.test(c));
     const up = r.calls.find((c) => / up -d$/.test(c));
     assert.ok(withPins(migrate), migrate);
     assert.ok(withPins(up), up);
@@ -2671,7 +2646,7 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
   test('failing migrate: the pin file is unchanged, no copy, no leftover; the rollback names it', () => {
     const r = pinned('v2', { extraEnv: { STUB_MIGRATE_RC: '1' } });
     assert.equal(r.code, 1);
-    assert.ok(withPins(r.calls.find((c) => /run --rm --no-deps migrate/.test(c))));
+    assert.ok(withPins(r.calls.find((c) => MIGRATE_RUN.test(c))));
     assert.equal(r.pins, OLD_PINS);
     assert.deepEqual(r.pre, []);
     assert.ok(!r.files.some((f) => f.includes('.new-')), r.files.join(','));
@@ -2706,7 +2681,7 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
       for (const pending of [0, 1]) {
         // A migration that was applied has no start from the old pin file (next test).
         if (failure === 'start' && pending === 1) continue;
-        test(`${failure} failing, ${pending} pending, job queue schema '${version}': no printed start of the previous release runs migrate`, () => {
+        test(`${failure} failing, ${pending} pending, job queue schema '${version}': one start of the previous release, after what has to happen to the version first`, () => {
           const r = pinned('v2', {
             extraEnv: {
               ...env,
@@ -2716,9 +2691,8 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
           });
           assert.notEqual(r.code, 0);
           assert.match(r.err, new RegExp(`pending in the target image: ${pending}\\b`));
-          assertStartsWithoutMigrate(r.err, r.dc);
-          const start = r.err.indexOf(startCmd(r.dc));
-          assert.equal(r.err.indexOf(startCmd(r.dc), start + 1), -1, 'printed once');
+          assert.deepEqual(printedStarts(r.err), [`${r.dc} up -d`]);
+          const start = r.err.indexOf(`${r.dc} up -d`);
           if (before) {
             const at = r.err.indexOf(before);
             assert.ok(at >= 0 && at < start, r.err);
@@ -2764,7 +2738,7 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
       const same = pinned('v2', { extraBin: bin, extraEnv: { STUB_TWO_TAGS: '1' } });
       assert.equal(same.code, 1, same.err);
       assert.doesNotMatch(same.err, /already names the new images/);
-      assertStartsWithoutMigrate(same.err, same.dc);
+      assert.deepEqual(printedStarts(same.err), [`${same.dc} up -d`]);
     });
   }
 

@@ -202,7 +202,7 @@ fail_hint() {
       [ "$target_stopped" -eq 1 ] || bk_log 'Before you start the live stack, make sure the target is stopped (see the WARNING above).'
       [ "$HAS_PINS" -eq 1 ] || bk_log "$LOCAL_IMAGES_NOTE"
       bk_log "A stop of the live project '$PROJECT' was tried for --replace-live: some or all of its containers may be stopped; its volumes are unchanged. Start it again on them with:"
-      bk_log "  $(bk_start_hint "$live_pins" "$LIVE_VOLUMES" --force-recreate)"
+      bk_log "  $LIVE_VOLUMES $(bk_dc_hint "$live_pins") up -d --force-recreate"
     fi
     if [ "$TARGET_STARTED" -eq 1 ]; then
       bk_log "Target project '$PROJECT' keeps its half-built volumes for inspection: $PG_VOL, $MINIO_VOL."
@@ -415,7 +415,7 @@ bk_log "WARNING: this restore brings back the state of $BACKUP_CREATED_AT. $ACTI
 bk_log "Switch traffic: stop the old stack's edge/backend, then start this one with the SAME env plus"
 bk_log "  $TARGET_VOLUMES (put both lines in $ENV_FILE; values exported in the shell win over that file: change or unset them too),"
 bk_log "  and run (keep $PINS_FILE: it pins the verified images; use it on every start of this project; upgrade.sh keeps it current):"
-bk_log "  $(bk_start_hint "$PINS_FILE" "$TARGET_VOLUMES" --force-recreate)"
+bk_log "  $TARGET_VOLUMES $(bk_dc_hint "$PINS_FILE") up -d --force-recreate"
 [ "$HAS_PINS" -eq 0 ] || bk_log "The earlier pin file is kept: $PINS_PRE"
 if [ "$IS_LIVE" -eq 1 ]; then
   bk_log 'Way back to the old volumes: first stop this stack, then'
@@ -428,7 +428,7 @@ if [ "$IS_LIVE" -eq 1 ]; then
     bk_log "  move the pin file $PINS_FILE away. $LOCAL_IMAGES_NOTE"
   fi
   bk_log '  and start the old one:'
-  bk_log "  $(bk_start_hint "$back_pins" "$LIVE_VOLUMES" --force-recreate)"
+  bk_log "  $LIVE_VOLUMES $(bk_dc_hint "$back_pins") up -d --force-recreate"
 fi
 # Exit 1 reports that this last line could not be written. It stands for the result above, whose lines are not checked one by
 # one. The cleanup and the lock release still run; the new pin file and the copy of the earlier one stay.

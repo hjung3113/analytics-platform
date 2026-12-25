@@ -294,6 +294,7 @@ stage_migrate() {
   log 'migrate: db:migrate as platform_migrate (applies 0076 and later)'
   DATABASE_URL_MIGRATE="$url" drizzle_migrate
   # The second half of db:migrate. Not in drizzle_migrate: the history stage ends before the job queue schema is current.
+  # Always raised here: the cutover prepares the database for the backend of this same release.
   (cd "$BACKEND_DIR" && DATABASE_URL_MIGRATE="$url" node scripts/raise-pgboss-version.mjs)
   local marked
   marked="$(psql_url "$url" -c "select count(*) from unnest(array['voc.guard_cluster_suggestion_bucket_delete()','voc.guard_similarity_preview_request_delete()','voc.guard_similarity_preview_budget_delete()']) s(sig) where obj_description(to_regprocedure(s.sig)::oid, 'pg_proc') = 'platform identity 0076: owner-based delete guard'")"

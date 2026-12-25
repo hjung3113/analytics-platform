@@ -155,7 +155,8 @@ cmp -s "$scratch/upgraded-journal" "$scratch/rolled-back-journal" \
   || die 'rollback readiness: the upgraded migration journal changed'
 echo "rollback-round-trip-check: rolled back to $prev_tag on the $tag schema (GET /health/ready returned 200)"
 
-# The journal already holds every migration now, so the migrate job itself has to raise the queue version again.
+# The journal already holds every migration now, so upgrade.sh has to have its migrate call raise the queue version
+# again (RAISE_JOB_QUEUE_VERSION); no other start of the migrate job does.
 step='second upgrade'
 run_upgrade second
 step='second upgrade readiness'

@@ -11,15 +11,16 @@ const valid = ['--prev-tag', 'prev', '--tag', 'next'];
 const fakeDocker = `#!/bin/sh
 printf '%s\\n' "$*" >> "$DOCKER_LOG"
 case "$SCENARIO" in full-*)
-  # Enough of a stack for the whole rehearsal. The migrate job moves the job queue schema from 30 to 49; the last writer wins.
+  # Enough of a stack for the whole rehearsal. The first migrate job moves the job queue schema from 30
+  # to 49 with its migration; a later one only when it is asked to raise the version. The last writer wins.
   case "$*" in
     *"select version from pgboss.version"*)
-      last="$(grep -E "run --rm --no-deps migrate|update pgboss.version" "$DOCKER_LOG" | tail -n 1)"
+      last="$(grep -E "run --rm --no-deps .*migrate|update pgboss.version" "$DOCKER_LOG" | tail -n 1)"
       case "$SCENARIO:$last" in
         full-same-queue-schema:*|*:) echo 30 ;;
         *:*"set version = "*) echo "\${last##*= }" ;;
-        full-not-raised:*) [ "$(grep -c "run --rm --no-deps migrate" "$DOCKER_LOG")" = 1 ] && echo 49 || echo 30 ;;
-        *) echo 49 ;;
+        full-queue-schema:*RAISE_JOB_QUEUE_VERSION=1*) echo 49 ;;
+        *) [ "$(grep -c "run --rm --no-deps .*migrate" "$DOCKER_LOG")" = 1 ] && echo 49 || echo 30 ;;
       esac
       exit 0 ;;
     *"datname='platform'"*) echo '1 0 2 0'; exit 0 ;;
@@ -166,7 +167,9 @@ test('after the rollback it upgrades again without touching the version, and the
   assert.equal(result.status, 0, result.stderr);
   const start = result.calls.findIndex((call) => / --force-recreate .*backend edge$/.test(call));
   const again = result.calls.slice(start + 1);
-  const migrate = again.findIndex((call) => / run --rm --no-deps migrate$/.test(call));
+  const migrate = again.findIndex((call) =>
+    / run --rm --no-deps -e RAISE_JOB_QUEUE_VERSION=1 migrate$/.test(call),
+  );
   assert.ok(again.slice(0, migrate).some(readiness), 'the previous backend answered first');
   assert.ok(again.slice(migrate).filter(readiness).length >= 2, 'the new backend answered');
   assert.deepEqual(again.filter(setsQueueVersion), []);

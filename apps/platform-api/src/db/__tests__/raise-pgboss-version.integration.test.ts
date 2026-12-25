@@ -1,5 +1,6 @@
 // An operator who goes back to an older backend sets pgboss.version down by hand, and the migration ledger then holds the
-// schema migration already. The migrate job has to raise the number again (scripts/raise-pgboss-version.mjs).
+// schema migration already. upgrade.sh asks the release migrate job to raise the number again; every other start of that job
+// leaves it, because the older backend still needs it (docker-migrate-entrypoint.sh, scripts/raise-pgboss-version.mjs).
 
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -45,13 +46,33 @@ describe.skipIf(!(process.env.DATABASE_URL && MIGRATE_URL))('pgboss.version afte
   });
 
   it.each([
-    ['the migrate image', RELEASE_JOB],
-    ['db:migrate', ['pnpm', 'run', 'db:migrate']],
-  ])('%s raises a version that was set back', async (_name, command) => {
+    ['the migrate image asked by upgrade.sh', RELEASE_JOB, { RAISE_JOB_QUEUE_VERSION: '1' }],
+    ['db:migrate', ['pnpm', 'run', 'db:migrate'], {}],
+  ])('%s raises a version that was set back', async (_name, command, env) => {
     await setVersion(PREVIOUS);
-    const result = run(command);
+    const result = run(command, env);
     expect(result.code, result.output).toBe(0);
     expect(await versions()).toEqual([CURRENT]);
+  }, 60_000);
+
+  it.each([undefined, '', '0'])('the migrate image leaves a version that was set back when the variable is %j', async (value) => {
+    await setVersion(PREVIOUS);
+    const result = run(RELEASE_JOB, value === undefined ? {} : { RAISE_JOB_QUEUE_VERSION: value });
+    expect(result.code, result.output).toBe(0);
+    expect(await versions()).toEqual([PREVIOUS]);
+    expect(result.output).toMatch(/pgboss\.version is 30 .*49.* not raised.*upgrade\.sh/);
+  }, 60_000);
+
+  it('the migrate image says nothing about a version that is current, and a failed report does not fail the job', async () => {
+    const current = run(RELEASE_JOB);
+    expect(current.code, current.output).toBe(0);
+    expect(current.output).not.toContain('raise-pgboss-version');
+
+    await migrate.pool.query('delete from pgboss.version');
+    const unread = run(RELEASE_JOB);
+    expect(unread.code, unread.output).toBe(0);
+    expect(unread.output).toMatch(/raise-pgboss-version: .*holds 0 rows/);
+    expect(await versions()).toEqual([]);
   }, 60_000);
 
   it('runs for the command the image and both compose files give the migrate job', () => {

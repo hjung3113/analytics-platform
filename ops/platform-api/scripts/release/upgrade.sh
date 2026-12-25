@@ -18,7 +18,7 @@
 #   2. current images (backend, migrate, and the running edge's web image) tagged :pre-<UTC timestamp> (the rollback set)
 #   3. stop the backend (writers and jobs), backup.sh --keep-stopped (under this script's maintenance lock), verify-backup.sh; either failing
 #      (or an interruption) = stop here, printing the safe restart (`start backend`; with `local`, `up -d` would run the new migrate image)
-#   4. only now the new images take the :local tags, then the migrate job runs (migrations, then the job queue schema version); a non-zero exit leaves
+#   4. only now the new images take the :local tags, then the migrate job runs (drizzle-kit migrate, then the job queue schema version, raised only because this script asks for it); a non-zero exit leaves
 #      the backend stopped and prints the restore command for the matching backup and the image rollback command
 #   5. docker compose up -d, then /health/ready must return 200; if it does not, the stack stays up on the new images over the
 #      migrated database and the script prints the `stop backend edge` command to run before any restore
@@ -185,9 +185,10 @@ print_stopped() { # the last lines of a failed run whose maintenance work has se
   fi
 }
 print_previous_start() { # print_previous_start [unsettled]; last, because the job queue schema version may have to go back first
-  local now='' when='' read_version="$(dc_hint) exec -T postgres psql -U postgres -d platform -c 'select version from pgboss.version'"
+  local now='' when='' pins_kept="restore pin file $PINS_FILE is unchanged (it still names the previous images)" read_version="$(dc_hint) exec -T postgres psql -U postgres -d platform -c 'select version from pgboss.version'"
   if [ "${1:-}" = unsettled ]; then
     # The migrate job may still commit: no version or journal read now would be final, so no start command either.
+    [ "$HAS_PINS" -eq 0 ] || bk_log "   $pins_kept."
     bk_log "   The job queue schema version is unknown (it was $QUEUE_BEFORE before this upgrade). Do not start the previous release yet: the maintenance work of this run must have ended first (check below). Then read the version: $read_version, and follow backup-restore-upgrade.md, Job queue schema version."
     return 0
   fi
@@ -206,9 +207,9 @@ print_previous_start() { # print_previous_start [unsettled]; last, because the j
   # A start command only when the pin file still names the previous images and this run applied no migration.
   { [ "$HAS_PINS" -eq 1 ] && [ "$PINS_SWAPPED" -eq 0 ] && [ "$MIGRATED" -eq 0 ]; } || return 0
   if [ "$MIGRATE_STARTED" -eq 1 ] && [ "$pending" != 0 ]; then
-    bk_log "   ${when}start the previous release from the pin file only if the migration journal shows none of the $pending pending migration(s) applied ($(dc_hint) exec -T postgres psql -U postgres -d platform -c 'select id, hash, created_at from drizzle.__drizzle_migrations order by id desc limit 5'): $(bk_start_hint "$PINS_FILE") ; otherwise restore the backup above into a new project."
+    bk_log "   $pins_kept. ${when}Start $PROJECT with it only if the migration journal shows none of the $pending pending migration(s) applied ($(dc_hint) exec -T postgres psql -U postgres -d platform -c 'select id, hash, created_at from drizzle.__drizzle_migrations order by id desc limit 5'): $(bk_dc_hint "$PINS_FILE") up -d; otherwise restore the backup above into a new project."
   else
-    bk_log "   ${when}start the previous release from the pin file, without the migrate job: $(bk_start_hint "$PINS_FILE")"
+    bk_log "   $pins_kept${when:+. }${when:-; }start the previous release with it: $(bk_dc_hint "$PINS_FILE") up -d"
   fi
 }
 print_rollback() { # the one place that tells how to go back after a failure past the backup step; printed once
@@ -224,9 +225,7 @@ print_rollback() { # the one place that tells how to go back after a failure pas
       # The database of $PROJECT already has migrations the previous images do not know: starting them on it is the
       # mismatch the pin file exists to prevent.
       bk_log "   restore pin file $PINS_FILE is unchanged (it still names the previous images). Do NOT start $PROJECT with it: its database is already migrated. Go back by restoring the backup above into a new project (restore.sh writes that project's own pin file)."
-    else
-      bk_log "   restore pin file $PINS_FILE is unchanged (it still names the previous images); whether and how to start them is said below"
-    fi
+    fi # still on the previous images, nothing known to be applied: print_previous_start says whether and how to start them
   fi
   [ -z "$PRE_BACKEND" ] || bk_log "   image rollback: $(image_rollback_cmd)"
 }
@@ -338,7 +337,8 @@ fi
 bk_log 'running the migrate job'
 MIGRATE_MAY_RUN=1
 MIGRATE_STARTED=1
-if ! run_child migrate bk_dc run --rm --no-deps migrate >&2; then
+# The only place that asks the job to raise the job queue schema version: every other start may serve an older backend.
+if ! run_child migrate bk_dc run --rm --no-deps -e RAISE_JOB_QUEUE_VERSION=1 migrate >&2; then
   bk_log 'MIGRATION FAILED. The backend stays stopped.'
   bk_log "1. Inspect what was applied: $(dc_hint) exec -T postgres psql -U postgres -d platform -c 'select id, hash, created_at from drizzle.__drizzle_migrations order by id desc limit 5'"
   bk_log "2. Forward-fix (new image, rerun this script) or go back:"
@@ -347,8 +347,8 @@ if ! run_child migrate bk_dc run --rm --no-deps migrate >&2; then
 fi
 MIGRATE_MAY_RUN=0
 [ "$pending" = 0 ] || MIGRATED=1
-# The job queue schema version is not checked here: the migrate job fails when it is not the one the new backend needs, and
-# readiness below decides the rest. It is only read for the going-back text (print_previous_start).
+# The job queue schema version is not checked here: this migrate call fails when it cannot raise it to the one the new backend
+# needs, and readiness below decides the rest. It is only read for the going-back text (print_previous_start).
 
 # 5. Start and check readiness.
 bk_log 'starting the stack'

@@ -70,7 +70,7 @@ JS=$(curl -fsS "$HOST/" | grep -o '/assets/[^"]*\.js' | head -n 1); if [ -n "$JS
 1. `.env.production`을 안전한 위치에 백업하고, 두 `STORAGE_S3_*` 키를 새 난수로 채웁니다. root user/password와 각각 다른 값이어야 하며 파일은 0600으로 유지합니다.
 2. `bash scripts/release/production-preflight.sh .env.production`을 실행합니다.
 3. `$P run --rm minio-bootstrap`으로 계정·정책을 먼저 적용합니다. 실패하면 backend를 바꾸지 않고 이미지의 `mc` 지원과 설정을 확인합니다.
-4. `$P up -d --no-deps --force-recreate backend`로 새 키를 반영합니다. `--no-deps`는 migrate 작업을 빼려고 붙입니다. 키 교체에는 필요 없고, 이전 릴리스로 되돌린 설치에서는 그 작업이 [작업 큐 버전](backup-restore-upgrade.md#job-queue-schema-version)을 올려 backend가 뜨지 않습니다. `restart`만으로 환경 변수는 바뀌지 않습니다. 첨부 파일 업로드·조회·삭제를 확인하고, 새 계정으로 다른 버킷 접근·버킷 삭제·관리 API가 거부되는지 확인합니다.
+4. `$P up -d --force-recreate backend`로 새 키를 반영합니다. `restart`만으로 환경 변수는 바뀌지 않습니다. 첨부 파일 업로드·조회·삭제를 확인하고, 새 계정으로 다른 버킷 접근·버킷 삭제·관리 API가 거부되는지 확인합니다.
 5. 종전 root 키가 backend에 노출되었던 설치는 점검 창에서 root password도 교체하고 `$P up -d minio` 후 `$P run --rm minio-bootstrap`을 다시 실행합니다. 백업 작업의 root 설정도 함께 맞춥니다.
 
 다음 서비스 키 교체는 새 access key로 1~4단계를 반복한 뒤, 이전 서비스 계정을 관리자가 `mc admin user svcacct rm <alias> <old-access-key>`로 폐기합니다. 같은 access key의 secret만 갱신하면 계정 갱신과 backend 재생성 사이에 기존 프로세스의 요청이 실패하므로 점검 창에서만 수행합니다. 실패 시 이전 서비스 키와 정책을 bootstrap으로 복구하고 backend를 재생성합니다.
@@ -165,7 +165,7 @@ Admin이 되어도 **Scope가 필요한 분석 메뉴는 열리지 않습니다.
 1. 호스트에 디렉터리 둘을 만듭니다. 선언 묶음(`menu-declarations.json`), 앱 빌드가 쓴 `menu-declarations.snapshot.json`, 교체할 `platform-systems.json`(선택)은 `MENU_ASSEMBLY_DIR`에, 전달기 신원 키는 `MENU_KEY_DIR`에 둡니다. 신원 키는 묶음에 envelope 목적지가 있을 때만 필요합니다(연결기만 쓰는 묶음은 키 없이 올라갑니다). 키 파일은 backend 컨테이너의 실행 사용자(이미지의 `USER node`, 보통 uid/gid 1000)가 읽어야 합니다. 마운트는 호스트의 소유자·모드를 그대로 가져가므로 `chown -R 1000:1000 "$MENU_KEY_DIR" && chmod 0700 "$MENU_KEY_DIR" && chmod 0600 "$MENU_KEY_DIR"/<키 파일>`처럼 맞춥니다. 운영자 계정으로 읽힌다고 컨테이너에서 읽히는 것은 아닙니다(root 소유 0600이면 읽지 못합니다). 다른 uid로 실행하면 `.env.production`에 `MENU_RUNTIME_UID`·`MENU_RUNTIME_GID`를 적어 preflight가 그 사용자로 검사하게 합니다.
 2. `.env.production`에 [`.env.production.example`](../../.env.production.example)의 `MENU_*` 항목을 채웁니다. 파일 경로는 컨테이너 안 경로입니다(`/menu-assembly/…`, `/menu-identity/…`). 교체 업무 시스템 파일은 `PLATFORM_SYSTEMS_FILE=/menu-assembly/platform-systems.json`.
 3. `scripts/release/production-preflight.sh .env.production`이 묶음·스냅샷이 호스트에 있고 읽히는지 봅니다. `MENU_IDENTITY_KEY_FILE`을 적었다면 그 파일이 있는지, world-readable이 아닌지, backend 실행 사용자가 읽을 수 있는지, 키 id가 함께 있는지도 봅니다. 키가 필요한지(envelope 목적지가 있는지)는 서버가 묶음을 읽고 판단하며, 필요한데 없으면 기동하지 않습니다(fail closed).
-4. `docker compose --env-file .env.production -f docker-compose.production.yml up -d`로 backend를 다시 만듭니다. `restart backend`는 컨테이너를 만들 때의 환경 변수와 마운트를 그대로 쓰므로 `.env.production`을 고친 뒤에는 반영되지 않습니다. 같은 설정에서 마운트된 파일 내용만 바꿨을 때만 `restart backend`로 다시 읽힙니다. 핀 파일(`docker-compose.restore-<project>.yml`)이 있는 설치는 모두 이 명령 대신 [Switch traffic](backup-restore-upgrade.md#restore-into-an-isolated-project)의 명령을 자기 프로젝트(`-p`)와 핀 파일(`-f`) 인자로 실행합니다. 두 명령 앞의 `RELEASE_*_VOLUME=` 값은 빼서 `.env.production`의 볼륨을 그대로 씁니다. 그 값은 복원한 새 볼륨의 이름이라, 다른 설치에 넣으면 빈 볼륨으로 뜹니다. 이 명령은 데이터 서비스를 먼저 올리고 migrate 작업은 돌리지 않습니다. 핀 파일 없이 이전 릴리스로 되돌린 설치도 핀 파일 인자만 빼고 같은 명령을 씁니다.
+4. `docker compose --env-file .env.production -f docker-compose.production.yml up -d`로 backend를 다시 만듭니다. `restart backend`는 컨테이너를 만들 때의 환경 변수와 마운트를 그대로 쓰므로 `.env.production`을 고친 뒤에는 반영되지 않습니다. 같은 설정에서 마운트된 파일 내용만 바꿨을 때만 `restart backend`로 다시 읽힙니다.
 
 `MENU_DECLARATIONS_FILE`을 비우면 서버의 조립 처리와 위 preflight 검사만 꺼집니다. 두 마운트는 compose에 그대로 남아 있어(비운 경우 빈 `menu-assembly/`) 디렉터리 내용은 backend에서 읽을 수 있는 상태이므로, 키를 쓰지 않는다면 `MENU_KEY_DIR`을 키가 없는 디렉터리로 두세요. `docker compose config`에는 키 경로·URL이 나오므로 [주의](#주의)대로 붙이지 않습니다.
 

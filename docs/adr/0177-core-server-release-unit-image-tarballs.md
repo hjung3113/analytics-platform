@@ -27,7 +27,7 @@
 - **검사:** main push(또는 수동 실행) CI가 tar를 네트워크 없이 `docker load`하고 기동해 `/health/ready` 200을 확인한다. PR CI에는 넣지 않는다(루트 AGENTS.md §Verification).
 - **한 릴리스의 마이그레이션은 더하기만 한다.** 테이블·열을 지우거나 이름·형을 바꾸거나 `NOT NULL`을 거는 단계는 다음 릴리스로 미룬다. 이유: 롤백(N-1)은 DB를 N 스키마에 둔 채 N-1 백엔드를 돌린다. 결정자: 팀장 — 2026-11-25(사내 운영 규칙이라 소유자 질문 아님). main push 검사는 [#2961](https://github.com/hjung3113/analytics-platform/issues/2961).
   - 공간 부여(#3252): 롤백 대상 서버가 공간 부여의 전체 목록과 회수를 처리해야 새 공간 부여 쓰기를 켤 수 있다. v0.51.0부터 목록과 회수 감사가 공간 좌표를 받는다(#3253). 배포 정책은 이전 릴리스로의 이미지 롤백을 보장하기 위해 기본 꺼짐이다. 스위치와 응답 계약은 [공간 부여 API](../architecture/platform-api/api/permissions.md#saved-view-approval-space-grants), 켜기 전 확인은 [업그레이드 런북](../../ops/platform-api/docs/release/backup-restore-upgrade.md#upgrade)을 따른다.
-  - 작업 큐(#4701): pg-boss 12.18은 자기보다 새 스키마에서 기동을 거부한다(12.43부터는 경고만 남긴다). 그래서 12.18 백엔드로 되돌릴 때는 켜기 전에 버전 번호를 되돌리는 SQL 한 줄이 필요하다. 다시 올릴 때는 migrate 작업이 번호를 맞추므로 손으로 할 일이 없다. 절차는 [업그레이드 런북](../../ops/platform-api/docs/release/backup-restore-upgrade.md#job-queue-schema-version)을 따른다.
+  - 작업 큐(#4701): pg-boss 12.18은 자기보다 새 스키마에서 기동을 거부한다(12.43부터는 경고만 남긴다). 그래서 12.18 백엔드로 되돌릴 때는 켜기 전에 버전 번호를 되돌리는 SQL 한 줄이 필요하다. 번호를 다시 올리는 것은 `upgrade.sh`가 부르는 migrate 작업뿐이다. 다른 기동에서 도는 migrate 작업은 번호를 그대로 두므로, 되돌린 설치는 평소 명령으로 계속 운영할 수 있다. 절차는 [업그레이드 런북](../../ops/platform-api/docs/release/backup-restore-upgrade.md#job-queue-schema-version)을 따른다.
 
 ## Considered Options
 
