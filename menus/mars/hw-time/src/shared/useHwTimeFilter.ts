@@ -33,6 +33,21 @@ export function excludedChecks(typeId: string, required: CheckedAxes, checked: C
   if (modules.length || motions.length) return { typeId, modules, motions };
 }
 
+/** Nothing of the type is on: it has no checked Module or no checked Motion. */
+const nothingChecked = ({ modules, motions }: CheckedAxes) => modules.length === 0 || motions.length === 0;
+export const everythingUnchecked = ({ types, selectionFor }: Pick<HwTimeFilter, 'types' | 'selectionFor'>) =>
+  types.length > 0 && types.every(type => nothingChecked(selectionFor(type.id)));
+
+/** What the person turned off, in hierarchy order: a type with nothing left checked by its own name, the others by what is missing. */
+export function uncheckedNames(exclusions: readonly FilterExclusion[], { types, selectionFor }: Pick<HwTimeFilter, 'types' | 'selectionFor'>): string[] {
+  return [...new Set(types.flatMap(type => {
+    const own = exclusions.filter(({ typeId }) => typeId === type.id);
+    if (own.length === 0) return [];
+    if (nothingChecked(selectionFor(type.id))) return [type.id];
+    return [...type.modules.filter(id => own.some(({ modules }) => modules.includes(id))), ...type.motions.filter(id => own.some(({ motions }) => motions.includes(id)))];
+  }))];
+}
+
 export type HwTimeFilter = {
   /** Legacy single-type table projection; charts use selectionFor so step 1 includes every type. */
   moduleType?: HwTimeModuleType;
@@ -42,6 +57,8 @@ export type HwTimeFilter = {
   setTypeChecked: (typeId: string, checks: { modules?: readonly string[]; motions?: readonly string[] }) => void;
   /** Add back only the named display exclusions, in one URL write. */
   restoreExcluded: (exclusions: readonly FilterExclusion[]) => void;
+  /** Every check back on, in one URL write. */
+  checkAll: () => void;
   /** The checks `restoreExcluded` would leave, without writing them. */
   selectionAfterRestoring: (exclusions: readonly FilterExclusion[]) => HwTimeFilter['selectionFor'];
   /** Checked Modules and Motions of the active type, in catalog order. */
@@ -176,10 +193,7 @@ function projectFilter(types: readonly HwTimeModuleType[], rawType: string | nul
 
   return {
     moduleType, types, modules, motions, selectionFor,
-    empty: types.length > 0 && (rawType && moduleType ? [moduleType] : types).every(type => {
-      const checks = selectionFor(type.id);
-      return checks.modules.length === 0 || checks.motions.length === 0;
-    }), split: 'none', unusable,
+    empty: types.length > 0 && (rawType && moduleType ? [moduleType] : types).every(type => nothingChecked(selectionFor(type.id))), split: 'none', unusable,
     restoreExcluded: exclusions => {
       const { modules, motions } = withRestored(types, { moduleSet, motionSet }, exclusions);
       const change: Record<string, string[] | null> = {};
@@ -187,6 +201,7 @@ function projectFilter(types: readonly HwTimeModuleType[], rawType: string | nul
       if (motions.size !== motionSet.size) change.motion = encodeSelection(motionKeys, motions);
       if (Object.keys(change).length) setPage(change, { replace: true });
     },
+    checkAll: () => setPage({ module: null, motion: null }, { replace: true }),
     selectionAfterRestoring: exclusions => {
       const { modules, motions } = withRestored(types, { moduleSet, motionSet }, exclusions);
       const selected = (values: ReadonlySet<string>): Parsed => ({ all: false, selected: [...values], malformed: null });

@@ -1082,7 +1082,7 @@ describe('HW Time approved stepped workspace', () => {
 
   it('blocks the day read for an incomplete branch while keeping the restored drill', async () => {
     await renderOverview('&moduleType=PM&drillMotion=Pump&motionBasis=day&module=PM1', answer, { waitForData: false });
-    expect(await screen.findByText('PM2이 표시 조건에서 빠져 있음')).toBeTruthy();
+    expect(await screen.findByText('계층에서 체크 해제함: PM2')).toBeTruthy();
     const page = new URLSearchParams(window.location.search);
     expect([page.get('drillMotion'), page.get('motionBasis')]).toEqual(['Pump', 'day']);
     expect(requests.some(request => request.endpoint === 'hwTime.equipmentDays')).toBe(false);
@@ -1129,7 +1129,7 @@ describe('HW Time approved stepped workspace', () => {
     fireEvent.click(motion); await settle();
     const page = new URLSearchParams(window.location.search);
     expect([page.get('moduleType'), page.get('drillMotion'), page.get('motionBasis'), page.get('drillModule')]).toEqual(['PM', 'Pump', 'day', null]);
-    expect(screen.getByText('PM2이 표시 조건에서 빠져 있음')).toBeTruthy();
+    expect(screen.getByText('계층에서 체크 해제함: PM2')).toBeTruthy();
     expect(requests.some(request => request.endpoint === 'hwTime.equipmentDays')).toBe(false);
   });
   it('Motion branch checks use the existing repeated filter and leave the Module checks selected', async () => {

@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, expect, it, vi } from 'vitest';
 import type { MenuQuery } from '@ap/contracts';
 import { useRegisterContextEditorFocus } from '@ap/components';
-import { I18nProvider } from '@ap/kernel';
+import { I18nProvider, usePlatform } from '@ap/kernel';
 import { memoryStorage } from '@ap/kernel/testing';
 import { DistributionPanel } from '../DistributionPanel';
 import { fixtureHierarchy } from '../hierarchy.fixtures';
@@ -75,39 +75,108 @@ const hidden = '&module=PM2';
 it('shows a local recovery card for one hidden panel', async () => {
   await renderOverview(`&moduleType=PM&trend=PM1%2FChuck${hidden}`);
   const body = panel('trend');
-  expect(body.getByText('PM1이 표시 조건에서 빠져 있음')).toBeTruthy();
-  fireEvent.click(body.getByRole('button', { name: '필터에서 다시 표시' }));
-  await waitFor(() => expect(body.queryByText('PM1이 표시 조건에서 빠져 있음')).toBeNull());
+  expect(body.getByText('계층에서 체크 해제함: PM1')).toBeTruthy();
+  fireEvent.click(body.getByRole('button', { name: '다시 표시' }));
+  await waitFor(() => expect(body.queryByText('계층에서 체크 해제함: PM1')).toBeNull());
 });
 
 it('shares one recovery band between panels hidden by the same value', async () => {
   await renderOverview(`&moduleType=PM&trend=PM1%2FChuck${hidden}&pins=scatter&pins=distribution`, respondWithDistribution);
-  const band = within(screen.getByRole('group', { name: '필터로 가려진 결과' }));
-  expect(band.getByRole('button', { name: '필터에서 다시 표시' })).toBeTruthy();
+  const band = within(screen.getByRole('group', { name: '체크 해제로 가려진 결과' }));
+  expect(band.getByRole('button', { name: '다시 표시' })).toBeTruthy();
   for (const id of ['trend', 'scatter', 'distribution']) {
-    expect(panel(id).getByText('PM1이 표시 조건에서 빠져 있음')).toBeTruthy();
-    expect(panel(id).queryByRole('button', { name: '필터에서 다시 표시' })).toBeNull();
+    expect(panel(id).getByText('계층에서 체크 해제함: PM1')).toBeTruthy();
+    expect(panel(id).queryByRole('button', { name: '다시 표시' })).toBeNull();
   }
 });
 
 it('uses inline reasons and scoped actions when hidden panels have different exclusions', async () => {
-  await renderOverview(`${drilled}&trend=PM2%2FPump&module=TR1&pins=scatter`, answer, { waitForData: false });
-  const allBands = () => screen.getAllByRole('group', { name: '필터로 가려진 결과' });
-  // The trend's, the drilled Module's (its bars and the scatter) and the previous step's.
-  await waitFor(() => expect(allBands()).toHaveLength(3));
+  await renderOverview(`${drilled}&trend=PM2%2FPump&motion=PM/Dechuck&pins=scatter`, answer, { waitForData: false });
+  const allBands = () => screen.getAllByRole('group', { name: '체크 해제로 가려진 결과' });
+  // The trend's, and the drilled Motion's (both bars and the scatter).
+  await waitFor(() => expect(allBands()).toHaveLength(2));
   const bands = allBands();
   const trend = panel('default-trend');
   const scatter = panel('scatter');
-  expect(trend.getByText('PM2이 표시 조건에서 빠져 있음')).toBeTruthy();
-  expect(scatter.getByText('PM1이 표시 조건에서 빠져 있음')).toBeTruthy();
-  expect(trend.queryByRole('button', { name: '필터에서 다시 표시' })).toBeNull();
-  expect(scatter.queryByRole('button', { name: '필터에서 다시 표시' })).toBeNull();
-  const band = bands.find(node => within(node).queryByText('PM2이 표시 조건에서 빠져 있음'))!;
-  fireEvent.click(within(band).getByRole('button', { name: '필터에서 다시 표시' }));
-  await waitFor(() => expect(trend.queryByText('PM2이 표시 조건에서 빠져 있음')).toBeNull());
-  // The previous step has bars again; the scatter still shares PM1's action with the current bars.
-  expect(scatter.getByText('PM1이 표시 조건에서 빠져 있음')).toBeTruthy();
+  expect(trend.getByText('계층에서 체크 해제함: Pump')).toBeTruthy();
+  expect(scatter.getByText('계층에서 체크 해제함: Chuck')).toBeTruthy();
+  expect(trend.queryByRole('button', { name: '다시 표시' })).toBeNull();
+  expect(scatter.queryByRole('button', { name: '다시 표시' })).toBeNull();
+  const band = bands.find(node => within(node).queryByText('계층에서 체크 해제함: Pump'))!;
+  fireEvent.click(within(band).getByRole('button', { name: '다시 표시' }));
+  await waitFor(() => expect(trend.queryByText('계층에서 체크 해제함: Pump')).toBeNull());
+  // The scatter still shares its action with the bars.
+  expect(scatter.getByText('계층에서 체크 해제함: Chuck')).toBeTruthy();
   expect(allBands()).toHaveLength(1);
+});
+
+const shown = async (id: string) => within(await screen.findByRole('region', { name: `panel ${id}` }));
+const HIDDEN = '체크 해제로 가려진 결과';
+/** The checks in force. They stay out of the visible address. */
+let checks: () => string[][];
+function ChecksProbe() {
+  const { pageParams } = usePlatform();
+  checks = () => [pageParams('module'), pageParams('motion')].map(values => [...values]);
+  return null;
+}
+const probed = { children: <ChecksProbe />, waitForData: false };
+
+it('names a Module type with nothing left checked, and the missing Modules and Motions of the others, in hierarchy order', async () => {
+  await renderOverview('&pins=equipmentDays&module=PM1&module=TR2&module=TR1&motion=PM/Vent&motion=PM/Chuck&motion=TR/Pick&motion=TR/Place&motion=TR/Rotate&motion=TR/Extend&motion=LK/Pump', answer, probed);
+  const body = await shown('equipmentDays');
+  const text = '계층에서 체크 해제함: PM2 · Dechuck · Pump · Transfer · LK';
+  expect(body.getByText(text)).toBeTruthy();
+  fireEvent.click(body.getByRole('button', { name: '다시 표시' }));
+  await waitFor(() => expect(body.queryByText(text)).toBeNull());
+  expect(checks()).toEqual([[], []]);
+});
+
+it('brings back only what its line names', async () => {
+  await renderOverview(`${drilled}&module=PM2&motion=PM/Chuck&pins=scatter`, answer, probed);
+  const text = '계층에서 체크 해제함: PM1';
+  expect(await (await shown('scatter')).findByText(text)).toBeTruthy();
+  fireEvent.click(within(screen.getByRole('group', { name: HIDDEN })).getByRole('button', { name: '다시 표시' }));
+  await waitFor(() => expect(panel('scatter').queryByText(text)).toBeNull());
+  expect(checks()).toEqual([['PM1', 'PM2'], ['PM/Chuck']]);
+});
+
+it('gives panels that miss different things of one unchecked type a single line that brings all of them back', async () => {
+  await renderOverview(`${drilled}&trend=PM2%2FPump&module=TR1&pins=scatter`, answer, probed);
+  const text = '계층에서 체크 해제함: PM';
+  for (const id of ['default-trend', 'scatter', 'current']) expect(await (await shown(id)).findByText(text)).toBeTruthy();
+  fireEvent.click(within(screen.getByRole('group', { name: HIDDEN })).getByRole('button', { name: '다시 표시' }));
+  await waitFor(() => expect(screen.queryByText(text)).toBeNull());
+  expect(checks()[0]).toEqual(['PM1', 'PM2', 'TR1']);
+});
+
+it('says once that everything is unchecked, whatever each panel needs, and shows all in one replaced entry', async () => {
+  // The bars, the previous bars, the scatter and the day heatmap each miss other checks.
+  await renderOverview(`${drilled}&module=~none&motion=~none&pins=scatter&pins=equipmentDays`, answer, probed);
+  const text = '계층에서 모두 체크 해제함';
+  for (const id of ['previous', 'current', 'scatter', 'equipmentDays']) expect(await (await shown(id)).findByText(text)).toBeTruthy();
+  const bar = screen.getByRole('group', { name: HIDDEN });
+  expect(within(bar).getByText(HIDDEN)).toBeTruthy();
+  expect(within(bar).getByText(text)).toBeTruthy();
+  // The live region speaks the same sentence, once.
+  const spoken = [...document.querySelectorAll('[aria-live="polite"]')].filter(node => node.textContent?.includes(text));
+  expect(spoken.map(node => node.textContent)).toEqual([text]);
+  expect(screen.queryByText(/체크 해제함: |필터로|필터에서/)).toBeNull();
+  const push = vi.spyOn(history, 'pushState');
+  const replace = vi.spyOn(history, 'replaceState');
+  fireEvent.click(within(bar).getByRole('button', { name: '모두 보이기' }));
+  await waitFor(() => expect(screen.queryByText(text)).toBeNull());
+  expect(checks()).toEqual([[], []]);
+  expect([push.mock.calls.length, replace.mock.calls.length]).toEqual([0, 1]);
+  vi.restoreAllMocks();
+});
+
+it('says everything is unchecked on the only hidden panel too', async () => {
+  await renderOverview('&module=~none', answer, { waitForData: false });
+  const body = await shown('current');
+  expect(await body.findByText('계층에서 모두 체크 해제함')).toBeTruthy();
+  expect(screen.queryByRole('group', { name: HIDDEN })).toBeNull();
+  fireEvent.click(body.getByRole('button', { name: '모두 보이기' }));
+  expect(await body.findByTestId('hw-current')).toBeTruthy();
 });
 
 it.each(['empty', 'ok'] as const)('renders the SDK empty state for a histogram response of %s', async outcome => {

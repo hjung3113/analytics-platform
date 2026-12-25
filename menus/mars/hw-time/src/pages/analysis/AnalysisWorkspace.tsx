@@ -4,7 +4,7 @@ import { EQUIPMENT_SELECTION_DIMENSION, isAnswered, PANEL_INSTANCE_INPUTS_MAX, P
 import { ANALYSIS_SELECTION_MAX_VALUES, analysisSelectionParam, holdsSelection, AnalysisSelectionInstances, formatText, parseAnalysisSelection, useAnalysisSelectionInputs, useDrill, useAnalysisSelectionOutput, useAnalysisSelectionReader, useI18n, useMenuQuery, useMessages, usePageParam, usePlatformSelector, useQueryContext, useSavedViewOpened, useSideBySide, type DrillNavigationOptions, type DrillTrailStep, type MenuQueryState, type MenuPlatform, type Text } from '@ap/kernel';
 import {
   AnalysisChart, AnalysisChartFrame, DrillLayout, LegendTree, LoadingBlock, PageKeyWarning, QueryView, StateMessage,
-  column, conditional, declaredWorkspace, DeclaredWorkspace, getAnalysisSelectionFilterBadge, panelSlots, preset, resolveAnalysisSelectionFilter, split, tabs, usePanelOptions, usePinnedPanels, useWorkspacePanels, type AnalysisChartFrameProps, type AnalysisChartProps, type ChartPoint, type ChartPointAction, type LegendTreeNode, type MadeChartPanel, type NextAnalysisRows, type OpenPanel, type PanelOption, type PanelOptionValues, type WorkspacePanels, type WorkspacePlacement, type WorkspaceRole,
+  column, conditional, declaredWorkspace, DeclaredWorkspace, focusPageFallback, getAnalysisSelectionFilterBadge, panelSlots, preset, resolveAnalysisSelectionFilter, split, tabs, usePanelOptions, usePinnedPanels, useWorkspacePanels, type AnalysisChartFrameProps, type AnalysisChartProps, type ChartPoint, type ChartPointAction, type LegendTreeNode, type MadeChartPanel, type NextAnalysisRows, type OpenPanel, type PanelOption, type PanelOptionValues, type WorkspacePanels, type WorkspacePlacement, type WorkspaceRole,
 } from '@ap/components';
 import { Button } from '@ap/ui';
 import { HW_TIME_MOTION_COLORS, HW_TIME_EQUIPMENT_ID_PATTERN, HW_TIME_MAX_ROWS, HW_TIME_UNIT, MOTION_EQUIPMENT_KEY, hwTime, hwTimeOverview, validPanelDate, verdictCodec, type HtmStatus, type HwTimeMatrix, type HwTimeMatrixParams, type HwTimePanelParams, type HwTimeTableParams, type HwTimeTableRow } from '../../endpoints';
@@ -115,7 +115,6 @@ function matricesView(queries: MatrixQueries, required: readonly string[], body:
 function Hierarchy({ filter, currentId, onDrill, root }: { filter: HwTimeFilter; currentId: string | null; onDrill: (id: string) => void; root: React.RefObject<HTMLDivElement | null> }) {
   const m = useMessages(S);
   const shared = useMessages(HW_TIME_MESSAGES);
-  const setPage = usePlatformSelector(platform => platform.setPage);
   const path = currentId?.split('/') ?? [];
   const pathIds = path.map((_, index) => path.slice(0, index + 1).join('/'));
   const [expansion, setExpansion] = useState(() => ({ currentId, ids: new Set(pathIds) }));
@@ -159,7 +158,7 @@ function Hierarchy({ filter, currentId, onDrill, root }: { filter: HwTimeFilter;
   };
   return <div ref={root} className="flex h-full min-h-0 flex-col gap-2 p-2">
     <div className="min-h-0 flex-1 overflow-auto"><LegendTree label={m('tree')} nodes={nodes} visible={visible} checkedOf={checkedOf} onCheck={onCheck}
-      onVisibleChange={() => setPage({ module: null, motion: null }, { replace: true })}
+      onVisibleChange={filter.checkAll}
       drillOnName canDrill={() => true} expanded={expansion.ids} onExpandedChange={ids => setExpansion({ currentId, ids })}
       currentId={currentId} currentLabel={m('current')} hint={m('treeHint')} onDrill={onDrill} /></div>
     {filter.unusable.length > 0 && <p className="t-caption text-text-secondary">{shared('filterUnusable')}: {filter.unusable.join(', ')}</p>}
@@ -840,7 +839,23 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
     const [type = null, motion = null, module = null] = id.split('/');
     return rangeOptions({ type, motion, module });
   }, [rangeOptions]);
-  const clearBrush = useCallback(() => setPage({ [TREND_RANGE_OUTPUT.key]: null }), [setPage]);
+  /** The clear control that had the focus as it was used. It is disabled or gone once the range is. */
+  const clearedFrom = useRef<HTMLElement | null>(null);
+  const clearBrush = useCallback((source: HTMLElement) => {
+    clearedFrom.current = source.ownerDocument.activeElement === source ? source : null;
+    setPage({ [TREND_RANGE_OUTPUT.key]: null });
+  }, [setPage]);
+  // After the clear is drawn: without its range an overlay may go back to the split view, which has no plot of its own.
+  useLayoutEffect(() => {
+    const source = clearedFrom.current;
+    if (brushRange || !source) return;
+    clearedFrom.current = null;
+    if (![source, document.body].includes(document.activeElement as HTMLElement)) return;
+    const slot = trendPanels[0]?.slot ?? '';
+    const panel = workspaceRoot.current?.querySelector<HTMLElement>(`[data-dock-panel=${JSON.stringify(slot)}][data-dock-visible="true"]`);
+    if (panel) (panel.querySelector<HTMLElement>('[data-chart-plot]') ?? panel).focus({ preventScroll: true });
+    else focusPageFallback(workspaceRoot.current);
+  });
   const distributionLinked = pageParam(DISTRIBUTION_LINK_KEY) !== DISTRIBUTION_DETACHED;
   const motionLink: MotionRangeLink | undefined = hasTarget ? { store: rangeStore, brush: brushRange, clearBrush, trendDates, distributionLinked,
     toggleDistributionLink: () => setPage({ [DISTRIBUTION_LINK_KEY]: distributionLinked ? DISTRIBUTION_DETACHED : null }) } : undefined;
