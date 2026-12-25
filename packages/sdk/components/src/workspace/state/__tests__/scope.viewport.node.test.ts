@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { applyCommand } from '../commands';
 import { initializedWorkspace } from '../read';
-import { layoutForDisplay, openingRowCaps } from '../rows';
+import { layoutForDisplay } from '../rows';
 import { openScope, settleViewport } from '../scope';
 import type { Ctx } from '../types';
 
@@ -46,9 +46,10 @@ it('preserves fixed heights and shared memory during first measurement', () => {
   const saved = applyCommand(initializedWorkspace(measured), { type: 'resizeRow', index: 0, px: 900 }, measured);
   const smaller: Ctx = { ...unmeasured, viewport: { visible: 800, fitBaseline: 760, oneRow: 760 } };
 
-  const settled = settleViewport(saved, { state: saved, hasStoredState: true }, smaller);
+  const opened = openScope(smaller, JSON.parse(JSON.stringify(saved)));
+  const settled = settleViewport(opened.state, opened, smaller);
   expect(settled.layout).toMatchObject({ mode: 'stack', rows: [{ px: 900 }, { px: 750 }] });
-  expect(layoutForDisplay(settled, smaller, openingRowCaps(saved.layout, 800))).toMatchObject({
+  expect(layoutForDisplay(settled, smaller, 800)).toMatchObject({
     mode: 'stack', rows: [{ px: 800 }, { px: 750 }],
   });
 });

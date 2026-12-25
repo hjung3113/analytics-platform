@@ -7,6 +7,7 @@ import { applyCommand } from '../commands';
 import { migrate } from '../migrate';
 import * as migration from '../migrate';
 import { readWorkspace } from '../read';
+import { layoutForDisplay } from '../rows';
 import { reconcileStage } from '../stage';
 import type { Command, Ctx, PanelPlace, WorkspaceSpec, WorkspaceState } from '../types';
 
@@ -141,7 +142,11 @@ it('stores a raised row minimum through reload (#3539)', () => {
   const context = { ...ctx, spec: declared };
   const first = readWorkspace(raw, declared, context);
   expect(first.layout.mode === 'stack' && first.layout.rows.map(({ px }) => px)).toEqual([20500, 530]);
-  expect(readWorkspace(preferences(first), declared, context)).toEqual(first);
+  // The limit is not stored; the minimum draws the row as high after the reload.
+  const reread = readWorkspace(preferences(first), declared, context);
+  expect(preferences(reread)).toEqual(preferences(first));
+  expect(layoutForDisplay(reread, context, 600)).toEqual(layoutForDisplay(first, context, 600));
+  expect(reread.layout.mode === 'stack' && reread.layout.rows.map(({ px }) => px)).toEqual([20500, 530]);
 });
 
 it('keeps the row height when moving an existing row to the bottom', () => {

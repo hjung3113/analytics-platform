@@ -2,9 +2,12 @@ import fc from 'fast-check';
 import { expect, it } from 'vitest';
 import type { FreeNode, StackRow } from '../../../dock/engine/tree';
 import { applyCommand } from '../commands';
-import { automaticRows, rowMemberIds, layoutWithRowPx } from '../rows';
+import { automaticRows, drawnRows, rowMemberIds, layoutWithRowPx } from '../rows';
 import type { Ctx, WorkspaceSpec, WorkspaceState } from '../types';
 import { readWorkspace } from '../read';
+
+/** As stored: a new row has its height at once, and its limit waits for the first measurement. */
+const wire = (layout: WorkspaceState['layout']): unknown => JSON.parse(JSON.stringify(layout));
 
 // Height projection and lineage
 {
@@ -61,16 +64,17 @@ function snapshot(state: WorkspaceState) {
   return state.layout.rows.map(({ node, px }) => ({ node, px }));
 }
 
-it('T-rows: records seen preferences only after measuring and raises only for a new declaration', () => {
+it('T-rows: answers a new declaration once, also before measuring', () => {
   const home = stack([group('p'), group('a')], [261, 263]);
   const ctx = context(['p', 'a'], {
     rowPreferred: (node) => node.type === 'group' && node.active === 'a' ? 485 : undefined,
     preferredHeights: new Map([['a', 485], ['p', -10]]),
   });
   const unmeasured = applyCommand(home, { type: 'measure' }, { ...ctx, viewport: null });
-  expect(unmeasured.preferredSeen).toBeUndefined();
+  expect(unmeasured.preferredSeen).toEqual({ a: 485 });
+  expect(snapshot(unmeasured).map(({ px }) => px)).toEqual([261, 485]);
   const measured = applyCommand(unmeasured, { type: 'measure' }, ctx);
-  expect(measured.preferredSeen).toEqual({ a: 485 });
+  expect(measured).toBe(unmeasured);
   const lowered = applyCommand(measured, { type: 'resizeRow', index: 1, px: 291 }, ctx);
   expect(snapshot(applyCommand(lowered, { type: 'constraints' }, ctx)).map(({ px }) => px)).toEqual([261, 291]);
   const forgotten = applyCommand(lowered, { type: 'measure' }, { ...ctx, spec: { ...ctx.spec, preferredHeights: new Map() } });
@@ -121,8 +125,10 @@ it.each(memoryKinds)('T-sharedmem: %s saves changed proportions and preserves th
   expect(remembered!.share!.w / remembered!.share!.of).toBeCloseTo(kind === 'resize' ? 0.4 : 0.3, 8);
 });
 
-type ModelRow = { members: Set<string>; px: number };
-const modelRow = (members: string[], px: number): ModelRow => ({ members: new Set(members), px });
+/** `limit` is what the row is drawn at most when nobody dragged its height. */
+type ModelRow = { members: Set<string>; px: number; limit?: number };
+const modelRow = (members: string[], px: number): ModelRow => ({ members: new Set(members), px, limit: px > 620 ? 620 : undefined });
+const drawn = ({ px, limit = px }: ModelRow) => Math.min(px, limit);
 const overlap = (first: Set<string>, second: Set<string>) => [...first].filter(id => second.has(id)).length;
 
 function lineage(before: ModelRow[], membership: string[][], preference: number): ModelRow[] {
@@ -132,6 +138,7 @@ function lineage(before: ModelRow[], membership: string[][], preference: number)
     const match = [...donors].find(old => old.members.size === row.members.size && overlap(row.members, old.members) === old.members.size);
     if (match) {
       row.px = match.px;
+      row.limit = match.limit;
       donors.delete(match);
     }
   }
@@ -149,9 +156,10 @@ function lineage(before: ModelRow[], membership: string[][], preference: number)
     }
     if (!pair) break;
     pair[0].px = pair[1].px;
+    pair[0].limit = pair[1].limit;
     donors.delete(pair[1]);
   }
-  return next.map(({ members, px }) => ({ members, px: px || (members.has('p') && preference ? Math.min(620, preference) : 360) }));
+  return next.map(row => row.px ? row : modelRow([...row.members], row.members.has('p') && preference ? preference : 360));
 }
 
 it('M-rows: replays stack lineage, created rows, viewport resizes and one-time preferences', () => {
@@ -172,7 +180,8 @@ it('M-rows: replays stack lineage, created rows, viewport resizes and one-time p
       if (step.kind === 'resize') {
         state = applyCommand(state, { type: 'resizeRow', index, px: step.value }, ctx);
         const row = model[index]!;
-        row.px = Math.min(step.value, Math.max(620, row.px));
+        const height = Math.min(step.value, Math.max(620, drawn(row)));
+        if (height !== drawn(row)) Object.assign(row, { px: height, limit: undefined });
       } else if (step.kind === 'measure') {
         ctx = { ...baseline, spec: {
           ...baseline.spec, preferredHeights: new Map([['p', step.value]]),
@@ -180,7 +189,7 @@ it('M-rows: replays stack lineage, created rows, viewport resizes and one-time p
         } };
         state = applyCommand(state, { type: 'measure' }, ctx);
         const row = model.find(row => row.members.has('p'))!;
-        if (step.value > seen) row.px = Math.max(row.px, Math.min(620, step.value));
+        if (step.value > seen && step.value > row.px) Object.assign(row, { px: step.value, limit: step.value > 620 ? Math.max(620, drawn(row)) : undefined });
         seen = step.value;
       } else if (step.kind === 'structure') {
         const membership = [0, 1, 2, 3].map(rank => names.filter((_, at) => step.membership[at] === rank)).filter(ids => ids.length);
@@ -196,10 +205,11 @@ it('M-rows: replays stack lineage, created rows, viewport resizes and one-time p
         if (source.members.size === 1) model = [...model.filter(row => row !== source), source];
         else {
           source.members.delete(id);
-          model.push(modelRow([id], id === 'p' && seen ? Math.min(620, seen) : 360));
+          model.push(modelRow([id], id === 'p' && seen ? seen : 360));
         }
       }
-      expect(snapshot(state).map(({ node, px }) => ({ members: new Set(panels(node)), px }))).toEqual(model);
+      expect(snapshot(state).map(({ node, px }) => ({ members: new Set(panels(node)), px }))).toEqual(model.map(({ members, px }) => ({ members, px })));
+      if (state.layout.mode === 'stack') expect(drawnRows(state.layout.rows, ctx.spec, 620).map(({ px }) => px)).toEqual(model.map(drawn));
     }
   }), { seed: 3548, numRuns: process.env.WORKSPACE_PLACEMENT_SWEEP === '2' ? 500 : 35 });
 });
@@ -322,16 +332,16 @@ it('places a shared row after the first qualifying below row even when later ord
   const output = applyCommand(input, { type: 'stage' }, { ...ctx, spec: {
     ...ctx.spec, sharedRows: [{ id: 'one', panels: ['a'] }],
   } });
-  expect(output.layout).toEqual({ mode: 'stack', rows: [
-    { node: p, px: 430 }, { node: a }, { node: b, px: 480 },
+  expect(wire(output.layout)).toEqual({ mode: 'stack', rows: [
+    { node: p, px: 430 }, { node: a, px: 360 }, { node: b, px: 480 },
   ] });
 });
 
 it('does not replace marked shared rows when another member arrives', () => {
   const input = { ...stack({ node: p, px: 402 }, { node: a, px: 471 }, { node: c, px: 410 }), memory: { marked: ['a'] } };
   const ctx: Ctx = { spec, viewport: null };
-  expect(applyCommand(input, { type: 'stage' }, ctx).layout).toEqual({
-    mode: 'stack', rows: [{ node: p, px: 402 }, { node: a, px: 471 }, { node: c, px: 410 }, { node: b }],
+  expect(wire(applyCommand(input, { type: 'stage' }, ctx).layout)).toEqual({
+    mode: 'stack', rows: [{ node: p, px: 402 }, { node: a, px: 471 }, { node: c, px: 410 }, { node: b, px: 360 }],
   });
 });
 
@@ -363,8 +373,8 @@ it('bounds oversized remembered member weights without changing their equal rati
     sharedRows: { one: { widths: { a: cap, b: cap } } },
   };
   const output = applyCommand(input, { type: 'stage' }, { viewport: null, spec: { ...spec, panelIds: ['p', 'a', 'b'] } });
-  expect(output.layout).toEqual({ mode: 'stack', rows: [
-    { node: p, px: 440 }, { node: branch('row', [500_000, 500_000], a, b) },
+  expect(wire(output.layout)).toEqual({ mode: 'stack', rows: [
+    { node: p, px: 440 }, { node: branch('row', [500_000, 500_000], a, b), px: 360 },
   ] });
 });
 
@@ -385,8 +395,8 @@ it('keeps exact-capacity member widths in a restored shared row', () => {
     sharedRows: { one: { widths: { a: weight, b: weight } } },
   };
   const output = applyCommand(input, { type: 'stage' }, { viewport: null, spec: { ...spec, panelIds: ['p', 'a', 'b'] } });
-  expect(output.layout).toEqual({ mode: 'stack', rows: [
-    { node: p, px: 440 }, { node: branch('row', [weight, weight], a, b) },
+  expect(wire(output.layout)).toEqual({ mode: 'stack', rows: [
+    { node: p, px: 440 }, { node: branch('row', [weight, weight], a, b), px: 360 },
   ] });
 });
 }

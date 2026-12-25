@@ -32,15 +32,15 @@ import { createPortal } from 'react-dom';
 import { useWorkspaceEdgeSlot, WorkspaceEdgeSlotBoundary } from './edgeSlot';
 import { standaloneWorkspaceKeys, storedWorkspaceDeletesPanels, workspaceStorageKeys, type PanelWorkspaceStorage } from './state/storage';
 import { applyCommand } from './state/commands';
-import { readWorkspace, normalizeWorkspace } from './state/read';
+import { normalizeWorkspace } from './state/read';
 import { layoutForDisplay } from './state/rows';
-import { applyWorkspaceCommands, reconcileWorkspaceDeclaration, settleOpeningRows } from './state/scope';
+import { applyWorkspaceCommands, reconcileWorkspaceDeclaration, settleWaitingRows } from './state/scope';
 import { readWorkspaceRecord, type PaneView } from './state/store';
 import { useWorkspacePreference } from './useWorkspacePreference';
 import { enterScope, type LayoutHandover } from './layoutHandover';
 import { compactStateOf, type CompactArrangement, type CompactEdit } from './compactEdit';
 import { projectFitDrop } from './fitDrop';
-import type { Command, Ctx, PanelWorkspaceLayout, Viewport, WorkspacePanelSplit, WorkspaceSpec, WorkspaceState } from './state/types';
+import type { Command, Ctx, PanelWorkspaceLayout, Viewport, WorkspacePanelSplit, WorkspaceSpec } from './state/types';
 import { canMoveBelow, dockRoot, rowMinimumOf, rowPreferredOf, validPreferred, WORKSPACE_ID, WORKSPACE_PANEL_ID, NEW_ROW_HEIGHT } from '../dock/workspaceGeometry';
 import { useRegisterPageFlow } from '../pageFlow';
 import { alignUnderChrome, claimRowPlacement, restoreScrollOffset, scrollContainerOf, stickyChromeHeight, useVisibleAreaHeight, type RowPlacement } from '../visibleArea';
@@ -143,8 +143,9 @@ export type PanelWorkspacePanel = {
   minHeight?: number;
   /**
    * px of the panel body (below the 40px strip) at which its content does not overflow. A stacked row whose panels declare it starts that tall (the
-   * tallest panel of a row; rows stacked inside a row add up), within the row's minimum and the visible height. Undeclared rows keep the default.
-   * A stored stack row below its preferred height is raised once for a new or increased declaration (#2786), within the row's limits.
+   * tallest panel of a row; rows stacked inside a row add up). The height is stored whole and drawn up to the area visible at that moment, never below the
+   * row's minimum. Undeclared rows keep the default.
+   * A stored stack row below its preferred height is raised once for a new or increased declaration (#2786), in the same way.
    */
   preferredHeight?: number;
   /** Keeps an existing stack row height when a new or increased preferred height would raise it. */
@@ -427,7 +428,12 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const visible = useVisibleAreaHeight(root, true);
   const maxRow = visible ?? DEFAULT_VISIBLE;
   const [viewport, setViewport] = useState<Viewport | null>(null);
-  const ctx: Ctx = { spec, viewport };
+  // Below `compactBelow` the declared compact arrangement is shown in memory.
+  // Only the side of `compactBelow` is state: a resize that stays on one side re-renders nothing (#823).
+  const [narrow, setNarrow] = useState(false);
+  // An area measured at another height or on the other side is no longer the one this render has: what needs it waits for the next.
+  const observed = !narrow && viewport !== null && viewport.visible === visible ? viewport : null;
+  const ctx: Ctx = { spec, viewport: observed };
   const scopeKey = persistenceScope ?? null;
   const writable = keys !== null && !readOnly;
   const read = () => readWorkspaceRecord(keys, storage, scopeKey);
@@ -439,12 +445,9 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const captured = handover?.captured;
   const enter = (shown: PaneView | null) => enterScope({ keys, storage, scope: scopeKey, captured }, shown, ctx, { declaration, removedSeq });
   const [view, setView] = useState<PaneView>(() => enter(null).view);
-  const { opening, state: storedState, edit, caps } = view;
+  const { opening, state: storedState, edit } = view;
   const seenPanels = view.declaration;
   const seenRemovedSeq = view.removedSeq;
-  // Below `compactBelow` the declared compact arrangement is shown in memory.
-  // Only the side of `compactBelow` is state: a resize that stays on one side re-renders nothing (#823).
-  const [narrow, setNarrow] = useState(false);
   const [edgesNarrow, setEdgesNarrow] = useState(false);
   // The side of `compactBelow` as the effects below must see it in the very commit that learns it (the state is still last render's there).
   const narrowNow = useRef(false);
@@ -499,21 +502,13 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       ? { type: 'delete', panelId: firstDeleted, panelIds: remainingDeleted }
       : null;
     const afterDeletes = deleteCommand
-      ? applyWorkspaceCommands({ state: storedState, caps }, [deleteCommand], ctx)
-      : { state: storedState, caps };
+      ? applyWorkspaceCommands(storedState, [deleteCommand], ctx) : storedState;
     const followDefault = defaultLayoutRevision !== undefined && defaultLayoutRevision !== seenPanels.defaultLayoutRevision
       && !opening.opened.hasStoredState && edit === null;
-    let reconciled = afterDeletes;
-    let nextOpening = opening;
-    if (followDefault) {
-      const state = readWorkspace(null, spec, ctx);
-      reconciled = { state, caps: null };
-      nextOpening = { ...opening, opened: { ...opening.opened, state } };
-    }
-    if (!followDefault && declarationChanged) {
-      reconciled = reconcileWorkspaceDeclaration(afterDeletes, ctx, storedState.layout);
-    }
-    const deletedChange = afterDeletes.state !== storedState;
+    const current = { state: afterDeletes, opened: opening.opened };
+    const reconciled = followDefault || declarationChanged
+      ? reconcileWorkspaceDeclaration(current, { followsDefault: followDefault, seen: storedState.layout }, ctx) : current;
+    const deletedChange = afterDeletes !== storedState;
     const memoryDeleteWrite = deletedChange && (edit !== null || opening.opened.hasStoredState);
     const storedDeleteWrite = !memoryDeleteWrite && deleteIds.length > 0 && writable
       && storedWorkspaceDeletesPanels(read().input, deleteIds, ctx);
@@ -523,9 +518,8 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     const nextEdit = shouldWrite ? { consumed: false } : edit;
     setView({
       ...view,
-      opening: nextOpening,
+      opening: reconciled.opened === opening.opened ? opening : { ...opening, opened: reconciled.opened },
       state: reconciled.state,
-      caps: reconciled.caps,
       edit: nextEdit,
       declaration: declarationChanged ? declaration : seenPanels,
       removedSeq: removing ? removedSeq : seenRemovedSeq,
@@ -537,14 +531,9 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       const nextCompact = declarationChanged ? normalizeWorkspace(compactDeleted, compactCtx, 'live', compactState.layout) : compactDeleted;
       if (nextCompact !== compactState) setCompactEdit({ arrangement, state: nextCompact });
     }
-  } else if (!opening.viewportSettled && storedState.layout.mode === 'stack' && !narrow && viewport !== null) {
-    const { state, opened, caps: nextCaps } = settleOpeningRows(storedState, opening.opened, { spec, viewport }, caps);
-    setView({
-      ...view,
-      opening: { ...opening, viewportSettled: true, opened },
-      state,
-      caps: nextCaps,
-    });
+  } else if (observed) {
+    const { state, opened } = settleWaitingRows({ state: storedState, opened: opening.opened }, { spec, viewport: observed });
+    if (state !== storedState) setView({ ...view, opening: opened === opening.opened ? opening : { ...opening, opened }, state });
   }
   const stored = storedState;
   const derived = compactSpec && compact ? applyCommand({ ...stored, layout: { mode: 'fit', root: dockRoot(stored.layout) } },
@@ -587,7 +576,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     keys,
     storage,
     view,
-    env: { spec, viewport, keys, writable },
+    env: { spec, viewport: observed, keys, writable },
     onView,
   });
   const attach = handover?.attach;
@@ -625,7 +614,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       handleRef.current?.dispatch(commands, () => (narrow ? null : readViewport()));
     }
   }, [readViewport, handleRef]);
-  const projectMove = (edit: MoveEdit) => projectFitDrop(view, { spec, viewport: null }, edit);
+  const projectMove = (edit: MoveEdit) => projectFitDrop(view.state, { spec, viewport: null }, edit);
   const moveScope = useMemo(() => ({ dragScope, scopeKey, panelIdentity }), [dragScope, scopeKey, panelIdentity]);
   const removePanel = useCallback((id: string, onRemove?: () => void) => {
     const { arrangement, narrow, derived, compactCtx, panels: livePanels, primaryId: livePrimary } = live.current;
@@ -991,7 +980,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     return alignment;
   };
 
-  const display = stackActive ? layoutForDisplay(stored, ctx, caps) : undefined;
+  const display = stackActive ? layoutForDisplay(stored, { spec, viewport }, maxRow) : undefined;
   let rows: DockRows | undefined;
   if (display?.mode === 'stack') {
     const heights: number[] = [];

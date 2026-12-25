@@ -96,7 +96,8 @@ export type WorkspaceSpec = {
 };
 
 export type Viewport = { visible: number; fitBaseline: number; oneRow: number };
-export type RowHeightOrigin = 'stored' | 'live';
+/** Where the rows come from. `opened` is a stored state at an opening (`openScope`), which answers preferences also while the area is unknown. */
+export type RowHeightOrigin = 'stored' | 'opened' | 'live' | 'entry';
 
 export type Ctx = { spec: WorkspaceSpec; viewport: Viewport | null };
 

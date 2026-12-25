@@ -42,6 +42,9 @@ function reload(state: WorkspaceState, ctx: Ctx, salt: number): WorkspaceState {
   return readWorkspace(readRawRecord(store, keys), ctx.spec, ctx);
 }
 
+/** Without the limits: they say what a row was drawn at when it got its height, and a reload gives them anew. */
+const asStored = (layout: Layout): unknown => JSON.parse(JSON.stringify(layout));
+
 function withoutReopen(state: WorkspaceState): WorkspaceState {
   const { hiddenLayout: _record, ...rest } = state;
   return rest;
@@ -98,10 +101,10 @@ describe.each([
           // Keep the selected tabs already visible and then select the reopened tab.
           const layout = activate(selectedTabs(state.layout).reduce(activate, expected.layout), id);
           const shown = run(state, show(id));
-          expect(shown.layout).toEqual(layout);
+          expect(asStored(shown.layout)).toEqual(asStored(layout));
           for (const stillHidden of remaining) expect(shown.panels?.[stillHidden]).toEqual(hidden.panels?.[stillHidden]);
           state = reload(shown, ctx, input.salt + index);
-          expect(state.layout).toEqual(layout);
+          expect(asStored(state.layout)).toEqual(asStored(layout));
           expect(state.hiddenLayout?.hidden).toEqual(remaining.length ? remaining : undefined);
         }
       }
@@ -143,7 +146,7 @@ describe.each([
       }
       editGroups.push([{ type: 'engineEdit', edit: { kind: 'resizeBoundary', path: address, index: 0, delta: 0, minimums: [1, 1] } }]);
       for (const commands of editGroups) {
-        const edited = applyWorkspaceCommands({ state: hidden, caps: null }, commands, ctx).state;
+        const edited = applyWorkspaceCommands(hidden, commands, ctx);
         const current = reload(edited, ctx, input.salt);
         expect(run(current, show(first))).toEqual(run(withoutReopen(current), show(first)));
         expect(edited).toEqual(withoutReopen(edited));

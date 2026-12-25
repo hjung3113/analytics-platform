@@ -21,13 +21,13 @@ const fitMoves = drops.filter(fixture => fixture.kind !== 'panel-add' && fixture
 
 it.each(fitMoves)('T1 projects the engine boxes for $name', async ({ before, target, tabIndex }) => {
   const root = decodeV1Tree(before)!;
-  const previous = { state: { version: 2, preset: 'base', layout: { mode: 'fit', root } } satisfies WorkspaceState, caps: null };
+  const previous: WorkspaceState = { version: 2, preset: 'base', layout: { mode: 'fit', root } };
   const panelIds = panelOrder(root);
   const ctx: Ctx = { spec: { primaryId: 'a', panelIds, initialPreset: 'base',
     presets: [{ id: 'base', layout: encodeV1Tree(root) }] }, viewport: null };
   const edit = { kind: 'drop', panels: ['x'], whole: false, target, tabIndex } as Extract<DockEdit, { kind: 'drop' }>;
   const preview = projectFitDrop(previous, ctx, edit)!;
-  const committed = applyWorkspaceCommands(previous, [{ type: 'engineEdit', edit }], ctx).state.layout;
+  const committed = applyWorkspaceCommands(previous, [{ type: 'engineEdit', edit }], ctx).layout;
   const panels = panelIds.map(id => ({ id, title: id, minWidth: id === 'x' ? 290 : undefined }));
   const minimum = { width: 240, height: 160 };
   const bounds = { width: 1125.5, height: 675.25 };

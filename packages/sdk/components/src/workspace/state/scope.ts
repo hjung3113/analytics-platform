@@ -1,67 +1,41 @@
 import type { Layout } from '../../dock/engine/tree';
 import { applyCommand } from './commands';
-import { initializedWorkspace, normalizeWorkspace, restoreWorkspace } from './read';
-import { carryRowCaps, openingRowCaps, type RowCaps, type RowMove } from './rows';
+import { initializedWorkspace, normalizeWorkspace, readWorkspace, restoreWorkspace } from './read';
+import { awaitsViewport, limitOpenedRows, resolveRowLimits } from './rows';
 import type { Command, Ctx, Viewport, WorkspaceState } from './types';
 
 export type ScopeOpening = Readonly<{ state: WorkspaceState; hasStoredState: boolean }>;
+type Opened = Readonly<{ state: WorkspaceState; opened: ScopeOpening }>;
 
-/** Settles row heights once, preserving any edit made before the first measurement. */
+/** Gives the rows of an opening the heights that need the area. An edit made before it was known stays. */
 export function settleViewport(state: WorkspaceState, opened: ScopeOpening, ctx: Ctx): WorkspaceState {
   if (opened.hasStoredState) return applyCommand(state, { type: 'restoreRows' }, ctx);
   return state === opened.state ? initializedWorkspace(ctx) : applyCommand(state, { type: 'measure' }, ctx);
 }
 
-type RowProjection = Readonly<{ state: WorkspaceState; caps: RowCaps | null }>;
-
-export function settleOpeningRows(
-  current: WorkspaceState,
-  opened: ScopeOpening,
-  ctx: Ctx & { viewport: Viewport },
-  switched: RowCaps | null = null,
-): RowProjection & { opened: ScopeOpening } {
-  const state = settleViewport(current, opened, ctx);
-  const untouched = current === opened.state;
-  const opening = untouched || !opened.hasStoredState ? state : settleViewport(opened.state, opened, ctx);
-  // An opening in Fit has no rows of its own to cap: only a later switch into Stack did.
-  const [caps, from] = opened.state.layout.mode !== 'stack' ? [switched, current.layout]
-    : [opened.hasStoredState ? openingRowCaps(opening.layout, ctx.viewport.visible) : null, opening.layout];
-  return {
-    state,
-    opened: untouched ? { ...opened, state } : opened,
-    caps: carryRowCaps(caps, from, state.layout, ctx.spec),
-  };
+/**
+ * What waited for the area once the workspace sees it, after an opening, a declaration, a reset or a new default layout alike. The same `state` when
+ * nothing waits. It is no edit.
+ */
+export function settleWaitingRows({ state, opened }: Opened, ctx: Ctx & { viewport: Viewport }): Opened {
+  if (!awaitsViewport(state, ctx.spec)) return { state, opened };
+  const unsized = state.layout.mode === 'stack' && state.layout.rows.some(({ px }) => px === undefined);
+  const next = resolveRowLimits(unsized ? settleViewport(state, opened, ctx) : state, ctx.viewport);
+  return { state: next, opened: state === opened.state ? { ...opened, state: next } : opened };
 }
 
-export function reconcileWorkspaceDeclaration(previous: RowProjection, ctx: Ctx, seen?: Layout): RowProjection {
-  const state = normalizeWorkspace(previous.state, ctx, 'live', seen);
-  const caps = carryRowCaps(previous.caps, previous.state.layout, state.layout, ctx.spec);
-  return { state, caps };
+/**
+ * The state after the menu declared other panels, heights or a new default layout. An arrangement nobody touched opens anew from the new
+ * default. `seen` is the layout the person was reading.
+ */
+export function reconcileWorkspaceDeclaration({ state, opened }: Opened, { followsDefault, seen }: { followsDefault: boolean; seen: Layout }, ctx: Ctx): Opened {
+  if (!followsDefault) return { state: normalizeWorkspace(state, ctx, 'live', seen), opened };
+  const next = readWorkspace(null, ctx.spec, ctx);
+  return { state: next, opened: { ...opened, state: next } };
 }
 
-export function applyWorkspaceCommands(
-  previous: RowProjection,
-  commands: readonly Command[],
-  ctx: Ctx,
-): RowProjection {
-  let move: RowMove | undefined;
-  const onRowMove = previous.caps ? (edit: RowMove) => { move = edit; } : undefined;
-  const state = commands.reduce((state, command) => applyCommand(state, command, ctx, onRowMove), previous.state);
-  // A switch into Stack draws a row kept taller than the visible area at that height; the stored height stays.
-  if (previous.state.layout.mode === 'fit' && state.layout.mode === 'stack') {
-    return { state, caps: ctx.viewport ? openingRowCaps(state.layout, ctx.viewport.visible) : null };
-  }
-  if (!previous.caps) return state === previous.state ? previous : { state, caps: null };
-  const resize = commands.find(command => command.type === 'resizeRow'
-    || (command.type === 'engineEdit' && command.edit.kind === 'resizeRow'));
-  const resized = resize?.type === 'resizeRow' ? resize.index
-    : resize?.type === 'engineEdit' && resize.edit.kind === 'resizeRow' ? resize.edit.index : undefined;
-  // Both set every row height again, so the opening limit goes even when the stored arrangement stays the same.
-  const replacesRows = commands.some(command => command.type === 'preset' || command.type === 'reset');
-  if (state === previous.state && resized === undefined && !replacesRows) return previous;
-  const caps = replacesRows ? null : carryRowCaps(previous.caps, previous.state.layout, state.layout, ctx.spec, { resized, move });
-  return { state, caps };
-}
+export const applyWorkspaceCommands = (state: WorkspaceState, commands: readonly Command[], ctx: Ctx): WorkspaceState =>
+  commands.reduce((current, command) => applyCommand(current, command, ctx), state);
 
 // A local command creates the first token for an opening. Declaration changes
 // that alter its preference renew the token. A save and departure share it.
@@ -87,5 +61,6 @@ export function isFitDrop(state: WorkspaceState, commands: readonly Command[]): 
 
 /** Opens the incoming scope over the provided stored input. */
 export function openScope(ctx: Ctx, input: unknown): ScopeOpening {
-  return restoreWorkspace(input, ctx);
+  const { state, hasStoredState } = restoreWorkspace(input, ctx, 'opened');
+  return { state: hasStoredState ? limitOpenedRows(state, ctx) : state, hasStoredState };
 }

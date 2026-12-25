@@ -1,4 +1,5 @@
 import { isRecord } from '@ap/contracts';
+import type { RowSize } from './rowLimit';
 import { CAP, FULL, allot, refine, sumWeights } from './shares';
 
 export type Weight = number;
@@ -9,7 +10,7 @@ export type Dir = 'row' | 'column';
 export type FreeGroup = { type: 'group'; panels: string[]; active: string };
 export type FreeBranch = { type: 'branch'; dir: Dir; sizes: Weight[]; children: FreeNode[] };
 export type FreeNode = FreeGroup | FreeBranch;
-export type StackRow = { node: FreeGroup | (FreeBranch & { dir: 'row' }); px?: number };
+export type StackRow = { node: FreeGroup | (FreeBranch & { dir: 'row' }) } & RowSize;
 export type Layout = { mode: 'fit'; root: FreeNode } | { mode: 'stack'; rows: StackRow[] };
 
 export type LayoutAddress = { row: number; path: readonly number[] };

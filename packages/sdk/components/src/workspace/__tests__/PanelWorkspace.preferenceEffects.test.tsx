@@ -32,7 +32,6 @@ function mount(storage: PanelWorkspaceStorage, persistenceKeys: typeof keys | nu
       rev: 0,
       opening: initialOpening,
       state: stored,
-      caps: null,
       edit,
       declaration,
       removedSeq: null,

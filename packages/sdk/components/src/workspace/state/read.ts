@@ -37,7 +37,7 @@ export function initializedWorkspace(ctx: Ctx, { mode = ctx.spec.initialMode ?? 
     layout: mode === 'stack' ? { mode: 'stack', rows: fitRows(root) } : { mode: 'fit', root },
     ...(spec.features?.corners ? { shell: { align: spec.features.corners } } : {}),
   };
-  const stage = reconcileStage(withDeclaredPreferencesSeen(raw, spec), { ...ctx, viewport: null });
+  const stage = reconcileStage(withDeclaredPreferencesSeen(raw, spec), { ...ctx, viewport: null }, undefined, { origin: 'entry' });
   return allocateStackRows(stage, ctx, { entering: enteringStackWeights(stage.layout, root) });
 }
 
@@ -60,9 +60,10 @@ export function normalizeWorkspace(
   ctx: Ctx,
   origin: RowHeightOrigin = 'live',
   seen?: Layout,
+  edited = false,
 ): WorkspaceState {
   const { spec } = ctx;
-  const state = withoutDroppedPutAway(origin === 'stored' || (spec.awayIds && input.hiddenLayout) ? withOwnWhole(input, spec) : input, spec);
+  const state = withoutDroppedPutAway(origin === 'stored' || origin === 'opened' || (spec.awayIds && input.hiddenLayout) ? withOwnWhole(input, spec) : input, spec);
   const preset = presetOf(spec, state.preset)?.id ?? spec.initialPreset;
   const layout = repairedLayout(state.layout);
   if (!layout) return initializedWorkspace(ctx, { mode: state.layout.mode, presetId: preset });
@@ -81,7 +82,7 @@ export function normalizeWorkspace(
     const { panels: _old, ...base } = repaired;
     repaired = panels ? { ...base, panels } : base;
   }
-  const staged = withOwnFronts(reconcileStage(repaired, ctx, known, origin), spec);
+  const staged = withOwnFronts(reconcileStage(repaired, ctx, known, { origin, edited }), spec);
   // The primary comes to the front when the layout did not hold it (new, returning or put away) or when the front tab
   // of its group left here. Otherwise the user's tab stays.
   const front = locatePanel(seen ?? layout, spec.primaryId)?.group.active;
@@ -104,10 +105,10 @@ export function parseStoredWorkspace(input: unknown, ctx: Ctx): WorkspaceState |
   }, defaultPreset);
 }
 
-export function restoreWorkspace(input: unknown, ctx: Ctx): { state: WorkspaceState; hasStoredState: boolean } {
+export function restoreWorkspace(input: unknown, ctx: Ctx, origin: 'stored' | 'opened' = 'stored'): { state: WorkspaceState; hasStoredState: boolean } {
   const saved = parseStoredWorkspace(input, ctx);
   if (!saved) return { state: initializedWorkspace(ctx), hasStoredState: false };
-  return { state: normalizeWorkspace(saved, ctx, 'stored'), hasStoredState: true };
+  return { state: normalizeWorkspace(saved, ctx, origin), hasStoredState: true };
 }
 
 export function readWorkspace(input: unknown, spec: WorkspaceSpec, context: Ctx): WorkspaceState {

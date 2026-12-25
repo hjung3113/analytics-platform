@@ -1,7 +1,9 @@
+import { isWaiting, LIMIT, limitAt, resolveLimit, sizeOf, type RowSize } from '../../dock/engine/rowLimit';
 import { roundProduct, sumWeights } from '../../dock/engine/shares';
 import { isColumn, isStackRowNode, panelOrder, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
 import { roundDockInput } from '../../dock/schema';
-import type { Ctx, RowHeightOrigin, SharedRow, WorkspaceSpec, WorkspaceState } from './types';
+import type { Slot } from '../../dock/engine/edit';
+import type { Ctx, RowHeightOrigin, SharedRow, Viewport, WorkspaceSpec, WorkspaceState } from './types';
 
 import { DOCK_GAP } from '../../dock/layoutGeometry';
 import { NEW_ROW_HEIGHT, ROW_MIN_HEIGHT, validPreferred } from '../../dock/workspaceGeometry';
@@ -45,6 +47,42 @@ export function keepRowPx(px: number, node: FreeNode, spec: WorkspaceSpec): numb
   return Math.max(rowMinimum(node, spec), Math.min(px, MAX_STORED_ROW_PX));
 }
 
+/**
+ * `row` with a height nobody dragged: a preference, a remembered or stored height, the height of a new row, a minimum, a share of the fit height. It keeps
+ * the height as it was given and is drawn no higher than the area visible now, or than it was drawn before. An unknown area is waited for
+ * (`resolveRowLimits`).
+ */
+export function answerRow(row: StackRow, px: number, { spec, viewport }: Ctx): StackRow {
+  if (row.px === px) return row;
+  return answered(row, px, viewport?.visible, row.px !== undefined && px > row.px ? drawnBefore(row, spec, viewport?.visible) : 0);
+}
+
+/** The height `row` was drawn at, with a minimum only when it already had it. */
+export function drawnBefore(row: StackRow, spec: WorkspaceSpec, visible?: number): number {
+  const minimum = rowMinimum(row.node, spec);
+  return Math.max((row.px ?? 0) < minimum ? 0 : minimum, limitedPx(row, visible));
+}
+
+function answered<T extends RowSize>({ [LIMIT]: _before, ...row }: T, px: number, visible: number | undefined, least: number): T {
+  const limit = visible === undefined ? { least, fixed: 0, share: 1 } : Math.max(visible, least);
+  return (typeof limit === 'number' && px <= limit ? { ...row, px } : { ...row, px, [LIMIT]: limit }) as T;
+}
+
+/** The height of a row under its limit. A limit that waits counts for as much as it is certain to be when the area is not known. */
+function limitedPx({ px = 0, [LIMIT]: limit }: RowSize, visible = 0): number {
+  return limit === undefined ? px : Math.min(px, limitAt(limit, visible));
+}
+
+/** The height `row` is drawn at while `visible` px of it can be seen; a limit that waits follows them. */
+export function drawnPx(row: StackRow, spec: WorkspaceSpec, visible: number): number | undefined {
+  return row.px === undefined ? undefined : Math.max(rowMinimum(row.node, spec), limitedPx(row, visible));
+}
+
+/** `rows` at the heights they are drawn at. */
+export function drawnRows(rows: readonly StackRow[], spec: WorkspaceSpec, visible = Infinity): StackRow[] {
+  return rows.map(row => row.px === undefined ? row : { node: row.node, px: drawnPx(row, spec, visible) });
+}
+
 function rowMinimum(node: FreeNode, spec: WorkspaceSpec): number {
   return Math.min(MAX_STORED_ROW_PX, Math.max(ROW_MIN_HEIGHT, roundDockInput(spec.rowMinimum?.(node) ?? ROW_MIN_HEIGHT)));
 }
@@ -79,51 +117,79 @@ export function layoutWithRowPx(state: WorkspaceState, ctx: Ctx): Layout {
   const [first, companion] = layout.rows;
   if (!first || !automaticRows(state, spec)) return allocateStackRows(state, ctx).layout;
   const entire = clampRow(viewport.oneRow, first.node, ctx);
-  if (!companion) return { mode: 'stack', rows: [{ ...first, px: entire }] };
+  if (!companion) return { mode: 'stack', rows: [answerRow(first, entire, ctx)] };
   const top = Math.ceil((entire - DOCK_GAP) / 2);
   const bottom = entire - DOCK_GAP - top;
   const fits = top >= rowMinimum(first.node, spec) && bottom >= rowMinimum(companion.node, spec);
   return { mode: 'stack', rows: [
-    { ...first, px: fits ? top : entire },
-    { ...companion, px: fits ? bottom : clampRow(rowPreferred(companion.node, spec) ?? NEW_ROW_HEIGHT, companion.node, ctx) },
+    answerRow(first, fits ? top : entire, ctx),
+    answerRow(companion, fits ? bottom : clampRow(rowPreferred(companion.node, spec) ?? NEW_ROW_HEIGHT, companion.node, ctx), ctx),
   ] };
 }
 
 type StackLayout = Extract<Layout, { mode: 'stack' }>;
 
-/** Opening height limits travel with retained rows and stay outside the preference. */
-export type RowCaps = { visible: number; capped: ReadonlySet<number> };
-export type RowMove = { panels: readonly string[]; created?: string };
-
-export function openingRowCaps(layout: Layout, visible: number): RowCaps | null {
-  if (layout.mode !== 'stack') return null;
-  const capped = new Set<number>();
-  for (const [index, row] of layout.rows.entries()) {
-    if (row.px !== undefined && row.px > visible) capped.add(index);
-  }
-  return capped.size ? { visible, capped } : null;
+/** `state` with `update` applied to the size of every row it holds, on screen or not, and of every row a panel left. */
+function mapRowSizes(state: WorkspaceState, update: <T extends RowSize>(row: T) => T): WorkspaceState {
+  const layoutOf = <L extends Layout | undefined>(layout: L): L => {
+    if (layout?.mode !== 'stack') return layout;
+    const rows = layout.rows.map(row => update(row));
+    return rows.every((row, index) => row === layout.rows[index]) ? layout : { ...layout, rows };
+  };
+  const slotOf = <S extends Slot | undefined>(slot: S): S => {
+    if (!slot?.share || 'w' in slot.share) return slot;
+    const share = update(slot.share);
+    return share === slot.share ? slot : { ...slot, share };
+  };
+  const { panels, memory, wholeLayout, hiddenLayout, otherMode } = state;
+  let next = state;
+  const set = (part: Partial<WorkspaceState>) => { next = { ...next, ...part }; };
+  const layout = layoutOf(state.layout);
+  if (layout !== state.layout) set({ layout });
+  const whole = layoutOf(wholeLayout);
+  if (whole !== wholeLayout) set({ wholeLayout: whole });
+  const base = layoutOf(hiddenLayout?.base);
+  if (hiddenLayout && base && base !== hiddenLayout.base) set({ hiddenLayout: { ...hiddenLayout, base } });
+  const kept = layoutOf(otherMode?.layout);
+  if (otherMode && kept && kept !== otherMode.layout) set({ otherMode: { ...otherMode, layout: kept } });
+  const intents = Object.entries(panels ?? {}).map(([id, intent]) => {
+    const slot = slotOf(intent.slot);
+    return [id, slot === intent.slot ? intent : { ...intent, slot }] as const;
+  });
+  if (intents.some(([id, intent]) => intent !== panels?.[id])) set({ panels: Object.fromEntries(intents) });
+  const departures = memory?.departures?.map(record => {
+    const slot = slotOf(record.slot);
+    return slot === record.slot ? record : { ...record, slot };
+  });
+  if (departures?.some((record, index) => record !== memory?.departures?.[index])) set({ memory: { ...memory, departures } });
+  return next;
 }
 
-export function carryRowCaps(caps: RowCaps | null, before: Layout, after: Layout, spec: WorkspaceSpec,
-  { resized, move }: { resized?: number; move?: RowMove } = {},
-): RowCaps | null {
-  if (!caps || before.mode !== 'stack' || after.mode !== 'stack') return null;
-  if (before === after && resized === undefined) return caps;
-  const donors = assignRows(before, after, spec, { created: move?.created, moved: move?.panels, retainHeights: true });
-  const capped = new Set<number>();
-  for (const [next, old] of donors.entries()) {
-    if (next !== resized && old !== undefined && caps.capped.has(old)) capped.add(next);
-  }
-  return capped.size ? { visible: caps.visible, capped } : null;
+const openRow = <T extends RowSize>(row: T, { viewport }: Ctx): T =>
+  row.px === undefined || (viewport && row.px <= viewport.visible && row[LIMIT] === undefined) ? row : answered(row, row.px, viewport?.visible, 0);
+
+/** Every height of an opened state is an answer again, given at this opening. */
+export const limitOpenedRows = (state: WorkspaceState, ctx: Ctx): WorkspaceState => mapRowSizes(state, row => openRow(row, ctx));
+
+/** A Stack layout that was kept while the workspace was in Fit comes back as at an opening. */
+export const reopenRows = (layout: Layout, ctx: Ctx): Layout =>
+  layout.mode === 'stack' ? { ...layout, rows: layout.rows.map(row => openRow(row, ctx)) } : layout;
+
+/** The first area the workspace sees ends every wait. This is the only place that does, and it changes no height. */
+export const resolveRowLimits = (state: WorkspaceState, { visible }: Viewport): WorkspaceState => mapRowSizes(state, row => resolveLimit(row, visible));
+
+/** Whether `state` has something that waits for the area: a limit, or a row without a height that is not an automatic one. */
+export function awaitsViewport(state: WorkspaceState, spec: WorkspaceSpec): boolean {
+  if (state.layout.mode === 'stack' && state.layout.rows.some(({ px }) => px === undefined) && !automaticRows(state, spec)) return true;
+  let waits = false;
+  mapRowSizes(state, row => { waits ||= isWaiting(row); return row; });
+  return waits;
 }
 
-export function layoutForDisplay(state: WorkspaceState, ctx: Ctx, caps: RowCaps | null): Layout {
+/** The rows as drawn while `visible` px can be seen. */
+export function layoutForDisplay(state: WorkspaceState, ctx: Ctx, visible: number): Layout {
   const layout = layoutWithRowPx(state, ctx);
-  if (!caps || layout.mode !== 'stack') return layout;
-  return { mode: 'stack', rows: layout.rows.map((row, index) =>
-    caps.capped.has(index) && row.px !== undefined
-      ? { ...row, px: Math.max(rowMinimum(row.node, ctx.spec), Math.min(row.px, caps.visible)) }
-      : row) };
+  return layout.mode === 'stack' ? { mode: 'stack', rows: drawnRows(layout.rows, ctx.spec, visible) } : layout;
 }
 
 /** Preserve the visible automatic geometry when a first-row preference ends it during an edit. */
@@ -138,10 +204,6 @@ export function carryAutomaticRows(state: WorkspaceState, next: Layout, ctx: Ctx
   return carryRows(layoutWithRowPx(state, { ...ctx, spec }), next, ctx.spec);
 }
 
-function reusePx(row: StackRow, px: number): StackRow {
-  return row.px === px ? row : { ...row, px };
-}
-
 const answeredHeight = ({ preferredSeen }: WorkspaceState, id: string): number | undefined =>
   preferredSeen && Object.hasOwn(preferredSeen, id) ? preferredSeen[id] : undefined;
 
@@ -151,65 +213,72 @@ function asksAnew(state: WorkspaceState, spec: WorkspaceSpec, id: string): boole
   return validPreferred(declaration) && declaration > (answeredHeight(state, id) ?? 0);
 }
 
-/** `spec` with only the preferences already answered in `state`, or `undefined` when no other is declared. */
-export function withoutNewPreferences(state: WorkspaceState, spec: WorkspaceSpec): WorkspaceSpec | undefined {
-  const asking = spec.panelIds.filter(id => asksAnew(state, spec, id));
-  if (!asking.length) return undefined;
-  const preferredHeights = new Map(spec.preferredHeights);
-  for (const id of asking) {
-    const seen = answeredHeight(state, id);
-    if (seen === undefined) preferredHeights.delete(id);
-    else preferredHeights.set(id, seen);
-  }
-  return { ...spec, preferredHeights };
+/** The height that a preference no row has answered yet asks of the row, or `undefined`. */
+export function newlyAsked(state: WorkspaceState, node: FreeNode, spec: WorkspaceSpec): number | undefined {
+  const asked = rowPreferred(node, spec);
+  const ids = panelOrder(node);
+  return asked === undefined || !ids.some(id => asksAnew(state, spec, id)) || ids.some(id => spec.preserveStackRowHeight?.has(id))
+    ? undefined : Math.min(asked, MAX_STORED_ROW_PX);
 }
 
+/** Whether `layout` has a row with panels of `node` that is lower than `px`, or has no height yet. */
+const holdsLower = (layout: Layout, node: FreeNode, px: number): boolean => layout.mode === 'stack'
+  && layout.rows.some(row => (row.px ?? 0) < px && panelOrder(row.node).some(id => panelOrder(node).includes(id)));
+
+/**
+ * Gives the rows of `state` their heights and answers new preferences, also before the area is known: only a proportion needs its fit height. An
+ * `entry` still being staged takes its heights afterwards, and a `stored` state read without an area is answered at its opening (`opened`). `idle`
+ * says that nobody changed the rows, so that those waiting for a proportion go on waiting.
+ */
 export function allocateStackRows(
   state: WorkspaceState,
   ctx: Ctx,
-  { entering, origin = 'live' }: { entering?: readonly number[]; origin?: RowHeightOrigin } = {},
+  { entering, origin = 'live', idle = false }: { entering?: readonly number[]; origin?: RowHeightOrigin; idle?: boolean } = {},
 ): WorkspaceState {
   const { layout } = state;
   if (layout.mode !== 'stack') return state;
   const { spec, viewport } = ctx;
+  const answers = viewport !== null || origin === 'live' || origin === 'opened';
   const automatic = automaticRows(state, spec);
   const extent = Math.max(viewport?.fitBaseline ?? 0, layout.rows.length * NEW_ROW_HEIGHT);
   const allocations = entering && viewport ? entering.map(weight => roundProduct(extent, weight, sumWeights(entering))) : [];
+  const waits = viewport === null && (entering !== undefined || idle);
   let next = state;
   let sharedRows = state.sharedRows;
   const rows = layout.rows.map((row, index) => {
     const shared = sharedDeclaration(row.node, spec.sharedRows)?.id;
     const sharedHeight = shared === undefined ? undefined : state.sharedRows?.[shared]?.height;
     const asked = rowPreferred(row.node, spec);
-    const ids = panelOrder(row.node);
-    const newPreference = ids.some(id => asksAnew(state, spec, id));
     let height = row.px;
     if (height === undefined) {
-      if (origin === 'stored' && sharedHeight !== undefined) height = sharedHeight;
-      else if (!viewport || automatic) return row;
-      else height = clampRow(sharedHeight ?? asked ?? allocations[index] ?? NEW_ROW_HEIGHT, row.node, ctx);
+      if ((origin === 'stored' || origin === 'opened') && sharedHeight !== undefined) height = sharedHeight;
+      else if (!answers || automatic) return row;
+      else height = sharedHeight ?? asked ?? allocations[index] ?? (waits ? undefined : NEW_ROW_HEIGHT);
+      if (height === undefined) return row;
     }
 
     height = keepRowPx(height, row.node, spec);
-    if (viewport && newPreference && asked !== undefined && !ids.some(id => spec.preserveStackRowHeight?.has(id))) {
-      const raised = clampRow(asked, row.node, ctx);
-      if (raised > height) {
-        height = raised;
-        // The saved layout predates this visible row height.
-        if (next.hiddenLayout) {
-          const { hiddenLayout: _record, ...rest } = next;
-          next = rest;
-        }
-        if (shared !== undefined && sharedHeight !== undefined && raised !== sharedHeight) {
-          sharedRows = { ...sharedRows, [shared]: { ...sharedRows?.[shared], height: raised } };
-        }
+    const raised = answers ? newlyAsked(state, row.node, spec) : undefined;
+    if (raised !== undefined) {
+      // The saved layout predates this answer, which a minimum can hide on screen.
+      if (next.hiddenLayout && (raised > height || holdsLower(next.hiddenLayout.base, row.node, raised))) {
+        const { hiddenLayout: _record, ...rest } = next;
+        next = rest;
+      }
+      height = Math.max(height, raised);
+      // The preference is answered once, so the memory holds the answer too, also when the row was already tall enough.
+      // Of two rows that share it, the higher answer stays.
+      const remembered = shared === undefined ? undefined : sharedRows?.[shared]?.height;
+      if (shared !== undefined && remembered !== undefined
+        && (raised === height && remembered === sharedHeight ? raised !== remembered : raised > remembered)) {
+        sharedRows = { ...sharedRows, [shared]: { ...sharedRows?.[shared], height: raised } };
       }
     }
-    return reusePx(row, height);
+    return answerRow(row, height, ctx);
   });
   const sized = rows.every((row, index) => row === layout.rows[index]) && sharedRows === state.sharedRows
     ? next : { ...next, layout: { ...layout, rows }, ...(sharedRows ? { sharedRows } : {}) };
-  return viewport ? withDeclaredPreferencesSeen(sized, spec) : sized;
+  return answers ? withDeclaredPreferencesSeen(sized, spec) : sized;
 }
 
 /** Record current declarations while retaining entries for panels outside the catalog. */
@@ -226,32 +295,26 @@ export function withDeclaredPreferencesSeen(state: WorkspaceState, spec: Workspa
   return seen.size ? { ...base, preferredSeen: Object.fromEntries(seen) } : base;
 }
 
-/** A shared row can wait for allocation by dropping its px until the viewport is known. */
+/** The shared rows that `changed` names give up their height, so that they get the remembered one (`allocateStackRows`). */
 export function unsizeSharedRows(layout: Layout, state: WorkspaceState, spec: WorkspaceSpec, changed: (row: StackRow) => boolean): Layout {
   if (layout.mode !== 'stack') return layout;
   const rows = layout.rows.map((row) => {
-    if (row.px === undefined || !changed(row)) return row;
-    const shared = sharedDeclaration(row.node, spec.sharedRows);
-    const remembered = shared && state.sharedRows?.[shared.id]?.height;
-    if (remembered === undefined || row.px === keepRowPx(remembered, row.node, spec)) return row;
-    return { node: row.node };
+    const shared = row.px === undefined || !changed(row) ? undefined : sharedDeclaration(row.node, spec.sharedRows);
+    return shared && state.sharedRows?.[shared.id]?.height !== undefined ? { node: row.node } : row;
   });
   return rows.every((row, index) => row === layout.rows[index]) ? layout : { mode: 'stack', rows };
 }
 
-export function applyRowMinimums(state: WorkspaceState, spec: WorkspaceSpec): WorkspaceState {
+export function applyRowMinimums(state: WorkspaceState, ctx: Ctx): WorkspaceState {
   if (state.layout.mode !== 'stack') return state;
   const before = state.layout.rows;
-  const rows = before.map((row) => row.px === undefined ? row : reusePx(row, keepRowPx(row.px, row.node, spec)));
+  const rows = before.map((row) => row.px === undefined ? row : answerRow(row, keepRowPx(row.px, row.node, ctx.spec), ctx));
   return rows.every((row, index) => row === before[index]) ? state : { ...state, layout: { mode: 'stack', rows } };
 }
 
 /** Highest overlap wins after exact membership, so a new split cannot steal another row's height. */
-function assignRows(before: StackLayout, after: StackLayout, spec: WorkspaceSpec,
-  { created, moved, retainHeights = false }: { created?: string; moved?: readonly string[]; retainHeights?: boolean },
-): (number | undefined)[] {
-  const oldMembers = before.rows.map(({ node }) => panelOrder(node));
-  const residents = oldMembers.map(ids => new Set(ids));
+function assignRows(before: StackLayout, after: StackLayout, spec: WorkspaceSpec, created: string | undefined): (number | undefined)[] {
+  const residents = before.rows.map(({ node }) => new Set(panelOrder(node)));
   const members = after.rows.map(({ node }) => panelOrder(node));
   const taken = new Set<number>();
   const donors = after.rows.map((): number | undefined => undefined);
@@ -260,29 +323,13 @@ function assignRows(before: StackLayout, after: StackLayout, spec: WorkspaceSpec
     taken.add(old);
     donors[next] = old;
   };
-  const eligible = (next: number, old: number) => {
-    const px = before.rows[old]?.px;
-    const row = after.rows[next];
-    return !taken.has(old) && px !== undefined
-      && (!retainHeights || (row !== undefined && keepRowPx(px, row.node, spec) === row.px));
-  };
+  const eligible = (old: number) => !taken.has(old) && before.rows[old]?.px !== undefined;
 
-  const matchExact = (from: ReadonlySet<string>[], to: string[][]) => {
-    for (const [index, ids] of to.entries()) {
-      const original = members[index];
-      if (donors[index] !== undefined || !ids.length || !original || isCreated(original)) continue;
-      const exact = from.findIndex((previous, old) => eligible(index, old)
-        && previous.size === ids.length && ids.every(id => previous.has(id)));
-      if (exact >= 0) give(index, exact);
-    }
-  };
-  if (moved?.length) {
-    // A destination that kept its px owns the cap even when an incoming group had the same px.
-    const moving = new Set(moved);
-    const stay = (ids: string[]) => ids.filter(id => !moving.has(id));
-    matchExact(oldMembers.map(ids => new Set(stay(ids))), members.map(stay));
+  for (const [index, ids] of members.entries()) {
+    if (!ids.length || isCreated(ids)) continue;
+    const exact = residents.findIndex((previous, old) => eligible(old) && previous.size === ids.length && ids.every(id => previous.has(id)));
+    if (exact >= 0) give(index, exact);
   }
-  matchExact(residents, members);
   // Stable sort keeps the original row order when score and destination tie.
   const candidates = after.rows.flatMap((row, index) => {
     const ids = members[index];
@@ -291,25 +338,25 @@ function assignRows(before: StackLayout, after: StackLayout, spec: WorkspaceSpec
     const shared = sharedDeclaration(row.node, spec.sharedRows)?.id;
     return before.rows.flatMap((previous, old) => {
       const resident = residents[old];
-      if (!resident || !eligible(index, old)) return [];
+      if (!resident || !eligible(old)) return [];
       const common = ids.reduce((sum, id) => sum + Number(resident.has(id)), 0);
       const sameShared = shared !== undefined && sharedDeclaration(previous.node, spec.sharedRows)?.id === shared;
       return common || sameShared ? [{ index, old, score: 2 * common + Number(sameShared) }] : [];
     });
   }).sort((left, right) => right.score - left.score || left.index - right.index);
   for (const { index, old } of candidates) {
-    if ((retainHeights || after.rows[index]?.px === undefined) && donors[index] === undefined && !taken.has(old)) give(index, old);
+    if (after.rows[index]?.px === undefined && donors[index] === undefined && !taken.has(old)) give(index, old);
   }
   return donors;
 }
 
 export function carryRows(before: Layout, after: Layout, spec: WorkspaceSpec, created?: string): Layout {
   if (before.mode !== 'stack' || after.mode !== 'stack' || before === after) return after;
-  const donors = assignRows(before, after, spec, { created });
+  const donors = assignRows(before, after, spec, created);
   const rows = after.rows.map((row, index) => {
     const old = donors[index];
-    const px = row.px ?? (old === undefined ? undefined : before.rows[old]?.px);
-    return px === undefined ? row : reusePx(row, keepRowPx(px, row.node, spec));
+    const donor = old === undefined ? undefined : before.rows[old];
+    return row.px !== undefined || donor?.px === undefined ? row : { ...row, ...sizeOf(donor) };
   });
   return rows.every((row, index) => row === after.rows[index]) ? after : { ...after, rows };
 }
@@ -325,7 +372,7 @@ export function sizeSharedSplit(state: WorkspaceState, created: string | undefin
   const shared = sharedDeclaration(row.node, ctx.spec.sharedRows);
   if (!shared || sharedRows[shared.id]?.height === undefined) return state;
   const rows = [...layout.rows];
-  rows[index] = reusePx(row, clampRow(rowPreferred(row.node, ctx.spec) ?? NEW_ROW_HEIGHT, row.node, ctx));
+  rows[index] = answerRow(row, keepRowPx(rowPreferred(row.node, ctx.spec) ?? NEW_ROW_HEIGHT, row.node, ctx.spec), ctx);
   return { ...state, layout: { ...layout, rows } };
 }
 

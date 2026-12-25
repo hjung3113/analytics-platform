@@ -78,5 +78,5 @@ export function enterScope(
   const handed = given && openScope(ctx, preferenceOf(given, keys));
   const edit: LocalEdit | null = handed?.hasStoredState ? { consumed: false } : null;
   const opened = handed && edit ? handed : openScope(ctx, input);
-  return { carried: false, view: { rev: 0, opening: { scope, opened, own: own || edit !== null, at }, state: opened.state, caps: null, edit, ...current } };
+  return { carried: false, view: { rev: 0, opening: { scope, opened, own: own || edit !== null, at }, state: opened.state, edit, ...current } };
 }

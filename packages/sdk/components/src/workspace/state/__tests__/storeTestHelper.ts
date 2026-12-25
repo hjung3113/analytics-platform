@@ -38,7 +38,6 @@ export function testView(
     rev,
     opening: { scope, opened: { state: dummyBase, hasStoredState: false }, at },
     state,
-    caps: null,
     edit,
     declaration: { identity: declaredIds.join(','), ids: declaredIds },
     removedSeq: null,

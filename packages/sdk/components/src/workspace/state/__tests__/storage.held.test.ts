@@ -1,5 +1,7 @@
 import { expect, it, vi } from 'vitest';
-import { standaloneWorkspaceKeys, type PanelWorkspaceStorage } from '../storage';
+import { LIMIT } from '../../../dock/engine/rowLimit';
+import { layoutRows } from '../rows';
+import { serializePreference, standaloneWorkspaceKeys, type PanelWorkspaceStorage } from '../storage';
 import { holdWorkspace, readWorkspaceRecord } from '../store';
 import type { WorkspaceState } from '../types';
 import { initializedWorkspace } from '../read';
@@ -114,7 +116,7 @@ it('tolerates denial of access to the browser storage object itself', () => {
   }
 });
 
-it.each([{ type: 'reset' }, { type: 'preset', id: 'base' }] as const)('writes nothing, marks no edit and keeps the view for a $type that changes nothing while no row height is capped (#3580)', command => {
+it.each([{ type: 'reset' }, { type: 'preset', id: 'base' }] as const)('writes nothing, marks no edit and keeps the view for a $type that changes nothing while no row height is limited (#3580)', command => {
   vi.useFakeTimers();
   const setItem = vi.fn();
   const onView = vi.fn();
@@ -147,7 +149,7 @@ it.each([
   { command: { type: 'preset', id: 'base' }, held: 'stored' },
   { command: { type: 'reset' }, held: 'in memory' },
   { command: { type: 'preset', id: 'base' }, held: 'in memory' },
-] as const)('shows a $command.type that only removes the row height caps without a write or an edit ($held)', ({ command, held }) => {
+] as const)('shows a $command.type that only gives the rows other limits without a write or an edit ($held)', ({ command, held }) => {
   vi.useFakeTimers();
   const setItem = vi.fn();
   const onView = vi.fn();
@@ -157,12 +159,15 @@ it.each([
     const env = testEnv(paneKeys);
     const spec = { ...env.spec, initialMode: 'stack' as const };
     const opened = initializedWorkspace({ spec, viewport: null });
-    handle.present({ ...testView(opened, null, null), caps: { visible: 400, capped: new Set([0]) } }, { ...env, spec });
-    handle.dispatch([command], () => null);
+    // The limit of an opening at 400. The command comes at 900, so it gives the row none.
+    const limited: WorkspaceState = { ...opened, layout: { mode: 'stack', rows: layoutRows(opened.layout).map(row => ({ ...row, [LIMIT]: 400 })) } };
+    handle.present(testView(limited, null, null), { ...env, spec });
+    handle.dispatch([command], () => ({ visible: 900, fitBaseline: 860, oneRow: 300 }));
     vi.runAllTimers();
     expect(onView).toHaveBeenCalledOnce();
-    expect(handle.newest()).toMatchObject({ caps: null, edit: null });
-    expect(handle.newest()?.state).toBe(opened);
+    expect(handle.newest()?.edit).toBeNull();
+    expect(handle.newest()?.state).toStrictEqual(opened);
+    expect(serializePreference(limited)).toBe(serializePreference(opened));
     expect(setItem).not.toHaveBeenCalled();
   } finally {
     handle.release();

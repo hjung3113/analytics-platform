@@ -1337,17 +1337,7 @@ it('P2: viewport settle replaces pending stack row heights before the deadline',
   const clientHeightSpy = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(0);
   const storage = memoryStorage();
   const keys = standaloneWorkspaceKeys('p2-settle-replaces-pending');
-  writeRawBaseRecord(storage, keys, {
-    version: 2,
-    preset: 'base',
-    layout: {
-      mode: 'stack',
-      rows: [
-        { node: { type: 'group', panels: ['a', 'c'], active: 'a' }, px: 300 },
-        { node: { type: 'group', panels: ['b'], active: 'b' }, px: 300 },
-      ],
-    },
-  });
+  // Nothing is stored: the rows of the preset enter Stack, and their share of the fit height waits for the first measurement.
   storage.setItem.mockClear();
   vi.stubGlobal('innerHeight', 0);
   const panelsWithPref = allPanels.map(p => (p.id === 'a' ? { ...p, preferredHeight: 500 } : p));
@@ -1368,16 +1358,16 @@ it('P2: viewport settle replaces pending stack row heights before the deadline',
   try {
     await screen.findByRole('tab', { name: 'a' });
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    // Height 0 kept viewport null; activate 'c' while viewport is still unsettled (preferredHeight 500 not applied yet).
+    // Height 0 kept viewport null; activate 'c' while viewport is still unsettled: the preference is answered, the entering row has no height yet.
     const tabC = screen.getByRole('tab', { name: 'c' });
     tabC.focus();
     fireEvent.keyDown(tabC, { key: 'Enter' });
-    const preSettle = readWorkspaceRecord(keys, storage, null).input as { layout: { rows: { px: number }[] } } | null;
-    expect(preSettle?.layout.rows[0]?.px).toBe(300);
+    const preSettle = readWorkspaceRecord(keys, storage, null).input as { layout: { rows: { px?: number }[] } } | null;
+    expect(preSettle?.layout.rows.map(({ px }) => px)).toEqual([540, undefined]);
     // Advance 200ms before settling so the original deadline (t=300) differs from the restarted deadline (t=500).
     act(() => vi.advanceTimersByTime(200));
     expect(storage.setItem).not.toHaveBeenCalled();
-    // Measure viewport so settleOpeningRows applies preferredHeight 500 and replaces the pending record.
+    // Measure viewport so that the entering row gets its height and the pending record is replaced.
     vi.stubGlobal('innerHeight', 900);
     clientHeightSpy.mockReturnValue(900);
     act(() => {
@@ -1392,7 +1382,7 @@ it('P2: viewport settle replaces pending stack row heights before the deadline',
     const saved = JSON.parse(storage.setItem.mock.calls[0]![1]) as { layout: { mode: string; rows: { px: number }[] } };
     expect(saved.layout.mode).toBe('stack');
     // 500px preferred body height + 40px tab-group chrome = 540px settled row height.
-    expect(saved.layout.rows[0]!.px).toBe(540);
+    expect(saved.layout.rows.map(({ px }) => px)).toEqual([540, 360]);
     expect(saved.layout.rows.map(r => r.px)).not.toEqual(preSettle!.layout.rows.map(r => r.px));
   } finally {
     view.unmount();
