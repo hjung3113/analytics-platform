@@ -3,7 +3,7 @@ import type { Pair } from '@ap/contracts';
 import { invalidValueSentence, useI18n, usePlatform } from '@ap/kernel';
 import { type HwTimeModuleType, type HwTimePanelParams } from '../endpoints';
 import { HW_TIME_LABELS as HW_TIME_MESSAGES } from '../manifestLabels';
-import { checkedMotionsByModule, modulesForMotion, NO_TYPES, type CheckedAxes } from './hierarchy';
+import { checkedMotionsByModule, modulesForMotion, NO_TYPES, typeCheck, type CheckedAxes } from './hierarchy';
 import { useStableCallback } from './useStableCallback';
 
 /**
@@ -35,17 +35,36 @@ export function excludedChecks(typeId: string, required: CheckedAxes, checked: C
 
 /** Nothing of the type is on: it has no checked Module or no checked Motion. */
 const nothingChecked = ({ modules, motions }: CheckedAxes) => modules.length === 0 || motions.length === 0;
-export const everythingUnchecked = ({ types, selectionFor }: Pick<HwTimeFilter, 'types' | 'selectionFor'>) =>
-  types.length > 0 && types.every(type => nothingChecked(selectionFor(type.id)));
 
-/** What the person turned off, in hierarchy order: a type with nothing left checked by its own name, the others by what is missing. */
-export function uncheckedNames(exclusions: readonly FilterExclusion[], { types, selectionFor }: Pick<HwTimeFilter, 'types' | 'selectionFor'>): string[] {
-  return [...new Set(types.flatMap(type => {
+/** How a panel hidden by checks comes back: what its notice says and what its button turns on. */
+export type RecoveryPlan = {
+  /** The checkbox of every type is off: the notice names nothing and the button does what the hierarchy head does. */
+  all: boolean;
+  names: readonly string[];
+  restores: readonly FilterExclusion[];
+};
+
+/**
+ * The one source of the sentence, the action, the shared line and «does a bar come back», in hierarchy order.
+ * A type whose checkbox is off is named itself and gets all its Motions back, as from that checkbox.
+ */
+export function recoveryPlan(exclusions: readonly FilterExclusion[], { types, selectionFor }: Pick<HwTimeFilter, 'types' | 'selectionFor'>): RecoveryPlan {
+  const isOff = (type: HwTimeModuleType) => typeCheck(type, selectionFor(type.id)) === false;
+  if (types.length > 0 && types.every(isOff)) {
+    return { all: true, names: [], restores: types.map(({ id, modules, motions }) => ({ typeId: id, modules, motions })) };
+  }
+  const names = new Set<string>();
+  const restores: FilterExclusion[] = [];
+  for (const type of types) {
     const own = exclusions.filter(({ typeId }) => typeId === type.id);
-    if (own.length === 0) return [];
-    if (nothingChecked(selectionFor(type.id))) return [type.id];
-    return [...type.modules.filter(id => own.some(({ modules }) => modules.includes(id))), ...type.motions.filter(id => own.some(({ motions }) => motions.includes(id)))];
-  }))];
+    if (own.length === 0) continue;
+    const off = isOff(type);
+    const modules = type.modules.filter(id => own.some(exclusion => exclusion.modules.includes(id)));
+    const motions = off ? type.motions : type.motions.filter(id => own.some(exclusion => exclusion.motions.includes(id)));
+    for (const name of off ? [type.id, ...modules] : [...modules, ...motions]) names.add(name);
+    restores.push({ typeId: type.id, modules, motions });
+  }
+  return { all: false, names: [...names], restores };
 }
 
 export type HwTimeFilter = {

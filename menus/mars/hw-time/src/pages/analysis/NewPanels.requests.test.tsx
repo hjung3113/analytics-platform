@@ -109,7 +109,7 @@ it.each([
   const verdict = id === 'donut' ? '&verdict=over' : '';
   await renderOverview(`&moduleType=PM&module=~none&pins=${id}${verdict}`, respond, { realChart: chart, waitForData: false });
   const body = within(await screen.findByRole('region', { name: `panel ${id}` }));
-  expect(await body.findByText('계층에서 모두 체크 해제함')).toBeTruthy();
+  expect(await body.findByText('계층에서 체크 해제함: PM1 · PM2')).toBeTruthy();
   expect(body.queryByText(/조회는 성공했고 결과가 0건입니다/)).toBeNull();
   if (id === 'donut') {
     const expectedPage = new URLSearchParams(window.location.search);
@@ -123,10 +123,10 @@ it.each([
     expectedPage.sort();
     expect(page.toString()).toBe(expectedPage.toString());
     expect(body.queryByRole('button', { name: '판정 상한 초과 필터 해제' })).toBeNull();
-    expect(body.getByText('계층에서 모두 체크 해제함')).toBeTruthy();
+    expect(body.getByText('계층에서 체크 해제함: PM1 · PM2')).toBeTruthy();
   }
   // The bars of the step are hidden by the same checks, so the panels share one action.
-  const band = within(screen.getAllByRole('group', { name: '체크 해제로 가려진 결과' }).find(node => within(node).queryByText('계층에서 모두 체크 해제함'))!);
-  fireEvent.click(band.getByRole('button', { name: '모두 보이기' }));
+  const band = within(screen.getAllByRole('group', { name: '체크 해제로 가려진 결과' }).find(node => within(node).queryByText('계층에서 체크 해제함: PM1 · PM2'))!);
+  fireEvent.click(band.getByRole('button', { name: '다시 표시' }));
   expect(await body.findAllByRole('region', { name: title })).not.toHaveLength(0);
 });

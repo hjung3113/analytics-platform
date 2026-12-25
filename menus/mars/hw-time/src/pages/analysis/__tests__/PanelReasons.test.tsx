@@ -7,6 +7,8 @@ import { I18nProvider, usePlatform } from '@ap/kernel';
 import { memoryStorage } from '@ap/kernel/testing';
 import { DistributionPanel } from '../DistributionPanel';
 import { fixtureHierarchy } from '../hierarchy.fixtures';
+import { FilteredPanelNotice, FilterNoticeScope } from '../PanelNotice';
+import type { FilterExclusion, HwTimeFilter } from '../../../shared/useHwTimeFilter';
 import { answer, openPanelPicker, renderOverview } from '../test-support';
 import { panelCatalog } from '../stepped';
 
@@ -122,7 +124,7 @@ function ChecksProbe() {
 const probed = { children: <ChecksProbe />, waitForData: false };
 
 it('names a Module type with nothing left checked, and the missing Modules and Motions of the others, in hierarchy order', async () => {
-  await renderOverview('&pins=equipmentDays&module=PM1&module=TR2&module=TR1&motion=PM/Vent&motion=PM/Chuck&motion=TR/Pick&motion=TR/Place&motion=TR/Rotate&motion=TR/Extend&motion=LK/Pump', answer, probed);
+  await renderOverview('&pins=equipmentDays&module=PM1&module=TR2&module=TR1&motion=PM/Vent&motion=PM/Chuck&motion=TR/Pick&motion=TR/Place&motion=TR/Rotate&motion=TR/Extend&module=LK1&module=LK2', answer, probed);
   const body = await shown('equipmentDays');
   const text = '계층에서 체크 해제함: PM2 · Dechuck · Pump · Transfer · LK';
   expect(body.getByText(text)).toBeTruthy();
@@ -141,12 +143,12 @@ it('brings back only what its line names', async () => {
 });
 
 it('gives panels that miss different things of one unchecked type a single line that brings all of them back', async () => {
-  await renderOverview(`${drilled}&trend=PM2%2FPump&module=TR1&pins=scatter`, answer, probed);
+  await renderOverview(`${drilled}&trend=PM2%2FPump&motion=TR/Pick&pins=scatter`, answer, probed);
   const text = '계층에서 체크 해제함: PM';
   for (const id of ['default-trend', 'scatter', 'current']) expect(await (await shown(id)).findByText(text)).toBeTruthy();
   fireEvent.click(within(screen.getByRole('group', { name: HIDDEN })).getByRole('button', { name: '다시 표시' }));
   await waitFor(() => expect(screen.queryByText(text)).toBeNull());
-  expect(checks()[0]).toEqual(['PM1', 'PM2', 'TR1']);
+  expect(checks()).toEqual([[], ['PM/Chuck', 'PM/Dechuck', 'PM/Pump', 'PM/Vent', 'PM/Transfer', 'TR/Pick']]);
 });
 
 it('says once that everything is unchecked, whatever each panel needs, and shows all in one replaced entry', async () => {
@@ -176,12 +178,100 @@ it('sends the person to the hierarchy when a check hides the runs of the step', 
 });
 
 it('says everything is unchecked on the only hidden panel too', async () => {
-  await renderOverview('&module=~none', answer, { waitForData: false });
+  await renderOverview('&motion=~none', answer, { waitForData: false });
   const body = await shown('current');
   expect(await body.findByText('계층에서 모두 체크 해제함')).toBeTruthy();
   expect(screen.queryByRole('group', { name: HIDDEN })).toBeNull();
   fireEvent.click(body.getByRole('button', { name: '모두 보이기' }));
   expect(await body.findByTestId('hw-current')).toBeTruthy();
+});
+
+/** A checkbox of the hierarchy: `PM`, `PM/Pump` or `PM/Pump/PM1`. */
+const box = (id: string) => within(document.querySelector<HTMLElement>(`[role="treeitem"][data-id="${id}"]`)!).getAllByRole('checkbox')[0]!;
+const states = (...ids: string[]) => ids.map(id => box(id).getAttribute('aria-checked') ?? String((box(id) as HTMLInputElement).checked));
+const allOf = (type: string, motions: string) => motions.split(' ').map(motion => `${type}/${motion}`);
+const pmMotions = allOf('PM', 'Chuck Dechuck Pump Vent Transfer');
+const again = () => screen.getByRole('button', { name: '다시 표시' });
+const NOTICE = /계층에서 (모두 )?체크 해제함/;
+
+it('brings back every Motion of a type unchecked by its own checkbox, and no other type', async () => {
+  await renderOverview('&moduleType=PM&drillMotion=Pump&drillModule=PM1', answer, { children: <ChecksProbe /> });
+  fireEvent.click(box('PM'));
+  const text = '계층에서 체크 해제함: PM';
+  for (const id of ['previous', 'current']) expect(await (await shown(id)).findByText(text)).toBeTruthy();
+  expect(states('PM', 'TR', 'LK')).toEqual(['false', 'true', 'true']);
+  fireEvent.click(again());
+  await waitFor(() => expect(screen.queryByText(NOTICE)).toBeNull());
+  expect(states('PM', ...pmMotions, 'TR', 'LK')).toEqual(Array(8).fill('true'));
+  expect(checks()).toEqual([[], []]);
+});
+
+it('names the Modules turned off by hand in every type, whose own checkboxes are still on', async () => {
+  await renderOverview('&module=~none', answer, probed);
+  const body = await shown('current');
+  const text = '계층에서 체크 해제함: PM1 · PM2 · TR1 · TR2 · LK1 · LK2';
+  expect(await body.findByText(text)).toBeTruthy();
+  expect(states('PM', 'TR', 'LK')).toEqual(['true', 'true', 'true']);
+  fireEvent.click(again());
+  await waitFor(() => expect(screen.queryByText(NOTICE)).toBeNull());
+  expect(checks()).toEqual([[], []]);
+});
+
+it('names the Modules of one type turned off by hand and leaves the other checks', async () => {
+  await renderOverview('&moduleType=PM&drillMotion=Pump&module=TR1', answer, probed);
+  const text = '계층에서 체크 해제함: PM1 · PM2';
+  expect(await (await shown('current')).findByText(text)).toBeTruthy();
+  expect(states('PM', 'PM/Pump', 'PM/Pump/PM1', 'PM/Pump/PM2')).toEqual(['true', 'true', 'false', 'false']);
+  fireEvent.click(again());
+  await waitFor(() => expect(screen.queryByText(NOTICE)).toBeNull());
+  expect(states('PM/Pump/PM1', 'PM/Pump/PM2')).toEqual(['true', 'true']);
+  expect(checks()).toEqual([['PM1', 'PM2', 'TR1'], []]);
+});
+
+it('names an unchecked type and the Module the panel misses with it', async () => {
+  const others = [...allOf('TR', 'Pick Place Rotate Extend'), ...allOf('LK', 'Pump Vent DoorOpen DoorClose')];
+  await renderOverview(`&moduleType=PM&drillMotion=Pump&drillModule=PM1&module=PM2&${others.map(id => `motion=${id}`).join('&')}`, answer, probed);
+  const text = '계층에서 체크 해제함: PM · PM1';
+  const body = await shown('current');
+  expect(await body.findByText(text)).toBeTruthy();
+  const line = screen.getAllByRole('group', { name: HIDDEN }).find(node => within(node).queryByText(text))!;
+  fireEvent.click(within(line).getByRole('button', { name: '다시 표시' }));
+  await waitFor(() => expect(body.queryByText(NOTICE)).toBeNull());
+  expect(states('PM', ...pmMotions, 'PM/Pump/PM1')).toEqual(Array(7).fill('true'));
+  expect(checks()).toEqual([['PM1', 'PM2'], []]);
+});
+
+it.each([
+  ['Module', '&module=TR1', 'PM1', ['true', 'false'], [['PM1', 'TR1'], []]],
+  ['Motion', '&motion=PM/Chuck', 'Pump', ['true', 'true'], [[], ['PM/Chuck', 'PM/Pump']]],
+] as const)('restores one %s without its siblings', async (_axis, off, name, modules, left) => {
+  await renderOverview(`&moduleType=PM&trend=PM1/Pump${off}`, answer, probed);
+  const trend = await shown('trend');
+  expect(await trend.findByText(`계층에서 체크 해제함: ${name}`)).toBeTruthy();
+  const own = trend.queryByRole('button', { name: '다시 표시' });
+  const line = screen.queryAllByRole('group', { name: HIDDEN }).find(node => within(node).queryByText(`계층에서 체크 해제함: ${name}`));
+  fireEvent.click(own ?? within(line!).getByRole('button', { name: '다시 표시' }));
+  await waitFor(() => expect(trend.queryByText(NOTICE)).toBeNull());
+  expect(checks()).toEqual(left);
+  fireEvent.keyDown(document.querySelector('[role="treeitem"][data-id="PM"]')!, { key: 'ArrowRight' });
+  await waitFor(() => expect(document.querySelector('[data-id="PM/Pump"]')).toBeTruthy());
+  fireEvent.keyDown(document.querySelector('[role="treeitem"][data-id="PM/Pump"]')!, { key: 'ArrowRight' });
+  await waitFor(() => expect(document.querySelector('[data-id="PM/Pump/PM1"]')).toBeTruthy());
+  expect(states('PM/Pump/PM1', 'PM/Pump/PM2')).toEqual(modules);
+});
+
+it('keeps a line per plan when two panels say the same words about other types', () => {
+  const filter = (restoreExcluded: (exclusions: readonly FilterExclusion[]) => void) => ({ types: fixtureHierarchy, restoreExcluded,
+    selectionFor: (id: string) => { const type = fixtureHierarchy.find(item => item.id === id)!; return { modules: type.modules, motions: type.motions.filter(motion => motion !== 'Pump'), motionsByModule: new Map() }; } }) as unknown as HwTimeFilter;
+  const restore = vi.fn();
+  const pump = (typeId: string) => [{ typeId, modules: [], motions: ['Pump'] }];
+  render(<I18nProvider><FilterNoticeScope filter={filter(restore)}>
+    <FilteredPanelNotice exclusions={pump('PM')} /><FilteredPanelNotice exclusions={pump('LK')} /><FilteredPanelNotice exclusions={pump('LK')} />
+  </FilterNoticeScope></I18nProvider>);
+  const lines = screen.getAllByRole('group', { name: HIDDEN });
+  expect(lines.map(line => within(line).getByText(/체크 해제함: /).textContent)).toEqual(Array(2).fill('계층에서 체크 해제함: Pump'));
+  for (const line of lines) fireEvent.click(within(line).getByRole('button', { name: '다시 표시' }));
+  expect(restore.mock.calls).toEqual([[pump('PM')], [pump('LK')]]);
 });
 
 it.each(['empty', 'ok'] as const)('renders the SDK empty state for a histogram response of %s', async outcome => {

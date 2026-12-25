@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { MenuQuery } from '@ap/contracts';
-import { usePlatform } from '@ap/kernel';
-import { createFakeSavedViewStore, memoryStorage, testSavedView, useSavedViews, type SavedViews } from '@ap/kernel/testing';
+import { usePlatform, useUnsavedGuard } from '@ap/kernel';
+import { createFakeSavedViewStore, memoryStorage, testSavedView, useLeaveRequest, useSavedViews, type SavedViews } from '@ap/kernel/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useState } from 'react';
 import type { HwTimeMotionDays, HwTimeRuns } from '../../../endpoints';
 import { answer, renderOverview, requests, settle } from '../test-support';
 
@@ -289,6 +290,78 @@ describe('the focus after a range is cleared', () => {
     await settle();
     await press(line());
     expect(document.activeElement).toBe(pageContent());
+  });
+
+  /** The page's own writer, and edits that hold every push until the person answers. */
+  let setPage: ReturnType<typeof usePlatform>['setPage'];
+  let edit: (dirty: boolean) => void;
+  let question: ReturnType<typeof useLeaveRequest>;
+  function Editor() {
+    const [dirty, setDirty] = useState(false);
+    useUnsavedGuard(dirty, { leaves: 'address' });
+    ({ setPage } = usePlatform());
+    question = useLeaveRequest();
+    edit = next => { act(() => { setDirty(next); }); };
+    return null;
+  }
+  const inAddress = () => new URLSearchParams(location.search).get('trendRange');
+  const apply = () => { act(() => { setPage({ trendRange: '09-20/09-22' }); }); };
+
+  it.each(['cancelled', 'refused'] as const)('leaves nothing behind for a later Back when the clear was %s', async how => {
+    await renderOverview(drill, respond, { ...real, children: <Editor /> });
+    apply();
+    edit(true);
+    // A write asked for while another waits for its answer is refused.
+    if (how === 'refused') act(() => { setPage({ trendRange: '09-20/09-23' }); });
+    head().focus();
+    fireEvent.click(head());
+    expect(question).not.toBeNull();
+    act(() => { question!.cancel(); });
+    expect(inAddress()).toBe('09-20/09-22');
+    edit(false);
+    head().blur();
+    act(() => { history.back(); });
+    await cleared();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('moves the focus once a held clear is confirmed', async () => {
+    await renderOverview(drill, respond, { ...real, children: <Editor /> });
+    apply();
+    edit(true);
+    head().focus();
+    fireEvent.click(head());
+    expect(inAddress()).toBe('09-20/09-22');
+    act(() => { question!.confirm(); });
+    await cleared();
+    expect(document.activeElement).toBe(plot());
+  });
+
+  it('leaves nothing behind for a later Back when the address had no range to clear', async () => {
+    await renderOverview(drill, respond, { ...real, children: <Editor /> });
+    // A held key previews a range that is not in the address yet.
+    fireEvent.keyDown(await trend().findByRole('slider', { name: '구간 시작' }), { key: 'ArrowRight' });
+    head().focus();
+    expect(document.activeElement).toBe(head());
+    fireEvent.click(head());
+    expect(inAddress()).toBeNull();
+    head().blur();
+    apply();
+    expect(document.activeElement).toBe(document.body);
+    act(() => { history.back(); });
+    await cleared();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('drops the request when the step changes before the clear is drawn', async () => {
+    await renderOverview(drill + range, respond, { ...real, children: <Editor /> });
+    await trend().findByRole('slider', { name: '구간 시작' });
+    const button = head();
+    button.focus();
+    act(() => { fireEvent.click(button); setPage({ drillModule: 'PM2' }); });
+    await cleared();
+    expect(new URLSearchParams(location.search).get('drillModule')).toBe('PM2');
+    expect([button, document.body]).toContain(document.activeElement);
   });
 
   it('stays where it is when the button did not have it, or something else cleared the range', async () => {

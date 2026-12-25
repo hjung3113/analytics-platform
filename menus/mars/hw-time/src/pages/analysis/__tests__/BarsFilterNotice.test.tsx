@@ -43,11 +43,12 @@ const recover = (body: Awaited<ReturnType<typeof panel>>, text: string | RegExp)
 };
 
 it.each([
-  ['step 1 without any Module', '&module=~none', 'current', 'hw-current', '계층에서 모두 체크 해제함', 'PM'],
+  ['step 1 without any Module', '&module=~none', 'current', 'hw-current', '계층에서 체크 해제함: PM1 · PM2 · TR1 · TR2 · LK1 · LK2', 'PM'],
+  ['step 1 without any Motion', '&motion=~none', 'current', 'hw-current', '계층에서 모두 체크 해제함', 'PM'],
   ['step 2 without a Motion of its type', '&moduleType=TR&motion=PM/Chuck', 'current', 'hw-current', '계층에서 체크 해제함: TR', 'Pick'],
   ['step 3 without its Motion', '&moduleType=PM&drillMotion=Pump&motion=PM/Chuck', 'current', 'hw-current', '계층에서 체크 해제함: Pump', 'Pump'],
-  ['step 4 without its Module', '&moduleType=PM&drillMotion=Pump&drillModule=PM1&module=TR1', 'current', 'hw-current', '계층에서 체크 해제함: PM', 'Pump'],
-  ['the previous step', '&moduleType=PM&drillMotion=Pump&module=TR1', 'previous', 'hw-previous', '계층에서 체크 해제함: PM', 'Chuck'],
+  ['step 4 without its Module', '&moduleType=PM&drillMotion=Pump&drillModule=PM1&module=TR1', 'current', 'hw-current', '계층에서 체크 해제함: PM1', 'Pump'],
+  ['the previous step', '&moduleType=PM&drillMotion=Pump&module=TR1', 'previous', 'hw-previous', '계층에서 체크 해제함: PM1 · PM2', 'Chuck'],
   ['every Motion of a Module', '&moduleType=PM&drillMotion=Pump&drillModule=PM1&module=PM2&pins=moduleMotions', 'moduleMotions', 'hw-module-motions', '계층에서 체크 해제함: PM1', 'Chuck'],
 ])('explains and restores bars hidden by the checks: %s', async (_name, page, id, chart, text, series) => {
   await renderOverview(page, answer, { waitForData: false });
@@ -59,10 +60,11 @@ it.each([
   expect(body.queryByText(text)).toBeNull();
 });
 
+// A type whose checkbox is off gets every Motion back, so LK has no average while its Pump is unmeasured.
 it.each([
   ['step 2, where the only checked Motion has no measurement', '&moduleType=PM&motion=PM/Pump', reading(null, 'Pump'), '계층에서 체크 해제함: Chuck · Dechuck · Vent · Transfer', ['Chuck', 'Dechuck', 'Vent', 'Transfer']],
   ['step 2, where an unchecked Motion has no measurement', '&moduleType=PM&motion=TR/Pick', reading(null, 'Vent'), '계층에서 체크 해제함: PM', ['Chuck', 'Dechuck', 'Pump', 'Transfer']],
-  ['step 1, where the only checked Motion has no measurement', '&motion=PM/Pump', reading(null, 'Pump'), '계층에서 체크 해제함: Chuck · Dechuck · Vent · Transfer · TR · LK', ['TR', 'LK']],
+  ['step 1, where the only checked Motion has no measurement', '&motion=PM/Pump', reading(null, 'Pump'), '계층에서 체크 해제함: Chuck · Dechuck · Vent · Transfer · TR · LK', ['TR']],
   ['step 1, where one Module lacks one Motion', '&module=~none&motion=~none', reading(null, 'Chuck', 'PM2'), '계층에서 모두 체크 해제함', ['TR', 'LK']],
 ])('names the unchecked values that were measured, and brings bars back: %s', async (_name, page, respond, text, bars) => {
   await renderOverview(page, respond, { waitForData: false });

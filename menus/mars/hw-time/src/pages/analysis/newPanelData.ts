@@ -3,7 +3,7 @@ import { HTM_STATUSES, rollUpHtm, type HtmJudgement, type HtmStatus, type HwTime
 import { HW_TIME_NEW_PANEL_MESSAGES as N } from '../../messages';
 import { checkedHtmJudgement, htmEmphasisStatus, htmStatusText, htmStatusView } from '../../shared/htm';
 import { modulesForMotion } from '../../shared/hierarchy';
-import { everythingUnchecked, excludedChecks, type FilterExclusion, type HwTimeFilter } from '../../shared/useHwTimeFilter';
+import { excludedChecks, recoveryPlan, type FilterExclusion, type HwTimeFilter } from '../../shared/useHwTimeFilter';
 import { matrixRows } from './matrixRows';
 import { chartRows, checkedSum } from './stepped';
 
@@ -90,8 +90,7 @@ export function hiddenBars(rows: BarRows, filter: HwTimeFilter): FilterExclusion
   });
   // Asks what the notice's own button leaves: with those checks the projection must have a measured value. The legend's on/off state is
   // the person's own choice on the chart: it is not read here and the button keeps it.
-  const restored = everythingUnchecked(filter) ? filter.types.map(({ id, modules, motions }) => ({ typeId: id, modules, motions })) : exclusions;
-  return exclusions.length && drawsBar(chartRows({ ...rows, selection: filter.selectionAfterRestoring(restored) })) ? exclusions : [];
+  return exclusions.length && drawsBar(chartRows({ ...rows, selection: filter.selectionAfterRestoring(recoveryPlan(exclusions, filter).restores) })) ? exclusions : [];
 }
 
 export function verdictEmphasis(judgement: HtmJudgement | undefined, verdict: HtmStatus | null, lang: 'ko' | 'en') {
