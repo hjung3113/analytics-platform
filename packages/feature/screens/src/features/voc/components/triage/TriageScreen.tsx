@@ -294,28 +294,32 @@ export function TriageScreen(): React.ReactElement {
 
   // No answer yet is not a verdict: say what could not be read. The button stays mounted through every retry.
   if (gate.state === 'failed') {
-    const { about, retrying, retry } = gate.failure;
+    const { about, count, retrying, retry } = gate.failure;
     return (
       <div role="alert" className="flex items-center justify-center h-full">
         <ListStateMessage
           variant="error"
           title={VOC_TRIAGE_GATE_ERROR_TITLES[about]}
-          body={VOC_LIST_LOAD_ERROR_LABELS.body}
           actionContent={
-            <Button
-              ref={gateRetryRef}
-              type="button"
-              variant="primary"
-              size="sm"
-              aria-busy={retrying || undefined}
-              aria-disabled={retrying || undefined}
-              className="aria-disabled:opacity-50"
-              onClick={() => {
-                if (!retrying) retry();
-              }}
-            >
-              {VOC_LIST_LOAD_ERROR_LABELS.retry}
-            </Button>
+            // The body stands here, with the gap `EmptyState` gives it, so that the count can key it: new text is announced, and the
+            // button beside it is not remounted.
+            <div className="flex flex-col items-center gap-3">
+              <p key={count} className="text-text-muted">{VOC_LIST_LOAD_ERROR_LABELS.body}</p>
+              <Button
+                ref={gateRetryRef}
+                type="button"
+                variant="primary"
+                size="sm"
+                aria-busy={retrying || undefined}
+                aria-disabled={retrying || undefined}
+                className="aria-disabled:opacity-50"
+                onClick={() => {
+                  if (!retrying) retry();
+                }}
+              >
+                {VOC_LIST_LOAD_ERROR_LABELS.retry}
+              </Button>
+            </div>
           }
         />
       </div>

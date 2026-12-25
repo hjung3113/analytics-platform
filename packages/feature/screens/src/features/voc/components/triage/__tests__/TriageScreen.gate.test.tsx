@@ -3,7 +3,7 @@
 import type { TipTapDoc } from '@ap/ui';
 import type { QueryClient } from '@tanstack/react-query';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -24,6 +24,8 @@ vi.mock('@ap/ui', async (importActual) => {
   };
 });
 
+import { meBridgeQueryOptions } from '../../../../../lib/api/me';
+import { permissionCheckQueryOptions } from '../../../../../lib/cross-system/usePermissionCheckBridge';
 import { type HostSeam, HostSeamProvider } from '../../../../../lib/host/host-seam';
 import { createFeatureQueryClient } from '../../../../../lib/query/query-client';
 import { TriageScreen } from '../TriageScreen';
@@ -124,6 +126,12 @@ function mount(initial: Record<string, string> = {}) {
 
 const workbench = () => screen.findByRole('tab', { name: /미분류/ }, { timeout: 5000 });
 const queryWorkbench = () => screen.queryByRole('tab', { name: /미분류/ });
+function expectOnlyLoading() {
+  expect(screen.getByText('불러오는 중…')).toBeInTheDocument();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.queryByRole('heading', { name: '분류', level: 2 })).toBeNull();
+  expect(queryWorkbench()).toBeNull();
+}
 
 async function reread(queryKey: readonly unknown[]) {
   await act(async () => {
@@ -271,15 +279,166 @@ describe('another target', () => {
     expect(queryWorkbench()).toBeNull();
   });
 
-  it('does not carry the answer of one reader to the next', async () => {
-    const view = mount();
-    await workbench();
-    // The host clears the cache and mounts the page anew for another session.
-    view.unmount();
-    client.clear();
-    answers.scope = failWith(503);
+  it.each([['refused', REFUSED], ['failed', failWith(503)]])(
+    'shows only that it is loading while the next Managed System is first read, after a %s one', async (outcome, answer) => {
+      answers.check = (system) => (system === SYSTEM ? answer() : after(80, APPROVED)());
+      mount({ managedSystem: SYSTEM });
+      if (outcome === 'refused') await screen.findByRole('heading', { name: '분류', level: 2 });
+      else await screen.findByText(CHECK_FAILED);
+      act(() => setSearch({ view: 'triage', tab: 'untriaged', managedSystem: OTHER_SYSTEM }));
+      expectOnlyLoading();
+      await wait(20);
+      expectOnlyLoading();
+      expect(await workbench()).toBeInTheDocument();
+    },
+  );
+});
+
+describe('a read that ended badly before this mount', () => {
+  it('says nothing of an earlier /me failure while /me is read, and opens', async () => {
+    answers.me = failWith(503);
+    await act(async () => { await client.prefetchQuery({ ...meBridgeQueryOptions(), retry: false }); });
+    expect(client.getQueryState(ME_KEY)?.status).toBe('error');
+    answers.me = after(80, ok(SESSION));
     mount();
+    await wait(40);
+    expectOnlyLoading();
+    expect(await workbench()).toBeInTheDocument();
+    expect(callsTo('/me')).toBe(2);
+  });
+
+  it('reads /me once more, without a loop, when it fails again', async () => {
+    answers.me = failWith(503);
+    await act(async () => { await client.prefetchQuery({ ...meBridgeQueryOptions(), retry: false }); });
+    mount();
+    await wait(600);
+    expect(callsTo('/me')).toBe(2);
+    expect(screen.getByRole('alert')).toHaveTextContent(SESSION_FAILED);
+  });
+
+  it.each([['refusal', REFUSED], ['failure', failWith(503)]])('says nothing of an earlier %s of the scope while it is read', async (_name, answer) => {
+    answers.scope = answer;
+    const view = mount();
+    await waitFor(() => expect(client.getQueryState(SCOPE_KEY)?.status).toBe('error'));
+    view.unmount();
+    answers.scope = after(80, SCOPED);
+    mount();
+    await wait(40);
+    expectOnlyLoading();
+    expect(await workbench()).toBeInTheDocument();
+  });
+
+  it('says nothing of an earlier failure of the scope that is first needed now', async () => {
+    answers.scope = failWith(503);
+    const view = mount();
+    await screen.findByText(CHECK_FAILED);
+    view.unmount();
+    // The point check is unknown again, so the scope is not asked at first.
+    client.removeQueries({ queryKey: checkKey(null) });
+    answers.check = after(20, NOT_APPROVED);
+    answers.scope = after(80, SCOPED);
+    mount();
+    await wait(60);
+    expectOnlyLoading();
+    expect(await workbench()).toBeInTheDocument();
+  });
+});
+
+describe('the point check stops allowing the whole workspace, with the scope never read', () => {
+  beforeEach(() => { answers.check = APPROVED; });
+
+  function expectKept(editor: HTMLElement) {
+    expect(screen.getByTestId('editor')).toBe(editor);
+    expect(editor).toHaveValue('작성 중인 답변');
+    expect(editor).toHaveFocus();
+  }
+
+  it('keeps the typed text until the scope answers, and after it admits', async () => {
+    mount();
+    const editor = await writeAnswer();
+    expect(callsTo('/me/permissions/scope')).toBe(1); // `voc.read`, of the area select
+    answers.check = NOT_APPROVED;
+    answers.scope = after(60, SCOPED);
+    await reread(checkKey(null));
+    expectKept(editor);
+    await wait(120);
+    expect(client.getQueryState(SCOPE_KEY)?.status).toBe('success');
+    expectKept(editor);
+  });
+
+  it.each([['admits nothing', ok({ scope: { kind: 'scoped', managed_system_ids: [] } })], ['is refused', REFUSED]])(
+    'withdraws when the scope %s', async (_name, answer) => {
+      mount();
+      const editor = await writeAnswer();
+      answers.check = NOT_APPROVED;
+      answers.scope = after(60, answer);
+      await reread(checkKey(null));
+      expectKept(editor);
+      await wait(120);
+      expect(screen.queryByTestId('editor')).toBeNull();
+      expect(queryWorkbench()).toBeNull();
+      expect(screen.getByRole('heading', { name: '분류', level: 2 })).toBeInTheDocument();
+    },
+  );
+
+  it('keeps the typed text through a failed scope read, which is no answer, and withdraws by the next one', async () => {
+    mount();
+    const editor = await writeAnswer();
+    answers.check = NOT_APPROVED;
+    answers.scope = failWith(503);
+    await reread(checkKey(null));
+    await waitFor(() => expect(client.getQueryState(SCOPE_KEY)?.status).toBe('error'));
+    await wait(20);
+    expectKept(editor);
+    answers.scope = ok({ scope: { kind: 'scoped', managed_system_ids: [] } });
+    await reread(SCOPE_KEY);
+    expect(screen.queryByTestId('editor')).toBeNull();
+  });
+
+  it('withdraws at once when the point check is refused, and a failed scope read does not bring the workbench back', async () => {
+    mount();
+    await writeAnswer();
+    answers.check = REFUSED;
+    answers.scope = after(60, failWith(503));
+    await reread(checkKey(null));
+    expect(screen.queryByTestId('editor')).toBeNull();
+    expectOnlyLoading();
     await screen.findByText(CHECK_FAILED);
     expect(queryWorkbench()).toBeNull();
   });
+
+  it('does not keep the workbench of a Managed System for the whole workspace', async () => {
+    answers.check = (system) => (system === SYSTEM ? APPROVED() : NOT_APPROVED());
+    answers.scope = after(80, SCOPED);
+    // The answer for the whole workspace is known, so only the scope is missing after the switch.
+    await act(async () => { await client.prefetchQuery(permissionCheckQueryOptions({ capability: 'voc.triage' })); });
+    mount({ managedSystem: SYSTEM });
+    await workbench();
+    act(() => setSearch({ view: 'triage', tab: 'untriaged' }));
+    expectOnlyLoading();
+    expect(await workbench()).toBeInTheDocument();
+  });
+});
+
+it('announces a second identical failure, with the retry button and its focus in place', async () => {
+  answers.me = failWith(503);
+  mount();
+  const alert = await screen.findByRole('alert');
+  const retry = screen.getByRole('button', RETRY);
+  retry.focus();
+  const added: string[] = [];
+  const observer = new MutationObserver((records) => {
+    for (const record of records) for (const node of record.addedNodes) added.push(node.textContent ?? '');
+  });
+  observer.observe(alert, { childList: true, subtree: true });
+  fireEvent.click(retry);
+  await waitFor(() => expect(callsTo('/me')).toBe(2));
+  await wait(50);
+  observer.disconnect();
+  // A screen reader speaks what is added to the alert; unchanged text stays silent.
+  expect(added).toEqual([expect.stringMatching(/\S/)]);
+  expect(screen.getByRole('alert')).toBe(alert);
+  expect(alert).toHaveTextContent(SESSION_FAILED);
+  expect(screen.getByRole('button', RETRY)).toBe(retry);
+  expect(retry).toHaveFocus();
 });

@@ -14,21 +14,19 @@ interface GateRead {
   isError: boolean;
   isFetching: boolean;
   error: unknown;
-  errorUpdateCount: number;
   refetch: () => unknown;
 }
 
 /**
  * What a read last said about `target`. TanStack Query forgets the error of a query without data as soon as it reads again, so the last
- * failure is kept here: `waiting` is only the time before the first outcome, and a re-read never returns to it.
+ * failure is kept here: `waiting` is only the time before the first outcome in this mount, and a re-read never returns to it. A failure
+ * from before the mount is not an outcome of the read that runs now, so it counts as `waiting`.
  */
 function useReadOutcome(read: GateRead, target: string): ReadOutcome {
   const [last, setLast] = useState<{ target: string; failure: 'refused' | 'failed' | null }>({ target, failure: null });
   let failure = last.target === target ? last.failure : null;
   if (read.data !== undefined) failure = null;
   else if (read.isError) failure = withdrawsRecord(read.error) ? 'refused' : 'failed';
-  // Failed before this screen was mounted, and read again on mount.
-  else if (failure === null && read.errorUpdateCount > 0) failure = 'failed';
   if (last.target !== target || last.failure !== failure) setLast({ target, failure });
   if (read.data !== undefined) return 'answered';
   return failure ?? 'waiting';
@@ -40,6 +38,8 @@ const admits = (scope: CapabilityScope | undefined): boolean =>
 export interface TriageGateFailure {
   /** Which question has no answer: who is signed in, or whether they may triage. */
   about: 'session' | 'permission';
+  /** Failures so far: a further one is announced again. */
+  count: number;
   retrying: boolean;
   retry: () => void;
 }
@@ -49,21 +49,28 @@ export interface TriageGateFailure {
  *  - `/me`: the workbench needs the session once;
  *  - the `voc.triage` point check, for the selected Managed System or the whole workspace;
  *  - the `voc.triage` scope, only without a selected Managed System and when the point check does not allow the whole workspace.
- * Everything else (queue, counts, areas, `voc.read` scope, details) feeds the workbench and reports its own failure in place; only a
- * permission denial of the queue replaces the workbench, in `TriageScreen`.
+ * Everything else (queue, counts, areas, `voc.read` scope, details) feeds the workbench and leaves it in place when it fails: the
+ * queue and the details say so, a count is unknown, an area is left out. Only a permission denial of the queue replaces the workbench, in
+ * `TriageScreen`.
  *
  * Children of the workbench subscribe to the same queries, and a child that mounts on a query without data reads it again. So the
- * workbench is drawn only with an answer in hand, and an answer or a failure never goes back to `loading`: otherwise the read of the child
- * would unmount the child, without end (#4782).
+ * workbench is drawn only with an answer in hand, and a re-read never brings `loading` back: otherwise the read of the child would unmount
+ * the child, without end (#4782).
+ *
+ * `loading` can follow an open workbench only where a first read is still missing: for another Managed System, or when the point check
+ * is refused and the scope was never read. When the point check answers "not approved" instead, the open workbench stays until the scope
+ * answers, also through a failed scope read, because typed text may be in it and the reader may still triage some systems. A refusal does not
+ * wait: a read that hangs or is paused offline would leave refused content on screen without end.
  */
 export function useTriageGate(managedSystemId: string | undefined) {
+  const target = managedSystemId ?? '';
   const me = useMeBridge();
   const check = usePermissionCheckBridge({
     capability: 'voc.triage',
     ...(managedSystemId !== undefined ? { managedSystemId } : {}),
   });
   const session = useReadOutcome(me, '');
-  const checked = useReadOutcome(check, managedSystemId ?? '');
+  const checked = useReadOutcome(check, target);
   const checkAllows = check.data?.state === 'approved';
   const needsScope = managedSystemId === undefined && checked !== 'waiting' && !checkAllows;
   const scope = useQuery({
@@ -73,17 +80,25 @@ export function useTriageGate(managedSystemId: string | undefined) {
     retry: false,
     behavior: withdrawOnRefusal<{ scope: CapabilityScope }>(),
   });
-  const scoped = useReadOutcome(scope, '');
+  // A scope that is not needed is not read: a failure left in the cache is not the outcome of the read that starts once it is.
+  const scoped = useReadOutcome(scope, needsScope ? 'needed' : 'unused');
 
-  const allowed = checkAllows || (needsScope && admits(scope.data?.scope));
+  // The target whose workbench is open, or null.
+  const [openTarget, setOpenTarget] = useState<string | null>(null);
+  const held = needsScope && checked === 'answered' && (scoped === 'waiting' || scoped === 'failed') && openTarget === target;
+
+  const allowed = held || checkAllows || (needsScope && admits(scope.data?.scope));
   // Without a selected Managed System the scope has the last word; the point check then only tells what can be requested.
   const verdict = needsScope ? scoped : checked;
 
   let state: 'loading' | 'blocked' | 'failed' | 'open';
-  if (session === 'waiting' || verdict === 'waiting') state = 'loading';
+  if (held && session === 'answered') state = 'open';
+  else if (session === 'waiting' || verdict === 'waiting') state = 'loading';
   else if (!allowed && verdict !== 'failed') state = 'blocked';
   else if (verdict === 'failed' || session !== 'answered') state = 'failed';
   else state = 'open';
+  const nextOpenTarget = state === 'open' ? target : null;
+  if (openTarget !== nextOpenTarget) setOpenTarget(nextOpenTarget);
 
   const unanswered: GateRead[] = [];
   if (session !== 'answered') unanswered.push(me);
@@ -93,6 +108,8 @@ export function useTriageGate(managedSystemId: string | undefined) {
   }
   const failure: TriageGateFailure = {
     about: verdict === 'failed' ? 'permission' : 'session',
+    // Over all three reads, so the count never falls when one of them answers.
+    count: me.errorUpdateCount + check.errorUpdateCount + scope.errorUpdateCount,
     retrying: unanswered.some((read) => read.isFetching),
     retry: () => {
       for (const read of unanswered) void read.refetch();
