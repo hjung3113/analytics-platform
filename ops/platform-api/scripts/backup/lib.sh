@@ -160,12 +160,17 @@ bk_dc_hint() { # bk_dc_hint [pin file]: the compose command an operator runs for
   [ -z "${1:-}" ] || cmd="$cmd -f $(printf '%q' "$1")"
   printf '%s\n' "$cmd"
 }
-# Read under the lock, before the stop: the name is docker's (compatibility mode writes <project>_backend_1), never built here.
-bk_read_backend_name() { # sets BACKEND_NAME to the one backend service container (no one-off `run`), or refuses
-  BACKEND_NAME="$(docker ps -a --filter "label=com.docker.compose.project=$PROJECT" --filter 'label=com.docker.compose.service=backend' \
-    --filter 'label=com.docker.compose.oneoff=False' --format '{{.Names}}')" || bk_die 'could not ask docker for the name of the backend container; nothing was stopped'
+# Read under the lock, before the stop. One question for both answers, so the container that counts as running is the one to start
+# again; never a one-off `run`, which `compose ps --status running` counts too. The name is docker's (compatibility mode: <project>_backend_1).
+bk_read_running_backend() { # sets BACKEND_WAS_RUNNING and, when 1, BACKEND_NAME; refuses on a docker error (that is not "stopped") or two names
+  BACKEND_WAS_RUNNING=0
+  BACKEND_NAME="$(docker ps --filter "label=com.docker.compose.project=$PROJECT" --filter 'label=com.docker.compose.service=backend' \
+    --filter 'label=com.docker.compose.oneoff=False' --filter status=running --format '{{.Names}}')" \
+    || bk_die 'could not read the backend state (docker ps failed); nothing was stopped by this script'
+  [ -n "$BACKEND_NAME" ] || return 0
   [[ "$BACKEND_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] \
-    || bk_die "expected one backend container of project $PROJECT, found: $(printf '%s' "${BACKEND_NAME:-none}" | tr '\n' ',' | sed 's/,/, /g'); nothing was stopped"
+    || bk_die "expected one running backend container of project $PROJECT, found: ${BACKEND_NAME//$'\n'/, }; nothing was stopped by this script"
+  BACKEND_WAS_RUNNING=1
 }
 # The one command that starts the stopped backend container again, for a script to run and to print. By name, because
 # `compose start backend` also starts the existing one-shot containers (migrate, minio-bootstrap) with the environment they were

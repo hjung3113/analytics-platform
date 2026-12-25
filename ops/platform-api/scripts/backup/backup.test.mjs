@@ -438,6 +438,9 @@ function writeStub(bin, logFile) {
     join(bin, 'docker'),
     `#!/usr/bin/env bash
 printf '%s\\n' "$*" >>"${logFile}"
+# The backend service container: STUB_BACKEND_NAMES (empty: none), running until \`compose stop backend\`, which leaves a one-off running.
+names="\$*"; names="\${names#*compose.project=}"; names="\${STUB_BACKEND_NAMES-\${names%% *}-backend-1}"; up="\$names"
+if [ -n "\${STUB_BACKEND_STOPPED:-}" ] || grep -q ' stop backend$' "${logFile}"; then up=''; fi
 case "$*" in
 "compose version --short") echo 2.29.1; exit 0 ;;
 "image inspect --format {{.Id}}"*) [ -n "\${STUB_DISTINCT_IDS:-}" ] || { echo sha256:imageid; exit 0; }; echo "sha256:id\$(printf %s "\${5%%:*}" | tr -d -)"; exit 0 ;;
@@ -454,11 +457,14 @@ case "$*" in
 "inspect --format {{.State.ExitCode}}"*) echo 0; exit 0 ;;
 "inspect --format {{.Image}} cid-"*) echo "sha256:c\${4#cid-}"; exit 0 ;;
 "inspect --format"*) echo sha256:oldimage; exit 0 ;;
-*"ps --status running --services"*) [ -n "\${STUB_PS_RC:-}" ] && exit "\$STUB_PS_RC"; [ -n "\${STUB_BACKEND_STOPPED:-}" ] || echo backend; exit 0 ;;
+# compose counts a running one-off too, so this is no answer about the service container.
+*"ps --status running --services"*) [ -n "\${STUB_PS_RC:-}" ] && exit "\$STUB_PS_RC"; [ -z "\$up\${STUB_ONEOFF_RUNNING:-}" ] || echo backend; exit 0 ;;
 # compose start also runs the existing one-shot containers again: here minio-bootstrap still holds an old root password (#4737).
 *" start backend") echo 'service "minio-bootstrap" did not complete successfully: exit 1' >&2; exit 1 ;;
-# The service container by its labels; without the oneoff filter docker also names a leftover \`run\` container.
-"ps -a --filter label=com.docker.compose.project="*"service=backend"*) p="\${4##*=}"; printf '%b\\n' "\${STUB_BACKEND_NAMES-\$p-backend-1}"; case "$*" in *oneoff=False*) ;; *) echo "\$p-backend-run-1" ;; esac; exit "\${STUB_NAMES_RC:-0}" ;;
+# By label: \`-a\` names stopped containers too; without the oneoff filter docker also names a \`run\` container.
+"ps "*"service=backend"*) [ -n "\${STUB_PS_RC:-}" ] && exit "\$STUB_PS_RC"; oneoff="\${STUB_ONEOFF_RUNNING:-}"
+  case "$*" in "ps -a "*) up="\$names"; oneoff=1 ;; esac; case "$*" in *oneoff=False*) oneoff='' ;; esac
+  [ -z "\$up" ] || printf '%b\\n' "\$up"; [ -z "\$oneoff" ] || echo backend-run-1; exit 0 ;;
 "start "*backend*) [ "\$2" = "\${STUB_BACKEND_NAMES-\${2%-backend-1}-backend-1}" ] || { echo "No such container: \$2" >&2; exit 1; }
   if [ -n "\${STUB_LOCK_OWNER:-}" ]; then if [ -f "\$STUB_LOCK_OWNER" ]; then echo held; else echo free; fi >>"\${STUB_LOCK_LOG:?}"; fi; exit "\${STUB_START_RC:-0}" ;;
 *"ps -a -q"*) case " \${STUB_NO_CID:-} " in *" \${@: -1} "*) exit 0 ;; esac; echo "cid-\${@: -1}"; exit 0 ;;
@@ -547,10 +553,12 @@ const assertStartsContainer = (err) => {
 // A project in compose compatibility mode: docker names its container with underscores.
 const COMPAT = { BACKUP_PROJECT: 'review_stack', STUB_BACKEND_NAMES: 'review_stack_backend_1' };
 const NAME_QUERY =
-  'ps -a --filter label=com.docker.compose.project=review_stack --filter label=com.docker.compose.service=backend --filter label=com.docker.compose.oneoff=False --format {{.Names}}';
+  'ps --filter label=com.docker.compose.project=review_stack --filter label=com.docker.compose.service=backend --filter label=com.docker.compose.oneoff=False --filter status=running --format {{.Names}}';
+// A one-off `run` container of the backend that keeps running.
+const ONEOFF = { ...COMPAT, STUB_ONEOFF_RUNNING: '1' };
 const assertNamedBeforeStop = (calls) => {
   const reads = calls.filter((c) => c.includes('{{.Names}}'));
-  // The nested backup of an upgrade reads it too: this stub always calls the backend running.
+  // The nested backup of an upgrade asks again after the stop, and finds nothing running.
   assert.deepEqual([...new Set(reads)], [NAME_QUERY], calls.join('\n'));
   const stop = calls.findIndex((c) => / stop backend$/.test(c));
   assert.ok(calls.indexOf(NAME_QUERY) < stop, calls.join('\n'));
@@ -558,14 +566,13 @@ const assertNamedBeforeStop = (calls) => {
 const assertUnnamedRefused = (go) => {
   for (const [env, says] of [
     [
-      { STUB_BACKEND_NAMES: '' },
-      /expected one backend container .*found: none; nothing was stopped/,
+      { STUB_BACKEND_NAMES: 'review_stack_backend_1\\nreview_stack_backend_2' },
+      /found: review_stack_backend_1, review_stack_backend_2; nothing was stopped by this script/,
     ],
     [
-      { STUB_BACKEND_NAMES: 'review_stack_backend_1\\nreview_stack_backend_2' },
-      /found: review_stack_backend_1, review_stack_backend_2; nothing was stopped/,
+      { STUB_PS_RC: '1' },
+      /could not read the backend state .*; nothing was stopped by this script/,
     ],
-    [{ STUB_NAMES_RC: '1' }, /could not ask docker for the name .*; nothing was stopped/],
   ]) {
     const r = go({ ...COMPAT, ...env });
     assert.equal(r.code, 1, r.err);
@@ -684,11 +691,25 @@ describe('upgrade.sh ordering (stub docker)', () => {
     assert.match(r.err, /Use `docker start review_stack_backend_1` only/);
     assert.doesNotMatch(r.err, /review_stack-backend-1/);
   });
-  test('#4737: a running backend without exactly one container name is refused before any stop', () => {
+  test('#4737: two running backend containers or a docker error are refused before any stop', () => {
     assertUnnamedRefused(go);
-    const stopped = go({ ...COMPAT, ...STOPPED, STUB_BACKEND_NAMES: '' });
-    assert.equal(stopped.code, 0, stopped.err);
   });
+  for (const [state, env] of [
+    ['absent', { STUB_BACKEND_NAMES: '' }],
+    ['stopped from the start', STOPPED],
+    ['running', {}],
+  ])
+    test(`#4737: a running one-off container, service container ${state}: the upgrade and its nested backup finish`, () => {
+      const r = go({ ...ONEOFF, ...env });
+      assert.equal(r.code, 0, r.err);
+      assert.ok(!r.calls.some((c) => c.startsWith('start ')), r.log);
+      // Only the upgrade stops it: its nested backup finds nothing running.
+      assert.equal(r.calls.filter((c) => / stop backend$/.test(c)).length, 1, r.log);
+      const failed = go({ ...ONEOFF, ...env, STUB_DUMP_RC: '3' });
+      assert.equal(failed.code, 1, failed.err);
+      if (state === 'running') assert.match(failed.err, /: docker start review_stack_backend_1$/m);
+      else assertStoppedBlock(failed.err, { backup: false });
+    });
   test('a failed migrate job that moved the job queue schema: the version is read again, not remembered', () => {
     const r = go({ STUB_MIGRATE_RC: '1', STUB_QUEUE_AFTER: '49' });
     assert.equal(r.code, 1, r.err);
@@ -1031,12 +1052,23 @@ describe('backup.sh standalone (stub docker)', () => {
       );
     }
   });
-  test('#4737: a running backend without exactly one container name is refused before any stop', () => {
+  test('#4737: two running backend containers or a docker error are refused before any stop', () => {
     assertUnnamedRefused(runBackup);
-    const stopped = runBackup({ ...COMPAT, ...STOPPED, STUB_BACKEND_NAMES: '' });
-    assert.equal(stopped.code, 0, stopped.err);
-    assert.ok(!stopped.calls.some((c) => c.startsWith('start ')), stopped.log);
   });
+  for (const [state, env, starts] of [
+    ['absent', { STUB_BACKEND_NAMES: '' }, []],
+    ['stopped from the start', STOPPED, []],
+    ['running', {}, ['start review_stack_backend_1']],
+  ])
+    test(`#4737: a running one-off container, service container ${state}: ${starts.length} start(s)`, () => {
+      const r = runBackup({ ...ONEOFF, ...env });
+      assert.equal(r.code, 0, r.err);
+      assert.deepEqual(
+        r.calls.filter((c) => /(^| )start( |$)/.test(c)),
+        starts,
+        r.log,
+      );
+    });
 });
 
 function writeRestoreStubFile(bin, logFile) {
@@ -3325,7 +3357,7 @@ PATH="\${PATH#*:}" exec docker "$@"
     test('the state is read before the stop; a successful run prints what it prints for a running backend', () => {
       const r = pinned('v2', { extraEnv: { ...STOPPED, STUB_QUEUE_AFTER: '49' } });
       assert.equal(r.code, 0, r.err);
-      const read = r.calls.findIndex((c) => /ps --status running --services/.test(c));
+      const read = r.calls.findIndex((c) => /^ps .*service=backend .*status=running/.test(c));
       const stop = r.calls.findIndex((c) => / stop backend$/.test(c));
       assert.ok(read >= 0 && read < stop, r.log);
       assert.doesNotMatch(r.err, /was not running/);
