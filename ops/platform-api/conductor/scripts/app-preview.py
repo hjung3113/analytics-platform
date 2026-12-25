@@ -192,12 +192,15 @@ def started_at(pid):
 
 
 def record(state_path, state, pid):
-    """Add a spawned process and its start time to the state file."""
+    """Add a spawned process and its start time to the state file. The pid goes on record also when the time cannot be
+    read or Ctrl-C comes meanwhile: the process already runs in a session of its own."""
     state['pids'].append(pid)
-    started = started_at(pid)
-    if started is not None:
-        state.setdefault('started', {})[str(pid)] = started
-    state_path.write_text(json.dumps(state) + '\n')
+    try:
+        started = started_at(pid)
+        if started is not None:
+            state.setdefault('started', {})[str(pid)] = started
+    finally:
+        state_path.write_text(json.dumps(state) + '\n')
 
 
 def is_ours(state, pid):
