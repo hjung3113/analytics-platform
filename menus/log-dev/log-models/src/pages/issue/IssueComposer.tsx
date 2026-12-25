@@ -1,6 +1,7 @@
 import { COMMENT_BODY_MAX, type RowReference } from '@ap/contracts';
 import { RichCommentComposer, attachmentReferenceError, useCommentFieldErrorText, useCommentSends, type FileCitationDraft, type FileAttachmentsOptions } from '@ap/components';
 import { useI18n, usePlatform } from '@ap/kernel';
+import { richContentPlainText } from '@ap/ui';
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { LifecycleApi } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import type { TipTapDoc } from '../../endpoints';
@@ -68,8 +69,24 @@ export function useIssueComments(api: LifecycleApi) {
     updateCitations(id, () => null);
     toast(tx(issueText.commentPosted));
   } });
+  // The issues whose editor was used here. Their drafts are read from the send slots, so an edit, a send or a replay needs no second record.
+  const [edited, setEdited] = useState<ReadonlySet<string>>(() => new Set());
+  const composer: typeof sends.composer = (id, run, options) => {
+    const binding = sends.composer(id, run, options);
+    return { ...binding, props: { ...binding.props, onDraftChange: doc => {
+      setEdited(current => (current.has(id) ? current : new Set(current).add(id)));
+      binding.props.onDraftChange?.(doc);
+    } } };
+  };
+  const hasText = (id: string) => {
+    const { initialDraft } = sends.composer(id, () => Promise.reject(new Error('Reading the draft sends nothing'))).props;
+    return !!initialDraft && richContentPlainText(initialDraft) !== '';
+  };
   return {
     ...sends,
+    composer,
+    /** Some issue holds comment text or a file reference that was not sent for certain. The blank rule is the composer's own. */
+    unsent: [...edited].some(hasText) || Object.values(citations).some(draft => draft.citations.length > 0),
     citationDraft: (id: string): IssueCitations => ({
       draft: citations[id] ?? null,
       updateDraft: update => updateCitations(id, update),

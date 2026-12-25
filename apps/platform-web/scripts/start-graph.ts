@@ -16,11 +16,11 @@ export const START_BUDGET_GZIP_KB = 504;
 const FORBIDDEN: { label: string; test: (id: string) => boolean }[] = [
   { label: 'menu message table', test: id => /\/menus\/[^/]+\/[^/]+\/src\/messages\.ts$/.test(id) },
   { label: 'menu screen', test: id => /\/menus\/[^/]+\/[^/]+\/src\/pages\//.test(id) },
-  // The parts that left the start in the second cut (#4380): each loads in its own chunk beside the screen that draws it.
-  { label: 'shell condition bar', test: id => /\/packages\/sdk\/shell\/src\/context\/(QueryBar|TargetPicker|ShareControl|QueryHistoryControl|ContextBarLayout|GlobalContextBar)\.tsx$/.test(id) },
-  { label: 'saved views', test: id => /\/packages\/sdk\/shell\/src\/saved-view\/SavedViewControl\.tsx$/.test(id) || /\/packages\/sdk\/components\/src\/saved-view\/(ViewSelector|ShareTargetPicker|SaveViewDialog|ViewManagement)\.tsx$/.test(id) },
+  // The parts that left the start in the second cut (#4380): each loads in its own chunk beside the screen that draws it. Their words go with them (#4639).
+  { label: 'shell condition bar', test: id => /\/packages\/sdk\/shell\/src\/context\/((QueryBar|TargetPicker|ShareControl|QueryHistoryControl|ContextBarLayout|GlobalContextBar)\.tsx|text\.ts)$/.test(id) },
+  { label: 'saved views', test: id => /\/packages\/sdk\/shell\/src\/saved-view\/(SavedViewControl\.tsx|text\.ts)$/.test(id) || /\/packages\/sdk\/components\/src\/saved-view\/(ViewSelector|ShareTargetPicker|SaveViewDialog|ViewManagement)\.tsx$/.test(id) },
   { label: 'page condition editor', test: id => /\/packages\/sdk\/components\/src\/filters\/PageCondition(Categories|Tree)\.tsx$/.test(id) },
-  { label: 'module screen frame', test: id => /\/packages\/sdk\/shell\/src\/routing\/ModuleScreen\.tsx$/.test(id) },
+  { label: 'module screen frame', test: id => /\/packages\/sdk\/shell\/src\/routing\/(ModuleScreen\.tsx|moduleText\.ts)$/.test(id) },
   { label: 'board destination dialog', test: id => /\/packages\/sdk\/shell\/src\/board\/OpenInBoardDialog\.tsx$/.test(id) },
   { label: 'board text', test: id => /\/packages\/sdk\/shell\/src\/board\/text\.ts$/.test(id) },
   { label: 'board storage', test: id => /\/packages\/sdk\/shell\/src\/board\/board(Model|Session|Store)\.ts$/.test(id) },

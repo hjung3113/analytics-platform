@@ -613,6 +613,14 @@ export const COMPONENTS_MESSAGES = {
     ko: '내보내기를 수행하지 못했습니다. 다시 시도하고, 반복되면 관리자에게 문의하세요.',
     en: 'The export could not be completed. Try again, and contact the administrator if it keeps failing.',
   },
+  tableExportRefusalTimeoutFinal: {
+    ko: '내보내기 요청이 시간 초과되었습니다. 다시 시도해도 결과가 같습니다. 관리자에게 문의하세요.',
+    en: 'The export request timed out. Retrying will not help. Contact the administrator.',
+  },
+  tableExportRefusalErrorFinal: {
+    ko: '내보내기를 수행하지 못했습니다. 다시 시도해도 결과가 같습니다. 관리자에게 문의하세요.',
+    en: 'The export could not be completed. Retrying will not help. Contact the administrator.',
+  },
   tableExportTargetSelectedOne: { ko: '선택 {count}행', en: '{count} selected row' },
   tableExportTargetSelectedMany: { ko: '선택 {count}행', en: '{count} selected rows' },
   tableExportTargetAllFiltered: { ko: '필터 결과 전체', en: 'all filtered rows' },
@@ -1039,6 +1047,8 @@ export const COMPONENTS_MESSAGES = {
   workspaceCollapse: { ko: '접기', en: 'Collapse' },
   workspaceLeftEdge: { ko: '왼쪽 접힌 패널', en: 'Left collapsed panels' },
   workspaceTopEdge: { ko: '위쪽 접힌 패널', en: 'Top collapsed panels' },
+  workspaceEdgePrevious: { ko: '이전 접힌 패널 보기', en: 'Show previous collapsed panels' },
+  workspaceEdgeNext: { ko: '다음 접힌 패널 보기', en: 'Show next collapsed panels' },
   workspaceFloatTopLeft: { ko: '왼쪽 위', en: 'Top left' },
   workspaceFloatCenter: { ko: '가운데', en: 'Center' },
   workspaceFloatSmall: { ko: '작게', en: 'Small' },

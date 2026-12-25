@@ -17,6 +17,7 @@ import { LinkedExecutionSection } from './LinkedExecutionSection';
 import { NextActionFooter } from './NextActionFooter';
 import { NoFollowUpSection } from './NoFollowUpSection';
 import { PublicUpdateReviewModal } from './PublicUpdateReviewModal';
+import { type RereadFailure, RereadFailedNotice } from './RereadFailedNotice';
 import { SimilarVocSection } from './SimilarVocSection';
 import { TriageBlock } from './TriageBlock';
 import type { DetailCloseGuard } from './useDetailCloseGuard';
@@ -24,6 +25,8 @@ import { useVocDetailPanelController } from './useVocDetailPanelController';
 
 /** Semantic sections for a host-owned detail frame; no SDK dependency in feature screens. */
 export interface VocDetailRegionLayout {
+  /** Drawn by the host above its scroll area: body and activity are separate boxes there, so nothing inside one stays in view over the other. */
+  notice?: React.ReactNode;
   regions: { body: React.ReactNode; properties?: React.ReactNode; activity?: React.ReactNode };
   footer: React.ReactNode;
   /** Section entries for the host's narrow-width navigation (reporter arm has no 분류). */
@@ -36,6 +39,8 @@ export interface VocDetailBodyProps {
   vocId: string;
   managedSystemId?: string;
   closeGuard: DetailCloseGuard;
+  /** A re-read of `voc` that failed: said above the content, which stays. */
+  failure?: RereadFailure | null;
   isReporterOnOwnVoc: boolean;
   canRenderAllowedTask: boolean;
   me: MeResponse | null;
@@ -51,6 +56,7 @@ export function VocDetailBody({
   vocId,
   managedSystemId,
   closeGuard,
+  failure = null,
   isReporterOnOwnVoc,
   canRenderAllowedTask,
   me,
@@ -288,13 +294,18 @@ export function VocDetailBody({
     </>
   );
 
+  const notice = failure ? (
+    <RereadFailedNotice failure={failure} detailRef={scrollRef} framed={renderRegions !== undefined} />
+  ) : null;
+
   if (renderRegions) {
     return (
       <>
         {renderRegions({
+          notice,
           regions: {
             body: (
-              <div ref={scrollRef}>
+              <div ref={scrollRef} tabIndex={-1} className="outline-hidden">
                 {overview}
                 {body}
               </div>
@@ -318,7 +329,12 @@ export function VocDetailBody({
     <>
       {/* Section nav belongs to the standalone one-scroll frame. */}
       <DetailPanelSectionNav sections={detailSections} scrollRef={scrollRef} />
-      <div ref={scrollRef} className="flex flex-col flex-1 min-h-0 overflow-y-auto pt-7 px-6 pb-16">
+      <div
+        ref={scrollRef}
+        tabIndex={-1}
+        className="flex flex-col flex-1 min-h-0 overflow-y-auto pt-7 px-6 pb-16 outline-hidden"
+      >
+        {notice}
         {overview}
         {properties}
         {body}

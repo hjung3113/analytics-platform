@@ -6,7 +6,7 @@ export type Tone = 'success' | 'warning' | 'danger' | 'neutral' | 'info';
 
 // Backgrounds are this badge's own; the label and dot colours come from the shared tone table.
 const soft: Record<Tone, string> = {
-  success: 'bg-accent-success-soft', warning: 'bg-accent-warn-soft', danger: 'bg-accent-danger-soft', neutral: 'bg-accent-neutral-soft', info: 'bg-accent-primary-soft',
+  success: 'bg-accent-success-soft', warning: 'bg-accent-warn-soft', danger: 'bg-accent-danger-soft', neutral: 'bg-accent-neutral-soft', info: 'bg-accent-info-soft',
 };
 
 /** The only four-plus-info semantic badge vocabulary (DESIGN.md Status & Badges); never invent per-screen colors. */
