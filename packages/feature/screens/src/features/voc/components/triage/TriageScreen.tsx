@@ -123,7 +123,7 @@ export function TriageScreen(): React.ReactElement {
   // target as `selected`. Already-triaged VOCs are excluded by the queue
   // predicate, so the target must be pinned explicitly or the queue cannot show
   // it. Out-of-scope / unknown ids are dropped server-side.
-  const { data, isLoading, isSuccess, isFetching, isPlaceholderData, isError, error, refetch, hasMore, morePending, moreError, loadMore } =
+  const { data, isSuccess, isFetching, isPlaceholderData, isError, error, refetch, hasMore, morePending, moreError, loadMore } =
     useTriagePages({
       view: 'triage',
       ...(search.managedSystem !== undefined ? { managedSystemId: search.managedSystem } : {}),
@@ -139,8 +139,10 @@ export function TriageScreen(): React.ReactElement {
   const [lastDenial, setLastDenial] = useState<{ queueKey: string; error: typeof error; generation: number }>({
     queueKey, error: null, generation: 0,
   });
-  // A retry of an empty query temporarily drops its error. Keep the denial card in place.
-  const heldError = isFetching && lastDenial.queueKey === queueKey ? lastDenial.error : null;
+  // No answer and no failure: the first read runs, or waits for the network (`isLoading` is false while it waits).
+  const unanswered = data === undefined && !isError;
+  // A retry of an empty query temporarily drops its error. Keep the denial card in place, also while the retry waits for the network.
+  const heldError = (isFetching || unanswered) && lastDenial.queueKey === queueKey ? lastDenial.error : null;
   const denialError = isPermissionDenied(error) ? error : heldError;
   const denialChanged = denialError !== lastDenial.error || queueKey !== lastDenial.queueKey;
   const generation = lastDenial.generation + Number(denialChanged);
@@ -351,7 +353,7 @@ export function TriageScreen(): React.ReactElement {
       ) : null}
       selectedId={search.selected ?? null}
       activeTab={activeTab}
-      queuePending={isLoading}
+      queuePending={unanswered}
       {...(queueError ? { queueError } : {})}
       onRetryQueue={handleRetryQueue}
       queueContext={queueContext}

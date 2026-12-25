@@ -29,7 +29,7 @@ export function useTriagePages(params: UseVocListParams) {
     queryFn: ({ signal, pageParam }) => withdrawAnswers(() => fetchVocListPage({
       view: 'triage', managedSystemId, tab, filters, q: undefined, sort: undefined,
       limit: 50, pinVocId: undefined,
-    }, { signal, cursor: pageParam }), (error) => listsRefusedWith(client, 'triage', error)),
+    }, { signal, cursor: pageParam }), (error) => listsRefusedWith(client, error)),
     getNextPageParam: (last) => last.page.has_more ? last.page.cursor : undefined,
     retry: false,
   });

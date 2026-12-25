@@ -2,7 +2,7 @@
 // reads nor take the workbench, with a half-written answer in it, away (#4782). Real query client, mocked HTTP.
 import type { TipTapDoc } from '@ap/ui';
 import type { QueryClient } from '@tanstack/react-query';
-import { QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -27,6 +27,8 @@ vi.mock('@ap/ui', async (importActual) => {
 import { meBridgeQueryOptions } from '../../../../../lib/api/me';
 import { permissionCheckQueryOptions } from '../../../../../lib/cross-system/usePermissionCheckBridge';
 import { type HostSeam, HostSeamProvider } from '../../../../../lib/host/host-seam';
+import { VOC_LIST_LOAD_ERROR_LABELS } from '../../../../../lib/copy/voc';
+import { VOC_TRIAGE_TAB_EMPTY_LABEL } from '../../../../../lib/copy/voc-views';
 import { createFeatureQueryClient } from '../../../../../lib/query/query-client';
 import { TriageScreen } from '../TriageScreen';
 
@@ -446,6 +448,11 @@ describe('the queue is read again', () => {
     await workbench();
     await waitFor(() => expect(rows()).not.toHaveLength(0));
   }
+  /** Nothing to show after a failure is a load error, not an empty tab. */
+  function expectLoadError() {
+    expect(rows()).toHaveLength(0);
+    expect(screen.getByRole('alert')).toHaveTextContent(VOC_LIST_LOAD_ERROR_LABELS.title);
+  }
   async function refuseQueue() {
     queue = REFUSED;
     await rereadQueue();
@@ -472,7 +479,7 @@ describe('the queue is read again', () => {
     await refuseQueue();
     queue = failure;
     await rereadQueue();
-    expect(rows()).toHaveLength(0);
+    expectLoadError();
     queue = FIRST_PAGE;
     await rereadQueue();
     expect(queryWorkbench()).toBeInTheDocument();
@@ -489,11 +496,58 @@ describe('the queue is read again', () => {
     client.removeQueries({ queryKey: ['vocs', 'triage'], type: 'inactive' });
     await refuseQueue();
     queue = after(40, failWith(503));
-    const read = rereadQueue();
+    const read = client.refetchQueries({ queryKey: ['vocs', 'triage'], type: 'active' });
     await wait(20);
     expect(rows()).toHaveLength(0);
-    await read;
+    await act(async () => { await read; });
+    await wait(5);
+    expectLoadError();
+  });
+
+  it('keeps refused rows away when the reader leaves right after the 403 and comes back to a 503', async () => {
+    const view = mount();
+    await workbench();
+    await waitFor(() => expect(rows()).not.toHaveLength(0));
+    queue = REFUSED;
+    void client.refetchQueries({ queryKey: ['vocs', 'triage'], type: 'active' });
+    // Well within the wait before a second attempt, if there were one.
+    await wait(20);
+    view.unmount();
+    queue = failWith(503);
+    mount();
+    await workbench();
     expect(rows()).toHaveLength(0);
+    await wait(1500);
+    expectLoadError();
+  });
+
+  describe('offline', () => {
+    const emptyTab = () => screen.queryByText(VOC_TRIAGE_TAB_EMPTY_LABEL);
+    afterEach(() => { onlineManager.setOnline(true); });
+
+    it('keeps the card of a refused queue through a paused re-read, and opens on a good read', async () => {
+      await openQueue();
+      await refuseQueue();
+      act(() => onlineManager.setOnline(false));
+      await rereadQueue();
+      expect(client.getQueryCache().findAll({ queryKey: ['vocs', 'triage'], fetchStatus: 'paused' })).toHaveLength(1);
+      expect(card()).toBeInTheDocument();
+      expect(emptyTab()).toBeNull();
+      queue = FIRST_PAGE;
+      act(() => onlineManager.setOnline(true));
+      await waitFor(() => expect(rows()).not.toHaveLength(0));
+      expect(card()).toBeNull();
+    });
+
+    it('does not call a tab empty that was never read', async () => {
+      await openQueue();
+      act(() => onlineManager.setOnline(false));
+      act(() => setSearch({ view: 'triage', tab: 'high' }));
+      await wait(20);
+      expect(queryWorkbench()).toBeInTheDocument();
+      expect(emptyTab()).toBeNull();
+      expect(screen.getByText('불러오는 중…')).toBeInTheDocument();
+    });
   });
 
   it('withdraws the other tabs of the queue too', async () => {
@@ -505,7 +559,7 @@ describe('the queue is read again', () => {
     act(() => setSearch({ view: 'triage', tab: 'untriaged', selected: VOC }));
     expect(rows()).toHaveLength(0);
     await wait(1500);
-    expect(rows()).toHaveLength(0);
+    expectLoadError();
   });
 
   it('withdraws every page when a later page is refused, and opens on a good read', async () => {
@@ -520,6 +574,8 @@ describe('the queue is read again', () => {
     queue = failWith(503);
     await rereadQueue();
     expect(rows()).toHaveLength(0);
+    // The later page is not asked again before the first one answers, so its denial still stands.
+    expect(card()).toBeInTheDocument();
     queue = good;
     await rereadQueue();
     await waitFor(() => expect(screen.queryAllByText('다음 쪽의 VOC')).not.toHaveLength(0));
@@ -528,6 +584,7 @@ describe('the queue is read again', () => {
     queue = failWith(503);
     await rereadQueue();
     expect(rows()).toHaveLength(0);
+    expect(card()).toBeInTheDocument();
   });
 
   it.each([['a 401', failWith(401, 'auth.session_invalid')], ['503', failWith(503)], ['a network error', networkError]])(
