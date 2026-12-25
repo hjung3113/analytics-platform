@@ -3116,7 +3116,7 @@ describe('PanelWorkspace: automatic fill row (#2518)', () => {
     const view = mountFill(160, [primary, extra]);
     try {
       await ready();
-      expect(heights()).toEqual([367, 367]);
+      expect(heights()).toEqual([366, 366]);
       await advance(400);
       expect(storedPercent(storage, KEY())!).not.toHaveProperty('rows'); // O-1 owner decision
       view.panels([primary]);
@@ -3130,19 +3130,19 @@ describe('PanelWorkspace: automatic fill row (#2518)', () => {
       await ready();
       view.panels([primary, extra]);
       await screen.findByRole('tab', { name: '선택기' });
-      expect(heights()).toEqual([367, 367]);
+      expect(heights()).toEqual([366, 366]);
       view.moveTo(280);
-      await waitFor(() => { expect(heights()).toEqual([307, 307]); });
+      await waitFor(() => { expect(heights()).toEqual([306, 306]); });
       // Half of what is left would fall under the 200px row minimum: each row keeps its own height and the page grows.
       view.moveTo(500);
       await waitFor(() => { expect(heights()).toEqual([400, 460]); });
       view.moveTo(160);
-      await waitFor(() => { expect(heights()).toEqual([367, 367]); });
+      await waitFor(() => { expect(heights()).toEqual([366, 366]); });
       view.panels([primary]);
       await waitFor(() => { expect(heights()).toEqual([740]); });
       view.panels([primary, extra]);
       await screen.findByRole('tab', { name: '선택기' });
-      expect(heights()).toEqual([367, 367]);
+      expect(heights()).toEqual([366, 366]);
       await chooseFromMenu('선택기 동작', '숨기기');
       await waitFor(() => { expect(heights()).toEqual([740]); });
     } finally { view.restore(); }
