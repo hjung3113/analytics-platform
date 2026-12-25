@@ -139,12 +139,19 @@ export const logArchiveInspectionSchema = z.discriminatedUnion('ok', [
   z.strictObject({ ok: z.literal(false), reason: z.enum(LOG_ARCHIVE_REFUSALS) }),
 ]);
 
-/** Shared successful answer for all upload profiles. Hashed profiles include the stored bytes' digest. */
-export const uploadedFileSchema = z.strictObject({
+const uploadedFileFields = (maxBytes: number) => ({
   id: z.string().min(1),
   name: z.string().min(1),
-  size: z.number().int().nonnegative().max(Math.max(...Object.values(UPLOAD_FILE_MAX_BYTES_BY_PROFILE))),
+  size: z.number().int().nonnegative().max(maxBytes),
   mimeType: z.string().min(1),
+});
+
+/**
+ * Shared shape of a successful upload answer: it accepts the answer of every profile, so its size cap is the largest one and the
+ * hash is optional. Use `uploadedFileSchemaByProfile` to check the answer of one known profile.
+ */
+export const uploadedFileSchema = z.strictObject({
+  ...uploadedFileFields(Math.max(...Object.values(UPLOAD_FILE_MAX_BYTES_BY_PROFILE))),
   sha256: sha256Schema.optional(),
   archiveEntries: logArchiveEntriesSchema.optional(),
 }).refine(file => file.archiveEntries === undefined || (file.sha256 !== undefined && file.size <= LOG_ARCHIVE_MAX_BYTES))
@@ -152,6 +159,17 @@ export const uploadedFileSchema = z.strictObject({
     if: { required: ['archiveEntries'] },
     then: { required: ['sha256'], properties: { size: { maximum: LOG_ARCHIVE_MAX_BYTES } } },
   });
+
+/** What the HTTP adapter accepts as the answer of each upload profile. `satisfies` makes a profile without a schema a type error. */
+export const uploadedFileSchemaByProfile = {
+  default: z.strictObject({ ...uploadedFileFields(UPLOAD_FILE_MAX_BYTES_BY_PROFILE.default), sha256: sha256Schema.optional() }),
+  'data-file': z.strictObject({ ...uploadedFileFields(UPLOAD_FILE_MAX_BYTES_BY_PROFILE['data-file']), sha256: sha256Schema }),
+  'log-archive': z.strictObject({
+    ...uploadedFileFields(UPLOAD_FILE_MAX_BYTES_BY_PROFILE['log-archive']),
+    sha256: sha256Schema,
+    archiveEntries: logArchiveEntriesSchema,
+  }),
+} satisfies Record<keyof typeof UPLOAD_FILE_MAX_BYTES_BY_PROFILE, z.ZodType>;
 
 /** Operations-console usage read; deployment diagnostics are independent of the selected usage range. */
 export const usageSummarySchema = z.strictObject({
