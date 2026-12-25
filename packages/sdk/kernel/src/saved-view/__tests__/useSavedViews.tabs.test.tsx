@@ -396,6 +396,7 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
     await renew();
     await act(async () => { expect(await views.saveToSelected()).toEqual({ ok: false, reason: 'unavailable', code: 'stale-schema' }); });
     expect([storedPanels(store), store.calls]).toEqual([1, []]);
+    expect(views.awaitsReopening()).toBe(false);
   });
 
   it('a condition set is saved over after the session was renewed (#4733)', async () => {

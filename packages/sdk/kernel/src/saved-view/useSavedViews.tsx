@@ -103,6 +103,11 @@ export type SavedViews = {
    */
   replacesUnreadablePanels: () => boolean;
   /**
+   * Whether the session was renewed and the screen has not taken the selected view again since (#4733), read at call time. While it is true `saveToSelected` answers
+   * `not-reopened` and `select` of the same view opens it: the shell lets the user pick it. A view of another menu version is `stale-schema` instead.
+   */
+  awaitsReopening: () => boolean;
+  /**
    * What the user made in the panels of the main screen and no view holds (#4638), as the screen rates it. Set: the shell asks before another view opens.
    * `costly`: leaving the screen asks too. Apart from `state`, which compares with the selected view; with a menu view selected it is set only while the panels differ from it.
    */
@@ -522,6 +527,10 @@ function useSavedViewController(
   // Latest values for async callbacks. `intent` numbers the user's latest restore/pick/save: a result that arrives after a newer one, a changed address or generation, or the screen's unmount is dropped.
   const latest = { gen, screen, entryGen, support, readRecord, readOpenView, host, entryKey, materialize, explicitEntry, t, applied, selectedId, selected, find };
   const live = useRef(latest);
+  const awaitsReopening = useCallback(() => {
+    const { selectedId: id, selected: shown, support: declared, readRecord: earlier, readOpenView: taken } = live.current;
+    return earlier(id) !== null && taken(id) === null && !(shown && declared && !isOpenable(shown.view, declared));
+  }, []);
   const intent = useRef(0);
   const [localEntry] = useState(() => entry ?? createEntryRunner(ZERO_SNAPSHOT, LEGACY_ENTRY_POLICY));
   const selectionRunner = entry ?? localEntry;
@@ -828,7 +837,7 @@ function useSavedViewController(
     };
     // The stored copy the overwrite goes over: the one this screen took, not a newer one of the list (#4725). After a conflict of this start the next overwrite takes the copy the record itself has moved to (`rereadOpen`).
     const open = live.current.readOpenView(shown?.view.id ?? null);
-    const awaitsReopening = open === null && live.current.readRecord(live.current.selectedId) !== null;
+    const notReopened = awaitsReopening();
     let base = open && { view: structuredClone(open.view), version: open.version };
     let conflicted = false;
     const readBase = () => {
@@ -844,7 +853,7 @@ function useSavedViewController(
       if (open?.conflict === 'stale-schema') return STALE_SCHEMA;
       if (!held) {
         if (selected && !isOpenable(selected.view, support)) return STALE_SCHEMA;
-        return awaitsReopening ? NOT_REOPENED : OFF;
+        return notReopened ? NOT_REOPENED : OFF;
       }
       const { view } = held;
       const patch = overwritePatch(view, captured, support, anchor, scopeId, tables);
@@ -920,7 +929,7 @@ function useSavedViewController(
         return result;
       },
     };
-  }, [enabled, support, screen, anchor, store, selectionRunner, deliverSelection, viewWritten, isNewest, refresh, publishChange, slots, panelSlots, readSaveBlocks, watchPanels, takeContent]);
+  }, [enabled, support, screen, anchor, store, selectionRunner, deliverSelection, viewWritten, isNewest, refresh, publishChange, slots, panelSlots, readSaveBlocks, watchPanels, takeContent, awaitsReopening]);
   const saveAs = useCallback<SavedViews['saveAs']>(async input => startSave().saveAs(input), [startSave]);
   const saveToSelected = useCallback<SavedViews['saveToSelected']>(async () => startSave().overwrite().save(), [startSave]);
   const revertToSaved = useCallback(async (): Promise<SelectOutcome> => selected ? apply(selected.view.id, 'selected') : { ok: false, reason: 'unavailable' }, [selected, apply]);
@@ -975,9 +984,9 @@ function useSavedViewController(
 
   const { modified: modifiedBesidesPanels } = conditionState;
   return useMemo((): SavedViews => ({
-    status, support: support ?? null, menuViews, conditionSets, defaultId, selected, state, modifiedBesidesPanels, unsupported, scopeExcluded, crossScopeSave, replacesUnreadablePanels, unsavedPanels, saveBlocked, readSaveBlocks,
+    status, support: support ?? null, menuViews, conditionSets, defaultId, selected, state, modifiedBesidesPanels, unsupported, scopeExcluded, crossScopeSave, replacesUnreadablePanels, awaitsReopening, unsavedPanels, saveBlocked, readSaveBlocks,
     select, clearSelection, startSave, saveAs, saveToSelected, revertToSaved, remove, restore, setDefault, update, setVisibility, requestOfficial, withdraw, decide, revoke, createGroup, updateGroup, refresh,
-  }), [status, support, menuViews, conditionSets, defaultId, selected, state, modifiedBesidesPanels, unsupported, scopeExcluded, crossScopeSave, replacesUnreadablePanels, unsavedPanels, saveBlocked, readSaveBlocks, select, clearSelection, startSave, saveAs, saveToSelected, revertToSaved, remove, restore, setDefault, update, setVisibility, requestOfficial, withdraw, decide, revoke, createGroup, updateGroup, refresh]);
+  }), [status, support, menuViews, conditionSets, defaultId, selected, state, modifiedBesidesPanels, unsupported, scopeExcluded, crossScopeSave, replacesUnreadablePanels, awaitsReopening, unsavedPanels, saveBlocked, readSaveBlocks, select, clearSelection, startSave, saveAs, saveToSelected, revertToSaved, remove, restore, setDefault, update, setVisibility, requestOfficial, withdraw, decide, revoke, createGroup, updateGroup, refresh]);
 }
 const NOOP_SUBSCRIBE = () => () => {};
 const ZERO_SNAPSHOT = () => 0;

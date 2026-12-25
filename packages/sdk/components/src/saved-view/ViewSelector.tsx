@@ -31,6 +31,11 @@ export type ViewSelectorProps = {
   discardsChanges?: boolean;
   /** The changes include panels that only a menu view stores, so with a condition set open the question offers a new view instead of saving into the set. */
   discardsPanels?: boolean;
+  /**
+   * Whether the screen has yet to take the current view again, as after a session renewal, asked at the pick (#4733). While it is true the row of the current view
+   * is a pick like any other, and no question offers to save into that view. Left out: picking the current view does nothing.
+   */
+  awaitsReopening?: () => boolean;
   /** Temporarily disable choosing a view and restoring the saved copy. */
   selectionDisabled?: boolean;
   loading?: boolean;
@@ -109,7 +114,7 @@ export function ViewSelector(props: ViewSelectorProps) {
   // The rename works on the entry as it was opened, so a list reread or a lost row keeps the draft; `attempt` remounts the dialog per opening.
   const [renaming, setRenaming] = useState<{ entry: Entry; index: number; attempt: number } | null>(null);
   const renameAttempt = useRef(0);
-  const [pending, setPending] = useState<{ id: string; request?: ViewSelectorProps['selectionRequest']; save?: SwitchSave | undefined } | null>(null);
+  const [pending, setPending] = useState<{ id: string; request?: ViewSelectorProps['selectionRequest']; save?: SwitchSave | undefined; reopens: boolean } | null>(null);
   const pendingFocus = useRef<(() => void) | undefined>(undefined);
   const pendingDialogFocus = useRef<(() => void) | undefined>(undefined);
   const localTrigger = useRef<HTMLButtonElement>(null);
@@ -157,11 +162,12 @@ export function ViewSelector(props: ViewSelectorProps) {
   const choose = (id: string, request?: ViewSelectorProps['selectionRequest']) => {
     const focus = request?.focusOrigin ?? focusTrigger;
     close();
-    if (id === currentId) { focus(); return; }
+    const reopens = props.awaitsReopening?.() ?? false;
+    if (id === currentId && !reopens) { focus(); return; }
     if (discards) {
       pendingFocus.current = request?.focusOrigin;
       pendingDialogFocus.current = request?.focusOriginAfterDialog ?? request?.focusOrigin;
-      setPending({ id, request, save: props.onAskSwitch && { ...props.onAskSwitch(), mode: offeredSave } });
+      setPending({ id, request, reopens, save: props.onAskSwitch && { ...props.onAskSwitch(), mode: offeredSave(reopens) } });
     } else { (request?.onSelect ?? props.onSelect)(id); focus(); }
   };
   useLayoutEffect(() => {
@@ -205,10 +211,10 @@ export function ViewSelector(props: ViewSelectorProps) {
   const canCopy = current?.capabilities.canCopy ?? false;
   const showNew = !current || canCopy;
   const asNew = showNew && props.onSaveAs ? 'new' : null;
-  // A condition set stores no panels, so only a new view keeps them.
-  const offeredSave: SwitchSave['mode'] = props.discardsPanels && current?.view.kind === 'condition-set' ? asNew
+  // A condition set stores no panels, and a view not taken again refuses the save, so only a new view keeps them.
+  const offeredSave = (reopens: boolean): SwitchSave['mode'] => reopens || (props.discardsPanels && current?.view.kind === 'condition-set') ? asNew
     : current && canEdit && props.onSave ? 'current' : asNew && current ? 'copy' : asNew;
-  const pendingSave = pending?.save ? pending.save.mode : offeredSave;
+  const pendingSave = pending?.save ? pending.save.mode : offeredSave(pending?.reopens ?? false);
   const newLabel = current && !canEdit && canCopy ? m('svSaveCopy') : m('svSaveNew');
   const deleting = views.find((item): item is Entry => !item.denied && item.view.id === deleteId);
   const detail = detailId === null ? null : views.find((v): v is Entry => !v.denied && v.view.id === detailId) ?? null;

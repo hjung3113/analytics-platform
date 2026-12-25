@@ -2739,30 +2739,129 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     return async () => { store.list = list; await act(async () => { gate.release(); await new Promise(done => setTimeout(done, 0)); }); };
   }
 
-  it.each(['menu', 'dialog'] as const)('says how to go on when the view was not opened again after the session was renewed, and stores nothing over it (%s, #4733)', async route => {
-    const user = userEvent.setup();
-    const store = createFakeViewStore([L1]);
-    const listeners = new Set<() => void>();
-    // As HW Time: the main screen itself holds the open view, so a renewal does not mount it anew.
-    const menus = createRegistry({ spaces: registry.spaces, groups: registry.groups, menus: [menu('home', '/', { savedViews: undefined, savedViewSupport: baseSupport, query: { mode: 'apply', autoApplyDefault: true } })] });
-    mount(store, `/?scopeId=MEM&${period}`, <><Panels /><GlobalContextBar /></>, menus,
-      testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } }));
-    await waitFor(() => expect(platform.scope.status).toBe('valid'));
-    await user.click(selector());
-    await pick(user, L1.name);
-    await waitFor(() => expect(selector()).toHaveAccessibleName(`저장된 뷰: ${L1.name}`));
-    const answer = holdLists(store);
-    act(() => { listeners.forEach(listener => listener()); });
-    await waitFor(() => expect(platform.scope.status).toBe('valid'));
-    await user.click(screen.getByRole('button', { name: '패널 바꾸기' }));
-    await answer();
-    expect(selector()).toHaveAccessibleName(`저장된 뷰: ${L1.name}`);
-    await overwriteBy(user, route)();
-    const reason = /이 뷰를 다시 열지 않아 저장하지 못했습니다\. 뷰를 다시 열거나 새 뷰로 저장하세요/;
-    if (route === 'menu') await waitFor(() => expect(toasts().join()).toMatch(reason));
-    else expect(await within(await screen.findByRole('dialog')).findByText(reason)).toBeVisible();
-    expect(store.rows.get(L1.id)).toEqual(L1);
-  }, 15_000);
+  describe('a view the screen did not take again after the session was renewed (#4733)', () => {
+    const first = { version: 1 as const, instances: [{ id: 'first', source: { kind: 'declared' as const, panel: 'first' }, inputs: [], outputs: [] }] };
+    const stored = viewOf({ ...L1, panels: first, savedScopeId: 'MEM', myMenu: true } as never) as typeof L1;
+    const other = viewOf({ ...L1, id: 'l2', name: '둘째 뷰', savedScopeId: 'MEM' } as never) as typeof L1;
+    // As HW Time: a renewal starts the panels over, and `made` is work that no view holds.
+    function Taken() {
+      const { revision } = useHostPlatform();
+      const start = (value: typeof edited | null, made: boolean) => ({ value, made, revision, lifetime: {} });
+      const [state, setState] = useState(() => start(null, false));
+      if (state.revision !== revision) setState(start(null, false));
+      useSavedViewPanels({
+        value: state.value, lifetime: state.lifetime, unsaved: state.made ? 'easy' : null,
+        onOpen: outcome => setState(start(outcome === 'unreadable' ? null : outcome as typeof edited | null, false)),
+        onViewIdChange: (_id, saved) => { if (saved) setState(now => ({ ...now, made: false })); },
+      });
+      const make = (value: typeof edited) => setState(now => ({ ...now, value, made: true }));
+      return <>
+        <p>패널: {state.value?.instances[0]?.id ?? '선언'}</p>
+        <button type="button" onClick={() => make(edited)}>패널 바꾸기</button>
+        <button type="button" onClick={() => make(first)}>저장본과 같게 만들기</button>
+      </>;
+    }
+    const shows = (id: string) => screen.findByText(`패널: ${id}`);
+    const QUESTION = '변경한 내용을 어떻게 할까요?';
+    const REASON = /이 뷰를 다시 열지 않아 저장하지 못했습니다\. 뷰를 다시 열거나 새 뷰로 저장하세요/;
+    /** The view is selected and the session renewed; the panels were made while the views were read again. */
+    async function renewed(make: '패널 바꾸기' | '저장본과 같게 만들기', canCopy = true) {
+      const user = userEvent.setup();
+      const store = createFakeViewStore([stored, other]);
+      store.caps.set(stored.id, { ...ALL, canCopy });
+      const listeners = new Set<() => void>();
+      // The main screen itself holds the open view, so a renewal does not mount it anew.
+      const menus = createRegistry({ spaces: registry.spaces, groups: registry.groups, menus: [menu('home', '/', { savedViews: undefined, savedViewSupport: baseSupport, query: { mode: 'apply', autoApplyDefault: true } })] });
+      mount(store, `/?scopeId=MEM&${period}`, <><AppSidebar onToggle={() => {}} /><Taken /><GlobalContextBar /></>, menus,
+        testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } }));
+      await waitFor(() => expect(platform.scope.status).toBe('valid'));
+      await user.click(selector());
+      await pick(user, stored.name);
+      await shows('first');
+      const answer = holdLists(store);
+      act(() => { listeners.forEach(listener => listener()); });
+      await waitFor(() => expect(platform.scope.status).toBe('valid'));
+      await shows('선언');
+      await user.click(screen.getByRole('button', { name: make }));
+      await answer();
+      expect(selector()).toHaveAccessibleName(`저장된 뷰: ${stored.name}`);
+      return { user, store };
+    }
+    const pickRow = async (user: ReturnType<typeof userEvent.setup>, from: 'selector' | '내 메뉴' = 'selector', { name } = stored) => {
+      if (from === '내 메뉴') { await user.click(await screen.findByRole('link', { name: /포토 뷰.*home/ })); return; }
+      await user.click(selector());
+      await user.click(await screen.findByRole('button', row(name)));
+    };
+    const offered = async () => within(await screen.findByRole('dialog', { name: QUESTION })).getAllByRole('button').map(button => button.textContent).filter(text => text !== '닫기');
+    const saveOver = async (user: ReturnType<typeof userEvent.setup>, store: FakeViewStore) => {
+      await user.click(screen.getByRole('button', { name: '패널 바꾸기' }));
+      await overwriteBy(user, 'menu')();
+      await waitFor(() => expect(store.rows.get(stored.id)).toMatchObject({ version: stored.version + 1, panels: edited }));
+    };
+
+    it.each(['menu', 'dialog'] as const)('is not saved over, and the refusal says how to go on (%s)', async route => {
+      const { user, store } = await renewed('패널 바꾸기');
+      await overwriteBy(user, route)();
+      if (route === 'menu') await waitFor(() => expect(toasts().join()).toMatch(REASON));
+      else expect(await within(await screen.findByRole('dialog')).findByText(REASON)).toBeVisible();
+      expect(store.rows.get(stored.id)).toEqual(stored);
+    }, 15_000);
+
+    it.each(['selector', '내 메뉴'] as const)('opens when its selected row is picked again, after the question, and is saved over from then on (%s)', async from => {
+      const { user, store } = await renewed('패널 바꾸기');
+      await overwriteBy(user, 'menu')();
+      await waitFor(() => expect(toasts().join()).toMatch(REASON));
+      await pickRow(user, from);
+      expect(await offered()).toEqual(['취소', '버리고 이동', '새 뷰로 저장하고 이동']);
+      await user.click(screen.getByRole('button', { name: '취소' }));
+      expect(await shows('trend')).toBeInTheDocument();
+      await pickRow(user, from);
+      await user.click(await screen.findByRole('button', { name: '버리고 이동' }));
+      await shows('first');
+      expect(store.rows.get(stored.id)).toEqual(stored);
+      await saveOver(user, store);
+    }, 15_000);
+
+    it('opens after the panels made since are saved as a new view from the question', async () => {
+      const { user, store } = await renewed('패널 바꾸기');
+      await pickRow(user);
+      await user.click(await screen.findByRole('button', { name: '새 뷰로 저장하고 이동' }));
+      const dialog = within(await screen.findByRole('dialog', { name: '뷰 저장' }));
+      await user.type(dialog.getByLabelText('뷰 이름'), '갱신 뒤 화면');
+      await user.click(dialog.getByRole('button', { name: '저장' }));
+      await shows('first');
+      expect(selector()).toHaveAccessibleName(`저장된 뷰: ${stored.name}`);
+      expect([...store.rows.values()].find(view => view.name === '갱신 뒤 화면')).toMatchObject({ panels: edited });
+      expect(store.rows.get(stored.id)).toEqual(stored);
+    }, 15_000);
+
+    it.each([['the same row', stored], ['another row', other]] as const)('offers no save that would be refused, and none where a copy is not allowed (%s)', async (_name, target) => {
+      const { user } = await renewed('패널 바꾸기', false);
+      await pickRow(user, 'selector', target);
+      expect(await offered()).toEqual(['취소', '버리고 이동']);
+    }, 15_000);
+
+    it('opens without a question when the panels made since equal the stored ones', async () => {
+      const { user, store } = await renewed('저장본과 같게 만들기');
+      expect(screen.queryByText('수정됨')).toBeNull();
+      await pickRow(user);
+      expect(screen.queryByRole('dialog', { name: QUESTION })).toBeNull();
+      await saveOver(user, store);
+    }, 15_000);
+
+    it.each(['selector', '내 메뉴'] as const)('does nothing once the view is open again: its row is the current one (%s)', async from => {
+      const { user, store } = await renewed('저장본과 같게 만들기');
+      await pickRow(user);
+      await waitFor(() => expect(screen.queryByRole('button', row(stored.name))).toBeNull());
+      await user.click(screen.getByRole('button', { name: '패널 바꾸기' }));
+      const get = vi.spyOn(store, 'get');
+      await pickRow(user, from);
+      await act(async () => {});
+      expect(screen.queryByRole('dialog', { name: QUESTION })).toBeNull();
+      expect(get).not.toHaveBeenCalled();
+      expect(await shows('trend')).toBeInTheDocument();
+    }, 15_000);
+  });
 
   it.each(['menu', 'dialog'] as const)('an overwrite question covers only the version whose losses it names, also when a newer one is read while it is open (%s, #4725)', async route => {
     const user = userEvent.setup();
