@@ -277,7 +277,7 @@ describe('<ReporterVocDetail> fed an operator envelope', () => {
     for (const className of ['p-4', 'rounded-md', 'bg-surface-card-elevated']) {
       expect(description).not.toHaveClass(className);
     }
-    expect(description).toHaveTextContent(empty ? '설명 없음' : '아침마다 로그인이 실패합니다.');
+    expect(description).toHaveTextContent(empty ? '본문 없음' : '아침마다 로그인이 실패합니다.');
     cleanup();
     mount();
     expect((await screen.findByTestId('reporter-voc-detail')).className).toMatch(/px-6/);

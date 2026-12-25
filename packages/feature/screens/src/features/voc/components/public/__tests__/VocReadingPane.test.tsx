@@ -7,6 +7,7 @@ import { VocReadingPane } from '../VocReadingPane';
 
 const ID = '22222222-2222-4222-8222-222222222222';
 const MS = '33333333-3333-4333-8333-333333333333';
+const ME = '44444444-4444-4444-8444-444444444444';
 const LOAD_MORE = '이전 항목 더보기';
 const doc = (text: string) => ({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
 /** Answer `n`: a larger number is a newer answer. */
@@ -94,11 +95,43 @@ describe('someone else’s VOC', () => {
     expect(screen.getAllByText('처리 중')).toHaveLength(1);
   });
 
+  it('says that the body is empty in the words of its heading', async () => {
+    view.description_rich_content = { type: 'doc', content: [] };
+    mount();
+    expect((await screen.findByRole('heading', { name: '본문' })).nextElementSibling).toHaveTextContent('본문 없음');
+  });
+
   it.each([['embedded', false], ['page', true]] as const)('draws the %s body in a box: %s', async (variant, boxed) => {
     mount(variant);
     const body = (await screen.findByRole('heading', { name: '본문' })).nextElementSibling;
     expect(body?.classList.contains('bg-surface-card-elevated')).toBe(boxed);
     expect(body?.classList.contains('p-4')).toBe(boxed);
+  });
+});
+
+describe('the own VOC', () => {
+  it('names its system on the header line, from the public answer and without a further request', async () => {
+    view.mine = true;
+    respond = (path) => {
+      if (path === `/vocs/public/${ID}`) return json(view);
+      if (path === '/me') {
+        return json({ actor: { id: ME, external_id: 'x', email: 'me@x.test', display_name: '김제출', role_level: 'user' }, workspace_id: MS });
+      }
+      if (path === `/vocs/${ID}`) {
+        const { managed_system: _system, mine: _mine, entries: _entries, ...shared } = view;
+        return json({
+          ...shared, primary_managed_system_id: MS, reporter_id: ME, triage_state: 'triaged', conversation_timeline: [],
+          conversation_page: { has_more: false }, linked_execution: { findingRef: null, taskRef: null, trails: [] }, permission_decisions: {},
+        });
+      }
+      if (path.startsWith(`/vocs/${ID}/conversation`)) return json({ items: [], page: { has_more: false } });
+      return json({ actors: [] });
+    };
+    mount();
+    const detail = await screen.findByTestId('reporter-voc-detail');
+    const line = within(detail).getByText('VOC-0022').parentElement as HTMLElement;
+    expect(within(line).getByText('플랫폼')).toBeInTheDocument();
+    expect(paths.filter((path) => path.startsWith('/managed-systems'))).toEqual([]);
   });
 });
 
@@ -119,6 +152,36 @@ describe('the actions of the page', () => {
     mount();
     expect(await screen.findByText(text, {}, { timeout: 4000 })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '동작' })).toBeInTheDocument();
+  });
+
+  describe('for a VOC that cannot be shown', () => {
+    const open = () => render(
+      <QueryClientProvider client={client}>
+        <VocReadingPane vocId={ID} variant="embedded" actions={<button type="button">열기</button>} unavailableActions={<button type="button">닫기</button>} />
+      </QueryClientProvider>,
+    );
+    it.each([
+      ['not found', false, 404, 'VOC를 찾을 수 없습니다'],
+      ['failed', false, 500, '데이터를 불러오지 못했습니다.'],
+      ['not found, own', true, 404, 'VOC를 찾을 수 없습니다'],
+      ['failed, own', true, 500, '데이터를 불러오지 못했습니다.'],
+    ])('are its own: %s', async (_name, mine, status, text) => {
+      view.mine = mine;
+      respond = (path) => mine && path.startsWith('/vocs/public/')
+        ? json(view)
+        : json({ code: status === 404 ? 'not_found.record' : 'internal.unexpected', message: 'boom' }, status);
+      open();
+      expect(await screen.findByText(text, {}, { timeout: 4000 })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '닫기' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: '열기' })).toBeNull();
+    });
+
+    it('stay the ordinary ones while it loads', () => {
+      respond = () => new Promise<Response>(() => {});
+      open();
+      expect(screen.getByRole('button', { name: '열기' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: '닫기' })).toBeNull();
+    });
   });
 
   it.each([

@@ -499,4 +499,87 @@ describe('a first read that fails, with nothing on screen', () => {
     expect(notice()).toBeUndefined();
     expectWithdrawn();
   });
+
+  const retryOf = async () => {
+    const alert = (await screen.findByText(LOAD_ERROR, {}, slow)).closest('[role="alert"]');
+    return within(alert as HTMLElement).getByRole('button', { name: '다시 시도' });
+  };
+  const good: Record<Read, Answer> = { detail: () => json(ENVELOPE), me: () => json(SESSION), public: () => json(PUBLIC_VIEW) };
+  const failures: { surface: string; reads: Read[] }[] = [
+    { surface: 'reporter detail', reads: ['detail'] },
+    { surface: 'reporter detail', reads: ['me'] },
+    { surface: 'reporter detail', reads: ['detail', 'me'] },
+    { surface: 'reading pane', reads: ['public'] },
+    { surface: 'reading pane', reads: ['me'] },
+  ];
+  it.each(failures)('$surface: reads $reads again, busy meanwhile, and gives its focus to the region around it', async ({ surface, reads }) => {
+    for (const read of reads) answers[read] = failWith(503);
+    mount(<div tabIndex={-1} data-testid="region">{surfaceOf(surface).element}</div>);
+    const button = await retryOf();
+    button.focus();
+
+    const release: (() => void)[] = [];
+    const asked = vi.fn();
+    for (const read of reads) {
+      answers[read] = () => {
+        asked(read);
+        return new Promise<Response>((resolve) => { release.push(() => resolve(good[read]())); }) as unknown as Response;
+      };
+    }
+    fireEvent.click(button);
+    await waitFor(() => expect(button).toHaveAttribute('aria-busy', 'true'));
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(button).toHaveFocus();
+    fireEvent.click(button);
+    await waitFor(() => expect(asked).toHaveBeenCalledTimes(reads.length));
+    expect(asked.mock.calls.map(([read]) => read as Read).sort()).toEqual([...reads].sort());
+
+    await act(async () => { for (const answer of release) answer(); });
+    expect(await screen.findByTestId('editor-reporter-reply')).toBeTruthy();
+    expect(screen.queryByText(LOAD_ERROR)).toBeNull();
+    expect(screen.getByTestId('region')).toHaveFocus();
+  });
+
+  it('is ready again and announced again after a second failure, and a refusal then reads as not found', async () => {
+    answers.public = failWith(503);
+    mount(<VocReadingPane vocId={VOC_ID} />);
+    const button = await retryOf();
+    const said = screen.getByText(LOAD_ERROR);
+    fireEvent.click(button);
+    await waitFor(() => expect(button).toHaveAttribute('aria-busy', 'true'));
+    await waitFor(() => expect(button).not.toHaveAttribute('aria-busy'), slow);
+    expect(screen.getByText(LOAD_ERROR)).not.toBe(said);
+    answers.public = failWith(404, 'not_found.record');
+    fireEvent.click(button);
+    expect(await screen.findByText('VOC를 찾을 수 없습니다')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+  });
+});
+
+describe('the surface under the notice', () => {
+  // The notice is opaque, so it has the colour of what it stands on: the full page is the canvas, the pane a white surface.
+  it.each([
+    ['page', 'bg-surface-canvas', 'bg-surface-card'],
+    ['embedded', 'bg-surface-card', 'bg-surface-canvas'],
+  ] as const)('%s, own and foreign: %s', async (variant, own, other) => {
+    for (const mine of [true, false]) {
+      answers.public = () => json({ ...PUBLIC_VIEW, mine });
+      answers.detail = () => json(ENVELOPE);
+      const { unmount } = mount(<VocReadingPane vocId={VOC_ID} variant={variant} />);
+      await screen.findByRole('heading', { name: TITLE });
+      await reread(mine ? 'detail' : 'public', failWith(503));
+      await waitFor(() => expect(notice()).toBeTruthy());
+      expect(notice()).toHaveClass('sticky', own);
+      expect(notice()).not.toHaveClass(other);
+      unmount();
+      client.clear();
+    }
+  });
+
+  it('operator panel: stays the card', async () => {
+    mount(surfaceOf('operator panel').element);
+    await screen.findByTestId('editor-reporter-reply');
+    await reread('detail', failWith(503));
+    await waitFor(() => expect(notice()).toHaveClass('bg-surface-card'));
+  });
 });

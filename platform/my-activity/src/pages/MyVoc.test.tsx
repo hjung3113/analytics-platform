@@ -539,6 +539,25 @@ describe('VOC through the feature bridge', () => {
     expect(document.activeElement).toBe(screen.getByRole('link', { name: '전체 화면' }));
   });
 
+  it.each([
+    ['not found', 404, 'not_found.record', 'VOC를 찾을 수 없습니다'],
+    ['failed', 500, 'internal.unexpected', '데이터를 불러오지 못했습니다.'],
+  ])('#4694: a VOC that is %s has no full page to open, and the way back to the list stays', async (_name, status, code, text) => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    vocFetch({ pub: async () => { await gate; return json({ code, message: 'boom' }, status); } });
+    mountAt(session(['features:access']).adapter, `/voc?v=1&focus=${ID_B}`);
+    await screen.findByLabelText('VOC 상세 불러오는 중', {}, LAZY_MOUNT_WAIT);
+    screen.getByRole('link', { name: '전체 화면' }).focus();
+    release();
+    expect(await screen.findByText(text, {}, LAZY_MOUNT_WAIT)).toBeTruthy();
+    expect(screen.queryByRole('link', { name: '전체 화면' })).toBeNull();
+    const pane = screen.getByRole('region', { name: 'VOC 상세' });
+    expect(within(pane).getByRole('button', { name: '목록 보기' })).toBeTruthy();
+    // The action that held focus has no successor here: the pane takes it.
+    expect(document.activeElement).toBe(pane);
+  });
+
   it('V7: the detail page offers the way back to the origin, and only that', async () => {
     vocFetch();
     mountAt(session().adapter, `/voc/${ID_A}?v=1&returnTo=${encodeURIComponent('/notifications?v=1')}`);

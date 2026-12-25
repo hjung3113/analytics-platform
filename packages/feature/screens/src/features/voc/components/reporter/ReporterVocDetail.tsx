@@ -27,19 +27,25 @@ import {
   useReadingOrder,
 } from '../detail/ReaderVocLayout';
 import { ReporterReplyComposer } from '../detail/ReporterReplyComposer';
-import { type RereadFailure, rereadFailure } from '../detail/RereadFailedNotice';
+import { type RereadFailure, rereadFailure, useReadAgain } from '../detail/RereadFailedNotice';
 
 export interface ReporterVocDetailProps {
   vocId: string;
+  /** Name of its Managed System, from the caller's answer: this detail's own answer carries only the ID. */
+  systemName?: string;
   variant?: ReaderVocVariant;
-  /** Actions of the page, drawn in the header line and in every state before it. */
+  /** Actions of the page, drawn in the header line and while it loads. */
   actions?: React.ReactNode;
+  /** The actions when the VOC is not found or did not load. Default: `actions`. */
+  unavailableActions?: React.ReactNode;
 }
 
 export function ReporterVocDetail({
   vocId,
+  systemName,
   variant = 'page',
   actions,
+  unavailableActions = actions,
 }: ReporterVocDetailProps): React.ReactElement {
   const detail = useVocDetail(vocId);
   const { data, isLoading, isError, error } = detail;
@@ -52,24 +58,28 @@ export function ReporterVocDetail({
   // Read here, beside the detail and not after it, so the names do not arrive one round trip later.
   const workspaceActors = useWorkspaceActors();
 
+  const readAgain = useReadAgain(vocId, detail, me);
+
+  if (readAgain.retrying) return <ReaderVocFailed actions={unavailableActions} failure={readAgain} />;
   if (isLoading || (me.isLoading && !detailLost)) return <ReaderVocLoading actions={actions} />;
   if (detailLost || actorLost) {
     return detailLost && (error as { code?: string } | null)?.code === 'not_found.record' ? (
-      <ReaderVocNotFound actions={actions} />
+      <ReaderVocNotFound actions={unavailableActions} />
     ) : (
-      <ReaderVocFailed actions={actions} />
+      <ReaderVocFailed actions={unavailableActions} failure={readAgain} />
     );
   }
   // A summary envelope (no title) is a VOC the actor may not read: say nothing more than "not found".
-  if (data === undefined || !('title' in data)) return <ReaderVocNotFound actions={actions} />;
+  if (data === undefined || !('title' in data)) return <ReaderVocNotFound actions={unavailableActions} />;
   // 내 VOC shows the signed-in user's own VOCs only. An operator may read any VOC (the server allows it), but not here:
   // a foreign VOC is "not found", with nothing of it drawn.
-  if (me.data === undefined || data.reporter_id !== me.data.id) return <ReaderVocNotFound actions={actions} />;
+  if (me.data === undefined || data.reporter_id !== me.data.id) return <ReaderVocNotFound actions={unavailableActions} />;
 
   return (
     <OwnVoc
       key={data.id}
       voc={data}
+      systemName={systemName}
       me={me.data}
       session={session.data}
       workspaceActors={workspaceActors}
@@ -82,6 +92,7 @@ export function ReporterVocDetail({
 
 interface OwnVocProps {
   voc: VocDetailEnvelope;
+  systemName: string | undefined;
   me: SignedInActor;
   session: MeResponse | undefined;
   workspaceActors: ReturnType<typeof useWorkspaceActors>;
@@ -90,7 +101,7 @@ interface OwnVocProps {
   failure: RereadFailure | null;
 }
 
-function OwnVoc({ voc, me, session, workspaceActors, variant, actions, failure }: OwnVocProps): React.ReactElement {
+function OwnVoc({ voc, systemName, me, session, workspaceActors, variant, actions, failure }: OwnVocProps): React.ReactElement {
   const actors = workspaceActors.actors;
   const actorNamesById = React.useMemo(
     () => new Map((actors ?? []).map((actor) => [actor.id, actor.display_name])),
@@ -104,6 +115,7 @@ function OwnVoc({ voc, me, session, workspaceActors, variant, actions, failure }
     <ReaderVocLayout
       testId="reporter-voc-detail"
       voc={voc}
+      systemName={systemName}
       variant={variant}
       actions={actions}
       failure={failure}

@@ -8,10 +8,11 @@ import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import { apiHref } from '../../../../lib/api/client';
 import { apiPath, isApiPathId } from '../../../../lib/api/path';
 import { ATTACHMENT_FALLBACK_LABEL } from '../../../../lib/copy/attachments';
+import { VOC_DETAIL_BODY_EMPTY_LABEL, VOC_DETAIL_BODY_LABEL } from '../../../../lib/copy/voc';
 import { ManagedSystemPill, type ReporterFacingStatusEnum } from '../../../../ui/index';
 import { AttachmentChipList } from './AttachmentChip';
 import { type ReadingOrder, readingOrderOf } from './ConversationEntries';
-import { type RereadFailure, RereadFailedNotice } from './RereadFailedNotice';
+import { ReadAgainButton, type RereadFailure, RereadFailedNotice } from './RereadFailedNotice';
 import { VocStageLine } from './VocStageLine';
 
 /** `embedded` owns one pane inset and uses a flat body; `page` keeps its full-page frame and boxed body. */
@@ -36,7 +37,7 @@ export interface ReaderVocLayoutProps {
     description_rich_content?: unknown;
     attachments: ReadonlyArray<Pick<LinkedAttachment, 'id' | 'name' | 'size_bytes' | 'mime_type'>>;
   };
-  systemName?: string;
+  systemName?: string | undefined;
   /** Actions of the page, at the right end of the header line. */
   actions?: React.ReactNode;
   /** A re-read behind this detail that failed: said above the content, which stays (#4757). */
@@ -65,7 +66,7 @@ export function ReaderVocLayout({
   const root = React.useRef<HTMLDivElement>(null);
   const body = (
     <section>
-      <PanelSectionTitle>본문</PanelSectionTitle>
+      <PanelSectionTitle>{VOC_DETAIL_BODY_LABEL}</PanelSectionTitle>
       <div
         className={
           embedded
@@ -74,7 +75,7 @@ export function ReaderVocLayout({
         }
       >
         {isTipTapDocStructurallyEmpty(voc.description_rich_content) ? (
-          <p className="text-text-muted">설명 없음</p>
+          <p className="text-text-muted">{VOC_DETAIL_BODY_EMPTY_LABEL}</p>
         ) : (
           <RichContentRenderer
             doc={voc.description_rich_content as TipTapDoc}
@@ -96,7 +97,7 @@ export function ReaderVocLayout({
       className={embedded ? 'flex flex-col p-4 outline-hidden' : 'flex flex-col px-6 pt-7 pb-16 outline-hidden'}
       data-testid={testId}
     >
-      {failure ? <RereadFailedNotice failure={failure} detailRef={root} /> : null}
+      {failure ? <RereadFailedNotice failure={failure} detailRef={root} surface={embedded ? 'card' : 'canvas'} /> : null}
       <PanelTitleBlock title={voc.title} inset="none" className="mb-1" />
       <div className="flex items-start gap-4 text-xs text-text-muted">
         {/* Half of the line at least: in a narrow pane the actions wrap at their end of it, not onto a line of their own. */}
@@ -163,11 +164,27 @@ export function ReaderVocNotFound({ actions }: { actions?: React.ReactNode }): R
   );
 }
 
-export function ReaderVocFailed({ actions }: { actions?: React.ReactNode }): React.ReactElement {
+/**
+ * The first read failed. When the button leaves with the focus (the read succeeded, or is now refused), the region around it takes the
+ * focus: the pane or the page content, which stay while the states inside them change.
+ */
+export function ReaderVocFailed({ actions, failure }: { actions?: React.ReactNode; failure: RereadFailure }): React.ReactElement {
+  const retryButton = React.useRef<HTMLButtonElement>(null);
+  React.useLayoutEffect(() => {
+    const button = retryButton.current;
+    // Runs before the button leaves the document, so it still has the focus and its ancestors here.
+    return () => {
+      if (button !== null && button === document.activeElement) {
+        button.closest<HTMLElement>('[tabindex="-1"]')?.focus({ preventScroll: true });
+      }
+    };
+  }, []);
   return (
     <StateFrame actions={actions}>
-      <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
-        <p className="text-sm text-text-danger">데이터를 불러오지 못했습니다.</p>
+      <div role="alert" className="flex flex-col items-center justify-center gap-3 px-6 py-16 text-center">
+        {/* Keyed: a live region says the same words again only for a new element. */}
+        <p key={failure.count} className="text-sm text-text-danger">데이터를 불러오지 못했습니다.</p>
+        <ReadAgainButton ref={retryButton} failure={failure} />
       </div>
     </StateFrame>
   );

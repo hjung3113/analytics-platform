@@ -149,7 +149,7 @@ Actor candidates come from schema-parsed `GET /vocs/:id/owner-candidates`, requi
 
 | Prototype surface | Production component | Composition | State variants |
 |---|---|---|---|
-| BODY card (description) | `<DescriptionSection>` in `features/voc/components/detail/` | BODY label + `bg-surface-card-elevated` rounded card · `<RichContentRenderer doc=voc.description_rich_content mode="internal">` · `<AttachmentChipList attachments=voc.attachments>` rendered below the card when non-empty · `<EditDescriptionModal>` opener (reporter-on-own-VOC only) | empty body → `설명 없음` · with body → rich render · attachments=[] → no chip list · attachments[].length>0 → horizontal chip row |
+| BODY card (description) | `<DescriptionSection>` in `features/voc/components/detail/` | BODY label + `bg-surface-card-elevated` rounded card · `<RichContentRenderer doc=voc.description_rich_content mode="internal">` · `<AttachmentChipList attachments=voc.attachments>` rendered below the card when non-empty · `<EditDescriptionModal>` opener (reporter-on-own-VOC only) | empty body → `본문 없음` · with body → rich render · attachments=[] → no chip list · attachments[].length>0 → horizontal chip row |
 | Conversation entry body | `<TimelineEntry>` in `features/voc/components/detail/` | actor `<UserChip>` + kind `<OutlineBadge>` · `<RichContentRenderer>` · `<AttachmentChipList attachments=entry.attachments>` below the body · optional status-transition pair | public/reporter_reply/internal_comment all read `entry.attachments[]` |
 | Attachment chip | `<AttachmentChip>` in `features/voc/components/detail/` | `<Paperclip>` icon + truncated filename + `formatFileSize(size_bytes)` rendered as `<a href="/attachments/:id/download" download={name}>`. Same-tab navigation; BE's `Content-Disposition: attachment` makes the browser save. | default · hover (`bg-surface-card-elevated`) |
 | Existing attachments in EditDescriptionModal | `<EditDescriptionModal>` `voc.attachments` slot | When `voc.attachments?.length > 0`, render `기존 첨부` label + `<AttachmentChipList>` above the active `<AttachmentDropzone>`. **PATCH is additive**: only NEW upload ids land in `attachment_ids[]`; existing rows are NOT re-sent (BE `linkAttachments` rejects already-linked ids). Remove affordance deferred — chips are read-only this slice. | hydrated (chips visible) · empty (dropzone-only) |
@@ -497,11 +497,12 @@ Full event vocab lives in backend audit module; this spec lists VOC-touching nam
 
 내 VOC(`ReporterVocDetail`)와 다른 사람의 VOC(`PublicVocDetail`)는 `ReaderVocLayout`을 함께 쓴다. 운영 패널(`VocDetailPanel`)에는 적용하지 않는다.
 
-- **머리.** 제목, 한 줄(ID · 다른 사람의 VOC이면 시스템 · 진행 단계 · 오른쪽 끝 동작), 접수·최근 변경 순이다. 현재 단계는 상태 배지 하나로 보여 상태를 한 번만 말하고 `aria-current="step"`을 단다. `다시 처리 중`은 `검토 중` 자리에 자기 이름으로 보인다. 동작(`목록 보기`, `업무 흐름에서 처리`, `전체 화면`)은 페이지가 넘기며, 불러오는 중·실패·찾을 수 없음에서도 보인다. 전체 화면에는 동작이 없다.
+- **머리.** 제목, 한 줄(ID · 시스템 · 진행 단계 · 오른쪽 끝 동작), 접수·최근 변경 순이다. 현재 단계는 상태 배지 하나로 보여 상태를 한 번만 말하고 `aria-current="step"`을 단다. `다시 처리 중`은 `검토 중` 자리에 자기 이름으로 보인다. 시스템 이름은 두 상세 모두 공개 상세 응답에서 온다. 동작(`목록 보기`, `업무 흐름에서 처리`, `전체 화면`)은 페이지가 넘기며, 불러오는 중에도 보인다. 실패·찾을 수 없음에서는 열 상세가 없으므로 `전체 화면`만 빠진다. 전체 화면에는 동작이 없다.
+- **읽기 실패.** 처음 읽기에 실패하면 문구 아래 `다시 시도`를 두고, 읽는 동안 그 자리에서 버튼만 바쁨으로 바뀐다. 내 VOC는 상세와 세션 중 실패한 읽기를 모두 다시 읽는다. 상세가 보이는 중에 다시 읽기가 실패하면 내용은 그대로 두고 위에 안내를 붙이며, 안내의 바탕은 놓인 면(읽기 창은 흰 면, 전체 화면은 페이지 바탕)과 같다.
 - **담당자 답변이 있을 때.** 대화(다른 사람의 VOC는 `담당자 답변`) → 답글 입력(내 VOC만) → 본문과 첨부 → 연결 항목 순이다. 대화는 가장 최근 담당자 답변에서 시작해 오래된 글에서 새 글로 이어진다. 그 앞의 글은 대화 위쪽의 `이전 항목 더보기`로 연다. 이미 받은 글을 먼저 보이고, 다음에 누르면 페이지를 불러온다. 다음 페이지 실패 안내도 같은 자리에 둔다. 버튼이 사라지면 초점은 새로 보인 글 중 보던 글에 가장 가까운 글로 가고, 보던 글의 화면 위치는 그대로다. 다른 사람의 VOC는 공개 상세 응답 하나만 쓴다.
 - **담당자 답변이 없을 때.** 본문 → 대화(최신순, 버튼은 아래) → 답글 입력 → 연결 항목 순이다. 상세에 실린 글에 답변이 없으면 뒤 페이지가 있어도 이 순서를 쓰고, 순서를 정하려고 페이지를 더 읽지 않는다.
 - **순서를 정하는 때.** 상세 데이터가 처음 왔을 때 한 번 정하고 그 VOC를 보는 동안 바꾸지 않는다. 다시 조회해서 새 답변이 와도 쓰던 답글, 초점, 첨부가 남고 답변은 대화에 더해진다. VOC를 다시 열면 새 순서로 보인다.
-- **본문 모양.** 읽기 창은 바탕 없이, 전체 화면은 상자 안에 보인다. 두 상세가 같다.
+- **본문 모양.** 읽기 창은 바탕 없이, 전체 화면은 상자 안에 보인다. 본문이 비면 `본문 없음`으로 적는다. 두 상세가 같다.
 
 ---
 

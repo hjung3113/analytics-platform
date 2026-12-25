@@ -31,7 +31,7 @@
 // No ReporterStatusChangeBlock on this surface (reply is body-only, no status change).
 //
 // Submit endpoint: POST /vocs/:id/reporter-replies
-// On success: invalidate ['voc', voc.id], clear draft, toast 답장이 등록되었습니다.
+// On success: invalidate ['voc', voc.id], clear draft, toast 답글이 등록되었습니다.
 //
 // Error matrix (D-5.6: Callout copy sourced from backend detail.reason, not errorMapper):
 //   reporter_facing_status.gate_blocked → amber Callout inline
@@ -135,7 +135,7 @@ export function ReporterReplyComposer({
       // #354: linked to the sent reply now — re-sending would be already_linked.
       // attachmentIds clears through the dropzone's onChange, not from here.
       setAttachmentResetToken((n) => n + 1);
-      notifySuccess('답장이 등록되었습니다.');
+      notifySuccess('답글이 등록되었습니다.');
       onPosted?.('public');
       focusEditor();
     },
@@ -204,7 +204,7 @@ export function ReporterReplyComposer({
         placeholder={
           me?.actor.id === voc.reporter_id
             ? VOC_REPLY_COPY.reporterPlaceholder
-            : '신고자에게 보낼 답장 내용을 입력하세요...'
+            : '신고자에게 보낼 답글 내용을 입력하세요...'
         }
         minHeight={84}
         onAttach={uploadRichEditorAttachment}

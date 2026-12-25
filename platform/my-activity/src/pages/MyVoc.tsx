@@ -13,16 +13,20 @@ const CLEARED_FOCUS: Record<string, PublicVocInitialFocus> = { q: 'q', status: '
 /**
  * The actions of the reading pane. They stand inside the detail, so each of its states (loading, loaded, failed) mounts them anew;
  * the one that held focus hands it to its successor, or focus would fall to `<body>` when the detail arrives.
+ * A state may have no successor (no full page for a VOC that did not load): then the pane takes the focus.
  */
-function PaneActions({ focusedIndex, children }: { focusedIndex: RefObject<number>; children: ReactNode }) {
+function PaneActions({ focusedIndex, paneRef, children }: { focusedIndex: RefObject<number>; paneRef: RefObject<HTMLElement | null>; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const actions = ref.current;
-    const successor = actions?.children[focusedIndex.current];
+    const held = focusedIndex.current;
     focusedIndex.current = -1;
-    if (successor instanceof HTMLElement && document.activeElement === document.body) successor.focus({ preventScroll: true });
+    if (held !== -1 && document.activeElement === document.body) {
+      const successor = actions?.children[held];
+      (successor instanceof HTMLElement ? successor : paneRef.current)?.focus({ preventScroll: true });
+    }
     return () => { focusedIndex.current = Array.from(actions?.children ?? []).findIndex(action => action === document.activeElement); };
-  }, [focusedIndex]);
+  }, [focusedIndex, paneRef]);
   return <div ref={ref} className="flex flex-wrap justify-end gap-2">{children}</div>;
 }
 
@@ -81,6 +85,11 @@ export default function MyVoc() {
     </PlatformPage>;
   }
   const { query, focus } = parsed;
+  const paneActions = (vocId: string, fullPage: boolean) => <PaneActions focusedIndex={focusedAction} paneRef={detailPaneRef}>
+    <Button size="sm" variant="secondary" className="@3xl/voc:hidden" onClick={() => { listFocusRequested.current = true; setPage({ focus: null }); }}>{m('myVocShowList')}</Button>
+    {canOpen('inbox') && <Button asChild size="sm" variant="secondary"><PlatformLink href={linkTo('inbox', { page: { focus: vocId }, returnTo: true })}>{m('myVocHandleInWorkflow')}</PlatformLink></Button>}
+    {fullPage && <Button asChild size="sm" variant="secondary"><PlatformLink href={linkTo('voc-detail', { params: { vocId }, returnTo: true })}>{m('myVocFullPage')}</PlatformLink></Button>}
+  </PaneActions>;
   return <PlatformPage layout="fill" bodyInset="none">
     <FeatureBridge>
       {/* The absolute layer keeps the list's height out of the fill box's intrinsic size, so the list scrolls inside it
@@ -95,13 +104,7 @@ export default function MyVoc() {
           <section ref={detailPaneRef} tabIndex={-1} aria-label={m('myVocVOCDetails')} className={`bg-surface-detail min-h-0 min-w-0 overflow-y-auto [--page-sticky-offset:0px] @3xl/voc:block ${focus === null ? 'hidden' : ''}`}>
             {focus === null
               ? <p className="p-6 text-sm text-text-muted">{m('myVocPickAVOCInTheListTo')}</p>
-              : <VocReadingPane key={focus} vocId={focus} variant="embedded" actions={
-                <PaneActions focusedIndex={focusedAction}>
-                  <Button size="sm" variant="secondary" className="@3xl/voc:hidden" onClick={() => { listFocusRequested.current = true; setPage({ focus: null }); }}>{m('myVocShowList')}</Button>
-                  {canOpen('inbox') && <Button asChild size="sm" variant="secondary"><PlatformLink href={linkTo('inbox', { page: { focus }, returnTo: true })}>{m('myVocHandleInWorkflow')}</PlatformLink></Button>}
-                  <Button asChild size="sm" variant="secondary"><PlatformLink href={linkTo('voc-detail', { params: { vocId: focus }, returnTo: true })}>{m('myVocFullPage')}</PlatformLink></Button>
-                </PaneActions>
-              } />}
+              : <VocReadingPane key={focus} vocId={focus} variant="embedded" actions={paneActions(focus, true)} unavailableActions={paneActions(focus, false)} />}
           </section>
         </div>
       </div>

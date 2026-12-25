@@ -32,7 +32,7 @@
 
 - `components/reporter/` — bridge-safe reporter perspective for the platform `내 VOC` (platform ADR-0071); the list is the public `PublicVocListScreen`, which the platform filters to the own VOCs. `ReporterVocDetail` draws a fixed read allowlist plus one write, the existing `ReporterReplyComposer` on the signed-in actor's own VOC (#1159); no public update, internal comment, triage, or Finding control.
 - `components/public/` — bridge-safe 소통 › VOC (ADR-0110, #1288): `PublicVocListScreen` (`GET /vocs/public`), `PublicVocDetail` (renders `PublicVocView` only), and `VocReadingPane`, which reads `GET /vocs/public/:id` first and mounts `ReporterVocDetail` only for the server's `mine: true`.
-  - Both details share `components/detail/ReaderVocLayout.tsx`. The reading order is decided once per opening and never follows a refetch (`packages/feature/screens/docs/specs/voc.md` §5.12).
+  - Both details share `components/detail/ReaderVocLayout.tsx`, the one place for their failure notice, focus root and first-read failure. The reading order is decided once per opening and never follows a refetch (`packages/feature/screens/docs/specs/voc.md` §5.12).
   - A VOC that is not the actor's own never causes a reporter or operator request.
 
 ## Close-out contract (FO ADR-0067)

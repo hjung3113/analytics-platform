@@ -9,7 +9,7 @@ import type { PublicVocView } from '@ap/feature-shared';
 import { useQuery } from '@tanstack/react-query';
 import type * as React from 'react';
 import { ReaderVocFailed, ReaderVocLoading, ReaderVocNotFound, type ReaderVocVariant } from '../detail/ReaderVocLayout';
-import { rereadFailure } from '../detail/RereadFailedNotice';
+import { rereadFailure, useReadAgain } from '../detail/RereadFailedNotice';
 import { ReporterVocDetail } from '../reporter/ReporterVocDetail';
 import { PublicVocDetail } from './PublicVocDetail';
 import { fetchPublicVoc } from './public-voc-api';
@@ -17,11 +17,13 @@ import { fetchPublicVoc } from './public-voc-api';
 export interface VocReadingPaneProps {
   vocId: string;
   variant?: ReaderVocVariant;
-  /** Actions of the page. They stand in the header line of the detail and stay while it loads, fails or is not found. */
+  /** Actions of the page. They stand in the header line of the detail, and are there while it loads. */
   actions?: React.ReactNode;
+  /** The actions when the VOC is not found or did not load, for a page where some of them need the VOC. Default: `actions`. */
+  unavailableActions?: React.ReactNode;
 }
 
-export function VocReadingPane({ vocId, variant = 'page', actions }: VocReadingPaneProps): React.ReactElement {
+export function VocReadingPane({ vocId, variant = 'page', actions, unavailableActions = actions }: VocReadingPaneProps): React.ReactElement {
   const query = useQuery<PublicVocView>({
     queryKey: ['voc-public', vocId] as const,
     queryFn: ({ signal }) => fetchPublicVoc(vocId, signal),
@@ -30,14 +32,17 @@ export function VocReadingPane({ vocId, variant = 'page', actions }: VocReadingP
     behavior: withdrawOnRefusal<PublicVocView>(),
   });
   const { data, isLoading, error } = query;
+  const readAgain = useReadAgain(vocId, query);
+  if (data === undefined && readAgain.retrying) return <ReaderVocFailed actions={unavailableActions} failure={readAgain} />;
   if (isLoading) return <ReaderVocLoading actions={actions} />;
   if (data === undefined) {
     return error instanceof ApiError && (error.status === 404 || error.status === 403)
-      ? <ReaderVocNotFound actions={actions} />
-      : <ReaderVocFailed actions={actions} />;
+      ? <ReaderVocNotFound actions={unavailableActions} />
+      : <ReaderVocFailed actions={unavailableActions} failure={readAgain} />;
   }
-  // The reporter detail reads the VOC itself and announces its own failures; nothing on it comes from this answer.
+  // The reporter detail reads the VOC itself and announces its own failures. Only the system name comes from this answer: the
+  // operator envelope carries the system as an ID.
   return data.mine
-    ? <ReporterVocDetail vocId={vocId} variant={variant} actions={actions} />
+    ? <ReporterVocDetail vocId={vocId} systemName={data.managed_system.name} variant={variant} actions={actions} unavailableActions={unavailableActions} />
     : <PublicVocDetail key={data.id} voc={data} variant={variant} actions={actions} failure={rereadFailure(query)} />;
 }

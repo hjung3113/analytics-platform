@@ -7,7 +7,7 @@ import { apiHref } from '../../../../lib/api/client';
 // affordance below the card.
 
 import { ATTACHMENT_FALLBACK_LABEL } from '../../../../lib/copy/attachments';
-import { VOC_DETAIL_BODY_LABEL } from '../../../../lib/copy/voc';
+import { VOC_DETAIL_BODY_EMPTY_LABEL, VOC_DETAIL_BODY_LABEL } from '../../../../lib/copy/voc';
 import { type VocDetailEnvelope, isTipTapDocStructurallyEmpty } from '@ap/feature-shared';
 import { RichContentRenderer, type TipTapDoc } from '@ap/ui';
 import * as React from 'react';
@@ -37,7 +37,7 @@ export function DescriptionSection({
         className="rounded-md bg-surface-card-elevated p-4 text-sm text-text-secondary leading-relaxed"
       >
         {empty ? (
-          <p className="text-text-muted">설명 없음</p>
+          <p className="text-text-muted">{VOC_DETAIL_BODY_EMPTY_LABEL}</p>
         ) : (
           <RichContentRenderer
             doc={voc.description_rich_content as TipTapDoc}

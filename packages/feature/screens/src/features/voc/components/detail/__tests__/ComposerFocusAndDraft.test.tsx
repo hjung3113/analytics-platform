@@ -260,6 +260,6 @@ describe('ReporterReplyComposer success toast', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '답변 보내기' }));
 
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('답장이 등록되었습니다.'));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('답글이 등록되었습니다.'));
   });
 });
