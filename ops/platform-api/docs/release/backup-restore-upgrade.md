@@ -258,14 +258,22 @@ The nested backup still records the containers' images, so preloaded `:local` ta
    prints the real name). With `upgrade.sh local` the `:local` tags already hold the new images, so `up -d` would
    first run the new migrate image on a database without a verified backup: use that `docker start` only, or first move `:local`
    back to the `:pre-<UTC timestamp>` images the script printed in step 2 (it prints the `docker tag` commands) and
-   restore the previous snapshot pointer for a declaration-backed install.
+   restore the previous snapshot pointer for a declaration-backed install. Do not use that second way when the installation has a
+   pin file that does not name the installed images: `up -d` with it runs the images of that file whatever `:local` names, so another
+   release would start on this database, and leaving the file out is no way either
+   ([why](#starting-a-restored-installation)). Use only the `docker start`, or go back as the script prints.
 4. Moves the new backend, migrate and web images onto the `:local` tags together and runs the `migrate` job. On a non-zero exit
    the backend **stays stopped** and the script prints the journal inspection command and, if the backend was running
    when the script started ([otherwise](#the-backend-was-not-running-when-the-script-started)), the `restore.sh` command for the matching backup and the image rollback tags (backend, migrate and web).
-5. `up -d`, then waits for `/health/ready` 200. If readiness fails within 120 s, the script prints the rollback block and
+5. `up -d`, then waits for `/health/ready` 200. If `up -d` finished but readiness fails within 120 s, the script prints the rollback block and
    stops, but the stack stays **up**: backend and edge run on the new images over the migrated database
    (`restart: unless-stopped`) and may still become ready and take writes. Before starting a restore, stop them:
    `docker compose -p <project> --env-file <env> -f <compose> stop backend edge` (printed with the script's values).
+   If `up -d` itself fails or is interrupted (an unhealthy backend makes it fail, because edge waits for it), the stack may be up fully,
+   in part or not at all: the script asks docker and prints which of backend and edge run (a restarting one counts), and that stop
+   command when one does. To go on with the new release, correct the cause, then run the `up -d` it prints; with a pin file, which
+   still names the previous images, or when the backend [was not running](#the-backend-was-not-running-when-the-script-started)
+   at the start, it prints to run `upgrade.sh` again with the same arguments instead.
 
 **Restored installation (pin file present).** When `docker-compose.restore-<project>.yml` exists next to the compose file,
 steps 4 and 5 never use the old pins: the script writes a temporary pin file with the immutable ids of the target backend,
@@ -305,12 +313,12 @@ always about the volumes you are about to start:
    were in use before. Put back the pin file that was in place when you left these volumes. If their last upgrade is case 2, do
    not switch.
 2. **Their last upgrade is not settled, or new images were started without `upgrade.sh`.** An upgrade is settled when it has
-   replaced the pin file (without one: printed `UPGRADE OK`), or when the way back it printed was taken on these volumes and the backend was ready after it. New images
+   replaced the pin file (without one: printed `UPGRADE OK`, or the `up -d` it printed to go on ended without an error and backend and edge were ready after it), or when the way back it printed was taken on these volumes and the backend was ready after it. New images
    started without `upgrade.sh` are settled the same way. A run that ended before its line `running the migrate job` did
    not change the database and does not count: look at the run before it. Until it is settled do not run `up -d` or `run` on a
    guess, with or without the pin file: the database can already be on the newer release.
    - *The project still uses these volumes:* what that run printed at its end decides. Correct the cause and run `upgrade.sh`
-     again with the same arguments, or take the way back it printed. Without such output run `upgrade.sh` too: before it stops
+     again with the same arguments (or the `up -d` it printed to go on), or take the way back it printed. Without such output run `upgrade.sh` too: before it stops
      anything it compares the database with the installed backend, and says what to do when they do not fit.
    - *The project went back to other volumes since:* neither those commands nor `upgrade.sh` reach these volumes any more. Go back
      with the backups of these volumes, [newest first](#the-backend-was-not-running-when-the-script-started). When the images come

@@ -465,6 +465,13 @@ case "$*" in
 "ps "*"service=backend"*) [ -n "\${STUB_PS_RC:-}" ] && exit "\$STUB_PS_RC"; oneoff="\${STUB_ONEOFF_RUNNING:-}"
   case "$*" in "ps -a "*) up="\$names"; oneoff=1 ;; esac; case "$*" in *oneoff=False*) oneoff='' ;; esac
   [ -z "\$up" ] || printf '%b\\n' "\$up"; [ -z "\$oneoff" ] || echo backend-run-1; exit 0 ;;
+# The services by label after \`up -d\`: a created or exited container shows with \`-a\` only, a restarting one not under status=running.
+# Only the project of this run has them: STUB_OTHER_RUNNING are the services of another one, which docker names unless this one is asked for.
+"ps "*"{{.Label "*) [ -z "\${STUB_SERVICES_RC:-}" ] || exit "\$STUB_SERVICES_RC"
+  case "$*" in *"compose.project=\${BACKUP_PROJECT:-platform-api} "*) ;; *) printf '%s\\n' \${STUB_OTHER_RUNNING:-}; case "$*" in *compose.project=*) exit 0 ;; esac ;; esac
+  printf '%s\\n' postgres minio \${STUB_UP_RUNNING:-}
+  case "$*" in *status=running*) ;; *) printf '%s\\n' \${STUB_UP_RESTARTING:-} ;; esac; case "$*" in "ps -a "*) printf 'backend\\nedge\\n' ;; esac
+  case "$*" in *oneoff=False*) ;; *) [ -z "\${STUB_ONEOFF_RUNNING:-}" ] || echo backend ;; esac; exit 0 ;;
 "start "*backend*) [ "\$2" = "\${STUB_BACKEND_NAMES-\${2%-backend-1}-backend-1}" ] || { echo "No such container: \$2" >&2; exit 1; }
   if [ -n "\${STUB_LOCK_OWNER:-}" ]; then if [ -f "\$STUB_LOCK_OWNER" ]; then echo held; else echo free; fi >>"\${STUB_LOCK_LOG:?}"; fi; exit "\${STUB_START_RC:-0}" ;;
 *"ps -a -q"*) case " \${STUB_NO_CID:-} " in *" \${@: -1} "*) exit 0 ;; esac; echo "cid-\${@: -1}"; exit 0 ;;
@@ -2853,6 +2860,7 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
       extraBin = '',
       dir = tmp(),
       envName = 'env',
+      detached = false,
     } = {},
   ) {
     const bin = tmp();
@@ -2867,12 +2875,14 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
     writeFileSync(compose, 'services: {}\n');
     const pinFile = join(dir, 'docker-compose.restore-platform-api.yml');
     if (pins && !existsSync(pinFile)) writeFileSync(pinFile, pinText);
-    const r = run('bash', [UPGRADE, target, '--env-file', envFile, '--compose-file', compose], {
+    const env = {
       PATH: `${extraBin ? `${extraBin}:` : ''}${bin}:${process.env.PATH}`,
       STUB_DISTINCT_IDS: '1',
       BACKUP_ROOT: tmp(),
       ...extraEnv,
-    });
+    };
+    const args = [UPGRADE, target, '--env-file', envFile, '--compose-file', compose];
+    const r = run('bash', args, env, { detached });
     const calls = readCalls(log);
     const files = readdirSync(dir);
     return {
@@ -2921,6 +2931,127 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
     assert.ok(!r.files.some((f) => f.includes('.new-')), r.files.join(','));
     assert.match(r.err, /restore pin file \S+ is unchanged/);
   });
+
+  // The last lines of a run whose last `up -d` failed or was interrupted (#4743): what runs is what docker says then, never assumed.
+  const lastLines = (err) => err.slice(err.indexOf('[upgrade] UPGRADE STOPPED'));
+  const startFailedLines = (r, { pins, state, stop, again, code = 1 }) => {
+    const dc = pins ? r.dc : r.dc.replace(` -f ${r.pinFile}`, '');
+    return [
+      `UPGRADE STOPPED (exit ${code}). The last \`up -d\`, on the new images over the migrated database, failed or was interrupted. ${state}`,
+      ...(stop ? [`   ${stop} before starting a restore: ${dc} stop backend edge`] : []),
+      `   To go on with the new release, correct the cause, then ${again ? 'run upgrade.sh again with the same arguments.' : `start it: ${dc} up -d`}`,
+    ]
+      .map((line) => `[upgrade] ${line}\n`)
+      .join('');
+  };
+  const NONE_RUNS = 'Running or restarting: none; not running: backend, edge.';
+  const BACKEND_RUNS = 'Running or restarting: backend; not running: edge.';
+  const BOTH_RUN = 'Running or restarting: backend, edge; not running: none.';
+  for (const [name, env, state, stop] of [
+    ['nothing runs', {}, NONE_RUNS],
+    ['only a one-off backend runs', { STUB_ONEOFF_RUNNING: '1' }, NONE_RUNS],
+    ['only the backend of another project runs', { STUB_OTHER_RUNNING: 'backend' }, NONE_RUNS],
+    ['the backend runs', { STUB_UP_RUNNING: 'backend' }, BACKEND_RUNS, 'Stop it'],
+    [
+      'the backend restarts again and again',
+      { STUB_UP_RESTARTING: 'backend' },
+      BACKEND_RUNS,
+      'Stop it',
+    ],
+    ['both run', { STUB_UP_RUNNING: 'backend edge' }, BOTH_RUN, 'Stop it'],
+    [
+      'docker cannot be asked',
+      { STUB_SERVICES_RC: '1', STUB_UP_RUNNING: 'backend' },
+      'Docker could not be asked whether backend and edge are running.',
+      'If one is, stop it',
+    ],
+  ]) {
+    for (const [start, pins, startEnv, again] of [
+      ['no pin file', false, {}, false],
+      ['pin file', true, {}, true],
+      ['no pin file, backend stopped at the start', false, STOPPED, true],
+    ]) {
+      test(`up -d failing, ${name} (${start}): the state docker gives and how to go on`, () => {
+        const maint = tmp();
+        const r = pinned('v2', {
+          pins,
+          extraEnv: { STUB_UP_RC: '1', ...env, ...startEnv, BACKUP_MAINTENANCE_DIR: maint },
+        });
+        assert.equal(r.code, 1, r.err);
+        assert.equal(lastLines(r.err), startFailedLines(r, { pins, state, stop, again }));
+        assert.deepEqual(readdirSync(maint), [], 'the lock is released');
+      });
+    }
+  }
+  const STACK_UP = (r) =>
+    `The stack was started (up -d) on the new images over the migrated database and stays up (restart: unless-stopped). Stop it before starting a restore: ${r.dc} stop backend edge\n`;
+  test('readiness failing after a finished up -d: the text of a started stack', () => {
+    const bin = tmp();
+    writeFileSync(join(bin, 'sleep'), '#!/usr/bin/env bash\nexit 0\n');
+    chmodSync(join(bin, 'sleep'), 0o755);
+    const r = pinned('v2', { extraBin: bin, extraEnv: { STUB_READY_RC: '1' } });
+    assert.equal(r.code, 1, r.err);
+    assert.equal(lastLines(r.err), `[upgrade] UPGRADE STOPPED (exit 1). ${STACK_UP(r)}`);
+  });
+  // The signal is noted only when the client of the last `up -d` has ended, so a finished start reads as interrupted too.
+  // `group`: every process of the run gets it, as from a closed terminal.
+  // The last thing the client does is look whether the pin file and the lock are still there: a removed one does not come back, so
+  // one look covers its whole life, however it went. The second it waits is room for a wrong order to happen.
+  for (const [signal, code, group, finished] of [
+    ['TERM', 143, false, true],
+    ['TERM', 143, false, false],
+    ['TERM', 143, true, true],
+    ['TERM', 143, true, false],
+    ['HUP', 129, true, false],
+  ]) {
+    test(`${signal} to ${group ? 'the process group' : 'the script'} during up -d, which ${finished ? 'still finishes' : 'does not finish'}: cleanup after the client, then the state docker gives`, () => {
+      const bin = tmp();
+      const maint = tmp();
+      const order = join(tmp(), 'order');
+      // The script leads its own group (`detached`). Without one `kill -- -pid` finds no group: it can never reach the test runner.
+      writeFileSync(
+        join(bin, 'docker'),
+        `#!/usr/bin/env bash
+case "$*" in *" up -d")
+  trap : TERM HUP
+  owner="$(sed -n 's/^pid=//p' "${maint}/platform-api.lock/owner")"
+  [ "$PPID" = "$owner" ] && by='the shell' || by='another process'
+  echo "client started by $by" >"${order}"
+  kill -${signal} -- "${group ? '-' : ''}$owner" || exit 99
+  for pins in "$@"; do case "$pins" in *.yml.new-*) break ;; esac; done
+  sleep 1
+  PATH="\${PATH#*:}" docker "$@"
+  rc=$?
+  [ -f "$pins" ] && [ -f "${maint}/platform-api.lock/owner" ] && echo 'pin file and lock there when the client ends' >>"${order}"
+  exit "$rc" ;;
+esac
+PATH="\${PATH#*:}" exec docker "$@"
+`,
+      );
+      chmodSync(join(bin, 'docker'), 0o755);
+      const r = pinned('v2', {
+        extraBin: bin,
+        extraEnv: {
+          ...(finished ? { STUB_UP_RUNNING: 'backend edge' } : { STUB_UP_RC: '130' }),
+          BACKUP_MAINTENANCE_DIR: maint,
+        },
+        detached: true,
+      });
+      // The first line fails for a subshell in between, however the processes are scheduled.
+      assert.deepEqual(readFileSync(order, 'utf8').trimEnd().split('\n'), [
+        'client started by the shell',
+        'pin file and lock there when the client ends',
+      ]);
+      assert.equal(r.code, code, r.err);
+      const state = finished ? { state: BOTH_RUN, stop: 'Stop it' } : { state: NONE_RUNS };
+      assert.equal(
+        lastLines(r.err),
+        startFailedLines(r, { pins: true, ...state, again: true, code }),
+      );
+      assert.deepEqual(readdirSync(maint), [], 'the lock is released');
+      assert.ok(!r.files.some((f) => f.includes('.new-')), r.files.join(','));
+    });
+  }
 
   const upgradeRollbackLines = (err) =>
     err.split('\n').filter((l) => /Rollback|image rollback|restore.sh/.test(l));
