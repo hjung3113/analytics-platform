@@ -20,8 +20,7 @@ function declarations(file: string, selector = ':root'): Map<string, string> {
 
 const blue = new Map([...declarations('tokens.css'), ...declarations('semantic.css'), ...declarations('platform-tokens.css')]);
 const violet = new Map([...blue, ...declarations('themes.css', ':root[data-theme="violet"]')]);
-/** A second hue with the same shape as a `themes.css` block; no green theme ships yet. */
-const green = new Map([...blue, ['--color-neon-lime', '11 79 88'], ['--accent-primary-hover', '8 62 69'], ['--accent-primary-soft', '225 238 240'], ['--surface-row-selected', '216 234 237']]);
+const green = new Map([...blue, ...declarations('themes.css', ':root[data-theme="green"]')]);
 const THEMES = { blue, violet, green };
 
 function resolve(props: Map<string, string>, name: string): string {
@@ -155,7 +154,7 @@ describe('the separate imports paint every colour utility of this package', () =
 
 describe('accent text on an accent tint', () => {
   const surfaces = ['--surface-canvas', '--surface-card', '--surface-sunken', '--surface-row-hover', '--surface-row-selected'];
-  const cases = (['blue', 'violet'] as const).flatMap(theme => surfaces.flatMap(surface => [0.10, 0.12, 0.15, 0.16].map(alpha => ({ theme, surface, alpha }))));
+  const cases = (['blue', 'violet', 'green'] as const).flatMap(theme => surfaces.flatMap(surface => [0.10, 0.12, 0.15, 0.16].map(alpha => ({ theme, surface, alpha }))));
 
   it.each(cases)('reads at 4.5:1 in $theme on a $alpha tint over $surface', ({ theme, surface, alpha }) => {
     const props = THEMES[theme];
@@ -163,7 +162,7 @@ describe('accent text on an accent tint', () => {
     expect(contrast(rgb(props, '--accent-primary-label'), tint)).toBeGreaterThanOrEqual(4.5);
   });
 
-  it.each(['blue', 'violet'] as const)('reads at 4.5:1 in %s on the opaque soft accent', theme => {
+  it.each(['blue', 'violet', 'green'] as const)('reads at 4.5:1 in %s on the opaque soft accent', theme => {
     expect(contrast(rgb(THEMES[theme], '--accent-primary-label'), rgb(THEMES[theme], '--accent-primary-soft'))).toBeGreaterThanOrEqual(4.5);
   });
 

@@ -63,12 +63,13 @@ export function chartData(spec: CategoryChartSpec, lang: Lang, unit = ''): { cel
       }
       seen.add(key); return true;
     });
-    const categories = spec.categories === undefined ? undefined : new Map(spec.categories.map(category => [category.id, formatText(category.label, lang)]));
+    const categories = spec.categories === undefined ? undefined : new Map(spec.categories.map(category => [category.id, category]));
     const nullLabel = heatmapNullLabel(spec, lang);
     return { cells, total: 0, rows: cells.map(c => {
-      const categoryLabel = categories && ((c.category === undefined ? undefined : categories.get(c.category)) ?? unknownLabel(lang));
+      const category = c.category === undefined ? undefined : categories?.get(c.category);
+      const categoryLabel = categories && (category ? formatText(category.label, lang) : unknownLabel(lang));
       const label = [c.y, c.x, categoryLabel, c.value === null ? nullLabel : undefined].filter(part => part !== undefined).join(' · ');
-      return { key: cellKey(c.x, c.y), label, ...(categoryLabel === undefined ? {} : { categoryLabel }), x: c.x, y: c.y, value: c.value, ...(c.status && { status: c.status }), ...(c.reading && { reading: c.reading }), drill: c.actionable !== false && spec.onCellClick ? () => spec.onCellClick?.(c.x, c.y) : undefined, ...(c.markSelectable === false && { markSelectable: false }) };
+      return { key: cellKey(c.x, c.y), label, ...(categoryLabel === undefined ? {} : { categoryLabel }), x: c.x, y: c.y, value: c.value, ...(c.status && { status: c.status, ...(category?.statusEdge && { statusEdge: category.statusEdge }) }), ...(c.reading && { reading: c.reading }), drill: c.actionable !== false && spec.onCellClick ? () => spec.onCellClick?.(c.x, c.y) : undefined, ...(c.markSelectable === false && { markSelectable: false }) };
     }) };
   }
   const seen = new Set<string>();

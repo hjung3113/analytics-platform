@@ -91,7 +91,7 @@
   - 제안: 역채움과 #4390, `menus/mars/hw-time/src/endpoints.ts` `HwTimeRuns`·`HwTimeDistribution`·`HwTimeRunSelection`·`HwTimeRunRow`, `menus/mars/hw-time/src/mock/overview.ts` `runRows` · check: `menus/mars/hw-time/src/mock/__tests__/runRows.test.ts`
 - **D12** 값 상태: 판정은 정상·상한 초과·하한 미달·판정 불가이고, 판정 불가에는 우선순위 순으로 세 가지 이유(① Recipe 미분리 `recipe-unsplit` ② 기준 없음 `no-criteria` ③ 미측정 `not-measured`, 기준이 있으나 값이 `null`인 경우)가 붙는다. 롤업(`rollUpHtm`)은 값 기반 상태 우선순위로 상태를 고른 뒤, 결과가 판정 불가이면 입력된 판정 불가 사유 중 가장 우선순위가 높은 사유를 따로 고른다(사유가 전혀 없으면 사유 없이 «판정 불가»를 내며, `partial`은 최종 사유가 `not-measured`일 때만 붙는다). 단일 Motion 또는 모든 Motion이 미측정이면 «미측정 — 판정 불가», 일부 Motion만 측정되고 나머지가 미측정이면 `partial: true`로 «일부 미측정 — 판정 불가»를 표시한다. 사유가 서로 다른 판정 불가 항목을 한 묶음·개수로 합치거나 사유 없이 상태만 전달된 경우에는 사유를 붙이지 않고 «판정 불가»만 표시한다. 표(`원본 표`, `HTM 판정 표`)와 추세·산점도(겹쳐 보기·분할 표)는 이 전체/일부 사유 문구를 그대로 표시한다.
   - 설비 × Module과 설비 × 날짜 히트맵은 [§16-01의 `HeatmapCell.reading`](../../../../docs/contract/chart/16-01-tooltip-and-row-pieces.md#지점-툴팁)으로 `verdict` 미선택 상태에서도 툴팁·선택 요약·체크박스 접근 이름·표 보기에 HTM 사유를 표시한다. 표 보기와 선택 요약은 범주명과 번역된 사유 문장을 함께 보여 준다. Recipe 미분리 칸은 «판정 불가» 범주와 «Recipe·PPID별 통계가 아직 없어 HTM과 비교할 수 없습니다.»를 표시한다. 판정 불가에 사유가 없으면 범주명만 표시한다.
-  - 칸 채움과 범주 범례는 `category`를 따른다. `HeatmapCell.status`는 기존 판정 강조 규칙을 적용해 `verdict` 미선택 시 상한 초과·하한 미달을 강조하고, 선택 시 일치하는 칸을 강조한다. 강조 범례는 해당 판정 라벨(«미측정 — 판정 불가»·«일부 미측정 — 판정 불가» 등, `normal` 선택 시 «판정: 정상»)을 쓴다.
+  - 칸 채움과 범주 범례는 `category`를 따른다. `HeatmapCell.status`는 기존 판정 강조 규칙을 적용해 `verdict` 미선택 시 상한 초과·하한 미달을 강조하고, 선택 시 일치하는 칸을 강조한다. 강조 범례는 해당 판정 라벨(«미측정 — 판정 불가»·«일부 미측정 — 판정 불가» 등, `normal` 선택 시 «판정: 정상»)을 쓴다. 두 히트맵에서 강조한 상한 초과 칸은 위쪽 변, 하한 미달 칸은 아래쪽 변에 띠를 두른다([변 표시](../../../../docs/contract/chart/16-05-chart-type-options.md#히트맵-변-표시), 소유자 결정 2026-12-25 #4647). 이 두 판정은 범주 견본이 범례를 겸하고 툴팁·선택 요약·표에 기호 없이 이름만 적는다. 막대·추세·산점도는 기존 기호를 쓴다.
   - 히트맵의 명시적 `null` 값은 «미측정»으로 표시한다. 설비 × Module 히트맵은 관측값이 없는 대상 조합에도 미측정 칸을 둔다. Motion의 `modulesByMotion`에 없는 Module은 해당 없음(n/a)이다.
   - 이유: 미측정과 해당 없음을 섞으면 빈 칸이 기준 안으로 읽힌다.
   - `HTM 판정 표`의 «HTM 하한~상한»은 기준이 없으면 «—»를 보인다. «미측정»은 값이 없을 때만 쓴다.
@@ -232,7 +232,7 @@
   - 제안: PR #3367 Decisions (#3356)
   - 다른 화면과 나란히 보는 동안에는 폭과 상관없이 한 줄의 패널을 두 묶음의 탭으로 놓는다. 1440px 창의 절반(648px)에는 한 줄이 들어가지 않는다. 4단계는 설비 상세를 열었을 때와 같은 배치이고, 앞 단계는 계층 옆에 현재 차트와 이전 차트를 탭으로 놓는다. 원본 표가 열려 있으면 설비 상세를 열든 닫든 추세를 위 묶음의 탭에 두어 표에 절반을 준다. 이 배치는 저장하지 않으며, 옆 화면을 닫으면 저장된 배치가 돌아온다(#4747).
   - 이유: 폭으로 정하면 서랍이 열려 좁아질 때도 배치가 바뀌어, 서랍을 연 패널이 탭 뒤로 숨고 서랍이 닫힌다.
-- **S7** 작업 영역은 화면 맞춤(`fit`)으로 시작한다. 저장한 배치가 없는 4단계에서 원본 표가 열려 있으면 쌓기(`stack`)로 시작한다.
+- **S7** 저장한 배치가 없으면 기본 높이 방식은 화면 맞춤(`fit`)이다. 4단계에 원본 표 패널이 열려 있거나 임시 표에 회차 원본 또는 설비별 집계가 열려 있으면 기본값은 아래로 쌓기(`stack`)다.
   - 이유: 계층·이전·현재 차트가 한 화면 높이 안에서 함께 보이는 배치다.
   - 제안: 역채움, `menus/mars/hw-time/src/pages/analysis/AnalysisWorkspace.tsx` `declaredWorkspace()` 선언의 `mode`; 플랫폼 기본은 쌓기([ADR-0130](../../../../docs/adr/0130-workspace-stack-default-and-declared-stack-layout.md))
 
@@ -286,6 +286,7 @@ Motion 막대 하나를 고르면 «다음 분석»의 «다른 설비와 비교
   - 이유: 링크를 공유하면 같은 단계가 열린다. «최근 본 화면»을 목록 단추 하나로 두고 본 화면만 적는 것은 #4381 소유자 결정이다(«추천대로 둘 다», 2026-12-19).
   - 제안: 역채움, `contextResetKeys`, [layout §12.7](../../../../docs/contract/layout.md)
 - **S14** 저장된 뷰는 `SAVED_VIEW_SUPPORT`가 허용한 Context 키 여섯과 page 키를 싣는다. URL에 있는 `page`, `focus`, 분석 선택 출력 `motionEquipment`, `trendRange`, 회차 원본 보기 `tableView`와 차트 강조 키(`markFrame` 포함)는 저장 목록에서 빠진다. 저장된 뷰 적용과 미리보기를 포함해 Context나 드릴을 바꾸면 차트 강조를 지운다.
+  - 메뉴 뷰가 어떤 패널과 만든 차트를 담는지, 저장하지 않은 변경이 있을 때 언제 묻는지는 [패널 선언과 훅](../../../../docs/contract/layout/12-08-panel-slots.md#패널-선언과-훅)에 있다.
   - 이유: 저장된 뷰는 메뉴가 저장용으로 선언한 적용 상태만 다시 연다.
   - 제안: 역채움, `SAVED_VIEW_SUPPORT`, [Kernel §21](../../../../docs/contract/kernel/21-00-saved-view-contract.md#21-saved-view-contract)
 

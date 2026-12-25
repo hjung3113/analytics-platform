@@ -86,12 +86,17 @@ describe('#3764 muted StatusBadgeFrame contrast (WCAG AA)', () => {
     ...defaults,
     ...parseCustomProps(path.resolve(__dirname, '../themes.css'), ':root[data-theme="violet"]'),
   ]);
+  const green = new Map([
+    ...defaults,
+    ...parseCustomProps(path.resolve(__dirname, '../themes.css'), ':root[data-theme="green"]'),
+  ]);
   const surfaces = [
     { name: 'canvas', token: '--surface-canvas', props: defaults },
     { name: 'card', token: '--surface-card', props: defaults },
     { name: 'hover', token: '--surface-row-hover', props: defaults },
     { name: 'default selected', token: '--surface-row-selected', props: defaults },
     { name: 'violet selected', token: '--surface-row-selected', props: violet },
+    { name: 'green selected', token: '--surface-row-selected', props: green },
   ];
 
   it.each([
@@ -304,10 +309,10 @@ describe('#750 semantic text label contrast (WCAG AA)', () => {
 });
 
 
-it.each(['blue', 'violet'])('keeps the %s table highlight edge distinct and its card text readable', theme => {
+it.each(['blue', 'violet', 'green'])('keeps the %s table highlight edge distinct and its card text readable', theme => {
   const defaults = parseCustomProps(TOKENS_CSS_PATH);
   const platform = parseCustomProps(path.resolve(__dirname, '../platform-tokens.css'));
-  const overrides = theme === 'violet' ? parseCustomProps(path.resolve(__dirname, '../themes.css'), ':root[data-theme="violet"]') : [];
+  const overrides = parseCustomProps(path.resolve(__dirname, '../themes.css'), `:root[data-theme="${theme}"]`);
   const props = new Map([...defaults, ...platform, ...overrides]);
   const accent = resolveRgb(props, '--accent-primary');
   const card = resolveRgb(props, '--surface-card');
