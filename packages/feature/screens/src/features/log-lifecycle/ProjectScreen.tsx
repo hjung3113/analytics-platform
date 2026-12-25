@@ -320,7 +320,8 @@ function WorkspaceBody({ data, workspaceOwner, projectSubject, projectQuery, rou
   const leaveRound = useRef<LeaveRound | null>(null);
   /** A move inside the Round, asked about first when it drops text typed there. */
   function sendMove(patch: Parameters<LeaveRound>[0], perform: () => void) {
-    const send = () => { workspaceOwner.send(perform); };
+    // The click was admitted below. A saved decision has the workspace read again, so the held move needs its subject, not its answer.
+    const send = () => { if (workspaceOwner.isCurrent()) perform(); };
     workspaceOwner.send(() => { if (leaveRound.current) leaveRound.current(patch, send); else perform(); });
   }
   function move(stage: WorkspaceStage, target: string | undefined, apply: () => void = () => {}) {

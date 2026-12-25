@@ -122,6 +122,9 @@ const answer = (over: Partial<ActionResponse<unknown>> = {}) =>
 let targetRead: ApiResponse<never> | null;
 let linked: boolean;
 let workspaceAnswer: typeof workspace;
+/** Holds the workspace's answer, as a server's read takes time, and may answer it with a refusal. */
+let workspaceRead: Promise<ApiResponse<never> | null> | null;
+let workspaceReads: number;
 /** Reads of the Round itself. */
 let roundReads: number;
 let respond: () => ActionResponse<never> | Promise<ActionResponse<never>>;
@@ -175,7 +178,7 @@ function mount() {
       switch (query.endpoint) {
         case 'logLifecycle.vfReviewItems': return params.itemId && targetRead ? targetRead : ok(ofSubject(review(params.itemId, linked), params));
         case 'logLifecycle.validationIssues': tableReads += 1; if (params.limit === 10) gateIssueReads += 1; return (await issueRefusal) ?? ok(await issueList(params));
-        case 'logLifecycle.roundWorkspace': return ok(workspaceAnswer);
+        case 'logLifecycle.roundWorkspace': workspaceReads += 1; return (await workspaceRead) ?? ok(workspaceAnswer);
         case 'logLifecycle.projectDetail': return ok(project);
         case 'logLifecycle.roundDetail': roundReads += 1; return ok({ ...(workspaceAnswer === workspace ? round : decidedRound), id: params.roundId, ...(params.roundId === CLOSED_ROUND ? { seq: 2, status: 'closed' } : {}) });
         case 'logLifecycle.requests': return ok(workspaceAnswer === workspace ? { rows: [request], total: 1 } : { rows: [request, otherRequest], total: 30 });
@@ -221,6 +224,8 @@ beforeEach(() => {
   targetRead = null;
   linked = false;
   workspaceAnswer = workspace;
+  workspaceRead = null;
+  workspaceReads = 0;
   roundReads = 0;
   writes = [];
   tableReads = 0;
@@ -1079,6 +1084,39 @@ describe('a move inside the Round (#4801)', () => {
     await act(async () => { held.resolve(answer()); await held.promise; });
     await waitFor(() => expect(asked()).toBeNull(), wait);
     await waitFor(() => expect(page('request')).not.toBe(OTHER_REQUEST), wait);
+  });
+
+  /** The question about a stage move is open while the sent decision waits, and the next workspace read is held. */
+  async function holdStageMove() {
+    await typeIn('VF decision', other);
+    const decision = deferred<ActionResponse<never>>(), read = deferred<ApiResponse<never> | null>();
+    respond = () => decision.promise;
+    await roundForms['VF decision'].send();
+    await waitFor(() => expect(writes).toHaveLength(1), wait);
+    await closeDrawer();
+    press('검수');
+    expect(asked()).toBeVisible();
+    const reads = workspaceReads;
+    workspaceRead = read.promise;
+    onTestFinished(() => read.resolve(null));
+    return {
+      save: async () => {
+        await act(async () => { decision.resolve(answer()); await decision.promise; });
+        await waitFor(() => expect(workspaceReads).toBe(reads + 1), wait);
+      },
+      answerWorkspace: (response: ApiResponse<never> | null) => act(async () => { read.resolve(response); await read.promise; }),
+    };
+  }
+
+  it('makes the held move to another stage while the saved decision has the workspace read again', async () => {
+    const { save, answerWorkspace } = await holdStageMove();
+    await save();
+    await waitFor(() => expect(asked()).toBeNull(), wait);
+    await waitFor(() => expect(page('request')).toBeNull(), wait);
+    expect(page('stage')).toBe('review');
+    await answerWorkspace(null);
+    expect(await screen.findByRole('button', { name: '검수' }, wait)).toBeEnabled();
+    expect(page('request')).toBeNull();
   });
 
   it('keeps an unsent project change while another Round is chosen, and asks before another menu', async () => {
