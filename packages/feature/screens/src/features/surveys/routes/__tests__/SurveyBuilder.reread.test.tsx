@@ -179,6 +179,7 @@ describe('a read that is refused', () => {
     ['403 on the check', 'check', failWith(403, 'permission.denied')],
     ['a check that is not approved', 'check', notApproved],
     ['403 on /me', 'me', failWith(403, 'permission.denied')],
+    ['404 on /me', 'me', failWith(404, 'not_found.record')],
     ['403 on the survey', 'survey', failWith(403, 'permission.denied')],
     ['404 on the survey', 'survey', failWith(404, 'not_found.record')],
   ];
@@ -192,6 +193,29 @@ describe('a read that is refused', () => {
     await reread(read, null);
     expect(await screen.findByTestId('survey-builder')).toBeInTheDocument();
     expect(document.body.textContent).not.toContain(TYPED);
+  });
+
+  // Every screen shares the session read: the gate closes on its refusal, and the others keep the identity.
+  it.each([403, 404])('%s on /me leaves the identity in the cache', async (status) => {
+    await openWithDraft();
+    const session = client.getQueryData(KEYS.me);
+    expect(session).toBeDefined();
+    await reread('me', failWith(status));
+    await waitFor(expectWithdrawn);
+    expect(client.getQueryData(KEYS.me)).toBe(session);
+    await reread('me', failWith(503));
+    expectWithdrawn();
+    expect(client.getQueryData(KEYS.me)).toBe(session);
+  });
+
+  it('a first /me that is refused shows the missing permission through a later 503, and an answer opens the editor', async () => {
+    answerWith('me', failWith(403, 'permission.denied'));
+    render(tree(builder()));
+    await waitFor(() => expect(document.body.textContent).toContain(NO_PERMISSION));
+    await reread('me', failWith(503));
+    expect(document.body.textContent).toContain(NO_PERMISSION);
+    await reread('me', null);
+    expect(await screen.findByTestId('survey-builder')).toBeInTheDocument();
   });
 });
 

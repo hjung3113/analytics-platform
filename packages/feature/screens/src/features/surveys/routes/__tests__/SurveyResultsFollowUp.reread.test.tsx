@@ -269,6 +269,25 @@ describe('a refused read', () => {
   });
 });
 
+// Every screen shares the session read: the gate closes on its refusal, and the others keep the identity.
+describe('a session read that answers 404', () => {
+  it.each(drafts)('$name: takes the text away through a later 503, keeps the identity in the cache, and a new answer opens the screen', async ({ element, type, form }) => {
+    open(element);
+    await type();
+    const session = client.getQueryData(KEYS.me);
+    expect(session).toBeDefined();
+    await reread('me', failWith(404, 'not_found.record'));
+    await waitFor(() => expect(screen.queryByTestId(form)).toBeNull());
+    expect(document.body.textContent).toContain('설문 결과를 볼 권한이 없습니다.');
+    await reread('me', failWith(503));
+    expect(document.body.textContent).toContain('설문 결과를 볼 권한이 없습니다.');
+    expect(client.getQueryData(KEYS.me)).toBe(session);
+    await reread('me', undefined);
+    expect(await screen.findByTestId('survey-result-header')).toBeInTheDocument();
+    expect(screen.queryByTestId(form)).toBeNull();
+  });
+});
+
 describe('while the permission check has no answer', () => {
   const LOADING = '불러오는 중…';
   // Without the survey the gate asks about no Managed System: another key, whose answer the screen has not had yet.

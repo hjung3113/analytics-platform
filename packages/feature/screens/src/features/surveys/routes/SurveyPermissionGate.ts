@@ -1,4 +1,5 @@
 import { type UseQueryResult, useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
 
 import { useMeBridge } from '../../../lib/api/me';
 import { fetchCapabilityScopeViaClient } from '../../../lib/api/permission-reads';
@@ -47,13 +48,25 @@ export function useSurveyReadGate(managedSystemId?: string, shown?: UseQueryResu
   return { canRead: gate.approved, gateState: gate.gateState, failure: gate.failure, actorId: gate.actorId };
 }
 
-/** The read failed and left nothing to show: no answer came yet, or a refusal took it out of the cache (`withdrawOnRefusal`). */
+/** The read failed and left nothing to show: no answer came yet, or a refusal took it out of the cache (the check, by `withdrawOnRefusal`). */
 const isUnanswered = (read: Pick<UseQueryResult<unknown>, 'isError' | 'data'>): boolean => read.isError && read.data === undefined;
 
 /**
+ * Every screen shares the session read, so a refusal of it keeps the identity in the cache and only closes this gate. It holds until a newer
+ * answer arrives: TanStack Query keeps the former `data` and its `dataUpdatedAt` through any failure, so while that time is the same, a
+ * later passing failure must not open the screen on the refused answer. Time 0 means that no answer had come before the refusal.
+ */
+function useSessionRefused(me: Pick<UseQueryResult<unknown>, 'error' | 'dataUpdatedAt'>): boolean {
+  const [refusedAnswer, setRefusedAnswer] = useState<number | null>(null);
+  const refusedNow = withdrawsRecord(me.error);
+  if (refusedNow && refusedAnswer !== me.dataUpdatedAt) setRefusedAnswer(me.dataUpdatedAt);
+  return refusedNow || refusedAnswer === me.dataUpdatedAt;
+}
+
+/**
  * An answer holds until another one or a refusal replaces it: a re-read that fails in passing, or with a 401, leaves the screen and any
- * unsaved input in it open and only sets `failure` (#4791). The answers live in the query cache alone, under the Managed System they
- * are about, and the host clears that cache with the session, so another Managed System or reader starts from no answer.
+ * unsaved input in it open and only sets `failure` (#4791). The answers live in the query cache alone, the check under the Managed System
+ * it is about, and the host clears that cache with the session, so another Managed System or reader starts from no answer.
  * `error` means that nobody answered yet, which says nothing about the permission; `absent` is a refusal or a decision against it.
  */
 function useSurveyCapabilityGate(
@@ -62,6 +75,7 @@ function useSurveyCapabilityGate(
   shown?: UseQueryResult<unknown>,
 ) {
   const me = useMeBridge();
+  const sessionRefused = useSessionRefused(me);
   const permission = usePermissionCheckBridge({
     capability,
     ...(managedSystemId ? { managedSystemId } : {}),
@@ -69,14 +83,15 @@ function useSurveyCapabilityGate(
   const permissionState = permission.data?.state;
   const unanswered = [me, permission].filter(isUnanswered);
   let gateState: 'loading' | 'error' | 'absent' | undefined;
-  if (me.isLoading || me.isPending || permission.isPending) gateState = 'loading';
+  if (sessionRefused) gateState = 'absent';
+  else if (me.isLoading || me.isPending || permission.isPending) gateState = 'loading';
   else if (unanswered.some((read) => withdrawsRecord(read.error))) gateState = 'absent';
   else if (permissionState !== undefined && permissionState !== 'approved') gateState = 'absent';
   else if (unanswered.length > 0) gateState = 'error';
   const approved = gateState === undefined && permissionState === 'approved';
   return {
     approved,
-    actorId: me.data?.actor.id,
+    actorId: sessionRefused ? undefined : me.data?.actor.id,
     permissionState,
     gateState,
     /** The reads that failed in passing, over an open screen or before the first answer. */
