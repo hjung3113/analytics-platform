@@ -34,9 +34,9 @@ function MetadataTable<T extends { id: string }>({ rows, title, columns, rowActi
 /** Own keys only: history snapshots are server JSON, so a key like `constructor` must not resolve to an inherited member. */
 const own = <T,>(table: Readonly<Record<string, T>>, key: string): T | undefined => (Object.hasOwn(table, key) ? table[key] : undefined);
 const ROUND_LEAVES = { pageKeys: ['round'] };
-/** Round forms keep their text while the Round stays; another Round drops it as another menu does. */
+/** Round forms keep their text while the Round stays; another Round drops it as another menu does. A form can name its own keys. */
 const useRoundUnsavedGuard: NonNullable<ComponentProps<typeof MenuQueryHost>['useUnsavedGuard']> = (dirty, options) => {
-  useUnsavedGuard(dirty, { ...options, leaves: ROUND_LEAVES });
+  useUnsavedGuard(dirty, { ...options, leaves: options?.leaves ?? ROUND_LEAVES });
 };
 const projectKinds = { new: formText.kindNew, redevelopment: formText.kindRedevelopment };
 /** Text a person typed is shown as typed (LOG-12). UUIDs in system text are shortened. */

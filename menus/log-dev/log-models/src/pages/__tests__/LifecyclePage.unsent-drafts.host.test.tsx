@@ -903,22 +903,37 @@ describe('a move inside the Round (#4801)', () => {
   /** The table draws its rows again as its reads settle, so take the row that is there now. */
   const attemptRow = async (name: string) => { await screen.findByRole('button', { name }, wait); fireEvent.click(screen.getByRole('button', { name })); };
   const nextPage = async () => { await requestButton(ID); fireEvent.click(screen.getAllByRole('button', { name: '다음' }).at(-1)!); };
+  /** Who asks: the shell about a Gate reason, the Round about a VF decision alone. */
+  const askers = {
+    shell: { stay: () => press('머무르기'), discard: () => press('변경 버리고 이동') },
+    round: { stay: () => answerIt('계속 작성'), discard: () => answerIt('버리기') },
+  };
+  const expectQuestions = (by: keyof typeof askers | null) => {
+    expect(question()).toHaveLength(by === 'shell' ? 1 : 0);
+    expect(screen.queryAllByRole('alertdialog', { name: '작성 중인 내용을 버릴까요?' })).toHaveLength(by === 'round' ? 1 : 0);
+  };
   /** One question; staying changes neither the address nor the text, and discarding makes the move. */
-  async function expectAsked(move: () => unknown) {
+  async function expectAsked(move: () => unknown, by: keyof typeof askers) {
     const before = window.location.href;
     await move();
-    expect(asked()).toBeVisible();
-    expect(question()).toHaveLength(0);
-    answerIt('계속 작성');
-    await waitFor(() => expect(asked()).toBeNull(), wait);
+    expectQuestions(by);
+    askers[by].stay();
+    await waitFor(() => expectQuestions(null), wait);
     expect(window.location.href).toBe(before);
     expect(reloadAsks()).toBe(true);
     await move();
-    answerIt('버리기');
+    expectQuestions(by);
+    askers[by].discard();
     await waitFor(() => expect(window.location.href).not.toBe(before), wait);
-    expect(asked()).toBeNull();
-    expect(question()).toHaveLength(0);
+    expectQuestions(null);
     await waitFor(() => expect(reloadAsks()).toBe(false), wait);
+  }
+  /** Types a Gate reason from the shown results. */
+  async function typeGateFromResults() {
+    fireEvent.click(await screen.findByRole('button', { name: 'Gate 결정' }, wait));
+    const input = await roundForms.Gate.text();
+    await waitFor(() => expect(input).toBeEnabled(), wait);
+    fireEvent.change(input, { target: { value: REASON } });
   }
 
   it.each([
@@ -930,13 +945,13 @@ describe('a move inside the Round (#4801)', () => {
     ['the VF items of the decisive attempt', async () => fireEvent.click(await screen.findByRole('button', { name: /Gate 결정과 별개/ }, wait))],
   ] as const)('asks before %s takes the reason of a Gate opened from a result', async (_name, move) => {
     await typeIn('Gate', other);
-    await expectAsked(move);
+    await expectAsked(move, 'shell');
   });
 
   it('asks before the Round detail opened from the log stage takes the Gate reason', async () => {
     await typeIn('Gate', other);
     toProject({ stage: 'logs', ...other });
-    await expectAsked(async () => fireEvent.click(await screen.findByRole('button', { name: '차수 상세' }, wait)));
+    await expectAsked(async () => fireEvent.click(await screen.findByRole('button', { name: '차수 상세' }, wait)), 'shell');
   });
 
   describe.each(['VF decision', 'Gate'] as const)('in the history tab (%s)', form => {
@@ -949,8 +964,73 @@ describe('a move inside the Round (#4801)', () => {
       if (form === 'VF decision') await closeDrawer();
       openTab('설정·이력');
       expect(asked()).toBeNull();
-      await expectAsked(move);
+      await expectAsked(move, form === 'Gate' ? 'shell' : 'round');
     });
+  });
+
+  it('asks before Back from a Gate opened from a result reaches the entry without a request', async () => {
+    workspaceAnswer = historyWorkspace;
+    mount();
+    act(() => { platform.navigate(platform.linkTo('log-model-project', { params: { projectId: ID }, page: { round: ID, stage: 'validate', view: 'verify' } })); });
+    fireEvent.click(await screen.findByRole('button', { name: '필수 오류·미검증·건너뜀 1건' }, wait));
+    await waitFor(() => expect(page('request')).toBe(ID), wait);
+    await typeGateFromResults();
+    await back();
+    expect(page('view')).toBe('verify');
+    expect(page('request')).toBe(ID);
+    expectQuestions(null);
+    await expectAsked(back, 'shell');
+    expect(page('request')).toBeNull();
+    expect(page('round')).toBe(ID);
+  });
+
+  it('asks before the Round link of an issue takes the reason of a Gate opened from a result', async () => {
+    const TITLED = '차수 링크를 여는 항목';
+    issueList = () => ({ rows: [issueRow(1, TITLED)] });
+    workspaceAnswer = historyWorkspace;
+    mount();
+    toProject({ stage: 'validate', view: 'verify' });
+    await typeGateFromResults();
+    await closeDrawer();
+    fireEvent.click(await screen.findByRole('button', { name: TITLED }, wait));
+    const link = await screen.findByRole('link', { name: 'R-3' }, wait);
+    expectQuestions(null);
+    await expectAsked(() => fireEvent.click(link), 'shell');
+    expect(page('request')).toBeNull();
+  });
+
+  it('asks once when a move takes a Gate reason and a VF decision together', async () => {
+    await typeIn('VF decision', other);
+    await closeDrawer();
+    openTab('결과·결함');
+    await typeGateFromResults();
+    await expectAsked(stage('검수'), 'shell');
+  });
+
+  it('keeps the reason of a Gate without a request in the address over the stages, without a question', async () => {
+    workspaceAnswer = historyWorkspace;
+    mount();
+    act(() => { platform.navigate(platform.linkTo('log-model-project', { params: { projectId: ID }, page: { round: ID, view: 'gate' } })); });
+    const input = await roundForms.Gate.text();
+    await waitFor(() => expect(input).toBeEnabled(), wait);
+    fireEvent.change(input, { target: { value: REASON } });
+    // The required results put a request in the address, which this Gate's reason does not belong to.
+    for (const name of ['자동 검증', '로그', '필수 오류·미검증·건너뜀 1건', '검수', 'Gate']) {
+      press(name);
+      expectQuestions(null);
+      expect(reloadAsks()).toBe(true);
+    }
+    expect(await roundForms.Gate.text()).toHaveValue(REASON);
+  });
+
+  it('asks nothing on the way out of a Gate opened from a result while nothing is typed', async () => {
+    workspaceAnswer = historyWorkspace;
+    mount();
+    toProject({ stage: 'review', view: 'gate', ...other });
+    await waitFor(async () => expect(await roundForms.Gate.text()).toBeEnabled(), wait);
+    press('검수');
+    expectQuestions(null);
+    await waitFor(() => expect(page('request')).toBeNull(), wait);
   });
 
   it('asks when the review stage would open other results than the typed decision’s, not on the way out', async () => {
@@ -960,7 +1040,7 @@ describe('a move inside the Round (#4801)', () => {
     await waitFor(() => expect(page('stage')).toBe('validate'), wait);
     expect(asked()).toBeNull();
     expect(reloadAsks()).toBe(true);
-    await expectAsked(stage('검수'));
+    await expectAsked(stage('검수'), 'round');
   });
 
   it('keeps a typed decision without a question while its own request and attempt come back', async () => {
@@ -984,15 +1064,17 @@ describe('a move inside the Round (#4801)', () => {
     expect(asked()).toBeNull();
   });
 
-  it('makes the held move when the decision being sent is saved', async () => {
+  it.each([
+    ['request of the history tab', async () => { openTab('설정·이력'); await requestRow(ID); }],
+    ['stage', stage('검수')],
+  ] as const)('makes the held move to another %s when the decision being sent is saved', async (_name, move) => {
     await typeIn('VF decision', other);
     const held = deferred<ActionResponse<never>>();
     respond = () => held.promise;
     await roundForms['VF decision'].send();
     await waitFor(() => expect(writes).toHaveLength(1), wait);
     await closeDrawer();
-    openTab('설정·이력');
-    await requestRow(ID);
+    await move();
     expect(asked()).toBeVisible();
     await act(async () => { held.resolve(answer()); await held.promise; });
     await waitFor(() => expect(asked()).toBeNull(), wait);

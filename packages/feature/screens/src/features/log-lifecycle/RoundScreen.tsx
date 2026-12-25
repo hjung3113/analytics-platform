@@ -476,7 +476,7 @@ function RoundWorkbench(frame: RoundWorkbenchProps & { show: boolean }) {
       });
     }} />
     <RoundLeave {...frame} workspace={workspace} execution={execution} vf={{ target: review.target, writes: vfWrites }}
-      linkedGate={linkedGateController} leaveRef={leaveRef} />
+      linkedGateUnsent={linkedGateController?.unsent === true} leaveRef={leaveRef} />
   </>;
   // The action owner remains mounted while the same exact subject changes presentation mode.
   const workbench = <RoundGateOwner api={api} actorId={props.actorId} proof={props.roundProof}
