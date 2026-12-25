@@ -7,6 +7,7 @@ import { groupId, spaceId, type GroupMember, type MenuViewPanels, type PlatformA
 import { I18nProvider, PlatformProvider, createRegistry, diagnoseSavedView, useSavedViewPanels, useSavedViewSupport, useUnsavedGuard, type UnsavedPanels } from '@ap/kernel';
 import { PaneQueryDraftProvider, PaneScreenProvider, useHostPlatform, useLeaveRequest } from '@ap/kernel/host';
 import { ToastProbe, createFakeSavedViewStore as createFakeViewStore, memoryStorage, noContext, testAdapter, testSavedView as viewOf, testSession, testSpace, testViewCapabilities as ALL, useTestSavedViewTableSlots, useToastsForTest, type FakeSavedViewStore as FakeViewStore } from '@ap/kernel/testing';
+import type { ViewSelectorProps } from '@ap/components';
 import { AppSidebar } from '../../frame/AppSidebar';
 import { GlobalContextBar } from '../../context/GlobalContextBar';
 import { AppShell } from '../../frame/AppShell';
@@ -15,6 +16,17 @@ import { AppShell } from '../../frame/AppShell';
 vi.mock('@ap/kernel', async importOriginal => {
   const actual = await importOriginal<typeof import('@ap/kernel')>();
   return { ...actual, diagnoseSavedView: vi.fn(actual.diagnoseSavedView) };
+});
+
+// Passes through to the real selector; one test hears what a save that its switch question started answers (#4755).
+const switchSave = vi.hoisted((): { heard: ((answer: void | boolean) => void) | null } => ({ heard: null }));
+vi.mock('@ap/components', async importOriginal => {
+  const actual = await importOriginal<typeof import('@ap/components')>();
+  const listened = (ask: NonNullable<ViewSelectorProps['onAskSwitch']>) => () => {
+    const { onSaveAs, ...saves } = ask();
+    return { ...saves, onSaveAs: async () => { const answer = await onSaveAs?.(); switchSave.heard?.(answer); return answer; } };
+  };
+  return { ...actual, ViewSelector: (props: ViewSelectorProps) => actual.ViewSelector(switchSave.heard && props.onAskSwitch ? { ...props, onAskSwitch: listened(props.onAskSwitch) } : props) };
 });
 
 // One declaration of menu keys: capture, restore and diagnose all read it the same way.
@@ -47,7 +59,7 @@ const selector = () => screen.getByRole('button', { name: /^저장된 뷰:/, hid
 const toasts = () => Array.from(screen.getByRole('list', { name: 'toasts', hidden: true }).querySelectorAll('li'), li => li.textContent);
 const gateOf = () => { let release: () => void = () => {}; const promise = new Promise<void>(resolve => { release = resolve; }); return { promise, release }; };
 beforeEach(() => { support = baseSupport; vi.stubGlobal('localStorage', memoryStorage()); localStorage.setItem('platform:query-bar-collapsed:v1:u1:home', 'false'); /* these tests drive the open editor; the arrival default is pinned in QueryBar.test.tsx (#1892) */ vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }); window.sessionStorage.clear(); });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
+afterEach(() => { cleanup(); switchSave.heard = null; vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
 describe('saved view delete Undo', () => {
   const deleted = { id: L1.id, version: 4 };
@@ -2753,7 +2765,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
       useSavedViewPanels({
         value: state.value, lifetime: state.lifetime, unsaved: state.made ? 'easy' : null, saveBlocked: blocked ? '확인 중' : undefined,
         onOpen: outcome => setState(start(outcome === 'unreadable' ? null : outcome as typeof edited | null, false)),
-        onViewIdChange: (_id, saved) => { if (saved) setState(now => ({ ...now, made: false })); },
+        onViewIdChange: (_id, saved) => { if (saved) setState(now => now.value === saved ? { ...now, made: false } : now); },
       });
       const make = (value: typeof edited) => setState(now => ({ ...now, value, made: true }));
       return <>
@@ -2970,6 +2982,262 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
       expect([...store.rows.values()].find(view => view.name === '만든 화면')).toMatchObject({ kind: 'menu-view', panels: edited });
       expect(store.rows.get(set.id)).toEqual(set);
     }, 15_000);
+
+    describe('a switch whose new view is shared waits for the share step too (#4755)', () => {
+      const set = viewOf({ id: 'set', name: '내 조건', kind: 'condition-set', context: L1.kind === 'menu-view' ? L1.context : {} } as never);
+      const NAME = '만든 화면';
+      const made = (store: FakeViewStore) => [...store.rows.values()].find(view => view.name === NAME);
+      const sharePicker = () => within(screen.getByRole('dialog', { name: '공유 대상' }));
+      const share = (user: ReturnType<typeof userEvent.setup>) => user.click(sharePicker().getByRole('button', { name: '공유 대상 저장' }));
+      const cancel = (user: ReturnType<typeof userEvent.setup>) => user.click(sharePicker().getByRole('button', { name: '취소' }));
+      /** Panels were made on the condition set, `stored` was picked, and the question is answered by a new view of this visibility. */
+      async function asked(visibility: 'share' | 'private' = 'share') {
+        const user = userEvent.setup();
+        const store = createFakeViewStore([stored, set]);
+        store.groups = GROUPS;
+        mount(store, `/?scopeId=MEM&${period}`, <><Taken /><GlobalContextBar /></>);
+        await waitFor(() => expect(platform.scope.status).toBe('valid'));
+        await user.click(selector());
+        await pick(user, set.name);
+        await waitFor(() => expect(selector()).toHaveAccessibleName(`저장된 뷰: ${set.name}`));
+        await user.click(screen.getByRole('button', { name: '패널 바꾸기' }));
+        await pickRow(user);
+        await user.click(await screen.findByRole('button', { name: '새 뷰로 저장하고 이동' }));
+        const dialog = within(await screen.findByRole('dialog', { name: '뷰 저장' }));
+        await user.type(dialog.getByLabelText('뷰 이름'), NAME);
+        if (visibility === 'share') await user.click(dialog.getByRole('radio', { name: /공유 대상 지정/ }));
+        await user.click(dialog.getByRole('button', { name: '저장' }));
+        if (visibility === 'share') {
+          await screen.findByRole('dialog', { name: '공유 대상' });
+          await user.click(await sharePicker().findByRole('checkbox', { name: '야간조 (2명)' }));
+        }
+        return { user, store };
+      }
+      /** The step is closed, and everything a late switch could still do has run. */
+      const closed = async () => {
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+        await act(async () => { await new Promise(done => setTimeout(done, 0)); });
+      };
+      const expectSwitched = async () => {
+        await shows('first');
+        await waitFor(() => expect(selector()).toHaveAccessibleName(`저장된 뷰: ${stored.name}`));
+        await closed();
+      };
+      const expectStayed = async (current: string) => {
+        await closed();
+        expect(selector()).toHaveAccessibleName(`저장된 뷰: ${current}`);
+        expect(screen.getByText('패널: trend')).toBeInTheDocument();
+      };
+      /** The question is over: panels made from here on are asked about again, and a new save opens. */
+      const expectOver = async (user: ReturnType<typeof userEvent.setup>, make: '패널 바꾸기' | '저장본과 같게 만들기', next: { name: string } = stored) => {
+        await user.click(screen.getByRole('button', { name: make }));
+        await pickRow(user, 'selector', next as typeof stored);
+        await user.click(within(await screen.findByRole('dialog', { name: QUESTION })).getByRole('button', { name: '취소' }));
+        expect((await openDialog(user)).getByLabelText('뷰 이름')).toHaveValue('');
+      };
+
+      it.each(['private', 'share'] as const)('opens the picked view once the new one is stored with its visibility, and focus returns to one place (%s)', async visibility => {
+        const { user, store } = await asked(visibility);
+        if (visibility === 'share') {
+          expect(selector()).toHaveAccessibleName(`저장된 뷰: ${set.name}`);
+          await share(user);
+        }
+        await expectSwitched();
+        expect(made(store)).toMatchObject({ kind: 'menu-view', panels: edited, visibility: visibility === 'share' ? { kind: 'groups', groupIds: ['g1'] } : { kind: 'private' } });
+        expect(store.rows.get(stored.id)).toEqual(stored);
+        expect(screen.getByRole('button', { name: '저장' })).toHaveFocus();
+        await expectOver(user, '패널 바꾸기', set);
+      }, 15_000);
+
+      it.each(['나만', '공식 신청'] as const)('opens the picked view after «%s» is chosen in the share step', async mode => {
+        const { user, store } = await asked();
+        await user.click(sharePicker().getByRole('radio', { name: mode }));
+        await share(user);
+        await expectSwitched();
+        expect(made(store)).toMatchObject({ panels: edited, approval: mode === '공식 신청' ? 'pending' : 'none' });
+      }, 15_000);
+
+      it('opens the picked view when a conflict finds the share already in place', async () => {
+        const { user, store } = await asked();
+        const { setVisibility } = store;
+        store.setVisibility = async (...args) => { await setVisibility(...args); return { ok: false, reason: 'conflict' }; };
+        await share(user);
+        await expectSwitched();
+        expect(made(store)).toMatchObject({ visibility: { kind: 'groups', groupIds: ['g1'] } });
+      }, 15_000);
+
+      it.each(['before saving', 'after a refused save'] as const)('stays when the share step is cancelled %s: nothing is stored', async when => {
+        const { user, store } = await asked();
+        if (when !== 'before saving') {
+          store.failSave = true;
+          await share(user);
+          await sharePicker().findByRole('alert');
+          store.failSave = false;
+        }
+        await cancel(user);
+        await expectStayed(set.name);
+        expect([...store.rows.keys()]).toEqual([stored.id, set.id]);
+        await expectOver(user, '패널 바꾸기');
+      }, 15_000);
+
+      it('stays when the share is refused and the step cancelled: the new view is stored', async () => {
+        const { user, store } = await asked();
+        store.failShare = true;
+        await share(user);
+        await sharePicker().findByRole('alert');
+        await cancel(user);
+        await expectStayed(NAME);
+        expect(made(store)).toMatchObject({ panels: edited, visibility: { kind: 'private' } });
+        await expectOver(user, '저장본과 같게 만들기');
+      }, 15_000);
+
+      it('opens the picked view when the retry of a refused share succeeds', async () => {
+        const { user, store } = await asked();
+        store.failShare = true;
+        await share(user);
+        await sharePicker().findByRole('alert');
+        expect(selector()).not.toHaveAccessibleName(`저장된 뷰: ${stored.name}`);
+        store.failShare = false;
+        await share(user);
+        await expectSwitched();
+        expect(store.calls.filter(call => call === 'save')).toHaveLength(1);
+        expect(made(store)).toMatchObject({ visibility: { kind: 'groups', groupIds: ['g1'] } });
+      }, 15_000);
+
+      it('stays when panels were changed again while the share step was open', async () => {
+        const { user, store } = await asked();
+        fireEvent.click(screen.getByRole('button', { name: '저장본과 같게 만들기', hidden: true }));
+        await share(user);
+        await closed();
+        expect(made(store)).toMatchObject({ panels: edited, visibility: { kind: 'groups', groupIds: ['g1'] } });
+        expect(selector()).not.toHaveAccessibleName(`저장된 뷰: ${stored.name}`);
+        expect(screen.getByText('패널: first')).toBeInTheDocument();
+        await expectOver(user, '저장본과 같게 만들기');
+      }, 15_000);
+
+      describe('another tab stores the new view again before the share is done', () => {
+        const theirs = { version: 1 as const, instances: [{ id: 'theirs', source: { kind: 'declared' as const, panel: 'theirs' }, inputs: [], outputs: [] }] };
+        const reordered = { instances: edited.instances.map(instance => Object.fromEntries(Object.entries(instance).reverse())), version: 1 as const };
+        const storeAgain = (store: FakeViewStore, change: object) => {
+          const view = made(store);
+          if (!view) throw new Error('the new view is not stored');
+          store.rows.set(view.id, { ...view, ...change, version: view.version + 1 } as typeof view);
+        };
+        /** The first share is refused after the view was stored, the other tab stores it, and the retry is told of the conflict. */
+        async function conflicted(change: object) {
+          const { user, store } = await asked();
+          store.failShare = true;
+          await share(user);
+          await sharePicker().findByRole('alert');
+          store.failShare = false;
+          storeAgain(store, change);
+          await share(user);
+          await waitFor(() => expect(sharePicker().getByRole('alert')).toHaveTextContent(CONFLICT));
+          return { user, store };
+        }
+        const SHARED = { kind: 'groups', groupIds: ['g1'] };
+
+        it('shares it and stays when it no longer holds the panels on screen', async () => {
+          const { user, store } = await conflicted({ panels: theirs });
+          await share(user);
+          await expectStayed(NAME);
+          expect(toasts()).toContain(`"${NAME}" 뷰를 저장하고 공유 대상을 정했습니다.`);
+          expect(made(store)).toMatchObject({ panels: theirs, visibility: SHARED });
+        }, 15_000);
+
+        it('stays when the conflict finds the share in place on other panels', async () => {
+          const { user, store } = await asked();
+          const { setVisibility } = store;
+          store.setVisibility = async (...args) => { await setVisibility(...args); storeAgain(store, { panels: theirs }); return { ok: false, reason: 'conflict' }; };
+          await share(user);
+          await expectStayed(NAME);
+          expect(made(store)).toMatchObject({ panels: theirs, visibility: SHARED });
+        }, 15_000);
+
+        it.each([
+          ['its conditions', { context: { roomNames: ['ETCH'] } }],
+          ['the key order of its panels', { panels: reordered }],
+        ])('opens the picked view when only %s changed', async (_name, change) => {
+          const { user, store } = await conflicted(change);
+          await share(user);
+          await expectSwitched();
+          expect(made(store)).toMatchObject({ ...change, panels: edited, visibility: SHARED });
+        }, 15_000);
+
+        /** The first share is refused for a reason other than a conflict, so no write has met the other tab's version yet; the person then keeps the view private. */
+        async function keptPrivate(change?: object) {
+          const { user, store } = await asked();
+          store.failShare = true;
+          await share(user);
+          await sharePicker().findByRole('alert');
+          if (change) storeAgain(store, change);
+          await user.click(sharePicker().getByRole('radio', { name: '나만' }));
+          return { user, store };
+        }
+
+        it('stays when «나만» ends the step and the view no longer holds the panels on screen', async () => {
+          const { user, store } = await keptPrivate({ panels: theirs });
+          await share(user);
+          await expectStayed(NAME);
+          expect(toasts()).toContain(`"${NAME}" 뷰를 저장했습니다.`);
+          expect(made(store)).toMatchObject({ panels: theirs, visibility: { kind: 'private' } });
+          expect(store.calls).toEqual(['save', 'setVisibility']);
+        }, 15_000);
+
+        it('opens the picked view when «나만» ends the step and no other tab stored the view', async () => {
+          const { user, store } = await keptPrivate();
+          await share(user);
+          await expectSwitched();
+          expect(made(store)).toMatchObject({ panels: edited, visibility: { kind: 'private' } });
+          expect(store.calls).toEqual(['save', 'setVisibility']);
+        }, 15_000);
+
+        it.each([
+          ['fails', (store: FakeViewStore, _id: string, broken: boolean) => { store.failGet = broken; }, '지금은 저장할 수 없습니다'],
+          ['is denied', (store: FakeViewStore, id: string, broken: boolean) => { if (broken) store.denied.add(id); else store.denied.delete(id); }, '저장할 권한이 없습니다'],
+        ] as const)('keeps the step open when the read for «나만» %s, and a retry that can read ends it', async (_name, breakRead, text) => {
+          const { user, store } = await keptPrivate();
+          const { id } = made(store) ?? { id: '' };
+          breakRead(store, id, true);
+          await share(user);
+          await waitFor(() => expect(sharePicker().getByRole('alert')).toHaveTextContent(text));
+          expect(sharePicker().getByRole('radio', { name: '나만' })).toBeChecked();
+          expect(toasts()).not.toContain(`"${NAME}" 뷰를 저장했습니다.`);
+          breakRead(store, id, false);
+          await share(user);
+          await expectSwitched();
+          expect(store.calls).toEqual(['save', 'setVisibility']);
+        }, 15_000);
+
+        it('reads nothing again when «나만» stores the view itself', async () => {
+          const { user, store } = await asked();
+          await user.click(sharePicker().getByRole('radio', { name: '나만' }));
+          const { get } = store;
+          const read: string[] = [];
+          store.get = async id => { read.push(id); return get(id); };
+          await share(user);
+          await expectSwitched();
+          // The switch itself reads the picked view.
+          expect(read).not.toContain(made(store)?.id);
+        }, 15_000);
+      });
+
+      it('never switches once the menu was left with the share step open', async () => {
+        const answers: unknown[] = [];
+        switchSave.heard = answer => answers.push(answer);
+        const { store } = await asked();
+        expect(answers).toEqual([]);
+        const get = vi.spyOn(store, 'get');
+        await act(async () => { platform.navigate(`/live?scopeId=MEM&${period}`); });
+        expect(platform.route?.menu.id).toBe('live');
+        await closed();
+        expect(get).not.toHaveBeenCalled();
+        expect(store.calls).toEqual([]);
+        expect(platform.route?.menu.id).toBe('live');
+        // Not only no switch: the save that the question waits for has ended.
+        expect(answers).toEqual([false]);
+      }, 15_000);
+    });
 
     it.each([['the same row', stored], ['another row', other]] as const)('offers no save that would be refused, and none where a copy is not allowed (%s)', async (_name, target) => {
       const { user } = await renewed('패널 바꾸기', false);
