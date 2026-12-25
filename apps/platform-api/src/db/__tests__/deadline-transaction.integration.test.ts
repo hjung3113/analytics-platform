@@ -232,7 +232,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('deadline transaction agai
     try {
       const outcome = await transactionUntil(p, signal)(tx => share(tx, actor)).catch((error: unknown) => error);
       expect(dbTimeoutKind(outcome)).toBe(kind);
-      if (kind === 'lock') expect(outcome).toMatchObject({ code: '55P03' });
+      if (kind === 'lock') expect(outcome).toMatchObject({ cause: { code: '55P03' } });
       expect(signal.aborted).toBe(false);
     } finally {
       await release();

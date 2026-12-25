@@ -329,7 +329,7 @@ describe.skipIf(!runIntegration)('VF first snapshot worker REST (#3422)', { time
       contentRef: typedRef, membersRef: typedRef, evidenceRefs: [typedRef],
     })));
     const first = await publishedSnapshot();
-    await expect(insert(first, ['R1|same', 'R1|same'])).rejects.toMatchObject({ code: '23505', constraint: 'vf_review_item_stable_key_uq' });
+    await expect(insert(first, ['R1|same', 'R1|same'])).rejects.toMatchObject({ cause: { code: '23505', constraint: 'vf_review_item_stable_key_uq' } });
     await insert(first, [null, null]);
     const second = await publishedSnapshot();
     await insert(second, ['R1|same', 'R1|other']);

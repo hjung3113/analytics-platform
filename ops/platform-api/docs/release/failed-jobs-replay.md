@@ -34,6 +34,15 @@ Only `notifications.dispatch` and `--state failed` are accepted. Any other queue
 is refused with exit 2: those queues are not proven replay-safe. Exit codes:
 0 ok, 1 failure, 2 usage error or refused queue.
 
+## What a failed job stores
+
+`pgboss.job.output` holds the error the job's own code threw. For a database error that is exactly `name` (`Error`),
+`message` (`database query failed`), `type` (the error class) and, where present, `code` (the SQLSTATE or transport code),
+`constraint`, `schema`, `table` and `column`. There is no stack, statement, value or server message. The PostgreSQL server
+log has the statement and the server's message as far as the server logged them, but not the bind values: the shipped
+configuration hides them (`log_parameter_max_length_on_error=0`). Rows stored by earlier releases and pg-boss's own
+time-outs look different. No command of this runbook reads `output`.
+
 ## 7-day deletion window
 
 Failed jobs are deleted 7 days after completion (`deletion_seconds 604800`).
