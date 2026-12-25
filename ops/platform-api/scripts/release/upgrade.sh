@@ -299,11 +299,11 @@ on_exit() {
 }
 # The backup of step 3 pairs this database with the installed backend image, and the way back relies on that pair. An earlier
 # upgrade that did not finish, or new images started without this script, leave a pair that cannot start.
-check_installed_backend() { # sets BACKEND_WAS_RUNNING and BACKEND_ID (empty without a backend container); refuses unless QUEUE_BEFORE is what that image needs
+check_installed_backend() { # sets BACKEND_WAS_RUNNING, BACKEND_NAME (only when running) and BACKEND_ID (empty without a backend container); refuses unless QUEUE_BEFORE is what that image needs
   local cid needs running
   # Fail closed: an error is not "backend stopped". Read before this run stops it.
   running="$(bk_dc ps --status running --services)" || bk_die 'could not read the backend state (docker compose ps failed); nothing was stopped'
-  if grep -qx backend <<<"$running"; then BACKEND_WAS_RUNNING=1; fi
+  if grep -qx backend <<<"$running"; then BACKEND_WAS_RUNNING=1; bk_read_backend_name; fi
   cid="$(bk_dc ps -a -q backend)" || bk_die 'could not ask docker for the backend container; nothing was stopped'
   [ -n "$cid" ] || return 0
   BACKEND_ID="$(bk_container_image backend)" || bk_die 'could not read the image of the installed backend container; nothing was stopped'

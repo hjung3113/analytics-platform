@@ -160,10 +160,17 @@ bk_dc_hint() { # bk_dc_hint [pin file]: the compose command an operator runs for
   [ -z "${1:-}" ] || cmd="$cmd -f $(printf '%q' "$1")"
   printf '%s\n' "$cmd"
 }
+# Read under the lock, before the stop: the name is docker's (compatibility mode writes <project>_backend_1), never built here.
+bk_read_backend_name() { # sets BACKEND_NAME to the one backend service container (no one-off `run`), or refuses
+  BACKEND_NAME="$(docker ps -a --filter "label=com.docker.compose.project=$PROJECT" --filter 'label=com.docker.compose.service=backend' \
+    --filter 'label=com.docker.compose.oneoff=False' --format '{{.Names}}')" || bk_die 'could not ask docker for the name of the backend container; nothing was stopped'
+  [[ "$BACKEND_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] \
+    || bk_die "expected one backend container of project $PROJECT, found: $(printf '%s' "${BACKEND_NAME:-none}" | tr '\n' ',' | sed 's/,/, /g'); nothing was stopped"
+}
 # The one command that starts the stopped backend container again, for a script to run and to print. By name, because
 # `compose start backend` also starts the existing one-shot containers (migrate, minio-bootstrap) with the environment they were
 # created with, and does not start the backend when one of them fails, for example on an old root password (#4737).
-bk_start_backend_cmd() { printf 'docker start %s-backend-1\n' "$PROJECT"; }
+bk_start_backend_cmd() { printf 'docker start %s\n' "$BACKEND_NAME"; }
 # Image pin file (restore.sh writes it, upgrade.sh keeps it current): immutable ids for every service that runs one of the three images.
 bk_write_pins() { # bk_write_pins <file> <backend-id> <migrate-id> <web-id> <origin comment>
   local file="$1" svc

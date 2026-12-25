@@ -71,7 +71,7 @@ JS=$(curl -fsS "$HOST/" | grep -o '/assets/[^"]*\.js' | head -n 1); if [ -n "$JS
 2. `bash scripts/release/production-preflight.sh .env.production`을 실행합니다.
 3. `$P run --rm minio-bootstrap`으로 계정·정책을 먼저 적용합니다. 실패하면 backend를 바꾸지 않고 이미지의 `mc` 지원과 설정을 확인합니다.
 4. `$P up -d --force-recreate backend`로 새 키를 반영합니다. `restart`만으로 환경 변수는 바뀌지 않습니다. 첨부 파일 업로드·조회·삭제를 확인하고, 새 계정으로 다른 버킷 접근·버킷 삭제·관리 API가 거부되는지 확인합니다.
-5. 종전 root 키가 backend에 노출되었던 설치는 점검 창에서 root password도 교체하고 `$P up -d minio minio-bootstrap`으로 두 컨테이너를 새 password로 다시 만듭니다. `$P ps -a minio-bootstrap`이 exit 0인지 확인합니다. `run --rm minio-bootstrap`만 실행하면 기존 `minio-bootstrap` 컨테이너에 예전 password가 남습니다. 백업 작업의 root 설정도 함께 맞춥니다.
+5. 종전 root 키가 backend에 노출되었던 설치는 점검 창에서 root password도 교체하고 `$P up -d minio minio-bootstrap`으로 두 컨테이너를 새 password로 다시 만듭니다. `$P ps -a minio-bootstrap`의 STATUS가 `Exited (0)`이어야 합니다. 다른 종료 코드면 `$P logs minio-bootstrap`에서 원인을 찾아 고치고, 점검 창이 끝나기 전에 위 `up -d` 명령을 다시 실행합니다. `run --rm minio-bootstrap`만 실행하면 기존 `minio-bootstrap` 컨테이너에 예전 password가 남습니다. 백업 작업의 root 설정도 함께 맞춥니다.
 
 다음 서비스 키 교체는 새 access key로 1~4단계를 반복한 뒤, 이전 서비스 계정을 관리자가 `mc admin user svcacct rm <alias> <old-access-key>`로 폐기합니다. 같은 access key의 secret만 갱신하면 계정 갱신과 backend 재생성 사이에 기존 프로세스의 요청이 실패하므로 점검 창에서만 수행합니다. 실패 시 이전 서비스 키와 정책을 bootstrap으로 복구하고 backend를 재생성합니다.
 

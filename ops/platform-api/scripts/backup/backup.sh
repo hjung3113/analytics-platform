@@ -84,7 +84,7 @@ STOP_AT=0
 RESTART_FAILED=0
 restart_backend() {
   if [ "$BACKEND_STOPPED" -eq 1 ] && [ "$KEEP_STOPPED" -eq 0 ] && [ "$BACKEND_WAS_RUNNING" -eq 1 ]; then
-    # shellcheck disable=SC2046 # three plain words: PROJECT is checked above
+    # shellcheck disable=SC2046 # three plain words: bk_read_backend_name checked the name
     if $(bk_start_backend_cmd) >/dev/null 2>&1; then
       bk_log 'backend started again'
     else
@@ -130,7 +130,7 @@ MIGRATE_IMAGE="${BACKUP_MIGRATE_IMAGE:-$BK_IMAGE_MIGRATE_DEFAULT}"
 if ! RUNNING_SERVICES="$(bk_dc ps --status running --services)"; then
   bk_die 'could not read the backend state (docker compose ps failed); nothing was dumped, the backend was not touched'
 fi
-if printf '%s\n' "$RUNNING_SERVICES" | grep -qx backend; then BACKEND_WAS_RUNNING=1; fi
+if printf '%s\n' "$RUNNING_SERVICES" | grep -qx backend; then BACKEND_WAS_RUNNING=1; bk_read_backend_name; fi
 
 mkdir -p "$WORK/objects"
 chmod 700 "$WORK" "$WORK/objects"

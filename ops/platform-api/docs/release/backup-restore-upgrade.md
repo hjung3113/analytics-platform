@@ -255,7 +255,7 @@ The nested backup still records the containers' images, so preloaded `:local` ta
 3. Stops `backend`, runs `backup.sh --keep-stopped` and `verify-backup.sh`, all under the maintenance lock. If either fails the script stops: nothing is
    migrated and the backend stays stopped. The same holds after an INT/TERM during this step. If the backend was running when the script
    started ([otherwise](#the-backend-was-not-running-when-the-script-started)) and the script did not keep the lock: to serve again without upgrading, restart only the existing container: `docker start <project>-backend-1` (the script
-   prints it with its own project name). With `upgrade.sh local` the `:local` tags already hold the new images, so `up -d` would
+   prints the real name). With `upgrade.sh local` the `:local` tags already hold the new images, so `up -d` would
    first run the new migrate image on a database without a verified backup: use that `docker start` only, or first move `:local`
    back to the `:pre-<UTC timestamp>` images the script printed in step 2 (it prints the `docker tag` commands) and
    restore the previous snapshot pointer for a declaration-backed install.
@@ -291,7 +291,7 @@ you *go on* with `upgrade.sh local` after such a restore, `:local` must name the
 After a failure in step 3 you may also start the installation as it was, if the script ended without `The maintenance lock is KEPT`
 (otherwise first do what it says there) and the installation is in neither case 1 (never switched to since its restore) nor case 2
 (applies without a pin file too) [below](#starting-a-restored-installation). With or without a pin file, start only the existing container:
-`docker start <project>-backend-1` (and `<project>-edge-1` if it was stopped too). It keeps its image and settings.
+`docker start <project>-backend-1` (and `<project>-edge-1` if it was stopped too; `docker ps -a` shows the names when they differ). It keeps its image and settings.
 `compose start backend` also runs the existing `migrate` and `minio-bootstrap` containers again; `up -d` recreates with what `:local`, the pin file and the env file say now. Without a backend container there is nothing to start.
 
 ### Starting a restored installation

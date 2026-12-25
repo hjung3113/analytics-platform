@@ -457,7 +457,10 @@ case "$*" in
 *"ps --status running --services"*) [ -n "\${STUB_PS_RC:-}" ] && exit "\$STUB_PS_RC"; [ -n "\${STUB_BACKEND_STOPPED:-}" ] || echo backend; exit 0 ;;
 # compose start also runs the existing one-shot containers again: here minio-bootstrap still holds an old root password (#4737).
 *" start backend") echo 'service "minio-bootstrap" did not complete successfully: exit 1' >&2; exit 1 ;;
-"start "*-backend-1) if [ -n "\${STUB_LOCK_OWNER:-}" ]; then if [ -f "\$STUB_LOCK_OWNER" ]; then echo held; else echo free; fi >>"\${STUB_LOCK_LOG:?}"; fi; exit "\${STUB_START_RC:-0}" ;;
+# The service container by its labels; without the oneoff filter docker also names a leftover \`run\` container.
+"ps -a --filter label=com.docker.compose.project="*"service=backend"*) p="\${4##*=}"; printf '%b\\n' "\${STUB_BACKEND_NAMES-\$p-backend-1}"; case "$*" in *oneoff=False*) ;; *) echo "\$p-backend-run-1" ;; esac; exit "\${STUB_NAMES_RC:-0}" ;;
+"start "*backend*) [ "\$2" = "\${STUB_BACKEND_NAMES-\${2%-backend-1}-backend-1}" ] || { echo "No such container: \$2" >&2; exit 1; }
+  if [ -n "\${STUB_LOCK_OWNER:-}" ]; then if [ -f "\$STUB_LOCK_OWNER" ]; then echo held; else echo free; fi >>"\${STUB_LOCK_LOG:?}"; fi; exit "\${STUB_START_RC:-0}" ;;
 *"ps -a -q"*) case " \${STUB_NO_CID:-} " in *" \${@: -1} "*) exit 0 ;; esac; echo "cid-\${@: -1}"; exit 0 ;;
 *" stop backend"*) if [ -n "\${STUB_BLOCK_DIR:-}" ]; then : >"\$STUB_BLOCK_DIR/reached"; while [ ! -e "\$STUB_BLOCK_DIR/release" ]; do sleep 0.05; done; fi; exit 0 ;;
 *"exec -T minio printenv MINIO_ROOT_USER"*) echo minioadmin; exit 0 ;;
@@ -541,6 +544,37 @@ const assertStartsContainer = (err) => {
   assert.match(err, /restart the existing container: docker start platform-api-backend-1$/m);
   assert.doesNotMatch(err, /start backend/);
 };
+// A project in compose compatibility mode: docker names its container with underscores.
+const COMPAT = { BACKUP_PROJECT: 'review_stack', STUB_BACKEND_NAMES: 'review_stack_backend_1' };
+const NAME_QUERY =
+  'ps -a --filter label=com.docker.compose.project=review_stack --filter label=com.docker.compose.service=backend --filter label=com.docker.compose.oneoff=False --format {{.Names}}';
+const assertNamedBeforeStop = (calls) => {
+  const reads = calls.filter((c) => c.includes('{{.Names}}'));
+  // The nested backup of an upgrade reads it too: this stub always calls the backend running.
+  assert.deepEqual([...new Set(reads)], [NAME_QUERY], calls.join('\n'));
+  const stop = calls.findIndex((c) => / stop backend$/.test(c));
+  assert.ok(calls.indexOf(NAME_QUERY) < stop, calls.join('\n'));
+};
+const assertUnnamedRefused = (go) => {
+  for (const [env, says] of [
+    [
+      { STUB_BACKEND_NAMES: '' },
+      /expected one backend container .*found: none; nothing was stopped/,
+    ],
+    [
+      { STUB_BACKEND_NAMES: 'review_stack_backend_1\\nreview_stack_backend_2' },
+      /found: review_stack_backend_1, review_stack_backend_2; nothing was stopped/,
+    ],
+    [{ STUB_NAMES_RC: '1' }, /could not ask docker for the name .*; nothing was stopped/],
+  ]) {
+    const r = go({ ...COMPAT, ...env });
+    assert.equal(r.code, 1, r.err);
+    assert.match(r.err, says);
+    assert.doesNotMatch(r.err, /docker start/);
+    assert.ok(!r.calls.some((c) => / stop |^start |^tag |pg_dump/.test(c)), r.log);
+    assert.deepEqual(readdirSync(r.root), []);
+  }
+};
 // The explicit migrate job. Only upgrade.sh asks it to raise the job queue schema version (docker-migrate-entrypoint.sh).
 const MIGRATE_RUN = /run --rm --no-deps (-e \S+ )?migrate/;
 const RAISE = 'RAISE_JOB_QUEUE_VERSION';
@@ -579,7 +613,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
   const idx = (calls, re) => calls.findIndex((c) => re.test(c));
   // Any way to start the backend: `docker start` of its container, `compose start backend`, or `up -d` that names backend (with or without --no-deps) or names nothing.
   const startsBackend = (c) =>
-    /(^| )start (backend|\S+-backend-1)$/.test(c) ||
+    /(^| )start (backend|\S+[-_]backend[-_]1)$/.test(c) ||
     (/ up -d/.test(c) && (/(^| )backend( |$)/.test(c) || !/--no-deps/.test(c)));
 
   test('success: stop -> dump -> migrate -> only then any start; backup verified and secret-free', () => {
@@ -641,6 +675,19 @@ describe('upgrade.sh ordering (stub docker)', () => {
       assertStartsContainer(r.err);
       assert.deepEqual(printedStarts(r.err), []);
     }
+  });
+  test('#4737: a step 3 failure prints the container name docker gave before the stop', () => {
+    const r = go({ ...COMPAT, STUB_DUMP_RC: '3' });
+    assert.equal(r.code, 1, r.err);
+    assertNamedBeforeStop(r.calls);
+    assert.match(r.err, /restart the existing container: docker start review_stack_backend_1$/m);
+    assert.match(r.err, /Use `docker start review_stack_backend_1` only/);
+    assert.doesNotMatch(r.err, /review_stack-backend-1/);
+  });
+  test('#4737: a running backend without exactly one container name is refused before any stop', () => {
+    assertUnnamedRefused(go);
+    const stopped = go({ ...COMPAT, ...STOPPED, STUB_BACKEND_NAMES: '' });
+    assert.equal(stopped.code, 0, stopped.err);
   });
   test('a failed migrate job that moved the job queue schema: the version is read again, not remembered', () => {
     const r = go({ STUB_MIGRATE_RC: '1', STUB_QUEUE_AFTER: '49' });
@@ -969,6 +1016,26 @@ describe('backup.sh standalone (stub docker)', () => {
     assert.match(r.err, /it is STOPPED\. Start it: docker start acme-backend-1$/m);
     assert.match(r.err, /BACKUP IS VALID .*start it \(docker start acme-backend-1\), then check/);
     assert.doesNotMatch(r.err, /start backend/);
+  });
+  test('#4737: the container docker named before the stop is the one started and printed', () => {
+    for (const rc of ['0', '1']) {
+      const r = runBackup({ ...COMPAT, STUB_START_RC: rc });
+      assert.equal(r.code, Number(rc), r.err);
+      assertNamedBeforeStop(r.calls);
+      const starts = r.calls.filter((c) => /(^| )start( |$)/.test(c));
+      assert.deepEqual(starts, ['start review_stack_backend_1'], r.log);
+      const printed = r.err.match(/docker start [\w-]+/g) ?? [];
+      assert.deepEqual(
+        printed,
+        Array(rc === '1' ? 2 : 0).fill('docker start review_stack_backend_1'),
+      );
+    }
+  });
+  test('#4737: a running backend without exactly one container name is refused before any stop', () => {
+    assertUnnamedRefused(runBackup);
+    const stopped = runBackup({ ...COMPAT, ...STOPPED, STUB_BACKEND_NAMES: '' });
+    assert.equal(stopped.code, 0, stopped.err);
+    assert.ok(!stopped.calls.some((c) => c.startsWith('start ')), stopped.log);
   });
 });
 
