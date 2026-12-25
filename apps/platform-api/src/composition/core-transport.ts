@@ -22,6 +22,7 @@ import type { Logger as PinoLogger } from 'pino';
 import type { AppConfig } from '../config.js';
 import type { Db } from '../db/client.js';
 import { resolveCorrelationId } from '../lib/correlation-id.js';
+import { HttpError } from '../lib/errors.js';
 import { registerHttpErrorHandler } from '../lib/http-error-handler.js';
 import { reqLogSerializer } from '../lib/logger.js';
 import { createRateLimitActorCache } from '../lib/rate-limit-actor-cache.js';
@@ -255,11 +256,10 @@ export async function installCoreRequestGates(opts: CoreRequestGatesOptions): Pr
       req.url === '/health' || req.url === '/health/live' || req.url === '/health/ready',
     keyGenerator: actorAwareKeyGenerator,
     store: createPgRateLimitStore(pool, 'global') as never,
-    errorResponseBuilder: (_req, ctx) => ({
-      code: 'rate_limited.actor',
-      message: 'rate limit exceeded',
-      detail: { retry_after_seconds: Math.ceil(ctx.ttl / 1000) },
-    }),
+    // The plugin throws this value. It must be an Error: Fastify sends any other value that a route-level errorHandler
+    // rethrows as a normal 200 body (#3987).
+    errorResponseBuilder: (_req, ctx) =>
+      new HttpError('rate_limited.actor', 'rate limit exceeded', { retry_after_seconds: Math.ceil(ctx.ttl / 1000) }),
     addHeadersOnExceeding: {
       'x-ratelimit-limit': true,
       'x-ratelimit-remaining': true,

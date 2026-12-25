@@ -332,13 +332,15 @@ function planWritten(
     && stripDetailExpansion(departure) === stripDetailExpansion(url);
   const rePresents = arrivalRewrite || presentationOnly;
   let traversal: MainTraversal | undefined;
-  if (options.kind === 'address-open' || rePresents) traversal = arrival.traversal;
+  const sameArrival = options.kind === 'address-open' || rePresents;
+  if (sameArrival) traversal = arrival.traversal;
+  const resumed = target.changes === 'tab' || (sameArrival && arrival.resumed);
   const continues = options.kind !== 'failed-pop' && !target.changes && !target.tabChanged && continuesVisit(from, to, arrival.url, url);
   const visitKey = continues ? arrival.visitKey : env.generation;
 
   const next = {
     entry: { idx, seg, arrival: {
-      url, hidden: target.hidden, rewrite: false, generation: env.generation, visitKey, origin, traversal,
+      url, hidden: target.hidden, rewrite: false, generation: env.generation, visitKey, origin, traversal, ...(resumed && { resumed }),
       shareNotice: shareNotice?.pathname === pathname(url) ? shareNotice : undefined,
     } },
     memos,

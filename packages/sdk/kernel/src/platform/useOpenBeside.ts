@@ -45,6 +45,16 @@ export function useOpenBeside(): OpenBeside | null {
 }
 
 /**
+ * Whether this screen shares the window with another («옆에 열기»): the first screen while one is beside it, and the one beside it. For a
+ * layout that needs the room of a whole window. A width alone does not tell, since a docked drawer narrows a screen too. False in a pane.
+ */
+export function useSideBySide(): boolean {
+  const place = useScreenPlace();
+  const side = useMainTabOptional()?.side;
+  return place === 'side' || (place === 'main' && !!side);
+}
+
+/**
  * On the screen beside the first one, while its period is still the range it was opened with: the menu the range was selected in, and
  * `clear`, which puts back the period the first screen had then. Null anywhere else and once the period was changed.
  */
