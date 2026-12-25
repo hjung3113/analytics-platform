@@ -98,10 +98,10 @@ it('T04 selecting a source bar keeps the full source population and offers compa
   expect(new Set(fullSourcePoints.map(([category]) => category)).size).toBe(fullSourcePoints.length);
   const fullMeans = means();
   const fullRows = rows();
-  expect(source().actions).toEqual(['HTM 추세 열기', '다른 설비와 비교']);
+  expect(source().actions).toEqual(['회차 원본', 'HTM 추세 열기', '다른 설비와 비교']);
   fireEvent.click(screen.getByRole('button', { name: `select hw-current ${first}` }));
   await settle();
-  expect(source().actions).toEqual(['HTM 추세 열기', '다른 설비와 비교']);
+  expect(source().actions).toEqual(['회차 원본', 'HTM 추세 열기', '다른 설비와 비교']);
   expect(source().series[0]!.points).toEqual(fullSourcePoints);
   expect(source().activeCategory).toBe(first);
   expect(means()).toEqual(fullMeans);
