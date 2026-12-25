@@ -2620,7 +2620,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     const [shown, setShown] = useState(room);
     if (shown !== room) { setShown(room); setState({ value: null, lifetime: {} }); }
     const setValue = (next: typeof edited | null) => setState(now => ({ ...now, value: next }));
-    useSavedViewPanels({ value, lifetime, onOpen: () => setState({ value: null, lifetime: {} }) });
+    useSavedViewPanels({ value, lifetime, unsaved: value && 'easy', onOpen: () => setState({ value: null, lifetime: {} }) });
     return <button type="button" onClick={() => setValue(edited)}>패널 바꾸기</button>;
   }
   async function open(view = L1, menus = registry, others: (typeof L1)[] = []) {
@@ -2738,6 +2738,31 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     store.list = async key => { await gate.promise; return list(key); };
     return async () => { store.list = list; await act(async () => { gate.release(); await new Promise(done => setTimeout(done, 0)); }); };
   }
+
+  it.each(['menu', 'dialog'] as const)('says how to go on when the view was not opened again after the session was renewed, and stores nothing over it (%s, #4733)', async route => {
+    const user = userEvent.setup();
+    const store = createFakeViewStore([L1]);
+    const listeners = new Set<() => void>();
+    // As HW Time: the main screen itself holds the open view, so a renewal does not mount it anew.
+    const menus = createRegistry({ spaces: registry.spaces, groups: registry.groups, menus: [menu('home', '/', { savedViews: undefined, savedViewSupport: baseSupport, query: { mode: 'apply', autoApplyDefault: true } })] });
+    mount(store, `/?scopeId=MEM&${period}`, <><Panels /><GlobalContextBar /></>, menus,
+      testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } }));
+    await waitFor(() => expect(platform.scope.status).toBe('valid'));
+    await user.click(selector());
+    await pick(user, L1.name);
+    await waitFor(() => expect(selector()).toHaveAccessibleName(`저장된 뷰: ${L1.name}`));
+    const answer = holdLists(store);
+    act(() => { listeners.forEach(listener => listener()); });
+    await waitFor(() => expect(platform.scope.status).toBe('valid'));
+    await user.click(screen.getByRole('button', { name: '패널 바꾸기' }));
+    await answer();
+    expect(selector()).toHaveAccessibleName(`저장된 뷰: ${L1.name}`);
+    await overwriteBy(user, route)();
+    const reason = /이 뷰를 다시 열지 않아 저장하지 못했습니다\. 뷰를 다시 열거나 새 뷰로 저장하세요/;
+    if (route === 'menu') await waitFor(() => expect(toasts().join()).toMatch(reason));
+    else expect(await within(await screen.findByRole('dialog')).findByText(reason)).toBeVisible();
+    expect(store.rows.get(L1.id)).toEqual(L1);
+  }, 15_000);
 
   it.each(['menu', 'dialog'] as const)('an overwrite question covers only the version whose losses it names, also when a newer one is read while it is open (%s, #4725)', async route => {
     const user = userEvent.setup();

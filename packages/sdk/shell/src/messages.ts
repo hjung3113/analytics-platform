@@ -99,6 +99,7 @@ export const SHELL_MESSAGES = {
 
   // Saved views
   savedViewWrongMenu: { ko: '다른 메뉴에서 저장한 뷰입니다.', en: 'This view was saved in another menu.' },
+  savedViewNotReopened: { ko: '로그인 상태나 권한이 갱신된 뒤 이 뷰를 다시 열지 않아 저장하지 못했습니다. 뷰를 다시 열거나 새 뷰로 저장하세요.', en: 'Your sign-in or access was renewed and this view has not been opened again, so it was not saved. Open it again or save as a new view.' },
   savedViewStaleSchema: { ko: '메뉴 화면 버전이 달라 적용하지 못했습니다. 뷰 관리에서 확인하세요.', en: 'The menu view version differs. Check it in Manage views.' },
   savedViewReview: { ko: '승인 검토', en: 'Approval review' },
   savedViewReviewCopies: { ko: '승인본 → 신청본', en: 'Approved copy → Proposal' },

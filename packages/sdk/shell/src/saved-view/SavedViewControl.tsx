@@ -58,6 +58,7 @@ function shareApplied(view: SavedView, official: boolean, wanted: ViewVisibility
 type SaveStart = ReturnType<SavedViews['startSave']>;
 type Overwrite = ReturnType<SaveStart['overwrite']>;
 type OverwriteLoss = NonNullable<Overwrite['loss']>;
+type SaveRefusal = Extract<Awaited<ReturnType<SavedViews['saveToSelected']>>, { code: string }>['code'];
 
 function Ready({ views, store, support }: { views: SavedViews; store: Pick<SavedViewStore, 'get' | 'listGroups' | 'listApprovalRequests' | 'searchPeople' | 'listMyMenus'>; support: SavedViewSupport }) {
   const host = useHostPlatform();
@@ -123,8 +124,8 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   };
   const blockedMessage = saveBlock?.reasons ?? m('savedViewBlocked');
   const fail = (reason: Extract<Result<never>, { ok: false }>['reason']) => failureText({ ok: false, reason }, tx);
-  const refusal = (code: 'blocked' | 'stale-schema') => code === 'blocked' ? blockedMessage : m('savedViewStaleSchema');
-  const report = (result: Result<unknown> & { code?: 'blocked' | 'stale-schema' }, done: string): boolean => {
+  const refusal = (code: SaveRefusal) => code === 'blocked' ? blockedMessage : m(code === 'not-reopened' ? 'savedViewNotReopened' : 'savedViewStaleSchema');
+  const report = (result: Result<unknown> & { code?: SaveRefusal }, done: string): boolean => {
     if (result.ok) toast(done); else toast(result.code ? refusal(result.code) : fail(result.reason), { tone: 'warning' });
     return result.ok;
   };

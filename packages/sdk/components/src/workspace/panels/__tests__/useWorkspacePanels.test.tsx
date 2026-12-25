@@ -396,6 +396,112 @@ describe('owner', () => {
     expect([slots(), await overwrite(), storedIds(store)]).toEqual([['saved-instance-chart-1', 'bars'], 'saved', ['chart-1', 'bars']]);
   });
 
+  describe('panels made after a renewal, before the views are read again (#4733)', () => {
+    const REFUSED = { ok: false, reason: 'unavailable', code: 'not-reopened' };
+    const save = async () => { let result: unknown; await act(async () => { result = await views.saveToSelected(); }); return result; };
+    const make = (id: string) => act(async () => { panels.addChart(madeChart(id), { pin: true }); });
+    /** Opens the view, renews the session and leaves the list unanswered. */
+    async function renewed(store: ReturnType<typeof createFakeSavedViewStore>, given: Props = {}) {
+      const render = await mount('', { rules: PINNED, depth: 2, ...given }, store);
+      await open('view');
+      const list = lateAnswer(store, 'list');
+      await renew();
+      expect(slots()).toEqual([]);
+      return { render, list };
+    }
+
+    it.each([
+      ['a chart', () => { panels.addChart(madeChart('own'), { pin: true }); }, ['saved-instance-own']],
+      ['a panel of the list', () => { panels.add('table'); }, ['table']],
+    ])('%s stays, the view is not written, and opening it again brings its panels and the save back', async (_name, edit, own) => {
+      const store = createFakeSavedViewStore([viewOf(CHARTS)]);
+      const { list } = await renewed(store);
+      await act(async () => edit());
+      expect(await save()).toEqual(REFUSED);
+      await list();
+      expect([views.status, slots(), views.selected?.view.id, views.unsavedPanels !== null]).toEqual(['ready', own, 'view', true]);
+      expect([await save(), storedIds(store)]).toEqual([REFUSED, ['chart-1', 'bars']]);
+      await open('view');
+      expect([slots(), await overwrite(), storedIds(store)]).toEqual([['saved-instance-chart-1', 'bars'], 'saved', ['chart-1', 'bars']]);
+    });
+
+    it('stay when the first read fails and a later one answers', async () => {
+      const store = createFakeSavedViewStore([viewOf(CHARTS)]);
+      await mount('', { rules: PINNED, depth: 2 }, store);
+      await open('view');
+      const read = store.list.bind(store);
+      store.list = () => Promise.reject(new Error('offline'));
+      await renew();
+      await make('own');
+      store.list = read;
+      await act(async () => views.refresh());
+      expect([views.status, slots(), await save()]).toEqual(['ready', ['saved-instance-own'], REFUSED]);
+    });
+
+    it('once kept, closing them opens nothing by itself; another renewal does', async () => {
+      const store = createFakeSavedViewStore([viewOf(CHARTS)]);
+      const { list } = await renewed(store);
+      await make('own');
+      await list();
+      await act(async () => panels.close('saved-instance-own'));
+      await act(async () => views.refresh());
+      expect([slots(), await save()]).toEqual([[], REFUSED]);
+      await renew();
+      expect([slots(), await overwrite()]).toEqual([['saved-instance-chart-1', 'bars'], 'saved']);
+    });
+
+    it('stay when the view is picked again or saved as a new one before the read, and can be saved', async () => {
+      const store = createFakeSavedViewStore([viewOf(CHARTS)]);
+      const { list } = await renewed(store);
+      await open('view');
+      await make('own');
+      await list();
+      expect([slots(), await overwrite(), storedIds(store)]).toEqual([['saved-instance-chart-1', 'bars', 'saved-instance-own'], 'saved', ['chart-1', 'bars', 'own']]);
+
+      const again = lateAnswer(store, 'list');
+      await renew();
+      await make('first');
+      await act(async () => { expect(await views.saveAs({ name: 'new', kind: 'menu-view' })).toMatchObject({ ok: true }); });
+      const { id } = views.selected!.view;
+      await make('second');
+      await again();
+      expect([views.selected?.view.id, slots()]).toEqual([id, ['saved-instance-first', 'saved-instance-second']]);
+      expect([await overwrite(), storedIds(store, id), storedIds(store)]).toEqual(['saved', ['first', 'second'], ['chart-1', 'bars', 'own']]);
+    });
+
+    it.each(['before', 'after'])('go with the Scope they were made in, and the view opens in one chosen %s the read', async when => {
+      const store = createFakeSavedViewStore([viewOf({ version: 1, instances: [plain('bars')] })]);
+      const { list } = await renewed(store);
+      await make('own');
+      if (when === 'after') await list();
+      await act(async () => platform.setGlobal({ scopeId: 'MEM2' }));
+      if (when === 'before') await list();
+      expect([slots(), await overwrite(), storedIds(store)]).toEqual([['bars'], 'saved', ['bars']]);
+    });
+
+    it.each([[true, ['saved-instance-own'], REFUSED], [false, ['saved-instance-chart-1', 'bars'], { ok: true }]])('decide also for a view that is of this menu version only later (made: %s)', async (made, shown, saved) => {
+      const store = createFakeSavedViewStore([viewOf(CHARTS)]);
+      await mount('', { rules: PINNED, depth: 2 }, store);
+      await open('view');
+      const row = store.rows.get('view')!;
+      store.rows.set('view', { ...row, menuSchemaVersion: 2 } as typeof row);
+      await renew();
+      expect(slots()).toEqual([]);
+      if (made) await make('own');
+      store.rows.set('view', row);
+      await act(async () => views.refresh());
+      expect([slots(), await save()]).toMatchObject([shown, saved]);
+    });
+
+    it('do not keep a condition set from being saved over', async () => {
+      const store = createFakeSavedViewStore([testSavedView({ id: 'view', kind: 'condition-set', context: { from: RANGE.from, to: RANGE.to } })]);
+      const { list } = await renewed(store);
+      await make('own');
+      await list();
+      expect([slots(), await overwrite()]).toEqual([['saved-instance-own'], 'saved']);
+    });
+  });
+
   it.each([[false, []], [true, ['saved-instance-chart-1']]])('deleting the view that holds a chart leaves the user\'s own pin (%s) to decide what a step closes (#4733)', async (pin, left) => {
     const store = createFakeSavedViewStore();
     const render = await mount('', { rules: PINNED, depth: 2 }, store);
