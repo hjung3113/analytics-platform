@@ -25,21 +25,23 @@
 #   2. images of the installed containers (backend, migrate, edge; running or stopped; never a one-off `run`) tagged :pre-<UTC timestamp>
 #      (the rollback set); when one gives no image the script says why and goes on without that tag
 #   3. stop the backend (writers and jobs), backup.sh --keep-stopped (under this script's maintenance lock), verify-backup.sh; either failing
-#      (or an interruption) = stop here, printing the safe restart (`docker start` of the container; with `local`, `up -d` would run the new migrate image)
+#      (or an interruption) = stop here. When the backend was running at the start and the lock is not kept, it prints the safe restart
+#      (`docker start` of the container; with `local`, `up -d` would run the new migrate image)
 #      Then the data settings are compared again (changed since step 1 = stop here, nothing started with them) and `up -d` of the data
 #      services runs, so that changed images or settings of postgres and minio take effect. A failure = stop here, printing how to start
-#      them and then the backend (or, when the backend was not running at the start, the block below), as long as both containers and the
-#      configuration still name the checked data. Otherwise, or when postgres or minio then has other data than the checked
+#      them and only after that the rerun or the start of the backend (that one when it was running at the start), as long as both containers
+#      and the configuration still name the checked data. Otherwise, or when postgres or minio then has other data than the checked
 #      one or that cannot be read = stop here, printing only the restore
 #   4. only now the checked image ids take the :local tags, then the migrate job runs (drizzle-kit migrate, then the job queue schema version, raised only because this script asks for it); a non-zero exit leaves
 #      the backend stopped and prints the restore command for the matching backup and the image rollback command
 #   5. the data settings are compared once more (changed = the stack is not started), docker compose up -d --no-build, the data of both
-#      containers is compared (other data or not readable = stop here, printing how to stop the stack and only the restore), then /health/ready must return 200; if it does not, the stack stays up on the new images over the
+#      containers is compared (other data or not readable = stop here, printing `docker stop` of backend and edge and only the restore), then /health/ready must return 200; if it does not, the stack stays up on the new images over the
 #      migrated database and the script prints the `stop backend edge` command to run before any restore. If `up -d` itself fails
 #      or is interrupted, it prints which of backend and edge run, that stop command when one does, and how to go on with the new release
 #      (only the restore when the data of both services is not confirmed then)
 # When the backend was not running at the start, a failure from step 3 on prints one block (go on, go back) and no
-# start command for the backend. After a failed start of postgres or minio their start command comes first, then that block applies.
+# start command for the backend. After a failed start of postgres or minio the block has no «go on»: the rerun is named once, after
+# their start command. For data that is not confirmed only the restore is printed, whatever ran at the start.
 # A restored installation has docker-compose.restore-<project>.yml (restore.sh) pinning the three images by immutable id.
 # Then steps 4-5 run with a pin file naming the TARGET image ids (never the old pins); on success it replaces the restore
 # pin file atomically and the previous one is kept as docker-compose.restore-<project>.yml.pre-<UTC timestamp>; on failure
@@ -186,6 +188,18 @@ dc_hint() { # the operator's compose command for this project (with the files bk
   [ "$HAS_PINS" -eq 0 ] || pins="$PINS_FILE"
   bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}" "$pins"
 }
+stop_stack_cmd() { # what stops backend and edge before a restore. Data not confirmed: by container name, because compose reads its files again, and they may be the cause
+  local svc rc names=''
+  [ "$DATA_STATE" = unconfirmed ] || { printf '%s stop backend edge' "$(dc_hint)"; return 0; }
+  for svc in backend edge; do
+    rc=0
+    bk_service_container "$svc" 2>/dev/null || rc=$?
+    [ "$rc" -ne 3 ] || { names=''; break; }
+    [ -z "$SVC_NAMES" ] || names="${names:+$names }${SVC_NAMES//, / }"
+  done
+  if [ -n "$names" ]; then printf 'docker stop %s' "$names"
+  else printf "docker stop <their names>. To find them: docker ps -a --filter label=com.docker.compose.project=%s --filter label=com.docker.compose.oneoff=False --format '{{.Label \"com.docker.compose.service\"}} {{.Names}}'" "$PROJECT"; fi
+}
 image_rollback_cmd() { # the docker tag commands that move :local back to the :pre-<ts> rollback set
   local s=''
   [ -z "$PRE_BACKEND" ] || s="docker tag $PRE_BACKEND $BACKEND_REPO:local"
@@ -213,7 +227,8 @@ print_pins_state() {
 }
 print_backend_was_stopped() { # the only way-back text of a failed run that found the backend stopped (#4731): an order to try, restore.sh refuses a wrong choice
   bk_log 'The backend was not running when this run started, so this script cannot tell which release this database fits. It prints no start command for the previous images.'
-  bk_log '   Go on: correct the cause and run upgrade.sh again with the same arguments.'
+  # After a failed start of postgres and minio the rerun waits for their start: print_stopped says both, in that order.
+  [ "$DATA_STATE" = starting ] || bk_log '   Go on: correct the cause and run upgrade.sh again with the same arguments.'
   bk_log '   Go back: restore a backup of the volumes this project uses now into a new project with the images its manifest.json names, newest first. restore.sh refuses a backup whose database does not fit those images; then take the one before it.'
   if [ "$BACKUP_DONE" -eq 1 ]; then
     bk_log '   The backup of this run:'
@@ -224,7 +239,7 @@ print_backend_was_stopped() { # the only way-back text of a failed run that foun
   [ "$HAS_PINS" -eq 0 ] || print_pins_state
 }
 print_start_unfinished() { # print_start_unfinished <rc> <restore advice>: the last `up -d` failed or was interrupted (a signal is noted only after it ended, so it may have finished); docker says what runs now
-  local names svc up='' down='' state stop='Stop it' go='run upgrade.sh again with the same arguments.'
+  local names svc up='' down='' state on=', on the new images over the migrated database,' stop='Stop it' go='run upgrade.sh again with the same arguments.'
   # Plain `docker ps`: a restarting container counts too, it can come up and take writes. Never a one-off `run`.
   if names="$(docker ps --filter "label=com.docker.compose.project=$PROJECT" --filter 'label=com.docker.compose.oneoff=False' \
     --format '{{.Label "com.docker.compose.service"}}' 2>/dev/null)"; then
@@ -237,7 +252,9 @@ print_start_unfinished() { # print_start_unfinished <rc> <restore advice>: the l
     state='Docker could not be asked whether backend and edge are running.'
     stop='If one is, stop it'
   fi
-  bk_log "UPGRADE STOPPED (exit $1). The last \`up -d\`, on the new images over the migrated database, failed or was interrupted. $state"
+  # The database that was migrated is the checked one. Which one the stack has now is not known when the data is not confirmed.
+  [ "$DATA_STATE" != unconfirmed ] || on=' on the new images'
+  bk_log "UPGRADE STOPPED (exit $1). The last \`up -d\`$on failed or was interrupted. $state"
   [ -z "$stop" ] || bk_log "   $stop $2"
   if [ "$DATA_STATE" = unconfirmed ]; then bk_log '   The way on is the restore above.'; return 0; fi
   # The pin file still names the previous images, and a run that found the backend stopped prints no start command (#4731).
@@ -247,7 +264,7 @@ print_start_unfinished() { # print_start_unfinished <rc> <restore advice>: the l
 print_stopped() { # the last lines of a failed run whose maintenance work has settled: what state the stack is in now
   local rc="$1" stop
   if [ "$STACK_STARTED" -eq 1 ]; then
-    stop="before starting a restore: $(dc_hint) stop backend edge"
+    stop="before starting a restore: $(stop_stack_cmd)"
     [ "$STACK_UP" -eq 1 ] || { print_start_unfinished "$rc" "$stop"; return 0; }
     if [ "$DATA_STATE" = unconfirmed ]; then
       bk_log "UPGRADE STOPPED (exit $rc). The stack was started (up -d) on the new images, and the new backend may already write to other data than the one that was checked. Stop it now, $stop"
@@ -267,7 +284,7 @@ print_stopped() { # the last lines of a failed run whose maintenance work has se
   if [ "$DATA_STATE" = starting ]; then # on_exit read both just now
     bk_log "Nothing was migrated. Postgres or minio may be down or on settings that do not fit; their containers and the configuration still name the data that was checked. Correct the cause without changing that (RELEASE_POSTGRES_VOLUME and RELEASE_MINIO_VOLUME, also in the shell), then start them: $(bk_data_up_cmd)"
     if [ "$BACKEND_WAS_RUNNING" -eq 1 ]; then bk_log "   Only then run upgrade.sh again with the same arguments, or serve again without upgrading: $(bk_start_backend_cmd)"
-    else bk_log '   Only then go on or go back as described above.'; fi
+    else bk_log '   Only then run upgrade.sh again with the same arguments. The other way is to go back as described above.'; fi
     return 0
   fi
   { [ "$QUIESCED" -eq 1 ] && [ "$BACKUP_DONE" -eq 0 ]; } || return 0
@@ -425,6 +442,12 @@ check_installed_backend() { # sets what bk_read_running_backend sets; refuses un
 db_cluster_id() { bk_psql -d postgres -c 'select system_identifier from pg_control_system()'; }
 # Where postgres and minio keep their data by the compose configuration, as an `up -d` called now gets it (a pin file names images
 # only). Prints "<service> volume <name>" or "<service> bind <path>" lines; a place that is not read with certainty has no line.
+# What is read is a closed set, and everything else is refused:
+#   a logical volume key and its reference   [a-zA-Z0-9._-]+ (compose schema)
+#   a volume name                            [a-zA-Z0-9][a-zA-Z0-9_.-]* (docker)
+#   a bind source                            an absolute path without a line break
+# each in the forms compose writes a string in: plain (a leading hyphen too), or in quotes when the plain form would be another type
+# or an indicator (`"123"`, `"true"`, `"null"`, `"1.5"`, `'-'`). A key of more than 128 characters stands after `? `, its value after `: `.
 # The resolved configuration holds secrets: it only goes through this pipe, and the error text of compose is dropped.
 configured_data() {
   bk_dc config 2>/dev/null | awk '
@@ -448,20 +471,23 @@ configured_data() {
           out = out c
         }
         s = out
-      } else if (s !~ /^[A-Za-z0-9\/_.]/ || s ~ /: |:$| #| $/) return ""
+      } else if (s !~ /^[-A-Za-z0-9\/_.]/ || s ~ /^-( |$)|: |:$| #| $/) return ""
       out = s
       gsub(/\$\$/, "", out)
       if (index(out, "$")) return ""
       gsub(/\$\$/, "$", s)
       return s
     }
+    function volume_key(s) { s = decode(s); return s ~ /^[a-zA-Z0-9._-]+$/ ? s : "" }
+    function volume_name(s) { s = decode(s); return s ~ /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/ ? s : "" }
+    function bind_source(s) { s = decode(s); return s ~ /^\// ? path(s) : "" }
     function path(s) { if (s != "/") sub(/\/+$/, "", s); return s }
     function take(k) { sub(/^ *[a-z]+: ?/, ""); raw[k] = $0; last = k; depth = indent }
     function item(   place) { # the end of one entry of `volumes:`
       if (entry) {
         place = path(decode(raw["target"]))
         if (place == "") unsure[service] = 1
-        if (place == data[service]) { type[service] = raw["type"]; from[service] = decode(raw["source"]) }
+        if (place == data[service]) { type[service] = raw["type"]; from[service] = raw["source"] }
       }
       entry = 0
       raw["type"] = raw["source"] = raw["target"] = ""
@@ -479,13 +505,16 @@ configured_data() {
       if ($0 ~ /^ +- /) { item(); sub(/- /, "  "); indent += 2; entry = indent }
       if (entry && indent == entry && $1 ~ /^(type|source|target):$/) take(substr($1, 1, length($1) - 1))
     }
-    top == "volumes:" && /^  [^ ]/ { key = substr($0, 3); sub(/:$/, "", key); key = decode(key) }
+    top == "volumes:" && /^  : / { sub(/:/, " "); indent = 4 }
+    top == "volumes:" && /^  [^ ]/ { key = substr($0, 3); if (!sub(/^[?] /, "", key)) sub(/:$/, "", key); key = volume_key(key) }
     top == "volumes:" && /^    name:/ { take("name of " key) }
     END {
       item()
       for (s in data) {
-        place = type[s] == "volume" ? decode(raw["name of " from[s]]) : path(from[s])
-        if (!(s in unsure) && type[s] != "" && from[s] != "" && place != "") print s, type[s], place
+        place = ""
+        if (type[s] == "bind") place = bind_source(from[s])
+        else if (type[s] == "volume" && volume_key(from[s]) != "") place = volume_name(raw["name of " volume_key(from[s])])
+        if (!(s in unsure) && place != "") print s, type[s], place
       }
     }'
 }
@@ -494,8 +523,11 @@ mounted_data() { # the same lines from the containers as they are now
   local svc mount
   for svc in postgres minio; do
     bk_service_container "$svc" || continue
-    mount="$(docker inspect --format "{{range .Mounts}}{{if eq .Destination \"$(data_dir "$svc")\"}}{{.Type}} {{if eq .Type \"volume\"}}{{.Name}}{{else}}{{.Source}}{{end}}{{end}}{{end}}" "$SVC_ID" 2>/dev/null)" || continue
-    if [[ "$mount" =~ ^[a-z]+\ . ]]; then printf '%s %s\n' "$svc" "$mount"; fi
+    # The dot keeps the line breaks at the end, which `$(...)` drops; docker itself adds one. A source with a line break has no line
+    # here: what reads these lines would compare a part of it.
+    mount="$(docker inspect --format "{{range .Mounts}}{{if eq .Destination \"$(data_dir "$svc")\"}}{{.Type}} {{if eq .Type \"volume\"}}{{.Name}}{{else}}{{.Source}}{{end}}{{end}}{{end}}" "$SVC_ID" 2>/dev/null && printf .)" || continue
+    mount="${mount%$'\n'.}"
+    if [[ "$mount" =~ ^[a-z]+\ . ]] && [[ "$mount" != *$'\n'* ]]; then printf '%s %s\n' "$svc" "$mount"; fi
   done
 }
 # The one comparison of the data settings: an upgrade never moves data, so both services keep what DATA_MOUNTS says from the first
@@ -508,7 +540,7 @@ same_data() { # same_data <configured|mounted>: is that, read now, what DATA_MOU
     was="$(sed -n "s/^$svc //p" <<<"$DATA_MOUNTS")"
     is="$(sed -n "s/^$svc //p" <<<"$lines")"
     if [ -z "$is" ] && [ "$1" = mounted ]; then
-      DATA_WHY="could not read where $svc keeps its data now (the mount at $(data_dir "$svc") of its container)"
+      DATA_WHY="could not read where $svc keeps its data now (the mount at $(data_dir "$svc") of its container; a path with a line break is not read)"
       return 1
     elif [ -z "$is" ]; then
       DATA_WHY="could not read where the compose configuration puts the data of $svc (its mount at $(data_dir "$svc"); see why: $(bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}") config --quiet; no message there: it is written in a form this script does not read)"
