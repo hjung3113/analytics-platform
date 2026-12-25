@@ -465,6 +465,10 @@ case "$*" in
 "ps "*"service=backend"*) [ -n "\${STUB_PS_RC:-}" ] && exit "\$STUB_PS_RC"; oneoff="\${STUB_ONEOFF_RUNNING:-}"
   case "$*" in "ps -a "*) up="\$names"; oneoff=1 ;; esac; case "$*" in *oneoff=False*) oneoff='' ;; esac
   [ -z "\$up" ] || printf '%b\\n' "\$up"; [ -z "\$oneoff" ] || echo backend-run-1; exit 0 ;;
+# The services by label after \`up -d\`: a created or exited container shows with \`-a\` only, a restarting one not under status=running.
+"ps "*"{{.Label "*) [ -z "\${STUB_SERVICES_RC:-}" ] || exit "\$STUB_SERVICES_RC"; printf '%s\\n' postgres minio \${STUB_UP_RUNNING:-}
+  case "$*" in *status=running*) ;; *) printf '%s\\n' \${STUB_UP_RESTARTING:-} ;; esac; case "$*" in "ps -a "*) printf 'backend\\nedge\\n' ;; esac
+  case "$*" in *oneoff=False*) ;; *) [ -z "\${STUB_ONEOFF_RUNNING:-}" ] || echo backend ;; esac; exit 0 ;;
 "start "*backend*) [ "\$2" = "\${STUB_BACKEND_NAMES-\${2%-backend-1}-backend-1}" ] || { echo "No such container: \$2" >&2; exit 1; }
   if [ -n "\${STUB_LOCK_OWNER:-}" ]; then if [ -f "\$STUB_LOCK_OWNER" ]; then echo held; else echo free; fi >>"\${STUB_LOCK_LOG:?}"; fi; exit "\${STUB_START_RC:-0}" ;;
 *"ps -a -q"*) case " \${STUB_NO_CID:-} " in *" \${@: -1} "*) exit 0 ;; esac; echo "cid-\${@: -1}"; exit 0 ;;
@@ -2921,6 +2925,96 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
     assert.ok(!r.files.some((f) => f.includes('.new-')), r.files.join(','));
     assert.match(r.err, /restore pin file \S+ is unchanged/);
   });
+
+  // The last lines of a run whose last `up -d` did not finish (#4743): what runs is what docker says then, never assumed.
+  const lastLines = (err) => err.slice(err.indexOf('[upgrade] UPGRADE STOPPED'));
+  const startFailedLines = (r, { pins, state, stop, again, code = 1 }) => {
+    const dc = pins ? r.dc : r.dc.replace(` -f ${r.pinFile}`, '');
+    return [
+      `UPGRADE STOPPED (exit ${code}). The last \`up -d\` did not finish on the new images over the migrated database. ${state}`,
+      ...(stop ? [`   ${stop} before starting a restore: ${dc} stop backend edge`] : []),
+      `   To go on with the new release, correct the cause, then ${again ? 'run upgrade.sh again with the same arguments.' : `start it: ${dc} up -d`}`,
+    ]
+      .map((line) => `[upgrade] ${line}\n`)
+      .join('');
+  };
+  const NONE_RUNS = 'Running or restarting: none; not running: backend, edge.';
+  const BACKEND_RUNS = 'Running or restarting: backend; not running: edge.';
+  for (const [name, env, state, stop] of [
+    ['nothing runs', {}, NONE_RUNS],
+    ['only a one-off backend runs', { STUB_ONEOFF_RUNNING: '1' }, NONE_RUNS],
+    ['the backend runs', { STUB_UP_RUNNING: 'backend' }, BACKEND_RUNS, 'Stop it'],
+    [
+      'the backend restarts again and again',
+      { STUB_UP_RESTARTING: 'backend' },
+      BACKEND_RUNS,
+      'Stop it',
+    ],
+    [
+      'both run',
+      { STUB_UP_RUNNING: 'backend edge' },
+      'Running or restarting: backend, edge; not running: none.',
+      'Stop it',
+    ],
+    [
+      'docker cannot be asked',
+      { STUB_SERVICES_RC: '1', STUB_UP_RUNNING: 'backend' },
+      'Docker could not be asked whether backend and edge are running.',
+      'If one is, stop it',
+    ],
+  ]) {
+    for (const [start, pins, startEnv, again] of [
+      ['no pin file', false, {}, false],
+      ['pin file', true, {}, true],
+      ['no pin file, backend stopped at the start', false, STOPPED, true],
+    ]) {
+      test(`up -d failing, ${name} (${start}): the state docker gives and how to go on`, () => {
+        const maint = tmp();
+        const r = pinned('v2', {
+          pins,
+          extraEnv: { STUB_UP_RC: '1', ...env, ...startEnv, BACKUP_MAINTENANCE_DIR: maint },
+        });
+        assert.equal(r.code, 1, r.err);
+        assert.equal(lastLines(r.err), startFailedLines(r, { pins, state, stop, again }));
+        assert.deepEqual(readdirSync(maint), [], 'the lock is released');
+      });
+    }
+  }
+  const STACK_UP = (r) =>
+    `The stack was started (up -d) on the new images over the migrated database and stays up (restart: unless-stopped). Stop it before starting a restore: ${r.dc} stop backend edge\n`;
+  test('readiness failing after a finished up -d: the text of a started stack', () => {
+    const bin = tmp();
+    writeFileSync(join(bin, 'sleep'), '#!/usr/bin/env bash\nexit 0\n');
+    chmodSync(join(bin, 'sleep'), 0o755);
+    const r = pinned('v2', { extraBin: bin, extraEnv: { STUB_READY_RC: '1' } });
+    assert.equal(r.code, 1, r.err);
+    assert.equal(lastLines(r.err), `[upgrade] UPGRADE STOPPED (exit 1). ${STACK_UP(r)}`);
+  });
+  for (const finished of [true, false]) {
+    test(`TERM during up -d, which ${finished ? 'still finishes' : 'does not finish'}: the text says which`, () => {
+      const bin = tmp();
+      const maint = tmp();
+      writeFileSync(
+        join(bin, 'docker'),
+        `#!/usr/bin/env bash
+case "$*" in *" up -d") kill -TERM "$(sed -n 's/^pid=//p' "${maint}/platform-api.lock/owner")" ;; esac
+PATH="\${PATH#*:}" exec docker "$@"
+`,
+      );
+      chmodSync(join(bin, 'docker'), 0o755);
+      const r = pinned('v2', {
+        extraBin: bin,
+        extraEnv: { STUB_UP_RC: finished ? '0' : '130', BACKUP_MAINTENANCE_DIR: maint },
+      });
+      assert.equal(r.code, 143, r.err);
+      assert.equal(
+        lastLines(r.err),
+        finished
+          ? `[upgrade] UPGRADE STOPPED (exit 143). ${STACK_UP(r)}`
+          : startFailedLines(r, { pins: true, state: NONE_RUNS, again: true, code: 143 }),
+      );
+    });
+  }
 
   const upgradeRollbackLines = (err) =>
     err.split('\n').filter((l) => /Rollback|image rollback|restore.sh/.test(l));
