@@ -610,7 +610,9 @@ export function OrderedIntervalPlot(props: PlotProps) {
               : inBand && item.orderStart <= order && (item.orderEnd ?? view[1]) >= order,
           );
     const hit = hits.filter((item) => item.kind === 'point').at(-1) ?? hits.at(-1);
-    return { order, hit, row: laneIndex, inGutter: px < ORDER_GUTTER };
+    // The name under the pointer now: `top` is the scroll position of the last render.
+    const row = Math.floor((py + (scroll.current?.scrollTop ?? top)) / ORDER_ROW_HEIGHT);
+    return { order, hit, row, inGutter: px < ORDER_GUTTER };
   }
   if (unavailable) return <ChartUnavailable height={height} />;
   return (

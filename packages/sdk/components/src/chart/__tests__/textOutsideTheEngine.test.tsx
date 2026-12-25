@@ -209,6 +209,13 @@ describe('names in the 112px gutter', () => {
     fireEvent.scroll(scroller);
     expect(plot.title).toBe('');
     expect(over()).toBe(names[1]);
+    // A move that comes before the scroll is rendered reads the row that is there now.
+    act(() => {
+      scroller.scrollTop = 0;
+      scroller.dispatchEvent(new Event('scroll'));
+      plot.dispatchEvent(new PointerEvent('pointermove', { clientX: 20, clientY: 12, bubbles: true }));
+    });
+    expect(plot.title).toBe(names[0]);
     fireEvent.pointerLeave(plot);
     expect(plot.title).toBe('');
   });
