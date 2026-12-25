@@ -8,7 +8,7 @@ import { withUnit } from './chartUnitText';
  */
 
 /** What stands in the place of an axis name that is not drawn, so the reader sees that there is one. */
-const HIDDEN_NAME = '·';
+export const HIDDEN_NAME = '·';
 /** The ink of that dot is about this many px high. */
 const DOT_HEIGHT = 3;
 /** Between a name and its value. */
@@ -88,6 +88,15 @@ export function nameIndex(names: Iterable<string>): (head: string, tail: string,
   };
 }
 
+/** What `othersIn` answers for names that have no short form: each is written whole or not at all, like a value. */
+export const ONLY_WHOLE: OtherNames = () => true;
+/** The names a short one of `names` must not fit, sorted once. A part of a date reads as another date, so dates that are listed alone have no short form. */
+export function othersIn(names: readonly string[]): OtherNames {
+  if (dateForm(names)) return ONLY_WHOLE;
+  const index = nameIndex(names);
+  return (head, tail, name) => index(head, tail, other => other === name);
+}
+
 /** What is left of a name of which the start, or the start and the end, are kept. */
 const startOf = (letters: readonly string[], count: number) => letters.slice(0, count).join('').trimEnd();
 const endsOf = (letters: readonly string[], count: number) => [startOf(letters, Math.ceil(count / 2)), letters.slice(letters.length - Math.floor(count / 2)).join('').trimStart()] as const;
@@ -158,29 +167,31 @@ export type ChartTextParts = {
   value: string;
   /** Leave it out where the marks beside this one have no room for theirs. */
   share?: string;
+  /** Between the name and the value; `VALUE_GAP` where it is not given. */
+  gap?: string;
 };
 /** `value` holds the share too when that is shown, and is empty when the value is dropped. */
 export type FittedParts = { name: string; value: string };
 
 /** Everything a mark has to say. */
 export const wholeParts = ({ name, note, value, share }: ChartTextParts): FittedParts => ({ name: note ? name + PART_GAP + note : name, value: share ? value + PART_GAP + share : value });
-const joined = ({ name, value }: FittedParts) => value ? name + VALUE_GAP + value : name;
+const joined = ({ name, value }: FittedParts, gap = VALUE_GAP) => value ? name + gap + value : name;
 const plainParts = (parts: ChartTextParts) => wholeParts({ ...parts, share: undefined });
 /** A cut note must not fit that of another repeat either. */
 const othersOfNoted = (others: OtherNames, repeats: readonly string[] = []): OtherNames => (head, tail, name) => ambiguous(name, others, head, tail) || ambiguous(name, repeats, head, tail);
 
 /** The width of what is written of a mark, and whether all of its words fit on one line. */
-export const fittedWidth = (words: FittedParts, font: ChartTextFont) => widthOf(joined(words), font);
-export const partsFit = (parts: ChartTextParts, width: number, font: ChartTextFont) => fittedWidth(wholeParts(parts), font) <= width;
+export const fittedWidth = (words: FittedParts, font: ChartTextFont, gap?: string) => widthOf(joined(words, gap), font);
+export const partsFit = (parts: ChartTextParts, width: number, font: ChartTextFont) => fittedWidth(wholeParts(parts), font, parts.gap) <= width;
 
 /** The words of one mark on one line. */
 export function fitParts(parts: ChartTextParts, width: number, others: OtherNames, font: ChartTextFont, options?: { keepEnd?: boolean }): FittedParts {
-  const { name, value } = parts;
+  const { name, value, gap = VALUE_GAP } = parts;
   if (parts.share && partsFit(parts, width, font)) return wholeParts(parts);
   const plain = plainParts(parts);
-  if (widthOf(joined(plain), font) <= width) return plain;
+  if (fittedWidth(plain, font, gap) <= width) return plain;
   const note = plain.name.slice(name.length);
-  const beside = value && fitName(name, width - widthOf(note + VALUE_GAP + value, font), others, font, options);
+  const beside = value && fitName(name, width - widthOf(note + gap + value, font), others, font, options);
   if (beside) return { name: beside + note, value };
   const alone = fitName(name, width - widthOf(note, font), others, font, options);
   if (alone) return { name: alone + note, value: '' };
@@ -194,7 +205,7 @@ export function leastParts(parts: ChartTextParts, others: OtherNames, font: Char
   const note = plain.name.slice(parts.name.length);
   const short = leastNameWidth(parts.name, others, font, options);
   const name = Math.min(short + widthOf(note, font), note ? leastNameWidth(plain.name, othersOfNoted(others, parts.repeats), font) : Infinity);
-  return { name, value: parts.value ? Math.min(fittedWidth(plain, font), short + widthOf(note + VALUE_GAP + parts.value, font)) : name };
+  return { name, value: parts.value ? Math.min(fittedWidth(plain, font, parts.gap), short + widthOf(note + (parts.gap ?? VALUE_GAP) + parts.value, font)) : name };
 }
 
 /** A name may go on to the next line after a space, `-`, `_` or `/`, and between two letters of a script that is written without spaces. */
@@ -323,6 +334,11 @@ export function fitAxisNames(names: readonly string[], { axis, width, height }: 
     if (!after) return shown[before] || (axis === 'column' || (clears(before - 1, every * pitch) && clears(before + 1, every * pitch)) ? hidden : '');
     return (after - middle) % apart === 0 && clears(before, after * pitch) && clears(before + 1, (every - after) * pitch) ? hidden : '';
   });
+}
+
+/** The names of rows `height` apart that are all written, in a gutter of `width`: each on its own row, with a dot where no short form is clear. */
+export function fitRowNames(names: readonly string[], { width, height }: Size, font: ChartTextFont): string[] {
+  return fitAxisNames(names, { axis: 'row', width, height }, font, { all: true, others: othersIn(names) });
 }
 
 /** How far a list of names has been measured, and the widest so far. Kept beside the names, it measures none of them twice. */

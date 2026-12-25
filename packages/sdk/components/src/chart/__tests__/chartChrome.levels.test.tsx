@@ -194,9 +194,7 @@ describe('Chart chrome levels (#2372)', () => {
         spec={{ kind: 'donut', slices: [{ id: 'a', label: name, value: 2 }] }} />
     </I18nProvider>);
     const legend = screen.getByRole('group', { name: '범례' });
-    const label = within(legend).getByText(`${name} · 2 · 100%`);
-    expect(label).toHaveClass('truncate');
-    expect(label).toHaveAttribute('title', name);
+    expect(within(legend).getByText(`${name} · 2 · 100%`).closest('[title]')).toHaveAttribute('title', `${name} · 2 · 100%`);
   });
   it.each(['frame', 'heatmap'])('%s reveals hover tools on focus and while More is open, keeping keyboard/AT access', async kind => {
     const user = userEvent.setup();

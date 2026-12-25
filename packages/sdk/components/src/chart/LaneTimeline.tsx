@@ -7,7 +7,11 @@ import { Button, InfoTip } from '@ap/ui';
 import { useI18n, useMessages } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { boundaryNotes, prepareLanes, segmentText, utcTick } from './laneTimelineGeometry';
+import { useSameValue } from './chartDrawing';
+import { rowAxisFont } from './chartMarks';
+import { fitRowNames } from './chartTextFit';
+import { useChartFontGeneration } from './chartTextMeasure';
+import { boundaryNotes, GUTTER, prepareLanes, ROW_HEIGHT, segmentText, utcTick } from './laneTimelineGeometry';
 import { itemAt } from '../itemAt';
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import { ChartCardHeader, ChartTrustFooter, ChartZoomButton } from './analysisChartFrameParts';
@@ -23,6 +27,9 @@ import { BodyTooltipPortal } from './bodyTooltipPortal';
 import { laneImageBlob } from './chartImageCopy';
 import type { LaneItem } from './laneTimelineModel';
 import { AnalysisSectionContext } from '../archetypes/AnalysisSectionContext';
+import { PaintedText } from './FittedText';
+import { clearGutterName, showGutterName } from './gutterName';
+import { useShownInputs } from './usePanelShown';
 import { useRangeBrush, type RangeBrushOptions } from './useRangeBrush';
 import { chartToolVariant } from './chartChrome';
 
@@ -70,6 +77,8 @@ export type LaneTimelineProps = {
   tickSpacing?: number;
 };
 const noInstants: number[] = [];
+/** The cell of a lane name inside its padding. */
+const LANE_NAME_ROOM = { width: GUTTER - 16, height: ROW_HEIGHT };
 /** Lane times are equipment wall-clock encoded as UTC epoch ms (ADR-0064): the CSV keeps the calendar digits and the ms, with no zone suffix (#2792 C3). */
 const wallClockCsv = (time: number) => new CsvVerbatim(new Date(time).toISOString().replace(/Z$/, ''));
 const noOverlays: TimelineOverlay[] = [];
@@ -86,6 +95,13 @@ export function LaneTimeline(props: LaneTimelineProps) {
   const [unavailable, setUnavailable] = useState(false);
   const markUnavailable = useCallback(() => setUnavailable(true), []);
   const model = useMemo(() => prepareLanes(props.lanes, props.densityInstants ?? noInstants), [props.lanes, props.densityInstants]);
+  const generation = useChartFontGeneration({ enabled: true });
+  const labels = useSameValue(model.lanes.map(lane => lane.label));
+  const shown = useShownInputs({ labels, generation });
+  const laneNames = useMemo(() => {
+    // Without a document nothing measures, so a server writes the names whole; so does a panel that was never shown.
+    return typeof document === 'undefined' || shown?.labels !== labels ? labels : fitRowNames(labels, LANE_NAME_ROOM, rowAxisFont());
+  }, [labels, shown]);
   const overlays = useMemo(() => validateOverlays(props.overlays ?? noOverlays), [props.overlays]);
   const overlayLines = useMemo(() => overlaySummaries(overlays), [overlays]);
   const [localSelection, setLocalSelection] = useState<string | null>(props.defaultSelectedId ?? null);
@@ -164,7 +180,7 @@ export function LaneTimeline(props: LaneTimelineProps) {
     }
     return rows;
   });
-  const capture = () => laneImageBlob({ axis: axis.current, plot: canvas.current, overlay: overlay.current, labels: spacer.current, scroll: scroll.current });
+  const capture = () => laneImageBlob({ axis: axis.current, plot: canvas.current, overlay: overlay.current, labels: spacer.current, names: laneNames, scroll: scroll.current });
   function summary(item: typeof focused) {
     if (!item) return '';
     return segmentText(model, item, props.formatTooltip, lang);
@@ -207,10 +223,18 @@ export function LaneTimeline(props: LaneTimelineProps) {
     <div className="scrollbar-panel overflow-x-auto">
       <div className="min-w-[352px]">
         <canvas ref={axis} aria-hidden className="block w-full" />
-        <div ref={scroll} data-lane-scroll className="relative scrollbar-panel overflow-y-auto overscroll-contain">
-          <div className="sticky top-0 h-0"><canvas ref={canvas} role="img" aria-label={props.ariaLabel} className="block w-full touch-pan-y" /><canvas ref={overlay} aria-hidden className="pointer-events-none absolute left-0 top-0 block w-full" /></div>
+        <div ref={scroll} data-lane-scroll onScroll={() => clearGutterName(canvas.current)} className="relative scrollbar-panel overflow-y-auto overscroll-contain">
+          <div className="sticky top-0 h-0"><canvas ref={canvas} role="img" aria-label={props.ariaLabel} className="block w-full touch-pan-y"
+            onPointerLeave={() => clearGutterName(canvas.current)}
+            onPointerMove={event => {
+              const { left, top } = event.currentTarget.getBoundingClientRect();
+              const row = Math.floor((event.clientY - top + (scroll.current?.scrollTop ?? 0)) / ROW_HEIGHT);
+              showGutterName(event.currentTarget, event.clientX - left < GUTTER ? labels[row] : undefined, laneNames[row]);
+            }} /><canvas ref={overlay} aria-hidden className="pointer-events-none absolute left-0 top-0 block w-full" /></div>
           <div ref={spacer} className="pointer-events-none relative">
-            {model.lanes.map(lane => <div key={lane.id} className="h-6 w-28 truncate bg-surface-card px-2 py-1 text-text-secondary" title={lane.label}>{lane.label}</div>)}
+            {model.lanes.map((lane, i) => <div key={lane.id} className="relative h-6 w-28 overflow-hidden whitespace-nowrap bg-surface-card px-2 py-1 text-text-secondary">
+              {laneNames[i] === lane.label ? lane.label : <><span className="sr-only">{lane.label}</span><PaintedText text={laneNames[i] ?? ''} /></>}
+            </div>)}
           </div>
         </div>
       </div>
