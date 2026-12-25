@@ -905,9 +905,11 @@ describe('upgrade.sh ordering (stub docker)', () => {
     assert.doesNotMatch(r.log, new RegExp(SECRET));
     assert.doesNotMatch(r.out + r.err, new RegExp(SECRET));
   });
-  test('#4792: a Compose version below 2.24.4, or one that cannot be read, is refused before any other docker call', () => {
+  test('#4792: a Compose version below 2.24.4, or one that cannot be read, is refused before any other docker call and leaves no backup directory', () => {
+    const missing = join(tmp(), 'new', 'backups');
     for (const [version, says] of COMPOSE_REFUSED)
-      assertComposeRefused(go({ STUB_COMPOSE_VERSION: version }), says);
+      assertComposeRefused(go({ STUB_COMPOSE_VERSION: version, BACKUP_ROOT: missing }), says);
+    assert.equal(existsSync(dirname(missing)), false);
     for (const version of COMPOSE_TAKEN) {
       const r = go({ STUB_COMPOSE_VERSION: version });
       assert.equal(r.code, 0, r.err);
