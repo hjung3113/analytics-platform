@@ -3220,6 +3220,409 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
         }, 15_000);
       });
 
+      describe('«나만» after a share whose answer was lost (#4799)', () => {
+        const ASK = '«나만»으로 바꿀까요?';
+        const GROUP_FACT = `"${NAME}" 뷰는 지금 그룹(야간조)과 공유 중입니다.`;
+        const DONE = `"${NAME}" 뷰는 이제 나만 볼 수 있습니다.`;
+        const SAVED = `"${NAME}" 뷰를 저장했습니다.`;
+        const SHARED = { kind: 'groups', groupIds: ['g1'] };
+        const change = (store: FakeViewStore, next: object) => {
+          const view = made(store);
+          if (!view) throw new Error('the new view is not stored');
+          store.rows.set(view.id, { ...view, ...next, version: view.version + 1 } as typeof view);
+        };
+        /** The first share is applied (as `applied`, when given) but reported as failed, and the person picks «나만». */
+        async function lost(applied?: object, before?: (user: ReturnType<typeof userEvent.setup>) => Promise<void>) {
+          const { user, store } = await asked();
+          await before?.(user);
+          const { setVisibility } = store;
+          store.setVisibility = async (...args) => {
+            store.setVisibility = setVisibility;
+            // The list that the save asked for is read before the share, so it holds «나만».
+            await new Promise(done => setTimeout(done, 20));
+            await setVisibility(...args);
+            if (applied) change(store, applied);
+            return { ok: false, reason: 'unavailable' };
+          };
+          await share(user);
+          await sharePicker().findByRole('alert');
+          await user.click(sharePicker().getByRole('radio', { name: '나만' }));
+          store.calls.length = 0;
+          return { user, store };
+        }
+        const question = async () => within(await screen.findByRole('alertdialog', { name: ASK }));
+        const answer = async (user: ReturnType<typeof userEvent.setup>, name: '«나만»으로 바꾸기' | '취소') => user.click((await question()).getByRole('button', { name }));
+        const said = () => sharePicker().getByRole('alert').textContent;
+        const listed = async (user: ReturnType<typeof userEvent.setup>) => {
+          await user.click(selector());
+          return screen.findByRole('button', row(NAME));
+        };
+
+        it('names the group and writes only after the person agrees; the list shows the result', async () => {
+          const { user, store } = await lost();
+          await share(user);
+          expect((await question()).getByText(GROUP_FACT)).toBeVisible();
+          expect(store.calls).toEqual([]);
+          expect(made(store)).toMatchObject({ visibility: SHARED });
+          expect(toasts()).not.toContain(SAVED);
+          await answer(user, '«나만»으로 바꾸기');
+          await expectSwitched();
+          expect(store.calls).toEqual(['setVisibility']);
+          expect(made(store)).toMatchObject({ panels: edited, visibility: { kind: 'private' } });
+          expect(toasts()).toContain(DONE);
+          expect(toasts()).not.toContain(SAVED);
+          expect(await listed(user)).toHaveTextContent('나만');
+        }, 15_000);
+
+        it('leaves the sharing as it is on Cancel: the picker says it, the list shows it, and closing stays on the screen', async () => {
+          const { user, store } = await lost();
+          const read = gateOf();
+          store.getHold.set(made(store)?.id ?? '', read.promise);
+          await share(user);
+          // A browser takes the focus from a button that becomes disabled; jsdom leaves it there, and blurs only an enabled one.
+          const pressed = sharePicker().getByRole<HTMLButtonElement>('button', { name: '공유 대상 저장' });
+          act(() => { pressed.disabled = false; pressed.blur(); pressed.disabled = true; });
+          expect(document.body).toHaveFocus();
+          read.release();
+          await answer(user, '취소');
+          await waitFor(() => expect(said()).toBe(`아직 바꾸지 않았습니다. ${GROUP_FACT}`));
+          await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+          expect(screen.getByRole('dialog', { name: '공유 대상' })).toContainElement(document.activeElement as HTMLElement);
+          expect(sharePicker().getByRole('radio', { name: '나만' })).toBeChecked();
+          await cancel(user);
+          await expectStayed(NAME);
+          expect(store.calls).toEqual([]);
+          expect(made(store)).toMatchObject({ visibility: SHARED });
+          expect(toasts()).not.toContain(SAVED);
+          const shown = await listed(user);
+          expect(shown).toHaveTextContent('야간조');
+          expect(shown).not.toHaveTextContent('나만');
+        }, 15_000);
+
+        const REQUESTED = `"${NAME}" 뷰는 지금 공식 등록 승인을 기다리고 있습니다. «나만»으로 바꾸면 공식 등록 신청이 취소됩니다.`;
+        it.each([
+          ['people', { visibility: { kind: 'people', userIds: ['u7', 'u8'] } }, `"${NAME}" 뷰는 지금 2명과 공유 중입니다.`, ['setVisibility']],
+          ['a group the list does not know', { visibility: { kind: 'groups', groupIds: ['g1', 'g9'] } }, `"${NAME}" 뷰는 지금 그룹 2개와 공유 중입니다.`, ['setVisibility']],
+          ['an official request', { visibility: { kind: 'private' }, approval: 'pending' }, REQUESTED, ['withdraw']],
+          ['a group and an official request', { approval: 'pending' }, `${GROUP_FACT} ${REQUESTED}`, ['withdraw', 'setVisibility']],
+        ] as const)('names %s and takes all of it back', async (_name, applied, text, calls) => {
+          const { user, store } = await lost(applied);
+          await share(user);
+          expect((await question()).getByText(text)).toBeVisible();
+          expect(store.calls).toEqual([]);
+          await answer(user, '«나만»으로 바꾸기');
+          await expectSwitched();
+          expect(store.calls).toEqual(calls);
+          expect(made(store)).toMatchObject({ visibility: { kind: 'private' }, approval: 'none' });
+          expect(toasts()).toContain(DONE);
+        }, 15_000);
+
+        it('asks nothing and writes nothing over an approved view: the picker says why', async () => {
+          const { user, store } = await lost({ visibility: { kind: 'official' }, approval: 'approved' });
+          await share(user);
+          await waitFor(() => expect(sharePicker().getByRole('alert')).toHaveTextContent('공식 뷰로 등록되어 있어 여기서 «나만»으로 바꿀 수 없습니다'));
+          expect(screen.queryByRole('alertdialog')).toBeNull();
+          await cancel(user);
+          await expectStayed(NAME);
+          expect(store.calls).toEqual([]);
+          expect(toasts()).not.toContain(SAVED);
+        }, 15_000);
+
+        it('refuses the answer when another tab changed the sharing behind the question, and asks again about the new state', async () => {
+          const { user, store } = await lost();
+          await share(user);
+          await question();
+          change(store, { visibility: { kind: 'people', userIds: ['u7'] } });
+          await answer(user, '«나만»으로 바꾸기');
+          await waitFor(() => expect(sharePicker().getByRole('alert')).toHaveTextContent(CONFLICT));
+          expect(made(store)).toMatchObject({ visibility: { kind: 'people', userIds: ['u7'] } });
+          await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+          await share(user);
+          expect((await question()).getByText(`"${NAME}" 뷰는 지금 1명과 공유 중입니다.`)).toBeVisible();
+          await answer(user, '«나만»으로 바꾸기');
+          await expectSwitched();
+          expect(made(store)).toMatchObject({ visibility: { kind: 'private' } });
+        }, 15_000);
+
+        it('keeps the sharing when the withdrawal went through and the sharing could not be changed', async () => {
+          const { user, store } = await lost({ approval: 'pending' });
+          const { setVisibility } = store;
+          store.setVisibility = async () => { store.setVisibility = setVisibility; return { ok: false, reason: 'unavailable' }; };
+          await share(user);
+          await answer(user, '«나만»으로 바꾸기');
+          await waitFor(() => expect(sharePicker().getByRole('alert')).toHaveTextContent('«나만»으로 바꾸지 못했습니다'));
+          expect(toasts()).not.toContain(DONE);
+          await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+          await share(user);
+          expect((await question()).getByText(GROUP_FACT)).toBeVisible();
+          await answer(user, '«나만»으로 바꾸기');
+          await expectSwitched();
+          expect(made(store)).toMatchObject({ visibility: { kind: 'private' }, approval: 'none' });
+        }, 15_000);
+
+        describe('what is said after a write comes from the store', () => {
+          const NOT_SAVED = '지금은 저장할 수 없습니다. 입력은 그대로이니 다시 시도하세요.';
+          const CHANGED = '다른 곳에서 먼저 바뀌었습니다. 바뀐 저장본을 불러왔습니다. 내용을 확인하고 다시 저장하세요.';
+          const FAILED = '«나만»으로 바꾸지 못했습니다.';
+          const PERSON_FACT = `"${NAME}" 뷰는 지금 1명과 공유 중입니다.`;
+          const REQUEST_FACT = `"${NAME}" 뷰는 지금 공식 등록 승인을 기다리고 있습니다.`;
+          const WITHDRAWN = '공식 등록 신청은 취소했습니다.';
+          const GONE = `"${NAME}" 뷰가 더 이상 없습니다. 다른 곳에서 삭제했을 수 있습니다.`;
+          const UNREAD = `"${NAME}" 뷰를 지금 누가 볼 수 있는지 확인하지 못했습니다.`;
+          const PRIVATE = { visibility: { kind: 'private' }, approval: 'none' };
+          const PERSON = { visibility: { kind: 'people', userIds: ['u7'] } };
+          type Write = 'withdraw' | 'setVisibility';
+          const remove = (store: FakeViewStore) => { store.rows.delete(made(store)?.id ?? ''); };
+          /** The next `write` meets `fault`; the ones after it are answered as usual. */
+          const onNext = (store: FakeViewStore, write: Write, fault: (send: () => Promise<unknown>) => Promise<unknown>) => {
+            const real = store[write] as (...args: unknown[]) => Promise<unknown>;
+            Object.assign(store, { [write]: async (...args: unknown[]) => { Object.assign(store, { [write]: real }); return fault(() => real(...args)); } });
+          };
+          const refusal = { ok: false, reason: 'unavailable' };
+          const faults = {
+            'was applied but its answer was lost': async (_store: FakeViewStore, send: () => Promise<unknown>) => { await send(); return refusal; },
+            'was refused and changed nothing': async (store: FakeViewStore, send: () => Promise<unknown>) => { store.failShare = true; const result = await send(); store.failShare = false; return result; },
+            'met a view that another tab shares otherwise': async (store: FakeViewStore, send: () => Promise<unknown>) => { change(store, PERSON); return send(); },
+            'met a view that another tab made private': async (store: FakeViewStore, send: () => Promise<unknown>) => { change(store, PRIVATE); return send(); },
+            'met a view that was deleted': async (store: FakeViewStore, send: () => Promise<unknown>) => { remove(store); return send(); },
+          };
+          type Fault = keyof typeof faults;
+          const APPLIED = 'was applied but its answer was lost';
+          const REFUSED = 'was refused and changed nothing';
+          const SHARED_ELSE = 'met a view that another tab shares otherwise';
+          const MADE_PRIVATE = 'met a view that another tab made private';
+          const DELETED = 'met a view that was deleted';
+          const pending = { approval: 'pending' };
+          const both = ['withdraw', 'setVisibility'];
+
+          /** `text` is what the picker says and `row` what the list then shows; without them the step ended with the view private. */
+          it.each<[string, object | undefined, Write, Fault, string[], { text: string; stored: object | null; row?: string }?]>([
+            ['the change', undefined, 'setVisibility', APPLIED, ['setVisibility']],
+            ['the change', undefined, 'setVisibility', REFUSED, ['setVisibility'], { text: `${FAILED} ${NOT_SAVED} ${GROUP_FACT}`, stored: { visibility: SHARED }, row: '야간조' }],
+            ['the change', undefined, 'setVisibility', SHARED_ELSE, ['setVisibility'], { text: `${FAILED} ${CHANGED} ${PERSON_FACT}`, stored: PERSON, row: '1명' }],
+            ['the change', undefined, 'setVisibility', MADE_PRIVATE, ['setVisibility']],
+            ['the change', undefined, 'setVisibility', DELETED, ['setVisibility'], { text: GONE, stored: null }],
+            ['the withdrawal', pending, 'withdraw', APPLIED, ['withdraw'], { text: `${FAILED} ${NOT_SAVED} ${GROUP_FACT}`, stored: { visibility: SHARED, approval: 'none' }, row: '야간조' }],
+            ['the withdrawal', pending, 'withdraw', REFUSED, ['withdraw'], { text: `${FAILED} ${NOT_SAVED} ${GROUP_FACT} ${REQUEST_FACT}`, stored: { visibility: SHARED, approval: 'pending' }, row: '야간조' }],
+            ['the withdrawal', pending, 'withdraw', SHARED_ELSE, ['withdraw'], { text: `${FAILED} ${CHANGED} ${PERSON_FACT} ${REQUEST_FACT}`, stored: { ...PERSON, approval: 'pending' }, row: '1명' }],
+            ['the withdrawal', pending, 'withdraw', MADE_PRIVATE, ['withdraw']],
+            ['the withdrawal', pending, 'withdraw', DELETED, ['withdraw'], { text: GONE, stored: null }],
+            ['the withdrawal alone', { visibility: { kind: 'private' }, approval: 'pending' }, 'withdraw', APPLIED, ['withdraw']],
+            ['the change after the withdrawal', pending, 'setVisibility', APPLIED, both],
+            ['the change after the withdrawal', pending, 'setVisibility', REFUSED, both, { text: `${WITHDRAWN} ${FAILED} ${NOT_SAVED} ${GROUP_FACT}`, stored: { visibility: SHARED, approval: 'none' }, row: '야간조' }],
+            ['the change after the withdrawal', pending, 'setVisibility', SHARED_ELSE, both, { text: `${WITHDRAWN} ${FAILED} ${CHANGED} ${PERSON_FACT}`, stored: { ...PERSON, approval: 'none' }, row: '1명' }],
+            ['the change after the withdrawal', pending, 'setVisibility', MADE_PRIVATE, both],
+            ['the change after the withdrawal', pending, 'setVisibility', DELETED, both, { text: `${WITHDRAWN} ${GONE}`, stored: null }],
+          ])('%s (%o, %s) %s', async (_name, applied, write, fault, calls, open) => {
+            const answers: unknown[] = [];
+            switchSave.heard = heard => answers.push(heard);
+            const { user, store } = await lost(applied);
+            onNext(store, write, send => faults[fault](store, send));
+            await share(user);
+            await answer(user, '«나만»으로 바꾸기');
+            if (!open) {
+              await expectSwitched();
+              expect(toasts()).toContain(DONE);
+              expect(made(store)).toMatchObject({ ...PRIVATE, panels: edited });
+              expect(await listed(user)).toHaveTextContent('나만');
+            } else {
+              await waitFor(() => expect(said()).toBe(open.text));
+              await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+              expect(answers).toEqual([]);
+              expect(toasts()).not.toContain(DONE);
+              await cancel(user);
+              await closed();
+              expect(screen.getByText('패널: trend')).toBeInTheDocument();
+              if (open.stored) expect(made(store)).toMatchObject(open.stored);
+              else expect(made(store)).toBeUndefined();
+              if (open.row) expect(await listed(user)).toHaveTextContent(open.row);
+              else {
+                await user.click(selector());
+                await screen.findByRole('button', row(stored.name));
+                await waitFor(() => expect(screen.queryByRole('button', row(NAME))).toBeNull());
+              }
+            }
+            expect(toasts()).not.toContain(SAVED);
+            expect(store.calls).toEqual(calls);
+            expect(answers).toEqual([!open]);
+          }, 15_000);
+
+          it('says that a view deleted before the question does not exist any more: no question, no write, and the list drops it', async () => {
+            const { user, store } = await lost();
+            remove(store);
+            await share(user);
+            await waitFor(() => expect(said()).toBe(GONE));
+            expect(screen.queryByRole('alertdialog')).toBeNull();
+            expect(store.calls).toEqual([]);
+            expect(toasts()).not.toContain(SAVED);
+            await cancel(user);
+            await closed();
+            expect(selector()).not.toHaveAccessibleName(`저장된 뷰: ${stored.name}`);
+            await user.click(selector());
+            await screen.findByRole('button', row(stored.name));
+            await waitFor(() => expect(screen.queryByRole('button', row(NAME))).toBeNull());
+          }, 15_000);
+
+          it.each([
+            ['fails', undefined, 'setVisibility', (store: FakeViewStore) => { store.failGet = true; }, `${UNREAD} ${NOT_SAVED}`],
+            ['is denied', undefined, 'setVisibility', (store: FakeViewStore) => { store.denied.add(made(store)?.id ?? ''); }, `${UNREAD} 저장할 권한이 없습니다. 입력은 그대로입니다.`],
+            ['fails after the withdrawal', pending, 'setVisibility', (store: FakeViewStore) => { store.failGet = true; }, `${WITHDRAWN} ${UNREAD} ${NOT_SAVED}`],
+          ] as const)('says only that the sharing could not be checked when the read after a lost answer %s', async (_name, applied, write, breakRead, text) => {
+            const { user, store } = await lost(applied);
+            onNext(store, write, async send => { await send(); breakRead(store); return refusal; });
+            await share(user);
+            await answer(user, '«나만»으로 바꾸기');
+            await waitFor(() => expect(said()).toBe(text));
+            expect(toasts()).not.toContain(DONE);
+            expect(made(store)).toMatchObject(PRIVATE);
+          }, 15_000);
+
+          it('says that the view became official behind the question, and asks no more', async () => {
+            const { user, store } = await lost(pending);
+            onNext(store, 'withdraw', send => { change(store, { visibility: { kind: 'official' }, approval: 'approved' }); return send(); });
+            await share(user);
+            await answer(user, '«나만»으로 바꾸기');
+            await waitFor(() => expect(said()).toBe(`"${NAME}" 뷰는 공식 뷰로 등록되어 있어 여기서 «나만»으로 바꿀 수 없습니다.`));
+            expect(store.calls).toEqual(['withdraw']);
+          }, 15_000);
+
+          it('ends without the switch when the tab that made the view private also stored other panels', async () => {
+            const theirs = { version: 1, instances: [{ id: 'theirs', source: { kind: 'declared', panel: 'theirs' }, inputs: [], outputs: [] }] };
+            const { user, store } = await lost();
+            onNext(store, 'setVisibility', send => { change(store, { ...PRIVATE, panels: theirs }); return send(); });
+            await share(user);
+            await answer(user, '«나만»으로 바꾸기');
+            await expectStayed(NAME);
+            expect(toasts()).toContain(DONE);
+            expect(made(store)).toMatchObject({ ...PRIVATE, panels: theirs });
+          }, 15_000);
+        });
+
+        type User = ReturnType<typeof userEvent.setup>;
+        const openSecond = async (user: User) => {
+          const dialog = await openDialog(user);
+          await user.type(dialog.getByLabelText('뷰 이름'), '둘째 화면');
+          await user.click(dialog.getByRole('radio', { name: /공유 대상 지정/ }));
+          await user.click(dialog.getByRole('button', { name: '저장' }));
+          await screen.findByRole('dialog', { name: '공유 대상' });
+        };
+        const renameGroup = async (user: User, from: string, to: string) => {
+          await user.click(sharePicker().getByRole('button', { name: `${from} 편집` }));
+          const editor = within(await screen.findByRole('dialog', { name: '그룹 편집' }));
+          await user.clear(editor.getByLabelText('그룹 이름'));
+          await user.type(editor.getByLabelText('그룹 이름'), to);
+          await user.click(editor.getByRole('button', { name: '변경 저장' }));
+          await sharePicker().findByRole('checkbox', { name: new RegExp(`^${to}`) });
+        };
+        /** Shares the second view, whose answer is lost, and asks for «나만». */
+        const expectAskedFor = async (user: User, group: string) => {
+          await share(user);
+          await sharePicker().findByRole('alert');
+          await user.click(sharePicker().getByRole('radio', { name: '나만' }));
+          await share(user);
+          expect((await question()).getByText(`"둘째 화면" 뷰는 지금 그룹(${group})과 공유 중입니다.`)).toBeVisible();
+        };
+
+        it('names a group as the picker does after it was renamed there', async () => {
+          const { user } = await lost(undefined, async user => {
+            await user.click(sharePicker().getByRole('button', { name: '야간조 편집' }));
+            const editor = within(await screen.findByRole('dialog', { name: '그룹 편집' }));
+            await user.clear(editor.getByLabelText('그룹 이름'));
+            await user.type(editor.getByLabelText('그룹 이름'), '심야조');
+            await user.click(editor.getByRole('button', { name: '변경 저장' }));
+            await sharePicker().findByRole('checkbox', { name: '심야조 (1명)' });
+          });
+          await share(user);
+          expect((await question()).getByText(`"${NAME}" 뷰는 지금 그룹(심야조)과 공유 중입니다.`)).toBeVisible();
+        }, 15_000);
+
+        it.each(['without the group', 'with its first name'] as const)('names a group made and renamed in the picker when an older list %s answers after it', async snapshot => {
+          const { user, store } = await asked();
+          await cancel(user);
+          await closed();
+          const { listGroups, setVisibility } = store;
+          const [groupMade, older] = [gateOf(), gateOf()];
+          store.listGroups = async (...args) => {
+            store.listGroups = listGroups;
+            if (snapshot === 'with its first name') await groupMade.promise;
+            const read = structuredClone(await listGroups(...args));
+            await older.promise;
+            return read;
+          };
+          store.setVisibility = async (...args) => { store.setVisibility = setVisibility; await setVisibility(...args); return { ok: false, reason: 'unavailable' }; };
+          await openSecond(user);
+          await user.click(sharePicker().getByRole('button', { name: '새 그룹 만들기' }));
+          const editor = within(await screen.findByRole('dialog', { name: '새 그룹 만들기' }));
+          await user.type(editor.getByLabelText('그룹 이름'), '새 교대');
+          await user.click(editor.getByRole('button', { name: '그룹 만들기' }));
+          await sharePicker().findByRole('checkbox', { name: /^새 교대/ });
+          await act(async () => { groupMade.release(); });
+          await renameGroup(user, '새 교대', '심야 교대');
+          await act(async () => { older.release(); });
+          await expectAskedFor(user, '심야 교대');
+        }, 15_000);
+
+        it('keeps the names of this picker when a group write of an earlier one answers late', async () => {
+          const { user, store } = await asked();
+          const { createGroup, setVisibility } = store;
+          const late = gateOf();
+          store.createGroup = async (...args) => { store.createGroup = createGroup; const made = await createGroup(...args); await late.promise; return made; };
+          await user.click(sharePicker().getByRole('button', { name: '새 그룹 만들기' }));
+          const editor = within(await screen.findByRole('dialog', { name: '새 그룹 만들기' }));
+          await user.type(editor.getByLabelText('그룹 이름'), '새 교대');
+          await user.click(editor.getByRole('button', { name: '그룹 만들기' }));
+          await user.click(editor.getByRole('button', { name: '취소' }));
+          await cancel(user);
+          await closed();
+          store.setVisibility = async (...args) => { store.setVisibility = setVisibility; await setVisibility(...args); return { ok: false, reason: 'unavailable' }; };
+          await openSecond(user);
+          await renameGroup(user, '야간조', '심야조');
+          await user.click(sharePicker().getByRole('checkbox', { name: /^심야조/ }));
+          await act(async () => { late.release(); });
+          await expectAskedFor(user, '심야조');
+        }, 15_000);
+
+        it.each([
+          ['fails', (store: FakeViewStore) => { store.failGet = true; }],
+          ['is denied', (store: FakeViewStore) => { store.denied.add(made(store)?.id ?? ''); }],
+        ] as const)('says that the sharing could not be checked when the read %s', async (_name, breakRead) => {
+          const { user, store } = await lost();
+          breakRead(store);
+          await share(user);
+          await waitFor(() => expect(sharePicker().getByRole('alert')).toHaveTextContent('지금 누가 볼 수 있는지 확인하지 못했습니다'));
+          expect(sharePicker().getByRole('alert')).not.toHaveTextContent('저장했지만');
+          expect(screen.queryByRole('alertdialog')).toBeNull();
+          expect(toasts()).not.toContain(SAVED);
+          expect(store.calls).toEqual([]);
+        }, 15_000);
+
+        it('asks nothing when the stored view is private: one read ends the step', async () => {
+          const { user, store } = await lost({ visibility: { kind: 'private' } });
+          const { id } = made(store) ?? { id: '' };
+          const get = vi.spyOn(store, 'get');
+          await share(user);
+          await expectSwitched();
+          expect(get.mock.calls.filter(([read]) => read === id)).toHaveLength(1);
+          expect(store.calls).toEqual([]);
+          expect(toasts()).toContain(SAVED);
+        }, 15_000);
+
+        it('writes nothing when the menu is left with the question open, and the waiting switch never happens', async () => {
+          const answers: unknown[] = [];
+          switchSave.heard = heard => answers.push(heard);
+          const { user, store } = await lost();
+          await share(user);
+          await question();
+          await act(async () => { platform.navigate(`/live?scopeId=MEM&${period}`); });
+          expect(platform.route?.menu.id).toBe('live');
+          await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+          await closed();
+          expect(store.calls).toEqual([]);
+          expect(made(store)).toMatchObject({ visibility: SHARED });
+          expect(answers).toEqual([false]);
+        }, 15_000);
+      });
+
       it('never switches once the menu was left with the share step open', async () => {
         const answers: unknown[] = [];
         switchSave.heard = answer => answers.push(answer);
