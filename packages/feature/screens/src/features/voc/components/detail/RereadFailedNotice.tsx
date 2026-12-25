@@ -87,7 +87,7 @@ export function RereadFailedNotice({
           </div>
         }
       >
-        <span key={count}>최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.</span>
+        <span key={count} className="break-keep">최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.</span>
       </Callout>
     </div>
   );
