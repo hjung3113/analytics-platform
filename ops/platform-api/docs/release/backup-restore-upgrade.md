@@ -288,8 +288,10 @@ With a declaration bundle, an older web image needs the same match before the st
 `:local` backend image, as in **Declaration-backed release inputs** above.
 The nested backup still records the containers' images, so preloaded `:local` tags do not mislabel the data.
 
-**Do not change the volume settings for an upgrade** (`RELEASE_POSTGRES_VOLUME`, `RELEASE_MINIO_VOLUME`, or the volumes in the compose files): the
-script does not compare them. It only notices, after the start in step 3, that `postgres` runs another database cluster, and a physical copy counts as the same one.
+**Do not change the volume settings for an upgrade** (`RELEASE_POSTGRES_VOLUME`, `RELEASE_MINIO_VOLUME`, or the volumes in the compose files and overrides): the
+script does not compare them. After the start in step 3 it notices only two things: `postgres` runs another database cluster, or `minio` does not have the
+attachment bucket that was just backed up (an empty volume, for example). It does not notice a physical copy of the database, or a `minio` volume with other
+or older objects that has a bucket of that name, and it does not look at the volumes again after step 3.
 To move data, take a backup and [restore it into a new project](#restore-into-an-isolated-project).
 
 1. Compares the applied migrations of the database (`drizzle.__drizzle_migrations`, count and hashes) with the migrations of the
@@ -314,19 +316,25 @@ To move data, take a backup and [restore it into a new project](#restore-into-an
 
    After the verified backup it runs `up -d` for `postgres` and `minio`, so that changed images or settings of theirs take effect
    before the migration. When this part fails, the script stops here too: nothing is migrated and the backend stays stopped.
-   - *They did not become ready, or their start was interrupted:* the start above no longer holds. Correct the cause, make sure that `RELEASE_POSTGRES_VOLUME` and
-     `RELEASE_MINIO_VOLUME` (also exported ones) name the volumes that were in use before this run, and start both with the command it prints. Only
-     then run `upgrade.sh` again with the same arguments, or start the backend if it was running when the script started. If it was not, the other way is
+   - *They did not become ready, or their start was interrupted:* the start above no longer holds. Correct the cause, make sure that the volume settings (`RELEASE_POSTGRES_VOLUME`
+     and `RELEASE_MINIO_VOLUME`, also exported ones, the compose files and overrides) name the volumes that were in use before this run, and start both with
+     the command it prints. After an interrupted start the first run of that command may only clean up and fail: run it once more then. If it fails again,
+     correct the cause it names. Only then run `upgrade.sh` again with the same arguments, or start the backend if it was running when the script started. If it was not, the other way is
      to go back as described [there](#the-backend-was-not-running-when-the-script-started).
-   - *Postgres runs another database, or the script could not read which one:* start nothing. Restore the backup it names into a new project.
+   - *Postgres runs another database, minio does not have the attachment bucket that was backed up, or one of them cannot be read:* start nothing and do not
+     run the script again as it is: the containers may be on other volumes now. The run did not change or remove the volumes that were in use before.
+     If a volume setting was changed (the two variables, a compose file or an override), name the earlier volumes again, then start `postgres` and `minio`
+     with the command it prints, which moves them back. Only then run `upgrade.sh` again with the same arguments, or start the backend if it was running when
+     the script started. If no volume setting was changed, or that does not help, restore the backup it names into a new project.
 4. Moves the backend, migrate and web image ids read before the check onto the `:local` tags together and runs the `migrate` job. On a non-zero exit
    the backend **stays stopped** and the script prints the journal inspection command and, if the backend was running
    when the script started ([otherwise](#the-backend-was-not-running-when-the-script-started)), the `restore.sh` command for the matching backup and the image rollback tags (backend, migrate and web).
 5. `up -d --no-build`, then waits for `/health/ready` 200. The start does not build images, so a `pull_policy: build` in the
    compose files cannot replace the checked image. If `up -d` finished but readiness fails within 120 s, the script prints the rollback block and
-   stops, but the stack stays **up**: backend and edge run on the new images over the migrated database
-   (`restart: unless-stopped`) and may still become ready and take writes. Before starting a restore, stop them:
-   `docker compose -p <project> --env-file <env> -f <compose> stop backend edge` (printed with the script's values).
+   stops, but the stack stays **up**: backend and edge run on the new images
+   (`restart: unless-stopped`) and may still become ready and take writes. The script does not identify the database again after this start.
+   Before starting a restore, stop them with the `docker stop <backend container> <edge container>` it prints. That command needs no compose file, so it also
+   works when one is broken or gone. When docker does not answer, the script prints how to find the two names; do not stop `postgres` or `minio`.
    If `up -d` itself fails or is interrupted (an unhealthy backend makes it fail, because edge waits for it), the stack may be up fully,
    in part or not at all: the script asks docker and prints which of backend and edge run (a restarting one counts), and that stop
    command when one does. To go on with the new release, correct the cause, then run the `up -d --no-build` it prints; with a pin file, which
@@ -354,7 +362,8 @@ before; `restore.sh` does not compare that. A refusal for the images (missing, d
 there was no backend container) is not about the database: see «Images» under [Restore](#restore-into-an-isolated-project). Before
 you *go on* with `upgrade.sh local` after such a restore, `:local` must name the new images again.
 Two exceptions, both in [step 3](#upgrade). When `postgres` and `minio` did not start with their settings, the block has no *go on*: the
-script names the rerun once, after the command that starts them. When postgres then runs another database or that cannot be read, it prints only the restore of this run's backup, not this block.
+script names the rerun once, after the command that starts them. When postgres then runs another database, minio does not have the backed up bucket, or one of
+them cannot be read, it prints the way back to the earlier volumes and the restore of this run's backup, not this block.
 
 After a failure in step 3 you may also start the installation as it was, if `postgres` and `minio` were not the cause (otherwise do
 what the script prints, see step 3), the script ended without `The maintenance lock is KEPT`

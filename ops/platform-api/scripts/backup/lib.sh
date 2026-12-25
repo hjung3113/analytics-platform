@@ -198,7 +198,7 @@ bk_data_up_cmd() { # starts postgres and minio and applies their settings. Witho
 # as it is; compose (which can restart it for a changed network, also with --no-recreate) is asked only for a missing one.
 bk_data_services_up() {
   local kept='Nothing was stopped or recreated.' svc rc state end fix missing='' started=() item
-  fix="After correcting the cause, run this again. A corrected image or setting reaches an existing container only with the command below; RELEASE_POSTGRES_VOLUME and RELEASE_MINIO_VOLUME must name the volumes these containers use now: $(bk_data_up_cmd)"
+  fix="After correcting the cause, run this again. A corrected image or setting reaches an existing container only with the command below; the volume settings (RELEASE_POSTGRES_VOLUME, RELEASE_MINIO_VOLUME, compose files and overrides) must name the volumes these containers use now: $(bk_data_up_cmd)"
   end=$((SECONDS + ${BK_DATA_WAIT_SECONDS:-120}))
   for svc in postgres minio; do
     rc=0
