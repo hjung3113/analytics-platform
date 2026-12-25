@@ -1,6 +1,6 @@
 #### 최근 본 화면
 
-**최근 본 화면 (Decided, #4381).** Kernel은 `drill`을 선언한 메뉴에서 사용자가 단계 이동, 경로 바, 다른 보기로 떠난 화면을 메모리에 적는다. `DrillLayout`은 `@ap/kernel/host`의 `useRecentScreens()`로 읽는다.
+**최근 본 화면 (Decided, #4381).** Kernel은 `drill`을 선언한 메뉴에서 사용자가 단계 이동, 경로 바, 다른 보기로 떠난 화면을 메모리에 적는다. `DrillLayout`은 `@ap/kernel/host`의 `useRecentScreens()`로 읽는다. 줄을 계산하지 않는 두 훅이 버튼을 정한다. `useKeepsRecentScreens()`는 이 자리가 보이는 화면을 적는지, `useHasRecentScreens()`는 돌아갈 화면이 있는지 답한다.
 
 - **한 화면:** 적용한 조회 조건, 단계 값과 나누기 기준, `drill.viewKeys`의 값이 같으면 같은 화면이다. `viewKeys`는 같은 단계의 다른 보기(예: 원본 행)를 정하는 page key이며, 선언된 `pageKeys`이고 단계 키·기준 키·`returnTo`가 아니어야 한다. `resetKeys`와 겹쳐도 된다. 선택, 정렬처럼 나머지 page key는 화면을 나누지 않고 떠날 때의 값이 함께 남는다. `returnTo`는 적지 않는다. `setPage`로 값이 실제로 바뀌는 page key가 모두 `viewKeys`이면 본 화면의 스크롤 자리를 그대로 둔다. 지금과 같은 값을 함께 적은 key는 세지 않는다. 다른 key의 값도 바뀌면 여느 `setPage`처럼 맨 위로 간다. 저장된 메뉴 뷰를 열거나 미리 볼 때 그 뷰에 없는 `viewKeys` 값은 지운다([§21.3](21-03-selector-save-address.md)).
 - **조회 조건:** 전역 Context, `pageConditions`가 선언한 page key, 지금 적용되는 조건 프리셋이다. 최근 조건과 같은 규칙으로 견주므로 주소에 적힌 key의 순서는 차이가 아니다. 메뉴가 자기 필터를 `pageConditions` 밖의 page key로 두면 Kernel은 그것을 조건으로 알지 못한다.

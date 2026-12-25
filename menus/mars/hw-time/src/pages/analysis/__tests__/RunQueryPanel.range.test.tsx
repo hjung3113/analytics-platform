@@ -259,7 +259,7 @@ it('keeps the reason but not the next actions on the last line while a filter hi
   const actions = () => screen.queryByRole('group', { name: '다음 분석' });
   expect(screen.getByText('reason')).toBeTruthy();
   expect(actions()).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: '필터에서 다시 표시' }));
+  fireEvent.click(screen.getByRole('button', { name: '다시 표시' }));
   expect(await screen.findByRole('group', { name: '다음 분석' })).toBeTruthy();
   expect(screen.getByText('reason').parentElement?.contains(actions())).toBe(true);
 });

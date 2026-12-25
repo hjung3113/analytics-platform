@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { MenuQuery } from '@ap/contracts';
-import { createFakeSavedViewStore, memoryStorage, testSavedView, useSavedViews, type SavedViews } from '@ap/kernel/testing';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { usePlatform, useUnsavedGuard } from '@ap/kernel';
+import { createFakeSavedViewStore, memoryStorage, testSavedView, useLeaveRequest, useSavedViews, type SavedViews } from '@ap/kernel/testing';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useState } from 'react';
 import type { HwTimeMotionDays, HwTimeRuns } from '../../../endpoints';
 import { answer, renderOverview, requests, settle } from '../test-support';
 
@@ -232,4 +234,163 @@ it('captures the menu view and replaces its workbench keys when switching betwee
   const applied = new URLSearchParams(location.search);
   expect(applied.get('from')).toBe('2026-09-20T09:00:00');
   for (const key of ['compareSource', 'compareActive', 'distributionLink']) expect(applied.has(key)).toBe(false);
+});
+
+describe('the focus after a range is cleared', () => {
+  const range = '&trendRange=09-20/09-22';
+  const real = { realWorkspace: true, realChart: chartId };
+  const failed = (request: MenuQuery) => (request.endpoint === 'hwTime.runs' ? { ...answer(request), outcome: 'forbidden' as const, data: null } : respond(request));
+  const trendPanel = () => screen.getByTestId('hw-overview-trend').closest<HTMLElement>('[data-dock-panel]')!;
+  const plot = () => within(trendPanel()).getAllByRole('group', { name: '차트 지점' })[0]!;
+  const pageContent = () => document.querySelector('[data-platform-page-content]');
+  // The dock draws the head of the overlay chart in its tab bar, outside the panel body.
+  const head = () => screen.getByRole('button', { name: '구간 지우기' });
+  const view = (name: string) => screen.getByRole('radio', { name });
+  const line = () => within(screen.getByRole('region', { name: '분석 선택 요약' })).getByRole('button', { name: '구간 지우기' });
+  const cleared = () => waitFor(() => { expect(new URLSearchParams(location.search).has('trendRange')).toBe(false); });
+  const press = async (button: HTMLElement) => { button.focus(); expect(document.activeElement).toBe(button); fireEvent.click(button); await cleared(); };
+
+  it('goes to the trend plot from the panel head', async () => {
+    await renderOverview(drill + range, respond, real);
+    await trend().findByRole('slider', { name: '구간 시작' });
+    await press(head());
+    expect(head().hasAttribute('disabled')).toBe(true);
+    expect(document.activeElement).toBe(plot());
+  });
+
+  it('goes to the trend panel in the split view, which has no plot of its own', async () => {
+    await renderOverview(drill + range, respond, real);
+    fireEvent.click(view('나눠 보기'));
+    await press(head());
+    expect(document.activeElement).toBe(trendPanel());
+  });
+
+  it('goes to the trend panel when the cleared range turns the overlay back into the split view', async () => {
+    await renderOverview(drill + '&trend=PM2/Chuck' + range, respond, real);
+    expect((await screen.findByRole('radio', { name: '겹쳐 보기' })).getAttribute('aria-checked')).toBe('true');
+    await press(head());
+    expect(view('나눠 보기').getAttribute('aria-checked')).toBe('true');
+    expect(document.activeElement).toBe(trendPanel());
+  });
+
+  it('goes to the trend panel from the summary line, whose button leaves with the range', async () => {
+    await renderOverview(drill + range, failed, real);
+    const button = line();
+    await press(button);
+    expect(button.isConnected).toBe(false);
+    const dock = document.activeElement as HTMLElement;
+    expect([dock.dataset.dockPanel, dock.dataset.dockVisible]).toEqual(['default-trend', 'true']);
+  });
+
+  it('goes to the page when the trend panel is hidden', async () => {
+    await renderOverview(drill + range, failed, real);
+    fireEvent.contextMenu(document.querySelector('[role="tab"][data-tab-panel-id="default-trend"]')!);
+    fireEvent.click(await screen.findByRole('menuitem', { name: '숨기기' }));
+    await waitFor(() => { expect(document.querySelector('[data-dock-panel="default-trend"][data-dock-visible="true"]')).toBeNull(); });
+    await settle();
+    await press(line());
+    expect(document.activeElement).toBe(pageContent());
+  });
+
+  /** The page's own writer, and edits that hold every push until the person answers. */
+  let setPage: ReturnType<typeof usePlatform>['setPage'];
+  let edit: (dirty: boolean) => void;
+  let question: ReturnType<typeof useLeaveRequest>;
+  function Editor() {
+    const [dirty, setDirty] = useState(false);
+    useUnsavedGuard(dirty, { leaves: 'address' });
+    ({ setPage } = usePlatform());
+    question = useLeaveRequest();
+    edit = next => { act(() => { setDirty(next); }); };
+    return null;
+  }
+  const inAddress = () => new URLSearchParams(location.search).get('trendRange');
+  const apply = () => { act(() => { setPage({ trendRange: '09-20/09-22' }); }); };
+
+  it.each(['cancelled', 'refused'] as const)('leaves nothing behind for a later Back when the clear was %s', async how => {
+    await renderOverview(drill, respond, { ...real, children: <Editor /> });
+    apply();
+    edit(true);
+    // A write asked for while another waits for its answer is refused.
+    if (how === 'refused') act(() => { setPage({ trendRange: '09-20/09-23' }); });
+    head().focus();
+    fireEvent.click(head());
+    expect(question).not.toBeNull();
+    act(() => { question!.cancel(); });
+    expect(inAddress()).toBe('09-20/09-22');
+    edit(false);
+    head().blur();
+    act(() => { history.back(); });
+    await cleared();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('moves the focus once a held clear is confirmed', async () => {
+    await renderOverview(drill, respond, { ...real, children: <Editor /> });
+    apply();
+    edit(true);
+    head().focus();
+    fireEvent.click(head());
+    expect(inAddress()).toBe('09-20/09-22');
+    act(() => { question!.confirm(); });
+    await cleared();
+    expect(document.activeElement).toBe(plot());
+  });
+
+  it('leaves nothing behind for a later Back when the address had no range to clear', async () => {
+    await renderOverview(drill, respond, { ...real, children: <Editor /> });
+    // A held key previews a range that is not in the address yet.
+    fireEvent.keyDown(await trend().findByRole('slider', { name: '구간 시작' }), { key: 'ArrowRight' });
+    head().focus();
+    expect(document.activeElement).toBe(head());
+    fireEvent.click(head());
+    expect(inAddress()).toBeNull();
+    head().blur();
+    apply();
+    expect(document.activeElement).toBe(document.body);
+    act(() => { history.back(); });
+    await cleared();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('drops the request when the step changes before the clear is drawn', async () => {
+    await renderOverview(drill + range, respond, { ...real, children: <Editor /> });
+    await trend().findByRole('slider', { name: '구간 시작' });
+    const button = head();
+    button.focus();
+    act(() => { fireEvent.click(button); setPage({ drillModule: 'PM2' }); });
+    await cleared();
+    expect(new URLSearchParams(location.search).get('drillModule')).toBe('PM2');
+    expect([button, document.body]).toContain(document.activeElement);
+  });
+
+  it('stays where it is when the button did not have it, or something else cleared the range', async () => {
+    let setPage: ReturnType<typeof usePlatform>['setPage'] | undefined;
+    function Other() { ({ setPage } = usePlatform()); return <button>Elsewhere</button>; }
+    await renderOverview(drill, respond, { ...real, children: <Other /> });
+    const elsewhere = screen.getByRole('button', { name: 'Elsewhere' });
+    const apply = () => { act(() => { setPage!({ trendRange: '09-20/09-22' }); }); };
+    apply();
+    elsewhere.focus();
+    fireEvent.click(head());
+    await cleared();
+    expect(document.activeElement).toBe(elsewhere);
+    apply();
+    act(() => { setPage!({ trendRange: null }); });
+    await cleared();
+    expect(document.activeElement).toBe(elsewhere);
+    apply();
+    act(() => { history.back(); });
+    await cleared();
+    expect(document.activeElement).toBe(elsewhere);
+    // A clear that was asked for from the head leaves nothing behind for a later one.
+    apply();
+    await press(head());
+    apply();
+    elsewhere.focus();
+    elsewhere.blur();
+    act(() => { setPage!({ trendRange: null }); });
+    await cleared();
+    expect(document.activeElement).toBe(document.body);
+  });
 });
