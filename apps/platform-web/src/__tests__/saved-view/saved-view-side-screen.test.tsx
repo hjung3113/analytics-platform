@@ -3,7 +3,7 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { startAppHost } from '@ap/app-host';
 import { preloadWorkspaceEngines } from '@ap/components';
 import { I18nProvider, PlatformProvider } from '@ap/kernel';
-import { useMainTab, type PaneScreen } from '@ap/kernel/host';
+import { useHostPlatform, useMainTab, type PaneScreen } from '@ap/kernel/host';
 import { createFakeSavedViewStore, memoryStorage, settleQueries, testAdapter } from '@ap/kernel/testing';
 import { AppShell, GlobalContextBar, RouteOutlet } from '@ap/shell';
 import { createAssembly, type Assembly } from '#platform-assembly';
@@ -40,7 +40,8 @@ const settle = async () => {
 };
 
 let tabs: ReturnType<typeof useMainTab>;
-function Tabs() { tabs = useMainTab(); return null; }
+let host: ReturnType<typeof useHostPlatform>;
+function Tabs() { tabs = useMainTab(); host = useHostPlatform(); return null; }
 
 async function mount(side: PaneScreen, address = CONFIGURATION_ADDRESS) {
   vi.stubGlobal('localStorage', memoryStorage());
@@ -111,12 +112,11 @@ async function answer(name: '머무르기' | '변경 버리고 이동') {
   await settle();
 }
 const reloadAsks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
-/** Every way that takes the side screen away. The last takes the main one too. */
+/** Every way that takes the side screen away in its own tab. */
 const MOVES: Record<string, () => void> = {
   close: () => { tabs.setSide(null); },
   'replace by another menu': () => { tabs.setSide(EQUIPMENT); },
   'Back over its opening': () => { window.history.back(); },
-  'another tab': () => { tabs.activate('b', CONFIGURATION_ADDRESS, []); },
 };
 const go = async (move: () => void) => { await act(async () => { move(); }); await settle(); };
 
@@ -168,10 +168,12 @@ it('HW Time opened again over its own drill asks for a chart without a pin, and 
 });
 
 it('charts on both screens: leaving both is one question, and each screen alone asks for its own', async () => {
-  await mount(HW, HW_ADDRESS);
+  await mount(HW);
+  await go(() => { host.navigate(HW_ADDRESS); });
   await makeChart('main');
   await makeChart('side');
-  await go(MOVES['another tab']!);
+  // Back to where the tab started: another menu, with nothing beside it.
+  await go(() => { window.history.go(-2); });
   expect(questions()).toHaveLength(1);
   await answer('머무르기');
   expect([charts('main').length, charts('side').length]).toEqual([1, 1]);
@@ -179,6 +181,21 @@ it('charts on both screens: leaving both is one question, and each screen alone 
   expect(questions()).toHaveLength(1);
   await answer('변경 버리고 이동');
   expect([tabs.side, charts('main').length, reloadAsks()]).toEqual([null, 1, true]);
+});
+
+it('charts on both screens stay with their tab: another tab asks nothing, and coming back brings each to its own screen', async () => {
+  await mount(HW, HW_ADDRESS);
+  await go(() => { tabs.holdTabs(['a', 'b'], []); });
+  await makeChart('main');
+  await makeChart('side');
+  const made = [charts('main'), charts('side')];
+  await go(() => { tabs.activate('b', CONFIGURATION_ADDRESS, []); });
+  expect([questions(), tabs.tab, tabs.side, charts('main'), charts('side'), reloadAsks()]).toEqual([[], 'b', null, [], [], true]);
+  await go(() => { tabs.activate('a', HW_ADDRESS, [HW]); });
+  expect([questions(), charts('main'), charts('side'), reloadAsks()]).toEqual([[], ...made, true]);
+  // Each is still what the person would lose by leaving it.
+  await go(MOVES.close!);
+  expect(questions()).toHaveLength(1);
 });
 
 it.each([['nothing made', async () => {}], ['a list panel without a pin', () => addListed('side')]] as const)('HW Time beside with %s asks nowhere', async (_name, change) => {
