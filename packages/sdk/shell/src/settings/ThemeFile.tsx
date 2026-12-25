@@ -9,7 +9,7 @@ import { Reasons, reveal } from './Setting';
 import { sameJson } from './sameJson';
 import type { EscapeFirst } from './SettingsWindowHost';
 import { T } from './text';
-import { chartOf, readThemeFile, themeFileText, type ThemeFileRead } from './themeFile';
+import { chartOf, readThemeFile, themeFileText, type ThemeFileRead } from './themeJson';
 
 const SWATCHES = [['base', 'bg-accent-primary'], ['hover', 'bg-accent-primary-hover'], ['soft', 'bg-accent-primary-soft'], ['row', 'bg-surface-row-selected']] as const;
 

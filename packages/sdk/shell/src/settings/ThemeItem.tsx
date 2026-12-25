@@ -11,7 +11,7 @@ import { Setting } from './Setting';
 import type { EscapeFirst } from './SettingsWindowHost';
 import { T } from './text';
 import { ThemeFile } from './ThemeFile';
-import { chartOf, importedTheme } from './themeFile';
+import { chartOf, importedTheme } from './themeJson';
 import { useColorDraft } from './useColorDraft';
 import { useSaving } from './useSaving';
 
