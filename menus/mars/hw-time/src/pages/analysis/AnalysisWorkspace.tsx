@@ -1,7 +1,7 @@
 import { createContext, Fragment, lazy, memo, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChartBar, ChartNoAxesCombined, History, Inbox, ListTree, TriangleAlert } from 'lucide-react';
 import { EQUIPMENT_SELECTION_DIMENSION, isAnswered, PANEL_INSTANCE_INPUTS_MAX, PANEL_INSTANCES_MAX, type PanelInstanceInput } from '@ap/contracts';
-import { ANALYSIS_SELECTION_MAX_VALUES, analysisSelectionParam, holdsSelection, AnalysisSelectionInstances, formatText, parseAnalysisSelection, useAnalysisSelectionInputs, useDrill, useAnalysisSelectionOutput, useAnalysisSelectionReader, useI18n, useMenuQuery, useMessages, usePageParam, usePlatformSelector, useQueryContext, useSavedViewOpened, type DrillNavigationOptions, type DrillTrailStep, type MenuQueryState, type MenuPlatform, type Text } from '@ap/kernel';
+import { ANALYSIS_SELECTION_MAX_VALUES, analysisSelectionParam, holdsSelection, AnalysisSelectionInstances, formatText, parseAnalysisSelection, useAnalysisSelectionInputs, useDrill, useAnalysisSelectionOutput, useAnalysisSelectionReader, useI18n, useMenuQuery, useMessages, usePageParam, usePlatformSelector, useQueryContext, useSavedViewOpened, useSideBySide, type DrillNavigationOptions, type DrillTrailStep, type MenuQueryState, type MenuPlatform, type Text } from '@ap/kernel';
 import {
   AnalysisChart, AnalysisChartFrame, DrillLayout, LegendTree, LoadingBlock, PageKeyWarning, QueryView, StateMessage,
   column, conditional, declaredWorkspace, DeclaredWorkspace, getAnalysisSelectionFilterBadge, panelSlots, preset, resolveAnalysisSelectionFilter, split, tabs, usePanelOptions, usePinnedPanels, useWorkspacePanels, type AnalysisChartFrameProps, type AnalysisChartProps, type ChartPoint, type ChartPointAction, type LegendTreeNode, type MadeChartPanel, type NextAnalysisRows, type OpenPanel, type PanelOption, type PanelOptionValues, type WorkspacePanels, type WorkspacePlacement, type WorkspaceRole,
@@ -883,6 +883,7 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
   const shownPath: MotionDrillPath = { type: typeId, motion: motionId, module: moduleId };
   const runsScreen = runsInAddress ? runsScreenId(context, shownPath, pageParam(MOTION_BASIS_KEY)) : null;
   const runsArrival = useRef(NO_RUNS);
+  const sideBySide = useSideBySide();
   useEffect(() => {
     const { next, act } = arriveAtRuns(runsArrival.current, { screen: runsScreen, page, canRender: showingRuns, request: runsRequest });
     runsArrival.current = next;
@@ -1228,6 +1229,9 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
       },
     },
   } as const;
+  // Beside another screen the panels share two groups whatever its width, so the width a drawer takes changes no arrangement. Such a
+  // workspace fits its height, and an open raw table would keep one line under a trend with a row of its own.
+  const trendInTab = sideBySide && stackRawTable;
   const declaration = linked ? declaredWorkspace({
     ...shared, form: 'motion', primary: 'motion-breakdown',
     roles: freshRoles({
@@ -1245,7 +1249,10 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
       [40, tabs(DEFAULT_TREND_SLOT)],
     )),
     // An open equipment detail narrows the workspace, so the answers share two groups whatever its width.
-    compact: focus === null ? { below: 0 } : { below: Infinity, layout: column(
+    compact: { below: sideBySide || focus !== null ? Infinity : 0, layout: trendInTab ? split(
+      [49, tabs('motion-breakdown', 'motion-distribution', 'tree', DEFAULT_TREND_SLOT)],
+      [51, tabs('motion-equipment', 'previous', 'current', '*')],
+    ) : column(
       [60, split(
         [49, tabs('motion-breakdown', 'motion-distribution', 'tree')],
         [51, tabs('motion-equipment', 'previous', 'current', '*')],
@@ -1253,7 +1260,11 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
       [40, tabs(DEFAULT_TREND_SLOT)],
     ) },
   }) : declaredWorkspace({
-    ...shared, form: 'classic', primary: 'current', compact: { below: 0 },
+    ...shared, form: 'classic', primary: 'current',
+    compact: { below: sideBySide ? Infinity : 0, layout: trendInTab ? split([30, tabs('tree')], [70, tabs('current', 'previous', '*', DEFAULT_TREND_SLOT)]) : column(
+      [60, split([30, tabs('tree')], [70, tabs('current', 'previous', '*')])],
+      [40, tabs(DEFAULT_TREND_SLOT)],
+    ) },
     // This step does not have these panels, so the arrangement made where it does waits for them.
     away: [...shared.away, ...Object.keys(MOTION_ANSWER_PANELS), ...(step > 1 ? [] : ['previous']), ...(step < 4 ? [DEFAULT_TREND_SLOT] : [])],
     roles: freshRoles({ tree: hierarchy, previous: conditional(previous, step > 1), current, 'run-source': runSourceTable, [DEFAULT_TREND_SLOT]: trendPlace }),

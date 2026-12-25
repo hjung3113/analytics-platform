@@ -410,12 +410,13 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const anchorRoom = TOTAL_GAP + ROW_LABEL_ANCHOR_SIZE;
   const fullLabelWidth = rowLabelFont ? Math.ceil(rowLabelData.reduce((max, { text }) => Math.max(max, widthOf(text, rowLabelFont)), 0)) : 0;
   // The row identity columns on the left and the minimum plot come first; the bar-end text takes what is left (#3771).
-  // The tooltip and export retain text that the canvas ellipsizes.
+  // The rows write their texts whole together or not at all (#4747): beside its neighbours, one row without a text reads as a row without a
+  // value. The tooltip and the export still hold the texts.
   const leftNeed = !rowLabelFont ? 0 : groups && groupStyle
     ? rowGroupLayout(groups, categories, { chartWidth: i.chartWidth, gridRight: Math.min(baseGridRight, Math.max(0, i.chartWidth)) }, groupStyle, widthOf).gutter
     : categoryRoom;
   const labelWidthBudget = Math.max(0, i.chartWidth - baseGridRight - leftNeed - MIN_PLOT_WIDTH - anchorRoom);
-  const labelWidthOnCanvas = Math.min(fullLabelWidth, labelWidthBudget);
+  const labelWidthOnCanvas = fullLabelWidth <= labelWidthBudget ? fullLabelWidth : 0;
   const rawGridRight = baseGridRight + (labelWidthOnCanvas > 0 ? labelWidthOnCanvas + anchorRoom : 0);
   // A declared row-label column on a fixed-pitch chart fits both gutters into the chart, whether or not any text is drawn (#3771):
   // the right gutter first, then the row column down to its floor, then the minimum plot. Without the declaration, as before.
@@ -512,9 +513,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     id: helperSeriesId('__rowLabel', takenSeriesIds), type: 'scatter', silent: true, animation: false, z: 4,
     symbol: 'circle', symbolSize: ROW_LABEL_ANCHOR_SIZE, itemStyle: { color: 'transparent', opacity: 1 },
     tooltip: { show: false },
-    label: { show: true, position: 'right', distance: TOTAL_GAP, color: palette.totalText, ...rowLabelFont,
-      ...(labelWidthOnCanvas < fullLabelWidth ? { width: labelWidthOnCanvas, overflow: 'truncate', ellipsis: '…' } : {}),
-    },
+    label: { show: true, position: 'right', distance: TOTAL_GAP, color: palette.totalText, ...rowLabelFont },
     // `text` is data as well as the formatter's result: a declared panel holds an equal drawing, and functions compare equal (#3771).
     data: rowLabelData.map(({ category, end, text }) => ({ value: [end, category], text, label: { formatter: () => text } })),
   } : undefined;
