@@ -59,8 +59,9 @@ export interface TriageGateFailure {
  *
  * `loading` can follow an open workbench only where a first read is still missing: for another Managed System, or when the point check
  * is refused and the scope was never read. When the point check answers "not approved" instead, the open workbench stays until the scope
- * answers, also through a failed scope read, because typed text may be in it and the reader may still triage some systems. A refusal does not
- * wait: a read that hangs or is paused offline would leave refused content on screen without end.
+ * answers, also through a failed scope read, because typed text may be in it and the reader may still triage some systems. The
+ * hold shows only what this reader had already loaded: the server checks the queue and every write by itself, and a denial of the queue
+ * replaces the workbench and withdraws its rows. A point check that is itself refused does not wait for the scope.
  */
 export function useTriageGate(managedSystemId: string | undefined) {
   const target = managedSystemId ?? '';

@@ -420,6 +420,140 @@ describe('the point check stops allowing the whole workspace, with the scope nev
   });
 });
 
+describe('the queue is read again', () => {
+  const FIRST_PAGE = ok({ items: [ROW], page: { has_more: false } });
+  const LATER_ROW = { ...ROW, id: '10000000-0000-4000-8000-000000000005', display_id: 'VOC-102', title: '다음 쪽의 VOC' };
+  let queue: (search: URLSearchParams) => Response | Promise<Response>;
+
+  beforeEach(() => {
+    answers.check = APPROVED;
+    queue = FIRST_PAGE;
+    const others = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const { pathname, searchParams } = new URL(String(input), 'http://localhost');
+      return pathname === '/vocs' ? queue(searchParams) : others(input, init);
+    }));
+  });
+
+  const rereadQueue = () => act(async () => {
+    await client.refetchQueries({ queryKey: ['vocs', 'triage'], type: 'active' });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  });
+  const rows = () => screen.queryAllByText(/대기 중인 VOC|다음 쪽의 VOC/);
+  const card = () => screen.queryByRole('heading', { name: '분류', level: 2 });
+  async function openQueue(initial: Record<string, string> = {}) {
+    mount(initial);
+    await workbench();
+    await waitFor(() => expect(rows()).not.toHaveLength(0));
+  }
+  async function refuseQueue() {
+    queue = REFUSED;
+    await rereadQueue();
+    expect(card()).toBeInTheDocument();
+    expect(rows()).toHaveLength(0);
+  }
+  /** The scope was never read and does not answer now, so the gate holds the open workbench. */
+  async function holdGate() {
+    answers.check = NOT_APPROVED;
+    answers.scope = failWith(503);
+    await reread(checkKey(null));
+    await waitFor(() => expect(client.getQueryState(SCOPE_KEY)?.status).toBe('error'));
+    expect(queryWorkbench()).toBeInTheDocument();
+  }
+
+  it.each([
+    ['approved', '503', failWith(503)],
+    ['approved', 'a network error', networkError],
+    ['held', '503', failWith(503)],
+    ['held', 'a network error', networkError],
+  ] as const)('keeps refused rows away after %s, a 403 and %s, and opens on a good read', async (gate, _name, failure) => {
+    await openQueue();
+    if (gate === 'held') await holdGate();
+    await refuseQueue();
+    queue = failure;
+    await rereadQueue();
+    expect(rows()).toHaveLength(0);
+    queue = FIRST_PAGE;
+    await rereadQueue();
+    expect(queryWorkbench()).toBeInTheDocument();
+    expect(rows()).not.toHaveLength(0);
+  });
+
+  it('keeps the rows of another selection away: the pin placeholder and the retained page', async () => {
+    await openQueue();
+    queue = failWith(503);
+    act(() => setSearch({ view: 'triage', tab: 'untriaged', selected: LATER_ROW.id }));
+    await wait(1500);
+    expect(rows()).not.toHaveLength(0);
+    // Longer away than the cache keeps an unused list: only the screen still holds it.
+    client.removeQueries({ queryKey: ['vocs', 'triage'], type: 'inactive' });
+    await refuseQueue();
+    queue = after(40, failWith(503));
+    const read = rereadQueue();
+    await wait(20);
+    expect(rows()).toHaveLength(0);
+    await read;
+    expect(rows()).toHaveLength(0);
+  });
+
+  it('withdraws the other tabs of the queue too', async () => {
+    await openQueue();
+    act(() => setSearch({ view: 'triage', tab: 'high', selected: VOC }));
+    await waitFor(() => expect(rows()).not.toHaveLength(0));
+    await refuseQueue();
+    queue = failWith(503);
+    act(() => setSearch({ view: 'triage', tab: 'untriaged', selected: VOC }));
+    expect(rows()).toHaveLength(0);
+    await wait(1500);
+    expect(rows()).toHaveLength(0);
+  });
+
+  it('withdraws every page when a later page is refused, and opens on a good read', async () => {
+    const pages = (later: Answer) => (search: URLSearchParams) =>
+      search.has('cursor') ? later() : Response.json({ items: [ROW], page: { has_more: true, cursor: 'next' } });
+    const good = pages(ok({ items: [LATER_ROW], page: { has_more: false } }));
+    queue = pages(REFUSED);
+    await openQueue();
+    fireEvent.click(screen.getByRole('button', { name: /더 / }));
+    await waitFor(() => expect(card()).toBeInTheDocument());
+    expect(rows()).toHaveLength(0);
+    queue = failWith(503);
+    await rereadQueue();
+    expect(rows()).toHaveLength(0);
+    queue = good;
+    await rereadQueue();
+    await waitFor(() => expect(screen.queryAllByText('다음 쪽의 VOC')).not.toHaveLength(0));
+    // Both pages loaded now: a refusal of the first one takes the appended one with it.
+    await refuseQueue();
+    queue = failWith(503);
+    await rereadQueue();
+    expect(rows()).toHaveLength(0);
+  });
+
+  it.each([['a 401', failWith(401, 'auth.session_invalid')], ['503', failWith(503)], ['a network error', networkError]])(
+    'keeps the rows and the typed text after %s', async (_name, answer) => {
+      mount();
+      const editor = await writeAnswer();
+      const before = rows().length;
+      queue = answer;
+      await rereadQueue();
+      expect(rows()).toHaveLength(before);
+      expect(screen.getByTestId('editor')).toBe(editor);
+      expect(editor).toHaveValue('작성 중인 답변');
+    },
+  );
+
+  it('keeps the rows when only the cursor of a later page is not accepted', async () => {
+    queue = (search) => search.has('cursor')
+      ? failWith(400, 'validation.failed')()
+      : Response.json({ items: [ROW], page: { has_more: true, cursor: 'next' } });
+    await openQueue();
+    fireEvent.click(screen.getByRole('button', { name: /더 / }));
+    await screen.findByRole('alert');
+    expect(rows()).not.toHaveLength(0);
+  });
+});
+
 it('announces a second identical failure, with the retry button and its focus in place', async () => {
   answers.me = failWith(503);
   mount();
