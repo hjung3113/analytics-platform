@@ -306,7 +306,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     if (start.refused) return report(start.refused, '');
     if (unapplied && !(await confirmDraft())) return false;
     if (!(await confirmOverwrite(start))) return false;
-    const result = await start.saveToSelected();
+    const result = await start.saveToSelected({ isCurrent: () => alive.current });
     return report(result, updatedMessage(start));
   };
   const openSave = (start = views.startSave()) => {
@@ -337,7 +337,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
       const accepted = await confirmOverwrite(saving);
       if (!isCurrentAttempt(attempt)) return done;
       if (!accepted) return { ok: false, reason: 'unavailable' };
-      result = await saving.saveToSelected();
+      result = await saving.saveToSelected({ isCurrent: () => isCurrentAttempt(attempt) });
     } else if (input.visibility === 'share') {
       dispatchSaveShare({ type: 'prepare-share', attempt, pending: { unit: input.unit, name: input.name, myMenu: input.myMenu } });
       return done;

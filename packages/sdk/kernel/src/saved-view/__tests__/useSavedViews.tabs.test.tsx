@@ -69,8 +69,8 @@ function draw(store: ReturnType<typeof createFakeSavedViewStore>, address?: stri
   if (address) window.history.replaceState(null, '', address);
   return render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} savedViews={store} mainTabs><Frame /></PlatformProvider></I18nProvider>);
 }
-const view = (menuId: string, id = 'chart', q = '1', menuSchemaVersion = 1) => testSavedView<'menu-view'>({
-  id, name: id, kind: 'menu-view', menuId, menuSchemaVersion, context: {}, page: [['q', q]], chartOptions: {}, layout: null, panels: chart, tables: { rows: GROUPED },
+const view = (menuId: string, id = 'chart', q = '1', menuSchemaVersion = 1, more: { version?: number; panels?: MenuViewPanels } = {}) => testSavedView<'menu-view'>({
+  id, name: id, kind: 'menu-view', menuId, menuSchemaVersion, context: {}, page: [['q', q]], chartOptions: {}, layout: null, panels: chart, tables: { rows: GROUPED }, ...more,
 });
 const TWO = '/mars/other?v=1';
 const charts = (...ids: string[]): MenuViewPanels => ({ version: 1, instances: ids.map(id => ({ ...chart.instances[0]!, id })) });
@@ -220,6 +220,83 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
     expect([await save(), storedPanels(store)]).toEqual(['conflict', 2]);
     // The person was told, so the next press goes over what was read since (§21.2).
     expect([await save(), storedPanels(store)]).toEqual(['saved', 1]);
+  });
+
+  describe('a conflict lets only the tab that was told of it save over the newer copy, and only once it was read again', () => {
+    /** Another window of the person saves over the view. */
+    const theirs = (store: ReturnType<typeof createFakeSavedViewStore>, q = '2') => store.update('chart', { page: [['q', q]] }, { expectedVersion: 1 });
+    const storedQ = (store: ReturnType<typeof createFakeSavedViewStore>) => { const row = store.rows.get('chart')!; return row.kind === 'menu-view' ? new URLSearchParams(row.page as [string, string][]).get('q') : null; };
+    const press = async (start: ReturnType<SavedViews['startSave']>, ...args: Parameters<ReturnType<SavedViews['startSave']>['saveToSelected']>) => {
+      let result!: Awaited<ReturnType<SavedViews['saveToSelected']>>;
+      await act(async () => { result = await start.saveToSelected(...args); });
+      return result.ok ? 'saved' : 'code' in result ? result.code : result.reason;
+    };
+    /** Holds every list read until it is let go. */
+    function holdLists(store: ReturnType<typeof createFakeSavedViewStore>, fails = false) {
+      const { list } = store;
+      let release = () => {};
+      const gate = new Promise<void>(done => { release = done; });
+      store.list = async (...args) => { await gate; if (fails) throw new Error('offline'); return list.apply(store, args); };
+      return async () => { store.list = list; await act(async () => { release(); }); await quiet(); };
+    }
+
+    it.each(['before', 'after'])('a conflict answered %s its tab was left says nothing for its next save', async when => {
+      const store = await mount();
+      await edit('9');
+      await theirs(store);
+      const land = holdUpdate(store), read = holdLists(store);
+      act(() => { void views.saveToSelected(); });
+      if (when === 'before') await land();
+      await open('b', at('1'));
+      expect(screen()).toEqual(NONE);
+      if (when === 'after') await land();
+      await read();
+      await show('a', at('9'));
+      expect(screen()).toEqual({ ...OPEN, modified: true });
+      expect([await save(), storedQ(store)]).toEqual(['conflict', '2']);
+      expect([await save(), storedQ(store)]).toEqual(['saved', '9']);
+    });
+
+    it('a conflict the person never saw says nothing for the next save', async () => {
+      const store = await mount();
+      await edit('9');
+      const start = views.startSave();
+      await theirs(store);
+      expect(await press(start, { isCurrent: () => false })).toBe('conflict');
+      await quiet();
+      expect([await save(), storedQ(store)]).toEqual(['conflict', '2']);
+      expect([await save(), storedQ(store)]).toEqual(['saved', '9']);
+    });
+
+    it.each(['still being read', 'not readable'])('a newer copy the list already shows is not saved over while it is %s after the conflict', async how => {
+      const store = await mount();
+      await edit('9');
+      const start = views.startSave();
+      await theirs(store);
+      await act(async () => { views.refresh(); });
+      await quiet();
+      expect(views.selected?.view.version).toBe(2);
+      const read = holdLists(store, how === 'not readable');
+      expect(await press(start)).toBe('conflict');
+      if (how === 'not readable') await read();
+      expect([await press(start), storedQ(store)]).toEqual(['conflict', '2']);
+      if (how === 'still being read') await read(); else { await act(async () => { views.refresh(); }); await quiet(); }
+      expect([await press(start), storedQ(store)]).toEqual(['saved', '9']);
+    });
+
+    it('a copy of another menu version is not saved over, by the dialog or the menu, until it is one of this menu again', async () => {
+      const store = await mount();
+      const start = views.startSave();
+      store.rows.set('chart', view(menuId, 'chart', '1', 2, { version: 2, panels: charts('x', 'y') }));
+      expect(await press(start)).toBe('conflict');
+      await quiet();
+      expect([await press(start), await press(views.startSave()), storedPanels(store)]).toEqual(['stale-schema', 'stale-schema', 2]);
+      await act(async () => { expect(await views.startSave().saveAs({ name: 'mine', kind: 'menu-view', isCurrent: () => false })).toMatchObject({ ok: true }); });
+      await quiet();
+      await act(async () => { expect(await views.update('chart', { menuSchemaVersion: 1 }, { expectedVersion: 2 })).toMatchObject({ ok: true }); });
+      await quiet();
+      expect([await press(start), storedPanels(store)]).toEqual(['saved', 1]);
+    });
   });
 
   it('a list read that brings a newer version does not give it to the open charts, and a name of its own does', async () => {

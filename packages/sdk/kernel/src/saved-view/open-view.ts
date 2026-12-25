@@ -17,8 +17,11 @@ export type OpenView = {
   view: OpenableView;
   /** The version an overwrite is sent at: the oldest one that anything on the screen is from. It is older than `view` where a tab came back with conditions of its own. */
   version: number;
-  /** The person was told that the store holds a newer copy: the next overwrite goes over the one that is read then (06 §21.2). */
-  told: boolean;
+  /**
+   * What a refused overwrite left (06 §21.2). `told`: the person saw on this screen that the store holds a newer copy, so the next overwrite goes over
+   * the copy that is read then. `stale-schema`: that copy is of another menu version, and nothing is saved over it.
+   */
+  conflict: 'none' | 'told' | 'stale-schema';
 };
 
 /** Whether the screen can take the view's content: a menu view of another schema version is never handed to it. */
@@ -36,3 +39,14 @@ function contentOf(view: OpenableView) {
 /** Whether the store's answer to a write of this screen, such as a new name, leaves the content the record's own, so the record may take its version. */
 export const keepsContent = (open: OpenView, view: OpenableView): boolean =>
   view.id === open.view.id && open.version === open.view.version && view.version > open.version && jsonEqual(contentOf(open.view), contentOf(view));
+
+/**
+ * The view as a list read after a conflict holds it: the one place where a newer copy becomes the one an overwrite goes over. Without a conflict the
+ * person was told of, or with nothing newer, the record stays. Whether it moved.
+ */
+export function rereadOpen(open: OpenView, view: OpenableView | undefined, support: Pick<SavedViewSupport, 'menuSchemaVersion'>): boolean {
+  if (open.conflict === 'none' || !view || view.version <= open.version) return false;
+  const openable = isOpenable(view, support);
+  Object.assign(open, openable ? { view, version: view.version, conflict: 'none' } : { conflict: 'stale-schema' });
+  return openable;
+}

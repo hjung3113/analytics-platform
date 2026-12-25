@@ -2721,6 +2721,32 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     await waitFor(() => expect(store.rows.get(L1.id)).toMatchObject({ version: theirs.version + 1, panels: edited, context: { roomNames: ['PHOTO'] } }));
   }, 15_000);
 
+  it('a conflict that answers after its dialog was closed is told at the next save, which writes nothing over the newer version (#4725)', async () => {
+    const { user, store } = await open(L1);
+    await user.click(screen.getByRole('button', { name: '패널 바꾸기' }));
+    const dialog = await openDialog(user);
+    await user.click(dialog.getByRole('radio', { name: /현재 뷰 갱신/ }));
+    const theirs = { ...L1, version: L1.version + 1, context: { ...L1.context, roomNames: ['ETCH'] } } as typeof L1;
+    store.rows.set(L1.id, theirs);
+    const answer = gateOf();
+    const { update } = store;
+    vi.spyOn(store, 'update').mockImplementationOnce(async (...args) => { await answer.promise; return update(...args); });
+    await user.click(dialog.getByRole('button', { name: '저장' }));
+    await user.click(dialog.getByRole('button', { name: '취소' }));
+    await user.click(await screen.findByRole('button', { name: '버리기' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await act(async () => { answer.release(); });
+    const again = async () => {
+      await user.click(screen.getByRole('button', { name: '저장' }));
+      await user.click(await screen.findByRole('menuitem', { name: '현재 뷰에 저장' }));
+    };
+    await again();
+    await waitFor(() => expect(toasts().join()).toMatch(CONFLICT));
+    expect(store.rows.get(L1.id)).toEqual(theirs);
+    await again();
+    await waitFor(() => expect(store.rows.get(L1.id)).toMatchObject({ version: theirs.version + 1, panels: edited }));
+  }, 15_000);
+
   it('starts no save while the page that holds the panels is away: no dialog, no write, the existing failure text', async () => {
     const user = userEvent.setup();
     const store = createFakeViewStore([L1]);
