@@ -1039,6 +1039,8 @@ export const COMPONENTS_MESSAGES = {
   workspaceCollapse: { ko: '접기', en: 'Collapse' },
   workspaceLeftEdge: { ko: '왼쪽 접힌 패널', en: 'Left collapsed panels' },
   workspaceTopEdge: { ko: '위쪽 접힌 패널', en: 'Top collapsed panels' },
+  workspaceEdgePrevious: { ko: '이전 접힌 패널 보기', en: 'Show previous collapsed panels' },
+  workspaceEdgeNext: { ko: '다음 접힌 패널 보기', en: 'Show next collapsed panels' },
   workspaceFloatTopLeft: { ko: '왼쪽 위', en: 'Top left' },
   workspaceFloatCenter: { ko: '가운데', en: 'Center' },
   workspaceFloatSmall: { ko: '작게', en: 'Small' },

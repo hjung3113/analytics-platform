@@ -1,8 +1,10 @@
 import { Component, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react';
-import type { LucideIcon } from 'lucide-react';
-import { Button, buttonVariants, cn, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
+import { useMessages } from '@ap/kernel';
+import { ChevronLeft, ChevronRight, type LucideIcon } from 'lucide-react';
+import { Button, buttonVariants, cn, motionScroll, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useHorizontalOverflow } from '@ap/ui';
 import type { PanelEdge } from '../dock/schema';
 import { focusTabSoon } from '../dock/focusTab';
+import { COMPONENTS_MESSAGES } from '../messages';
 
 export type WorkspaceEdgeItem = { id: string; title: string; summary: string; icon?: LucideIcon };
 
@@ -91,6 +93,8 @@ export class WorkspaceEdgeFocus extends Component<EdgeFocusProps> {
 const TOP_ROW_SPACING = 'gap-1 px-1.5';
 const TOP_CHIP = 'max-w-80 min-w-0 shrink-0';
 const TOP_LABEL = 't-card-title truncate break-keep';
+// A chip scrolled into view by focus stops beside the scroll button, not under it.
+const CLEAR_OF_SCROLL_BUTTONS = 'scroll-mx-10';
 // Clearance from the top chips or the top of the left rail to the dock header.
 const EDGE_TOOLTIP_OFFSET = 48;
 const MIN_RAIL_TOOLTIP_OFFSET = 4;
@@ -110,6 +114,40 @@ function railTooltipOffset(index: number, rootPx: number) {
 
 function edgeButton(rail: HTMLDivElement, id: string) {
   return Array.from(rail.querySelectorAll<HTMLButtonElement>('[data-workspace-edge-panel]')).find(button => button.dataset.workspaceEdgePanel === id);
+}
+
+/**
+ * Scrolls the overflowing top row for a mouse, as the previous and next buttons of `ListTabs` do. The chips' arrow keys
+ * already reach every chip, so it takes no Tab stop, and it takes no focus because it goes away at the end of the row.
+ * A zero-width sticky holder keeps it over the edge of the strip. Its negative margin takes back the row's `gap-1`, so
+ * the length of the row, and with it whether a button shows, does not depend on the buttons.
+ */
+function EdgeScrollButton({ side, toolbar, onTooltipEscape }: {
+  side: 'left' | 'right'; toolbar: RefObject<HTMLDivElement | null>; onTooltipEscape: (event: globalThis.KeyboardEvent) => void;
+}) {
+  const m = useMessages(COMPONENTS_MESSAGES);
+  const left = side === 'left';
+  const label = m(left ? 'workspaceEdgePrevious' : 'workspaceEdgeNext');
+  const Icon = left ? ChevronLeft : ChevronRight;
+  const scroll = () => {
+    const strip = toolbar.current;
+    if (!strip) return;
+    const step = Math.max(strip.clientWidth * 0.75, 120);
+    motionScroll(strip, 'scrollBy', { left: left ? -step : step });
+  };
+  return <div className={cn('pointer-events-none sticky z-10 w-0 shrink-0 self-stretch', left ? 'left-0 -me-1' : 'right-0 -ms-1')}>
+    <span aria-hidden className={cn('absolute inset-y-0 w-10 from-surface-canvas from-60% to-transparent', left ? '-left-1.5 bg-linear-to-r/srgb' : '-right-1.5 bg-linear-to-l/srgb')} />
+    <Tooltip delayDuration={400}>
+      <TooltipTrigger asChild>
+        <button type="button" data-workspace-edge-scroll={side} aria-label={label} tabIndex={-1}
+          className={cn('pointer-events-auto absolute top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full border border-border-subtle bg-surface-card text-text-secondary shadow-sm hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring', left ? 'left-0' : 'right-0')}
+          onMouseDown={event => { event.preventDefault(); }} onClick={scroll}>
+          <Icon className="h-3.5 w-3.5" aria-hidden />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom" size="sm" portal onEscapeKeyDown={onTooltipEscape}>{label}</TooltipContent>
+    </Tooltip>
+  </div>;
 }
 
 /** One tab stop per toolbar; arrow keys change focus, Enter/Space open a non-modal peek. */
@@ -140,6 +178,9 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEs
     observer.observe(labelled);
     return () => { observer.disconnect(); };
   }, [hasTop]);
+  const overflow = useHorizontalOverflow(toolbar, { contentKey: hasTop ? items.map(item => item.id).join('\n') : '' });
+  const before = hasTop && overflow.canScrollLeft;
+  const after = hasTop && overflow.canScrollRight;
 
   const [first] = items;
   if (!first) return null;
@@ -175,6 +216,7 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEs
         </span>)}
       </div>
     </div>}
+    {before && <EdgeScrollButton side="left" toolbar={toolbar} onTooltipEscape={onTooltipEscape} />}
     {entries.map((item, index) => {
       const Icon = item.icon;
       const open = peekId === item.id;
@@ -186,7 +228,7 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEs
         onOpenChange={next => { setTip(current => next ? item.id : current === item.id ? null : current); }}>
         <TooltipTrigger asChild>
           <Button ref={node => { setButton?.(item.id, node); }} type="button" variant={vertical ? 'ghost' : 'toggle'} size={iconOnly ? 'icon-sm' : 'toolbar'}
-            className={vertical ? 'shrink-0' : cn(TOP_CHIP, alignEnd && index === 0 && 'ms-auto')}
+            className={vertical ? 'shrink-0' : cn(TOP_CHIP, alignEnd && index === 0 && 'ms-auto', (before || after) && CLEAR_OF_SCROLL_BUTTONS)}
             data-workspace-edge-panel={item.id} aria-label={item.text} title={iconOnly ? undefined : item.text} aria-expanded={open} aria-pressed={open}
             tabIndex={selected === item.id ? 0 : -1} onFocus={() => { setFocused(item.id); }} onClick={event => { onPeek(item.id, event.currentTarget); }}>
             {symbol}
@@ -199,5 +241,6 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEs
         </TooltipContent>}
       </Tooltip>;
     })}
+    {after && <EdgeScrollButton side="right" toolbar={toolbar} onTooltipEscape={onTooltipEscape} />}
   </div></TooltipProvider>;
 }

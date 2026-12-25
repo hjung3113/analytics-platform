@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,6 +10,7 @@ import { WorkspaceQueryBarContext } from '../../archetypes/WorkspaceQueryBar';
 import { installResizeObserver } from '../../dock/__tests__/harness';
 import { PanelWorkspace, type PanelWorkspaceLayout, type PanelWorkspaceProps } from '../PanelWorkspace';
 import type { Command } from '../state/types';
+import { WorkspaceEdges } from '../WorkspaceEdges';
 import { seedWorkspacePreference } from './workspacePreferenceSeed';
 
 vi.mock('../../chart/EChartImpl', () => ({ default: () => <div role="img" aria-label="plot" /> }));
@@ -452,5 +453,135 @@ describe('PanelWorkspace: only the enabled edges are collapse destinations (#359
     await waitFor(() => expect(floating('selector')).toBeNull());
     expect(chip('selector')).toBeNull();
     expect(hiddenList()).toHaveTextContent('숨긴 패널 1');
+  });
+});
+
+describe('top edge row: mouse access to overflowing chips (#3697)', () => {
+  const [PITCH, PADDING] = [36, 6];
+  const items = (count: number) => Array.from({ length: count }, (_, index) => ({ id: `p${index}`, title: `Panel ${index}`, summary: '' }));
+  const bar = () => screen.getByRole('toolbar', { name: 'edge' });
+  const chips = () => Array.from(bar().querySelectorAll<HTMLElement>('[data-workspace-edge-panel]'));
+  const previous = () => screen.queryByRole('button', { name: '이전 접힌 패널 보기' });
+  const next = () => screen.queryByRole('button', { name: '다음 접힌 패널 보기' });
+  /** Icon-only chips on a 36px pitch in a `width` px strip; `labelled` is what the labels would need. */
+  const geometry = (width: number, labelled = 9_999) => {
+    let left = 0;
+    const isBar = (element: Element) => (element as HTMLElement).dataset.workspaceEdge !== undefined;
+    const content = (element: Element) => element.querySelectorAll('[data-workspace-edge-panel]').length * PITCH - 4 + 2 * PADDING;
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) { return isBar(this) ? width : 0; });
+    vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) { return isBar(this) ? Math.max(width, content(this)) : 0; });
+    vi.spyOn(Element.prototype, 'scrollLeft', 'get').mockImplementation(function (this: Element) { return isBar(this) ? left : 0; });
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return new DOMRect(0, 0, this.hasAttribute('data-workspace-edge-measure') ? labelled : isBar(this) ? width : 0, 36);
+    });
+    const scrollBy = vi.fn(function (this: Element, options: ScrollToOptions) {
+      left = Math.max(0, Math.min(content(this) - width, left + options.left!));
+      fireEvent.scroll(this);
+    });
+    Object.defineProperty(Element.prototype, 'scrollBy', { configurable: true, value: scrollBy });
+    return {
+      scrollBy,
+      /** Whether the whole chip is inside the strip, where a mouse can press it. */
+      shows: (index: number) => PADDING + index * PITCH >= left && PADDING + index * PITCH + 32 <= left + width,
+    };
+  };
+  const mount = (count: number, props: Partial<Parameters<typeof WorkspaceEdges>[0]> = {}) => {
+    const onPeek = vi.fn();
+    const element = (size: number) => <I18nProvider><WorkspaceEdges edge="top" items={items(size)} label="edge" peekId={null} onPeek={onPeek} onTooltipEscape={() => {}} {...props} /></I18nProvider>;
+    const view = render(element(count));
+    return { onPeek, resizeTo: (size: number) => { view.rerender(element(size)); } };
+  };
+  afterEach(() => {
+    vi.restoreAllMocks();
+    delete (Element.prototype as { scrollBy?: unknown }).scrollBy;
+  });
+
+  it('brings the last chip into the strip with mouse presses and shows a button only on a side that can scroll', async () => {
+    const strip = geometry(300);
+    const { onPeek } = mount(19);
+    expect(strip.shows(18)).toBe(false);
+    expect(previous()).toBeNull();
+    fireEvent.click(next()!);
+    expect(strip.scrollBy).toHaveBeenLastCalledWith({ left: 225, behavior: 'smooth' });
+    expect(previous()).not.toBeNull();
+    fireEvent.click(next()!);
+    expect(next()).toBeNull();
+    expect(strip.shows(18)).toBe(true);
+    fireEvent.click(chips()[18]!);
+    expect(onPeek).toHaveBeenCalledWith('p18', chips()[18]);
+    fireEvent.click(previous()!);
+    expect(strip.scrollBy).toHaveBeenLastCalledWith({ left: -225, behavior: 'smooth' });
+    fireEvent.click(previous()!);
+    expect(previous()).toBeNull();
+    expect(strip.shows(0)).toBe(true);
+  });
+
+  it('keeps one Tab stop, focus and the roving keys on the chips', async () => {
+    geometry(300);
+    mount(19);
+    fireEvent.click(next()!);
+    expect([previous(), next()].map(button => button!.tabIndex)).toEqual([-1, -1]);
+    expect(Array.from(bar().querySelectorAll('button')).filter(button => button.tabIndex === 0)).toEqual([chips()[0]]);
+    await userEvent.tab();
+    expect(chips()[0]).toHaveFocus();
+    // A press leaves focus where it is: the button goes away at the end of the row and would take focus with it.
+    await userEvent.click(next()!);
+    expect(chips()[0]).toHaveFocus();
+    await userEvent.keyboard('{End}');
+    expect(chips()[18]).toHaveFocus();
+    await userEvent.keyboard('{ArrowRight}');
+    expect(chips()[0]).toHaveFocus();
+    await userEvent.keyboard('{ArrowLeft}');
+    expect(chips()[18]).toHaveFocus();
+    await userEvent.keyboard('{Home}');
+    expect(chips()[0]).toHaveFocus();
+    await userEvent.tab();
+    expect(document.body).toHaveFocus();
+  });
+
+  it('leaves a row that fits as it was and follows chips that come and go', () => {
+    geometry(300);
+    const { resizeTo } = mount(8);
+    const fitting = bar().outerHTML;
+    expect(bar().querySelectorAll('button')).toHaveLength(8);
+    expect(Array.from(bar().children).slice(1)).toEqual(chips());
+    expect(fitting).not.toMatch(/scroll-m|sticky/);
+    resizeTo(9);
+    expect(next()).not.toBeNull();
+    expect(chips()).toHaveLength(9);
+    resizeTo(8);
+    expect(bar().outerHTML).toBe(fitting);
+  });
+
+  it('takes no part in the choice between labels and icons', () => {
+    geometry(300, 300);
+    mount(19);
+    // The labels need exactly the strip: they stay, with the buttons there or not.
+    expect(next()).not.toBeNull();
+    expect(chips()[0]).toHaveTextContent('Panel 0');
+    expect(bar().querySelector('[data-workspace-edge-measure]')!.children).toHaveLength(19);
+    // Zero-width holders whose negative margin takes back the row's 4px gap add nothing to its length.
+    fireEvent.click(next()!);
+    const holders = Array.from(bar().children).filter(child => child.querySelector('[data-workspace-edge-scroll]'));
+    expect(holders).toHaveLength(2);
+    expect(holders[0]).toHaveClass('w-0', 'shrink-0', '-me-1');
+    expect(holders[1]).toHaveClass('w-0', 'shrink-0', '-ms-1');
+  });
+
+  it('names the buttons in English and shows the name on hover', async () => {
+    storage.setItem('platform:lang', 'en');
+    geometry(300);
+    mount(19);
+    const button = screen.getByRole('button', { name: 'Show next collapsed panels' });
+    await userEvent.hover(button);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Show next collapsed panels');
+    fireEvent.click(button);
+    expect(screen.getByRole('button', { name: 'Show previous collapsed panels' })).toBeInTheDocument();
+  });
+
+  it('adds nothing to the left rail', () => {
+    geometry(30);
+    mount(19, { edge: 'left' });
+    expect(bar().querySelectorAll('button')).toHaveLength(19);
   });
 });
