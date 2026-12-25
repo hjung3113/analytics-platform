@@ -3,6 +3,7 @@ import { apiClient, apiRequest } from '../../../lib/api/client';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { type ApiError, ApiParseError } from '../../../lib/api/types';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
+import { withdrawOnRefusal } from '../../../lib/query/refused-read';
 import type { ListSurveysQuery } from '@ap/feature-shared';
 import {
   type AnswerableSurveysResponse,
@@ -215,6 +216,7 @@ export function useSurvey(id: string) {
       )).data,
     enabled: Boolean(id),
     retry: false,
+    behavior: withdrawOnRefusal<SurveyRead<SurveyDetailDto>>(),
     select,
   });
 }

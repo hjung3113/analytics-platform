@@ -284,7 +284,7 @@ describe('사람 등록 항목 row of a VF item (#3809)', () => {
   it.each([
     { label: 'a refusal', run: async () => ({ outcome: 'forbidden', data: null, version: null, fieldErrors: [] }), says: '사람 등록 항목을 만들거나 연결할 권한이 없습니다.' },
     { label: 'a rejected delivery', run: async () => { throw new DOMException('owner gone', 'AbortError'); }, says: '연결하지 못했습니다. 다시 시도해 주세요.' },
-  ])('after $label, which re-reads nothing, a later read that finds the item linked leaves focus where it was', async ({ run, says }) => {
+  ])('after $label, a later read that finds the item linked elsewhere leaves focus where it was', async ({ run, says }) => {
     let linkedElsewhere = false;
     mountVfRound({
       review: () => ({ status: 'done', data: review(detail(linkedElsewhere ? { issueLink: 'visible', validationIssueId: ISSUE } : {})) }),
