@@ -49,12 +49,19 @@ case "$1 $2" in
     esac
     ;;
   "tag platform-release-backend:prev") [ "$SCENARIO" != install-tag-fails ] || exit 17 ;;
-  "inspect --format") echo sha256:fixture ;;
-  "ps -a") case "$*" in *"service="*"oneoff=False") echo fixture-container ;; esac ;;
+  "inspect --format")
+    case "$*" in
+      *.Mounts*/var/lib/postgresql/data*) echo volume fixture-pg ;;
+      *.Mounts*) echo volume fixture-minio ;;
+      *.State.Health*) echo running healthy ;;
+      *) echo sha256:fixture ;;
+    esac ;;
+  "ps -a") case "$*" in *"service="*"oneoff=False --format {{.ID}} {{.Names}} {{.State}}") echo fixture-container fixture-1 running ;; esac ;;
   compose\\ *)
     case "$*" in
       *"select hash from drizzle"*) echo fixture-hash ;;
-      *" ps -a -q "*) echo fixture-container ;;
+      *" config") printf '%s\\n' services: '  postgres:' '    volumes:' '      - type: volume' '        source: pg' '        target: /var/lib/postgresql/data' \\
+        '  minio:' '    volumes:' '      - type: volume' '        source: minio' '        target: /data' volumes: '  pg:' '    name: fixture-pg' '  minio:' '    name: fixture-minio' ;;
     esac
     ;;
   run\\ *)

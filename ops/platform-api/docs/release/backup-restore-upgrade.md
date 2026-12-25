@@ -37,12 +37,12 @@ One run writes `<BACKUP_ROOT>/<UTC timestamp>/` (directory 0700, files 0600):
 | `objects/`, `objects.sha256` | Mirror of the attachment bucket (`STORAGE_S3_BUCKET`, default `platform-attachments`) and its sha256 inventory. |
 | `manifest.json` | Timestamp, identity, project, backend downtime, image ids (`images.backend`, `images.migrate`, `images.web`, `images.verified`), journal (count, last hash, digest), row counts of a fixed table list, object count and bytes, sha256 of `platform.dump`, `globals.sql` and `objects.sha256`. The manifest does not checksum itself. |
 
-**Image pairing.** The ids come from the containers that produced the data, never from the mutable `:local` tags: the
-`backend` container's image, the `edge` container's image, and the image of the last successful `migrate` container. A
-`migrate` run started with `run --rm` leaves no container; then `platform-release-migrate:local` (or `BACKUP_MIGRATE_IMAGE`)
-is recorded only if its migrations are exactly the applied ones, else `images.migrate` is empty. If the backend container's
-image cannot be identified the backup still runs, `images.backend` is empty and `images.verified` is `false`; restore
-treats that as an image mismatch. `unknown` is never written as an id. Preloading the next release as `:local` does not change
+**Image pairing.** The ids come from the installed containers, never from the mutable `:local` tags or from a one-off `run`
+container: the image of `backend`, of `edge`, and of `migrate` when that container exited with 0. When there is no such `migrate`
+container (none, several, not readable, or another exit), `platform-release-migrate:local` (or `BACKUP_MIGRATE_IMAGE`)
+is recorded only if its migrations are exactly the applied ones, else `images.migrate` is empty. When the backend image cannot be
+identified (no container, several, or not readable), or the image of an `edge` that is there, the backup still runs, says why,
+leaves that id empty and sets `images.verified` to `false`; restore treats that as an image mismatch. `unknown` is never written as an id. Preloading the next release as `:local` does not change
 the deployed image ids recorded by a daily backup.
 
 **One maintenance lock.** `backup.sh` and `upgrade.sh` share `ops/platform-api/.maintenance/<compose project>.lock`
@@ -58,13 +58,13 @@ container) before it releases; if it cannot confirm the child stopped, it keeps 
 (`ps`, `docker ps` on the migrate service) and how to clear it. `backup.sh` handles the same signals after the running
 docker call and then restarts the backend and releases. SIGKILL leaves the lock: use the stale-lock procedure. Because the refusal is a non-zero exit, the cron line below mails it.
 
-Before that it starts `postgres` and `minio` when they are down. It never recreates a container that exists: a changed image or
-setting takes effect with the next `up -d` or `upgrade.sh`, not with a backup.
+Under the lock, before it stops anything, it starts `postgres` and `minio` when they are down. A container that exists is started as it
+is: a changed image or setting takes effect with the next `up -d` or `upgrade.sh`, not with a backup. Compose creates only a missing one.
 
 How it stays consistent: the script stops `backend` (the HTTP writers and the pg-boss jobs are one process), dumps the
 database, mirrors the bucket, then starts that container again (`docker start <project>-backend-1`, no one-shot job runs); downtime is printed and recorded as `backendDowntimeSeconds`.
-`edge` and the data services stay up and the edge answers 502 meanwhile. The bucket mirror uses the
-MinIO server image the stack already uses (`MINIO_IMAGE` of the stack env, run with entrypoint `mc`, never pulled: `backup.sh` and `restore.sh` refuse before stopping anything when it is unset or not on the host, see run-guide «MinIO 이미지»; `BACKUP_MC_IMAGE` overrides it); the MinIO key reaches `mc` as an exported
+`edge` and the data services stay up and the edge answers 502 meanwhile. The bucket mirror uses
+the image `MINIO_IMAGE` names in the stack env now, which can differ from the image of the running server (run with entrypoint `mc`, never pulled: `backup.sh` and `restore.sh` refuse before stopping anything when it is unset or not on the host, see run-guide «MinIO 이미지»; `BACKUP_MC_IMAGE` overrides it); the MinIO key reaches `mc` as an exported
 `MC_HOST_bk` variable, never as an argument. After the capture the script verifies the new directory
 (`verify-backup.sh`: checksums, inventory, counts; no database) and removes everything but the newest `BACKUP_KEEP`
 (default 7) timestamp directories; it never deletes the directory it just wrote or anything outside `BACKUP_ROOT`.
@@ -287,13 +287,19 @@ With a declaration bundle, an older web image needs the same match before the st
 `:local` backend image, as in **Declaration-backed release inputs** above.
 The nested backup still records the containers' images, so preloaded `:local` tags do not mislabel the data.
 
+**An upgrade keeps both data volumes.** It refuses, before anything is stopped, when the compose configuration would give `postgres`
+or `minio` another volume than the one in use, also for a copy of the same data. To move data, take a backup and
+[restore it into a new project](#restore-into-an-isolated-project).
+
 1. Compares the applied migrations of the database (`drizzle.__drizzle_migrations`, count and hashes) with the migrations of the
    new migrate image (read-only). Refuses if the database holds a migration the image does not know or if they diverge.
-   For these reads it starts `postgres` and `minio` when they are down, without recreating an existing container.
+   For these reads it starts `postgres` and `minio` when they are down, an existing container as it is.
+   Also refuses several containers of the backend or the edge, and names them.
    Also refuses, before anything is stopped, when `pgboss.version` is not the number the installed backend image needs
    ([Job queue schema version](#job-queue-schema-version)).
-2. Tags the running images `:pre-<UTC timestamp>` (the rollback set): backend, migrate and the web image of the **running
-   `edge` container** (not the mutable `:local` tag).
+2. Tags the images of the installed containers, running or stopped, `:pre-<UTC timestamp>` (the rollback set): backend, migrate and
+   the web image of the **`edge` container** (not the mutable `:local` tag). A one-off `run` container is never used. When
+   the installed `migrate` container is missing, not the only one or not readable, the script says so and takes no migrate tag.
 3. Stops `backend`, runs `backup.sh --keep-stopped` and `verify-backup.sh`, all under the maintenance lock. If either fails the script stops: nothing is
    migrated and the backend stays stopped. The same holds after an INT/TERM during this step. If the backend was running when the script
    started ([otherwise](#the-backend-was-not-running-when-the-script-started)) and the script did not keep the lock: to serve again without upgrading, restart only the existing container: `docker start <project>-backend-1` (the script
@@ -307,8 +313,9 @@ The nested backup still records the containers' images, so preloaded `:local` ta
 
    After the verified backup it runs `up -d` for `postgres` and `minio`, so that changed images or settings of theirs take effect
    before the migration. If they do not become ready, or postgres then runs another database than the one backed up, the script
-   stops here too: nothing is migrated and the backend stays stopped. Correct the cause and start them with the command it prints
-   before you start the backend or run `upgrade.sh` again.
+   stops here too: nothing is migrated and the backend stays stopped, but the start above no longer holds. If they did not start,
+   correct the cause and start them with the command it prints; only then start the backend or run `upgrade.sh` again. If postgres
+   runs another database, or the script could not read which one, start nothing: restore the backup it names into a new project.
 4. Moves the backend, migrate and web image ids read before the check onto the `:local` tags together and runs the `migrate` job. On a non-zero exit
    the backend **stays stopped** and the script prints the journal inspection command and, if the backend was running
    when the script started ([otherwise](#the-backend-was-not-running-when-the-script-started)), the `restore.sh` command for the matching backup and the image rollback tags (backend, migrate and web).
@@ -343,8 +350,10 @@ not fit them, then take the one before it). `BACKUP_ROOT` can also hold backups 
 before; `restore.sh` does not compare that. A refusal for the images (missing, different, or `images.verified` is `false`, as when
 there was no backend container) is not about the database: see «Images» under [Restore](#restore-into-an-isolated-project). Before
 you *go on* with `upgrade.sh local` after such a restore, `:local` must name the new images again.
+When `postgres` and `minio` were the cause, [step 3](#upgrade) says what comes first and when only the restore is left.
 
-After a failure in step 3 you may also start the installation as it was, if the script ended without `The maintenance lock is KEPT`
+After a failure in step 3 you may also start the installation as it was, if `postgres` and `minio` were not the cause (otherwise do
+what the script prints, see step 3), the script ended without `The maintenance lock is KEPT`
 (otherwise first do what it says there) and the installation is in neither case 1 (never switched to since its restore) nor case 2
 (applies without a pin file too) [below](#starting-a-restored-installation). With or without a pin file, start only the existing container:
 `docker start <project>-backend-1` (and `<project>-edge-1` if it was stopped too; `docker ps -a` shows the names when they differ). It keeps its image and settings.
