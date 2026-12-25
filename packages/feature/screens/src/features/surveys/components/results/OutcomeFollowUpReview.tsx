@@ -448,7 +448,7 @@ function FollowUpDecisionEditor({
     }
   }
 
-  const surface = useFormSurface({ values: null, dirty: reason.trim() !== '', modal: true, onClose: onCancel, onSubmit: submit });
+  const surface = useFormSurface({ values: null, dirty: reason.trim() !== '', modal: true, onClose: onCancel, onSubmit: () => undefined });
 
   return (
     <>

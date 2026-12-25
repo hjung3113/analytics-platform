@@ -6,6 +6,7 @@
 import { ListStateMessage } from '../../../../components/ListStateMessage';
 import { useHostPrimaryActionTarget } from '../../../../lib/host/host-seam';
 import { ScopedListDenialCard } from '../../../../components/ScopedListDenialCard';
+import { type LeaveDraft, leaveDraft } from '../../../cross-system/request-task/leave-draft';
 import { useVocClusterDetail } from '../../hooks/useVocClusterDetail';
 import { useVocClusterList } from '../../hooks/useVocClusterList';
 import { useMeBridge } from '../../../../lib/api/me';
@@ -172,6 +173,7 @@ export function VocClusterListShell({
   managedSystemId,
   onSuggestionModeChange,
   renderDetail,
+  leave,
 }: {
   selectedId: string | null;
   onSelect: (id: string) => void;
@@ -194,6 +196,8 @@ export function VocClusterListShell({
     clusterId: string,
     options: { onClose: () => void },
   ) => React.ReactNode | undefined;
+  /** The exit request of the draft in that host's detail. */
+  leave?: LeaveDraft | undefined;
 }): React.ReactElement {
   const listQuery = useVocClusterList(managedSystemId);
   const clusters = listQuery.data?.items ?? [];
@@ -261,18 +265,8 @@ export function VocClusterListShell({
     },
     [sessionContext],
   );
-  function changeTab(tab: ClusterTab) {
-    setSelectionPaused(false);
-    onSuggestionModeChange?.(tab === 'suggestions', { preserveSelection: false });
-    setActiveTab(tab);
-  }
-
   const matchesActiveTab = React.useCallback(
-    (cluster: { status: string; linked_findings?: unknown[] | undefined }) => {
-      if (activeTab === 'confirmed') return cluster.status === 'confirmed';
-      if (activeTab === 'no-finding') return (cluster.linked_findings ?? []).length === 0;
-      return true;
-    },
+    (cluster: TabSubject) => matchesTab(activeTab, cluster),
     [activeTab],
   );
   const visibleClusters = clusters.filter(matchesActiveTab);
@@ -283,6 +277,19 @@ export function VocClusterListShell({
   const selectedDetailQuery = useVocClusterDetail(selectedAbsentFromList ? selectedId : null);
   const selectedVisibleInList =
     selectedId !== null && visibleClusters.some((cluster) => cluster.id === selectedId);
+
+  function changeTab(tab: ClusterTab) {
+    const change = () => {
+      setSelectionPaused(false);
+      onSuggestionModeChange?.(tab === 'suggestions', { preserveSelection: false });
+      setActiveTab(tab);
+    };
+    const selected = clusters.find((cluster) => cluster.id === selectedId) ?? selectedDetailQuery.data;
+    // The suggestions put their own panel in the place of the detail.
+    const hidesDetail = tab === 'suggestions' || (selected !== undefined && !matchesTab(tab, selected));
+    if (hidesDetail) leaveDraft(leave, change);
+    else change();
+  }
 
   React.useEffect(() => {
     if (!pauseClusterSelection && listUsable && defaultToFirst && selectedId === null && visibleClusters[0])
@@ -431,6 +438,13 @@ export function VocClusterListShell({
 }
 
 type ClusterTab = 'all' | 'confirmed' | 'no-finding' | 'suggestions';
+type TabSubject = { status: string; linked_findings?: unknown[] | undefined };
+
+function matchesTab(tab: ClusterTab, cluster: TabSubject): boolean {
+  if (tab === 'confirmed') return cluster.status === 'confirmed';
+  if (tab === 'no-finding') return (cluster.linked_findings ?? []).length === 0;
+  return true;
+}
 
 function dot() {
   return <span className="h-1 w-1 rounded-full bg-text-muted/60" aria-hidden="true" />;
@@ -467,6 +481,9 @@ function ClusterListBody({
   // error, and refetch-after-error without data); unknown must never render
   // as 0 (ListTabs renders badgeCount only when set).
   const countsKnown = !isPending && !isError;
+  // A tab chooses itself whenever it gets the focus. Only an arrow key, which comes from another tab, may choose that way: the focus an
+  // answered question gives back would ask again after «계속 작성».
+  const focusReturns = React.useRef(false);
   const tabs: ListToolbarTab[] = [
     {
       value: 'all',
@@ -511,11 +528,27 @@ function ClusterListBody({
       testId: 'cluster-tab-suggestions',
     });
   return (
-    <section className="flex min-h-full flex-col">
+    <section
+      role="presentation"
+      className="flex min-h-full flex-col"
+      onFocusCapture={(event) => {
+        const from = event.relatedTarget;
+        focusReturns.current = !(from?.role === 'tab' && event.currentTarget.contains(from));
+      }}
+      onFocus={() => {
+        focusReturns.current = false;
+      }}
+      onKeyDown={(event) => {
+        // The question opens during this key press, which must not also press the button the question focuses.
+        if (event.key === 'Enter' && event.target instanceof Element && event.target.role === 'tab') event.preventDefault();
+      }}
+    >
       <ListToolbar
         tabs={tabs}
         activeTab={activeTab}
-        onTabChange={(next) => onTabChange(next as typeof activeTab)}
+        onTabChange={(next) => {
+          if (!focusReturns.current) onTabChange(next as typeof activeTab);
+        }}
         tabsAriaLabel="반복 VOC 필터"
       />
 

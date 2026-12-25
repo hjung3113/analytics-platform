@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { SavedView, SavedViewListItem, SavedViewEntry, ViewApproval } from '@ap/contracts';
 import { formatListTime, useI18n, useMessages } from '@ap/kernel';
 import { Input } from '@ap/ui';
@@ -75,6 +75,9 @@ export function QueuePanel({ items, requests, diagnoses, currentUserId, defaultS
   const leave = hostLeave ?? ownLeave;
   const search = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLDivElement>(null);
+  // The detail open now, for an answer that comes after the person moved on; null once this panel is gone.
+  const openId = useRef<string | null>(null);
+  useLayoutEffect(() => { openId.current = selectedId; return () => { openId.current = null; }; }, [selectedId]);
   const settle = useRef<{ id: string; neighbours: string[] } | null>(null);
 
   const entries = useMemo(() => items.filter((item): item is SavedViewEntry => item.denied !== true && involves(item, requests?.[item.view.id], currentUserId)), [items, requests, currentUserId]);
@@ -141,9 +144,10 @@ export function QueuePanel({ items, requests, diagnoses, currentUserId, defaultS
       personName={personName} groupName={groupName} describeView={describeView} formatTime={formatTime} onOpenReview={onOpenReview} onDecide={onDecide} onRevoke={onRevoke} onMigrate={onMigrate}
       onClose={() => leaveDetail(leave, () => closeDetail(selected.view.id))}
       onDone={(kind, name) => {
+        const handledOpen = openId.current === selected.view.id;
         const at = visible.findIndex(entry => entry.view.id === selected.view.id);
-        settle.current = { id: selected.view.id, neighbours: [visible[at + 1], visible[at - 1]].flatMap(entry => entry ? [entry.view.id] : []) };
-        closeDetail(selected.view.id);
+        if (handledOpen || openId.current === null) settle.current = { id: selected.view.id, neighbours: [visible[at + 1], visible[at - 1]].flatMap(entry => entry ? [entry.view.id] : []) };
+        if (handledOpen) closeDetail(selected.view.id);
         onDone?.(kind, name);
       }} />}
   </div>;

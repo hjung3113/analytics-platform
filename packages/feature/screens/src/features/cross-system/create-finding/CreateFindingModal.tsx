@@ -108,16 +108,22 @@ export function CreateFindingModal({
 
   const mutation = useCreateFindingFromVocMutation({ idempotencyKey });
 
+  const defaultValues = {
+    title: defaultTitle,
+    summary: '',
+    severity: defaultSeverity,
+    analytics_area_id: sourceAnalyticsAreaId ?? undefined,
+  };
   const form = useForm<CreateFindingRequest>({
     resolver: zodResolver(createFindingRequestSchema),
-    defaultValues: {
-      title: defaultTitle,
-      summary: '',
-      severity: defaultSeverity,
-      analytics_area_id: sourceAnalyticsAreaId ?? undefined,
-    },
+    defaultValues,
     mode: 'onBlur',
   });
+  // An owner may keep the closed form mounted while the VOC changes. The form opens with the VOC of now and holds it until it closes.
+  const fillFromVoc = React.useEffectEvent(() => form.reset(defaultValues));
+  React.useLayoutEffect(() => {
+    if (open) fillFromVoc();
+  }, [open]);
   const showTitleError = Boolean(
     editedFields.title === 'edited-blurred' || form.formState.isSubmitted,
   );
@@ -208,7 +214,7 @@ export function CreateFindingModal({
   // Only text counts: a picked severity or area is chosen again in one click.
   const surface = useFormSurface({
     values: null,
-    dirty: title.trim() !== defaultTitle.trim() || summary.trim() !== '',
+    dirty: title.trim() !== (form.formState.defaultValues?.title ?? '').trim() || summary.trim() !== '',
     active: open,
     modal: true,
     onClose: closeAndReset,

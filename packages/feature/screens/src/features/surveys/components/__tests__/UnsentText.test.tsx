@@ -158,6 +158,29 @@ describe('answering a survey', () => {
     expect(screen.getByText(/최신 내용을 불러오지 못했습니다/)).toBeVisible();
   });
 
+  it('tells a failed re-read inside the card, and gives the card the focus once it is read again', async () => {
+    await open();
+    await reread(() => json({ code: 'internal.unexpected', message: 'x' }, 503));
+    const card = screen.getByTestId('survey-respondent-form');
+    expect(card.firstElementChild).toBe(screen.getByRole('alert'));
+    formAnswer = () => json(form);
+    const retry = screen.getByRole('button', { name: '다시 시도' });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(retry).not.toBeInTheDocument());
+    expect(card).toHaveFocus();
+  });
+
+  it('leaves no old error on the empty form that comes back after a refusal', async () => {
+    await open();
+    press('제출');
+    expect(screen.getAllByRole('alert').length).toBeGreaterThan(0);
+    await reread(() => json({ code: 'permission.denied', message: 'x' }, 403));
+    await reread(() => json(form));
+    expect(screen.getByRole('textbox')).toHaveValue('');
+    expect(screen.queryAllByRole('alert')).toEqual([]);
+  });
+
   it.each([[403, 'permission.denied'], [404, 'not_found.record'], [409, 'conflict.survey_not_open']])('withdraws the form and the text when a re-read is refused with %d', async (status, code) => {
     await open();
     type();

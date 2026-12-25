@@ -4,33 +4,8 @@ import { useState } from 'react';
 import { type MeResponse, useMeBridge } from '../../../lib/api/me';
 import { type CapabilityScope, fetchCapabilityScopeViaClient } from '../../../lib/api/permission-reads';
 import { usePermissionCheckBridge } from '../../../lib/cross-system/usePermissionCheckBridge';
-import { withdrawOnRefusal, withdrawsRecord } from '../../../lib/query/refused-read';
-
-/** `answered` holds through a failed or running re-read: the answer is in the cache until a refusal takes it out. */
-type ReadOutcome = 'waiting' | 'answered' | 'refused' | 'failed';
-
-interface GateRead {
-  data: unknown;
-  isError: boolean;
-  isFetching: boolean;
-  error: unknown;
-  refetch: () => unknown;
-}
-
-/**
- * What a read last said about `target`. TanStack Query forgets the error of a query without data as soon as it reads again, so the last
- * failure is kept here: `waiting` is only the time before the first outcome in this mount, and a re-read never returns to it. A failure
- * from before the mount is not an outcome of the read that runs now, so it counts as `waiting`.
- */
-export function useReadOutcome(read: GateRead, target: string): ReadOutcome {
-  const [last, setLast] = useState<{ target: string; failure: 'refused' | 'failed' | null }>({ target, failure: null });
-  let failure = last.target === target ? last.failure : null;
-  if (read.data !== undefined) failure = null;
-  else if (read.isError) failure = withdrawsRecord(read.error) ? 'refused' : 'failed';
-  if (last.target !== target || last.failure !== failure) setLast({ target, failure });
-  if (read.data !== undefined) return 'answered';
-  return failure ?? 'waiting';
-}
+import { withdrawOnRefusal } from '../../../lib/query/refused-read';
+import { type OutcomeRead, useReadOutcome } from '../../../lib/query/useReadOutcome';
 
 const admits = (scope: CapabilityScope | undefined): boolean =>
   scope?.kind === 'all' || (scope?.kind === 'scoped' && scope.managed_system_ids.length > 0);
@@ -101,7 +76,7 @@ export function useTriageGate(managedSystemId: string | undefined) {
   const nextOpenTarget = state === 'open' ? target : null;
   if (openTarget !== nextOpenTarget) setOpenTarget(nextOpenTarget);
 
-  const unanswered: GateRead[] = [];
+  const unanswered: (OutcomeRead & { isFetching: boolean; refetch: () => unknown })[] = [];
   if (session !== 'answered') unanswered.push(me);
   if (verdict === 'failed') {
     if (checked === 'failed') unanswered.push(check);

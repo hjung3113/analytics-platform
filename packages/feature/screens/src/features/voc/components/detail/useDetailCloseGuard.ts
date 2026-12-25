@@ -22,7 +22,7 @@ export function useDetailCloseGuard(onClose: () => void, recordKey: string) {
 
   function confirmClose() {
     setDirtyConfirmOpen(false);
-    setComposerDirty(false);
+    // The comment stays dirty until the detail is gone: another form in it can still hold this close.
     onClose();
   }
 

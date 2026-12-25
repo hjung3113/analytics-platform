@@ -15,6 +15,7 @@ import { fetchAllTaskRequests } from '../../../lib/api/list-all';
 import { TASK_REQUEST_COPY } from '../../../lib/copy/task-requests';
 import { koreanZodErrorMap } from '../../../lib/forms/zodIssueMessage';
 import { HostLink } from '../../../lib/host/host-seam';
+import type { LeaveDraft } from './leave-draft';
 
 export interface TaskRequestDraftCardProps {
   sourceKind: 'VOC' | '반복 VOC' | 'Finding';
@@ -24,6 +25,8 @@ export interface TaskRequestDraftCardProps {
   onClose: () => void;
   onSubmit: (values: CreateTaskRequestRequest) => void;
   source?: { type: TaskRequestSourceType; id: string } | undefined;
+  /** Holds the draft's exit request while the draft is open. */
+  leave?: LeaveDraft | undefined;
 }
 
 export function TaskRequestDraftCard({
@@ -34,6 +37,7 @@ export function TaskRequestDraftCard({
   onClose,
   onSubmit,
   source,
+  leave,
 }: TaskRequestDraftCardProps): React.ReactElement {
   const form = useForm<CreateTaskRequestRequest>({
     resolver: zodResolver(createTaskRequestRequestSchema, { errorMap: koreanZodErrorMap }),
@@ -85,6 +89,15 @@ export function TaskRequestDraftCard({
     modal: true,
     onClose,
     onSubmit: () => form.handleSubmit(onSubmit)(),
+  });
+
+  const { requestExit } = surface;
+  React.useLayoutEffect(() => {
+    if (!leave) return;
+    leave.current = requestExit;
+    return () => {
+      leave.current = null;
+    };
   });
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLElement>): void {

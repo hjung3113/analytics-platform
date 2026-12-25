@@ -1,5 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
-
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -142,10 +141,8 @@ describe('a typed reject reason', () => {
     expect(asking()).toBeVisible();
     document.addEventListener('keydown', settle, true); // after the question's own listener, so its close is on screen first
     await userEvent.keyboard('{Escape}');
-    expect(asking()).toHaveAttribute
-('data-state', 'closed'); // still on screen, not asked again
+    expect(asking()).toHaveAttribute('data-state', 'closed'); // still on screen, not asked again
     expect(screen.getByDisplayValue('범위 과다')).toBeInTheDocument();
-
   });
 
   it('a sent reason asks nothing by the time the owner is told', async () => {
@@ -154,6 +151,27 @@ describe('a typed reject reason', () => {
     await write();
     await userEvent.click(screen.getByRole('button', { name: '반려' }));
     await waitFor(() => expect(asked).toBe(false));
+    expect(asking()).toBeNull();
+  });
+
+  it.each([
+    ['승인 대기열: 다른 행', (props: Partial<ApprovalQueueProps>) => { queue(props); }, () => userEvent.click(row('b'))],
+    ['뷰 관리의 승인 대기: 다른 행', (props: Partial<ApprovalQueueProps>) => { render(<Managed initialFilter="pending" {...props} />); }, () => userEvent.click(row('b'))],
+    ['뷰 관리: 다른 필터의 다른 행', (props: Partial<ApprovalQueueProps>) => { render(<Managed initialFilter="pending" {...props} />); }, async () => { await radio('전체')(); await userEvent.click(row('b')); }],
+  ])('%s: a late answer tells its result and leaves the other detail open', async (_name, mount, openOther) => {
+    let settle!: (outcome: { ok: true; value: null }) => void;
+    const onDone = vi.fn();
+    mount({ onDecide: vi.fn(() => new Promise(resolve => { settle = resolve; })) as unknown as ApprovalQueueProps['onDecide'], onDone });
+    await userEvent.click(row('a'));
+    await userEvent.click(screen.getByRole('button', { name: '승인' }));
+    await openOther();
+    await userEvent.type(note()!, '뷰 b의 이유');
+    await act(async () => { settle({ ok: true, value: null }); });
+    await act(() => new Promise(resolve => { requestAnimationFrame(() => resolve(undefined)); }));
+    expect(onDone).toHaveBeenCalledExactlyOnceWith('approve', '뷰 a');
+    expect(screen.getByRole('region', { name: '뷰 b' })).toBeVisible();
+    expect(note()).toHaveValue('뷰 b의 이유');
+    expect(note()).toHaveFocus();
     expect(asking()).toBeNull();
   });
 

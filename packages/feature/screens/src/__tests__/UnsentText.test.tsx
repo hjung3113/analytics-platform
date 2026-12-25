@@ -162,3 +162,37 @@ describe.each(Object.entries(forms))('%s', (_name, { draw, field, initial, submi
     expect(onClose).not.toHaveBeenCalled();
   });
 });
+
+describe('a VOC whose title changes under the Finding form', () => {
+  const view = (open: boolean, defaultTitle: string) => (
+    <HostSeamProvider value={seam}><QueryClientProvider client={client}>
+      <CreateFindingModal vocId={ID} managedSystemId={SYSTEM} sourceAnalyticsAreaId={null} defaultTitle={defaultTitle} open={open} onClose={onClose} />
+    </QueryClientProvider></HostSeamProvider>
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const onClose = vi.fn();
+  const title = () => screen.getByRole('textbox', { name: /^제목/ });
+  beforeEach(() => { client.clear(); onClose.mockClear(); });
+
+  it('opens with the title of now, and asks nothing when nothing is written', () => {
+    const { rerender } = render(view(false, '처음 제목'));
+    rerender(view(false, '고친 제목'));
+    rerender(view(true, '고친 제목'));
+    expect(title()).toHaveValue('고친 제목');
+    expect(reloadAsks()).toBe(false);
+    press('취소');
+    expect(asking()).toBeNull();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the open form as it is, written or not', () => {
+    const { rerender } = render(view(true, '처음 제목'));
+    rerender(view(true, '고친 제목'));
+    expect(title()).toHaveValue('처음 제목');
+    expect(reloadAsks()).toBe(false);
+    fireEvent.change(title(), { target: { value: TEXT } });
+    rerender(view(true, '또 고친 제목'));
+    expect(title()).toHaveValue(TEXT);
+    expect(reloadAsks()).toBe(true);
+  });
+});

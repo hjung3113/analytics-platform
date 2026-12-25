@@ -392,8 +392,12 @@ export function RespondSurveyScreen({
   const { key: idempotencyKey } = useIdempotencyKey(payloadToken);
   const pageRef = React.useRef<HTMLElement>(null);
 
-  // A refused read takes the form out of the cache: the written answers go with it.
-  if (form.isError && !form.data && Object.keys(answers).length > 0) setAnswers({});
+  // A refused read takes the form out of the cache: the written answers and the errors told about them go with it.
+  if (form.isError && !form.data) {
+    if (Object.keys(answers).length > 0) setAnswers({});
+    if (Object.keys(fieldErrors).length > 0) setFieldErrors({});
+    if (validationSummary !== null) setValidationSummary(null);
+  }
 
   const closedOnSubmit =
     submit.error instanceof ApiError &&
@@ -523,13 +527,13 @@ export function RespondSurveyScreen({
         className="w-full max-w-xl py-8"
         data-testid="survey-respondent-page"
       >
-        {failure && <RereadFailedNotice failure={failure} detailRef={pageRef} />}
         <section
           ref={pageRef}
           tabIndex={-1}
           className="outline-hidden rounded-md border border-border-subtle bg-surface-card p-6"
           data-testid="survey-respondent-form"
         >
+          {failure && <RereadFailedNotice failure={failure} detailRef={pageRef} />}
           <header>
             <Heading className="text-xl font-semibold tracking-tight text-text-primary">
               {form.data.survey.title}
