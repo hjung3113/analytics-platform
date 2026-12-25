@@ -1251,6 +1251,21 @@ describe('HW Time approved stepped workspace', () => {
     expect(within(table).queryByText(/미등록/)).toBeNull();
   });
   it.each([
+    ['ko', '미측정', '3.00 초'],
+    ['en', 'Not measured', '3.00 s'],
+  ])('shows «—» for the bounds of a measured Motion without criteria (%s)', async (lang, notMeasured, average) => {
+    layoutStorage.setItem('platform:lang', lang);
+    await renderOverview('&moduleType=LK&drillMotion=Pump&drillModule=LK1&pins=motionTable', request => {
+      const response = answer(request);
+      if (request.endpoint !== 'hwTime.motionStats') return response;
+      return { ...response, data: { rows: [{ motion: 'Pump', judgement: { value: 3, lower: null, upper: null, status: 'unjudgeable', reason: 'no-criteria' } }] } };
+    });
+    const table = await screen.findByRole('table', { name: 'LK1 · Motion' });
+    expect(within(table).getByText(average)).toBeTruthy();
+    expect(within(table).getByText('—')).toBeTruthy();
+    expect(within(table).queryByText(notMeasured)).toBeNull();
+  });
+  it.each([
     ['type', '', 'PHOTO0103', 'moduleType', 'PM'],
     ['Motion', '&moduleType=PM', 'PHOTO0103 · PM1', 'drillMotion', 'Chuck'],
     ['Module', '&moduleType=PM&drillMotion=Pump', 'PHOTO0103 · PM1', 'drillModule', 'PM1'],
