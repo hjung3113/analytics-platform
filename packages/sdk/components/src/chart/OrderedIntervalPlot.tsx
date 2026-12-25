@@ -16,8 +16,12 @@ import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import type { OrderedIntervalTrackProps, OrderedTrackItem } from './orderedIntervalTypes';
 import { RANGE_BRUSH_DRAG_THRESHOLD, type AxisRange } from './useRangeBrush';
 import { CHART_MARKS, fillTimelineRect, paintRangeBand, strokeTimelineRect, timelineCorners, timelineRowInset } from './chartMarks';
-import { useChartFontGeneration } from './chartTextMeasure';
+import { fitName, fitRowNames } from './chartTextFit';
+import { elementTextFont, useChartFontGeneration } from './chartTextMeasure';
 import { itemAt } from '../itemAt';
+import { useSameValue } from './chartDrawing';
+import { clearGutterName, showGutterName } from './gutterName';
+import { useShownInputs } from './usePanelShown';
 
 type PlotProps = Pick<
   OrderedIntervalTrackProps,
@@ -70,6 +74,8 @@ function plotFont(element: HTMLCanvasElement) {
   const { fontWeight, fontSize, fontFamily } = getComputedStyle(element);
   return `${fontWeight} ${fontSize} ${fontFamily}`;
 }
+/** The place of a name in the gutter: 8px from each side of it. */
+const NAME_ROOM = { width: ORDER_GUTTER - 16, height: ORDER_ROW_HEIGHT };
 
 type PlotTheme = { font: string; colors: ReadonlyMap<ThemeColorToken, string> };
 
@@ -123,6 +129,8 @@ export function OrderedIntervalPlot(props: PlotProps) {
     pointCounts: Map<string, number>;
     intervalEdges?: ReturnType<typeof orderedIntervalEdges>;
   } | null>(null);
+  /** The names of the gutter, kept over zoom, pan and hover: only a new name or font measures them again. */
+  const gutter = useRef<{ inputs: object | undefined; font: string; axis: string; rows: string[] } | null>(null);
   const binCache = useRef<{
     items: readonly OrderedTrackItem[];
     v0: number;
@@ -153,13 +161,15 @@ export function OrderedIntervalPlot(props: PlotProps) {
   const showTimeLabels = props.timeLabels && props.axis !== 'time';
   const formatTime = showTimeLabels ? props.formatTime : undefined;
   const gapLabel = m('intervalUnreceived');
+  const labels = useSameValue(lanes.map(lane => lane.label));
+  const nameInputs = useShownInputs({ labels, axisLabel, fontGeneration });
   const layout = useMemo(
     () => ({
-      view, width, height, top, plotWidth, dpr, fontGeneration,
+      view, width, height, top, plotWidth, dpr, fontGeneration, nameInputs,
       axisLabel, formatTick, showTimeLabels, formatTime, gapLabel, selected, focused, brush,
     }),
     [
-      view, width, height, top, plotWidth, dpr, fontGeneration,
+      view, width, height, top, plotWidth, dpr, fontGeneration, nameInputs,
       axisLabel, formatTick, showTimeLabels, formatTime, gapLabel, selected, focused, brush,
     ],
   );
@@ -265,7 +275,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
 
     const {
       view, width, height, top, plotWidth, dpr,
-      axisLabel, formatTick, showTimeLabels, formatTime, gapLabel, selected, focused, brush,
+      axisLabel, formatTick, showTimeLabels, formatTime, gapLabel, selected, focused, brush, nameInputs,
     } = layout;
     const setup = (target: HTMLCanvasElement, h: number) => {
       target.width = Math.round(width * dpr);
@@ -312,7 +322,16 @@ export function OrderedIntervalPlot(props: PlotProps) {
     };
     head.font = font;
     head.fillStyle = color('--text-secondary');
-    if (axisLabel) head.fillText(axisLabel, 8, 13, ORDER_GUTTER - 16);
+    let names = gutter.current;
+    if (names?.inputs !== nameInputs || names?.font !== font) {
+      const textFont = elementTextFont(element);
+      names = gutter.current = {
+        inputs: nameInputs, font,
+        axis: nameInputs?.axisLabel ? fitName(nameInputs.axisLabel, NAME_ROOM.width, [], textFont) : '',
+        rows: nameInputs ? fitRowNames(nameInputs.labels, NAME_ROOM, textFont) : [],
+      };
+    }
+    if (names.axis) head.fillText(names.axis, 8, 13);
     const ticks = orderTicks(view, plotWidth).map((tick) => {
       const text = formatTick(tick);
       const extra = formatTime?.(tick) ?? '';
@@ -414,7 +433,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
     );
     ctx.fillStyle = color('--text-secondary');
     for (let row = first; row < last; row++)
-      ctx.fillText(itemAt(lanes, row).label, 8, row * ORDER_ROW_HEIGHT - top + 16, ORDER_GUTTER - 16);
+      ctx.fillText(names.rows[row] ?? '', 8, row * ORDER_ROW_HEIGHT - top + 16);
     ctx.save();
     ctx.beginPath();
     ctx.rect(ORDER_GUTTER, 0, plotWidth, height);
@@ -591,7 +610,9 @@ export function OrderedIntervalPlot(props: PlotProps) {
               : inBand && item.orderStart <= order && (item.orderEnd ?? view[1]) >= order,
           );
     const hit = hits.filter((item) => item.kind === 'point').at(-1) ?? hits.at(-1);
-    return { order, hit };
+    // The name under the pointer now: `top` is the scroll position of the last render.
+    const row = Math.floor((py + (scroll.current?.scrollTop ?? top)) / ORDER_ROW_HEIGHT);
+    return { order, hit, row, inGutter: px < ORDER_GUTTER };
   }
   if (unavailable) return <ChartUnavailable height={height} />;
   return (
@@ -603,6 +624,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
         className="relative scrollbar-panel overflow-y-auto"
         onScroll={(event) => {
           setTop(event.currentTarget.scrollTop);
+          clearGutterName(canvas.current);
           props.onHover(null, 0, 0);
         }}
       >
@@ -613,10 +635,15 @@ export function OrderedIntervalPlot(props: PlotProps) {
             aria-label={props.ariaLabel}
             className="block w-full touch-pan-y t-caption"
             onPointerMove={(event) => {
-              if (!drag.current)
-                props.onHover(position(event).hit ?? null, event.clientX, event.clientY);
+              if (drag.current) return;
+              const { hit, row, inGutter } = position(event);
+              showGutterName(event.currentTarget, inGutter ? labels[row] : undefined, gutter.current?.rows[row]);
+              props.onHover(hit ?? null, event.clientX, event.clientY);
             }}
-            onPointerLeave={() => props.onHover(null, 0, 0)}
+            onPointerLeave={(event) => {
+              clearGutterName(event.currentTarget);
+              props.onHover(null, 0, 0);
+            }}
             onPointerDown={(event) => {
               if (
                 event.button !== 0 ||
