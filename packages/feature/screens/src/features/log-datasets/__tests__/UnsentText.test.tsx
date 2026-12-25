@@ -1,5 +1,5 @@
 // Unsent text of the Baseline approval and the result review label (#4801): what drops it asks first, and nothing else does.
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DatasetScreen } from '../DatasetScreen';
@@ -85,6 +85,22 @@ describe('the Baseline approval reason', () => {
     answer('버리기');
     await waitFor(() => expect(screen.queryByDisplayValue(TEXT)).toBeNull());
     expect(reloadAsks()).toBe(false);
+  });
+
+  // The question gives focus back to the tab that was tried. That focus must not try the tab again.
+  it.each<[string, string]>([['{ArrowRight}', '회귀 실행'], ['{ArrowLeft}', 'Revision']])('ends with «계속 작성» when %s tried another tab', async (key, tried) => {
+    const { user } = await open();
+    act(() => screen.getByRole('tab', { name: 'Baseline' }).focus());
+    await user.keyboard(key);
+    await waitFor(() => expect(asking()).toBeVisible());
+    answer('계속 작성');
+    await waitFor(() => expect(screen.getByRole('tab', { name: tried })).toHaveFocus());
+    expect(asking()).toBeNull();
+    expect(field()).toHaveValue(TEXT);
+    await user.keyboard('{Enter}');
+    expect(asking()).toBeVisible();
+    answer('버리기');
+    await waitFor(() => expect(screen.getByRole('tab', { name: tried })).toHaveAttribute('aria-selected', 'true'));
   });
 
   it('asks before the page goes away', async () => {

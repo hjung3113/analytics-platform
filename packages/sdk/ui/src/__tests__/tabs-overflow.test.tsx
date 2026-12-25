@@ -261,3 +261,12 @@ it('F2: a hidden tab whose label shrinks returns to the row', () => {
   expect(moreButton()).toBeNull();
   expect(screen.getAllByRole('tab')).toHaveLength(5);
 });
+
+it('an arrow key from the 더보기 button chooses the visible tab it lands on (#4801)', () => {
+  render(tree());
+  resizeTo(400);
+  act(() => moreButton()!.focus());
+  fireEvent.keyDown(moreButton()!, { key: 'ArrowLeft' });
+  expect(document.activeElement).toBe(tabByLabel('분포'));
+  expect(tabByLabel('분포').getAttribute('aria-selected')).toBe('true');
+});
