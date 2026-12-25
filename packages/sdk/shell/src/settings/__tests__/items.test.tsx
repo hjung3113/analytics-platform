@@ -1,0 +1,572 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PREFERENCE_VALUE_MAX_BYTES, THEME_CHART_MAX_BYTES, type JsonValue } from '@ap/contracts';
+import { usePreferenceController } from '@ap/kernel';
+import { useHostPlatform } from '@ap/kernel/host';
+import { memoryStorage } from '@ap/kernel/testing';
+import { deriveAccent } from '@ap/ui/theme';
+import { app, changeElsewhere, checked, choose, item, loaded, OPEN, page, press, server, settle } from './test-support';
+
+const { saved } = vi.hoisted(() => ({ saved: [] as { blob: Blob; name: string }[] }));
+vi.mock('@ap/components', async original => ({ ...await original<object>(), downloadBlob: (blob: Blob, name: string) => { saved.push({ blob, name }); } }));
+vi.mock('../Preview', () => ({ Preview: () => <p>preview</p> }));
+
+const root = document.documentElement;
+const clean = () => { for (const { name } of [...root.attributes]) root.removeAttribute(name); };
+const chart = { set: 'sample', series: ['#112233'] };
+const own = { version: 1, name: 'Sample', from: 'green', accent: { base: '#2f6f8f', hover: '#255a75', soft: '#e6f0f4', row: '#dcebf1' }, chart } as const;
+const themes = (f: ReturnType<typeof server>) => f.control.patches.flatMap(patch => patch.set && 'theme' in patch.set ? [patch.set.theme] : []);
+const field = () => within(page()).getByRole('textbox', { name: '색 값' });
+const type = (value: string) => settle(() => { fireEvent.change(field(), { target: { value } }); });
+const give = (text: string | Blob) => settle(() => {
+  const input = page().querySelector<HTMLInputElement>('[data-theme-file]')!;
+  fireEvent.change(input, { target: { files: [typeof text === 'string' ? new File([text], 'theme.json') : text] } });
+});
+const preview = () => within(page()).getByRole('region', { name: '불러온 색' });
+/** Holds the answer of the next save until the returned function is called. */
+function holdNext(f: ReturnType<typeof server>) {
+  const patch = f.adapter.patchPreferences;
+  let answer!: () => void;
+  const gate = new Promise<void>(resolve => { answer = resolve; });
+  f.adapter.patchPreferences = async body => { f.adapter.patchPreferences = patch; const result = await patch(body); await gate; return result; };
+  return answer;
+}
+async function open(values: Record<string, JsonValue> = {}, account = true) {
+  const f = server(values);
+  render(app(f.adapter, { account }));
+  await loaded();
+  await settle();
+  return f;
+}
+
+/** jsdom has no `Blob.text`. */
+const readText = function (this: Blob) { return new Promise<string>((done, fail) => { const reader = new FileReader(); reader.onload = () => done(reader.result as string); reader.onerror = () => fail(reader.error!); reader.readAsText(this); }); };
+
+beforeEach(() => {
+  Object.defineProperty(Blob.prototype, 'text', { configurable: true, writable: true, value: readText });
+  clean(); saved.length = 0;
+  vi.stubGlobal('localStorage', memoryStorage());
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  window.history.replaceState(null, '', OPEN);
+});
+afterEach(() => { cleanup(); clean(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+describe('language and motion', () => {
+  it.each([
+    ['언어', '언어', 'English', 'lang', 'en', 'ko', '한국어', 'Language', 'Reset Language'],
+    ['움직임', '움직임', '움직임 줄이기', 'motion', 'reduce', 'follow', '컴퓨터 설정 따르기', '움직임', '움직임 처음 값으로'],
+  ])('saves the choice of %s at once, marks it, and goes back to the first value', async (name, group, option, key, value, first, firstLabel, after, reset) => {
+    const f = await open();
+    expect(checked(group)).toBe(firstLabel);
+    expect(within(item(name)).queryByText('바꿈')).toBeNull();
+    await choose(option);
+    expect(f.control.values[key]).toBe(value);
+    expect(checked(after)).toBe(option);
+    expect(within(item(after)).getByText(/바꿈|Changed/)).toBeInTheDocument();
+    await press(reset);
+    expect(f.control.values[key]).toBe(first);
+    expect(checked(group)).toBe(firstLabel);
+    expect(within(item(name)).queryByText('바꿈')).toBeNull();
+    expect(document.activeElement).toHaveAttribute('aria-checked', 'true');
+    expect(item(name)).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it('keeps both in the browser without an account', async () => {
+    const f = await open({}, false);
+    await choose('움직임 켜기');
+    await choose('English');
+    expect(checked('Motion')).toBe('Turn on motion');
+    expect(localStorage.getItem('platform:motion')).toContain('on');
+    expect(f.control.patches).toEqual([]);
+  });
+
+  it('shows what another tab chose', async () => {
+    const f = await open();
+    await changeElsewhere(f.control, { lang: 'en', motion: 'on', theme: 'green' });
+    expect([checked('Language'), checked('Motion'), checked('Theme')]).toEqual(['English', 'Turn on motion', 'Green']);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('theme', () => {
+  it('saves a card at once, shows it on the root, and goes back to blue', async () => {
+    const f = await open();
+    await choose('퍼플');
+    expect([root.dataset.theme, f.control.values.theme, checked('화면 테마')]).toEqual(['violet', 'violet', '퍼플']);
+    await press('화면 테마 처음 값으로');
+    expect([root.dataset.theme, f.control.values.theme, checked('화면 테마')]).toEqual([undefined, 'blue', '블루']);
+    expect(within(item('화면 테마')).queryByText('바꿈')).toBeNull();
+    expect(within(item('화면 테마')).getByRole('radio', { name: '블루' })).toHaveFocus();
+  });
+
+  it('works the same without an account', async () => {
+    localStorage.setItem('platform:theme', JSON.stringify({ version: 1, from: 'blue', chart }));
+    const f = await open({}, false);
+    await choose('그린');
+    expect([root.dataset.theme, checked('화면 테마')]).toEqual(['green', '그린']);
+    expect(JSON.parse(localStorage.getItem('platform:theme')!)).toEqual({ version: 1, from: 'green', chart });
+    await choose('직접 고르기');
+    await type('#8e2f8a');
+    expect(root.style.getPropertyValue('--color-neon-lime')).toBe('142 47 138');
+    await press('화면 테마 처음 값으로');
+    expect([root.dataset.theme, checked('화면 테마')]).toEqual([undefined, '블루']);
+    expect(f.control.patches).toEqual([]);
+  });
+
+  it('keeps the chart colours through a card, an own colour and a reset', async () => {
+    const f = await open({ theme: own });
+    await choose('블루');
+    expect(f.control.values.theme).toEqual({ version: 1, from: 'blue', chart });
+    await choose('직접 고르기');
+    expect(f.control.values.theme).toEqual(own); // the own colour used before comes back with its name
+    await type('#8e2f8a');
+    expect(f.control.values.theme).toEqual({ version: 1, from: 'green', accent: deriveAccent('#8e2f8a'), chart });
+    await press('화면 테마 처음 값으로');
+    expect(f.control.values.theme).toEqual({ version: 1, from: 'blue', chart });
+  });
+
+  it('lets nobody choose before the account answers, because its chart colours are not known yet', async () => {
+    const f = server({ theme: own });
+    let answer!: () => void;
+    f.control.gate = new Promise(resolve => { answer = resolve; });
+    render(app(f.adapter));
+    await loaded();
+    expect(within(item('화면 테마')).getAllByRole('radio').every(radio => (radio as HTMLButtonElement).disabled)).toBe(true);
+    expect(within(item('화면 테마')).getByRole('status')).toHaveTextContent('불러오는 중');
+    await settle(answer);
+    await choose('퍼플');
+    expect(f.control.values.theme).toEqual({ version: 1, from: 'violet', chart });
+  });
+
+  it('says that the saved theme could not be read, and loads it again', async () => {
+    const f = server({ theme: own });
+    f.control.readFails = true;
+    render(app(f.adapter));
+    await loaded();
+    await settle();
+    expect(within(item('화면 테마')).getByRole('status')).toHaveTextContent('불러오지 못했습니다');
+    f.control.readFails = false;
+    await press('다시 불러오기');
+    expect(checked('화면 테마')).toBe('직접 고르기');
+  });
+});
+
+describe('own colour', () => {
+  it.each([['블루'], ['퍼플'], ['그린']])('starts from the colour of %s and is accepted', async card => {
+    const f = await open();
+    if (card !== '블루') await choose(card);
+    await choose('직접 고르기');
+    expect(checked('화면 테마')).toBe('직접 고르기');
+    expect(f.control.values.theme).toMatchObject({ version: 1, accent: {} });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('applies a colour as soon as it passes, and one colour gives the other three', async () => {
+    const f = await open({ theme: own });
+    const before = themes(f).length;
+    await type('#8e2f8');
+    expect([themes(f).length, screen.queryByRole('alert')]).toEqual([before, null]);
+    await type('#8E2F8A');
+    expect(themes(f).at(-1)).toEqual({ version: 1, from: 'green', accent: deriveAccent('#8e2f8a'), chart });
+    expect(field()).toHaveValue('#8e2f8a');
+    expect(root.style.getPropertyValue('--color-neon-lime')).toBe('142 47 138');
+  });
+
+  it('keeps a refused colour in the field with every reason, and changes nothing', async () => {
+    const f = await open({ theme: own });
+    await type('#ffd400');
+    const alert = within(item('화면 테마')).getByRole('alert');
+    expect(alert).toHaveTextContent('흰 글자가 잘 안 보입니다');
+    expect(alert.querySelectorAll('p').length).toBeGreaterThan(3);
+    expect(alert).toHaveTextContent('쓰던 색은 그대로입니다.');
+    expect(field()).toHaveValue('#ffd400');
+    expect(field()).toHaveAccessibleDescription(expect.stringContaining('흰 글자'));
+    await type('#c0392b');
+    expect(within(item('화면 테마')).getByRole('alert')).toHaveTextContent('«오류» 표시 색과 너무 비슷합니다');
+    expect(themes(f)).toEqual([]);
+    expect(root.style.getPropertyValue('--color-neon-lime')).toBe('47 111 143');
+  });
+
+  it('explains an unfinished value only after the person leaves the field', async () => {
+    await open({ theme: own });
+    await type('#12');
+    expect(screen.queryByRole('alert')).toBeNull();
+    await settle(() => { fireEvent.blur(field()); });
+    expect(within(item('화면 테마')).getByRole('alert')).toHaveTextContent('여섯 자리');
+  });
+
+  const drag = (values: string[]) => { for (const value of values) fireEvent.input(within(page()).getByLabelText('색 고르기'), { target: { value } }); };
+  it.each([
+    ['when the person stops', () => new Promise(done => setTimeout(done, 350))],
+    ['at once when they leave the picker', async () => { fireEvent.blur(within(page()).getByLabelText('색 고르기')); }],
+    ['at once when the window closes', () => press('돌아가기')],
+  ])('sends one save for a drag, %s', async (_, end) => {
+    const f = await open({ theme: own });
+    await settle(() => { drag(['#8e2f80', '#8e2f85', '#8e2f8a']); });
+    expect(themes(f)).toEqual([]);
+    await end();
+    await act(async () => {});
+    expect(themes(f)).toHaveLength(1);
+    await new Promise(done => setTimeout(done, 350));
+    expect(themes(f)).toEqual([{ version: 1, from: 'green', accent: deriveAccent('#8e2f8a'), chart }]);
+  });
+
+  it('drops a colour still being dragged when a card is chosen', async () => {
+    const f = await open({ theme: own });
+    await settle(() => { drag(['#8e2f8a']); });
+    await choose('블루');
+    await new Promise(done => setTimeout(done, 350));
+    expect(themes(f)).toEqual([{ version: 1, from: 'blue', chart }]);
+  });
+
+  it('drops a colour still being dragged when another tab changed the theme', async () => {
+    const f = await open({ theme: own });
+    await settle(() => { drag(['#8e2f8a']); });
+    await changeElsewhere(f.control, { theme: 'violet' });
+    await new Promise(done => setTimeout(done, 350));
+    await settle();
+    expect(themes(f)).toEqual([]);
+    expect([checked('화면 테마'), root.dataset.theme]).toEqual(['퍼플', 'violet']);
+  });
+
+  it.each([['with an account', true], ['with browser storage', false]])('drops a colour still being dragged when the session changes, %s', async (_, account) => {
+    localStorage.setItem('platform:theme', JSON.stringify(own));
+    const first = server({ theme: own }), second = server({ theme: own });
+    const view = render(app(first.adapter, { account }));
+    await loaded();
+    await settle();
+    await settle(() => { drag(['#8e2f8a']); });
+    await settle(() => { view.rerender(app(second.adapter, { account })); });
+    await new Promise(done => setTimeout(done, 350));
+    await settle();
+    expect([...themes(first), ...themes(second)]).toEqual([]);
+    expect(JSON.parse(localStorage.getItem('platform:theme')!)).toEqual(own);
+  });
+
+  it('drops a colour still being dragged when another tab changed the theme in browser storage', async () => {
+    localStorage.setItem('platform:theme', JSON.stringify(own));
+    await open({}, false);
+    await settle(() => { drag(['#8e2f8a']); });
+    localStorage.setItem('platform:theme', JSON.stringify('violet'));
+    await press('돌아가기');
+    expect(JSON.parse(localStorage.getItem('platform:theme')!)).toBe('violet');
+  });
+});
+
+describe('theme file', () => {
+  it.each<[string, JsonValue, string]>([['an own theme', own, 'theme-own.json'], ['a built-in theme', 'violet', 'theme-violet.json'], ['a built-in theme with chart colours', { version: 1, from: 'green', chart }, 'theme-green.json']])('gives the same theme back after export and import: %s', async (_, theme, name) => {
+    const f = await open({ theme });
+    await press('파일로 저장');
+    expect(saved[0]?.name).toBe(name);
+    expect(JSON.parse(await saved[0]!.blob.text())).toMatchObject({ version: 1 });
+    cleanup(); clean();
+    window.history.replaceState(null, '', OPEN);
+    const g = await open({ theme: 'blue' });
+    await give(new File([saved[0]!.blob], name));
+    expect(themes(g)).toEqual([]);
+    expect(root.dataset.theme).toBeUndefined();
+    await press('적용', preview());
+    expect(g.control.values.theme).toEqual(f.control.values.theme);
+  });
+
+  it('keeps the stored chart colours when the file has none, and says when the file has its own', async () => {
+    const f = await open({ theme: own });
+    await give(JSON.stringify({ version: 1, from: 'violet' }));
+    expect(preview()).not.toHaveTextContent('차트 색');
+    await press('적용', preview());
+    expect(f.control.values.theme).toEqual({ version: 1, from: 'violet', chart });
+    await give(JSON.stringify({ version: 1, from: 'violet', chart: { set: 'other' } }));
+    expect(preview()).toHaveTextContent('아직 화면에는 쓰지 않습니다');
+    await press('적용', preview());
+    expect(f.control.values.theme).toEqual({ version: 1, from: 'violet', chart: { set: 'other' } });
+  });
+
+  it('takes an empty chart part as no chart colours', async () => {
+    const f = await open({ theme: own });
+    await give(JSON.stringify({ version: 1, from: 'violet', chart: {} }));
+    expect(preview()).not.toHaveTextContent('차트 색');
+    await press('적용', preview());
+    expect(f.control.values.theme).toEqual({ version: 1, from: 'violet', chart });
+  });
+
+  it.each<[string, JsonValue, object, boolean]>([
+    ['other stored ones', own, { set: 'other' }, true],
+    ['the same stored ones', own, chart, false],
+    ['none', 'green', { set: 'other' }, false],
+  ])('says before «적용» that chart colours in the file replace %s', async (_, theme, inFile, told) => {
+    await open({ theme });
+    await give(JSON.stringify({ version: 1, from: 'violet', chart: inFile }));
+    expect(preview()).toHaveTextContent('차트 색도 들어 있습니다');
+    expect(/지금 저장된 차트 색은 이 파일의 색으로 바뀝니다/.test(preview().textContent!)).toBe(told);
+  });
+
+  it('exports a file that its own import accepts when the chart colours are deeply nested', async () => {
+    let deep: JsonValue = Array<number>(2000).fill(0);
+    for (let level = 0; level < 20; level++) deep = [deep];
+    const theme = { version: 1, from: 'green', chart: { deep } };
+    const f = await open({ theme });
+    await press('파일로 저장');
+    expect(saved[0]!.blob.size).toBeLessThanOrEqual(PREFERENCE_VALUE_MAX_BYTES);
+    await choose('블루');
+    await give(new File([saved[0]!.blob], 'theme.json'));
+    await press('적용', preview());
+    expect(f.control.values.theme).toEqual(theme);
+  });
+
+  it('shows and keeps the name of a file without an own accent', async () => {
+    const f = await open();
+    await give(JSON.stringify({ version: 1, name: 'Team', from: 'green' }));
+    expect(preview()).toHaveTextContent('Team');
+    await press('적용', preview());
+    expect(f.control.values.theme).toEqual({ version: 1, name: 'Team', from: 'green' });
+  });
+
+  it('changes nothing on «취소» and on Escape, which leaves the window open', async () => {
+    const user = userEvent.setup();
+    const f = await open({ theme: own });
+    await give(JSON.stringify({ ...own, name: 'Team' }));
+    expect(preview()).toHaveTextContent('Team');
+    await press('취소', preview());
+    await give(JSON.stringify({ version: 1, from: 'violet' }));
+    await user.keyboard('{Escape}');
+    expect(within(page()).queryByRole('region', { name: '불러온 색' })).toBeNull();
+    expect(within(page()).getByRole('button', { name: '파일 불러오기' })).toHaveFocus();
+    expect(themes(f)).toEqual([]);
+    await user.keyboard('{Escape}');
+    await settle();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  const { accent } = own;
+  it.each([
+    ['no JSON', 'color: red', ['테마 파일이 아닙니다']],
+    ['JSON of something else', '[1]', ['테마 파일이 아닙니다']],
+    ['a later version', JSON.stringify({ ...own, version: 2 }), ['이 버전에서 쓸 수 없는']],
+    ['an unknown key', JSON.stringify({ ...own, font: 'x' }), ['모르는 항목']],
+    ['an unknown base', JSON.stringify({ ...own, from: 'pink' }), ['바탕 테마']],
+    ['a name that is too long', JSON.stringify({ ...own, name: 'x'.repeat(41) }), ['40자']],
+    ['a missing colour', JSON.stringify({ ...own, accent: { ...accent, row: undefined } }), ['색 네 개']],
+    ['chart colours that are too large', JSON.stringify({ ...own, chart: { x: 'x'.repeat(THEME_CHART_MAX_BYTES) } }), ['차트 색']],
+    ['several faults', JSON.stringify({ ...own, from: 'pink', name: '' }), ['바탕 테마', '이름']],
+    ['an unreadable colour', JSON.stringify({ ...own, accent: { ...accent, hover: '#eeeeee' } }), ['마우스를 올렸을 때']],
+    ['a status colour', JSON.stringify({ ...own, accent: deriveAccent('#c0392b') }), ['«오류»']],
+  ])('refuses %s with the reason, and changes nothing', async (_, text, reasons) => {
+    const f = await open({ theme: 'green' });
+    await give(text);
+    const alert = within(item('화면 테마')).getByRole('alert');
+    for (const reason of reasons) expect(alert).toHaveTextContent(reason);
+    expect(within(page()).queryByRole('button', { name: '적용' })).toBeNull();
+    await press('닫기');
+    expect(themes(f)).toEqual([]);
+    expect(root.dataset.theme).toBe('green');
+  });
+
+  it('refuses a file over the size of a preference without reading it', async () => {
+    await open();
+    const file = new File(['x'.repeat(PREFERENCE_VALUE_MAX_BYTES + 1)], 'big.json');
+    const read = vi.spyOn(file, 'text');
+    await give(file);
+    expect(within(item('화면 테마')).getByRole('alert')).toHaveTextContent('너무 큽니다');
+    expect(read).not.toHaveBeenCalled();
+  });
+});
+
+describe('a failed save', () => {
+  it('says beside the theme that the former one is back, and «다시 저장» saves the lost one', async () => {
+    const f = await open({ theme: 'green' });
+    f.control.refuse = true;
+    await choose('퍼플');
+    expect([checked('화면 테마'), root.dataset.theme]).toEqual(['그린', 'green']);
+    expect(within(item('화면 테마')).getByRole('alert')).toHaveTextContent('되돌렸습니다');
+    expect(within(item('언어')).queryByRole('alert')).toBeNull();
+    expect(within(item('움직임')).queryByRole('alert')).toBeNull();
+    f.control.refuse = false;
+    await press('다시 저장');
+    expect([checked('화면 테마'), f.control.values.theme]).toEqual(['퍼플', 'violet']);
+    expect(within(page()).queryByRole('alert')).toBeNull();
+    expect(within(item('화면 테마')).getByRole('radio', { name: '퍼플' })).toHaveFocus();
+  });
+
+  it('brings a message below the visible part of the column into view', async () => {
+    const shown: string[] = [];
+    const former = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+    Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value(this: Element, how: ScrollIntoViewOptions) { shown.push(`${this.textContent} ${how.block}`); } });
+    try {
+      const f = await open({ theme: 'green' });
+      shown.length = 0;
+      f.control.refuse = true;
+      await choose('퍼플');
+      expect(shown.filter(text => /다시 저장 nearest$/.test(text))).toHaveLength(1);
+      await give('nonsense');
+      expect(shown.filter(text => /닫기 nearest$/.test(text))).toHaveLength(1);
+    } finally {
+      if (former) Object.defineProperty(Element.prototype, 'scrollIntoView', former); else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+    }
+  });
+
+  it('takes the message away when the person chooses again', async () => {
+    const f = await open({ theme: 'green' });
+    f.control.refuse = true;
+    await choose('퍼플');
+    f.control.refuse = false;
+    await choose('블루');
+    expect(within(page()).queryByRole('alert')).toBeNull();
+  });
+
+  it('ends the attempt when another tab saves something else, so nothing can send the lost theme again', async () => {
+    const f = await open({ theme: 'green' });
+    f.control.refuse = true;
+    await choose('퍼플');
+    expect(within(item('화면 테마')).getByRole('alert')).toBeInTheDocument();
+    f.control.refuse = false;
+    await changeElsewhere(f.control, { theme: { version: 1, from: 'blue', chart } });
+    expect(within(page()).queryByRole('alert')).toBeNull();
+    expect(within(page()).queryByRole('button', { name: '다시 저장' })).toBeNull();
+  });
+
+  it('ends the attempt when the account confirms its value, and does not bring the message back later', async () => {
+    const f = await open({ theme: 'green' });
+    f.control.refuse = true;
+    await choose('퍼플');
+    f.control.refuse = false;
+    await changeElsewhere(f.control, { theme: 'violet' });
+    expect(within(page()).queryByRole('alert')).toBeNull();
+    await changeElsewhere(f.control, { theme: 'blue' });
+    expect(within(page()).queryByRole('alert')).toBeNull();
+  });
+
+  it('still tells the failure of a choice made while the one before it was being saved', async () => {
+    const f = await open({ theme: 'green' });
+    const patch = f.adapter.patchPreferences;
+    let answer!: () => void;
+    const gate = new Promise<void>(resolve => { answer = resolve; });
+    f.adapter.patchPreferences = async body => { const result = await patch(body); await gate; return result; };
+    await choose('퍼플');
+    await choose('블루');
+    f.control.refuse = true;
+    await settle(answer);
+    expect(checked('화면 테마')).toBe('퍼플');
+    expect(within(item('화면 테마')).getByRole('alert')).toHaveTextContent('되돌렸습니다');
+  });
+
+  it.each<[string, string[], JsonValue[]]>([
+    ['another tab saves a theme that was chosen on the way', ['퍼플', '블루', '그린'], ['blue']],
+    ['another tab saves the lost theme, and later one that was chosen on the way', ['퍼플', '그린', '블루', '그린'], ['green', 'blue']],
+  ])('ends the attempt that was lost after an earlier choice was saved when %s', async (_, choices, elsewhere) => {
+    const f = await open({ theme: 'green' });
+    const answer = holdNext(f);
+    await choose(choices[0]!);
+    for (const name of choices.slice(1)) await choose(name);
+    f.control.refuse = true;
+    await settle(answer);
+    expect(themes(f)).toEqual(['violet', 'green']);
+    expect(checked('화면 테마')).toBe('퍼플');
+    expect(within(item('화면 테마')).getByRole('button', { name: '다시 저장' })).toBeInTheDocument();
+    f.control.refuse = false;
+    for (const theme of elsewhere) {
+      await changeElsewhere(f.control, { theme });
+      expect(within(page()).queryByRole('button', { name: '다시 저장' })).toBeNull();
+    }
+  });
+
+  it('ends the attempt when its value is saved, also when the same value was chosen on the way', async () => {
+    let account: ReturnType<typeof usePreferenceController> = null;
+    function Elsewhere() { account = usePreferenceController(); return null; }
+    const f = server({ theme: 'blue' });
+    render(app(f.adapter, { children: <Elsewhere /> }));
+    await loaded();
+    await settle();
+    const answer = holdNext(f);
+    await choose('그린');
+    await choose('퍼플');
+    await choose('그린');
+    await settle(answer);
+    expect(f.control.values.theme).toBe('green');
+    await changeElsewhere(f.control, { theme: 'violet' });
+    // A theme set outside this window fails; the green one was saved long ago.
+    f.control.refuse = true;
+    await settle(() => { account!.set('theme', 'blue', { revertOnFailure: true }); });
+    expect(account!.state().reverted).toBe(1);
+    expect(within(page()).queryByRole('alert')).toBeNull();
+  });
+
+  it('still tells a failed save after the first read had failed too', async () => {
+    const f = server({ lang: 'ko' });
+    f.control.readFails = true;
+    f.control.refuse = true;
+    render(app(f.adapter));
+    await loaded();
+    await settle();
+    await choose('English');
+    f.control.readFails = false;
+    await press('Save again', item('Language'));
+    expect(within(item('Language')).getByRole('alert')).toHaveTextContent('Could not save');
+  });
+
+  it('keeps the language on screen, says that it is not saved, and tries again', async () => {
+    const f = await open();
+    f.control.refuse = true;
+    await choose('English');
+    expect(checked('Language')).toBe('English');
+    expect(within(item('Language')).getByRole('alert')).toHaveTextContent('Could not save');
+    expect(within(item('Motion')).queryByRole('alert')).toBeNull();
+    expect(within(item('Theme')).queryByRole('alert')).toBeNull();
+    await press('Save again');
+    expect(within(item('Language')).getByRole('alert')).toBeInTheDocument();
+    f.control.refuse = false;
+    await press('Save again');
+    expect(f.control.values.lang).toBe('en');
+    expect(within(page()).queryByRole('alert')).toBeNull();
+  });
+
+  it('says nothing for a value that failed before the window was opened', async () => {
+    const f = server();
+    f.control.refuse = true;
+    window.history.replaceState(null, '', '/first?v=1');
+    let account: ReturnType<typeof usePreferenceController> = null;
+    let show = () => {};
+    function Elsewhere() { account = usePreferenceController(); const { setSettingsOpen } = useHostPlatform(); show = () => setSettingsOpen(true); return null; }
+    render(app(f.adapter, { children: <Elsewhere /> }));
+    await settle();
+    await settle(() => { account!.set('lang', 'en'); });
+    expect(account!.state().failure).toBe('write');
+    await settle(show);
+    await waitFor(() => item('Theme'));
+    expect(within(page()).queryByRole('alert')).toBeNull();
+    // The value waiting from before fails again with this one; only this one was chosen here.
+    await choose('Turn on motion');
+    expect(within(item('Motion')).getByRole('alert')).toBeInTheDocument();
+    expect(within(item('Language')).queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('the keyboard alone', () => {
+  it('reaches and changes every item', async () => {
+    const user = userEvent.setup();
+    const f = await open();
+    // Radix selects the choice it moves to while the arrow key is still down.
+    const arrow = async (key: string) => { await user.keyboard(`{${key}>}`); await settle(); await user.keyboard(`{/${key}}`); };
+    const reach = async (inside: () => HTMLElement) => {
+      for (let step = 0; step < 20 && !inside().contains(document.activeElement); step++) await user.tab();
+      expect(inside()).toContainElement(document.activeElement as HTMLElement);
+    };
+    await reach(() => item('언어'));
+    await arrow('ArrowRight');
+    expect(f.control.values.lang).toBe('en');
+    await reach(() => within(page()).getByRole('radiogroup', { name: 'Motion' }));
+    await arrow('ArrowDown');
+    expect(f.control.values.motion).toBe('on');
+    await reach(() => within(page()).getByRole('radiogroup', { name: 'Theme' }));
+    await arrow('ArrowDown');
+    expect(f.control.values.theme).toBe('violet');
+    await arrow('ArrowDown');
+    await arrow('ArrowDown');
+    expect(f.control.values.theme).toMatchObject({ from: 'green', accent: {} });
+    await reach(() => within(page()).getByRole('textbox', { name: 'Color value' }).parentElement!);
+    await user.clear(document.activeElement as HTMLElement);
+    await user.keyboard('#8e2f8a');
+    await settle();
+    expect(f.control.values.theme).toMatchObject({ accent: { base: '#8e2f8a' } });
+  });
+});

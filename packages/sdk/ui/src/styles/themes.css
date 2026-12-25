@@ -4,8 +4,10 @@
  * The person's stored choice is applied by `applyTheme` (@ap/ui/theme, #4639), which also sets the values of an own accent on the root.
  * A theme block redefines ONLY the accent-primary family. Everything derived from it by var() follows on its own
  * (--accent-primary, --text-link, --focus-ring, --shadow-focus, --primary, --ring, --scrim-palette). Surfaces, other text, status,
- * the information fill and every chart colour stay, the chart selection line included (#4639). Open charts redraw on the attribute change through `useThemeRevision` (@ap/ui/theme). */
-:root[data-theme="violet"] {
+ * the information fill and every chart colour stay, the chart selection line included (#4639). Open charts redraw on the attribute change through `useThemeRevision` (@ap/ui/theme).
+ * `data-theme-scope="violet"` shows a theme on one element whatever the root shows (#4648). An alias resolves where it is declared, so every
+ * rule here and in the base token files names the scope too; an own accent takes its values there from `themeVariables` (@ap/ui/theme). */
+:root[data-theme="violet"], [data-theme-scope="violet"] {
   --color-neon-lime: 99 91 206;       /* #635bce */
   --accent-primary-hover: 85 77 191;  /* #554dbf */
   --accent-primary-soft: 240 239 251; /* #f0effb */
@@ -13,7 +15,7 @@
   --surface-row-selected: 240 239 251;
   --border-selected: var(--accent-primary);
 }
-:root[data-theme="green"] {
+:root[data-theme="green"], [data-theme-scope="green"] {
   --color-neon-lime: 11 79 88;        /* #0b4f58 */
   --accent-primary-hover: 8 62 69;    /* #083e45 */
   --accent-primary-soft: 225 238 240; /* #e1eef0 */

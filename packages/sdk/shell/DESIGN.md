@@ -21,10 +21,10 @@ optional breadcrumb는 nested page의 ancestor link와 current page를 구별하
 - 공유 `surface-sidebar` 위에 Registry 그룹을 **section label**로 표시한다. 활성 탐색 제목에 `text-disabled`를 쓰지 않는다. 주 메뉴 navigation과 즐겨찾기/최근 section을 구별한다.
 - 현재 메뉴/공간은 공유 selected 표면 + text weight + **2px accent 막대**로 구별한다. `aria-current`를 유지하고 hover가 막대를 지우지 않는다. 보조 즐겨찾기/최근 링크에 현재 위치 표식을 중복하지 않는다.
 - 탭 선택은 2px `accent-primary` 아래 막대 + `font-semibold`, 비선택은 `text-secondary`, 목록 기준선은 1px `border-subtle`로 표시한다(ADR-0023 개정, #340). `overflow="menu"`의 `더보기` 버튼도 숨은 탭이 선택됐을 때 같은 막대와 `font-semibold`를 쓴다(#1190).<a name="rule-tab-selection"></a><!-- cite: 탭 선택은 2px `accent-primary` 아래 막대 -->
-- hover는 공유 row-hover, focus는 opaque 2px outline과 offset을 사용한다. hover/selected 안의 작은 필수 글자(‘예정’, Scope 상태·room, 언어)는 secondary 또는 허용 label로 유지한다.
+- hover는 공유 row-hover, focus는 opaque 2px outline과 offset을 사용한다. hover/selected 안의 작은 필수 글자(‘예정’, Scope 상태·room)는 secondary 또는 허용 label로 유지한다.
 - 접으면 사이드바 전체가 사라지고 레일만 남는다(06 §7). Scope 선택·검증 상태는 페이지 제목 줄의 Scope 칩이 늘 보인다. 칩의 Tooltip과 accessible description은 이름·상태·room을 보존하고 live announcement는 상태 문자열만 전달한다.
 - 펼친 사이드바는 즐겨찾기·최근 section과 빈 안내를 유지한다. 빈 안내는 가짜 링크가 아니다.
-- 언어 동작의 접근성 이름은 현재 언어와 다음 전환 목적을 함께 전달한다. 번역 범위와 Context 보존은 06 §23을 따른다.
+- 언어는 개인 설정 창의 radio 묶음에서 고른다. 각 언어 이름은 그 언어로 쓰고, 켜진 radio가 현재 언어를 알린다. 번역 범위와 Context 보존은 06 §23을 따른다.
 
 | token | 역할·사용 | 값 출처 |
 | --- | --- | --- |
@@ -34,3 +34,15 @@ optional breadcrumb는 nested page의 ancestor link와 current page를 구별하
 
 stat/pipeline icon은 compact soft chip, navigation 그룹 icon은 unboxed outline을 사용한다.
 [Page header, density and analysis composition](../components/src/archetypes/DESIGN.md#layout-and-analysis-composition)
+
+## Personal settings window
+
+- 개인 설정 창은 보던 화면 전체를 덮는다. 왼쪽 416px 열에 항목, 오른쪽에 미리보기를 둔다. 두 열은 따로 스크롤한다(#4648).
+- 항목 한 개는 이름, 설명 한 줄, 고르는 자리 순서다. 처음 값과 다르면 이름 줄 오른쪽에 «바꿈»과 «처음 값으로»가 나온다.
+- 저장 실패와 거절한 색·파일의 이유는 그 항목 안에 `text-danger-label` 글자와 아이콘으로 쓴다. 보이는 영역 밖에 나오면 열을 그만큼 스크롤한다.
+- 테마 카드의 작은 화면은 `data-theme-scope`로 제 색을 보인다. 고른 카드는 2px `accent-primary` 테두리와 켜진 radio로 구별한다.
+- 미리보기는 실제 표·버튼·차트에 합성 값을 넣어 그린다. 거기서 고른 행은 덮인 화면에 전해지지 않는다.
+- 창이 열리면 명령 팔레트는 닫힌다. 덮인 화면의 알림(toast)은 창 아래에 놓이고, 이동 확인 창은 창 위에 뜬다.
+- 창 내용을 받지 못하면 창 안에서 이유와 «페이지 새로고침»을 보이고, 새로고침하면 저장하지 않은 작업이 사라진다고 먼저 알린다. «돌아가기»는 그대로 쓸 수 있다.
+- **알려진 한계:** 두 탭에서 테마를 바꾸거나, 파일을 적용하는 저장이 실패하는 사이에 다른 테마를 고르면 예전 차트 색이 함께 저장될 수 있다. 차트 색을 아직 화면에 쓰지 않아 받아들인 한계이며, 차트 색을 화면에 쓰기 전에 해결한다.
+- **알려진 한계:** 색을 끌어 고르는 동안 앞서 고른 테마의 저장이 실패하면, 끌던 색은 저장하지 않고 버린다. 실패 안내가 보이고 색은 다시 고를 수 있다. 남겨 두면 다른 탭에서 저장한 테마를 덮을 수 있어 버리는 쪽을 골랐다.

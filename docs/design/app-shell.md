@@ -50,7 +50,7 @@
 │    │               │                                                │
 │도구│   …           │                                                │
 │도움│ 즐겨찾기       │                                                │
-│언어│ 최근방문       │                                                │
+│    │ 최근방문       │                                                │
 │사용자│              │                                                │
 └────┴───────────────┴────────────────────────────────────────────────┘
  레일 52px  사이드바 240px(접으면 없음)  상단 바 없음
@@ -79,6 +79,8 @@ Context 바는 [06 §7 우선순위 넘침](../contract/layout/07-application-sh
 Scope의 포함 관계는 Site→room_name→StGroup→Equipment이며 실무 권한·조회 기준은 room_name이다. Line은 room_name과 교차하는 독립 축이고 v1의 요청 scopeId는 단일 선택이다(전역 계약 §6.2, [ADR-0005](../adr/0005-scope-room-name-line-independent.md)). Site 선택은 DB 연결 대상을 정한다. Factory는 별도 레벨로 모델링하지 않는다. 부모·자식 상속 세부는 Open이며 고정 다단 선택기를 요구하지 않는다. Scope 선택기는 제목 줄 Scope 칩 하나뿐이며(#2727) 중복 배치하지 않고, Global Context의 room_name·Equipment Group 두 층은 같은 권한 경계 안의 조회 조건으로 표시한다.
 
 공지 배너의 위치·노출 조건은 Open이다. 전역 알림 벨·통합 미확인 배지는 필수 영역에 넣지 않는다. 저장된 뷰의 비활성 버튼도 배치하지 않는다.
+
+사용자 메뉴의 «개인 설정»은 언어, 움직임, 화면 테마를 고르는 창을 연다. 사용자 메뉴에 언어와 움직임 행은 따로 없다. 이 창(#4648)은 주소의 `personal-settings`가 켜진 동안 셸 전체를 덮는 dialog다. 덮인 화면은 그대로 남아 있고 크기도 바뀌지 않는다. 창 안에서 누른 키는 덮인 화면의 단축키에 닿지 않는다. 닫으면 포커스가 사용자 메뉴 버튼으로 돌아간다. 창 내용은 처음 열 때 받는다. `AppShell`이 창을, `AppRail`이 메뉴 항목을 직접 그리므로 호스트가 연결할 것은 없다. `AppShell` 없이 쓴 `AppRail`은 창도 직접 그린다. 코드는 `packages/sdk/shell/src/settings/`에 있다. 시각 규칙은 [셸 디자인](../../packages/sdk/shell/DESIGN.md#personal-settings-window)이 소유한다.
 
 ## 5. CONCEPTUAL COMPONENT MAP
 

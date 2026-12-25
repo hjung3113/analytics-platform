@@ -805,7 +805,7 @@ export const COMPONENTS_MESSAGES = {
   tableFilterInstantFrom: { ko: '시작 (이상)', en: 'From' },
   tableFilterInstantTo: { ko: '끝 (미만)', en: 'To (exclusive)' },
   tableFilterInstantPresets: { ko: '빠른 기간', en: 'Quick periods' },
-  // Reuses SHELL_MESSAGES period preset words (`PeriodFields.tsx`: 오늘, 어제, 최근 7일) plus Monday–Sunday week and calendar month.
+  // Reuses the period preset words of CONDITION_MESSAGES (`packages/sdk/shell/src/context/text.ts`, read by `PeriodFields.tsx`: 오늘, 어제, 최근 7일) plus Monday–Sunday week and calendar month.
   tableFilterPresetToday: { ko: '오늘', en: 'Today' },
   tableFilterPresetYesterday: { ko: '어제', en: 'Yesterday' },
   tableFilterPresetLast7Days: { ko: '최근 7일', en: 'Last 7 days' },

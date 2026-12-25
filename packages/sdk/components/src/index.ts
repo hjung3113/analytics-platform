@@ -77,6 +77,7 @@ export { useCursorWalk, type CursorWalk, type CursorWalkOptions, type CursorWalk
 export { useInPlaceDetail, type InPlaceDetail, type InPlaceDetailControl, type InPlaceDetailOptions, type InPlaceDetailRows } from './state/useInPlaceDetail';
 export { checkWorkbook, toWorkbookXlsx, WorkbookError, WORKBOOK_LIMITS, type WorkbookCell, type WorkbookErrorCode, type WorkbookSheet } from './table/workbook';
 export { toXlsx, type ExportHeaders } from './table/tableExport';
+export { downloadBlob } from './table/download';
 export { useWorkbookExport, WorkbookRefusal, type WorkbookExport, type WorkbookExportOptions, type WorkbookExportResult } from './table/useWorkbookExport';
 export * from './archetypes/PlatformPage';
 export * from './RadioGroup';

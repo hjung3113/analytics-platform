@@ -14,7 +14,7 @@ export const trendSwatches = {
   'chart-series-3': 'bg-chart-series-3',
   'chart-series-4': 'bg-chart-series-4',
   [NEUTRAL]: 'bg-chart-remainder',
-  [REFERENCE]: 'bg-accent-primary',
+  [REFERENCE]: 'bg-chart-selection-outline',
   [MISSING]: 'border border-border-subtle bg-surface-sunken',
 } satisfies Record<TrendColor, string>;
 

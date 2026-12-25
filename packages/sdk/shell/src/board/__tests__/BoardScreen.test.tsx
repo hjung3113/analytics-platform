@@ -20,6 +20,8 @@ import { MAX_SHEETS } from '../boardModel';
 import { legacyBoard as boardOf, legacySheet as sheet, seedLegacy as seed, storedLegacy as stored, V1_KEY as KEY, V2_KEY } from '../__fixtures__/legacyBoard';
 import { groupId, spaceId, type PlatformAdapter, type Session } from '@ap/contracts';
 
+vi.mock('../../settings/Preview', () => ({ Preview: () => <p>preview</p> }));
+
 const features = { export: false, savedView: false, annotate: false, compare: false, board: true };
 const apply = { ...noContext, time: 'apply' as const };
 const entry = (id: string, path: string, over: Record<string, unknown> = {}) => ({
@@ -169,8 +171,10 @@ describe('storage (docs/16 §7)', () => {
     expect(screen.getAllByRole('tab')).toHaveLength(2);
     expect(localStorage.getItem(V2_KEY)).toBe(newer);
     openMenu(screen.getByRole('button', { name: '사용자 메뉴' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: /언어/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '개인 설정' }));
+    fireEvent.click(await screen.findByRole('radio', { name: 'English' }));
     await settle();
+    expect(document.documentElement.lang).toBe('en');
     expect(document.querySelectorAll('[data-toast-item]')).toHaveLength(1);
   });
 

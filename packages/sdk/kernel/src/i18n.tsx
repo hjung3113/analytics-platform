@@ -379,8 +379,8 @@ export function useI18n(): I18n {
 }
 
 /**
- * A package's own message table (its `messages.ts`, values typed `Text`) read in the current language (#2174): words several
- * SDK screens share stay in the Kernel dictionary (`t`); copy only one package uses lives in that package's table.
+ * Any message table whose values are `Text`, read in the current language (#2174): words several SDK screens share stay in the
+ * Kernel dictionary (`t`); copy only one package uses lives in that package's own tables.
  */
 export function useMessages<K extends string>(messages: Readonly<Record<K, Text>>): (key: K, params?: TextParams) => string {
   const { lang } = useI18n();

@@ -2,7 +2,7 @@ import type { Text } from '@ap/kernel';
 
 /**
  * Shell package message table (#2174): copy owned by `@ap/shell` (shared SDK words stay in the Kernel dictionary). Every page loads this file
- * at its start, so words only a late-loading part reads live beside that part: `context/text.ts`, `saved-view/text.ts`, `routing/moduleText.ts`.
+ * at its start, so words only a late-loading part reads live beside that part: `context/text.ts`, `saved-view/text.ts`, `routing/moduleText.ts`, `settings/text.ts`.
  */
 export const SHELL_MESSAGES = {
   // Context bar
@@ -45,14 +45,6 @@ export const SHELL_MESSAGES = {
   shortcutMenuPalette: { ko: '메뉴 이동 팔레트', en: 'Menu palette' },
   shortcutToggleSidebar: { ko: '사이드바 접기/펼치기', en: 'Toggle sidebar' },
   shortcutCloseOverlay: { ko: '상세·팝오버 닫기', en: 'Close detail/popover' },
-  motionPreference: { ko: '움직임', en: 'Motion' },
-  motionFollow: { ko: '컴퓨터 설정 따르기', en: 'Follow computer setting' },
-  motionOn: { ko: '움직임 켜기', en: 'Turn on motion' },
-  motionReduce: { ko: '움직임 줄이기', en: 'Reduce motion' },
-  motionFollowShort: { ko: '컴퓨터 설정', en: 'Computer setting' },
-  motionOnShort: { ko: '켜기', en: 'On' },
-  motionReduceShort: { ko: '줄이기', en: 'Reduced' },
-  languageSwitchLabel: { ko: '한국어 → English', en: 'English → 한국어' },
 
   // Routing
   metricConfirmingTitle: { ko: '발행 버전 확인 중', en: 'Confirming the released version' },

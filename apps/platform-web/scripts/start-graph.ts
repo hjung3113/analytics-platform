@@ -26,6 +26,8 @@ const FORBIDDEN: { label: string; test: (id: string, renderedBytes: number) => b
   { label: 'saved views', test: id => /\/packages\/sdk\/shell\/src\/saved-view\/(SavedViewControl\.tsx|text\.ts)$/.test(id) || /\/packages\/sdk\/components\/src\/saved-view\/(ViewSelector|ShareTargetPicker|SaveViewDialog|ViewManagement)\.tsx$/.test(id) },
   { label: 'page condition editor', test: id => /\/packages\/sdk\/components\/src\/filters\/PageCondition(Categories|Tree)\.tsx$/.test(id) },
   { label: 'module screen frame', test: id => /\/packages\/sdk\/shell\/src\/routing\/(ModuleScreen\.tsx|moduleText\.ts)$/.test(id) },
+  // The frame of the settings window opens at once; everything else in its folder loads on first use, new files too (#4648).
+  { label: 'settings window', test: id => /\/packages\/sdk\/shell\/src\/settings\/(?!(SettingsWindowHost|SettingsMenuItem)\.tsx$|windowText\.ts$)/.test(id) },
   { label: 'board destination dialog', test: id => /\/packages\/sdk\/shell\/src\/board\/OpenInBoardDialog\.tsx$/.test(id) },
   { label: 'board text', test: id => /\/packages\/sdk\/shell\/src\/board\/text\.ts$/.test(id) },
   { label: 'board storage', test: id => /\/packages\/sdk\/shell\/src\/board\/board(Model|Session|Store)\.ts$/.test(id) },

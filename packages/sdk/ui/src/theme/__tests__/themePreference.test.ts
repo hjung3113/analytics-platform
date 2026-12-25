@@ -59,7 +59,7 @@ describe('showing a theme on the root (#4639)', () => {
 
   it('has a block in themes.css for every built-in theme but the default', () => {
     const css = readFileSync(join(process.cwd(), 'src/styles/themes.css'), 'utf8');
-    expect([...css.matchAll(/:root\[data-theme="([\w-]+)"\] \{/g)].map(match => match[1])).toEqual(Object.keys(BUILT_IN_THEMES).filter(name => name !== 'blue'));
+    expect([...css.matchAll(/:root\[data-theme="([\w-]+)"\], /g)].map(match => match[1])).toEqual(Object.keys(BUILT_IN_THEMES).filter(name => name !== 'blue'));
   });
 
   it('shows an own accent on the default theme too, and only the chart part changes nothing', () => {

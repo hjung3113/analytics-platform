@@ -26,6 +26,16 @@ const OWN_VALUES = {
 } satisfies Record<`--${string}`, (accent: ThemeAccent, from: BuiltInTheme) => string>;
 
 /**
+ * The variables an own accent sets on the element that shows the theme, and none for a built-in theme. For the root `applyTheme` sets them;
+ * any other element takes them as its style, beside `data-theme-scope={builtInOf(theme)}`, and shows the theme whatever the root shows (#4648).
+ */
+export function themeVariables(theme: ThemePreference): Partial<Record<keyof typeof OWN_VALUES, string>> {
+  const accent = typeof theme === 'object' ? theme.accent : undefined;
+  if (!accent) return {};
+  return Object.fromEntries(Object.entries(OWN_VALUES).map(([variable, valueOf]) => [variable, valueOf(accent, builtInOf(theme))]));
+}
+
+/**
  * Shows a theme on the document root; `undefined` means nobody chose one. A built-in theme is the attribute alone and the default is no
  * attribute. An own accent sets its values first and writes the attribute last, even when its name stays, because redrawing follows the
  * attribute (`useThemeRevision`): one edit is one redraw. The theme already shown is left alone, so a repeated answer redraws nothing.
@@ -35,9 +45,9 @@ export function applyTheme(theme: ThemePreference | undefined): void {
   const root = document.documentElement;
   if (theme === undefined && !root.hasAttribute(CHOSEN)) return;
   const name = theme === undefined ? DEFAULT_THEME : builtInOf(theme);
-  const accent = typeof theme === 'object' ? theme.accent : undefined;
-  const attribute = accent || name !== DEFAULT_THEME ? name : null;
-  const values = Object.entries(OWN_VALUES).map(([variable, valueOf]) => [variable, accent ? valueOf(accent, name) : ''] as const);
+  const own = theme === undefined ? {} : themeVariables(theme);
+  const attribute = Object.keys(own).length > 0 || name !== DEFAULT_THEME ? name : null;
+  const values = (Object.keys(OWN_VALUES) as (keyof typeof OWN_VALUES)[]).map(variable => [variable, own[variable] ?? ''] as const);
   if (root.getAttribute('data-theme') === attribute && values.every(([variable, value]) => root.style.getPropertyValue(variable) === value)) return;
   for (const [variable, value] of values) {
     if (value) root.style.setProperty(variable, value);

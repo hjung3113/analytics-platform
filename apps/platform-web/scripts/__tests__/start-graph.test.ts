@@ -95,6 +95,10 @@ describe('findStartOffenders (#4380)', () => {
     // #4648: the whole improvement-items table, 11.9 KB, under the name that is allowed while it is small.
     ['start words over 4 KB', '/repo/platform/improvement-items/src/start-text.ts', 12_186],
     ['start words over 4 KB', 'C:\\repo\\platform\\improvement-items\\src\\start-text.ts', START_TEXT_LIMIT_KB * 1024 + 1],
+    // #4648: the frame of the settings window is in the start, its body and words are not.
+    ['settings window', '/repo/packages/sdk/shell/src/settings/SettingsWindow.tsx'],
+    ['settings window', '/repo/packages/sdk/shell/src/settings/text.ts'],
+    ['settings window', 'C:\\repo\\packages\\sdk\\shell\\src\\settings\\useSaving.ts'],
   ])('names a forbidden module with its rule: %s', (rule, id, renderedBytes = 3) => {
     expect(findStartOffenders({ ...entry, modules: [{ id: '/repo/packages/sdk/kernel/src/index.ts', renderedBytes: 1 }, { id, renderedBytes }] }).modules).toEqual([{ id, rule, renderedBytes }]);
   });
@@ -107,6 +111,9 @@ describe('findStartOffenders (#4380)', () => {
       { id: '/repo/packages/sdk/shell/src/board/start-text.ts', renderedBytes: 1 },
       { id: '/repo/packages/sdk/shell/src/context/ScopeSelector.tsx', renderedBytes: 1 },
       { id: '/repo/packages/sdk/shell/src/messages.ts', renderedBytes: 1 },
+      { id: '/repo/packages/sdk/shell/src/settings/windowText.ts', renderedBytes: 1 },
+      { id: '/repo/packages/sdk/shell/src/settings/SettingsWindowHost.tsx', renderedBytes: 1 },
+      { id: '/repo/packages/sdk/shell/src/settings/SettingsMenuItem.tsx', renderedBytes: 1 },
       { id: '/repo/packages/sdk/shell/src/saved-view/ApprovalReviewFrame.tsx', renderedBytes: 1 },
       { id: '/repo/packages/sdk/components/src/saved-view/ApprovalReviewPanel.tsx', renderedBytes: 1 },
       { id: '/repo/platform/improvement-items/src/start-text.ts', renderedBytes: START_TEXT_LIMIT_KB * 1024 },

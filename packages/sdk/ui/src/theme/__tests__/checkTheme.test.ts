@@ -11,7 +11,7 @@ const rgb = (value: string) => (value.match(/\d+/g) ?? []).map(Number) as unknow
 const hex = (value: string) => `#${rgb(value).map(channel => channel.toString(16).padStart(2, '0')).join('')}`;
 const block = (name: string) => {
   const values: Record<string, string> = {};
-  postcss.parse(readFileSync(join(process.cwd(), 'src/styles/themes.css'), 'utf8')).walkRules(`:root[data-theme="${name}"]`, rule => { rule.walkDecls(decl => { values[decl.prop] = decl.value; }); });
+  postcss.parse(readFileSync(join(process.cwd(), 'src/styles/themes.css'), 'utf8')).walkRules(rule => { if (rule.selectors.includes(`:root[data-theme="${name}"]`)) rule.walkDecls(decl => { values[decl.prop] = decl.value; }); });
   return values;
 };
 const colors = (name: BuiltInTheme) => {

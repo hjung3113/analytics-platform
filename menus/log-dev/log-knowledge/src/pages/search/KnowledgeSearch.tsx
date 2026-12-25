@@ -145,7 +145,7 @@ export default function KnowledgeSearch() {
         if (relation === JSON.stringify(next) && kind === nextKind && !opposite) query.refetch();
         else setPage({ relation: JSON.stringify(next), kind: nextKind, opposite: null });
       }} />}</div>
-      {direction && <div className="flex flex-wrap items-center gap-2"><span className="inline-flex min-w-0 items-center gap-1 rounded bg-accent-primary-soft px-2 text-xs text-accent-primary">
+      {direction && <div className="flex flex-wrap items-center gap-2"><span className="inline-flex min-w-0 items-center gap-1 rounded bg-accent-primary-soft px-2 text-xs text-accent-primary-label">
         <span className="py-1">{tx(s.interpreted)} <span className="break-all">{direction.source} → {direction.target}</span> ({tx(SEARCH_KIND_LABEL[direction.kind])})</span>
         <Button type="button" variant="ghost" size="icon-xs" aria-label={tx(s.turnOffDirection)} onClick={clearDirection}><X className="size-3" aria-hidden /></Button>
         </span><Button type="button" variant="link" size="sm" onClick={reset}>{tx(s.resetFilters)}</Button></div>}

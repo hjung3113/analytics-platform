@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { requireSafeRealDatabaseEnv } from './database-safety';
-import { expect, mainHeading, test } from './support';
+import { evidence, expect, mainHeading, test } from './support';
 
 type Snapshot = { values: Record<string, unknown>; importedAt: string | null };
 const userState = resolve(import.meta.dirname, '../test-results-real/auth/user.json');
@@ -24,6 +24,44 @@ async function accountId(page: Page): Promise<string> {
   expect(body.session.user.id).toBeTruthy();
   return body.session.user.id;
 }
+
+/** Writes one theme to the person's account as the app does: the session cookie and the CSRF token of the bootstrap answer. */
+async function storeTheme(page: Page, theme: unknown): Promise<void> {
+  const bootstrap = await page.request.get('/api/v1/platform/bootstrap');
+  expect(bootstrap.status()).toBe(200);
+  const { csrfToken } = await bootstrap.json() as { csrfToken: string };
+  const response = await page.request.post('/api/v1/platform/preferences/patch', { headers: { 'x-csrf-token': csrfToken }, data: { set: { theme } } });
+  expect(response.status()).toBe(200);
+  expect((await response.json() as { outcome: string }).outcome).toBe('ok');
+}
+
+const SETTINGS = {
+  ko: { menu: '사용자 메뉴', window: '개인 설정', language: '언어', back: '돌아가기' },
+  en: { menu: 'User menu', window: 'Personal settings', language: 'Language', back: 'Back' },
+} as const;
+type Lang = keyof typeof SETTINGS;
+
+const settingsWindow = (page: Page, lang: Lang) => page.getByRole('dialog', { name: SETTINGS[lang].window, exact: true });
+
+async function openSettings(page: Page, lang: Lang): Promise<Locator> {
+  await page.getByRole('button', { name: SETTINGS[lang].menu }).click();
+  await page.getByRole('menuitem', { name: SETTINGS[lang].window, exact: true }).click();
+  const dialog = settingsWindow(page, lang);
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+/** Changes the language in the window and closes it. The window is in the new language as soon as the choice is made. */
+async function changeLanguage(page: Page, from: Lang, to: Lang): Promise<void> {
+  const dialog = await openSettings(page, from);
+  await dialog.getByRole('radiogroup', { name: SETTINGS[from].language, exact: true })
+    .getByRole('radio', { name: to === 'ko' ? '한국어' : 'English', exact: true }).click();
+  const changed = settingsWindow(page, to);
+  await changed.getByRole('button', { name: SETTINGS[to].back, exact: true }).click();
+  await expect(changed).toBeHidden();
+}
+
+const themeCard = (dialog: Locator, name: string) => dialog.getByRole('radiogroup', { name: '화면 테마', exact: true }).getByRole('radio', { name, exact: true });
 
 const tableKey = (raw: string) => `columns:h1_${createHash('sha256').update(raw, 'utf8').digest('hex')}`;
 
@@ -94,8 +132,7 @@ test.describe('사용자 설정 서버 영속화 (#1104)', () => {
         .toEqual([rawTable, rawTable, 'en', otherFavorites]);
 
       // An actual UI write establishes an admin value distinct from the other account.
-      await page.getByRole('button', { name: 'User menu' }).click();
-      await page.getByRole('menuitem', { name: /^Language/ }).click();
+      await changeLanguage(page, 'en', 'ko');
       await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
       await expect.poll(async () => (await serverPreferences(page)).values.lang).toBe('ko');
 
@@ -105,8 +142,7 @@ test.describe('사용자 설정 서버 영속화 (#1104)', () => {
       const otherLang = (await serverPreferences(otherPage)).values.lang;
       if (otherLang !== 'en') {
         await expect(otherPage.locator('html')).toHaveAttribute('lang', 'ko');
-        await otherPage.getByRole('button', { name: '사용자 메뉴' }).click();
-        await otherPage.getByRole('menuitem', { name: /^언어/ }).click();
+        await changeLanguage(otherPage, 'ko', 'en');
       }
       await expect.poll(async () => (await serverPreferences(otherPage)).values.lang).toBe('en');
       await expect.poll(async () => (await serverPreferences(page)).values.lang).toBe('ko');
@@ -129,6 +165,82 @@ test.describe('사용자 설정 서버 영속화 (#1104)', () => {
       expect(await page.evaluate(keys => keys.map(key => localStorage.getItem(key)), [rawKey, ambiguousKey, 'platform:lang', otherFavoritesKey]))
         .toEqual([changedTable, rawTable, 'en', otherFavorites]);
       expect((await serverPreferences(otherPage)).values.lang).toBe('en');
+    } finally {
+      await Promise.all([page.context().close(), other.close()]);
+      if (accountIds) clearPreferences(...accountIds);
+    }
+  });
+
+  test('계정 테마를 창에서 바꾸면 차트 색은 남고 다른 계정은 그대로다 (#4648)', async ({ page, browser, baseURL }, testInfo) => {
+    const other = await browser.newContext({ storageState: userState, baseURL });
+    let accountIds: [string, string] | undefined;
+    try {
+      const otherPage = await other.newPage();
+      const adminId = await accountId(page);
+      const userId = await accountId(otherPage);
+      expect(userId).not.toBe(adminId);
+      accountIds = [adminId, userId];
+      clearPreferences(...accountIds);
+
+      const chart = { series: ['#635bce', '#0f766e'], grid: { line: '#d4d4d8', width: 1 } };
+      await storeTheme(page, { version: 1, from: 'green', chart });
+      await storeTheme(otherPage, 'green');
+      expect((await serverPreferences(page)).values.theme).toEqual({ version: 1, from: 'green', chart });
+      expect((await serverPreferences(otherPage)).values.theme).toBe('green');
+
+      const root = page.locator('html');
+      const otherRoot = otherPage.locator('html');
+      await otherPage.goto('/home');
+      await expect(mainHeading(otherPage)).toBeVisible();
+      await expect(otherRoot).toHaveAttribute('data-theme', 'green');
+
+      await page.goto('/home');
+      await expect(mainHeading(page)).toBeVisible();
+      await expect(root).toHaveAttribute('data-theme', 'green');
+      const dialog = await openSettings(page, 'ko');
+      await expect(themeCard(dialog, '그린')).toBeChecked();
+      const saved = page.waitForResponse(response => {
+        const request = response.request();
+        if (new URL(response.url()).pathname !== '/api/v1/platform/preferences/patch' || request.method() !== 'POST') return false;
+        const body = request.postDataJSON() as { set?: Record<string, unknown> } | null;
+        return body?.set?.theme !== undefined;
+      });
+      await themeCard(dialog, '퍼플').click();
+      const answer = await saved;
+      expect(answer.status()).toBe(200);
+      expect((await answer.json() as { outcome: string }).outcome).toBe('ok');
+      await expect(themeCard(dialog, '퍼플')).toBeChecked();
+      await expect(root).toHaveAttribute('data-theme', 'violet');
+      expect((await serverPreferences(page)).values.theme).toEqual({ version: 1, from: 'violet', chart });
+      await evidence(page, testInfo, 'account-theme-violet');
+
+      // The next first paint reads this browser copy, which takes only what the server confirmed.
+      await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('platform:theme-last') ?? 'null') as unknown))
+        .toEqual({ user: adminId, theme: 'violet' });
+
+      // This suite serves the app from the dev server, which has no first-paint script (`apps/platform-web/scripts/last-theme.ts`). The first
+      // paint seen here is the app's own: the account's answer is held back, so only the browser copy can make it violet. The window is part
+      // of the address, so the reload opens it again.
+      let release = () => {};
+      const held = new Promise<void>(done => { release = done; });
+      const readPath = '**/api/v1/platform/preferences';
+      await page.route(readPath, async route => { await held; await route.continue(); });
+      try {
+        await page.reload();
+        await expect(dialog.getByText('저장된 테마를 불러오는 중입니다.', { exact: true })).toBeVisible();
+        await expect(root).toHaveAttribute('data-theme', 'violet');
+      } finally {
+        release();
+      }
+      await expect(themeCard(dialog, '퍼플')).toBeEnabled();
+      await expect(themeCard(dialog, '퍼플')).toBeChecked();
+      await expect(root).toHaveAttribute('data-theme', 'violet');
+
+      expect((await serverPreferences(otherPage)).values.theme).toBe('green');
+      await otherPage.reload();
+      await expect(mainHeading(otherPage)).toBeVisible();
+      await expect(themeCard(await openSettings(otherPage, 'ko'), '그린')).toBeChecked();
+      await expect(otherRoot).toHaveAttribute('data-theme', 'green');
     } finally {
       await Promise.all([page.context().close(), other.close()]);
       if (accountIds) clearPreferences(...accountIds);
