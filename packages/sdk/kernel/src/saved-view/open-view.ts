@@ -14,6 +14,8 @@ export type OpenView = {
   /** Where the version is kept for when the tab comes back; null for a pane. */
   readonly keptAt: string | null;
   readonly scopeId: string | null;
+  /** The session's at the time. A renewal starts the panels again, so until the view hands them out anew nothing is saved over it (#4733). */
+  readonly revision: number;
   view: OpenableView;
   /** The version an overwrite is sent at: the oldest one that anything on the screen is from. It is older than `view` where a tab came back with conditions of its own. */
   version: number;

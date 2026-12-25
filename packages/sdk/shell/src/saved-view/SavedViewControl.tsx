@@ -58,6 +58,15 @@ function shareApplied(view: SavedView, official: boolean, wanted: ViewVisibility
 type SaveStart = ReturnType<SavedViews['startSave']>;
 type Overwrite = ReturnType<SaveStart['overwrite']>;
 type OverwriteLoss = NonNullable<Overwrite['loss']>;
+/** What the save dialog lets the user store. */
+type SaveChoices = { units: SaveViewDialogProps['units']; update: boolean };
+const ANY_SAVE: SaveChoices = { units: ['menu-view', 'condition-set'], update: true };
+/**
+ * What a save that the switch question started may store (#4733): the other view replaces what is on screen right after it. Only a new menu view holds panels at
+ * stake, and a view the screen has yet to take again refuses the update.
+ */
+const switchChoices = (views: SavedViews): SaveChoices => views.unsavedPanels !== null ? { units: ['menu-view'], update: false } : { ...ANY_SAVE, update: !views.awaitsReopening() };
+type SaveRefusal = Extract<Awaited<ReturnType<SavedViews['saveToSelected']>>, { code: string }>['code'];
 
 function Ready({ views, store, support }: { views: SavedViews; store: Pick<SavedViewStore, 'get' | 'listGroups' | 'listApprovalRequests' | 'searchPeople' | 'listMyMenus'>; support: SavedViewSupport }) {
   const host = useHostPlatform();
@@ -105,6 +114,9 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   const shareError = saveShare.kind === 'sharing' ? saveShare.error : null;
   // What the save dialog and the share step after it store: the screen the dialog opened on (#4592).
   const [saving, setSaving] = useState<SaveStart | null>(null);
+  const [choices, setChoices] = useState(ANY_SAVE);
+  const latestViews = useRef(views);
+  useLayoutEffect(() => { latestViews.current = views; }, [views]);
   const [manageOpen, setManageOpen] = useState(false);
   const [groups, setGroups] = useState<{ status: ShareGroupsState['status']; entries: ShareGroupsState['entries'] }>({ status: 'loading', entries: [] });
   const [groupTick, setGroupTick] = useState(0);
@@ -123,8 +135,8 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   };
   const blockedMessage = saveBlock?.reasons ?? m('savedViewBlocked');
   const fail = (reason: Extract<Result<never>, { ok: false }>['reason']) => failureText({ ok: false, reason }, tx);
-  const refusal = (code: 'blocked' | 'stale-schema') => code === 'blocked' ? blockedMessage : m('savedViewStaleSchema');
-  const report = (result: Result<unknown> & { code?: 'blocked' | 'stale-schema' }, done: string): boolean => {
+  const refusal = (code: SaveRefusal) => code === 'blocked' ? blockedMessage : m(code === 'not-reopened' ? 'savedViewNotReopened' : 'savedViewStaleSchema');
+  const report = (result: Result<unknown> & { code?: SaveRefusal }, done: string): boolean => {
     if (result.ok) toast(done); else toast(result.code ? refusal(result.code) : fail(result.reason), { tone: 'warning' });
     return result.ok;
   };
@@ -286,7 +298,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     setBaseline({ id: selectedId, key: appliedNow, edited: views.modifiedBesidesPanels, kept: lost });
   } else if (selectedId !== null && baseline.edited !== views.modifiedBesidesPanels) setBaseline({ ...baseline, edited: views.modifiedBesidesPanels });
   const discards = modified || unapplied || views.unsavedPanels !== null || (unsaved && (baseline.kept || appliedNow !== baseline.key));
-  const updatable = saving?.view?.capabilities.canEdit ? { name: saving.view.view.name, unit: saving.view.view.kind } : undefined;
+  const updatable = choices.update && saving?.view?.capabilities.canEdit ? { name: saving.view.view.name, unit: saving.view.view.kind } : undefined;
 
   // A save holds the applied conditions only; with an unapplied draft the user is told the draft is lost, and cancelling saves nothing.
   const confirmDraft = () => new Promise<boolean>(resolve => { setDraftAsk(() => resolve); });
@@ -309,23 +321,26 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     const result = await overwrite.save({ isCurrent: () => alive.current });
     return report(result, updatedMessage(start));
   };
-  const openSave = (start = views.startSave()) => {
+  const openSave = (start = views.startSave(), offered = ANY_SAVE) => {
     if (!alive.current || latestSaveShare.current.kind !== 'idle') return Promise.resolve(false);
     if (start.refused) return Promise.resolve(report(start.refused, ''));
     const attempt = Symbol();
     setSaving(start);
+    setChoices(offered);
     return new Promise<boolean>(resolve => dispatchSaveShare({ type: 'open-save', attempt, resolve }));
   };
   // The switch question saves the screen it opened on. Where no save could start then, its press starts one.
   const askSwitch = () => {
-    const start = views.startSave();
-    const started = start.refused ? undefined : start;
+    const begin = (shown: SavedViews) => ({ start: views.startSave(), offered: switchChoices(shown) });
+    // What the question is about was read from this render. A waiting pick asks before `latestViews` has it.
+    const now = begin(views);
+    const started = now.start.refused ? undefined : now;
     // Panels made while the save was on its way are not in it: the pick that waited is given up, and they stay on screen (#4638).
-    const then = (save: (start: SaveStart) => Promise<boolean>) => async () => {
-      const own = started ?? views.startSave();
-      return await save(own) && !own.overtaken();
+    const then = (save: (start: SaveStart, offered: SaveChoices) => Promise<boolean>) => async () => {
+      const { start, offered } = started ?? begin(latestViews.current);
+      return await save(start, offered) && !start.overtaken();
     };
-    return { onSave: then(saveCurrent), onSaveAs: then(openSave) };
+    return { onSave: then(start => saveCurrent(start)), onSaveAs: then(openSave) };
   };
   const submit = async (attempt: SaveShareAttempt | null, input: Parameters<SaveViewDialogProps['onSubmit']>[0]): ReturnType<SaveViewDialogProps['onSubmit']> => {
     // An old dialog can finish without displaying a failure. Its close still carries the old attempt.
@@ -489,7 +504,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   return <span ref={wrapper} className="inline-flex flex-wrap items-center gap-1">
     <ViewSelector
       picker={picker}
-      views={items} currentId={selected?.view.id ?? null} defaultId={views.defaultId} state={state} discardsChanges={discards} discardsPanels={views.unsavedPanels !== null}
+      views={items} currentId={selected?.view.id ?? null} defaultId={views.defaultId} state={state} discardsChanges={discards} discardsPanels={views.unsavedPanels !== null} awaitsReopening={views.awaitsReopening}
       selectionDisabled={host.queryPolicy.autoApplyingDefault === true}
       selectionRequest={selectionRequest && {
         ...selectionRequest,
@@ -526,7 +541,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     />
     {!external && note && <span role="status" className="max-w-56 truncate text-xs text-text-secondary" title={noteTitle}>{note}</span>}
     <SaveViewDialog
-      open={saveOpen} onOpenChange={next => { if (!next) closeSave(); }} units={['menu-view', 'condition-set']} {...(updatable ? { updatable } : {})} initialMode="new"
+      open={saveOpen} onOpenChange={next => { if (!next) closeSave(); }} units={choices.units} {...(updatable ? { updatable } : {})} initialMode="new"
       context={saving?.context ?? {}} hasDraft={unapplied} returnFocusRef={external?.anchorRef ?? saveTrigger}
       visibilityOptions={[{ value: 'private', label: m('savedViewVisibilityPrivate') }, { value: 'share', label: m('savedViewVisibilityShare'), hint: m('savedViewVisibilityShareHint') }]}
       showMyMenus={store.listMyMenus !== undefined}
