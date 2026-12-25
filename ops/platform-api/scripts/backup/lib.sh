@@ -175,6 +175,12 @@ bk_write_pins() { # bk_write_pins <file> <backend-id> <migrate-id> <web-id> <ori
     printf '  edge:\n    image: %s\n    pull_policy: never\n' "$4"
   } >"$file"
 }
+bk_pins_backend() { # bk_pins_backend <pin file>: the backend image id it names; fails unless that is one immutable id
+  local id
+  id="$(awk '/^[^ #]/ {svc = 0} /^  [^ #]/ {svc = ($0 == "  backend:")} svc && /^    image: / {print $2; exit}' "$1" 2>/dev/null)" || return 1
+  [[ "$id" =~ ^sha256:[A-Za-z0-9]+$ ]] || return 1
+  printf '%s\n' "$id"
+}
 # Image id (sha256:...) of the container of a compose service, running or not; fails when there is none.
 # With `ok` as second argument the container must also have exited 0 (the last successful migrate run).
 bk_container_image() { # bk_container_image <service> [ok]
@@ -317,3 +323,17 @@ bk_image_hashes() { # bk_image_hashes <image>
   done <<<"$tags"
 }
 bk_db_hashes() { bk_psql -d platform -c 'select hash from drizzle.__drizzle_migrations order by id'; }
+bk_queue_version() { # the job queue schema version; fails unless the answer is one whole number
+  local v
+  # An interrupted migration may still hold the table for a moment: wait for it, but not for ever.
+  v="$(bk_psql -q -d platform -c "set lock_timeout = '10s'" -c 'select version from pgboss.version')" || return 1
+  [[ "$v" =~ ^[0-9]+$ ]] || return 1
+  printf '%s\n' "$v"
+}
+bk_image_queue_version() { # bk_image_queue_version <backend image>: the job queue schema version its pg-boss needs; fails unless it names one whole number
+  local v
+  v="$(docker run --rm --pull never --network none --memory 128m --entrypoint node "$1" --input-type=module \
+    -e 'import { readFileSync } from "node:fs"; console.log(JSON.parse(readFileSync("node_modules/pg-boss/package.json", "utf8")).pgboss.schema);')" || return 1
+  [[ "$v" =~ ^[0-9]+$ ]] || return 1
+  printf '%s\n' "$v"
+}

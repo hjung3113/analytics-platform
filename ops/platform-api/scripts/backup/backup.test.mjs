@@ -446,6 +446,7 @@ case "$*" in
 "image inspect --format"*platform-release-backend:local) echo "\${STUB_LOCAL_BACKEND_ID:-sha256:imageid}"; exit 0 ;;
 "image inspect --format"*) echo sha256:imageid; exit 0 ;;
 "image inspect"*) case "$*" in *"\${STUB_MISSING_IMAGE:-@@none@@}"*) exit 1 ;; esac; exit 0 ;;
+*"--entrypoint node sha256:cbackend "*pg-boss*) echo "\${STUB_BACKEND_QUEUE-30}"; exit "\${STUB_BACKEND_QUEUE_RC:-0}" ;;
 *"--entrypoint node"*) echo "\${STUB_BACKEND_SNAPSHOT_VERSION:-2}"; exit 0 ;;
 "tag "*) exit 0 ;;
 *" up -d") exit "\${STUB_UP_RC:-0}" ;;
@@ -459,6 +460,7 @@ case "$*" in
 *" stop backend"*) if [ -n "\${STUB_BLOCK_DIR:-}" ]; then : >"\$STUB_BLOCK_DIR/reached"; while [ ! -e "\$STUB_BLOCK_DIR/release" ]; do sleep 0.05; done; fi; exit 0 ;;
 *"exec -T minio printenv MINIO_ROOT_USER"*) echo minioadmin; exit 0 ;;
 *"exec -T minio printenv MINIO_ROOT_PASSWORD"*) echo ${SECRET}; exit 0 ;;
+*"select version from pgboss.version"*) if grep -q 'run --rm --no-deps .*migrate' "${logFile}"; then echo "\${STUB_QUEUE_AFTER-30}"; exit "\${STUB_QUEUE_AFTER_RC:-0}"; else echo "\${STUB_QUEUE_BEFORE:-30}"; fi; exit 0 ;;
 *"datname='platform'"*) echo '1 0 2 0'; exit 0 ;;
 *to_regclass*) printf 'core.workspaces\\ndrizzle.__drizzle_migrations\\n'; exit 0 ;;
 *"union all"*) printf 'core.workspaces|1\\ndrizzle.__drizzle_migrations|2\\n'; exit 0 ;;
@@ -475,7 +477,7 @@ case "$*" in
 *"--entrypoint sh"*) printf 'h1  0000_a.sql\\nh2  0001_b.sql\\nh3  0002_c.sql\\n'; exit 0 ;;
 *"ps -q --filter label=com.docker.compose.project="*"service=migrate"*) [ -e "\${STUB_MIGRATE_RUNNING:-@@none@@}" ] && echo cid-migrate-run; exit 0 ;;
 "stop cid-migrate-run"*) [ -n "\${STUB_MIGRATE_STUCK:-}" ] || rm -f "\${STUB_MIGRATE_RUNNING:-@@none@@}"; exit 0 ;;
-*"run --rm --no-deps migrate"*)
+*"run --rm --no-deps "*migrate*)
   if [ -n "\${STUB_BLOCK_MIGRATE_DIR:-}" ]; then : >"\${STUB_MIGRATE_RUNNING:?}"; : >"\$STUB_BLOCK_MIGRATE_DIR/reached"; while [ ! -e "\$STUB_BLOCK_MIGRATE_DIR/release" ]; do sleep 0.05; done; fi
   exit "\${STUB_MIGRATE_RC:-0}" ;;
 esac
@@ -484,6 +486,13 @@ exit 0
   );
   chmodSync(join(bin, 'docker'), 0o755);
 }
+
+// Every compose start command in a script's output.
+const printedStarts = (err) =>
+  err.match(/docker compose -p ((?!docker compose)[^;&\n])* up -d[^;&\n]*/g) ?? [];
+// The explicit migrate job. Only upgrade.sh asks it to raise the job queue schema version (docker-migrate-entrypoint.sh).
+const MIGRATE_RUN = /run --rm --no-deps (-e \S+ )?migrate/;
+const RAISE = 'RAISE_JOB_QUEUE_VERSION';
 
 describe('upgrade.sh ordering (stub docker)', () => {
   function go(extraEnv = {}, { envName = 'env', composeFile = COMPOSE } = {}) {
@@ -527,13 +536,157 @@ describe('upgrade.sh ordering (stub docker)', () => {
     assert.equal(r.code, 0, r.err);
     const stop = idx(r.calls, /stop backend$/);
     const dump = idx(r.calls, /pg_dump /);
-    const migrate = idx(r.calls, /run --rm --no-deps migrate/);
+    const migrate = idx(r.calls, MIGRATE_RUN);
     const firstStart = r.calls.findIndex(startsBackend);
     assert.ok(stop >= 0 && stop < dump && dump < migrate, r.log);
     assert.ok(firstStart > migrate, `no backend start before the migrate succeeded:\n${r.log}`);
     assert.doesNotMatch(r.log, new RegExp(SECRET));
     assert.doesNotMatch(r.out + r.err, new RegExp(SECRET));
   });
+  test('only the explicit migrate call of the upgrade asks to raise the job queue schema version', () => {
+    for (const env of [{}, { STUB_MIGRATE_RC: '1' }, { STUB_READY_RC: '1' }]) {
+      const r = go({ ...env, STUB_QUEUE_AFTER: '49' });
+      const asking = r.calls.filter((c) => c.includes(RAISE));
+      assert.equal(asking.length, 1, r.log);
+      assert.match(asking[0], new RegExp(` run --rm --no-deps -e ${RAISE}=1 migrate$`));
+      assert.ok(!r.err.includes(RAISE), 'no printed command carries it');
+    }
+    // backup.sh and restore.sh start services too; the compose files would hand it to every start.
+    for (const file of [BACKUP, RESTORE, LIB, COMPOSE, join(OPS, 'docker-compose.release.yml')])
+      assert.ok(!readFileSync(file, 'utf8').includes(RAISE), file);
+  });
+  test('a job queue schema the migration moved: the going-back output names the statement for the previous backend', () => {
+    const statement = 'update pgboss.version set version = 30';
+    for (const env of [{}, { STUB_READY_RC: '1' }]) {
+      const moved = go({ ...env, STUB_QUEUE_AFTER: '49' });
+      assert.equal(moved.code, env.STUB_READY_RC ? 1 : 0, moved.err);
+      assert.equal(moved.err.split(statement).length - 1, 1, moved.err);
+      assert.ok(moved.err.includes(dcCmd(moved.envFile, 'stop backend')), moved.err);
+      assert.ok(!moved.calls.some((c) => c.includes(statement)), 'the upgrade only prints it');
+      assert.ok(!go(env).err.includes('pgboss'), 'nothing to say when the version did not move');
+    }
+  });
+  test('going back without a pin file: the version statement or query and the runbook section, no start command', () => {
+    for (const env of [{}, { STUB_READY_RC: '1' }, { STUB_MIGRATE_RC: '1' }]) {
+      for (const [version, says] of [
+        ['49', 'set version = 30'],
+        ['', 'select version from pgboss.version'],
+      ]) {
+        const r = go({ ...env, STUB_QUEUE_AFTER: version });
+        assert.ok(r.err.includes(says), r.err);
+        assert.match(r.err, /backup-restore-upgrade\.md, Job queue schema version/);
+        assert.deepEqual(printedStarts(r.err), []);
+      }
+    }
+  });
+  test('backup failure with target local: only `start backend`, also when just the migrate image was tagged', () => {
+    for (const env of [{}, { STUB_NO_CID: 'backend edge' }]) {
+      const r = go({ ...env, STUB_DUMP_RC: '3' });
+      assert.equal(r.code, 1, r.err);
+      assert.match(r.err, /move :local back: .*docker tag platform-release-migrate:pre-/);
+      assert.equal(/docker tag platform-release-backend:pre-/.test(r.err), !env.STUB_NO_CID, r.err);
+      assert.ok(r.err.includes(dcCmd(r.envFile, 'start backend')), r.err);
+      assert.deepEqual(printedStarts(r.err), []);
+    }
+  });
+  test('a failed migrate job that moved the job queue schema: the version is read again, not remembered', () => {
+    const r = go({ STUB_MIGRATE_RC: '1', STUB_QUEUE_AFTER: '49' });
+    assert.equal(r.code, 1, r.err);
+    assert.match(r.err, /from version 30 to 49/);
+    assert.equal(r.err.split('update pgboss.version set version = 30').length - 1, 1, r.err);
+  });
+  describe('the job queue schema version of the database against the installed backend image', () => {
+    const readsBackend = (c) => /^run .*--entrypoint node sha256:cbackend .*pg-boss/.test(c);
+    const assertUntouched = (r) => {
+      assert.equal(r.code, 1, r.err);
+      assert.match(r.err, /REFUSING: .*[Nn]othing was stopped/s);
+      assert.equal(idx(r.calls, / stop |^tag |pg_dump| start backend$/), -1, r.log);
+      assert.equal(idx(r.calls, MIGRATE_RUN), -1, r.log);
+      assert.equal(r.calls.findIndex(startsBackend), -1, r.log);
+      assert.deepEqual(readdirSync(r.root), []);
+      assert.deepEqual(printedStarts(r.err), []);
+    };
+    for (const pins of [false, true]) {
+      test(`database newer (${pins ? 'pin file' : 'no pin file'}): refused, with the commands that put the number back`, () => {
+        const dir = tmp();
+        const composeFile = join(dir, 'docker-compose.production.yml');
+        copyFileSync(COMPOSE, composeFile);
+        const pinFile = join(dir, 'docker-compose.restore-platform-api.yml');
+        if (pins) writeFileSync(pinFile, 'services: {}\n');
+        const r = go({ STUB_QUEUE_BEFORE: '49', STUB_BACKEND_QUEUE: '30' }, { composeFile });
+        assertUntouched(r);
+        const dc = `docker compose -p platform-api --env-file ${r.envFile} -f ${composeFile}${pins ? ` -f ${pinFile}` : ''}`;
+        const steps = [
+          `${dc} stop backend\n`,
+          `${dc} exec -T postgres psql -U postgres -d platform -c 'update pgboss.version set version = 30'\n`,
+          `upgrade.sh local --project platform-api --env-file ${r.envFile} --compose-file ${composeFile}\n`,
+        ].map((text) => r.err.indexOf(text));
+        assert.ok(steps[0] >= 0 && steps[0] < steps[1] && steps[1] < steps[2], r.err);
+      });
+    }
+    test('database older: refused, previous images first, no statement', () => {
+      const r = go({ STUB_QUEUE_BEFORE: '30', STUB_BACKEND_QUEUE: '49' });
+      assertUntouched(r);
+      assert.match(r.err, /cannot start on this database/);
+      assert.match(r.err, /Put the previous images back first/);
+      assert.match(r.err, /backup-restore-upgrade\.md, Job queue schema version/);
+      assert.doesNotMatch(r.err, /update pgboss/);
+    });
+    test('equal: read without a network from the image of the container, before the stop, and the upgrade goes on', () => {
+      for (const version of ['30', '49']) {
+        const r = go({
+          STUB_QUEUE_BEFORE: version,
+          STUB_BACKEND_QUEUE: version,
+          STUB_QUEUE_AFTER: '49',
+        });
+        assert.equal(r.code, 0, r.err);
+        const read = r.calls.findIndex(readsBackend);
+        assert.ok(read >= 0 && read < idx(r.calls, /^tag /), r.log);
+        assert.match(r.calls[read], /--pull never --network none /);
+      }
+    });
+    for (const [name, env] of [
+      ['the image cannot be run', { STUB_BACKEND_QUEUE_RC: '1' }],
+      ['the image names no version', { STUB_BACKEND_QUEUE: '' }],
+      ['the answer is no whole number', { STUB_BACKEND_QUEUE: 'undefined' }],
+    ]) {
+      test(`unreadable (${name}): refused`, () => {
+        const r = go(env);
+        assertUntouched(r);
+        assert.match(r.err, /could not read the job queue schema version .*backend image/);
+      });
+    }
+    test('no backend container: nothing to compare, the upgrade goes on', () => {
+      const r = go({ STUB_NO_CID: 'backend', STUB_QUEUE_BEFORE: '49', STUB_QUEUE_AFTER: '49' });
+      assert.equal(r.code, 0, r.err);
+      assert.equal(r.calls.findIndex(readsBackend), -1, r.log);
+    });
+  });
+  for (const [name, env] of [
+    ['the read fails', { STUB_QUEUE_AFTER_RC: '1' }],
+    ['the read returns nothing', { STUB_QUEUE_AFTER: '' }],
+    ['the read returns no whole number', { STUB_QUEUE_AFTER: '4x' }],
+  ]) {
+    test(`job queue schema version unknown after the migration (${name}): said so, and it stops nothing`, () => {
+      for (const migrateRc of ['0', '1']) {
+        const r = go({ ...env, STUB_MIGRATE_RC: migrateRc });
+        assert.equal(String(r.code), migrateRc, r.err);
+        assert.equal(r.calls.some(startsBackend), migrateRc === '0', r.log);
+        assert.match(r.err, /job queue schema version is unknown .*it was 30 before/);
+        assert.ok(
+          r.err.includes(
+            dcCmd(
+              r.envFile,
+              "exec -T postgres psql -U postgres -d platform -c 'select version from pgboss.version'",
+            ),
+          ),
+          r.err,
+        );
+        assert.match(r.err, /backup-restore-upgrade\.md, Job queue schema version/);
+        assert.doesNotMatch(r.err, /set version =|from version 30 to/);
+      }
+    });
+  }
   function menuEnv(schemaVersion) {
     const assembly = tmp();
     writeFileSync(join(assembly, 'declarations.json'), '{}');
@@ -658,7 +811,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
       const calls = readFileSync(log, 'utf8').split('\n').filter(Boolean);
       assert.notEqual(r.code, 0);
       assert.equal(
-        calls.findIndex((c) => /run --rm --no-deps migrate/.test(c)),
+        calls.findIndex((c) => MIGRATE_RUN.test(c)),
         -1,
       );
       assert.equal(calls.findIndex(startsBackend), -1);
@@ -869,7 +1022,7 @@ describe('restore.sh image pair and cleanup (stub docker)', () => {
     // Only the storage account is provisioned (minio-bootstrap); neither migrate nor the DB bootstrap runs.
     assert.doesNotMatch(
       r.log,
-      /run --rm --no-deps migrate|run --rm --no-deps bootstrap\b|db-bootstrap/,
+      /run --rm --no-deps (-e \S+ )?migrate|run --rm --no-deps bootstrap\b|db-bootstrap/,
     );
     assert.match(r.log, /run --rm --no-deps minio-bootstrap/);
   });
@@ -893,7 +1046,7 @@ describe('restore.sh image pair and cleanup (stub docker)', () => {
     assert.notEqual(r.code, 0);
     assert.match(r.err, /1 pending migration/);
     assert.equal(r.calls.findIndex(startsBackend), -1, r.log);
-    assert.doesNotMatch(r.log, /run --rm --no-deps migrate/);
+    assert.doesNotMatch(r.log, MIGRATE_RUN);
   });
   test('F1: mismatch + ack with a divergent journal is refused', () => {
     const r = go({
@@ -1140,8 +1293,7 @@ describe('OPS-05 one maintenance lock per installation (stub docker)', () => {
       'the nested backup ran',
     );
     assert.ok(
-      calls.findIndex((c) => /pg_dump /.test(c)) <
-        calls.findIndex((c) => /run --rm --no-deps migrate/.test(c)),
+      calls.findIndex((c) => /pg_dump /.test(c)) < calls.findIndex((c) => MIGRATE_RUN.test(c)),
     );
     assert.doesNotMatch(stderr, /another maintenance operation/);
     assert.deepEqual(readdirSync(maint), [], 'the lock is released at the end');
@@ -1238,7 +1390,7 @@ describe('N2 upgrade handles the web image with the others (stub docker)', () =>
     const toLocal = r.calls.findIndex(
       (c) => c === 'tag platform-release-web:v2 platform-release-web:local',
     );
-    const migrate = r.calls.findIndex((c) => /run --rm --no-deps migrate/.test(c));
+    const migrate = r.calls.findIndex((c) => MIGRATE_RUN.test(c));
     assert.ok(preWeb >= 0 && preWeb < dump, r.log);
     assert.ok(dump < toLocal && toLocal < migrate, r.log);
     assert.ok(r.calls.includes('tag platform-release-backend:v2 platform-release-backend:local'));
@@ -1505,7 +1657,7 @@ describe('b10b F2 interruption does not release a lock while work may still run 
       await sleep(25);
     }
   }
-  function start(script, args, extraEnv = {}) {
+  function start(script, args, extraEnv = {}, composeFile = COMPOSE) {
     const bin = tmp();
     const log = join(tmp(), 'calls.log');
     writeStub(bin, log);
@@ -1517,7 +1669,7 @@ describe('b10b F2 interruption does not release a lock while work may still run 
     const maint = tmp();
     const child = spawn(
       'bash',
-      [script, ...args, '--env-file', envFile, '--compose-file', COMPOSE],
+      [script, ...args, '--env-file', envFile, '--compose-file', composeFile],
       {
         env: {
           PATH: `${bin}:${process.env.PATH}`,
@@ -1574,7 +1726,7 @@ describe('b10b F2 interruption does not release a lock while work may still run 
     );
     assert.match(r.state.stderr, /`up -d` would first run the NEW migrate image/);
     assert.equal(
-      calls(r).findIndex((c) => /run --rm --no-deps migrate/.test(c)),
+      calls(r).findIndex((c) => MIGRATE_RUN.test(c)),
       -1,
       'no migration after the interruption',
     );
@@ -1613,6 +1765,7 @@ describe('b10b F2 interruption does not release a lock while work may still run 
     const r = start(UPGRADE, ['local'], {
       STUB_BLOCK_MIGRATE_DIR: block,
       STUB_MIGRATE_RUNNING: running,
+      STUB_QUEUE_AFTER: '49',
     });
     await waitFor(join(block, 'reached'));
     assert.ok(existsSync(running));
@@ -1634,28 +1787,61 @@ describe('b10b F2 interruption does not release a lock while work may still run 
       -1,
       'the stack was not started after an interrupted migration',
     );
-  });
-
-  test('upgrade: a migrate container that cannot be stopped keeps the lock', async () => {
-    const block = tmp();
-    const running = join(tmp(), 'migrate-running');
-    const r = start(UPGRADE, ['local'], {
-      STUB_BLOCK_MIGRATE_DIR: block,
-      STUB_MIGRATE_RUNNING: running,
-      STUB_MIGRATE_STUCK: '1',
-    });
-    await waitFor(join(block, 'reached'));
-    r.child.kill('SIGTERM');
-    const code = await r.exited;
-    assert.notEqual(code, 0);
-    assert.ok(existsSync(join(r.lock, 'owner')), 'lock KEPT');
-    assert.match(r.state.stderr, /the migrate container is still running/);
-    assert.match(r.state.stderr, /lock is KEPT/);
-    assert.match(
-      r.state.stderr,
-      /docker ps --filter label=com\.docker\.compose\.project=platform-api/,
+    // The job may have committed before it was stopped, so the version is read after that.
+    assert.match(r.state.stderr, /from version 30 to 49/);
+    assert.ok(
+      calls(r).findLastIndex((c) => c.includes('select version from pgboss.version')) >
+        calls(r).indexOf('stop cid-migrate-run'),
+      'read after the container was stopped',
     );
   });
+
+  for (const [name, pins, pending] of [
+    ['no pin file', false, 1],
+    ['pin file, 1 pending', true, 1],
+    ['pin file, 0 pending', true, 0],
+  ]) {
+    test(`upgrade: a migrate container that cannot be stopped keeps the lock, and no start command is printed (${name})`, async () => {
+      const dir = tmp();
+      const composeFile = join(dir, 'docker-compose.production.yml');
+      writeFileSync(composeFile, 'services: {}\n');
+      if (pins)
+        writeFileSync(join(dir, 'docker-compose.restore-platform-api.yml'), 'services: {}\n');
+      const block = tmp();
+      const running = join(tmp(), 'migrate-running');
+      const r = start(
+        UPGRADE,
+        ['local'],
+        {
+          STUB_BLOCK_MIGRATE_DIR: block,
+          STUB_MIGRATE_RUNNING: running,
+          STUB_MIGRATE_STUCK: '1',
+          ...(pending === 0 ? { STUB_TWO_TAGS: '1' } : {}),
+        },
+        composeFile,
+      );
+      await waitFor(join(block, 'reached'));
+      r.child.kill('SIGTERM');
+      const code = await r.exited;
+      assert.notEqual(code, 0);
+      assert.ok(existsSync(join(r.lock, 'owner')), 'lock KEPT');
+      assert.match(r.state.stderr, /the migrate container is still running/);
+      assert.match(r.state.stderr, /job queue schema version is unknown/);
+      assert.match(r.state.stderr, /lock is KEPT/);
+      assert.match(
+        r.state.stderr,
+        /docker ps --filter label=com\.docker\.compose\.project=platform-api/,
+      );
+      const err = r.state.stderr;
+      const order = [
+        'must have ended first',
+        'select version from pgboss.version',
+        'backup-restore-upgrade.md, Job queue schema version',
+      ].map((text) => err.indexOf(text));
+      assert.ok(order[0] >= 0 && order[0] < order[1] && order[1] < order[2], err);
+      assert.deepEqual(printedStarts(err), []);
+    });
+  }
 
   test('backup.sh: SIGTERM during the capture waits for it, restarts the backend, then releases (standalone)', async () => {
     const dump = tmp();
@@ -2464,9 +2650,11 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
 // Every test above writes under a temp directory. The repository directory must look exactly as it did when the suite
 // started (no pin files, no .maintenance lock directory, no stray backup).
 describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
-  const OLD_PINS =
-    '# old pins\nservices:\n  backend:\n    image: sha256:old\n  minio-bootstrap:\n    image: sha256:old\n';
-  function pinned(target, { pins = true, extraEnv = {}, extraBin = '' } = {}) {
+  // The stub's installed backend container runs sha256:cbackend.
+  const pinsNaming = (backend) =>
+    `# old pins\nservices:\n  backend:\n    image: ${backend}\n  minio-bootstrap:\n    image: sha256:old\n`;
+  const OLD_PINS = pinsNaming('sha256:cbackend');
+  function pinned(target, { pins = true, pinText = OLD_PINS, extraEnv = {}, extraBin = '' } = {}) {
     const bin = tmp();
     const log = join(tmp(), 'calls.log');
     writeStub(bin, log);
@@ -2479,7 +2667,7 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
     const compose = join(dir, 'docker-compose.production.yml');
     writeFileSync(compose, 'services: {}\n');
     const pinFile = join(dir, 'docker-compose.restore-platform-api.yml');
-    if (pins) writeFileSync(pinFile, OLD_PINS);
+    if (pins) writeFileSync(pinFile, pinText);
     const r = run('bash', [UPGRADE, target, '--env-file', envFile, '--compose-file', compose], {
       PATH: `${extraBin ? `${extraBin}:` : ''}${bin}:${process.env.PATH}`,
       STUB_DISTINCT_IDS: '1',
@@ -2492,6 +2680,7 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
       ...r,
       calls,
       log: calls.join('\n'),
+      dc: `docker compose -p platform-api --env-file ${envFile} -f ${compose} -f ${pinFile}`,
       pinFile,
       files,
       pins: existsSync(pinFile) ? readFileSync(pinFile, 'utf8') : null,
@@ -2503,7 +2692,7 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
   test('pin file present: migrate and the final up use the target ids; the pin file is rewritten and the old one kept', () => {
     const r = pinned('v2');
     assert.equal(r.code, 0, r.err);
-    const migrate = r.calls.find((c) => /run --rm --no-deps migrate/.test(c));
+    const migrate = r.calls.find((c) => MIGRATE_RUN.test(c));
     const up = r.calls.find((c) => / up -d$/.test(c));
     assert.ok(withPins(migrate), migrate);
     assert.ok(withPins(up), up);
@@ -2516,7 +2705,7 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
     assert.match(r.pins, /migrate:\n {4}image: sha256:idplatformreleasemigrate\n/);
     assert.match(r.pins, /edge:\n {4}image: sha256:idplatformreleaseweb\n/);
     assert.match(r.pins, /minio-bootstrap:\n {4}image: \$\{MINIO_IMAGE:\?/);
-    assert.doesNotMatch(r.pins, /sha256:old/);
+    assert.doesNotMatch(r.pins, /sha256:(old|cbackend)/);
     assert.equal(r.pre.length, 1, r.files.join(','));
     assert.match(r.pre[0], /^docker-compose\.restore-platform-api\.yml\.pre-\d{8}T\d{6}Z$/);
     assert.equal(readFileSync(join(dirname(r.pinFile), r.pre[0]), 'utf8'), OLD_PINS);
@@ -2527,7 +2716,7 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
   test('failing migrate: the pin file is unchanged, no copy, no leftover; the rollback names it', () => {
     const r = pinned('v2', { extraEnv: { STUB_MIGRATE_RC: '1' } });
     assert.equal(r.code, 1);
-    assert.ok(withPins(r.calls.find((c) => /run --rm --no-deps migrate/.test(c))));
+    assert.ok(withPins(r.calls.find((c) => MIGRATE_RUN.test(c))));
     assert.equal(r.pins, OLD_PINS);
     assert.deepEqual(r.pre, []);
     assert.ok(!r.files.some((f) => f.includes('.new-')), r.files.join(','));
@@ -2550,6 +2739,191 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
     assert.equal(upgradeRollbackLines(r.err).filter((l) => /image rollback/.test(l)).length, 1);
   });
 
+  for (const [version, before] of [
+    ['30', null],
+    ['49', 'set version = 30'],
+    ['', 'job queue schema version is unknown'],
+  ]) {
+    for (const [failure, env] of [
+      ['migrate', { STUB_MIGRATE_RC: '1' }],
+      ['start', { STUB_UP_RC: '1' }],
+    ]) {
+      for (const pending of [0, 1]) {
+        // A migration that was applied has no start from the old pin file (next test).
+        if (failure === 'start' && pending === 1) continue;
+        test(`${failure} failing, ${pending} pending, job queue schema '${version}': one start of the previous release, after what has to happen to the version first`, () => {
+          const r = pinned('v2', {
+            extraEnv: {
+              ...env,
+              STUB_QUEUE_AFTER: version,
+              ...(pending === 0 ? { STUB_TWO_TAGS: '1' } : {}),
+            },
+          });
+          assert.notEqual(r.code, 0);
+          assert.match(r.err, new RegExp(`pending in the target image: ${pending}\\b`));
+          assert.deepEqual(printedStarts(r.err), [`${r.dc} up -d`]);
+          const start = r.err.indexOf(`${r.dc} up -d`);
+          if (before) {
+            const at = r.err.indexOf(before);
+            assert.ok(at >= 0 && at < start, r.err);
+          }
+          assert.equal(/shows none of the 1 pending migration/.test(r.err), pending === 1, r.err);
+        });
+      }
+    }
+  }
+
+  test('a successful upgrade: the way back names the version statement and the kept pin file, no start command', () => {
+    const r = pinned('v2', { extraEnv: { STUB_QUEUE_AFTER: '49' } });
+    assert.equal(r.code, 0, r.err);
+    assert.match(
+      r.err,
+      /set version = 30' \(backup-restore-upgrade\.md, Job queue schema version\)/,
+    );
+    assert.match(r.err, /to roll the pins back: mv -f/);
+    assert.deepEqual(printedStarts(r.err), []);
+  });
+
+  // An earlier upgrade started the new images and failed before it replaced the pin file: the database and the installed
+  // backend are at 49, the pin file still names the release before.
+  describe('a pin file that does not name the installed backend image', () => {
+    const PAIR_49 = { STUB_QUEUE_BEFORE: '49', STUB_BACKEND_QUEUE: '49', STUB_QUEUE_AFTER: '49' };
+    const NO_START = /Do NOT start platform-api with it/;
+    const GO_BACK = /restore a backup taken before the first failed upgrade into a new project/;
+    const older = (extraEnv, options = {}) =>
+      pinned('v2', {
+        pinText: pinsNaming('sha256:older'),
+        ...options,
+        extraEnv: { ...PAIR_49, ...extraEnv },
+      });
+    const assertNoWayBackByPins = (r) => {
+      assert.deepEqual(printedStarts(r.err), []);
+      assert.equal(r.err.split(NO_START).length - 1, 1, r.err);
+      assert.match(r.err, GO_BACK);
+      assert.doesNotMatch(r.err, /still names the previous images|roll (the pins )?back.* mv -f/);
+    };
+    for (const [failure, env] of [
+      ['migrate', { STUB_MIGRATE_RC: '1' }],
+      ['readiness', { STUB_READY_RC: '1' }],
+    ]) {
+      for (const pending of [0, 1]) {
+        for (const version of ['49', '50', '']) {
+          test(`${failure} failing, ${pending} pending, job queue schema '${version}': no start with it`, () => {
+            const bin = tmp();
+            writeFileSync(join(bin, 'sleep'), '#!/usr/bin/env bash\nexit 0\n');
+            chmodSync(join(bin, 'sleep'), 0o755);
+            const r = older(
+              {
+                ...env,
+                STUB_QUEUE_AFTER: version,
+                ...(pending === 0 ? { STUB_TWO_TAGS: '1' } : {}),
+              },
+              { extraBin: bin },
+            );
+            assert.equal(r.code, 1, r.err);
+            assertNoWayBackByPins(r);
+            assert.match(
+              r.err,
+              /names other images than the installed backend \(sha256:older, installed sha256:cbackend\)/,
+            );
+            assert.match(
+              r.err,
+              /backup above holds the release that was installed when this run started, not the one/,
+            );
+            assert.match(r.err, /image rollback: docker tag \S+pre-/);
+          });
+        }
+      }
+    }
+    for (const [name, pinText] of [
+      ['no backend image', 'services: {}\n'],
+      ['a backend image that is no id', pinsNaming('platform-release-backend:local')],
+      [
+        'only another service with the installed id',
+        pinsNaming('').replaceAll('sha256:old', 'sha256:cbackend'),
+      ],
+    ]) {
+      test(`${name}: counts as not equal`, () => {
+        const r = older({ STUB_MIGRATE_RC: '1' }, { pinText });
+        assert.equal(r.code, 1, r.err);
+        assertNoWayBackByPins(r);
+        assert.match(r.err, /names no backend image id that can be read/);
+      });
+    }
+    test('no backend container: nothing to compare with, so no start with it either', () => {
+      const r = older({ STUB_MIGRATE_RC: '1', STUB_NO_CID: 'backend' });
+      assert.equal(r.code, 1, r.err);
+      assertNoWayBackByPins(r);
+      assert.match(r.err, /there is no installed backend container to compare/);
+      assert.doesNotMatch(r.err, /backup above holds/);
+      const unreadable = older(
+        { STUB_MIGRATE_RC: '1', STUB_NO_CID: 'backend' },
+        { pinText: 'services: {}\n' },
+      );
+      assert.match(unreadable.err, /there is no installed backend container to compare/);
+      assert.doesNotMatch(unreadable.err, /the release it names/);
+      assertNoWayBackByPins(unreadable);
+    });
+    test('backup failure: `start backend` only, and a warning about `up -d` with it', () => {
+      for (const target of ['local', 'v2']) {
+        const r = pinned(target, {
+          pinText: pinsNaming('sha256:older'),
+          extraEnv: { ...PAIR_49, STUB_DUMP_RC: '3' },
+        });
+        assert.equal(r.code, 1, r.err);
+        assert.ok(r.err.includes(`${r.dc} start backend`), r.err);
+        assertNoWayBackByPins(r);
+        assert.doesNotMatch(r.err, /move :local back/);
+      }
+    });
+    test('success: the kept copy is not offered as a way back', () => {
+      const r = older({});
+      assert.equal(r.code, 0, r.err);
+      assert.equal(r.pre.length, 1);
+      assertNoWayBackByPins(r);
+    });
+    test('a signal right after the pin swap: the kept copy is not offered as a way back', () => {
+      const bin = tmp();
+      writeFileSync(
+        join(bin, 'mv'),
+        `#!/usr/bin/env bash\n/bin/mv "$@" || exit $?\ncase "$*" in *.yml.new-*) kill -TERM "$PPID" ;; esac\n`,
+      );
+      chmodSync(join(bin, 'mv'), 0o755);
+      const r = older({}, { extraBin: bin });
+      assert.equal(r.code, 143, r.err);
+      assert.match(r.err, /already names the new images/);
+      assertNoWayBackByPins(r);
+    });
+  });
+
+  for (const [tool, arg] of [
+    ['cp', '.yml.pre-'],
+    ['mv', '.yml.new-'],
+  ]) {
+    test(`a failed ${tool} of the pin file: not swapped; after an applied migration "Do NOT start" and no start command`, () => {
+      const bin = tmp();
+      writeFileSync(
+        join(bin, tool),
+        `#!/usr/bin/env bash\ncase "$*" in *${arg}*) exit 1 ;; esac\nexec /bin/${tool} "$@"\n`,
+      );
+      chmodSync(join(bin, tool), 0o755);
+      for (const version of ['49', '']) {
+        const r = pinned('v2', { extraBin: bin, extraEnv: { STUB_QUEUE_AFTER: version } });
+        assert.equal(r.code, 1, r.err);
+        assert.equal(r.pins, OLD_PINS);
+        assert.ok(!r.files.some((f) => f.includes('.new-')), r.files.join(','));
+        assert.match(r.err, /Do NOT start/);
+        assert.doesNotMatch(r.err, /already names the new images/);
+        assert.deepEqual(printedStarts(r.err), []);
+      }
+      // Nothing was migrated: the pin file still names the previous images, so its start command stays.
+      const same = pinned('v2', { extraBin: bin, extraEnv: { STUB_TWO_TAGS: '1' } });
+      assert.equal(same.code, 1, same.err);
+      assert.doesNotMatch(same.err, /already names the new images/);
+      assert.deepEqual(printedStarts(same.err), [`${same.dc} up -d`]);
+    });
+  }
+
   test('a failure after a migration was applied never tells the operator to start the previous images from the pin file', () => {
     const r = pinned('v2', { extraEnv: { STUB_UP_RC: '1' } });
     assert.notEqual(r.code, 0);
@@ -2560,6 +2934,9 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
     );
     assert.doesNotMatch(r.err, /start the previous release with it/);
     assert.match(r.err, /Do NOT start \S+ with it: its database is already migrated/);
+    const moved = pinned('v2', { extraEnv: { STUB_UP_RC: '1', STUB_QUEUE_AFTER: '49' } });
+    assert.match(moved.err, /Do NOT start/);
+    assert.deepEqual(printedStarts(moved.err), []);
   });
 
   test('a signal right after the pin swap: the output says the pin already names the new images and the .pre copy exists', () => {
@@ -2574,6 +2951,7 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
     const r = pinned('v2', { extraBin: bin });
     assert.equal(r.code, 143, r.err);
     assert.match(r.err, /already names the new images; roll back with mv -f '\S+\.pre-\S+' '\S+'/);
+    assert.deepEqual(printedStarts(r.err), []);
     assert.doesNotMatch(r.err, /is unchanged/);
     assert.match(r.pins, /sha256:idplatformreleasebackend/);
     assert.equal(r.pre.length, 1);

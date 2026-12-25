@@ -118,8 +118,8 @@ kept pin file). With `JOBS_DISABLED` the backend still starts pg-boss (readiness
 supervisor and cron scheduler and with no job worker registered, so the copied pending jobs are neither run nor stamped
 (`email_sent_at` stays as copied) and nothing is sent outward; they run after the switch-over. `JOBS_DISABLED` is operator
 maintenance only: never set it on a serving stack. The **switch-over start
-uses the operator's real settings** from `.env.production`. It never runs
-`migrate` or `bootstrap`. On success the restored stack is left stopped with its data.
+uses the operator's real settings** from `.env.production`. The verification start never runs
+`migrate` or `bootstrap`; the switch-over `up -d` runs the migrate job, which finds nothing to apply. On success the restored stack is left stopped with its data.
 
 The script prints the manifest's backup time (`createdAt`) and the count of active API tokens (unrevoked, with no expiry or an expiry still in the future), followed by a warning to reconcile access before switching traffic. Restore never revokes tokens automatically.
 
@@ -130,7 +130,7 @@ The script prints the manifest's backup time (`createdAt`) and the count of acti
 `.env.production`, and change or unset the same variables where the shell exports them: an exported value wins over the file.
 Stop the old stack's `edge` (and `backend`), then start the restored stack on the published port:
 `RELEASE_POSTGRES_VOLUME=platform-restore_postgres RELEASE_MINIO_VOLUME=platform-restore_minio docker compose --env-file .env.production -f docker-compose.production.yml -f docker-compose.restore-platform-restore.yml -p platform-restore up -d --force-recreate`
-(the script prints the exact command). It names both volumes and recreates the containers, so it also works again after a way back. **Later-start rule: if `docker-compose.restore-<project>.yml` exists, every compose command for that project uses both `-f` files; `upgrade.sh` keeps the pin file current.** The pin file is installation state: git-ignored, and backed up together with `.env.production`. To keep the
+(the script prints the exact command). It names both volumes and recreates the containers, so it also works again after a way back, but only with the pin file that is in place before the way back (this restore wrote it, a later upgrade may have replaced it), because the way back overwrites or moves it away: copy it to the backup directory before the way back, and before you switch again put it back in place, keeping the earlier pin file for the next way back. Before you switch again, check that no unsettled upgrade is left on the restored volumes ([Starting a restored installation](#starting-a-restored-installation)). **Later-start rule: if `docker-compose.restore-<project>.yml` exists, every compose command for that project uses both `-f` files; `upgrade.sh` keeps the pin file current.** Before a later start, read that section too. The pin file is installation state: git-ignored, and backed up together with `.env.production`. To keep the
 project name `platform-api` instead, run the restore with `--project platform-api --replace-live` and
 `RESTORE_CONFIRM=platform-api`: the live containers are stopped first, the live volumes stay untouched, and
 the script prints the command that goes back to them (see «Way back» below). A pin file the installation already had is
@@ -205,8 +205,9 @@ image's static files must hold no source map and no origin outside the allowed l
 web image's own, each origin with its reason in the script).
 
 The same workflow rehearses an image-only rollback. It installs the previous stable release, upgrades with `upgrade.sh`,
-then starts the previous backend and edge on the upgraded database. All three stages must return 200 from
-`GET /health/ready`, and the migration journal must stay unchanged during rollback. With both linux/amd64 image sets
+then starts the previous backend and edge on the upgraded database, then runs `upgrade.sh` again. All four stages must return
+200 from `GET /health/ready`, and the migration journal must stay unchanged during rollback. When the upgrade moved the job queue
+schema version, the rehearsal sets it back as described under [Job queue schema version](#job-queue-schema-version). With both linux/amd64 image sets
 already loaded, run `bash scripts/release/rollback-round-trip-check.sh --prev-tag <previous-tag> --tag <new-tag>` from
 `ops/platform-api`. Use a disposable Docker host with the same tools as the offline check and free
 `platform-release-{backend,migrate,web}:local` tags. The rehearsal reserves those tags until cleanup.
@@ -247,6 +248,8 @@ The nested backup still records the containers' images, so preloaded `:local` ta
 
 1. Compares the applied migrations of the database (`drizzle.__drizzle_migrations`, count and hashes) with the migrations of the
    new migrate image (read-only). Refuses if the database holds a migration the image does not know or if they diverge.
+   Also refuses, before anything is stopped, when `pgboss.version` is not the number the installed backend image needs
+   ([Job queue schema version](#job-queue-schema-version)).
 2. Tags the running images `:pre-<UTC timestamp>` (the rollback set): backend, migrate and the web image of the **running
    `edge` container** (not the mutable `:local` tag).
 3. Stops `backend`, runs `backup.sh --keep-stopped` and `verify-backup.sh`, all under the maintenance lock. If either fails the script stops: nothing is
@@ -268,16 +271,122 @@ The nested backup still records the containers' images, so preloaded `:local` ta
 steps 4 and 5 never use the old pins: the script writes a temporary pin file with the immutable ids of the target backend,
 migrate and web images (the pin file's existence and these ids are read once, under the maintenance lock, before anything is stopped) and passes it to the `migrate` job and the final `up -d`. After
 `/health/ready` is 200 it replaces the restore pin file atomically with those ids and keeps the previous one as
-`docker-compose.restore-<project>.yml.pre-<UTC timestamp>` (printed; to roll the pins back, move it over the pin file together
-with the image rollback). The rename is the commit point. On any failure before it the original pin file is left untouched; on any failure after it (error or signal) the output says the pin file already names the new images and prints `mv -f '<pre>' '<pin>'` for the rollback, to run together with the image rollback. Every failure after the backup prints the same rollback block once (restore command, pin-file state, image rollback tags). Without a
+`docker-compose.restore-<project>.yml.pre-<UTC timestamp>` (printed). To roll the pins back, move it over the pin file together
+with the image rollback, but only when the pin file named the installed backend at the start of the run ([otherwise](#starting-a-restored-installation)). The rename is the commit point. On any failure before it the original pin file is left untouched; on any failure after it (error or signal) the output says the pin file already names the new images and, under the same condition, prints `mv -f '<pre>' '<pin>'` for the rollback, to run together with the image rollback. Every failure after the backup prints the same rollback block once (restore command, pin-file state, image rollback tags). Without a
 pin file nothing of this applies.
 
 No down migrations exist. The script never runs a fixture seed or `bootstrap`.
 
+### Starting a restored installation
+
+`stack-status.sh` prints only states for an installation with a pin file: they do not show whether it may be started. Three cases,
+always about the volumes you are about to start:
+
+1. **First switch after the restore, or switching to it again after a way back.** Follow
+   [Restore](#restore-into-an-isolated-project): «Reconcile access before traffic», then «Switch traffic» with the command that
+   `restore.sh` printed. It names both volumes and recreates the containers; an ordinary start can bring back the volumes that
+   were in use before. Put back the pin file that was in place when you left these volumes. If their last upgrade is case 2, do
+   not switch.
+2. **Their last upgrade is not settled, or new images were started without `upgrade.sh`.** An upgrade is settled when it has
+   replaced the pin file, or when the way back it printed was taken on these volumes and the backend was ready after it. New images
+   started without `upgrade.sh` are settled the same way. A run that ended before its line `stopping backend` had started no
+   backup and no migration and does not count: look at the run before it. Until it is settled do not run `up -d` or `run` on a
+   guess, with or without the pin file: the database can already be on the newer release.
+   - *The project still uses these volumes:* what that run printed at its end decides. Correct the cause and run `upgrade.sh`
+     again with the same arguments, or take the way back it printed. Without such output run `upgrade.sh` too: before it stops
+     anything it compares the database with the installed backend, and says what to do when they do not fit.
+   - *The project went back to other volumes since:* neither those commands nor `upgrade.sh` reach these volumes any more. Restore
+     the backup taken before the first failed upgrade into a new project, with the images its `manifest.json` names. When they come
+     from two releases, follow «Restore a backup taken from an installation that was rolled back» under
+     [Job queue schema version](#job-queue-schema-version).
+3. **It only was stopped:** the last start was ready, no upgrade is left as in case 2, and
+   `RELEASE_POSTGRES_VOLUME` and `RELEASE_MINIO_VOLUME` still name these volumes. Start it with both files. The pin file is
+   `docker-compose.restore-<project>.yml` in the directory of the compose file; give it with that path:
+
+       docker compose -p <project> --env-file <env> -f <compose> -f <pin file> up -d
+
+   If a Workspace row or the first Admin is still missing after that, follow [first-admin-bootstrap.md](first-admin-bootstrap.md)
+   with both `-f` files in each command.
+
+When the pin file does not name the installed backend, its id cannot be read, or there is no backend container, `upgrade.sh`
+prints no `up -d` with the pin file and no `mv -f` back to it, but «Do NOT start».
+
+### Job queue schema version
+
+The job queue library (pg-boss) checks `pgboss.version` when the backend starts. An older schema than its own always stops
+the start with `pg-boss database requires migrations`. pg-boss 12.18 also refuses a newer one; 12.43 accepts it with a
+warning in the log. A migration that moves the job queue schema only adds to it, so the 12.18 backend runs on the new
+tables, but the version number has to be put back by hand first. `upgrade.sh` reads the version when it prints the way back:
+it gives the statement with the installation's own values when the version moved, and says so when it could not read it.
+
+After the first installation only two things raise the number: the migration itself, once, and the migrate call inside
+`upgrade.sh`. The identity cutover only applies the migrations, so it does not raise a number that was put back. Every other start of the migrate job (`up -d`, `start backend` in
+the nightly `backup.sh`, `run --rm set-actor-role`, a restored stack) leaves it as it is, also when the migrate image is
+newer than the backend, and prints one line when it is lower than that image's own. So an installation that went back keeps
+running on the lower number until `upgrade.sh` runs again.
+
+| Migration | Version before | Version after |
+| --- | --- | --- |
+| `0183_pgboss_schema_49` | 30 | 49 |
+
+*Start the previous backend image on the migrated database.* Stop the backend, run the statement inside the postgres
+container as `postgres`, then start the previous images (add `-f <pin file>` to each command when the installation has one;
+`--no-deps` keeps the migrate container of the newer release, whose image the next backup records with the journal it
+matches):
+
+    docker compose -p <project> --env-file <env> -f <compose> stop backend
+    docker compose -p <project> --env-file <env> -f <compose> exec -T postgres \
+      psql -U postgres -d platform -c 'update pgboss.version set version = 30'
+    docker compose -p <project> --env-file <env> -f <compose> up -d --no-deps backend edge
+
+Jobs, queues and schedules stay as they are; the previous backend continues with the pending ones. Never change the number
+while a backend runs: a running backend does not notice, but it cannot restart.
+
+*Upgrade that database again.* Run the `upgrade.sh` of the new release; there is no statement to run by hand. The backup it
+takes holds the version the previous backend needs, and its migrate call then raises the number to the one the new pg-boss
+needs. It never lowers it, and it fails when the migration that brings that schema is not in the journal.
+
+Before it stops anything, `upgrade.sh` compares the number with the one the image of the installed backend container needs, so
+that the backup holds a pair that can start. When they differ it refuses:
+
+- *The database is higher:* an earlier upgrade raised the number and did not finish, or the identity cutover of a newer release
+  applied the migration that raises it while the older backend container was still there. Run the three commands it prints:
+  stop the backend, put the number back, run `upgrade.sh` again.
+- *The database is lower:* the new images were started without `upgrade.sh` (`up -d` after a retag, for example). That does not
+  raise the number: the migrate job logs `pgboss.version is 30 … not raised`, and the new backend stops with `pg-boss database
+  requires migrations`. Put the previous backend and web images back, then upgrade. If the new images exist only as `:local`, first
+  tag all three `<new-tag>`. With a pin file skip the two `docker tag` lines and add `-f <pin file>`: it still names the previous
+  images.
+
+      docker tag platform-release-backend:<previous-tag> platform-release-backend:local
+      docker tag platform-release-web:<previous-tag> platform-release-web:local
+      docker compose -p <project> --env-file <env> -f <compose> up -d --no-deps backend edge
+      BACKUP_ROOT=<backup-root> bash scripts/release/upgrade.sh <new-tag> \
+        --project <project> --env-file <env> --compose-file <compose>
+
+  With a declaration bundle, select the matching snapshot before each of the last two commands
+  ([Upgrade](#upgrade), «Declaration-backed release inputs»).
+
+*Restore a backup taken before the first upgrade.* Nothing to do by hand: its version matches the previous images.
+
+*Restore a backup taken from an installation that was rolled back.* Its journal is newer than its backend, after any release
+and not only this one, so `restore.sh` refuses the previous migrate image. Give it the migrate image of the release that was
+rolled back, with the previous backend and web images:
+
+    BACKUP_MIGRATE_IMAGE=platform-release-migrate:<newer-tag> BACKUP_BACKEND_IMAGE=platform-release-backend:<previous-tag> \
+      BACKUP_WEB_IMAGE=platform-release-web:<previous-tag> RESTORE_IMAGE_MISMATCH_OK=1 BACKUP_ROOT=<backup-root> \
+      bash scripts/backup/restore.sh <backup-dir> --project <new-project> --env-file <env> --compose-file <compose>
+
+The pin file then names that newer migrate image next to the previous backend. That is safe for every start: the migrate job
+has nothing to apply and does not raise the version.
+
 **Migration failure: decide.** First inspect what was committed: `select id, hash, created_at from drizzle.__drizzle_migrations
 order by id desc limit 5` (inside the postgres container). Migrations are applied in order; a failed one is not recorded. Then:
 
-- *Forward-fix:* correct the cause (a data problem, a fixed image) and run `upgrade.sh` again; it takes a new backup first.
+- *Forward-fix:* correct the cause (a data problem, a fixed image) and run `upgrade.sh` again with the same arguments; it takes a new backup first.
+  If the failed run raised the job queue schema version while the previous backend container is still there, it refuses and
+  prints the commands to run first
+  ([Job queue schema version](#job-queue-schema-version)).
 - *Restore the matched set:* retag the `:pre-<ts>` images (backend, migrate, web) to `:local` (a restored installation must not start the previous images from its unchanged pin file once any pending migration was applied: restore the backup into a new project, which writes that project's own pin file; the script prints which case applies) and `restore.sh` the backup the upgrade printed, as above.
 - The identity cutover is resumable only for its own case (pre-0076 → platform identity) and not part of this script.
 
