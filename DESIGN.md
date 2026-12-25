@@ -15,6 +15,8 @@ shell structure and behavior remain owned by the platform UI contract.
 
 메뉴 화면은 Kernel·공통 컴포넌트·차트 계약·Page Archetype·메뉴간 연결을 검증하는 Consumer다. 화면마다 새 팔레트나 부품 체계를 만들지 않는다. 행동·권한·Context·상태 의미는 [06](docs/contract/platform-ui-contract.md)이 우선한다.
 
+이 문서와 지금 화면은 출발점이다. 더 나은 모양이 있으면 크고 대담하게 제안한다. 한 화면만 다르게 만들지 않고, 이 문서를 바꿔 플랫폼 전체를 옮기는 시안으로 낸다. 모양은 소유자가 시안을 보고 고르며([AGENTS.md §UI](AGENTS.md#ui)), 그 전까지는 지금 규칙을 따른다. 권한, 데이터 보호, 접근성, 공개 계약은 시안에서도 지킨다.
+
 | 소유자 | 소유하는 규칙 | 이 문서의 관계 |
 | --- | --- | --- |
 | 플랫폼 [tokens.css](packages/sdk/ui/src/styles/tokens.css)·[semantic.css](packages/sdk/ui/src/styles/semantic.css)(FeedbackOps `a8d768b8`에서 이전, ADR-0046), 기능 화면 [tokens.md](packages/feature/screens/docs/tokens.md)(이전 시점 설명) | 공유 색·표면·간격·반경·폰트·본문 타이포·AA 의미 label 쌍 | 원본은 플랫폼; 값 스케일을 복제하지 않고 semantic token을 소비 |
