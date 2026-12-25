@@ -56,7 +56,8 @@ function shareApplied(view: SavedView, official: boolean, wanted: ViewVisibility
 }
 
 type SaveStart = ReturnType<SavedViews['startSave']>;
-type OverwriteLoss = NonNullable<ReturnType<SaveStart['overwriteLoss']>>;
+type Overwrite = ReturnType<SaveStart['overwrite']>;
+type OverwriteLoss = NonNullable<Overwrite['loss']>;
 
 function Ready({ views, store, support }: { views: SavedViews; store: Pick<SavedViewStore, 'get' | 'listGroups' | 'listApprovalRequests' | 'searchPeople' | 'listMyMenus'>; support: SavedViewSupport }) {
   const host = useHostPlatform();
@@ -291,10 +292,8 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   const confirmDraft = () => new Promise<boolean>(resolve => { setDraftAsk(() => resolve); });
   const [overwriteAsk, setOverwriteAsk] = useState<{ open: boolean; loss: OverwriteLoss; resolve: (ok: boolean) => void } | null>(null);
   // One question for everything an overwrite would lose: Site-bound values saved in another Scope (#2175) and changed panels over unreadable ones (#4493).
-  const confirmOverwrite = (start: SaveStart): Promise<boolean> => {
-    const loss = start.overwriteLoss();
-    return loss ? new Promise(resolve => { setOverwriteAsk({ open: true, loss, resolve }); }) : Promise.resolve(true);
-  };
+  const confirmOverwrite = ({ loss }: Overwrite): Promise<boolean> =>
+    loss ? new Promise(resolve => { setOverwriteAsk({ open: true, loss, resolve }); }) : Promise.resolve(true);
   const answerOverwrite = (ok: boolean) => { overwriteAsk?.resolve(ok); setOverwriteAsk(ask => ask && { ...ask, open: false }); };
   // Context keys read as condition names; panel input keys (#2862) read as the menu's declared selection label, the key only
   // when none is declared (#3139, ADR-0034); any other key stays as declared.
@@ -305,8 +304,9 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   const saveCurrent = async (start = views.startSave()): Promise<boolean> => {
     if (start.refused) return report(start.refused, '');
     if (unapplied && !(await confirmDraft())) return false;
-    if (!(await confirmOverwrite(start))) return false;
-    const result = await start.saveToSelected({ isCurrent: () => alive.current });
+    const overwrite = start.overwrite();
+    if (!(await confirmOverwrite(overwrite))) return false;
+    const result = await overwrite.save({ isCurrent: () => alive.current });
     return report(result, updatedMessage(start));
   };
   const openSave = (start = views.startSave()) => {
@@ -334,10 +334,11 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     if (saveBlock) return { ok: false, reason: 'invalid', detail: blockedMessage };
     let result: Awaited<ReturnType<SavedViews['saveAs']>>;
     if (input.mode === 'update') {
-      const accepted = await confirmOverwrite(saving);
+      const overwrite = saving.overwrite();
+      const accepted = await confirmOverwrite(overwrite);
       if (!isCurrentAttempt(attempt)) return done;
       if (!accepted) return { ok: false, reason: 'unavailable' };
-      result = await saving.saveToSelected({ isCurrent: () => isCurrentAttempt(attempt) });
+      result = await overwrite.save({ isCurrent: () => isCurrentAttempt(attempt) });
     } else if (input.visibility === 'share') {
       dispatchSaveShare({ type: 'prepare-share', attempt, pending: { unit: input.unit, name: input.name, myMenu: input.myMenu } });
       return done;

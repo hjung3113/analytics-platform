@@ -2721,6 +2721,94 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     await waitFor(() => expect(store.rows.get(L1.id)).toMatchObject({ version: theirs.version + 1, panels: edited, context: { roomNames: ['PHOTO'] } }));
   }, 15_000);
 
+  /** Saves over the open view by the menu, or by one dialog that stays open through its conflicts. */
+  const overwriteBy = (user: ReturnType<typeof userEvent.setup>, route: 'menu' | 'dialog') => async () => {
+    if (route === 'menu') {
+      await user.click(screen.getByRole('button', { name: '저장' }));
+      await user.click(await screen.findByRole('menuitem', { name: '현재 뷰에 저장' }));
+      return;
+    }
+    if (!screen.queryByRole('dialog')) await user.click((await openDialog(user)).getByRole('radio', { name: /현재 뷰 갱신/ }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '저장' }));
+  };
+  /** Holds the list reads from now on. The answer lets them go and waits for the screen to take them. */
+  function holdLists(store: FakeViewStore) {
+    const gate = gateOf();
+    const { list } = store;
+    store.list = async key => { await gate.promise; return list(key); };
+    return async () => { store.list = list; await act(async () => { gate.release(); await new Promise(done => setTimeout(done, 0)); }); };
+  }
+
+  it.each(['menu', 'dialog'] as const)('an overwrite question covers only the version whose losses it names, also when a newer one is read while it is open (%s, #4725)', async route => {
+    const user = userEvent.setup();
+    const mine = viewOf({ ...L1, panels: null, savedScopeId: 'MEM' } as never) as typeof L1;
+    const store = createFakeViewStore([mine]);
+    const update = vi.spyOn(store, 'update');
+    mount(store, `/?scopeId=FDRY&${period}`, <><Panels /><GlobalContextBar /></>);
+    await user.click(await screen.findByRole('button', { name: /^저장된 뷰:/ }));
+    await pick(user, L1.name);
+    act(() => platform.setGlobal({ roomNames: ['ETCH'] }));
+    const press = overwriteBy(user, route);
+    const question = () => screen.findByRole('alertdialog', { name: '다른 Scope에서 저장한 뷰입니다' });
+    const answered = async (times: number) => {
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(times));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    };
+    const theirs = { ...mine, version: mine.version + 1, context: { ...mine.context, lineNames: ['L1'] } } as typeof L1;
+    store.rows.set(L1.id, theirs);
+    const read = holdLists(store);
+
+    await press();
+    await user.click(within(await question()).getByRole('button', { name: '현재 Scope로 덮어쓰기' }));
+    await answered(1);
+    await press();
+    const retry = await question();
+    expect(retry).toHaveTextContent('저장해 둔 공정 값이 지워지고');
+    await read();
+    expect(retry).toHaveTextContent('저장해 둔 공정 값이 지워지고');
+    await user.click(within(retry).getByRole('button', { name: '현재 Scope로 덮어쓰기' }));
+    await answered(2);
+    expect(store.rows.get(L1.id)).toEqual(theirs);
+    if (route === 'dialog') expect(await within(screen.getByRole('dialog')).findByText(CONFLICT)).toBeVisible();
+
+    await press();
+    const named = await question();
+    expect(named).toHaveTextContent('저장해 둔 공정, Line 값이 지워지고');
+    await user.click(within(named).getByRole('button', { name: '현재 Scope로 덮어쓰기' }));
+    await waitFor(() => expect(store.rows.get(L1.id)).toMatchObject({ version: theirs.version + 1, savedScopeId: 'FDRY', context: { roomNames: ['ETCH'] } }));
+    expect(update.mock.calls.map(([, , { expectedVersion }]) => expectedVersion)).toEqual([mine.version, mine.version, theirs.version]);
+  }, 15_000);
+
+  it.each(['menu', 'dialog'] as const)('with nothing to ask, a save sent before the newer version is read is refused, and the next one goes over it (%s, #4725)', async route => {
+    const { user, store } = await open(L1);
+    await user.click(screen.getByRole('button', { name: '패널 바꾸기' }));
+    const theirs = { ...L1, version: L1.version + 1, context: { ...L1.context, roomNames: ['ETCH'] } } as typeof L1;
+    store.rows.set(L1.id, theirs);
+    const { update } = store;
+    const sent: number[] = [];
+    let answer = gateOf();
+    answer.release();
+    vi.spyOn(store, 'update').mockImplementation(async (...args) => { sent.push(args[2].expectedVersion); const held = answer; await held.promise; return update(...args); });
+    const read = holdLists(store);
+    const press = overwriteBy(user, route);
+    const refused = async (times: number) => {
+      if (route === 'menu') await waitFor(() => expect(toasts().filter(text => CONFLICT.test(text ?? ''))).toHaveLength(times));
+      else expect(await within(screen.getByRole('dialog')).findByText(CONFLICT)).toBeVisible();
+    };
+    await press();
+    await refused(1);
+    answer = gateOf();
+    await press();
+    await waitFor(() => expect(sent).toHaveLength(2));
+    await read();
+    await act(async () => { answer.release(); });
+    await refused(2);
+    expect(store.rows.get(L1.id)).toEqual(theirs);
+    await press();
+    await waitFor(() => expect(store.rows.get(L1.id)).toMatchObject({ version: theirs.version + 1, panels: edited }));
+    expect(sent).toEqual([L1.version, L1.version, theirs.version]);
+  }, 15_000);
+
   it('a conflict that answers after its dialog was closed is told at the next save, which writes nothing over the newer version (#4725)', async () => {
     const { user, store } = await open(L1);
     await user.click(screen.getByRole('button', { name: '패널 바꾸기' }));
