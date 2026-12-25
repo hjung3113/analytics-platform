@@ -88,9 +88,11 @@ export function nameIndex(names: Iterable<string>): (head: string, tail: string,
   };
 }
 
+/** What `othersIn` answers for names that have no short form: each is written whole or not at all, like a value. */
+export const ONLY_WHOLE: OtherNames = () => true;
 /** The names a short one of `names` must not fit, sorted once. A part of a date reads as another date, so dates that are listed alone have no short form. */
 export function othersIn(names: readonly string[]): OtherNames {
-  if (dateForm(names)) return () => true;
+  if (dateForm(names)) return ONLY_WHOLE;
   const index = nameIndex(names);
   return (head, tail, name) => index(head, tail, other => other === name);
 }

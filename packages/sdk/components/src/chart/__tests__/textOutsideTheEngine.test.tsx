@@ -260,6 +260,9 @@ it('writes the dates of a small-multiples grid whole or not at all', () => {
   expect(titles.map(title => title.getAttribute('title'))).toEqual(labels);
   act(() => observer.resize(100, 16));
   expect(titles.map(drawn)).toEqual(labels);
+  // One piece, like a figure: a box that shrinks before the next fitting leaves the date out and does not cut it. `contract-chart.spec.ts` shows it.
+  for (const title of titles) expect(pieces(title)[0]).toHaveClass('whitespace-pre');
+  for (const title of titles) expect(pieces(title)[0]).not.toHaveClass('overflow-hidden');
 });
 
 it('tells the tiles of a small-multiples grid apart', () => {
