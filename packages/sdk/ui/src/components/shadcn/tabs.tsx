@@ -79,7 +79,10 @@ export const TabsTrigger = React.forwardRef<
       {...props}
       onMouseDown={event => {
         onMouseDown?.(event);
-        if (activation) activation.pressed.current = event.currentTarget;
+        if (!activation) return;
+        // The same presses Radix chooses on. Any other press brings no focus that would clear the mark, so the next arrow key would be skipped.
+        const chooses = event.button === 0 && !event.ctrlKey && !event.defaultPrevented;
+        activation.pressed.current = chooses ? event.currentTarget : null;
       }}
       onFocus={event => {
         onFocus?.(event);
