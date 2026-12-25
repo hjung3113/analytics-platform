@@ -14,14 +14,16 @@ test.beforeAll(async () => {
   if (!kit) throw new Error('AP_SDK_KIT_DIR is required');
   const root = resolve(kit, 'round-trip');
   cpSync(resolve(import.meta.dirname, '../../../tooling/sdk/fixtures/out-of-repo-assembly/round-trip'), root, { recursive: true });
-  // Vite opens the port itself and prints it: a port picked here and closed again can be taken before vite listens on it (#4788).
-  server = spawn(resolve(kit, 'node_modules/.bin/vite'), [root, '--config', resolve(root, 'vite.config.ts'), '--host', '127.0.0.1', '--port', '0'], { cwd: kit, stdio: 'pipe' });
+  // The port is the one vite takes and prints. Without `--port` it goes on to the next when another socket has one; a port picked before it
+  // listens can be lost, and `--port 0` picks one that way too (#4788).
+  server = spawn(resolve(kit, 'node_modules/.bin/vite'), [root, '--config', resolve(root, 'vite.config.ts'), '--host', '127.0.0.1'], { cwd: kit, stdio: 'pipe' });
   let output = '';
-  server.stdout?.on('data', (chunk) => { output += chunk; });
+  let stdout = '';
+  server.stdout?.on('data', (chunk) => { output += chunk; stdout += chunk; });
   server.stderr?.on('data', (chunk) => { output += chunk; });
   await expect.poll(async () => {
     if (server?.exitCode !== null) throw new Error(`Fixture server exited: ${output}`);
-    const printed = /Local:\s+(http:\/\/127\.0\.0\.1:\d+)\//.exec(stripVTControlCharacters(output))?.[1];
+    const printed = /Local:\s+(http:\/\/127\.0\.0\.1:\d+)\//.exec(stripVTControlCharacters(stdout))?.[1];
     if (!printed) return 0;
     origin = printed;
     try { return (await fetch(origin)).status; } catch { return 0; }

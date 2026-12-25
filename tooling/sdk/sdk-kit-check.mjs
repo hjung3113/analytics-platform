@@ -124,21 +124,23 @@ export async function stopProcessGroup(child, graceMs = 5000) {
 }
 
 /**
- * `pnpm dev` on a port vite opens itself (`--port 0`) and prints: the index page and the transformed entry module answer, then the
- * server's group stops. A port picked here and closed again can be taken by another socket before vite listens on it (#4788).
+ * `pnpm dev` on the port vite takes and prints: the index page and the transformed entry module answer, then the server's group
+ * stops. Without `--port`, vite goes on to the next port when another socket has one. A port picked before it listens can be lost,
+ * and `--port 0` picks one that way too (#4788).
  */
 async function assertDevServes(kit) {
-  const child = spawnGroup('pnpm', ['run', 'dev', '--host', '127.0.0.1', '--port', '0'], { cwd: kit, env: { ...process.env, CI: 'true' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawnGroup('pnpm', ['run', 'dev', '--host', '127.0.0.1'], { cwd: kit, env: { ...process.env, CI: 'true' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '';
+  let stdout = '';
   let base;
-  child.stdout.on('data', (chunk) => { output += chunk; });
+  child.stdout.on('data', (chunk) => { output += chunk; stdout += chunk; });
   child.stderr.on('data', (chunk) => { output += chunk; });
   try {
     const deadline = Date.now() + 60_000;
     let index;
     while (Date.now() < deadline) {
       if (child.exitCode !== null) fail(`pnpm dev exited ${child.exitCode}:\n${output.slice(-2000)}`);
-      base = /Local:\s+(http:\/\/127\.0\.0\.1:\d+)\//.exec(stripVTControlCharacters(output))?.[1];
+      base = /Local:\s+(http:\/\/127\.0\.0\.1:\d+)\//.exec(stripVTControlCharacters(stdout))?.[1];
       try {
         const response = base ? await fetch(`${base}/`) : { ok: false };
         if (response.ok) {
