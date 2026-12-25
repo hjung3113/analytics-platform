@@ -414,8 +414,14 @@ describe('a row that a preferred height raised', () => {
     const [every, some] = [at(['p', 'a', 'b', 'c'], { asks: {} }), at(['p', 'b', 'c'], { away: ['a'] })];
     const start = stage(rows([group('p'), 300], [beside, 600]), every);
     const raised = stage(start, some);
-    const seen = [raised, stage(stage(raised, at(['p', 'a', 'b', 'c'])), some)];
+    const returned = stage(raised, at(['p', 'a', 'b', 'c']));
+    const seen = [raised, stage(returned, some)];
     expect(seen.map(({ layout }) => ['p', 'b', 'c'].map(id => height(layout, id)))).toEqual([[300, 430, 300], [300, 430, 300]]);
     expect(draw(raised.wholeLayout!, { sizes: false })).toBe(draw(start.layout, { sizes: false }));
+    // The absent panel comes back to its own row, which is as high as after the same resize by hand.
+    const quiet = at(['p', 'b', 'c'], { away: ['a'], asks: {} });
+    const dragged = applyCommand(stage(start, quiet), { type: 'resizeRow', index: 1, px: 430 }, quiet);
+    expect(raised.wholeLayout).toEqual(dragged.wholeLayout);
+    expect(height(returned.layout, 'a')).toBe(730);
   });
 });
