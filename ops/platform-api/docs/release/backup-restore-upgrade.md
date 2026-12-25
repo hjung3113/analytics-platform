@@ -282,10 +282,16 @@ No down migrations exist. The script never runs a fixture seed or `bootstrap`.
 `stack-status.sh` prints only states for an installation with a pin file, because they do not show whether it may be started.
 Decide by one question: **did an upgrade of this project fail since the pin file was written or put back?**
 
-**No.** Start it with both files. The volume names must be set as described under
-[Restore](#restore-into-an-isolated-project), «Switch traffic»:
+**No, and it has not carried traffic yet, or you went back from it and want to switch to it again.** Do not use the command
+below. Follow [Restore](#restore-into-an-isolated-project): «Reconcile access before traffic», then «Switch traffic» with the
+command that `restore.sh` printed. That command names both volumes and recreates the containers; an ordinary start can bring back
+the volumes that were in use before.
 
-    docker compose -p <project> --env-file <env> -f <compose> -f docker-compose.restore-<project>.yml up -d
+**No, and it only was stopped.** It already ran on these volumes, and `RELEASE_POSTGRES_VOLUME` and `RELEASE_MINIO_VOLUME` still
+name them. Start it with both files. The pin file is `docker-compose.restore-<project>.yml` in the directory of the compose file;
+give it with that path:
+
+    docker compose -p <project> --env-file <env> -f <compose> -f <pin file> up -d
 
 If a Workspace row or the first Admin is still missing after that, follow [first-admin-bootstrap.md](first-admin-bootstrap.md)
 with both `-f` files in each command.
