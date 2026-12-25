@@ -6,10 +6,11 @@ import { allot, sumWeights } from './shares';
 export const LIMIT: unique symbol = Symbol('row limit');
 
 /**
- * The limit of a height given while nobody knew the visible area, never less than `least`: a share `of` that area or, for a row that several rows became,
- * the heights those are drawn at.
+ * The limit of a height given while nobody knew the visible area, never less than `least`: that area, for a row that several rows became the heights
+ * those are drawn at, or for a part of a row its share of the limit of that row.
  */
-export type WaitingLimit = { least: number; of: number | readonly RowSize[] };
+export type WaitingLimit = { least: number; of: 'area' | readonly RowSize[] | LimitShare };
+type LimitShare = { limit: WaitingLimit; weights: readonly number[]; at: number };
 export type RowLimit = number | WaitingLimit;
 export type RowSize = { px?: number; [LIMIT]?: RowLimit };
 
@@ -27,14 +28,22 @@ function sameLimit(left?: RowLimit, right?: RowLimit): boolean {
   if (typeof left !== 'object' || typeof right !== 'object' || left.least !== right.least) return false;
   const { of: mine } = left;
   const { of: theirs } = right;
-  return mine === theirs || (typeof mine === 'object' && typeof theirs === 'object' && mine.length === theirs.length
-    && theirs.every((size, at) => sameSize(size, mine[at] ?? {})));
+  if (mine === theirs || mine === 'area' || theirs === 'area') return mine === theirs;
+  if ('limit' in mine || 'limit' in theirs) {
+    return 'limit' in mine && 'limit' in theirs && mine.at === theirs.at && sameLimit(mine.limit, theirs.limit)
+      && mine.weights.length === theirs.weights.length && mine.weights.every((weight, at) => weight === theirs.weights[at]);
+  }
+  return mine.length === theirs.length && theirs.every((size, at) => sameSize(size, mine[at] ?? {}));
 }
 
 function limitAt(limit: RowLimit, visible: number): number {
   if (typeof limit === 'number') return limit;
   const { least, of } = limit;
-  return Math.max(least, typeof of === 'number' ? Math.floor(of * visible) : sumWeights(of.map(size => heightAt(size, visible))));
+  if (of === 'area') return Math.max(least, visible);
+  if (!('limit' in of)) return Math.max(least, sumWeights(of.map(size => heightAt(size, visible))));
+  const whole = limitAt(of.limit, visible);
+  // No limit has no shares: an unknown area counts as one without end.
+  return Math.max(least, Number.isFinite(whole) ? allot(whole, of.weights)[of.at] ?? 0 : whole);
 }
 
 /** The height of `size` under its limit while `visible` px can be seen. */
@@ -65,14 +74,7 @@ export function divideSize({ px, [LIMIT]: limit }: RowSize, weights: readonly nu
     const limits = allot(limit, weights);
     return heights.map((height, at) => ({ px: height, [LIMIT]: limits[at] }));
   }
-  const least = allot(limit.least, weights);
-  const { of } = limit;
-  const total = sumWeights(weights);
-  const parts = typeof of === 'number' ? undefined : of.map(size => divideSize(size, weights));
-  return heights.map((height, at) => ({
-    px: height,
-    [LIMIT]: { least: least[at] ?? 0, of: typeof of === 'number' ? of * (weights[at] ?? 0) / total : parts?.map(sizes => sizes[at] ?? {}) ?? [] },
-  }));
+  return heights.map((height, at) => ({ px: height, [LIMIT]: { least: 0, of: { limit, weights, at } } }));
 }
 
 /** The size of rows that become one. When one of them has a limit, the row is drawn as high as they are together, each no lower than its minimum. */
@@ -81,7 +83,7 @@ export function joinSizes(parts: readonly RowSize[], minimums: readonly number[]
   if (parts.every(part => part[LIMIT] === undefined)) return { px };
   const drawn = parts.map((part, at): RowSize => {
     const minimum = minimums[at] ?? 0;
-    return { ...atLeast(part, minimum), px: Math.max(part.px ?? 0, minimum) };
+    return { ...atLeast(sizeOf(part), minimum), px: Math.max(part.px ?? 0, minimum) };
   });
   return { px, [LIMIT]: drawn.some(isWaiting) ? { least: 0, of: drawn } : sumWeights(drawn.map(size => heightAt(size, 0))) };
 }

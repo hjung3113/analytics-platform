@@ -1,193 +1,171 @@
-// How high a row may be drawn, worked out from the history of who gave it its number and at which visible height. `rowHeights.laws` compares this with
-// what the engine draws. It never reads a limit from the state: that would only repeat what the engine did.
-//
-// A history follows panels, not rows, so where a row takes a panel in or loses one it cannot always tell a number that came along from a new one that is
-// the same. It then knows the row by several numbers, and the drawing has to agree with one of them. What it knows too much hides a fault, so the laws
-// count how often that happens and fail above a bound.
+// How high each row is drawn, worked out from the events alone: it never reads a limit from the state. Every row has one source, so one height is right.
+// The quoted sentences are those of the model of #3660. A row is
+//   carried: it is the row, or a record of the row, that it was before («kept, moved, neighbour leaves, tab changes, step and back, hide and show: unchanged»);
+//   given now: «Whoever gives a row a number the person did not drag also sets its limit, from the visible height at that moment»;
+//   divided or joined: «both shared out by the same weights», «the limit is the sum of the drawn parts»;
+//   dragged: «A number the person dragged has no limit».
+import { allot } from '../../../dock/engine/shares';
+import { removePanels } from '../../../dock/engine/edit';
+import { panelOrder, type FreeNode, type Layout } from '../../../dock/engine/tree';
 import type { WorkspaceState } from '../types';
-import { minimumOf, preferenceOf, rowsIn, type Area, type Declared, type Row, type Session } from './rowHeightSession';
+import { matchesPlacement } from '../placement';
+import { carryWhole, project, wholeOf } from '../wholeLayout';
+import { declaredIds, MEMBERS, minimumOf, specOf, type Area, type Declared, type Session } from './rowHeightSession';
 
-/** `null` for a dragged number. While the area is unknown: `least`, or `share` of the area above `fixed`. */
-type Limit = number | null | { fixed: number; share: number; least: number };
-/**
- * One way a row can have got its number. `loose` px were lost to rounding where the row was divided. `under` is the number the whole layout holds while
- * a minimum makes the row higher on screen. `upTo` stands for the exception of parts that share one limit: drawn anywhere up to it.
- */
-type Known = { px: number; limit: Limit; loose: number; under?: true; upTo?: number };
-type Places = ReadonlyMap<string, Known[]>;
-/** `whole`: the stored heights of the whole layout. `away`: what each panel that is not on screen had. `undo`: what each had when the undo record of a hide was made. `opened`: the area of the last opening. */
-export type History = { rows: (Row & { known: Known[] })[]; away: Places; undo?: Places; whole: Row[]; opened: Area };
-/** What a command named: the row it dragged, or the panels it took out of their row, as the group they are when `asGroup`. */
-export type Gesture = { dragged?: number; moved: string[]; asGroup: boolean };
+/** What limits the drawing while `visible` px can be seen. A number that waits for the area follows it. */
+type Limit = (visible: number) => number;
+type Size = { px?: number; limit?: Limit };
+type Row = Size & { node: FreeNode; panels: string[] };
+/** `undo` is the record of a hide without steps, `left` holds the rows whose panels left with a record of their place. */
+export type History = { screen: Row[]; whole?: Row[]; undo?: Row[]; left: ReadonlyMap<string, Size> };
+/** `keepsPlaces`: a hide or show, which changes no height of the whole layout. */
+export type Gesture = { dragged?: number; moved: string[]; asGroup: boolean; command: boolean; keepsPlaces?: boolean };
 
-const rowsOf = (s: Session): Row[] => rowsIn(s.state.layout);
-const holds = (left: readonly string[], right: readonly string[]) => left.length === right.length && left.every(id => right.includes(id));
-const exact = (k: Known) => k.upTo === undefined;
-const distinct = (known: Known[]) => [...new Map(known.map(k => [JSON.stringify([k.px, k.limit, k.under, k.upTo]), k])).values()];
-const upTo = (px: number, height: number): Known => ({ px, limit: 0, loose: 1, upTo: height });
+const rowsOf = (layout: Layout | undefined): Row[] => layout?.mode === 'stack' ? layout.rows.map(({ node, px }) => ({ node, px, panels: panelOrder(node) })) : [];
+const meet = (left: { panels: string[] }, right: { panels: string[] }) => left.panels.some(id => right.panels.includes(id));
+const same = (left: { panels: string[] }, right: { panels: string[] }) => left.panels.length === right.panels.length && left.panels.every(id => right.panels.includes(id));
+const heightAt = ({ px = 0, limit }: Size, visible: number) => limit ? Math.min(px, limit(visible)) : px;
+export const drawnAt = (row: Size, minimum: number, visible: number) => Math.max(minimum, heightAt(row, visible));
 
-/** A number given while `area` could be seen, to a row that was drawn at `least` until then. */
-const given = (px: number, area: Area, least = 0): Known => ({ px, limit: area === null ? { fixed: 0, share: 1, least } : Math.max(area, least), loose: 0 });
-const limitAt = (limit: Limit, area: number) => limit === null ? Infinity : typeof limit === 'number' ? limit : Math.max(limit.least, limit.fixed + limit.share * area);
-/** The height `k` was certainly drawn at. */
-const drawnAt = ({ px, limit }: Known, minimum: number) => Math.max(minimum, Math.min(px, limit === null ? px : typeof limit === 'number' ? limit : limit.least));
-/** The same for a row that gets a higher number now: a minimum counts only where the row already had it. */
-const drawnBefore = (k: Known, minimum: number) => drawnAt(k, k.px < minimum ? 0 : minimum);
-const noLowerThan = (k: Known, least: number): Known =>
-  ({ ...k, limit: k.limit === null ? null : typeof k.limit === 'number' ? Math.max(k.limit, least) : { ...k.limit, least: Math.max(k.limit.least, least) } });
-const seenAt = (known: Known[], area: number): Known[] => known.map(k => ({ ...k, limit: k.limit === null ? null : limitAt(k.limit, area) }));
-/** What a part `px` high of a row has of its number and its limit. */
-function partOf({ limit, px: total, loose, upTo: range }: Known, px: number): Known {
-  const w = px / total;
-  return { px, loose: loose + 1, ...(range === undefined ? {} : { upTo: range * w + 1 }),
-    limit: limit === null ? null : typeof limit === 'number' ? limit * w : { fixed: limit.fixed * w, share: limit.share * w, least: limit.least * w } };
+/** «from the visible height at that moment», or at the first observation; «its limit is at least the height the row was drawn at before». */
+const given = (px: number, area: Area, least = 0): Size => ({ px, limit: area === null ? visible => Math.max(least, visible) : () => Math.max(least, area) });
+/** «A raise never lowers what is drawn.» */
+const floored = ({ px, limit }: Size, least: number): Size => limit ? { px, limit: visible => Math.max(least, limit(visible)) } : { px };
+/** What the row was drawn at, with a minimum only when it already had it. */
+const before = (row: Size, minimum: number, area: Area) => drawnAt(row, (row.px ?? 0) < minimum ? 0 : minimum, area ?? 0);
+
+/** The rows that `row` shows as with only `shown`. «Divided: both shared out by the same weights.» */
+function shownRows(row: Row, shown: ReadonlySet<string>, state: WorkspaceState, d: Declared): Row[] {
+  const fit = { mode: 'fit' as const, root: row.node };
+  const part = d.steps ? project(fit, shown, state, specOf(d)) : removePanels(fit, new Set(row.panels.filter(id => !shown.has(id)))).layout;
+  if (part?.mode !== 'fit') return [];
+  const { root } = part;
+  if (root.type === 'group' || root.dir === 'row') return [{ ...row, node: root, panels: panelOrder(root) }];
+  const { px, limit } = row;
+  const heights = px === undefined ? [] : allot(px, root.sizes);
+  return root.children.map((node, at) => ({ node, panels: panelOrder(node), px: heights[at], ...(limit ? { limit: (visible: number) => allot(limit(visible), root.sizes)[at] ?? 0 } : {}) }));
+}
+export const sharesOf = (layout: Layout | undefined, shown: string[], state: WorkspaceState, d: Declared) => rowsOf(layout).flatMap(row => shownRows(row, new Set(shown), state, d));
+const settle = <T extends Size>(row: T, area: number): T => {
+  const { limit } = row;
+  if (!limit) return row;
+  const height = limit(area);
+  return { ...row, limit: () => height };
+};
+
+/** The heights that are recorded for the places panels left when they had a row of their own, as long as `on` still has that place. */
+function recordsOf({ memory, panels }: WorkspaceState, on?: Layout | null): Map<string, number> {
+  const hidden = Object.entries(panels ?? {}).flatMap(([panelId, { slot }]) => slot && isMember(panelId) ? [{ panelId, slot }] : []);
+  return new Map([...memory?.departures ?? [], ...hidden].flatMap((record) => {
+    const { panelId, slot: { share } } = record;
+    return share && 'px' in share && share.px !== undefined && (!on || matchesPlacement(on, record)) ? [[panelId, share.px] as const] : [];
+  }));
+}
+const isMember = (id: string) => (MEMBERS as readonly string[]).includes(id);
+
+/** «Opening, reopening, scope change: every stored number is an answer again», also a stored record. */
+export function anewAt(s: Session, area: Area, left: History['left'] = new Map([...recordsOf(s.state)].map(([id, px]) => [id, given(px, area)]))): History {
+  const open = (layout: Layout | undefined) => rowsOf(layout).map((row): Row => ({ ...row, ...(row.px === undefined ? {} : given(row.px, area)) }));
+  return { screen: open(s.state.layout), ...(s.state.wholeLayout ? { whole: open(s.state.wholeLayout) } : {}), left };
 }
 
-const placesThatPanelsLeft = ({ memory, panels }: WorkspaceState): { panels: string[]; px: number | undefined }[] =>
-  [...(memory?.departures ?? []), ...Object.entries(panels ?? {}).flatMap(([panelId, { slot }]) => slot ? [{ panelId, slot }] : [])]
-    .map(({ panelId, slot }) => ({ panels: [panelId], px: slot.share && 'px' in slot.share ? slot.share.px : undefined }));
-/** Everything that is remembered of a panel, on screen or not. */
-export const placesIn = ({ rows, away }: History): Places => new Map([...away, ...rows.flatMap(row => row.panels.map(id => [id, row.known] as const))]);
-
-/** After an opening, a preset or a reset, and when Stack begins: every number is given now, on screen or not. */
-export function anewAt(s: Session, area: Area): History {
-  const whole = rowsIn(s.state.wholeLayout);
-  const raised = (row: Row) => whole.flatMap(({ panels, px }): Known[] =>
-    px !== undefined && px !== row.px && row.panels.some(id => panels.includes(id)) ? [{ ...given(px, area), under: true }] : []);
-  return {
-    opened: area, whole, rows: rowsOf(s).map(row => ({ ...row, known: row.px === undefined ? [] : [given(row.px, area), ...raised(row)] })),
-    away: new Map([...whole, ...rowsIn(s.state.otherMode?.layout), ...placesThatPanelsLeft(s.state)]
-      .flatMap(({ panels, px }) => px === undefined ? [] : panels.map(id => [id, [given(px, area)]] as const))),
-  };
-}
-
-/** After an observation of `area`, which ends every wait. A row that waited for its proportion gets its number now. */
-export function observedAt(history: History, s: Session, area: Area): History {
-  if (area === null) return history;
-  const seen = (places: Places): Places => new Map([...places].map(([id, known]) => [id, seenAt(known, area)]));
-  return {
-    opened: history.opened ?? area, whole: rowsIn(s.state.wholeLayout), away: seen(history.away), ...(history.undo ? { undo: seen(history.undo) } : {}),
-    rows: rowsOf(s).map((row, at) => {
-      const old = history.rows[at];
-      return { ...row, known: row.px === undefined ? [] : old?.px === row.px ? seenAt(old.known, area) : [given(row.px, area)] };
-    }),
-  };
-}
-
-/** After a declaration or any other command. `was` is the declaration until then. */
-export function follow(history: History, after: Session, area: Area, d: Declared, was: Declared, { dragged, moved, asGroup }: Gesture = { moved: [], asGroup: false }): History {
-  const places = placesIn(history);
-  const rows = rowsOf(after);
-  const movedAsRow = history.rows.some(row => holds(row.panels, moved));
-  const heirsOf = (old: Row) => rows.filter(row => row.panels.some(id => !moved.includes(id) && old.panels.includes(id)));
-
-  const knownOf = (panels: string[], px: number, at: number): Known[] => {
-    if (at === dragged && history.rows[at] && history.rows[at].px !== px) return [{ px, limit: null, loose: 0 }];
-    // A row of its own for the moved panels is a new one, unless they were a row before or bring the height of theirs along as a group.
-    const created = holds(panels, moved);
-    if (created && !movedAsRow && !asGroup) return [given(px, area)];
-
-    const stayed = panels.filter(id => !moved.includes(id));
-    const residents = stayed.length ? stayed : panels;
-    const own = history.rows.filter(old => old.panels.some(id => residents.includes(id)));
-    const divided = own.filter(old => heirsOf(old).length > 1);
-    const minimum = minimumOf(was, panels);
-
-    // Parts that are together as high as the row was got their numbers from it, unless the members of a shared row have the same number.
-    const [row] = own;
-    if (row && own.length === 1 && divided.length && after.state.sharedRows?.details?.height !== px && heirsOf(row).reduce((sum, part) => sum + (part.px ?? 0), 0) === row.px) {
-      const parts = row.known.filter(k => k.px === row.px && k.px > px && !k.under).map(k => partOf(k, px));
-      if (parts.length) return parts;
-    }
-    // A part that a minimum or a preference raises in the same step is drawn no lower than its share was.
-    const share = row && own.length === 1 && divided.length ? (row.px ?? 0) - heirsOf(row).reduce((sum, part) => sum + (part.panels === panels ? 0 : part.px ?? 0), 0) : 0;
-    const raisedPart = row && share > 0 && share < px ? row.known.filter(k => k.px === row.px && !k.under).map(k => given(px, area, drawnAt(partOf(k, share), 0))) : [];
-
-    const now = residents.flatMap(id => places.get(id) ?? []);
-    // Showing a hidden panel can bring back the row as the undo record holds it, or a part of that row.
-    const undone = residents.flatMap(id => history.undo?.get(id) ?? []);
-    const held = distinct([...now, ...(now.some(k => k.px === px) ? [] : undone.filter(k => k.px === px))]);
-    // A group that is dragged out of its row can bring the whole height of the row along.
-    const entire = created && asGroup ? held : held.filter(k => !divided.some(old => old.known.includes(k)));
-    const kept = entire.filter(k => k.px === px && exact(k)).map(({ under: _hidden, ...k }): Known => k);
-    const lower = held.filter(k => k.px < px && exact(k));
-    // A row that gets a higher number is drawn no lower than before, with the minimum of then or, when both came in one declaration, of now.
-    const raised = lower.length ? [minimum, minimumOf(d, panels)].flatMap(least => lower.map(k => ({ ...given(px, area, drawnBefore(k, least)), loose: k.loose }))) : [given(px, area)];
-    // A row under the shared limit stays under it, also as the share of its height that the whole layout holds.
-    const ranges = held.flatMap(k => k.upTo === undefined ? [] : k.px === px ? [upTo(px, k.upTo)] : k.px > px ? [partOf(k, px)] : k.under ? [] : [upTo(px, Math.max(k.upTo, area ?? px))]);
-    // It got its number while the parts of a row that came apart stood on screen, each with its share of what that row was drawn at.
-    if (d.steps && divided.length) ranges.push(upTo(px, Math.max(area ?? px, ...divided.flatMap(old => old.known.map(k => k.upTo ?? drawnAt(k, minimum))))));
-    const hidden = entire.filter(k => k.under && k.px !== px);
-    if (d.steps && px === minimumOf(d, panels)) hidden.push(...lower.map(k => ({ ...k, under: true as const })));
-    // A row that a minimum made higher hides a lower preference: only the whole layout gets that number, when it is first asked.
-    const asked = d.steps ? preferenceOf(d, panels) : undefined;
-    if (asked !== undefined && asked < px && !hidden.some(k => k.px === asked)) {
-      hidden.push({ ...given(asked, area, Math.max(0, ...lower.map(k => drawnAt(k, 0)))), under: true });
-    }
-
-    if (kept.length) {
-      // A row from elsewhere that comes where a lower one stood is drawn no lower than that one.
-      const stood = own.flatMap(old => old.known.filter(k => k.px < px && exact(k))).flatMap(k => kept.map(one => noLowerThan(one, drawnBefore(k, minimum))));
-      const sameRow = !created && own.length === 1 && !divided.length && own[0]?.px === px;
-      return [...kept, ...stood, ...(sameRow ? [] : [given(px, area), ...raised]), ...raisedPart, ...hidden, ...(d.steps ? ranges : ranges.filter(k => held.includes(k)))];
-    }
-    // With steps the row can stand for all of a row of the whole layout and then, when another part returns, for its own part.
-    const parts = (d.steps ? held : [...divided.flatMap(old => old.known), ...undone]).filter(k => k.px > px && exact(k)).map(k => partOf(k, px));
-    // A part that comes back into a lower row is drawn no lower than that row was.
-    if (d.steps) parts.push(...parts.flatMap(part => lower.map(k => noLowerThan(part, drawnBefore(k, minimum)))));
-    // The same holds for a part that is raised as it comes back: its share is what the whole layout held for it.
-    const back = history.whole.find(row => row.panels.some(id => panels.includes(id)))?.px;
-    if (back !== undefined && back < px) raisedPart.push(...held.filter(k => k.px > back && exact(k)).map(k => given(px, area, drawnAt(partOf(k, back), 0))));
-    // The whole layout holds the rows of panels that a step lacks since the opening, with the limits of then.
-    if (d.steps && panels.some(id => !history.rows.some(old => old.panels.includes(id)))) parts.push(given(px, history.opened));
-    const onlyRaised = !created && own.length === 1 && !divided.length && (own[0]?.px ?? Infinity) <= px;
-    return [...raised, ...raisedPart, ...(onlyRaised ? [] : [given(px, area)]), ...parts, ...hidden, ...ranges];
-  };
-
-  const whole = rowsIn(after.state.wholeLayout);
-  const next = rows.map((row, at) => {
-    if (row.px === undefined) return { ...row, known: [] };
-    const known = knownOf(row.panels, row.px, at);
-    // The whole layout can hold the row with less, as a part of the row it was put into there. The part shares the limit of that row.
-    const less = whole.find(({ panels }) => holds(panels, row.panels))?.px;
-    if (less !== undefined && less < row.px && !known.some(k => k.px === less)) known.push({ ...upTo(less, Math.max(area ?? less, less)), under: true });
-    return { ...row, known: distinct(known) };
+/** A limit that waits is settled by the first valid observation, and a row that waited for its entry proportion is given one now. */
+export function observedAt({ screen, whole, undo, left }: History, s: Session, area: Area): History {
+  if (area === null) return { screen, whole, undo, left };
+  const seen = (rows: Row[], layout: Layout | undefined): Row[] => rowsOf(layout).map((row, at) => {
+    const old = rows[at];
+    return row.px === undefined ? row : { ...row, ...(old?.px === row.px ? settle(old, area) : given(row.px, area)), node: row.node, panels: row.panels };
   });
-  const away = new Map(places);
-  // The panels that the step lacks from a row on screen share in what happens to it.
-  if (d.steps) for (const { panels } of whole) {
-    const shown = next.find(row => row.panels.some(id => panels.includes(id)));
-    if (shown) for (const id of panels) if (!next.some(row => row.panels.includes(id))) away.set(id, shown.known);
-  }
-  return { rows: next, away, whole, opened: history.opened, ...(after.state.hiddenLayout ? { undo: history.undo ?? places } : {}) };
-}
-
-/**
- * The exception of the model for workspaces with steps: rows that show the parts of one row of the whole layout share its one limit. When a part leaves
- * or returns, the others can be drawn higher than when they got their number, but no higher than all of them were together. `before` and `places` are
- * the session and the places until then.
- */
-export function shareOneLimit(history: History, before: Session, places: Places, after: Session, area: Area, d: Declared): History {
-  // A part that was deleted still counts in the limit it had a share in.
-  const whole = [...rowsIn(before.state.wholeLayout), ...rowsIn(after.state.wholeLayout)];
-  const drawnTogether = (panels: string[]): number[] => {
-    const parts = new Map(panels.flatMap(id => { const known = places.get(id); return known?.length ? [[known, minimumOf(d, [id])] as const] : []; }));
-    const heights = [...parts].map(([known, minimum]) => Math.max(minimum, ...known.map(k => k.upTo ?? Math.min(k.px, limitAt(k.limit, area ?? Infinity)))));
-    return parts.size < 2 ? [] : [heights.reduce((sum, height) => sum + height, 0)];
+  return {
+    screen: seen(screen, s.state.layout), left: new Map([...left].map(([id, size]) => [id, settle(size, area)])),
+    ...(s.state.wholeLayout ? { whole: seen(whole ?? screen, s.state.wholeLayout) } : {}), ...(undo ? { undo: undo.map(row => settle(row, area)) } : {}),
   };
-  return { ...history, rows: history.rows.map(row => {
-    const sums = row.px === undefined ? [] : whole.filter(({ panels }) => row.panels.some(id => panels.includes(id))).flatMap(({ panels }) => drawnTogether(panels));
-    return row.px !== undefined && sums.length ? { ...row, known: [...row.known.filter(exact), upTo(row.px, Math.max(...sums))] } : row;
-  }) };
 }
 
-/** The heights a row can be drawn at while `area` can be seen, each with the px that rounding may take, and the one it has to stay within by the exception. */
-export function expectedHeights({ px, known }: History['rows'][number], minimum: number, area: number): { heights: { height: number; loose: number }[]; within: number } {
-  const heights = new Map<number, number>();
-  for (const k of known) {
-    if (k.under || !exact(k)) continue;
-    const height = Math.max(minimum, Math.min(px ?? 0, limitAt(k.limit, area)));
-    heights.set(height, Math.max(k.loose, heights.get(height) ?? 0));
-  }
-  return { heights: [...heights].map(([height, loose]) => ({ height, loose })), within: Math.max(-1, ...known.flatMap(k => k.under ? [] : k.upTo ?? [])) };
+/** The heights after one command or declaration that took `s0` to `s`. */
+export function follow(history: History, s0: Session, s: Session, area: Area, d: Declared, was: Declared, { dragged, moved, asGroup, command, keepsPlaces }: Gesture): History {
+  const { screen: old, undo, left } = history;
+  /** «Several rows fitted back into one row of the whole layout: px as today; the limit is the sum of the drawn parts if one of them has a limit.» */
+  const fitBack = (rows: Row[], on: Row[], at: Declared) => rows.map((row): Row => {
+    const parts = on.filter(other => meet(other, row));
+    const [only] = parts;
+    if (row.px === undefined || !only) return row;
+    if (parts.length === 1) return only.px === row.px ? { ...row, limit: only.limit } : row;
+    const limited = (visible: number) => parts.some(part => heightAt(part, visible) < (part.px ?? 0));
+    const together = (visible: number) => parts.reduce((sum, part) => sum + drawnAt(part, minimumOf(at, part.panels), visible), 0);
+    return { ...row, limit: visible => Math.max(limited(visible) ? 0 : row.px ?? 0, together(visible)) };
+  });
+  // Law 2, with steps: «the parts of one row of the whole share its one limit». A command takes the panels nobody placed into the whole layout, where they stand.
+  const taken = history.whole && command ? rowsOf(wholeOf(carryWhole(s0.state, s0.state, specOf(was)))).map((row): Row =>
+    ({ ...row, limit: history.whole?.find(other => meet(other, row) && other.px === row.px)?.limit })) : undefined;
+  const oldWhole = taken ? fitBack(taken, old, was) : history.whole ?? old;
+  const next = rowsOf(s.state.layout);
+  const shown = new Set(next.flatMap(({ panels }) => panels));
+  const wasShown = new Set(old.flatMap(({ panels }) => panels));
+  const held = new Set(rowsOf(s.state.wholeLayout ?? s.state.layout).flatMap(({ panels }) => panels));
+  const stayed = new Set([...shown].filter(id => !moved.includes(id)));
+  const divided = (rows: Row[]) => rows.flatMap(row => shownRows(row, stayed, s.state, d));
+
+  // The rows of a step come from the whole layout when it shows other panels of that than the screen did.
+  const visible = [...held].filter(id => shown.has(id));
+  const remaining = [...wasShown].filter(id => held.has(id) || !oldWhole.some(({ panels }) => panels.includes(id)));
+  const stepped = visible.length !== remaining.length || visible.some(id => !wasShown.has(id));
+  const standing = recordsOf(s0.state, removePanels(s0.state.layout, new Set([...wasShown].filter(id => !shown.has(id)))).layout);
+  const sizeOf = (row: Row, at: number): Size => {
+    const { px, panels } = row;
+    if (px === undefined) return {};
+    // «A number the person dragged has no limit.»
+    if (at === dragged) return { px };
+    const minimum = minimumOf(d, panels);
+    // «New row of an edit: an answer.» A group moves with its row.
+    if (same(row, { panels: moved }) && !asGroup) return given(px, area);
+    // A panel that moved to a group or a side of another row takes the height of that row.
+    const own = same(row, { panels: moved }) ? moved : panels.filter(id => !moved.includes(id));
+    const near = old.filter(other => meet(other, { panels: own }));
+    const [first] = near;
+    const alone = near.length === 1 && first && next.filter(other => meet(other, first)).length === 1 ? first : undefined;
+    // With steps, a panel nobody placed opens at its declared place again when the row it was in goes on without it.
+    if (s.state.wholeLayout && !alone && near.length > 0 && !panels.some(id => held.has(id))) return given(px, area);
+    const parts = (near.length > 1 || (stepped && d.steps) ? [] : divided(near)).filter(other => meet(other, row));
+    const part = alone ? undefined : parts.find(other => other.px === px);
+    // «Kept, moved, neighbour leaves, tab changes: unchanged», or a part of the divided row.
+    const kept = part ?? (near.length === 1 && near[0]?.px === px && (own === moved || divided(near).length < 2) ? near[0] : undefined);
+    // «A shared row whose own members changed takes its remembered height» (#3647): an answer, also when a part has the same number.
+    const remembered = !d.steps && s.state.sharedRows?.details?.height === px && [...wasShown].some(id => !declaredIds(d).includes(id)) && panels.every(isMember);
+    if (kept && (alone || !remembered)) return { px, limit: kept.limit };
+    // «Step and back, hide and show: unchanged»: the row of the whole layout or of the undo record.
+    const records = [...parts, ...divided(d.steps ? oldWhole : command ? undo ?? [] : [])].filter(other => meet(other, row));
+    const back = records.find(other => other.px === px);
+    const floor = alone?.px !== undefined && alone.px < px ? before(alone, minimum, area) : 0;
+    if (back && !remembered) return floored({ px, limit: back.limit }, floor);
+    // «Step and back: unchanged», without steps: the record of the place a panel left.
+    const [id = ''] = panels;
+    if (panels.length === 1 && !wasShown.has(id) && standing.get(id) === px) return { px, limit: left.get(id)?.limit };
+    // An answer: a preference, the remembered height, a minimum or 360, «at least the height the row was drawn at before».
+    const lower = [...(alone ? [alone] : []), ...records.filter(other => other.panels.every(id => panels.includes(id)) && (!alone || (stepped && other.px !== alone.px)))].filter(other => (other.px ?? Infinity) < px);
+    return given(px, area, Math.max(0, ...lower.map(other => before(other, minimum, area))));
+  };
+  const screen = next.map((row, at): Row => ({ ...row, ...sizeOf(row, at) }));
+
+  /** «An answer is one write in every holder»; a row the event did not touch keeps its limit. */
+  const heldRow = (row: Row): Row => {
+    const { px } = row;
+    if (px === undefined) return row;
+    const own = oldWhole.filter(other => meet(other, row));
+    const parts = screen.filter(other => meet(other, row));
+    const carried = own.find(other => other.px === px && parts.every(part => meet(part, other)));
+    if (carried) return { ...row, limit: carried.limit };
+    if (parts.length > 1 || parts[0]?.px === px) return fitBack([row], screen, d)[0] ?? row;
+    const share = own.flatMap(other => shownRows(other, new Set([...held].filter(id => !moved.includes(id))), s.state, d)).find(other => meet(other, row) && other.px === px);
+    return { ...row, ...(share ? { limit: share.limit } : parts[0] ? sizeOf({ ...parts[0], px }, -1) : given(px, area)) };
+  };
+  const whole = s.state.wholeLayout ? rowsOf(s.state.wholeLayout).map(heldRow) : undefined;
+  // A panel that leaves takes the row it had along in its record.
+  const away = new Map([...recordsOf(s.state)].flatMap(([id, px]) => {
+    const row = old.find(({ panels }) => panels.includes(id) && !panels.some(other => shown.has(other)));
+    const size = row?.px === px ? row : left.get(id);
+    return size ? [[id, size] as const] : [];
+  }));
+  // «The undo record of a hide ends» with an answer, and starts with the rows before the first hide.
+  return { screen, left: away, ...(whole ? { whole: command && !keepsPlaces ? fitBack(whole, screen, d) : whole } : {}), ...(s.state.hiddenLayout ? { undo: undo ?? old } : {}) };
 }

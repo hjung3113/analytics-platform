@@ -343,3 +343,90 @@ describe('parts of one row of the whole layout share its limit (with steps)', ()
     expect(rows(run(true, start, [...raised, without(), area(600)]))).toEqual({ stored: [['main', 400], ['detail', 1380]], drawn: [400, 1080] });
   });
 });
+
+/** Found when `rowHeights.laws` began to accept one height for every row: the numbers of these are written out from the model. */
+describe('one source for every height', () => {
+  const pair = split('row', [1, 1], group('detail'), group('peer'));
+  const column = (height: number) => record([[upper, 201], [split('row', [1, 1], split('column', [1, 1], group('detail'), group('extra')), group('peer')), height]]);
+  const detailAndExtra = { detail: true, extra: true };
+  const moveIn = (panelId: PanelId, target: PanelId, position: 'center' | 'right'): Step => act({ type: 'move', panelId, target: { panelId: target, position } });
+
+  it('with steps, a panel dropped to a row of its own is given its height at that moment', () => {
+    const drop = act({ type: 'engineEdit', edit: { kind: 'drop', panels: ['peer'], whole: false, target: { below: 0 } } });
+    const start = { shown: { peer: true }, prefs: { peer: 900 }, record: record([[upper, 250], [pair, 900]]), area: 301 };
+    expect(run(true, start, [area(303), drop], 900).drawn[0]).toBe(303);
+  });
+  it('with steps, a panel taken into a row counts in the limit of that row with what it is drawn at', () => {
+    const start = { shown: { detail: true, third: true, low: true, extra: true }, prefs: { third: 900 }, record: column(200), area: 301 };
+    const { state } = run(true, start, [act({ type: 'resizeRow', index: 0, px: 249 }), { declare: { shown: { detail: true, third: true, extra: true } } }]);
+    const joined = state.layout.mode === 'stack' ? state.layout.rows.find(({ node }) => JSON.stringify(node).includes('detail')) : undefined;
+    expect([joined?.px, joined?.[LIMIT]]).toEqual([962, 771]);
+  });
+  it('with steps, the row a column stood for is drawn as high as its parts were together', () => {
+    expect(run(true, { shown: detailAndExtra, record: column(302), area: 301 }, [act(hide('detail'))], 900).drawn[1]).toBe(302);
+  });
+  it('with steps, a raise of one part of a column counts the others as they are drawn', () => {
+    const start = { shown: detailAndExtra, record: column(402), area: 301 };
+    const { state } = run(true, start, [{ declare: { prefs: { detail: 303 } } }, { declare: { shown: { ...detailAndExtra, peer: true } } }]);
+    expect(state.layout.mode === 'stack' && state.layout.rows.map(row => [row.px, row[LIMIT]])[1]).toEqual([504, 502]);
+  });
+  it('without steps, a part of a divided row that takes the remembered height is not drawn lower', () => {
+    const shared = record([[upper, 201], [split('row', [1, 1], split('column', [1, 1], group('detail'), group('extra')), group('peer')), 850]], memory(900));
+    const drawn = run(false, { shown: { ...detailAndExtra, peer: true }, record: shared, area: 901 }, [area(303), { declare: { shown: detailAndExtra } }], 303);
+    expect(drawn.stored).toEqual([['main', 201], ['detail', 900], ['extra', 425]]);
+    expect(drawn.drawn[1]).toBe(425);
+  });
+  it('with steps, the whole layout gets the limit the screen ended with', () => {
+    const start = { shown: { detail: true, peer: true }, minimum: 700, record: record([[upper, 201], [group('detail'), 250]]), area: 301 };
+    const events: Step[] = [{ declare: { prefs: { peer: 900 } } }, { declare: { minimum: 200 } }, { declare: { shown: { peer: true } } }, moveIn('peer', 'main', 'center'), { declare: { shown: { peer: true, detail: true } } }];
+    expect(run(true, start, events, 900).drawn[1]).toBe(700);
+  });
+  it.each([['without steps', false], ['with steps', true]] as const)('a limit that waits is divided to the pixel when the area is known, %s', (_, steps) => {
+    const uneven = split('row', [1, 1], split('column', [1, 2], group('detail'), group('extra')), group('peer'));
+    const start = { shown: { ...detailAndExtra, peer: true }, record: record([[upper, 201], [uneven, 1501]]), area: null };
+    expect(run(steps, start, [act({ type: 'delete', panelId: 'peer' }), { declare: { shown: detailAndExtra } }, area(1000)], 5000)).toMatchObject({ drawn: [201, 333, 667] });
+  });
+  it('with steps, a second raise of a part counts from what the screen drew, not from the whole row', () => {
+    const start = { shown: { low: true }, record: column(202), area: 301 };
+    const events: Step[] = [{ declare: { shown: { ...detailAndExtra, low: true }, prefs: { detail: 303 } } }, { declare: { prefs: { detail: 900 } } }];
+    expect(run(true, start, events, 900).drawn[1]).toBe(301);
+  });
+  it('with steps, an edit of another row lets no part of a shared limit grow', () => {
+    const start = { shown: { ...detailAndExtra, peer: true }, record: column(900), area: 600 };
+    const divided: Step[] = [{ declare: { shown: detailAndExtra } }, area(900)];
+    expect(run(true, start, divided).drawn).toEqual([201, 300, 300]);
+    expect(run(true, start, [...divided, act({ type: 'activate', panelId: 'tab' })]).drawn).toEqual([201, 300, 300]);
+  });
+  it.each<[string, Step[]]>([
+    ['with the arrival of another panel', [{ declare: { shown: { third: true, detail: true }, prefs: { third: 900 } } }]],
+    ['before it', [{ declare: { prefs: { third: 900 } } }, { declare: { shown: { third: true, detail: true } } }]],
+  ])('a preference of a hidden panel is not lost when its undo record ends, declared %s', (_, events) => {
+    const start = { shown: { third: true }, record: record([[upper, 400], [group('third'), 500]], memory(500)), area: 1000 };
+    const hidden = run(false, start, [act(hide('third')), ...events]);
+    expect(hidden.state.preferredSeen).toBeUndefined();
+    expect(run(false, start, [act(hide('third')), ...events, act(show('third'))]).stored).toEqual([['main', 400], ['detail', 900]]);
+  });
+  it.each([['without steps', false], ['with steps', true]] as const)('two rows that share a height remember the higher answer, %s', (_, steps) => {
+    const start = { shown: { peer: true, third: true }, record: record([[upper, 201], [split('row', [1, 1], group('peer'), group('third')), 500]], memory(500)), area: 300 };
+    const { state } = run(steps, start, [act({ type: 'moveBelow', panelId: 'third' }), act({ type: 'resizeRow', index: 1, px: 499 }), act({ type: 'resizeRow', index: 2, px: 360 }), { declare: { prefs: { peer: 481, third: 480 } } }]);
+    expect(state.preferredSeen).toEqual({ peer: 481, third: 480 });
+    expect(state.sharedRows?.details?.height).toBeGreaterThanOrEqual(481);
+  });
+  it('with steps, a row without a height in the whole layout gets the one it has on screen, not a lower preference', () => {
+    const reorder = act({ type: 'engineEdit', edit: { kind: 'structure', root: split('column', [1, 1], group('third'), group('main', 'tab')) } });
+    const start = { shown: { third: true }, record: record([[upper, 201], [pair, 250]]), area: 301 };
+    const shown = { third: true, peer: true };
+    const events: Step[] = [reorder, { declare: { shown } }, { declare: { prefs: { peer: 303 } } }, { declare: { shown: { ...shown, low: true } } }, { declare: { revision: 4 } }];
+    expect(run(true, start, events).stored).toEqual([['third', 360], ['peer', 360], ['main', 201], ['low', 360]]);
+  });
+  it('with steps, rows left by a deletion keep their heights when a panel nobody placed leaves', () => {
+    const above = act({ type: 'move', panelId: 'main', target: { panelId: 'peer', position: 'top' } });
+    const start = { shown: { detail: true, peer: true }, minimum: 700, area: 301 };
+    const events: Step[] = [above, { declare: { shown: { peer: true, low: true } } }, act({ type: 'delete', panelId: 'detail' }), { declare: { shown: { peer: true } } }];
+    expect(run(true, start, events).stored).toEqual([['tab', 300], ['main', 350], ['peer', 350]]);
+  });
+  it.each([['without steps', false], ['with steps', true]] as const)('a panel that is moved into a row leaves its height and limit, %s', (_, steps) => {
+    const start = { shown: { detail: true, low: true }, record: record([[upper, 201], [group('detail'), 900], [group('low'), 250]]), area: 300 };
+    expect(rows(run(steps, start, [area(600), moveIn('low', 'detail', 'right')], 5000))).toEqual({ stored: [['main', 201], ['detail', 900]], drawn: [201, 300] });
+  });
+});

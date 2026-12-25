@@ -237,14 +237,17 @@ function fitLayout(whole: Layout, view: Layout, was: Layout | undefined, absent:
     const kept = !unchanged.includes(false);
     // A row just made beside rows with a height has none yet. It counts as a new row, so the others keep theirs.
     const sizes = own.every(({ px }) => px === undefined) ? undefined : own.map((given, at): RowSize => {
-      const mine = unchanged[at] ? old?.[at] : undefined;
+      // Only a height that a minimum raised on screen stays out of the whole layout.
+      const raised = given.px === keepRowPx(0, given.node, spec) || !!split;
+      const mine = unchanged[at] && raised ? old?.[at] : undefined;
       // Only an unknown area leaves a row without a height here, so the default height waits for its limit.
       // The same height on screen can have lost its limit to a drag, or be drawn lower than it was here.
       return mine && mine.px !== given.px ? mine : sizeOf(given.px === undefined ? answerRow(given, NEW_ROW_HEIGHT, { spec, viewport: null }) : given);
     });
     const heights = kept ? undefined : sizes?.map(({ px = 0 }) => px);
     const node = fitNode(row.node, split ? { ...split, sizes: heights ?? parts, children: own.map(({ node: child }) => child) } : itemAt(own, 0).node, absent) as StackRow['node'];
-    const same = kept && (!sizes || !old || sizes.every((size, at) => sameSize(size, itemAt(old, at))));
+    // The rows of a column have one limit here: what they are drawn at together, also when their heights stay.
+    const same = kept && (!sizes || !old || (!split && sameSize(itemAt(sizes, 0), itemAt(old, 0))));
     const size = same ? sizeOf(row) : sizes && (!kept || old) ? joinDrawn(own, sizes, spec) : {};
     return node === row.node && sameSize(size, row) ? row : { node, ...size };
   });
@@ -255,16 +258,27 @@ const samePanels = (left: FreeNode, right: FreeNode) => {
   const [mine, theirs] = [panelOrder(left), panelOrder(right)];
   return mine.length === theirs.length && mine.every(id => theirs.includes(id));
 };
-/** The size of the row that `rows` with `sizes` are parts of. Its limit is what they are drawn at together; a row that stands for it alone has the same. */
-const joinDrawn = (rows: readonly StackRow[], sizes: readonly RowSize[], spec: WorkspaceSpec): RowSize => sizes.length === 1 ? itemAt(sizes, 0)
-  : joinSizes(sizes, rows.map(({ node }) => keepRowPx(0, node, spec)));
+/**
+ * The size of the row that `rows` with `sizes` are parts of. Its limit is what they are drawn at together on screen, also where one has a smaller share of
+ * the row than it has there; a row that stands for it alone has the same.
+ */
+function joinDrawn(rows: readonly StackRow[], sizes: readonly RowSize[], spec: WorkspaceSpec): RowSize {
+  if (sizes.length === 1) return itemAt(sizes, 0);
+  const minimums = rows.map(({ node }) => keepRowPx(0, node, spec));
+  return { ...joinSizes(rows, minimums), px: joinSizes(sizes, minimums).px };
+}
 const sharePanels = (left: FreeNode, right: FreeNode) => panelOrder(left).some(id => panelOrder(right).includes(id));
 
 /**
  * `layout` as a stage left it, with the limits of `screen`: a row that stays there as high as it is does not change how it is drawn, and one that
  * becomes higher is not drawn lower, also when a panel came into it or left it.
  */
-export function keepLimits(layout: Layout, screen: Layout, { spec, viewport }: Ctx): Layout {
+export const keepLimits = (layout: Layout, screen: Layout, ctx: Ctx): Layout => limitedAs(layout, screen, ctx, (row, size, raised) => row.px === size.px ? size : raised);
+
+/** `layout` with the rows that are higher than in `before` drawn no lower than there. A number given now that is the same as before keeps its own limit. */
+export const notLowered = (layout: Layout, before: Layout, ctx: Ctx): Layout => limitedAs(layout, before, ctx, (row, size, raised) => row.px === size.px ? row : raised);
+
+function limitedAs(layout: Layout, screen: Layout, { spec, viewport }: Ctx, limited: (row: StackRow, size: RowSize, raised: RowSize) => RowSize): Layout {
   if (layout.mode !== 'stack' || screen.mode !== 'stack' || layout === screen) return layout;
   const rows = layout.rows.map((row): StackRow => {
     const exact = sizeIn(screen, row.node);
@@ -272,7 +286,7 @@ export function keepLimits(layout: Layout, screen: Layout, { spec, viewport }: C
     const alone = near && !others.length && layout.rows.every(other => other === row || !sharePanels(other.node, near.node));
     const size = alone ? sizeOf(near) : exact;
     if (size.px === undefined || row.px === undefined || row.px < size.px) return row;
-    const kept = row.px === size.px ? size : atLeast(row, drawnBefore({ node: row.node, ...size }, spec, viewport?.visible));
+    const kept = limited(row, size, atLeast(row, drawnBefore({ node: row.node, ...size }, spec, viewport?.visible)));
     return sameSize(kept, row) ? row : { node: row.node, ...sizeOf(kept) };
   });
   return rows.every((row, index) => row === layout.rows[index]) ? layout : { mode: 'stack', rows };
@@ -312,16 +326,20 @@ export function carryRaised(before: WorkspaceState, state: WorkspaceState, ctx: 
   /** The size of a row of the whole that has `size` and shows `part`. */
   const raisedSize = (part: FreeNode, size: RowSize): RowSize => {
     const answer = raised.find(({ node }) => panelOrder(node).some(id => locate(part, id)));
-    return answer?.px === undefined || answer.px <= (size.px ?? 0) ? size : sizeOf(answer);
+    if (answer?.px === undefined || answer.px <= (size.px ?? 0)) return size;
+    // A row that has no height here gets the one it has on screen, which can be higher than the answer.
+    return sizeOf((size.px === undefined && layout.rows.find(({ node }) => samePanels(node, part))) || answer);
   };
   const rows = whole.rows.map((row): StackRow => {
     const part = shownPart(row.node, absent);
     if (!part) return row;
     if (part.type === 'branch' && part.dir === 'column') {
       const old = divideSize(row, part.sizes);
+      if (part.children.every((node, at) => raisedSize(node, itemAt(old, at)) === itemAt(old, at))) return row;
       const own = part.children.map((node, at): StackRow => ({ node: node as StackRow['node'], ...raisedSize(node, itemAt(old, at)) }));
-      const fitted = fitLayout({ mode: 'stack', rows: [row] }, { mode: 'stack', rows: own }, undefined, absent, spec);
-      return itemAt(layoutRows(fitted), 0);
+      const fitted = itemAt(layoutRows(fitLayout({ mode: 'stack', rows: [row] }, { mode: 'stack', rows: own }, undefined, absent, spec)), 0);
+      // The others keep the height they have here. The limit is what all of them are drawn at on screen.
+      return { node: fitted.node, ...joinDrawn(own.map(share => layout.rows.find(({ node }) => sharePanels(node, share.node)) ?? share), own, spec) };
     }
     const size = raisedSize(part, row);
     return size === row ? row : { node: row.node, ...size };

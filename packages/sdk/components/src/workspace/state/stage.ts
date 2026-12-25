@@ -9,7 +9,7 @@ import { captureDepartures, comparePlacementTargets, departureLimit, matchesPlac
 import { normalizeTree } from '../../dock/engine/normalize';
 import { presetNeighbour, presetOf, presetRoot, singleGroup } from './preset';
 import { allocateStackRows, applyRowMinimums, carryRows, layoutRows, NEW_ROW_HEIGHT, answerRow, sharedDeclaration, unsizeSharedRows } from './rows';
-import { alreadyShown, carryRaised, carryWhole, keepLimits, project, wholeOf, withWhole, without } from './wholeLayout';
+import { alreadyShown, carryRaised, carryWhole, keepLimits, notLowered, project, wholeOf, withWhole, without } from './wholeLayout';
 import type { Ctx, PlacementMemory, RowHeightOrigin, SharedRow, WorkspaceSpec, WorkspaceState } from './types';
 
 const half: Share = { ofTarget: FULL / 2 };
@@ -428,6 +428,7 @@ export function reconcileStage(
     const current = new Set([...layoutPanelOrder(layout), ...awaiting]);
     departed = removal.before.some((id) => !current.has(id));
   }
+  const divided = layout;
   if (departed || arrivedShared.size) {
     layout = unsizeSharedRows(layout, state, spec, ({ node }) => departed || panelOrder(node).some(id => arrivedShared.has(id)));
   }
@@ -436,7 +437,7 @@ export function reconcileStage(
   // A raise counts from what the screen drew. The whole layout can hold the same height with a limit of another moment.
   if (spec.awayIds) layout = keepLimits(layout, state.layout, ctx);
   const sized = allocateStackRows({ ...state, layout }, ctx, { origin, idle });
-  const whole = spec.awayIds && opened.whole ? carryRaised({ ...state, layout }, { ...sized, wholeLayout: opened.whole }, ctx).wholeLayout : undefined;
+  const unanswered = layout;
   layout = sized.layout;
   for (const [id, split] of splits) {
     layout = insert(layout, singleGroup(id), { panelId: split.before, position: 'left' }, { ofTarget: split.share }).layout;
@@ -470,8 +471,11 @@ export function reconcileStage(
     ? oldMemory : { marked: keptMarks, departures, receivers });
 
   const raised = applyRowMinimums({ ...sized, layout }, ctx);
-  const kept = keepLimits(raised.layout, state.layout, ctx);
+  // Without steps, a part of a row that this stage divided can take the remembered height too. That does not lower the part either.
+  const onScreen = keepLimits(raised.layout, state.layout, ctx);
+  const kept = spec.awayIds ? onScreen : notLowered(onScreen, divided, ctx);
   const staged = kept === raised.layout ? raised : { ...raised, layout: kept };
+  const whole = spec.awayIds && opened.whole ? carryRaised({ ...state, layout: unanswered }, { ...staged, wholeLayout: opened.whole }, ctx).wholeLayout : undefined;
   // A panel nobody placed is opened again at every stage. When that gives the arrangement on screen, the screen stays, with its front tabs.
   const final = spec.awayIds && staged.layout !== state.layout && alreadyShown(staged.layout, state.layout) ? { ...staged, layout: state.layout } : staged;
   const { memory: _memory, wholeLayout: _whole, ...base } = final;

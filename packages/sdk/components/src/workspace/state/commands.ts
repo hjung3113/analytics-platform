@@ -10,7 +10,7 @@ import { mark, recordUserEdit, stillEntered, withoutDeleted } from './otherMode'
 import { presetNeighbour, presetOf, presetRoot, singleGroup } from './preset';
 import { normalizeWorkspace } from './read';
 import { keepSameState } from './sameState';
-import { allocateStackRows, applyRowMinimums, carryAutomaticRows, carryRows, clampRow, drawnPx, drawnRows, enteringStackWeights, fitFromStack, fitRows, layoutRows, layoutWithRowPx, newlyAsked, reopenRows, rowMemberIds, sharedDeclaration, sizeSharedSplit, storedRows } from './rows';
+import { allocateStackRows, applyRowMinimums, carryAutomaticRows, carryRows, clampRow, drawnPx, drawnRows, enteringStackWeights, fitFromStack, fitRows, layoutRows, layoutWithRowPx, newlyAsked, reopenRows, rowMemberIds, sharedDeclaration, sizeSharedSplit, storedRows, withDeclaredPreferencesSeen } from './rows';
 import { matchesPlacement, projectDeparturesToStack, restorePlacement, sameStructure } from './placement';
 import { keepLimits, carryOpened, carryRaised, carryWhole, half, insertAtPlace, keepFronts, screenWith, wholeOf, withOwnFronts, withPlacesOf, withWhole, type Placement } from './wholeLayout';
 import type { Box, Command, Ctx, Edge, PanelIntent, WorkspaceSpec, WorkspaceState } from './types';
@@ -393,7 +393,9 @@ function reopen(state: WorkspaceState, id: string, ctx: Ctx): WorkspaceState | u
   const selected = groups.reduce((layout, group) => activate(layout, group.active), replayed);
   const next = restore(setIntent(discardHiddenLayout(state), id, undefined));
   const layout = activate(selected, id);
-  return applyRowMinimums({ ...next, layout, ...(hidden.length ? { hiddenLayout: { base: record.base, hidden } } : {}) }, ctx);
+  // The undo of a hide gives the saved heights back. That is the answer to what the panel declared while it was hidden.
+  const undone = layout.mode === 'stack' ? withDeclaredPreferencesSeen({ ...next, layout }, ctx.spec) : { ...next, layout };
+  return applyRowMinimums({ ...undone, ...(hidden.length ? { hiddenLayout: { base: record.base, hidden } } : {}) }, ctx);
 }
 
 function resizedFloat(state: WorkspaceState, id: string, box: Box): boolean {
@@ -477,9 +479,20 @@ function applyStepCommand(state: WorkspaceState, command: Command, ctx: Ctx): Wo
   // Rows read from the whole again keep the limits of the screen. These commands give rows new numbers, so there only what they gave counts.
   const gives = (replaced && command.type !== 'delete') || command.type === 'resizeRow' || (command.type === 'engineEdit' && command.edit.kind === 'resizeRow');
   const edited = keepLimits(carried.layout, next.layout, ctx);
-  const layout = gives ? edited : keepLimits(edited, seen.layout, ctx);
+  // Panels that got a row of their own got its number too. A group moves with the height of its row.
+  const stood = placement && !movesRow(command, seen) ? removePanels(seen.layout, new Set(placement.ids)).layout ?? seen.layout : seen.layout;
+  const layout = gives ? edited : keepLimits(edited, stood, ctx);
   const shown = layout === carried.layout ? carried : { ...carried, layout };
   return replaced ? shown : carryOpened(seen, shown, ctx);
+}
+
+/** Whether `command` moves a panel or a group with the row it stands in: a group by its handle, or a panel alone in its row that goes below. */
+function movesRow(command: Command, state: WorkspaceState): boolean {
+  if (command.type === 'engineEdit') return command.edit.kind === 'drop' && command.edit.whole;
+  if (command.type !== 'moveBelow') return false;
+  const all = wholeOf(state);
+  const source = locatePanel(state.layout, command.panelId) && locatePanel(all, command.panelId);
+  return !!source && panelOrder(layoutRows(all)[source.row]?.node ?? source.group).length === 1;
 }
 
 /**
@@ -570,9 +583,7 @@ function reduceCommand(state: WorkspaceState, command: Command, ctx: Ctx): Works
       const docked = locatePanel(state.layout, command.panelId);
       if (docked ? !canMoveBelow(dockRoot(state.layout), command.panelId) : intentOf(state, command.panelId)?.place.at !== 'float') return state;
       // Only a row of its own goes down as it is, with its height: not a row shared with a panel absent on this step, and not the row a float left.
-      const all = wholeOf(state);
-      const source = docked && locatePanel(all, command.panelId);
-      const whole = !!source && panelOrder(layoutRows(all)[source.row]?.node ?? source.group).length === 1;
+      const whole = movesRow(command, state);
       // Counted without the panel: the row it leaves may become several.
       const rest = removePanels(state.layout, new Set([command.panelId])).layout;
       next = move(state, { ids: [command.panelId], target: { rowAt: rest ? layoutRows(rest).length : 0 } }, ctx, { whole });

@@ -64,7 +64,7 @@ export function drawnBefore(row: StackRow, spec: WorkspaceSpec, visible = 0): nu
 }
 
 function answered<T extends RowSize>({ [LIMIT]: _before, ...row }: T, px: number, visible: number | undefined, least: number): T {
-  const limit = visible === undefined ? { least, of: 1 } : Math.max(visible, least);
+  const limit = visible === undefined ? { least, of: 'area' as const } : Math.max(visible, least);
   return (typeof limit === 'number' && px <= limit ? { ...row, px } : { ...row, px, [LIMIT]: limit }) as T;
 }
 
@@ -244,6 +244,7 @@ export function allocateStackRows(
   const waits = viewport === null && (entering !== undefined || idle);
   let next = state;
   let sharedRows = state.sharedRows;
+  const answersOf = new Map<string, number>();
   const rows = layout.rows.map((row, index) => {
     const shared = sharedDeclaration(row.node, spec.sharedRows)?.id;
     const sharedHeight = shared === undefined ? undefined : state.sharedRows?.[shared]?.height;
@@ -268,9 +269,12 @@ export function allocateStackRows(
       // The preference is answered once, so the memory holds the answer too, also when the row was already tall enough.
       // Of two rows that share it, the higher answer stays.
       const remembered = shared === undefined ? undefined : sharedRows?.[shared]?.height;
-      if (shared !== undefined && remembered !== undefined
-        && (raised === height && remembered === sharedHeight ? raised !== remembered : raised > remembered)) {
-        sharedRows = { ...sharedRows, [shared]: { ...sharedRows?.[shared], height: raised } };
+      if (shared !== undefined && remembered !== undefined) {
+        const highest = Math.max(raised, answersOf.get(shared) ?? 0);
+        answersOf.set(shared, highest);
+        if (raised === height && remembered === sharedHeight ? highest !== remembered : raised > remembered) {
+          sharedRows = { ...sharedRows, [shared]: { ...sharedRows?.[shared], height: highest } };
+        }
       }
     }
     return answerRow(row, height, ctx);
@@ -282,12 +286,12 @@ export function allocateStackRows(
 
 /**
  * Record the declarations that a row now answers, and the end of those withdrawn, while retaining entries for panels outside the catalog. A panel without
- * a row has its answer still to come, unless the undo record of its hide says which row it returns to.
+ * a row has its answer still to come, also while the undo record of its hide holds one: the record can end before the panel returns.
  */
 export function withDeclaredPreferencesSeen(state: WorkspaceState, spec: WorkspaceSpec): WorkspaceState {
   const previous = state.preferredSeen;
   const seen = new Map(Object.entries(previous ?? {}));
-  const held = new Set([...layoutRows(state.layout).flatMap(({ node }) => panelOrder(node)), ...state.hiddenLayout?.hidden ?? []]);
+  const held = new Set(layoutRows(state.layout).flatMap(({ node }) => panelOrder(node)));
   for (const id of spec.panelIds) {
     const asked = spec.preferredHeights?.get(id);
     if (!validPreferred(asked)) seen.delete(id);
