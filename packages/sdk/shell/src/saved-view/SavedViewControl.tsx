@@ -85,7 +85,6 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   const userId = host.user.id;
   // False once this surface was replaced or unmounted: its pending writes may finish, but nothing of theirs reaches the screen, the toasts or the parent.
   const alive = useRef(true);
-  useLayoutEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const toast = (text: string, options?: Parameters<typeof host.toast>[1]) => { if (alive.current) host.toast(text, options); };
   const wrapper = useRef<HTMLSpanElement>(null);
   const saveTrigger = useRef<HTMLButtonElement>(null);
@@ -105,6 +104,15 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     }
     settle?.resolve(settle.ok);
   }, []);
+  useLayoutEffect(() => {
+    alive.current = true;
+    return () => {
+      // A switch that waits for an open attempt ends here: it never happens (#4755).
+      const { current } = latestSaveShare;
+      if (current.kind !== 'idle') dispatchSaveShare({ type: 'leave', attempt: current.attempt });
+      alive.current = false;
+    };
+  }, [dispatchSaveShare]);
   const isCurrentAttempt = (attempt: SaveShareAttempt) => alive.current && isSaveShareAttempt(latestSaveShare.current, attempt);
   const dialogAttempt = saveShare.kind === 'idle' ? null : saveShare.attempt;
   const saveOpen = saveShare.kind === 'saving';
