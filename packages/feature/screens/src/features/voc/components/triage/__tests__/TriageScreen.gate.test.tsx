@@ -1,0 +1,285 @@
+// The reads that gate the triage screen: `/me`, the point check and the capability scope. A failed one must neither start a loop of
+// reads nor take the workbench, with a half-written answer in it, away (#4782). Real query client, mocked HTTP.
+import type { TipTapDoc } from '@ap/ui';
+import type { QueryClient } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import * as React from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// TipTap does not run in jsdom: a textarea holds the text of the document the composer controls.
+vi.mock('@ap/ui', async (importActual) => {
+  const actual = await importActual<typeof import('@ap/ui')>();
+  const textOf = (doc: TipTapDoc | null | undefined) =>
+    (doc as { content?: { content?: { text?: string }[] }[] } | null | undefined)?.content?.[0]?.content?.[0]?.text ?? '';
+  return {
+    ...actual,
+    RichEditor: ({ value, onChange }: { value?: TipTapDoc | null; onChange?: (doc: TipTapDoc) => void }) =>
+      React.createElement('textarea', {
+        'data-testid': 'editor',
+        value: textOf(value),
+        onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) =>
+          onChange?.({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: event.target.value }] }] } as TipTapDoc),
+      }),
+  };
+});
+
+import { type HostSeam, HostSeamProvider } from '../../../../../lib/host/host-seam';
+import { createFeatureQueryClient } from '../../../../../lib/query/query-client';
+import { TriageScreen } from '../TriageScreen';
+
+const SYSTEM = '10000000-0000-4000-8000-000000000001';
+const OTHER_SYSTEM = '10000000-0000-4000-8000-000000000002';
+const VOC = '10000000-0000-4000-8000-000000000003';
+const ME = '10000000-0000-4000-8000-000000000004';
+const AT = '2026-11-20T00:00:00.000Z';
+const ROW = {
+  id: VOC, display_id: 'VOC-101', title: '대기 중인 VOC', primary_managed_system_id: SYSTEM, analytics_area_id: null,
+  reporter_id: OTHER_SYSTEM, owner_user_id: null, owner_team_id: null, severity: 'high', reporter_facing_status: 'received',
+  triage_state: 'untriaged', source_context: 'direct_use', created_at: AT, updated_at: AT, similar_count: 0,
+  review_postponed_at: null, attachment_count: 0,
+};
+const DETAIL = {
+  ...ROW, description_rich_content: { type: 'doc', content: [] }, next_actions: [],
+  next_reporter_states: { allowed: ['reviewing'], forbidden: {} }, linked_execution: { findingRef: null, taskRef: null },
+  conversation_timeline: [], conversation_page: { has_more: false }, permission_decisions: {}, attachments: [],
+};
+const SESSION = {
+  actor: { id: ME, external_id: 'x', email: 'me@x.test', display_name: '운영자', role_level: 'developer' }, workspace_id: 'ws',
+};
+
+type Answer = () => Response | Promise<Response>;
+const ok = (body: unknown): Answer => () => Response.json(body);
+const failWith = (status: number, code = 'internal.unexpected'): Answer => () => Response.json({ code, message: 'boom' }, { status });
+const networkError: Answer = () => { throw new TypeError('Failed to fetch'); };
+const after = (ms: number, answer: Answer): Answer => async () => {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+  return answer();
+};
+const APPROVED = ok({ state: 'approved', decision: { allow: true } });
+const NOT_APPROVED = ok({ state: 'request_access', decision: { allow: false, requestable: [{ workspace_id: 'ws' }] } });
+const SCOPED = ok({ scope: { kind: 'scoped', managed_system_ids: [SYSTEM] } });
+const REFUSED = failWith(403, 'permission.denied');
+
+const ME_KEY = ['me'];
+const SCOPE_KEY = ['permission-scope', 'voc.triage'];
+const checkKey = (system: string | null) => ['permission-check', 'voc.triage', system];
+const RETRY = { name: '다시 시도' };
+const SESSION_FAILED = '분류 화면을 불러오지 못했습니다';
+const CHECK_FAILED = '분류 권한을 확인하지 못했습니다';
+
+let answers: { me: Answer; scope: Answer; check: (system: string | null) => Response | Promise<Response> };
+let calls: string[];
+let client: QueryClient;
+let setSearch: (search: Record<string, string>) => void;
+
+const callsTo = (path: string) => calls.filter((call) => call === path).length;
+const wait = (ms: number) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
+
+beforeEach(() => {
+  answers = { me: ok(SESSION), scope: SCOPED, check: NOT_APPROVED };
+  calls = [];
+  client = createFeatureQueryClient();
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const { pathname: path, searchParams } = new URL(String(input), 'http://localhost');
+    calls.push(path);
+    // An endless loop of reads stops here, so it fails the count of calls and not the whole run.
+    if (path === '/me') return callsTo('/me') > 40 ? new Promise<Response>(() => undefined) : answers.me();
+    if (path === '/me/permissions/check') return answers.check(searchParams.get('managed_system_id'));
+    if (path === '/me/permissions/scope') return searchParams.get('capability') === 'voc.triage' ? answers.scope() : SCOPED();
+    if (path === '/vocs') return Response.json({ items: [ROW], page: { has_more: false } });
+    if (path === `/vocs/${VOC}`) {
+      if (init?.method === 'PATCH') return Response.json({ id: VOC, triage_state: 'triaged', updated_at: AT });
+      return Response.json(DETAIL);
+    }
+    if (path === '/nav/counts') return Response.json({ counts: {} });
+    return Response.json({ items: [], actors: [], requests: [], page: { has_more: false }, total: 0, available: false, reason: 'provider_disabled' });
+  }));
+});
+afterEach(() => {
+  client.clear();
+  vi.unstubAllGlobals();
+});
+
+function mount(initial: Record<string, string> = {}) {
+  function Page() {
+    const [search, set] = React.useState<Record<string, string>>({ view: 'triage', tab: 'untriaged', selected: VOC, ...initial });
+    setSearch = set;
+    const host: HostSeam = {
+      canLink: () => true,
+      Link: ({ to, children, ...rest }) => <a href={to} {...rest}>{children}</a>,
+      useSearch: () => search,
+      useNavigate: () => (to) => set(Object.fromEntries(new URL(to, 'http://localhost').searchParams)),
+      useHere: () => '/vocs?view=triage',
+      useTitle: () => undefined,
+      notify: () => 'notice',
+      dismiss: () => undefined,
+      notifyError: vi.fn(),
+      notifySuccess: vi.fn(),
+    };
+    return <HostSeamProvider value={host}><TriageScreen /></HostSeamProvider>;
+  }
+  return render(<QueryClientProvider client={client}><Page /></QueryClientProvider>);
+}
+
+const workbench = () => screen.findByRole('tab', { name: /미분류/ }, { timeout: 5000 });
+const queryWorkbench = () => screen.queryByRole('tab', { name: /미분류/ });
+
+async function reread(queryKey: readonly unknown[]) {
+  await act(async () => {
+    await client.refetchQueries({ queryKey, exact: true });
+    // The query client tells its observers in a later task.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  });
+}
+
+async function writeAnswer() {
+  await workbench();
+  fireEvent.click(await screen.findByRole('button', { name: /분류 확정/ }, { timeout: 5000 }));
+  const editor = await screen.findByTestId('editor', {}, { timeout: 5000 });
+  fireEvent.change(editor, { target: { value: '작성 중인 답변' } });
+  editor.focus();
+  expect(editor).toHaveFocus();
+  return editor;
+}
+
+describe('the first /me fails', () => {
+  it.each([0, 50])('asks once, says so and opens the workbench on retry (answer after %i ms)', async (ms) => {
+    answers.me = after(ms, failWith(503));
+    mount();
+    await wait(600);
+    expect(callsTo('/me')).toBe(1);
+    expect(callsTo('/vocs')).toBeLessThanOrEqual(1);
+    expect(screen.getByRole('alert')).toHaveTextContent(SESSION_FAILED);
+
+    const retry = screen.getByRole('button', RETRY);
+    retry.focus();
+    fireEvent.click(retry);
+    await wait(0);
+    if (ms > 0) {
+      expect(screen.getByRole('button', RETRY)).toBe(retry);
+      expect(retry).toHaveAttribute('aria-busy', 'true');
+      fireEvent.click(retry);
+    }
+    await wait(ms + 100);
+    expect(callsTo('/me')).toBe(2);
+    expect(screen.getByRole('button', RETRY)).toBe(retry);
+    expect(retry).not.toHaveAttribute('aria-busy');
+    expect(retry).toHaveFocus();
+
+    answers.me = after(ms, ok(SESSION));
+    fireEvent.click(retry);
+    expect(await workbench()).toHaveFocus();
+    expect(callsTo('/me')).toBe(3);
+    expect(screen.queryByText(SESSION_FAILED)).toBeNull();
+  });
+
+  it('keeps the permission card when triage is not allowed', async () => {
+    answers.me = failWith(503);
+    answers.scope = ok({ scope: { kind: 'scoped', managed_system_ids: [] } });
+    mount();
+    expect(await screen.findByRole('button', { name: '권한 요청' })).toBeInTheDocument();
+    await wait(300);
+    expect(callsTo('/me')).toBe(1);
+  });
+});
+
+it.each([['a failed', failWith(503)], ['a refused', REFUSED], ['a slow', after(50, ok(SESSION))]] as const)(
+  'keeps the workbench and the typed text through %s /me re-read', async (_name, answer) => {
+    mount();
+    const editor = await writeAnswer();
+    answers.me = answer;
+    await reread(ME_KEY);
+    expect(screen.getByTestId('editor')).toBe(editor);
+    expect(editor).toHaveValue('작성 중인 답변');
+    expect(editor).toHaveFocus();
+  },
+);
+
+describe.each([
+  { read: 'the scope', initial: {}, key: SCOPE_KEY, set: (answer: Answer) => { answers.scope = answer; } },
+  { read: 'the point check', initial: { managedSystem: SYSTEM }, key: checkKey(SYSTEM), set: (answer: Answer) => { answers.check = answer; } },
+])('$read is read again', ({ initial, key, set }) => {
+  beforeEach(() => { if ('managedSystem' in initial) answers.check = APPROVED; });
+
+  it.each([
+    ['401', failWith(401, 'auth.session_invalid')],
+    ['503', failWith(503)],
+    ['a network error', networkError],
+  ])('keeps the dialog, its text and focus after %s', async (_name, answer) => {
+    mount(initial);
+    const editor = await writeAnswer();
+    set(answer);
+    await reread(key);
+    expect(client.getQueryState(key)?.status).toBe('error');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByTestId('editor')).toBe(editor);
+    expect(editor).toHaveValue('작성 중인 답변');
+    expect(editor).toHaveFocus();
+  });
+
+  it('withdraws after a 403, and a later 503 does not bring the workbench back, in this mount or the next', async () => {
+    const view = mount(initial);
+    await writeAnswer();
+    set(REFUSED);
+    await reread(key);
+    expect(screen.queryByTestId('editor')).toBeNull();
+    expect(queryWorkbench()).toBeNull();
+    expect(screen.getByRole('heading', { name: '분류', level: 2 })).toBeInTheDocument();
+
+    set(failWith(503));
+    await reread(key);
+    expect(queryWorkbench()).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent(CHECK_FAILED);
+
+    view.unmount();
+    mount(initial);
+    await screen.findByText(CHECK_FAILED);
+    expect(queryWorkbench()).toBeNull();
+  });
+
+  it('says it could not check when the first read fails, without a verdict, and opens on retry', async () => {
+    set(failWith(503));
+    mount(initial);
+    expect(await screen.findByRole('alert')).toHaveTextContent(CHECK_FAILED);
+    expect(screen.queryByRole('heading', { name: '분류', level: 2 })).toBeNull();
+    expect(screen.queryByText(/권한이 없습니다/)).toBeNull();
+    expect(callsTo('/vocs')).toBe(0);
+    set('managedSystem' in initial ? APPROVED : SCOPED);
+    fireEvent.click(screen.getByRole('button', RETRY));
+    expect(await workbench()).toBeInTheDocument();
+  });
+});
+
+it('keeps the workbench the scope admitted while a failed point check is read again', async () => {
+  answers.check = failWith(503);
+  mount();
+  const editor = await writeAnswer();
+  answers.check = after(30, failWith(503));
+  await reread(checkKey(null));
+  expect(screen.getByTestId('editor')).toBe(editor);
+});
+
+describe('another target', () => {
+  it('does not carry the answer of one Managed System to the next', async () => {
+    answers.check = (system) => (system === SYSTEM ? APPROVED() : failWith(503)());
+    mount({ managedSystem: SYSTEM });
+    await workbench();
+    act(() => setSearch({ view: 'triage', tab: 'untriaged', managedSystem: OTHER_SYSTEM }));
+    expect(queryWorkbench()).toBeNull();
+    await screen.findByText(CHECK_FAILED);
+    expect(queryWorkbench()).toBeNull();
+  });
+
+  it('does not carry the answer of one reader to the next', async () => {
+    const view = mount();
+    await workbench();
+    // The host clears the cache and mounts the page anew for another session.
+    view.unmount();
+    client.clear();
+    answers.scope = failWith(503);
+    mount();
+    await screen.findByText(CHECK_FAILED);
+    expect(queryWorkbench()).toBeNull();
+  });
+});
