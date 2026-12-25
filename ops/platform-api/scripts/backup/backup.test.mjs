@@ -2995,7 +2995,8 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
   });
   // The signal is noted only when the client of the last `up -d` has ended, so a finished start reads as interrupted too.
   // `group`: every process of the run gets it, as from a closed terminal.
-  // The clean-up itself writes down whether the client still lives, so no look at the wrong moment can miss a wrong order.
+  // The last thing the client does is look whether the pin file and the lock are still there: a removed one does not come back, so
+  // one look covers its whole life, however it went. The second it waits is room for a wrong order to happen.
   for (const [signal, code, group, finished] of [
     ['TERM', 143, false, true],
     ['TERM', 143, false, false],
@@ -3006,37 +3007,28 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
     test(`${signal} to ${group ? 'the process group' : 'the script'} during up -d, which ${finished ? 'still finishes' : 'does not finish'}: cleanup after the client, then the state docker gives`, () => {
       const bin = tmp();
       const maint = tmp();
-      const client = join(tmp(), 'client');
       const order = join(tmp(), 'order');
       // The script leads its own group (`detached`). Without one `kill -- -pid` finds no group: it can never reach the test runner.
-      // The client then lives until a removal or for about 1 s: room for a wrong order, not what decides. `exec` keeps its pid.
       writeFileSync(
         join(bin, 'docker'),
         `#!/usr/bin/env bash
 case "$*" in *" up -d")
   trap : TERM HUP
   owner="$(sed -n 's/^pid=//p' "${maint}/platform-api.lock/owner")"
-  echo "$$" >"${client}"
   [ "$PPID" = "$owner" ] && by='the shell' || by='another process'
   echo "client started by $by" >"${order}"
   kill -${signal} -- "${group ? '-' : ''}$owner" || exit 99
-  for i in {1..20}; do ! grep -q removed "${order}" || break; sleep 0.05; done ;;
+  for pins in "$@"; do case "$pins" in *.yml.new-*) break ;; esac; done
+  sleep 1
+  PATH="\${PATH#*:}" docker "$@"
+  rc=$?
+  [ -f "$pins" ] && [ -f "${maint}/platform-api.lock/owner" ] && echo 'pin file and lock there when the client ends' >>"${order}"
+  exit "$rc" ;;
 esac
 PATH="\${PATH#*:}" exec docker "$@"
 `,
       );
-      writeFileSync(
-        join(bin, 'rm'),
-        `#!/usr/bin/env bash
-case "$*" in *.yml.new-*) what='pin file' ;; *platform-api.lock/owner) what=lock ;; *) what='' ;; esac
-if [ -n "$what" ]; then
-  kill -0 "$(cat "${client}")" 2>/dev/null && state=alive || state=ended
-  echo "$what removed, client $state" >>"${order}"
-fi
-exec /bin/rm "$@"
-`,
-      );
-      for (const tool of ['docker', 'rm']) chmodSync(join(bin, tool), 0o755);
+      chmodSync(join(bin, 'docker'), 0o755);
       const r = pinned('v2', {
         extraBin: bin,
         extraEnv: {
@@ -3048,8 +3040,7 @@ exec /bin/rm "$@"
       // The first line fails for a subshell in between, however the processes are scheduled.
       assert.deepEqual(readFileSync(order, 'utf8').trimEnd().split('\n'), [
         'client started by the shell',
-        'pin file removed, client ended',
-        'lock removed, client ended',
+        'pin file and lock there when the client ends',
       ]);
       assert.equal(r.code, code, r.err);
       const state = finished ? { state: BOTH_RUN, stop: 'Stop it' } : { state: NONE_RUNS };
