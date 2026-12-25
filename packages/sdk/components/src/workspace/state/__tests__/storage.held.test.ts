@@ -2,7 +2,8 @@ import { expect, it, vi } from 'vitest';
 import { standaloneWorkspaceKeys, type PanelWorkspaceStorage } from '../storage';
 import { holdWorkspace, readWorkspaceRecord } from '../store';
 import type { WorkspaceState } from '../types';
-import { stageOnHandle, writeThroughStore } from './storeTestHelper';
+import { initializedWorkspace } from '../read';
+import { stageOnHandle, testEnv, testView, writeThroughStore } from './storeTestHelper';
 
 const keys = standaloneWorkspaceKeys('held-layout');
 const state: WorkspaceState = {
@@ -110,5 +111,33 @@ it('tolerates denial of access to the browser storage object itself', () => {
     expect(() => holder.release()).not.toThrow();
   } finally {
     getter.mockRestore();
+  }
+});
+
+it.each([{ type: 'reset' }, { type: 'preset', id: 'base' }] as const)('writes nothing and marks no edit for a $type that changes nothing (#3580)', command => {
+  vi.useFakeTimers();
+  const setItem = vi.fn();
+  const onView = vi.fn();
+  const handle = holdWorkspace(keys, { getItem: () => null, setItem }, onView);
+  try {
+    const env = testEnv(keys);
+    const opened = initializedWorkspace({ spec: env.spec, viewport: null });
+    handle.present(testView(opened, null, null), env);
+    const before = handle.newest();
+    handle.dispatch([command], () => null);
+    vi.runAllTimers();
+    expect(handle.newest()).toBe(before);
+    expect(before?.edit).toBeNull();
+    expect(onView).not.toHaveBeenCalled();
+    expect(setItem).not.toHaveBeenCalled();
+
+    // The same handle does announce and write a command that changes something.
+    handle.dispatch([{ type: 'activate', panelId: 'b' }], () => null);
+    vi.runAllTimers();
+    expect(onView).toHaveBeenCalledOnce();
+    expect(setItem).toHaveBeenCalledOnce();
+  } finally {
+    handle.release();
+    vi.useRealTimers();
   }
 });
