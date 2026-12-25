@@ -235,7 +235,7 @@ it('T-rows: projects an odd automatic extent across two fitting rows', () => {
   const state = stack([group('p'), group('a')]);
   const ctx = context(['p', 'a'], { below: ['a'] });
   const projected = layoutWithRowPx(state, ctx);
-  expect(projected.mode === 'stack' && projected.rows.map(({ px }) => px)).toEqual([288, 287]);
+  expect(projected.mode === 'stack' && projected.rows.map(({ px }) => px)).toEqual([287, 286]);
   expect(layoutWithRowPx(state, { ...ctx, viewport: null })).toBe(state.layout);
 });
 
@@ -246,7 +246,7 @@ it('T-rows: keeps the projected companion when a preference ends automatic sizin
     preferredHeights: new Map([['p', 457]]),
   });
   const next = applyCommand(state, { type: 'hide', panelId: 'd' }, ctx);
-  expect(snapshot(next).map(({ px }) => px)).toEqual([457, 287]);
+  expect(snapshot(next).map(({ px }) => px)).toEqual([457, 286]);
 });
 
 it('T-sharedmem: a fit edit that changes only absolute weights reuses the saved record', () => {

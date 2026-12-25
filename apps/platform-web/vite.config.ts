@@ -11,6 +11,7 @@ import { chooseAssembly, e2eAppUse, legacyAddressExpression, MOCK_MODES, type As
 import { wholeAbilityRun } from './scripts/ability-run.ts';
 import { firstPaint } from './scripts/first-paint.ts';
 import { earlySession } from './scripts/early-session.ts';
+import { lastTheme } from './scripts/last-theme.ts';
 import { screenModuleFiles } from './scripts/screen-module-files.ts';
 
 /** `#platform-assembly` (src/platform-assembly.d.ts) is resolved here by mode — #153, ADR-0009. */
@@ -99,7 +100,7 @@ export default defineConfig(async ({ mode, command, isPreview = false }) => {
     // Vite keys its command lock and optimized dependencies by cache directory.
     ...(legacyE2e && choice.kind === 'mock' && { cacheDir: process.env.VITE_AP_WP8_MOCK === '1' ? 'node_modules/.vite-grants' : 'node_modules/.vite-address-v1' }),
     base: process.env.AP_BASE_PATH ?? '/',
-    plugins: [firstPaint(), screenModuleFiles(), earlySession(), eqvCoreZod(), tailwindcss(), ...(guardGraph(mode) ? [prodGraphGuard(), startGraphGuard()] : []), ...(writesSnapshot(mode, command) ? [await loadSnapshotPlugin()] : []), ...(mockMiddleware ? [await loadMockAddressStatePlugin()] : []), ...(mockMiddleware && process.env.VITE_AP_WP8_MOCK === '1' ? [await loadWp8GrantsMockPlugin()] : [])],
+    plugins: [firstPaint(), screenModuleFiles(), earlySession(), lastTheme(), eqvCoreZod(), tailwindcss(), ...(guardGraph(mode) ? [prodGraphGuard(), startGraphGuard()] : []), ...(writesSnapshot(mode, command) ? [await loadSnapshotPlugin()] : []), ...(mockMiddleware ? [await loadMockAddressStatePlugin()] : []), ...(mockMiddleware && process.env.VITE_AP_WP8_MOCK === '1' ? [await loadWp8GrantsMockPlugin()] : [])],
     // Bare `echarts/*` entries are imported only inside a lazy chunk: without this list a warm dep cache that predates a new entry makes the dev server re-optimize and reload the page mid-interaction (#580 DIAG1).
     optimizeDeps: { exclude: ['zod'], include: ['echarts/core', 'echarts/charts', 'echarts/components', 'echarts/features', 'echarts/renderers'].map(entry => `@ap/components > ${entry}`) },
     resolve: { alias: { '@': FEATURE_SRC, ...assemblyAlias(choice) } },

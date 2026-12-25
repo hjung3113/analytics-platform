@@ -882,6 +882,9 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const isOutsidePeek = useCallback((event: PointerEvent) => {
     if (!activePeek || !(event.target instanceof Element) || selectionDragPresses.has(event)) return false;
     if (event.target.closest('[data-workspace-edge-panel], [role="menu"], [data-radix-popper-content-wrapper]')) return false;
+    // Scrolling this workspace's chip row with its buttons keeps the peek, as scrolling it with a wheel does. The row can be in a portal.
+    const scrolled = event.target.closest('[data-workspace-edge-scroll]')?.closest('[data-workspace-edge-row]');
+    if (scrolled && Array.from(edgeButtons.current.values()).some(chip => scrolled.contains(chip))) return false;
     const group = event.target.closest<HTMLElement>('[data-dock-floating]');
     if (group?.dataset.dockFloating === activePeek.panelId && root.current?.contains(group)) return false;
     // The engine renders the floating body beside the group. Nested workspaces can reuse its panel id.

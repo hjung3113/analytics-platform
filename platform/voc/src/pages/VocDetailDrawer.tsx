@@ -23,10 +23,12 @@ export function VocDetailDrawer({
     ...(managedSystemId !== undefined ? { managedSystemId } : {}),
   });
   const frame = ({
+    notice,
     regions,
     footer,
     sections,
   }: {
+    notice?: React.ReactNode;
     regions: {
       body: React.ReactNode;
       properties?: React.ReactNode;
@@ -42,6 +44,7 @@ export function VocDetailDrawer({
       subtitle={parts.subtitle}
       headerActions={parts.headerActions}
       onClose={parts.requestClose}
+      context={notice}
       footer={footer}
       tabs={[
         {

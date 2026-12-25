@@ -165,8 +165,8 @@ export function ReporterStatusChangeBlock({
     >
       {/* ── Header ─────────────────────────────────────────────── */}
       <div className="flex items-center gap-2 mb-2.5">
-        <Megaphone size={11} aria-hidden="true" className="shrink-0 text-accent-primary" />
-        <span className="text-xs font-semibold uppercase tracking-kicker text-accent-primary">
+        <Megaphone size={11} aria-hidden="true" className="shrink-0 text-accent-primary-label" />
+        <span className="text-xs font-semibold uppercase tracking-kicker text-accent-primary-label">
           공개 상태 변경
         </span>
       </div>
@@ -240,7 +240,7 @@ export function ReporterStatusChangeBlock({
 
         {/* 변경 예정 chip — shown when staged and no gate blocking */}
         {isStaged && !isGateBlocked && !isForbiddenSelected && (
-          <span className="inline-flex items-center gap-1 h-5 px-1.5 rounded-sm text-tiny font-medium text-accent-primary bg-accent-primary/16">
+          <span className="inline-flex items-center gap-1 h-5 px-1.5 rounded-sm text-tiny font-medium text-accent-primary-label bg-accent-primary/16">
             <Check size={9} aria-hidden="true" />
             변경 예정
           </span>
@@ -286,7 +286,7 @@ export function ReporterStatusChangeBlock({
             <span className="text-xs font-mono text-text-muted">{voc.display_id}</span>
             <ReporterStatusBadge status={nextStatus} />
             {isStaged && (
-              <span className="inline-flex items-center h-5 px-1.5 rounded-sm text-caption font-medium text-accent-primary bg-accent-primary/18">
+              <span className="inline-flex items-center h-5 px-1.5 rounded-sm text-caption font-medium text-accent-primary-label bg-accent-primary/18">
                 업데이트
               </span>
             )}

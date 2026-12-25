@@ -17,7 +17,7 @@ export const SheetOverlay = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof SheetPrimitive.Overlay>
 >(({ className, ...props }, ref) => (
   <SheetPrimitive.Overlay
-    className={cn('fixed inset-0 z-50 bg-black/80', SCRIM_MOTION, className)}
+    className={cn('fixed inset-0 z-50 bg-scrim-modal', SCRIM_MOTION, className)}
     {...props}
     ref={ref}
   />

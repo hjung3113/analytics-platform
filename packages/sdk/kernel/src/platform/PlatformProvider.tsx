@@ -443,6 +443,14 @@ export function PlatformProvider({ adapter, registry, location: firstLocation = 
   useEffect(() => {
     if (partialImport && preferences) toast(textFor('preferencesPartialImport', preferences.get('lang') === 'en' ? 'en' : 'ko'), { tone: 'warning' });
   }, [partialImport, preferences, toast]);
+  // Each value given up is told, a second one too: the choice the person made is no longer on the screen.
+  const reverted = preferenceState.reverted ?? 0;
+  const toldReverted = useRef({ preferences, count: reverted });
+  useEffect(() => {
+    const told = toldReverted.current;
+    toldReverted.current = { preferences, count: reverted };
+    if (preferences && reverted > (told.preferences === preferences ? told.count : 0)) toast(textFor('preferenceReverted', preferences.get('lang') === 'en' ? 'en' : 'ko'), { tone: 'warning' });
+  }, [reverted, preferences, toast]);
   // A bounded recovery trigger: the browser coming back online retries the failed step once per event (no timer, no loop). A permanent too-large import is not retried.
   useEffect(() => {
     if (failure === null || failure === 'import_too_large' || !preferences) return;

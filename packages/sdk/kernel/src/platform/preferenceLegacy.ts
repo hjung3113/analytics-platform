@@ -1,4 +1,4 @@
-import { MOTION_PREFERENCE_STORAGE_KEY, parseMotionPreference, type JsonValue } from '@ap/contracts';
+import { MOTION_PREFERENCE_STORAGE_KEY, THEME_PREFERENCE_STORAGE_KEY, decodeThemePreference, isStorableTheme, parseMotionPreference, type JsonValue } from '@ap/contracts';
 import { decodeFavorites, decodeRecent, decodeScopeId } from './preferences';
 
 export type LegacyCandidates = {
@@ -46,7 +46,8 @@ function readJson(store: Storage, key: string): unknown {
 
 /**
  * The browser records this account may carry to the server once: the exact current-user favorites / recent / lastScope keys,
- * the browser-wide language and motion choices (ADR-0098 §2) and namespaced table preferences. Nothing is deleted or modified here.
+ * the browser-wide language, motion and theme choices (ADR-0098 §2) and namespaced table preferences. Never `platform:theme-last`: the first-paint
+ * copy can hold the theme of the person who used this browser before. Nothing is deleted or modified here.
  */
 export async function collectLegacyPreferences(store: Storage, userId: string, tableKey: (rawKey: string) => Promise<string | null>): Promise<LegacyCandidates> {
   const values: Record<string, JsonValue> = {};
@@ -62,6 +63,9 @@ export async function collectLegacyPreferences(store: Storage, userId: string, t
     if (lang === 'en' || lang === 'ko') values.lang = lang;
     const motion = parseMotionPreference(store.getItem(MOTION_PREFERENCE_STORAGE_KEY));
     if (motion !== undefined) values.motion = motion;
+    const theme = decodeThemePreference(store.getItem(THEME_PREFERENCE_STORAGE_KEY));
+    // One value the server refuses would hold back the whole import, so such a theme stays in the browser.
+    if (theme !== undefined && isStorableTheme(theme)) values.theme = theme as JsonValue;
   } catch { /* unreadable storage: nothing to carry */ }
   const rawKeys: string[] = [];
   try {
