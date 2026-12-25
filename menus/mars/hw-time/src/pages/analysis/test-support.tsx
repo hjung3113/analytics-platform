@@ -24,6 +24,8 @@ export function instanceSlot({ id, source }: PanelInstance): string {
   return `saved-instance-${id.replace(/[^a-z0-9-]/g, char => `_${char.charCodeAt(0).toString(16).padStart(4, '0')}`)}`;
 }
 export const chartRenders = vi.fn<(chartId: string) => void>();
+/** Every panel the screen brought to the front, and whether it asked for the focus. */
+export const reveals = vi.fn<(panelId: string, how: { focus: boolean }) => void>();
 
 export async function openPanelPicker(trigger = screen.getByRole('button', { name: '패널 추가' })) {
   fireEvent.click(trigger);
@@ -39,7 +41,8 @@ vi.mock('@ap/components', async importOriginal => {
       const real = useContext(RealWorkspace);
       const seq = p.revealRequest?.seq, panelId = p.revealRequest?.panelId, onHandled = p.revealRequest?.onHandled;
       // Like the real one, it answers each request once it has taken it.
-      useEffect(() => { if (!real && panelId) { setActive(panelId); onHandled?.(); } }, [real, seq, panelId, onHandled]);
+      const focus = p.revealRequest?.focus === true;
+      useEffect(() => { if (!real && panelId) { reveals(panelId, { focus }); setActive(panelId); onHandled?.(); } }, [real, seq, panelId, focus, onHandled]);
       if (real) return <actual.PanelWorkspace {...p} />;
       return <div data-testid="workspace" data-config={JSON.stringify({ revealRequest: p.revealRequest, ids: p.panels.map(panel => panel.id), primary: p.panels.find(panel => panel.primary)?.id, preset: p.presets[0], persistKey: p.persistKey, placement: Object.fromEntries(p.panels.map(panel => [panel.id, panel.placement])), pins: Object.fromEntries(p.panels.map(panel => [panel.id, panel.pin?.pinned])), keep: p.panels.flatMap(panel => panel.keep ? [panel.id] : []), titles: Object.fromEntries(p.panels.map(panel => [panel.id, panel.title.ko])) })}>
       <div role="tablist" aria-label="workspace test tabs">{p.panels.map(panel => <button key={panel.id} role="tab" aria-description={panel.badge?.description.ko} data-count={panel.badge?.count} aria-selected={active === panel.id} onClick={() => setActive(panel.id)}>{panel.id}</button>)}</div>

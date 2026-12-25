@@ -8,7 +8,7 @@ import { captureDepartures, comparePlacementTargets, departureLimit, matchesPlac
 import { normalizeTree } from '../../dock/engine/normalize';
 import { presetNeighbour, presetOf, presetRoot, singleGroup } from './preset';
 import { allocateStackRows, applyRowMinimums, carryRows, layoutRows, NEW_ROW_HEIGHT, sharedDeclaration, unsizeSharedRows } from './rows';
-import { alreadyShown, carryWhole, project, wholeOf, withWhole, without } from './wholeLayout';
+import { alreadyShown, carryRaised, carryWhole, project, wholeOf, withWhole, without } from './wholeLayout';
 import type { Ctx, PlacementMemory, RowHeightOrigin, SharedRow, WorkspaceSpec, WorkspaceState } from './types';
 
 const half: Share = { ofTarget: FULL / 2 };
@@ -427,6 +427,7 @@ export function reconcileStage(
     layout = unsizeSharedRows(layout, state, spec, ({ node }) => departed || panelOrder(node).some(id => arrivedShared.has(id)));
   }
   const sized = allocateStackRows({ ...state, layout }, ctx, { origin });
+  const whole = spec.awayIds && opened.whole ? carryRaised(layout, { ...sized, wholeLayout: opened.whole }, spec).wholeLayout : undefined;
   layout = sized.layout;
   for (const [id, split] of splits) {
     layout = insert(layout, singleGroup(id), { panelId: split.before, position: 'left' }, { ofTarget: split.share }).layout;
@@ -463,11 +464,11 @@ export function reconcileStage(
   // A panel nobody placed is opened again at every stage. When that gives the arrangement on screen, the screen stays, with its front tabs.
   const final = spec.awayIds && staged.layout !== state.layout && alreadyShown(staged.layout, state.layout) ? { ...staged, layout: state.layout } : staged;
   const { memory: _memory, wholeLayout: _whole, ...base } = final;
-  const shown: WorkspaceState = { ...base, ...(memory ? { memory } : {}), ...(spec.awayIds && opened.whole ? { wholeLayout: opened.whole } : {}) };
-  // A step is no edit, so the whole stays. Only an arrival whose own record or mark says where it was enters it.
+  const shown: WorkspaceState = { ...base, ...(memory ? { memory } : {}), ...(whole ? { wholeLayout: whole } : {}) };
+  // A step is no edit, so the whole keeps every place. Only an arrival whose own record or mark says where it was enters it.
   const recorded = arrivals.some(id => restored.has(id) || marked?.includes(id));
-  const next = !spec.awayIds || !opened.whole ? shown
-    : recorded ? carryWhole(shown, shown, spec) : withWhole(shown, opened.whole);
+  const next = !whole ? shown
+    : recorded ? carryWhole(shown, shown, spec) : withWhole(shown, whole);
   return final.layout === state.layout && final.preferredSeen === state.preferredSeen && memory === oldMemory && next.wholeLayout === state.wholeLayout
     ? state : next;
 }

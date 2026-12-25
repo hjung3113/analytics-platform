@@ -8,7 +8,7 @@ import { useReadOnlyPreviewTabs } from '@ap/kernel/host';
 import { cn, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useIsTruncated } from '@ap/ui';
 import type { LucideIcon } from 'lucide-react';
 import type { DockChartCloseFocus } from '../dock/DockChartHead';
-import { focusRevealedTab, focusSoon, focusTabSoon } from '../dock/focusTab';
+import { focusGroupAfterLeave, focusRevealedTab, focusSoon, focusTabSoon } from '../dock/focusTab';
 import { DockLayoutBase } from '../dock/DockLayout';
 import type { MoveEdit } from '../dock/dockMoveGeometry';
 import { RESIZE_END } from '../dock/panelGeometry';
@@ -581,8 +581,8 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       setPeek(null);
     }
   }, []);
-  const live = useRef({ arrangement, narrow, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId, state, ctx, docked });
-  useLayoutEffect(() => { live.current = { arrangement, narrow, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId, state, ctx, docked }; });
+  const live = useRef({ arrangement, narrow, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId });
+  useLayoutEffect(() => { live.current = { arrangement, narrow, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId }; });
   const handleRef = useWorkspacePreference({
     keys,
     storage,
@@ -1097,12 +1097,10 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
         onSelect: () => { closeFocus.current = () => { focusTab(id); }; moveAdded(id, { panelId: target, position }); },
       }));
     }) : [];
+    /** Runs before the panel is hidden or deleted; the result moves focus once it is gone. */
     const prepareToLeave = () => {
       setMaximized(null);
-      const peer = locate(docked, id)?.group.panels.find(panelId => panelId !== id);
-      const next = applyCommand(state, { type: 'hide', panelId: id }, ctx);
-      const active = peer && locate(dockRoot(next.layout), peer)?.group.active;
-      closeFocus.current = () => { focusTab(active || primaryId); };
+      return focusGroupAfterLeave(() => root.current, id, () => live.current.primaryId);
     };
     const openRecipe = panelRecipe?.(panel?.declarationId ?? id, id);
     return <WorkspaceGroupActions key={id} panelId={id} title={titleOf(id)} titleOf={titleOf} menu={menu} closeFocus={closeFocus} pin={pin}
@@ -1140,27 +1138,29 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       hideBlocked={hideBlocked}
       onRemove={id !== primaryId && (panel?.onRemoveRequest || panel?.onRemove) ? () => {
         if (panel.onRemoveRequest) {
-          let calling = true;
+          // The guard may accept before or after the menu has closed; focus moves once both have happened.
+          let menuClosed = false;
+          let focusLeft: (() => void) | null = null;
+          closeFocus.current = opener => {
+            menuClosed = true;
+            if (focusLeft) focusLeft();
+            else opener?.focus();
+          };
           panel.onRemoveRequest(onRemoved => {
-            const { panels: livePanels, primaryId: livePrimary, docked: liveDocked, state: liveState, ctx: liveCtx } = live.current;
+            const { panels: livePanels, primaryId: livePrimary } = live.current;
             const livePanel = livePanels.find(candidate => candidate.id === id);
             if (id === livePrimary || !livePanel || livePanel.keep) return;
-            setMaximized(null);
-            const peer = locate(liveDocked, id)?.group.panels.find(panelId => panelId !== id);
-            const next = applyCommand(liveState, { type: 'hide', panelId: id }, liveCtx);
-            const active = peer && locate(dockRoot(next.layout), peer)?.group.active;
-            if (calling) closeFocus.current = () => { focusTab(active || livePrimary); };
-            else focusTab(active || livePrimary);
+            focusLeft = prepareToLeave();
+            if (menuClosed) focusLeft();
             removePanel(id, onRemoved);
           });
-          calling = false;
           return;
         }
-        prepareToLeave();
+        closeFocus.current = prepareToLeave();
         removePanel(id);
       } : undefined}
       onHide={id === primaryId ? undefined : () => {
-        prepareToLeave();
+        closeFocus.current = prepareToLeave();
         dispatch({ type: 'hide', panelId: id });
       }}
       />;

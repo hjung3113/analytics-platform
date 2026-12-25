@@ -373,13 +373,13 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
   // exactly (06 §6.4). History traversal (popstate, navigate) and no-op setGlobal calls never drop anything.
   // Writers commit this screen's own address; they are not cross-menu navigation (a pane keeps writing to itself
   // even after its menu lost permission or board support).
-  const write = derive('write', [commitState], () => (next: string, options?: PageWriteOptions & Pick<CommitOptions, 'kind' | 'analysisSelection'>) => {
+  const write = derive('write', [commitState], () => (next: string, options?: PageWriteOptions & Pick<CommitOptions, 'kind' | 'analysisSelection' | 'keepsScroll'>) => {
     const canWrite = options?.canWrite;
     const innerRun = options?.run;
     const run = canWrite
       ? (address: Parameters<NonNullable<CommitOptions['run']>>[0]) => canWrite() && (innerRun ? innerRun(address) : true)
       : innerRun;
-    commitState(next, options?.replace ? 'replace' : 'push', { focus: options?.focus, kind: options?.kind, run, analysisSelection: options?.analysisSelection, preserveSelectionUndo: options?.preserveSelectionUndo, onWritten: options?.onWritten });
+    commitState(next, options?.replace ? 'replace' : 'push', { focus: options?.focus, kind: options?.kind, run, analysisSelection: options?.analysisSelection, preserveSelectionUndo: options?.preserveSelectionUndo, keepsScroll: options?.keepsScroll, onWritten: options?.onWritten });
   });
 
   const setGlobal = derive('setGlobal', [readWriteBase, pathname, write, toast, t, routeMenu, chartKeys], () => (patch: Partial<GlobalContext>, options?: { replace?: boolean; silent?: boolean }) => {
@@ -425,11 +425,12 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
       return;
     }
     const isSelection = (key: string) => selectionChannels.has(key) || chartChannels?.has(key);
-    const analysisSelection = mode === 'main' && keys.length > 0 && keys.every(isSelection)
-      && keys.some(key => !sameItems(page.filter(([k]) => k === key).map(([, v]) => v), added.filter(([k]) => k === key).map(([, v]) => v)));
+    const changed = keys.filter(key => !sameItems(page.filter(([k]) => k === key).map(([, v]) => v), added.filter(([k]) => k === key).map(([, v]) => v)));
+    const analysisSelection = mode === 'main' && changed.length > 0 && keys.every(isSelection);
     const preserveSelectionUndo = options?.preserveSelectionUndo && keys.every(key => !isSelection(key))
       && !drillLevelChanged(route?.menu, page, requested);
-    write(pathname + buildQuery(global, [...kept, ...added], extras.filter(keeps)), { ...options, analysisSelection, preserveSelectionUndo, onWritten: leaving(options, options?.onWritten) });
+    const keepsScroll = changed.length > 0 && changed.every(key => drill?.viewKeys?.includes(key));
+    write(pathname + buildQuery(global, [...kept, ...added], extras.filter(keeps)), { ...options, analysisSelection, preserveSelectionUndo, keepsScroll, onWritten: leaving(options, options?.onWritten) });
   });
   const setPage = derive<ScreenState['setPage']>('setPage', [writePage], () => (input, options) => { writePage(input, options); });
   const recent = derive<ScreenRecent | null>('recent', [recentStore, recentOwner, routeMenu, routeContractError, global, page, can, readChartChannels, readWriteBase, writePage], () => {

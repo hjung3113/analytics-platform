@@ -39,7 +39,7 @@ export const hwTime: Subject = {
     // Applying a period closes its steps.
     period: { at: HW_MODULE, stays: HW.replace('&moduleType=PM', ''), days: ['2026-09-20', '2026-09-21'] },
     // Its module check is in the tree, not in the condition editor.
-    badValue: { at: `${HW}&module=NOPE`, clean: HW, value: 'NOPE', ends: 'no marks', panel: 'tree', resets: '모두 보이기' },
+    badValue: { at: `${HW}&module=NOPE`, clean: HW, value: 'NOPE', ends: 'filtered', panel: 'tree', resets: '모두 보이기' },
     check: { at: `${HW}&drillMotion=Pump`, value: 'PM2' },
     mark: { at: HW_MODULE, panel: 'current', tab: '현재 단계', series: 'Pump', kind: '설비', value: 'ETCH0123', index: 1, other: { value: 'ETCH0125', index: 2 } },
     range: { at: HW_MODULE, panel: 'default-trend', days: [{ at: [0, 0], dates: ['2026-09-19', '2026-09-19'], says: '날짜 09-19 – 09-19' }, { at: [1, 1], dates: ['2026-09-20', '2026-09-20'], says: '날짜 09-20 – 09-20' }] },
