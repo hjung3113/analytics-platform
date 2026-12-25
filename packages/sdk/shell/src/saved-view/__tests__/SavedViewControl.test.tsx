@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
-import { useLayoutEffect, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId, spaceId, type GroupMember, type MenuViewPanels, type PlatformAdapter, type SavedViewStore, type SavedViewSupport, type UsageEvent } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, diagnoseSavedView, useSavedViewPanels, useSavedViewSupport, useUnsavedGuard, type UnsavedPanels } from '@ap/kernel';
@@ -2864,6 +2864,76 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
       press('저장 막기');
       await user.click(await screen.findByRole('button', { name: '새 뷰로 저장하고 이동' }));
       expect(choices(within(await screen.findByRole('dialog', { name: '뷰 저장' })))).toEqual([]);
+    }, 15_000);
+
+    /** The panels tell at once what holds them, as HW Time's do. */
+    function Held() {
+      const [value, setValue] = useState<typeof edited | null>(null);
+      const [lifetime] = useState({});
+      const live = useRef<{ heldBy: string | null; unsaved: UnsavedPanels | null }>({ heldBy: null, unsaved: null });
+      useSavedViewPanels({
+        value, lifetime, current: () => live.current,
+        onOpen: (outcome, viewId) => { live.current = { heldBy: viewId ?? null, unsaved: null }; setValue(outcome as typeof edited | null); },
+        onViewIdChange: (_id, saved) => { if (saved === null) live.current = { heldBy: null, unsaved: 'easy' }; },
+      });
+      return <p>패널: {value?.instances[0]?.id ?? '선언'}</p>;
+    }
+    /** A new default makes the screen read the list again. */
+    const reread = async (user: ReturnType<typeof userEvent.setup>, { name } = stored) => {
+      await user.click(selector());
+      await user.click(await screen.findByRole('button', { name: `${name} 동작` }));
+      await user.click(await screen.findByRole('menuitem', { name: '내 기본으로 지정' }));
+    };
+    /** `stored` is open and the list could not be read again, so a pick in «내 메뉴» waits for the retry. */
+    async function waiting(panels: ReactNode, prepare: (user: ReturnType<typeof userEvent.setup>) => Promise<void>) {
+      const user = userEvent.setup();
+      const store = createFakeViewStore([stored, { ...other, myMenu: true } as typeof other]);
+      store.caps.set(stored.id, { ...ALL, canEdit: false });
+      mount(store, `/?scopeId=MEM&${period}`, <><AppSidebar onToggle={() => {}} />{panels}<GlobalContextBar /></>);
+      await waitFor(() => expect(platform.scope.status).toBe('valid'));
+      await user.click(selector());
+      await pick(user, stored.name);
+      await shows('first');
+      await prepare(user);
+      const { list } = store;
+      store.list = async () => { throw new Error('offline'); };
+      await reread(user, stored);
+      await screen.findByText('뷰 목록을 불러오지 못했습니다.');
+      await user.keyboard('{Escape}');
+      await user.click(await screen.findByRole('link', { name: /둘째 뷰.*home/ }));
+      const retry = async () => {
+        store.list = list;
+        await user.click(selector());
+        await user.click(await screen.findByRole('button', { name: '다시 시도' }));
+        await screen.findByRole('dialog', { name: QUESTION });
+      };
+      return { user, store, retry };
+    }
+
+    it('a pick that waited for the list offers the condition set when the list tells that the view holds the panels', async () => {
+      const { user, retry } = await waiting(<Taken />, async person => {
+        // From here the list alone says what the view holds, no longer the answer of the pick.
+        await reread(person, other);
+        await waitFor(() => expect(screen.getByRole('button', row(other.name))).toHaveTextContent('내 기본'));
+        await person.keyboard('{Escape}');
+        await person.click(screen.getByRole('button', { name: '저장본과 같게 만들기' }));
+        act(() => platform.setGlobal({ roomNames: ['ETCH'] }));
+      });
+      await retry();
+      await user.click(screen.getByRole('button', { name: '내 복사본으로 저장하고 이동' }));
+      expect(choices(within(await screen.findByRole('dialog', { name: '뷰 저장' })))).toEqual(['save-unit-condition-set']);
+    }, 15_000);
+
+    it('a pick that waited for the list offers only a menu view when the list tells that the view of the panels is gone', async () => {
+      const { user, store, retry } = await waiting(<Held />, async () => {});
+      store.rows.delete(stored.id);
+      await retry();
+      await user.click(screen.getByRole('button', { name: '새 뷰로 저장하고 이동' }));
+      const dialog = within(await screen.findByRole('dialog', { name: '뷰 저장' }));
+      expect(choices(dialog)).toEqual([]);
+      await user.type(dialog.getByLabelText('뷰 이름'), '남긴 화면');
+      await user.click(dialog.getByRole('button', { name: '저장' }));
+      await waitFor(() => expect([...store.rows.values()].find(view => view.name === '남긴 화면')).toMatchObject({ kind: 'menu-view', panels: first }));
     }, 15_000);
 
     it('keeps every choice of the save menu, also after a save the question started was cancelled', async () => {

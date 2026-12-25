@@ -331,12 +331,13 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   };
   // The switch question saves the screen it opened on. Where no save could start then, its press starts one.
   const askSwitch = () => {
-    const begin = () => ({ start: views.startSave(), offered: switchChoices(latestViews.current) });
-    const now = begin();
+    const begin = (shown: SavedViews) => ({ start: views.startSave(), offered: switchChoices(shown) });
+    // What the question is about was read from this render. A waiting pick asks before `latestViews` has it.
+    const now = begin(views);
     const started = now.start.refused ? undefined : now;
     // Panels made while the save was on its way are not in it: the pick that waited is given up, and they stay on screen (#4638).
     const then = (save: (start: SaveStart, offered: SaveChoices) => Promise<boolean>) => async () => {
-      const { start, offered } = started ?? begin();
+      const { start, offered } = started ?? begin(latestViews.current);
       return await save(start, offered) && !start.overtaken();
     };
     return { onSave: then(start => saveCurrent(start)), onSaveAs: then(openSave) };
