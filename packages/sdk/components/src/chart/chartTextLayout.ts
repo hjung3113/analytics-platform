@@ -1,6 +1,6 @@
 import * as echarts from 'echarts/core';
 import type { ECharts } from 'echarts/core';
-import { ACTIVE_ROW_FONT_WEIGHT } from './chartMarks';
+import { ACTIVE_ROW_FONT_WEIGHT, BAR_STATUS_OUTLINE } from './chartMarks';
 import { chartTextLineHeight, getChartFontGeneration, measureChartText, type ChartTextFont } from './chartTextMeasure';
 import type { StackValue } from './barSelectionPaint';
 import { CANVAS_INSET, clears, firstGap, fitAxisNames, fitTitle, labelFitsSegment, nameGutter, nameStrip, placeValues, TICK_CLEARANCE, VALUE_DISTANCE, type FitTitle, type ValueBar, type ValueObstacle, type WidthScan } from './chartTextFit';
@@ -51,7 +51,7 @@ type AxisModel = Model & { axis: Axis; componentIndex: number; option: { axisLab
 type BarItem = { label?: { fitValue?: FitValue; fitText?: FitText } };
 /** What this file reads of an element of the engine. */
 type Element = {
-  type: string; id: number; /** `name`: the name of an axis. */ anid?: string; ignore?: boolean; invisible?: boolean; parent?: Element; __hostTarget?: Element; __position?: string; __clipPaths?: Element[]; transform?: number[] | null;
+  type: string; id: number; name?: string; /** `name`: the name of an axis. */ anid?: string; ignore?: boolean; invisible?: boolean; parent?: Element; __hostTarget?: Element; __position?: string; __clipPaths?: Element[]; transform?: number[] | null;
   x: number; y: number; z?: number; path?: { data: ArrayLike<number>; len: () => number }; shape?: Partial<Rect> & { symbolType?: string; x1?: number; x2?: number; y1?: number; y2?: number };
   style: { fill?: unknown; stroke?: unknown; lineWidth?: number; opacity?: number; fontSize?: number; width?: number; text?: string }; extra?: { stackValue?: StackValue };
   textConfig?: { position?: unknown };
@@ -78,7 +78,7 @@ const memos = new WeakMap<object, ChartMemo>();
 const KEPT_FITS = 4;
 /** Px of a panel whose columns have one line for their names. Half of what a panel is higher goes to the second, so the plot grows with it. */
 const LOW_PANEL = 160;
-/** About the height of digits, as a part of the font size: what of a single line of text must lie on its bar to be read there. */
+/** About the height of digits and of status glyphs, as a part of the font size: what of a single line of text must lie on its bar to be read there. */
 const VALUE_INK = 0.7;
 
 function memoOf(owner: object): ChartMemo {
@@ -437,47 +437,122 @@ function measureValues(values: readonly PlacedValue[], bars: ValueBar[], font: C
   Object.assign(memo, { widthKey: key, widths });
 }
 
+/** A status glyph on the bar it belongs to. `id`: of its series. */
+type Glyph = { text: Element; bar: ValueBar; id: string };
+/** What one side of the chart is along the bars: px that run with the value, as in a `ValueBar`, so upright bars count upwards. */
+type Along = (box: Rect) => { from: number; to: number };
+const lengthOf = ({ from, to }: ValueBar) => Math.abs(to - from);
+/** One order for the glyphs of a chart whatever the order they are drawn in: by their place, and by series where two share it. */
+const byPlace = (a: Glyph, b: Glyph) => a.bar.to - b.bar.to || a.bar.from - b.bar.from || a.bar.center - b.bar.center || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+/** The status outline of a bar piece: the box it goes round, and its strokes. */
+type Outline = { round: Rect; strokes: readonly Rect[] };
+/** The letter of a glyph without its chip: an outline may touch the chip, which leaves the letter whole. */
+function letterOf(text: Element): Rect | undefined {
+  const line = text.childrenRef?.().find(({ type }) => type === 'tspan');
+  const box = line && drawnBox(line);
+  if (!box) return undefined;
+  const height = Math.min(box.height, VALUE_INK * (text.style.fontSize ?? box.height));
+  return { ...box, y: box.y + (box.height - height) / 2, height };
+}
+/** Whether two boxes meet by more than an error of rounding. */
+const meets = (a: Rect, b: Rect) => shared(a, b) > 0.01;
+/** Px that a box has to move to lie in the plot, by which an error of rounding is none. */
+const intoPlot = (from: number, size: number, low: number, length: number) => {
+  const shift = intoRoom(from, from + size, low, low + length);
+  return Math.abs(shift) > 0.01 ? shift : 0;
+};
+
 /**
  * How far along its row a status may go and still be read as that of its own bar: up to the next piece that has room for a status of its
  * own.
  */
-function rowEnd(text: Element, box: Rect, direction: number, bars: readonly ValueBar[], hosts: ReadonlyMap<Element, number>, area: Rect) {
-  const host = text.__hostTarget;
-  const own = host && bars[hosts.get(host) ?? -1];
-  let limit = direction > 0 ? area.x + area.width : -area.x;
-  if (own) for (const [element, index] of hosts) {
+function rowEnd({ text, bar: own }: Glyph, size: number, direction: number, bars: readonly ValueBar[], hosts: ReadonlyMap<Element, number>, plot: { from: number; to: number }) {
+  let limit = direction > 0 ? plot.to : -plot.from;
+  for (const [element, index] of hosts) {
     const { from, to, center, thickness } = bars[index] ?? own;
     const [near, far] = [direction * from, direction * to].sort((a, b) => a - b) as [number, number];
-    if (element === host || Math.abs(center - own.center) >= thickness / 2 || far <= Math.max(direction * own.from, direction * own.to)) continue;
-    if (inked(element.style.fill) && far - near >= box.width) limit = Math.min(limit, near);
+    if (element === text.__hostTarget || Math.abs(center - own.center) >= thickness / 2 || far <= Math.max(direction * own.from, direction * own.to)) continue;
+    if (inked(element.style.fill) && far - near >= size) limit = Math.min(limit, near);
   }
   return limit;
 }
 
-/** A status that leans over an edge of the plot, which way it leans in, and how far along its row it may go. */
-type Leaning = { text: Element; box: Rect; direction: number; limit: number };
+/** A status without room where the engine drew it: which way it may go along its bar, from where and how far. */
+type Homeless = { text: Element; box: Rect; /** It has to move along the bar. */ leaning: boolean; direction: number; start: number; limit: number };
+const hideGlyph = (text: Element, painted: Map<Element, Paint>) => {
+  text.ignore = true;
+  text.markRedraw();
+  painted.delete(text);
+};
 /**
- * Moves the statuses that lean over an edge of the plot into it, one after another along the bars, each to the first clear place; two that
- * moved together would cover each other as before. One without such a place stays where the engine drew it. A place that a later move leaves is offered again.
+ * Moves the statuses without room one after another along their bars, each to the first clear place; two that moved together would cover each
+ * other as before. A place that a later move leaves is offered again. One without such a place is left out, and what is placed later may use its room.
  */
-function placeStatuses(leaning: readonly Leaning[], painted: ReadonlyMap<Element, Paint>, moves: Moves, area: Rect) {
-  let waiting = [...leaning].sort((a, b) => a.direction * (a.box.x - b.box.x));
+function placeStatuses(homeless: readonly Homeless[], painted: Map<Element, Paint>, moves: Moves, along: Along, vertical: boolean) {
+  let waiting = homeless;
   for (let before = Infinity; waiting.length < before;) {
     before = waiting.length;
-    waiting = waiting.filter(({ text, box, direction, limit }) => {
-      const nearOf = ({ x, width }: Rect) => direction > 0 ? x : -x - width;
-      const starts = [nearOf(area)];
+    waiting = waiting.filter(({ text, box, leaning, direction, start, limit }) => {
+      const spanOf = (other: Rect) => { const { from, to } = along(other); return direction > 0 ? { near: from, far: to } : { near: -to, far: -from }; };
+      const { near, far } = spanOf(box);
+      const starts = [start];
       for (const [owner, { boxes }] of painted) if (owner !== text) for (const other of boxes) {
-        if (other.y < box.y + box.height && box.y < other.y + other.height) starts.push(nearOf(other) + other.width + VALUE_DISTANCE);
+        if (vertical ? other.x < box.x + box.width && box.x < other.x + other.width : other.y < box.y + box.height && box.y < other.y + other.height) starts.push(spanOf(other).far + VALUE_DISTANCE);
       }
-      const place = starts.filter(at => at >= nearOf(area) && at + box.width <= limit).sort((a, b) => a - b)
-        .map(at => ({ ...box, x: direction > 0 ? at : -at - box.width })).find(each => moves.allows(text, each, true));
+      const free = starts.filter(at => at >= start && at + far - near <= limit).sort((a, b) => a - b);
+      const place = (leaning ? free : [near, ...free]).map(at => {
+        const shift = direction * (at - near);
+        return vertical ? { ...box, y: box.y - shift } : { ...box, x: box.x + shift };
+      }).find(each => moves.allows(text, each, true));
       if (!place) return true;
-      text.__hostTarget?.setTextConfig({ offset: [place.x - box.x, 0] });
+      const drawn = painted.get(text)?.boxes[0] ?? box;
+      text.__hostTarget?.setTextConfig({ offset: [place.x - drawn.x, place.y - drawn.y] });
       moves.accept(text, place);
       return false;
     });
   }
+  for (const { text } of waiting) hideGlyph(text, painted);
+}
+
+/**
+ * Leaves each glyph that has room where the engine drew it, and answers with the others: those that hang over an edge of the plot, those
+ * whose letter the status outline of another piece would cut, because the outlines are painted over the glyphs, and, of glyphs that meet inside the
+ * plot, those on the shorter pieces, because a glyph is read best on a piece that holds it.
+ */
+function homelessStatuses(glyphs: readonly Glyph[], outlines: readonly Outline[], painted: ReadonlyMap<Element, Paint>, along: Along, area: Rect, vertical: boolean, limitOf: (glyph: Glyph, size: number, direction: number) => number): Homeless[] {
+  const moved = new Set(glyphs.map(({ text }) => text));
+  // The glyphs on the points of a line keep their place.
+  const settled = [...painted].flatMap(([owner, { boxes }]) => !moved.has(owner) && owner.style.text?.startsWith('{status|') ? boxes : []);
+  const leaning: Homeless[] = [];
+  const met: Homeless[] = [];
+  const plot = along(area);
+  const isCut = ({ text, bar }: Glyph) => {
+    const letter = letterOf(text);
+    return !!letter && outlines.some(({ round, strokes }) => {
+      if (!meets(round, letter)) return false;
+      const { from, to } = along(round);
+      const [middle, center] = [(from + to) / 2, vertical ? round.x + round.width / 2 : round.y + round.height / 2];
+      const own = Math.abs(middle - (bar.from + bar.to) / 2) <= lengthOf(bar) / 2 && Math.abs(center - bar.center) <= bar.thickness / 2;
+      return !own && strokes.some(stroke => meets(stroke, letter));
+    });
+  };
+  for (const glyph of [...glyphs].sort((a, b) => lengthOf(b.bar) - lengthOf(a.bar) || byPlace(a, b))) {
+    const { text, bar } = glyph;
+    const box = painted.get(text)?.boxes[0];
+    if (!box) continue;
+    const [x, y] = [intoPlot(box.x, box.width, area.x, area.width), intoPlot(box.y, box.height, area.y, area.height)];
+    // Across the bars a glyph only comes back over the edge.
+    const inside = vertical ? { ...box, x: box.x + x } : { ...box, y: box.y + y };
+    const size = vertical ? box.height : box.width;
+    const lean = Math.sign(vertical ? -y : x);
+    if (!x && !y && !settled.some(other => meets(other, box)) && !isCut(glyph)) { settled.push(box); continue; }
+    const direction = lean || (bar.to < bar.from ? -1 : 1);
+    const start = lean ? (direction > 0 ? plot.from : -plot.to) : Math.max(direction * bar.from, direction > 0 ? plot.from : -plot.to);
+    (lean ? leaning : met).push({ text, box: inside, leaning: lean !== 0, direction, start, limit: limitOf(glyph, size, direction) });
+  }
+  const order = new Map([...glyphs].sort(byPlace).map(({ text }, i) => [text, i]));
+  const inOrder = (a: Homeless, b: Homeless) => a.direction - b.direction || a.direction * ((order.get(a.text) ?? 0) - (order.get(b.text) ?? 0));
+  return [...leaning.sort(inOrder), ...met.sort(inOrder)];
 }
 
 /** Writes the value of a plain bar in its place, or hides it. The engine sets all of this again in its next pass. */
@@ -587,8 +662,8 @@ function placeAxisNames(ecModel: GlobalModel, api: Api) {
 
 /**
  * Places the texts of the SDK after all else is drawn. What is taken is read once from what is painted, so whatever paints takes part and no
- * place is worked out twice. First the labels of references and the statuses that hang over the plot's edge move in, where that covers nothing
- * more; then the values take what is free: first those that are selected, then those of ordinary segments. Nothing of this outlives the draw but
+ * place is worked out twice. First the labels of references that hang over the plot's edge move in, where that covers nothing more, and the
+ * statuses without room move to a free place or are left out; then the values take what is free: first those that are selected, then those of ordinary segments. Nothing of this outlives the draw but
  * the widths of the values.
  */
 function placeTexts(ecModel: GlobalModel, api: Api) {
@@ -596,7 +671,7 @@ function placeTexts(ecModel: GlobalModel, api: Api) {
   const hosts = new Map<Element, number>();
   const values: PlacedValue[] = [];
   const segments: Element[] = [];
-  const glyphs: Element[] = [];
+  const glyphs: Glyph[] = [];
   const pieces: Element[][] = [];
   let grid: SeriesModel['coordinateSystem'];
   let vertical = false;
@@ -619,16 +694,18 @@ function placeTexts(ecModel: GlobalModel, api: Api) {
       const text = host?.getTextContent();
       const { fitValue: fit, fitText } = (data.getRawDataItem(index) as BarItem | null)?.label ?? {};
       if (host) hosts.set(host, bars.length);
+      const bar: ValueBar = vertical
+        ? { from: -box.y, to: -(box.y + box.height), center: box.x + box.width / 2, thickness: Math.abs(box.width) }
+        : { from: box.x, to: box.x + box.width, center: box.y + box.height / 2, thickness: Math.abs(box.height) };
       if (host && text && fit) {
         font ??= fontOf(series.getModel('label'), ecModel);
         values.push({ host, text, fit, bar: bars.length });
-      } else if (host && text && !text.ignore && text.style.fontSize !== 0) {
-        if (fitText === 'status') glyphs.push(text);
-        else if (series.option.fitText === 'segment') segments.push(text);
-      }
-      bars.push(vertical
-        ? { from: -box.y, to: -(box.y + box.height), center: box.x + box.width / 2, thickness: Math.abs(box.width) }
-        : { from: box.x, to: box.x + box.width, center: box.y + box.height / 2, thickness: Math.abs(box.height) });
+      } else if (host && text && fitText === 'status') {
+        // Only this step leaves a glyph out, and a pass that draws no bar again finds it as the last one left it.
+        text.ignore = false;
+        glyphs.push({ text, bar, id: series.id });
+      } else if (host && text && !text.ignore && text.style.fontSize !== 0 && series.option.fitText === 'segment') segments.push(text);
+      bars.push(bar);
     });
   });
   if (!grid) return;
@@ -638,17 +715,15 @@ function placeTexts(ecModel: GlobalModel, api: Api) {
   if (!references.length && !values.length && !segments.length && !glyphs.length && !pieces.length) return;
 
   // A bar that is drawn again keeps the offset and distance it had.
-  for (const text of glyphs) text.__hostTarget?.setTextConfig({ offset: [0, 0], distance: VALUE_DISTANCE });
+  for (const { text } of glyphs) text.__hostTarget?.setTextConfig({ offset: [0, 0], distance: VALUE_DISTANCE });
   const painted = paintedOwners(ecModel, api);
   const yields = new Set<Element>([...values.map(({ text }) => text), ...segments, ...pieces.flat()]);
   const moves = movesOver(painted, yields);
   containReferences(references, painted, moves, area);
   // The glyph of a tiny bar would lean over the names.
-  placeStatuses(glyphs.flatMap(text => {
-    const box = painted.get(text)?.boxes[0];
-    const direction = box ? Math.sign(intoRoom(box.x, box.x + box.width, area.x, area.x + area.width)) : 0;
-    return box && direction ? [{ text, box, direction, limit: vertical ? direction * (direction > 0 ? area.x : area.x + area.width) + box.width : rowEnd(text, box, direction, bars, hosts, area) }] : [];
-  }), painted, moves, area);
+  const along: Along = ({ x, y, width, height }) => vertical ? { from: -(y + height), to: -y } : { from: x, to: x + width };
+  const outlines = [...painted].flatMap(([element, { boxes }]): Outline[] => element.name === BAR_STATUS_OUTLINE ? [{ round: element.getBoundingRect(), strokes: boxes }] : []);
+  placeStatuses(homelessStatuses(glyphs, outlines, painted, along, area, vertical, (glyph, size, direction) => rowEnd(glyph, size, direction, bars, hosts, along(area))), painted, moves, along, vertical);
 
   const obstacleOf = (box: Rect): ValueObstacle => vertical
     ? { from: -(box.y + box.height), to: -box.y, center: box.x + box.width / 2, thickness: box.width }

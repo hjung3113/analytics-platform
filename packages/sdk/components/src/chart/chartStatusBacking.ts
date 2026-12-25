@@ -4,7 +4,7 @@ import type { ChartOptionInput } from './buildChartOption';
 import type { LaneLayout } from './chartLanes';
 import { chartPointKey, statusBacking, statusBorderColor, statusRing, type ChartStatus } from './chartStatus';
 import { toMs } from './analysisChartShared';
-import { barRadius, chartMarkFontSize, CHART_MARKS, selectionRing } from './chartMarks';
+import { BAR_STATUS_OUTLINE, barRadius, chartMarkFontSize, CHART_MARKS, selectionRing } from './chartMarks';
 import { helperSeriesId } from './helperSeriesId';
 import { itemAt } from '../itemAt';
 import type { LabelRect } from './chartValueLabels';
@@ -129,8 +129,8 @@ export function barStatusBackingSeries(input: ChartOptionInput, statuses: Readon
       const edgeRoom = Math.min(piece.nativeBorder + (piece.stroke ? border + backing : 0), shortSide / 4);
       const highlight = piece.highlighted ? Math.min(HIGHLIGHT_WIDTH, (shortSide - 2 * edgeRoom) / 4) : 0;
       const children: BarOverlayElement[] = [
-        ...(piece.backing && backing ? [{ type: 'rect' as const, shape: rect(statusInset + border + backing / 2), style: { fill: 'none', stroke: piece.backing, lineWidth: backing }, blur: { style: { opacity: 1 } } }] : []),
-        ...(piece.stroke ? [{ type: 'rect' as const, ignore: !border, shape: rect(statusInset + border / 2), style: { fill: 'none', stroke: piece.stroke, lineWidth: border }, blur: { style: { opacity: 1 } } }] : []),
+        ...(piece.backing && backing ? [{ type: 'rect' as const, name: BAR_STATUS_OUTLINE, shape: rect(statusInset + border + backing / 2), style: { fill: 'none', stroke: piece.backing, lineWidth: backing }, blur: { style: { opacity: 1 } } }] : []),
+        ...(piece.stroke ? [{ type: 'rect' as const, name: BAR_STATUS_OUTLINE, ignore: !border, shape: rect(statusInset + border / 2), style: { fill: 'none', stroke: piece.stroke, lineWidth: border }, blur: { style: { opacity: 1 } } }] : []),
       ];
       if (piece.highlighted && shortSide > 0) {
         // Keep the highlight inside the existing cue and leave room for the fill.
