@@ -5,7 +5,7 @@ import { isImplementedMenu, useHostPlatform, useModuleHost, type ModuleShellPort
 import { DetailDrawer, Panel, PlatformPage, StateMessage, focusPageFallback } from '@ap/components';
 import { Button } from '@ap/ui';
 import type { ModuleStatus } from '@ap/contracts';
-import { SHELL_MESSAGES } from '../messages';
+import { MODULE_MESSAGES } from './moduleText';
 
 export type ModuleScreenProps = { entry: ModuleMenuEntry; params: Readonly<Record<string, string>> };
 
@@ -31,7 +31,7 @@ export function ModuleScreen({ entry, params }: ModuleScreenProps) {
 }
 
 function ReadyInstance({ entry, params, setStatus, registerTarget }: ModuleScreenProps & { setStatus: (next: ModuleStatus) => void; registerTarget: (el: HTMLElement | null) => void }) {
-  const m = useMessages(SHELL_MESSAGES);
+  const m = useMessages(MODULE_MESSAGES);
   // A setter from an instance that was released (status change, Retry, key change, unmount) must change nothing.
   const [token] = useState(() => ({ alive: true }));
   useLayoutEffect(() => {
@@ -60,7 +60,7 @@ function ReadyInstance({ entry, params, setStatus, registerTarget }: ModuleScree
 
 function StatusView({ status, onRetry }: { status: Exclude<ModuleStatus, 'ready'>; onRetry: () => void }) {
   const { t } = useI18n();
-  const m = useMessages(SHELL_MESSAGES);
+  const m = useMessages(MODULE_MESSAGES);
   const view = {
     auth_required: { icon: <KeyRound className="size-4" aria-hidden />, title: m('moduleAuthRequired') },
     identity_mismatch: { icon: <UserX className="size-4" aria-hidden />, title: m('moduleIdentityMismatch') },
@@ -74,7 +74,7 @@ function StatusView({ status, onRetry }: { status: Exclude<ModuleStatus, 'ready'
 export function PlannedPage() {
   const { route, registry, canOpen, linkTo } = useHostPlatform();
   const { tx } = useI18n();
-  const m = useMessages(SHELL_MESSAGES);
+  const m = useMessages(MODULE_MESSAGES);
   if (route === null) throw new Error('PlannedPage is shown only on a route');
   const menu = route.menu;
   const space = registry.spaceOf(menu);
