@@ -7,6 +7,7 @@ import {
 } from '@ap/ui';
 import { Copy, Download, FileText, Quote } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { pageFallbackTarget } from '../state/pageFocus';
 import { copyWithClipboardEvent, hasAsyncClipboard, writeClipboard } from '../table/clipboard';
 import { FilePreviewGrid } from './FilePreviewGrid';
 import { FILE_PREVIEW_MESSAGES } from './messages';
@@ -322,20 +323,48 @@ function PreviewBody({ file, fetchWindow, formatHint, copyRows = true, rowPickin
   </>;
 }
 
+type FocusReturn = { opener: HTMLElement; surfaces: readonly HTMLElement[] };
+
+/** Read while the opener is attached: once removed, it no longer knows what it was in. Nearest surface first, the page last. */
+function captureFocusReturn(opener: Element | null): FocusReturn | null {
+  if (!(opener instanceof HTMLElement) || opener === opener.ownerDocument.body) return null;
+  const surfaces: HTMLElement[] = [];
+  const selector = '[role="region"][tabindex], [role="tabpanel"][tabindex], [role="dialog"][tabindex]';
+  for (let node = opener.closest<HTMLElement>(selector); node; node = node.parentElement?.closest<HTMLElement>(selector) ?? null) {
+    surfaces.push(node);
+  }
+  const page = pageFallbackTarget(opener);
+  return { opener, surfaces: page ? [...surfaces, page] : surfaces };
+}
+
+function canHoldFocus(element: HTMLElement) {
+  return element.isConnected && !element.closest('[hidden], [inert], :disabled');
+}
+
+/** The dialog itself returns focus to a live opener. This covers only an opener that cannot take it. */
+function focusSurfaceOfLostOpener({ opener, surfaces }: FocusReturn) {
+  const { activeElement, body } = opener.ownerDocument;
+  if ((activeElement && activeElement !== body) || canHoldFocus(opener)) return;
+  surfaces.find(canHoldFocus)?.focus({ preventScroll: true });
+}
+
 export function FilePreview({ open, onOpenChange, initialRange, ...preview }: FilePreviewProps) {
   const m = useMessages(FILE_PREVIEW_MESSAGES);
   const [dialog, setDialog] = useState<HTMLDivElement | null>(null);
+  const focusReturn = useRef<FocusReturn | null>(null);
   const { id } = preview.file;
   const { sheet, delimiter, rowFrom, rowTo } = initialRange ?? {};
   const sessionKey = JSON.stringify([id, sheet, delimiter, rowFrom, rowTo]);
   return <Dialog open={open} onOpenChange={onOpenChange}>
     {open && <DialogContent ref={setDialog} closeLabel={m('close')} className="flex max-h-[80vh] max-w-5xl flex-col gap-3"
       onOpenAutoFocus={event => {
+        focusReturn.current = captureFocusReturn(document.activeElement);
         if (event.target instanceof HTMLElement) {
           event.preventDefault();
           event.target.focus({ preventScroll: true });
         }
-      }}>
+      }}
+      onCloseAutoFocus={() => { if (focusReturn.current) focusSurfaceOfLostOpener(focusReturn.current); }}>
       <PreviewBody key={sessionKey} {...preview} initialRange={initialRange} dialog={dialog} />
     </DialogContent>}
   </Dialog>;

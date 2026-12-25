@@ -18,6 +18,7 @@ import type { createAnalysisSelectionAvailability } from '../context/analysisSel
 import type { AddressStatePolicy } from '../context/address-state-location';
 import type { DownloadAhead } from './link-preload';
 import type { PaneScreen } from './PaneProviders';
+import type { RecentScreensStore, ScreenRecent } from '../context/recentScreens';
 
 /** Fields of the screen state: what a menu page reads about the screen it is shown on (the main screen or one board pane). */
 export type ScreenFields = 'visit' | 'detailExpanded' | 'setDetailExpanded' | 'queryHistory' | 'queryDraft' | 'queryPolicy' | 'url' | 'appliedUrl' | 'pathname' | 'route' | 'platformScreen' | 'arrivalNotice' | 'contractError' | 'metricInit' | 'global' | 'page' | 'extras' | 'pageParam' | 'pageParams' | 'pageNavigation' | 'navigate' | 'setGlobal' | 'setPage' | 'resetContext' | 'linkTo' | 'resolveLink' | 'objectLinks' | 'resolveSelectionLink' | 'objectSelectionLinks' | 'reportError' | 'reportShellError' | 'returnTarget' | 'returnOrigin' | 'scope' | 'scopeGeneration' | 'retryScope' | 'currentSpace';
@@ -30,6 +31,8 @@ export type ScreenState = Pick<HostPlatform, ScreenFields | 'screenMode' | 'pane
   /** Event-time page values for kernel writers. Null means the source screen was left. */
   pageParamsNow: (key: string) => string[] | null;
   returnCarry?: CarriedSelection;
+  /** «최근 본 화면» of the place this screen is drawn in, null where none is kept; read it with `useRecentScreens`. */
+  recent: ScreenRecent | null;
   /** Identifies the validation that authorized this screen's current Scope. */
   scopeValidationId: number | null;
   analysisSelectionAvailability: ReturnType<typeof createAnalysisSelectionAvailability>;
@@ -81,18 +84,35 @@ export const AppContext = createContext<AppValue | null>(null);
 export type MainTabs = {
   subscribe: (listener: () => void) => () => void;
   screenKey: () => string;
-  activate: (tab: string, href: string, side?: readonly PaneScreen[]) => boolean;
+  /** The id of the live tab that is shown. */
+  tab: () => string;
+  /** The person has several tabs, as `setSeveral` said last, also before a reload. */
+  several: () => boolean;
+  setSeveral: (several: boolean) => void;
+  /** `activate` and `open` take another tab than the shown one; for that one they write nothing, except `activate` at an address without a menu. */
+  activate: (tab: string, href: string, side?: readonly PaneScreen[], options?: TabWriteOptions) => boolean;
+  open: (tab: string, href: string, options?: TabOpenOptions) => boolean;
   /** The screen beside the first one, as the shown entry says; null where there is none. The caller admits it before drawing it. */
   side: () => PaneScreen | null;
-  /** Writes the side screen while the tab of `screenKey` is shown and `authority`, asked at each point where it counts, still allows it. */
-  writeSide: (screenKey: string, screen: PaneScreen | null, options: SideWriteOptions & Pick<CommitOptions, 'run' | 'amends'> & { kind: PaneWriteKind; authority?: () => boolean }) => boolean;
+  /** How many times a screen was opened beside the first one or in place of the one there, a new range for the same menu included. An edit made in it, or Back, is no opening. */
+  sideOpenings: () => number;
+  /** The record of what was seen in the side screen of the tab of `screenKey`. */
+  sideRecent: (screenKey: string) => RecentScreensStore;
+  /** `tab` was closed: what was seen in it and beside it is gone, also when it comes back. */
+  forget: (tab: string) => void;
+  /** Writes the side screen while the tab of `screenKey` is shown and `authority`, asked at each point where it counts, still allows it. `opens`: counted in `sideOpenings` once written, and it leaves the screen there when the address changes, also in the same menu. */
+  writeSide: (screenKey: string, screen: PaneScreen | null, options: SideWriteOptions & Pick<CommitOptions, 'run' | 'amends'> & { kind: PaneWriteKind; authority?: () => boolean; opens?: boolean }) => boolean;
 };
 /** What a pane says of each of its writes: one that only fills in defaults is no move (#4523). */
 export type PaneWriteKind = NonNullable<CommitOptions['kind']>;
+export type TabWriteOptions = Pick<CommitOptions, 'onWritten'> & { replace?: boolean };
+export type TabOpenOptions = Pick<CommitOptions, 'onWritten'> & Pick<ScreenNavigationOptions, 'focus' | 'via'> & { side?: readonly PaneScreen[] };
 export type SideWriteOptions = Pick<CommitOptions, 'onWritten'> & { replace?: boolean };
 export const MainTabContext = createContext<MainTabs | null>(null);
 /** True inside the screen beside the main one, whose unsaved input is asked about like the main screen's. */
 export const SideScreenContext = createContext(false);
+/** True in what the analysis board itself draws; a menu screen inside it is false again (#4641). Read it through `useFailurePlace`. */
+export const BoardFailureContext = createContext(false);
 /** The accepted Back/Forward arrival, stable through repairs of its history entry. */
 export type SavedViewTraversal = { departureMenuId: string | null; departureScopeId: string | null };
 export const LentPanelPlatformContext = createContext<HostPlatform | null>(null);
@@ -131,6 +151,8 @@ export type CommitOptions = {
   carryProof?: CarryProof;
   analysisSelection?: boolean;
   preserveSelectionUndo?: boolean;
+  /** Another view of the shown step (`drill.viewKeys`): the main screen keeps its scroll place. */
+  keepsScroll?: boolean;
   focus?: PageFocus;
   /** An alias redirect keeps the query and adds missing keys from a retired menu's preset (#2330). */
   redirectPage?: Readonly<Record<string, string>>;
@@ -163,6 +185,8 @@ export type ScreenSource = ScreenAddress & {
   origin?: OriginRecord;
   mintCarry?: (href: string, carried: CarriedSelection, scopeId: string | null) => CarryProof;
   draftStore?: DraftStore;
+  /** Where the owner of the place keeps what was seen in it; absent (a board pane), nothing is kept. */
+  recentStore?: RecentScreensStore;
   availability?: ScreenState['analysisSelectionAvailability'];
   mode: 'main' | 'pane';
   paneId: string | null;

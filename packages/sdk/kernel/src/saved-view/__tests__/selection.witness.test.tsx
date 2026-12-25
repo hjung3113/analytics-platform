@@ -283,7 +283,7 @@ it('a changed session refuses a started save (#4592)', async () => {
   test.notify();
   await test.ready();
   await act(async () => {
-    expect(await start.saveToSelected()).toEqual({ ok: false, reason: 'unavailable' });
+    expect(await start.overwrite().save()).toEqual({ ok: false, reason: 'unavailable' });
     expect(await start.saveAs({ name: 'mine', kind: 'menu-view' })).toEqual({ ok: false, reason: 'unavailable' });
   });
   expect(test.store.calls).toEqual([]);

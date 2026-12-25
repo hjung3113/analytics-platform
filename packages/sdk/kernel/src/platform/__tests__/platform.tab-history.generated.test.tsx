@@ -90,6 +90,7 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
   };
   const pick = <T,>(from: readonly T[]): T => from[below(from.length)]!;
   const { base, host } = modes[mode]!;
+  for (const [id, tab] of Object.entries(homes)) sessionStorage.setItem(`platform:tab:${id}`, tab);
   const start: Content = { menu: 'select', pairs: [] }, old = below(3) === 0;
   const browser = historyStack(base + hrefOf(start), old ? { apIdx: 0, apSeg: 'old' } : null);
   const model: TabHistoryModel = tabHistoryModel({ start, person: 'user', homes, tabs: mainTabs, hides: mode !== 'short addresses', old });
@@ -118,6 +119,13 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
   const tabOwner = () => { const { tab } = model.shown(), session = model.session(); return () => model.session() === session && model.shown().tab === tab; };
   const leftOwner = () => { const here = tabOwner(), { menu } = model.shown().first; return () => here() && model.shown().first.menu === menu; };
   const sideOwner = () => { const mount = model.mount(), { side } = model.shown(); return () => model.mount() === mount && model.shown().side?.menu === side?.menu; };
+
+  /** What another tab shows at the address of `first`, which does not say a page key kept out of it. */
+  const atAddress = ({ menu, pairs }: Content): Content => ({ menu, pairs: menu === 'hiding' && mode !== 'short addresses' ? pairs.filter(([key]) => key !== 't') : pairs });
+  /** Who may bring `tab` forward: also the shown one while its address has no menu, since its screens are not there then. */
+  const awayTab = (tab: string) => { const session = model.session(); return () => model.session() === session && (model.shown().tab !== tab || board()); };
+  /** Who may open `tab`: never the shown one. */
+  const otherTab = (tab: string) => { const session = model.session(); return () => model.session() === session && model.shown().tab !== tab; };
 
   /** One write through the public API, and what the model says it should do. `platform` and `tabs` are those of the render that made it. */
   const writes = {
@@ -153,14 +161,27 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
     host(side: Side | null, how: 'push' | 'replace'): Late {
       const { setSide } = tabs!, here = tabOwner();
       return { name: `host ${how} side ${side ? JSON.stringify(screenOf(side)) : 'closed'}`,
-        attempt: { owns: () => here() && !board(), guarded: true, next: () => ({ side, how }) },
+        attempt: { owns: () => here() && !board(), guarded: true, next: () => ({ side, opens: true, how }) },
         call: onWritten => setSide(side && screenOf(side), { replace: how === 'replace', onWritten }) };
     },
     activate(tab: string, content: Content | null, side: Side | null): Late {
-      const { activate } = tabs!, session = model.session(), href = content ? hrefOf(content) : left().url, here = model.shown().first;
+      const { activate } = tabs!, href = content ? hrefOf(content) : left().url, here = model.shown().first;
       return { name: `activate ${tab} ${href} beside ${side?.menu ?? 'nothing'}`,
-        attempt: { owns: () => model.session() === session, guarded: true, next: () => ({ first: content ?? here, linkedFrom: content ? here : undefined, tab, side, how: 'push' }) },
-        call: () => activate(tab, href, side ? [screenOf(side)] : []) };
+        attempt: { owns: awayTab(tab), guarded: true, next: () => ({ first: content ?? atAddress(here), linkedFrom: content ? here : undefined, tab, side, how: 'push' }) },
+        call: onWritten => activate(tab, href, side ? [screenOf(side)] : [], { onWritten }) };
+    },
+    /** Closing the shown tab gives its entry to another one. */
+    close(tab: string, content: Content, side: Side | null): Late {
+      const { activate } = tabs!, linkedFrom = model.shown().first;
+      return { name: `activate in place ${tab} ${hrefOf(content)} beside ${side?.menu ?? 'nothing'}`,
+        attempt: { owns: awayTab(tab), guarded: true, closes: true, next: () => ({ first: content, linkedFrom, tab, side, how: 'replace' }) },
+        call: onWritten => activate(tab, hrefOf(content), side ? [screenOf(side)] : [], { replace: true, onWritten }) };
+    },
+    open(tab: string, content: Content): Late {
+      const { open } = tabs!, linkedFrom = model.shown().first;
+      return { name: `activate anew ${tab} ${hrefOf(content)}`,
+        attempt: { owns: otherTab(tab), guarded: true, next: () => ({ first: content, linkedFrom, tab, side: null, arrives: true, how: 'push' }) },
+        call: onWritten => open(tab, hrefOf(content), { onWritten }) };
     },
   };
   /** Does the write in both. The model answers first, because the call may show the next screen. */
@@ -175,8 +196,8 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
   const menusLeft = ['select', 'second', 'hiding', 'timed', 'board', 'detail'] as const;
   const menusSide = ['select', 'second', 'hiding', 'timed'] as const;
   const leftTarget = () => contentOf(pick(menusLeft.filter(menu => menu !== 'detail' || !['board', 'detail'].includes(model.shown().first.menu))));
-  /** The first screen's address again, where a link can say it: a page key kept out of the address is not in one. */
-  const sameAgain = () => board() || model.shown().first.menu === 'hiding' ? contentOf('second') : null;
+  /** The first screen's address again. */
+  const sameAgain = () => (board() ? contentOf('second') : null);
   const activation = () => writes.activate(pick(['a', 'b', 'c']), pick([sameAgain, sameAgain, () => contentOf(pick(['select', 'timed', 'board']))])(), below(2) ? null : sideFor(pick(menusSide)));
 
   type Effect = { name: string; effect: () => void; call: () => void };
@@ -223,6 +244,8 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
     [2, () => tabbed() && !board() && !model.drafts().left && !model.drafts().right, () => moveOf(writes.leftPage('q', value(), pick(['push', 'replace']), { check: callbackOf() }))],
     [2, () => beside() && !model.drafts().left && !model.drafts().right, () => moveOf(writes.sidePage('q', value(), pick(['push', 'replace']), callbackOf()))],
     [3, tabbed, () => moveOf(activation())],
+    [2, tabbed, () => moveOf(writes.close(pick(['a', 'b', 'c']), contentOf(pick(['select', 'second', 'hiding', 'timed', 'board'])), below(2) ? null : sideFor(pick(menusSide))))],
+    [3, tabbed, () => moveOf(writes.open(`n${++counter}`, leftTarget()))],
     [9, () => model.size() > 1, () => {
       const delta = pick([-1, -1, -1, 1, 1, -2, 2, -3, 3].filter(by => model.cursor() + by >= 0 && model.cursor() + by < model.size()));
       return { name: `go ${delta}`, run: () => { const expected = model.pop(delta); browser.pop(delta); return { expected, made: undefined }; } };
@@ -351,7 +374,7 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
       if (result && !threw) {
         const landed = result.expected === 'landed';
         if (typeof result.made === 'boolean') expect(result.made, 'returned').toBe(landed);
-        if (result.written !== undefined && !/scope|go |activate/.test(move.name)) expect(result.written, 'onWritten').toBe(landed ? 1 : 0);
+        if (result.written !== undefined && (/^activate/.test(move.name) || !/scope|go |activate/.test(move.name))) expect(result.written, 'onWritten').toBe(landed ? 1 : 0);
       }
       if (move.name !== 'reload' && move.name !== 'another person') expect(visited.isCurrent(), 'the visit goes on').toBe(model.visit() === visitBefore);
       if (move.name !== 'reload') expect(arrived !== null && arrived !== arrivedBefore, 'an ordinary arrival').toBe(model.arrival() !== arrivalBefore);
@@ -374,7 +397,6 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
 beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage());
   vi.stubGlobal('sessionStorage', memoryStorage());
-  for (const [id, tab] of Object.entries(homes)) sessionStorage.setItem(`platform:tab:${id}`, tab);
 });
 afterEach(() => { cleanup(); tabs = null; leave = null; arrived = null; vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 

@@ -1,11 +1,11 @@
 import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Info, Pin, PinOff } from 'lucide-react';
+import { Info, Pin, PinOff, X } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { useReadOnlyPreviewDisclosureDismissal, useReadOnlyPreviewGestures } from '@ap/kernel/host';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { Button, cn, FocusTooltip, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, TransientOverlayScope, useMovableHost } from '@ap/ui';
-import type { PageFilterSummaryItem } from '../filters/PageFilterBar';
+import type { PageFilterAppliedChip, PageFilterSummaryItem } from '../filters/PageFilterBar';
 import { bindInlineEditorEscape, isInlineEditor, type EditorState, type PageExtension } from './usePageExtension';
 import { useCompactPageDensity } from '../pageDensity';
 import { focusPageFallback } from '../state/pageFocus';
@@ -39,6 +39,13 @@ export const WorkspaceQueryBarContext = createContext<{
   line?: ContextLinePage;
 } | null>(null);
 
+/**
+ * The page head a one-line page puts at both ends of its conditions line; null on a page that draws its own title row. `tail` gets what
+ * has no room on the line, the workspace's tools and the actions on the conditions, to put in the page's `⋯`. Both draw nothing until the
+ * line is up.
+ */
+export const PageLineHeadContext = createContext<{ lead: ReactNode; tail: (tools: ReactNode) => ReactNode } | null>(null);
+
 const MESSAGES = {
   page: COMPONENTS_MESSAGES.workspacePageConditions,
   more: { ko: '나머지 조건', en: 'Remaining conditions' },
@@ -53,10 +60,13 @@ type QueryEditor =
   | { liveEditor: { label: string; handle: { expand: string; collapse: string }; content: ReactNode; icon: ReactNode; handleRef: React.RefObject<HTMLButtonElement | null> } };
 
 type LineProps = QueryEditor & {
-  query: readonly PageFilterSummaryItem[];
+  /** `onClear` puts a clear button on the chip and fills it: a condition somebody brought here, not one this screen started with. */
+  query: readonly PageFilterAppliedChip[];
   selection?: ReactNode;
   pinnedTarget?: HTMLDivElement | null;
   actions: ReactNode;
+  /** `actions` hold something to press now, such as a changed query to run: they stay on a one-line page's line too. */
+  actionsNeeded?: boolean;
   chip: { query: string; page: string };
 };
 
@@ -65,7 +75,7 @@ const EMPTY_LINE: LineProps = {
   queryHandle: null, actions: null, chip: { query: '', page: '' },
 };
 
-type Chip = PageFilterSummaryItem & { tone: 'query' | 'page' };
+type Chip = PageFilterAppliedChip & { tone: 'query' | 'page' };
 const chipKey = (item: Chip) => `${item.tone}:${item.key}`;
 const LANE = 'flex min-w-0 items-center gap-1';
 const FOCUS = 'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring';
@@ -154,7 +164,16 @@ function ContextLine(props: LineProps & {
   setParameterTarget: (node: HTMLDivElement | null) => void;
   setToolbarTarget: (node: HTMLDivElement | null) => void;
 }) {
+  const head = useContext(PageLineHeadContext);
+  const oneLine = head !== null;
+  // One set of tools moves between the line and the page's `⋯`: it stays mounted while that menu is closed and when a second screen opens or closes.
+  const { host: toolsHost, adopt: adoptTools } = useMovableHost({ enabled: true, tag: 'div', className: 'contents' });
   const { query, page, actions, chip, selection, pinnedTarget, liveEditor, status, setParameterTarget, setToolbarTarget } = props;
+  useLayoutEffect(() => {
+    if (!(toolsHost instanceof HTMLDivElement)) return;
+    setToolbarTarget(toolsHost);
+    return () => { setToolbarTarget(null); };
+  }, [toolsHost, setToolbarTarget]);
   const m = useMessages(MESSAGES);
   const { t } = useI18n();
   const previewGestures = useReadOnlyPreviewGestures();
@@ -240,6 +259,12 @@ function ContextLine(props: LineProps & {
       pendingFocus.current = { from: active, kind: 'chip', index: 0, expectedFit };
     }
   }, []);
+  // Clearing turns the chip into a plain one, so its button leaves with the focus.
+  const watchClear = useDetachFocusFallback(() => {
+    const first = visibleChips.current?.querySelector<HTMLElement>('[data-context-chip]');
+    if (first) first.focus({ preventScroll: true });
+    else focusLineFallback();
+  });
   const { lane, probe, measuredFit } = useChipFit(chips.length, JSON.stringify(chips.map(chipKey)), beforeFit);
   const fit = Math.min(chips.length, measuredFit);
   useLayoutEffect(() => {
@@ -261,7 +286,7 @@ function ContextLine(props: LineProps & {
   const remaining = chips.length - fit;
   const overflowClass = cn(chip.query, 'shrink-0 tabular-nums', FOCUS);
   const overflowDigits = chips.length ? String(chips.length).length : 0;
-  const chipClass = (item: Chip) => cn(chip[item.tone], 'min-w-0 shrink-0',
+  const chipClass = (item: Chip) => cn(chip[item.onClear ? 'page' : item.tone], 'min-w-0 shrink-0', item.onClear && 'gap-1 pr-1',
     item.tone === 'query' && item.key === 'time' ? 'w-max' : 'max-w-48', FOCUS);
   const pageLabel = m('page');
   const pageState = [page.pending, page.issues].filter(Boolean).join(' · ');
@@ -340,17 +365,19 @@ function ContextLine(props: LineProps & {
     </PopoverContent>
   </Popover>;
   return <>
-    <div data-workspace-query-row className={cn('flex h-10 min-w-0 items-center gap-2 overflow-x-auto border-b border-border-chrome', compact ? 'px-4' : 'px-3')}>
+    <div data-workspace-query-row className={cn('flex h-10 min-w-0 items-center gap-2 overflow-x-auto border-b border-border-chrome', compact ? 'px-4' : 'px-3', oneLine && '[scrollbar-width:none]')}>
+      {head?.lead}
       {liveEditor ? <LineEditor editor={live} label={liveEditor.label} handle={live.shown ? liveEditor.handle.collapse : liveEditor.handle.expand}
         className={chip.query} content={liveEditor.content} pinnedTarget={pinnedTarget} fallback={moreTrigger} handleRef={liveEditor.handleRef}>
         {liveEditor.icon}
       </LineEditor> : props.queryHandle}
       <div ref={lane} data-context-chip-lane className="relative flex min-w-min flex-1 items-center overflow-hidden">
-        {/* Keep enough inline space to show +n even when every chip folds. */}
+        {/* Keep enough inline space to show +n even when every chip folds, and a chip to clear in any case. */}
+        {chips[0]?.onClear && <span aria-hidden className={cn(chipClass(chips[0]), 'invisible mr-1')}><ChipText item={chips[0]} /><span className="size-6 shrink-0" /></span>}
         {overflowDigits > 0 && <span aria-hidden className={cn(overflowClass, 'invisible')}>+{'0'.repeat(overflowDigits)}</span>}
         <div aria-hidden inert className="invisible absolute inset-x-0 top-0 h-0 overflow-hidden">
           <div ref={probe} data-context-chip-measure className={cn(LANE, 'w-max')}>
-            {chips.map(item => <span key={chipKey(item)} className={chipClass(item)}><ChipText item={item} /></span>)}
+            {chips.map(item => <span key={chipKey(item)} className={chipClass(item)}><ChipText item={item} />{item.onClear && <span className="size-6 shrink-0" />}</span>)}
             {Array.from({ length: overflowDigits }, (_, index) =>
               <span key={index} className={overflowClass}>+{'0'.repeat(index + 1)}</span>)}
           </div>
@@ -361,7 +388,7 @@ function ContextLine(props: LineProps & {
             const label = `${item.label} ${item.value}`;
             const queryChip = item.tone === 'query';
             if (!queryChip && !hasPageEditor) return <span key={key} role="group" aria-label={label} title={label} className={chipClass(item)}><ChipText item={item} /></span>;
-            return <button key={key} ref={visibleChip} data-context-chip type="button" className={chipClass(item)} title={label}
+            const open = <button key={key} ref={visibleChip} data-context-chip type="button" className={item.onClear ? cn('min-w-0 truncate rounded-xs', FOCUS) : chipClass(item)} title={item.title ?? label}
               aria-label={!queryChip && pageState ? `${label} · ${pageState}` : label}
               aria-haspopup={!queryChip && pageEditor.inline ? false : 'dialog'} aria-expanded={queryChip ? queryExpanded : pageEditor.shown}
               aria-controls={queryChip ? queryId : pageEditor.id}
@@ -370,6 +397,11 @@ function ContextLine(props: LineProps & {
                 else if (props.liveEditor) live.toggle(event.currentTarget);
                 else props.onQueryChip(event);
               }}><ChipText item={item} /></button>;
+            if (!item.onClear) return open;
+            return <span key={key} className={chipClass(item)}>{open}
+              <button ref={watchClear} type="button" aria-label={item.clearLabel} title={item.clearLabel} onClick={item.onClear}
+                className={cn('grid size-6 shrink-0 place-items-center rounded-xs hover:bg-surface-row-hover', FOCUS)}><X className="size-3" aria-hidden /></button>
+            </span>;
           })}
           {previewGestures ? <TransientOverlayScope active detached>{overflow}</TransientOverlayScope> : overflow}
         </div>
@@ -382,7 +414,7 @@ function ContextLine(props: LineProps & {
       <div ref={setParameterTarget} className="shrink-0 empty:hidden [&_[data-page-condition-triggers]]:flex-nowrap [&_[data-page-condition-triggers]]:py-0" />
       {selection}
       {!hasNotes && status}
-      <div ref={setToolbarTarget} data-workspace-toolbar-slot className="flex shrink-0 items-center empty:hidden" />
+      {!oneLine && <div ref={adoptTools} data-workspace-toolbar-slot className="flex shrink-0 items-center has-[>:empty]:hidden" />}
       {hasNotes && <Popover>
         <PopoverTrigger asChild>
           <button ref={watchNoticeTrigger} type="button" className={cn(chip.query, 'shrink-0', FOCUS)} title={noticeLabel} aria-label={noticeLabel}>
@@ -394,7 +426,8 @@ function ContextLine(props: LineProps & {
           <ul data-page-notes className="space-y-2">{page.notes.map((note, index) => <li key={index}>{note}</li>)}</ul>
         </PopoverContent>
       </Popover>}
-      {actions}
+      {(!oneLine || props.actionsNeeded) && actions}
+      {head?.tail(<><div ref={adoptTools} className="contents" />{!props.actionsNeeded && actions}</>)}
     </div>
     {!pinnedTarget && <div ref={setFallbackPinnedTarget} className="empty:hidden" />}
   </>;

@@ -219,12 +219,12 @@ it.each([undefined, 'standard'] as const)('uses category fills and legend with %
   expect(screen.getByText('정상')).toBeVisible(); expect(screen.getByText('초과')).toBeVisible();
   expect(screen.queryByText('Medium')).toBeNull(); expect(screen.queryByText('Low')).toBeNull();
   expect(option().series.some(s => s.z === 4)).toBe(true);
-  expect(itemAt(itemAt(option().series, 0)?.data, 0).label?.formatter()).toContain('15 s');
+  expect(itemAt(itemAt(option().series, 0)?.data, 0).label?.formatter()).toContain('15');
   expect(itemAt(itemAt(option().series, 0)?.data, 0).label?.formatter()).toContain('◆');
   expect(option().tooltip.formatter({ dataIndex: 0 })).toBe('A · Row: 15 s · 정상 · ◆ Check · Review');
   expect(option().tooltip.formatter({ dataIndex: 1 })).toBe('B · Row: 미측정 · 초과');
   fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
-  expect(within(screen.getByRole('table')).getAllByRole('columnheader').map(c => c.textContent)).toEqual(['x', 'y', '값', '범주', '상태', '선택']);
+  expect(within(screen.getByRole('table')).getAllByRole('columnheader').map(c => c.textContent)).toEqual(['x', 'y', '값 (s)', '범주', '상태', '선택']);
   fireEvent.click(screen.getByRole('checkbox', { name: '선택 Row · A · 정상' }));
   expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('Row · A · 정상');
   fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
@@ -258,7 +258,7 @@ it.each([
   const cell = itemAt(itemAt(option().series, 0)?.data, 0);
   expect(cell?.itemStyle.color).toBe(readColorToken(fill));
   expect(cell?.label).toMatchObject({ show: true, color: readColorToken(text.slice('text-'.length) as Parameters<typeof readColorToken>[0]) });
-  expect(cell?.label?.formatter()).toBe('15 s');
+  expect(cell?.label?.formatter()).toBe('15');
   render(<StatusBadge tone={tone}>Badge pair</StatusBadge>);
   expect(screen.getByText('Badge pair')).toHaveClass(`bg-${fill}`, text);
   const luminance = (color: string) => color.match(/[\d.]+/g)!.slice(0, 3).map(Number).map(v => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }).reduce((sum, v, i) => sum + v * itemAt([0.2126, 0.7152, 0.0722], i), 0);

@@ -19,6 +19,7 @@ import { UNRESTORED_MEMBERS, UNRESTORED_NODE_GLOBALS } from './vm-missing-global
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(testDir, '..', '..');
+const LATE_TIMERS_SETUP = path.join(testDir, 'late-timers-setup.mjs');
 const splitterUrl = pathToFileURL(path.join(testDir, 'vitest-projects.mjs')).href;
 // The two jsdom versions in the workspace.
 const JSDOM_PACKAGES = ['packages/sdk/components', 'packages/feature/screens'];
@@ -27,6 +28,8 @@ const JSDOM_PACKAGES = ['packages/sdk/components', 'packages/feature/screens'];
 function withFixture({ files, options = { jsdomVm: true }, owner = JSDOM_PACKAGES[0], inOrder = false, parent = testDir }, body) {
   const dir = mkdtempSync(path.join(parent, '.vm-selftest-'));
   const modules = path.join(repoRoot, owner, 'node_modules');
+  // Vite serves files of the package's own workspace only: a package outside this one also needs the shared setup files.
+  const fsAllow = parent === testDir ? '' : `server: { fs: { allow: ['.', ${JSON.stringify(testDir)}] } }, `;
   try {
     mkdirSync(path.join(dir, 'node_modules'));
     for (const name of ['jsdom', 'vitest']) symlinkSync(path.join(modules, name), path.join(dir, 'node_modules', name), 'dir');
@@ -34,7 +37,7 @@ function withFixture({ files, options = { jsdomVm: true }, owner = JSDOM_PACKAGE
       'vitest.config.mjs': `
 import { splitNodeAndJsdomProjects } from ${JSON.stringify(splitterUrl)};
 ${inOrder ? "import sequencer from './sequencer.mjs';" : ''}
-export default { test: { ${inOrder ? 'sequence: { sequencer }, ' : ''}projects: splitNodeAndJsdomProjects(${JSON.stringify(options)}) } };
+export default { ${fsAllow}test: { ${inOrder ? 'sequence: { sequencer }, ' : ''}projects: splitNodeAndJsdomProjects(${JSON.stringify(options)}) } };
 `,
       ...(inOrder ? { 'sequencer.mjs': SEQUENCER } : {}),
       ...files,
@@ -105,11 +108,11 @@ test('every test file lands in exactly one project, chosen by its name', () => {
   assert.deepEqual(list({}), lines((file) => (projectOf[file] === 'node' ? 'node' : 'jsdom')));
 });
 
-test('without the switch the jsdom project gets no pool, setup file or alias', () => {
+test('without the switch the jsdom project gets no pool, VM setup file or alias', () => {
   const [, jsdom, ...rest] = splitNodeAndJsdomProjects({ jsdom: { setupFiles: ['./setup.ts'] } });
   assert.deepEqual(rest, []);
   assert.deepEqual(Object.keys(jsdom), ['extends', 'plugins', 'test']);
-  assert.deepEqual(jsdom.test.setupFiles, ['./setup.ts']);
+  assert.deepEqual(jsdom.test.setupFiles, [LATE_TIMERS_SETUP, './setup.ts']);
   assert.equal('pool' in jsdom.test, false);
 });
 

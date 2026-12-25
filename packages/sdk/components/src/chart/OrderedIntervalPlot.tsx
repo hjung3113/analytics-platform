@@ -8,6 +8,7 @@ import {
   orderX,
   ORDER_GUTTER,
   ORDER_ROW_HEIGHT,
+  placeAxisTexts,
   visibleOrderedItems,
   visiblePartialGaps,
 } from './orderedIntervalGeometry';
@@ -48,7 +49,11 @@ type PlotProps = Pick<
   onBrush: (from: number, to: number) => void;
   onZoom: (factor: number, anchor?: number) => void;
 };
-const AXIS_HEIGHT = 48;
+// The axis from the top: tick text (13), two caption rows, then the point density strip on the plot. Baselines are 15–16px apart and the lower
+// caption row ends 4px above the strip, so no caption touches the ticks or the strip (#4656).
+const CAPTION_BASELINES = { upper: 28, lower: 44 };
+const DENSITY_STRIP_HEIGHT = 8;
+const AXIS_HEIGHT = CAPTION_BASELINES.lower + 4 + DENSITY_STRIP_HEIGHT;
 const { timelineGapLabelPadding: gapLabelPadding, timelineGapLabelRowHeight: gapLabelRowHeight } = CHART_MARKS;
 function orderedIntervalEdges(items: readonly OrderedTrackItem[]) {
   const lanes = new Map<string, { starts: Set<number>; ends: Set<number> }>();
@@ -280,8 +285,9 @@ export function OrderedIntervalPlot(props: PlotProps) {
       return ctx;
     };
     const ctx = setup(element, height);
-    const captionOffset = showTimeLabels ? 20 : 0;
-    const axisHeight = AXIS_HEIGHT + (captionOffset ? 24 : 0);
+    // Time labels take the baseline of the upper caption row and move both rows down by one.
+    const captionOffset = showTimeLabels ? 16 : 0;
+    const axisHeight = AXIS_HEIGHT + captionOffset;
     const x = (order: number) => orderX(order, view, plotWidth);
     const gaps = visiblePartialGaps(partialGaps, view).map(gap => {
       const start = x(gap.orderStart);
@@ -307,16 +313,15 @@ export function OrderedIntervalPlot(props: PlotProps) {
     head.font = font;
     head.fillStyle = color('--text-secondary');
     if (axisLabel) head.fillText(axisLabel, 8, 13, ORDER_GUTTER - 16);
-    let previousEnd = ORDER_GUTTER;
-    for (const tick of orderTicks(view, plotWidth)) {
+    const ticks = orderTicks(view, plotWidth).map((tick) => {
       const text = formatTick(tick);
       const extra = formatTime?.(tick) ?? '';
       const w = Math.max(head.measureText(text).width, head.measureText(extra).width);
-      const left = Math.max(ORDER_GUTTER, Math.min(width - w, x(tick) - w / 2));
-      if (left < previousEnd) continue;
+      return { text, extra, left: x(tick) - w / 2, width: w };
+    });
+    for (const { item: { text, extra }, left } of placeAxisTexts(ticks, width)) {
       head.fillText(text, left, 13, plotWidth);
       if (extra) head.fillText(extra, left, 28, plotWidth);
-      previousEnd = left + w + 12;
     }
     const first = Math.max(0, Math.floor(top / ORDER_ROW_HEIGHT));
     const last = Math.min(lanes.length, Math.ceil((top + height) / ORDER_ROW_HEIGHT));
@@ -402,9 +407,9 @@ export function OrderedIntervalPlot(props: PlotProps) {
     bins.forEach((count, i) =>
       head.fillRect(
         ORDER_GUTTER + (i * plotWidth) / bins.length,
-        axisHeight - (count / max) * 8,
+        axisHeight - (count / max) * DENSITY_STRIP_HEIGHT,
         plotWidth / bins.length,
-        (count / max) * 8,
+        (count / max) * DENSITY_STRIP_HEIGHT,
       ),
     );
     ctx.fillStyle = color('--text-secondary');
@@ -535,26 +540,27 @@ export function OrderedIntervalPlot(props: PlotProps) {
         ctx.stroke();
         ctx.setLineDash([]);
       }
-    // Marker captions stay in the axis, after all lines; no label plates over interval fills.
-    for (const marker of markers ?? [])
-      if (marker.order >= view[0] && marker.order <= view[1]) {
+    // Marker captions stay in the axis, after all lines; no label plates over interval fills. The table and the summary name every marker,
+    // also one whose caption has no room (#4658).
+    const captions = (markers ?? [])
+      .filter((marker) => marker.order >= view[0] && marker.order <= view[1])
+      .sort((a, b) => a.order - b.order)
+      .map((marker) => {
         const nearBoundary =
           marker.kind === 'inversion' &&
           markers?.some(
             (other) => other.kind === 'boundary' && Math.abs(x(other.order) - x(marker.order)) < 96,
           );
         const text = marker.kind === 'inversion' ? `↶ ${marker.label}` : marker.label;
-        head.fillStyle = color('--text-primary');
-        head.fillText(
-          text,
-          Math.max(
-            ORDER_GUTTER,
-            Math.min(width - head.measureText(text).width, x(marker.order) + 3),
-          ),
-          (nearBoundary ? 24 : 40) + captionOffset,
-          plotWidth,
-        );
-      }
+        const row: keyof typeof CAPTION_BASELINES = nearBoundary ? 'upper' : 'lower';
+        return { text, row, left: x(marker.order) + 3, width: head.measureText(text).width };
+      })
+      // A name with nothing to draw takes no room from its neighbour.
+      .filter((caption) => caption.text.trim() !== '');
+    head.fillStyle = color('--text-primary');
+    for (const row of ['upper', 'lower'] as const)
+      for (const { item, left } of placeAxisTexts(captions.filter((caption) => caption.row === row), width))
+        head.fillText(item.text, left, CAPTION_BASELINES[row] + captionOffset, plotWidth);
     if (brush) {
       paintRangeBand(ctx, color('chart-selection-outline'), x(brush[0]), x(brush[1]), height);
     }

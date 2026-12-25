@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import { AlertTriangle, ArrowDown, Link2, Link2Off, PanelRight, X } from 'lucide-react';
-import { formatNumber } from '@ap/contracts';
+import { formatNumber, type PanelInstanceInput } from '@ap/contracts';
 import { useI18n, useMessages, type MenuQueryState } from '@ap/kernel';
 import { AnalysisChart, AnalysisChartFrame, LoadingBlock, OutcomeView, QueryView, RowAction, StateMessage, type ChartSeries, type HistogramSpec, useRowOrderMotion } from '@ap/components';
 import { Button, Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@ap/ui';
@@ -9,7 +9,7 @@ import { HW_TIME_OVERVIEW_MESSAGES as O, HW_TIME_RANGE_MESSAGES as R, HW_TIME_ST
 import { formatSeconds } from '../../shared/format';
 import { EmptyPanelNotice } from './PanelNotice';
 import { isHwTimeMotionDays, summarizeMotionRange, type MotionDateRange } from './motionRangeData';
-import { useMotionRangeSelection, type MotionRangeLink } from './motionRangeSelection';
+import { useMotionRangeSelection, usePanelMotionLink, type MotionRangeLink } from './motionRangeSelection';
 
 export const MOTION_ANSWER_PANELS = {
   'motion-breakdown': { title: R.breakdown, minWidth: 165 },
@@ -30,10 +30,7 @@ export function MotionRangeControl({ link }: { link: MotionRangeLink }) {
   const { range } = useMotionRangeSelection(link);
   return <div className="flex shrink-0 items-center gap-1">
     <span data-motion-range="" className="t-caption tabular text-text-primary">{displayRange(range, m('entirePeriod'))}</span>
-    <Button type="button" variant="ghost" size="icon-xs" disabled={!range && !link.brush} aria-label={m('rangeClear')} onClick={() => {
-      link.store.setLocal(null);
-      if (link.brush) link.clearBrush();
-    }}><X className="size-3" aria-hidden /></Button>
+    <Button type="button" variant="ghost" size="icon-xs" disabled={!range && !link.brush} aria-label={m('rangeClear')} onClick={link.clearBrush}><X className="size-3" aria-hidden /></Button>
   </div>;
 }
 
@@ -74,15 +71,19 @@ export function useMotionPopulation(query: MotionDaysQuery, link?: MotionRangeLi
   };
 }
 
-export function MotionAnswer({ id, link, query, color, focus, onOpen }: {
+export function MotionAnswer({ id, panel = id, inputs, link, query, color, focus, onOpen }: {
   id: MotionAnswerId;
+  /** The declared panel that draws this answer, when it is not the answer itself. */
+  panel?: string;
+  /** What the panel reads. Omitted: what it declares. */
+  inputs?: readonly PanelInstanceInput[];
   link?: MotionRangeLink;
   query: MotionDaysQuery;
   color: ChartSeries['color'];
   focus: string | null;
   onOpen: (equipmentId: string) => void;
 }) {
-  const { response, loading, failure, data, result, full, dragUpdate } = useMotionPopulation(query, link);
+  const { response, loading, failure, data, result, full, dragUpdate } = useMotionPopulation(query, usePanelMotionLink(panel, link, inputs));
   if (failure) return <MotionRangeFailure failure={failure} />;
   if (loading) return <LoadingBlock />;
   if (!response) return <QueryView fill compact query={query}>{() => null}</QueryView>;
@@ -133,8 +134,8 @@ function RangeDistribution({ bins, full, bounds }: { bins: Summary['bins']; full
     kind: 'histogram', bins, xUnit: unit, xLabel: s('distributionX'), markContinuity: true,
     yMax: Math.max(0, ...full.map(bin => bin.count)),
     referenceLines: [
-      ...(bounds.lower === null ? [] : [{ id: 'htm-lower', value: bounds.lower, label: s('distributionLower', { value: String(bounds.lower) }), tone: 'warning' as const }]),
-      ...(bounds.upper === null ? [] : [{ id: 'htm-upper', value: bounds.upper, label: s('distributionUpper', { value: String(bounds.upper) }), tone: 'danger' as const }]),
+      ...(bounds.lower === null ? [] : [{ id: 'htm-lower', value: bounds.lower, label: s('distributionLower', { value: String(bounds.lower), unit }), tone: 'warning' as const }]),
+      ...(bounds.upper === null ? [] : [{ id: 'htm-upper', value: bounds.upper, label: s('distributionUpper', { value: String(bounds.upper), unit }), tone: 'danger' as const }]),
     ],
   };
   return <AnalysisChart chartId="hw-motion-distribution" title={tx(MOTION_ANSWER_PANELS['motion-distribution'].title)} unit={s('distributionCount')}

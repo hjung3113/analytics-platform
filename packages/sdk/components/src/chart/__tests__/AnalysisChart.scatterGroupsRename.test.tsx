@@ -138,7 +138,7 @@ describe('scatter category groups keep tooltips and labels current after renames
 
     expect(drawnTexts(plot)).toEqual(expect.arrayContaining(['EQ-0103', 'EQ-0104', 'PM1', 'PM2']));
     act(() => hoverPoint(chart, [0, 4]));
-    expect(tooltipText(plot)).toBe('ID: p1 · 이름: p1 · 그룹: G · 설비: EQ-0103 · 모듈: PM1 · 소요 시간 (s): 4 s');
+    expect(tooltipText(plot)).toBe('ID: p1 · 이름: p1 · 그룹: G · 설비: EQ-0103 · 모듈: PM1 · 소요 시간: 4 s');
 
     const callsBeforeGroupRename = state.setOptionCalls;
     await act(async () => { view.rerender(declared(specOf('설비', 'EQ-0999'))); });
@@ -146,13 +146,13 @@ describe('scatter category groups keep tooltips and labels current after renames
     expect(drawnTexts(plot)).toContain('EQ-0999');
     expect(drawnTexts(plot)).not.toContain('EQ-0103');
     act(() => hoverPoint(chart, [0, 4]));
-    expect(tooltipText(plot)).toBe('ID: p1 · 이름: p1 · 그룹: G · 설비: EQ-0999 · 모듈: PM1 · 소요 시간 (s): 4 s');
+    expect(tooltipText(plot)).toBe('ID: p1 · 이름: p1 · 그룹: G · 설비: EQ-0999 · 모듈: PM1 · 소요 시간: 4 s');
 
     const callsBeforeHeaderRename = state.setOptionCalls;
     await act(async () => { view.rerender(declared(specOf('장비', 'EQ-0999'))); });
     expect(state.setOptionCalls).toBeGreaterThan(callsBeforeHeaderRename);
     act(() => hoverPoint(chart, [0, 4]));
-    expect(tooltipText(plot)).toBe('ID: p1 · 이름: p1 · 그룹: G · 장비: EQ-0999 · 모듈: PM1 · 소요 시간 (s): 4 s');
+    expect(tooltipText(plot)).toBe('ID: p1 · 이름: p1 · 그룹: G · 장비: EQ-0999 · 모듈: PM1 · 소요 시간: 4 s');
 
     const callsBeforeEqual = state.setOptionCalls;
     await act(async () => { view.rerender(declared(specOf('장비', 'EQ-0999'))); });
@@ -168,7 +168,7 @@ describe('scatter category groups keep tooltips and labels current after renames
 
     // The tooltip is written when it opens, for the hovered point. A held drawing asks the newest formatter (the test above).
     expect(before.tooltip.formatter({ seriesIndex: 0, dataIndex: 0 })).toBe(
-      'ID: p1 · Name: p1 · Group: G · Rack: R1 · 모듈: PM1 · 소요 시간 (s): 4 s',
+      'ID: p1 · Name: p1 · Group: G · Rack: R1 · 모듈: PM1 · 소요 시간: 4 s',
     );
 
     // __scatterGroups custom series must store name/header on its data and render from that datum.

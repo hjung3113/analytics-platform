@@ -2,6 +2,25 @@
 
 exports[`preserves the complete legacy projection without opt-in fields 1`] = `
 {
+  "columns": [
+    {
+      "name": "ID",
+    },
+    {
+      "name": "Name",
+    },
+    {
+      "name": "Group",
+    },
+    {
+      "name": "Cell",
+      "unit": "ignored",
+    },
+    {
+      "name": "Duration",
+      "unit": "s",
+    },
+  ],
   "csvHeaders": [
     "ID",
     "Name",
@@ -128,6 +147,10 @@ exports[`preserves the complete legacy projection without opt-in fields 1`] = `
           "color": "rgb(102,112,131)",
         },
       },
+      "fitTitle": {
+        "name": "Cell",
+        "unit": "ignored",
+      },
       "name": "Cell (ignored)",
       "nameGap": 32,
       "nameLocation": "middle",
@@ -151,7 +174,11 @@ exports[`preserves the complete legacy projection without opt-in fields 1`] = `
           "color": "rgb(102,112,131)",
         },
       },
-      "name": "Duration (s)",
+      "fitTitle": {
+        "name": "Duration",
+        "unit": "",
+      },
+      "name": "Duration",
       "scale": true,
       "splitLine": {
         "lineStyle": {
@@ -184,8 +211,8 @@ exports[`preserves the complete legacy projection without opt-in fields 1`] = `
       "one",
       "one",
       "G",
-      "9 ignored",
-      "4 s",
+      "9",
+      "4",
     ],
     [
       "two",

@@ -18,14 +18,18 @@
 #      it ends at once when MENU_DECLARATIONS_FILE is unset). What the new server would refuse, a check that cannot run, or a
 #      compose file that starts another backend image than :local (without a restore pin file) stops here
 #   1. data services up, supported identity (platform, v0.24.0 or later), current journal vs the target migrate image's
-#      journal (read-only compare of applied migration hashes with the hashes of the image's migrations; refuses on divergence)
+#      journal (read-only compare of applied migration hashes with the hashes of the image's migrations; refuses on divergence);
+#      the job queue schema version of the database must be the one the installed backend image needs (refuses, naming the way out)
 #   2. current images (backend, migrate, and the running edge's web image) tagged :pre-<UTC timestamp> (the rollback set)
 #   3. stop the backend (writers and jobs), backup.sh --keep-stopped (under this script's maintenance lock), verify-backup.sh; either failing
-#      (or an interruption) = stop here, printing the safe restart (`start backend`; with `local`, `up -d` would run the new migrate image)
-#   4. only now the checked image ids take the :local tags, then the migrate job runs (drizzle-kit migrate); a non-zero exit leaves
+#      (or an interruption) = stop here, printing the safe restart (`docker start` of the container; with `local`, `up -d` would run the new migrate image)
+#   4. only now the checked image ids take the :local tags, then the migrate job runs (drizzle-kit migrate, then the job queue schema version, raised only because this script asks for it); a non-zero exit leaves
 #      the backend stopped and prints the restore command for the matching backup and the image rollback command
 #   5. docker compose up -d --no-build, then /health/ready must return 200; if it does not, the stack stays up on the new images over the
-#      migrated database and the script prints the `stop backend edge` command to run before any restore
+#      migrated database and the script prints the `stop backend edge` command to run before any restore. If `up -d` itself fails
+#      or is interrupted, it prints which of backend and edge run, that stop command when one does, and how to go on with the new release
+# When the backend was not running at the start, a failure from step 3 on prints one block (go on, go back) and no
+# start command.
 # A restored installation has docker-compose.restore-<project>.yml (restore.sh) pinning the three images by immutable id.
 # Then steps 4-5 run with a pin file naming the TARGET image ids (never the old pins); on success it replaces the restore
 # pin file atomically and the previous one is kept as docker-compose.restore-<project>.yml.pre-<UTC timestamp>; on failure
@@ -49,7 +53,7 @@ ENV_FILE="${BACKUP_ENV_FILE:-$OPS_ROOT/.env.production}"
 COMPOSE_FILE="${BACKUP_COMPOSE_FILE:-$OPS_ROOT/docker-compose.production.yml}"
 TARGET=''
 
-usage() { sed -n '3,35p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; }
+usage() { sed -n '3,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; }
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --help|-h) usage; exit 0 ;;
@@ -95,6 +99,7 @@ fi
 PINS_FILE="$(dirname "$COMPOSE_FILE")/docker-compose.restore-$PROJECT.yml"
 PINS_NEW=''
 PINS_PRE=''
+PINS_SWAPPED=0
 HAS_PINS=0
 IMAGE_IDS=() # backend, migrate, web
 BACKUP_DONE=0
@@ -102,8 +107,16 @@ ROLLBACK_PRINTED=0
 MIGRATE_STARTED=0
 MIGRATED=0
 QUIESCED=0
-STACK_STARTED=0
+STACK_STARTED=0 # 1: the last `up -d` was called
+STACK_UP=0      # 1: and it finished without an error or a signal
 RESTORE_CMD=''
+QUEUE_BEFORE=''
+BACKEND_ID=''
+BACKEND_WAS_RUNNING=0 # 1: the installed images and this database worked together when this run started
+EDGE_ID=''      # the image of the edge container (empty: there is none; `unreadable`: it could not be read)
+PINS_MATCH=0    # 1 only when the pin file names the images of the installed backend and edge: the one case in which it is a way back
+PINS_OTHER=''   # why not: the services for which it names another image, with both ids
+PINS_NO_ID=''   # why not: the services for which it names no image id that can be read
 
 tmp="$(mktemp -d)"
 
@@ -154,11 +167,10 @@ settle_children() { # 0 = nothing started by this run can still be working
   fi
   return 0
 }
-pins_committed() { # the pin swap (mv .new -> pin file) is the commit point: it happened when .new-<ts> is gone after the .pre-<ts> copy was made
-  [ "$HAS_PINS" -eq 1 ] && [ -n "$PINS_PRE" ] && [ -n "$PINS_NEW" ] && [ ! -e "$PINS_NEW" ]
-}
-dc_hint() { # the operator's compose command for this project (with the restore pin file when the installation has one)
-  if [ "$HAS_PINS" -eq 1 ]; then bk_dc_hint "$PINS_FILE"; else bk_dc_hint; fi
+dc_hint() { # the operator's compose command for this project (with the files bk_dc gives compose: the override and the restore pin file, when there is one)
+  local pins=''
+  [ "$HAS_PINS" -eq 0 ] || pins="$PINS_FILE"
+  bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}" "$pins"
 }
 image_rollback_cmd() { # the docker tag commands that move :local back to the :pre-<ts> rollback set
   local s=''
@@ -171,59 +183,149 @@ print_snapshot_rollback() {
   bk_log "   If using a declaration bundle, before starting or restoring the previous images, set MENU_DECLARATIONS_SNAPSHOT_FILE in $ENV_FILE to the snapshot staged for the previous release (and restore its matching bundle settings if changed)."
   bk_log "   Also clear or restore any exported MENU_DECLARATIONS_SNAPSHOT_FILE to match the previous release."
 }
+print_pins_unmatched() { # print_pins_unmatched <pin file>: why it is no way back from this run, and what is
+  local back='the release it names' why="${PINS_OTHER:+names other images than the installed $PINS_OTHER}"
+  [ -z "$PINS_NO_ID" ] || { why="${why:+$why and }names $PINS_NO_ID"; back='an earlier release (choose a backup of it that verify-backup.sh accepts)'; }
+  [ "$EDGE_ID" != unreadable ] || why="${why:+$why and }cannot be compared with the installed edge: the image of its container could not be read"
+  [ -n "$BACKEND_ID" ] || why='may not fit this database: there is no installed backend container to compare its images with'
+  bk_log "   restore pin file $1 $why. Do NOT start $PROJECT with it. To go back to $back, restore a backup taken before the first failed upgrade into a new project (restore.sh writes that project's own pin file)."
+}
+print_pins_state() {
+  if [ "$PINS_SWAPPED" -eq 1 ]; then
+    bk_log "   restore pin file $PINS_FILE already names the new images; the earlier one is kept as $PINS_PRE"
+  else
+    bk_log "   restore pin file $PINS_FILE is unchanged."
+  fi
+}
+print_backend_was_stopped() { # the only way-back text of a failed run that found the backend stopped (#4731): an order to try, restore.sh refuses a wrong choice
+  bk_log 'The backend was not running when this run started, so this script cannot tell which release this database fits. It prints no start command for the previous images.'
+  bk_log '   Go on: correct the cause and run upgrade.sh again with the same arguments.'
+  bk_log '   Go back: restore a backup of the volumes this project uses now into a new project with the images its manifest.json names, newest first. restore.sh refuses a backup whose database does not fit those images; then take the one before it.'
+  if [ "$BACKUP_DONE" -eq 1 ]; then
+    bk_log '   The backup of this run:'
+    print_snapshot_rollback
+    [ -z "$PRE_BACKEND" ] || bk_log "   image rollback: $(image_rollback_cmd)"
+    bk_log "   $RESTORE_CMD"
+  fi
+  [ "$HAS_PINS" -eq 0 ] || print_pins_state
+}
+print_start_unfinished() { # print_start_unfinished <rc> <restore advice>: the last `up -d` failed or was interrupted (a signal is noted only after it ended, so it may have finished); docker says what runs now
+  local names svc up='' down='' state stop='Stop it' go='run upgrade.sh again with the same arguments.'
+  # Plain `docker ps`: a restarting container counts too, it can come up and take writes. Never a one-off `run`.
+  if names="$(docker ps --filter "label=com.docker.compose.project=$PROJECT" --filter 'label=com.docker.compose.oneoff=False' \
+    --format '{{.Label "com.docker.compose.service"}}' 2>/dev/null)"; then
+    for svc in backend edge; do
+      if grep -qx "$svc" <<<"$names"; then up="${up:+$up, }$svc"; else down="${down:+$down, }$svc"; fi
+    done
+    state="Running or restarting: ${up:-none}; not running: ${down:-none}."
+    [ -n "$up" ] || stop=''
+  else
+    state='Docker could not be asked whether backend and edge are running.'
+    stop='If one is, stop it'
+  fi
+  bk_log "UPGRADE STOPPED (exit $1). The last \`up -d\`, on the new images over the migrated database, failed or was interrupted. $state"
+  [ -z "$stop" ] || bk_log "   $stop $2"
+  # The pin file still names the previous images, and a run that found the backend stopped prints no start command (#4731).
+  if [ "$HAS_PINS" -eq 0 ] && [ "$BACKEND_WAS_RUNNING" -eq 1 ]; then go="start it: $(dc_hint) up -d --no-build"; fi
+  bk_log "   To go on with the new release, correct the cause, then $go"
+}
 print_stopped() { # the last lines of a failed run whose maintenance work has settled: what state the stack is in now
-  local rc="$1"
+  local rc="$1" stop
   if [ "$STACK_STARTED" -eq 1 ]; then
-    bk_log "UPGRADE STOPPED (exit $rc). The stack was started (up -d) on the new images over the migrated database and stays up (restart: unless-stopped). Stop it before starting a restore: $(dc_hint) stop backend edge"
+    stop="before starting a restore: $(dc_hint) stop backend edge"
+    [ "$STACK_UP" -eq 1 ] || { print_start_unfinished "$rc" "$stop"; return 0; }
+    bk_log "UPGRADE STOPPED (exit $rc). The stack was started (up -d) on the new images over the migrated database and stays up (restart: unless-stopped). Stop it $stop"
     return 0
   fi
   bk_log "UPGRADE STOPPED (exit $rc). The backend was not started again by this script."
   { [ "$QUIESCED" -eq 1 ] && [ "$BACKUP_DONE" -eq 0 ]; } || return 0
-  # Stopped in step 3: nothing was migrated. Only `start backend` restarts the existing container without a migration.
-  bk_log "Nothing was migrated. To serve again without upgrading, restart the existing container: $(dc_hint) start backend"
+  [ "$BACKEND_WAS_RUNNING" -eq 1 ] || { bk_log 'This run migrated nothing. Whether the installation may be started as it was: backup-restore-upgrade.md, «The backend was not running when the script started».'; return 0; }
+  # Stopped in step 3: nothing was migrated. Only `docker start` restarts the existing container without a migration.
+  bk_log "Nothing was migrated. To serve again without upgrading, restart the existing container: $(bk_start_backend_cmd)"
+  # `up -d` runs the images of the pin file, so moving :local back is no way out here.
+  if [ "$HAS_PINS" -eq 1 ] && [ "$PINS_MATCH" -eq 0 ]; then print_pins_unmatched "$PINS_FILE"; return 0; fi
   [ "$TARGET" = local ] || return 0
   if [ -n "$PRE_MIGRATE" ]; then
     print_snapshot_rollback
-    bk_log "   Target local: the :local tags already hold the new images, so \`up -d\` would first run the NEW migrate image on a database without a verified backup. Use \`start backend\` only, or first move :local back: $(image_rollback_cmd)"
+    bk_log "   Target local: the :local tags already hold the new images, so \`up -d\` would first run the NEW migrate image on a database without a verified backup. Use \`$(bk_start_backend_cmd)\` only, or first move :local back: $(image_rollback_cmd)"
   else
-    bk_log "   Target local: the :local tags already hold the new images, so \`up -d\` would first run the NEW migrate image on a database without a verified backup (no :pre-$TS migrate tag was taken). Use \`start backend\` only."
+    bk_log "   Target local: the :local tags already hold the new images, so \`up -d\` would first run the NEW migrate image on a database without a verified backup (no :pre-$TS migrate tag was taken). Use \`$(bk_start_backend_cmd)\` only."
   fi
 }
-print_rollback() { # the one place that tells how to go back after a failure past the backup step; printed once
+print_previous_start() { # print_previous_start [unsettled]; last, because the job queue schema version may have to go back first
+  local now='' when='' pins_kept="restore pin file $PINS_FILE is unchanged (it still names the previous images)" read_version="$(dc_hint) exec -T postgres psql -U postgres -d platform -c 'select version from pgboss.version'"
+  # A failed run that found the backend stopped: print_rollback said it. A successful one ends in the image rollback like any other.
+  [ "$BACKEND_WAS_RUNNING" -eq 1 ] || [ "$ROLLBACK_PRINTED" -eq 0 ] || return 0
+  if [ "${1:-}" = unsettled ]; then
+    # The migrate job may still commit: no version or journal read now would be final, so no start command either.
+    [ "$PINS_MATCH" -eq 0 ] || bk_log "   $pins_kept."
+    bk_log "   The job queue schema version is unknown (it was $QUEUE_BEFORE before this upgrade). Do not start the previous release yet: the maintenance work of this run must have ended first (check below). Then read the version: $read_version, and follow backup-restore-upgrade.md, Job queue schema version."
+    return 0
+  fi
+  # With a pin file that is no way back, nothing starts the previous images on this database: the restore printed above needs no
+  # change to it, and a rerun of upgrade.sh says itself what to do when the version does not fit (check_installed_backend).
+  [ "$HAS_PINS" -eq 0 ] || [ "$PINS_MATCH" -eq 1 ] || return 0
+  # pg-boss 12.18 refuses a job queue schema newer than its own.
+  if [ "$MIGRATE_STARTED" -eq 1 ]; then
+    # Read here and never remembered: a migrate job that failed or was interrupted may have committed.
+    now="$(bk_queue_version 2>/dev/null)" || now=''
+    if [ -z "$now" ]; then
+      when="Only when the job queue schema version is $QUEUE_BEFORE again: "
+      bk_log "   The job queue schema version is unknown (it could not be read; it was $QUEUE_BEFORE before this upgrade). Before starting the previous backend image on this database, read it: $read_version. If it is not $QUEUE_BEFORE, follow backup-restore-upgrade.md, Job queue schema version."
+    elif [ "$now" != "$QUEUE_BEFORE" ]; then
+      when='After that statement: '
+      bk_log "   The migrate job moved the job queue schema from version $QUEUE_BEFORE to $now. To start the previous backend image on this database, first run: $(dc_hint) stop backend; $(dc_hint) exec -T postgres psql -U postgres -d platform -c 'update pgboss.version set version = $QUEUE_BEFORE' (backup-restore-upgrade.md, Job queue schema version)"
+    fi
+  fi
+  # A start command only when the pin file still names the images this run found installed and it applied no migration.
+  { [ "$PINS_MATCH" -eq 1 ] && [ "$PINS_SWAPPED" -eq 0 ] && [ "$MIGRATED" -eq 0 ]; } || return 0
+  if [ "$MIGRATE_STARTED" -eq 1 ] && [ "$pending" != 0 ]; then
+    bk_log "   $pins_kept. ${when}Start $PROJECT with it only if the migration journal shows none of the $pending pending migration(s) applied ($(dc_hint) exec -T postgres psql -U postgres -d platform -c 'select id, hash, created_at from drizzle.__drizzle_migrations order by id desc limit 5'): $(dc_hint) up -d; otherwise restore the backup above into a new project."
+  else
+    bk_log "   $pins_kept${when:+. }${when:-; }start the previous release with it: $(dc_hint) up -d"
+  fi
+}
+print_rollback() { # the one place that tells how to go back after a failure past the backup step (backend stopped at the start: past `stopping backend`); printed once
   [ "$ROLLBACK_PRINTED" -eq 0 ] || return 0
   ROLLBACK_PRINTED=1
+  [ "$BACKEND_WAS_RUNNING" -eq 1 ] || { print_backend_was_stopped; return 0; }
   bk_log "Rollback: restore the matching data and release inputs:"
   print_snapshot_rollback
   bk_log "   $RESTORE_CMD"
   if [ "$HAS_PINS" -eq 1 ]; then
-    if pins_committed; then
+    if [ "$PINS_MATCH" -eq 0 ]; then
+      local pins="$PINS_FILE"
+      [ "$PINS_SWAPPED" -eq 0 ] || pins="$PINS_PRE"
+      print_pins_state
+      { [ -z "$BACKEND_ID" ] || [ -z "$PINS_OTHER" ]; } || bk_log "   The backup above holds the release that was installed when this run started, not the one $pins names."
+      print_pins_unmatched "$pins"
+    elif [ "$PINS_SWAPPED" -eq 1 ]; then
       bk_log "   restore pin file $PINS_FILE already names the new images; roll back with mv -f '$PINS_PRE' '$PINS_FILE' together with the image rollback"
     elif [ "$MIGRATED" -eq 1 ]; then
       # The database of $PROJECT already has migrations the previous images do not know: starting them on it is the
       # mismatch the pin file exists to prevent.
       bk_log "   restore pin file $PINS_FILE is unchanged (it still names the previous images). Do NOT start $PROJECT with it: its database is already migrated. Go back by restoring the backup above into a new project (restore.sh writes that project's own pin file)."
-    elif [ "$MIGRATE_STARTED" -eq 1 ] && [ "$pending" != 0 ]; then
-      bk_log "   restore pin file $PINS_FILE is unchanged (it still names the previous images). Start $PROJECT with it only if the migration journal shows none of the $pending pending migration(s) applied ($(dc_hint) exec -T postgres psql -U postgres -d platform -c 'select id, hash, created_at from drizzle.__drizzle_migrations order by id desc limit 5'): $(bk_dc_hint "$PINS_FILE") up -d; otherwise restore the backup above into a new project."
-    else
-      bk_log "   restore pin file $PINS_FILE is unchanged (it still names the previous images); start the previous release with it: $(bk_dc_hint "$PINS_FILE") up -d"
-    fi
+    fi # still on the previous images, nothing known to be applied: print_previous_start says whether and how to start them
   fi
   [ -z "$PRE_BACKEND" ] || bk_log "   image rollback: $(image_rollback_cmd)"
 }
 on_exit() {
-  local rc=$?
+  local rc=$? failed_late=0
   trap '' INT TERM HUP
   trap - EXIT
-  # Before the swap .new-<ts> is only a temporary file; after it the path no longer exists and the original is the new pin.
-  if [ "$rc" -ne 0 ] && [ "$BACKUP_DONE" -eq 1 ]; then print_rollback; fi
+  # Decided before the cleanup below removes .new-<ts>: already gone here means the mv happened (a signal can skip its assignment).
+  [ -z "$PINS_PRE" ] || [ -e "$PINS_NEW" ] || PINS_SWAPPED=1
+  if [ "$rc" -ne 0 ] && { [ "$BACKUP_DONE" -eq 1 ] || { [ "$QUIESCED" -eq 1 ] && [ "$BACKEND_WAS_RUNNING" -eq 0 ]; }; }; then failed_late=1; print_rollback; fi
   [ -z "$PINS_NEW" ] || rm -f -- "$PINS_NEW"
   if settle_children; then
+    [ "$failed_late" -eq 0 ] || print_previous_start
     rm -rf -- "${tmp:?}"
     if [ "$BK_LOCK_HELD" -eq 1 ]; then
       bk_lock_release
       [ "$rc" -eq 0 ] || print_stopped "$rc"
     fi
   else
+    [ "$failed_late" -eq 0 ] || print_previous_start unsettled
     rm -rf -- "${tmp:?}"
     bk_log "UPGRADE STOPPED (exit $rc) but maintenance work of this run may still be running. The maintenance lock is KEPT: $(bk_lock_path)"
     bk_log "Check: ps -p ${CHILD_PID:-<pid above>}; docker ps --filter label=com.docker.compose.project=$PROJECT --filter label=com.docker.compose.service=migrate"
@@ -231,6 +333,49 @@ on_exit() {
     [ "$rc" -ne 0 ] || rc=1
   fi
   exit "$rc"
+}
+# The backup of step 3 pairs this database with the installed backend image, and the way back relies on that pair. An earlier
+# upgrade that did not finish, or new images started without this script, leave a pair that cannot start.
+check_installed_backend() { # sets BACKEND_WAS_RUNNING, BACKEND_NAME (only when running) and BACKEND_ID (empty without a backend container); refuses unless QUEUE_BEFORE is what that image needs
+  local cid needs
+  bk_read_running_backend
+  cid="$(bk_dc ps -a -q backend)" || bk_die 'could not ask docker for the backend container; nothing was stopped'
+  [ -n "$cid" ] || return 0
+  BACKEND_ID="$(bk_container_image backend)" || bk_die 'could not read the image of the installed backend container; nothing was stopped'
+  needs="$(bk_image_queue_version "$BACKEND_ID")" || bk_die "could not read the job queue schema version that the installed backend image $BACKEND_ID needs; nothing was stopped"
+  [ "$QUEUE_BEFORE" != "$needs" ] || return 0
+  bk_log "The job queue schema version of the database is $QUEUE_BEFORE, but the installed backend image $BACKEND_ID needs $needs."
+  if [ "$QUEUE_BEFORE" -gt "$needs" ]; then
+    bk_log 'An earlier upgrade raised the number and did not finish, or the identity cutover of a newer release applied the migration that raises it. Put it back, then upgrade again (backup-restore-upgrade.md, Job queue schema version):'
+    bk_log "   1. $(dc_hint) stop backend"
+    bk_log "   2. $(dc_hint) exec -T postgres psql -U postgres -d platform -c 'update pgboss.version set version = $needs'"
+    bk_log "   3. $(printf 'BACKUP_ROOT=%q bash %q %q --project %q --env-file %q --compose-file %q' "$BACKUP_ROOT" "$HERE/upgrade.sh" "$TARGET" "$PROJECT" "$ENV_FILE" "$COMPOSE_FILE")"
+  else
+    bk_log 'This backend image cannot start on this database: new images were started without upgrade.sh. Put the previous images back first, then run upgrade.sh again (backup-restore-upgrade.md, Job queue schema version, «Upgrade that database again»).'
+  fi
+  bk_die 'the database does not match the installed backend. Nothing was stopped or changed.'
+}
+compare_pins() { # sets EDGE_ID, PINS_MATCH, PINS_OTHER and PINS_NO_ID; never refuses, it only chooses what is printed
+  local svc installed named cid
+  # By label like bk_read_running_backend, stopped ones included: `compose ps -a` also names a one-off `run` container.
+  if ! cid="$(docker ps -a -q --filter "label=com.docker.compose.project=$PROJECT" --filter 'label=com.docker.compose.service=edge' \
+    --filter 'label=com.docker.compose.oneoff=False' 2>/dev/null)"; then
+    EDGE_ID=unreadable
+  elif [ -n "$cid" ]; then
+    { EDGE_ID="$(docker inspect --format '{{.Image}}' "$cid" 2>/dev/null)" && [[ "$EDGE_ID" =~ ^sha256:[A-Za-z0-9]+$ ]]; } || EDGE_ID=unreadable
+  fi
+  # Not the migrate image: a pin file may name a newer one next to the previous backend (restore of a rolled back installation).
+  for svc in backend edge; do
+    installed="$BACKEND_ID"
+    [ "$svc" = backend ] || installed="$EDGE_ID"
+    [ "$svc" = backend ] || [ -n "$installed" ] || continue
+    if ! named="$(bk_pins_image "$PINS_FILE" "$svc")"; then
+      PINS_NO_ID="${PINS_NO_ID:+$PINS_NO_ID and }no $svc image id that can be read"
+    elif [[ "$installed" == sha256:* ]] && [ "$named" != "$installed" ]; then
+      PINS_OTHER="${PINS_OTHER:+$PINS_OTHER and }$svc ($named, installed $installed)"
+    fi
+  done
+  if [ -n "$BACKEND_ID" ] && [ "$EDGE_ID" != unreadable ] && [ -z "$PINS_OTHER$PINS_NO_ID" ]; then PINS_MATCH=1; fi
 }
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -268,6 +413,12 @@ fi
 bk_log "project $PROJECT: data services up"
 bk_dc up -d --no-deps --wait postgres minio >/dev/null
 bk_db_hashes >"$tmp/db" || bk_die 'could not read the migration journal of database platform (a pre-0076 feedbackops install must finish the identity cutover first)'
+QUEUE_BEFORE="$(bk_queue_version)" || bk_die 'could not read the job queue schema version (pgboss.version) of database platform; nothing was stopped'
+check_installed_backend
+if [ "$HAS_PINS" -eq 1 ]; then
+  # An earlier upgrade can have started its images without replacing the pin file (it does so only after readiness).
+  compare_pins
+fi
 bk_image_hashes "${IMAGE_IDS[1]}" >"$tmp/img"
 pending="$(bk_journal_pending "$tmp/db" "$tmp/img")" || bk_die 'the database journal and the target migrate image diverge; do not upgrade. Use an image built from a descendant of the installed version, or restore a matching backup.'
 bk_log "migrations applied: $(grep -c . "$tmp/db"); pending in the target image: $pending"
@@ -277,10 +428,8 @@ TS="$(date -u +%Y%m%dT%H%M%SZ)"
 PRE_BACKEND=''
 PRE_MIGRATE=''
 PRE_WEB=''
-cid="$(bk_dc ps -a -q backend | head -n 1 || true)"
-if [ -n "$cid" ]; then
-  id="$(docker inspect --format '{{.Image}}' "$cid")"
-  docker tag "$id" "$BACKEND_REPO:pre-$TS" && PRE_BACKEND="$BACKEND_REPO:pre-$TS"
+if [ -n "$BACKEND_ID" ]; then
+  docker tag "$BACKEND_ID" "$BACKEND_REPO:pre-$TS" && PRE_BACKEND="$BACKEND_REPO:pre-$TS"
 fi
 cid="$(bk_dc ps -a -q migrate | head -n 1 || true)"
 if [ -n "$cid" ]; then
@@ -296,8 +445,8 @@ fi
 [ -z "$PRE_BACKEND" ] || bk_log "rollback images: $PRE_BACKEND ${PRE_MIGRATE:-(no migrate container)} ${PRE_WEB:-(no web image)}"
 
 # 3. Quiesce, back up, verify. A failure here leaves the backend stopped.
-bk_log 'stopping backend (writers and jobs)'
 QUIESCED=1
+bk_log 'stopping backend (writers and jobs)'
 bk_dc stop backend >/dev/null
 run_child backup env BK_LOCK_TOKEN="$BK_LOCK_OWN_TOKEN" BACKUP_PROJECT="$PROJECT" BACKUP_ENV_FILE="$ENV_FILE" BACKUP_COMPOSE_FILE="$COMPOSE_FILE" \
   BACKUP_MIGRATE_IMAGE="${BACKUP_MIGRATE_IMAGE:-${PRE_MIGRATE:-$MIGRATE_REPO:local}}" \
@@ -305,9 +454,9 @@ run_child backup env BK_LOCK_TOKEN="$BK_LOCK_OWN_TOKEN" BACKUP_PROJECT="$PROJECT
 BACKUP_DIR="$(tail -n 1 "$tmp/backup.out")"
 [ -d "$BACKUP_DIR" ] || bk_die 'backup.sh did not report a backup directory'
 bash "$BACKUP_SCRIPTS/verify-backup.sh" "$BACKUP_DIR" || bk_die "verification of $BACKUP_DIR failed; nothing was migrated and the backend stays stopped"
-BACKUP_DONE=1
 printf -v RESTORE_CMD 'BACKUP_ROOT=%q bash %q %q --project <new-project> --env-file %q --compose-file %q' \
   "$BACKUP_ROOT" "$BACKUP_SCRIPTS/restore.sh" "$BACKUP_DIR" "$ENV_FILE" "$COMPOSE_FILE"
+BACKUP_DONE=1
 
 # 4. Migrate with the new images.
 # The checked ids, not the names again: a tag moved since then must not decide what starts (target local included).
@@ -325,7 +474,8 @@ fi
 bk_log 'running the migrate job'
 MIGRATE_MAY_RUN=1
 MIGRATE_STARTED=1
-if ! run_child migrate bk_dc run --rm --no-deps migrate >&2; then
+# The only place that asks the job to raise the job queue schema version: every other start may serve an older backend.
+if ! run_child migrate bk_dc run --rm --no-deps -e RAISE_JOB_QUEUE_VERSION=1 migrate >&2; then
   bk_log 'MIGRATION FAILED. The backend stays stopped.'
   bk_log "1. Inspect what was applied: $(dc_hint) exec -T postgres psql -U postgres -d platform -c 'select id, hash, created_at from drizzle.__drizzle_migrations order by id desc limit 5'"
   bk_log "2. Forward-fix (new image, rerun this script) or go back:"
@@ -334,12 +484,15 @@ if ! run_child migrate bk_dc run --rm --no-deps migrate >&2; then
 fi
 MIGRATE_MAY_RUN=0
 [ "$pending" = 0 ] || MIGRATED=1
+# The job queue schema version is not checked here: this migrate call fails when it cannot raise it to the one the new backend
+# needs, and readiness below decides the rest. It is only read for the going-back text (print_previous_start).
 
 # 5. Start and check readiness.
 bk_log 'starting the stack'
 STACK_STARTED=1
 # --no-build: with `pull_policy: build` on the service, Compose would replace the checked image by a new build here.
-bk_dc up -d --no-build >/dev/null
+bk_dc up -d --no-build >/dev/null # in the foreground, never in a subshell: a signal to the group must wait here before on_exit removes the pins and the lock
+STACK_UP=1
 ready=0
 i=0
 while [ "$i" -lt 60 ]; do
@@ -354,11 +507,20 @@ fi
 if [ "$HAS_PINS" -eq 1 ]; then
   PINS_PRE="$PINS_FILE.pre-$TS"
   cp -p -- "$PINS_FILE" "$PINS_PRE"
-  # Commit point: after this mv a failure or signal reports the pin as already on the new images (PINS_NEW stays set; its
-  # absence is the proof).
+  # Commit point: after this mv a failure or signal reports the pin as already on the new images (on_exit).
   mv -f -- "$PINS_NEW" "$PINS_FILE"
+  PINS_SWAPPED=1
+fi
+trap '' INT TERM HUP # the upgrade is done: what follows only prints
+if [ "$HAS_PINS" -eq 1 ]; then
   bk_log "restore pin file updated to the new images: $PINS_FILE"
-  bk_log "   to roll the pins back: mv -f '$PINS_PRE' '$PINS_FILE' (together with the image rollback)"
+  if [ "$PINS_MATCH" -eq 1 ]; then
+    bk_log "   to roll the pins back: mv -f '$PINS_PRE' '$PINS_FILE' (together with the image rollback)"
+  else
+    bk_log "   the earlier one is kept as $PINS_PRE"
+    print_pins_unmatched "$PINS_PRE"
+  fi
 fi
 print_snapshot_rollback
+print_previous_start
 bk_log "UPGRADE OK. Backup taken first: $BACKUP_DIR"

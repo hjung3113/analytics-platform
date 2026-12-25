@@ -33,13 +33,14 @@ const permission = menuPermission('analytics:view');
 const endpoint = defineEndpoint<Record<string, never>, string>({
   id: 'demo.main', menuId: 'demo', permission, requiresScope: true, paramKeys: {}, kinds: [], mergeTimeDomain: false, context: { time: 'apply' },
 });
-const pageKeys = ['local', 'ovr', 'pins'];
+const pageKeys = ['local', 'ovr', 'pins', 'day'];
 const menu = testMenu({
   id: 'demo', path: '/demo', group: groupId('demo'), permission, requiresScope: true,
   context: contextCapabilities(endpoint.context), query: { mode: 'apply', autoApplyDefault: true },
-  features: { ...NO_FEATURES, savedView: true }, pageKeys, repeatedPageKeys: ['pins'],
+  features: { ...NO_FEATURES, savedView: true }, pageKeys, repeatedPageKeys: ['pins'], contextResetKeys: ['day'],
   savedViewSupport: { menuId: 'demo', menuSchemaVersion: 1, contextKeys: ['time'], pageKeys },
-  panels: [{ id: 'pub', title: { ko: '발행', en: 'Publisher' }, grain: 'item', endpoints: [endpoint], displayInputs: {}, outputs: [], queryInputs: { context: ['scopeId', 'time'], page: [] } }],
+  panels: [{ id: 'pub', title: { ko: '발행', en: 'Publisher' }, grain: 'item', endpoints: [endpoint], displayInputs: {}, outputs: [{ key: 'day', action: 'select', selection: { dimension: 'date', shape: 'range', label: { ko: '날짜', en: 'Date' } } }], queryInputs: { context: ['scopeId', 'time'], page: [] } },
+    { id: 'table', title: { ko: '표', en: 'Table' }, grain: 'item', endpoints: [endpoint], queryInputs: { context: ['scopeId', 'time'], page: [] }, displayInputs: { page: [{ key: 'day', selection: 'highlight' }] }, outputs: [] }],
 });
 const registry = createRegistry({
   permissions: [permission], spaces: [testSpace({ homeMenuId: 'demo' })],
@@ -47,7 +48,7 @@ const registry = createRegistry({
   menus: [menu],
 });
 
-interface Props { rules?: PanelSlotRules; status?: PanelStatus; hold?: Record<string, AnalysisSelection | null>; dirty?: boolean; depth?: number; away?: readonly string[]; workspace?: boolean; onClosed?: (panel: OpenPanel, cleared: readonly string[]) => void }
+interface Props { rules?: PanelSlotRules; status?: PanelStatus; hold?: Record<string, AnalysisSelection | null>; dirty?: boolean; depth?: number; away?: readonly string[]; saveBlocked?: { ko: string; en: string } | undefined; workspace?: boolean; onClosed?: (panel: OpenPanel, cleared: readonly string[]) => void }
 let host: HTMLDivElement;
 let root: Root;
 let panels: WorkspacePanels<PanelStatus>;
@@ -57,14 +58,14 @@ let toasts: ReturnType<typeof useToastsForTest>;
 let leave: ReturnType<typeof useLeaveRequest>;
 let focusReturn: ReturnType<typeof vi.fn<() => void>>;
 
-function Harness({ rules = LINKED, status = 'ready', hold = { time: RANGE }, dirty = false, depth, away, onClosed, workspace = true }: Props) {
+function Harness({ rules = LINKED, status = 'ready', hold = { time: RANGE }, dirty = false, depth, away, saveBlocked, onClosed, workspace = true }: Props) {
   platform = usePlatform();
   views = useSavedViews();
   leave = useLeaveRequest();
   toasts = useToastsForTest();
   useUnsavedGuard(dirty, { leaves: 'address' });
   panels = useWorkspacePanels(rules, {
-    hold, depth, focusReturn, away, onClosed, titles: { orig: { ko: '원본', en: 'Original' } },
+    hold, depth, focusReturn, away, saveBlocked, onClosed, titles: { orig: { ko: '원본', en: 'Original' } },
     useFacts: () => ({ facts: status, status: { orig: status } }),
   });
   // Stands for a mounted `PanelWorkspace`, which takes every request it is given.
@@ -73,10 +74,14 @@ function Harness({ rules = LINKED, status = 'ready', hold = { time: RANGE }, dir
   return null;
 }
 const BASE = '/mars/demo?v=1&scopeId=MEM&from=2026-11-01T00%3A00%3A00&to=2026-11-02T00%3A00%3A00';
+/** The server renews the session: the same user, at another revision. */
+let renew: () => Promise<void>;
 async function mount(query: string, given: Props = {}, savedViews = createFakeSavedViewStore()) {
   window.history.replaceState(null, '', BASE + query);
   const session = testSession(['analytics:view']);
-  const adapter = testAdapter({ session: () => session });
+  const listeners = new Set<() => void>();
+  const adapter = testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
+  renew = () => act(async () => { listeners.forEach(listener => listener()); });
   let props = given;
   const render = (next: Props = {}) => {
     props = { ...props, ...next };
@@ -95,7 +100,14 @@ const viewOf = (graph: MenuViewPanels | null, over: { id?: string; to?: string; 
   context: { from: RANGE.from, to: over.to ?? RANGE.to }, page: over.page ?? [], chartOptions: {}, layout: null, panels: graph,
 });
 const plain = (id: string, panel = id): PanelInstance => ({ id, source: { kind: 'declared', panel }, inputs: [], outputs: [] });
+const madeChart = (id: string, field = 'quantity'): PanelInstance =>
+  ({ id, source: { kind: 'chart', config: { version: 1, kind: 'bar', x: { field: 'storeId', type: 'category' }, measures: [{ field }] } }, inputs: [], outputs: [] });
 const open = (id: string) => act(async () => { expect(await views.select(id)).toMatchObject({ ok: true }); });
+/** The scope whose layout waits for the new view. No workspace is mounted here, so the hook captured the stored one. */
+function handedFrom() {
+  const captured = panels.workspace.handover?.captured;
+  return captured && 'from' in captured ? captured.from : undefined;
+}
 async function savedPanels() {
   let graph: MenuViewPanels | null | undefined;
   await act(async () => {
@@ -296,6 +308,240 @@ describe('focus', () => {
 });
 
 describe('owner', () => {
+  /** The store does the write at once; its answer waits. */
+  function lateAnswer(store: ReturnType<typeof createFakeSavedViewStore>, method: 'save' | 'update' | 'list') {
+    const original = store[method].bind(store) as (...args: unknown[]) => Promise<unknown>;
+    let answer = () => {};
+    const waits = new Promise<void>(done => { answer = done; });
+    Object.assign(store, { [method]: async (...args: unknown[]) => { const result = await original(...args); await waits; return result; } });
+    return () => act(async () => { Object.assign(store, { [method]: original }); answer(); });
+  }
+  const overwrite = async () => { let result!: Awaited<ReturnType<SavedViews['saveToSelected']>>; await act(async () => { result = await views.saveToSelected(); }); return result.ok ? 'saved' : result.reason; };
+  const storedIds = (store: ReturnType<typeof createFakeSavedViewStore>, id = 'view') => { const row = store.rows.get(id); return row?.kind === 'menu-view' ? row.panels?.instances.map(instance => instance.id) ?? [] : null; };
+  const CHARTS: MenuViewPanels = { version: 1, instances: [madeChart('chart-1'), plain('bars')] };
+
+  it('a renewed session opens the stored panels of the view again, without what was made since, and a save after it keeps them (#4733)', async () => {
+    const store = createFakeSavedViewStore([viewOf(CHARTS)]);
+    await mount('', { rules: PINNED, depth: 2 }, store);
+    await open('view');
+    act(() => { panels.addChart(madeChart('chart-2'), { pin: true }); });
+    const { revision } = platform;
+    await renew();
+    expect([platform.revision > revision, slots(), views.unsavedPanels]).toEqual([true, ['saved-instance-chart-1', 'bars'], null]);
+    expect([await overwrite(), storedIds(store)]).toEqual(['saved', ['chart-1', 'bars']]);
+  });
+
+  it.each([['before', true], ['after', false]])('a view saved with a new chart whose answer comes after a renewal, %s the views are read again: a step and the next save keep the chart (#4733)', async (_name, listLast) => {
+    const store = createFakeSavedViewStore([viewOf(null)]);
+    const render = await mount('', { rules: PINNED, depth: 2 }, store);
+    await open('view');
+    act(() => { panels.addChart(madeChart('chart-1')); });
+    const answer = lateAnswer(store, 'update');
+    await act(async () => { void views.saveToSelected(); });
+    expect(storedIds(store)).toEqual(['chart-1']);
+    const list = listLast ? lateAnswer(store, 'list') : async () => {};
+    await renew();
+    await answer();
+    await list();
+    await render({ depth: 3 });
+    expect([slots(), await overwrite(), storedIds(store)]).toEqual([['saved-instance-chart-1'], 'saved', ['chart-1']]);
+  });
+
+  it('a new view whose answer comes after a renewal keeps its chart, and the view that is open keeps its own (#4733)', async () => {
+    const store = createFakeSavedViewStore([viewOf(CHARTS)]);
+    const render = await mount('', { rules: PINNED, depth: 2 }, store);
+    await open('view');
+    act(() => { panels.addChart(madeChart('chart-2')); });
+    const answer = lateAnswer(store, 'save');
+    await act(async () => { void views.saveAs({ name: 'new', kind: 'menu-view' }); });
+    const made = [...store.rows.keys()].find(id => id !== 'view')!;
+    await renew();
+    await answer();
+    await render({ depth: 3 });
+    expect([views.selected?.view.id, slots(), await overwrite()]).toEqual(['view', ['saved-instance-chart-1'], 'saved']);
+    expect([storedIds(store), storedIds(store, made)]).toEqual([['chart-1'], ['chart-1', 'bars', 'chart-2']]);
+  });
+
+  it('a value held before a renewal is neither shown nor stored after it, when its read is refused then (#4733)', async () => {
+    const store = createFakeSavedViewStore([viewOf(CHARTS)]);
+    const render = await mount('', { rules: PINNED, depth: 2, hold: { day: DAYS } }, store);
+    await open('view');
+    await act(async () => { panels.add('table', { day: DAYS }); });
+    expect(JSON.stringify([panels.open, panels.graph])).toContain(DAYS.to);
+    await render({ status: 'denied', hold: { day: null } });
+    const list = lateAnswer(store, 'list');
+    await renew();
+    expect(JSON.stringify([panels.open, panels.graph])).not.toContain(DAYS.to);
+    await list();
+    expect(JSON.stringify([panels.open, panels.graph])).not.toContain(DAYS.to);
+    expect([await overwrite(), storedIds(store)]).toEqual(['saved', ['chart-1', 'bars']]);
+    expect(JSON.stringify(store.rows.get('view'))).not.toContain(`"value"`);
+  });
+
+  it('until the view is read again after a renewal, and when that fails, nothing is saved over it (#4733)', async () => {
+    const store = createFakeSavedViewStore([viewOf(CHARTS)]);
+    await mount('', { rules: PINNED, depth: 2 }, store);
+    await open('view');
+    const list = lateAnswer(store, 'list');
+    await renew();
+    expect([await overwrite(), storedIds(store)]).toEqual(['unavailable', ['chart-1', 'bars']]);
+    await list();
+    expect([slots(), await overwrite()]).toEqual([['saved-instance-chart-1', 'bars'], 'saved']);
+    const read = store.list.bind(store);
+    store.list = () => Promise.reject(new Error('offline'));
+    await renew();
+    expect([views.status, await overwrite(), storedIds(store)]).toEqual(['unavailable', 'unavailable', ['chart-1', 'bars']]);
+    store.list = read;
+    await renew();
+    expect([slots(), await overwrite(), storedIds(store)]).toEqual([['saved-instance-chart-1', 'bars'], 'saved', ['chart-1', 'bars']]);
+  });
+
+  describe('panels made after a renewal, before the views are read again (#4733)', () => {
+    const REFUSED = { ok: false, reason: 'unavailable', code: 'not-reopened' };
+    const save = async () => { let result: unknown; await act(async () => { result = await views.saveToSelected(); }); return result; };
+    const make = (id: string) => act(async () => { panels.addChart(madeChart(id), { pin: true }); });
+    /** Opens the view, renews the session and leaves the list unanswered. */
+    async function renewed(store: ReturnType<typeof createFakeSavedViewStore>, given: Props = {}) {
+      const render = await mount('', { rules: PINNED, depth: 2, ...given }, store);
+      await open('view');
+      const list = lateAnswer(store, 'list');
+      await renew();
+      expect(slots()).toEqual([]);
+      return { render, list };
+    }
+
+    it.each([
+      ['a chart', () => { panels.addChart(madeChart('own'), { pin: true }); }, ['saved-instance-own']],
+      ['a panel of the list', () => { panels.add('table'); }, ['table']],
+    ])('%s stays, the view is not written, and opening it again brings its panels and the save back', async (_name, edit, own) => {
+      const store = createFakeSavedViewStore([viewOf(CHARTS)]);
+      const { list } = await renewed(store);
+      await act(async () => edit());
+      expect(await save()).toEqual(REFUSED);
+      await list();
+      expect([views.status, slots(), views.selected?.view.id, views.unsavedPanels !== null]).toEqual(['ready', own, 'view', true]);
+      expect([await save(), storedIds(store)]).toEqual([REFUSED, ['chart-1', 'bars']]);
+      await open('view');
+      expect([slots(), await overwrite(), storedIds(store)]).toEqual([['saved-instance-chart-1', 'bars'], 'saved', ['chart-1', 'bars']]);
+    });
+
+    it('stay when the first read fails and a later one answers', async () => {
+      const store = createFakeSavedViewStore([viewOf(CHARTS)]);
+      await mount('', { rules: PINNED, depth: 2 }, store);
+      await open('view');
+      const read = store.list.bind(store);
+      store.list = () => Promise.reject(new Error('offline'));
+      await renew();
+      await make('own');
+      store.list = read;
+      await act(async () => views.refresh());
+      expect([views.status, slots(), await save()]).toEqual(['ready', ['saved-instance-own'], REFUSED]);
+    });
+
+    it('once kept, closing them opens nothing by itself; another renewal does', async () => {
+      const store = createFakeSavedViewStore([viewOf(CHARTS)]);
+      const { list } = await renewed(store);
+      await make('own');
+      await list();
+      await act(async () => panels.close('saved-instance-own'));
+      await act(async () => views.refresh());
+      expect([slots(), await save()]).toEqual([[], REFUSED]);
+      await renew();
+      expect([slots(), await overwrite()]).toEqual([['saved-instance-chart-1', 'bars'], 'saved']);
+    });
+
+    it('stay when the view is picked again or saved as a new one before the read, and can be saved', async () => {
+      const store = createFakeSavedViewStore([viewOf(CHARTS)]);
+      const { list } = await renewed(store);
+      await open('view');
+      await make('own');
+      await list();
+      expect([slots(), await overwrite(), storedIds(store)]).toEqual([['saved-instance-chart-1', 'bars', 'saved-instance-own'], 'saved', ['chart-1', 'bars', 'own']]);
+
+      const again = lateAnswer(store, 'list');
+      await renew();
+      await make('first');
+      await act(async () => { expect(await views.saveAs({ name: 'new', kind: 'menu-view' })).toMatchObject({ ok: true }); });
+      const { id } = views.selected!.view;
+      await make('second');
+      await again();
+      expect([views.selected?.view.id, slots()]).toEqual([id, ['saved-instance-first', 'saved-instance-second']]);
+      expect([await overwrite(), storedIds(store, id), storedIds(store)]).toEqual(['saved', ['first', 'second'], ['chart-1', 'bars', 'own']]);
+    });
+
+    it.each(['before', 'after'])('go with the Scope they were made in, and the view opens in one chosen %s the read', async when => {
+      const store = createFakeSavedViewStore([viewOf({ version: 1, instances: [plain('bars')] })]);
+      const { list } = await renewed(store);
+      await make('own');
+      if (when === 'after') await list();
+      await act(async () => platform.setGlobal({ scopeId: 'MEM2' }));
+      if (when === 'before') await list();
+      expect([slots(), await overwrite(), storedIds(store)]).toEqual([['bars'], 'saved', ['bars']]);
+    });
+
+    it.each([[true, ['saved-instance-own'], REFUSED], [false, ['saved-instance-chart-1', 'bars'], { ok: true }]])('decide also for a view that is of this menu version only later (made: %s)', async (made, shown, saved) => {
+      const store = createFakeSavedViewStore([viewOf(CHARTS)]);
+      await mount('', { rules: PINNED, depth: 2 }, store);
+      await open('view');
+      const row = store.rows.get('view')!;
+      store.rows.set('view', { ...row, menuSchemaVersion: 2 } as typeof row);
+      await renew();
+      expect(slots()).toEqual([]);
+      if (made) await make('own');
+      store.rows.set('view', row);
+      await act(async () => views.refresh());
+      expect([slots(), await save()]).toMatchObject([shown, saved]);
+    });
+
+    it('do not keep a condition set from being saved over', async () => {
+      const store = createFakeSavedViewStore([testSavedView({ id: 'view', kind: 'condition-set', context: { from: RANGE.from, to: RANGE.to } })]);
+      const { list } = await renewed(store);
+      await make('own');
+      await list();
+      expect([slots(), await overwrite()]).toEqual([['saved-instance-own'], 'saved']);
+    });
+  });
+
+  it.each([[false, []], [true, ['saved-instance-chart-1']]])('deleting the view that holds a chart leaves the user\'s own pin (%s) to decide what a step closes (#4733)', async (pin, left) => {
+    const store = createFakeSavedViewStore();
+    const render = await mount('', { rules: PINNED, depth: 2 }, store);
+    act(() => { panels.addChart(madeChart('chart-1'), { pin }); });
+    await savedPanels();
+    await render({ depth: 3 });
+    expect(slots()).toEqual(['saved-instance-chart-1']);
+    const { id, version } = views.selected!.view;
+    await act(async () => { expect(await views.remove(id, { expectedVersion: version })).toMatchObject({ ok: true }); });
+    expect([slots(), views.unsavedPanels]).toEqual([['saved-instance-chart-1'], 'costly']);
+    await render({ depth: 2 });
+    expect(slots()).toEqual(left);
+  });
+
+  it('a chart that takes the id of one closed while the view was being saved is not the one the view holds (#4733)', async () => {
+    const store = createFakeSavedViewStore([viewOf(null)]);
+    const render = await mount('', { rules: PINNED, depth: 2 }, store);
+    await open('view');
+    act(() => { panels.addChart(madeChart('chart-1')); });
+    act(() => { panels.addChart(madeChart('chart-2')); });
+    const answer = lateAnswer(store, 'update');
+    await act(async () => { void views.saveToSelected(); });
+    await act(async () => panels.close('saved-instance-chart-1'));
+    act(() => { panels.addChart(madeChart('chart-1', 'other')); });
+    act(() => { panels.edit(madeChart('chart-2', 'edited')); });
+    await answer();
+    expect([storedIds(store), views.unsavedPanels]).toEqual([['chart-1', 'chart-2'], 'costly']);
+    await render({ depth: 3 });
+    expect(slots()).toEqual(['saved-instance-chart-2']);
+  });
+
+  it.each([['another Scope', ['MEM2']], ['another Scope and back', ['MEM2', 'MEM']]])('a save over the open view after %s keeps its panels (#4733)', async (_name, scopes) => {
+    const store = createFakeSavedViewStore([viewOf({ version: 1, instances: [plain('bars')] })]);
+    await mount('', { rules: PINNED }, store);
+    await open('view');
+    for (const scopeId of scopes) await act(async () => platform.setGlobal({ scopeId }));
+    await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
+    expect([slots(), store.rows.get('view')]).toMatchObject([['bars'], { panels: { instances: [{ id: 'bars' }] } }]);
+  });
+
   it('starts from the address again for another Scope', async () => {
     await mount('&local=a');
     await act(async () => { addHeld(); });
@@ -396,6 +642,54 @@ describe('saved views', () => {
     await open('broken');
     expect(slots()).toEqual(['trend', 'orig']);
     expect(panels.notice?.ko).toBe(UNREADABLE);
+  });
+
+  it.each(['saveBlocked', 'blockSave'] as const)('a refused edit given as `%s` counts where the address alone opened the panels, with and without a view, until it is gone (#4638)', async way => {
+    const render = await mount('', {}, createFakeSavedViewStore([viewOf(null, { page: [['local', 'a']] })]));
+    expect(panels.graph).toBeNull();
+    const block = (reason?: { ko: string; en: string }) => way === 'saveBlocked' ? render({ saveBlocked: reason }) : act(async () => panels.blockSave(reason));
+    await block({ ko: '고르세요', en: 'Choose' });
+    expect(views.unsavedPanels).toBe('costly');
+    await open('view');
+    await block();
+    expect([panels.graph, views.unsavedPanels, views.state.modified]).toEqual([null, null, false]);
+    await block({ ko: '고르세요', en: 'Choose' });
+    expect([views.unsavedPanels, views.state.modified, views.saveBlocked.length]).toEqual(['costly', true, 1]);
+    await block();
+    expect([views.unsavedPanels, views.state.modified]).toEqual([null, false]);
+  });
+
+  it('the menu\'s refused edit and the drawer\'s are one: the menu\'s reason shows first, and the work counts until both are gone (#4638)', async () => {
+    const own = { ko: '메뉴', en: 'Menu' }, draft = { ko: '서랍', en: 'Drawer' };
+    const render = await mount('', { saveBlocked: own });
+    await act(async () => panels.blockSave(draft));
+    expect([views.saveBlocked, views.unsavedPanels]).toEqual([[own], 'costly']);
+    await render({ saveBlocked: undefined });
+    expect([views.saveBlocked, views.unsavedPanels]).toEqual([[draft], 'costly']);
+    await act(async () => panels.blockSave(undefined));
+    expect([views.saveBlocked, views.unsavedPanels]).toEqual([[], null]);
+  });
+
+  it('a held copy is unsaved until the view is saved over, saved as another or opened again (#4638)', async () => {
+    await mount('', {}, createFakeSavedViewStore([viewOf(null, { page: [['local', 'a']] })]));
+    await open('view');
+    const hold = () => act(async () => { addHeld(); });
+    await hold();
+    expect(views.unsavedPanels).toBe('easy');
+    await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
+    expect(views.unsavedPanels).toBeNull();
+    // The save keeps the view's id, so nothing but the mark tells the panel is stored once the selection goes.
+    await act(async () => views.clearSelection());
+    expect([slots(), views.unsavedPanels]).toEqual([['trend', 'orig', 'copy*'], null]);
+  });
+
+  it('a connection chosen as the panel already declares it is no change; another one is, until it is back (#4638)', async () => {
+    const follow = (use?: 'filter' | 'highlight'): PanelInstance => ({ ...plain('table'), inputs: [{ key: 'day', from: 'held-source.day', mode: 'follow', ...(use && { use }) }] });
+    const source: PanelInstance = { ...plain('held-source', 'bars'), outputs: [{ key: 'day', dimension: 'date', shape: 'range' }] };
+    await mount('', { rules: PINNED, hold: { day: DAYS } }, createFakeSavedViewStore([viewOf({ version: 1, instances: [follow(), source] })]));
+    await open('view');
+    const choose = async (use: 'filter' | 'highlight') => { await act(async () => { panels.edit(follow(use), { connections: true }); }); return views.unsavedPanels; };
+    expect([await choose('filter'), await choose('highlight')]).toEqual(['costly', null]);
   });
 
   it('keeps the unreadable notice through an edit and a refused save, until the replacement is saved', async () => {
@@ -505,8 +799,11 @@ describe('saved views', () => {
     await act(async () => panels.add('table', { day: DAYS }));
     const full = panels.open.length;
     expect(views.saveBlocked).toEqual([]);
+    const { unsavedPanels } = views;
     // The table follows the bars now that they are open, so a save has to list them too.
     await act(async () => platform.setPage({ pins: ['bars'] }));
+    // The limit blocks the save, but nobody made anything: it is no refused edit (#4638).
+    expect([unsavedPanels, views.unsavedPanels]).toEqual(['easy', 'easy']);
     expect(panels.open).toHaveLength(full + 1);
     expect(views.saveBlocked).toEqual([{ ko: '저장 한도 24개. 패널 ⋯에서 삭제하세요.', en: 'Limit: 24 saved panels. Choose Delete from a panel’s ⋯ menu.' }]);
     await act(async () => { expect(await views.saveAs({ name: 'over', kind: 'menu-view' })).toMatchObject({ ok: false, code: 'blocked' }); });
@@ -546,6 +843,47 @@ describe('a menu that lays its own panels out', () => {
     await act(async () => platform.setGlobal({ to: '2026-11-06T00:00:00' }));
     expect(panels.workspace.scope).toBe('["MEM",null]');
     expect([slots(), panels.workspace.removed]).toEqual([[], null]);
+  });
+
+  it('only a new save hands a layout over, and it is the one of the scope before it (#4680)', async () => {
+    const scoped = () => [panels.workspace.scope, handedFrom()];
+    await mount('', { rules: VIEWS }, createFakeSavedViewStore([viewOf(null)]));
+    await open('view');
+    expect(scoped()).toEqual(['["MEM","view"]', undefined]);
+    await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
+    expect(scoped()).toEqual(['["MEM","view"]', undefined]);
+    await savedPanels();
+    const made = JSON.stringify(['MEM', views.selected!.view.id]);
+    expect(scoped()).toEqual([made, '["MEM","view"]']);
+    await open('view');
+    expect(scoped()).toEqual(['["MEM","view"]', undefined]);
+    await act(async () => views.clearSelection());
+    expect(scoped()).toEqual(['["MEM",null]', undefined]);
+    await savedPanels();
+    expect(handedFrom()).toBe('["MEM",null]');
+    const { captured, onTaken } = panels.workspace.handover!;
+    await act(async () => onTaken(captured!));
+    expect(handedFrom()).toBeUndefined();
+    const source = panels.workspace.scope;
+    await savedPanels();
+    expect(handedFrom()).toBe(source);
+    await act(async () => platform.setGlobal({ scopeId: 'MEM2' }));
+    expect(handedFrom()).toBeUndefined();
+  });
+
+  it.each<[string, () => Promise<unknown>, string]>([
+    ['another view opens', () => open('view'), '["MEM","view"]'],
+    ['the Scope changes', () => act(async () => platform.setGlobal({ scopeId: 'MEM2' })), '["MEM2",null]'],
+  ])('a save that lands after %s hands nothing over (#4680)', async (_name, move, scope) => {
+    const store = createFakeSavedViewStore([viewOf(null)]);
+    await mount('', { rules: VIEWS }, store);
+    let answer!: () => void;
+    store.saveHold = new Promise<void>(resolve => { answer = resolve; });
+    let pending!: Promise<unknown>;
+    await act(async () => { pending = views.saveAs({ name: 'late', kind: 'menu-view' }); });
+    await move();
+    await act(async () => { answer(); await pending; });
+    expect([panels.workspace.scope, handedFrom()]).toEqual([scope, undefined]);
   });
 
   it('declares no scope or away slots for a menu that asks for neither', async () => {

@@ -3,6 +3,7 @@ import type { ListVocsQuery } from '@ap/feature-shared';
 import pg from 'pg';
 import type { Db } from '../../../db/client.js';
 import { HttpError } from '../../../lib/errors.js';
+import { driverError } from '../../../lib/pg-unique-violation.js';
 import type { CheckService } from '../../permissions/check-service.js';
 import { checkPermissionRequestTarget } from '../../permissions/read-projections.js';
 import { scopeIncludes, scopeIsNonEmpty } from '../../permissions/scope-service.js';
@@ -12,7 +13,8 @@ import type { ReadActorContext } from '../read-service.js';
 // ── Scope helpers ────────────────────────────────────────────────────────────
 
 /** A failure of the database itself (a PostgreSQL error, a lost or refused connection), not a bug in the caller. */
-function isDatabaseFailure(error: unknown): boolean {
+function isDatabaseFailure(thrown: unknown): boolean {
+  const error = driverError(thrown);
   if (error instanceof pg.DatabaseError) return true;
   if (!(error instanceof Error)) return false;
   const code = (error as { code?: unknown }).code;

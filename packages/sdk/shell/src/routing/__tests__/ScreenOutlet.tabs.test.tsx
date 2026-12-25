@@ -110,9 +110,9 @@ describe('two tabs on the main screen (#4523)', () => {
     });
     localStorage.setItem(boardKey, saved);
     mount('/mars/live');
-    act(() => { tabs.activate('b', '/mars/apply'); });
     const live = sessionStorage.getItem(tabKey);
     expect(live).not.toBeNull();
+    act(() => { tabs.activate('b', '/mars/apply'); });
     await back();
     expect(stampedTab()).toBe(live);
     expect(localStorage.getItem(boardKey)).toBe(saved);

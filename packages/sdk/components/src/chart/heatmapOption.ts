@@ -9,10 +9,12 @@ import { chartDiagnostic as diagnostic, type ChartRow } from './chartRows';
 import { heatmapSymbol, heatmapSymbolSize } from './analysisChartGeometry';
 import { heatmapPlotWidthByGrid, heatmapSizeByGrid, type HeatmapGridSpec } from './heatmapGridContext';
 import { CHART_MARKS, chartFontFamily, rowAxisFont } from './chartMarks';
+import { valueWithUnit } from './chartUnit';
 import { sameDrawing } from './chartDrawing';
 import { ownDecimals } from './chartNumbers';
 import type { FitNames } from './chartTextLayout';
-import { type ChartTextFont } from './chartTextMeasure';
+import { cellValuesFit } from './chartTextFit';
+import { createTextWidths, getChartFontGeneration, type ChartTextFont, type TextWidthOf, type TextWidths } from './chartTextMeasure';
 import { drawnTickLabels, shortestLabelPitch, timeLabelsFit } from './chartTimeLabels';
 import { itemAt } from '../itemAt';
 import { heatmapRampScale, type HeatmapRampScale } from './heatmapScale';
@@ -180,11 +182,15 @@ export function heatmapRamp({ scale, validThreshold, cells }: { scale: HeatmapSp
   return heatmapRampScale(domain, scale.lowerIsBetter === false ? [high, highMiddle, middle, lowMiddle, low] : diverging, decimals, scale.pivot);
 }
 
-export function buildHeatmapOption({ spec, columnTimes = heatmapColumnTimes(spec), cells, rows, scale, validThreshold, ramp, plotSize, heatmapGrid, rowFloor, effectiveControlledKey, isOutlinedKey, valueText }: {
+export function buildHeatmapOption({ spec, columnTimes = heatmapColumnTimes(spec), cells, rows, scale, validThreshold, ramp, plotSize, heatmapGrid, rowFloor, effectiveControlledKey, isOutlinedKey, valueText, unit, textWidths = createTextWidths() }: {
   spec: HeatmapSpec; columnTimes?: readonly number[] | null; cells: readonly HeatmapCell[]; rows: readonly ChartRow[];
   scale: HeatmapSpec['scale']; validThreshold: boolean; ramp: HeatmapRampScale | undefined;
   plotSize: { width: number; height: number }; heatmapGrid: HeatmapGridSpec | null; rowFloor: number | undefined;
   effectiveControlledKey: string | null; isOutlinedKey: (key: string) => boolean; valueText: (value: number | null) => string;
+  /** Read after the value in the tooltip. The cells leave it to the chart's one unit line. */
+  unit?: string;
+  /** Held by the chart, so a rebuild with the same values measures none of them again. */
+  textWidths?: TextWidths;
 }): EChartsCoreOption {
   const theme = chartTheme();
   // One computed-style read per token for this option, not two per cell; index and selection lookups by map and set (#822).
@@ -214,7 +220,33 @@ export function buildHeatmapOption({ spec, columnTimes = heatmapColumnTimes(spec
     // eslint-disable-next-line shadcn/no-raw-colors -- SDK theme token for a light label on the darkest chart fills
     const valueLight = tone('text-on-accent');
     const labelFontSize = theme.referenceLine.label.fontSize;
-    let labelFontFamily: string | undefined;
+    let measured: { generation: number; font: ChartTextFont; widthOf: TextWidthOf } | undefined;
+    /** The font is read when a cell is first drawn, so an option that never is keeps the widths of the one that was, and again when one arrives. */
+    const labelBox = (text: string | undefined, glyph: ChartStatus | undefined, inline = false) => {
+      const generation = getChartFontGeneration();
+      if (measured?.generation !== generation) measured = { generation, font: { fontFamily: chartFontFamily(), fontSize: labelFontSize, fontWeight: 400 }, widthOf: textWidths.pass() };
+      return heatmapStatusLabelSize(text, glyph, measured.font, measured.widthOf, inline);
+    };
+    type StatusPaint = ReturnType<typeof paint.status>;
+    const labelPadding = (cell: { width: number; height: number }, statusPaint: StatusPaint | undefined) => {
+      const ring = statusRing(Math.min(cell.width, cell.height));
+      return CHART_MARKS.heatmapLabelPadding + (statusPaint ? ring.border + (statusPaint.backing ? ring.backing : 0) : 0);
+    };
+    /** Each different value the plot draws. */
+    const drawnValues = new Set<string>();
+    let decided: { size: readonly [number, number]; generation: number; writes: boolean } | undefined;
+    /**
+     * Whether the grid writes its values: all do, or none, so that a missing one never reads as a cell without data. A cell without a mark
+     * decides, for its neighbours cannot tell why a mark elsewhere would take their numbers.
+     */
+    const gridWrites = (size: readonly [number, number]): boolean => {
+      const generation = getChartFontGeneration();
+      if (decided?.size !== size || decided.generation !== generation) {
+        const cell = { width: size[0], height: size[1] };
+        decided = { size, generation, writes: cellValuesFit(Array.from(drawnValues, text => ({ ...labelBox(text, undefined), padding: labelPadding(cell, undefined) })), cell) };
+      }
+      return decided.writes;
+    };
     const textByFill = new Map<string, { color: string; backgroundColor?: string }>();
     const categoryText = new Map<ThemeColorToken, { color: string; backgroundColor?: string }>();
     const labelPaint = (fill: string) => {
@@ -260,30 +292,22 @@ export function buildHeatmapOption({ spec, columnTimes = heatmapColumnTimes(spec
       const marker = markerStatus && statusMarker(markerStatus, { fontSize: labelFontSize, color: tone(statusColorToken(markerStatus)), surface });
       const label = valueText(cell.value);
       const combined = marker ? `${label}\n{statusGap| }\n${marker.formatter}` : label;
-      let measuredSize: [number, number] | undefined;
-      let fittedLabel = '';
-      const fitLabel = ([width, height]: [number, number]) => {
-        // SSR and engine substitutes can provide their own symbol size without the visual stage.
-        if (!width && !height && !(heatmapGrid && heatmapSizeByGrid.has(heatmapGrid))) return combined;
-        const ring = statusRing(Math.min(width, height));
-        const padding = CHART_MARKS.heatmapLabelPadding + (statusPaint ? ring.border + (statusPaint.backing ? ring.backing : 0) : 0);
-        if (height - 2 * padding < labelFontSize) return '';
-        const font = { fontFamily: labelFontFamily ??= chartFontFamily(), fontSize: labelFontSize, fontWeight: 400 };
-        const fits = (text: string | undefined, glyph: ChartStatus | undefined) => {
-          const box = heatmapStatusLabelSize(text, glyph, font);
-          return box.width + 2 * padding <= width && box.height + 2 * padding <= height;
-        };
-        if (fits(label, markerStatus)) return combined;
-        if (markerStatus && fits(undefined, markerStatus)) return marker?.formatter ?? '';
-        return fits(label, undefined) ? label : '';
-      };
+      if (cell.value !== null && x >= 0 && y >= 0) drawnValues.add(label);
       const formatter = () => {
         const next = (heatmapGrid && heatmapSizeByGrid.get(heatmapGrid)) ?? size;
-        if (next !== measuredSize) {
-          fittedLabel = fitLabel(next);
-          measuredSize = next;
+        // SSR and engine substitutes can provide their own symbol size without the visual stage.
+        if (!next[0] && !next[1] && !(heatmapGrid && heatmapSizeByGrid.has(heatmapGrid))) return combined;
+        const box = { width: next[0], height: next[1] };
+        const fits = (text: string | undefined, glyph: ChartStatus | undefined, inline = false) => cellValuesFit([{ ...labelBox(text, glyph, inline), padding: labelPadding(box, statusPaint) }], box);
+        const markAlone = () => marker && fits(undefined, markerStatus) ? marker.formatter : '';
+        if (cell.value !== null) {
+          if (!gridWrites(next)) return markAlone();
+          // The grid has answered for a cell without a mark. One with a mark has less room, and gives way by itself.
+          if (!status) return combined;
+          if (marker && !fits(label, markerStatus) && fits(label, markerStatus, true)) return `${label}{markGap| }${marker.formatter}`;
         }
-        return fittedLabel;
+        // The word for a missing reading is no value, so it comes here at once: it stands for its own cell alone.
+        return fits(label, markerStatus) ? combined : markAlone() || (fits(label, undefined) ? label : '');
       };
       return {
         value,
@@ -292,7 +316,7 @@ export function buildHeatmapOption({ spec, columnTimes = heatmapColumnTimes(spec
         itemStyle: { color: fill, borderWidth: 0 },
         label: {
           ...marker, show: true, position: 'inside', fontSize: labelFontSize, formatter,
-          ...(marker && { rich: { ...marker.rich, statusGap: { height: CHART_MARKS.heatmapStatusLabelGap, lineHeight: CHART_MARKS.heatmapStatusLabelGap } } }),
+          ...(marker && { rich: { ...marker.rich, statusGap: { height: CHART_MARKS.heatmapStatusLabelGap, lineHeight: CHART_MARKS.heatmapStatusLabelGap }, markGap: { width: CHART_MARKS.heatmapStatusInlineGap } } }),
           ...(category ? categoryLabelPaint(category) : labelPaint(fill ?? surface)),
           textBorderWidth: 0,
         },
@@ -309,7 +333,7 @@ export function buildHeatmapOption({ spec, columnTimes = heatmapColumnTimes(spec
   return {
     tooltip: kindItemTooltip<{ dataIndex: number }>(params => {
       const row = rows[params.dataIndex];
-      return row && [`${row.x} · ${row.y}: ${valueText(row.value)}`, row.categoryLabel, statusText(row.status), heatmapReadingDetail(row)];
+      return row && [`${row.x} · ${row.y}: ${row.value === null ? valueText(null) : valueWithUnit(valueText(row.value), unit)}`, row.categoryLabel, statusText(row.status), heatmapReadingDetail(row)];
     }),
     grid: { top: PLOT_INSET, bottom: PLOT_INSET, left: PLOT_INSET, right: PLOT_INSET, containLabel: true },
     xAxis: { type: 'category', data: columns?.labels ?? spec.xLabels, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, ...(columns ? { ...columns.axisLabel, hideOverlap: false } : { fitNames: {} }) }, splitLine: theme.splitLine },

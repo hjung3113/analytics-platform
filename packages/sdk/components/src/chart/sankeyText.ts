@@ -1,5 +1,7 @@
 import { formatText, type Lang, type TextParams } from '@ap/kernel';
-import { chartPrecision, sharePrecision, shareText, valueWriter } from './chartNumbers';
+import { chartPrecision, shareNumber, sharePrecision, shareText, valueWriter } from './chartNumbers';
+import { COMPONENTS_MESSAGES } from '../messages';
+import { bareUnit, valueWithUnit, withUnit } from './chartUnitText';
 import { SANKEY_STEP_CEILING, sankeyPaths, type SankeyGraph, type SankeyNode, type SankeyPart, type SankeyPathStop } from './sankeyModel';
 import { SANKEY_MESSAGES } from './sankeyMessages';
 import type { SankeySpec } from './sankeySpec';
@@ -17,7 +19,8 @@ const listVisits = (nth: readonly number[]) => {
 };
 
 /** Every word the chart shows for a graph, so the labels, tooltip, summary, table and CSV cannot disagree. */
-export function sankeyText(graph: SankeyGraph, spec: SankeySpec, lang: Lang, unit: string) {
+export function sankeyText(graph: SankeyGraph, spec: SankeySpec, lang: Lang, declaredUnit: string) {
+  const unit = bareUnit(declaredUnit);
   const m = (key: Key, params?: TextParams) => formatText(SANKEY_MESSAGES[key], lang, params);
   const labels = new Map([...spec.items].reverse().map(({ id, label }) => [id, label]));
   const item = (id: string | undefined) => labels.get(id ?? '') ?? id ?? '';
@@ -32,7 +35,7 @@ export function sankeyText(graph: SankeyGraph, spec: SankeySpec, lang: Lang, uni
   const sharesAt = sharePrecision(values.filter(value => !isWhole(value)).map(shareOf));
   const number = valueWriter(spec.valueFormat, chartPrecision([...values, graph.total]), lang);
   // As in every other chart, a space stands before the unit; only «%» attaches to the number.
-  const amount = (value: number) => `${number(value)}${!unit || unit.startsWith('%') ? '' : ' '}${unit}`;
+  const amount = (value: number) => valueWithUnit(number(value), unit, unit.startsWith('%') ? '' : ' ');
   const share = (value: number) => shareText(shareOf(value), sharesAt, lang, isWhole(value));
   const partId = (id: string) => [spec.parts?.label, id].filter(Boolean).join(' ');
   const part = (value: SankeyPart, members: number) => value.kind === 'named' ? partId(value.id) : value.kind === 'none' ? m('noPart') : m('other', { n: members });
@@ -113,12 +116,15 @@ export function sankeyText(graph: SankeyGraph, spec: SankeySpec, lang: Lang, uni
     return path ? [pathName(path.stops), valueShare(path.value)] : [];
   }
 
+  /** The value column is named by its unit, which is the only place the tables and the CSV say it. */
+  const valueHeader = unit || formatText(COMPONENTS_MESSAGES.chartHeaderValue, lang);
+  const shareHeader = withUnit(m('columnShare'), '%');
   /** The place column of the tables; none where columns are only layout. */
   const placeName = graph.arrangement === 'steps' ? m('columnStep') : graph.arrangement === 'ends' ? m('columnSide') : undefined;
 
   /** One projection for the table view and the CSV, each written when it is read, in the same order: every step, whatever the plot folds. A row the plot does not draw has nothing to select, and a group has no item to name. */
   function rows(): SankeyRows {
-    const numbers = (value: number) => [number(value), share(value)];
+    const numbers = (value: number) => [number(value), shareNumber(shareOf(value), sharesAt, lang, isWhole(value))];
     const raw = (value: number) => [value, graph.total ? Number((value / graph.total * 100).toFixed(1)) : 0];
     const placed = (at: string) => placeName === undefined ? [] : [at];
     const drawn = new Set([...graph.nodes, ...graph.links].map(({ key }) => key));
@@ -147,8 +153,8 @@ export function sankeyText(graph: SankeyGraph, spec: SankeySpec, lang: Lang, uni
   }
 
   return {
-    m, amount, share, base, visits, name, item, part, column, describe, offer, rows, placeName,
-    csvHeaders: [m('columnRow'), ...(placeName === undefined ? [] : [placeName]), m('columnItem'), m('leaving'), m('arriving'), m('columnPath'), unit, `${m('columnShare')} (%)`],
+    m, number, amount, share, valueHeader, shareHeader, base, visits, name, item, part, column, describe, offer, rows, placeName,
+    csvHeaders: [m('columnRow'), ...(placeName === undefined ? [] : [placeName]), m('columnItem'), m('leaving'), m('arriving'), m('columnPath'), valueHeader, shareHeader],
   };
 }
 export type SankeyText = ReturnType<typeof sankeyText>;

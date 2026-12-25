@@ -188,9 +188,24 @@ describe('declared panels', () => {
     await choice('지역 비중', '이 패널 만든 방법');
     expect(await screen.findByRole('region', { name: '이 패널 만든 방법' })).toHaveTextContent('regionShareGrain');
     await press('패널 추가');
-    expect(await screen.findByRole('option')).toHaveAttribute('aria-disabled', 'true');
-    expect(screen.getByRole('option', { name: '지역 비중' })).toHaveAccessibleDescription('이미 있음');
+    expect(await screen.findByRole('option', { name: '지역 비중' })).toHaveAccessibleDescription('이미 있음');
+    expect(screen.getByRole('option')).not.toHaveAttribute('aria-disabled');
     expect((await saved())?.instances.map(({ id }) => id)).toEqual(['regionShare']);
+  });
+
+  it('`explain.except` draws a declared panel without the explanation and leaves the others theirs', async () => {
+    await mount(<DeclaredWorkspace {...declaredWorkspace({ ...abilities, explain: { except: ['days'] } })} />);
+    const explained = async (title: string) => {
+      await show(title);
+      await press(`${title} 동작`);
+      await screen.findByRole('menu');
+      const found = screen.queryByRole('menuitem', { name: '이 패널 만든 방법' }) !== null;
+      await userEvent.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+      return found;
+    };
+    expect(await explained('날짜별 주문')).toBe(false);
+    expect(await explained('매장별 주문')).toBe(true);
   });
 
   it('«추가하면 고정» pins in the same history entry, and is there only when the menu declares pins', async () => {
@@ -266,7 +281,7 @@ describe('a panel that holds, and the panel it holds from', () => {
       await actions('지역 비중');
       const item = screen.getByRole('menuitem', { name });
       expect(item).toHaveAttribute('aria-disabled', 'true');
-      expect(item).toHaveAccessibleDescription('이 차트에서 붙잡은 패널이 있습니다');
+      expect(item).toHaveAccessibleDescription('이 차트의 선택을 유지 중인 패널이 있습니다');
       await userEvent.click(item);
       await userEvent.keyboard('{Escape}');
       expect(tab('지역 비중')).not.toBeNull();
@@ -321,6 +336,17 @@ describe('made charts', () => {
     await go(() => platform.setPage({ [STORES]: ['west'] }));
     await show('날짜별 주문');
     expect(await screen.findByText('추세 west')).toBeInTheDocument();
+  });
+
+  it('a value the menu marks as not to be picked is drawn and left out of the picks', async () => {
+    await mount(<DeclaredWorkspace {...declaredWorkspace({ ...abilities, charts: { body: (chart: MadeChartPanel) => <MadeChartFrame chart={chart} rows={ROWS.bar} isPointSelectable={({ x }) => x !== 'south'} /> } })} />);
+    await makeChart('막대');
+    await show(TITLE);
+    await userEvent.click(await screen.findByRole('button', { name: '표로 보기' }));
+    expect(await screen.findByRole('row', { name: /south/ })).toHaveTextContent('30');
+    await userEvent.click(await screen.findByRole('button', { name: / 더보기$/ }));
+    await press('이 지점만 선택');
+    await waitFor(() => expect(platform.pageParams('chart-1.selection')).toEqual(['west']));
   });
 
   it.each([

@@ -134,7 +134,7 @@ export const EXPLORER_MESSAGES = {
   roundHandoffTitleOne: { ko: '차수에 근거 위치 {count}개 넘기기', en: 'Hand off 1 evidence location to Round' },
   roundHandoffTitle: { ko: '차수에 근거 위치 {count}개 넘기기', en: 'Hand off {count} evidence locations to Round' },
   roundHandoffDescription: { ko: '근거 위치 참조만 전달 · 공식 FAIL·기술 지식은 별도 확정', en: 'Transfers evidence locations only · Official FAIL and knowledge are confirmed separately' },
-  roundHandoffNote: { ko: 'fileRef · line · fileSha256만 전달 · 본문 없음', en: 'Transfers fileRef · line · fileSha256 only · No source body' },
+  roundHandoffNote: { ko: '파일 참조 · 줄 번호 · 파일 해시만 전달 · 본문 없음', en: 'Transfers the file reference · line number · file hash only · No source body' },
   handoffSending: { ko: '전달 중…', en: 'Sending…' },
   roundHandoffConfirm: { ko: '참조 전달', en: 'Send references' },
   basketTitle: { ko: '근거 위치 바구니', en: 'Evidence basket' },
@@ -183,7 +183,7 @@ export const EXPLORER_MESSAGES = {
   exportRowsError: { ko: '1–10,000행 범위를 입력하세요. 초과 범위를 자르지 않습니다.', en: 'Enter a range of 1–10,000 rows. Larger ranges are not truncated.' },
   exportFormatLabel: { ko: '형식', en: 'Format' },
   exportLimits: { ko: '행 10,000 · 5MB · 일일 20회 · 동시 1건. 권한과 남은 한도는 요청마다 다시 확인합니다.', en: '10,000 rows · 5 MB · 20/day · 1 concurrent. Permissions and quota are checked on each request.' },
-  exportAdapterUnsupported: { ko: '현재 어댑터는 내보내기 미지원 · 연결·내보내기 권한 필요', en: 'Current adapter does not support export · Connection and export permission required' },
+  exportAdapterUnsupported: { ko: '이 환경에서는 내보내기를 지원하지 않습니다. 연결과 내보내기 권한이 필요합니다.', en: 'Export is not supported in this environment. It needs a connection and export permission.' },
   exportButton: { ko: '내보내기', en: 'Export' },
 
   // Sample creation dialog & field validation

@@ -163,7 +163,7 @@ it('keeps transparent dashed brushStyle, inBrush.liftZ: 0 and visible cell label
   pointer('mousedown', -0.2, -0.2);
   pointer('mousemove', 0.2, 0.2);
   const labels = [...image.querySelectorAll('svg text')].map(node => node.textContent);
-  expect(labels).toContain('10 s');
-  expect(labels).toContain('20 s');
+  expect(labels).toContain('10');
+  expect(labels).toContain('20');
   pointer('mouseup', 0.2, 0.2);
 });

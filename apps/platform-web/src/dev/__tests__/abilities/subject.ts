@@ -59,9 +59,9 @@ export type Names = {
   period: { at: string; stays: string; days: readonly [from: string, to: string] };
   /**
    * Address holding one value the data does not have, the same address without it, whether the main read ends without a result there or
-   * with a chart that has no marks, the panel or the condition editor that names the value, and what resets that category.
+   * with bars the checks hide, the panel or the condition editor that names the value, and what resets that category.
    */
-  badValue: { at: string; clean: string; value: string; ends: 'empty' | 'no marks'; panel?: string; opens?: string; resets: string };
+  badValue: { at: string; clean: string; value: string; ends: 'empty' | 'filtered'; panel?: string; opens?: string; resets: string };
   /** One checkable value. `opens` is the button that shows the checks. */
   check: { at: string; opens?: string; value: string };
   /** A mark whose selection narrows other panels, what the selection bar calls its kind, and a second mark of the same chart. */

@@ -2,7 +2,7 @@ import { Inbox, TriangleAlert } from 'lucide-react';
 import { CHART_PANEL_OUTPUT_KEY, chartFieldMeta, type ChartConfig, type MenuChartFields, type PanelInstance, type ReadChartPanel } from '@ap/contracts';
 import { useI18n, useMessages, usePlatformSelector } from '@ap/kernel';
 import { Button } from '@ap/ui';
-import { AnalysisChartFrame } from '../../chart/AnalysisChartFrame';
+import { AnalysisChartFrame, type AnalysisChartFrameProps } from '../../chart/AnalysisChartFrame';
 import { resolveChartConfig, type ChartConfigRow } from '../../chart/resolveChartConfig';
 import { useFocusContextEditor } from '../../filters/QueryBarStatus';
 import { COMPONENTS_MESSAGES, OUTCOME_OPEN_CONDITIONS } from '../../messages';
@@ -22,6 +22,13 @@ export function PanelReason({ title, body }: { title: string; body?: string }) {
   </div>;
 }
 
+type MadeChartFrameProps = {
+  chart: MadeChartPanel;
+  rows: readonly ChartConfigRow[];
+  /** Points the chart draws but does not let the reader pick. The rows alone cannot tell a value that was never observed from one observed without a number, so the menu says which has nothing to follow. Every point can be picked when omitted. */
+  isPointSelectable?: AnalysisChartFrameProps['isPointSelectable'];
+};
+
 /**
  * Draws a made chart from the rows its menu read: one row per value of the breakdown, and per day (`YYYY-MM-DDTHH:mm:ss`) for a line. A bar
  * publishes its picked values as `<instance id>.selection`. Rows that do not fit the chart name the field instead of drawing part of it.
@@ -30,7 +37,7 @@ export function PanelReason({ title, body }: { title: string; body?: string }) {
  * exports use it. Instance ids repeat between menus and after a deletion, so the rest keeps the notes of other charts apart, and a saved view
  * finds its own again. Changing this form orphans the notes already stored.
  */
-export function MadeChartFrame({ chart: { instance, config, fields, kind, measure, breakdown, title }, rows }: { chart: MadeChartPanel; rows: readonly ChartConfigRow[] }) {
+export function MadeChartFrame({ chart: { instance, config, fields, kind, measure, breakdown, title }, rows, isPointSelectable }: MadeChartFrameProps) {
   const { lang, t, tx } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   const menuId = usePlatformSelector(platform => platform.route?.menu.id);
@@ -43,6 +50,6 @@ export function MadeChartFrame({ chart: { instance, config, fields, kind, measur
   const meta = chartFieldMeta(fields, lang);
   const resolved = resolveChartConfig(config, rows, meta, lang);
   if (resolved.status === 'problem') return <PanelReason title={m('chartPanelCannotDraw', { field: meta[resolved.problem.field]?.label ?? resolved.problem.field })} />;
-  return <AnalysisChartFrame chartId={chartId} title={tx(title)} summary="quiet" size="fill" {...resolved.frame}
+  return <AnalysisChartFrame chartId={chartId} title={tx(title)} summary="quiet" size="fill" {...resolved.frame} isPointSelectable={isPointSelectable}
     analysisSelectionOutput={kind === 'line' ? undefined : { panelId: instance.id, instanceId: instance.id, key: CHART_PANEL_OUTPUT_KEY }} />;
 }

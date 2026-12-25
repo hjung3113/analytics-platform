@@ -63,15 +63,15 @@ JS=$(curl -fsS "$HOST/" | grep -o '/assets/[^"]*\.js' | head -n 1); if [ -n "$JS
 
 운영 backend에는 root 키 대신 `STORAGE_S3_ACCESS_KEY_ID`·`STORAGE_S3_SECRET_ACCESS_KEY`를 줍니다. `minio-bootstrap`은 기존 `MINIO_IMAGE`의 `mc`로 버킷을 만들고, root 아래 서비스 계정을 생성하거나 같은 access key의 secret·정책을 갱신합니다. 이미지에는 `mc admin user svcacct add/edit/info`가 있어야 합니다. `mc`는 access key 3~20자, secret key 8~40자만 받습니다(`openssl rand -hex 8`, `openssl rand -hex 16`). 길이가 벗어나면 `production-preflight.sh`가 먼저 멈춥니다. 정책은 지정 버킷의 위치·목록 조회와 객체 get/put/delete와 실패한 multipart 업로드 중단만 허용하며, 다른 버킷·버킷 삭제·관리 API는 허용하지 않습니다. root 키는 MinIO 서버와 일회성 bootstrap에만 전달됩니다.
 
-복구 pin 파일을 쓰는 기존 설치도 먼저 아래 1~2단계로 새 키를 설정합니다. 그 뒤 이 버전의 `upgrade.sh`를 실행하면 예전 `minio-bootstrap`의 backend 이미지 pin을 `MINIO_IMAGE`로 교체합니다. 아래 3단계처럼 bootstrap을 직접 실행할 때는 먼저 pin 파일에서 해당 서비스의 `image`를 현재 `MINIO_IMAGE`로 고치고, 아래 명령에도 그 pin 파일을 `-f`로 포함합니다. 새 볼륨 복구는 객체 검증 뒤 같은 bootstrap을 실행하고 나서 backend 준비 상태를 확인합니다.
+복구 pin 파일을 쓰는 기존 설치도 먼저 아래 1~2단계로 새 키를 설정합니다. 그 뒤 이 버전의 `upgrade.sh`를 실행하면 예전 `minio-bootstrap`의 backend 이미지 pin을 `MINIO_IMAGE`로 교체합니다. 아래 3단계처럼 bootstrap을 직접 실행할 때는 먼저 pin 파일에서 해당 서비스의 `image`를 현재 `MINIO_IMAGE`로 고칩니다. 아래의 `P` 정의가 그 pin 파일을 함께 넣습니다. 새 볼륨 복구는 객체 검증 뒤 같은 bootstrap을 실행하고 나서 backend 준비 상태를 확인합니다.
 
-기존 설치는 다음 순서로 전환합니다. 버킷·객체·DB 데이터는 바꾸지 않습니다.
+기존 설치는 다음 순서로 전환합니다. 버킷·객체·DB 데이터는 바꾸지 않습니다. `P`는 위 「운영」의 새 볼륨용 정의 대신 [oidc-and-images.md의 「Production stack」](oidc-and-images.md#production-stack)에 있는 정의를 씁니다.
 
 1. `.env.production`을 안전한 위치에 백업하고, 두 `STORAGE_S3_*` 키를 새 난수로 채웁니다. root user/password와 각각 다른 값이어야 하며 파일은 0600으로 유지합니다.
 2. `bash scripts/release/production-preflight.sh .env.production`을 실행합니다.
 3. `$P run --rm minio-bootstrap`으로 계정·정책을 먼저 적용합니다. 실패하면 backend를 바꾸지 않고 이미지의 `mc` 지원과 설정을 확인합니다.
 4. `$P up -d --force-recreate backend`로 새 키를 반영합니다. `restart`만으로 환경 변수는 바뀌지 않습니다. 첨부 파일 업로드·조회·삭제를 확인하고, 새 계정으로 다른 버킷 접근·버킷 삭제·관리 API가 거부되는지 확인합니다.
-5. 종전 root 키가 backend에 노출되었던 설치는 점검 창에서 root password도 교체하고 `$P up -d minio` 후 `$P run --rm minio-bootstrap`을 다시 실행합니다. 백업 작업의 root 설정도 함께 맞춥니다.
+5. 종전 root 키가 backend에 노출되었던 설치는 점검 창에서 root password도 교체하고 `$P up -d minio minio-bootstrap`으로 두 컨테이너를 새 password로 다시 만듭니다. `$P ps -a minio-bootstrap`의 STATUS가 `Exited (0)`이어야 합니다. 다른 종료 코드면 `$P logs minio-bootstrap`에서 원인을 찾아 고치고, 점검 창이 끝나기 전에 위 `up -d` 명령을 다시 실행합니다. `run --rm minio-bootstrap`만 실행하면 기존 `minio-bootstrap` 컨테이너에 예전 password가 남습니다. 백업 작업의 root 설정도 함께 맞춥니다.
 
 다음 서비스 키 교체는 새 access key로 1~4단계를 반복한 뒤, 이전 서비스 계정을 관리자가 `mc admin user svcacct rm <alias> <old-access-key>`로 폐기합니다. 같은 access key의 secret만 갱신하면 계정 갱신과 backend 재생성 사이에 기존 프로세스의 요청이 실패하므로 점검 창에서만 수행합니다. 실패 시 이전 서비스 키와 정책을 bootstrap으로 복구하고 backend를 재생성합니다.
 
@@ -90,7 +90,7 @@ JS=$(curl -fsS "$HOST/" | grep -o '/assets/[^"]*\.js' | head -n 1); if [ -n "$JS
 | `bootstrap` | 프로파일 `bootstrap`, `run --rm`으로만 | 7단계 |
 | `set-actor-role` | 프로파일 `admin`, `run --rm`으로만 | 10단계 |
 
-이 표의 번호는 이 글 안에서만 씁니다. [oidc-and-images.md](oidc-and-images.md)의 「Production stack」은 같은 순서를 1~7(1a·4a 포함)로 셉니다. 복구한 프로젝트는 그쪽의 `PIN` 정의를 따르고, 이 글의 `$P`와 `stack-status.sh`는 `PIN` 없는 기본 구성만 봅니다.
+이 표의 번호는 이 글 안에서만 씁니다. [oidc-and-images.md](oidc-and-images.md)의 「Production stack」은 같은 순서를 1~7(1a·4a 포함)로 셉니다. 복구한 프로젝트는 그쪽의 `PIN` 정의를 따릅니다. 이 글의 `$P`는 `PIN` 없는 기본 구성만 봅니다.
 
 프로파일 뒤의 네 서비스는 `up -d`로 실행되지 않습니다. 위 표의 `run --rm` 명령으로만 돕니다. `run`은 해당 프로파일을 알아서 켭니다.
 
@@ -129,7 +129,7 @@ Admin이 되어도 **Scope가 필요한 분석 메뉴는 열리지 않습니다.
 
 ### 상태 점검 스크립트
 
-`scripts/release/stack-status.sh [env 파일]`은 다음을 봅니다. `PROJECT` 환경 변수로 프로젝트 이름을 바꿉니다(기본 `platform-api`).
+`scripts/release/stack-status.sh [env 파일]`은 다음을 봅니다. `PROJECT` 환경 변수로 프로젝트 이름을 바꿉니다(기본 `platform-api`). 그 프로젝트의 pin 파일이 있으면 첫 줄에 출력하는 `P`에 함께 넣습니다. 이때는 상태만 보여 주고, 시작 명령 대신 [복원한 설치를 시작하는 절](backup-restore-upgrade.md#starting-a-restored-installation)을 알려 줍니다. 이미지 3개는 pin 파일이 ID로 가리키므로 확인하지 않습니다.
 
 - 설정 파일이 preflight를 통과하는가, 이미지 3개가 있는가
 - postgres, minio, backend, edge가 떠 있는가, `migrate`·`minio-bootstrap`이 정상 종료(exit 0)했는가
@@ -165,7 +165,7 @@ Admin이 되어도 **Scope가 필요한 분석 메뉴는 열리지 않습니다.
 1. 호스트에 디렉터리 둘을 만듭니다. 선언 묶음(`menu-declarations.json`), 앱 빌드가 쓴 `menu-declarations.snapshot.json`, 교체할 `platform-systems.json`(선택)은 `MENU_ASSEMBLY_DIR`에, 전달기 신원 키는 `MENU_KEY_DIR`에 둡니다. 신원 키는 묶음에 envelope 목적지가 있을 때만 필요합니다(연결기만 쓰는 묶음은 키 없이 올라갑니다). 키 파일은 backend 컨테이너의 실행 사용자(이미지의 `USER node`, 보통 uid/gid 1000)가 읽어야 합니다. 마운트는 호스트의 소유자·모드를 그대로 가져가므로 `chown -R 1000:1000 "$MENU_KEY_DIR" && chmod 0700 "$MENU_KEY_DIR" && chmod 0600 "$MENU_KEY_DIR"/<키 파일>`처럼 맞춥니다. 운영자 계정으로 읽힌다고 컨테이너에서 읽히는 것은 아닙니다(root 소유 0600이면 읽지 못합니다). 다른 uid로 실행하면 `.env.production`에 `MENU_RUNTIME_UID`·`MENU_RUNTIME_GID`를 적어 preflight가 그 사용자로 검사하게 합니다.
 2. `.env.production`에 [`.env.production.example`](../../.env.production.example)의 `MENU_*` 항목을 채웁니다. 파일 경로는 컨테이너 안 경로입니다(`/menu-assembly/…`, `/menu-identity/…`). 교체 업무 시스템 파일은 `PLATFORM_SYSTEMS_FILE=/menu-assembly/platform-systems.json`.
 3. `scripts/release/production-preflight.sh .env.production`이 묶음·스냅샷이 호스트에 있고 읽히는지 봅니다. `MENU_IDENTITY_KEY_FILE`을 적었다면 그 파일이 있는지, world-readable이 아닌지, backend 실행 사용자가 읽을 수 있는지, 키 id가 함께 있는지도 봅니다. 키가 필요한지(envelope 목적지가 있는지)는 서버가 묶음을 읽고 판단하며, 필요한데 없으면 기동하지 않습니다(fail closed). 스냅샷에 있는데 서버가 제공하지 않는 엔드포인트도 이 단독 실행이 아니라 기동 때 거부됩니다. backend 로그의 `this server does not serve` 줄 끝에 빠진 id가 모두 JSON 배열로 나옵니다. id마다 정합니다. 제공할 id는 묶음의 `endpoints`와 `endpointOwners`에 추가하고, 일부러 제공하지 않을 id만 `unimplementedEndpoints`에 적습니다. 이미 도는 설치를 올릴 때는 `upgrade.sh`가 서비스를 멈추기 전에 새 이미지로 `backend` 서비스의 일회용 컨테이너를 띄워 묶음과 스냅샷을 검사하고, 빠진 id가 있으면 같은 줄을 보여 주고 멈춥니다. 검사하지 않는 것과 롤백은 [업그레이드 절차](backup-restore-upgrade.md#upgrade)를 따릅니다.
-4. `docker compose --env-file .env.production -f docker-compose.production.yml up -d`로 backend를 다시 만듭니다. `restart backend`는 컨테이너를 만들 때의 환경 변수와 마운트를 그대로 쓰므로 `.env.production`을 고친 뒤에는 반영되지 않습니다. 같은 설정에서 마운트된 파일 내용만 바꿨을 때만 `restart backend`로 다시 읽힙니다.
+4. `$P up -d`로 backend를 다시 만듭니다. `P`는 [oidc-and-images.md의 「Production stack」](oidc-and-images.md#production-stack)에 있는 정의를 씁니다. 복원한 설치의 프로젝트 이름과 pin 파일이 들어갑니다. `restart backend`는 컨테이너를 만들 때의 환경 변수와 마운트를 그대로 쓰므로 `.env.production`을 고친 뒤에는 반영되지 않습니다. 같은 설정에서 마운트된 파일 내용만 바꿨을 때만 `restart backend`로 다시 읽힙니다.
 
 `MENU_DECLARATIONS_FILE`을 비우면 서버의 조립 처리와 위 preflight 검사만 꺼집니다. 두 마운트는 compose에 그대로 남아 있어(비운 경우 빈 `menu-assembly/`) 디렉터리 내용은 backend에서 읽을 수 있는 상태이므로, 키를 쓰지 않는다면 `MENU_KEY_DIR`을 키가 없는 디렉터리로 두세요. `docker compose config`에는 키 경로·URL이 나오므로 [주의](#주의)대로 붙이지 않습니다.
 

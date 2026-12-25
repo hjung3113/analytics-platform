@@ -1,6 +1,6 @@
 // @vitest-environment node
 import * as echarts from 'echarts/core';
-import { BarChart, LineChart, ScatterChart } from 'echarts/charts';
+import { BarChart, CustomChart, LineChart, ScatterChart } from 'echarts/charts';
 import { DataZoomComponent, GridComponent, MarkAreaComponent, MarkLineComponent, TooltipComponent } from 'echarts/components';
 import { LabelLayout } from 'echarts/features';
 import { SVGRenderer } from 'echarts/renderers';
@@ -12,7 +12,7 @@ import type { ChartSeries } from '../AnalysisChartFrame';
 import { baselineInput } from '../__fixtures__/baselineInput';
 import { itemAt } from '../../itemAt';
 
-echarts.use([LineChart, BarChart, ScatterChart, DataZoomComponent, GridComponent, TooltipComponent, MarkAreaComponent, MarkLineComponent, LabelLayout, SVGRenderer]);
+echarts.use([LineChart, BarChart, CustomChart, ScatterChart, DataZoomComponent, GridComponent, TooltipComponent, MarkAreaComponent, MarkLineComponent, LabelLayout, SVGRenderer]);
 
 // What ECharts really draws: the built option rendered by its server-side SVG renderer. A jsdom test with a mocked chart cannot see a label that is never
 // created (F1), a label wider than the segment ECharts resolved (F4) or a min/max cue that replaces a segment value (#3325).
@@ -53,6 +53,31 @@ it('draws one text label per declared row, including a row with no measured bar'
   });
   expect(total).toEqual(['800 · 98.5%', 'Unmeasured override']);
   expect(segment).not.toContain('Default empty label');
+});
+
+describe('a declared row label in a narrow chart (#4747)', () => {
+  const texts = ['4.84 s', '10.76 s', '1,204.68 s'];
+  const displayed = [bar('a', 'chart-blue', R, [4.84, 10.76, 1204.68])];
+  const drawnAt = (width: number, more: Partial<ChartOptionInput> = {}) => draw(displayed, R, { width, height: 150 }, {
+    stacked: false, valueLabels: undefined, rowLabels: { name: 'Average', byCategory: new Map(R.map((row, i) => [row, itemAt(texts, i)])) }, rowLabelWidth: 'auto', ...more,
+  }).total;
+  it.each([['fixed-pitch rows', {}], ['rows that share the height', { rowPitch: undefined }]] as const)('writes the values of all rows whole or none of them at every width of %s, and loses none as it grows', (_, more) => {
+    let before: string[] = [];
+    const seen = new Set<string>();
+    for (let width = 40; width <= 400; width += 1) {
+      const now = drawnAt(width, more);
+      expect(before.filter(text => !now.includes(text)), `${width}px`).toEqual([]);
+      before = now;
+      seen.add(now.join());
+    }
+    expect([...seen]).toEqual(['', texts.join()]);
+  });
+  it('says that a row has no value where its own text has no room', () => {
+    const rowLabels = { name: 'Average', byCategory: new Map([['R3', 'Not measured on this row at all']]) };
+    const at = (width: number) => draw([bar('a', 'chart-blue', R, [5, 6, null])], R, { width, height: 150 }, { stacked: false, valueLabels: undefined, rowLabels, emptyCategoryLabel: 'None' });
+    expect(at(600)).toMatchObject({ total: ['Not measured on this row at all'], segment: expect.not.arrayContaining(['None']) });
+    expect(at(300)).toMatchObject({ total: [], segment: expect.arrayContaining(['None']) });
+  });
 });
 
 describe('minMax uses outlines on the bars (#3325)', () => {
