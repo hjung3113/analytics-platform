@@ -1,18 +1,20 @@
 import { catalogMessages, commonMessages, fileMessages, itemMessages } from '../../messages';
 import { SearchX } from 'lucide-react';
-import { useEffect, useLayoutEffect, useState, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useLayoutEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import type { ApiResponse } from '@ap/contracts';
 import { formatSummaryTime, PeopleNamesScope, PlatformLink, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, useQueryContext, type PageProps } from '@ap/kernel';
 import { ActorName, DetailDrawer, DetailRegions, FileAttachmentRegion, OutcomeView, PageKeyWarning, PlatformPage, QueryView, ReturnLink, StateMessage, useFileAttachments, usePageKeyRules, type FileCitationDraft } from '@ap/components';
 import { Button, Callout } from '@ap/ui';
 import { isUuid, ITEM_PUBLISH_PERMISSION, itemAttachFiles, itemAttachmentPreviewEndpoint, itemComment, itemDeleteFile, itemDetailEndpoint, type ItemDetail as ItemDetailData, type ItemDetailParams } from '../../endpoints';
 import { ArchiveAction } from './ArchiveAction';
-import { itemWriteDraftKey, ItemWriteDrawer, useItemWriteDraft, type ItemWriteTarget } from './ItemWriteDrawer';
+import { itemWriteDraftKey, ItemWriteDrawer, useItemRationaleDraft, useItemWriteDraft, type ItemWriteTarget, type RationaleDraft } from './ItemWriteDrawer';
 import { EvidenceList, ItemBodyBlocks, LinkList, RevisionList, Section } from './ItemDetailParts';
 import { ItemActivity, useItemComments, type ItemActivityAttachments, type ItemActivityFiles } from './ItemActivity';
 import { ItemProperties, type PropertiesWrite } from './ItemProperties';
 import { SubjectChips } from './ItemSubjects';
 import { isRevisionParam, itemNoLabel, revisionOf } from './itemModel';
+import { isLostRead } from '../lostRead';
+import { pageHeading, useFocusKeeper } from '../useFocusKeeper';
 
 /** `assess` is the former assessment drawer's linkable value (#3808): it opens the 검증 상태 control and leaves the address. */
 const DRAWERS = ['revise', 'assess', 'derive'] as const;
@@ -95,7 +97,7 @@ function WriteDrawerOwner({
   const latestQuery = useMenuQuery(itemDetailEndpoint, { itemId } satisfies ItemDetailParams, kind === 'revise' && !!detail && !shownLatest);
   const latestAnswer = latestQuery.response;
   const fresh = latestAnswer?.outcome === 'ok' ? latestAnswer.data : null;
-  const canRetainLatest = !latestAnswer || latestAnswer.outcome === 'error' || latestAnswer.outcome === 'timeout';
+  const canRetainLatest = !latestAnswer || (FAILED_READS.includes(latestAnswer.outcome) && !isLostRead(latestAnswer));
   // A failed re-read after a conflict keeps the form (and its draft) on the last good latest instead of unmounting it.
   // One source per render (the shown detail when it is the latest, else the re-read), so the two can never alternate in an update loop.
   const source = detail ? shownLatest ?? fresh : null;
@@ -151,8 +153,22 @@ export default function ItemDetail({ params }: PageProps) {
 
 type ItemDetailRegionsProps = {
   detail: ItemDetailData; write: PropertiesWrite | null;
-  canAttach: boolean; canDelete: boolean; canComment: boolean; waitingReason: string | undefined; refetch: () => void;
+  canAttach: boolean; canDelete: boolean; canComment: boolean; waitingReason: string | undefined; refetch: () => void; input: ItemInput;
 };
+
+/** What the person typed on the Item and has not sent: the comment with its cited rows, and the rationale of a state change. */
+type ItemInput = {
+  comments: ReturnType<typeof useItemComments>; rationales: RationaleDraft;
+  draft: FileCitationDraft | null; updateDraft: Dispatch<SetStateAction<FileCitationDraft | null>>;
+};
+
+/** Owns the unsent input above the Item's answer, so an answer that is lost takes its own values and not the person's. `ready`: the Item can be read. */
+function ItemInputOwner({ itemId, ready, children }: { itemId: string; ready: boolean; children: (input: ItemInput) => ReactNode }) {
+  const [draft, updateDraft] = useState<FileCitationDraft | null>(null);
+  const comments = useItemComments(itemId, () => updateDraft(null));
+  const rationales = useItemRationaleDraft(itemId, ready);
+  return children({ comments, rationales, draft, updateDraft });
+}
 
 /** Activity keeps its own lifetime while borrowing the current attachment owner's citation and preview bindings. */
 function createActivityAttachments(): ItemActivityAttachments & { publish: (files: ItemActivityFiles) => void } {
@@ -171,24 +187,22 @@ function createActivityAttachments(): ItemActivityAttachments & { publish: (file
   };
 }
 
-function ItemDetailRegions({ write, ...props }: ItemDetailRegionsProps) {
+function ItemDetailRegions({ write, input, ...props }: ItemDetailRegionsProps) {
   const { detail } = props;
-  const itemId = detail.item.id;
   const { scopeId } = useQueryContext();
-  const [draft, updateDraft] = useState<FileCitationDraft | null>(null);
-  const comments = useItemComments(itemId, () => updateDraft(null));
+  const { comments, draft, updateDraft } = input;
   const [attachments] = useState(createActivityAttachments);
   return <DetailRegions regions={{
     body: <ItemAttachmentOwner key={scopeId ?? undefined} {...props} draft={draft} updateDraft={updateDraft}
       commentLocked={comments.locked} publish={attachments.publish} />,
-    properties: <ItemProperties detail={detail} write={write} />,
+    properties: <ItemProperties detail={detail} write={write} rationales={input.rationales} />,
     activity: <ItemActivity item={detail.item} hasFiles={detail.files.length > 0} attachments={attachments} comments={comments} />,
   }} />;
 }
 
 function ItemAttachmentOwner({
   detail, canAttach, canDelete, canComment, waitingReason, refetch, draft, updateDraft, commentLocked, publish,
-}: Omit<ItemDetailRegionsProps, 'write'> & {
+}: Omit<ItemDetailRegionsProps, 'write' | 'input'> & {
   draft: FileCitationDraft | null;
   updateDraft: Dispatch<SetStateAction<FileCitationDraft | null>>;
   commentLocked: boolean;
@@ -238,10 +252,10 @@ function ItemDetailScreen({ params }: PageProps) {
   // The last good detail of this exact read target (#2109): after a failed re-read it stays on screen, marked as failed, so the typed
   // rationale of an open state control survives; the revise drawer takes it only after its own reload.
   const [lastGood, setLastGood] = useState<{ revisionNo: number | null; response: ApiResponse<ItemDetailData | null>; detail: ItemDetailData } | null>(null);
-  const refused = query.response?.outcome === 'forbidden' || query.response?.outcome === 'too_large';
+  const refused = isLostRead(query.response);
   if (live && query.response && !previous && !keys.invalid && (lastGood?.detail !== live || lastGood.revisionNo !== revisionNo)) setLastGood({ revisionNo, response: query.response, detail: live });
   else if (refused && lastGood) setLastGood(null);
-  const failedAnswer = query.response !== null && FAILED_READS.includes(query.response.outcome) ? query.response : null;
+  const failedAnswer = query.response !== null && !refused && FAILED_READS.includes(query.response.outcome) ? query.response : null;
   const kept = !live && (query.response === null || failedAnswer) && lastGood?.revisionNo === revisionNo && lastGood.detail.item.id === itemId ? lastGood : null;
   const keptShown = failedAnswer ? kept : null;
   const view = keptShown ? { ...query, status: 'done' as const, response: keptShown.response } : query;
@@ -273,6 +287,10 @@ function ItemDetailScreen({ params }: PageProps) {
     onConflict: query.refetch,
     openVerification: assessLink,
   } : null;
+  // Focus that was in the Item, or on Retry above it, goes to the state's own control or the heading once that part is gone.
+  const outcomeControl = (area: HTMLElement) => area.querySelector<HTMLElement>('[data-outcome-retry]') ?? pageHeading(area);
+  const reading = query.status !== 'done';
+  const keepNoticeFocus = useFocusKeeper(reading, outcomeControl), keepItemFocus = useFocusKeeper(reading, area => shown ? null : outcomeControl(area));
   const secondary = <>
     <ReturnLink />
     {canWrite && <Button type="button" variant="ghost" size="sm" className="w-full justify-start" disabled={previous} title={waitingReason} onClick={() => setPage({ drawer: 'derive' })}>{tx(itemMessages.deriveItem)}</Button>}
@@ -283,15 +301,15 @@ function ItemDetailScreen({ params }: PageProps) {
     secondaryActions={secondary}>
     {!canWrite && live && <p role="status" className="text-sm text-text-secondary">{tx(itemMessages.editPermission)}</p>}
     {writeDrawer && <WriteDrawerOwner key={writeDrawer} kind={writeDrawer} itemId={itemId} revisionNo={revisionNo} detail={drawerDetail} onReload={() => { setRetain(true); query.refetch(); }} />}
-    {keptShown && failedAnswer && <OutcomeView compact response={failedAnswer} onRetry={query.refetch}>{() => null}</OutcomeView>}
-    {keys.invalid ? <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} />
+    <div {...keepNoticeFocus} className="contents">{keptShown && failedAnswer && <OutcomeView compact response={failedAnswer} onRetry={query.refetch}>{() => null}</OutcomeView>}</div>
+    <ItemInputOwner itemId={itemId} ready={!!shown}>{input => <div {...keepItemFocus} className="contents">{keys.invalid ? <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} />
       : !known ? <NotFound revision={null} />
       : <QueryView widgetName={tx(itemMessages.itemDetail)} query={view}>{data => data
-        ? <ItemDetailRegions detail={data} write={write} canAttach={canWrite && !archived}
+        ? <ItemDetailRegions detail={data} write={write} input={input} canAttach={canWrite && !archived}
           canDelete={!!live && !archived && !previous && can(itemDeleteFile.permission)}
           canComment={data.item.publicationState !== 'archived' && can(itemComment.permission)}
           waitingReason={waitingReason ?? (data.revision.revisionNo !== data.item.latestRevisionNo ? tx(fileMessages.latestRevision) : undefined)}
           refetch={query.refetch} />
-        : <NotFound revision={revisionNo} />}</QueryView>}
+        : <NotFound revision={revisionNo} />}</QueryView>}</div>}</ItemInputOwner>
   </PlatformPage>;
 }

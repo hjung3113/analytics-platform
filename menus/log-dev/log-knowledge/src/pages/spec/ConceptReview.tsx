@@ -159,7 +159,7 @@ function ReviewCard({ modelId, current, row, suggestion, all, reload, definition
   }
   const waiting = !active || active.reviewState === 'proposed';
   const mustReload = conflict || recoveryNeeded;
-  return <article aria-description={row?.id} aria-label={`${tx(specMessages.review)} ${suggestion ? `${key} · ${suggestion.candidate.modelName} · ${suggestion.candidate.targetKey}` : shortId(row.id)}`} className="grid gap-3 border-b border-border-subtle py-4">
+  return <article aria-description={row?.id} aria-label={`${tx(specMessages.review)} ${suggestion ? `${key} · ${suggestion.candidate.modelName} · ${suggestion.candidate.targetKey}` : shortId(row.id)}`} aria-busy={pending || undefined} className="grid gap-3 border-b border-border-subtle py-4">
     {!readRefused && <>
     <div className="flex flex-wrap items-center gap-2"><StatusBadge tone={waiting ? 'warning' : active?.reviewState === 'confirmed' ? 'success' : 'neutral'}>{waiting ? tx(specMessages.proposalAwaitingHumanReview) : active?.reviewState === 'confirmed' ? tx(specMessages.confirmed) : tx(specMessages.rejected)}</StatusBadge><h4 ref={headingRef} tabIndex={-1} className="text-lg font-semibold">{active?.conceptLabel ?? suggestion?.source.name}</h4><span className="text-sm">{tx(relationLabel)}</span>{active?.targetState === 'target_gone' && <StatusBadge tone="warning">{tx(commonMessages.targetGone)}</StatusBadge>}</div>
     <div className="grid grid-cols-2 gap-3"><Definition modelName={active?.modelName ?? all.find(r => r.modelId === modelId)?.modelName ?? tx(specMessages.currentModel)} targetKey={key} name={active?.targetName ?? suggestion?.source.name ?? null} spec={definitions.get(modelId)?.response?.data ?? current} query={definitions.get(modelId)} />

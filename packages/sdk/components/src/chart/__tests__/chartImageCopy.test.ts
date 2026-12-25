@@ -102,7 +102,7 @@ describe('image sources (#1657)', () => {
     });
     const axis = original('canvas'); axis.width = 1200; axis.height = 60;
     const plot = original('canvas'); plot.width = 1200; plot.height = 400;
-    await expect(laneImageBlob({ axis, plot, labels: null, scroll: null })).resolves.toBeInstanceOf(Blob);
+    await expect(laneImageBlob({ axis, plot, labels: null, names: [], scroll: null })).resolves.toBeInstanceOf(Blob);
     expect(out!.width).toBe(1200); expect(out!.height).toBe(460);
     expect(calls[0]).toEqual(['fillRect', 0, 0, 1200, 460]);
     expect(calls.slice(1)).toEqual([['drawImage', axis, 0, 0], ['drawImage', plot, 0, 60]]);
@@ -124,7 +124,7 @@ describe('image sources (#1657)', () => {
     const labels = original('div'); const cell = original('div'); cell.textContent = 'Lane A'; labels.append(cell);
     Object.defineProperties(cell, { offsetTop: { value: 0 }, offsetHeight: { value: 24 }, offsetWidth: { value: 112 } });
     const scroll = original('div'); Object.defineProperty(scroll, 'clientHeight', { value: 300 });
-    await laneImageBlob({ axis, plot, overlay, labels, scroll });
+    await laneImageBlob({ axis, plot, overlay, labels, names: ['Lane A'], scroll });
     expect(calls).toEqual([['drawImage', axis, 0, 0], ['drawImage', plot, 0, 60], ['drawImage', overlay, 0, 60], ['fillText']]);
     vi.restoreAllMocks();
   });
@@ -142,13 +142,16 @@ describe('image sources (#1657)', () => {
     const plot = original('canvas'); plot.width = 1200; plot.height = 800;
     Object.defineProperty(plot, 'clientWidth', { value: 600 });
     const labels = original('div');
-    const cell = original('div'); cell.textContent = 'Lane A'; labels.append(cell);
+    // The cell holds the whole name, of which the screen shows a short one.
+    const cell = original('div'); cell.textContent = 'Line robot 1'; labels.append(cell);
     Object.defineProperties(cell, { offsetTop: { value: 0 }, offsetHeight: { value: 24 }, offsetWidth: { value: 112 } });
     const scroll = original('div');
     Object.defineProperty(scroll, 'clientHeight', { value: 300 }); scroll.scrollTop = 20;
-    await laneImageBlob({ axis, plot, labels, scroll });
+    await laneImageBlob({ axis, plot, labels, names: ['Line…ot 1'], scroll });
     expect(order.map(c => c[0])).toEqual(['save', 'rect', 'clip', 'fillText', 'restore']);
     expect(order[1]).toEqual(['rect', 0, 80, 1200, 600]);
+    // Once, and without a maximum width, which would squeeze the letters.
+    expect(order[3]).toEqual(['fillText', 'Line…ot 1', 16, 64]);
     vi.restoreAllMocks();
   });
 });
