@@ -47,7 +47,7 @@ All commands run as one-off jobs from the migrate/tools image in the operator Co
 | 4 | Refused: the `system` Actor's role cannot be changed |
 | 5 | Refused: the Actor being lowered holds active `workspace.admin` grants; rerun with `--revoke-admin-grants` |
 
-The seed and `set-actor-role` report a database error as one line: the error type, the SQLSTATE and the constraint, schema, table and column PostgreSQL names. The statement, its values and the server's message are left out. The PostgreSQL server log has the statement and the server's message as far as the server logged them, but not the bind values: the shipped configuration hides them (`log_parameter_max_length_on_error=0`). A connection lost during a query shows `kind=connection_lost` instead of a SQLSTATE.
+The seed and `set-actor-role` report a database error as one line: the error type, the SQLSTATE and the constraint, schema, table and column PostgreSQL names. The statement, its values and the server's message are left out. The PostgreSQL server log has the statement and the server's message as far as the server logged them, but not the bind values: the shipped configuration hides them (`log_parameter_max_length_on_error=0`). A connection lost during a query usually shows `kind=connection_lost` instead of a SQLSTATE; `set-actor-role` prints the connection error message itself if the connection drops while it reads the notification queue.
 
 ## Why the migrate role
 

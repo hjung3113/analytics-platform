@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { EQUIPMENT_SELECTION_DIMENSION, PANEL_INSTANCES_MAX, type ApiResponse, type MenuQuery, type PanelInstance } from '@ap/contracts';
+import { EQUIPMENT_SELECTION_DIMENSION, PANEL_INSTANCES_MAX, type ApiResponse, type MenuQuery, type PanelInstance, type PlatformAdapter } from '@ap/contracts';
 import { useI18n, usePlatform, type Lang } from '@ap/kernel';
 import { createFakeSavedViewStore, memoryStorage, testSavedView, useSavedViews, type SavedViews } from '@ap/kernel/testing';
 import { MOTION_EQUIPMENT_KEY } from '../../endpoints';
-import { answer, fixtureMatrix, openPanelPicker, renderOverview, requests } from './test-support';
+import { answer, fixtureMatrix, openPanelPicker, renderOverview, requests, session } from './test-support';
 import { drawn } from '../../shared/test-support';
 
 await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).mockEchartsCanvas(); });
@@ -40,15 +40,16 @@ function Views() {
   </>;
 }
 const step3 = step4.filter(([key]) => key !== 'drillModule');
-async function mount(instances: PanelInstance[] | null, { realChart, realWorkspace = true, page = step4, respond = days }: {
-  realChart?: string; realWorkspace?: boolean; page?: [string, string][]; respond?: (request: MenuQuery) => ApiResponse<unknown>;
+async function mount(instances: PanelInstance[] | null, { realChart, realWorkspace = true, page = step4, respond = days, subscribe, onStore }: {
+  realChart?: string; realWorkspace?: boolean; page?: [string, string][]; respond?: (request: MenuQuery) => ApiResponse<unknown>; subscribe?: PlatformAdapter['subscribe']; onStore?: (store: ReturnType<typeof createFakeSavedViewStore>) => void;
 } = {}) {
   const store = createFakeSavedViewStore([testSavedView({
     id: 'saved', kind: 'menu-view', menuId: 'hw-time', menuSchemaVersion: 1, savedScopeId: 'MEM',
     context, page, chartOptions: {}, layout: null, panels: instances && { version: 1, instances },
   })]);
+  onStore?.(store);
   const open = async (id: string) => {
-    await renderOverview('', respond, { savedViews: store, children: <Views />, realWorkspace, showDetail: true, realChart });
+    await renderOverview('', respond, { savedViews: store, children: <Views />, realWorkspace, showDetail: true, realChart, ...(subscribe && { sessionAdapter: { session: () => session, subscribe } }) });
     await waitFor(() => expect(views.status).toBe('ready'));
     await act(async () => { expect(await views.select(id)).toMatchObject({ ok: true }); });
   };
@@ -194,7 +195,6 @@ it('keeps a chart added with «추가하면 고정» through a drill and a perio
   await create('막대', 'Module 평균 동작시간');
   await create('막대', 'Motion 평균 동작시간', { pin: false });
   await waitFor(() => expect(screen.getAllByText('Module 단계에서 그릴 수 있습니다.')).toHaveLength(2));
-  expect((await saveAs('Pins are not stored')).panels?.instances).toEqual([bar('chart-1', 'moduleSeconds'), bar('chart-2', 'motionSeconds')]);
 
   fireEvent.click(screen.getByRole('button', { name: 'Drill to PM1' }));
   await waitFor(() => expect(points('chart-1')).toEqual([['moduleSeconds', [['PHOTO0103', 20], ['PHOTO0105', 20]]]]));
@@ -202,6 +202,64 @@ it('keeps a chart added with «추가하면 고정» through a drill and a perio
   fireEvent.click(screen.getByRole('button', { name: 'Change period' }));
   await waitFor(() => expect(new URLSearchParams(window.location.search).get('from')).toBe('2026-09-20T09:00:00'));
   expect(await screen.findByRole('tab', { name: 'Module 평균 동작시간 · 설비' })).toBeTruthy();
+});
+
+const BOTH = [bar('chart-1', 'moduleSeconds'), bar('chart-2', 'motionSeconds')];
+const drillAndOverwrite = async () => {
+  fireEvent.click(screen.getByRole('button', { name: 'Drill to PM1' }));
+  await waitFor(() => expect(new URLSearchParams(window.location.search).get('drillModule')).toBe('PM1'));
+  const written = await act(() => views.saveToSelected());
+  if (!written.ok || written.value.view.kind !== 'menu-view') throw new Error('Failed to save over the view');
+  return written.value.view;
+};
+
+it('keeps the charts of an opened view through a drill and in the save after it (#4733)', async () => {
+  await mount(BOTH, { page: step3 });
+  await waitFor(() => expect(screen.getAllByText('Module 단계에서 그릴 수 있습니다.')).toHaveLength(2));
+  const view = await drillAndOverwrite();
+  expect(view.panels?.instances).toEqual(BOTH);
+  expect(points('chart-1')).toEqual([['moduleSeconds', [['PHOTO0103', 20], ['PHOTO0105', 20]]]]);
+  expect(points('chart-2')).toEqual([['motionSeconds', [['PHOTO0103', 4], ['PHOTO0105', 4]]]]);
+});
+
+it('keeps a chart added without a pin once a view holds it (#4733)', async () => {
+  await mount(null, { page: step3 });
+  await create('막대', 'Module 평균 동작시간');
+  await create('막대', 'Motion 평균 동작시간', { pin: false });
+  expect((await saveAs('Pins are not stored')).panels?.instances).toEqual(BOTH);
+  expect((await drillAndOverwrite()).panels?.instances).toEqual(BOTH);
+});
+
+it('opens the charts of the view again when the session is renewed, without one made since, and a save then keeps them (#4733)', async () => {
+  const listeners = new Set<() => void>();
+  await mount(BOTH, { page: step3, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
+  await create('막대', 'Module 평균 동작시간');
+  await waitFor(() => expect(screen.getAllByText('Module 단계에서 그릴 수 있습니다.')).toHaveLength(3));
+  await act(async () => { listeners.forEach(listener => listener()); });
+  await waitFor(() => expect(views.status).toBe('ready'));
+  await waitFor(() => expect(screen.getAllByText('Module 단계에서 그릴 수 있습니다.')).toHaveLength(2));
+  expect((await drillAndOverwrite()).panels?.instances).toEqual(BOTH);
+  expect(points('chart-1')).toEqual([['moduleSeconds', [['PHOTO0103', 20], ['PHOTO0105', 20]]]]);
+});
+
+it('keeps a chart made while the views are read again after a renewal, and stores nothing over the view until it is opened again (#4733)', async () => {
+  const listeners = new Set<() => void>();
+  let store!: ReturnType<typeof createFakeSavedViewStore>;
+  await mount(BOTH, { page: step3, onStore: made => { store = made; }, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
+  const { list } = store;
+  let answer = () => {};
+  const read = new Promise<void>(done => { answer = done; });
+  store.list = async key => { await read; return list(key); };
+  await act(async () => { listeners.forEach(listener => listener()); });
+  await screen.findByRole('button', { name: '패널 추가' });
+  await create('막대', 'Module 평균 동작시간');
+  await act(async () => answer());
+  await waitFor(() => expect(views.status).toBe('ready'));
+  expect(screen.getAllByText('Module 단계에서 그릴 수 있습니다.')).toHaveLength(1);
+  await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: false, code: 'not-reopened' }); });
+  expect(store.rows.get('saved')).toMatchObject({ version: 1, panels: { instances: BOTH } });
+  await act(async () => { expect(await views.select('saved')).toMatchObject({ ok: true }); });
+  expect((await drillAndOverwrite()).panels?.instances).toEqual(BOTH);
 });
 
 it('refuses a generated chart past the saved panel limit', async () => {

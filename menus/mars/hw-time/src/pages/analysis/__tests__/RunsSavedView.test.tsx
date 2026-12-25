@@ -75,14 +75,24 @@ it('closes the Runs table when the same saved view is opened again', async () =>
   expect(runs()).toBeNull();
 });
 
-// A step change resets the panel configuration without opening a view.
-it('keeps the Runs choice through a step up and back', async () => {
+const back = async () => {
+  await act(async () => { history.back(); await new Promise(resolve => setTimeout(resolve, 60)); });
+  await settle();
+};
+
+// A step change resets the panel configuration without opening a view. The runs are a view of their Module, held by the address (#4381).
+it('ends the Runs choice with a step up, and Back returns to it', async () => {
   await openRunsInA();
+  fireEvent.click(screen.getByRole('button', { name: 'Motion: Chuck' }));
+  await settle();
+  expect(runs()).toBeNull();
+  await back();
+  expect(runs()).not.toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Motion: Chuck' }));
   await settle();
   fireEvent.click(within(screen.getByRole('tree')).getByText('PM1', { exact: true }));
   await settle();
-  expect(runs()).not.toBeNull();
+  expect(runs()).toBeNull();
 });
 
 // What the raw table shows, by the tables that are open (#4493 P12). Deleting the table that shows Runs is left out: it is fault X2.
@@ -148,6 +158,16 @@ it.each([
   expect([tables(), front()]).toEqual([own, fronts[1]]);
 });
 
+it('goes back through own rows and Runs to the screen without a table', async () => {
+  await openTables('none');
+  await showRuns();
+  await showOwnRows();
+  await back();
+  expect(tables()).toEqual({ 'run-source': 'runs' });
+  await back();
+  expect(tables()).toEqual({});
+});
+
 it('ends the Runs choice when its temporary table is deleted, so a table opened later shows its own rows', async () => {
   await openTables('none');
   await showRuns();
@@ -159,16 +179,15 @@ it('ends the Runs choice when its temporary table is deleted, so a table opened 
 
 it.each([
   { open: 'pinned', up: { table: 'own rows' }, down: { table: 'runs' } },
-  // The drill closes an unpinned table; the choice stays and shows in the temporary one.
+  // The drill closes an unpinned table; the runs then show in the temporary one.
   { open: 'following', up: {}, down: { 'run-source': 'runs' } },
   { open: 'held', up: { table: 'own rows' }, down: { 'run-source': 'runs', table: 'own rows' } },
-] as const)('keeps the Runs choice through a step up and back with these tables open: $open', async ({ open: arrangement, up, down }) => {
+] as const)('returns to the Runs with Back after a step up with these tables open: $open', async ({ open: arrangement, up, down }) => {
   await openTables(arrangement);
   await showRuns();
   await press('Motion: Chuck');
   expect(tables()).toEqual(up);
-  fireEvent.click(within(screen.getByRole('tree')).getByText('PM1', { exact: true }));
-  await settle();
+  await back();
   expect(tables()).toEqual(down);
 });
 

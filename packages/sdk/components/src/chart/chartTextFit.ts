@@ -239,6 +239,23 @@ export function cellValuesFit(values: Iterable<CellValue>, cell: Size): boolean 
   return width <= cell.width && height <= cell.height;
 }
 
+const [MONTH, DAY, CLOCK] = ['(?:0[1-9]|1[0-2])', '(?:0[1-9]|[12]\\d|3[01])', '(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d)?'];
+const DATE = new RegExp(`^(?:(?:\\d{4}([-/.])${MONTH}\\1${DAY}|${MONTH}[-/]${DAY})(?:[ T]${CLOCK})?|\\d{4}[-/]${MONTH}|${CLOCK})$`, 'u');
+/** A date and its time, which may stand on two lines. */
+const datePartsOf = (date: string) => date.split(/[ T]/u);
+/** The form of the dates of an axis that names nothing else, all in this one form. A part of a date reads as another date, so such an axis writes each whole or not at all. */
+function dateForm(names: OtherNames): string | undefined {
+  if (typeof names === 'function') return undefined;
+  const formOf = (date: string) => date.replace(/\d/gu, '0');
+  const first = names.find(Boolean) ?? '';
+  return DATE.test(first) && names.every(name => !name || (DATE.test(name) && formOf(name) === formOf(first))) ? formOf(first) : undefined;
+}
+/** The px that holds a date of a form on so many lines, whatever its digits. */
+function dateRoom(form: string, lines: number, font: ChartTextFont): number {
+  const [widest = '0'] = [...'0123456789'].sort((a, b) => widthOf(b, font) - widthOf(a, font));
+  return Math.max(...(lines > 1 ? datePartsOf(form) : [form]).map(line => widthOf(line.replaceAll('0', widest), font)));
+}
+
 /** The place of one name on an axis. `column`: names stand side by side, `width` apart, in a strip of `height`. `row`: one above the other, `height` apart, in a gutter of `width`. */
 export type AxisCell = { axis: 'column' | 'row'; width: number; height: number };
 
@@ -267,6 +284,7 @@ function columnRoom(names: readonly string[], others: OtherNames, font: ChartTex
  * The names of an axis, one for each place. Which are shown is arithmetic: only those and the sample of `columnRoom` are measured, so the cost
  * follows the room and not the number of names. A dot stands only where it touches no name and no other dot; between rows half a line is free
  * to each name as well, or the dot reads as the full stop of the name above. Neither is wider or taller than the strip or the gutter.
+ * On an axis of dates no name is shortened, and under columns a dot also stands `NAME_GAP` clear of them.
  */
 export function fitAxisNames(names: readonly string[], { axis, width, height }: AxisCell, font: ChartTextFont, { others = names, all = false, margin = [Infinity, Infinity], lineHeight: declared }: AxisNameOptions = {}): string[] {
   const pitch = axis === 'column' ? width : height;
@@ -276,14 +294,21 @@ export function fitAxisNames(names: readonly string[], { axis, width, height }: 
   /** The height there is for a line: that of the strip, or of all rows together. */
   const tall = axis === 'row' ? height * names.length : height;
   const written = lineHeight <= tall;
-  const least = axis === 'row' ? width : written ? columnRoom(names, others, font) : LEAST_PITCH.column - NAME_GAP;
-  const every = all && height >= lineHeight - SLACK ? 1 : Math.ceil((axis === 'row' ? Math.max(LEAST_PITCH.row, lineHeight) : least + NAME_GAP) / pitch);
+  const dated = dateForm(others);
+  const dates = dated && axis === 'column' && written ? dateRoom(dated, Math.floor(height / lineHeight), font) : 0;
+  const least = axis === 'row' ? width : dates || (written ? columnRoom(names, others, font) : LEAST_PITCH.column - NAME_GAP);
+  const thinned = dates && pitch < dates + NAME_GAP ? dot + NAME_GAP : 0;
+  const every = all && height >= lineHeight - SLACK ? 1 : Math.ceil((axis === 'row' ? Math.max(LEAST_PITCH.row, lineHeight) : least + thinned + NAME_GAP) / pitch);
   // Beside a hidden name, the room that leaves its dot free, where that is enough for a name.
   const room = axis === 'row' ? width : every === 1 ? width - NAME_GAP : Math.max(least, 2 * width - dot - 2 * NAME_GAP);
   const lines = axis === 'row' && every > 1 ? 1 : Math.min(MAX_LINES, Math.floor((axis === 'row' ? height - NAME_GAP : height) / lineHeight));
   /** A name under the first or the last columns stays on the canvas. */
   const roomAt = (index: number) => axis === 'row' ? room : Math.min(room, 2 * Math.min(margin[0] + (index + 0.5) * width, margin[1] + (names.length - index - 0.5) * width));
-  const fitted = (name: string, own: number) => fitsLine(name, own, font) ? name : (lines > 1 && wrapName(name, own, font)) || fitName(name, own, others, font);
+  const fittedDate = (date: string, own: number) => {
+    const parts = lines > 1 ? datePartsOf(date) : [];
+    return parts.length > 1 && parts.every(part => fitsLine(part, own, font)) ? parts.join('\n') : lines > 1 && axis === 'row' ? wrapName(date, own, font) : '';
+  };
+  const fitted = (name: string, own: number) => fitsLine(name, own, font) ? name : dated ? fittedDate(name, own) : (lines > 1 && wrapName(name, own, font)) || fitName(name, own, others, font);
   const shown = names.flatMap((name, index) => index % every ? [] : (written && fitted(name, roomAt(index))) || '');
   /** How far from the middle of a chosen place a dot stands clear of what is written there. */
   const covers = shown.map(name => axis === 'row' ? (name ? lineHeight + DOT_HEIGHT / 2 : (lineHeight + DOT_HEIGHT) / 2) : (Math.max(dot, ...name.split('\n').map(line => widthOf(line, font))) + dot) / 2);
@@ -291,7 +316,7 @@ export function fitAxisNames(names: readonly string[], { axis, width, height }: 
   /** Every how many places a dot has room beside the next one, counted from the middle between two names. */
   const apart = Math.ceil(((axis === 'row' ? DOT_HEIGHT : dot) + NAME_GAP) / pitch);
   const middle = Math.floor(every / 2);
-  const clears = (place: number, px: number) => px >= (covers[place] ?? 0) - SLACK;
+  const clears = (place: number, px: number) => px >= (covers[place] ?? 0) + (dates ? NAME_GAP : 0) - SLACK;
   return names.map((_, index) => {
     const after = index % every;
     const before = (index - after) / every;

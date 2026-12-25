@@ -2,7 +2,7 @@ import { act, cleanup, render } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { contextCapabilities, groupId, menuPermission, spaceId } from '@ap/contracts';
-import { I18nProvider, PlatformProvider, createRegistry, useUnsavedGuard } from '../../index';
+import { I18nProvider, PlatformProvider, createRegistry, useSideBySide, useUnsavedGuard } from '../../index';
 import { PaneScreenProvider, SavedViewPreview, SideScreenProvider, useCarriedPeriod, useHostPlatform, useLeaveRequest, useMainTab, useOpenBeside, type HostPlatform, type LeaveRequest, type OpenBeside } from '../../host';
 import { TAB_STATE_KEY } from '../tab-stamp';
 import { memoryStorage, testAdapter, testSession, testSpace } from '../../testing';
@@ -47,6 +47,22 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(
 it('offers the menus a pane can hold that the person can open, and says which of them use a period', () => {
   load(<Reader />);
   expect(beside?.menus.map(({ menu, usesPeriod }) => [menu.id, usesPeriod])).toEqual([['first', true], ['reads', false]]);
+});
+
+it('says that two screens share the window, on both of them and not in a pane, until the side one is closed', () => {
+  const shared: Record<string, boolean> = {};
+  const Shared = ({ name }: { name: string }) => { shared[name] = useSideBySide(); return null; };
+  load(<><Reader /><Shared name="first" />
+    <PaneScreenProvider paneId="p" screen={{ menuId: 'first', params: {}, query: '' }} onChange={vi.fn()} onLeave={vi.fn()}><Shared name="pane" /></PaneScreenProvider>
+    <SideScreenProvider onLeave={vi.fn()}><Shared name="side" /></SideScreenProvider></>);
+  expect(shared).toEqual({ first: false, pane: false });
+  act(() => { beside!.open('first', range); });
+  expect(shared).toEqual({ first: true, pane: false, side: true });
+  act(() => { tabs!.setSide(null); });
+  expect(shared).toMatchObject({ first: false, pane: false });
+  cleanup();
+  load(<Shared name="no tabs" />, false);
+  expect(shared['no tabs']).toBe(false);
 });
 
 it('applies the range to the opened screen only and carries the Scope but no page state', () => {

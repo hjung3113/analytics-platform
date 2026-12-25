@@ -25,6 +25,8 @@ export type Arrival = ReadArrival & {
   visitKey: symbol;
   origin?: { proofs: OriginProofs; record: OriginRecord };
   traversal?: MainTraversal;
+  /** Its tab was brought back to the address the person left it at, so what was open there still is (ADR-0190). Stays through repairs of the entry. */
+  resumed?: true;
   shareNotice?: ShareNotice;
 };
 /** `stamp`: what the browser's entry itself says about its tab, whoever its owner is; `seen` decides what it means now (ADR-0190). */

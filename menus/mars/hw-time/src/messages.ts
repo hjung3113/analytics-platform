@@ -114,7 +114,6 @@ export const HW_TIME_OVERVIEW_MESSAGES = {
   moduleStatusNote: { ko: 'Module 시간은 선택한 Motion의 합이며, 상태는 선택한 Motion의 서버 판정을 모은 결과입니다.', en: 'Module time sums checked Motions; status rolls up the server judgements of checked Motions.' },
   runReady: { ko: '표시할 회차 {points}개 · 일별 평균 {daily}개', en: '{points} runs · {daily} daily averages to display' },
   invalidPanelFilters: { ko: '이 패널만 필터가 유효하지 않아 결과를 표시하지 않습니다.', en: 'Panel-only filters are invalid; results are hidden.' },
-  noChecks: { ko: '표시할 Module·Motion을 선택하세요.', en: 'Select Modules and Motions to display.' },
   hiddenDrill: { ko: '선택한 Module 또는 Motion이 표시 조건에서 꺼져 있습니다.', en: 'The picked Module or Motion is unchecked in the display filters.' },
   back: { ko: 'Module 선택 해제', en: 'Clear Module selection' },
   synthetic: { ko: '합성 데이터', en: 'Synthetic data' },
@@ -216,6 +215,7 @@ export const HW_TIME_STEPPED_MESSAGES = {
   distributionLower: { ko: 'HTM 하한 {value} {unit}', en: 'HTM lower {value} {unit}' },
   selectionEquipment: { ko: '분석 선택 설비', en: 'Analysis selection equipment' },
   selectionInvalid: { ko: '원본 표 거르기에 사용할 설비는 1대 이상, 최대 {limit}대까지 지정할 수 있습니다.', en: 'The raw table filter needs between 1 and {limit} distinct equipment IDs.' },
+  openModule: { ko: '모듈 상세', en: 'Module details' },
   openTrend: { ko: 'HTM 추세 열기', en: 'Open HTM trend' },
   drillTo: { ko: '{value}로 내려가기', en: 'Drill into {value}' },
   recipe: { ko: 'Recipe: 분리 안 됨', en: 'Recipe: unsplit' },
@@ -282,6 +282,14 @@ export const HW_TIME_RANGE_MESSAGES = {
   runCount: { ko: '건수', en: 'Runs' },
   fullPeriodDelta: { ko: '전체 대비 ({unit})', en: 'Δ from full ({unit})' },
   equipmentDetails: { ko: '{equipment} 상세 열기', en: 'Open {equipment} details' },
+} satisfies Record<string, Text>;
+
+/** What a row of «최근 본 화면» says comes back with it. */
+export const HW_TIME_RECENT_MESSAGES = {
+  count: { ko: '{count}개', en: '{count}' },
+  trendRange: { ko: '추세 구간', en: 'Trend range' },
+  detail: { ko: '설비 상세', en: 'Equipment details' },
+  comparison: { ko: '설비 비교', en: 'Equipment comparison' },
 } satisfies Record<string, Text>;
 
 export const HW_TIME_RUN_SOURCE_MESSAGES = {
