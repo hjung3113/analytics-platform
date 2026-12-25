@@ -286,7 +286,7 @@ Motion 막대 하나를 고르면 «다음 분석»의 «다른 설비와 비교
   - 이유: 링크를 공유하면 같은 단계가 열린다. «최근 본 화면»을 목록 단추 하나로 두고 본 화면만 적는 것은 #4381 소유자 결정이다(«추천대로 둘 다», 2026-12-19).
   - 제안: 역채움, `contextResetKeys`, [layout §12.7](../../../../docs/contract/layout.md)
 - **S14** 저장된 뷰는 `SAVED_VIEW_SUPPORT`가 허용한 Context 키 여섯과 page 키를 싣는다. URL에 있는 `page`, `focus`, 분석 선택 출력 `motionEquipment`, `trendRange`, 회차 원본 보기 `tableView`와 차트 강조 키(`markFrame` 포함)는 저장 목록에서 빠진다. 저장된 뷰 적용과 미리보기를 포함해 Context나 드릴을 바꾸면 차트 강조를 지운다.
-  - 메뉴 뷰에 담기는 패널과 만든 차트, 저장하지 않은 변경을 확인하는 시점은 [패널 선언과 훅](../../../../docs/contract/layout/12-08-panel-slots.md#패널-선언과-훅)을 따른다.
+  - 메뉴 뷰가 어떤 패널과 만든 차트를 담는지, 저장하지 않은 변경이 있을 때 언제 묻는지는 [패널 선언과 훅](../../../../docs/contract/layout/12-08-panel-slots.md#패널-선언과-훅)에 있다.
   - 이유: 저장된 뷰는 메뉴가 저장용으로 선언한 적용 상태만 다시 연다.
   - 제안: 역채움, `SAVED_VIEW_SUPPORT`, [Kernel §21](../../../../docs/contract/kernel/21-00-saved-view-contract.md#21-saved-view-contract)
 
