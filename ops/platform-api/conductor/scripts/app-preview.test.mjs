@@ -1,14 +1,18 @@
 // Which Node `app-preview.py start` puts first on PATH (#4771): the major in the checkout's .nvmrc, from Homebrew's
 // node@<major> when that one runs, else from PATH, else a refusal. The choice is read from `node_bin_dir` itself, so no
 // preview, port or `npx` is involved; `start` runs only for the refusal. The majors are ones no host has installed.
+// What `stop` signals (#4807): only what the state files of its WAVE_STATE record, and only while it is the same process.
 // Run: node --test ops/platform-api/conductor/scripts/app-preview.test.mjs
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFile, spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import test from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
 const SCRIPT = fileURLToPath(new URL('app-preview.py', import.meta.url));
 const CHOOSE = `import importlib.util, pathlib, sys
@@ -127,4 +131,115 @@ test('start refuses and names what each node returned', (t) => {
   assert.equal(ok, false);
   assert.match(error, /Node 98\b.*exit code 3.*opt\/node@98\/bin.*v97\.1\.0 on PATH/);
   assert.equal(npxRan(), false, 'nothing was started');
+});
+
+const RECORD = `import importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location('app_preview', sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+module.record(pathlib.Path(sys.argv[2]), {'name': sys.argv[3], 'pids': []}, int(sys.argv[4]))`;
+
+const groupLives = (pid) => {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (error) {
+    // macOS answers EPERM for a group whose processes have all exited but are not reaped yet.
+    return error.code !== 'ESRCH' && error.code !== 'EPERM';
+  }
+};
+
+async function groupEnds(pid) {
+  for (let tries = 0; tries < 50 && groupLives(pid); tries += 1) await sleep(100);
+  return !groupLives(pid);
+}
+
+/** A WAVE_STATE folder and process groups of the test. A `ps` first on PATH lists only those groups, so a script that
+ *  signals what it finds in the list cannot reach a preview of this host. */
+function host(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'app-preview-stop-'));
+  const groups = [];
+  t.after(() => {
+    for (const pid of groups) if (groupLives(pid)) process.kill(-pid, 'SIGKILL');
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const stateFile = (label) => join(dir, `preview-${label}.json`);
+  // Not the sync call: this process has to reap its children while `stop` waits for their group to end.
+  const python = async (...args) => {
+    const only = ['0', ...groups].map((pid) => `$2 == ${pid}`).join(' || ');
+    executable(
+      join(dir, 'bin/ps'),
+      `#!/bin/sh\ncase "$1" in\n-axo) /bin/ps "$@" | awk '${only}' ;;\n*) exec /bin/ps "$@" ;;\nesac\n`,
+    );
+    const { stdout } = await promisify(execFile)('python3', ['-B', ...args], {
+      timeout: 30_000,
+      env: { PATH: `${join(dir, 'bin')}:/usr/bin:/bin`, WAVE_STATE: dir },
+    });
+    return stdout;
+  };
+  return {
+    /** A process group whose leader carries the preview marker. */
+    launch(label, body = 'sleep 300 & wait') {
+      const child = spawn('/bin/sh', ['-c', body, 'sh', `--fops-preview=${label}`], {
+        detached: true,
+        stdio: 'ignore',
+      });
+      groups.push(child.pid);
+      return child;
+    },
+    record: (label, pid) => python('-c', RECORD, SCRIPT, stateFile(label), label, String(pid)),
+    write: (label, state) => writeFileSync(stateFile(label), JSON.stringify(state)),
+    read: (label) => JSON.parse(readFileSync(stateFile(label), 'utf8')),
+    recorded: (label) => existsSync(stateFile(label)),
+    run: async (...args) => JSON.parse(await python(SCRIPT, ...args)),
+  };
+}
+
+test('stop --all leaves a preview that this WAVE_STATE does not record, and status lists it', async (t) => {
+  const { launch, write, run } = host(t);
+  const mine = launch('mine').pid;
+  const theirs = launch('theirs').pid;
+  write('mine', { name: 'mine', pids: [mine] }); // no start times: a file of the script before #4807
+  const { stopped } = await run('stop', '--all');
+  assert.deepEqual(stopped, ['mine']);
+  assert.ok(await groupEnds(mine), 'the recorded preview is stopped');
+  assert.ok(groupLives(theirs), 'the unrecorded preview is left alone');
+  const { orphans } = await run('status');
+  assert.deepEqual(
+    orphans.map(({ pid }) => pid),
+    [theirs],
+  );
+});
+
+test('stop leaves a recorded pid that another process has now, and names it', async (t) => {
+  const { launch, record, read, write, recorded, run } = host(t);
+  const same = launch('same').pid;
+  const reused = launch('reused').pid;
+  await record('same', same);
+  await record('reused', reused);
+  const state = read('reused');
+  write('reused', { ...state, started: { [reused]: state.started[reused] - 3600 } });
+
+  const { previews } = await run('status');
+  assert.deepEqual(Object.fromEntries(previews.map(({ name, alive }) => [name, alive])), {
+    reused: [],
+    same: [same],
+  });
+  const { left_alone } = await run('stop', '--all');
+  assert.deepEqual(left_alone, [{ name: 'reused', pid: reused }]);
+  assert.ok(groupLives(reused), 'the process that is not ours is left alone');
+  assert.ok(await groupEnds(same), 'the process that is ours is stopped');
+  assert.deepEqual([recorded('same'), recorded('reused')], [false, false]);
+});
+
+test('stop ends the child of a launcher that has exited', async (t) => {
+  const { launch, record, run } = host(t);
+  const launcher = launch('child', 'sleep 300 & sleep 1');
+  const exited = once(launcher, 'exit');
+  await record('child', launcher.pid);
+  await exited;
+  assert.ok(groupLives(launcher.pid), 'the child outlives its launcher');
+  const { left_alone } = await run('stop', 'child');
+  assert.deepEqual(left_alone, []);
+  assert.ok(await groupEnds(launcher.pid), 'the child is stopped');
 });
