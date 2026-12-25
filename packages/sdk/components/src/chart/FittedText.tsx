@@ -1,20 +1,29 @@
-import { useCallback, useMemo, useState, type CSSProperties } from 'react';
-import { cn } from '@ap/ui';
+import { useCallback, useMemo, useState } from 'react';
 import { useElementSize } from '../state/useElementSize';
-import { fitParts, fitsLine, joinParts, wholeParts, type OtherNames } from './chartTextFit';
+import { fitParts, fitsLine, PART_GAP, type OtherNames } from './chartTextFit';
 import { elementTextFont, useChartFontGeneration } from './chartTextMeasure';
-import { usePanelShown } from './usePanelShown';
+import { useShownInputs } from './usePanelShown';
 
-/** The page and the canvas place the same letters up to this many px apart, so a text that fits its box is never taken for one that does not. */
+/** The page and the canvas place the same letters up to this many px apart. What is drawn may stand this far past the text it is drawn for. */
 const LAYOUT_SLACK = 1;
 const NO_OTHERS: OtherNames = [];
+const oneLine = (text: string) => text.replace(/\s+/gu, ' ');
+type Drawn = { name: string; value: string; share: string };
+
+/** Letters that are painted and are no text of the page: CSS writes them from the attribute, so no one can select, copy, find or read them. */
+export const PaintedText = ({ text, className = '' }: { text: string; className?: string }) =>
+  <span aria-hidden data-painted-text={text} className={`before:content-[attr(data-painted-text)] ${className}`} />;
 
 /**
- * A text of the page beside a drawing, in the room it has: a name, a figure (`value`) or both, asked of `chartTextFit` as the engine's texts are,
- * because CSS cuts a number in the middle. The whole text gives the box its width and stays for a screen reader and for copying; only a copy over
- * it is shortened, so what is drawn never changes the room it was fitted to. Until a shown panel has measured the box, the whole text stands there.
+ * A text of the page beside a drawing, in the room it has: a name, a figure (`value`) or both. CSS alone cuts a number in the middle.
+ *
+ * - The whole text is the only one in the page. It gives the box its width, and selecting, copying, a screen reader and the tooltip read it. Its letters
+ *   are not painted, its selection is.
+ * - What is painted over it is decoration (`PaintedText`). `chartTextFit` shortens the name and says which figures stand.
+ * - Each figure is one piece on a line that wraps, and the box shows one line. So a figure without room is gone whole at once, also before the box
+ *   is measured and while a new size or font is still on its way to the fitting.
  */
-export function FittedText({ name = '', value = '', share, gap, others = NO_OTHERS, nothing = '', title, className, style }: {
+export function FittedText({ name = '', value = '', share = '', gap = '', others = NO_OTHERS, nothing = '', titled = false, centred = false, className = 'max-w-full' }: {
   name?: string; value?: string; share?: string;
   /** Between the name and the value. */
   gap?: string;
@@ -22,33 +31,47 @@ export function FittedText({ name = '', value = '', share, gap, others = NO_OTHE
   others?: OtherNames;
   /** What stands there when neither the name nor the value has room. */
   nothing?: string;
-  /** Without it the whole text is the tooltip where a shorter one is drawn. */
-  title?: string;
-  className?: string; style?: CSSProperties;
+  /** The whole text is the tooltip also where nothing is left out. */
+  titled?: boolean;
+  /** A shortened text stands in the middle of the room, not at its start. */
+  centred?: boolean;
+  /** The most room there is. */
+  className?: string;
 }) {
   const generation = useChartFontGeneration({ enabled: true });
-  const shown = usePanelShown();
   const [node, setNode] = useState<HTMLElement | null>(null);
-  const { ref, width, height } = useElementSize(shown, false, true);
+  const { ref, width, height } = useElementSize(true, false, true);
   const attach = useCallback((next: HTMLElement | null) => { ref(next); setNode(next); }, [ref]);
-  // A hidden box is 0px wide: its text keeps the form it had, and is fitted again only where it comes back in another size.
+  // A hidden box is 0px wide and says nothing about the room.
   const [box, setBox] = useState<{ width: number; height: number | null } | null>(null);
   if (width && (box?.width !== width || box.height !== height)) setBox({ width, height });
-  const text = joinParts(wholeParts({ name, value, share }), gap);
-  const lineHeight = box?.height;
-  const font = useMemo(() => {
-    // An arrived font is read again, and so is a new text size, which changes the height of the line.
-    void [generation, lineHeight];
-    return node && elementTextFont(node);
-  }, [node, generation, lineHeight]);
-  const drawn = useMemo(() => {
-    if (!box || !font) return text;
-    const room = box.width + LAYOUT_SLACK;
-    if (fitsLine(text, room, font)) return text;
-    return joinParts(name ? fitParts({ name, value, share, gap }, room, others, font) : { name, value: '' }, gap) || nothing;
-  }, [name, value, share, gap, others, nothing, text, box, font]);
-  const cut = drawn !== text;
-  return <span ref={attach} title={title ?? (cut ? text : undefined)} className={cn('relative block min-w-0 max-w-full overflow-hidden whitespace-nowrap', className)} style={style}>
-    {cut ? <><span className="opacity-0">{text}</span><span aria-hidden className="absolute inset-0">{drawn}</span></> : text}
+  const whole = useMemo(() => {
+    const parts = { name: oneLine(name), value: oneLine(value), share: oneLine(share) };
+    return { ...parts, gap: parts.name && gap, text: parts.name + (parts.value && (parts.name && gap) + parts.value) + (parts.share && PART_GAP + parts.share) };
+  }, [name, value, share, gap]);
+  const inputs = useShownInputs({ whole, others, box, node, generation });
+  // An arrived font is read again, and so is a new text size, which changes the height of the line.
+  const [fontNode, fontGeneration, lineHeight] = [inputs?.node, inputs?.generation, inputs?.box?.height];
+  const font = useMemo(() => { void [fontGeneration, lineHeight]; return fontNode && elementTextFont(fontNode); }, [fontNode, fontGeneration, lineHeight]);
+  const drawn = useMemo<Drawn | undefined>(() => {
+    if (!inputs?.box || !font) return undefined;
+    const { whole, others, box } = inputs;
+    if (fitsLine(whole.text, box.width + LAYOUT_SLACK, font)) return whole;
+    // The share is left out first, and `value` then holds the figure alone.
+    return { ...fitParts(whole, box.width, others, font), share: '' };
+  }, [inputs, font]);
+  // Until the first fitting the whole text is offered; the line drops the figures it has no room for.
+  const { name: head, value: figure, share: part } = drawn ?? whole;
+  const cut = head !== whole.name || figure !== whole.value || part !== whole.share;
+  return <span ref={attach} title={titled || cut ? whole.text : undefined} className={`relative block min-w-0 whitespace-nowrap ${className}`}>
+    <span className="block overflow-hidden text-transparent forced-colors:opacity-0">{whole.text}</span>
+    <span aria-hidden className={`pointer-events-none absolute inset-y-0 -right-px flex flex-wrap content-start overflow-clip ${centred ? '-left-px justify-center' : 'left-0'}`}>
+      {/* Nothing wide stands first, so that a figure alone can leave the line too. */}
+      <span className="w-0" />
+      {head && <PaintedText text={head} className="max-w-full overflow-hidden" />}
+      {figure && <PaintedText text={(head && whole.gap) + figure} className="whitespace-pre" />}
+      {part && <PaintedText text={PART_GAP + part} className="whitespace-pre" />}
+      {!head && !figure && nothing && <PaintedText text={nothing} />}
+    </span>
   </span>;
 }

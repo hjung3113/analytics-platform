@@ -19,6 +19,9 @@ import { CHART_MARKS, fillTimelineRect, paintRangeBand, strokeTimelineRect, time
 import { fitName, fitRowNames } from './chartTextFit';
 import { elementTextFont, useChartFontGeneration } from './chartTextMeasure';
 import { itemAt } from '../itemAt';
+import { useSameValue } from './chartDrawing';
+import { showGutterName } from './gutterName';
+import { useShownInputs } from './usePanelShown';
 
 type PlotProps = Pick<
   OrderedIntervalTrackProps,
@@ -127,7 +130,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
     intervalEdges?: ReturnType<typeof orderedIntervalEdges>;
   } | null>(null);
   /** The names of the gutter, kept over zoom, pan and hover: only a new name or font measures them again. */
-  const gutter = useRef<{ font: string; generation: number; axisLabel: string | undefined; lanes: PlotProps['lanes']; axis: string; rows: string[] } | null>(null);
+  const gutter = useRef<{ inputs: object | undefined; font: string; axis: string; rows: string[] } | null>(null);
   const binCache = useRef<{
     items: readonly OrderedTrackItem[];
     v0: number;
@@ -158,13 +161,15 @@ export function OrderedIntervalPlot(props: PlotProps) {
   const showTimeLabels = props.timeLabels && props.axis !== 'time';
   const formatTime = showTimeLabels ? props.formatTime : undefined;
   const gapLabel = m('intervalUnreceived');
+  const labels = useSameValue(lanes.map(lane => lane.label));
+  const nameInputs = useShownInputs({ labels, axisLabel, fontGeneration });
   const layout = useMemo(
     () => ({
-      view, width, height, top, plotWidth, dpr, fontGeneration,
+      view, width, height, top, plotWidth, dpr, fontGeneration, nameInputs,
       axisLabel, formatTick, showTimeLabels, formatTime, gapLabel, selected, focused, brush,
     }),
     [
-      view, width, height, top, plotWidth, dpr, fontGeneration,
+      view, width, height, top, plotWidth, dpr, fontGeneration, nameInputs,
       axisLabel, formatTick, showTimeLabels, formatTime, gapLabel, selected, focused, brush,
     ],
   );
@@ -270,7 +275,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
 
     const {
       view, width, height, top, plotWidth, dpr,
-      axisLabel, formatTick, showTimeLabels, formatTime, gapLabel, selected, focused, brush, fontGeneration,
+      axisLabel, formatTick, showTimeLabels, formatTime, gapLabel, selected, focused, brush, nameInputs,
     } = layout;
     const setup = (target: HTMLCanvasElement, h: number) => {
       target.width = Math.round(width * dpr);
@@ -318,12 +323,12 @@ export function OrderedIntervalPlot(props: PlotProps) {
     head.font = font;
     head.fillStyle = color('--text-secondary');
     let names = gutter.current;
-    if (names?.font !== font || names.generation !== fontGeneration || names.axisLabel !== axisLabel || !samePlotRows(names.lanes, lanes, (a, b) => a.label === b.label)) {
+    if (names?.inputs !== nameInputs || names?.font !== font) {
       const textFont = elementTextFont(element);
       names = gutter.current = {
-        font, generation: fontGeneration, axisLabel, lanes,
-        axis: axisLabel ? fitName(axisLabel, NAME_ROOM.width, [], textFont) : '',
-        rows: fitRowNames(lanes.map(lane => lane.label), NAME_ROOM, textFont),
+        inputs: nameInputs, font,
+        axis: nameInputs?.axisLabel ? fitName(nameInputs.axisLabel, NAME_ROOM.width, [], textFont) : '',
+        rows: nameInputs ? fitRowNames(nameInputs.labels, NAME_ROOM, textFont) : [],
       };
     }
     if (names.axis) head.fillText(names.axis, 8, 13);
@@ -605,7 +610,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
               : inBand && item.orderStart <= order && (item.orderEnd ?? view[1]) >= order,
           );
     const hit = hits.filter((item) => item.kind === 'point').at(-1) ?? hits.at(-1);
-    return { order, hit };
+    return { order, hit, row: laneIndex, inGutter: px < ORDER_GUTTER };
   }
   if (unavailable) return <ChartUnavailable height={height} />;
   return (
@@ -627,8 +632,10 @@ export function OrderedIntervalPlot(props: PlotProps) {
             aria-label={props.ariaLabel}
             className="block w-full touch-pan-y t-caption"
             onPointerMove={(event) => {
-              if (!drag.current)
-                props.onHover(position(event).hit ?? null, event.clientX, event.clientY);
+              if (drag.current) return;
+              const { hit, row, inGutter } = position(event);
+              showGutterName(event.currentTarget, inGutter ? labels[row] : undefined, gutter.current?.rows[row]);
+              props.onHover(hit ?? null, event.clientX, event.clientY);
             }}
             onPointerLeave={() => props.onHover(null, 0, 0)}
             onPointerDown={(event) => {

@@ -893,7 +893,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
             changeSelection(old => old !== null && old.length === next.length && old.every(key => nextSet.has(key)) ? old : next);
           },
         }} /></HeatmapColumnAxisContext.Provider></HeatmapGridContext.Provider>
-        {spec.kind === 'donut' && <DonutCentre name={selectedRows[0]?.label ?? spec.centerLabel ?? m('chartTotal')} value={cellText(selectedRows[0]?.value ?? total)} share={selectedRows[0] && shareOf(selectedRows[0])} />}
+        {spec.kind === 'donut' && <DonutCentre name={selectedRows[0]?.label ?? spec.centerLabel ?? m('chartTotal')} value={cellText(selectedRows[0]?.value ?? total)} share={selectedRows[0] && shareOf(selectedRows[0])} height={canvasHeight} />}
       </div>}
       </ChartLegendLayout>
       {roundingNote && <p className="px-2 py-0.5 text-xs text-text-secondary">{roundingNote}</p>}

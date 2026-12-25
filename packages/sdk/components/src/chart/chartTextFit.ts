@@ -166,14 +166,13 @@ export type FittedParts = { name: string; value: string };
 
 /** Everything a mark has to say. */
 export const wholeParts = ({ name, note, value, share }: ChartTextParts): FittedParts => ({ name: note ? name + PART_GAP + note : name, value: share ? value + PART_GAP + share : value });
-/** The words of a mark as one text. */
-export const joinParts = ({ name, value }: FittedParts, gap = VALUE_GAP) => name && value ? name + gap + value : name || value;
+const joined = ({ name, value }: FittedParts, gap = VALUE_GAP) => value ? name + gap + value : name;
 const plainParts = (parts: ChartTextParts) => wholeParts({ ...parts, share: undefined });
 /** A cut note must not fit that of another repeat either. */
 const othersOfNoted = (others: OtherNames, repeats: readonly string[] = []): OtherNames => (head, tail, name) => ambiguous(name, others, head, tail) || ambiguous(name, repeats, head, tail);
 
 /** The width of what is written of a mark, and whether all of its words fit on one line. */
-export const fittedWidth = (words: FittedParts, font: ChartTextFont, gap?: string) => widthOf(joinParts(words, gap), font);
+export const fittedWidth = (words: FittedParts, font: ChartTextFont, gap?: string) => widthOf(joined(words, gap), font);
 export const partsFit = (parts: ChartTextParts, width: number, font: ChartTextFont) => fittedWidth(wholeParts(parts), font, parts.gap) <= width;
 
 /** The words of one mark on one line. */

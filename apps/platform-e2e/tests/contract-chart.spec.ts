@@ -563,6 +563,36 @@ test.describe('차트 카탈로그 — 종류별 상호작용 (06 §16, #530)', 
     await expect(panel).toContainText('06 §16');
     await evidence(page, testInfo, 'chart-catalog-support-reasons');
   });
+  test('도넛 범례의 값은 크기를 다시 재기 전에도 숫자 중간에서 잘리지 않음 (#4557)', async ({ page }) => {
+    await signInAs(page, 'engineer');
+    await page.goto('/hw-time/steps?v=1&scopeId=MEM&roomNames=PHOTO&moduleType=PM');
+    await page.getByRole('button', { name: '패널 추가', exact: true }).click();
+    await page.getByRole('dialog', { name: '패널 추가' }).getByRole('option', { name: /판정 비율 도넛/ }).click();
+    const entry = page.getByRole('region', { name: '판정 비율 도넛', exact: true }).getByRole('group', { name: '범례', exact: true }).locator('[title*=" · "]').first();
+    await expect(entry).toBeVisible();
+    // All within one task, so no size reaches the chart in between: what is painted at each width is what the page alone makes of the last fit.
+    const seen = await entry.evaluate(element => {
+      const host = element as HTMLElement;
+      const figures = [...host.querySelectorAll<HTMLElement>('[data-painted-text]')].slice(1);
+      const states = new Set<string>();
+      const cut: string[] = [];
+      for (let width = Math.ceil(host.getBoundingClientRect().width); width >= 8; width -= 1) {
+        host.style.width = `${width}px`;
+        const line = figures[0]?.parentElement?.getBoundingClientRect();
+        if (!line) return { states: [], cut: ['no figure'] };
+        states.add(figures.map(figure => {
+          const box = figure.getBoundingClientRect();
+          if (box.top >= line.bottom - 0.5) return 'left out';
+          if (box.right > line.right + 0.5 || box.bottom > line.bottom + 0.5) cut.push(`${width}px: ${figure.dataset.paintedText}`);
+          return 'whole';
+        }).join(', '));
+      }
+      host.style.width = '';
+      return { states: [...states], cut };
+    });
+    expect(seen.cut).toEqual([]);
+    expect(seen.states).toEqual(['whole, whole', 'whole, left out', 'left out, left out']);
+  });
   test('kind 딥링크·새로고침·뒤로·앞으로', async ({ page }, testInfo) => {
     await signInAs(page, 'engineer');
     await page.goto(`${catalog}&kind=scatter`);

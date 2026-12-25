@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { installResizeObserver } from '../../dock/__tests__/harness';
@@ -18,9 +18,9 @@ beforeEach(() => { setChartTextMeasurer(text => [...text].length * 10); });
 afterEach(() => { cleanup(); setChartTextMeasurer(undefined); vi.restoreAllMocks(); });
 afterAll(() => observer.restore());
 
-/** What the reader sees of a text: the fitted copy where there is one, else the text itself. */
-const drawn = (element: Element) => element.querySelector('[aria-hidden]')?.textContent ?? element.textContent ?? '';
-const whole = (element: Element) => { const copy = element.cloneNode(true) as Element; copy.querySelectorAll('[aria-hidden]').forEach(node => node.remove()); return copy.textContent; };
+const pieces = (element: Element) => [...element.querySelectorAll<HTMLElement>('[data-painted-text]')];
+/** What is painted of a text: the decoration, which CSS writes from an attribute, else the text itself. */
+const drawn = (element: Element) => pieces(element).map(({ dataset }) => dataset.paintedText).join('') || (element.querySelector('[aria-hidden]') ? '' : element.textContent);
 
 const slices = [{ id: 'a', label: 'Waiting for a part', value: 251 }, { id: 'b', label: 'Waiting for a person', value: 195 }, { id: 'c', label: 'Transfer', value: 142 }];
 const donut = (props: Partial<Parameters<typeof AnalysisChart>[0]> = {}) => <I18nProvider><AnalysisChart chartId="d" title="Donut" unit="h" size="fill" chrome="standard"
@@ -42,9 +42,26 @@ describe('the legend of a donut', () => {
         const [, ...figures] = text.split(' · ');
         expect([[], [value], [value, share]], `${width}px: ${text}`).toContainEqual(figures);
         if (text !== '·') expect([...text].length * 10, `${width}px: ${text}`).toBeLessThanOrEqual(width);
-        expect(whole(entry)).toBe(wholes[i]);
+        expect(entry.textContent).toBe(wholes[i]);
       }
     }
+  });
+  it('paints each figure as one piece that leaves the line whole, over a text that is read, selected and copied whole', async () => {
+    observer.resize(400, 200);
+    render(donut());
+    await screen.findByRole('img');
+    const entry = entries()[0]!;
+    expect(pieces(entry).map(({ dataset }) => dataset.paintedText)).toEqual(['Waiting for a part', ' · 251', ' · 42.7%']);
+    // One line high and wrapping: what has no room stands on the next line, which is clipped. jsdom lays nothing out, so `contract-chart.spec.ts` shows it.
+    expect(entry.querySelector('[aria-hidden]')).toHaveClass('flex', 'flex-wrap', 'overflow-clip', 'inset-y-0', 'pointer-events-none');
+    for (const piece of pieces(entry).slice(1)) expect(piece).toHaveClass('whitespace-pre');
+    expect(entry.textContent).toBe('Waiting for a part · 251 · 42.7%');
+  });
+  it('keeps the value of a slice without a name when only the share has no room', async () => {
+    observer.resize(60, 200);
+    render(donut({ spec: { kind: 'donut', slices: [{ id: 'a', label: '', value: 251 }, { id: 'b', label: 'Transfer', value: 142 }] } }));
+    await screen.findByRole('img');
+    expect(drawn(screen.getByTitle('251 · 63.9%'))).toBe('251');
   });
   it('drops the share first, then letters of the name, then the value', async () => {
     observer.resize(240, 200);
@@ -73,10 +90,28 @@ describe('the legend of a donut', () => {
     expect(entries().map(drawn)[0]).toBe('Wait…art · 251');
     expect(measured).toEqual([]);
   });
+  it('fits nothing while a panel that was shown is hidden with its size kept, and once when it is back', async () => {
+    const measured: string[] = [];
+    setChartTextMeasurer(text => { measured.push(text); return [...text].length * 10; });
+    observer.resize(140, 200);
+    const panel = (visible: boolean, spec = slices) => <WorkspacePanelVisibleContext.Provider value={visible}>{donut({ spec: { kind: 'donut', slices: spec } })}</WorkspacePanelVisibleContext.Provider>;
+    const { rerender } = render(panel(true));
+    await screen.findByRole('img');
+    rerender(panel(false));
+    measured.length = 0;
+    const renamed = slices.map(slice => ({ ...slice, label: slice.label.replace('Transfer', 'Transport') }));
+    // A tab behind another one keeps its box.
+    act(() => observer.resize(80, 200)); rerender(panel(false, renamed));
+    expect(measured).toEqual([]);
+    rerender(panel(true, renamed));
+    expect(['Waiting for a part', 'Waiting for a person', 'Transport'].map(name => drawn(screen.getByTitle(title => title.startsWith(`${name} · `))))).toEqual(['Wait…art', 'Wait…son', 'Transpo…']);
+  });
   it('leaves the rounding note its own line in a low panel', async () => {
     observer.resize(340, 200);
-    render(donut({ legendPlacement: undefined }));
+    render(donut({ legendPlacement: undefined, spec: { kind: 'donut', slices: slices.map(slice => ({ ...slice, value: 100 })) } }));
     await screen.findByRole('img');
+    // Three times 33.3% is 99.9%, so the note is there.
+    expect(screen.getByText(/반올림/)).toBeInTheDocument();
     // The list gives way down to one line (16px and 4px above and below), and no further: a higher floor would make a one-line legend push the ring.
     // The row never falls below the ring (112px) and that line, so nothing below is drawn over them.
     expect(screen.getByRole('group', { name: '범례' })).toHaveClass('min-h-6', 'shrink');
@@ -95,22 +130,38 @@ it('keeps the name of the chosen slice inside the ring', async () => {
   expect([0, 1, 2].map(i => centre.style.getPropertyValue(`--donut-room-${i}`))).toEqual(['88px', '100px', '88px']);
   // jsdom lays nothing out: the class gives each line that width.
   for (const [i, line] of [...centre.children].entries()) expect(line).toHaveClass(`max-w-(--donut-room-${i})`);
+  for (const line of centre.children) expect(line.querySelector('[aria-hidden]')).toHaveClass('justify-center');
   act(() => observer.resize(88, 200));
   expect(lines()).toEqual(['Waiting…', '251', '42.7%']);
-  expect(whole(centre.children[0]!)).toBe('Waiting for a part');
+  expect(centre.children[0]).toHaveTextContent('Waiting for a part');
   // A name that cannot keep three letters is left out; the figures stay whole.
   act(() => observer.resize(35, 200));
   expect(lines()).toEqual(['', '251', '']);
 });
 
+it('fits the centre to the height the ring is drawn in, not to a higher box around it', async () => {
+  observer.resize(400, 300);
+  render(donut({ height: 200, spec: { kind: 'donut', slices, selectedId: 'a' } }));
+  await screen.findByRole('img');
+  const centre = screen.getByTestId('donut-centre');
+  expect([0, 1, 2].map(i => centre.style.getPropertyValue(`--donut-room-${i}`))).toEqual(['88px', '100px', '88px']);
+  expect(centre.parentElement!.style.getPropertyValue('--donut-height')).toBe('200px');
+  expect(centre.parentElement).toHaveClass('top-0', 'h-(--donut-height)');
+  expect(centre.parentElement).not.toHaveClass('inset-0');
+});
+
 describe('names in the 112px gutter', () => {
+  const cell = (name: string) => screen.getByText(name).closest('.w-28')!;
   const fillText = vi.fn();
   beforeEach(() => {
     fillText.mockClear();
     const context = new Proxy({ fillText, measureText: (text: string) => ({ width: [...text].length * 10 }) } as Record<string, unknown>, { get: (own, key: string) => own[key] ?? (() => undefined) });
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as never);
+    // jsdom's own pointer event has no position.
+    vi.stubGlobal('PointerEvent', class extends MouseEvent {});
     observer.resize(600, 200);
   });
+  afterEach(() => { vi.unstubAllGlobals(); });
   it('writes the lane names of the ordered track without squeezing a letter', () => {
     render(<I18nProvider><OrderedIntervalTrack ariaLabel="Track" axisLabel="Order of the events" domain={[0, 10]} states={{ ok: { label: 'ok', colorToken: 'chart-series-1' } }}
       lanes={['Robot arm of the north', 'Conveyor belt', 'Washer'].map((label, i) => ({ laneKey: String(i), label }))} items={[{ id: 'x', laneKey: '0', orderStart: 1, orderEnd: 2, state: 'ok', label: 'x' }]} /></I18nProvider>);
@@ -126,9 +177,38 @@ describe('names in the 112px gutter', () => {
     { names: ['Loading robot of the north line', 'Loading robot of the south line'], shown: ['·', '·'] },
   ])('writes no two lane names alike: $shown', ({ names, shown }) => {
     render(<I18nProvider><LaneTimeline ariaLabel="Lanes" lanes={names.map(label => ({ id: label, label, segments: [{ id: label, start: 0, end: 10 }] }))} /></I18nProvider>);
-    const cells = names.map(name => screen.getByTitle(name));
+    const cells = names.map(cell);
     expect(cells.map(drawn)).toEqual(shown);
-    expect(cells.map(whole)).toEqual(names);
+    expect(cells.map(node => node.textContent)).toEqual(names);
+  });
+  it('tells the whole name of a shortened lane to the pointer, also of a lane without a segment', () => {
+    const names = ['Loading robot of the north line', 'Loading robot of the south line', 'Washer'];
+    render(<I18nProvider><LaneTimeline ariaLabel="Lanes" lanes={names.map(label => ({ id: label, label, segments: label === 'Washer' ? [{ id: label, start: 0, end: 10 }] : [] }))} /></I18nProvider>);
+    const plot = screen.getByRole<HTMLCanvasElement>('img');
+    const over = (clientX: number, clientY: number) => { fireEvent.pointerMove(plot, { clientX, clientY }); return plot.title; };
+    expect([over(20, 12), over(20, 36), over(20, 60), over(20, 12), over(200, 12)]).toEqual([names[0], names[1], '', names[0], '']);
+  });
+  it('tells the whole name of a shortened lane of the ordered track to the pointer', () => {
+    const names = ['Robot arm of the north', 'Washer'];
+    render(<I18nProvider><OrderedIntervalTrack ariaLabel="Track" domain={[0, 10]} states={{ ok: { label: 'ok', colorToken: 'chart-series-1' } }}
+      lanes={names.map((label, i) => ({ laneKey: String(i), label }))} items={[{ id: 'x', laneKey: '1', orderStart: 1, orderEnd: 2, state: 'ok', label: 'x' }]} /></I18nProvider>);
+    const plot = screen.getByRole<HTMLCanvasElement>('img', { name: 'Track' });
+    const over = (clientX: number, clientY: number) => { fireEvent.pointerMove(plot, { clientX, clientY }); return plot.title; };
+    expect([over(20, 12), over(20, 36), over(20, 12), over(200, 12)]).toEqual([names[0], '', names[0], '']);
+  });
+  it('fits no lane name in a panel that was never shown', () => {
+    const measured: string[] = [];
+    setChartTextMeasurer(text => { measured.push(text); return [...text].length * 10; });
+    const label = 'Robot arm of the north';
+    const panel = (visible: boolean) => <WorkspacePanelVisibleContext.Provider value={visible}><I18nProvider>
+      <LaneTimeline ariaLabel="Lanes" lanes={[{ id: 'a', label, segments: [{ id: 'a', start: 0, end: 10 }] }]} />
+      <OrderedIntervalTrack ariaLabel="Track" domain={[0, 10]} states={{ ok: { label: 'ok', colorToken: 'chart-series-1' } }} lanes={[{ laneKey: 'a', label }]} items={[]} />
+    </I18nProvider></WorkspacePanelVisibleContext.Provider>;
+    const { rerender } = render(panel(false));
+    expect(measured.filter(text => text.startsWith('Robot'))).toEqual([]);
+    rerender(panel(true));
+    expect(drawn(cell(label))).toBe('Robot ar…');
+    expect(fillText.mock.calls.filter(([, x]) => x === 8).at(-1)?.[0]).toBe('Robot ar…');
   });
 });
 
@@ -136,7 +216,7 @@ it('tells the tiles of a small-multiples grid apart', () => {
   observer.resize(90, 16);
   const labels = ['Line robot 1', 'Line robot 2', 'Washer'];
   render(<I18nProvider><SmallMultiplesGrid title="Grid" unit="s" series={labels.map(label => ({ id: label, label, points: [{ x: '2026-09-25T00:00:00', y: 1 }] }))} /></I18nProvider>);
-  const titles = labels.map(name => within(screen.getByRole('button', { name })).getByText(name).closest('.block')!);
+  const titles = labels.map(name => within(screen.getByRole('button', { name })).getByText(name).parentElement!);
   expect(titles.map(drawn)).toEqual(['Line…ot 1', 'Line…ot 2', 'Washer']);
   expect(titles.map(title => title.getAttribute('title'))).toEqual(['Line robot 1', 'Line robot 2', null]);
 });
