@@ -59,11 +59,14 @@ shell structure and behavior remain owned by the platform UI contract.
 | `text-link` | 본문 링크 글자. `RichContentRenderer`는 hover에서 밑줄 표시 |
 | `accent-primary-hover` | primary 동작 hover |
 | `accent-primary-soft` | 선택 요약·강조의 옅은 배경; 선택 표식 동반 |
+| `accent-primary-label` | 강조색의 옅은 배경(`accent-primary-soft`, `accent-primary/10`~`/16`) 위에 놓는 강조색 글자·icon. 파랑에서는 `accent-primary`와 같다 |
 | `accent-info` / `accent-success` / `accent-warn` / `accent-danger` | 의미 dot·icon·tint; 작은 의미 글자에 쓰지 않음 |
+| `accent-info-soft` | 정보 의미 배경·badge fill; 강조색 테마를 따르지 않는다 |
 | `accent-success-soft` | 긍정 의미 배경·delta/badge fill |
 | `accent-warn-soft` | 경고 의미 배경 |
 | `accent-danger-soft` | 오류 의미 배경 |
 | `accent-neutral` / `accent-neutral-soft` | 미평가·보조 상태의 dot 및 배경 |
+| `scrim-modal` / `scrim-palette` | 대화상자·서랍 / Command Palette 뒤를 덮는 면. 투명도까지 든 색이라 `/80` 같은 투명도를 붙이지 않는다 |
 | `border-control` | 입력·select·checkbox 등 식별에 필요한 interactive 경계 |
 | `surface-sunken` | 표 열 머리·검색 배경·progress track·recessed 보조 영역 |
 | `cat-purple` / `cat-teal` / `cat-amber` | 범주 tag·series 구분; 성공·실패 판정이나 CTA에 쓰지 않음 |
@@ -120,7 +123,8 @@ shell structure and behavior remain owned by the platform UI contract.
 | `text-muted` | canvas/card/sidebar | opaque 보조 문구·section label; fade 금지 |
 | `text-muted` | sunken/hover/selected | selected에서 필수 작은 글자에 금지. 상태 변화에도 읽기 여유를 유지하도록 hover/selected 행의 작은 메타 글자는 `text-secondary`로 — 목록 행은 `data-list-row`(선택 중 `data-selected`)를 달고 메타 글자에 `row-meta`를 쓴다 <a name="rule-row-meta-contrast"></a><!-- cite: 목록 행은 `data-list-row` --> |
 | 공유 `text-text-success-label` | card/success-soft/canvas/sunken/hover/selected | 작은 성공 의미 글자; vivid success는 dot/icon/tint로 분리 |
-| 공유 `text-text-info-label` | card/primary-soft/canvas/sunken/hover/selected | 작은 정보 의미 글자 |
+| 공유 `text-text-info-label` | card/info-soft/canvas/sunken/hover/selected | 작은 정보 의미 글자 |
+| `accent-primary-label` | primary-soft와 canvas/card/sunken/hover/selected 위의 `accent-primary/10`~`/16` | 강조색 배경 위의 작은 강조색 글자. 이 자리에 `text-accent-primary`를 쓰지 않는다 |
 | 공유 `text-text-warning-label` | card/warn-soft/canvas/sunken/hover/selected | 작은 경고 의미 글자 |
 | 공유 `text-text-danger-label` | card/danger-soft/canvas/sunken/hover/selected | 작은 오류 의미 글자 |
 | `text-secondary` (neutral label) | sunken/neutral-soft | 중립 배지·필수 미평가 설명 |
@@ -144,7 +148,7 @@ shell structure and behavior remain owned by the platform UI contract.
 
 v3 표면·선·그림자 역할과 값은 [tokens.css](packages/sdk/ui/src/styles/tokens.css)·[compat.css](packages/sdk/ui/src/styles/compat.css)에 있다. [#2722 적용 당시 값과 대비](docs/design/design-system-history.md#표면선그림자-v3--decided-2722)
 
-**강조색 테마 (#2723).** 기본은 파랑이다. 루트에 `data-theme="violet"`을 달면 [`themes.css`](packages/sdk/ui/src/styles/themes.css)가 정한 `accent-primary`를 쓴다. hover·soft, `text-link`, 선택 행·선택 경계·focus도 강조색 테마를 따르며 표면·상태·차트 계열 색은 그대로다. 캔버스에 토큰 색을 직접 그리는 부품은 `useThemeRevision()`(`@ap/ui/theme`)을 다시 그리는 의존성에 넣는다.
+**강조색 테마 (#2723).** 기본은 파랑이다. 루트에 `data-theme="violet"`을 달면 [`themes.css`](packages/sdk/ui/src/styles/themes.css)가 정한 `accent-primary`를 쓴다. hover·soft·label, `text-link`, 선택 행·선택 경계·focus·`scrim-palette`도 강조색 테마를 따른다. 표면·상태·정보 배경(`accent-info-soft`)과 차트 색은 그대로이고, 차트의 선택선 `chart-selection-outline`도 어느 테마에서나 같은 파랑이다(#4639). 강조색으로 채운 면 위의 글자는 흰색을 직접 쓰지 않고 `text-on-accent`를 쓴다. 캔버스에 토큰 색을 직접 그리는 부품은 `useThemeRevision()`(`@ap/ui/theme`)을 다시 그리는 의존성에 넣는다.
 
 ## Status & Badges
 

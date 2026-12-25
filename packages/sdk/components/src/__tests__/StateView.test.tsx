@@ -287,7 +287,7 @@ describe('previous-selection refresh presentation (#1365 FIXV)', () => {
   it('dims only the stale body with a non-interactive tint, leaving text opacity intact', () => {
     const { container } = render(view(true));
     const tint = container.querySelector('[data-query-stale-tint]');
-    expect(tint).toHaveClass('pointer-events-none', 'absolute', 'inset-0', 'bg-surface-sunken/20', 'mix-blend-multiply');
+    expect(tint).toHaveClass('pointer-events-none', 'absolute', 'inset-0', 'bg-surface-sunken/20', 'mix-blend-stale-tint');
     expect(tint).toHaveAttribute('aria-hidden', 'true');
     expect(screen.getByText('42')).toBeVisible();
     expect(container.querySelector('[aria-busy]')).not.toHaveClass('opacity-90');
