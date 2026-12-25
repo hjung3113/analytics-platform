@@ -470,8 +470,10 @@ describe('top edge row: mouse access to overflowing chips (#3697)', () => {
   const previous = () => screen.queryByRole('button', { name: '이전 접힌 패널 보기' });
   const next = () => screen.queryByRole('button', { name: '다음 접힌 패널 보기' });
   /** Icon-only chips on a 36px pitch in a `width` px strip; `labelled` is what the labels would need. */
-  const geometry = (width: number, labelled = 9_999) => {
+  const geometry = (width: number, { labelled = 9_999, smooth = false } = {}) => {
     let left = 0;
+    /** Where a smooth scroll still under way will end; any later scroll of the strip replaces it. */
+    let ahead: number | null = null;
     const isBar = (element: Element) => (element as HTMLElement).dataset.workspaceEdge !== undefined;
     const content = (element: Element) => element.querySelectorAll('[data-workspace-edge-panel]').length * PITCH - 4 + 2 * PADDING;
     vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) { return isBar(this) ? width : 0; });
@@ -485,12 +487,22 @@ describe('top edge row: mouse access to overflowing chips (#3697)', () => {
       return new DOMRect(0, 0, this.hasAttribute('data-workspace-edge-measure') ? labelled : isBar(this) ? width : 0, 36);
     });
     const scrollBy = vi.fn(function (this: Element, options: ScrollToOptions) {
-      left = Math.max(0, Math.min(content(this) - width, left + options.left!));
+      const end = Math.max(0, Math.min(content(this) - width, left + options.left!));
+      ahead = smooth && options.behavior === 'smooth' ? end : null;
+      if (ahead !== null) return;
+      left = end;
       fireEvent.scroll(this);
     });
     Object.defineProperty(Element.prototype, 'scrollBy', { configurable: true, value: scrollBy });
     return {
       scrollBy,
+      /** Lets a smooth scroll that is still under way reach its end. */
+      settle: () => {
+        if (ahead === null) return;
+        left = ahead;
+        ahead = null;
+        fireEvent.scroll(bar());
+      },
       /** Whether the whole chip is inside the strip and clear of the 24px buttons now shown, where a mouse can press it. */
       shows: (index: number) => PADDING + index * PITCH >= left + (previous() ? 24 : 0)
         && PADDING + index * PITCH + 32 <= left + width - (next() ? 24 : 0),
@@ -578,7 +590,7 @@ describe('top edge row: mouse access to overflowing chips (#3697)', () => {
   });
 
   it('takes no part in the choice between labels and icons', () => {
-    geometry(300, 300);
+    geometry(300, { labelled: 300 });
     mount(19);
     // The labels need exactly the strip: they stay, with the buttons there or not.
     expect(next()).not.toBeNull();
@@ -607,6 +619,35 @@ describe('top edge row: mouse access to overflowing chips (#3697)', () => {
       }
     }
     expect(covered).toEqual([]);
+  });
+
+  it('brings a focused chip out from under a button on a key that moves no focus', async () => {
+    const strip = geometry(760);
+    mount(27);
+    act(() => { chips()[0]!.focus(); });
+    for (let press = 0; press < 6; press += 1) fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' });
+    fireEvent.click(next()!);
+    expect(chips()[6]).toHaveFocus();
+    expect(strip.shows(6)).toBe(false);
+    fireEvent.keyDown(chips()[6]!, { key: 'Escape' });
+    expect(chips()[6]).toHaveFocus();
+    expect(strip.shows(6)).toBe(true);
+    fireEvent.keyDown(chips()[6]!, { key: 'Home' });
+    fireEvent.click(next()!);
+    expect(strip.shows(0)).toBe(false);
+    fireEvent.keyDown(chips()[0]!, { key: 'Home' });
+    expect(strip.shows(0)).toBe(true);
+  });
+
+  it('lets the keyboard take over from a scroll that is still under way', () => {
+    const strip = geometry(760, { smooth: true });
+    mount(27);
+    act(() => { chips()[4]!.focus(); });
+    fireEvent.click(next()!);
+    fireEvent.keyDown(chips()[4]!, { key: 'ArrowRight' });
+    act(() => { strip.settle(); });
+    expect(chips()[5]).toHaveFocus();
+    expect(strip.shows(5)).toBe(true);
   });
 
   it('names the buttons in English and shows the name on hover', async () => {

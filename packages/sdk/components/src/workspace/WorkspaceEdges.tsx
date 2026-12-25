@@ -201,16 +201,17 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEs
   const iconOnly = vertical || compact;
   const entries = items.map(item => ({ ...item, text: item.summary ? `${item.title} · ${item.summary}` : item.title }));
   const rootPx = vertical ? rootFontSize() : 16;
-  // The browser leaves a chip that is inside the strip where it is, also when a button lies over it. A pressed chip stays
-  // under the pointer.
-  const reveal = (chip: HTMLButtonElement) => {
+  // Keyboard use of a chip, by focus or by any key on it, brings it clear of the buttons: the browser leaves a chip that is
+  // inside the strip where it is, and focusing the focused chip again says nothing. It scrolls even by 0, which ends a
+  // smooth scroll still under way.
+  const reveal = (chip: Element) => {
     const strip = toolbar.current;
-    if (!strip || !(before || after) || !chip.matches(':focus-visible')) return;
+    if (!strip || !(before || after)) return;
     const { spanOf, width, band } = stripGeometry(strip);
     const left = edgeRevealDelta(spanOf(chip), width, band);
-    if (left !== 0) motionScroll(strip, () => { strip.scrollBy({ left, behavior: 'instant' }); });
+    motionScroll(strip, () => { strip.scrollBy({ left, behavior: 'instant' }); });
   };
-  const keydown = (event: KeyboardEvent<HTMLDivElement>) => {
+  const rove = (event: KeyboardEvent<HTMLDivElement>) => {
     const previous = vertical ? 'ArrowUp' : 'ArrowLeft';
     const next = vertical ? 'ArrowDown' : 'ArrowRight';
     if (![previous, next, 'Home', 'End'].includes(event.key)) return;
@@ -224,6 +225,11 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEs
     setFocused(id);
     edgeButton(event.currentTarget, id)?.focus();
     event.preventDefault(); event.stopPropagation();
+  };
+  const keydown = (event: KeyboardEvent<HTMLDivElement>) => {
+    rove(event);
+    const chip = event.currentTarget.ownerDocument.activeElement?.closest('[data-workspace-edge-panel]');
+    if (chip && event.currentTarget.contains(chip)) reveal(chip);
   };
   const strip = <div ref={toolbar} role="toolbar" aria-label={label} aria-orientation={vertical ? 'vertical' : 'horizontal'} data-workspace-edge={edge} style={style}
     className={vertical ? 'relative col-start-1 flex w-(--workspace-rail-width) shrink-0 flex-col items-center gap-1 border-r border-border-subtle py-1'
@@ -250,7 +256,11 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEs
           <Button ref={node => { setButton?.(item.id, node); }} type="button" variant={vertical ? 'ghost' : 'toggle'} size={iconOnly ? 'icon-sm' : 'toolbar'}
             className={vertical ? 'shrink-0' : cn(TOP_CHIP, alignEnd && index === 0 && 'ms-auto')}
             data-workspace-edge-panel={item.id} aria-label={item.text} title={iconOnly ? undefined : item.text} aria-expanded={open} aria-pressed={open}
-            tabIndex={selected === item.id ? 0 : -1} onFocus={event => { setFocused(item.id); reveal(event.currentTarget); }} onClick={event => { onPeek(item.id, event.currentTarget); }}>
+            tabIndex={selected === item.id ? 0 : -1} onFocus={event => {
+              setFocused(item.id);
+              // A pressed chip stays under the pointer.
+              if (event.currentTarget.matches(':focus-visible')) reveal(event.currentTarget);
+            }} onClick={event => { onPeek(item.id, event.currentTarget); }}>
             {symbol}
             {!iconOnly && <span className={TOP_LABEL}>{item.text}</span>}
           </Button>
