@@ -8,20 +8,18 @@ import {
   type OutcomeFollowUpSelection,
   SurveyFollowUpUnavailable,
 } from '../components/results/OutcomeFollowUpReview';
+import { ReadFailed, SurveyUnread } from '../components/SurveyUnread';
 import { SurveyPermissionDeniedState } from '../components/results/SurveyPermissionDeniedState';
 import { SurveyResultHeader } from '../components/results/SurveyResultHeader';
 import {
   classifyOutcomeRead,
   useSurveyOutcomeRead,
 } from '../hooks/useOutcomeFollowUp';
+import { useSurveyHostTitle } from '../hooks/useSurveyHostTitle';
 import { useSurvey } from '../hooks/useSurveys';
 import { surveyReadSecurityEpoch, useSurveyReadDenial } from '../policy/resultsReadDenial';
-import { isPermissionDenied } from '../../../lib/api/types';
 import { SURVEY_RESULTS_COPY } from '../../../lib/copy/survey-results';
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
-import { formatRecordDocumentTitle } from '../../../lib/host/document-title-format';
-import { useHostTitle } from '../../../lib/host/host-seam';
-import { ListStateMessage } from '../../../components/ListStateMessage';
 import { RereadFailedNotice } from '../../voc/components/detail/RereadFailedNotice';
 import { Button, EmptyState } from '@ap/ui';
 import { type ReactNode, useRef } from 'react';
@@ -42,41 +40,20 @@ export function SurveyFollowUpScreen({
 }: SurveyFollowUpScreenProps) {
   const screenRef = useRef<HTMLDivElement>(null);
   const surveyQuery = useSurvey(surveyId);
-  const gate = useSurveyReadGate(surveyQuery.data?.primary_managed_system_id);
+  const gate = useSurveyReadGate(surveyQuery.data?.primary_managed_system_id, surveyQuery);
   const canReadOutcome =
     gate.canRead && surveyQuery.data?.type === 'outcome' && surveyQuery.data.status !== 'draft';
   const outcomeRead = useSurveyOutcomeRead(surveyId, canReadOutcome);
   const denial = useSurveyReadDenial(surveyId, canReadOutcome ? outcomeRead : undefined);
   const state = classifyOutcomeRead(outcomeRead, denial);
-  useHostTitle(
-    surveyQuery.isSuccess && !surveyQuery.isFetching && gate.canRead
-      ? formatRecordDocumentTitle({
-          displayId: surveyQuery.data.display_id,
-          title: surveyQuery.data.title,
-        })
-      : null,
-  );
+  useSurveyHostTitle(surveyQuery, gate.canRead);
 
   if (surveyQuery.isLoading || gate.gateState === 'loading') {
     return <div className="p-6 text-sm text-text-muted">불러오는 중…</div>;
   }
-  if (isPermissionDenied(surveyQuery.error)) return <SurveyPermissionDeniedState />;
-  if (surveyQuery.isError || !surveyQuery.data) {
-    return (
-      <EmptyState body="삭제되었거나 접근 권한이 없습니다." title="설문을 찾을 수 없습니다." />
-    );
-  }
+  if (!surveyQuery.data) return <SurveyUnread query={surveyQuery} denied={<SurveyPermissionDeniedState />} />;
   if (!gate.canRead && gate.failure) {
-    return (
-      <div role="alert" className="p-6">
-        <ListStateMessage
-          variant="error"
-          title={SURVEY_RESULTS_COPY.permissionCheckFailed}
-          body={SURVEY_RESULTS_COPY.retryLater}
-          action={{ label: SURVEY_RESULTS_COPY.retry, onClick: gate.failure.onRetry }}
-        />
-      </div>
-    );
+    return <ReadFailed title={SURVEY_RESULTS_COPY.permissionCheckFailed} onRetry={gate.failure.onRetry} />;
   }
   if (!gate.canRead) return <SurveyPermissionDeniedState />;
   // One frame for every state below, so the notice comes and goes without moving the review and its unsaved reason.

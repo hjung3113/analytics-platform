@@ -5,18 +5,17 @@
 // host seam's `useUnsavedGuard`, so the platform shell asks before a menu switch drops it (#2533).
 // `canManage` is a display hint; the backend stays authoritative.
 
-import { ListStateMessage } from '../../../components/ListStateMessage';
 import { SurveyBuilder } from '../components/builder/SurveyBuilder';
+import { ReadFailed, SurveyUnread } from '../components/SurveyUnread';
 import { useBuilderDirtyGuard } from '../components/builder/hooks/useBuilderDirtyGuard';
+import { useSurveyHostTitle } from '../hooks/useSurveyHostTitle';
 import { useSurvey } from '../hooks/useSurveys';
 import { useSurveyManageGate } from './SurveyPermissionGate';
 import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons';
 import { SURVEY_BUILDER_COPY } from '../../../lib/copy/survey-builder';
 import { useManagedSystemNamesResult } from '../../../lib/cross-system/useManagedSystemNames';
-import { formatRecordDocumentTitle } from '../../../lib/host/document-title-format';
-import { useHostTitle, useHostUnsavedGuard } from '../../../lib/host/host-seam';
-import { withdrawsRecord } from '../../../lib/query/refused-read';
-import { DirtyConfirmation, EmptyState, PermissionBlockedPanel } from '@ap/ui';
+import { useHostUnsavedGuard } from '../../../lib/host/host-seam';
+import { DirtyConfirmation, PermissionBlockedPanel } from '@ap/ui';
 import * as React from 'react';
 
 export type SurveyBuilderLeaveGuard = ReturnType<typeof useBuilderDirtyGuard>;
@@ -47,25 +46,10 @@ export function SurveyBuilderView({
   const managedSystemNamesById = managedSystemNames.isSuccess
     ? managedSystemNames.namesById
     : undefined;
-  useHostTitle(
-    // An error with data is a failure that may pass, or a 401: the editor stays, and its name with it.
-    query.data && ((query.isSuccess && !query.isFetching) || query.isError) && gate.canManage
-      ? formatRecordDocumentTitle({
-          displayId: query.data.display_id,
-          title: query.data.title,
-        })
-      : null,
-  );
+  useSurveyHostTitle(query, gate.canManage);
 
   if (query.isLoading) return <div className="p-6 text-sm text-text-muted">불러오는 중…</div>;
-  if (!query.data) {
-    if (query.isError && !withdrawsRecord(query.error)) {
-      return <ReadFailed title={SURVEY_BUILDER_COPY.loadFailed} onRetry={() => void query.refetch()} />;
-    }
-    return (
-      <EmptyState title="설문을 찾을 수 없습니다." body="삭제되었거나 접근 권한이 없습니다." />
-    );
-  }
+  if (!query.data) return <SurveyUnread query={query} />;
   if (gate.gateState === 'loading') return <div className="p-6 text-sm text-text-muted">불러오는 중…</div>;
   if (!gate.canManage && gate.failure) {
     return <ReadFailed title={SURVEY_BUILDER_COPY.permissionCheckFailed} onRetry={gate.failure.onRetry} />;
@@ -95,19 +79,6 @@ export function SurveyBuilderView({
         />
       )}
     </BuilderEditor>
-  );
-}
-
-function ReadFailed({ title, onRetry }: { title: string; onRetry: () => void }): React.ReactElement {
-  return (
-    <div role="alert" className="p-6">
-      <ListStateMessage
-        variant="error"
-        title={title}
-        body={SURVEY_BUILDER_COPY.retryLater}
-        action={{ label: SURVEY_BUILDER_COPY.retry, onClick: onRetry }}
-      />
-    </div>
   );
 }
 

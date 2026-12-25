@@ -2,6 +2,7 @@
 // (platform ADR-0071; #764 q). The route hands `surveyId` in; every link goes through the host seam.
 
 import { ListStateMessage } from '../../../components/ListStateMessage';
+import { ReadFailed, SurveyUnread } from '../components/SurveyUnread';
 import { SurveyPermissionDeniedState } from '../components/results/SurveyPermissionDeniedState';
 import { SurveyResultHeader } from '../components/results/SurveyResultHeader';
 import { SurveyResultsSummary } from '../components/results/SurveyResultsSummary';
@@ -9,7 +10,6 @@ import { RereadFailedNotice, type RereadFailure } from '../../voc/components/det
 import { useSurveyWritePending } from '../hooks/useSurveyWritePending';
 import { useSurveyResultsController } from '../hooks/useSurveyResultsController';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
-import { ApiError, isPermissionDenied } from '../../../lib/api/types';
 import { SURVEY_RESULTS_COPY } from '../../../lib/copy/survey-results';
 import { Button, EmptyState, WorkbenchShell } from '@ap/ui';
 import { type ReactNode, useRef } from 'react';
@@ -30,45 +30,9 @@ export function SurveyResultsScreen({ surveyId }: { surveyId: string }) {
   const reviewKey = JSON.stringify([surveyId, survey.data?.type, gate.actorId, securityEpoch]);
   const { startWrite, writePending } = useSurveyWritePending(
     reviewKey,
-    !gate.canRead || survey.isError || findingRead === 'unavailable',
+    !gate.canRead || !survey.data || findingRead === 'unavailable',
   );
 
-  if (isPermissionDenied(survey.error)) {
-    return (
-      <ResultsWorkbench>
-        <SurveyPermissionDeniedState />
-      </ResultsWorkbench>
-    );
-  }
-  if (survey.isError) {
-    if (survey.error instanceof ApiError && survey.error.status === 404) {
-      return (
-        <ResultsWorkbench>
-          <EmptyState
-            body="삭제되었거나 접근 권한이 없습니다."
-            title="설문을 찾을 수 없습니다."
-          />
-        </ResultsWorkbench>
-      );
-    }
-    return (
-      <ResultsWorkbench>
-        <div className="flex min-h-0 flex-1 items-center justify-center p-6">
-          <ListStateMessage
-            variant="error"
-            title="설문을 불러오지 못했습니다."
-            body={mapUnknownError(survey.error).message}
-            action={{
-              label: '다시 시도',
-              onClick: () => {
-                void survey.refetch();
-              },
-            }}
-          />
-        </div>
-      </ResultsWorkbench>
-    );
-  }
   if (survey.isLoading || gate.gateState === 'loading') {
     return (
       <ResultsWorkbench>
@@ -79,21 +43,14 @@ export function SurveyResultsScreen({ surveyId }: { surveyId: string }) {
   if (!survey.data) {
     return (
       <ResultsWorkbench>
-        <EmptyState body="삭제되었거나 접근 권한이 없습니다." title="설문을 찾을 수 없습니다." />
+        <SurveyUnread query={survey} denied={<SurveyPermissionDeniedState />} />
       </ResultsWorkbench>
     );
   }
   if (!gate.canRead && gate.failure) {
     return (
       <ResultsWorkbench>
-        <div className="flex min-h-0 flex-1 items-center justify-center p-6">
-          <ListStateMessage
-            variant="error"
-            title={SURVEY_RESULTS_COPY.permissionCheckFailed}
-            body={SURVEY_RESULTS_COPY.retryLater}
-            action={{ label: SURVEY_RESULTS_COPY.retry, onClick: gate.failure.onRetry }}
-          />
-        </div>
+        <ReadFailed title={SURVEY_RESULTS_COPY.permissionCheckFailed} onRetry={gate.failure.onRetry} />
       </ResultsWorkbench>
     );
   }
@@ -195,6 +152,7 @@ export function SurveyResultsScreen({ surveyId }: { surveyId: string }) {
           results={results}
           survey={survey.data}
           writePending={writePending}
+          actionsWithheld={content.kind === 'error' || content.kind === 'follow-up-error'}
         />
       )}
     </ResultsWorkbench>
@@ -236,7 +194,7 @@ function ResultsWorkbench({
 }: {
   children: ReactNode;
   ariaLive?: 'off' | 'polite';
-  /** A read of the gate that failed in passing over the shown results. */
+  /** The survey or a read of its gate that failed in passing over the shown results. */
   failure?: RereadFailure | undefined;
 }) {
   const resultsRef = useRef<HTMLDivElement>(null);

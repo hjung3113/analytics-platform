@@ -1375,8 +1375,8 @@ describe('/surveys/:surveyId/results route', () => {
       mountResultsRouteForTransition();
     await navigateToResults();
 
-    // The metadata ordinary error owns the body and nothing is recorded yet.
-    expect(await screen.findByText('설문을 불러오지 못했습니다.')).toBeInTheDocument();
+    // The metadata ordinary error leaves the results on screen (#4791) and nothing is recorded yet.
+    expect(await screen.findByTestId('survey-results-summary')).toBeInTheDocument();
     const denialKey = surveyKeys.resultsReadDenial(surveyId);
     expect(queryClient.getQueryData(denialKey)).toBeUndefined();
 
@@ -1390,7 +1390,8 @@ describe('/surveys/:surveyId/results route', () => {
       errorUpdatedAt: 2000,
     });
     await remountResultsRoute();
-    expect(await screen.findByText('설문을 불러오지 못했습니다.')).toBeInTheDocument();
+    expect(await screen.findByText('설문 결과를 볼 권한이 없습니다.')).toBeInTheDocument();
+    expect(screen.queryByTestId('survey-results-summary')).not.toBeInTheDocument();
     expect(queryClient.getQueryData(denialKey)).toMatchObject({ at: 2000, blocked: true });
 
     // An ordinary error replaces the denial error while metadata stays broken.
@@ -1403,7 +1404,8 @@ describe('/surveys/:surveyId/results route', () => {
       errorUpdatedAt: 3000,
     });
     await remountResultsRoute();
-    expect(await screen.findByText('설문을 불러오지 못했습니다.')).toBeInTheDocument();
+    expect(await screen.findByText('설문 결과를 볼 권한이 없습니다.')).toBeInTheDocument();
+    expect(screen.queryByTestId('survey-results-summary')).not.toBeInTheDocument();
 
     // Metadata recovers: the recorded denial still blocks, with no R/H/C.
     useSurvey.mockReturnValue({ data: survey, isLoading: false, isError: false, refetch: vi.fn() });
