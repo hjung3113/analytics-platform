@@ -2748,9 +2748,10 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
       const { revision } = useHostPlatform();
       const start = (value: typeof edited | null, made: boolean) => ({ value, made, revision, lifetime: {} });
       const [state, setState] = useState(() => start(null, false));
+      const [blocked, setBlocked] = useState(false);
       if (state.revision !== revision) setState(start(null, false));
       useSavedViewPanels({
-        value: state.value, lifetime: state.lifetime, unsaved: state.made ? 'easy' : null,
+        value: state.value, lifetime: state.lifetime, unsaved: state.made ? 'easy' : null, saveBlocked: blocked ? '확인 중' : undefined,
         onOpen: outcome => setState(start(outcome === 'unreadable' ? null : outcome as typeof edited | null, false)),
         onViewIdChange: (_id, saved) => { if (saved) setState(now => ({ ...now, made: false })); },
       });
@@ -2759,6 +2760,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
         <p>패널: {state.value?.instances[0]?.id ?? '선언'}</p>
         <button type="button" onClick={() => make(edited)}>패널 바꾸기</button>
         <button type="button" onClick={() => make(first)}>저장본과 같게 만들기</button>
+        <button type="button" onClick={() => setBlocked(now => !now)}>저장 막기</button>
       </>;
     }
     const shows = (id: string) => screen.findByText(`패널: ${id}`);
@@ -2822,17 +2824,79 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
       await saveOver(user, store);
     }, 15_000);
 
+    /** What the save dialog lets the user store besides a new menu view. */
+    const choices = (dialog: ReturnType<typeof within>) => dialog.queryAllByRole('radio', { name: /현재 뷰 갱신|조건 세트/ }).map((radio: HTMLElement) => radio.id);
+    const ALL_CHOICES = ['save-mode-update', 'save-unit-condition-set'];
+
     it('opens after the panels made since are saved as a new view from the question', async () => {
       const { user, store } = await renewed('패널 바꾸기');
       await pickRow(user);
       await user.click(await screen.findByRole('button', { name: '새 뷰로 저장하고 이동' }));
       const dialog = within(await screen.findByRole('dialog', { name: '뷰 저장' }));
+      expect(choices(dialog)).toEqual([]);
       await user.type(dialog.getByLabelText('뷰 이름'), '갱신 뒤 화면');
       await user.click(dialog.getByRole('button', { name: '저장' }));
       await shows('first');
       expect(selector()).toHaveAccessibleName(`저장된 뷰: ${stored.name}`);
       expect([...store.rows.values()].find(view => view.name === '갱신 뒤 화면')).toMatchObject({ panels: edited });
       expect(store.rows.get(stored.id)).toEqual(stored);
+    }, 15_000);
+
+    it('offers no update from the question while it was not taken again, and a condition set only where no panels are at stake', async () => {
+      const { user } = await renewed('저장본과 같게 만들기');
+      act(() => platform.setGlobal({ roomNames: ['ETCH'] }));
+      await pickRow(user);
+      await user.click(await screen.findByRole('button', { name: '새 뷰로 저장하고 이동' }));
+      expect(choices(within(await screen.findByRole('dialog', { name: '뷰 저장' })))).toEqual(['save-unit-condition-set']);
+    }, 15_000);
+
+    it('counts the panels at the press where no save could start when the question opened', async () => {
+      const user = userEvent.setup();
+      const store = createFakeViewStore([stored]);
+      mount(store, `/?scopeId=MEM&${period}`, <><Taken /><GlobalContextBar /></>);
+      await waitFor(() => expect(platform.scope.status).toBe('valid'));
+      act(() => platform.setGlobal({ roomNames: ['ETCH'] }));
+      const press = (name: string) => fireEvent.click(screen.getByRole('button', { name, hidden: true }));
+      press('저장 막기');
+      await pickRow(user);
+      await screen.findByRole('dialog', { name: QUESTION });
+      press('패널 바꾸기');
+      press('저장 막기');
+      await user.click(await screen.findByRole('button', { name: '새 뷰로 저장하고 이동' }));
+      expect(choices(within(await screen.findByRole('dialog', { name: '뷰 저장' })))).toEqual([]);
+    }, 15_000);
+
+    it('keeps every choice of the save menu, also after a save the question started was cancelled', async () => {
+      const { user } = await renewed('패널 바꾸기');
+      expect(choices(await openDialog(user))).toEqual(ALL_CHOICES);
+      await user.click(screen.getByRole('button', { name: '취소' }));
+      await pickRow(user);
+      await user.click(await screen.findByRole('button', { name: '새 뷰로 저장하고 이동' }));
+      await user.click(within(await screen.findByRole('dialog', { name: '뷰 저장' })).getByRole('button', { name: '취소' }));
+      expect(choices(await openDialog(user))).toEqual(ALL_CHOICES);
+    }, 15_000);
+
+    it.each(['a condition set', 'no view'] as const)('a switch from %s with panels made on it stores them in a new menu view before the other view opens', async from => {
+      const user = userEvent.setup();
+      const set = viewOf({ id: 'set', name: '내 조건', kind: 'condition-set', context: L1.kind === 'menu-view' ? L1.context : {} } as never);
+      const store = createFakeViewStore([stored, set]);
+      mount(store, `/?scopeId=MEM&${period}`, <><Taken /><GlobalContextBar /></>);
+      await waitFor(() => expect(platform.scope.status).toBe('valid'));
+      if (from === 'a condition set') {
+        await user.click(selector());
+        await pick(user, set.name);
+        await waitFor(() => expect(selector()).toHaveAccessibleName(`저장된 뷰: ${set.name}`));
+      }
+      await user.click(screen.getByRole('button', { name: '패널 바꾸기' }));
+      await pickRow(user);
+      await user.click(await screen.findByRole('button', { name: '새 뷰로 저장하고 이동' }));
+      const dialog = within(await screen.findByRole('dialog', { name: '뷰 저장' }));
+      expect(choices(dialog)).toEqual([]);
+      await user.type(dialog.getByLabelText('뷰 이름'), '만든 화면');
+      await user.click(dialog.getByRole('button', { name: '저장' }));
+      await shows('first');
+      expect([...store.rows.values()].find(view => view.name === '만든 화면')).toMatchObject({ kind: 'menu-view', panels: edited });
+      expect(store.rows.get(set.id)).toEqual(set);
     }, 15_000);
 
     it.each([['the same row', stored], ['another row', other]] as const)('offers no save that would be refused, and none where a copy is not allowed (%s)', async (_name, target) => {
