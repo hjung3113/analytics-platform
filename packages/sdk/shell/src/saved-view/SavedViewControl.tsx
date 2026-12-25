@@ -182,13 +182,12 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     request.then(entries => { if (live) setGroups({ status: 'ready', entries }); }, () => { if (live) setGroups(previous => ({ ...previous, status: 'error' })); });
     return () => { live = false; };
   }, [shareOpen, store, groupTick]);
-  /** A group the picker made or changed goes into the list at once, for the question's sake (#4799). A list read later replaces it, and the question counts groups it has no name for. */
+  // The names of the groups made or changed in this attempt's picker. The picker shows them over whatever list is read, so the question does too (#4799).
+  const pickerGroups = useRef<{ attempt: SaveShareAttempt | null; names: Map<string, string> }>({ attempt: null, names: new Map() });
   const withGroup = (result: Result<ViewGroupEntry>) => {
     if (!result.ok) return result;
-    const { value } = result;
-    setGroups(({ status, entries }) => ({
-      status, entries: entries.some(entry => entry.group.id === value.group.id) ? entries.map(entry => entry.group.id === value.group.id ? value : entry) : [...entries, value],
-    }));
+    if (pickerGroups.current.attempt !== dialogAttempt) pickerGroups.current = { attempt: dialogAttempt, names: new Map() };
+    pickerGroups.current.names.set(result.value.group.id, result.value.group.name);
     return result;
   };
 
@@ -346,14 +345,15 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   useEffect(() => () => privateAsk?.resolve(false), [privateAsk, dialogAttempt]);
   // The confirm button that opened the question is disabled while it waits, so the dialog itself has no opener to return to.
   useEffect(() => { if (privateAsk?.open === false) privateAsk.picker?.focus(); }, [privateAsk]);
-  /** Who can see the stored view now, in words. */
+  /** Who can see the stored view now, in words; groups by the names the picker shows. */
   const sharingText = (view: SavedView): string => {
     const { name, visibility } = view;
     if (isPublished(view)) return m('savedViewNowOfficial', { name });
     const facts: string[] = [];
     if (visibility.kind === 'people') facts.push(m('savedViewNowPeople', { name, count: visibility.userIds.length }));
     if (visibility.kind === 'groups') {
-      const known = visibility.groupIds.flatMap(id => groupNames.get(id) ?? []);
+      const { attempt, names } = pickerGroups.current;
+      const known = visibility.groupIds.flatMap(id => (attempt === dialogAttempt ? names.get(id) : undefined) ?? groupNames.get(id) ?? []);
       facts.push(known.length === visibility.groupIds.length ? m('savedViewNowGroups', { name, groups: known.join(', ') }) : m('savedViewNowGroupCount', { name, count: visibility.groupIds.length }));
     }
     if (view.approval === 'pending') facts.push(m('savedViewNowRequested', { name }));
