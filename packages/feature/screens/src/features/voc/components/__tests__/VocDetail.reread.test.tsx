@@ -130,7 +130,9 @@ afterEach(() => {
 /** The host drawer's form of the operator detail: the declared regions, not the standalone body. */
 function OperatorRegions() {
   const parts = useVocDetailParts({ vocId: VOC_ID, onClose: () => undefined });
-  return <div>{parts.renderRegions?.(({ regions, footer }) => <>{regions.body}{regions.activity}{footer}</>) ?? parts.body}</div>;
+  return <div>{parts.renderRegions?.(({ notice: shown, regions, footer }) => (
+    <>{shown}<div data-testid="drawer-scroll">{regions.body}{regions.activity}</div>{footer}</>
+  )) ?? parts.body}</div>;
 }
 
 const SURFACES: Record<string, { element: React.ReactElement; editors: string[] }> = {
@@ -246,6 +248,30 @@ describe('a re-read that fails while the detail is on screen', () => {
     await reread('public', failWith(503));
     await waitFor(() => expect(notice()).toBeTruthy());
     expect(screen.getByRole('heading', { name: TITLE })).toBe(heading);
+  });
+
+  // A sticky line leaves the view with its parent box, so that box has to hold everything a person can scroll to.
+  it.each(['reporter detail', 'reading pane', 'operator panel'])('%s: the notice shares one box with the field', async (surface) => {
+    await openWithDraft(surface);
+    await reread('detail', failWith(503));
+    await waitFor(() => expect(notice()).toBeTruthy());
+    expect(notice()?.parentElement).toContainElement(screen.getByTestId('editor-reporter-reply'));
+  });
+
+  it("reading pane: the notice shares one box with all of another reporter's VOC", async () => {
+    answers.public = () => json({ ...PUBLIC_VIEW, mine: false });
+    mount(<VocReadingPane vocId={VOC_ID} />);
+    await screen.findByRole('heading', { name: TITLE });
+    await reread('public', failWith(503));
+    await waitFor(() => expect(notice()).toBeTruthy());
+    expect(notice()?.parentElement).toBe(screen.getByTestId('public-voc-detail'));
+  });
+
+  it('operator regions: the notice is handed to the host apart from the regions that scroll', async () => {
+    await openWithDraft('operator regions');
+    await reread('detail', failWith(503));
+    await waitFor(() => expect(notice()).toBeTruthy());
+    expect(screen.getByTestId('drawer-scroll')).not.toContainElement(notice() ?? null);
   });
 
   it('operator panel: closing still asks first while the unsent text is kept', async () => {

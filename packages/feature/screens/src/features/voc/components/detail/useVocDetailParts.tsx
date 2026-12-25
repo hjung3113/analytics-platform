@@ -153,7 +153,8 @@ export function useVocDetailParts({
     return { ...base, view: { kind: 'hidden' }, title: 'VOC', body: null };
   }
 
-  const notice = isError ? <RereadFailedNotice onRetry={() => void detail.refetch()} /> : null;
+  const reread = () => void detail.refetch();
+  const notice = isError ? <RereadFailedNotice onRetry={reread} /> : null;
 
   if (isSummaryEnvelope(data)) {
     return {
@@ -193,7 +194,7 @@ export function useVocDetailParts({
         voc={voc}
         vocId={vocId}
         closeGuard={closeGuard}
-        notice={notice}
+        notice={isError ? <RereadFailedNotice framed onRetry={reread} /> : null}
         {...(managedSystemId !== undefined ? { managedSystemId } : {})}
         isReporterOnOwnVoc={isReporterOnOwnVoc}
         canRenderAllowedTask={canRenderAllowedTask}

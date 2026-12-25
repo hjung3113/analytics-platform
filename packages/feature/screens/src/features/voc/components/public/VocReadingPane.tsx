@@ -52,9 +52,10 @@ export function VocReadingPane({ vocId, variant = 'page' }: VocReadingPaneProps)
   // The reporter detail reads the VOC itself and announces its own failures; nothing on it comes from this answer.
   if (data.mine) return <ReporterVocDetail vocId={vocId} variant={variant} />;
   return (
-    <>
-      {isError ? <RereadFailedNotice onRetry={() => void query.refetch()} /> : null}
-      <PublicVocDetail voc={data} variant={variant} />
-    </>
+    <PublicVocDetail
+      voc={data}
+      variant={variant}
+      notice={isError ? <RereadFailedNotice onRetry={() => void query.refetch()} /> : null}
+    />
   );
 }

@@ -16,12 +16,15 @@ import { VocStageLine } from '../detail/VocStageLine';
 export interface PublicVocDetailProps {
   voc: PublicVocView;
   variant?: 'page' | 'embedded';
+  /** Stands above the content, e.g. a failed re-read. */
+  notice?: React.ReactNode;
 }
 
-export function PublicVocDetail({ voc, variant = 'page' }: PublicVocDetailProps): React.ReactElement {
+export function PublicVocDetail({ voc, variant = 'page', notice }: PublicVocDetailProps): React.ReactElement {
   const embedded = variant === 'embedded';
   return (
     <div className={embedded ? 'flex flex-col p-4' : 'flex flex-col px-6 pt-7 pb-16'} data-testid="public-voc-detail">
+      {notice}
       <div className="mb-4">
         <PanelTitleBlock title={voc.title} inset="none" className="mb-1" />
         <div className="flex flex-wrap items-center gap-2 text-xs text-text-muted">

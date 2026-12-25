@@ -24,6 +24,8 @@ import { useVocDetailPanelController } from './useVocDetailPanelController';
 
 /** Semantic sections for a host-owned detail frame; no SDK dependency in feature screens. */
 export interface VocDetailRegionLayout {
+  /** Drawn by the host above its scroll area: body and activity are separate boxes there, so nothing inside one stays in view over the other. */
+  notice?: React.ReactNode;
   regions: { body: React.ReactNode; properties?: React.ReactNode; activity?: React.ReactNode };
   footer: React.ReactNode;
   /** Section entries for the host's narrow-width navigation (reporter arm has no 분류). */
@@ -295,10 +297,10 @@ export function VocDetailBody({
     return (
       <>
         {renderRegions({
+          notice,
           regions: {
             body: (
               <div ref={scrollRef}>
-                {notice}
                 {overview}
                 {body}
               </div>
