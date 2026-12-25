@@ -12,7 +12,7 @@ import { VOC_LIST_LOAD_ERROR_LABELS, VOC_SEARCH_EMPTY_LABEL } from '../../../../
 import { fetchManagedSystems } from '../../../../lib/api/registry-reads';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import { useCommittedSearchDraft } from '../../../../lib/useCommittedSearchDraft';
-import { ManagedSystemPill, ReporterStatusBadge } from '../../../../ui/index';
+import { ReporterStatusBadge } from '../../../../ui/index';
 import {
   Button, EmptyState, ListToolbar, SearchInput, Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
   RowSelectionBar, ToggleGroup, ToggleGroupItem, cn,
@@ -35,6 +35,18 @@ export interface PublicVocListScreenProps {
   onQueryChange: (patch: Partial<PublicVocQuery>) => void;
   selectedId: string | null;
   onSelect: (id: string) => void;
+}
+
+/** One quiet item of a row: it wraps as a whole, never breaks inside, and is cut only when it alone is wider than the line. */
+function RowMeta({ title, last = false, className, children }: {
+  title?: string; last?: boolean; className?: string; children: React.ReactNode;
+}): React.ReactElement {
+  return (
+    <span className="flex min-w-0 max-w-full gap-1.5">
+      <span title={title} className={cn('row-meta truncate', className)}>{children}</span>
+      {!last && <span aria-hidden="true" className="row-meta">·</span>}
+    </span>
+  );
 }
 
 export function PublicVocListScreen({
@@ -86,7 +98,7 @@ export function PublicVocListScreen({
 
   let body: React.ReactNode;
   if (loading && items.length === 0) {
-    body = <div aria-busy="true">{SKELETON_KEYS.map((key) => <div key={key} className="h-16 border-b border-border-subtle" />)}</div>;
+    body = <div aria-busy="true">{SKELETON_KEYS.map((key) => <div key={key} className="h-18 border-b border-border-subtle" />)}</div>;
   } else if ((error !== null || offline) && items.length === 0) {
     body = (
       <div role="alert">
@@ -107,15 +119,17 @@ export function PublicVocListScreen({
               className={cn('group/public-voc-row relative flex w-full flex-col gap-1 border-b border-border-subtle px-4 py-3 text-left',
                 selectedId === voc.id ? 'bg-surface-row-selected' : 'hover:bg-surface-row-hover')}>
               {selectedId === voc.id && <RowSelectionBar data-testid="public-voc-row-selected-bar" />}
-              <span className="flex w-full min-w-0 flex-wrap items-baseline gap-2">
-                <span className="row-meta font-mono text-xs whitespace-nowrap shrink-0 max-w-full truncate" title={voc.display_id}>{voc.display_id}</span>
-                <span className="min-w-0 flex-1 truncate text-sm font-medium text-text-primary">{voc.title}</span>
-              </span>
-              <span className="row-meta flex flex-wrap items-center gap-2 text-xs">
-                <ManagedSystemPill name={voc.managed_system.name} />
-                <ReporterStatusBadge status={voc.reporter_facing_status} />
-                {voc.mine && <span className="rounded-full bg-surface-card-elevated px-2 py-0.5 text-text-secondary">내가 등록</span>}
-                <span><FeatureTimestamp at={voc.updated_at} notation="list" /></span>
+              <span title={voc.title} className="line-clamp-2 w-full min-w-0 wrap-anywhere text-sm font-medium text-text-primary">{voc.title}</span>
+              <span className="flex w-full min-w-0 items-start gap-2">
+                {/* The widest badge, «담당자 배정됨», measures 95 px in this 96 px place, so the text beside it starts at one x in every row. */}
+                <span className="flex w-24 shrink-0"><ReporterStatusBadge status={voc.reporter_facing_status} className="whitespace-nowrap" /></span>
+                {/* pt-1 is the badge's own top padding: the first line sits level with the status label. */}
+                <span className="flex min-w-0 flex-1 flex-wrap gap-x-1.5 gap-y-0.5 pt-1 text-xs">
+                  <RowMeta title={voc.display_id} className="font-mono">{voc.display_id}</RowMeta>
+                  <RowMeta title={voc.managed_system.name}>{voc.managed_system.name}</RowMeta>
+                  {voc.mine && <RowMeta>내가 등록</RowMeta>}
+                  <RowMeta last><FeatureTimestamp at={voc.updated_at} notation="list" /></RowMeta>
+                </span>
               </span>
             </button>
           </li>
