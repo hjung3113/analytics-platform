@@ -130,7 +130,7 @@ The script prints the manifest's backup time (`createdAt`) and the count of acti
 `.env.production`, and change or unset the same variables where the shell exports them: an exported value wins over the file.
 Stop the old stack's `edge` (and `backend`), then start the restored stack on the published port:
 `RELEASE_POSTGRES_VOLUME=platform-restore_postgres RELEASE_MINIO_VOLUME=platform-restore_minio docker compose --env-file .env.production -f docker-compose.production.yml -f docker-compose.restore-platform-restore.yml -p platform-restore up -d --force-recreate`
-(the script prints the exact command). It names both volumes and recreates the containers, so it also works again after a way back, but only with the pin file this restore wrote, which the way back overwrites or moves away: copy it to the backup directory before the way back, and before you switch again put it back in place, keeping the earlier pin file for the next way back. **Later-start rule: if `docker-compose.restore-<project>.yml` exists, every compose command for that project uses both `-f` files; `upgrade.sh` keeps the pin file current.** Before a later start, read «[Starting a restored installation](#starting-a-restored-installation)». The pin file is installation state: git-ignored, and backed up together with `.env.production`. To keep the
+(the script prints the exact command). It names both volumes and recreates the containers, so it also works again after a way back, but only with the pin file this restore wrote, which the way back overwrites or moves away: copy it to the backup directory before the way back, and before you switch again put it back in place, keeping the earlier pin file for the next way back. Switch again only when no failed upgrade is left on the restored volumes ([Starting a restored installation](#starting-a-restored-installation)). **Later-start rule: if `docker-compose.restore-<project>.yml` exists, every compose command for that project uses both `-f` files; `upgrade.sh` keeps the pin file current.** Before a later start, read that section too. The pin file is installation state: git-ignored, and backed up together with `.env.production`. To keep the
 project name `platform-api` instead, run the restore with `--project platform-api --replace-live` and
 `RESTORE_CONFIRM=platform-api`: the live containers are stopped first, the live volumes stay untouched, and
 the script prints the command that goes back to them (see «Way back» below). A pin file the installation already had is
@@ -280,7 +280,8 @@ No down migrations exist. The script never runs a fixture seed or `bootstrap`.
 ### Starting a restored installation
 
 `stack-status.sh` prints only states for an installation with a pin file, because they do not show whether it may be started.
-Decide by one question: **did an upgrade of this project fail since the pin file was written or put back?**
+Decide by one question: **did an upgrade fail on the volumes you are about to start, and has no later upgrade finished on them?**
+It is about the volumes: a way back to other volumes or a pin file put back in place does not settle it.
 
 **No, and it has not carried traffic yet, or you went back from it and want to switch to it again.** Do not use the command
 below. Follow [Restore](#restore-into-an-isolated-project): «Reconcile access before traffic», then «Switch traffic» with the
@@ -301,8 +302,8 @@ is still the older one. Do not run `up -d` or `run` with the pin file: it puts t
 leave the pin file out either: the start then uses whatever the `:local` tags name. The exception is a start command that the
 last failed run printed itself, under the condition it names. Reading (`ps`, `logs backend`) is safe. Do one of these:
 
-- *Go on with the new release:* correct the cause of the failure and run `upgrade.sh` again with the arguments of this
-  installation. It does not start the images in the pin file, and replaces the file when the backend is ready:
+- *Go on with the new release,* only while the project still runs on those volumes (after a way back `upgrade.sh` would upgrade
+  the volumes in use now): correct the cause of the failure and run `upgrade.sh` again with the arguments of this installation. It does not start the images in the pin file, and replaces the file when the backend is ready:
 
       BACKUP_ROOT=<backup-root> bash scripts/release/upgrade.sh <new-tag> \
         --project <project> --env-file <env> --compose-file <compose>
