@@ -494,42 +494,43 @@ const printedStarts = (err) =>
 // on this database: no command, and no sentence or runbook section that gives one.
 const STOPPED = { STUB_BACKEND_STOPPED: '1' };
 // `backup`: the backup of this run was done. `settled`: false when the lock is kept, because its work may still run.
-const POINTER = 'This run migrated nothing.';
+const HEADING = 'The backend was not running when the script started';
+const POINTER = `This run migrated nothing. Whether the installation may be started as it was: backup-restore-upgrade.md, «${HEADING}».\n`;
+const GO_BACK =
+  'Go back: restore a backup of the volumes this project uses now into a new project with the images its manifest.json names, newest first. restore.sh refuses a backup whose database does not fit those images; then take the one before it.\n';
 const assertStoppedBlock = (err, { backup, settled = true }) => {
   assert.deepEqual(printedStarts(err), []);
   for (const lead of [
-    /To start the previous backend image/,
-    /follow backup-restore-upgrade\.md, Job queue schema version/,
-    /update pgboss\.version/,
-    /start backend/,
-    /start the previous release/,
-    /To serve again/,
-    /mv -f/,
-    /move :local back/,
-    /Rollback: restore/,
-    /Do NOT start/,
+    /To start the previous backend image|start the previous release|start backend|To serve again/,
+    /follow backup-restore-upgrade\.md, Job queue schema version|update pgboss\.version/,
+    /mv -f|move :local back|Rollback: restore|Do NOT start/,
   ])
     assert.doesNotMatch(err, lead);
+  const ts = err.match(/rollback images: platform-release-backend:pre-(\S+) /)?.[1];
+  assert.equal(ts === undefined, err.includes('WARNING: no backend container found'), err);
+  const tags = ['backend', 'migrate', 'web']
+    .map((n) => `docker tag platform-release-${n}:pre-${ts} platform-release-${n}:local`)
+    .join('; ');
+  const [, root, dir] = err.match(/BACKUP_ROOT=(\S+) bash \S+\/restore\.sh (\S+) --project /) ?? [];
+  if (backup) assert.equal(dir, join(root, readdirSync(root).sort().at(-1)), err);
   const at = [
     'The backend was not running when this run started',
     'Go on: ',
-    'Go back: ',
-    ...(backup ? ['The newest one is the backup of this run:', 'scripts/backup/restore.sh '] : []),
+    GO_BACK,
+    ...(backup ? ['   The backup of this run:\n', 'If using a decl', 'Also clear or'] : []),
+    ...(backup && ts ? [`image rollback: ${tags}\n`] : []),
+    ...(backup ? ['scripts/backup/restore.sh '] : []),
     ...(settled ? ['UPGRADE STOPPED (exit '] : []),
     ...(settled && !backup ? [POINTER] : []),
   ].map((text) => {
     assert.equal(err.split(text).length, 2, `once: ${text}\n${err}`);
     return err.indexOf(text);
   });
-  assert.deepEqual(
-    at,
-    at.toSorted((a, b) => a - b),
-    err,
-  );
+  const sorted = at.toSorted((a, b) => a - b);
+  assert.deepEqual(at, sorted, err);
   assert.equal(err.includes('scripts/backup/restore.sh '), backup, err);
-  assert.equal(err.includes(POINTER), settled && !backup, err);
-  const tags = err.indexOf('image rollback: docker tag');
-  assert.ok(backup ? tags === -1 || tags > at[3] : tags === -1, err);
+  assert.equal(err.includes('This run migrated nothing.'), settled && !backup, err);
+  assert.equal(err.includes('image rollback: docker tag'), backup && ts !== undefined, err);
 };
 // The explicit migrate job. Only upgrade.sh asks it to raise the job queue schema version (docker-migrate-entrypoint.sh).
 const MIGRATE_RUN = /run --rm --no-deps (-e \S+ )?migrate/;
@@ -3099,7 +3100,6 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
         });
         assert.equal(r.code, 1, r.err);
         assertStoppedBlock(r.err, { backup: true });
-        assert.doesNotMatch(r.err, /image rollback: docker tag/);
       });
     }
     // The new release is ready and the pin file is replaced: a signal while the result is printed changes nothing (#4731).
@@ -3213,6 +3213,10 @@ PATH="\${PATH#*:}" exec docker "$@"
       assertStoppedBlock(backup.err, { backup: false });
       assert.deepEqual(backup.backups, migrate.backups);
       assert.equal(backup.pins, OLD_PINS);
+    });
+    test('the runbook has the heading that the pointer line names', () => {
+      const runbook = readFileSync(join(OPS, 'docs/release/backup-restore-upgrade.md'), 'utf8');
+      assert.ok(runbook.includes(`\n### ${HEADING}\n`));
     });
     test('the check for start commands sees one whose paths are shell-escaped', () => {
       const r = pinned('v2', {

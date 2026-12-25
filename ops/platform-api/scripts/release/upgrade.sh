@@ -188,9 +188,9 @@ print_pins_state() {
 print_backend_was_stopped() { # the only way-back text of a failed run that found the backend stopped (#4731): an order to try, restore.sh refuses a wrong choice
   bk_log 'The backend was not running when this run started, so this script cannot tell which release this database fits. It prints no start command for the previous images.'
   bk_log '   Go on: correct the cause and run upgrade.sh again with the same arguments.'
-  bk_log '   Go back: restore a backup into a new project with the images its manifest.json names, newest first. restore.sh refuses a backup whose database does not fit those images; then take the one before it.'
+  bk_log '   Go back: restore a backup of the volumes this project uses now into a new project with the images its manifest.json names, newest first. restore.sh refuses a backup whose database does not fit those images; then take the one before it.'
   if [ "$BACKUP_DONE" -eq 1 ]; then
-    bk_log '   The newest one is the backup of this run:'
+    bk_log '   The backup of this run:'
     print_snapshot_rollback
     [ -z "$PRE_BACKEND" ] || bk_log "   image rollback: $(image_rollback_cmd)"
     bk_log "   $RESTORE_CMD"
