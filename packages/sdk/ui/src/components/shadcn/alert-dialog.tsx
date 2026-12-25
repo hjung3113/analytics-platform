@@ -16,7 +16,7 @@ export const AlertDialogOverlay = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof AlertDialogPrimitive.Overlay>
 >(({ className, ...props }, ref) => (
   <AlertDialogPrimitive.Overlay
-    className={cn('fixed inset-0 z-50 bg-black/80', SCRIM_MOTION, className)}
+    className={cn('fixed inset-0 z-50 bg-scrim-modal', SCRIM_MOTION, className)}
     {...props}
     ref={ref}
   />

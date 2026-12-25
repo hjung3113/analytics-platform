@@ -21,7 +21,7 @@
     "@ap/contracts": "workspace:*",
     "@ap/kernel": "workspace:*",
     "@ap/mock-server": "workspace:*",
-    "lucide-react": "^1.94.0"
+    "lucide-react": "^1.95.0"
   },
   "peerDependencies": {
     "react": "^19.3.1",

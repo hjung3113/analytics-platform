@@ -263,11 +263,11 @@ function PathRow(props: DrillPathRowProps & { hasRecent?: boolean }) {
     {navigation}
     <div hidden={!hasSummary && !hasChips} data-drill-path-end={hasChips ? '' : undefined}
       className={cn(!hasChips && (hasSummary ? 'contents' : 'hidden'),
-        hasChips && 'flex min-w-12 flex-1 items-center', hasChips && (hasSummary ? 'basis-48 gap-3' : 'basis-0 justify-end'))}>
+        hasChips && 'flex min-w-24 flex-1 items-center', hasChips && (hasSummary ? 'basis-48 gap-3' : 'basis-0 justify-end'))}>
       {summaryLine}
-      {/* The slot claims an allocation independent of label width, with space for at least one icon and its padding. */}
+      {/* The slot claims an allocation independent of label width, with space for at least one icon chip between the two scroll buttons. */}
       <div ref={edgeSlot.setHost} hidden={!hasChips} data-workspace-edge-slot
-        className={cn('min-w-12 flex-1 basis-0', !hasChips && 'hidden')} />
+        className={cn('min-w-24 flex-1 basis-0', !hasChips && 'hidden')} />
     </div>
   </div>;
   // The wrapper follows the presence of the prop, not its value: a summary that arrives after the query must not remount the nav (focus would drop to body).

@@ -6,6 +6,7 @@ import { captureApplied, prepareSavedViewPreview, useAnalysisSelectionLabels, us
 import { DirtyConfirmation } from '@ap/ui';
 import { failureText, useWriteAttempts, SaveViewDialog, ShareTargetPicker, ViewManagement, ViewSelector, type SaveViewDialogProps, type ShareGroupsState, type ShareTargetDraft, type ViewFilter, type ViewSelectorState } from '@ap/components';
 import { SHELL_MESSAGES } from '../messages';
+import { SAVED_VIEW_MESSAGES } from './text';
 import { QueryBarTools } from '../context/queryBarTools';
 import { OpenApprovalReview, type ReviewHandle } from './approvalReview';
 import { savedViewDeleteResponse } from './saved-view-delete-response';
@@ -79,7 +80,8 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   const external = tools?.folded ? tools : null;
   const axes = useEquipmentAxes();
   const { lang, t, tx } = useI18n();
-  const m = useMessages(SHELL_MESSAGES);
+  const m = useMessages(SAVED_VIEW_MESSAGES);
+  const shellMessage = useMessages(SHELL_MESSAGES);
   const userId = host.user.id;
   // False once this surface was replaced or unmounted: its pending writes may finish, but nothing of theirs reaches the screen, the toasts or the parent.
   const alive = useRef(true);
@@ -135,13 +137,13 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   };
   const blockedMessage = saveBlock?.reasons ?? m('savedViewBlocked');
   const fail = (reason: Extract<Result<never>, { ok: false }>['reason']) => failureText({ ok: false, reason }, tx);
-  const refusal = (code: SaveRefusal) => code === 'blocked' ? blockedMessage : m(code === 'not-reopened' ? 'savedViewNotReopened' : 'savedViewStaleSchema');
+  const refusal = (code: SaveRefusal) => code === 'blocked' ? blockedMessage : code === 'not-reopened' ? m('savedViewNotReopened') : shellMessage('savedViewStaleSchema');
   const report = (result: Result<unknown> & { code?: SaveRefusal }, done: string): boolean => {
     if (result.ok) toast(done); else toast(result.code ? refusal(result.code) : fail(result.reason), { tone: 'warning' });
     return result.ok;
   };
   const pickFailed = useSavedViewPickWarning(toast);
-  const pickFailureText = (reason: PickFailure) => m(PICK_FAILURE_KEYS[reason]);
+  const pickFailureText = (reason: PickFailure) => shellMessage(PICK_FAILURE_KEYS[reason]);
 
   // Focus goes back to the selector after a surface that has no trigger of its own; deferred so it lands after the dialog's own cleanup.
   const [returnFocus, setReturnFocus] = useState(0);

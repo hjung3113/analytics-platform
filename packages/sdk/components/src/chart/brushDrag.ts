@@ -51,6 +51,10 @@ function forgetPress(chart: ECharts, view: Window) {
   }, on);
 }
 
+const drags = new WeakMap<ECharts, () => void>();
+/** Ends the drag held on this engine, if any: a redraw that replaced its Brush took the drag from the engine. */
+export const endBrushDrag = (chart: ECharts) => { drags.get(chart)?.(); };
+
 /** Drops the engine's drag without a `brushEnd` and leaves Brush ready for the next press. */
 function dropEngineDrag(chart: ECharts, brush: unknown, brushType: BrushType) {
   // Clearing areas or disabling the cursor leaves ECharts 6.1's old drag active.
@@ -141,11 +145,13 @@ export function useBrushDrag(chart: RefObject<ECharts | null>, setup: BrushSetup
           event: nativeEvent, state: 'held', chart: instance, view, model: brushModel(instance),
           stop: () => {
             listener.abort();
+            drags.delete(instance);
             zr?.off?.('mouseup', leave);
             if (surface?.hasPointerCapture?.(pointerId)) surface.releasePointerCapture(pointerId);
           },
         };
         gesture.current = held;
+        drags.set(instance, drop);
         // The engine ends its drag on this same event.
         zr?.on?.('mouseup', leave);
         // An engine that closes takes its drag with it, also when the chart around it stays.

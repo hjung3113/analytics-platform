@@ -1,9 +1,10 @@
 import { expect, it } from 'vitest';
 import { panelOrder, type FreeGroup } from '../../../dock/engine/tree';
+import { DOCK_GAP } from '../../../dock/layoutGeometry';
 import { rowPreferredOf } from '../../../dock/workspaceGeometry';
 import { applyCommand } from '../commands';
 import { initializedWorkspace, restoreWorkspace } from '../read';
-import { layoutRows, STACK_GAP } from '../rows';
+import { layoutRows } from '../rows';
 import { settleViewport } from '../scope';
 import { standaloneWorkspaceKeys } from '../storage';
 import { readRawRecord, writeRawBaseRecord } from './seedStorage';
@@ -25,7 +26,7 @@ function comparisonContext(visibleTargets: number, hiddenTargets = visibleTarget
       { type: 'branch', dir: 'row', sizes: [18, 82], children: [group('tree'), group('layers')] },
       group(previousChart),
     ] } }],
-    preferredHeights, rowPreferred: rowPreferredOf(preferredHeights, new Map(), STACK_GAP),
+    preferredHeights, rowPreferred: rowPreferredOf(preferredHeights, new Map(), DOCK_GAP),
   } };
 }
 

@@ -79,6 +79,10 @@ describe('findStartOffenders (#4380)', () => {
     ['saved views', '/repo/packages/sdk/components/src/saved-view/ViewSelector.tsx'],
     ['saved views', '/repo/packages/sdk/components/src/saved-view/ShareTargetPicker.tsx'],
     ['module screen frame', '/repo/packages/sdk/shell/src/routing/ModuleScreen.tsx'],
+    // #4639: the words of those parts load with them.
+    ['shell condition bar', '/repo/packages/sdk/shell/src/context/text.ts'],
+    ['saved views', '/repo/packages/sdk/shell/src/saved-view/text.ts'],
+    ['module screen frame', '/repo/packages/sdk/shell/src/routing/moduleText.ts'],
     ['board destination dialog', '/repo/packages/sdk/shell/src/board/OpenInBoardDialog.tsx'],
     ['board text', '/repo/packages/sdk/shell/src/board/text.ts'],
     ['board storage', '/repo/packages/sdk/shell/src/board/boardModel.ts'],
@@ -94,6 +98,7 @@ describe('findStartOffenders (#4380)', () => {
       { id: '/repo/packages/sdk/shell/src/context/LazyGlobalContextBar.tsx', renderedBytes: 1 },
       { id: '/repo/packages/sdk/shell/src/board/start-text.ts', renderedBytes: 1 },
       { id: '/repo/packages/sdk/shell/src/context/ScopeSelector.tsx', renderedBytes: 1 },
+      { id: '/repo/packages/sdk/shell/src/messages.ts', renderedBytes: 1 },
       { id: '/repo/packages/sdk/shell/src/saved-view/ApprovalReviewFrame.tsx', renderedBytes: 1 },
       { id: '/repo/packages/sdk/components/src/saved-view/ApprovalReviewPanel.tsx', renderedBytes: 1 },
       { id: '/repo/platform/improvement-items/src/messages.ts', renderedBytes: 1 },

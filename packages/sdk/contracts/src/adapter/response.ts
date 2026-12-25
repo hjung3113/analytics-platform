@@ -49,3 +49,24 @@ export type ApiResponse<T> = {
   message?: string;
   recovery?: QueryRecovery;
 };
+
+/**
+ * What the read answered is no longer the person's to see: access was refused, the answer is over the limit, or the server says asking
+ * again will not help (`retryable: false` on an `error` or `timeout`). A client that holds values of an earlier answer of the same read
+ * withdraws them, and shows none again until the read answers (`isAnswered`). A failure without that explicit `false` may still pass, so
+ * it is not lost, and neither is a read without an answer (`null`) (#4702).
+ * The Kernel's `QueryState.previousResult` is not such a copied value: within the current open read identity, only refused access, a closed
+ * gate or a request that was not sent clears it. The panel greys it and shows its time, and the renderer uses `{ stale }` to block actions on it.
+ */
+export const isLostRead = (response: Pick<ApiResponse<unknown>, 'outcome' | 'recovery'> | null): boolean => {
+  switch (response?.outcome) {
+    case 'forbidden':
+    case 'too_large': return true;
+    case 'error':
+    case 'timeout': return response.recovery?.retryable === false;
+    case 'ok':
+    case 'empty':
+    case undefined:
+    default: return false;
+  }
+};
