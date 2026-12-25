@@ -5,14 +5,17 @@
 // host seam's `useUnsavedGuard`, so the platform shell asks before a menu switch drops it (#2533).
 // `canManage` is a display hint; the backend stays authoritative.
 
+import { ListStateMessage } from '../../../components/ListStateMessage';
 import { SurveyBuilder } from '../components/builder/SurveyBuilder';
 import { useBuilderDirtyGuard } from '../components/builder/hooks/useBuilderDirtyGuard';
 import { useSurvey } from '../hooks/useSurveys';
 import { useSurveyManageGate } from './SurveyPermissionGate';
 import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons';
+import { SURVEY_BUILDER_COPY } from '../../../lib/copy/survey-builder';
 import { useManagedSystemNamesResult } from '../../../lib/cross-system/useManagedSystemNames';
 import { formatRecordDocumentTitle } from '../../../lib/host/document-title-format';
 import { useHostTitle, useHostUnsavedGuard } from '../../../lib/host/host-seam';
+import { withdrawsRecord } from '../../../lib/query/refused-read';
 import { DirtyConfirmation, EmptyState, PermissionBlockedPanel } from '@ap/ui';
 import * as React from 'react';
 
@@ -39,13 +42,14 @@ export function SurveyBuilderView({
 }: SurveyBuilderViewProps): React.ReactElement {
   const ownGuard = useBuilderDirtyGuard();
   const guard = leaveGuard ?? ownGuard;
-  const gate = useSurveyManageGate(query.data?.primary_managed_system_id);
+  const gate = useSurveyManageGate(query.data?.primary_managed_system_id, query);
   const managedSystemNames = useManagedSystemNamesResult();
   const managedSystemNamesById = managedSystemNames.isSuccess
     ? managedSystemNames.namesById
     : undefined;
   useHostTitle(
-    query.isSuccess && !query.isFetching && gate.canManage
+    // An error with data is a failure that may pass, or a 401: the editor stays, and its name with it.
+    query.data && ((query.isSuccess && !query.isFetching) || query.isError) && gate.canManage
       ? formatRecordDocumentTitle({
           displayId: query.data.display_id,
           title: query.data.title,
@@ -54,10 +58,18 @@ export function SurveyBuilderView({
   );
 
   if (query.isLoading) return <div className="p-6 text-sm text-text-muted">불러오는 중…</div>;
-  if (query.isError || !query.data)
+  if (!query.data) {
+    if (query.isError && !withdrawsRecord(query.error)) {
+      return <ReadFailed title={SURVEY_BUILDER_COPY.loadFailed} onRetry={() => void query.refetch()} />;
+    }
     return (
       <EmptyState title="설문을 찾을 수 없습니다." body="삭제되었거나 접근 권한이 없습니다." />
     );
+  }
+  if (gate.gateState === 'loading') return <div className="p-6 text-sm text-text-muted">불러오는 중…</div>;
+  if (!gate.canManage && gate.failure) {
+    return <ReadFailed title={SURVEY_BUILDER_COPY.permissionCheckFailed} onRetry={gate.failure.onRetry} />;
+  }
   if (!gate.canManage)
     return (
       <div className="p-6">
@@ -71,12 +83,13 @@ export function SurveyBuilderView({
     );
 
   return (
-    <BuilderEditor guard={guard} hostOwnsGuard={leaveGuard !== undefined} onBack={onBack}>
+    <BuilderEditor key={query.data.id} guard={guard} hostOwnsGuard={leaveGuard !== undefined} onBack={onBack}>
       {(handlers) => (
         <SurveyBuilder
           survey={query.data}
           canManage
           {...(gate.gateState ? { gateState: gate.gateState } : {})}
+          {...(gate.failure ? { failure: gate.failure } : {})}
           managedSystemNamesById={managedSystemNamesById}
           {...handlers}
         />
@@ -85,9 +98,23 @@ export function SurveyBuilderView({
   );
 }
 
+function ReadFailed({ title, onRetry }: { title: string; onRetry: () => void }): React.ReactElement {
+  return (
+    <div role="alert" className="p-6">
+      <ListStateMessage
+        variant="error"
+        title={title}
+        body={SURVEY_BUILDER_COPY.retryLater}
+        action={{ label: SURVEY_BUILDER_COPY.retry, onClick: onRetry }}
+      />
+    </div>
+  );
+}
+
 /**
- * The dirty state, the host guard and the Back confirmation live exactly as long as the mounted editor: a refetch error or a lost manage
- * gate unmounts it, and with it the draft, so nothing keeps asking about a draft the person can no longer reach (#2533).
+ * The dirty state, the host guard and the Back confirmation live exactly as long as the mounted editor. Only a refusal of the Survey or
+ * of its manage gate, another Survey or another Managed System of it unmounts it, and with it the draft, so nothing keeps asking about
+ * a draft the person can no longer reach (#2533). A read that fails in passing leaves the editor, the draft and the leave question in place (#4791).
  */
 function BuilderEditor({
   guard,

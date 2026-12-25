@@ -21,8 +21,10 @@ import { SURVEY_RESULTS_COPY } from '../../../lib/copy/survey-results';
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
 import { formatRecordDocumentTitle } from '../../../lib/host/document-title-format';
 import { useHostTitle } from '../../../lib/host/host-seam';
+import { ListStateMessage } from '../../../components/ListStateMessage';
+import { RereadFailedNotice } from '../../voc/components/detail/RereadFailedNotice';
 import { Button, EmptyState } from '@ap/ui';
-import type { ReactNode } from 'react';
+import { type ReactNode, useRef } from 'react';
 import { useSurveyReadGate } from './SurveyPermissionGate';
 
 export type SurveyFollowUpSelection = OutcomeFollowUpSelection;
@@ -38,6 +40,7 @@ export function SurveyFollowUpScreen({
   selection,
   renderDetail,
 }: SurveyFollowUpScreenProps) {
+  const screenRef = useRef<HTMLDivElement>(null);
   const surveyQuery = useSurvey(surveyId);
   const gate = useSurveyReadGate(surveyQuery.data?.primary_managed_system_id);
   const canReadOutcome =
@@ -63,9 +66,32 @@ export function SurveyFollowUpScreen({
       <EmptyState body="삭제되었거나 접근 권한이 없습니다." title="설문을 찾을 수 없습니다." />
     );
   }
+  if (!gate.canRead && gate.failure) {
+    return (
+      <div role="alert" className="p-6">
+        <ListStateMessage
+          variant="error"
+          title={SURVEY_RESULTS_COPY.permissionCheckFailed}
+          body={SURVEY_RESULTS_COPY.retryLater}
+          action={{ label: SURVEY_RESULTS_COPY.retry, onClick: gate.failure.onRetry }}
+        />
+      </div>
+    );
+  }
   if (!gate.canRead) return <SurveyPermissionDeniedState />;
+  // One frame for every state below, so the notice comes and goes without moving the review and its unsaved reason.
+  const framed = (body: ReactNode) => (
+    <div ref={screenRef} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-hidden">
+      {gate.failure && (
+        <div className="shrink-0 border-b border-border-subtle bg-surface-card px-5 py-2">
+          <RereadFailedNotice failure={gate.failure} detailRef={screenRef} framed />
+        </div>
+      )}
+      {body}
+    </div>
+  );
   if (surveyQuery.data.type !== 'outcome' || surveyQuery.data.status === 'draft') {
-    return <SurveyFollowUpUnavailable survey={surveyQuery.data} />;
+    return framed(<SurveyFollowUpUnavailable survey={surveyQuery.data} />);
   }
 
   const retryAction = (
@@ -73,11 +99,11 @@ export function SurveyFollowUpScreen({
       {SURVEY_RESULTS_COPY.retry}
     </Button>
   );
-  const shell = (body: ReactNode) => (
+  const shell = (body: ReactNode) => framed(
     <div className="flex min-h-0 flex-1 flex-col">
       <SurveyResultHeader activeTab="follow-up" followUpRead={null} survey={surveyQuery.data} />
       {body}
-    </div>
+    </div>,
   );
 
   const readFailure = (
@@ -89,7 +115,7 @@ export function SurveyFollowUpScreen({
   );
   const survey = surveyQuery.data;
   const reviewKey = JSON.stringify([surveyId, gate.actorId, surveyReadSecurityEpoch(denial)]);
-  const review = (data: Extract<typeof state, { kind: 'agreed' }> | null) => (
+  const review = (data: Extract<typeof state, { kind: 'agreed' }> | null) => framed(
     <OutcomeFollowUpReview
       key={reviewKey}
       followUpRead={data?.followUp ?? null}
@@ -98,7 +124,7 @@ export function SurveyFollowUpScreen({
       survey={survey}
       selection={selection}
       renderDetail={renderDetail}
-    />
+    />,
   );
 
   switch (state.kind) {

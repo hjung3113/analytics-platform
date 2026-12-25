@@ -5,13 +5,14 @@ import { ListStateMessage } from '../../../components/ListStateMessage';
 import { SurveyPermissionDeniedState } from '../components/results/SurveyPermissionDeniedState';
 import { SurveyResultHeader } from '../components/results/SurveyResultHeader';
 import { SurveyResultsSummary } from '../components/results/SurveyResultsSummary';
+import { RereadFailedNotice, type RereadFailure } from '../../voc/components/detail/RereadFailedNotice';
 import { useSurveyWritePending } from '../hooks/useSurveyWritePending';
 import { useSurveyResultsController } from '../hooks/useSurveyResultsController';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { ApiError, isPermissionDenied } from '../../../lib/api/types';
 import { SURVEY_RESULTS_COPY } from '../../../lib/copy/survey-results';
 import { Button, EmptyState, WorkbenchShell } from '@ap/ui';
-import type { ReactNode } from 'react';
+import { type ReactNode, useRef } from 'react';
 
 export function SurveyResultsScreen({ surveyId }: { surveyId: string }) {
   const {
@@ -79,6 +80,20 @@ export function SurveyResultsScreen({ surveyId }: { surveyId: string }) {
     return (
       <ResultsWorkbench>
         <EmptyState body="삭제되었거나 접근 권한이 없습니다." title="설문을 찾을 수 없습니다." />
+      </ResultsWorkbench>
+    );
+  }
+  if (!gate.canRead && gate.failure) {
+    return (
+      <ResultsWorkbench>
+        <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+          <ListStateMessage
+            variant="error"
+            title={SURVEY_RESULTS_COPY.permissionCheckFailed}
+            body={SURVEY_RESULTS_COPY.retryLater}
+            action={{ label: SURVEY_RESULTS_COPY.retry, onClick: gate.failure.onRetry }}
+          />
+        </div>
       </ResultsWorkbench>
     );
   }
@@ -168,7 +183,7 @@ export function SurveyResultsScreen({ surveyId }: { surveyId: string }) {
 
   const results = 'results' in content ? content.results : null;
   return (
-    <ResultsWorkbench ariaLive={resultsAreSuccessful ? 'off' : 'polite'}>
+    <ResultsWorkbench ariaLive={resultsAreSuccessful ? 'off' : 'polite'} failure={gate.failure}>
       <SurveyResultHeader activeTab="results" followUpRead={followUp} survey={survey.data} />
       {notice}
       {(results || findingRead === 'withheld') && (
@@ -217,13 +232,22 @@ function ResultsNoticeBanner({
 function ResultsWorkbench({
   children,
   ariaLive = 'polite',
+  failure,
 }: {
   children: ReactNode;
   ariaLive?: 'off' | 'polite';
+  /** A read of the gate that failed in passing over the shown results. */
+  failure?: RereadFailure | undefined;
 }) {
+  const resultsRef = useRef<HTMLDivElement>(null);
   return (
     <WorkbenchShell>
-      <div aria-live={ariaLive} className="flex h-full min-h-0 flex-col">
+      <div ref={resultsRef} tabIndex={-1} aria-live={ariaLive} className="flex h-full min-h-0 flex-col outline-hidden">
+        {failure && (
+          <div className="shrink-0 border-b border-border-subtle bg-surface-card px-5 py-2">
+            <RereadFailedNotice failure={failure} detailRef={resultsRef} framed />
+          </div>
+        )}
         {children}
       </div>
     </WorkbenchShell>

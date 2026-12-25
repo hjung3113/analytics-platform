@@ -1,16 +1,22 @@
-import { useQuery } from '@tanstack/react-query';
+import { type UseQueryResult, useQuery } from '@tanstack/react-query';
 
 import { useMeBridge } from '../../../lib/api/me';
 import { fetchCapabilityScopeViaClient } from '../../../lib/api/permission-reads';
 import { usePermissionCheckBridge } from '../../../lib/cross-system/usePermissionCheckBridge';
+import { withdrawsRecord } from '../../../lib/query/refused-read';
+import { rereadFailure } from '../../voc/components/detail/RereadFailedNotice';
 
-/** Capability decisions are authoritative; /me is only a fail-closed readiness gate. */
-export function useSurveyManageGate(managedSystemId?: string) {
-  const gate = useSurveyCapabilityGate('survey.manage', managedSystemId);
+/**
+ * Capability decisions are authoritative; /me is only a fail-closed readiness gate. `shown` is the read of what the screen shows
+ * behind the gate: its failure is told and retried together with those of the gate.
+ */
+export function useSurveyManageGate(managedSystemId?: string, shown?: UseQueryResult<unknown>) {
+  const gate = useSurveyCapabilityGate('survey.manage', managedSystemId, shown);
   return {
     canManage: gate.approved,
     permissionState: gate.permissionState,
     gateState: gate.gateState,
+    failure: gate.failure,
   };
 }
 
@@ -38,31 +44,45 @@ export function useSurveyManageAnySystemGate() {
 /** Survey Result content stays fail-closed until /me and survey.read agree. */
 export function useSurveyReadGate(managedSystemId?: string) {
   const gate = useSurveyCapabilityGate('survey.read', managedSystemId);
-  return { canRead: gate.approved, gateState: gate.gateState, actorId: gate.actorId };
+  return { canRead: gate.approved, gateState: gate.gateState, failure: gate.failure, actorId: gate.actorId };
 }
 
+/** The read failed and left nothing to show: no answer came yet, or a refusal took it out of the cache (`withdrawOnRefusal`). */
+const isUnanswered = (read: Pick<UseQueryResult<unknown>, 'isError' | 'data'>): boolean => read.isError && read.data === undefined;
+
+/**
+ * An answer holds until another one or a refusal replaces it: a re-read that fails in passing, or with a 401, leaves the screen and any
+ * unsaved input in it open and only sets `failure` (#4791). The answers live in the query cache alone, under the Managed System they
+ * are about, and the host clears that cache with the session, so another Managed System or reader starts from no answer.
+ * `error` means that nobody answered yet, which says nothing about the permission; `absent` is a refusal or a decision against it.
+ */
 function useSurveyCapabilityGate(
   capability: 'survey.manage' | 'survey.read',
   managedSystemId?: string,
+  shown?: UseQueryResult<unknown>,
 ) {
   const me = useMeBridge();
   const permission = usePermissionCheckBridge({
     capability,
     ...(managedSystemId ? { managedSystemId } : {}),
   });
-  const loading = me.isLoading || me.isPending || permission.isPending;
-  const approved =
-    !loading && !me.isError && !permission.isError && permission.data?.state === 'approved';
+  const permissionState = permission.data?.state;
+  const unanswered = [me, permission].filter(isUnanswered);
+  let gateState: 'loading' | 'error' | 'absent' | undefined;
+  if (me.isLoading || me.isPending || permission.isPending) gateState = 'loading';
+  else if (unanswered.some((read) => withdrawsRecord(read.error))) gateState = 'absent';
+  else if (permissionState !== undefined && permissionState !== 'approved') gateState = 'absent';
+  else if (unanswered.length > 0) gateState = 'error';
+  const approved = gateState === undefined && permissionState === 'approved';
   return {
     approved,
     actorId: me.data?.actor.id,
-    permissionState: permission.data?.state,
-    gateState: loading
-      ? ('loading' as const)
-      : me.isError || permission.isError
-        ? ('error' as const)
-        : approved
-          ? undefined
-          : ('absent' as const),
+    permissionState,
+    gateState,
+    /** The reads that failed in passing, over an open screen or before the first answer. */
+    failure:
+      approved || gateState === 'error'
+        ? (rereadFailure(me, permission, ...(shown ? [shown] : [])) ?? undefined)
+        : undefined,
   };
 }
