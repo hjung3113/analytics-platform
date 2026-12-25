@@ -52,9 +52,10 @@ export function useSurveyReadGate(managedSystemId?: string, shown?: UseQueryResu
 const isUnanswered = (read: Pick<UseQueryResult<unknown>, 'isError' | 'data'>): boolean => read.isError && read.data === undefined;
 
 /**
- * Every screen shares the session read, so a refusal of it keeps the identity in the cache and only closes this gate. It holds until a newer
- * answer arrives: TanStack Query keeps the former `data` and its `dataUpdatedAt` through any failure, so while that time is the same, a
- * later passing failure must not open the screen on the refused answer. Time 0 means that no answer had come before the refusal.
+ * Every screen shares the session read, so a refusal of it keeps the identity in the cache and only closes this gate. While the gate is
+ * mounted, the refusal holds until a newer answer arrives: TanStack Query keeps the former `data` and its `dataUpdatedAt` through any
+ * failure, so while that time is the same, a later passing failure must not open the screen on the refused answer. Time 0 means that no
+ * answer had come before the refusal.
  */
 function useSessionRefused(me: Pick<UseQueryResult<unknown>, 'error' | 'dataUpdatedAt'>): boolean {
   const [refusedAnswer, setRefusedAnswer] = useState<number | null>(null);
