@@ -3,8 +3,10 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import postcss from 'postcss';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { STATUS_BADGE_FILL } from '../../components/StatusBadge';
 import baseline from './default-theme-colors.baseline.json';
+import { RECIPES, recipePaint } from './recipe-paint.fixture';
 
 const SDK = fileURLToPath(new URL('../../../../', import.meta.url));
 
@@ -82,7 +84,7 @@ describe('the default blue keeps its values', () => {
 });
 
 describe('every colour utility has a value in the default theme', () => {
-  const shared = colourMappings('theme.css');
+  const shared = new Map([...colourMappings('theme.css'), ...colourMappings('compat.css')]);
   // Each entry resolves against only the token files it loads: the shared recipe has no platform-tokens.css.
   const entries = [
     { entry: 'shared', mappings: shared, props: new Map([...declarations('tokens.css'), ...declarations('semantic.css')]) },
@@ -100,6 +102,54 @@ describe('every colour utility has a value in the default theme', () => {
     });
     expect(mappings.has('--color-accent-primary')).toBe(true);
     expect(unresolved).toEqual([]);
+  });
+});
+
+/** #4669: a consumer that imports the stylesheets one by one (FO ADR-0058) gets the colours the combined entry gives. */
+describe('the separate imports paint every colour utility of this package', () => {
+  /** Rules only the combined entry has. Closed: an unused entry fails too. */
+  const ONLY_COMBINED = {
+    '.shell-scroll': 'scroll area of the platform shell',
+    '.t-card-title': 'platform text role',
+    '.t-chart-tool': 'platform text role',
+    '.t-page-title, h1:where(.t-section-title)': 'platform text role',
+    '.t-section-title:where(:not(h1))': 'platform text role',
+    '.t-table-header': 'platform text role',
+    ':where(.t-caption)': 'platform text role',
+    ':where(.t-mono)': 'platform text role',
+    ':where(.t-stat, .t-stat-2)': 'platform text role',
+    ':where(:is(td, [role="cell"], [role="gridcell"]) .t-mono)': 'platform text role',
+  };
+  /** Words in the source that have the shape of a colour utility but are not one. Closed: an unused entry fails too. */
+  const NOT_A_UTILITY = {
+    'border-box': 'a CSS box-sizing value in a measurement',
+  };
+  let separate: Awaited<ReturnType<typeof recipePaint>>;
+  let combined: typeof separate;
+  beforeAll(async () => { [separate, combined] = [await recipePaint(RECIPES.separate), await recipePaint(RECIPES.combined)]; });
+
+  it.each(Object.entries(STATUS_BADGE_FILL))('fills the %s badge', (_, fill) => {
+    expect(separate.scanned).toContain(fill);
+    expect(separate.paints.filter(paint => paint.startsWith(`.${fill} {`))).toEqual([expect.stringMatching(/\{ background-color: rgb\(\d+ \d+ \d+\) \}$/)]);
+  });
+
+  it('finds the same classes from the source registration of both recipes', () => {
+    expect(separate.scanned).toEqual(expect.arrayContaining(Object.values(STATUS_BADGE_FILL)));
+    expect(separate.scanned).toEqual(combined.scanned);
+    expect(separate.noOutput).toEqual(Object.keys(NOT_A_UTILITY));
+  });
+
+  it('reads only variables that have a value', () => {
+    expect.soft(separate.unresolved).toEqual([]);
+    expect.soft(combined.unresolved).toEqual([]);
+  });
+
+  it('gives every colour utility the paint of the combined entry', () => {
+    const extra = combined.paints.filter(paint => !separate.paints.includes(paint));
+    const place = (paint: string) => paint.slice(0, paint.lastIndexOf(' { '));
+    expect.soft(separate.paints.filter(paint => !combined.paints.includes(paint))).toEqual([]);
+    expect.soft(extra.filter(paint => !(place(paint) in ONLY_COMBINED))).toEqual([]);
+    expect.soft(Object.keys(ONLY_COMBINED).filter(rule => !extra.some(paint => place(paint) === rule))).toEqual([]);
   });
 });
 
