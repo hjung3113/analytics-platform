@@ -182,7 +182,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     request.then(entries => { if (live) setGroups({ status: 'ready', entries }); }, () => { if (live) setGroups(previous => ({ ...previous, status: 'error' })); });
     return () => { live = false; };
   }, [shareOpen, store, groupTick]);
-  /** A group the picker made or changed goes into the list at once, so the question names it as the picker does (#4799). Where a list that is read does not have it, the question counts. */
+  /** A group the picker made or changed goes into the list at once, for the question's sake (#4799). A list read later replaces it, and the question counts groups it has no name for. */
   const withGroup = (result: Result<ViewGroupEntry>) => {
     if (!result.ok) return result;
     const { value } = result;
