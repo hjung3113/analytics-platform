@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -25,7 +25,7 @@ function executable(path, body) {
 }
 
 /** A checkout with this .nvmrc, `homebrew` as { major: node script } and `onPath` as the node script on PATH. */
-function fixture(t, { nvmrc = '98.7.0\n', homebrew = {}, onPath }) {
+function fixture(t, { nvmrc = '98.7.0\n', homebrew = {}, onPath, relative = false }) {
   const dir = mkdtempSync(join(tmpdir(), 'app-preview-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const bin = join(dir, 'bin');
@@ -44,9 +44,10 @@ function fixture(t, { nvmrc = '98.7.0\n', homebrew = {}, onPath }) {
     spawnSync('python3', ['-B', ...args], {
       encoding: 'utf8',
       timeout: 15_000,
+      cwd: dir,
       env: {
-        PATH: `${bin}:/usr/bin:/bin`,
-        HOMEBREW_PREFIX: brew,
+        PATH: `${relative ? 'bin' : bin}:/usr/bin:/bin`,
+        HOMEBREW_PREFIX: relative ? 'homebrew' : brew,
         WAVE_STATE: join(dir, 'state'),
       },
     });
@@ -86,6 +87,17 @@ for (const [state, body] of [
     const { choose, bin } = fixture(t, { homebrew: { 98: body }, onPath: prints('v98.1.0') });
     const result = choose();
     assert.equal(result.stdout.trim(), bin, result.stderr);
+  });
+}
+
+for (const [place, homebrew] of [
+  ['Homebrew prefix', { 98: prints('v98.0.0') }],
+  ['PATH entry', {}],
+]) {
+  test(`returns an absolute directory for a relative ${place}`, (t) => {
+    const { choose } = fixture(t, { homebrew, onPath: prints('v98.1.0'), relative: true });
+    const result = choose();
+    assert.ok(isAbsolute(result.stdout.trim()), `${result.stdout}${result.stderr}`);
   });
 }
 

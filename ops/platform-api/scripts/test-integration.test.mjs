@@ -331,7 +331,8 @@ ${grant(THROWAWAY)}`,
   console.log('ok - integration requires each of the three DB environment inputs');
   // #4771: the file `verify-db.sh create` writes goes through the wrapper and its guard, and hands the run the admin URL
   // of the same server on another database. The ordinary .env cannot supply that URL. psql and pnpm are stubs that log
-  // their arguments and the libpq variables they see; psql lists the databases of ISSUE_DATABASES.
+  // their arguments and the libpq variables they see; psql lists ISSUE_DATABASES, or ISSUE_CLONES when asked for the
+  // databases with the setting only `freshClone` makes.
   const issueRoot = join(dir, 'issue-root');
   const issueBin = join(dir, 'issue-bin');
   for (const path of [
@@ -357,7 +358,8 @@ require('node:fs').appendFileSync(${JSON.stringify(issueLog)}, JSON.stringify({ 
   writeFileSync(
     join(issueBin, 'psql'),
     `#!/usr/bin/env node
-${logCall}if (args.some((arg) => arg.startsWith('SELECT datname FROM pg_database'))) console.log(process.env.ISSUE_DATABASES ?? '');
+${logCall}const list = args.find((arg) => arg.startsWith('SELECT datname FROM pg_database'));
+if (list) console.log(process.env[list.includes('synchronous_commit=off') ? 'ISSUE_CLONES' : 'ISSUE_DATABASES'] ?? '');
 `,
   );
   writeFileSync(
@@ -439,20 +441,20 @@ ${logCall}if (args[0] === 'exec') process.stdout.write(JSON.stringify([process.e
   process.stdout.write('ok - verify-db.sh create refuses names that clones cannot share\n');
   // `drop` takes the target and the clones a killed run of it left, and no other database.
   const own = ['platform_12', 'platform_12_c0a1b2c3d_1', 'platform_12_c0a1b2c3d_2_cdeadbeef_10'];
-  const others = [
-    'postgres',
-    'platform',
+  // An issue database named like a clone, from before `create` refused such names.
+  const legacy = 'platform_12_cfeedbeef_9';
+  const otherClones = [
     'platform_1_c0a1b2c3d_1',
-    'platform_123',
     'platform_123_c0a1b2c3d_1',
     'platform_12-b_c0a1b2c3d_1',
     'platform_12_c0a1b2c3d_1_b',
     'platform_12_c0a1b2c_1',
     'platformx12_c0a1b2c3d_1',
-    'platform_boot_0a1b2c3d4e5f',
   ];
+  const clones = [...otherClones, ...own.slice(1)];
   const dropped = runVerifyDb(['drop', '12'], {
-    ISSUE_DATABASES: [...others, ...own].join('\n'),
+    ISSUE_CLONES: clones.join('\n'),
+    ISSUE_DATABASES: ['postgres', 'platform', 'platform_12', 'platform_123', legacy, ...clones].join('\n'),
   });
   assert.equal(dropped.status, 0, `${dropped.stdout}${dropped.stderr}`);
   const statements = dropped.calls.flatMap(({ args }) => args).join('\n');

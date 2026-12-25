@@ -108,14 +108,16 @@ def node_bin_dir(checkout):
     if not wanted:
         fail(f'{nvmrc} must hold a Node version such as 26 or 26.7.0; found {text!r}', 2)
     major = wanted.group(1)
-    homebrew = Path(os.environ.get('HOMEBREW_PREFIX') or '/opt/homebrew') / 'opt' / f'node@{major}' / 'bin'
+    # Absolute: the preview's processes run in other directories than this one.
+    homebrew = Path(os.environ.get('HOMEBREW_PREFIX') or '/opt/homebrew').absolute() / 'opt' / f'node@{major}' / 'bin'
     in_homebrew = node_version(homebrew)
     if in_homebrew.startswith(f'v{major}.'):
         return str(homebrew)
     node = shutil.which('node')
-    on_path = node_version(Path(node).parent) if node else 'no node'
+    path_bin = Path(node).absolute().parent if node else None
+    on_path = node_version(path_bin) if path_bin else 'no node'
     if on_path.startswith(f'v{major}.'):
-        return str(Path(node).parent)
+        return str(path_bin)
     fail(f'this checkout needs Node {major} (.nvmrc); found {in_homebrew} in {homebrew} and {on_path} on PATH', 2)
 
 
