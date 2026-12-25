@@ -48,11 +48,12 @@ export type HeatmapCategory = {
    */
   statusEdge?: HeatmapStatusEdge;
   /**
-   * Set when `label` already names the judgement that `statusEdge` marks, in other words than the status does («Over» for «Above the upper
-   * limit»): the legend then shows the mark on this category and does not list the status beside it. It holds for one judgement; a category
-   * whose cells carry several lists each. Equal names need no declaration. Default: both are named.
+   * The label of the one judgement that `label` already conveys in other words («Above the upper limit» for a category «Over»). Declare it
+   * from the text the status is built from. A status marked by `statusEdge` whose label equals this or `label`, in the current language, is
+   * named in the legend by the category alone, which shows its mark. Every other status keeps its own swatch and name beside the category,
+   * however many there are. Default: only a status with the category's own name is conveyed.
    */
-  coversStatus?: boolean;
+  coversStatus?: Text;
 };
 export type HeatmapSpec = ChartReferenceOptions & {
   kind: 'heatmap';

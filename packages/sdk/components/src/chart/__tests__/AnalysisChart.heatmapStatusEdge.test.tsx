@@ -38,8 +38,8 @@ const over = { tone: 'danger', label: 'HTM 상한 초과', reason: '상한 4' } 
 const under = { tone: 'warning', label: 'HTM 하한 미달' } as const;
 const categories: HeatmapSpec['categories'] = [
   { id: 'normal', label: { ko: '정상', en: 'Normal' }, tone: 'success' },
-  { id: 'over', label: { ko: '상한 초과', en: 'Over' }, tone: 'danger', statusEdge: 'top', coversStatus: true },
-  { id: 'under', label: { ko: '하한 미달', en: 'Under' }, tone: 'warning', statusEdge: 'bottom', coversStatus: true },
+  { id: 'over', label: { ko: '상한 초과', en: 'Over' }, tone: 'danger', statusEdge: 'top', coversStatus: { ko: 'HTM 상한 초과', en: 'Above HTM upper' } },
+  { id: 'under', label: { ko: '하한 미달', en: 'Under' }, tone: 'warning', statusEdge: 'bottom', coversStatus: { ko: 'HTM 하한 미달', en: 'Below HTM lower' } },
 ];
 const both: HeatmapCell[] = [
   { x: 'A', y: 'R1', value: 9.1, category: 'over', status: over },
@@ -142,6 +142,20 @@ describe('the edge a category marks', () => {
     const marks = list.filter(item => item.type === 'rect' && item.z === 4);
     expect(marks).toHaveLength(4);
     for (const { shape, style } of marks) expect(style.fill === 'none' ? style.lineWidth : shape.height).toBeCloseTo(style.fill === 'none' ? 5 / 12 : 5 / 4);
+  });
+
+  it('snaps the band but keeps the ring in proportion to the width in a cell narrower than 4px', async () => {
+    vi.stubGlobal('devicePixelRatio', 1.5);
+    await mount();
+    const { list } = draw([3, 18]);
+    const marks = list.filter(item => item.type === 'rect' && item.z === 4);
+    expect(marks).toHaveLength(4);
+    const [rings, bands] = [marks.filter(({ style }) => style.fill === 'none'), marks.filter(({ style }) => style.fill !== 'none')];
+    expect(rings.map(({ style }) => style.lineWidth)).toEqual([3 / 4, 3 / 4]);
+    for (const { shape } of bands) {
+      expect(shape.height * 1.5).toBeCloseTo(5);
+      for (const edge of [shape.x, shape.y, shape.x + shape.width, shape.y + shape.height]) expect(edge * 1.5).toBeCloseTo(Math.round(edge * 1.5));
+    }
   });
 
   it.each([
@@ -324,9 +338,52 @@ describe('the words beside the edge', () => {
       expect(entries(container)).toEqual([['설비', mark, danger], ['상한 근접', mark, warning]]);
     });
 
-    it('names every judgement of a category that says it covers one but has two', async () => {
-      const { container } = await mount({ ...judged({ tone: 'danger', label: '상한 초과' }, { tone: 'warning', label: '상한 근접' }), categories: equipment.map(item => ({ ...item, coversStatus: true })) });
-      expect(entries(container)).toEqual([['설비', '', ''], ['상한 초과', mark, danger], ['상한 근접', mark, warning]]);
+    describe.each([
+      { lang: 'ko', category: '설비', covered: '상한 초과', other: '센서 불일치', third: '상한 근접' },
+      { lang: 'en', category: 'Equipment', covered: 'Above limit', other: 'Sensor disagreement', third: 'Near limit' },
+    ])('and declares which judgement it covers ($lang)', ({ lang, category, covered, other, third }) => {
+      beforeEach(() => localStorage.setItem('platform:lang', lang));
+      afterEach(() => localStorage.removeItem('platform:lang'));
+      const covering = equipment.map(item => ({ ...item, coversStatus: { ko: '상한 초과', en: 'Above limit' } }));
+      const [isCovered, isOther, isThird] = [{ tone: 'danger', label: covered }, { tone: 'warning', label: other }, { tone: 'danger', label: third }] as const;
+      const covers = (...statuses: HeatmapCell['status'][]) => ({ ...judged(...statuses), categories: covering });
+
+      it('names a different judgement by its own name when the covered one goes away', async () => {
+        const { container, rerender } = await mount(covers(isCovered, isOther));
+        expect(entries(container)).toEqual([[category, mark, danger], [other, mark, warning]]);
+        rerender(<I18nProvider><AnalysisChart chartId="edge" title="Edge" unit="s" spec={covers(isOther)} /></I18nProvider>);
+        expect(entries(container)).toEqual([[category, '', ''], [other, mark, warning]]);
+      });
+
+      it('covers that judgement alone however many there are', async () => {
+        const { container } = await mount(covers(isOther, isCovered, isThird));
+        expect(entries(container)).toEqual([[category, mark, danger], [other, mark, warning], [third, mark, danger]]);
+      });
+
+      it('marks the one name with each colour the covered judgement has', async () => {
+        const { container } = await mount(covers(isCovered, { ...isCovered, tone: 'warning' }));
+        const [first, second, ...rest] = [...container.querySelectorAll<HTMLElement>('span[aria-hidden]')].filter(swatch => swatch.style.borderWidth === mark);
+        expect(rest).toEqual([]);
+        expect([first, second].map(swatch => swatch!.style.borderColor)).toEqual([danger, warning]);
+        expect(second!.parentElement).toBe(first!.parentElement);
+        expect(first!.parentElement!.textContent).toBe(category);
+      });
+
+      it.each((['full', 'standard'] as const).flatMap(chrome => [
+        { chrome, name: category, status: isCovered }, { chrome, name: other, status: isOther },
+      ]))('names a judgement of banded and unbanded cells once as $name, beside both marks ($chrome)', async ({ chrome, name, status }) => {
+        const next = covers(status);
+        const plain = { id: 'plain', label: { ko: '그 밖', en: 'Rest' }, tone: 'neutral' } as const;
+        const { container } = render(<I18nProvider><AnalysisChart chartId="edge" title="Edge" unit="s" chrome={chrome}
+          spec={{ ...next, categories: [...covering, plain], cells: [...next.cells, { x: 'B', y: 'R1', value: 2, category: 'plain', status }] }} /></I18nProvider>);
+        await screen.findByRole('img');
+        const glyphs = [...container.querySelectorAll('svg[aria-hidden] text')];
+        expect(glyphs).toHaveLength(1);
+        const entry = glyphs[0]!.closest('span')!;
+        expect(entry.querySelector<HTMLElement>('span[aria-hidden]')!.style.borderWidth).toBe(mark);
+        expect(entry.textContent).toBe(`${glyphs[0]!.textContent}${name}`);
+        expect(container.querySelectorAll('[data-chart-status-legend]')).toHaveLength(0);
+      });
     });
 
     it('names the judgement in the checkbox of a cell without a reading, once', async () => {
