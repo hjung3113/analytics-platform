@@ -6,7 +6,15 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after } from 'node:test';
@@ -369,4 +377,46 @@ test('stack-status reads MINIO_IMAGE from the env file: unset, missing image, pr
     stackStatusImageLines('MINIO_IMAGE="site/minio:1"\n', { imagePresent: true }),
     /\[ok\] {3}image site\/minio:1 exists/,
   );
+});
+
+test('stack-status uses and prints the pin file of a restored installation, and only that project has one', () => {
+  // The script looks next to its own compose file: run a copy, so that no pin file is written into the repository.
+  const root = mkdtempSync(join(tmpdir(), 'stack-status-pins-'));
+  after(() => rmSync(root, { recursive: true, force: true }));
+  for (const dir of ['scripts/release', 'scripts/backup', 'bin'])
+    mkdirSync(join(root, dir), { recursive: true });
+  for (const file of [
+    'scripts/release/stack-status.sh',
+    'scripts/release/production-preflight.sh',
+    'scripts/backup/lib.sh',
+  ])
+    copyFileSync(fileURLToPath(new URL(`../../${file}`, import.meta.url)), join(root, file));
+  const log = join(root, 'docker.log');
+  writeFileSync(join(root, 'bin/docker'), '#!/usr/bin/env bash\necho "$*" >>"$DOCKER_LOG"\n', {
+    mode: 0o755,
+  });
+  writeFileSync(join(root, '.env.production'), 'POSTGRES_PASSWORD=x\n');
+  writeFileSync(join(root, 'docker-compose.restore-restored.yml'), 'services: {}\n');
+  for (const [project, pins] of [
+    ['restored', ' -f docker-compose.restore-restored.yml'],
+    ['platform-api', ''],
+  ]) {
+    writeFileSync(log, '');
+    const r = spawnSync('bash', [join(root, 'scripts/release/stack-status.sh')], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${join(root, 'bin')}:${process.env.PATH}`,
+        PROJECT: project,
+        DOCKER_LOG: log,
+      },
+    });
+    const command = `docker compose -p ${project} --env-file .env.production -f docker-compose.production.yml${pins}`;
+    assert.equal(r.stdout.split('\n')[0], `P="${command}"`, r.stderr);
+    const calls = readFileSync(log, 'utf8').split('\n');
+    assert.ok(
+      calls.some((c) => c.startsWith(`${command.slice('docker '.length)} ps -a `)),
+      calls.join('\n'),
+    );
+  }
 });

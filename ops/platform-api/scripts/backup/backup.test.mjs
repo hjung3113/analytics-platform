@@ -446,6 +446,7 @@ case "$*" in
 "image inspect --format"*platform-release-backend:local) echo "\${STUB_LOCAL_BACKEND_ID:-sha256:imageid}"; exit 0 ;;
 "image inspect --format"*) echo sha256:imageid; exit 0 ;;
 "image inspect"*) case "$*" in *"\${STUB_MISSING_IMAGE:-@@none@@}"*) exit 1 ;; esac; exit 0 ;;
+*"--entrypoint node sha256:cbackend "*pg-boss*) echo "\${STUB_BACKEND_QUEUE-30}"; exit "\${STUB_BACKEND_QUEUE_RC:-0}" ;;
 *"--entrypoint node"*) echo "\${STUB_BACKEND_SNAPSHOT_VERSION:-2}"; exit 0 ;;
 "tag "*) exit 0 ;;
 *" up -d") exit "\${STUB_UP_RC:-0}" ;;
@@ -459,7 +460,7 @@ case "$*" in
 *" stop backend"*) if [ -n "\${STUB_BLOCK_DIR:-}" ]; then : >"\$STUB_BLOCK_DIR/reached"; while [ ! -e "\$STUB_BLOCK_DIR/release" ]; do sleep 0.05; done; fi; exit 0 ;;
 *"exec -T minio printenv MINIO_ROOT_USER"*) echo minioadmin; exit 0 ;;
 *"exec -T minio printenv MINIO_ROOT_PASSWORD"*) echo ${SECRET}; exit 0 ;;
-*"select version from pgboss.version"*) if grep -q 'run --rm --no-deps .*migrate' "${logFile}"; then echo "\${STUB_QUEUE_AFTER-30}"; exit "\${STUB_QUEUE_AFTER_RC:-0}"; else echo 30; fi; exit 0 ;;
+*"select version from pgboss.version"*) if grep -q 'run --rm --no-deps .*migrate' "${logFile}"; then echo "\${STUB_QUEUE_AFTER-30}"; exit "\${STUB_QUEUE_AFTER_RC:-0}"; else echo "\${STUB_QUEUE_BEFORE:-30}"; fi; exit 0 ;;
 *"datname='platform'"*) echo '1 0 2 0'; exit 0 ;;
 *to_regclass*) printf 'core.workspaces\\ndrizzle.__drizzle_migrations\\n'; exit 0 ;;
 *"union all"*) printf 'core.workspaces|1\\ndrizzle.__drizzle_migrations|2\\n'; exit 0 ;;
@@ -593,6 +594,73 @@ describe('upgrade.sh ordering (stub docker)', () => {
     assert.equal(r.code, 1, r.err);
     assert.match(r.err, /from version 30 to 49/);
     assert.equal(r.err.split('update pgboss.version set version = 30').length - 1, 1, r.err);
+  });
+  describe('the job queue schema version of the database against the installed backend image', () => {
+    const readsBackend = (c) => /^run .*--entrypoint node sha256:cbackend .*pg-boss/.test(c);
+    const assertUntouched = (r) => {
+      assert.equal(r.code, 1, r.err);
+      assert.match(r.err, /REFUSING: .*[Nn]othing was stopped/s);
+      assert.equal(idx(r.calls, / stop |^tag |pg_dump| start backend$/), -1, r.log);
+      assert.equal(idx(r.calls, MIGRATE_RUN), -1, r.log);
+      assert.equal(r.calls.findIndex(startsBackend), -1, r.log);
+      assert.deepEqual(readdirSync(r.root), []);
+      assert.deepEqual(printedStarts(r.err), []);
+    };
+    for (const pins of [false, true]) {
+      test(`database newer (${pins ? 'pin file' : 'no pin file'}): refused, with the commands that put the number back`, () => {
+        const dir = tmp();
+        const composeFile = join(dir, 'docker-compose.production.yml');
+        copyFileSync(COMPOSE, composeFile);
+        const pinFile = join(dir, 'docker-compose.restore-platform-api.yml');
+        if (pins) writeFileSync(pinFile, 'services: {}\n');
+        const r = go({ STUB_QUEUE_BEFORE: '49', STUB_BACKEND_QUEUE: '30' }, { composeFile });
+        assertUntouched(r);
+        const dc = `docker compose -p platform-api --env-file ${r.envFile} -f ${composeFile}${pins ? ` -f ${pinFile}` : ''}`;
+        const steps = [
+          `${dc} stop backend\n`,
+          `${dc} exec -T postgres psql -U postgres -d platform -c 'update pgboss.version set version = 30'\n`,
+          `upgrade.sh local --project platform-api --env-file ${r.envFile} --compose-file ${composeFile}\n`,
+        ].map((text) => r.err.indexOf(text));
+        assert.ok(steps[0] >= 0 && steps[0] < steps[1] && steps[1] < steps[2], r.err);
+      });
+    }
+    test('database older: refused, previous images first, no statement', () => {
+      const r = go({ STUB_QUEUE_BEFORE: '30', STUB_BACKEND_QUEUE: '49' });
+      assertUntouched(r);
+      assert.match(r.err, /cannot start on this database/);
+      assert.match(r.err, /Put the previous images back first/);
+      assert.match(r.err, /backup-restore-upgrade\.md, Job queue schema version/);
+      assert.doesNotMatch(r.err, /update pgboss/);
+    });
+    test('equal: read without a network from the image of the container, before the stop, and the upgrade goes on', () => {
+      for (const version of ['30', '49']) {
+        const r = go({
+          STUB_QUEUE_BEFORE: version,
+          STUB_BACKEND_QUEUE: version,
+          STUB_QUEUE_AFTER: '49',
+        });
+        assert.equal(r.code, 0, r.err);
+        const read = r.calls.findIndex(readsBackend);
+        assert.ok(read >= 0 && read < idx(r.calls, /^tag /), r.log);
+        assert.match(r.calls[read], /--pull never --network none /);
+      }
+    });
+    for (const [name, env] of [
+      ['the image cannot be run', { STUB_BACKEND_QUEUE_RC: '1' }],
+      ['the image names no version', { STUB_BACKEND_QUEUE: '' }],
+      ['the answer is no whole number', { STUB_BACKEND_QUEUE: 'undefined' }],
+    ]) {
+      test(`unreadable (${name}): refused`, () => {
+        const r = go(env);
+        assertUntouched(r);
+        assert.match(r.err, /could not read the job queue schema version .*backend image/);
+      });
+    }
+    test('no backend container: nothing to compare, the upgrade goes on', () => {
+      const r = go({ STUB_NO_CID: 'backend', STUB_QUEUE_BEFORE: '49', STUB_QUEUE_AFTER: '49' });
+      assert.equal(r.code, 0, r.err);
+      assert.equal(r.calls.findIndex(readsBackend), -1, r.log);
+    });
   });
   for (const [name, env] of [
     ['the read fails', { STUB_QUEUE_AFTER_RC: '1' }],
@@ -2582,9 +2650,11 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
 // Every test above writes under a temp directory. The repository directory must look exactly as it did when the suite
 // started (no pin files, no .maintenance lock directory, no stray backup).
 describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
-  const OLD_PINS =
-    '# old pins\nservices:\n  backend:\n    image: sha256:old\n  minio-bootstrap:\n    image: sha256:old\n';
-  function pinned(target, { pins = true, extraEnv = {}, extraBin = '' } = {}) {
+  // The stub's installed backend container runs sha256:cbackend.
+  const pinsNaming = (backend) =>
+    `# old pins\nservices:\n  backend:\n    image: ${backend}\n  minio-bootstrap:\n    image: sha256:old\n`;
+  const OLD_PINS = pinsNaming('sha256:cbackend');
+  function pinned(target, { pins = true, pinText = OLD_PINS, extraEnv = {}, extraBin = '' } = {}) {
     const bin = tmp();
     const log = join(tmp(), 'calls.log');
     writeStub(bin, log);
@@ -2597,7 +2667,7 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
     const compose = join(dir, 'docker-compose.production.yml');
     writeFileSync(compose, 'services: {}\n');
     const pinFile = join(dir, 'docker-compose.restore-platform-api.yml');
-    if (pins) writeFileSync(pinFile, OLD_PINS);
+    if (pins) writeFileSync(pinFile, pinText);
     const r = run('bash', [UPGRADE, target, '--env-file', envFile, '--compose-file', compose], {
       PATH: `${extraBin ? `${extraBin}:` : ''}${bin}:${process.env.PATH}`,
       STUB_DISTINCT_IDS: '1',
@@ -2635,7 +2705,7 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
     assert.match(r.pins, /migrate:\n {4}image: sha256:idplatformreleasemigrate\n/);
     assert.match(r.pins, /edge:\n {4}image: sha256:idplatformreleaseweb\n/);
     assert.match(r.pins, /minio-bootstrap:\n {4}image: \$\{MINIO_IMAGE:\?/);
-    assert.doesNotMatch(r.pins, /sha256:old/);
+    assert.doesNotMatch(r.pins, /sha256:(old|cbackend)/);
     assert.equal(r.pre.length, 1, r.files.join(','));
     assert.match(r.pre[0], /^docker-compose\.restore-platform-api\.yml\.pre-\d{8}T\d{6}Z$/);
     assert.equal(readFileSync(join(dirname(r.pinFile), r.pre[0]), 'utf8'), OLD_PINS);
@@ -2712,6 +2782,111 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
     );
     assert.match(r.err, /to roll the pins back: mv -f/);
     assert.deepEqual(printedStarts(r.err), []);
+  });
+
+  // An earlier upgrade started the new images and failed before it replaced the pin file: the database and the installed
+  // backend are at 49, the pin file still names the release before.
+  describe('a pin file that does not name the installed backend image', () => {
+    const PAIR_49 = { STUB_QUEUE_BEFORE: '49', STUB_BACKEND_QUEUE: '49', STUB_QUEUE_AFTER: '49' };
+    const NO_START = /Do NOT start platform-api with it/;
+    const GO_BACK = /restore a backup taken before the first failed upgrade into a new project/;
+    const older = (extraEnv, options = {}) =>
+      pinned('v2', {
+        pinText: pinsNaming('sha256:older'),
+        ...options,
+        extraEnv: { ...PAIR_49, ...extraEnv },
+      });
+    const assertNoWayBackByPins = (r) => {
+      assert.deepEqual(printedStarts(r.err), []);
+      assert.equal(r.err.split(NO_START).length - 1, 1, r.err);
+      assert.match(r.err, GO_BACK);
+      assert.doesNotMatch(r.err, /still names the previous images|roll (the pins )?back.* mv -f/);
+    };
+    for (const [failure, env] of [
+      ['migrate', { STUB_MIGRATE_RC: '1' }],
+      ['readiness', { STUB_READY_RC: '1' }],
+    ]) {
+      for (const pending of [0, 1]) {
+        for (const version of ['49', '50', '']) {
+          test(`${failure} failing, ${pending} pending, job queue schema '${version}': no start with it`, () => {
+            const bin = tmp();
+            writeFileSync(join(bin, 'sleep'), '#!/usr/bin/env bash\nexit 0\n');
+            chmodSync(join(bin, 'sleep'), 0o755);
+            const r = older(
+              {
+                ...env,
+                STUB_QUEUE_AFTER: version,
+                ...(pending === 0 ? { STUB_TWO_TAGS: '1' } : {}),
+              },
+              { extraBin: bin },
+            );
+            assert.equal(r.code, 1, r.err);
+            assertNoWayBackByPins(r);
+            assert.match(
+              r.err,
+              /names other images than the installed backend \(sha256:older, installed sha256:cbackend\)/,
+            );
+            assert.match(
+              r.err,
+              /backup above holds the release that was installed when this run started, not the one/,
+            );
+            assert.match(r.err, /image rollback: docker tag \S+pre-/);
+          });
+        }
+      }
+    }
+    for (const [name, pinText] of [
+      ['no backend image', 'services: {}\n'],
+      ['a backend image that is no id', pinsNaming('platform-release-backend:local')],
+      [
+        'only another service with the installed id',
+        pinsNaming('').replaceAll('sha256:old', 'sha256:cbackend'),
+      ],
+    ]) {
+      test(`${name}: counts as not equal`, () => {
+        const r = older({ STUB_MIGRATE_RC: '1' }, { pinText });
+        assert.equal(r.code, 1, r.err);
+        assertNoWayBackByPins(r);
+        assert.match(r.err, /names no backend image id that can be read/);
+      });
+    }
+    test('no backend container: nothing to compare with, so no start with it either', () => {
+      const r = older({ STUB_MIGRATE_RC: '1', STUB_NO_CID: 'backend' });
+      assert.equal(r.code, 1, r.err);
+      assertNoWayBackByPins(r);
+      assert.match(r.err, /there is no installed backend container to compare/);
+      assert.doesNotMatch(r.err, /backup above holds/);
+    });
+    test('backup failure: `start backend` only, and a warning about `up -d` with it', () => {
+      for (const target of ['local', 'v2']) {
+        const r = pinned(target, {
+          pinText: pinsNaming('sha256:older'),
+          extraEnv: { ...PAIR_49, STUB_DUMP_RC: '3' },
+        });
+        assert.equal(r.code, 1, r.err);
+        assert.ok(r.err.includes(`${r.dc} start backend`), r.err);
+        assertNoWayBackByPins(r);
+        assert.doesNotMatch(r.err, /move :local back/);
+      }
+    });
+    test('success: the kept copy is not offered as a way back', () => {
+      const r = older({});
+      assert.equal(r.code, 0, r.err);
+      assert.equal(r.pre.length, 1);
+      assertNoWayBackByPins(r);
+    });
+    test('a signal right after the pin swap: the kept copy is not offered as a way back', () => {
+      const bin = tmp();
+      writeFileSync(
+        join(bin, 'mv'),
+        `#!/usr/bin/env bash\n/bin/mv "$@" || exit $?\ncase "$*" in *.yml.new-*) kill -TERM "$PPID" ;; esac\n`,
+      );
+      chmodSync(join(bin, 'mv'), 0o755);
+      const r = older({}, { extraBin: bin });
+      assert.equal(r.code, 143, r.err);
+      assert.match(r.err, /already names the new images/);
+      assertNoWayBackByPins(r);
+    });
   });
 
   for (const [tool, arg] of [

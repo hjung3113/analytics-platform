@@ -1275,8 +1275,9 @@ a newer one; 12.43 accepts it and logs a warning.
   `pgboss.version` to the installed package's and fails when the ledger lacks the file of that name. It never lowers it.
   It runs after `drizzle-kit migrate` in `db:migrate`, in the cutover's `migrate` stage, and in the release migrate job when
   `RAISE_JOB_QUEUE_VERSION=1`, which only `upgrade.sh` sets on its migrate call. Never put the variable in a compose file:
-  every `up -d`, `start` or `run` that pulls in the migrate job would then stop a rolled-back 12.18 backend. Without it the
-  job prints one line when the version is lower and changes nothing.
+  on a rolled-back installation any `up -d`, `start` or `run` that also runs the migrate job would then raise the number, and
+  the 12.18 backend would refuse its next start. Without it the job changes nothing and prints one line when it can read the
+  version and finds it lower.
 - **`pgboss.create_queue` is our `SECURITY DEFINER` wrapper** (0007, 0008) over `_create_queue_unsafe`. It refuses partitioned
   queues. pg-boss replaces `create_queue` in its own migrations, so send a new body to `_create_queue_unsafe`.
 - **Grants:** give `platform_app` only what the library uses with our options. 0183 gives DML on `instance`, `SELECT` and

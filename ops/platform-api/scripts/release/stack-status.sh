@@ -13,7 +13,13 @@ if [ ! -f "$env_file" ]; then
   echo "usage: stack-status.sh [env-file]   ($env_file not found; cp .env.production.example .env.production first)" >&2
   exit 2
 fi
-P="docker compose -p $project --env-file $env_file -f docker-compose.production.yml"
+# A restored installation has a pin file; every compose command for it uses both files.
+# shellcheck disable=SC1091
+. scripts/backup/lib.sh
+PROJECT="$project" ENV_FILE="$env_file" COMPOSE_FILE=docker-compose.production.yml
+pins="docker-compose.restore-$project.yml"
+[ -f "$pins" ] || pins=''
+P="$(bk_dc_hint "$pins")"
 # Hints print the literal text $P (define it once, see docs/release/oidc-and-images.md "Production stack").
 L='$P'
 printf 'P="%s"\n\n' "$P"

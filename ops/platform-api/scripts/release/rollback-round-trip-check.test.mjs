@@ -23,6 +23,8 @@ case "$SCENARIO" in full-*)
         *) [ "$(grep -c "run --rm --no-deps .*migrate" "$DOCKER_LOG")" = 1 ] && echo 49 || echo 30 ;;
       esac
       exit 0 ;;
+    # Each upgrade.sh run finds the previous backend installed.
+    "run "*"--entrypoint node"*pg-boss*) echo 30; exit 0 ;;
     *"datname='platform'"*) echo '1 0 2 0'; exit 0 ;;
     *to_regclass*) printf 'core.workspaces\\ndrizzle.__drizzle_migrations\\n'; exit 0 ;;
     *"union all"*) printf 'core.workspaces|1\\ndrizzle.__drizzle_migrations|1\\n'; exit 0 ;;

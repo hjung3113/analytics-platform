@@ -14,7 +14,8 @@
 #
 # Steps (stops at the first failure; the backend is NOT started again until the migration succeeded):
 #   1. data services up, supported identity (platform, v0.24.0 or later), current journal vs the target migrate image's
-#      journal (read-only compare of applied migration hashes with the hashes of the image's migrations; refuses on divergence)
+#      journal (read-only compare of applied migration hashes with the hashes of the image's migrations; refuses on divergence);
+#      the job queue schema version of the database must be the one the installed backend image needs (refuses, naming the way out)
 #   2. current images (backend, migrate, and the running edge's web image) tagged :pre-<UTC timestamp> (the rollback set)
 #   3. stop the backend (writers and jobs), backup.sh --keep-stopped (under this script's maintenance lock), verify-backup.sh; either failing
 #      (or an interruption) = stop here, printing the safe restart (`start backend`; with `local`, `up -d` would run the new migrate image)
@@ -102,6 +103,9 @@ QUIESCED=0
 STACK_STARTED=0
 RESTORE_CMD=''
 QUEUE_BEFORE=''
+BACKEND_ID=''
+PINS_BACKEND='' # the backend image id the pin file names (empty: could not be read)
+PINS_MATCH=0    # 1 only when that is the installed backend image: the one case in which the pin file is a way back
 
 tmp="$(mktemp -d)"
 
@@ -166,6 +170,12 @@ print_snapshot_rollback() {
   bk_log "   If using a declaration bundle, before starting or restoring the previous images, set MENU_DECLARATIONS_SNAPSHOT_FILE in $ENV_FILE to the snapshot staged for the previous release (and restore its matching bundle settings if changed)."
   bk_log "   Also clear or restore any exported MENU_DECLARATIONS_SNAPSHOT_FILE to match the previous release."
 }
+print_pins_unmatched() { # print_pins_unmatched <pin file>: why it is no way back from this run, and what is
+  local why="names other images than the installed backend ($PINS_BACKEND, installed $BACKEND_ID)"
+  if [ -z "$BACKEND_ID" ]; then why='may not fit this database: there is no installed backend container to compare its images with'
+  elif [ -z "$PINS_BACKEND" ]; then why='names no backend image id that can be read'; fi
+  bk_log "   restore pin file $1 $why. Do NOT start $PROJECT with it. To go back to the release it names, restore a backup taken before the first failed upgrade into a new project (restore.sh writes that project's own pin file)."
+}
 print_stopped() { # the last lines of a failed run whose maintenance work has settled: what state the stack is in now
   local rc="$1"
   if [ "$STACK_STARTED" -eq 1 ]; then
@@ -176,6 +186,8 @@ print_stopped() { # the last lines of a failed run whose maintenance work has se
   { [ "$QUIESCED" -eq 1 ] && [ "$BACKUP_DONE" -eq 0 ]; } || return 0
   # Stopped in step 3: nothing was migrated. Only `start backend` restarts the existing container without a migration.
   bk_log "Nothing was migrated. To serve again without upgrading, restart the existing container: $(dc_hint) start backend"
+  # `up -d` runs the images of the pin file, so moving :local back is no way out here.
+  if [ "$HAS_PINS" -eq 1 ] && [ "$PINS_MATCH" -eq 0 ]; then print_pins_unmatched "$PINS_FILE"; return 0; fi
   [ "$TARGET" = local ] || return 0
   if [ -n "$PRE_MIGRATE" ]; then
     print_snapshot_rollback
@@ -188,7 +200,7 @@ print_previous_start() { # print_previous_start [unsettled]; last, because the j
   local now='' when='' pins_kept="restore pin file $PINS_FILE is unchanged (it still names the previous images)" read_version="$(dc_hint) exec -T postgres psql -U postgres -d platform -c 'select version from pgboss.version'"
   if [ "${1:-}" = unsettled ]; then
     # The migrate job may still commit: no version or journal read now would be final, so no start command either.
-    [ "$HAS_PINS" -eq 0 ] || bk_log "   $pins_kept."
+    [ "$PINS_MATCH" -eq 0 ] || bk_log "   $pins_kept."
     bk_log "   The job queue schema version is unknown (it was $QUEUE_BEFORE before this upgrade). Do not start the previous release yet: the maintenance work of this run must have ended first (check below). Then read the version: $read_version, and follow backup-restore-upgrade.md, Job queue schema version."
     return 0
   fi
@@ -204,8 +216,8 @@ print_previous_start() { # print_previous_start [unsettled]; last, because the j
       bk_log "   The migrate job moved the job queue schema from version $QUEUE_BEFORE to $now. To start the previous backend image on this database, first run: $(dc_hint) stop backend; $(dc_hint) exec -T postgres psql -U postgres -d platform -c 'update pgboss.version set version = $QUEUE_BEFORE' (backup-restore-upgrade.md, Job queue schema version)"
     fi
   fi
-  # A start command only when the pin file still names the previous images and this run applied no migration.
-  { [ "$HAS_PINS" -eq 1 ] && [ "$PINS_SWAPPED" -eq 0 ] && [ "$MIGRATED" -eq 0 ]; } || return 0
+  # A start command only when the pin file still names the images this run found installed and it applied no migration.
+  { [ "$PINS_MATCH" -eq 1 ] && [ "$PINS_SWAPPED" -eq 0 ] && [ "$MIGRATED" -eq 0 ]; } || return 0
   if [ "$MIGRATE_STARTED" -eq 1 ] && [ "$pending" != 0 ]; then
     bk_log "   $pins_kept. ${when}Start $PROJECT with it only if the migration journal shows none of the $pending pending migration(s) applied ($(dc_hint) exec -T postgres psql -U postgres -d platform -c 'select id, hash, created_at from drizzle.__drizzle_migrations order by id desc limit 5'): $(bk_dc_hint "$PINS_FILE") up -d; otherwise restore the backup above into a new project."
   else
@@ -219,7 +231,17 @@ print_rollback() { # the one place that tells how to go back after a failure pas
   print_snapshot_rollback
   bk_log "   $RESTORE_CMD"
   if [ "$HAS_PINS" -eq 1 ]; then
-    if [ "$PINS_SWAPPED" -eq 1 ]; then
+    if [ "$PINS_MATCH" -eq 0 ]; then
+      local pins="$PINS_FILE"
+      if [ "$PINS_SWAPPED" -eq 1 ]; then
+        bk_log "   restore pin file $PINS_FILE already names the new images; the earlier one is kept as $PINS_PRE"
+        pins="$PINS_PRE"
+      else
+        bk_log "   restore pin file $PINS_FILE is unchanged."
+      fi
+      { [ -z "$BACKEND_ID" ] || [ -z "$PINS_BACKEND" ]; } || bk_log "   The backup above holds the release that was installed when this run started, not the one $pins names."
+      print_pins_unmatched "$pins"
+    elif [ "$PINS_SWAPPED" -eq 1 ]; then
       bk_log "   restore pin file $PINS_FILE already names the new images; roll back with mv -f '$PINS_PRE' '$PINS_FILE' together with the image rollback"
     elif [ "$MIGRATED" -eq 1 ]; then
       # The database of $PROJECT already has migrations the previous images do not know: starting them on it is the
@@ -254,6 +276,26 @@ on_exit() {
   fi
   exit "$rc"
 }
+# The backup of step 3 pairs this database with the installed backend image, and the way back relies on that pair. An earlier
+# upgrade that did not finish, or new images started without this script, leave a pair that cannot start.
+check_installed_backend() { # sets BACKEND_ID (empty without a backend container); refuses unless QUEUE_BEFORE is what that image needs
+  local cid needs
+  cid="$(bk_dc ps -a -q backend)" || bk_die 'could not ask docker for the backend container; nothing was stopped'
+  [ -n "$cid" ] || return 0
+  BACKEND_ID="$(bk_container_image backend)" || bk_die 'could not read the image of the installed backend container; nothing was stopped'
+  needs="$(bk_image_queue_version "$BACKEND_ID")" || bk_die "could not read the job queue schema version that the installed backend image $BACKEND_ID needs; nothing was stopped"
+  [ "$QUEUE_BEFORE" != "$needs" ] || return 0
+  bk_log "The job queue schema version of the database is $QUEUE_BEFORE, but the installed backend image $BACKEND_ID needs $needs."
+  if [ "$QUEUE_BEFORE" -gt "$needs" ]; then
+    bk_log 'An earlier upgrade raised the number and did not finish, or the identity cutover raised it. Put it back, then upgrade again (backup-restore-upgrade.md, Job queue schema version):'
+    bk_log "   1. $(dc_hint) stop backend"
+    bk_log "   2. $(dc_hint) exec -T postgres psql -U postgres -d platform -c 'update pgboss.version set version = $needs'"
+    bk_log "   3. $(printf 'BACKUP_ROOT=%q bash %q %q --project %q --env-file %q --compose-file %q' "$BACKUP_ROOT" "$HERE/upgrade.sh" "$TARGET" "$PROJECT" "$ENV_FILE" "$COMPOSE_FILE")"
+  else
+    bk_log 'This backend image cannot start on this database: new images were started without upgrade.sh. Put the previous images back first, then run upgrade.sh again (backup-restore-upgrade.md, Job queue schema version, «Upgrade that database again»).'
+  fi
+  bk_die 'the database does not match the installed backend. Nothing was stopped or changed.'
+}
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
@@ -279,6 +321,12 @@ bk_log "project $PROJECT: data services up"
 bk_dc up -d --no-deps --wait postgres minio >/dev/null
 bk_db_hashes >"$tmp/db" || bk_die 'could not read the migration journal of database platform (a pre-0076 feedbackops install must finish the identity cutover first)'
 QUEUE_BEFORE="$(bk_queue_version)" || bk_die 'could not read the job queue schema version (pgboss.version) of database platform; nothing was stopped'
+check_installed_backend
+if [ "$HAS_PINS" -eq 1 ]; then
+  # An earlier upgrade can have started its images without replacing the pin file (it does so only after readiness).
+  PINS_BACKEND="$(bk_pins_backend "$PINS_FILE")" || PINS_BACKEND=''
+  if [ -n "$BACKEND_ID" ] && [ "$PINS_BACKEND" = "$BACKEND_ID" ]; then PINS_MATCH=1; fi
+fi
 bk_image_hashes "$NEW_MIGRATE" >"$tmp/img"
 pending="$(bk_journal_pending "$tmp/db" "$tmp/img")" || bk_die 'the database journal and the target migrate image diverge; do not upgrade. Use an image built from a descendant of the installed version, or restore a matching backup.'
 bk_log "migrations applied: $(grep -c . "$tmp/db"); pending in the target image: $pending"
@@ -288,10 +336,8 @@ TS="$(date -u +%Y%m%dT%H%M%SZ)"
 PRE_BACKEND=''
 PRE_MIGRATE=''
 PRE_WEB=''
-cid="$(bk_dc ps -a -q backend | head -n 1 || true)"
-if [ -n "$cid" ]; then
-  id="$(docker inspect --format '{{.Image}}' "$cid")"
-  docker tag "$id" "$BACKEND_REPO:pre-$TS" && PRE_BACKEND="$BACKEND_REPO:pre-$TS"
+if [ -n "$BACKEND_ID" ]; then
+  docker tag "$BACKEND_ID" "$BACKEND_REPO:pre-$TS" && PRE_BACKEND="$BACKEND_REPO:pre-$TS"
 fi
 cid="$(bk_dc ps -a -q migrate | head -n 1 || true)"
 if [ -n "$cid" ]; then
@@ -372,7 +418,12 @@ if [ "$HAS_PINS" -eq 1 ]; then
   mv -f -- "$PINS_NEW" "$PINS_FILE"
   PINS_SWAPPED=1
   bk_log "restore pin file updated to the new images: $PINS_FILE"
-  bk_log "   to roll the pins back: mv -f '$PINS_PRE' '$PINS_FILE' (together with the image rollback)"
+  if [ "$PINS_MATCH" -eq 1 ]; then
+    bk_log "   to roll the pins back: mv -f '$PINS_PRE' '$PINS_FILE' (together with the image rollback)"
+  else
+    bk_log "   the earlier one is kept as $PINS_PRE"
+    print_pins_unmatched "$PINS_PRE"
+  fi
 fi
 print_snapshot_rollback
 print_previous_start
