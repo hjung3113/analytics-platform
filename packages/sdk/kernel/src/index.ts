@@ -43,6 +43,7 @@ export type { PortContext, PortFailure, PortStatus, AxisOptionsParams, Equipment
 
 
 export { useSessionDraft } from './platform/useSessionDraft';
+export { useSideBySide } from './platform/useOpenBeside';
 export { lookupPeopleNames } from './people/lookupPeopleNames';
 export { PeopleNamesScope, useActorLabels, usePeopleNames } from './people/usePeopleNames';
 

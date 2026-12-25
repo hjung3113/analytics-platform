@@ -32,9 +32,6 @@ const widthOf = measureChartText;
 /** Whether a text stands whole on one line of `width`. Whoever says that a name is cut asks this, as the fitting does. */
 export const fitsLine = (text: string, width: number, font: ChartTextFont, measure: TextWidthOf = widthOf) => measure(text, font) <= width;
 
-/** A date, a time or both. A part of one reads as another, so it is written whole or not at all, as a value is. */
-const isDate = (text: string) => /^(?:(?:(?:\d{4}[-./])?\d{1,2}[-./]\d{1,2}|\d{4}[-./]\d{1,2})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?|\d{1,2}:\d{2}(?::\d{2})?)$/u.test(text);
-
 const namesNothing = (kept: string) => [...kept.replace(/\s/gu, '')].length < LEAST_LETTERS;
 
 /** The largest count from `least` to `most` whose text fits, by halving; 0 when none does. */
@@ -97,12 +94,10 @@ const endsOf = (letters: readonly string[], count: number) => [startOf(letters, 
 
 /**
  * A name in `width`: whole, else its start, else, where that start fits another of `others`, its start and end. Empty when each of those
- * fits another name too, or has no room, and for a date that is not whole. `keepEnd` keeps the end always, for names whose start says only
- * what kind of thing they are.
+ * fits another name too, or has no room. `keepEnd` keeps the end always, for names whose start says only what kind of thing they are.
  */
 export function fitName(name: string, width: number, others: OtherNames, font: ChartTextFont, { keepEnd = false } = {}): string {
   if (fitsLine(name, width, font)) return name;
-  if (isDate(name)) return '';
   if (!keepEnd) {
     const start = fitStart(name, width, font);
     if (!start || !ambiguous(name, others, start.slice(0, -ELLIPSIS.length))) return start;
@@ -136,14 +131,12 @@ export function fitTitle({ name, unit }: FitTitle, width: number, font: ChartTex
 
 /** The first three letters of a name with an ellipsis, or the whole of one that has no more: the least there is of it, whatever else is called so. */
 export function leastName(name: string): string {
-  if (isDate(name)) return name;
   const start = new RegExp(`^(?:\\s*\\S){0,${LEAST_LETTERS}}`, 'u').exec(name)?.[0] ?? '';
   return start === name ? name : start + ELLIPSIS;
 }
 
 /** The least width in which `fitName` writes the name at all: more letters fit no more names, so the shortest clear form tells it. */
 export function leastNameWidth(name: string, others: OtherNames, font: ChartTextFont, { keepEnd = false } = {}): number {
-  if (isDate(name)) return widthOf(name, font);
   const letters = [...name];
   const shortest = (clear: (count: number) => boolean) => firstWhere(LEAST_LETTERS, letters.length, clear);
   const start = (clear: (head: string) => boolean) => {
@@ -246,6 +239,19 @@ export function cellValuesFit(values: Iterable<CellValue>, cell: Size): boolean 
   return width <= cell.width && height <= cell.height;
 }
 
+const [MONTH, DAY, CLOCK] = ['(?:0[1-9]|1[0-2])', '(?:0[1-9]|[12]\\d|3[01])', '(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d)?'];
+const DATE = new RegExp(`^(?:(?:\\d{4}([-/.])${MONTH}\\1${DAY}|${MONTH}[-/]${DAY})(?:[ T]${CLOCK})?|\\d{4}[-/]${MONTH}|${CLOCK})$`, 'u');
+/** A date and its time, which may stand on two lines. */
+const datePartsOf = (date: string) => date.split(/[ T]/u);
+/** Whether an axis names dates or times and nothing else. A part of a date reads as another date, so such an axis writes each whole or not at all. */
+const namesDates = (names: OtherNames): names is readonly string[] => typeof names !== 'function' && names.some(Boolean) && names.every(name => !name || DATE.test(name));
+/** The px that holds every date of the axis on so many lines, whatever digits it has. A wider axis then never writes fewer of them. */
+function dateRoom(dates: readonly string[], lines: number, font: ChartTextFont): number {
+  const [widest = '0'] = [...'0123456789'].sort((a, b) => widthOf(b, font) - widthOf(a, font));
+  const shapes = new Set(dates.map(date => date.replace(/\d/gu, widest)));
+  return Math.max(...[...shapes].flatMap(shape => lines > 1 ? datePartsOf(shape) : [shape]).map(line => widthOf(line, font)));
+}
+
 /** The place of one name on an axis. `column`: names stand side by side, `width` apart, in a strip of `height`. `row`: one above the other, `height` apart, in a gutter of `width`. */
 export type AxisCell = { axis: 'column' | 'row'; width: number; height: number };
 
@@ -262,16 +268,11 @@ type AxisNameOptions = {
 
 /**
  * The px that half of the names under columns need for a form that tells them apart. It asks the same few names at any width of the axis, so a
- * wider axis never thins its names further. A date counts each digit as a 0, so that all dates have room, and a time may stand under
- * it on a second line.
+ * wider axis never thins its names further.
  */
-function columnRoom(names: readonly string[], others: OtherNames, font: ChartTextFont, lines: number): number {
-  const dateWidth = (date: string) => {
-    const text = date.replace(/\d/gu, '0');
-    return Math.max(...(lines > 1 ? text.split(' ') : [text]).map(line => widthOf(line, font)));
-  };
+function columnRoom(names: readonly string[], others: OtherNames, font: ChartTextFont): number {
   const step = Math.ceil(names.length / SAMPLED_NAMES);
-  const needed = names.filter((name, index) => name && index % step === 0).map(name => isDate(name) ? dateWidth(name) : leastNameWidth(name, others, font)).sort((a, b) => a - b);
+  const needed = names.filter((name, index) => name && index % step === 0).map(name => leastNameWidth(name, others, font)).sort((a, b) => a - b);
   return Math.max(LEAST_PITCH.column - NAME_GAP, needed[Math.ceil(needed.length / 2) - 1] ?? 0);
 }
 
@@ -279,6 +280,7 @@ function columnRoom(names: readonly string[], others: OtherNames, font: ChartTex
  * The names of an axis, one for each place. Which are shown is arithmetic: only those and the sample of `columnRoom` are measured, so the cost
  * follows the room and not the number of names. A dot stands only where it touches no name and no other dot; between rows half a line is free
  * to each name as well, or the dot reads as the full stop of the name above. Neither is wider or taller than the strip or the gutter.
+ * On an axis of dates no name is shortened, and under columns a dot also stands `NAME_GAP` clear of them.
  */
 export function fitAxisNames(names: readonly string[], { axis, width, height }: AxisCell, font: ChartTextFont, { others = names, all = false, margin = [Infinity, Infinity], lineHeight: declared }: AxisNameOptions = {}): string[] {
   const pitch = axis === 'column' ? width : height;
@@ -288,17 +290,21 @@ export function fitAxisNames(names: readonly string[], { axis, width, height }: 
   /** The height there is for a line: that of the strip, or of all rows together. */
   const tall = axis === 'row' ? height * names.length : height;
   const written = lineHeight <= tall;
-  const least = axis === 'row' ? width : written ? columnRoom(names, others, font, Math.floor(height / lineHeight)) : LEAST_PITCH.column - NAME_GAP;
-  const tight = Math.ceil((axis === 'row' ? Math.max(LEAST_PITCH.row, lineHeight) : least + NAME_GAP) / pitch);
-  // A dot close to a date reads as a part of it, so beside a hidden one it keeps the room of a name.
-  const dated = axis === 'column' && tight > 1 && isDate(names[0] ?? '');
-  const every = all && height >= lineHeight - SLACK ? 1 : dated ? Math.ceil((least + dot + 2 * NAME_GAP) / pitch) : tight;
+  const dated = namesDates(others);
+  const dates = dated && axis === 'column' && written ? dateRoom(others, Math.floor(height / lineHeight), font) : 0;
+  const least = axis === 'row' ? width : dates || (written ? columnRoom(names, others, font) : LEAST_PITCH.column - NAME_GAP);
+  const thinned = dates && pitch < dates + NAME_GAP ? dot + NAME_GAP : 0;
+  const every = all && height >= lineHeight - SLACK ? 1 : Math.ceil((axis === 'row' ? Math.max(LEAST_PITCH.row, lineHeight) : least + thinned + NAME_GAP) / pitch);
   // Beside a hidden name, the room that leaves its dot free, where that is enough for a name.
   const room = axis === 'row' ? width : every === 1 ? width - NAME_GAP : Math.max(least, 2 * width - dot - 2 * NAME_GAP);
   const lines = axis === 'row' && every > 1 ? 1 : Math.min(MAX_LINES, Math.floor((axis === 'row' ? height - NAME_GAP : height) / lineHeight));
   /** A name under the first or the last columns stays on the canvas. */
   const roomAt = (index: number) => axis === 'row' ? room : Math.min(room, 2 * Math.min(margin[0] + (index + 0.5) * width, margin[1] + (names.length - index - 0.5) * width));
-  const fitted = (name: string, own: number) => fitsLine(name, own, font) ? name : (lines > 1 && wrapName(name, own, font)) || fitName(name, own, others, font);
+  const fittedDate = (date: string, own: number) => {
+    const parts = lines > 1 ? datePartsOf(date) : [];
+    return parts.length > 1 && parts.every(part => fitsLine(part, own, font)) ? parts.join('\n') : lines > 1 && axis === 'row' ? wrapName(date, own, font) : '';
+  };
+  const fitted = (name: string, own: number) => fitsLine(name, own, font) ? name : dated ? fittedDate(name, own) : (lines > 1 && wrapName(name, own, font)) || fitName(name, own, others, font);
   const shown = names.flatMap((name, index) => index % every ? [] : (written && fitted(name, roomAt(index))) || '');
   /** How far from the middle of a chosen place a dot stands clear of what is written there. */
   const covers = shown.map(name => axis === 'row' ? (name ? lineHeight + DOT_HEIGHT / 2 : (lineHeight + DOT_HEIGHT) / 2) : (Math.max(dot, ...name.split('\n').map(line => widthOf(line, font))) + dot) / 2);
@@ -306,7 +312,7 @@ export function fitAxisNames(names: readonly string[], { axis, width, height }: 
   /** Every how many places a dot has room beside the next one, counted from the middle between two names. */
   const apart = Math.ceil(((axis === 'row' ? DOT_HEIGHT : dot) + NAME_GAP) / pitch);
   const middle = Math.floor(every / 2);
-  const clears = (place: number, px: number) => px >= (covers[place] ?? 0) + (dated ? NAME_GAP : 0) - SLACK;
+  const clears = (place: number, px: number) => px >= (covers[place] ?? 0) + (dates ? NAME_GAP : 0) - SLACK;
   return names.map((_, index) => {
     const after = index % every;
     const before = (index - after) / every;

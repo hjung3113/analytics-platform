@@ -8,6 +8,12 @@ const SOURCE = '/mars/hw-time?v=1&scopeId=MEM&roomNames=ETCH&from=2026-09-19T09:
 const side = (page: Page) => page.locator('[data-side-screen]');
 const clearRange = (page: Page) => side(page).getByRole('button', { name: '선택 구간 지우기', exact: true });
 const width = async (page: Page, selector: string) => (await page.locator(selector).boundingBox())?.width ?? 0;
+const workspace = (page: Page) => page.locator('#platform-main [data-panel-workspace]');
+/** How far the panels in view reach past either side of their workspace, px. */
+const past = (page: Page) => workspace(page).evaluate(root => Math.max(...[...root.querySelectorAll('[data-dock-panel][data-dock-visible="true"]')].map(panel => {
+  const [inner, outer] = [panel.getBoundingClientRect(), root.getBoundingClientRect()];
+  return Math.max(inner.right - outer.right, outer.left - inner.left);
+})));
 
 test('차트에서 고른 구간으로 연 옆 화면은 반을 쓰고, 주소는 첫 화면에 남고, 지우기와 닫기를 뒤로 가기가 되돌린다', async ({ page }, testInfo) => {
   await page.goto(SOURCE);
@@ -44,22 +50,45 @@ test('옆 화면이 반을 써도 왼쪽 HW Time의 패널은 어느 단계에�
   await page.getByRole('menuitem', { name: /사이클타임 상세/ }).click();
   await expect(side(page)).toBeFocused();
   const main = page.locator('#platform-main');
-  /** How far the panels reach past the right edge of the workspace, px. */
-  const past = () => main.locator('[data-panel-workspace]').evaluate(workspace => Math.max(...[...workspace.querySelectorAll('[data-dock-panel][data-dock-visible="true"]')]
-    .map(panel => panel.getBoundingClientRect().right - workspace.getBoundingClientRect().right)));
-
   await expect(main.locator('[data-dock-panel="motion-equipment"]').getByRole('columnheader', { name: /전체 대비/ })).toBeInViewport({ ratio: 1 });
   await expect(main.locator('[data-dock-panel="motion-breakdown"]')).toHaveAttribute('data-dock-visible', 'true');
-  await expect.poll(past).toBeLessThanOrEqual(0);
+  await expect.poll(() => past(page)).toBeLessThanOrEqual(0);
   await evidence(page, testInfo, '옆 화면 옆의 모듈 단계');
 
   for (const step of ['Motion: Pump', 'Module 타입: PM', '전체']) {
     await main.getByRole('button', { name: step, exact: true }).click();
     await main.locator('[data-tab-panel-id="current"]').click();
     await expect(main.locator('[data-dock-panel="current"]')).toHaveAttribute('data-dock-visible', 'true');
-    await expect.poll(past, step).toBeLessThanOrEqual(0);
+    await expect.poll(() => past(page), step).toBeLessThanOrEqual(0);
   }
 });
+
+// Four groups stand in one row from 936px: 200 + 320 (the current step) + 200 (an added panel) + 180, and 36 for the left edge.
+for (const [size, narrow] of [[936, false], [935, true], [740, true]] as const) {
+  test(`폭 ${size}px에서 현재 단계 탭을 골라도 설비 목록의 마지막 열까지 볼 수 있다 (#4747)`, async ({ page }) => {
+    await page.goto(SOURCE);
+    await page.getByRole('button', { name: '옆에 열기', exact: true }).first().click();
+    await page.getByRole('menuitem', { name: /사이클타임 상세/ }).click();
+    await expect(side(page)).toBeFocused();
+    // Each screen has half of the window, so a workspace grows by half of what the window does.
+    await expect.poll(async () => {
+      const [now, view] = [await width(page, '#platform-main [data-panel-workspace]'), page.viewportSize()];
+      if (now !== size && view) await page.setViewportSize({ ...view, width: Math.round(view.width + 2 * (size - now)) });
+      return now;
+    }).toBe(size);
+    await expect(workspace(page).locator('[data-dock-panel="motion-breakdown"]')).toHaveAttribute('data-dock-visible', 'true');
+    expect.soft(await workspace(page).evaluate(root => root.hasAttribute('data-workspace-compact'))).toBe(narrow);
+    await workspace(page).locator('[data-tab-panel-id="current"]').click();
+    await expect(workspace(page).locator('[data-dock-panel="current"]')).toHaveAttribute('data-dock-visible', 'true');
+    await expect.poll(() => past(page)).toBeLessThanOrEqual(0);
+    // Below the limit the list shares its group with the current step.
+    await workspace(page).locator('[data-tab-panel-id="motion-equipment"]').click();
+    const last = workspace(page).locator('[data-dock-panel="motion-equipment"]').getByRole('columnheader', { name: /전체 대비/ });
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport({ ratio: 1 });
+    expect(await past(page)).toBeLessThanOrEqual(0);
+  });
+}
 
 test('옆 화면의 «조건 초기화»가 페이지와 함께 사라져도 포커스는 옆 화면에 남는다', async ({ page }) => {
   await page.goto(SOURCE);

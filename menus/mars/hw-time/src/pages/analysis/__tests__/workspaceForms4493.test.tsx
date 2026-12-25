@@ -10,6 +10,8 @@ import type { HwTimeMotionDays } from '../../../endpoints';
 import { answer, openPanelPicker, renderOverview, settle } from '../test-support';
 
 await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).mockEchartsCanvas(); });
+const beside = vi.hoisted(() => ({ another: false }));
+vi.mock('@ap/kernel', async original => ({ ...await original<typeof import('@ap/kernel')>(), useSideBySide: () => beside.another }));
 
 const step3 = '&moduleType=PM&drillMotion=Chuck';
 const step4 = `${step3}&drillModule=PM1`;
@@ -28,6 +30,7 @@ beforeEach(() => {
   vi.stubGlobal('sessionStorage', memoryStorage());
 });
 afterEach(() => {
+  beside.another = false;
   cleanup();
   vi.unstubAllGlobals();
   window.history.replaceState(null, '', '/');
@@ -175,11 +178,13 @@ it('keeps a stored edit through linked → classic → linked, and after a reloa
   expect(layout()).toEqual(edited);
 });
 
-// The panels of a step need 720px in one row (#4747). The half of a 1440px window beside another screen is 648px.
+// The half of a 1440px window beside another screen is 648px (#4747).
 it.each([
-  ['the Module step', step4, linkedGroups, ['motion-breakdown+motion-distribution+tree', 'motion-equipment+previous+current', 'default-trend']],
-  ['the Motion step', step3, classic.groups, ['tree', 'current+previous']],
-])('shares two groups at %s where the row of its panels has no room, and stores nothing', async (_, search, wide, narrow) => {
+  ['the Module step', step4, 936, linkedGroups, ['motion-breakdown+motion-distribution+tree', 'motion-equipment+previous+current', 'default-trend']],
+  ['the Motion step', step3, 756, classic.groups, ['tree', 'current+previous']],
+  ['the Module step with a raw table', `${step4}&pins=table`, 936, [...linkedGroups, 'table'],
+    ['motion-breakdown+motion-distribution+tree+default-trend', 'motion-equipment+previous+current', 'table']],
+])('shares two groups at %s beside another screen where the row of its panels has no room, and stores nothing', async (_, search, least, wide, narrow) => {
   const at = async (width: number) => {
     vi.stubGlobal('ResizeObserver', class {
       constructor(private callback: ResizeObserverCallback) {}
@@ -192,9 +197,12 @@ it.each([
     cleanup();
     return shown;
   };
-  const before = await at(720);
-  expect(before).toMatchObject({ compact: false, groups: wide });
-  for (const width of [719, 648]) expect(await at(width)).toEqual({ compact: true, groups: narrow, stored: before.stored });
+  // A docked drawer narrows the workspace as much, but a panel that opened it must stay in view.
+  const alone = await at(648);
+  expect(alone).toMatchObject({ compact: false, groups: wide });
+  beside.another = true;
+  expect(await at(least)).toEqual(alone);
+  for (const width of [least - 1, 648]) expect(await at(width)).toEqual({ compact: true, groups: narrow, stored: alone.stored });
 });
 
 it('shows the compact layout while an equipment is focused, then the stored layout unchanged', async () => {
