@@ -25,12 +25,25 @@ function useSendErrorText() {
   };
 }
 
+/** A lost attachment list, and whether the draft cited it at any time since the loss: `cited` stays after the last citation is removed. */
+export type FilesWithdrawal = 'cited' | 'uncited';
+
+export type IssueCitations = Pick<FileAttachmentsOptions, 'draft' | 'updateDraft'> & {
+  /**
+   * The issue's attachment list was lost and no readable list has answered since; null otherwise. It lives as long as the
+   * draft whose file names it withholds, so closing the drawer or a transient failure cannot bring them back.
+   */
+  filesWithdrawal: FilesWithdrawal | null;
+  withdrawFiles(withdrawal: FilesWithdrawal | null): void;
+};
+
 /** Owned by the session-keyed Round host so closing or changing drawers keeps the draft and an unconfirmed send (SDK `useCommentSends`). */
 export function useIssueComments(api: LifecycleApi) {
   const { toast } = usePlatform();
   const { tx } = useI18n();
   const action = api.useAction('validationIssueComment');
   const [citations, setCitations] = useState<Record<string, FileCitationDraft>>({});
+  const [withdrawnFiles, setWithdrawnFiles] = useState<ReadonlyMap<string, FilesWithdrawal>>(() => new Map());
   function updateCitations(id: string, update: Parameters<FileAttachmentsOptions['updateDraft']>[0]) {
     setCitations(current => {
       const draft = current[id] ?? null;
@@ -42,15 +55,26 @@ export function useIssueComments(api: LifecycleApi) {
       return updated;
     });
   }
+  function withdrawFiles(id: string, withdrawal: FilesWithdrawal | null) {
+    setWithdrawnFiles(current => {
+      if ((current.get(id) ?? null) === withdrawal) return current;
+      const next = new Map(current);
+      if (withdrawal) next.set(id, withdrawal);
+      else next.delete(id);
+      return next;
+    });
+  }
   const sends = useCommentSends<Result>({ errorText: useSendErrorText(), onPosted: id => {
     updateCitations(id, () => null);
     toast(tx(issueText.commentPosted));
   } });
   return {
     ...sends,
-    citationDraft: (id: string): Pick<FileAttachmentsOptions, 'draft' | 'updateDraft'> => ({
+    citationDraft: (id: string): IssueCitations => ({
       draft: citations[id] ?? null,
       updateDraft: update => updateCitations(id, update),
+      filesWithdrawal: withdrawnFiles.get(id) ?? null,
+      withdrawFiles: withdrawal => withdrawFiles(id, withdrawal),
     }),
     run: (id: string, doc: TipTapDoc, references: readonly RowReference[] = []) =>
       action.run({ issueId: id, bodyRichContent: doc, ...(references.length ? { references } : {}) }),
