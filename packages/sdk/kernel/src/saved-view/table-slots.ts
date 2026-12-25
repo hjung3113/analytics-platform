@@ -95,7 +95,21 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
       const entry = current();
       const lifetime = entry?.lifetime;
       // `vacated`: the screen registered this field before and its page is not mounted now, so there is nothing to read yet.
-      return { value: entry?.value as T | undefined, vacated: entry === undefined && fields.has(field), isCurrent: () => current() === entry && entry?.lifetime === lifetime };
+      const heldBy = entry?.heldBy;
+      return {
+        value: entry?.value as T | undefined, vacated: entry === undefined && fields.has(field), isCurrent: () => current() === entry && entry?.lifetime === lifetime,
+        /**
+         * For a save that lands after its screen was left (#4523): `viewId` holds what was taken here, and `selected` is the view that is selected there. It is
+         * told to the registration that shows the same arrangement again, else to the one that had it, whose tab may keep it. Whether one took it.
+         */
+        credit(viewId: string, stored: unknown, selected: string | null): boolean {
+          const to = current() ?? entry;
+          if (lifetime === undefined || to?.lifetime !== lifetime || to.heldBy !== heldBy || !to.onViewIdChange) return false;
+          to.onViewIdChange(viewId, stored, false);
+          if (selected !== viewId) to.onViewIdChange(selected);
+          return true;
+        },
+      };
     },
     /** What the user's standing edits of a field would lose, as its registration says; an edit a view ended loses nothing. */
     unsaved(field: string): UnsavedPanels | null {

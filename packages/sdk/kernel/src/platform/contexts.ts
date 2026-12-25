@@ -12,7 +12,7 @@ import type { createViewSlotStore } from '../saved-view/table-slots';
 import type { HostPlatform, Recent, Toast } from './types';
 import type { ScreenVisit } from './visit';
 import type { SessionDraftStore } from './sessionDraft';
-import type { TabWorkStore } from './tab-work';
+import type { TabMemory, TabWorkStore } from './tab-memory';
 import type { CarriedSelection, CarryProof, OriginRecord } from './return-origin';
 import type { NavigationGuard } from './navigationGuard';
 import type { createAnalysisSelectionAvailability } from '../context/analysisSelectionAvailability';
@@ -63,7 +63,9 @@ export type AppInternal = {
   /** Unsaved-edit guards and the pending leave request (ADR-0115). */
   guard: NavigationGuard;
   sessionDrafts: SessionDraftStore;
-  /** What live tabs keep of the screens that are not drawn (#4523); null where nothing brings a screen back, as in a preview. */
+  /** What the Kernel remembers per live tab, as this generation sees it. */
+  tabMemory: TabMemory;
+  /** Its part that keeps what a person made in a screen (#4523); null where nothing brings a screen back, as in a preview. */
   tabWork: TabWorkStore | null;
   initialUrl: string;
   addressState?: ReturnType<typeof import('../context/address-state-location').createAddressStateLocation>;

@@ -111,6 +111,8 @@ interface Held {
   /** The slot whose closing returns focus once it is gone. */
   readonly focus: string | null;
 }
+/** The panels each graph a save can take was read from. A save can land after the screen it was read in was taken down with its tab. */
+const readFrom = new WeakMap<MenuViewPanels, Entries>();
 interface Live { state: Held & { panels: PanelState }; now: PanelNow; refused: boolean; alive: boolean; returning: boolean }
 
 /**
@@ -156,8 +158,6 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
   if (panels !== held.panels || moved) setHeld(state);
   const { open, graph, offers, reveal, selection: selected, pins, away: awaySlots } = project(rules, panels, now);
 
-  /** The panels each graph a save can take was read from. */
-  const [readFrom] = useState(() => new WeakMap<MenuViewPanels, Entries>());
   useLayoutEffect(() => { if (graph) readFrom.set(graph, panels.entries); });
   const live = useRef<Live | null>(null);
   useLayoutEffect(() => { live.current = { state, now, refused: refusedEdit !== undefined, alive: true, returning: live.current?.returning ?? false }; });
@@ -209,12 +209,16 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
     });
     return opened;
   };
+  const keepWork = (kept: PanelState, at: PanelNow) => { work?.keep(kept, unsavedOf(rules, kept, at, false) === 'costly'); };
   /** An answer of the saved view, not a gesture. */
   const receive = (event: PanelEvent, change?: { focus: null }) => {
     const current = live.current;
     if (!current) return;
     const result = apply(rules, current.state.panels, current.now, event);
-    if ('state' in result) commit(current, result.state, change);
+    if (!('state' in result)) return;
+    commit(current, result.state, change);
+    // Taken down with its tab: the panels the tab keeps change by the same rule (#4523).
+    if (!current.alive) keepWork(result.state, current.now);
   };
 
   const layoutScope = (viewId: string | null) => JSON.stringify([global.scopeId, viewId]);
@@ -227,14 +231,17 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
   const unsaved = unsavedOf(rules, panels, now, refusedEdit !== undefined);
   const latest = () => {
     const { state: { panels }, now: at, refused } = live.current ?? { state, now, refused: false };
-    return { heldBy: panels.heldBy, unsaved: unsavedOf(rules, panels, at, refused) };
+    return { viewId: panels.viewId, heldBy: panels.heldBy, unsaved: unsavedOf(rules, panels, at, refused) };
   };
   // A refused edit is input the panels do not hold: it is lost with the screen, so it asks as a form does.
-  useLayoutEffect(() => { work?.keep(panels, unsavedOf(rules, panels, now, false) === 'costly'); });
+  useLayoutEffect(() => { keepWork(panels, now); });
   useSavedViewPanels({
     staysInTab: work !== null && refusedEdit === undefined,
-    // Panels nobody changed open from their view again, which another tab can have saved since.
-    resumed: () => resumed.current && latest().unsaved !== null,
+    // Panels nobody changed open from their view again, which another tab can have saved since. Those another view holds than the selected one stay.
+    resumed: () => {
+      const { viewId, heldBy, unsaved } = latest();
+      return resumed.current && (unsaved !== null || (viewId !== null && heldBy !== null && viewId !== heldBy));
+    },
     // A refused edit no graph can hold still differs from the opened view. It is never stored: its reason blocks the save.
     value: refusedEdit ? unsavedDraft(graph ?? { version: 1, instances: [] }) : graph,
     unsaved,
@@ -249,7 +256,8 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
       startOpening(() => {});
     },
     onViewIdChange: (viewId, stored, created) => {
-      resumed.current = false;
+      // An overwrite that lands as the tab comes back is no view reaching the panels: the selected one still follows.
+      if (stored === undefined || created) resumed.current = false;
       const before = (live.current?.state.panels ?? panels).viewId;
       const handover = created && rules.declaration.layoutPerView ? captureLayout(readLayout.current, layoutScope(before)) : undefined;
       receive({ kind: 'bound', viewId, ...(stored !== undefined && { stored, taken: stored ? readFrom.get(stored) : undefined }), ...(handover && { handover }) });

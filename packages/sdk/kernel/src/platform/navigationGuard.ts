@@ -38,14 +38,15 @@ export type LeaveRequest = {
   cancel: () => void;
 };
 
-/** The screen an edit is in: the main one, the one beside it, a board pane, or one `away` in a tab that is not shown. Only a document unload asks about the last two. */
+/** The screen an edit is in: the main one, the one beside it, a board pane, or one `away` in a tab that is not shown. Only a document unload asks about a pane; about the last one so does a move that `loses` it. */
 export type GuardedScreen = 'main' | 'side' | 'pane' | 'away';
 type Entry = { read: () => GuardOptions; seq: number; screen: GuardedScreen };
 /** `hiddenKeys`: page keys the destination menu keeps out of its address; a Back/Forward address can still carry one from an older entry, so a `{ pageKeys }` comparison skips them. */
 /** `tabChanged`: the move shows another live tab, whose screen is another instance even at an equal address, so every registrant is left, but for work that stays in its tab. */
+/** `loses`: the entry it shows of that tab lacks a screen whose unsaved work the tab keeps, so that work ends with the move. */
 /** `side`: the screen beside the first one changes too. Without it that screen stays, whatever the first one does. `opens`: a screen is opened there, so the one there is left also for the same menu at another address. */
 export type AddressChange = {
-  from: string; to: string; hiddenKeys?: readonly string[]; tabChanged?: boolean; side?: { from: PaneScreen | null; to: PaneScreen | null; opens?: boolean };
+  from: string; to: string; hiddenKeys?: readonly string[]; tabChanged?: boolean; loses?: boolean; side?: { from: PaneScreen | null; to: PaneScreen | null; opens?: boolean };
 };
 
 /** A side screen's own address, for comparison only: a stored menu id need not be registered. `/` where there is none. */
@@ -101,6 +102,7 @@ export function createNavigationGuard() {
   };
 
   const blocks = (entry: Entry, move: AddressChange): boolean => {
+    if (entry.screen === 'away') return move.loses === true;
     if (move.tabChanged) return entry.read().staysInTab !== true;
     if (entry.screen === 'side' && !move.side) return false;
     // A side screen keeps every page key in its own query, so no key of it is hidden.
@@ -110,7 +112,7 @@ export function createNavigationGuard() {
     if (pathOf(change.from) !== pathOf(change.to)) return true;
     return typeof leaves === 'object' && leaves.pageKeys.some(key => !(change.hiddenKeys?.includes(key) ?? false) && !sameValues(valuesOf(change.from, key), valuesOf(change.to, key)));
   };
-  const blockersFor = (change: AddressChange): Entry[] => [...entries].filter(e => e.screen !== 'pane' && e.screen !== 'away' && blocks(e, change)).sort((a, b) => a.seq - b.seq);
+  const blockersFor = (change: AddressChange): Entry[] => [...entries].filter(e => e.screen !== 'pane' && blocks(e, change)).sort((a, b) => a.seq - b.seq);
 
   const dropRequest = () => { if (request !== null) { release(request.view); request = null; notify(); } };
 

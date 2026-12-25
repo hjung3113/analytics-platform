@@ -68,6 +68,8 @@ type AddressEnvironment = WriteEnvironment & {
   admitsPick: (pick: MainCommitOptions['myMenuPick']) => boolean;
   settlePick: (pick: MainCommitOptions['myMenuPick'], keeps: boolean) => void;
   dropPick: () => void;
+  /** Whether showing this entry of a tab ends unsaved work that tab keeps. */
+  losesWork?: (url: string, stamp: TabStamp | undefined) => boolean;
 };
 
 type Operation = { kind: 'write'; request: WriteRequest } | { kind: 'pop' }
@@ -249,7 +251,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     const asked = prepareWrite(from, request, raw, env);
     const { url, tabChanged, guarded } = asked;
     const beside = besideChange(from.stamp, asked.stamp);
-    const change: AddressChange = { from: sideOnly ? url : location.read() ?? '', to: url, ...(tabChanged && { tabChanged }), side: beside && options.opens ? { ...beside, opens: true } : beside };
+    const change: AddressChange = { from: sideOnly ? url : location.read() ?? '', to: url, ...(tabChanged && { tabChanged, ...(env.losesWork?.(url, asked.stamp) && { loses: true }) }), side: beside && options.opens ? { ...beside, opens: true } : beside };
     if (isSameWrite(from, request, asked, change.from)) return refused(options.kind !== 'materialize');
     if (guarded && guard.shouldBlock(change)) return { kind: 'held', change, raw };
 
@@ -401,7 +403,8 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       case 'fresh': {
         const url = location.read() ?? '';
         const from = seen();
-        const browser = { ...position, url, state, hiddenKeys: env.hiddenKeysFor(url), stamp: seenTab(readTabStamp(state)) };
+        const stamp = seenTab(readTabStamp(state));
+        const browser = { ...position, url, state, hiddenKeys: env.hiddenKeysFor(url), stamp, loses: env.losesWork?.(url, stamp) === true };
         return planPop(from, browser, { blocked: guard.shouldBlock(popChange(from, browser)), hasGo });
       }
     }

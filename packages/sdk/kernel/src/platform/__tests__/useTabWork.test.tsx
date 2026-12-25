@@ -59,8 +59,9 @@ const HOPS = 8;
 /** jsdom runs a traversal as chained zero-delay timers, and a guarded Back adds a correction. */
 const settle = (move: () => void) => act(async () => { move(); for (let i = 0; i < HOPS; i++) await new Promise(done => setTimeout(done, 0)); });
 const reloadAsks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
-const screen = (session: Session, mainTabs = true, adapter = testAdapter({ session: () => session })) => <StrictMode><I18nProvider>
-  <PlatformProvider adapter={adapter} registry={registry} savedViews={store} mainTabs={mainTabs}><Leave /><Outlet at="main" />{mainTabs && <Side />}</PlatformProvider>
+/** `shell` stands for the shell's screen key: another adapter is another screen, whose first render is all that reads what was left. */
+const screen = (session: Session, mainTabs = true, adapter = testAdapter({ session: () => session }), shell = '') => <StrictMode><I18nProvider>
+  <PlatformProvider adapter={adapter} registry={registry} savedViews={store} mainTabs={mainTabs}><Leave /><Outlet key={shell} at="main" />{mainTabs && <Side />}</PlatformProvider>
 </I18nProvider></StrictMode>;
 const session = testSession(['platform:view']);
 let store = createFakeSavedViewStore();
@@ -185,6 +186,45 @@ it('the session renewed for the same person ends it too, in the tab that is show
   expect(reloadAsks()).toBe(false);
   await show('a');
   expect(shown.main!.made).toBe(null);
+});
+
+it('another adapter ends it by the first render, also with the same session snapshot and revision', async () => {
+  const { rerender } = await mount();
+  await settle(() => { shown.main!.make('chart of a'); });
+  await show('b');
+  await settle(() => { shown.main!.make('chart of b'); });
+  const another = testAdapter({ session: () => session });
+  await settle(() => { rerender(screen(session, true, another, 'another')); });
+  expect([shown.main!.made, reloadAsks()]).toEqual([null, false]);
+  await show('a');
+  expect(shown.main!.made).toBe(null);
+});
+
+/** Goes to the entry of the first tab from before its screen beside, from another tab. */
+async function backBeforeSide() {
+  await mount();
+  await settle(() => { shown.main!.make('main chart'); });
+  await settle(() => { tabs.setSide(beside('second')); });
+  await settle(() => { shown.side!.make('side chart'); });
+  await show('b');
+  await settle(() => { window.history.go(-2); });
+}
+
+it('a jump to the entry of another tab from before its screen beside asks for that screen, and ends its work only', async () => {
+  await backBeforeSide();
+  expect([leave !== null, tabs.tab]).toEqual([true, 'b']);
+  await settle(() => { leave!.confirm(); });
+  expect([tabs.tab, tabs.side, shown.main!.made]).toEqual(['a', null, 'main chart']);
+  await settle(() => { tabs.setSide(beside('second')); });
+  expect(shown.side!.made).toBe(null);
+});
+
+it('refusing that jump leaves both tabs and what each kept', async () => {
+  await backBeforeSide();
+  await settle(() => { leave!.cancel(); });
+  expect([tabs.tab, reloadAsks()]).toEqual(['b', true]);
+  await show('a', [beside('second')]);
+  expect([shown.main!.made, shown.side!.made]).toEqual(['main chart', 'side chart']);
 });
 
 it('a host without live tabs and a board pane keep nothing: leaving asks as before', async () => {

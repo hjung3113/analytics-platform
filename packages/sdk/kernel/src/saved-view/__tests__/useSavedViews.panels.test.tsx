@@ -848,7 +848,7 @@ it('no save starts on a view with panels before the page of a Scope still being 
     useLayoutEffect(() => { if (selected) seen.push([host.scope.status, startSave().refused !== null, selected.view.id === 'saved']); });
     return null;
   }
-  window.sessionStorage.setItem(`platform:saved-view:main-selected:v2:${JSON.stringify([platform.user.id, 'home'])}`, 'saved');
+  window.sessionStorage.setItem(`platform:saved-view:main-selected:v2:${JSON.stringify(['u1', 'home'])}`, 'saved');
   window.history.replaceState(null, '', '/?scopeId=MEM');
   let answer!: () => void;
   const checked = new Promise<void>(resolve => { answer = resolve; });

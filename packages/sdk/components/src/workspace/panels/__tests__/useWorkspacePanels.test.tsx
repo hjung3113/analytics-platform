@@ -848,8 +848,8 @@ describe('live tabs (#4523)', () => {
   const held: PanelInstance = { ...plain('copy', 'src/view'), inputs: [{ key: 'time', mode: 'hold', from: 'pub.time', value: RANGE }] };
   const publisher: PanelInstance = { ...plain('pub'), outputs: [{ key: 'time', dimension: 'wall-clock', shape: 'range' }] };
   let render: Awaited<ReturnType<typeof mount>>;
-  async function opened(given: Props = {}) {
-    const store = createFakeSavedViewStore([viewOf(null, { page: [['local', 'a']] })]);
+  async function opened(given: Props = {}, stored: MenuViewPanels | null = null) {
+    const store = createFakeSavedViewStore([viewOf(stored, { page: [['local', 'a']] })]);
     render = await mount('', given, store, true);
     await open('view');
     return store;
@@ -912,6 +912,155 @@ describe('live tabs (#4523)', () => {
     await leaveAndReturn();
     await open('view');
     expect([slots(), views.unsavedPanels]).toEqual([['trend', 'orig'], null]);
+  });
+
+  /** The update is written at once; its answer waits. */
+  function heldUpdate(store: ReturnType<typeof createFakeSavedViewStore>) {
+    const update = store.update.bind(store);
+    let answer = () => {};
+    const waits = new Promise<void>(done => { answer = done; });
+    store.update = async (...args) => { const result = await update(...args); await waits; return result; };
+    return () => act(async () => { store.update = update; answer(); await new Promise(done => setTimeout(done, 0)); });
+  }
+  const reloadAsks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  const CHARTS = graphOf(madeChart('one'), madeChart('two'));
+  const ONE = 'saved-instance-one', TWO = 'saved-instance-two', ADDED = 'saved-instance-chart';
+
+  it.each<[string, MenuViewPanels, string[], string[]]>([
+    ['one of two charts', CHARTS, [ONE], [TWO]],
+    ['the last chart', graphOf(madeChart('one')), [ONE], []],
+  ])('%s closed stays closed when the tab is shown again, as a change of the open view', async (_name, stored, closed, left) => {
+    await opened({ rules: PINNED }, stored);
+    for (const slot of closed) await act(async () => { panels.close(slot); });
+    await leaveAndReturn();
+    expect([slots(), views.selected?.view.id, views.state.modified, views.unsavedPanels]).toEqual([left, 'view', true, 'easy']);
+  });
+
+  it('a save that lands while its tab is hidden holds the panels it took: a reload does not ask, and the next one goes over it', async () => {
+    const store = await opened({ rules: PINNED }, CHARTS);
+    await act(async () => { panels.addChart(madeChart('chart')); });
+    const answer = heldUpdate(store);
+    let saving!: Promise<unknown>;
+    await act(async () => { saving = views.saveToSelected(); });
+    await leaveAndReturn(async () => {
+      expect(reloadAsks()).toBe(true);
+      await answer();
+      expect(await saving).toMatchObject({ ok: true });
+      expect(reloadAsks()).toBe(false);
+    });
+    expect([slots(), views.selected?.view.id, views.state.modified, views.unsavedPanels]).toEqual([[ONE, TWO, ADDED], 'view', false, null]);
+    await act(async () => { panels.close(ONE); });
+    await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
+  });
+
+  it('an edit made after the save took the panels still asks once the save lands in the hidden tab', async () => {
+    const store = await opened({ rules: PINNED }, CHARTS);
+    await act(async () => { panels.addChart(madeChart('chart')); });
+    const answer = heldUpdate(store);
+    await act(async () => { void views.saveToSelected(); });
+    await act(async () => { panels.addChart(madeChart('later')); });
+    await leaveAndReturn(async () => { await answer(); expect(reloadAsks()).toBe(true); });
+    expect([slots(), views.unsavedPanels]).toEqual([[ONE, TWO, ADDED, 'saved-instance-later'], 'costly']);
+    await act(async () => { panels.close('saved-instance-later'); });
+    expect(views.unsavedPanels).toBe(null);
+  });
+
+  it('one chart closed and another edited: both come back, and a view saved elsewhere meanwhile is a conflict first', async () => {
+    const store = await opened({ rules: PINNED }, CHARTS);
+    await act(async () => { panels.close(ONE); });
+    await act(async () => { panels.edit(madeChart('two', 'amount')); });
+    const { graph } = panels;
+    await leaveAndReturn(savedElsewhere(store, graphOf(madeChart('one'))));
+    expect([slots(), panels.graph, views.unsavedPanels]).toEqual([[TWO], graph, 'costly']);
+    await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: false, reason: 'conflict' }); });
+  });
+
+  it('a panel only a drill closed is no change: the tab opens the view as it is now', async () => {
+    const store = await opened({ rules: PINNED, depth: 2 }, graphOf(plain('table'), madeChart('one')));
+    await render({ depth: 3 });
+    expect([slots(), views.unsavedPanels]).toEqual([[ONE], null]);
+    await leaveAndReturn(savedElsewhere(store, CHARTS));
+    expect([slots(), views.unsavedPanels]).toEqual([[ONE, TWO], null]);
+  });
+
+  /** A save of the two charts of the view and one more, answered when `answer` is called. */
+  async function saving(kind: 'overwrite' | 'new', reply?: 'conflict' | 'failed') {
+    const store = await opened({ rules: PINNED }, CHARTS);
+    await act(async () => { panels.addChart(madeChart('chart')); });
+    if (reply === 'conflict') savedElsewhere(store, CHARTS)();
+    if (reply === 'failed') store.update = () => Promise.reject(new Error('offline'));
+    const save = store.save.bind(store);
+    let go = () => {};
+    const waits = new Promise<void>(done => { go = done; });
+    store.save = async draft => { const result = await save(draft); await waits; return result; };
+    const updated = heldUpdate(store);
+    await act(async () => { void (kind === 'new' ? views.saveAs({ name: 'new', kind: 'menu-view' }) : views.saveToSelected()); });
+    return { store, answer: async () => { go(); await updated(); } };
+  }
+
+  it.each<[string, 'overwrite' | 'new', { reply?: 'conflict' | 'failed'; after?: () => void }, asks: boolean, slots: string[], unsaved: string | null]>([
+    ['an overwrite, then the added chart closed', 'overwrite', { after: () => panels.close(ADDED) }, false, [ONE, TWO], 'easy'],
+    ['an overwrite, then a chart edited', 'overwrite', { after: () => panels.edit(madeChart('two', 'amount')) }, true, [ONE, TWO, ADDED], 'costly'],
+    ['an overwrite that fails', 'overwrite', { reply: 'failed' }, true, [ONE, TWO, ADDED], 'costly'],
+    ['an overwrite that conflicts', 'overwrite', { reply: 'conflict' }, true, [ONE, TWO, ADDED], 'costly'],
+    ['a new view, with another one selected', 'new', {}, false, [ONE, TWO, ADDED], null],
+    ['a new view, then another chart', 'new', { after: () => panels.addChart(madeChart('later')) }, true, [ONE, TWO, ADDED, 'saved-instance-later'], 'costly'],
+  ])('answered in a hidden tab: %s', async (_name, kind, { reply, after }, asks, left, unsaved) => {
+    const { answer } = await saving(kind, reply);
+    if (after) await act(async () => { after(); });
+    await leaveAndReturn(async () => { await answer(); expect(reloadAsks()).toBe(asks); });
+    expect([slots(), views.selected?.view.id, views.unsavedPanels]).toEqual([left, 'view', unsaved]);
+  });
+
+  it('a new view saved with none selected holds the panels of the hidden tab', async () => {
+    const store = createFakeSavedViewStore([]);
+    await mount('', { rules: PINNED }, store, true);
+    await act(async () => { panels.addChart(madeChart('chart')); });
+    const save = store.save.bind(store);
+    let go = () => {};
+    const waits = new Promise<void>(done => { go = done; });
+    store.save = async draft => { const result = await save(draft); await waits; return result; };
+    await act(async () => { void views.saveAs({ name: 'new', kind: 'menu-view' }); });
+    await leaveAndReturn(async () => {
+      expect(reloadAsks()).toBe(true);
+      await act(async () => { go(); await new Promise(done => setTimeout(done, 0)); });
+      expect(reloadAsks()).toBe(false);
+    });
+    expect([slots(), views.unsavedPanels]).toEqual([[ADDED], null]);
+  });
+
+  it('a save answered after its hidden tab was closed counts when the tab is opened again', async () => {
+    const { answer } = await saving('overwrite');
+    await leaveAndReturn(async () => {
+      await act(async () => { tabs!.holdTabs(['b'], ['a']); });
+      await answer();
+      await act(async () => { tabs!.holdTabs(['a', 'b'], []); });
+      expect(reloadAsks()).toBe(false);
+    });
+    expect([slots(), views.selected?.view.id, views.unsavedPanels]).toEqual([[ONE, TWO, ADDED], 'view', null]);
+  });
+
+  it('a save answered after its tab is shown again holds the panels, and the next one goes over it', async () => {
+    const store = await opened({ rules: PINNED }, CHARTS);
+    await act(async () => { panels.addChart(madeChart('chart')); });
+    // Written only after the return, so the view the tab reads again is still the older one.
+    const update = store.update.bind(store);
+    let go = () => {};
+    const waits = new Promise<void>(done => { go = done; });
+    store.update = async (...args) => { await waits; return update(...args); };
+    await act(async () => { void views.saveToSelected(); });
+    await leaveAndReturn();
+    expect(views.unsavedPanels).toBe('costly');
+    await act(async () => { go(); await new Promise(done => setTimeout(done, 0)); });
+    expect([slots(), views.selected?.view.id, views.state.modified, views.unsavedPanels]).toEqual([[ONE, TWO, ADDED], 'view', false, null]);
+    await act(async () => { panels.close(ONE); });
+    await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
+  });
+
+  it('a save answered after the session was renewed credits nothing', async () => {
+    const { answer } = await saving('new');
+    await leaveAndReturn(async () => { await renew(); await answer(); expect(reloadAsks()).toBe(false); });
+    expect([slots(), views.unsavedPanels]).toEqual([[ONE, TWO], null]);
   });
 
   it('a renewed session ends what a tab kept: its panels open from their view', async () => {

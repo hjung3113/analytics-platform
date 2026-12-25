@@ -69,3 +69,23 @@ it.each([
   screen.register('tables', 'raw', { value: 'second', apply, ...second });
   expect(screen.capture('tables')).toEqual(stored === undefined ? {} : { raw: stored });
 });
+
+// A save that lands after its screen was left credits the arrangement it took, or nothing (#4523).
+const ARRANGEMENT = {}, TAKEN = ['one'];
+it.each<[string, shown: { lifetime: object; heldBy: string | null } | null, left: object, selected: string | null, told: unknown[][]]>([
+  ['the tab is hidden', null, ARRANGEMENT, 'view', [['view', TAKEN, false]]],
+  ['the tab is hidden, with another view selected', null, ARRANGEMENT, 'other', [['view', TAKEN, false], ['other']]],
+  ['the tab is hidden, and its arrangement was replaced before', null, {}, 'view', []],
+  ['the tab shows the same arrangement again', { lifetime: ARRANGEMENT, heldBy: 'view' }, ARRANGEMENT, 'view', [['view', TAKEN, false]]],
+  ['the tab shows another arrangement', { lifetime: {}, heldBy: 'view' }, ARRANGEMENT, 'view', []],
+  ['another view holds the arrangement by now', { lifetime: ARRANGEMENT, heldBy: 'other' }, ARRANGEMENT, 'view', []],
+])('credit of a late save: %s', (_name, shown, left, selected, told) => {
+  const slots = createViewSlotStore().screen('main'), heard: unknown[][] = [];
+  const slot = { value: TAKEN, heldBy: 'view', lifetime: ARRANGEMENT, apply: () => {}, onViewIdChange: (...args: unknown[]) => { heard.push(args); } };
+  const leave = slots.register('panels', 'panels', slot);
+  const capture = slots.captureSlot<string[]>('panels', 'panels');
+  leave();
+  slot.lifetime = left;
+  if (shown) slots.register('panels', 'panels', { ...slot, ...shown });
+  expect([capture.credit('view', capture.value, selected), heard]).toEqual([told.length > 0, told]);
+});

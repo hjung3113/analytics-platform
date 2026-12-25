@@ -814,6 +814,9 @@ function useSavedViewController(
     const viewPanelsAway = panelCapture !== undefined && panels === undefined && pageAway && selected?.view.kind === 'menu-view' && selected.view.panels != null;
     const unready = (selection.kind === 'held' && selection.stage === 'arrival') || panelCapture?.vacated === true || viewPanelsAway;
     const left = () => !alive.current || live.current.screen !== screen;
+    /** The tab was left: the panels it took are in `view` there too, whichever view is selected in that tab. */
+    const creditLeft = ({ kind, id }: SavedViewEntry['view']): boolean => kind === 'menu-view' && key !== null && panels !== undefined
+      && panelCapture?.credit(id, panelCapture.value, readSelected(key, paneId, userId, menuId, live.current.host.registry, false).id) === true;
     let refused: SaveStart['refused'] = null;
     if (readSaveBlocks().length > 0) refused = SAVE_BLOCKED;
     else if (unready || left()) refused = OFF;
@@ -891,6 +894,11 @@ function useSavedViewController(
         if (panelCapture?.isCurrent() && holder() === view.id) bind(live.current.selectedId === view.id ? view.id : null);
         else if (!stale(at) && unmoved()) bindPanels(view);
       }
+      if (result.ok && left() && isNewest(result.value.view) && creditLeft(result.value.view)) {
+        // The tab is shown again and has the panels back: its new record is of the same version.
+        const again = openView.current;
+        if (again && again !== open && again.keptAt !== null && again.keptAt === open?.keptAt && again.view.id === view.id && again.version === held.version && result.value.view.kind !== 'custom-group') moveRecord(again, result.value.view);
+      }
       if (stale(at)) return result;
       if (result.ok) {
         viewWritten(result.value, at);
@@ -922,6 +930,7 @@ function useSavedViewController(
         let result: Result<SavedViewEntry>;
         try { result = await store.save(checked.value as SavedViewDraft); } catch { return OFF; }
         if (result.ok) { publishChange(); landed(result.value.view); }
+        if (result.ok && left()) { isNewest(result.value.view); creditLeft(result.value.view); }
         if (result.ok && !stale(at)) {
           if (unmoved() && (input.isCurrent?.() ?? true)) {
             const { view } = result.value;
@@ -936,7 +945,7 @@ function useSavedViewController(
         return result;
       },
     };
-  }, [enabled, support, screen, anchor, store, selectionRunner, deliverSelection, viewWritten, isNewest, refresh, publishChange, slots, panelSlots, readSaveBlocks, watchPanels, takeContent, awaitsReopening]);
+  }, [enabled, support, screen, anchor, store, selectionRunner, deliverSelection, viewWritten, isNewest, refresh, publishChange, slots, panelSlots, readSaveBlocks, watchPanels, takeContent, awaitsReopening, key, paneId, userId, menuId]);
   const saveAs = useCallback<SavedViews['saveAs']>(async input => startSave().saveAs(input), [startSave]);
   const saveToSelected = useCallback<SavedViews['saveToSelected']>(async () => startSave().overwrite().save(), [startSave]);
   const revertToSaved = useCallback(async (): Promise<SelectOutcome> => selected ? apply(selected.view.id, 'selected') : { ok: false, reason: 'unavailable' }, [selected, apply]);

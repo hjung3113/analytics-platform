@@ -1926,7 +1926,7 @@ describe('unsaved', () => {
     ['retain', VIEW, [{ kind: 'retain', slot: 'table' }], null],
     ['pin', VIEW, [{ kind: 'pin', slot: 'pareto' }], null],
     ['unpin', VIEW, [{ kind: 'unpin', slot: 'table' }], null],
-    ['close a panel of the view', VIEW, [CLOSE_CHART], null],
+    ['close a panel of the view', VIEW, [CLOSE_CHART], 'easy'],
     ['close the made chart', VIEW, [{ ...CHART_ADDED, instance: chart('chart-2') } as PanelEvent, { kind: 'close', slot: 'saved-instance-chart-2' }], null],
     ['drill', VIEW, [{ now: { depth: 4 } }], null],
     ['drill with a chart kept through it', VIEW, [{ kind: 'chart', instance: chart('chart-2'), pinned: true }, { now: { depth: 4 } }], 'costly'],
@@ -1935,6 +1935,25 @@ describe('unsaved', () => {
     ['Scope', VIEW, [CHART_ADDED, { now: { owner: 'u1:1:FND' } }], null],
     ['Scope whose panels are handed over without a view', null, [{ now: { owner: 'u1:1:FND' } }, { kind: 'open', outcome: VIEW, viewId: null }], 'costly'],
   ])('%s', (_event, view, steps, expected) => { expect(play(view, steps)).toBe(expected); });
+
+  // What the person closed is judged against the graph that was opened or saved (#4523).
+  const ONLY_CHART = graph(chart('chart')), CLOSE_PARETO: PanelEvent = { kind: 'close', slot: 'pareto' };
+  it.each<[event: string, view: MenuViewPanels | null, steps: readonly Step[], 'costly' | 'easy' | null]>([
+    ['the only panel', ONLY_CHART, [CLOSE_CHART], 'easy'],
+    ['one, and another edited', VIEW, [CLOSE_PARETO, shapeTo(STACKED)], 'costly'],
+    ['one, and the selection went', ONLY_CHART, [CLOSE_CHART, GONE], 'easy'],
+    ['one, and the view is gone', ONLY_CHART, [CLOSE_CHART, { ...GONE, stored: null } as PanelEvent], null],
+    ['one, and the view opened again', VIEW, [CLOSE_CHART, { kind: 'open', outcome: VIEW, viewId: 'A' }], null],
+    ['one, and a save without it', VIEW, [CLOSE_CHART, 'press', { land: 'A' }], null],
+    ['one the save had taken', VIEW, ['press', CLOSE_CHART, { land: 'A' }], 'easy'],
+    ['a made chart the save had taken', null, [CHART_ADDED, 'press', CLOSE_CHART, { land: 'A' }], 'easy'],
+    ['a made chart no save took', null, [CHART_ADDED, CLOSE_CHART, 'press', { land: 'A' }], null],
+    ['one, and the address opens it again as the view holds it', graph(instance('pareto'), chart('chart')), [CLOSE_PARETO, { now: { page: { ...D3.page, pins: ['pareto'] } } }], null],
+    ['one, and a new chart of the same id', ONLY_CHART, [CLOSE_CHART, CHART_ADDED], 'costly'],
+    ['one, then a new chart of the same id', ONLY_CHART, [CLOSE_CHART, CHART_ADDED, CLOSE_CHART], 'easy'],
+    ['by a drill', graph(instance('table')), [{ now: { depth: 4 } }], null],
+    ['by other conditions', graph(instance('table')), [{ now: { query: 'q2' } }], null],
+  ])('closed: %s', (_event, view, steps, expected) => { expect(play(view, steps)).toBe(expected); });
 
   it('says which view holds the panels, also after only the selection went', () => {
     const holder = (...events: PanelEvent[]) => run(hwTime, opened(hwTime, VIEW, D3), D3, ...events).state.heldBy;
