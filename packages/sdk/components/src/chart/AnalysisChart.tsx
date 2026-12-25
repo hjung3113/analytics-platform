@@ -25,6 +25,7 @@ import { safeFileName } from '../table/download';
 import { chartData, chartColors as colors, cellKey as keyOf, heatmapNullLabel, heatmapReadingDetail, heatmapVisibleReading, type ChartRow } from './analysisChartData';
 import { KindLegend } from './KindLegend';
 import { buildDonutOption } from './donutOption';
+import { othersIn } from './chartTextFit';
 import { DonutCentre, DonutLegendLabel } from './DonutTexts';
 import { buildHeatmapOption, heatmapColumnTimes, heatmapRamp, type HeatmapCell, type HeatmapSpec } from './heatmapOption';
 import { heatmapMinCanvasHeight } from './analysisChartGeometry';
@@ -679,6 +680,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
       {extended && <KindLegend compact={compact} items={extended.legend} unitParts={kindUnitParts} label={m('chartLegend')} />}
       {spec.kind === 'donut' && <ul aria-label={m('chartLegend')} className={cn('flex flex-wrap gap-3 px-4 py-2 text-text-secondary', compact ? 'text-tiny' : 'text-xs')}><ChartUnitLine as="li" parts={kindUnitParts} compact={compact} />{rows.map(row => <li key={row.key} className="flex items-center gap-1"><Swatch color={row.color === undefined ? undefined : token(row.color)} rounded />{row.label} · {cellText(row.value)} · {shareOf(row)}</li>)}</ul>}</>}</WhenShown>;
   const donutNames = useSameValue(spec.kind === 'donut' ? rows.map(row => row.label) : []);
+  const donutOthers = useMemo(() => othersIn(donutNames), [donutNames]);
   const standardLegend = <>{!(ramp && showLegend) && <ChartUnitLine id={unitId} parts={unitParts} place={p.legendPlacement === 'side' ? 'stack' : 'wrap'} />}{showLegend && <WhenShown>{() => <>
     {spec.kind === 'heatmap' && <>
       {categorical && categoryLegend}
@@ -693,7 +695,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     </>}
     {extended && <KindLegend compact singleLine items={extended.legend} />}
     {spec.kind === 'donut' && rows.map(row => <span key={row.key} className="inline-flex min-w-0 max-w-full items-center gap-1">
-      <Swatch color={row.color === undefined ? undefined : token(row.color)} fixed rounded /><DonutLegendLabel name={row.label} names={donutNames} value={cellText(row.value)} share={shareOf(row)} />
+      <Swatch color={row.color === undefined ? undefined : token(row.color)} fixed rounded /><DonutLegendLabel name={row.label} others={donutOthers} value={cellText(row.value)} share={shareOf(row)} />
     </span>)}
   </>}</WhenShown>}</>;
   const rankingToolbar = spec.kind === 'topNBar' && <ChartInteractionToolbar chartTitleId={titleId} compact={compactChrome} reserveCorner={section !== null}

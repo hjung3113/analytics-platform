@@ -139,6 +139,18 @@ it('keeps the name of the chosen slice inside the ring', async () => {
   expect(lines()).toEqual(['', '251', '']);
 });
 
+it('writes the dates of a donut whole or not at all, in its legend and its centre', async () => {
+  observer.resize(230, 200);
+  const dated = ['2026-09-19', '2026-09-20'].map((label, i) => ({ id: label, label, value: 251 - i * 100 }));
+  render(donut({ spec: { kind: 'donut', slices: dated, selectedId: '2026-09-19' } }));
+  await screen.findByRole('img');
+  const legend = () => dated.map(({ label }) => drawn(screen.getByTitle(title => title.startsWith(`${label} · `))));
+  const centre = () => drawn(screen.getByTestId('donut-centre').children[0]!);
+  expect([legend(), centre()]).toEqual([['2026-09-19 · 251 · 62.4%', '2026-09-20 · 151 · 37.6%'].map(text => text.slice(0, 16)), '2026-09-19']);
+  act(() => observer.resize(90, 200));
+  expect([legend(), centre()]).toEqual([['·', '·'], '']);
+});
+
 it('fits the centre to the height the ring is drawn in, not to a higher box around it', async () => {
   observer.resize(400, 300);
   render(donut({ height: 200, spec: { kind: 'donut', slices, selectedId: 'a' } }));
@@ -175,6 +187,10 @@ describe('names in the 112px gutter', () => {
     { names: ['Line robot 1', 'Line robot 2'], shown: ['Line…ot 1', 'Line…ot 2'] },
     // Nothing short tells these apart: a dot says that a lane is there, and the pointer and a screen reader get the name.
     { names: ['Loading robot of the north line', 'Loading robot of the south line'], shown: ['·', '·'] },
+    // A part of a date reads as another date (#4747), so a list of dates has no short form.
+    { names: ['2026-09-19', '2026-09-20', '2026-09-21'], shown: ['·', '·', '·'] },
+    { names: ['09-19 09:00', '09-20 09:00'], shown: ['·', '·'] },
+    { names: ['09-19', '09-20'], shown: ['09-19', '09-20'] },
   ])('writes no two lane names alike: $shown', ({ names, shown }) => {
     render(<I18nProvider><LaneTimeline ariaLabel="Lanes" lanes={names.map(label => ({ id: label, label, segments: [{ id: label, start: 0, end: 10 }] }))} /></I18nProvider>);
     const cells = names.map(cell);
@@ -233,6 +249,17 @@ describe('names in the 112px gutter', () => {
     expect(drawn(cell(label))).toBe('Robot ar…');
     expect(fillText.mock.calls.filter(([, x]) => x === 8).at(-1)?.[0]).toBe('Robot ar…');
   });
+});
+
+it('writes the dates of a small-multiples grid whole or not at all', () => {
+  const labels = ['2026-09-19', '2026-09-20', '2026-09-21'];
+  observer.resize(90, 16);
+  render(<I18nProvider><SmallMultiplesGrid title="Grid" unit="s" series={labels.map(label => ({ id: label, label, points: [{ x: '2026-09-25T00:00:00', y: 1 }] }))} /></I18nProvider>);
+  const titles = labels.map(name => within(screen.getByRole('button', { name })).getByText(name).parentElement!);
+  expect(titles.map(drawn)).toEqual(['·', '·', '·']);
+  expect(titles.map(title => title.getAttribute('title'))).toEqual(labels);
+  act(() => observer.resize(100, 16));
+  expect(titles.map(drawn)).toEqual(labels);
 });
 
 it('tells the tiles of a small-multiples grid apart', () => {

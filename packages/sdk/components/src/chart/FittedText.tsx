@@ -1,12 +1,11 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useElementSize } from '../state/useElementSize';
-import { fitParts, fitsLine, PART_GAP, type OtherNames } from './chartTextFit';
+import { fitParts, fitsLine, othersIn, PART_GAP, type OtherNames } from './chartTextFit';
 import { elementTextFont, useChartFontGeneration } from './chartTextMeasure';
 import { useShownInputs } from './usePanelShown';
 
 /** The page and the canvas place the same letters up to this many px apart. What is drawn may stand this far past the text it is drawn for. */
 const LAYOUT_SLACK = 1;
-const NO_OTHERS: OtherNames = [];
 const oneLine = (text: string) => text.replace(/\s+/gu, ' ');
 type Drawn = { name: string; value: string; share: string };
 
@@ -23,11 +22,11 @@ export const PaintedText = ({ text, className = '' }: { text: string; className?
  * - Each figure is one piece on a line that wraps, and the box shows one line. So a figure without room is gone whole at once, also before the box
  *   is measured and while a new size or font is still on its way to the fitting.
  */
-export function FittedText({ name = '', value = '', share = '', gap = '', others = NO_OTHERS, nothing = '', titled = false, centred = false, className = 'max-w-full' }: {
+export function FittedText({ name = '', value = '', share = '', gap = '', others, nothing = '', titled = false, centred = false, className = 'max-w-full' }: {
   name?: string; value?: string; share?: string;
   /** Between the name and the value. */
   gap?: string;
-  /** The names a short one must not fit. Keep the identity while they are the same: a new one fits the text again. */
+  /** The names a short one must not fit; none where it is not given. Keep the identity while they are the same: a new one fits the text again. */
   others?: OtherNames;
   /** What stands there when neither the name nor the value has room. */
   nothing?: string;
@@ -58,7 +57,7 @@ export function FittedText({ name = '', value = '', share = '', gap = '', others
     const { whole, others, box } = inputs;
     if (fitsLine(whole.text, box.width + LAYOUT_SLACK, font)) return whole;
     // The share is left out first, and `value` then holds the figure alone.
-    return { ...fitParts(whole, box.width, others, font), share: '' };
+    return { ...fitParts(whole, box.width, others ?? othersIn([whole.name]), font), share: '' };
   }, [inputs, font]);
   // Until the first fitting the whole text is offered; the line drops the figures it has no room for.
   const { name: head, value: figure, share: part } = drawn ?? whole;

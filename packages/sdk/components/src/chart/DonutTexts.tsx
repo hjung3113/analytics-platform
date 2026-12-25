@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 import { useElementSize } from '../state/useElementSize';
-import { HIDDEN_NAME, PART_GAP } from './chartTextFit';
+import { HIDDEN_NAME, PART_GAP, type OtherNames } from './chartTextFit';
 import { DONUT_HOLE } from './donutOption';
 import { FittedText } from './FittedText';
 
@@ -31,6 +31,6 @@ export function DonutCentre({ name, value, share, height }: { name: string; valu
 }
 
 /** One key of a donut: name, value and share, which give way in the order of every text of a mark. A dot stands for a key of which nothing short is clear. */
-export function DonutLegendLabel({ name, names, value, share }: { name: string; /** All names of the legend: a short one must not fit another. */ names: readonly string[]; value: string; share: string }) {
-  return <FittedText name={name} value={value} share={share} gap={PART_GAP} others={names} nothing={HIDDEN_NAME} titled />;
+export function DonutLegendLabel({ name, others, value, share }: { name: string; /** `othersIn` the names of the legend. */ others: OtherNames; value: string; share: string }) {
+  return <FittedText name={name} value={value} share={share} gap={PART_GAP} others={others} nothing={HIDDEN_NAME} titled />;
 }

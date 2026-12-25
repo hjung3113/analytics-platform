@@ -14,7 +14,7 @@ import { placeUnits, unitTexts, valueWithUnit, withUnit } from './chartUnit';
 import { useSameValue } from './chartDrawing';
 import { ChartTableToggle } from './ChartInteractionToolbar';
 import { chartDiagnostic } from './chartRows';
-import { HIDDEN_NAME, nameIndex, type OtherNames } from './chartTextFit';
+import { HIDDEN_NAME, othersIn } from './chartTextFit';
 import { FittedText } from './FittedText';
 import type { ChartBoundLabels } from './chartBounds';
 import { IntervalTable } from './canvasChartTable';
@@ -173,10 +173,7 @@ export function SmallMultiplesGrid({ title, unit, series, columns = DEFAULT_COLU
       .map(({ tile }) => tile);
   }, [inputTiles, series, sort]);
   const labels = useSameValue(series.map(item => item.label));
-  const tileNames = useMemo<OtherNames>(() => {
-    const index = nameIndex(labels);
-    return (head, tail, name) => index(head, tail, other => other === name);
-  }, [labels]);
+  const tileNames = useMemo(() => othersIn(labels), [labels]);
   const priorResult = useContext(QueryPanelContentContext) === 'prior';
   const canSelect = !!analysisSelectionOutput && !selectionDisabled && !priorResult;
   const available = useMemo(() => canSelect ? [...new Set(series.flatMap(s => s.selectionValue ? [s.selectionValue] : []))].sort() : undefined, [series, canSelect]);

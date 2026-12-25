@@ -88,6 +88,13 @@ export function nameIndex(names: Iterable<string>): (head: string, tail: string,
   };
 }
 
+/** The names a short one of `names` must not fit, sorted once. A part of a date reads as another date, so dates that are listed alone have no short form. */
+export function othersIn(names: readonly string[]): OtherNames {
+  if (dateForm(names)) return () => true;
+  const index = nameIndex(names);
+  return (head, tail, name) => index(head, tail, other => other === name);
+}
+
 /** What is left of a name of which the start, or the start and the end, are kept. */
 const startOf = (letters: readonly string[], count: number) => letters.slice(0, count).join('').trimEnd();
 const endsOf = (letters: readonly string[], count: number) => [startOf(letters, Math.ceil(count / 2)), letters.slice(letters.length - Math.floor(count / 2)).join('').trimStart()] as const;
@@ -329,8 +336,7 @@ export function fitAxisNames(names: readonly string[], { axis, width, height }: 
 
 /** The names of rows `height` apart that are all written, in a gutter of `width`: each on its own row, with a dot where no short form is clear. */
 export function fitRowNames(names: readonly string[], { width, height }: Size, font: ChartTextFont): string[] {
-  const index = nameIndex(names);
-  return fitAxisNames(names, { axis: 'row', width, height }, font, { all: true, others: (head, tail, name) => index(head, tail, other => other === name) });
+  return fitAxisNames(names, { axis: 'row', width, height }, font, { all: true, others: othersIn(names) });
 }
 
 /** How far a list of names has been measured, and the widest so far. Kept beside the names, it measures none of them twice. */
