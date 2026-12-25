@@ -9,9 +9,9 @@ import { withoutNames } from './lending';
 import { mark, recordUserEdit, stillEntered, withoutDeleted } from './otherMode';
 import { presetNeighbour, presetOf, presetRoot, singleGroup } from './preset';
 import { normalizeWorkspace } from './read';
-import { allocateStackRows, applyRowMinimums, carryAutomaticRows, carryRows, clampRow, enteringStackWeights, fitFromStack, fitRows, layoutRows, layoutWithRowPx, rowMemberIds, sharedDeclaration, sizeSharedSplit, withDeclaredPreferencesSeen, type RowMove } from './rows';
+import { allocateStackRows, applyRowMinimums, carryAutomaticRows, carryRows, clampRow, enteringStackWeights, fitFromStack, fitRows, layoutRows, layoutWithRowPx, rowMemberIds, sharedDeclaration, sizeSharedSplit, withDeclaredPreferencesSeen, withoutNewPreferences, type RowMove } from './rows';
 import { matchesPlacement, projectDeparturesToStack, restorePlacement, sameStructure } from './placement';
-import { carryWhole, half, insertAtPlace, keepFronts, screenWith, wholeOf, withOwnFronts, withPlacesOf, type Placement } from './wholeLayout';
+import { carryRaised, carryWhole, half, insertAtPlace, keepFronts, screenWith, wholeOf, withOwnFronts, withPlacesOf, withWhole, type Placement } from './wholeLayout';
 import type { Box, Command, Ctx, Edge, PanelIntent, WorkspaceSpec, WorkspaceState } from './types';
 
 function setIntent(state: WorkspaceState, id: string, intent: PanelIntent | undefined): WorkspaceState {
@@ -454,6 +454,10 @@ function applyStepCommand(state: WorkspaceState, command: Command, ctx: Ctx, onR
   if (next === seen) return state;
   // These say themselves what the whole is; every other command is an edit of the screen.
   const replaced = command.type === 'mode' || command.type === 'preset' || command.type === 'reset' || command.type === 'delete';
+  // A command can come before the first measurement, so that it also answers a preference. The answer follows the edit, because the whole does not take
+  // in what the screen did by itself during one.
+  const before = !replaced && next.preferredSeen !== seen.preferredSeen ? withoutNewPreferences(seen, ctx.spec) : undefined;
+  if (before) return reduceCommand(applyStepCommand(state, command, { ...ctx, spec: before }, onRowMove), { type: 'measure' }, ctx);
   const placement = placementOf(command, seen);
   return withOwnFronts(carryWhole(replaced ? next : seen, next, ctx.spec, placement, placed => normalizeWorkspace(placed, ctx)), ctx.spec);
 }
@@ -501,7 +505,10 @@ function reduceCommand(state: WorkspaceState, command: Command, ctx: Ctx, onRowM
       if (state.maximized?.panelId === command.panelId && state.maximized.restore.openEdges.length === 0) return state;
       return { ...state, maximized: { panelId: command.panelId, restore: { openEdges: [] } } };
     case 'restore': return restore(state);
-    case 'measure': case 'constraints': case 'restoreRows': return allocateStackRows(state, ctx);
+    case 'measure': case 'constraints': case 'restoreRows': {
+      const sized = carryRaised(state.layout, allocateStackRows(state, ctx), ctx.spec);
+      return sized.wholeLayout === state.wholeLayout ? sized : withWhole(sized, wholeOf(sized));
+    }
     case 'stage': return normalizeWorkspace(state, ctx);
     case 'collapse': {
       const allowed = ctx.spec.features?.edges;
