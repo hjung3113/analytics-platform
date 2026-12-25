@@ -683,6 +683,8 @@ describe('DrillLayout path row end holds the workspace top chips (#3999, owner d
   }
   const chip = () => document.querySelector<HTMLElement>('[data-workspace-edge-panel="fold"]')!;
   const top = () => chip().closest<HTMLElement>('[data-workspace-edge="top"]')!;
+  /** The top row's own element: the strip and the scroll buttons over its ends. */
+  const topRow = () => top().parentElement!;
   const end = () => chip().closest<HTMLElement>('[data-drill-path-end]')!;
   const frame = () => document.querySelector<HTMLElement>('[data-workspace-frame]')!;
   const root = () => document.querySelector<HTMLElement>('[data-panel-workspace]')!;
@@ -785,7 +787,7 @@ describe('DrillLayout path row end holds the workspace top chips (#3999, owner d
       await collapse();
       const folded = chip();
       expect(folded).toHaveAttribute('title', '접는 패널');
-      allocation = 48;
+      allocation = 96;
       observer.touch(target => target === top(), allocation);
       expect(folded).not.toHaveAttribute('title');
       expect(folded).toHaveAccessibleName('접는 패널');
@@ -930,7 +932,7 @@ describe('DrillLayout path row end holds the workspace top chips (#3999, owner d
     expect(Array.from(layout.children).filter(child => !child.hasAttribute('hidden'))).toHaveLength(2);
     expect(end().parentElement?.parentElement).toBe(layout);
     expect(end()).toContainElement(top());
-    expect(host).toBe(top().parentElement);
+    expect(host).toBe(topRow().parentElement);
     expect(end().previousElementSibling).not.toBeVisible();
   });
 
@@ -940,7 +942,7 @@ describe('DrillLayout path row end holds the workspace top chips (#3999, owner d
     await collapse();
     const summary = screen.getByText('요약');
     expect(summary.parentElement).toBe(end());
-    expect(top().parentElement).toHaveAttribute('data-workspace-edge-slot');
+    expect(topRow().parentElement).toHaveAttribute('data-workspace-edge-slot');
     expect(summary.compareDocumentPosition(top()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
@@ -1006,7 +1008,7 @@ describe('DrillLayout path row end holds the workspace top chips (#3999, owner d
     await waitFor(() => expect(innerChip).not.toBeNull());
     const innerRoot = innerChip.closest<HTMLElement>('[data-panel-workspace]')!;
     expect(innerChip.closest('[data-drill-path-end]')).toBeNull();
-    expect(innerChip.closest('[data-workspace-edge="top"]')!.parentElement).toBe(innerRoot);
+    expect(innerChip.closest('[data-workspace-edge-row]')!.parentElement).toBe(innerRoot);
     expect(root()).toContainElement(innerRoot);
     expect(document.querySelectorAll('[data-workspace-edge="top"]')).toHaveLength(2);
     expect(end()).toContainElement(chip());

@@ -56,8 +56,9 @@ export function applyWorkspaceCommands(
     || (command.type === 'engineEdit' && command.edit.kind === 'resizeRow'));
   const resized = resize?.type === 'resizeRow' ? resize.index
     : resize?.type === 'engineEdit' && resize.edit.kind === 'resizeRow' ? resize.edit.index : undefined;
-  if (state === previous.state && resized === undefined) return previous;
+  // Both set every row height again, so the opening limit goes even when the stored arrangement stays the same.
   const replacesRows = commands.some(command => command.type === 'preset' || command.type === 'reset');
+  if (state === previous.state && resized === undefined && !replacesRows) return previous;
   const caps = replacesRows ? null : carryRowCaps(previous.caps, previous.state.layout, state.layout, ctx.spec, { resized, move });
   return { state, caps };
 }
