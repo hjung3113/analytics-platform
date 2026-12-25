@@ -14,11 +14,11 @@ import { sameDrawing } from './chartDrawing';
 import { ownDecimals } from './chartNumbers';
 import type { FitNames } from './chartTextLayout';
 import { cellValuesFit } from './chartTextFit';
-import { createTextWidths, getChartFontGeneration, type ChartTextFont, type TextWidthOf, type TextWidths } from './chartTextMeasure';
+import { chartTextInkHeight, createTextWidths, getChartFontGeneration, type ChartTextFont, type TextWidthOf, type TextWidths } from './chartTextMeasure';
 import { drawnTickLabels, shortestLabelPitch, timeLabelsFit } from './chartTimeLabels';
 import { itemAt } from '../itemAt';
 import { heatmapRampScale, type HeatmapRampScale } from './heatmapScale';
-import { chartColorContrast, heatmapMissingOutlines, heatmapOutlineColors, heatmapSelectionOutlines, heatmapStatusLabelSize, heatmapStatusOutlines, statusColorToken, statusMarker, statusRing, statusText, type ChartStatus } from './chartStatus';
+import { chartColorContrast, heatmapEdgeFrame, heatmapMissingOutlines, heatmapOutlineColors, heatmapSelectionOutlines, heatmapStatusEdges, heatmapStatusLabelSize, heatmapStatusOutlines, statusColorToken, statusMarker, statusRing, statusText, type ChartStatus, type HeatmapStatusEdge } from './chartStatus';
 import { kindItemTooltip } from './kindItemTooltip';
 import { HEATMAP_CATEGORY_TOKENS, UNKNOWN_HEATMAP_CATEGORY_TOKENS } from './heatmapCategories';
 import { referenceMarkOptions, type ChartReferenceOptions } from './referenceMarks';
@@ -39,7 +39,15 @@ export type HeatmapCell = {
   /** Set to false for a placeholder that has no mark to share through markSelection. */
   markSelectable?: boolean;
 };
-export type HeatmapCategory = { id: string; label: Text; tone: Tone };
+export type HeatmapCategory = {
+  id: string; label: Text; tone: Tone;
+  /**
+   * The edge on which a cell of this category marks its `status`: a thin ring around the cell with a band on that edge, in place of the
+   * status outline and glyph. The legend swatch shows the same mark while such a cell is drawn, and the status texts give the name without
+   * a glyph. For judgements with a direction, `top` above a limit and `bottom` below one stay apart without colour. Default: none.
+   */
+  statusEdge?: HeatmapStatusEdge;
+};
 export type HeatmapSpec = ChartReferenceOptions & {
   kind: 'heatmap';
   /** Explicit axis order. Missing coordinates remain empty; null is an unmeasured cell. */
@@ -222,10 +230,20 @@ export function buildHeatmapOption({ spec, columnTimes = heatmapColumnTimes(spec
     const labelFontSize = theme.referenceLine.label.fontSize;
     let measured: { generation: number; font: ChartTextFont; widthOf: TextWidthOf } | undefined;
     /** The font is read when a cell is first drawn, so an option that never is keeps the widths of the one that was, and again when one arrives. */
-    const labelBox = (text: string | undefined, glyph: ChartStatus | undefined, inline = false) => {
+    const labelFont = () => {
       const generation = getChartFontGeneration();
       if (measured?.generation !== generation) measured = { generation, font: { fontFamily: chartFontFamily(), fontSize: labelFontSize, fontWeight: 400 }, widthOf: textWidths.pass() };
-      return heatmapStatusLabelSize(text, glyph, measured.font, measured.widthOf, inline);
+      return measured;
+    };
+    const labelBox = (text: string | undefined, glyph: ChartStatus | undefined, inline = false) => {
+      const { font, widthOf } = labelFont();
+      return heatmapStatusLabelSize(text, glyph, font, widthOf, inline);
+    };
+    /** A label between the band and the ring opposite. */
+    const fitsEdge = (text: string, box: { width: number; height: number }) => {
+      const { font, widthOf } = labelFont();
+      const { ring, band } = heatmapEdgeFrame(box);
+      return cellValuesFit([{ width: labelBox(text, undefined).width, height: chartTextInkHeight(text, font, widthOf), padding: CHART_MARKS.heatmapLabelPadding, covered: { width: 2 * ring, height: ring + band } }], box);
     };
     type StatusPaint = ReturnType<typeof paint.status>;
     const labelPadding = (cell: { width: number; height: number }, statusPaint: StatusPaint | undefined) => {
@@ -273,8 +291,9 @@ export function buildHeatmapOption({ spec, columnTimes = heatmapColumnTimes(spec
     };
     const missingCells: (number | null)[][] = [];
     const statusCells: Parameters<typeof heatmapStatusOutlines>[0][number][] = [];
+    const edgeCells: Parameters<typeof heatmapStatusEdges>[0][number][] = [];
     const selectionItems: Parameters<typeof heatmapSelectionOutlines>[0][number][] = [];
-    const data = cells.map(cell => {
+    const data = cells.map((cell, index) => {
       const key = keyOf(cell.x, cell.y);
       const controlled = key === effectiveControlledKey;
       const outlined = isOutlinedKey(key);
@@ -285,10 +304,12 @@ export function buildHeatmapOption({ spec, columnTimes = heatmapColumnTimes(spec
       const fill = category ? tone(category.fill) : cellColor(cell.value);
       const status = cell.status;
       const statusPaint = status && fill !== undefined ? paint.status(status, fill) : undefined;
-      if (status && fill !== undefined) statusCells.push({ value, status, fill, opacity: 1 });
+      const edge = rows[index]?.statusEdge;
+      if (statusPaint && edge) edgeCells.push({ value, stroke: statusPaint.stroke, edge });
+      else if (status && fill !== undefined) statusCells.push({ value, status, fill, opacity: 1 });
       if (outlined && x >= 0 && y >= 0) selectionItems.push({ x, y, dashed: cell.value === null && !controlled });
       if (!status && cell.value === null) missingCells.push(value);
-      const markerStatus = borderOnly ? undefined : status;
+      const markerStatus = borderOnly || edge ? undefined : status;
       const marker = markerStatus && statusMarker(markerStatus, { fontSize: labelFontSize, color: tone(statusColorToken(markerStatus)), surface });
       const label = valueText(cell.value);
       const combined = marker ? `${label}\n{statusGap| }\n${marker.formatter}` : label;
@@ -300,6 +321,7 @@ export function buildHeatmapOption({ spec, columnTimes = heatmapColumnTimes(spec
         const box = { width: next[0], height: next[1] };
         const fits = (text: string | undefined, glyph: ChartStatus | undefined, inline = false) => cellValuesFit([{ ...labelBox(text, glyph, inline), padding: labelPadding(box, statusPaint) }], box);
         const markAlone = () => marker && fits(undefined, markerStatus) ? marker.formatter : '';
+        if (edge) return (cell.value === null || gridWrites(next)) && fitsEdge(label, box) ? label : '';
         if (cell.value !== null) {
           if (!gridWrites(next)) return markAlone();
           // The grid has answered for a cell without a mark. One with a mark has less room, and gives way by itself.
@@ -319,6 +341,8 @@ export function buildHeatmapOption({ spec, columnTimes = heatmapColumnTimes(spec
           ...(marker && { rich: { ...marker.rich, statusGap: { height: CHART_MARKS.heatmapStatusLabelGap, lineHeight: CHART_MARKS.heatmapStatusLabelGap }, markGap: { width: CHART_MARKS.heatmapStatusInlineGap } } }),
           ...(category ? categoryLabelPaint(category) : labelPaint(fill ?? surface)),
           textBorderWidth: 0,
+          // To the middle of the room the band leaves. This is also where the data says which edge: a held drawing compares equal without it.
+          ...(edge && { offset: [0, (edge === 'top' ? 1 : -1) * (CHART_MARKS.heatmapEdgeBand - CHART_MARKS.heatmapEdgeRing) / 2] }),
         },
       };
     });
@@ -326,6 +350,7 @@ export function buildHeatmapOption({ spec, columnTimes = heatmapColumnTimes(spec
       { type: 'scatter', symbol: heatmapSymbol(size[0] > 0 && size[1] > 0 ? size : [CHART_MARKS.heatmapGap, CHART_MARKS.heatmapGap]), symbolSize: size, itemStyle: { opacity: 1 }, emphasis: { disabled: true, focus: 'none', scale: false, itemStyle: { color: 'inherit', opacity: 1 } }, ...referenceMarkOptions(theme, spec.referenceMarks), data },
       ...heatmapMissingOutlines(missingCells, size, takenIds, tone(colors.pattern)),
       ...heatmapStatusOutlines(statusCells, size, takenIds, paint.status),
+      ...heatmapStatusEdges(edgeCells, size, takenIds),
       ...heatmapSelectionOutlines(selectionItems, size, takenIds, selectionStroke, () => surface),
     ];
   };
@@ -333,7 +358,7 @@ export function buildHeatmapOption({ spec, columnTimes = heatmapColumnTimes(spec
   return {
     tooltip: kindItemTooltip<{ dataIndex: number }>(params => {
       const row = rows[params.dataIndex];
-      return row && [`${row.x} · ${row.y}: ${row.value === null ? valueText(null) : valueWithUnit(valueText(row.value), unit)}`, row.categoryLabel, statusText(row.status), heatmapReadingDetail(row)];
+      return row && [`${row.x} · ${row.y}: ${row.value === null ? valueText(null) : valueWithUnit(valueText(row.value), unit)}`, row.categoryLabel, statusText(row.status, row.statusEdge), heatmapReadingDetail(row)];
     }),
     grid: { top: PLOT_INSET, bottom: PLOT_INSET, left: PLOT_INSET, right: PLOT_INSET, containLabel: true },
     xAxis: { type: 'category', data: columns?.labels ?? spec.xLabels, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, ...(columns ? { ...columns.axisLabel, hideOverlap: false } : { fitNames: {} }) }, splitLine: theme.splitLine },

@@ -27,7 +27,7 @@ import { KindLegend } from './KindLegend';
 import { buildDonutOption } from './donutOption';
 import { othersIn } from './chartTextFit';
 import { DonutCentre, DonutLegendLabel } from './DonutTexts';
-import { buildHeatmapOption, heatmapColumnTimes, heatmapRamp, type HeatmapCell, type HeatmapSpec } from './heatmapOption';
+import { buildHeatmapOption, heatmapColumnTimes, heatmapRamp, type HeatmapCategory, type HeatmapCell, type HeatmapSpec } from './heatmapOption';
 import { heatmapMinCanvasHeight } from './analysisChartGeometry';
 import { HeatmapColumnAxisContext, HeatmapGridContext, chartGridRect, heatmapHoverByDom, heatmapTooltipPosition, isHeatmapSizedByEngine, visibleHeatmapRows } from './heatmapGridContext';
 import { CHART_HEIGHTS, CHART_MARKS } from './chartMarks';
@@ -41,7 +41,7 @@ import { bareUnit, placeUnits, unitLineText, unitTexts, valueWithUnit, withUnit 
 import { HeatmapRampLegend, WhenShown } from './chartLegendText';
 import { ChartStatusLegend } from './ChartStatusLegend';
 import { ChartStatusText } from './ChartStatusText';
-import { distinctStatuses, statusColor, statusLabel, statusText, type ChartStatus } from './chartStatus';
+import { distinctStatuses, statusBorderColor, statusColor, statusLabel, statusText, type ChartStatus, type HeatmapStatusEdge } from './chartStatus';
 import { AnalysisChartPart, ChartHeading, ChartTrustFooter, ChartLegendLabel, ChartLegendLayout } from './analysisChartFrameParts';
 import { DeclaredQueryPanelContext, useEmbeddedChrome, useInWorkspacePanel, WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { useHeldDrawing, useSameValue } from './chartDrawing';
@@ -341,6 +341,11 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   const showLegend = !(empty && p.emptyContent != null);
   const statusLegend = useMemo(() => distinctStatuses(cells.map(c => c.status)), [cells]);
   const hasStatuses = statusLegend.length > 0;
+  // An edge stands in the legend on its category's swatch, so its status is not listed a second time.
+  const { listedStatuses, edgeStatuses } = useMemo(() => ({
+    listedStatuses: distinctStatuses(cells.map((cell, index) => rows[index]?.statusEdge ? undefined : cell.status)),
+    edgeStatuses: new Map(cells.flatMap((cell, index) => cell.status && rows[index]?.statusEdge ? [[cell.category, cell.status] as const] : [])),
+  }), [cells, rows]);
   const summaryStatusColors = useMemo(() => {
     void themeRevision;
     const colors = new Map<ChartStatus['tone'], string>();
@@ -614,7 +619,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     if (categorical) values.push(row.categoryLabel);
     if (showHeatmapStatusColumn) {
       const { status, detail } = heatmapVisibleReading(row);
-      values.push([statusText(status), detail].filter(Boolean).join(' · '));
+      values.push([statusText(status, row.statusEdge), detail].filter(Boolean).join(' · '));
     }
     return values;
   });
@@ -631,7 +636,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     const caption = [label, value].filter(Boolean).join(' · ');
     const { status, detail } = heatmapVisibleReading(row, { categoryShown: controlledLabel === undefined });
     if (!caption && !status && !detail) return [];
-    const content = <>{caption}{status && <>{caption && ': '}<ChartStatusText status={status} color={summaryStatusColors.get(status.tone)} /></>}{detail && <>{(caption || status) && ' · '}{detail}</>}</>;
+    const content = <>{caption}{status && <>{caption && ': '}<ChartStatusText status={status} edge={row.statusEdge} color={summaryStatusColors.get(status.tone)} /></>}{detail && <>{(caption || status) && ' · '}{detail}</>}</>;
     return [{ key: row.key, content }];
   }) : [];
   const inlineSummaryDetail = summaryRows.length === 1 && summaryRows[0]?.reading ? summaryDetails[0] : undefined;
@@ -657,8 +662,12 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     }
     exportGate.say(m('chartExportedCsv', { chartId: p.chartId }));
   }
+  const edgeMark = ({ id, tone, statusEdge }: HeatmapCategory): EdgeMark | undefined => {
+    const status = edgeStatuses.get(id);
+    return status && statusEdge && { edge: statusEdge, color: statusBorderColor(status, token(HEATMAP_CATEGORY_TOKENS[tone].fill)) };
+  };
   const categoryLegend = spec.kind === 'heatmap' && spec.categories?.map(category => <span key={category.id} className={cn('inline-flex items-center gap-1', chrome === 'standard' && 'min-w-0 max-w-full')}>
-    <Swatch color={token(HEATMAP_CATEGORY_TOKENS[category.tone].fill)} fixed={chrome === 'standard'} />
+    <Swatch color={token(HEATMAP_CATEGORY_TOKENS[category.tone].fill)} fixed={chrome === 'standard'} mark={edgeMark(category)} />
     {chrome === 'standard' ? <ChartLegendLabel name={category.label[lang]} /> : category.label[lang]}
   </span>);
   const thresholdColors: readonly ThemeColorToken[] = [colors.good, colors.warn, colors.critical];
@@ -675,7 +684,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
           return <span key={i} className="flex items-center gap-1"><Swatch color={shade === undefined ? undefined : token(shade)} />{label}</span>;
         })}</div> : rampLegend)}</div>
         <span className="flex items-center gap-1"><Swatch color={token(colors.unknown)} unknown />{nullLabel}</span>
-        {hasStatuses && <div className="flex flex-wrap gap-3" role="group" aria-label={m('chartLegend')}><ChartStatusLegend statuses={statusLegend} /></div>}
+        {listedStatuses.length > 0 && <div className="flex flex-wrap gap-3" role="group" aria-label={m('chartLegend')}><ChartStatusLegend statuses={listedStatuses} /></div>}
       </div>}
       {extended && <KindLegend compact={compact} items={extended.legend} unitParts={kindUnitParts} label={m('chartLegend')} />}
       {spec.kind === 'donut' && <ul aria-label={m('chartLegend')} className={cn('flex flex-wrap gap-3 px-4 py-2 text-text-secondary', compact ? 'text-tiny' : 'text-xs')}><ChartUnitLine as="li" parts={kindUnitParts} compact={compact} />{rows.map(row => <li key={row.key} className="flex items-center gap-1"><Swatch color={row.color === undefined ? undefined : token(row.color)} rounded />{row.label} · {cellText(row.value)} · {shareOf(row)}</li>)}</ul>}</>}</WhenShown>;
@@ -691,7 +700,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
         </span>;
       }) : ramp && <div className="flex w-96 max-w-full min-w-0 items-center gap-x-3"><ChartUnitLine id={unitId} parts={unitParts} place="beside" />{rampLegend}</div>)}
       <span className="inline-flex min-w-0 max-w-full items-center gap-1"><Swatch color={token(colors.unknown)} unknown fixed /><ChartLegendLabel name={nullLabel} /></span>
-      <ChartStatusLegend statuses={statusLegend} singleLine />
+      <ChartStatusLegend statuses={listedStatuses} singleLine />
     </>}
     {extended && <KindLegend compact singleLine items={extended.legend} />}
     {spec.kind === 'donut' && rows.map(row => <span key={row.key} className="inline-flex min-w-0 max-w-full items-center gap-1">
@@ -929,9 +938,15 @@ function clearBrush(chart: ECharts | null, { silent }: { silent: boolean }) {
   else chart.dispatchAction(clear);
 }
 
-function Swatch({ color, unknown = false, fixed = false, rounded = false }: { color: string | undefined; unknown?: boolean; fixed?: boolean; rounded?: boolean }) {
+type EdgeMark = { edge: HeatmapStatusEdge; color: string };
+/** The ring and band of a cell, as borders so that forced colours keep them. */
+const edgeBorder = ({ edge, color }: EdgeMark) => {
+  const width = (side: HeatmapStatusEdge) => side === edge ? CHART_MARKS.heatmapEdgeBand : CHART_MARKS.heatmapEdgeRing;
+  return { borderStyle: 'solid', borderColor: color, borderWidth: `${width('top')}px ${CHART_MARKS.heatmapEdgeRing}px ${width('bottom')}px` };
+};
+function Swatch({ color, unknown = false, fixed = false, rounded = false, mark }: { color: string | undefined; unknown?: boolean; fixed?: boolean; rounded?: boolean; mark?: EdgeMark }) {
   // eslint-disable-next-line shadcn/no-inline-styles -- swatch reflects runtime chart tokens; unknown matches the canvas dashed border
-  return <span aria-hidden className={cn('inline-block size-3', fixed && 'shrink-0')} style={{ backgroundColor: color, borderRadius: rounded ? CHART_MARKS.legendSwatchRadius : undefined, border: unknown ? `1px dashed ${token(colors.pattern)}` : undefined }} />;
+  return <span aria-hidden className={cn('inline-block size-3', fixed && 'shrink-0')} style={{ backgroundColor: color, borderRadius: rounded ? CHART_MARKS.legendSwatchRadius : undefined, border: unknown ? `1px dashed ${token(colors.pattern)}` : undefined, ...(mark && edgeBorder(mark)) }} />;
 }
 
 function ChartCollapseBody({ enabled, bodyRef, id, expanded, children }: { enabled: boolean; bodyRef: RefObject<HTMLDivElement | null>; id: string; expanded: boolean; children: ReactNode }) {

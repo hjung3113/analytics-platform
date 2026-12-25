@@ -120,6 +120,13 @@ export function chartTextLineHeight(font: ChartTextFont, widthOf: TextWidthOf = 
   return Math.max(font.fontSize, widthOf('国', font));
 }
 
+/** Height of a figure as a share of the font size, rounded up from the chart fonts' 0.73. */
+const FIGURE_HEIGHT = 0.75;
+/** Height in CSS pixels that one drawn line covers: a plain number has nothing below its baseline, so it needs less than its line. */
+export function chartTextInkHeight(text: string, font: ChartTextFont, widthOf: TextWidthOf = measureChartText): number {
+  return /^[-+−]?[\d.]+$/.test(text) ? font.fontSize * FIGURE_HEIGHT : chartTextLineHeight(font, widthOf);
+}
+
 /** Width in CSS pixels of the text in the font used by its drawing style. */
 export function measureChartText(text: string, { fontFamily, fontSize, fontWeight, fontStyle }: ChartTextFont): number {
   if (!text) return 0;
