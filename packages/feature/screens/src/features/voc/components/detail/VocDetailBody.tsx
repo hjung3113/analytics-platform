@@ -36,6 +36,8 @@ export interface VocDetailBodyProps {
   vocId: string;
   managedSystemId?: string;
   closeGuard: DetailCloseGuard;
+  /** Stands above the content, e.g. a failed re-read. */
+  notice?: React.ReactNode;
   isReporterOnOwnVoc: boolean;
   canRenderAllowedTask: boolean;
   me: MeResponse | null;
@@ -51,6 +53,7 @@ export function VocDetailBody({
   vocId,
   managedSystemId,
   closeGuard,
+  notice,
   isReporterOnOwnVoc,
   canRenderAllowedTask,
   me,
@@ -295,6 +298,7 @@ export function VocDetailBody({
           regions: {
             body: (
               <div ref={scrollRef}>
+                {notice}
                 {overview}
                 {body}
               </div>
@@ -319,6 +323,7 @@ export function VocDetailBody({
       {/* Section nav belongs to the standalone one-scroll frame. */}
       <DetailPanelSectionNav sections={detailSections} scrollRef={scrollRef} />
       <div ref={scrollRef} className="flex flex-col flex-1 min-h-0 overflow-y-auto pt-7 px-6 pb-16">
+        {notice}
         {overview}
         {properties}
         {body}

@@ -14,6 +14,7 @@ import { classifyActorDirectory } from '../../../../lib/cross-system/actorDirect
 import { useSignedInActor } from '../../../../lib/cross-system/useSignedInActor';
 import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
 import { useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceActors';
+import { useLostRead } from '../../../../lib/query/useLostRead';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import { isTipTapDocStructurallyEmpty } from '@ap/feature-shared';
 import { ReporterStatusBadge } from '../../../../ui/index';
@@ -32,6 +33,7 @@ import { LinkedEntityTrailSection } from '../detail/LinkedEntityTrailSection';
 import { VocStageLine } from '../detail/VocStageLine';
 import { LinkedExecutionSection } from '../detail/LinkedExecutionSection';
 import { ReporterReplyComposer } from '../detail/ReporterReplyComposer';
+import { RereadFailedNotice } from '../detail/RereadFailedNotice';
 
 export interface ReporterVocDetailProps {
   vocId: string;
@@ -52,8 +54,11 @@ export function ReporterVocDetail({
   vocId,
   variant = 'page',
 }: ReporterVocDetailProps): React.ReactElement {
-  const { data, isLoading, isError, error } = useVocDetail(vocId);
+  const detail = useVocDetail(vocId);
+  const { data, isLoading, isError, error } = detail;
   const me = useSignedInActor();
+  const detailLost = useLostRead(detail);
+  const actorLost = useLostRead(me);
   // The composer and ownership guard use two projections of the same session read.
   const session = useMeBridge();
   const workspaceActors = useWorkspaceActors();
@@ -68,7 +73,7 @@ export function ReporterVocDetail({
     [actors],
   );
 
-  if (isLoading || (me.isLoading && !isError)) {
+  if (isLoading || (me.isLoading && !detailLost)) {
     return (
       <div className="flex flex-col gap-4 p-4" aria-label="VOC 상세 불러오는 중">
         <SkeletonBlocks
@@ -82,8 +87,8 @@ export function ReporterVocDetail({
       </div>
     );
   }
-  if (isError || me.isError) {
-    if (isError && (error as { code?: string } | null)?.code === 'not_found.record')
+  if (detailLost || actorLost) {
+    if (detailLost && (error as { code?: string } | null)?.code === 'not_found.record')
       return <NotFound />;
     return (
       <div className="flex flex-col items-center justify-center py-16 px-6 text-center">
@@ -104,6 +109,14 @@ export function ReporterVocDetail({
       className={embedded ? 'flex flex-col p-4' : 'flex flex-col px-6 pt-7 pb-16'}
       data-testid="reporter-voc-detail"
     >
+      {isError || me.isError ? (
+        <RereadFailedNotice
+          onRetry={() => {
+            if (isError) void detail.refetch();
+            if (me.isError) void me.refetch();
+          }}
+        />
+      ) : null}
       <div className={embedded ? 'mb-4' : 'mb-4 pt-2'}>
         <PanelTitleBlock title={voc.title} inset="none" className="mb-1" />
         <div className="flex flex-wrap items-center gap-2 text-xs text-text-muted">
