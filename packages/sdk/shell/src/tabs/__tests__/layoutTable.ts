@@ -4,7 +4,7 @@
  * Saved sheets are written `x Daily a+b@30 | y Trend c`: id, name and screens. `+` side by side, `@` the share of the first screen in percent where it
  * is not 50, `/` one over the other, `&` in one group, `_` an empty pane, `a.1` menu a at another query. `new` is a sheet that was just made.
  * Tabs are written as in `tabTable.ts`, with their link: `a|*b+c@30=x` shows b and c and is linked to x. In an answer `=x!` reads as changed and
- * `=x?` also as changed elsewhere; a link whose sheet is gone reads as none.
+ * `=x?` also as changed elsewhere; a link whose sheet is gone reads as none. The menu `lost` is one the app no longer has.
  */
 export type Given = {
   saved: string; tabs: string;
@@ -16,7 +16,7 @@ export type Given = {
   storage?: 'newer' | 'refuses';
 };
 export type Asked = { do: 'save' } | { do: 'save-as'; name: string } | { do: 'rename'; id: string; name: string } | { do: 'delete'; id: string };
-export type Answer = 'saved' | 'unchanged' | 'nothing' | 'needs-name' | 'blank' | 'duplicate' | 'full' | 'conflict' | 'gone' | 'changed' | 'newer' | 'failed';
+export type Answer = 'saved' | 'unchanged' | 'nothing' | 'needs-name' | 'blank' | 'duplicate' | 'full' | 'conflict' | 'removed' | 'gone' | 'changed' | 'newer' | 'failed';
 export type Row = [name: string, given: Given, asked: Asked, answer: Answer, saved: string, tabs: string];
 
 const TWENTY = Array.from({ length: 20 }, (_, i) => `s${i} N${i} m${i}`).join(' | ');
@@ -50,6 +50,11 @@ export const SAVING: Row[] = [
   ['save, the write is refused', { saved: 'x Daily a', tabs: '*a.1=x', storage: 'refuses' }, save, 'failed', 'x Daily a', '*a.1=x!'],
   ['save as, the write is refused', { saved: 'x Daily a', tabs: '*b', storage: 'refuses' }, saveAs('Mine'), 'failed', 'x Daily a', '*b'],
   ['save, another window changed other sheets', { saved: 'x Daily a | y Trend c', tabs: '*a.1=x', elsewhere: 'x Daily a | y Trend d | z Month e' }, save, 'saved', 'x Daily a.1 | y Trend d | z Month e', '*a.1=x'],
+  ['save, the layout has a screen whose menu is gone', { saved: 'x Daily a+lost', tabs: '*a=x' }, save, 'removed', 'x Daily a+lost', '*a=x!'],
+  ['save, the layout has only screens whose menu is gone', { saved: 'x Daily lost', tabs: 'c|*b=x' }, save, 'removed', 'x Daily lost', 'c|*b=x!'],
+  ['save, another window put such a screen into the layout', { saved: 'x Daily a', tabs: '*a.1=x', elsewhere: 'x Daily a+lost' }, save, 'removed', 'x Daily a+lost', '*a.1=x?'],
+  ['save, only another layout has such a screen', { saved: 'x Daily a | y Trend lost', tabs: '*a.1=x' }, save, 'saved', 'x Daily a.1 | y Trend lost', '*a.1=x'],
+  ['save as from a tab whose layout has such a screen', { saved: 'x Daily a+lost', tabs: '*a=x' }, saveAs('Mine'), 'saved', 'x Daily a+lost | new Mine a', '*a=new'],
 ];
 
 export const RENAMING: Row[] = [
@@ -109,6 +114,10 @@ export const OPENING: OpenRow[] = [
   ['a partly empty sheet', { saved: 'x Daily _+a@30', tabs: '*c' }, 'x', 'show', 'c|*a=x', 'card 2'],
   ['a sheet of four panes with two screens', { saved: 'x Daily _+a+b+_', tabs: '*c' }, 'x', 'show', 'c|*a+b=x', 'card 2'],
   ['a sheet of three screens', { saved: 'x Daily a+b+c+_', tabs: '*c' }, 'x', 'board', '*c', 'caller'],
+  ['a sheet with a screen whose menu is gone', { saved: 'x Daily a+lost', tabs: '*c' }, 'x', 'board', '*c', 'caller'],
+  ['a sheet with such a screen, 20 tabs', { saved: 'x Daily lost', tabs: TABS_20 }, 'x', 'board', TABS_20, 'caller'],
+  ['a sheet with such a screen, an open tab is linked', { saved: 'x Daily a+lost', tabs: 'a=x|*c' }, 'x', 'board', 'a=x!|*c', 'caller'],
+  ['a sheet with such a screen, the shown tab is linked', { saved: 'x Daily a+lost', tabs: 'c|*a=x' }, 'x', 'board', 'c|*a=x!', 'caller'],
   ['a sheet without a screen', { saved: 'x Daily _', tabs: '*c' }, 'x', 'none', '*c', 'caller'],
   ['a sheet deleted meanwhile, with a tab that was linked to it', { saved: 'y Trend c', tabs: 'a=x|*c' }, 'x', 'none', 'a|*c', 'caller'],
 ];

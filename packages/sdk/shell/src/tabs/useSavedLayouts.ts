@@ -1,19 +1,22 @@
-import { useMemo, useRef, useLayoutEffect, type RefObject } from 'react';
+import { useMemo, useRef, useLayoutEffect, useState, type RefObject } from 'react';
 import { UNDO_WINDOW_MS, useI18n } from '@ap/kernel';
 import { useHostPlatformSelector } from '@ap/kernel/host';
 import { MAX_SHEETS, type Board } from '../board/boardModel';
 import { readBoardSession, reloadBoardSession, useBoardSession } from '../board/boardSession';
 import { boardText } from '../board/text';
 import { useForPerson } from './forPerson';
-import { startTabs, type LiveTabs, type ShownTab } from './liveTabs';
+import type { LiveTabs, ShownTab } from './liveTabs';
 import { changeLayouts, layoutList, layoutOfTab, unusedName, type LayoutAction, type LayoutAnswer, type LayoutItem, type LayoutUndo } from './savedLayouts';
 import { tabNames } from './tabNames';
 import { tabsText } from './text';
 
 /** Why a change was not made, in words. `retry`: the same change may go through the next time. */
 export type LayoutRefusal = { answer: Exclude<LayoutAnswer['answer'], 'saved' | 'unchanged'>; message: string; retry: boolean };
-/** A layout in the list. `about` tells two of one name apart: the `titles` of its screens and `when`, the period of the first one. */
-export type LayoutRow = LayoutItem & { about: string; titles: string; when: string | null };
+/**
+ * A layout in the list. `about` tells two of one name apart: the `titles` of its screens, its `number` while another reads the same, and `when`, the
+ * period of the first screen. A screen that the person may not open gives neither its title nor its period.
+ */
+export type LayoutRow = LayoutItem & { about: string; titles: string; number: string | null; when: string | null };
 /** The layout of an open tab, for its card: `name` is null where the tab says it already. */
 export type LayoutMark = { name: string; changed: boolean };
 
@@ -21,27 +24,34 @@ export type LayoutMark = { name: string; changed: boolean };
  * The person's saved layouts for the shell's one place that shows them (#4523). What a change writes is decided in `savedLayouts.ts`; this carries it
  * out, says that it was done only once it is stored, and gives the reason where it was not.
  */
-export function useSavedLayouts({ tabs, shown, last, onList }: {
-  tabs: LiveTabs | null; shown: ShownTab; last: RefObject<ShownTab | null>; onList: (change: LayoutAnswer['list']) => void;
+export function useSavedLayouts({ tabs, held, shown, last, onList }: {
+  /** `held`: `tabs`, or the one tab of a person who has no list yet, and who saves it all the same. */
+  tabs: LiveTabs | null; held: LiveTabs; shown: ShownTab; last: RefObject<ShownTab | null>; onList: (change: LayoutAnswer['list']) => void;
 }) {
-  const { userId, registry, toast } = useHostPlatformSelector(({ user, registry, toast }) => ({ userId: user.id, registry, toast }), 'shallow');
+  const { userId, registry, canOpen, toast } = useHostPlatformSelector(({ user, registry, canOpen, toast }) => ({ userId: user.id, registry, canOpen, toast }), 'shallow');
   const { lang, tx } = useI18n();
-  const { layouts: text, undo: undoLabel, unknown } = tabsText(lang);
+  const { layouts: text, undo: undoLabel, unknown, denied } = tabsText(lang);
   const boardWords = boardText(lang);
   const prefix = boardWords.sheetPrefix;
   const { board, storageNotice, unreadable } = useBoardSession(userId, prefix);
   const forPerson = useForPerson();
 
-  // A person with one tab has no list yet, and saves that tab all the same.
-  const held = useMemo(() => tabs ?? startTabs(null, shown), [tabs, shown]);
+  const [copies] = useState(() => new Map<string, number>());
   const marks = useMemo(() => new Map(held.board.sheets.flatMap(({ id }): [string, LayoutMark][] => {
     const layout = layoutOfTab(held, id, board);
     return layout ? [[id, { name: layout.sheet.name, changed: layout.changed }]] : [];
   })), [held, board]);
   const rows = useMemo(() => {
-    const names = tabNames(registry, board.sheets.map(sheet => ({ ...sheet, name: '' })), new Map(), { lang, tx, unknown });
-    return layoutList(board, tabs).map((item): LayoutRow => { const { title: titles = '', when = null } = names.get(item.id) ?? {}; return { ...item, titles, when, about: [titles, when].filter(Boolean).join(' · ') }; });
-  }, [registry, board, tabs, lang, tx, unknown]);
+    const words = { lang, tx, unknown, denied: { text: denied, canOpen } };
+    const names = tabNames(registry, board.sheets.map(sheet => ({ ...sheet, name: '' })), new Map(), words);
+    // Once more with the layout's own name, for the number of two that share the name, the screens and the period.
+    const whole = tabNames(registry, board.sheets.map(sheet => ({ ...sheet, name: `${sheet.name}\n${names.get(sheet.id)?.title ?? ''}` })), copies, words);
+    return layoutList(board, tabs, ({ menuId }) => registry.has(menuId)).map((item): LayoutRow => {
+      const { title: titles = '', when = null } = names.get(item.id) ?? {};
+      const number = whole.get(item.id)?.twin ?? null;
+      return { ...item, titles, number, when, about: [[titles, number].filter(Boolean).join(' '), when].filter(Boolean).join(' · ') };
+    });
+  }, [registry, canOpen, board, tabs, copies, lang, tx, unknown, denied]);
 
   const reload = () => { reloadBoardSession(userId, prefix); };
   const messageOf = (answer: LayoutRefusal['answer'], of: keyof typeof text.failed): string => {
@@ -50,12 +60,13 @@ export function useSavedLayouts({ tabs, shown, last, onList }: {
       case 'newer': return boardWords.storageNewer;
       case 'full': return text.full(MAX_SHEETS, rows.length < board.sheets.length);
       case 'needs-name': return text.needsName;
+      case 'removed': return text.removedScreen;
       case 'blank': case 'duplicate': case 'conflict': case 'gone': case 'changed': case 'nothing': return text[answer];
     }
   };
   /** Null once it is stored, or when there is nothing to store. */
   const change = (action: LayoutAction): { refusal: LayoutRefusal | null; undo: LayoutUndo | null; done: boolean } => {
-    const { answer, list, undo } = changeLayouts({ userId, prefix }, { tabs, shown, last: last.current }, action);
+    const { answer, list, undo } = changeLayouts({ userId, prefix, hasMenu: ({ menuId }) => registry.has(menuId) }, { tabs, shown, last: last.current }, action);
     if (answer === 'saved') { onList(list); return { refusal: null, undo, done: true }; }
     // The refusal is about what is stored now, so that is what the list shows from here on.
     if (answer !== 'newer' && answer !== 'failed') reload();

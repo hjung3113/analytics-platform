@@ -114,7 +114,7 @@ export const withShare = (tabs: LiveTabs, id: string, share: number): LiveTabs =
   return tree?.type === 'branch' ? setTree(board, id, { ...tree, sizes: [share, 100 - share] }) : board;
 });
 
-/** The list a person with one tab starts from when a second one opens. `held` is what an earlier list left: its other tabs count no more, its closed ones do. */
+/** The list a person with one tab starts from when a second one opens, they set the width of two screens, or they save a layout. `held` is what an earlier list left: its other tabs count no more, its closed ones do. */
 export function startTabs(held: LiveTabs | null, shown: ShownTab): LiveTabs {
   const sheet = held?.board.sheets.find(({ id }) => id === shown.tab) ?? held?.closed.find(one => one.sheet.id === shown.tab)?.sheet ?? blankTab(shown.tab);
   const closed = held?.closed.filter(one => one.sheet.id !== shown.tab) ?? [];

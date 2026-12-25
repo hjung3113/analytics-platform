@@ -1,8 +1,8 @@
 import type { PaneScreen } from '@ap/kernel/host';
-import { MAX_SHEETS, newSheet, removeSheet, renameSheet, restoreSheet, sameSheet, type Board, type RemovedSheet, type Sheet } from '../board/boardModel';
+import { MAX_SHEETS, newSheet, removeSheet, renameSheet, restoreSheet, samePane, sameSheet, type Board, type RemovedSheet, type Sheet } from '../board/boardModel';
 import { commitBoardSession } from '../board/boardSession';
-import { linkOf, MAX_SCREENS, openLinkTo, projectionOf, sameProjection, sheetOf, withLink, type LayoutLink, type LiveTabs } from './liveTabs';
-import { listNow, type TabsState } from './tabMoves';
+import { linkOf, openLinkTo, projectionOf, sameProjection, sheetOf, withLink, type LayoutLink, type LiveTabs } from './liveTabs';
+import { hasRemoved, listNow, needsBoard, type HasMenu, type TabsState } from './tabMoves';
 
 /**
  * Saved layouts (#4523): a layout is a sheet of the saved Board, and a tab is linked to the one it was opened from or saved as (`LayoutLink`). This file
@@ -22,17 +22,21 @@ export type LayoutAction =
   | { do: 'undo'; step: LayoutUndo };
 /**
  * Why nothing was written. `needs-name`: the tab has no layout to save over. `conflict`: another window, or the board, changed the layout since the tab saw
- * it. `changed`: the same for an undo. `gone`: the sheet is no longer there. `nothing`: no menu is shown.
+ * it. `changed`: the same for an undo. `removed`: the layout has a screen whose menu the app no longer has, which a save over it would drop. `gone`: the
+ * sheet is no longer there. `nothing`: no menu is shown.
  */
-type Refusal = 'unchanged' | 'nothing' | 'needs-name' | 'blank' | 'duplicate' | 'full' | 'conflict' | 'gone' | 'changed';
+type Refusal = 'unchanged' | 'nothing' | 'needs-name' | 'blank' | 'duplicate' | 'full' | 'conflict' | 'removed' | 'gone' | 'changed';
 type Change = { board: Board; list?: LayoutAnswer['list']; undo?: LayoutUndo };
 /** `newer`: the Board was saved by a newer build, so this one never writes it. `failed`: the browser refused. `list`: the live tabs then, from the ones there are. */
 export type LayoutAnswer = { answer: 'saved' | Refusal | 'newer' | 'failed'; list: (held: LiveTabs | null) => LiveTabs | null; undo: LayoutUndo | null };
 
 const sheetIn = (board: Board, id: string | undefined) => board.sheets.find(sheet => sheet.id === id);
 const named = (sheets: readonly Sheet[], name: string) => sheets.filter(sheet => sheet.name.trim() === name.trim());
-/** The sheet is what a change left. Which of its panes was clicked last says nothing. */
-const isStill = (board: Board, after: Sheet) => { const now = sheetIn(board, after.id); return now !== undefined && sameSheet({ ...now, selectedPaneId: after.selectedPaneId }, after); };
+/** The sheet is what a change left, with the previous screen of each pane, which an undo would drop. Which of its panes was clicked last says nothing. */
+const isStill = (board: Board, after: Sheet) => {
+  const now = sheetIn(board, after.id);
+  return now !== undefined && sameSheet({ ...now, selectedPaneId: after.selectedPaneId }, after) && now.panes.every((pane, i) => samePane(pane.previous, after.panes[i].previous));
+};
 const replaced = (board: Board, next: Sheet): Board => ({ ...board, sheets: board.sheets.map(sheet => (sheet.id === next.id ? next : sheet)) });
 
 /** The layout of an open tab; null without a link and when the sheet is gone. `elsewhere`: it is neither what the tab saw nor what the tab shows. */
@@ -45,12 +49,11 @@ export function layoutOfTab(tabs: LiveTabs, id: string, board: Board): { sheet: 
   return { sheet, changed, elsewhere: changed && !sameProjection(saved, link.seen) };
 }
 
-function planSave(board: Board, state: TabsState, name: string | null): Change | Refusal {
+function planSave(board: Board, state: TabsState, name: string | null, hasMenu: HasMenu): Change | Refusal {
   const { tab, screens } = state.shown;
-  if (screens.length === 0) return 'nothing';
   const now = listNow(state);
   const shown = sheetIn(now.board, tab);
-  if (!shown) return 'nothing';
+  if (!shown || screens.length === 0) return 'nothing';
   const seen = projectionOf(shown);
   const link = linkOf(now, tab);
   const linked = (sheet: string): LayoutAnswer['list'] => held => withLink(held ?? now, tab, { sheet, seen });
@@ -58,6 +61,7 @@ function planSave(board: Board, state: TabsState, name: string | null): Change |
     const layout = layoutOfTab(now, tab, board);
     if (!link || !layout) return 'needs-name';
     if (!layout.changed) return 'unchanged';
+    if (hasRemoved(projectionOf(layout.sheet).screens, hasMenu)) return 'removed';
     if (layout.elsewhere) return 'conflict';
     const { sheet: before } = layout;
     const after = sheetOf(seen, before.id, before.name);
@@ -85,11 +89,14 @@ function planUndo(board: Board, step: LayoutUndo, prefix: string): Change | Refu
   return without ? { board: without.board, list } : 'changed';
 }
 
+/** `prefix` names an empty sheet. */
+type Place = { prefix: string; hasMenu: HasMenu };
+
 /** What `action` makes of the Board as it is stored now, or why it makes nothing. */
-function planLayout(board: Board, state: TabsState, action: LayoutAction, prefix: string): Change | Refusal {
+function planLayout(board: Board, state: TabsState, action: LayoutAction, { prefix, hasMenu }: Place): Change | Refusal {
   switch (action.do) {
-    case 'save': return planSave(board, state, null);
-    case 'save-as': return planSave(board, state, action.name);
+    case 'save': return planSave(board, state, null, hasMenu);
+    case 'save-as': return planSave(board, state, action.name, hasMenu);
     case 'rename': {
       const sheet = sheetIn(board, action.id);
       if (!sheet) return 'gone';
@@ -107,11 +114,11 @@ function planLayout(board: Board, state: TabsState, action: LayoutAction, prefix
   }
 }
 
-/** Carries `action` out on the person's saved Board: written, or nothing is changed and the answer says why. `prefix` names an empty sheet. */
-export function changeLayouts({ userId, prefix }: { userId: string; prefix: string }, state: TabsState, action: LayoutAction): LayoutAnswer {
+/** Carries `action` out on the person's saved Board: written, or nothing is changed and the answer says why. */
+export function changeLayouts({ userId, ...place }: Place & { userId: string }, state: TabsState, action: LayoutAction): LayoutAnswer {
   const made: { plan: Change | Refusal } = { plan: 'unchanged' };
-  const outcome = commitBoardSession(userId, prefix, board => {
-    made.plan = planLayout(board, state, action, prefix);
+  const outcome = commitBoardSession(userId, place.prefix, board => {
+    made.plan = planLayout(board, state, action, place);
     return typeof made.plan === 'string' ? board : made.plan.board;
   });
   const { plan } = made;
@@ -120,14 +127,14 @@ export function changeLayouts({ userId, prefix }: { userId: string; prefix: stri
   return typeof plan === 'string' ? refused(plan) : { answer: 'saved', list: plan.list ?? (held => held), undo: plan.undo ?? null };
 }
 
-/** `tab`: the open tab linked to it, and whether that one is `changed`. `opens`: more screens than a tab has open on the board. */
+/** `tab`: the open tab linked to it, and whether that one is `changed`. `opens`: on the board where a tab cannot show it whole (`needsBoard`). */
 export type LayoutItem = { id: string; name: string; screens: readonly PaneScreen[]; tab: string | null; changed: boolean; opens: 'tab' | 'board' };
 /** The layouts of the Board in its order. A sheet without a screen is none. */
-export const layoutList = (board: Board, tabs: LiveTabs | null): LayoutItem[] => board.sheets.flatMap(sheet => {
+export const layoutList = (board: Board, tabs: LiveTabs | null, hasMenu: HasMenu): LayoutItem[] => board.sheets.flatMap(sheet => {
   const { screens } = projectionOf(sheet);
   if (screens.length === 0) return [];
   const tab = tabs && openLinkTo(tabs, sheet.id)?.tab;
-  return { id: sheet.id, name: sheet.name, screens, tab: tab ?? null, changed: !!tab && layoutOfTab(tabs, tab, board)?.changed === true, opens: screens.length > MAX_SCREENS ? 'board' : 'tab' };
+  return { id: sheet.id, name: sheet.name, screens, tab: tab ?? null, changed: !!tab && layoutOfTab(tabs, tab, board)?.changed === true, opens: needsBoard(screens, hasMenu) ? 'board' : 'tab' };
 });
 
 /** `name`, or with the smallest number that no sheet has yet: `name (2)`. */

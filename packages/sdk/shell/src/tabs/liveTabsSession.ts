@@ -65,7 +65,7 @@ const sessions = createDocumentSessions<LiveTabs | null>({
   },
 });
 
-/** The live tabs of `owner` in this window; null while they have never had a second one. */
+/** The live tabs of `owner` in this window; null until they first have a second one, set the width of two screens, or save a layout. */
 export function useLiveTabs(owner: string): { tabs: LiveTabs | null; update: DocumentUpdate<LiveTabs | null> } {
   const { board, update } = sessions.useSession(owner, '');
   return { tabs: board, update };

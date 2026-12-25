@@ -151,7 +151,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, railHo
     const { menuId, row, recorded } = picked;
     return act(picked.newTab ? { do: 'new' } : recorded === undefined ? { do: 'pick', menuId, row } : { do: 'resume', address: placeOf(recorded) }, { picked });
   };
-  const layouts = useSavedLayouts({ tabs, shown, last, onList: update });
+  const layouts = useSavedLayouts({ tabs, held: named, shown, last, onList: update });
   const openLayout = (id: string) => {
     const board = layouts.boardWith(id);
     if (board) act({ do: 'layout', board, id, newId: newSheet('', new Set()).id });

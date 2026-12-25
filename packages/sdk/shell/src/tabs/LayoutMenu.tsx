@@ -1,10 +1,11 @@
 import { AlertTriangle, MoreHorizontal, PanelsTopLeft } from 'lucide-react';
-import { useId, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
+import { useId, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { useHostPlatformSelector, useMainTab } from '@ap/kernel/host';
 import { Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Popover, PopoverContent, PopoverTrigger, useImeEnterGuard } from '@ap/ui';
 import { boardText } from '../board/text';
 import { SHELL_MESSAGES } from '../messages';
+import { MAX_SCREENS } from './liveTabs';
 import { FOCUS_RING, RAIL_BUTTON } from './railButton';
 import type { TabName } from './tabNames';
 import { tabsText } from './text';
@@ -111,17 +112,19 @@ function LayoutPanel({ ref, layouts, name, mark, screens, onSaved, onOpen }: Pic
 
   const save = (to: string | null) => {
     const { refusal, done } = layouts.save(to);
-    if (done) { onSaved(); return; }
+    if (done) { onSaved(); return null; }
     // Its button is off from now on, or gone with the layout.
     if (!refusal) next.current = 'save-as';
     else if (refusal.answer === 'needs-name') next.current = 'name';
     setProblem({ save: refusal && { ...refusal, tried: { save: to } }, list: null });
+    return refusal;
   };
   const rename = (id: string, to: string) => {
     const refusal = layouts.rename(id, to);
-    if (!refusal) { leaveRenaming(id); return; }
+    if (!refusal) { leaveRenaming(id); return null; }
     if (refusal.answer === 'gone') { next.current = { row: undefined }; setRenaming(null); }
     setProblem({ save: null, list: { ...refusal, tried: { rename: id, to } } });
+    return refusal;
   };
   const remove = (row: LayoutRow) => {
     const at = rows.indexOf(row);
@@ -129,7 +132,27 @@ function LayoutPanel({ ref, layouts, name, mark, screens, onSaved, onOpen }: Pic
     if (!refusal || refusal.answer === 'gone') next.current = { row: (rows.at(at + 1) ?? rows[at - 1])?.id };
     setProblem({ save: null, list: refusal && { ...refusal, tried: { remove: row } } });
   };
-  const again = (tried: Attempt) => { if ('save' in tried) save(tried.save); else if ('rename' in tried) rename(tried.rename, tried.to); else remove(tried.remove); };
+  /** The name in the field now, which the person may have edited since. */
+  const nameIn = (spot: 'name' | 'rename', tried: string) => { const field = find(spot); return field instanceof HTMLInputElement ? field.value : tried; };
+  const again = (tried: Attempt) => {
+    if ('remove' in tried) { remove(tried.remove); return; }
+    const refusal = 'rename' in tried ? rename(tried.rename, nameIn('rename', tried.to)) : save(tried.save === null ? null : nameIn('name', tried.save));
+    // The button that was pressed is gone with a reason that another try does not help.
+    if (refusal && !refusal.retry) next.current ??= 'rename' in tried ? 'rename' : 'name';
+  };
+
+  /** Down from the search to the rows, between them, and up to it again. The other controls of a row keep their own keys. */
+  const onArrow = (event: KeyboardEvent<HTMLElement>) => {
+    const { key, target, nativeEvent } = event;
+    if ((key !== 'ArrowDown' && key !== 'ArrowUp') || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || nativeEvent.isComposing || event.keyCode === 229) return;
+    const stops = Array.from(root.current?.querySelectorAll<HTMLElement>('[data-spot="search"], [data-layout]') ?? []);
+    const at = stops.findIndex(stop => stop === target);
+    const to = at < 0 ? undefined : stops[at + (key === 'ArrowDown' ? 1 : -1)];
+    if (!to) return;
+    event.preventDefault();
+    to.focus({ preventScroll: true });
+    to.scrollIntoView({ block: 'nearest' });
+  };
 
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const rows = layouts.rows.filter(({ name: own, about }) => { const all = `${own} ${about}`.toLowerCase(); return words.every(word => all.includes(word)); });
@@ -147,7 +170,7 @@ function LayoutPanel({ ref, layouts, name, mark, screens, onSaved, onOpen }: Pic
       <ProblemLine id={`${base}-save-problem`} problem={problem.save} onRetry={again} />
       <Stores id={`${base}-stores`} screens={screens} />
     </section>}
-    <section aria-labelledby={`${base}-list`} className="flex min-h-0 flex-1 flex-col py-2">
+    <section aria-labelledby={`${base}-list`} className="flex min-h-0 flex-1 flex-col py-2" onKeyDown={onArrow}>
       <h2 id={`${base}-list`} className="px-4 py-1 t-nav-group text-text-muted">{text.list}</h2>
       {(layouts.rows.length > SEARCH_ABOVE || query !== '') && <div className="shrink-0 px-4 pb-2 pt-1">
         <Input inputSize="toolbar" data-spot="search" value={query} placeholder={text.find} aria-label={text.find} onChange={event => { setQuery(event.target.value); }} />
@@ -211,11 +234,12 @@ function Stores({ id, screens }: { id: string; screens: number }) {
   </div>;
 }
 
-function Row({ row: { id, name, about, titles, when, screens, tab, changed, opens }, twin, onOpen, onRename, onRemove }: { row: LayoutRow; twin: boolean; onOpen: () => void; onRename: () => void; onRemove: () => void }) {
+function Row({ row: { id, name, about, titles, number, when, screens, tab, changed, opens }, twin, onOpen, onRename, onRemove }: { row: LayoutRow; twin: boolean; onOpen: () => void; onRename: () => void; onRemove: () => void }) {
   const { layouts: text } = tabsText(useI18n().lang);
   const menu = useRef<HTMLButtonElement>(null);
   const picked = useRunOnClose();
-  const does = opens === 'board' ? text.opensBoard(screens.length) : tab === null ? text.opensNew : changed ? text.goesToChanged : text.goesTo;
+  const helpId = useId();
+  const does = opens === 'board' ? (screens.length > MAX_SCREENS ? text.opensBoard(screens.length) : text.opensBoardRemoved) : tab === null ? text.opensNew : changed ? text.goesToChanged : text.goesTo;
   const menuName = text.menuOf(twin ? `${name} (${about})` : name);
   return <li className="flex items-center gap-1">
     <button type="button" data-layout={id} aria-label={`${name}, ${about}, ${does}`} title={`${name}\n${about}`} onClick={onOpen}
@@ -223,15 +247,17 @@ function Row({ row: { id, name, about, titles, when, screens, tab, changed, open
       <PanelsTopLeft className="size-4 shrink-0 text-text-muted" aria-hidden />
       <span className="grid min-w-0 flex-1">
         <span data-line className="flex min-w-0 items-baseline gap-2"><span className="min-w-0 flex-1 truncate text-sm text-text-primary">{name}</span><span className="shrink-0 text-caption text-text-secondary">{does}</span></span>
-        {/* The period tells two layouts of the same screens apart, so the screens are cut first. */}
-        <span data-line className="flex min-w-0 text-caption text-text-secondary"><span className="min-w-0 truncate">{titles}</span>{when && <span className="shrink-0 whitespace-pre">{` · ${when}`}</span>}</span>
+        {/* The number and the period tell two layouts of the same screens apart, so the screens are cut first. */}
+        <span data-line className="flex min-w-0 text-caption text-text-secondary"><span className="min-w-0 truncate">{titles}</span>{(number ?? when) && <span className="shrink-0 whitespace-pre">{`${number ? ` ${number}` : ''}${when ? ` · ${when}` : ''}`}</span>}</span>
       </span>
     </button>
     <DropdownMenu modal={false} onOpenChange={open => { if (open) picked.clear(); }}>
       <DropdownMenuTrigger asChild><Button ref={menu} type="button" variant="ghost" size="icon-sm" aria-label={menuName} title={menuName}><MoreHorizontal className="size-3.5" aria-hidden /></Button></DropdownMenuTrigger>
       <DropdownMenuContent align="end" onCloseAutoFocus={event => { picked.run(event, menu.current); }}>
         <DropdownMenuItem onSelect={() => { picked.queue(onRename); }}>{text.rename}</DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => { picked.queue(onRemove); }}>{text.remove}</DropdownMenuItem>
+        <DropdownMenuItem aria-describedby={helpId} onSelect={() => { picked.queue(onRemove); }}>
+          <span className="grid gap-0.5"><span>{text.remove}</span><span id={helpId} aria-hidden className="text-xs text-text-secondary">{text.removeHelp}</span></span>
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   </li>;

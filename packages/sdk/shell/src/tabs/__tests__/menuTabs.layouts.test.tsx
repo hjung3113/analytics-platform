@@ -185,6 +185,45 @@ describe('a save that is refused keeps the text and the focus, and says why', ()
     expect([saved(), panel(), toasts().includes('«밤» 배치를 저장했습니다')]).toEqual([['밤: b'], null, true]);
   });
 
+  it('«다시 시도» saves the name that is in the field by then', async () => {
+    await two();
+    await openPanel();
+    type('밤');
+    const blocked = refusing();
+    fireEvent.submit(field());
+    await settle();
+    type('새벽');
+    blocked.mockRestore();
+    await pressIn('다시 시도');
+    expect([saved(), toasts().includes('«새벽» 배치를 저장했습니다')]).toEqual([['새벽: b'], true]);
+  });
+
+  it('«다시 시도» of a name that is refused by then says why, with focus in the field', async () => {
+    await two();
+    await openPanel();
+    const blocked = refusing();
+    fireEvent.submit(field());
+    await settle();
+    type(' ');
+    blocked.mockRestore();
+    await pressIn('다시 시도');
+    expect([saved(), reason(), document.activeElement]).toEqual([[], '배치 이름을 입력하세요.', field()]);
+  });
+
+  it('removed: a layout with a screen whose menu is gone is not saved over, and can be saved as a new one', async () => {
+    await two();
+    await saveFirst();
+    const [mine] = board().sheets.slice(-1);
+    await elsewhere([{ ...sheet(mine.id, mine.name, at('b'), at('lost')) }]);
+    await openPanel();
+    const before = localStorage.getItem(KEY);
+    await pressIn('배치 저장');
+    expect([reason(), localStorage.getItem(KEY)]).toEqual(['이 배치에는 더는 열 수 없는 화면이 있습니다. 새 배치로 저장하세요.', before]);
+    await pressIn('새 배치로 저장');
+    await pressIn('배치 저장');
+    expect(saved()).toEqual(['메뉴 b: b+lost', '메뉴 b (2): b']);
+  });
+
   it('newer: in the words of the board, with nothing to try again', async () => {
     await two();
     await openPanel();
@@ -267,6 +306,19 @@ describe('the list', () => {
     expect(title()).toBe('메뉴 b');
   });
 
+  it('opens one with a screen whose menu is gone on the board, which shows that pane as unavailable beside the other', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    write(sheet('s0', '시트 1'), sheet('s1', '아침', at('a'), at('lost')));
+    await two();
+    await openPanel();
+    await press(layoutRow(/^아침, 메뉴 a \| 없어진 화면.*, 없어진 화면 포함 · 분석 보드에서 열기$/));
+    await waitFor(() => { expect(window.location.pathname).toBe('/board'); });
+    expect([window.location.search, names()]).toEqual([expect.stringContaining('s1'), ['메뉴 a', '메뉴 b']]);
+    expect(await screen.findAllByText('더는 보드에서 열 수 없는 화면')).toHaveLength(1);
+    expect(await screen.findByLabelText('a note')).toBeTruthy();
+    expect(saved()).toEqual(['아침: a+lost']);
+  });
+
   it('asks before it leaves unsaved input, and stays with it on «머무르기»', async () => {
     write(sheet('s1', '아침', at('c')));
     await two();
@@ -304,6 +356,36 @@ describe('the list', () => {
     fireEvent.submit(inRow());
     await settle();
     expect([saved()[1], document.activeElement]).toEqual(['한낮: c', layoutRow(/^한낮/)]);
+  });
+
+  it('«다시 시도» renames to the name that is in the field by then', async () => {
+    three();
+    await two();
+    await openPanel();
+    await rowMenu('점심', '이름 바꾸기');
+    const inRow = panel()!.querySelector<HTMLInputElement>('li input')!;
+    fireEvent.change(inRow, { target: { value: '한낮' } });
+    const blocked = refusing();
+    fireEvent.submit(inRow);
+    await settle();
+    expect(reason()).toBe('배치 이름을 바꾸지 못했습니다.');
+    fireEvent.change(inRow, { target: { value: '오후' } });
+    blocked.mockRestore();
+    await pressIn('다시 시도');
+    expect([saved()[1], document.activeElement]).toEqual(['오후: c', layoutRow(/^오후/)]);
+  });
+
+  it('says what a delete takes along before it is pressed', async () => {
+    three();
+    await two();
+    await openPanel();
+    const button = inPanel().getByRole('button', { name: '점심 배치 메뉴' });
+    act(() => { button.focus(); });
+    fireEvent.keyDown(button, { key: 'Enter' });
+    const item = await screen.findByRole('menuitem', { name: '삭제' });
+    const what = '열려 있는 탭은 남고, 분석 보드의 시트도 함께 사라집니다.';
+    expect(item).toHaveAccessibleDescription(what);
+    expect([within(item).getByText(what).classList.contains('sr-only'), saved().length]).toEqual([false, 3]);
   });
 
   it('deletes at once, with focus on the neighbouring row; open tabs stay, and the undo brings it back', async () => {
@@ -361,6 +443,19 @@ describe('the list', () => {
     expect([rows().length, document.activeElement]).toEqual([7, search]);
   });
 
+  it('numbers rows that read the same, in the row and in the name of its menu, and keeps the number of a row while it has a twin', async () => {
+    write(sheet('t1', '같은', at('a')), sheet('t2', '같은', at('a', '&part=x')), sheet('t3', '같은', at('a', '&part=y')), sheet('u1', '다른', at('a')), sheet('u2', '같은', at('b')));
+    await two();
+    await openPanel();
+    const label = (name: string, number: string) => expect.stringMatching(new RegExp(`^${name}${number} · 2026`));
+    const menus = () => [...panel()!.querySelectorAll('li [aria-haspopup="menu"]')].map(one => one.getAttribute('aria-label'));
+    expect(rows()).toEqual([label('같은, 메뉴 a', ' \\(1\\)'), label('같은, 메뉴 a', ' \\(2\\)'), label('같은, 메뉴 a', ' \\(3\\)'), label('다른, 메뉴 a', ''), label('같은, 메뉴 b', '')]);
+    expect(menus().slice(0, 3)).toEqual([1, 2, 3].map(n => expect.stringMatching(new RegExp(`^같은 \\(메뉴 a \\(${n}\\) · 2026.*\\) 배치 메뉴$`))));
+    expect([layoutRow(/\(2\)/).textContent, layoutRow(/\(2\)/).title]).toEqual([expect.stringContaining('메뉴 a (2) · 2026'), expect.stringMatching(/^같은\n메뉴 a \(2\) · 2026/)]);
+    await elsewhere([sheet('t2', '같은', at('a', '&part=x')), sheet('t3', '같은', at('a', '&part=y'))]);
+    expect(rows()).toEqual([label('같은, 메뉴 a', ' \\(2\\)'), label('같은, 메뉴 a', ' \\(3\\)')]);
+  });
+
   it('says that it cannot read the layouts, not that there are none', async () => {
     localStorage.setItem(KEY, '{broken');
     await two();
@@ -393,6 +488,42 @@ describe('the keyboard', () => {
     await act(async () => { fireEvent.keyDown(document.activeElement!, { key: 'Escape' }); });
     await settle();
     expect([panel(), document.activeElement]).toEqual([null, trigger()]);
+  });
+
+  const arrow = (key: 'ArrowDown' | 'ArrowUp', more: object = {}) => fireEvent.keyDown(document.activeElement!, { key, ...more });
+  const seven = () => { write(...Array.from({ length: 7 }, (_, i) => sheet(`s${i}`, `배치 ${i}`, at('a')))); };
+  const spot = () => (document.activeElement as HTMLElement).dataset.layout ?? (document.activeElement as HTMLElement).dataset.spot;
+
+  it('the arrows go from the search to the rows and back, and bring the row into view', async () => {
+    seven();
+    await two();
+    await openPanel();
+    act(() => { inPanel().getByRole('textbox', { name: '배치 이름이나 화면 이름으로 찾기' }).focus(); });
+    const seen = vi.spyOn(Element.prototype, 'scrollIntoView');
+    // False: the browser is told not to scroll the list or move the caret.
+    expect([arrow('ArrowDown'), spot()]).toEqual([false, 's0']);
+    expect([seen.mock.contexts.at(-1), seen.mock.lastCall]).toEqual([document.activeElement, [{ block: 'nearest' }]]);
+    arrow('ArrowDown');
+    expect(spot()).toBe('s1');
+    arrow('ArrowUp'); arrow('ArrowUp');
+    expect(spot()).toBe('search');
+    expect([arrow('ArrowUp'), spot()]).toEqual([true, 'search']);
+    act(() => { layoutRow(/^배치 6/).focus(); });
+    arrow('ArrowDown');
+    expect(spot()).toBe('s6');
+    expect([...panel()!.querySelectorAll('[data-layout], [data-spot="search"]')].some(one => one.hasAttribute('tabindex'))).toBe(false);
+  });
+
+  it('an arrow goes over the rows that match only, and does nothing while a syllable is composed or with a modifier', async () => {
+    seven();
+    await two();
+    await openPanel();
+    const search = inPanel().getByRole('textbox', { name: '배치 이름이나 화면 이름으로 찾기' });
+    act(() => { search.focus(); });
+    fireEvent.change(search, { target: { value: '배치 4' } });
+    for (const more of [{ isComposing: true }, { keyCode: 229 }, { shiftKey: true }, { altKey: true }]) expect([arrow('ArrowDown', more), spot()]).toEqual([true, 'search']);
+    arrow('ArrowDown');
+    expect(spot()).toBe('s4');
   });
 
   it('a menu picked from the sidebar closes it', async () => {

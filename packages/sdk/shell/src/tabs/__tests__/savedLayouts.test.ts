@@ -12,7 +12,8 @@ import { OPENING, RENAMING, SAVING, UNDOING, type Given } from './layoutTable';
 
 const PERSON = { userId: 'u1', prefix: 'Sheet' };
 const KEY = 'platform:board:v2:u1';
-const facts: MenuFacts = { startMenuId: 'start', rowOf: () => undefined, addressOf: ({ menuId, query }) => `/${menuId}${query}` };
+const hasMenu = ({ menuId }: PaneScreen) => menuId !== 'lost';
+const facts: MenuFacts = { startMenuId: 'start', rowOf: () => undefined, addressOf: screen => (hasMenu(screen) ? `/${screen.menuId}${screen.query}` : null) };
 
 const screenOf = (text: string): PaneScreen => { const [menuId, v] = text.split('.'); return { menuId, params: {}, query: v ? `?v=${v}` : '' }; };
 const textOf = ({ menuId, query }: PaneScreen) => menuId + query.replace('?v=', '.');
@@ -89,7 +90,7 @@ const block = (storage: Given['storage']) => {
   if (storage === 'newer') localStorage.setItem(KEY, NEWER);
   return storage === 'refuses' ? vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('full'); }) : null;
 };
-const ask = (state: TabsState, action: LayoutAction): LayoutAnswer => { let answer!: LayoutAnswer; act(() => { answer = changeLayouts(PERSON, state, action); }); return answer; };
+const ask = (state: TabsState, action: LayoutAction): LayoutAnswer => { let answer!: LayoutAnswer; act(() => { answer = changeLayouts({ ...PERSON, hasMenu }, state, action); }); return answer; };
 const landed = (state: TabsState, answer: LayoutAnswer): TabsState => ({ ...state, tabs: answer.list(state.tabs) });
 const idsIn = (...texts: (string | undefined)[]) => texts.flatMap(text => text?.split(' | ').map(sheetId) ?? []).filter(id => id !== 'new');
 
@@ -138,7 +139,7 @@ describe('saving, renaming and deleting a layout (#4523)', () => {
   it('goes without a Board on screen too, on empty storage beside the empty sheet of a fresh Board', () => {
     const answer = ask(stateOf({ saved: 'x Daily a', tabs: '*b' }), { do: 'save-as', name: 'Mine' });
     expect([answer.answer, savedText(stored(), [])]).toEqual(['saved', 'new Sheet-1 _ | new Mine b']);
-    expect(layoutList(stored(), null).map(({ name }) => name)).toEqual(['Mine']);
+    expect(layoutList(stored(), null, hasMenu).map(({ name }) => name)).toEqual(['Mine']);
     ask(stateOf({ saved: 'x Daily a', tabs: '*b' }), { do: 'undo', step: answer.undo! });
     expect(savedText(stored(), [])).toBe('new Sheet-1 _');
   });
@@ -222,6 +223,15 @@ describe('undo', () => {
     expect(ask(stateOf(given), { do: 'undo', step: undo! }).answer).toBe('changed');
     localStorage.setItem(KEY, JSON.stringify(after));
     expect(ask(stateOf(given), { do: 'undo', step: undo! }).answer).toBe('saved');
+  });
+
+  it.each<LayoutAction>([{ do: 'save' }, { do: 'save-as', name: 'Mine' }])('of $do is refused once a pane has another previous screen, which the sheet keeps', action => {
+    const given = { saved: 'x Daily a', tabs: '*a+b=x' };
+    const session = open(given);
+    const { undo } = ask(stateOf(given), action);
+    act(() => { session.result.current.update(board => ({ ...board, sheets: board.sheets.map(sheet => ({ ...sheet, panes: sheet.panes.map((pane, i) => (i === sheet.panes.length - 1 ? { ...pane, previous: screenOf('d') } : pane)) })) })); });
+    const before = localStorage.getItem(KEY);
+    expect([before?.includes('"menuId":"d"'), ask(stateOf(given), { do: 'undo', step: undo! }).answer, localStorage.getItem(KEY)]).toEqual([true, 'changed', before]);
   });
 
   it('of save as leaves the old link away when another open tab got it since', () => {
@@ -383,12 +393,17 @@ describe('the list of layouts', () => {
   it("gives each in the Board's order, with its open tab and where it opens, without the ones that hold no screen", () => {
     const board = boardFrom('w Empty _ | x Daily a+b | y Trend c | z Wide a+b+c+d | v Free d');
     const { tabs } = stateOf({ saved: 'x Daily a+b | y Trend c | v Free d', tabs: '*a.1=x|c=y|d=v' });
-    expect(layoutList(board, closeTab(tabs!, 't3')!.tabs)).toEqual([
+    expect(layoutList(board, closeTab(tabs!, 't3')!.tabs, hasMenu)).toEqual([
       { id: 'x', name: 'Daily', screens: [screenOf('a'), screenOf('b')], tab: 't1', changed: true, opens: 'tab' },
       { id: 'y', name: 'Trend', screens: [screenOf('c')], tab: 't2', changed: false, opens: 'tab' },
       { id: 'z', name: 'Wide', screens: ['a', 'b', 'c', 'd'].map(screenOf), tab: null, changed: false, opens: 'board' },
       { id: 'v', name: 'Free', screens: [screenOf('d')], tab: null, changed: false, opens: 'tab' },
     ]);
+  });
+  it('sends one with a screen whose menu is gone to the board, also when an open tab is linked to it', () => {
+    const board = boardFrom('x Daily a+lost | y Trend lost | z Free a+b');
+    const { tabs } = stateOf({ saved: 'x Daily a+lost', tabs: '*a=x' });
+    expect(layoutList(board, tabs, hasMenu).map(({ id, tab, opens }) => [id, tab, opens])).toEqual([['x', 't1', 'board'], ['y', null, 'board'], ['z', null, 'tab']]);
   });
   it.each([['Mine', 'Mine'], [' Daily ', 'Daily (3)'], ['Daily (2)', 'Daily (2) (2)']])('makes the name %s unused: %s', (name, unused) => {
     expect(unusedName(boardFrom('x Daily a | y Trend c').sheets.concat({ ...freshBoard('n').sheets[0], id: 'n', name: 'Daily (2) ' }), name)).toBe(unused);

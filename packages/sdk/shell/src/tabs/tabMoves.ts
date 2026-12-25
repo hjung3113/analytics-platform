@@ -22,7 +22,10 @@ export type TabAction =
   | { do: 'reopen'; id: string; show: boolean }
   /** The saved layout `id` of the person's `board`, in the tab `newId` when no open one is linked to it. */
   | { do: 'layout'; board: Board; id: string; newId: string };
-/** What the plan asks about menus: the one a window starts on, the one whose row stands for a detail screen, and the address of a screen without the state that nobody sees. */
+/**
+ * What the plan asks about menus: the one a window starts on, the one whose row stands for a detail screen, and the address of a screen without the state
+ * that nobody sees, null where the app no longer has its menu.
+ */
 export type MenuFacts = { startMenuId: string | undefined; rowOf: (menuId: string) => string | undefined; addressOf: (screen: PaneScreen) => string | null };
 
 /**
@@ -41,9 +44,16 @@ export type TabMove = {
   flash?: boolean;
   /** No more tabs may be opened. Nothing else happens. */
   full?: boolean;
-  /** A layout of more screens than a tab has opens at this address of the board. Nothing else happens. */
+  /** A layout that only the board shows whole (`needsBoard`) opens at this address of it. Nothing else happens. */
   boardHref?: string;
 };
+
+/** Whether the app still has the menu of a screen. */
+export type HasMenu = (screen: PaneScreen) => boolean;
+/** One of the screens is of a menu that the app no longer has. No tab can show it. */
+export const hasRemoved = (screens: readonly PaneScreen[], hasMenu: HasMenu): boolean => !screens.every(hasMenu);
+/** A layout that only the board shows whole: it has more screens than a tab, or a removed one, which the board shows as unavailable beside the others. */
+export const needsBoard = (screens: readonly PaneScreen[], hasMenu: HasMenu): boolean => screens.length > MAX_SCREENS || hasRemoved(screens, hasMenu);
 
 const same = (held: LiveTabs | null) => held;
 const stay = (focus: FocusAim): TabMove => ({ write: { do: 'none' }, list: same, focus });
@@ -131,7 +141,7 @@ export function planMove(state: TabsState, action: TabAction, facts: MenuFacts):
       const saved = action.board.sheets.find(({ id }) => id === action.id);
       const seen = saved && projectionOf(saved);
       if (!seen || seen.screens.length === 0) return stay('caller');
-      if (seen.screens.length > MAX_SCREENS) return { ...stay('caller'), boardHref: sheetHref(action.id) };
+      if (needsBoard(seen.screens, screen => facts.addressOf(screen) !== null)) return { ...stay('caller'), boardHref: sheetHref(action.id) };
       const linked = openLinkTo(now, action.id);
       if (linked) return planMove(state, { do: 'show', id: linked.tab }, facts);
       if (full) return { ...stay('caller'), full: true };
