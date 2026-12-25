@@ -40,8 +40,9 @@ Usage:
 up provisions platform-verify on localhost:5439 and brings the `platform` template to the final identity (cutover-0076
 then db:migrate; idempotent). create clones `platform`, writes $WAVE_STATE/env.verify.<name>, and runs db:migrate
 from <checkout> (default: this script's checkout). A new platform_<name> has at most 35 characters and does not
-end like a test clone (_c<8 hex>_<number>). drop also drops the clones a killed test run of that database left, and
-removes the env file after the DB drops.
+end like a test clone (_c<8 hex>_<number>). drop also drops the clones a killed test run of that database left, except
+one killed while it was being made and a clone of a clone; `down` names what is left. It removes the env file after
+the DB drops.
 drop/reset-rate-limits/has-preview-fixtures use platform_<name>; has-preview-fixtures reports whether the
 [preview] fixture cluster exists (one JSON line with a "fixtures" bool).
 down removes the shared container; it refuses while any platform_<name> database exists unless --force.
