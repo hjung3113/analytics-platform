@@ -2776,6 +2776,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     expect(named).toHaveTextContent('저장해 둔 공정, Line 값이 지워지고');
     await user.click(within(named).getByRole('button', { name: '현재 Scope로 덮어쓰기' }));
     await waitFor(() => expect(store.rows.get(L1.id)).toMatchObject({ version: theirs.version + 1, savedScopeId: 'FDRY', context: { roomNames: ['ETCH'] } }));
+    expect(store.rows.get(L1.id)).not.toHaveProperty('context.lineNames');
     expect(update.mock.calls.map(([, , { expectedVersion }]) => expectedVersion)).toEqual([mine.version, mine.version, theirs.version]);
   }, 15_000);
 
