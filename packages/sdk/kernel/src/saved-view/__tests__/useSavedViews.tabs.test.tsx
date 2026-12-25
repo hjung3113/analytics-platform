@@ -226,9 +226,9 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
     /** Another window of the person saves over the view. */
     const theirs = (store: ReturnType<typeof createFakeSavedViewStore>, q = '2') => store.update('chart', { page: [['q', q]] }, { expectedVersion: 1 });
     const storedQ = (store: ReturnType<typeof createFakeSavedViewStore>) => { const row = store.rows.get('chart')!; return row.kind === 'menu-view' ? new URLSearchParams(row.page as [string, string][]).get('q') : null; };
-    const press = async (start: ReturnType<SavedViews['startSave']>, ...args: Parameters<ReturnType<SavedViews['startSave']>['saveToSelected']>) => {
+    const press = async (start: ReturnType<SavedViews['startSave']>, ...args: Parameters<ReturnType<ReturnType<SavedViews['startSave']>['overwrite']>['save']>) => {
       let result!: Awaited<ReturnType<SavedViews['saveToSelected']>>;
-      await act(async () => { result = await start.saveToSelected(...args); });
+      await act(async () => { result = await start.overwrite().save(...args); });
       return result.ok ? 'saved' : 'code' in result ? result.code : result.reason;
     };
     /** Holds every list read until it is let go. */
@@ -282,6 +282,48 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
       expect([await press(start), storedQ(store)]).toEqual(['conflict', '2']);
       if (how === 'still being read') await read(); else { await act(async () => { views.refresh(); }); await quiet(); }
       expect([await press(start), storedQ(store)]).toEqual(['saved', '9']);
+    });
+
+    it('an overwrite asked about before the newer copy was read is refused, and the next one of the same save goes over that copy', async () => {
+      const store = await mount();
+      await edit('9');
+      const start = views.startSave();
+      await theirs(store);
+      const read = holdLists(store);
+      expect(await press(start)).toBe('conflict');
+      const asked = start.overwrite();
+      await read();
+      await act(async () => { expect(await asked.save()).toEqual({ ok: false, reason: 'conflict' }); });
+      await quiet();
+      expect(storedQ(store)).toBe('2');
+      expect([await press(start), storedQ(store)]).toEqual(['saved', '9']);
+    });
+
+    it('a conflict told for one save says nothing for another one that was started before the newer copy was read', async () => {
+      const store = await mount();
+      await edit('9');
+      const other = views.startSave();
+      await theirs(store);
+      expect(await save()).toBe('conflict');
+      expect([await press(other), storedQ(store)]).toEqual(['conflict', '2']);
+      await quiet();
+      expect([await press(other), storedQ(store)]).toEqual(['saved', '9']);
+    });
+
+    it('a conflict that answers after the newer copy was read says nothing for a version saved after that', async () => {
+      const store = await mount();
+      await edit('9');
+      await theirs(store);
+      const read = holdLists(store);
+      expect(await save()).toBe('conflict');
+      const land = holdUpdate(store);
+      act(() => { void views.saveToSelected(); });
+      await read();
+      await land();
+      await act(async () => { await store.update('chart', { page: [['q', '3']] }, { expectedVersion: 2 }); views.refresh(); });
+      await quiet();
+      expect([await save(), storedQ(store)]).toEqual(['conflict', '3']);
+      expect([await save(), storedQ(store)]).toEqual(['saved', '9']);
     });
 
     it('a copy of another menu version is not saved over, by the dialog or the menu, until it is one of this menu again', async () => {

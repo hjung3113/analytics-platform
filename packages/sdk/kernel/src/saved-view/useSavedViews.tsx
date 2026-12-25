@@ -36,18 +36,28 @@ type SaveResult = Result<SavedViewEntry> | typeof SAVE_BLOCKED | typeof STALE_SC
 /** What an overwrite would lose from the stored view, for the shell to ask about first. */
 type OverwriteLoss = { crossScope: SavedViews['crossScopeSave']; unreadablePanels: boolean };
 /**
+ * One overwrite of one stored version (#4725). `save` writes at the version `loss` was read from and at no other: where the view was stored anew since,
+ * also while the person was answering, the store refuses it as a conflict.
+ */
+type Overwrite = {
+  /** Null when there is nothing to ask. */
+  loss: OverwriteLoss | null;
+  /** As `SavedViews.saveToSelected`, with the content of the start. `isCurrent` false at the answer: nobody sees this conflict, so the next save is told of it again. */
+  save: (input?: Pick<SaveInput, 'isCurrent'>) => Promise<SaveResult>;
+};
+/**
  * One save, holding its own copy of what was on screen when the user started it (#4592). Nothing that happens to the screen afterwards, and no edit of what is
  * returned here, changes what it writes. Both writes refuse once the store, session, user, menu or Scope is another one or the screen is gone.
  */
 type SaveStart = {
   /** Why no save can start here: a save block, or a screen that is gone or whose panels are not ready. Both writes then return it. */
   refused: Extract<SaveResult, { ok: false }> | null;
-  /** The view that was open; `saveToSelected` writes to it. */
+  /** The view that was open; `overwrite` writes to it. */
   view: RestorableEntry | null;
   /** The applied Context the save stores. */
   context: SavedViewContext;
-  /** Null when there is nothing to ask. */
-  overwriteLoss: () => OverwriteLoss | null;
+  /** An overwrite of the version held since the start. After a conflict of this start the next call goes over the copy the list read since, once that read has answered. */
+  overwrite: () => Overwrite;
   /** Whether `view` is still the selected one, so a message can say «current view». */
   isSelected: () => boolean;
   /**
@@ -57,11 +67,6 @@ type SaveStart = {
   overtaken: () => boolean;
   /** As `SavedViews.saveAs`, with the held content. */
   saveAs: (input: SaveInput) => Promise<SaveResult>;
-  /**
-   * As `SavedViews.saveToSelected`, with the held content at the held version. After a conflict the next call goes over the copy the list read since, once that
-   * read has answered. `isCurrent` false at the answer: nobody sees this conflict, so the next save is told of it again.
-   */
-  saveToSelected: (input?: Pick<SaveInput, 'isCurrent'>) => Promise<SaveResult>;
 };
 export type SavedViews = {
   /** `disabled`: no store injected, the menu does not declare `features.savedView`, or no support is available. */
@@ -167,7 +172,7 @@ const OFF = { ok: false, reason: 'unavailable' } as const satisfies Result<never
 const SAVE_BLOCKED = { ok: false, reason: 'invalid', code: 'blocked' } as const;
 const STALE_SCHEMA = { ok: false, reason: 'unavailable', code: 'stale-schema' } as const;
 const NO_SAVE_BLOCKS: SavedViews['saveBlocked'] = [];
-const NO_START: SaveStart = { refused: OFF, view: null, context: {}, overwriteLoss: () => null, isSelected: () => false, overtaken: () => false, saveAs: async () => OFF, saveToSelected: async () => OFF };
+const NO_START: SaveStart = { refused: OFF, view: null, context: {}, overwrite: () => ({ loss: null, save: async () => OFF }), isSelected: () => false, overtaken: () => false, saveAs: async () => OFF };
 const OFF_STATE: ViewState = { modified: false, unsaved: false, unapplied: false };
 /** `tab`: the shown live tab, empty in a host without them. */
 const selectionKey = (userId: string, menuId: string, paneId: string | null, tab: string) => paneId === null
@@ -795,24 +800,65 @@ function useSavedViewController(
       if (kind === 'menu-view') bind(id, created);
       else panelSlots?.changeViewId(PANELS_SLOT, PANELS_SLOT, null);
     };
-    // The stored copy the overwrite goes over: the one this screen took, not a newer one of the list (#4725). A conflict of this start replaces it once the record itself has moved to the copy read after it (`rereadOpen`).
+    // The stored copy the overwrite goes over: the one this screen took, not a newer one of the list (#4725). After a conflict of this start the next overwrite takes the copy the record itself has moved to (`rereadOpen`).
     const open = live.current.readOpenView(shown?.view.id ?? null);
     let base = open && { view: structuredClone(open.view), version: open.version };
     let conflicted = false;
     const readBase = () => {
-      if (open && conflicted && open.conflict === 'none') {
+      if (open && base && conflicted && open.version > base.version) {
         base = { view: structuredClone(open.view), version: open.version };
         conflicted = false;
       }
       return base;
     };
     const unreadable = (view: RestorableEntry['view']) => view.kind === 'menu-view' && view.panelsUnreadable === true;
+    const overwriteAt = async (held: typeof base, input?: Pick<SaveInput, 'isCurrent'>): Promise<SaveResult> => {
+      if (refused || left()) return refused ?? OFF;
+      if (open?.conflict === 'stale-schema') return STALE_SCHEMA;
+      if (!held) return selected && !isOpenable(selected.view, support) ? STALE_SCHEMA : OFF;
+      const { view } = held;
+      const patch = overwritePatch(view, captured, support, anchor, scopeId, tables);
+      // Unreadable panels open as `null`: unchanged ones are left out, so the store keeps what it holds (#4493).
+      const kept = unreadable(view) && panels === null ? undefined : panels;
+      // With no screen panels to capture the stored panels stay, except held sets saved in another Scope: they are saved as following here (#2862 R2862C C2).
+      const inScope = view.kind === 'menu-view' && !view.panelsUnreadable ? panelsInScope(view, scopeId) : null;
+      const panelsPatch = view.kind !== 'menu-view' ? {} : kept !== undefined ? { panels: kept } : inScope?.keys.length ? { panels: inScope.panels } : {};
+      const { at, unmoved } = begin();
+      let result: Result<SavedViewEntry>;
+      try { result = await store.update(view.id, { ...patch, ...panelsPatch }, { expectedVersion: held.version }); } catch { return OFF; }
+      if (result.ok) { publishChange(); landed(result.value.view); }
+      // The record of the start is the shown one unless the screen took other content since: what was saved is then no longer what is open.
+      const isOpen = open !== null && openView.current === open;
+      if (!result.ok && result.reason === 'conflict') {
+        // Only where the person sees the answer may the next save go over the newer copy.
+        conflicted = isOpen && (input?.isCurrent?.() ?? true);
+        // A record that has moved past the refused version already holds that newer copy, and waits for none.
+        if (conflicted && open?.conflict === 'none' && open.version === held.version) open.conflict = 'told';
+      }
+      if (result.ok && open && result.value.view.kind !== 'custom-group' && result.value.view.version > open.version) {
+        if (isOpen) moveRecord(open, result.value.view);
+        // The tab was left: what it comes back with is from what it saved itself.
+        else if (open.keptAt !== null && readOpenVersion(open.keptAt, view.id) === held.version) keepOpenVersion(open.keptAt, view.id, result.value.view.version);
+      }
+      if (result.ok && !left() && isNewest(result.value.view)) {
+        // The panels of this view follow what it now stores, also after the address, the selection or the Scope check moved on, but never an older write.
+        if (panelCapture?.isCurrent() && holder() === view.id) bind(live.current.selectedId === view.id ? view.id : null);
+        else if (!stale(at) && unmoved()) bindPanels(view);
+      }
+      if (stale(at)) return result;
+      if (result.ok) {
+        viewWritten(result.value, at);
+      // A write refused for its version rereads the list (06 §21.2): the selection and the applied conditions stay.
+      } else if (result.reason === 'conflict') refresh();
+      return result;
+    };
     return {
       refused, ...given,
-      overwriteLoss: () => {
-        const view = readBase()?.view;
-        const loss = { crossScope: crossScopeOf(view, scopeId), unreadablePanels: view !== undefined && unreadable(view) && (panels ?? null) !== null };
-        return loss.crossScope || loss.unreadablePanels ? loss : null;
+      overwrite: () => {
+        // Read once: what the person is asked about is what the write goes over.
+        const held = readBase();
+        const loss = { crossScope: crossScopeOf(held?.view, scopeId), unreadablePanels: held !== null && unreadable(held.view) && (panels ?? null) !== null };
+        return { loss: loss.crossScope || loss.unreadablePanels ? loss : null, save: input => overwriteAt(held, input) };
       },
       isSelected: () => selected !== null && live.current.selectedId === selected.view.id,
       overtaken: () => changed() || (holds?.() === false && (panelSlots?.unsaved(PANELS_SLOT) ?? null) !== null),
@@ -843,50 +889,10 @@ function useSavedViewController(
         }
         return result;
       },
-      saveToSelected: async input => {
-        if (refused || left()) return refused ?? OFF;
-        if (open?.conflict === 'stale-schema') return STALE_SCHEMA;
-        const held = readBase();
-        if (!held) return selected && !isOpenable(selected.view, support) ? STALE_SCHEMA : OFF;
-        const { view } = held;
-        const patch = overwritePatch(view, captured, support, anchor, scopeId, tables);
-        // Unreadable panels open as `null`: unchanged ones are left out, so the store keeps what it holds (#4493).
-        const kept = unreadable(view) && panels === null ? undefined : panels;
-        // With no screen panels to capture the stored panels stay, except held sets saved in another Scope: they are saved as following here (#2862 R2862C C2).
-        const inScope = view.kind === 'menu-view' && !view.panelsUnreadable ? panelsInScope(view, scopeId) : null;
-        const panelsPatch = view.kind !== 'menu-view' ? {} : kept !== undefined ? { panels: kept } : inScope?.keys.length ? { panels: inScope.panels } : {};
-        const { at, unmoved } = begin();
-        let result: Result<SavedViewEntry>;
-        try { result = await store.update(view.id, { ...patch, ...panelsPatch }, { expectedVersion: held.version }); } catch { return OFF; }
-        if (result.ok) { publishChange(); landed(result.value.view); }
-        // The record of the start is the shown one unless the screen took other content since: what was saved is then no longer what is open.
-        const isOpen = open !== null && openView.current === open;
-        if (!result.ok && result.reason === 'conflict') {
-          // Only where the person sees the answer may the next save go over the newer copy.
-          conflicted = isOpen && (input?.isCurrent?.() ?? true);
-          if (conflicted && open?.conflict === 'none') open.conflict = 'told';
-        }
-        if (result.ok && open && result.value.view.kind !== 'custom-group' && result.value.view.version > open.version) {
-          if (isOpen) moveRecord(open, result.value.view);
-          // The tab was left: what it comes back with is from what it saved itself.
-          else if (open.keptAt !== null && readOpenVersion(open.keptAt, view.id) === held.version) keepOpenVersion(open.keptAt, view.id, result.value.view.version);
-        }
-        if (result.ok && !left() && isNewest(result.value.view)) {
-          // The panels of this view follow what it now stores, also after the address, the selection or the Scope check moved on, but never an older write.
-          if (panelCapture?.isCurrent() && holder() === view.id) bind(live.current.selectedId === view.id ? view.id : null);
-          else if (!stale(at) && unmoved()) bindPanels(view);
-        }
-        if (stale(at)) return result;
-        if (result.ok) {
-          viewWritten(result.value, at);
-        // A write refused for its version rereads the list (06 §21.2): the selection and the applied conditions stay.
-        } else if (result.reason === 'conflict') refresh();
-        return result;
-      },
     };
   }, [enabled, support, screen, anchor, store, selectionRunner, deliverSelection, viewWritten, isNewest, refresh, publishChange, slots, panelSlots, readSaveBlocks, watchPanels, takeContent]);
   const saveAs = useCallback<SavedViews['saveAs']>(async input => startSave().saveAs(input), [startSave]);
-  const saveToSelected = useCallback<SavedViews['saveToSelected']>(async () => startSave().saveToSelected(), [startSave]);
+  const saveToSelected = useCallback<SavedViews['saveToSelected']>(async () => startSave().overwrite().save(), [startSave]);
   const revertToSaved = useCallback(async (): Promise<SelectOutcome> => selected ? apply(selected.view.id, 'selected') : { ok: false, reason: 'unavailable' }, [selected, apply]);
   const remove = useCallback<SavedViews['remove']>(async (id, opts) => {
     const at = gen;
