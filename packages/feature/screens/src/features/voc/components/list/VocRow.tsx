@@ -1,13 +1,11 @@
 import { RESPONSIBILITY_COPY } from '../../../../lib/copy/tasks';
-import { VOC_INBOX_IDENTITY_LABELS } from '../../../../lib/copy/voc';
 import { shortId } from '../../../../lib/identity';
 /**
- * VocRow — single-select row for the VOC inbox list.
+ * VocRow — single-select row of the VOC lists other than the inbox, which draws `VocInboxTable`.
  *
  * Mirrors docs/design/history/feedbackops-prototype/screen-voc.jsx `VocRow`: a title line (id · title), a meta line
  * (reporter-status badge · severity badge · managed system · area/"No area" ·
- * time · linked finding), and trailing identities. Inbox shows labeled
- * assignee and reporter columns.
+ * time · linked finding), and trailing identities.
  *
  * SELECTED STATE: prototype uses a 2px left accent bar (`.object-row.selected::before`,
  * `--color-neon-lime`) plus a tinted row background — NOT a full ring. Mirrored here.
@@ -58,10 +56,6 @@ export interface VocRowProps {
    * carries — no severity bar or badge, no Analytics Area cue, no owner or reporter identity.
    */
   reporterView?: boolean;
-  /** Shows the labeled assignee and reporter columns on Inbox rows. */
-  showIdentityColumns?: boolean;
-  /** Neutralizes the unassigned cue in the Inbox unassigned tab only. */
-  unassignedBadgeTone?: 'danger' | 'neutral';
   /**
    * Optional resolver for the MS pill — caller (VocList) calls useManagedSystem
    * per row and passes the result in. Decouples primitive from the hook.
@@ -90,8 +84,6 @@ export function VocRow({
   permissionLimited,
   showOwnerMissing = true,
   reporterView = false,
-  showIdentityColumns = false,
-  unassignedBadgeTone,
   managedSystem,
   owner,
   ownerTeamName,
@@ -102,29 +94,21 @@ export function VocRow({
 }: VocRowProps) {
   const ownerMissing = voc.owner_user_id === null && voc.owner_team_id === null;
   const showIdentities = permissionLimited !== true && !reporterView;
-  const metadataItemClass = showIdentityColumns
-    ? 'inline-flex min-w-0 items-center gap-2'
-    : 'contents';
 
-  let ownerLabel: string | undefined;
   let ownerIdentity: React.ReactNode;
   if (showIdentities) {
     if (showOwnerMissing && ownerMissing) {
-      ownerIdentity = <UnassignedBadge tone={unassignedBadgeTone ?? 'danger'} />;
+      ownerIdentity = <UnassignedBadge />;
     } else if (voc.owner_team_id != null) {
-      ownerLabel = `${RESPONSIBILITY_COPY.teamMark} · ${ownerTeamName ?? `팀 ${shortId(voc.owner_team_id)}`}`;
       ownerIdentity = (
-        <span className={cn('row-meta text-xs', showIdentityColumns && 'truncate')}>{ownerLabel}</span>
+        <span className="row-meta text-xs">
+          {`${RESPONSIBILITY_COPY.teamMark} · ${ownerTeamName ?? `팀 ${shortId(voc.owner_team_id)}`}`}
+        </span>
       );
     } else if (owner != null || voc.owner_user_id) {
-      ownerLabel = owner?.display_name;
-      if (showIdentityColumns) {
-        ownerIdentity = <InboxPerson user={owner} pending={actorsPending} />;
-      } else {
-        ownerIdentity = owner != null
-          ? <UserAvatar user={owner} size="sm" />
-          : <UserChip user={null} pending={actorsPending} size="sm" />;
-      }
+      ownerIdentity = owner != null
+        ? <UserAvatar user={owner} size="sm" />
+        : <UserChip user={null} pending={actorsPending} size="sm" />;
     }
   }
 
@@ -186,10 +170,7 @@ export function VocRow({
                 </span>
               )}
             </div>
-            <div className={cn(
-              'row-meta flex items-center gap-2 text-xs overflow-hidden',
-              showIdentityColumns && 'flex-wrap gap-y-1',
-            )}>
+            <div className="row-meta flex items-center gap-2 text-xs overflow-hidden">
               <ReporterStatusBadge status={voc.reporter_facing_status} />
               {voc.severity != null && !reporterView && <SeverityBadge severity={voc.severity} />}
               {managedSystem !== null && managedSystem !== undefined && (
@@ -200,17 +181,17 @@ export function VocRow({
                 />
               )}
               {areaName !== null && areaName !== undefined && areaName.length > 0 ? (
-                <span className={metadataItemClass}>
+                <span className="contents">
                   <RowDot />
                   {areaName}
                 </span>
               ) : voc.analytics_area_id === null && !reporterView ? (
-                <span className={cn(metadataItemClass, 'text-text-warning-label')}>
+                <span className="contents text-text-warning-label">
                   <RowDot />
                   분석 영역 없음
                 </span>
               ) : null}
-              <span className={metadataItemClass}>
+              <span className="contents">
                 <RowDot />
                 <span><FeatureTimestamp at={voc.created_at} notation="list" /></span>
               </span>
@@ -219,57 +200,17 @@ export function VocRow({
         )}
       </div>
 
-      {showIdentities && (showIdentityColumns ? (
-        <dl className="grid w-60 max-w-[45%] shrink-0 grid-cols-[minmax(0,7fr)_minmax(0,8fr)] gap-4">
-          {ownerIdentity !== undefined && (
-            <InboxIdentityColumn label={VOC_INBOX_IDENTITY_LABELS.owner} title={ownerLabel}>
-              {ownerIdentity}
-            </InboxIdentityColumn>
-          )}
-          <InboxIdentityColumn
-            label={VOC_INBOX_IDENTITY_LABELS.reporter}
-            title={reporter?.display_name}
-            className="col-start-2"
-          >
-            <InboxPerson user={reporter} pending={actorsPending} />
-          </InboxIdentityColumn>
-        </dl>
-      ) : (
+      {showIdentities && (
         <div className="flex items-center gap-2 shrink-0">
           {ownerIdentity}
           {reporter !== null && reporter !== undefined && <UserAvatar user={reporter} size="sm" />}
         </div>
-      ))}
+      )}
     </div>
   );
 }
 
 VocRow.displayName = 'VocRow';
-
-function InboxPerson({ user, pending }: { user: AvatarUser | null | undefined; pending: boolean }) {
-  if (user == null) return <UserChip user={user} pending={pending} size="sm" />;
-
-  return (
-    <span className="inline-flex min-w-0 items-center gap-1.5">
-      <UserAvatar user={user} size="sm" />
-      <span className="truncate text-xs text-text-primary">{user.display_name}</span>
-    </span>
-  );
-}
-
-function InboxIdentityColumn({ label, title, children, className }: {
-  label: string;
-  title: string | undefined;
-  children: React.ReactNode;
-  className?: string;
-}) {
-  return (
-    <div className={cn('flex min-w-0 flex-col gap-0.5', className)}>
-      <dt className="text-xs text-text-secondary">{label}</dt>
-      <dd className="flex min-h-6 min-w-0 items-center" title={title}>{children}</dd>
-    </div>
-  );
-}
 
 /** 2px muted dot separator — mirrors prototype `.row-meta .dot`. */
 function RowDot() {

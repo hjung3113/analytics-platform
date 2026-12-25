@@ -1,5 +1,6 @@
 import type { VocDetailEnvelope } from '@ap/feature-shared';
 import { OutlineBadge, ReporterStatusBadge, SeverityBadge } from '../../../../ui/index';
+import { reporterStatusNeedsAttention } from '../../../../ui/badges/ReporterStatusBadge';
 import { PanelSectionTitle } from '@ap/ui';
 import { Layers } from 'lucide-react';
 import type * as React from 'react';
@@ -41,18 +42,25 @@ function SimilarRow({
   onSelect: SimilarVocSectionProps['onSelect'];
   canSelect: SimilarVocSectionProps['canSelect'];
 }): React.ReactElement {
-  const rowClass = `flex w-full items-center gap-2 px-3 py-2.5 text-left ${
+  const rowClass = `grid w-full grid-cols-[auto_minmax(0,1fr)_3rem_5rem] items-center gap-2 px-3 py-2.5 text-left ${
     index > 0 ? 'border-t border-border-subtle' : ''
   }`;
   const content = (
     <>
-      <span className="shrink-0 font-mono text-xs text-text-muted">{item.display_id}</span>
-      <span className="min-w-0 flex-1 truncate text-sm font-medium text-text-primary">
+      <span className="font-mono text-xs text-text-muted">{item.display_id}</span>
+      <span className="truncate text-sm font-medium text-text-primary">
         {item.title}
       </span>
-      <span className="flex shrink-0 items-center gap-1.5">
-        {item.severity !== null && <SeverityBadge severity={item.severity} />}
-        <ReporterStatusBadge status={item.reporter_facing_status} />
+      {/* Severity and status start at the same place in every row, as in the inbox list. */}
+      <span className="flex">
+        {item.severity !== null && <SeverityBadge severity={item.severity} appearance="plain" />}
+      </span>
+      <span className="flex">
+        <ReporterStatusBadge
+          status={item.reporter_facing_status}
+          appearance="list"
+          {...(reporterStatusNeedsAttention(item.reporter_facing_status) ? { className: '-my-1 -ml-2.5 shrink-0' } : {})}
+        />
       </span>
     </>
   );

@@ -96,7 +96,7 @@ The Inbox and Triage Analytics Area selects offer only areas belonging to the vi
 
 | Prototype surface | Production component | shadcn/ui base | Props | State variants |
 |---|---|---|---|---|
-| `<VocList>` + `<VocRow>` | `<VocList>` + `<VocRow>` with paperclip + attachment count chip in `features/voc/components/list/` | none (Tailwind grid) | `vocs: VocListItem[]`, `selectedId: string \| null`, `onSelect: (id) => void` | default · hover · selected · permission-limited (row body replaced by `<PermissionBlockedPanel state="summary_visible">`) · skeleton · error. Inbox and My VOCs read cursor pages of 50 (`useInfiniteQuery`, every filter, sort, scope, tab and `q` in the key) and append pages under the rows with `<ListLoadMore>`; a non-permission next-page failure keeps the loaded rows and turns the control into `다시 시도`. An Inbox permission denial at any page or refetch hides the loaded rows, paging controls and out-of-scope summary. Only a `q`-only change (and the search start/clear that also drops or restores the tab) keeps the loaded pages visible while page one of the new key loads (`placeholderDataForSearchOnly`); any other tab, filter, sort, scope or Managed System change restarts at page one with the pending state. Triage keeps previous rows only when the key changes solely in `pinVocId`; a tab or Managed System change still shows the pending state without previous rows. |
+| `<VocList>` + `<VocRow>` | `<VocList>` in `features/voc/components/list/`; Inbox rows are `<VocInboxRow>` in `<VocInboxTable>` ([Inbox list](#inbox-list-4765)), the other views `<VocRow>` with paperclip + attachment count chip | none (Tailwind grid) | `vocs: VocListItem[]`, `selectedId: string \| null`, `onSelect: (id) => void` | default · hover · selected · permission-limited (row body replaced by `<PermissionBlockedPanel state="summary_visible">`) · skeleton · error. Inbox and My VOCs read cursor pages of 50 (`useInfiniteQuery`, every filter, sort, scope, tab and `q` in the key) and append pages under the rows with `<ListLoadMore>`; a non-permission next-page failure keeps the loaded rows and turns the control into `다시 시도`. An Inbox permission denial at any page or refetch hides the loaded rows, paging controls and out-of-scope summary. Only a `q`-only change (and the search start/clear that also drops or restores the tab) keeps the loaded pages visible while page one of the new key loads (`placeholderDataForSearchOnly`); any other tab, filter, sort, scope or Managed System change restarts at page one with the pending state. Triage keeps previous rows only when the key changes solely in `pinVocId`; a tab or Managed System change still shows the pending state without previous rows. |
 | `<ListToolbar tabs activeTab onTabChange action>` | `<ListToolbar>` from `@ap/ui` | shadcn `<Tabs>` for tab strip | `tabs: TabDescriptor[]`, `activeTab: string`, `onTabChange`, `action?: ReactNode`, `children?: ReactNode` | default; `action` slot pinned right via `position: sticky` (per Pack 12 wiring rule) |
 | `<ListFilterButton categories applied onChange onClear>` | `<ListFilterButton>` from `@ap/ui` | shadcn `<Popover>` + `<Checkbox>` group | `categories: FilterCategory[]`, `applied: Record<string, Set<string>>`, `onChange: (cat, value, on) => void`, `onClear: () => void` | closed · open · applied (count badge) |
 | `<ListSortButton fields value onChange>` | `<ListSortButton>` from `@ap/ui` | shadcn `<Popover>` + `<RadioGroup>` | `fields: SortField[]`, `value: string` (`'<field>:<asc\|desc>'`), `onChange` | closed · open · sorted (chip on button) |
@@ -159,9 +159,9 @@ Actor candidates come from schema-parsed `GET /vocs/:id/owner-candidates`, requi
 
 | Prototype surface | Production component | shadcn/ui base | Props | State variants |
 |---|---|---|---|---|
-| `<ReporterStatusBadge status>` | `<ReporterStatusBadge>` in `packages/feature/screens/src/ui/badges/` | shadcn `<Badge>` (pill variant — `rounded-full`) | `status: ReporterFacingStatus` (8 enum values) | 8 colors via `--status-reporter-*`; **always pill-shaped** — never collapses into squared |
+| `<ReporterStatusBadge status>` | `<ReporterStatusBadge>` in `packages/feature/screens/src/ui/badges/` | shadcn `<Badge>` (pill variant — `rounded-full`) | `status: ReporterFacingStatus` (8 enum values) | 8 colors via `--status-reporter-*`; **pill-shaped** by default, never squared; `appearance="list"` draws a dot and a word and keeps the pill only for `reopened` |
 | `<InternalTaskBadge status>` | `<InternalTaskBadge>` in `packages/feature/screens/src/ui/badges/` | shadcn `<Badge>` (squared variant — `rounded-sm`) | `status: InternalTaskStatus` (7 enum values) | 7 base tints via `--status-internal-*` with AA-safe label text via `--status-internal-*-label`; **always squared** — never inherits reporter pill tokens |
-| `<SeverityBadge severity>` | `<SeverityBadge>` in `packages/feature/screens/src/ui/badges/` | shadcn `<Badge>` (compact chip + `<SeverityIndicator>` bar prefix) | `severity: Severity` (4 enum) | 4 colors via `--severity-*` |
+| `<SeverityBadge severity>` | `<SeverityBadge>` in `packages/feature/screens/src/ui/badges/` | shadcn `<Badge>` (compact chip + `<SeverityIndicator>` bar prefix) | `severity: Severity` (4 enum) | 4 colors via `--severity-*`; `appearance="plain"` draws the bars and the word without a fill |
 | `<ManagedSystemPill id>` | `<ManagedSystemPill>` in `packages/feature/screens/src/ui/badges/` | shadcn `<Badge>` (variant outline + 6px round color dot) | `id: string` (resolves to `{ name, color, mark }` via `useManagedSystem(id)`) | 4 MSs in MVP fixtures; unknown id renders muted "Unknown MS" |
 | `<OutlineBadge>` | `<OutlineBadge>` in `packages/feature/screens/src/ui/badges/` | shadcn `<Badge variant="outline">` | `children`, `color?` | default |
 | `<EntityIconBadge type size>` | `<EntityIconBadge>` in `packages/feature/screens/src/ui/badges/` | none | `type: 'voc' \| 'finding' \| 'task' \| 'request' \| 'evidence' \| 'survey' \| 'outcome'`, `size?: number` | 7 letter glyphs |
@@ -619,9 +619,26 @@ no standalone indicator and no `심각도 미지정` announcement. The list row 
 accent bar only while it is selected (the accent token for every severity state,
 including absent and null); unselected rows have no bar. Severity is encoded
 once per view: the list row announces it only through its `SeverityBadge`
-(`심각도 낮음/중간/높음/심각`, retained on every row), the selected-row accent bar is
+(`심각도 낮음/중간/높음/심각`, retained on every row that has one; an Inbox row takes the word
+`심각도` from its column name), the selected-row accent bar is
 decorative, and the detail panel keeps severity in the Triage block — the metadata strip
 below the body carries only Managed System and source context.
+
+### Inbox list (#4765)
+
+`<VocInboxTable>` is one ARIA table. Its column names (제목, 심각도, 상태, 담당자) stand once above the
+rows, and each column starts at the same place in every row. Ordinary status is a dot and a word;
+only `다시 처리 중` and `담당자 없음` are filled (`담당자 없음` stays neutral in the `미배정` tab).
+
+- **Lower line:** number, system (`(보관됨)` when archived), analytics area when the VOC has one, created
+  time, `신고 <name>` and attachments, as text. No line starts or ends with a separator, and separators
+  are not read out. The column that holds this line is named `등록 정보` for assistive technology only.
+- **Narrow list** (container under 42rem): severity and status move to the lower line; the assignee stays.
+- **Title:** two lines at most, the full text in its `title`.
+- **Row name:** each cell with its column name, so a focused row tells the assignee from the reporter.
+  A row whose owner fields were withheld names no assignee and leaves the cell empty.
+- **Detail:** `같은 시스템의 VOC` follows the same status and severity rule. The metadata strip is plain text,
+  and the severity in `분류 (읽기 전용)` has no fill. The status at the top of the detail stays a filled badge.
 
 ### Detail follow-up trail and primary action (#1225)
 

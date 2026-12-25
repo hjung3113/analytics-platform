@@ -40,4 +40,21 @@ describe('ReporterStatusBadge', () => {
       );
     });
   }
+
+  it.each(cases)('keeps the default pill of $status exactly as it was', ({ status }) => {
+    const { container } = render(<ReporterStatusBadge status={status} />);
+    const badge = container.firstElementChild as Element;
+    expect(badge.className).toBe(
+      `inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold text-status-reporter-${status}-label bg-(--status-badge-tint)`,
+    );
+    expect(badge.firstElementChild?.className).toBe(`inline-block h-1.5 w-1.5 rounded-full bg-status-reporter-${status}`);
+  });
+
+  it.each(cases)('in a list, $status is a dot and a word unless it needs attention', ({ status, label }) => {
+    const { container } = render(<ReporterStatusBadge status={status} appearance="list" />);
+    const badge = container.firstElementChild as Element;
+    expect(badge).toHaveTextContent(label);
+    expect(badge.querySelector(`.bg-status-reporter-${status}`)).not.toBeNull();
+    expect(/(^| )bg-/.test(badge.className)).toBe(status === 'reopened');
+  });
 });

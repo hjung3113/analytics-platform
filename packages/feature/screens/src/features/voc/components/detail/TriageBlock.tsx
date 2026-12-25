@@ -61,7 +61,7 @@ export function TriageBlock({
         {/* 심각도 */}
         <FieldRow label="심각도" inset="none">
           {voc.severity != null ? (
-            <SeverityBadge severity={voc.severity} />
+            <SeverityBadge severity={voc.severity} appearance="plain" className="align-middle" />
           ) : (
             <span className="text-text-muted text-sm">미설정</span>
           )}

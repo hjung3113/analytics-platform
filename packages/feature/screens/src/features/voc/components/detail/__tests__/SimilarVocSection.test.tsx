@@ -70,4 +70,13 @@ describe('<SimilarVocSection>', () => {
 
     expect(container).toBeEmptyDOMElement();
   });
+
+  it('follows the inbox list: only a VOC that came back keeps a filled badge', () => {
+    const items = similar.items.map((item, index) => (index === 1 ? { ...item, reporter_facing_status: 'reopened' as const } : item));
+    render(<SimilarVocSection similar={{ items }} similarCount={2} />);
+    expect(screen.getByText('검토 중').className).not.toMatch(/(^| )bg-/);
+    expect(screen.getByText('높음').className).not.toMatch(/(^| )bg-/);
+    expect(screen.getByRole('img', { name: '심각도 높음' })).toBeInTheDocument();
+    expect(screen.getByText('다시 처리 중')).toHaveClass('bg-(--status-badge-tint)');
+  });
 });

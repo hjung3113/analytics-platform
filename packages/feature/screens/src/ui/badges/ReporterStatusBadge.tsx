@@ -17,6 +17,8 @@ export type ReporterFacingStatusEnum =
 
 export interface ReporterStatusBadgeProps {
   status: ReporterFacingStatusEnum;
+  /** `list`: a dot and a word; only a status that needs attention keeps the filled pill (DESIGN.md §Status & Badges). */
+  appearance?: 'pill' | 'list';
   className?: string;
 }
 
@@ -46,6 +48,11 @@ const STATUS_CLASS: Record<ReporterFacingStatusEnum, { text: string; dot: string
   closed: { text: 'text-status-reporter-closed-label', dot: 'bg-status-reporter-closed' },
 };
 
+/** Work that came back is the one status a list keeps filled. */
+export function reporterStatusNeedsAttention(status: ReporterFacingStatusEnum): boolean {
+  return status === 'reopened';
+}
+
 /**
  * Pill badge (`rounded-full`) for reporter-facing VOC status.
  *
@@ -56,9 +63,21 @@ const STATUS_CLASS: Record<ReporterFacingStatusEnum, { text: string; dot: string
  *     before reading the label;
  *   - the label text uses the same token directly.
  */
-export function ReporterStatusBadge({ status, className }: ReporterStatusBadgeProps) {
+export function ReporterStatusBadge({ status, appearance = 'pill', className }: ReporterStatusBadgeProps) {
   const token = `--status-reporter-${status}`;
   const statusClass = STATUS_CLASS[status];
+
+  const indicator = (
+    <span aria-hidden="true" className={`inline-block h-1.5 w-1.5 rounded-full ${statusClass.dot}`} />
+  );
+
+  if (appearance === 'list' && !reporterStatusNeedsAttention(status)) {
+    return (
+      <StatusBadgeFrame appearance="plain" indicator={indicator} {...(className !== undefined ? { className } : {})}>
+        {LABELS[status]}
+      </StatusBadgeFrame>
+    );
+  }
 
   return (
     <StatusBadgeFrame
@@ -69,12 +88,7 @@ export function ReporterStatusBadge({ status, className }: ReporterStatusBadgePr
       // eslint-disable-next-line shadcn/no-inline-styles -- tint is picked from the closed status map and keeps the exact rgb alpha measured for #525 contrast
       style={{ '--status-badge-tint': `rgb(var(${token}) / 0.14)` } as React.CSSProperties}
       token={token}
-      indicator={
-        <span
-          aria-hidden="true"
-          className={`inline-block h-1.5 w-1.5 rounded-full ${statusClass.dot}`}
-        />
-      }
+      indicator={indicator}
     >
       {LABELS[status]}
     </StatusBadgeFrame>

@@ -184,7 +184,7 @@ These opt-in props encode repeated caller treatments. Their default values prese
 | ToggleGroup | `appearance=filter` | Compact card-surface track for filter choices |
 | ToggleGroupItem | `appearance=selected-filter` | Selected filter uses the selected border, row background, text, and weight |
 | `ProgressMeter` | `size=thin`, `normal`; `clip` (clip the fill to the rounded track; off by default); primary, success, warning, danger tones; unannotated by default, decorative, or labeled `meter` / `progressbar` semantics | Value is expressed as fill width; decorative mode hides the track and fill from assistive technology |
-| `StatusBadgeFrame` | `reporter`, `task`, `severity`, `compact`, `compact-identity`, `compact-outline`, `link`; shared success, warning, muted, danger, and internal status tones | Shared geometry and token classes; tone plus token uses the exact `rgb(var(--token) / 0.12)` tint; each domain retains its own label and status-to-tone map |
+| `StatusBadgeFrame` | `reporter`, `task`, `severity`, `compact`, `compact-identity`, `compact-outline`, `link`, `plain` (no fill, for ordinary states in a list); shared success, warning, muted, danger, and internal status tones | Shared geometry and token classes; tone plus token uses the exact `rgb(var(--token) / 0.12)` tint; each domain retains its own label and status-to-tone map |
 | `ManagedSystemMark` | 16, 18, 22, 28px | Decorative square initial mark with caller-provided label and identity color |
 | `SkeletonRows` | `size=compact`, `regular`; caller-owned count | Repeated list placeholders without owning caller spacing |
 | `SkeletonBlocks` | `line`, `title`, `body`, `badge` | Named detail-panel placeholder shapes |

@@ -9,7 +9,8 @@ export type StatusBadgeAppearance =
   | 'compact'
   | 'compact-identity'
   | 'compact-outline'
-  | 'link';
+  | 'link'
+  | 'plain';
 export type StatusBadgeTone =
   | 'success'
   | 'warning'
@@ -45,6 +46,8 @@ const APPEARANCE_CLASS: Record<StatusBadgeAppearance, string> = {
   'compact-outline':
     'inline-flex h-5 shrink-0 items-center gap-1 rounded px-1.5 text-tiny font-medium leading-none tracking-kind-label shadow-subtle text-text-muted',
   link: 'inline-flex h-5 items-center rounded px-1.5 text-tiny font-medium leading-none',
+  // A list's ordinary state: the mark carries the colour, the word reads as text, and nothing is filled.
+  plain: 'inline-flex items-center gap-1.5 text-xs font-medium text-text-secondary',
 };
 
 // Backgrounds and tint tokens are this badge's own; the label and dot colours come from the shared tone table (`muted` is its `neutral`).
@@ -98,10 +101,11 @@ export function StatusBadgeFrame({
   style,
   token,
 }: StatusBadgeFrameProps) {
+  const plain = appearance === 'plain';
   const toneStyle = tone !== undefined ? { ...TONE_TINT[tone], ...TONE_COLOR[tone] } : undefined;
   const dotTone = dot && indicator === undefined ? toneStyle : undefined;
   // The dot's tone token tints the badge only when the caller supplies neither a token nor its own tint class.
-  const tintToken = token ?? (tintClassName === undefined ? dotTone?.token : undefined);
+  const tintToken = plain ? undefined : token ?? (tintClassName === undefined ? dotTone?.token : undefined);
   const dataToken = tintToken;
   const usesTokenTint = tone !== undefined && tintToken !== undefined;
   const tintStyle = usesTokenTint
@@ -117,8 +121,8 @@ export function StatusBadgeFrame({
       aria-label={ariaLabel}
       className={cn(
         APPEARANCE_CLASS[appearance],
-        textClassName ?? toneStyle?.label,
-        usesTokenTint ? 'bg-(--status-badge-tint)' : (tintClassName ?? toneStyle?.tint),
+        textClassName ?? (plain ? undefined : toneStyle?.label),
+        usesTokenTint ? 'bg-(--status-badge-tint)' : plain ? undefined : (tintClassName ?? toneStyle?.tint),
         className,
       )}
       {...(tintStyle !== undefined ? { style: tintStyle } : {})}

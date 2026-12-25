@@ -120,3 +120,16 @@ describe('<IdentitySection> slot title (#1168 C-1)', () => {
     expect(screen.getByText(`summary:${DETAIL_ENVELOPE.created_at}`)).toBeInTheDocument();
   });
 });
+
+describe('<IdentityMetadataStrip> as text (#4765)', () => {
+  it.each([[false, '운영 시스템'], [true, '운영 시스템 (보관됨)']])('writes the system and source without a border (archived=%s)', (archived, name) => {
+    vi.mocked(useManagedSystem).mockReturnValue({ id: 'ms', name: '운영 시스템', mark: 'red', archived });
+    const { container } = render(<IdentityMetadataStrip voc={DETAIL_ENVELOPE} />);
+    expect(container).toHaveTextContent(new RegExp(`^${name.replace(/[()]/g, '\\$&')} 직접 사용$`));
+    expect(container.querySelector('[class*="border"]')).toBeNull();
+  });
+  it('keeps the status badge at the top filled', () => {
+    render(<IdentitySection voc={DETAIL_ENVELOPE} />);
+    expect(screen.getByText('접수됨')).toHaveClass('bg-(--status-badge-tint)');
+  });
+});

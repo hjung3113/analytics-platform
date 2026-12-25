@@ -12,10 +12,18 @@ export const VOC_DETAIL_BODY_LABEL = '본문';
 // (inbox list empty state and the Evidence VOC picker listbox).
 export const VOC_SEARCH_EMPTY_LABEL = '검색 결과가 없습니다.';
 
-export const VOC_INBOX_IDENTITY_LABELS = {
-  owner: GLOSSARY.owner,
-  reporter: '신고자',
+export const VOC_INBOX_COPY = {
+  list: 'VOC 목록',
+  loading: 'VOC 목록 로딩 중',
+  columns: { title: '제목', severity: '심각도', status: '상태', facts: '등록 정보', owner: GLOSSARY.owner },
+  reporter: (name: string) => `신고 ${name}`,
+  attachments: (count: number) => `첨부 ${count}개`,
 } as const;
+
+/** A system's name as text; an archived one says so in words. */
+export function managedSystemText({ name, archived }: { name: string; archived: boolean }): string {
+  return archived ? `${name} (보관됨)` : name;
+}
 
 export const VOC_CREATE_COPY = {
   titleField: '제목',
