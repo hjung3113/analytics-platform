@@ -41,14 +41,14 @@ async function survivors(page: Page, name: string) {
 }
 /**
  * What a chart's section lost besides the parts that follow its data. Those are inside the legend group and inside the plot's box; the group, the
- * box and the plot itself (`role=img`) must stay. `outside`: how many elements must stay. Read from the tags, since a lost element has no place.
+ * box, the plot itself (`role=img`) and the canvas it is drawn on must stay. `outside`: how many elements must stay. Read from the tags, since a lost element has no place.
  */
 async function markFrame(page: Page, name: string) {
   await page.evaluate((key) => {
     const w = window as unknown as { __regions: Record<string, Element[]>; __frame: { element: Element; label: string }[] };
     w.__frame = (w.__regions[key] ?? []).filter((el) => {
       const box = el.parentElement?.closest(':has(> [role="img"])');
-      return !el.parentElement?.closest('[role="group"][aria-label="범례"]') && (!box || el.matches('[role="img"]'));
+      return !el.parentElement?.closest('[role="group"][aria-label="범례"]') && (!box || el.matches('[role="img"], canvas, :has(canvas)'));
     }).map(element => ({ element, label: `${element.tagName.toLowerCase()} «${element.getAttribute('aria-label') ?? element.textContent?.slice(0, 40) ?? ''}»` }));
   }, name);
 }
@@ -118,6 +118,7 @@ test.describe('탭·카드·버전 전환은 바뀐 부분만 다시 그린다 (
       expect(await skeletonsSeen(page)).toBe(0);
       const frame = await frameLost(page);
       expect(frame.outside, 'the frame has parts that must stay').toBeGreaterThan(50);
+      await expect(page.locator('main section[aria-label="주요 추세"] [role="img"] canvas').first(), 'the trend is drawn').toBeVisible();
       expect(frame.lost, 'only the legend keys and the drawing follow the new metric').toEqual([]);
     });
 
