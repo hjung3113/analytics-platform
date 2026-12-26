@@ -28,11 +28,11 @@ export function PreferenceNotices({ preferences, toast, reword }: { preferences:
     const handed = preferences.takeHandedFailures();
     const unsavedNames = handed.filter(item => item.notice === 'preferencesUnsaved').map(item => item.name);
     const revertedNames = handed.filter(item => item.notice === 'preferenceReverted').map(item => item.name);
-    const untoldUnsaved = failure !== null && !before.unsaved && preferences.untold();
-    const unsaved = failure !== null && (before.unsaved || untoldUnsaved);
+    const untold = failure !== null && preferences.untold();
+    const unsaved = failure !== null && (before.unsaved || untold);
     if (partialImport && !before.partial) say('preferencesPartialImport');
-    if (unsavedNames.length > 0) say('preferencesUnsaved', untoldUnsaved ? [...unsavedNames, text('preferencesOther')] : unsavedNames);
-    else if (untoldUnsaved) say('preferencesUnsaved');
+    if (unsavedNames.length > 0) say('preferencesUnsaved', untold ? [...unsavedNames, text('preferencesOther')] : unsavedNames);
+    else if (untold && !before.unsaved) say('preferencesUnsaved');
     // Each value given up is told, a second one too: the choice the person made is no longer on the screen.
     const untoldRevert = preferences.untoldReverts(before.reverted);
     if (revertedNames.length > 0) say('preferenceReverted', untoldRevert ? [...revertedNames, text('preferencesOther')] : revertedNames);

@@ -556,11 +556,14 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
       }
       return ready;
     },
-    untold: () => lane.rawTable.size > 0
-      // A failed read or import holds back every edit, and is news of its own while there is none.
-      || (status === 'failed' && (pending.size === 0 || lane.queued.length > 0))
-      // `recents` is written in the background: it stays silent while any item tells a failure in any phase.
-      || [...pending].some(([key, intent]) => (status === 'failed' || stuck.has(intent)) && !(key === 'recents' && toldEntries.size > 0) && !isTold(key, intent.value)),
+    untold: () => {
+      // `recents` stays silent while an item tells a failure, or a toasted failure still has its own write pending.
+      const recentsCovered = [...toldEntries].some(([key, entry]) => entry.phase !== 'toasted' || pending.has(key));
+      return lane.rawTable.size > 0
+        // A failed read or import holds back every edit, and is news of its own while there is none.
+        || (status === 'failed' && (pending.size === 0 || lane.queued.length > 0))
+        || [...pending].some(([key, intent]) => (status === 'failed' || stuck.has(intent)) && !(key === 'recents' && recentsCovered) && !isTold(key, intent.value));
+    },
     untoldReverts: count => reverts.slice(count).some(given => given.some(([key, value]) => !isTold(key, value))),
     state: () => snapshotState,
     subscribe: l => { listeners.add(l); return () => { listeners.delete(l); }; },

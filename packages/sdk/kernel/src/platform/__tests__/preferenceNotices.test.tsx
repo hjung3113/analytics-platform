@@ -37,13 +37,13 @@ function Teller({ name, value }: { name: string; value: JsonValue }) {
   return null;
 }
 async function open(values: Record<string, JsonValue> = {}) {
-  const control = { values, refuse: false, userId: 'u1', gate: null as Promise<void> | null };
+  const control = { values, refuse: false, userId: 'u1', gate: null as Promise<void> | null, patches: [] as (Readonly<Record<string, JsonValue>> | undefined)[] };
   let session = testSession(['platform:view'], { user: { id: 'u1', name: 'u1' } });
   const answer = (ok: boolean) => ({ outcome: ok ? 'ok' as const : 'error' as const, data: ok ? { values: { ...control.values }, importedAt: '2026-11-01T00:00:00Z' } : null, assessments: [], trust: null, correlationId: 'c' });
   const adapter = testAdapter({
     session: () => session,
     readPreferences: async () => answer(true),
-    patchPreferences: async ({ set }) => { await control.gate; if (control.refuse) return answer(false); control.values = { ...control.values, ...set }; return answer(true); },
+    patchPreferences: async ({ set }) => { control.patches.push(set); await control.gate; if (control.refuse) return answer(false); control.values = { ...control.values, ...set }; return answer(true); },
   });
   const ui = (tellers: Record<string, JsonValue>) => <I18nProvider><PlatformProvider registry={registry} adapter={adapter} serverPreferences>
     <Probe />{Object.entries(tellers).map(([name, value]) => <Teller key={name} name={name} value={value} />)}
@@ -305,12 +305,22 @@ describe('a failure told beside its setting (#4783)', () => {
 
   it('keeps a co-failed background recents write silent while an item tells a failure and on handoff', async () => {
     const f = await open();
+    let releaseFirst!: () => void, releaseBatch!: () => void;
+    f.control.refuse = false;
+    f.control.gate = new Promise<void>(resolve => { releaseFirst = resolve; });
+    await settle(() => { preferences.set('lang', 'ko'); });
     await f.tell({ motion: 'reduce' });
-    // Both recents and motion fail in one refused patch before Teller's effect calls tell.
+    // Queue both recents and motion behind the first write so one refused patch holds both before Teller's effect calls tell.
     await settle(() => {
       preferences.set('recents', [{ menuId: 'home', url: '/?q=2', at: 1 }]);
       preferences.set('motion', 'reduce');
     });
+    f.control.gate = new Promise<void>(resolve => { releaseBatch = resolve; });
+    await settle(releaseFirst);
+    f.control.refuse = true;
+    f.control.gate = null;
+    await settle(releaseBatch);
+    expect(f.control.patches.some(set => Boolean(set && 'recents' in set && 'motion' in set))).toBe(true);
     expect(shownToasts).toEqual([]);
     await settle(() => { told.handoff('motion'); });
     expect(shownToasts.map(({ text, detail }) => ({ text, detail }))).toEqual([
@@ -318,18 +328,21 @@ describe('a failure told beside its setting (#4783)', () => {
     ]);
   });
 
-  it.each<[string, string, () => void]>([
-    ['unsaved Motion', 'motion', () => { told.tell('motion', 'reduce', LABEL.motion!); preferences.set('motion', 'reduce'); }],
-    ['reverted Theme', 'theme', () => { told.tell('theme', 'violet', LABEL.theme!); preferences.set('theme', 'violet', REVERT); }],
-  ])('tells a refused visit again after recovery from %s', async (_, key, failNamed) => {
+  it.each<[string, string, () => void, boolean]>([
+    ['recovery from unsaved Motion', 'motion', () => { told.tell('motion', 'reduce', LABEL.motion!); preferences.set('motion', 'reduce'); }, true],
+    ['recovery from reverted Theme', 'theme', () => { told.tell('theme', 'violet', LABEL.theme!); preferences.set('theme', 'violet', REVERT); }, true],
+    ['reverted Theme alone without an intervening save (C9)', 'theme', () => { told.tell('theme', 'violet', LABEL.theme!); preferences.set('theme', 'violet', REVERT); }, false],
+  ])('tells a refused visit again after %s', async (_, key, failNamed, recover) => {
     const f = await open({ theme: 'green' });
     await settle(failNamed);
     await settle(() => { told.handoff(key); });
     expect(shownToasts).toHaveLength(1);
     await settle(() => { dismissToast(shownToasts[0]!.id); });
-    f.control.refuse = false;
-    await settle(() => { preferences.set('lang', 'ko'); });
-    f.control.refuse = true;
+    if (recover) {
+      f.control.refuse = false;
+      await settle(() => { preferences.set('lang', 'ko'); });
+      f.control.refuse = true;
+    }
     await settle(() => { preferences.set('recents', [{ menuId: 'home', url: '/?q=2', at: 1 }]); });
     expect(shownToasts.map(({ text, detail }) => ({ text, detail }))).toEqual([
       { text: UNSAVED, detail: undefined },

@@ -686,6 +686,20 @@ describe('who tells a failed save (#4783)', () => {
     expect(summary()).toEqual([{ text: expect.stringMatching(REVERTED), detail: undefined }, { text: expect.stringMatching(UNSAVED), detail: undefined }]);
   });
 
+  it('keeps an earlier refused favorite in the joined toast when Motion and Theme hand over on Back (C8)', async () => {
+    await openOver({ theme: 'green' });
+    await settle(() => { account.set('favorites', ['first']); });
+    expect(summary()).toEqual([{ text: expect.stringMatching(UNSAVED), detail: undefined }]);
+    await choose('움직임 줄이기');
+    await choose('퍼플');
+    await press('돌아가기');
+    expect(toasts.length).toBeLessThanOrEqual(2);
+    expect(summary()).toEqual(expect.arrayContaining([
+      { text: expect.stringMatching(UNSAVED), detail: '움직임, 다른 설정' },
+      { text: expect.stringMatching(REVERTED), detail: '화면 테마' },
+    ]));
+  });
+
   it('keeps a delayed background visit silent beside Motion while open, and raises one named toast on close (C9)', async () => {
     const f = server();
     window.history.replaceState(null, '', '/first?v=1&q=x');
