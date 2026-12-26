@@ -19,6 +19,7 @@ import type { DetailParts, DetailPartsOptions } from '../../../lib/host/detail-p
 import { formatRecordDocumentTitle } from '../../../lib/host/document-title-format';
 import { useHostSeam, useHostTitle } from '../../../lib/host/host-seam';
 import { searchHref } from '../../../lib/host/search';
+import { withdrawOnRefusal } from '../../../lib/query/refused-read';
 import type { TaskDetailDto, TaskStatus } from '@ap/feature-shared';
 import {
   InternalTaskBadge,
@@ -190,6 +191,7 @@ export function useTaskDetailParts({
     queryKey: ['task', taskId] as const,
     queryFn: ({ signal }) => getTask(taskId, signal),
     staleTime: 30 * 1000,
+    behavior: withdrawOnRefusal<TaskDetailDto>(),
   });
   const documentTitle =
     taskQuery.isSuccess && !taskQuery.isFetching && taskQuery.data?.id === taskId

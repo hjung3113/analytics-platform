@@ -20,9 +20,10 @@ import { formatCount } from '../../../lib/format/count';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { useHostSearchWriter } from '../../../lib/host/useHostSearchWriter';
 import { placeholderDataForSearchOnly } from '../../../lib/query/placeholder-data-for-search';
+import { withdrawOnRefusal } from '../../../lib/query/refused-read';
 import { useAnalyticsAreaFilterLabel } from '../../../lib/useAnalyticsAreaFilterLabel';
 import { useCommittedSearchDraft } from '../../../lib/useCommittedSearchDraft';
-import { type ListTasksResponse, type TaskStatus, taskStatusSchema } from '@ap/feature-shared';
+import { type ListTasksResponse, type TaskDetailDto, type TaskStatus, taskStatusSchema } from '@ap/feature-shared';
 import { InternalTaskBadge, OutlineBadge, UnassignedBadge } from '../../../ui/index';
 import {
   ActiveFilterBar,
@@ -251,6 +252,7 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
     queryFn: ({ signal }) => getTask(selectedId as string, signal),
     enabled: selectedId !== null,
     staleTime: 30_000,
+    behavior: withdrawOnRefusal<TaskDetailDto>(),
     retry: false,
   });
   const actorNamesById = React.useMemo(
