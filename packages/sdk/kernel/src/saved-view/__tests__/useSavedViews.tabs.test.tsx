@@ -718,6 +718,45 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
       });
     });
 
+    describe('two writes of this screen, one over the other, answered in the wrong order (#4828)', () => {
+      const answeredBackwards = async (between: (held: ReturnType<typeof holdWrites>) => Promise<unknown>) => {
+        const store = await mount([view(menuId), view(menuId, 'second', '2')]);
+        await edit('9');
+        const held = holdWrites(store);
+        act(() => { void views.update('chart', { myMenu: true }, { expectedVersion: 1 }); });
+        await held.store();
+        await between(held);
+        act(() => { void views.update('chart', { name: 'renamed' }, { expectedVersion: row(store)!.version }); });
+        await held.store(1);
+        await held.land(undefined, 1);
+        await held.land();
+        held.free();
+        expect(row(store)).toMatchObject({ name: 'renamed', myMenu: true });
+        return store;
+      };
+      it('let the next save through when nobody stored anything in between', async () => {
+        const store = await answeredBackwards(async () => {});
+        expect([await save(), storedQ(store)]).toEqual(['saved', '9']);
+      });
+      it('do not when a colleague changed the conditions between them and put them back', async () => {
+        const store = await answeredBackwards(async held => { await held.theirs({ page: [['q', '2']] }); await held.theirs({ page: [['q', '1']] }); });
+        expect([await save(), storedQ(store)]).toEqual(['conflict', '1']);
+      });
+    });
+
+    it('a write is judged by the version it was sent at, whatever the caller does with its options afterwards (#4828)', async () => {
+      const store = await mount();
+      await edit('9');
+      store.rows.set('chart', { ...row(store)!, version: 3 });
+      const held = holdWrites(store), options = { expectedVersion: 3 };
+      act(() => { void views.update('chart', { name: 'renamed' }, options); });
+      await held.store();
+      options.expectedVersion = 1;
+      await held.land();
+      held.free();
+      expect([await save(), storedQ(store)]).toEqual(['conflict', '1']);
+    });
+
     describe.each(['before', 'after'])('an answer that comes %s the tab does', when => {
       it.each([
         ['a new name', 'update', () => views.update('chart', { name: 'renamed' }, { expectedVersion: 1 })],
