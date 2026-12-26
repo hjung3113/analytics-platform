@@ -83,8 +83,68 @@ function NoPanels() {
   return <p>패널 없음</p>;
 }
 
+/** Body gated on Scope `valid`, matching `PlatformPage`. */
+function GatedBody({ withPanels = true }: { withPanels?: boolean }) {
+  useSavedViewSupport(baseSupport);
+  platform = useHostPlatform();
+  savedViews = useSavedViews();
+  myMenus = useMyMenus();
+  if (platform.scope.status !== 'valid') return <p>Scope 확인 중</p>;
+  return withPanels ? <Panels /> : <NoPanels />;
+}
+
 const shows = (...ids: string[]) => screen.findByText(`패널: ${ids.join() || '선언'}`);
 type User = ReturnType<typeof userEvent.setup>;
+
+async function openGated(view: SavedView = mine, { withPanels = true, scopeId = 'MEM', extraViews = [other] as SavedView[] } = {}) {
+  const user = userEvent.setup();
+  const { store, net } = holdableStore([view, ...extraViews]);
+  store.groups = GROUPS;
+  const listeners = new Set<() => void>();
+  let scopeGate: ReturnType<typeof gateOf> | null = null;
+  const baseAdapter = testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
+  const origValidate = baseAdapter.validateScope.bind(baseAdapter);
+  const adapter = {
+    ...baseAdapter,
+    validateScope: async (id: string, signal?: AbortSignal) => {
+      if (scopeGate) await scopeGate.promise;
+      return origValidate(id, signal);
+    },
+  };
+  const menus = createRegistry({
+    spaces: registry.spaces,
+    groups: registry.groups,
+    menus: [menu('home', '/', { savedViews: undefined, savedViewSupport: baseSupport, query: { mode: 'apply', autoApplyDefault: true } })],
+  });
+  mountScreen(
+    store,
+    `/?scopeId=${scopeId}&${period}`,
+    <><GatedBody withPanels={withPanels} /><GlobalContextBar /></>,
+    menus,
+    adapter,
+  );
+  await waitFor(() => expect(platform.scope.status).toBe('valid'));
+  await user.click(selector());
+  await pick(user, view.name);
+  await waitFor(() => expect(selector()).toHaveAccessibleName(`저장된 뷰: ${view.name}`));
+  await settle();
+  return {
+    user, store, net,
+    holdScope: () => { scopeGate = gateOf(); },
+    releaseScope: async () => {
+      const gate = scopeGate;
+      scopeGate = null;
+      gate?.release();
+      await waitFor(() => expect(platform.scope.status).toBe('valid'));
+      await settle();
+    },
+    renew: async ({ waitValid = true } = {}) => {
+      act(() => { listeners.forEach(listener => listener()); });
+      if (waitValid) await waitFor(() => expect(platform.scope.status).toBe('valid'));
+      await settle();
+    },
+  };
+}
 
 async function open(view: SavedView = mine, { withPanels = true, scopeId = 'MEM', extraViews = [other] as SavedView[] } = {}) {
   const user = userEvent.setup();
@@ -255,6 +315,110 @@ describe('case 3: «save as new view» after a renewal, before the panels of the
     await saveCopy(user);
     expect(copies(store.rows.values())).toMatchObject([{ name: '복사본', savedScopeId: 'FDRY', panels: panelsOf('trend') }]);
     net.offline = false;
+  }, TIMEOUT);
+
+  it.each(READS)('blocks while the page is away before the new Scope panel slot registers, then saves a made panel (%s, C1)', async (read, reason) => {
+    const { user, store, net, holdScope, releaseScope, renew } = await openGated();
+    if (read === 'running') net.hold('list'); else net.offline = true;
+    await renew();
+    await shows();
+
+    holdScope();
+    act(() => { platform.setGlobal({ scopeId: 'FDRY' }); });
+    await settle();
+    expect(platform.scope.status).toBe('validating');
+
+    const blocked = await openSaveMenu(user, '새 뷰로 저장');
+    expect(blocked).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText(reason)).toBeVisible();
+    await user.keyboard('{Escape}');
+
+    let directRes: unknown;
+    await act(async () => { directRes = await savedViews.saveAs({ name: '직접 복사본', kind: 'menu-view' }); });
+    expect(directRes).toMatchObject({ ok: false, reason: 'invalid', code: 'blocked' });
+    expect(savedViews.startSave().overwrite().refused).toMatchObject({ ok: false, reason: 'unavailable', code: 'not-reopened' });
+    expect(net.saves).toEqual([]);
+
+    // After the Scope check ends and the slot registers, it stays blocked until a panel is made.
+    await releaseScope();
+    await shows();
+    const stillBlocked = await openSaveMenu(user, '새 뷰로 저장');
+    expect(stillBlocked).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText(reason)).toBeVisible();
+    await user.keyboard('{Escape}');
+
+    await add(user, 'trend');
+    await shows('trend');
+    await saveCopy(user);
+    expect(copies(store.rows.values())).toMatchObject([{ name: '복사본', savedScopeId: 'FDRY', panels: panelsOf('trend') }]);
+    net.offline = false;
+    await net.release('list');
+  }, TIMEOUT);
+
+  it.each(['renew-scope-renew', 'scope-then-renew'] as const)('keeps blocking across renewal/Scope orders while the slot has not registered (%s, C1)', async order => {
+    const { user, store, net, holdScope, releaseScope, renew } = await openGated();
+    if (order === 'renew-scope-renew') {
+      net.hold('list');
+      await renew();
+      await shows();
+      holdScope();
+      act(() => { platform.setGlobal({ scopeId: 'FDRY' }); });
+      await settle();
+      await renew({ waitValid: false });
+    } else {
+      holdScope();
+      act(() => { platform.setGlobal({ scopeId: 'FDRY' }); });
+      await settle();
+      net.hold('list');
+      await renew({ waitValid: false });
+    }
+    expect(platform.scope.status).toBe('validating');
+
+    const blocked = await openSaveMenu(user, '새 뷰로 저장');
+    expect(blocked).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText(LOADING_REASON)).toBeVisible();
+    await user.keyboard('{Escape}');
+
+    let directRes: unknown;
+    await act(async () => { directRes = await savedViews.saveAs({ name: '직접 복사본', kind: 'menu-view' }); });
+    expect(directRes).toMatchObject({ ok: false, reason: 'invalid', code: 'blocked' });
+    expect(net.saves).toEqual([]);
+
+    await releaseScope();
+    await shows();
+    const stillBlocked = await openSaveMenu(user, '새 뷰로 저장');
+    expect(stillBlocked).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText(LOADING_REASON)).toBeVisible();
+    await user.keyboard('{Escape}');
+
+    await add(user, 'trend');
+    await shows('trend');
+    await saveCopy(user);
+    expect(copies(store.rows.values())).toMatchObject([{ name: '복사본', savedScopeId: 'FDRY', panels: panelsOf('trend') }]);
+    await net.release('list');
+  }, TIMEOUT);
+
+  it('allows a screen without panels once the page is there after Scope validation (C1)', async () => {
+    const { user, store, net, holdScope, releaseScope, renew } = await openGated(mine, { withPanels: false });
+    net.hold('list');
+    await renew();
+
+    holdScope();
+    act(() => { platform.setGlobal({ scopeId: 'FDRY' }); });
+    await settle();
+    expect(platform.scope.status).toBe('validating');
+
+    // While the page is away, the awaiting view with panels still blocks.
+    const blocked = await openSaveMenu(user, '새 뷰로 저장');
+    expect(blocked).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText(LOADING_REASON)).toBeVisible();
+    await user.keyboard('{Escape}');
+
+    // Once the page is there and registers no panel slot, saving is allowed and the reason is gone.
+    await releaseScope();
+    await saveCopy(user);
+    expect(copies(store.rows.values())).toMatchObject([{ name: '복사본', savedScopeId: 'FDRY' }]);
+    await net.release('list');
   }, TIMEOUT);
 
   it.each(['running', 'failed'] as const)('keeps startSave.refused=blocked while overwrite() and saveToSelected() answer not-reopened, and slot block comes first (C2, %s)', async read => {
@@ -501,6 +665,71 @@ describe('C6: freshly opened view by ID before the list holds it', () => {
     expect(pickResult).toMatchObject({ ok: true });
     expect(heldByViewId).toBe(other.id);
     await shows('second');
+  }, TIMEOUT);
+
+  it.each([
+    ['denied', 'denied'],
+    ['missing', 'unavailable'],
+  ] as const)('keeps the decision of a list that no longer gives the view (%s) after a later list fails before the by-ID read resolves (C4)', async (outcome, expectedReason) => {
+    const { store, net } = await open();
+    const getGate = gateOf();
+    const origGet = store.get.bind(store);
+    store.get = async id => {
+      const answer = await origGet(id);
+      if (id === other.id) await getGate.promise;
+      return answer;
+    };
+
+    // Start by-ID pick for `other` and hold its reply.
+    const pickPromise = savedViews.select(other.id);
+    await settle();
+
+    // A newer list finishes and no longer gives `other`.
+    const origList = store.list.bind(store);
+    store.list = async key => {
+      const rows = await origList(key);
+      return outcome === 'denied'
+        ? rows.map(r => (!r.denied && r.view.id === other.id ? { id: other.id, denied: true, reason: '권한 없음' } : r))
+        : rows.filter(r => r.denied || r.view.id !== other.id);
+    };
+    await act(async () => { savedViews.refresh(); });
+    await settle();
+
+    // A subsequent list fails before the held by-ID answer arrives.
+    net.offline = true;
+    await act(async () => { savedViews.refresh(); });
+    await settle();
+
+    let pickResult: unknown;
+    await act(async () => {
+      getGate.release();
+      pickResult = await pickPromise;
+    });
+    await settle();
+
+    expect(pickResult).toMatchObject({ ok: false, reason: expectedReason });
+    expect(heldByViewId).not.toBe(other.id);
+    expect(screen.queryByText('패널: second')).toBeNull();
+    expect(savedViews.selected?.view.id).not.toBe(other.id);
+    net.offline = false;
+  }, TIMEOUT);
+
+  it('opens a by-ID pick when this screen has only failed lists and no finished list (C4)', async () => {
+    const { net, renew } = await open();
+    net.offline = true;
+    await renew();
+    // Run another failed list on the same screen.
+    await act(async () => { savedViews.refresh(); });
+    await settle();
+
+    let pickResult: unknown;
+    await act(async () => { pickResult = await savedViews.select(other.id); });
+    await settle();
+
+    expect(pickResult).toMatchObject({ ok: true });
+    expect(heldByViewId).toBe(other.id);
+    await shows('second');
+    net.offline = false;
   }, TIMEOUT);
 });
 

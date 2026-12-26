@@ -287,6 +287,15 @@ function orderListAndRead(
   return read ? { kind: 'entry', entry: read.entry } : { kind: 'none' };
 }
 
+/** Whether the screen's page body is not mounted right now (loading fallback or Scope still unconfirmed). */
+function isPageAway(
+  content: ReturnType<EntryRunner['get']>['content'],
+  scopeId: string | null,
+  scopeStatus: ReturnType<typeof useHostPlatform>['scope']['status'],
+): boolean {
+  return content === 'loading' || (scopeId !== null && scopeStatus !== 'valid');
+}
+
 /** The arrived address is rebuilt as the visible pairs, then the hidden ones (ADR-0105); the expected one must be in that order too. */
 function arrivalHref(next: { global: ReturnType<typeof useHostPlatform>['global']; page: readonly (readonly [string, string])[] }, from: Pick<ReturnType<typeof useHostPlatform>, 'route' | 'pathname' | 'extras' | 'screenMode' | 'addressStateMode'>): string {
   const hidden = hiddenKeysOf(from.route?.menu, { mode: from.screenMode, addressStateMode: from.addressStateMode });
@@ -578,8 +587,14 @@ function useSavedViewController(
     listWaiters.current.clear();
     for (const wake of pending) wake();
   }, []);
-  const listSync = useRef<{ screen: object; status: 'idle' | 'loading' | 'ready' | 'unavailable'; items: readonly SavedViewListItem[]; seq: number }>({
-    screen, status: 'idle', items: NO_ITEMS, seq: 0,
+  const listSync = useRef<{
+    screen: object;
+    status: 'idle' | 'loading' | 'ready' | 'unavailable';
+    items: readonly SavedViewListItem[];
+    seq: number;
+    finished: { items: readonly SavedViewListItem[]; seq: number } | null;
+  }>({
+    screen, status: 'idle', items: NO_ITEMS, seq: 0, finished: null,
   });
   // Schedules a re-render when `listSync.current.status` transitions outside `setData` (e.g. a list read started by `listRevision` or `gen`, #4745).
   const [, setListSyncTick] = useState(0);
@@ -677,7 +692,7 @@ function useSavedViewController(
   const listRevision = useSyncExternalStore(listChanges?.subscribe ?? NOOP_SUBSCRIBE, listChanges?.snapshot ?? ZERO_SNAPSHOT, ZERO_SNAPSHOT);
   useEffect(() => {
     if (!enabled || !readLists) {
-      setListSync({ screen, status: 'idle', items: NO_ITEMS, seq: 0 });
+      setListSync({ screen, status: 'idle', items: NO_ITEMS, seq: 0, finished: listSync.current.screen === screen ? listSync.current.finished : null });
       wakeListWaiters();
       return;
     }
@@ -685,7 +700,7 @@ function useSavedViewController(
     const seq = ++readSeq.current;
     setListSync(listSync.current.screen === screen
       ? { ...listSync.current, status: 'loading' }
-      : { screen, status: 'loading', items: NO_ITEMS, seq });
+      : { screen, status: 'loading', items: NO_ITEMS, seq, finished: null });
     const result = Promise.all([store.list({ userId, menuId }), store.list({ userId, menuId: null }), readDefault()]);
     sharedList.current = result;
     result.then(([menuViews, conditionSets, resolvedDefaultId]) => {
@@ -696,7 +711,8 @@ function useSavedViewController(
       const mv = menuViews.filter(item => item.denied || item.view.kind === 'menu-view');
       const cs = conditionSets.filter(item => item.denied || item.view.kind === 'condition-set');
       if (listSync.current.screen === screen) {
-        setListSync({ screen, status: 'ready', items: [...mv, ...cs], seq });
+        const items = [...mv, ...cs];
+        setListSync({ screen, status: 'ready', items, seq, finished: { items, seq } });
         wakeListWaiters();
       }
       setData({ gen, tick, seq, status: 'ready', menuViews: mv, conditionSets: cs, defaultId: resolvedDefaultId });
@@ -705,7 +721,7 @@ function useSavedViewController(
     }).catch(() => {
       if (cancelled) return;
       if (listSync.current.screen === screen) {
-        setListSync({ screen, status: 'unavailable', items: NO_ITEMS, seq });
+        setListSync({ screen, status: 'unavailable', items: NO_ITEMS, seq, finished: listSync.current.finished });
         wakeListWaiters();
       }
       setData({ gen, tick, seq, status: 'unavailable', menuViews: NO_ITEMS, conditionSets: NO_ITEMS, defaultId: null });
@@ -715,7 +731,7 @@ function useSavedViewController(
   useLayoutEffect(() => {
     live.current = latest;
     if (listSync.current.screen !== screen) {
-      setListSync({ screen, status: enabled && readLists ? 'loading' : 'idle', items: NO_ITEMS, seq: 0 });
+      setListSync({ screen, status: enabled && readLists ? 'loading' : 'idle', items: NO_ITEMS, seq: 0, finished: null });
       wakeListWaiters();
     }
     // A replacement adapter supplies a different revision counter.
@@ -770,11 +786,16 @@ function useSavedViewController(
     return !current.stays;
   }, []);
   /** A menu view is not captured while the opened view's panels are still to come back by themselves after a renewal (#4745). */
-  const reopeningBlockOf = useCallback((at: Pick<typeof latest, 'enabled' | 'paneId' | 'screen' | 'entryGen' | 'currentScope' | 'revision' | 'status' | 'selectedId' | 'selected' | 'support' | 'readRecord' | 'readOpenView'>, sync: typeof listSync.current): Text | null => {
-    if (!at.enabled || at.paneId !== null) return null;
-    if (!panelSlots || (!panelSlots.has(PANELS_SLOT, PANELS_SLOT) && !panelSlots.captureSlot(PANELS_SLOT, PANELS_SLOT).vacated)) return null;
+  const reopeningBlockOf = useCallback((
+    at: Pick<typeof latest, 'enabled' | 'paneId' | 'screen' | 'entryGen' | 'currentScope' | 'revision' | 'status' | 'selectedId' | 'selected' | 'support' | 'readRecord' | 'readOpenView' | 'host'>,
+    sync: typeof listSync.current,
+    content: ReturnType<EntryRunner['get']>['content'],
+  ): Text | null => {
+    if (!at.enabled || at.paneId !== null || !panelSlots) return null;
     const earlier = at.readRecord(at.selectedId);
     if (earlier?.view.kind !== 'menu-view' || !earlier.takenBy.has(at.entryGen) || at.readOpenView(at.selectedId) !== null) return null;
+    const hasSlot = panelSlots.has(PANELS_SLOT, PANELS_SLOT) || panelSlots.captureSlot(PANELS_SLOT, PANELS_SLOT).vacated;
+    if (!hasSlot && !(isPageAway(content, at.currentScope, at.host.scope.status) && earlier.view.panels != null)) return null;
     if (at.selected && at.support && !isOpenable(at.selected.view, at.support)) return null;
     const m = madeSinceReset.current;
     if (m !== null && m.entry === at.entryGen && m.scope === at.currentScope && m.revision === at.revision && m.made?.() === true) return null;
@@ -783,14 +804,14 @@ function useSavedViewController(
     const listStatus = sync.screen === at.screen ? sync.status : at.status;
     return listStatus === 'unavailable' ? REOPENING_FAILED : REOPENING_LOADING;
   }, [panelSlots]);
-  const readReopeningBlock = useCallback(() => reopeningBlockOf(live.current, listSync.current), [reopeningBlockOf]);
+  const readReopeningBlock = useCallback(() => reopeningBlockOf(live.current, listSync.current, selectionRunner.get().content), [reopeningBlockOf, selectionRunner]);
   const readSaveBlocks = useCallback(() => {
     const base = readSlotSaveBlocks();
     const reopening = readReopeningBlock();
     return reopening === null ? base : base.length === 0 ? [reopening] : [...base, reopening];
   }, [readSlotSaveBlocks, readReopeningBlock]);
   const slotSaveBlocks = readSlotSaveBlocks();
-  const reopeningBlock = reopeningBlockOf(latest, listSync.current);
+  const reopeningBlock = reopeningBlockOf(latest, listSync.current, entrySnapshot.content);
   const saveBlocked = useMemo(
     () => reopeningBlock === null ? slotSaveBlocks : slotSaveBlocks.length === 0 ? [reopeningBlock] : [...slotSaveBlocks, reopeningBlock],
     [slotSaveBlocks, reopeningBlock],
@@ -877,9 +898,9 @@ function useSavedViewController(
     if (!result.ok) return fail(result.reason);
     // A list started after this by-ID read that has since ended with the view no longer given wins: hand nothing out (#4745).
     const sync = listSync.current;
-    const listReadyNow = sync.screen === live.current.screen && (sync.status === 'ready' || (sync.status === 'loading' && sync.items !== NO_ITEMS));
-    const listItem = listReadyNow ? sync.items.find(row => (row.denied ? row.id : row.view.id) === id) ?? null : null;
-    const listVerdict = orderListAndRead({ ready: listReadyNow, item: listItem, seq: sync.seq }, { entry: found as RestorableEntry, seq: askedAt });
+    const finished = sync.screen === live.current.screen ? sync.finished : null;
+    const listItem = finished ? finished.items.find(row => (row.denied ? row.id : row.view.id) === id) ?? null : null;
+    const listVerdict = orderListAndRead({ ready: finished !== null, item: listItem, seq: finished?.seq ?? 0 }, { entry: found as RestorableEntry, seq: askedAt });
     if (listVerdict.kind === 'denied') return fail('denied');
     if (listVerdict.kind === 'missing') return fail('unavailable');
     if (!result.applied) { unchanged(); return { ok: true, unsupported: NO_UNSUPPORTED, excludedByScope: NO_KEYS }; }
@@ -1024,7 +1045,7 @@ function useSavedViewController(
     const given = structuredClone({ view: selected, context: captured.context });
     // Panels are not ready while a confirmed pick waits for its address, and while the page that holds them is not mounted: a save would mix two screens or store none.
     const { selection, content } = selectionRunner.get();
-    const pageAway = content === 'loading' || (scopeId !== null && scope.status !== 'valid');
+    const pageAway = isPageAway(content, scopeId, scope.status);
     const viewPanelsAway = panelCapture !== undefined && panels === undefined && pageAway && selected?.view.kind === 'menu-view' && selected.view.panels != null;
     const unready = (selection.kind === 'held' && selection.stage === 'arrival') || panelCapture?.vacated === true || viewPanelsAway;
     const left = () => !alive.current || live.current.screen !== screen;
