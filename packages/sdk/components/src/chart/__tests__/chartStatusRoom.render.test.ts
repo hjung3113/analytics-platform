@@ -63,15 +63,22 @@ const outlinesOf = (option: EChartsCoreOption, size: readonly [number, number] =
     return paintedLeaves(chart).filter(({ name }) => /^series\S* __statusBarBacking\S* rect$/.test(name));
   } finally { chart.dispose(); }
 };
-/** How many outlines of other pieces paint over the letter of a glyph: its chip without the border and the room beside the letter. The series tells whose an outline is. */
+/** How many outlines of other pieces paint over the letter of a glyph: its chip without the room beside the letter. The series tells whose an outline is. */
 const cuts = (outlines: readonly Leaf[], { text, box }: Owner) => {
   const slot = 'abcd'.indexOf(text.normalize('NFKC'));
   const own = ` __statusBarBacking${slot ? `-${slot}` : ''} `;
-  return outlines.filter(({ name, covers }) => {
-    if (name.includes(own)) return false;
-    for (let x = box.x + 3.1; x < box.x + box.width - 3; x += 0.4) for (const y of [-4.1, -2, 0, 2, 4.1]) if (covers(x, box.y + box.height / 2 + y)) return true;
+  const hitsLetter = (covers: Leaf['covers']) => {
+    for (let x = box.x + 2.02; x < box.x + box.width - 2; x += 0.4) for (const y of [-4.1, -2, 0, 2, 4.1]) if (covers(x, box.y + box.height / 2 + y)) return true;
     return false;
-  }).length;
+  };
+  const sameSeriesPieces = new Set<unknown>();
+  let otherSeries = 0;
+  for (const { name, element, covers } of outlines) {
+    if (!hitsLetter(covers)) continue;
+    // Concentric rings of one piece share `element.parent`; a second parent in the same series is a neighbour bar.
+    if (name.includes(own)) sameSeriesPieces.add(element.parent ?? element); else otherSeries += 1;
+  }
+  return otherSeries + Math.max(0, sameSeriesPieces.size - 1);
 };
 
 /** Two rows of four pieces that all have a status, and a longer row, as in the bars of HW Time. */
@@ -122,7 +129,7 @@ describe('a status glyph is drawn whole in the plot or left out', () => {
     // Side by side the bars are lower than a chip, and no outline reaches the letter of the other.
     const [long, short] = [{ id: 'l', values: [60] }, { id: 's', values: [55] }];
     for (const pieces of [[long, short], [short, long]]) {
-      const option = inPlot(bars(pieces, 'ls', { stacked: false }), [60, 34], [0, 60]);
+      const option = inPlot(bars(pieces, 'ls', { stacked: false }), [60, 30], [0, 60]);
       expect(faults(drawn(byEngine(option)))).toHaveLength(1);
       expect(letters(drawn(option).glyphs)).toBe('l');
       expect(faults(drawn(option))).toEqual([]);
@@ -299,14 +306,14 @@ describe('a status glyph is drawn whole in the plot or left out', () => {
     expect(glyphs.map(({ box }) => box.x + box.width / 2 - own.x - own.width / 2)).toEqual([expect.closeTo(0, 6)]);
   });
   it('writes a glyph right beside the one before it where the row has no px between them', () => {
-    // Behind the bars 21px long there is room for two chips of 18px, but not for the px between them.
+    // Behind the bars 21px long there is room for two chips of 16px, but not for the px between them.
     const place = (room: number) => drawn(inPlot(bars([{ id: 'a', values: [10] }, { id: 'b', values: [11] }], 'ab'), [21 + room, 60], [0, 21 + room]));
-    expect([place(47), place(42), place(35)].map(({ glyphs }) => letters(glyphs))).toEqual(['ab', 'ab', 'a']);
-    expect(faults(place(42))).toEqual([]);
-    const roomy = place(47);
+    expect([place(43), place(38), place(31)].map(({ glyphs }) => letters(glyphs))).toEqual(['ab', 'ab', 'a']);
+    expect(faults(place(38))).toEqual([]);
+    const roomy = place(43);
     const [first = NaN, second = NaN] = roomy.glyphs.map(({ box }) => box.x - roomy.plot.x).sort((x, y) => x - y);
     expect(first).toBeGreaterThan(22);
-    expect(second - first - 18).toBeCloseTo(5, 6);
+    expect(second - first - 16).toBeCloseTo(5, 6);
   });
   it('moves no glyph past a piece that has room for a glyph of its own', () => {
     const place = (next: number) => letters(drawn(inPlot(bars([{ id: 'a', values: [3] }, { id: 'b', values: [next] }], 'a'), [120, 60], [0, 120])).glyphs);
@@ -318,7 +325,7 @@ describe('a status glyph is drawn whole in the plot or left out', () => {
     expect(letters(now.glyphs)).toBe('ab');
     expect(faults(now)).toEqual([]);
     // The room the second still asked for would push the first further down.
-    expect(now.glyphs.map(({ box }) => box.y).sort((x, y) => x - y)).toEqual([expect.closeTo(109.68, 1), expect.closeTo(128.68, 1)]);
+    expect(now.glyphs.map(({ box }) => box.y).sort((x, y) => x - y)).toEqual([expect.closeTo(109.68, 1), expect.closeTo(126.68, 1)]);
     for (const { box } of now.glyphs) expect(now.bars.filter(bar => overlaps(bar, box))).toEqual([]);
   });
   it.each([['rows', true], ['columns', false]] as const)('holds at every size of a small plot: %s', (_, horizontal) => {

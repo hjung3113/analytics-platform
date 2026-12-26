@@ -8,7 +8,7 @@ import { BOARD_PATH, BOARD_REPORT_ID, isBoardPath, isSharePath, pathFor, Registr
 import { useI18n, type Lang } from '../i18n';
 import { roundTrips } from './return-origin';
 import { readReturnHidden, rememberReturnHidden, type ReturnHiddenOwner } from '../context/returnHidden';
-import { DETAIL_EXPAND_KEY, stripDetailExpansion, withDetailExpansion } from '../links/detail-expansion';
+import { DETAIL_EXPAND_KEY, PRESENTATION_KEYS, stripDetailExpansion, withDetailExpansion } from '../links/detail-expansion';
 import { dropResetKeys } from '../context/paneContext';
 import { composePagePatch, drillLevelChanged, drillLevelKeys, drillBasisRejected, firstDrillProblem } from '../context/drillReset';
 import { drillValueLabel } from '../context/drillValueLabel';
@@ -232,6 +232,11 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
     if (!current) return;
     commit(withDetailExpansion(fullAddress(current), on), 'replace');
   });
+  const hasSettings = mode === 'main' && platformScreen !== 'share' && !outsideDeployment;
+  const settingsOpen = hasSettings && source.settingsOpen === true;
+  const setSettingsOpen = derive('setSettingsOpen', [hasSettings, readSameScreen, source.setSettingsOpen], () => (on: boolean) => {
+    if (hasSettings && readSameScreen()) source.setSettingsOpen?.(on);
+  });
   // All same-screen writers (including Apply and materialization) retain presentation state.
   const commitState = derive<typeof commit>('commitState', [commit, mode, platformScreen, readSameScreen], () => (next, how, options) => {
     const current = readSameScreen();
@@ -406,7 +411,7 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
     const current = readWriteBase();
     if (!current) return;
     const { global, page, extras } = current;
-    for (const key of [DETAIL_EXPAND_KEY, ADDRESS_STATE_KEY, LOGIN_ATTEMPT_KEY]) {
+    for (const key of [...PRESENTATION_KEYS, ADDRESS_STATE_KEY, LOGIN_ATTEMPT_KEY]) {
       if (Object.hasOwn(input, key)) throw new RangeError(`${key} is a reserved platform key`);
     }
     // One enumerable snapshot decides resets, the written pairs and Undo.
@@ -663,8 +668,8 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
     // The Kernel refuses a drill URL with a gap once (06 §6.4 «조회하지 않는다»), so no menu repeats the gate.
     drillGap: badDrillFormat,
     ready: rejectedLevel < 0 && (routeMenu?.query?.mode !== 'apply' || scopeReady), ...(autoApplyingDefault ? { autoApplyingDefault } : {}) }, sameQueryPolicy);
-  const screen = derive('screen', [visit, queryDraft, queryHistory, queryPolicy, rejectedBasis, explicitSavedViewEntry, detailExpanded, setDetailExpanded, visibleUrl, appliedUrl, pathname, route, platformScreen, arrivalNotice, pageNavigation, routeContractError, metricInit, global, page, extras, pageParam, pageParams, pageParamsNow, readWriteBase, navigate, setGlobal, setPage, resetContext, linkTo, resolveLink, objectLinks, resolveSelectionLink, objectSelectionLinks, reportError, reportShellError, returnTarget, returnOrigin, currentSpace, scopeView, scopeGeneration, scopeValidationId, retryScope, mode, paneId, paneLabel, analysisSelectionAvailability, origin, recent], (): ScreenState => ({ visit, queryDraft, queryHistory, queryPolicy, rejectedBasis, explicitSavedViewEntry,
-    detailExpanded, setDetailExpanded, url: visibleUrl, appliedUrl, pathname, route, platformScreen, arrivalNotice, pageNavigation, contractError: routeContractError, metricInit, global, page, extras, pageParam, pageParams, pageParamsNow, appliedNow: readWriteBase, navigate, setGlobal, setPage, resetContext, linkTo, resolveLink, objectLinks, resolveSelectionLink, objectSelectionLinks, reportError, reportShellError, returnTarget, returnOrigin,
+  const screen = derive('screen', [visit, queryDraft, queryHistory, queryPolicy, rejectedBasis, explicitSavedViewEntry, detailExpanded, setDetailExpanded, settingsOpen, setSettingsOpen, visibleUrl, appliedUrl, pathname, route, platformScreen, arrivalNotice, pageNavigation, routeContractError, metricInit, global, page, extras, pageParam, pageParams, pageParamsNow, readWriteBase, navigate, setGlobal, setPage, resetContext, linkTo, resolveLink, objectLinks, resolveSelectionLink, objectSelectionLinks, reportError, reportShellError, returnTarget, returnOrigin, currentSpace, scopeView, scopeGeneration, scopeValidationId, retryScope, mode, paneId, paneLabel, analysisSelectionAvailability, origin, recent], (): ScreenState => ({ visit, queryDraft, queryHistory, queryPolicy, rejectedBasis, explicitSavedViewEntry,
+    detailExpanded, setDetailExpanded, settingsOpen, setSettingsOpen, url: visibleUrl, appliedUrl, pathname, route, platformScreen, arrivalNotice, pageNavigation, contractError: routeContractError, metricInit, global, page, extras, pageParam, pageParams, pageParamsNow, appliedNow: readWriteBase, navigate, setGlobal, setPage, resetContext, linkTo, resolveLink, objectLinks, resolveSelectionLink, objectSelectionLinks, reportError, reportShellError, returnTarget, returnOrigin,
     currentSpace, scope: scopeView, scopeGeneration, scopeValidationId, retryScope, screenMode: mode, paneId, paneLabel, analysisSelectionAvailability, returnCarry: origin?.carried, recent,
   }));
   return { cells: memo.cells, reducer, screen, departBy, sidebarSpace, resolveEntryLink, entry, entryKey, materializeDefault, draft,

@@ -48,4 +48,30 @@ describe('InfoTip (#2300)', () => {
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('tooltip')).toBeNull();
   });
+
+  it('opens on a click, and a click keeps what hover has opened (#4560)', async () => {
+    const user = userEvent.setup();
+    render(<><InfoTip label="설명">조회 기준 설명</InfoTip><p>밖</p></>);
+    const button = screen.getByRole('button', { name: '설명' });
+    await user.hover(button);
+    expect(await screen.findByRole('tooltip')).toBeInTheDocument();
+    await user.pointer({ keys: '[MouseLeft>]', target: button });
+    expect(screen.getByRole('tooltip')).toBeInTheDocument();
+    await user.pointer({ keys: '[/MouseLeft]', target: button });
+    expect(screen.getByRole('tooltip')).toHaveTextContent('조회 기준 설명');
+    await user.click(screen.getByText('밖'));
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it('opens on a tap, which has no hover, and closes on a tap outside (#4560)', async () => {
+    const user = userEvent.setup();
+    render(<><InfoTip label="설명">조회 기준 설명</InfoTip><p>밖</p></>);
+    const button = screen.getByRole('button', { name: '설명' });
+    await user.pointer([{ keys: '[TouchA]', target: button }]);
+    expect(screen.getByRole('tooltip')).toHaveTextContent('조회 기준 설명');
+    await user.pointer([{ keys: '[TouchA]', target: button }]);
+    expect(screen.getByRole('tooltip')).toBeInTheDocument();
+    await user.pointer([{ keys: '[TouchA]', target: screen.getByText('밖') }]);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
 });

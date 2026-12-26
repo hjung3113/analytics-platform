@@ -93,6 +93,9 @@ describe('findStartOffenders (#4380)', () => {
     ['board text', '/repo/packages/sdk/shell/src/board/text.ts'],
     ['board storage', '/repo/packages/sdk/shell/src/board/boardModel.ts'],
     ['board storage', '/repo/packages/sdk/shell/src/board/boardSession.ts'],
+    // #4648: the words only the table and the upload code read load with that code.
+    ['table and upload words', '/repo/packages/sdk/components/src/table/messages.ts'],
+    ['table and upload words', 'C:\\repo\\packages\\sdk\\components\\src\\file-attach\\messages.ts'],
     // #4648: the whole improvement-items table, 11.9 KB, under the name that is allowed while it is small.
     ['start words over 4 KB', '/repo/platform/improvement-items/src/start-text.ts', 12_186],
     ['start words over 4 KB', 'C:\\repo\\platform\\improvement-items\\src\\start-text.ts', START_TEXT_LIMIT_KB * 1024 + 1],

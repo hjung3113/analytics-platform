@@ -24,6 +24,8 @@ const FORBIDDEN: { label: string; test: (id: string, renderedBytes: number) => b
   // The parts that left the start in the second cut (#4380): each loads in its own chunk beside the screen that draws it. Their words go with them (#4639).
   { label: 'shell condition bar', test: id => /\/packages\/sdk\/shell\/src\/context\/((QueryBar|TargetPicker|ShareControl|QueryHistoryControl|ContextBarLayout|GlobalContextBar)\.tsx|text\.ts)$/.test(id) },
   { label: 'saved views', test: id => /\/packages\/sdk\/shell\/src\/saved-view\/(SavedViewControl\.tsx|text\.ts)$/.test(id) || /\/packages\/sdk\/components\/src\/saved-view\/((ViewSelector|ShareTargetPicker|SaveViewDialog|ViewManagement)\.tsx|text\.ts)$/.test(id) },
+  // Their readers are lazy already, so a static import of these words is the only way back into the start (#4648).
+  { label: 'table and upload words', test: id => /\/packages\/sdk\/components\/src\/(table|file-attach)\/messages\.ts$/.test(id) },
   { label: 'page condition editor', test: id => /\/packages\/sdk\/components\/src\/filters\/PageCondition(Categories|Tree)\.tsx$/.test(id) },
   { label: 'module screen frame', test: id => /\/packages\/sdk\/shell\/src\/routing\/(ModuleScreen\.tsx|moduleText\.ts)$/.test(id) },
   { label: 'board destination dialog', test: id => /\/packages\/sdk\/shell\/src\/board\/OpenInBoardDialog\.tsx$/.test(id) },

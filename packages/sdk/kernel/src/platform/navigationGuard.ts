@@ -1,4 +1,5 @@
 import type { MainUsageVia, Text } from '@ap/contracts';
+import { stripDetailExpansion } from '../links/detail-expansion';
 import type { PaneScreen } from './PaneProviders';
 
 /** What a menu declares with `useUnsavedGuard` (ADR-0115). */
@@ -59,8 +60,9 @@ export const pathOf = (url: string): string => {
   const [path = ''] = beforeQuery.split('#');
   return path;
 };
+/** Without the platform's presentation keys: opening or closing a window over a screen leaves none of it. */
 const addressOf = (url: string): string => {
-  const [address = ''] = url.split('#');
+  const [address = ''] = stripDetailExpansion(url).split('#');
   return address;
 };
 /** The ordered decoded values of one query key. The query is everything after the first `?` (a later `?` is part of a value), fragment excluded. */

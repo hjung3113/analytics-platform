@@ -114,6 +114,20 @@ describe('host-only detail expansion', () => {
     expect(canonicalHistoryQuery({ global: host.global, page: host.page }, host.route!.menu.pageKeys)).not.toContain('expand');
     expect(host.detailExpanded).toBe(true);
   });
+  it('puts the settings window in neither the query history nor a saved view, and it is no change of one', async () => {
+    const history: QueryHistoryStore = { list: async () => [], record: vi.fn(async () => {}), remove: async () => {}, clear: async () => {} };
+    const saved = store(), save = vi.spyOn(saved, 'save');
+    mount('/mars/apply?v=1&from=2026-09-01T00:00:00&to=2026-09-02T00:00:00&personal-settings=1', saved, history);
+    await waitFor(() => expect(views.status).toBe('ready'));
+    act(() => { host.queryDraft.setDraftPage({ q: 'query' }); host.queryDraft.apply(); });
+    await waitFor(() => expect(history.record).toHaveBeenCalled());
+    await act(async () => { await views.saveAs({ name: 'mine', kind: 'menu-view' }); });
+    expect(save).toHaveBeenCalledOnce();
+    expect(JSON.stringify([vi.mocked(history.record).mock.calls, save.mock.calls])).not.toContain('personal-settings');
+    act(() => host.setSettingsOpen(false));
+    act(() => host.setSettingsOpen(true));
+    expect([host.settingsOpen, views.state.modified]).toEqual([true, false]);
+  });
   it('strips old preference addresses and explicit return origins, and favorites start clean', () => {
     sessionStorage.setItem(spaceLastKey(session.user.id), JSON.stringify({ mars: '/mars/home?v=1&expand=1' }));
     expect(readSpaceLast(session.user.id).mars).not.toContain('expand');

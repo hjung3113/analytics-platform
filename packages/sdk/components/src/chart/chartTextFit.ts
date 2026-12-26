@@ -334,7 +334,9 @@ export function fitAxisNames(names: readonly string[], { axis, width, height }: 
   return names.map((_, index) => {
     const after = index % every;
     const before = (index - after) / every;
-    if (!after) return shown[before] || (axis === 'column' || (clears(before - 1, every * pitch) && clears(before + 1, every * pitch)) ? hidden : '');
+    // M4 (#4560): hidden row names get a 4px axis tick instead of a `·` placeholder; column names keep `·`.
+    if (axis === 'row') return !after ? (shown[before] || (every === 1 ? hidden : '')) : '';
+    if (!after) return shown[before] || hidden;
     return (after - middle) % apart === 0 && clears(before, after * pitch) && clears(before + 1, (every - after) * pitch) ? hidden : '';
   });
 }
@@ -367,6 +369,107 @@ export function nameStrip(scan: WidthScan, names: readonly string[], pitch: numb
   const room = Math.max(pitch, LEAST_PITCH.column) - NAME_GAP;
   // Without steps in `most`: a strip that took its second line at once would shrink the plot of a panel that grows by 1px.
   return widestUpTo(scan, names, room + 1, font, breakable) > room ? Math.min(MAX_LINES * lineHeight, Math.max(lineHeight, most)) : lineHeight;
+}
+
+/** The part of the height under the toolbar that the plot of a filled panel keeps while a text around it can still give way. */
+const PLOT_SHARE = 0.6;
+/** Px of the lines of two axes: the unit above the plot and the numbers or names below it. */
+export const AXIS_LINES = 48;
+/** Least px of the drawing box (48px of axis text and 24px of drawing) before the panel scrolls the rest. */
+export const LEAST_PLOT = 72;
+/** The same in a chart with axes while something is chosen: the 64px of drawing that a 170px panel with one legend line has before the choice, so a choice does not flatten the bars it is about. */
+export const LEAST_CHOSEN_PLOT = AXIS_LINES + 64;
+/** Px of a table under the plot that still show some rows below its header. With less it takes the place of the plot. */
+const LEAST_TABLE = 224;
+
+/** The heights a panel has to divide, each as high as the part is by itself at the present width: none of them depends on what is shown. */
+export type PanelParts = {
+  /** Under the toolbar. */
+  room: number;
+  /** What always stays: a selection with its values, notes, the footer. */
+  kept: number;
+  /** The lines of the axes, which the height of the plot includes: they are texts too, so the drawing has its part without them. */
+  axes?: number;
+  /** Something is chosen: its line and actions stay, and may not take the drawing with them. */
+  chosen?: boolean;
+  /** The lines that say how to use the chart, in reading order. The last goes first. */
+  hints: readonly number[];
+  /** The line that says that nothing is selected. */
+  quiet: number;
+  /** The legend: its height with one line, with two, and so on, and the height at which it caps. */
+  legend: { lines: readonly number[]; most: number };
+  /** Extra lines of a selection (limits, extremes, range stats, notes) that move to the info tip last. */
+  extra?: number;
+  /** The line that stands in for the extra lines while they are gone (the button of the notes). It never decides what is shown, so the answer is the same with and without it. */
+  instead?: number;
+  /** Natural height of a legend at the side: if it would be cut beside the plot, «선택 없음» gives way too (#4560 B2-2). */
+  side?: number;
+  /** Least height a side legend needs for protected entries (unit, colour ramp) and one line for «+N» (#4560 FIX7 F3). */
+  sideMin?: number;
+  /** Padding of the plot box, which the height of the plot includes: the least height is that of the drawing inside it. */
+  plotPadding?: number;
+  /** An open table, its margins included. */
+  table?: number;
+  tableMargin?: number;
+};
+/** What is shown. `hints`: how many, from the first. `lines` of the legend, where all of them is the whole legend, `extra`: extra selection lines, and the height the plot takes. */
+export type PanelFit = { hints: number; quiet: boolean; lines: number; extra: boolean; plot: number; table?: 'under' | 'instead'; tableHeight?: number };
+
+/** Nothing around the plot can give way any more. */
+const bare = (fit: Omit<PanelFit, 'plot'>) => fit.hints === 0 && !fit.quiet && fit.lines <= 1 && !fit.extra;
+
+/**
+ * What a filled panel shows. The texts around the plot give way in one order, only as far as the plot needs it: how to use the chart, that
+ * nothing is selected, the legend down to one line, then extra lines of a selection. A table under the plot counts as a text that stays; where the
+ * plot cannot have its part beside it, the table takes the place of the legend and the plot, and the plot keeps the height it has without the table.
+ * Once nothing is left to give way the plot keeps a least height, and the panel scrolls the rest.
+ */
+export function panelFit({ table, axes = 0, chosen = false, ...parts }: PanelParts): PanelFit {
+  const leastPlot = chosen && axes > 0 ? LEAST_CHOSEN_PLOT : LEAST_PLOT;
+  const least = Math.max(PLOT_SHARE * parts.room + axes, parts.sideMin ?? 0);
+  const floor = Math.max(leastPlot + (parts.plotPadding ?? 0), parts.sideMin ?? 0);
+  const { plot, ...texts } = textsFit(parts, least);
+  const alone = { ...texts, plot: bare(texts) ? Math.max(floor, plot) : Math.max(0, plot) };
+  if (table === undefined) return alone;
+  const under = Math.min(table, LEAST_TABLE);
+  const beside = textsFit({ ...parts, kept: parts.kept + under }, least);
+  const spare = beside.plot - least;
+  if (spare + (beside.extra ? 0 : parts.instead ?? 0) < -SLACK) {
+    const tableHeight = Math.max(leastPlot + (parts.tableMargin ?? 0), parts.room - parts.kept - sum(parts.hints.slice(0, alone.hints)) - (alone.quiet ? parts.quiet : 0) - ((alone.extra ? parts.extra : parts.instead) ?? 0));
+    return { ...alone, table: 'instead', tableHeight };
+  }
+  const more = Math.min(table - under, Math.max(0, spare));
+  return { ...beside, plot: bare(beside) ? Math.max(floor, beside.plot - more) : Math.max(0, beside.plot - more), table: 'under', tableHeight: under + more };
+}
+
+const sum = (heights: readonly number[]) => heights.reduce((all, height) => all + height, 0);
+
+function textsFit({ room, kept, hints, quiet, legend: { lines, most }, extra = 0, instead = 0, side }: Omit<PanelParts, 'table' | 'axes' | 'chosen'>, least: number): PanelFit {
+  const need = side !== undefined ? Math.max(least, side) : least;
+  // A fitted legend never scrolls at its height cap: it shows whole lines up to `most` (at least one) and puts the rest behind «+N».
+  const maxLines = lines.length === 0 ? 0 : Math.max(1, lines.filter(height => height <= most + SLACK).length);
+  const legendHeight = (count: number) => lines[count - 1] ?? 0;
+  const plotWith = (shown: Omit<PanelFit, 'plot'>) => room - kept - sum(hints.slice(0, shown.hints)) - (shown.quiet ? quiet : 0) - legendHeight(shown.lines) - (shown.extra ? extra : instead);
+  const shown = { hints: hints.length, quiet: quiet > 0, lines: maxLines, extra: extra > 0 };
+  const short = () => plotWith(shown) < need - SLACK;
+  while (shown.hints > 0 && short()) shown.hints -= 1;
+  if (short()) shown.quiet = false;
+  while (shown.lines > 1 && short()) shown.lines -= 1;
+  if (short()) shown.extra = false;
+  return { ...shown, plot: plotWith(shown) };
+}
+
+/** Px of a drawing area in which the names of the columns have one line. A higher one lends them the half of what it has more. */
+export const LOW_PANEL = 160;
+/** The room under a plot in a filled panel, from the least its texts need to what a higher panel gives. */
+export type PlotFoot = readonly [least: number, most: number];
+export const plotFoot = ([least, most]: PlotFoot, canvas: number) => Math.min(most, least + Math.max(0, (canvas - LOW_PANEL) / 2));
+/** The hole and the edge of a ring, in percent of the shorter side of its plot. In a low panel the ring takes the room around it, and keeps its size until that is back. */
+export const DONUT_RING = [55, 80] as const;
+export function donutRing(side: number, low: boolean): readonly [hole: number, edge: number] {
+  const [hole, edge] = DONUT_RING;
+  const grown = low && side > 0 ? Math.min(1.2, Math.max(1, 1.2 * LOW_PANEL / side)) : 1;
+  return [hole * grown, edge * grown];
 }
 
 /** Free px on each side of a value that stands at the end of its bar, in it or past it: the distance ECharts gives a label. */

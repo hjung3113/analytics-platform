@@ -182,24 +182,26 @@ const rowKinds: [string, (rows: string[]) => EChartsCoreOption][] = [
   ['stacked bars', rows => frame(rows.map(() => 1), { selectedPointKeys: undefined, stacked: true, displayed: [bars('a', rows, rows.map((_, i) => i)), bars('b', rows, rows.map((_, i) => i))] })],
   ['a heatmap, from bottom to top', rows => heatmap(rows)],
 ];
-describe.each(rowKinds)('the dot of a row that is left out: %s', (_, build) => {
-  it('has half a line free to every name beside it, or is not drawn', () => {
+describe.each(rowKinds)('the hidden-row tick of a row that is left out (#4560 M4): %s', (_, build) => {
+  it('draws no · placeholder and places a 4px axis tick for each omitted row', () => {
     const chart = engineFor(550, 140);
-    let dots = 0;
+    let ticksSeen = 0;
     try {
       chart.setOption(rooted(build(names(10))));
       for (let height = 140; height <= 330; height += 3) {
         chart.resize({ width: 550, height });
         const { rows } = read(chart);
-        const written = rows.filter(({ text }) => text !== '·');
-        expect(written.length).toBeGreaterThan(1);
-        for (const dot of rows.filter(({ text }) => text === '·')) {
-          dots += 1;
-          for (const name of written) expect(clearance(dot, name), `${name.text} at ${height}px`).toBeGreaterThanOrEqual(LINE / 2 - 0.01);
+        expect(rows.some(({ text }) => text === '·')).toBe(false);
+        expect(rows.length).toBeGreaterThan(1);
+        const tickCount = (chart.getZr().storage.getDisplayList(true) as unknown as { anid?: string; ignore?: boolean }[])
+          .filter(el => el.anid?.startsWith('ticks_') && !el.ignore).length;
+        if (rows.length < 10) {
+          expect(tickCount, `at ${height}px`).toBe(10 - rows.length);
+          ticksSeen += tickCount;
         }
       }
     } finally { chart.dispose(); }
-    expect(dots, 'a dot where there is room').toBeGreaterThan(0);
+    expect(ticksSeen, 'hidden-row ticks when rows are omitted').toBeGreaterThan(0);
   });
 });
 it('writes no dot under the names of ten rows at 550x170', () => {
@@ -241,7 +243,7 @@ describe('a short name', () => {
 });
 
 describe('600 rows', () => {
-  it.each([['Top N', 0], ['horizontal bars', 1]] as const)('make no label and no tick for a row that is not named: %s', (_, kind) => {
+  it.each([['Top N', 0], ['horizontal bars', 1]] as const)('make no label for unnamed rows and draw 4px ticks only for omitted rows (#4560 M4): %s', (_, kind) => {
     drawn(itemAt(rowKinds, kind)[1](names(600)), 550, 320, chart => {
       const elements: string[] = [];
       const root = chart.getZr().storage.getRoots() as unknown as { traverse?: (visit: (element: { anid?: string }) => void) => void }[];
@@ -249,7 +251,9 @@ describe('600 rows', () => {
       const named = read(chart).rows.length;
       expect(named).toBeGreaterThan(10);
       expect(elements.filter(id => id.startsWith('label_')).length).toBeLessThan(named + 20);
-      expect(elements.filter(id => id.startsWith('ticks_')).length).toBeLessThan(named + 20);
+      const tickCount = elements.filter(id => id.startsWith('ticks_')).length;
+      expect(tickCount).toBeGreaterThanOrEqual(600 - named);
+      expect(tickCount).toBeLessThanOrEqual(600 - named + 1);
     });
   });
 });

@@ -92,23 +92,23 @@ it.each(['regular', 'compact'] as const)('keeps the %s shared-axis empty notice 
   );
   expect(emptyPlot.classList.value).toBe(populatedPlot.classList.value);
   const header = emptyPlot.previousElementSibling;
-  expect(header).toContainElement(within(emptyTile).getByText('결과 없음'));
+  expect(header).toContainElement(within(emptyTile).getByText('데이터 없음'));
   // jsdom cannot measure the header. Require one reserved line even on the populated tile with no header text.
   expect(header).toHaveClass('h-lh', 'shrink-0');
   expect(header?.className).toBe(populatedPlot.previousElementSibling?.className);
-  expect(emptyTile).toHaveAccessibleDescription('결과 없음');
+  expect(emptyTile).toHaveAccessibleDescription('데이터 없음');
 });
 
 it.each(['regular', 'compact'] as const)('bounds the %s shared-axis empty notice so the series label has room', async density => {
   const label = 'Asset with a long series label';
   render(view({ series: [{ ...itemAt(series, 0), label, points: [] }], density }));
   const button = await screen.findByRole('button', { name: label });
-  const notice = within(button).getByText('결과 없음');
+  const notice = within(button).getByText('데이터 없음');
 
   expect(notice).toHaveClass('max-w-1/2', 'shrink-0', 'truncate');
   expect(within(button).getByText(label).parentElement).toHaveClass('min-w-0', 'max-w-full');
   expect(button).toHaveAccessibleName(label);
-  expect(button).toHaveAccessibleDescription('결과 없음');
+  expect(button).toHaveAccessibleDescription('데이터 없음');
 });
 
 it('recovers grid-owned focus by tile ID and clears the tab stop of a removed tile', async () => {

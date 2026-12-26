@@ -120,7 +120,8 @@ export function histogramData(spec: HistogramSpec, lang: Lang): KindProjection {
       const statusLabel = status ? `${statusGlyph(status)} ${status.label}` : '';
       return [bin.start, bin.end, bin.count, share, ...(hasStatuses ? [statusLabel, status?.reason ?? ''] : [])];
     }),
-    legend: [{ label: count, color: 'chart-series-1', symbol: 'rect' }, ...statuses.map(status => ({ label: status.label, color: 'chart-series-1' as const, symbol: 'rect', status }))],
+    // The axis names the count.
+    legend: statuses.map(status => ({ label: status.label, color: 'chart-series-1', symbol: 'rect', status })),
     seriesKeys: [spec.selectedBin === undefined ? [] : rows.map(row => row.key), []],
     unitAxes: () => [centredUnitAxis(spec.xLabel, spec.xUnit)],
     option: (active, _split, [xName] = []) => buildHistogramOption({ spec, bins, rows, countLabel: count, xName, selectedKey: active[0], tooltipLines: index => {

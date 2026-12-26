@@ -1,10 +1,12 @@
 import { formatText, type Lang } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { seriesColors as fills, unknownLabel, rowKey, writtenOnce, type KindProjection } from './analysisChartShared';
+import { seriesColors as fills, rowKey, writtenOnce, type KindProjection } from './analysisChartShared';
+import { absentLabel } from './chartApplicability';
 import type { BoxPlotSpec, BoxStats } from './AnalysisChart';
 import { chartDiagnostic, unique } from './chartRows';
 import { chartPrecision, valueText, valueWriter, WHOLE } from './chartNumbers';
 import { chartTheme, strokeToken, token } from './EChart';
+import { CHART_MARKS, chartAxisFontSize, columnSlotWidth } from './chartMarks';
 import { itemAt } from '../itemAt';
 import { tooltipValueSegments } from './chartLabelData';
 import { kindItemTooltip } from './kindItemTooltip';
@@ -26,9 +28,9 @@ function validStats(stats: BoxStats, mode: BoxPlotSpec['whisker']) {
 }
 
 export function boxPlotData(spec: BoxPlotSpec, lang: Lang, unit: string): KindProjection {
-  const unknown = unknownLabel(lang);
+  const unknown = absentLabel('null', lang);
   const groups = unique(spec.groups).map(g => {
-    if (g.stats && !validStats(g.stats, spec.whisker)) { chartDiagnostic('invalid box statistics; using Unknown'); return { ...g, stats: null }; }
+    if (g.stats && !validStats(g.stats, spec.whisker)) { chartDiagnostic('invalid box statistics; using Not measured'); return { ...g, stats: null }; }
     return g;
   });
   const rows = groups.map(g => ({ key: rowKey('boxPlot', g.id), label: g.label, value: g.stats?.median ?? null, drill: spec.onGroupClick ? () => spec.onGroupClick?.(g.id) : undefined }));
@@ -56,7 +58,8 @@ export function boxPlotData(spec: BoxPlotSpec, lang: Lang, unit: string): KindPr
       groups: groups.length,
       unknown: groups.filter(g => !g.stats).length,
     }),
-    legend: groups.map((g, i) => { const fill = itemAt(fills, i % 4); return { label: g.label, color: g.stats ? fill : 'chart-no-data', stroke: g.stats ? strokeToken(fill) : 'chart-no-data-pattern', unknown: !g.stats, symbol: 'rect' }; }),
+    // The axis names the groups.
+    legend: unknownGroups.length ? [{ label: unknown, color: 'chart-no-data', stroke: 'chart-no-data-pattern', unknown: true, symbol: 'rect' }] : [],
     seriesKeys: [rows.map((r, i) => itemAt(groups, i).stats ? r.key : undefined), outliers.map(o => itemAt(rows, o.group).key), medians.map(m => itemAt(rows, m.group).key)],
     unitAxes: () => [{ unit, room: AXIS_NAME_ROOM }],
     option: (active, _split, [unitName = ''] = []) => {
@@ -77,16 +80,45 @@ export function boxPlotData(spec: BoxPlotSpec, lang: Lang, unit: string): KindPr
           ...(yReferences.length ? axisEnds(extent => Math.min(0, extent.min, ...yReferences), extent => Math.max(0, extent.max, ...yReferences)) : {}),
         }, { type: 'value', show: false, min: 0, max: 1 }],
         series: [
-          { type: 'boxplot', boxWidth: [24, 24], itemStyle: { borderColor: token(strokeToken(itemAt(fills, 0))) },
+          { type: 'boxplot', sdkMark: 'boxplot', boxWidth: ['65%', CHART_MARKS.columnMaxWidth], itemStyle: { borderColor: token(strokeToken(itemAt(fills, 0))) },
             markLine: { ...referenceLineOption(theme, marks), fitText: 'reference' },
             ...(bands.length ? { markArea: { silent: true, fitText: 'reference', data: bands } } : {}),
             data: groups.map((g, i) => ({ value: g.stats ? [g.stats.min, g.stats.q1, g.stats.median, g.stats.q3, g.stats.max] : ['-', '-', '-', '-', '-'], itemStyle: { color: token(itemAt(fills, i % 4)), borderColor: token(strokeToken(itemAt(fills, i % 4))), borderWidth: chosen.has(itemAt(rows, i).key) ? 3 : 1.5 } })), // A box is drawn by its outline, so selection thickens it instead of a ring that would hide its colour (#2736).
           },
           { type: 'scatter', symbolSize: 5, data: outliers.map(o => ({ value: [o.group, o.value], itemStyle: { color: token(strokeToken(itemAt(fills, o.group % 4))) } })) },
-          // ECharts boxplot draws its median and outline in one path. Overlay an exact-width median in the on-fill token.
-          { type: 'scatter', symbol: 'rect', symbolSize: [24, 2], z: 3, itemStyle: { color: token('chart-median-on-fill') }, data: medians.map(({ group, value }) => ({ value: [group, value] })) },
+          // ECharts boxplot draws its median and outline in one path. Overlay an exact-width median in the on-fill token following the slot width.
+          { type: 'custom', z: 3, encode: { x: 0, y: 1 }, itemStyle: { color: token('chart-median-on-fill') },
+            renderItem: (_params: unknown, api: { value: (dim: number) => unknown; coord: (point: unknown[]) => number[]; size?: (val: number[]) => number[]; visual: (key: string) => string }) => {
+              const [cx = NaN, cy = NaN] = api.coord([api.value(0), api.value(1)]);
+              const band = Math.abs(api.size?.([1, 0])?.[0] ?? 0);
+              const w = band > 0 ? columnSlotWidth(band) : CHART_MARKS.columnMaxWidth;
+              return { type: 'rect', shape: { x: cx - w / 2, y: cy - 1, width: w, height: 2 }, style: { fill: api.visual('color') } };
+            },
+            data: medians.map(({ group, value }) => ({ value: [group, value] })),
+          },
+          // Dashed cell for «미측정» groups, matching ChartLegendSample paint and the slot's box width (#4560 FIX6).
+          ...(unknownGroups.length ? [{
+            type: 'custom' as const, yAxisIndex: 1, z: 2, silent: true, animation: false, clip: true, tooltip: { show: false },
+            renderItem: (params: { coordSys?: { height?: number } }, api: { value: (dim: number) => unknown; coord: (point: unknown[]) => number[]; size?: (val: number[]) => number[] }) => {
+              const [cx = NaN, cy = NaN] = api.coord([api.value(0), api.value(1)]);
+              if (!Number.isFinite(cx) || !Number.isFinite(cy)) return;
+              const band = Math.abs(api.size?.([1, 0])?.[0] ?? 0);
+              const w = band > 0 ? columnSlotWidth(band) : CHART_MARKS.columnMaxWidth;
+              const plotH = params.coordSys?.height ?? CHART_MARKS.nullBoxDepth;
+              const fontSize = chartAxisFontSize();
+              const h = Math.min(Math.max(CHART_MARKS.barMinLength, plotH - 2), Math.max(CHART_MARKS.nullBoxDepth, fontSize + 10));
+              const insetX = w >= 1 ? 0.5 : w / 2;
+              const insetY = h >= 1 ? 0.5 : h / 2;
+              return {
+                type: 'rect', silent: true, extra: { boxNullCell: true },
+                shape: { x: cx - w / 2 + insetX, y: cy - h / 2 + insetY, width: Math.max(0, w - 2 * insetX), height: Math.max(0, h - 2 * insetY), r: CHART_MARKS.legendSwatchRadius },
+                style: { fill: token('chart-no-data'), stroke: token('chart-no-data-pattern'), lineWidth: 1, lineDash: [...CHART_MARKS.nullBoxDash] },
+              };
+            },
+            data: unknownGroups.map(i => [i, 0.5]),
+          }] : []),
           // A separate hidden 0..1 axis centres text without inventing a box statistic or altering its value axis.
-          { type: 'scatter', yAxisIndex: 1, symbolSize: 0, silent: true, tooltip: { show: false },
+          { type: 'scatter', yAxisIndex: 1, symbolSize: 0, silent: true, tooltip: { show: false }, fitText: 'caption',
             label: { show: true, position: 'inside', formatter: unknown, color: theme.axisLabel.color }, data: unknownGroups.map(i => [i, 0.5]) },
         ],
       };

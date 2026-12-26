@@ -7,6 +7,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { LaneTimeline, type LaneTimelineHandle } from '../LaneTimeline';
 import { AnalysisSectionContext } from '../../archetypes/AnalysisSectionContext';
 const lanes = Array.from({ length: 40 }, (_, i) => ({ id: `lane-${i}`, label: `Lane ${i}`, segments: [{ id: `segment-${i}`, start: i * 10, end: i * 10 + 100 }] }));
+/** One segment without a known start and one without a known end, so each has its key. */
+const openLanes = lanes.map((lane, i) => i > 1 ? lane : { ...lane, segments: lane.segments.map(segment => ({ ...segment, ...(i ? { endBoundary: 'open' as const } : { startBoundary: 'orphan' as const }) })) });
 function mountLane(element: ReactElement) { return render(<I18nProvider>{element}</I18nProvider>); }
 let queue: Map<number, FrameRequestCallback>; let counter: number;
 let resize: ResizeObserverCallback;
@@ -192,13 +194,14 @@ it('renders the hover tooltip through a portal to document.body outside paint co
   expect(screen.getByRole('region', { name: 'Timeline' })).not.toContainElement(tooltip);
 });
 it('packs title, subtitle and controls into one header row and keeps only boundary semantics above the plot', async () => {
-  mountLane(<LaneTimeline ariaLabel="Timeline" lanes={lanes} description="Intervals" />); flush();
+  mountLane(<LaneTimeline ariaLabel="Timeline" lanes={openLanes} description="Intervals" />); flush();
   const header = screen.getByRole('region', { name: 'Timeline' }).querySelector('header')!;
   expect(header.querySelector('h3')!.textContent).toBe('Timeline');
   expect(header.querySelector('p')!.textContent).toBe('Intervals');
   expect(header).toContainElement(screen.getByRole('button', { name: '확대' }).closest('[role=toolbar]'));
-  expect(screen.getByText(/^시작 미확인 · 종료 미확인$/)).toBeVisible();
-  expect(screen.getByText(/Ctrl\/⌘ \+ 휠: 확대.*시작 미확인/)).toHaveClass('sr-only');
+  expect(screen.getByText('시작 미확인')).toBeVisible();
+  expect(screen.getByText('종료 미확인')).toBeVisible();
+  for (const help of screen.getAllByText(/Ctrl\/⌘ \+ 휠: 확대/)) expect(help).toHaveClass('sr-only');
   fireEvent.focus(screen.getByRole('button', { name: '조작 방법' }));
   expect(await screen.findByRole('tooltip')).toHaveTextContent('끌기: 이동');
 });
@@ -258,7 +261,7 @@ it('describes the ⓘ button with the interaction help, without opening the tool
 });
 
 it('offers named icon controls in quiet mode and keeps the guide and summaries available to screen readers', () => {
-  mountLane(<LaneTimeline lanes={lanes} ariaLabel="Timeline" quiet />);
+  mountLane(<LaneTimeline lanes={openLanes} ariaLabel="Timeline" quiet />);
   const zoom = screen.getByRole('button', { name: '확대' });
   expect(zoom.textContent).toBe('');
   expect(zoom.querySelector('svg')).not.toBeNull();

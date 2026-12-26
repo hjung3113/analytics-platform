@@ -19,13 +19,13 @@ const PLACES = {
  * and what it is of gives way before the unit does. The whole text stays in the page for a description and a pointer. `reserve` keeps the line
  * while it has nothing to say.
  */
-export function ChartUnitLine({ id, parts, compact = false, place = 'wrap', reserve = false, as: Tag = 'span' }: {
+export function ChartUnitLine({ id, parts, place = 'wrap', reserve = false, as: Tag = 'span' }: {
   id?: string; parts: readonly UnitPart[]; compact?: boolean; place?: keyof typeof PLACES; reserve?: boolean; as?: 'span' | 'li';
 }) {
   if (!parts.length && !reserve) return null;
   const text = unitLineText(parts);
   const line = <Tag id={id} data-chart-unit aria-hidden={parts.length ? undefined : true} title={text || undefined}
-    className={cn('flex whitespace-pre text-text-secondary', PLACES[place], compact ? 'text-tiny' : 'text-xs')}>
+    className={cn('flex whitespace-pre text-xs text-text-secondary', PLACES[place])}>
     {parts.length === 0 && '\u00a0'}
     {parts.map(({ word, name, joint, unit }, i) => <span key={i} className="flex min-w-0 max-w-max shrink grow basis-0">
       {(i > 0 || word) && <span className="shrink-0">{i > 0 && UNIT_GAP}{word}</span>}

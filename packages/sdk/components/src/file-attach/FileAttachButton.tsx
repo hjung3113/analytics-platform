@@ -4,7 +4,7 @@ import { useHostPlatformSelector, useScreenIdentity } from '@ap/kernel/host';
 import { Button, cn, ProgressMeter } from '@ap/ui';
 import { CircleAlert, File, Loader2, Paperclip, RotateCw, Upload, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { FILE_ATTACH_MESSAGES } from './messages';
 import { readDroppedFiles } from './droppedFiles';
 import { UploadBatchStatus } from './UploadBatchStatus';
 import { compareUploadNames, createUploadQueue, type UploadEntry, type UploadPause, type UploadSettled } from './uploadQueue';
@@ -210,7 +210,7 @@ export function FileAttachButton(props: FileAttachButtonProps) {
 function FileUploadSession({
   profile, accept, onUploaded, multiple, dropZone, disabled, disabledReason, disabledReasonPlacement, canPickFile, label, children, adapter, isCurrentGeneration, stagedClaims,
 }: FileAttachButtonProps & { adapter: PlatformAdapter; isCurrentGeneration: () => boolean; stagedClaims: WeakMap<object, StagedClaim> }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(FILE_ATTACH_MESSAGES);
   const { t, tx, lang } = useI18n();
   const baseId = useId();
   const picker = useRef<HTMLInputElement>(null);
@@ -323,7 +323,7 @@ function FileUploadSession({
   if (!canPick && dragOver) setDragOver(false);
 
   const rowId = (id: string) => `${baseId}-${id}`;
-  const refusalMessages: Record<Exclude<ServerRefusal, 'profile-size'>, keyof typeof COMPONENTS_MESSAGES> = {
+  const refusalMessages: Record<Exclude<ServerRefusal, 'profile-size'>, keyof typeof FILE_ATTACH_MESSAGES> = {
     format: 'fileAttachFormatRefused', content: 'fileAttachWrongContent', name: 'fileAttachBadName', archive: 'fileAttachArchiveRefused', 'archive-content': 'fileAttachArchiveWrongContent',
   };
   const refusalMessage = (refusal: Refusal) => {

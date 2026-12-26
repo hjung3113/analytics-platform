@@ -77,17 +77,34 @@ export const CHART_MARKS = {
   heatmapEdgeBand: 3,
   heatmapEdgeFullHeight: 12,
   barMaxWidth: 40,
+  /** Wider cap for SDK upright columns (Frame, Pareto) and box plot boxes (#4560 C2); theme default `barMaxWidth` stays 40 for rows and consumer options. */
+  columnMaxWidth: 64,
   barCategoryGap: '35%',
   barGap: '12%',
   barRadius: 3,
+  /** Minimum bar thickness along the value axis for 0 and tiny (< 2px) unstacked/lane/ranked bars (#4560 M1). */
+  barMinLength: 2,
+  /** Depth along the value axis of a dashed box drawn for a null bar slot (#4560 M1). */
+  nullBoxDepth: 14,
+  /** Dash pattern of a null bar slot box, shared between the plot and its legend key (#4560 M1). */
+  nullBoxDash: [3, 2] as readonly number[],
+  /** Length of the tick on the y-axis for each row whose name is omitted for lack of height (#4560 M4). */
+  hiddenRowTickLength: 4,
+  /** Thin gap between touching pieces: stacked bars, donut slices and histogram bins (#4560 C3). */
+  pieceGap: 1,
+  /** Pieces thinner than this (px along the stacking/rim direction) give up no pixel of their own (#4560 C3). */
+  pieceGapMinSize: 6,
   barAxisNameTop: 32,
   /** The top margin of a vertical plot without bars whose axis has a name: the engine's gap of 15px and a line of 12px. */
   axisNameTop: 27,
-  donutRadius: 2,
+  /** Donut slices that touch have square corners; a single slice needs none (#4560 C3). */
+  donutRadius: 0,
   timelineRadius: 2,
   timelineRowGapRatio: 0.1,
   timelineGapLabelPadding: 4,
   timelineGapLabelRowHeight: 20,
+  /** Height of the neutral event-count strip along the bottom of a timeline axis (#4560 D1, pick 5). */
+  densityStripHeight: 8,
   legendSwatchRadius: 2,
   lineWidth: 2,
   /** Dashed and dotted lines (compare, previous period) stay lighter than the solid line. */
@@ -121,10 +138,10 @@ export const CHART_HEIGHTS = { compact: 200, regularFrame: 260, regular: 280, he
  * surface-coloured gap, so a fitted axis never reads as starting at 0. `side` is where the axis stops short of 0: `bottom` when every value
  * is above 0, `top` when every value is below. Silent: it takes no pointer events.
  */
-export function axisBreakGraphic(side: 'bottom' | 'top', at: { left: number; top: number; bottom: number }, colors: { line: string; surface: string }) {
+export function axisBreakGraphic(side: 'bottom' | 'top', at: { left: number; top: number; bottom: number }, colors: { line: string; surface: string }, /** The room under the plot can shrink, and the mark goes with it. */ follows = false) {
   const stroke = { stroke: colors.line, lineWidth: 1 };
   return {
-    type: 'group', left: at.left - 5, ...(side === 'bottom' ? { bottom: at.bottom - 4 } : { top: at.top - 4 }), silent: true, z: 100,
+    type: 'group', left: at.left - 5, ...(side === 'bottom' ? { bottom: at.bottom - 4, ...(follows && { onFoot: at.bottom - 4 }) } : { top: at.top - 4 }), silent: true, z: 100,
     children: [
       { type: 'polygon', shape: { points: [[1, 8], [5, 0], [9, 0], [5, 8]] }, style: { fill: colors.surface } },
       { type: 'line', shape: { x1: 1, y1: 8, x2: 5, y2: 0 }, style: stroke },
@@ -143,6 +160,34 @@ export function rangeBandFill(color: string): string {
   return color.replace(/^rgb\((.+)\)$/, (_, rgb: string) => `rgba(${rgb},${CHART_MARKS.rangeBandOpacity})`);
 }
 
+/** Neutral colour token for timeline event-count bars (5.81:1 on light surface-card, 7.12:1 on dark base; #4560 D1, pick 5). */
+// eslint-disable-next-line shadcn/no-raw-colors -- CSS variable name for readColorToken(), not a Tailwind class
+export const DENSITY_STRIP_TOKEN = 'text-muted' as const;
+
+/**
+ * Neutral event-count strip drawn along the bottom of a timeline axis (#4560 D1, pick 5).
+ * Touching non-empty bars leave a `pieceGap` (1px) seam when the bin width is at least `pieceGapMinSize` (6px).
+ */
+export function paintDensityStrip(
+  ctx: CanvasRenderingContext2D,
+  bins: readonly number[],
+  { left, bottom, width, height, fill }: { left: number; bottom: number; width: number; height: number; fill: string },
+): boolean {
+  const max = bins.reduce((best, count) => (count > best ? count : best), 0);
+  if (max <= 0 || !bins.length || !(width > 0) || !(height > 0)) return false;
+  const step = width / bins.length;
+  const gap = pieceGapTrim(step);
+  ctx.fillStyle = fill;
+  for (let i = 0; i < bins.length; i++) {
+    const count = bins[i] ?? 0;
+    if (count <= 0) continue;
+    const barHeight = (count / max) * height;
+    const touchesNext = gap > 0 && (bins[i + 1] ?? 0) > 0;
+    ctx.fillRect(left + i * step, bottom - barHeight, touchesNext ? step - gap : step, barHeight);
+  }
+  return true;
+}
+
 /**
  * Canvas range band (LaneTimeline, OrderedIntervalPlot): `rangeBandOpacity` fill in `color` across the full plot height with a
  * `rangeOutlineWidth` outline inset by 1px, so the outline stays inside the canvas. The caller clips to the plot.
@@ -159,6 +204,156 @@ const barCorners = {
   bottom: [0, 0, CHART_MARKS.barRadius, CHART_MARKS.barRadius],
   left: [CHART_MARKS.barRadius, 0, 0, CHART_MARKS.barRadius],
 };
+
+/** Maximum bar thickness for the given bar direction (#4560 C2). */
+export function barMaxWidthFor(horizontal: boolean): number {
+  return horizontal ? CHART_MARKS.barMaxWidth : CHART_MARKS.columnMaxWidth;
+}
+
+/** Minimum upright column width passed to ECharts so dense subpixel slots follow the 65% cap as far as the engine allows (#4560 AC9). */
+export const COLUMN_MIN_WIDTH = 1e-4;
+
+const BAR_GAP_RATIO = Number.parseFloat(CHART_MARKS.barGap) / 100;
+const CATEGORY_GAP_RATIO = Number.parseFloat(CHART_MARKS.barCategoryGap) / 100;
+const SINGLE_TIME_BAND_RATIO = 0.8;
+
+/** Minimum positive spacing between sorted timestamps, or Infinity when fewer than 2 points exist. */
+export function minTimeInterval(times: readonly number[]): number {
+  let min = Infinity;
+  for (let i = 1; i < times.length; i++) {
+    const diff = (times[i] ?? 0) - (times[i - 1] ?? 0);
+    if (diff < min) min = diff;
+  }
+  return min;
+}
+
+export type BarPlotRect = { x: number; y: number; width: number; height: number };
+
+/**
+ * Shared bar slot placement (width and offset from category/time coord) for both `barStatusBackingSeries`
+ * and `barSlotMarksSeries`, including category and time axes and ECharts' 1px band floor (#4560 B1).
+ */
+export function resolveBarSlotPlacement(
+  api: {
+    barLayout?: (option: { count: number; barMaxWidth?: number; barMinWidth?: number; barGap?: string; barCategoryGap?: string }) => { width: number; offset: number }[] | null | undefined;
+    size?: (value: number[]) => unknown;
+  },
+  coordSys: { width?: number; height?: number } | undefined,
+  { count, slot, horizontal, singleTime, interval, barMinWidth }: {
+    count: number; slot: number; horizontal: boolean; singleTime: boolean; interval: number; barMinWidth?: number;
+  },
+): { width: number; offset: number } | undefined {
+  const barMaxWidth = barMaxWidthFor(horizontal);
+  const minW = barMinWidth ?? (horizontal ? 1 : COLUMN_MIN_WIDTH);
+  const layouts = api.barLayout?.({
+    count,
+    barMaxWidth,
+    barMinWidth: minW,
+    barGap: CHART_MARKS.barGap,
+    barCategoryGap: CHART_MARKS.barCategoryGap,
+  });
+  if (layouts?.[slot]) return layouts[slot];
+  let band: number;
+  if (singleTime) {
+    const span = horizontal ? coordSys?.height : coordSys?.width;
+    if (typeof span !== 'number') return undefined;
+    band = span * SINGLE_TIME_BAND_RATIO;
+  } else {
+    const size = api.size?.(horizontal ? [0, interval] : [interval, 0]);
+    if (!Array.isArray(size)) return undefined;
+    band = Math.abs(size[horizontal ? 1 : 0] ?? NaN);
+  }
+  if (!Number.isFinite(band) || band <= 0) return undefined;
+  // ECharts `barGrid.js` floors the band at 1px before applying `barCategoryGap`.
+  const effectiveBand = Math.max(1, band);
+  const width = Math.max(minW, Math.min(barMaxWidth, effectiveBand * (1 - CATEGORY_GAP_RATIO) / (count + (count - 1) * BAR_GAP_RATIO)));
+  const totalWidth = width * (count + (count - 1) * BAR_GAP_RATIO);
+  return { width, offset: -totalWidth / 2 + slot * width * (1 + BAR_GAP_RATIO) };
+}
+
+/**
+ * Computes the signed `[start, start + length]` span along the value axis for a bar or slot mark:
+ * grows away from the baseline into the plot (and inwards at an axis boundary or trailing lane),
+ * enforces `minLen`, and never leaves `plot` (#4560 B1, B2).
+ */
+export function fitBarAlongPlot(
+  base: number,
+  rawLen: number,
+  horizontal: boolean,
+  plot: BarPlotRect | undefined,
+  minLen: number,
+): { start: number; length: number } | undefined {
+  if (!Number.isFinite(base) || !Number.isFinite(rawLen)) return undefined;
+  if (!(minLen > 0) || Math.abs(rawLen) >= minLen) return { start: base, length: rawLen };
+  const posDir = horizontal ? 1 : -1;
+  if (!plot) {
+    const dir = rawLen !== 0 ? Math.sign(rawLen) : posDir;
+    return { start: base, length: dir * minLen };
+  }
+  const plotMin = horizontal ? plot.x : plot.y;
+  const plotMax = horizontal ? plot.x + plot.width : plot.y + plot.height;
+  if (base < plotMin - 0.5 || base > plotMax + 0.5) return undefined;
+  const b = Math.min(plotMax, Math.max(plotMin, base));
+  let dir = rawLen !== 0 ? Math.sign(rawLen) : posDir;
+  const dirRoom = dir > 0 ? plotMax - b : b - plotMin;
+  const oppRoom = dir > 0 ? b - plotMin : plotMax - b;
+  // Lead decision (#4560 C3): a mark under 2 px at the plot edge grows inwards also when its value is not 0; being seen comes before the direction of 2 px, and the number is in the tooltip and the table.
+  if (dirRoom < minLen - 0.01 && oppRoom > dirRoom + 0.01) dir = -dir;
+  const avail = dir > 0 ? plotMax - b : b - plotMin;
+  const len = Math.min(minLen, Math.max(0, avail));
+  if (!(len > 0)) return undefined;
+  return { start: b, length: dir * len };
+}
+
+/**
+ * Single source of truth for the drawn rectangle of a bar or slot mark (native min-length, status ring,
+ * selection, dashed null box, all-0 stack neutral line) in its series' axis and slot (#4560 B1, B2).
+ */
+export function resolveBarSlotRect(
+  api: {
+    coord: (at: number[]) => number[];
+    barLayout?: (option: { count: number; barMaxWidth?: number; barMinWidth?: number; barGap?: string; barCategoryGap?: string }) => { width: number; offset: number }[] | null | undefined;
+    size?: (value: number[]) => unknown;
+  },
+  coordSys: Partial<BarPlotRect> | undefined,
+  options: {
+    category: number;
+    start: number;
+    end: number;
+    count: number;
+    slot: number;
+    horizontal: boolean;
+    singleTime: boolean;
+    interval: number;
+    minLen: number;
+    barMinWidth?: number;
+  },
+): BarPlotRect | undefined {
+  const place = resolveBarSlotPlacement(api, coordSys, options);
+  if (!place) return undefined;
+  const [fromX = NaN, fromY = NaN] = api.coord(options.horizontal ? [options.start, options.category] : [options.category, options.start]);
+  const [toX = NaN, toY = NaN] = api.coord(options.horizontal ? [options.end, options.category] : [options.category, options.end]);
+  const plot = typeof coordSys?.x === 'number' && typeof coordSys?.y === 'number' && typeof coordSys?.width === 'number' && typeof coordSys?.height === 'number'
+    ? { x: coordSys.x, y: coordSys.y, width: coordSys.width, height: coordSys.height }
+    : undefined;
+  const base = options.horizontal ? fromX : fromY;
+  const rawLen = options.horizontal ? toX - fromX : toY - fromY;
+  const span = fitBarAlongPlot(base, rawLen, options.horizontal, plot, options.minLen);
+  if (!span) return undefined;
+  return options.horizontal
+    ? { x: Math.min(span.start, span.start + span.length), y: fromY + place.offset, width: Math.abs(span.length), height: place.width }
+    : { x: fromX + place.offset, y: Math.min(span.start, span.start + span.length), width: place.width, height: Math.abs(span.length) };
+}
+
+/** Width of an upright column or box plot box in a slot of `bandWidth` px: 65% of the slot, capped at `columnMaxWidth` (#4560 C2, AC9). */
+export function columnSlotWidth(bandWidth: number): number {
+  return Math.min(CHART_MARKS.columnMaxWidth, Math.max(0, bandWidth * (1 - CATEGORY_GAP_RATIO)));
+}
+
+/** Gap painted at the seam of a touching piece of `length` px: `pieceGap` when at least `pieceGapMinSize`, else 0 (#4560 C3). */
+export function pieceGapTrim(length: number): number {
+  return length >= CHART_MARKS.pieceGapMinSize ? CHART_MARKS.pieceGap : 0;
+}
 
 /** ZRender measures corners from the normalized rectangle even when its value grows in the negative direction. */
 export function barRadius(horizontal: boolean, value: number) {

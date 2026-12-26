@@ -1,6 +1,7 @@
 import { usePanelPreview } from '../workspace/panelPreview';
 import { useDockChartHead } from '../dock/DockChartHead';
-import { ChartGestureHint, ChartInteractionToolbar } from './ChartInteractionToolbar';
+import { ChartGestureHint, ChartInteractionToolbar, useChartGestureHint } from './ChartInteractionToolbar';
+import { fillChosen, fillPart, fittedTable, usePanelFit } from './usePanelFit';
 import { chartToolVariant, type ChartChromeOptions } from './chartChrome';
 import { useChartContextKey } from './chartContextKey';
 import { LazySankeyChart } from './LazySankeyChart';
@@ -9,7 +10,8 @@ import type { ChartBounds, ChartBoundLabels } from './chartBounds';
 import { BrushIcon, ChevronDown, ChevronUp, RotateCcw, Play, ExternalLink } from 'lucide-react';
 import type { ChartTrust } from '../state/trustFormat';
 import { useBrushDrag } from './brushDrag';
-import { unknownLabel,brushOptions, followedChartKey, isBrushableKind, isSingleSelectKind, warnMissingChartUnit } from './analysisChartShared';
+import { brushOptions, followedChartKey, isBrushableKind, isSingleSelectKind, warnMissingChartUnit } from './analysisChartShared';
+import { absentLabel, absentStates } from './chartApplicability';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useI18n, useMessages, usePlatformOptional } from '@ap/kernel';
 import { Button, Checkbox, cn } from '@ap/ui';
@@ -22,10 +24,11 @@ import { downloadChartCsv } from './analysisChartCsv';
 import { ChartImageCopyButton, ChartImagePrintButton, ImageActionStatus, useImageActionGate, type ChartExportActionsPolicy } from './ChartImageCopyButton';
 import { echartImageBlob } from './chartImageCopy';
 import { safeFileName } from '../table/download';
-import { chartData, chartColors as colors, cellKey as keyOf, heatmapNullLabel, heatmapReadingDetail, heatmapVisibleReading, type ChartRow } from './analysisChartData';
+import { chartData, chartColors as colors, cellKey as keyOf, heatmapNullLabel, heatmapReadingDetail, heatmapSlots, heatmapVisibleReading, type ChartRow } from './analysisChartData';
+import { AbsentKey } from './AbsentKey';
 import { KindLegend } from './KindLegend';
 import { buildDonutOption } from './donutOption';
-import { othersIn } from './chartTextFit';
+import { othersIn, type PlotFoot } from './chartTextFit';
 import { DonutCentre, DonutLegendLabel } from './DonutTexts';
 import { buildHeatmapOption, heatmapColumnTimes, heatmapRamp, type HeatmapCategory, type HeatmapCell, type HeatmapSpec } from './heatmapOption';
 import { heatmapMinCanvasHeight } from './analysisChartGeometry';
@@ -39,10 +42,10 @@ import { HeatmapEmptyNames } from './HeatmapEmptyNames';
 import { ChartUnitLine } from './ChartUnitLine';
 import { bareUnit, placeUnits, unitLineText, unitTexts, valueWithUnit, withUnit } from './chartUnit';
 import { HeatmapRampLegend, WhenShown } from './chartLegendText';
-import { ChartStatusLegend, ChartStatusSample } from './ChartStatusLegend';
+import { CHART_LEGEND_ITEM, CHART_LEGEND_ROW, ChartLegendLabel, ChartLegendSample, ChartStatusLegend, ChartStatusSample, type LegendEdgeMark } from './ChartStatusLegend';
 import { ChartStatusText } from './ChartStatusText';
-import { distinctStatuses, statusBorderColor, statusColor, statusKey, statusLabel, statusText, type ChartStatus, type HeatmapStatusEdge } from './chartStatus';
-import { AnalysisChartPart, ChartHeading, ChartTrustFooter, ChartLegendLabel, ChartLegendLayout } from './analysisChartFrameParts';
+import { distinctStatuses, statusBorderColor, statusColor, statusKey, statusLabel, statusText, type ChartStatus } from './chartStatus';
+import { AnalysisChartPart, ChartHeading, ChartTrustFooter, ChartLegendLayout } from './analysisChartFrameParts';
 import { DeclaredQueryPanelContext, useEmbeddedChrome, useInWorkspacePanel, WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { useHeldDrawing, useSameValue } from './chartDrawing';
 import { createTextWidths, useChartFontGeneration } from './chartTextMeasure';
@@ -373,16 +376,21 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   // `fill`: the plot box takes the height its container leaves; a top-N bar keeps its row-count height only until that is measured.
   const minRowHeight = spec.kind === 'heatmap' ? spec.minRowHeight : undefined;
   const rowFloor = minRowHeight !== undefined && Number.isFinite(minRowHeight) && minRowHeight > 0 ? minRowHeight : undefined;
+  const chartRoot = useRef<HTMLElement>(null);
+  const fit = usePanelFit(chartRoot, size === 'fill' && chrome === 'standard' && p.height === undefined, spec.kind !== 'donut');
+  const fitted = fit !== null;
   const fill = useElementSize(size === 'fill' || rowFloor !== undefined, true, true);
   const fittedDonut = spec.kind === 'donut' && size === 'fill' && chrome === 'standard';
+  // The least heights of the card and the ring, for a panel that divides no height (06 §16.15).
+  const donutFloor = fittedDonut && !fit;
   const donutMinimumHeight = 112;
   // The engine's box is whole px: a fractional attach read and the observer's exact box are the same height.
-  const fillHeight = fill.height === null ? null : Math.round(fill.height);
+  const fillHeight = fit?.plot ?? (fill.height === null ? null : Math.round(fill.height));
   const measuredFillHeight = chrome === 'standard' ? Math.max(0, fillHeight ?? 0) : fillChartHeight(fillHeight);
-  const height = p.height ?? (size === 'fill' && fill.height !== null ? measuredFillHeight : spec.kind === 'topNBar' ? Math.max(120, rows.length * CHART_HEIGHTS.rowPitch + 24) : analysisChartHeight(size, CHART_HEIGHTS.regular));
+  const height = p.height ?? (size === 'fill' && fillHeight !== null ? measuredFillHeight : spec.kind === 'topNBar' ? Math.max(120, rows.length * CHART_HEIGHTS.rowPitch + 24) : analysisChartHeight(size, CHART_HEIGHTS.regular));
   let canvasHeight = height;
   if (rowFloor && spec.kind === 'heatmap') canvasHeight = Math.max(height, heatmapMinCanvasHeight(spec.yLabels.length, rowFloor));
-  if (fittedDonut) canvasHeight = Math.max(donutMinimumHeight, height);
+  if (donutFloor) canvasHeight = Math.max(donutMinimumHeight, height);
   const keys = useMemo(() => rows.flatMap(row => row.groupLabel === undefined ? [row.key] : []), [rows]);
   // Selection lookups by set: a point count times a selection count of `includes` compares otherwise (#2812).
   const keySet = useMemo(() => new Set(keys), [keys]);
@@ -398,7 +406,6 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   const following = bound ? boundKeys === undefined && followedKey !== undefined : selected === null;
   const followingEmptyChart = following && empty;
   // The selection summary unmounts when a followed chart empties; if it held focus, hand it to the table toggle (or the chart).
-  const chartRoot = useRef<HTMLElement>(null);
   const tableToggle = useRef<HTMLButtonElement>(null);
   const summaryHadFocus = useRef(false);
   useLayoutEffect(() => {
@@ -510,7 +517,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   }, [spec, rows, total, lang]);
   /** A share where nothing beside it says `%`; the table's column header does. */
   const shareOf = useCallback((row: ChartRow) => { const share = shareTexts.get(row.key); return share === undefined ? '' : `${share}%`; }, [shareTexts]);
-  const nullLabel = spec.kind === 'heatmap' ? heatmapNullLabel(spec, lang) : unknownLabel(lang);
+  const nullLabel = spec.kind === 'heatmap' ? heatmapNullLabel(spec, lang) : absentLabel('null', lang);
   /** What the picture and the table write: their unit stands on the axis, the unit line or the column header. */
   const cellText = useCallback((v: number | null) => v === null ? nullLabel : format(v), [nullLabel, format]);
   /** What the tooltip, the keyboard and the summary read. */
@@ -540,10 +547,10 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     void themeRevision; void fontGeneration;
     const option: EChartsCoreOption = extended ? extended.option(active, topN ? topNSplit : undefined, axisNames) : spec.kind === 'heatmap'
       ? buildHeatmapOption({ spec, columnTimes, cells, rows, scale, validThreshold, ramp, plotSize, heatmapGrid, rowFloor, effectiveControlledKey, isOutlinedKey, valueText: cellText, unit, textWidths })
-      : buildDonutOption({ rows, activeSet, valueText, share: shareOf });
+      : buildDonutOption({ rows, activeSet, valueText, share: shareOf, low: fitted });
     // Each kind builds this single tooltip through kindItemTooltip.
     const tooltip = option.tooltip as { formatter: (params: unknown) => string };
-    const builtOption = { ...option, tooltip: {
+    const builtOption = { ...option, ...(fitted && spec.kind !== 'donut' && withFoot(option)), tooltip: {
       ...tooltip,
       ...(rowFloor && { position: positionTooltip, hideDelay: 0, displayTransition: false }),
       formatter: (params: unknown) => liveTooltip.current?.(params) ?? '',
@@ -553,7 +560,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   // The option does not read the height: the engine follows it through its own size (`height` prop), so a height that settles after
   // the first draw does not rebuild the option (#4426).
   // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional triggers, see comment above
-  }, [plotShown, panelShown, spec, columnTimes, cells, rows, extended, active, activeSet, controlledCell, effectiveControlledKey, isOutlinedKey, plotSize, topNSplit, topN, axisNames, cellText, valueText, unit, textWidths, shareOf, size, lang, rowFloor, themeRevision, fontGeneration, heatmapGrid, scale, validThreshold, ramp, positionTooltip]);
+  }, [plotShown, panelShown, spec, columnTimes, cells, rows, extended, active, activeSet, controlledCell, effectiveControlledKey, isOutlinedKey, plotSize, topNSplit, topN, axisNames, cellText, valueText, unit, textWidths, shareOf, size, lang, rowFloor, themeRevision, fontGeneration, heatmapGrid, scale, validThreshold, ramp, positionTooltip, fitted]);
   useLayoutEffect(() => { liveTooltip.current = formatTooltip; }, [formatTooltip]);
   const option = useHeldDrawing(builtOption, declaredPanel !== null, `${lang}:${fontGeneration}`);
   /** Reads the layout Top N and the heatmap fit to: the drawn grid rect. A Top N measurement taken at the width already stored is skipped. */
@@ -580,7 +587,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     measureGrid(chart.current);
   }, [option, instanceReady, measureGrid]);
   const summary = extended?.summary ?? (spec.kind === 'heatmap'
-    ? m('chartHeatmapSummary', { cells: cells.length, missing: spec.xLabels.length * spec.yLabels.length - cells.length, unknown: cells.filter(c => c.value === null).length, nullLabel: spec.nullLabel ?? nullLabel.toLowerCase() })
+    ? m('chartHeatmapSummary', { cells: cells.length, missing: spec.xLabels.length * spec.yLabels.length - cells.length, noDataLabel: m('chartNoData').toLowerCase(), unknown: cells.filter(c => c.value === null).length, nullLabel: spec.nullLabel ?? nullLabel.toLowerCase() })
     : m('chartDonutSummary', { count: rows.length, total: valueWithUnit(format(total), unit) }));
   const controlledActionRows = controlledActionRow ? [controlledActionRow] : [];
   const actionRows = controlledCellSupplied ? controlledActionRows : selectedRows;
@@ -602,6 +609,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
       ? m('chartSelectionOutsideCategories', { label: outsideLabel })
       : m('chartSelectionOutsideTopN', { label: outsideLabel, count: rows.length });
   }
+  const nothingSelected = !summaryRows.length && !active.length && outsideLabel === undefined;
   if (spec.kind === 'heatmap' && summaryRows.length > 3) {
     const range = (labels: string[], axis: 'x' | 'y') => {
       const chosen = new Set(selectedRows.map(row => row[axis]));
@@ -687,7 +695,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     const covered = coversStatus?.[lang];
     const isConveyed = (status: ChartStatus) => status.label === name || status.label === covered;
     const fill = token(HEATMAP_CATEGORY_TOKENS[tone].fill);
-    const entry = (key: string, name: string, marks: readonly ChartStatus[]) => <span key={key} className={cn('inline-flex items-center gap-1', chrome === 'standard' && 'min-w-0 max-w-full')}>
+    const entry = (key: string, name: string, marks: readonly ChartStatus[]) => <span key={key} className={cn(CHART_LEGEND_ITEM, chrome === 'standard' && 'min-w-0 max-w-full')}>
       {marks.length === 0 && <Swatch color={fill} fixed={chrome === 'standard'} />}
       {marks.map(status => <Swatch key={statusKey(status)} color={fill} fixed={chrome === 'standard'} mark={statusEdge && { edge: statusEdge, color: statusBorderColor(status, fill) }} />)}
       {marks.filter(status => glyphOwners.get(statusKey(status)) === id).map(status => <ChartStatusSample key={statusKey(status)} status={status} fixed={chrome === 'standard'} />)}
@@ -699,43 +707,59 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   const thresholdColors: readonly ThemeColorToken[] = [colors.good, colors.warn, colors.critical];
   const rampLegend = ramp && <HeatmapRampLegend ramp={ramp} lang={lang} menuFormat={spec.valueFormat} inline
     pivot={scale?.type === 'diverging' ? { value: scale.pivot, label: scale.pivotLabel } : undefined} />;
+  /** The empty places of a heatmap: a null cell keeps its swatch, a missing one shows no mark of its own. */
+  const absent = spec.kind === 'heatmap' && !empty ? absentStates(heatmapSlots(spec, cells)) : [];
+  /** Whether the legend has a key. The only check, for every kind, chrome and place of the legend. */
+  const hasKeys = showLegend && (extended ? extended.legend.length > 0
+    : spec.kind !== 'heatmap' ? rows.length > 0
+    : !spec.categories || spec.categories.length + absent.length + listedStatuses.length > 0);
   // The minimal chrome keeps its legend in a closed menu, so there the line stands above the plot.
-  const unitRow = chrome === 'minimal' || (chrome === 'full' && (preview || !showLegend));
+  const unitRow = chrome === 'minimal' || (chrome === 'full' && (preview || !hasKeys));
   const kindUnitParts = unitRow ? [] : unitParts;
-  const kindLegend = <WhenShown>{() => <>{spec.kind === 'heatmap' && <div className={cn('px-4 py-2 text-text-secondary', compact ? 'text-tiny' : 'text-xs')}>
-        <div className="flex items-center gap-x-3"><ChartUnitLine id={unitId} parts={kindUnitParts} compact={compact} place="beside" />
-        {categorical && <div className="flex min-w-0 flex-1 flex-wrap gap-3">{categoryLegend}</div>}
-        {!categorical && (scale?.type === 'threshold' && validThreshold ? <div className="flex min-w-0 flex-1 gap-3">{scale.labels.map((label, i) => {
+  const kindLegend = <WhenShown>{() => <>{spec.kind === 'heatmap' && <div className="flex flex-col gap-1 px-4 py-2 text-xs text-text-secondary">
+        {(kindUnitParts.length > 0 || (categorical ? !!spec.categories?.length : (scale?.type === 'threshold' && validThreshold) || !!rampLegend)) && <div className="flex items-center gap-x-3"><ChartUnitLine id={unitId} parts={kindUnitParts} compact={compact} place="beside" />
+        {categorical && <div className={cn(CHART_LEGEND_ROW, 'min-w-0 flex-1')}>{categoryLegend}</div>}
+        {!categorical && (scale?.type === 'threshold' && validThreshold ? <div className={cn(CHART_LEGEND_ROW, 'min-w-0 flex-1')}>{scale.labels.map((label, i) => {
           const shade = thresholdColors[i];
-          return <span key={i} className="flex items-center gap-1"><Swatch color={shade === undefined ? undefined : token(shade)} />{label}</span>;
-        })}</div> : rampLegend)}</div>
-        <span className="flex items-center gap-1"><Swatch color={token(colors.unknown)} unknown />{nullLabel}</span>
-        {listedStatuses.length > 0 && <div className="flex flex-wrap gap-3" role="group" aria-label={m('chartLegend')}><ChartStatusLegend statuses={listedStatuses} /></div>}
+          return <span key={i} className={CHART_LEGEND_ITEM}><Swatch color={shade === undefined ? undefined : token(shade)} />{label}</span>;
+        })}</div> : rampLegend)}</div>}
+        {absent.length > 0 && <div className={CHART_LEGEND_ROW}>
+          {absent.includes('null') && <span className={CHART_LEGEND_ITEM}><Swatch color={token(colors.unknown)} unknown />{nullLabel}</span>}
+          <AbsentKey states={absent.filter(state => state === 'none')} compact={compact} />
+        </div>}
+        {listedStatuses.length > 0 && <div className={CHART_LEGEND_ROW} role="group" aria-label={m('chartLegend')}><ChartStatusLegend statuses={listedStatuses} /></div>}
       </div>}
       {extended && <KindLegend compact={compact} items={extended.legend} unitParts={kindUnitParts} label={m('chartLegend')} />}
-      {spec.kind === 'donut' && <ul aria-label={m('chartLegend')} className={cn('flex flex-wrap gap-3 px-4 py-2 text-text-secondary', compact ? 'text-tiny' : 'text-xs')}><ChartUnitLine as="li" parts={kindUnitParts} compact={compact} />{rows.map(row => <li key={row.key} className="flex items-center gap-1"><Swatch color={row.color === undefined ? undefined : token(row.color)} rounded />{row.label} · {cellText(row.value)} · {shareOf(row)}</li>)}</ul>}</>}</WhenShown>;
+      {spec.kind === 'donut' && <ul aria-label={m('chartLegend')} className={cn(CHART_LEGEND_ROW, 'px-4 py-2 text-xs text-text-secondary')}><ChartUnitLine as="li" parts={kindUnitParts} compact={compact} />{rows.map(row => <li key={row.key} className={CHART_LEGEND_ITEM}><Swatch color={row.color === undefined ? undefined : token(row.color)} rounded />{row.label} · {cellText(row.value)} · {shareOf(row)}</li>)}</ul>}</>}</WhenShown>;
   const donutNames = useSameValue(spec.kind === 'donut' ? rows.map(row => row.label) : []);
   const donutOthers = useMemo(() => othersIn(donutNames), [donutNames]);
-  const standardLegend = <>{!(ramp && showLegend) && <ChartUnitLine id={unitId} parts={unitParts} place={p.legendPlacement === 'side' ? 'stack' : 'wrap'} />}{showLegend && <WhenShown>{() => <>
+  /** `full`: the legend that «+N» opens, beside the row that keeps the unit and the colour ramp. */
+  const legendOf = (full: boolean) => <>{!full && !(ramp && hasKeys) && <ChartUnitLine id={unitId} parts={unitParts} place={p.legendPlacement === 'side' ? 'stack' : 'wrap'} />}{hasKeys && <WhenShown>{() => <>
     {spec.kind === 'heatmap' && <>
       {categorical && categoryLegend}
       {!categorical && (scale?.type === 'threshold' && validThreshold ? scale.labels.map((label, i) => {
         const shade = thresholdColors[i];
-        return <span key={i} className="inline-flex min-w-0 max-w-full items-center gap-1">
+        return <span key={i} className={cn(CHART_LEGEND_ITEM, 'min-w-0 max-w-full')}>
           <Swatch color={shade === undefined ? undefined : token(shade)} fixed /><ChartLegendLabel name={label} />
         </span>;
-      }) : ramp && <div className="flex w-96 max-w-full min-w-0 items-center gap-x-3"><ChartUnitLine id={unitId} parts={unitParts} place="beside" />{rampLegend}</div>)}
-      <span className="inline-flex min-w-0 max-w-full items-center gap-1"><Swatch color={token(colors.unknown)} unknown fixed /><ChartLegendLabel name={nullLabel} /></span>
+      }) : ramp && !full && <div data-legend-keep="" className="flex w-96 max-w-full min-w-0 items-center gap-x-3"><ChartUnitLine id={unitId} parts={unitParts} place="beside" />{rampLegend}</div>)}
+      {absent.includes('null') && <span className={cn(CHART_LEGEND_ITEM, 'min-w-0 max-w-full')}><Swatch color={token(colors.unknown)} unknown fixed /><ChartLegendLabel name={nullLabel} /></span>}
+      <AbsentKey states={absent.filter(state => state === 'none')} />
       <ChartStatusLegend statuses={listedStatuses} singleLine />
     </>}
     {extended && <KindLegend compact singleLine items={extended.legend} />}
-    {spec.kind === 'donut' && rows.map(row => <span key={row.key} className="inline-flex min-w-0 max-w-full items-center gap-1">
+    {spec.kind === 'donut' && rows.map(row => <span key={row.key} className={cn(CHART_LEGEND_ITEM, 'min-w-0 max-w-full')}>
       <Swatch color={row.color === undefined ? undefined : token(row.color)} fixed rounded /><DonutLegendLabel name={row.label} others={donutOthers} value={cellText(row.value)} share={shareOf(row)} />
     </span>)}
   </>}</WhenShown>}</>;
+  const topNHint = useChartGestureHint({ point: rows.length > 0, additive: !singleSelect, drill: canDrill });
+  const gestureHint = !preview && topN && expanded ? topNHint : '';
+  const extraSummaryHints = !preview && !nothingSelected && !inlineSummaryDetail && fit?.extra === false ? summaryDetails.map(({ content }) => content) : [];
+  /** The row of a donut's card that has its own least height, or whose keys stand beside the ring. */
+  const sharedRow = fittedDonut && (!fit || p.legendPlacement === 'side');
   const rankingToolbar = spec.kind === 'topNBar' && <ChartInteractionToolbar chartTitleId={titleId} compact={compactChrome} reserveCorner={section !== null}
     toolsReveal={chrome === 'standard' ? p.toolsReveal : undefined} secondaryOpen={panelToolsOpen} onSecondaryOpenChange={setPanelToolsOpen}
-    heading={<ChartHeading titleId={titleId} title={p.title} description={p.description} metricVersion={p.metricVersion}
+    heading={<ChartHeading titleId={titleId} title={p.title} description={p.description} hints={[fit?.hints === 0 && gestureHint, ...extraSummaryHints]} metricVersion={p.metricVersion}
       compact={compact || compactChrome} hideTitle={compactChrome} />}
     start={<Button type="button" ref={collapseButton} size={compactChrome ? 'icon-xs' : 'toolbar'} variant={chartToolVariant(compactChrome)}
       aria-label={m(expanded ? 'chartHide' : 'chartShow')} title={m(expanded ? 'chartHide' : 'chartShow')} aria-expanded={expanded} aria-controls={bodyId} onClick={() => {
@@ -761,7 +785,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
       {p.imagePrint && <ChartImagePrintButton standalone={p.exportActions} onOutcome={exportGate.say} title={() => document.getElementById(titleId)?.textContent ?? ''} capture={() => echartImageBlob(chart.current, unitLine)} />}
     </>}
     secondary={<>
-      {showLegend && chrome === 'minimal' && kindLegend}
+      {hasKeys && chrome === 'minimal' && kindLegend}
       {rowDrill && <div className="flex flex-wrap items-center gap-1">
         <select aria-label={m('chartSelectPoint')} className="max-w-56 rounded-md border border-border-control bg-surface-card px-2 py-1 text-xs"
           value={lastSelected?.key ?? ''} onChange={event => {
@@ -806,7 +830,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   const toolbarButtonSize = compactChrome ? 'icon-xs' : 'toolbar';
   const categoryToolbar = !topN && <ChartInteractionToolbar chartTitleId={titleId} compact={compactChrome} reserveCorner={section !== null}
     toolsReveal={chrome === 'standard' ? p.toolsReveal : undefined} secondaryOpen={panelToolsOpen} onSecondaryOpenChange={setPanelToolsOpen}
-    heading={<ChartHeading titleId={titleId} title={p.title} description={p.description} metricVersion={p.metricVersion}
+    heading={<ChartHeading titleId={titleId} title={p.title} description={p.description} hints={extraSummaryHints} metricVersion={p.metricVersion}
       compact={compact || compactChrome} hideTitle={compactChrome} />}
     brush={brushable && <Button type="button" size={toolbarButtonSize} variant={chartToolVariant(compactChrome, brushMode)}
       aria-label={m('chartBrush')} title={m('chartBrush')} aria-pressed={brushMode} onClick={() => setBrushMode(!brushMode)}><BrushIcon className="size-3.5" aria-hidden />{!compactChrome && <span className="t-chart-tool">{m('chartBrush')}</span>}</Button>}
@@ -819,16 +843,16 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
       {p.imagePrint && <ChartImagePrintButton standalone={p.exportActions} onOutcome={exportGate.say} title={() => document.getElementById(titleId)?.textContent ?? ''} capture={() => echartImageBlob(chart.current, unitLine)} />}
     </>}
     secondary={compactChrome && <>
-      {showLegend && chrome === 'minimal' && kindLegend}
+      {hasKeys && chrome === 'minimal' && kindLegend}
       <p className="border-t border-border-subtle pt-2 text-text-secondary">{summary}</p>
     </>} />;
   const ChartPlot = spec.kind === 'histogram' && spec.markContinuity ? EChartInternal : EChart;
-  return <section ref={chartRoot} role="region" aria-labelledby={titleId} aria-describedby={heatmap && unitLine ? `${summaryId} ${unitId}` : summaryId} data-analysis-chart={section ? '' : undefined} className={cn(compactChrome && 'group/chart', 'relative flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface-card elevation-panel', size === 'fill' && (chrome === 'standard' ? 'h-full min-h-0' : FILL_CARD_CLASS), fittedDonut && 'min-h-64 overflow-y-auto', embedded && 'rounded-none border-0 shadow-none')}>
+  return <section ref={chartRoot} {...fillChosen(size === 'fill' && chrome === 'standard' && !nothingSelected)} role="region" aria-labelledby={titleId} aria-describedby={heatmap && unitLine ? `${summaryId} ${unitId}` : summaryId} data-analysis-chart={section ? '' : undefined} className={cn(compactChrome && 'group/chart', 'relative flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface-card elevation-panel', size === 'fill' && (chrome === 'standard' ? cn('h-full', fit ? 'min-h-min' : 'min-h-0') : FILL_CARD_CLASS), donutFloor && 'min-h-64 overflow-y-auto', embedded && 'rounded-none border-0 shadow-none')}>
     <AnalysisChartPart enabled={section !== null}>
-      {preview ? <h3 id={titleId} className="sr-only">{p.title}</h3> : topN ? <>{rankingToolbar}{showLegend && chrome === 'full' && kindLegend}
+      {preview ? <h3 id={titleId} className="sr-only">{p.title}</h3> : topN ? <>{rankingToolbar}{hasKeys && chrome === 'full' && kindLegend}
         {!compactChrome && <p id={summaryId} className="px-4 py-2 text-xs text-text-secondary">{summary}</p>}
       </> : <>{categoryToolbar}
-        {showLegend && chrome === 'full' && kindLegend}
+        {hasKeys && chrome === 'full' && kindLegend}
         {!compactChrome && <p id={summaryId} className="px-4 py-2 text-xs text-text-secondary">{summary}</p>}
       </>}
       {(topN || !compactChrome) && <ImageActionStatus text={exportGate.status} />}
@@ -836,10 +860,10 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
       {compactChrome && <p id={summaryId} className="sr-only">{summary}</p>}
     </AnalysisChartPart>
     <ChartCollapseBody enabled={spec.kind === 'topNBar'} bodyRef={collapsibleBody} id={bodyId} expanded={expanded}>
-    <AnalysisChartPart enabled={section !== null} body bounded={chrome === 'standard' && size === 'fill'}>
+    <AnalysisChartPart enabled={section !== null} body bounded={chrome === 'standard' && size === 'fill'} floor={fit !== null}>
       {unitRow && <ChartUnitLine id={unitId} parts={unitParts} compact={compact} place="row" />}
-      <ChartLegendLayout enabled={chrome === 'standard' && (showLegend || !!unitLine)} keys={showLegend} fill={size === 'fill' && !fittedDonut} fitted={fittedDonut} placement={p.legendPlacement} legend={standardLegend} caption={showLegend && p.legendCaption}>
-      {!expanded ? null : empty ? emptyBody : <div ref={fill.ref} role={canDrill ? 'group' : rowFloor ? 'region' : undefined}
+      <ChartLegendLayout enabled={chrome === 'standard' && (showLegend || !!unitLine)} row={hasKeys || !!unitLine || (showLegend && p.legendCaption != null)} keys={hasKeys} fill={size === 'fill' && !sharedRow} fitted={sharedRow} fit={fit} full={() => legendOf(true)} round={spec.kind === 'donut'} placement={p.legendPlacement} legend={legendOf(false)} caption={showLegend && p.legendCaption}>
+      {!expanded ? null : empty ? emptyBody : <div ref={fill.ref} {...fillPart('plot')} hidden={fit?.table?.place === 'instead'} role={canDrill ? 'group' : rowFloor ? 'region' : undefined}
         onScroll={rowFloor ? () => {
           const instance = chart.current;
           if (instance && !instance.isDisposed()) instance.dispatchAction({ type: 'hideTip' });
@@ -860,9 +884,12 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
             event.preventDefault();
             lastSelected.drill();
           }
-        } : undefined} className={cn('relative', size === 'fill' && (chrome === 'standard' ? 'min-h-0 grow basis-0 overflow-hidden' : FILL_PLOT_CLASS), rowFloor && 'overflow-y-auto', fittedDonut && 'min-h-28')}>
+        } : undefined}
+        // eslint-disable-next-line shadcn/no-inline-styles -- the plot keeps its fitted floor so the panel scrolls instead of clipping
+        style={fit ? { minHeight: fit.plotBox } : undefined}
+        className={cn('relative', size === 'fill' && (chrome === 'standard' ? cn('min-h-0 grow basis-0 overflow-hidden', fit && 'contain-size') : FILL_PLOT_CLASS), rowFloor && 'overflow-y-auto', donutFloor && 'min-h-28')}>
         <HeatmapGridContext.Provider value={heatmapGrid}>
-        <HeatmapColumnAxisContext.Provider value={rowFloor ? fill.height ?? 0 : null}><ChartPlot key={spec.kind} markContinuity={spec.kind === 'histogram' && spec.markContinuity} onReady={instance => { chart.current = instance; setInstanceReady(generation => generation + 1); }} onResize={() => measureGrid(chart.current)} option={option} height={canvasHeight} ariaLabel={typeof p.title === 'string' ? p.title : p.chartId}
+        <HeatmapColumnAxisContext.Provider value={rowFloor ? fit?.plot ?? fill.height ?? 0 : null}><ChartPlot key={spec.kind} markContinuity={spec.kind === 'histogram' && spec.markContinuity} onReady={instance => { chart.current = instance; setInstanceReady(generation => generation + 1); }} onResize={() => measureGrid(chart.current)} option={option} height={canvasHeight} ariaLabel={typeof p.title === 'string' ? p.title : p.chartId}
           brushCursor={brushable ? { brushType, brushMode: 'single', silent: true } : undefined}
           onEvents={{
           ...(spec.kind === 'heatmap' && {
@@ -930,20 +957,21 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
             changeSelection(old => old !== null && old.length === next.length && old.every(key => nextSet.has(key)) ? old : next);
           },
         }} /></HeatmapColumnAxisContext.Provider></HeatmapGridContext.Provider>
-        {spec.kind === 'donut' && <DonutCentre name={selectedRows[0]?.label ?? spec.centerLabel ?? m('chartTotal')} value={cellText(selectedRows[0]?.value ?? total)} share={selectedRows[0] && shareOf(selectedRows[0])} height={canvasHeight} />}
+        {spec.kind === 'donut' && <DonutCentre name={selectedRows[0]?.label ?? spec.centerLabel ?? m('chartTotal')} value={cellText(selectedRows[0]?.value ?? total)} share={selectedRows[0] && shareOf(selectedRows[0])} height={canvasHeight} low={fitted} />}
       </div>}
       </ChartLegendLayout>
       {roundingNote && <p className="px-2 py-0.5 text-xs text-text-secondary">{roundingNote}</p>}
-      {!preview && topN && expanded && <ChartGestureHint compact={compactChrome} point={rows.length > 0} additive={!singleSelect} drill={canDrill} />}
-      {!preview && selectionEnabled && !followingEmptyChart && <section onFocus={() => { summaryHadFocus.current = true; }} onBlur={(event) => { releaseFocusLater(event.currentTarget, () => { summaryHadFocus.current = false; }); }} tabIndex={compactChrome && !(spec.kind === 'heatmap' && spec.cellActivation) && !selectedActionRow?.drill ? 0 : undefined} aria-label={m('chartSelectionSummaryRegion')} className={cn(compactChrome ? 'flex max-h-16 shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 overflow-y-auto px-2 py-0.5 text-xs text-text-secondary' : 'px-4 py-2 text-xs text-text-secondary', !compactChrome && (embedded ? 'border-t border-border-subtle' : 'bg-surface-sunken'))}>
+      <ChartGestureHint compact={compactChrome} hint={gestureHint} hidden={fit?.hints === 0} />
+      {!preview && selectionEnabled && !followingEmptyChart && <section {...(nothingSelected ? fillPart('quiet') : !inlineSummaryDetail && summaryDetails.length > 0 ? fillPart('extra-host') : undefined)} onFocus={() => { summaryHadFocus.current = true; }} onBlur={(event) => { releaseFocusLater(event.currentTarget, () => { summaryHadFocus.current = false; }); }} tabIndex={compactChrome && !(nothingSelected && fit?.quiet === false) && !(spec.kind === 'heatmap' && spec.cellActivation) && !selectedActionRow?.drill ? 0 : undefined} aria-label={m('chartSelectionSummaryRegion')} className={cn(compactChrome ? 'flex max-h-16 shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 overflow-y-auto px-2 py-0.5 text-xs text-text-secondary' : 'px-4 py-2 text-xs text-text-secondary', !compactChrome && (embedded ? 'border-t border-border-subtle' : 'bg-surface-sunken'), nothingSelected && fit?.quiet === false && 'sr-only')}>
         {inlineSummaryDetail ? <span>{selectionSummary} · {inlineSummaryDetail.content}</span>
-          : <>{selectionSummary}{summaryDetails.map(({ key, content }) => <p key={key}>{content}</p>)}</>}
+          : <>{selectionSummary}{summaryDetails.map(({ key, content }) => <p key={key} {...fillPart('extra')} hidden={fit?.extra === false}>{content}</p>)}</>}
         {spec.kind === 'heatmap' && spec.cellActivation && <Button size={compactChrome ? 'icon-xs' : 'toolbar'} variant="ghost" aria-label={compactChrome ? m('chartActivatePoint') : undefined} title={compactChrome ? m('chartActivatePoint') : undefined} disabled={brushMode || !selectedCell || selectedCell.actionable === false} onClick={() => { if (!brushMode && selectedCell) spec.cellActivation?.onActivate(selectedCell.x, selectedCell.y); }}>{compactChrome ? <Play className="size-3.5" aria-hidden /> : m('chartActivatePoint')}</Button>}
         {(selectedActionRow?.drill || showDisabledHeatmapDetails) && <Button size={compactChrome ? 'icon-xs' : 'toolbar'} variant="ghost" aria-label={compactChrome ? m('chartDetails') : undefined} title={compactChrome ? m('chartDetails') : undefined} disabled={!selectedActionRow?.drill} onClick={selectedActionRow?.drill}>{compactChrome ? <ExternalLink className="size-3.5" aria-hidden /> : m('chartDetails')}</Button>}
       </section>}
       {/* Narrow panels (#3655): the chart tables' cell spacing (`FrameTable`'s `px-3`) and one line per cell except the long-text columns (`wrapColumns`); the table scrolls sideways instead of wrapping. No vertical padding, so wide panels keep their row height. */}
-      {table && <div className="overflow-auto px-4 py-2"><table tabIndex={spec.kind === 'histogram' ? 0 : undefined} className="t-body w-full"><caption className="t-caption">{p.title}{roundingNote && ` · ${roundingNote}`}</caption>
-        <thead className="bg-surface-sunken"><tr>{(selectionEnabled ? [...headers, m('chartSelect')] : headers).map((h, i) => <th key={h} scope="col" className={cn('t-table-header', !wrapColumns.includes(i) && 'whitespace-nowrap', 'px-3', numericColumns.includes(i) && 'text-right')}>{h}</th>)}</tr></thead>
+      {/* eslint-disable-next-line shadcn/no-inline-styles -- the height a filled panel has left at runtime */}
+      {table && <div {...fillPart('table')} style={fittedTable(fit)} className="overflow-auto px-4 py-2"><table tabIndex={spec.kind === 'histogram' ? 0 : undefined} className="t-body w-full"><caption className="t-caption">{p.title}{roundingNote && ` · ${roundingNote}`}</caption>
+        <thead className={cn('bg-surface-sunken', fit && 'sticky top-0 z-1')}><tr>{(selectionEnabled ? [...headers, m('chartSelect')] : headers).map((h, i) => <th key={h} scope="col" className={cn('t-table-header', !wrapColumns.includes(i) && 'whitespace-nowrap', 'px-3', numericColumns.includes(i) && 'text-right')}>{h}</th>)}</tr></thead>
         <tbody>{rows.map((row, i) => <tr key={row.key}>{(tableValues ? itemAt(tableValues, i) : headers.map(() => '')).map((value, j) => <td key={j} className={cn(!wrapColumns.includes(j) && 'whitespace-nowrap', 'px-3', numericColumns.includes(j) && 'text-right tabular-nums')}>{value}</td>)}{selectionEnabled && <td className="whitespace-nowrap px-3"><div className="flex items-center gap-1">
           {keySet.has(row.key) && <Checkbox aria-label={m('chartSelectItem', { label: tableSelectionLabel(row) })} checked={activeSet.has(row.key)}
             disabled={!markKeys.has(row.key)} onCheckedChange={() => toggle(row.key, 'table')} />}
@@ -957,6 +985,15 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   </section>;
 }
 
+/** The room around the plot of a filled panel. Under a low one only a centred axis name and an edge stay; above it the name of an axis has its whole line. */
+function withFoot({ grid, xAxis, yAxis }: EChartsCoreOption) {
+  const { nameLocation, nameGap } = xAxis as { nameLocation?: string; nameGap?: number };
+  const { top, bottom } = grid as { top: number; bottom: number };
+  const named = [yAxis].flat().some(axis => !!(axis as { name?: string } | undefined)?.name);
+  const least = nameLocation === 'middle' && nameGap !== undefined ? nameGap - 4 : 4;
+  return { grid: { ...(grid as object), ...(named && { top: Math.max(top, CHART_MARKS.axisNameTop) }), foot: [Math.min(least, bottom), bottom] satisfies PlotFoot } };
+}
+
 function clearBrush(chart: ECharts | null, { silent }: { silent: boolean }) {
   if (!chart || chart.isDisposed?.()) return;
   const clear = { type: 'brush', areas: [] };
@@ -964,15 +1001,8 @@ function clearBrush(chart: ECharts | null, { silent }: { silent: boolean }) {
   else chart.dispatchAction(clear);
 }
 
-type EdgeMark = { edge: HeatmapStatusEdge; color: string };
-/** The ring and band of a cell, as borders so that forced colours keep them. */
-const edgeBorder = ({ edge, color }: EdgeMark) => {
-  const width = (side: HeatmapStatusEdge) => side === edge ? CHART_MARKS.heatmapEdgeBand : CHART_MARKS.heatmapEdgeRing;
-  return { borderStyle: 'solid', borderColor: color, borderWidth: `${width('top')}px ${CHART_MARKS.heatmapEdgeRing}px ${width('bottom')}px` };
-};
-function Swatch({ color, unknown = false, fixed = false, rounded = false, mark }: { color: string | undefined; unknown?: boolean; fixed?: boolean; rounded?: boolean; mark?: EdgeMark }) {
-  // eslint-disable-next-line shadcn/no-inline-styles -- swatch reflects runtime chart tokens; unknown matches the canvas dashed border
-  return <span aria-hidden className={cn('inline-block size-3', fixed && 'shrink-0')} style={{ backgroundColor: color, borderRadius: rounded ? CHART_MARKS.legendSwatchRadius : undefined, border: unknown ? `1px dashed ${token(colors.pattern)}` : undefined, ...(mark && edgeBorder(mark)) }} />;
+function Swatch({ color, unknown = false, fixed = false, rounded = false, mark }: { color: string | undefined; unknown?: boolean; fixed?: boolean; rounded?: boolean; mark?: LegendEdgeMark }) {
+  return <ChartLegendSample kind="rect" fill={color} stroke={unknown ? token(colors.pattern) : undefined} dashed={unknown} rx={rounded ? CHART_MARKS.legendSwatchRadius : undefined} mark={mark} fixed={fixed} />;
 }
 
 function ChartCollapseBody({ enabled, bodyRef, id, expanded, children }: { enabled: boolean; bodyRef: RefObject<HTMLDivElement | null>; id: string; expanded: boolean; children: ReactNode }) {
