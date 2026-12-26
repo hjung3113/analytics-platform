@@ -66,8 +66,10 @@ export function ChartLegendSample(props: ChartLegendSampleProps) {
     </svg>;
   }
   if (props.kind === 'diamond') {
-    return <svg aria-hidden data-legend-sample="diamond" width="12" height="12" viewBox="0 0 12 12" opacity={props.opacity} className={cn(shrink, props.className)}>
-      <path d="M6 1 L11 6 L6 11 L1 6 Z" fill={props.fill ?? 'currentColor'} stroke={props.stroke} strokeWidth={props.stroke ? 1 : undefined} />
+    const fill = props.fill ?? (props.className?.includes('fill-') ? undefined : 'currentColor');
+    const strokeWidth = props.stroke || props.className?.includes('stroke-') ? 1 : undefined;
+    return <svg aria-hidden data-legend-sample="diamond" width="12" height="12" viewBox="0 0 12 12" opacity={props.opacity} strokeWidth={strokeWidth} className={cn(shrink, props.className)}>
+      <path d="M6 1 L11 6 L6 11 L1 6 Z" fill={fill} stroke={props.stroke} strokeWidth={strokeWidth} />
     </svg>;
   }
   if (props.dashed) {
@@ -80,9 +82,9 @@ export function ChartLegendSample(props: ChartLegendSampleProps) {
   }
   const edgeStyle = props.mark ? { borderStyle: 'solid' as const, borderColor: props.mark.color, borderWidth: `${props.mark.edge === 'top' ? CHART_MARKS.heatmapEdgeBand : CHART_MARKS.heatmapEdgeRing}px ${CHART_MARKS.heatmapEdgeRing}px ${props.mark.edge === 'bottom' ? CHART_MARKS.heatmapEdgeBand : CHART_MARKS.heatmapEdgeRing}px` } : undefined;
   const strokeStyle = props.stroke ? { borderStyle: 'solid' as const, borderColor: props.stroke, borderWidth: props.strokeWidth ?? 1 } : undefined;
-  // Filled squares use CSS borders so forced-colours mode preserves their ring, band and stroke (#4560 M2).
+  // Filled squares use CSS borders so forced-colours mode preserves their ring, band and stroke, and an outline when borderless (#4560 M2).
   // eslint-disable-next-line shadcn/no-inline-styles -- swatch reflects runtime chart tokens and forced-colours border geometry
-  return <span aria-hidden data-legend-sample="rect" className={cn('inline-block size-3', shrink)} style={{ backgroundColor: props.fill, borderRadius: props.rx, opacity: props.opacity, ...strokeStyle, ...edgeStyle }} />;
+  return <span aria-hidden data-legend-sample="rect" className={cn('inline-block size-3', !props.stroke && !props.mark && 'forced-colors:outline forced-colors:outline-1 forced-colors:outline-current', shrink)} style={{ backgroundColor: props.fill, borderRadius: props.rx, opacity: props.opacity, ...strokeStyle, ...edgeStyle }} />;
 }
 
 /** The glyph that marks a status, as a legend sample. */

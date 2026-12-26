@@ -105,6 +105,7 @@ exports[`preserves the complete legacy projection without opt-in fields 1`] = `
               "yAxis": 10,
             },
           ],
+          "fitText": "reference",
           "label": {
             "color": "rgb(55,65,81)",
             "fontSize": 12,

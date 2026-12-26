@@ -42,7 +42,7 @@ export function axisEnds(
   const splits = options?.splitNumber ?? DEFAULT_TICKS;
   const minInterval = options?.minInterval;
   return {
-    min: extent => stepAlignedEnds(low(extent), high(extent), splits, minInterval).min,
-    max: extent => stepAlignedEnds(low(extent), high(extent), splits, minInterval).max,
+    min: extent => stepAlignedEnds(low(extent), high(extent), splits, minInterval).min ?? low(extent),
+    max: extent => stepAlignedEnds(low(extent), high(extent), splits, minInterval).max ?? high(extent),
   };
 }

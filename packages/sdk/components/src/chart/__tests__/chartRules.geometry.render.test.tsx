@@ -853,9 +853,9 @@ describe('C3: one thin 1px gap between touching pieces', () => {
       const cr = els[0]?.shape?.cornerRadius;
       const radii = Array.isArray(cr) ? cr : [Number(cr ?? 0)];
       expect(radii.every(r => r === 0)).toBe(true);
-      // s2 is 0.5% -> outer arc < 6px -> skipped, so 2 radial quads (for s0 and s1) are painted.
+      // s2 is 0.5% -> outer arc < 6px -> both seams touching s2 are skipped (#4560 G3), so 1 radial quad (between s0 and s1) is painted.
       expect(Math.abs(s2.endAngle - s2.startAngle) * s2.r).toBeLessThan(6);
-      expect(seamQuadsOf(displayList)).toHaveLength(2);
+      expect(seamQuadsOf(displayList)).toHaveLength(1);
       // Dispatched click on the radial edge between s0 and s1 hits a slice.
       const clicked: number[] = [];
       chart.on('click', params => { clicked.push(params.dataIndex); });
@@ -1132,8 +1132,19 @@ describe('T-4560-AC-FIX2 regressions', () => {
       const ringIndex = displayList.findIndex(el => el.name === BAR_STATUS_OUTLINE && !el.ignore);
       expect(seamIndex).toBeGreaterThan(barIndex);
       expect(ringIndex).toBeGreaterThan(seamIndex);
-      // Contained in server SVG.
-      expect(chart.renderToSVGString()).toContain('<path ');
+      // Contained in server SVG with the seam's own geometry (T1).
+      const svg = chart.renderToSVGString();
+      const [sx = NaN, sy = NaN, sw = NaN, sh = NaN] = ((seam.shape as { rects?: number[] } | undefined)?.rects ?? []);
+      expect([sx, sy, sw, sh].every(Number.isFinite)).toBe(true);
+      const pathTags = svg.match(/<path\b[^>]*>/g) ?? [];
+      const matchesSeamPath = pathTags.some(tag => {
+        const d = /\bd="([^"]+)"/.exec(tag)?.[1];
+        if (!d) return false;
+        const m = /^M([\d.-]+)[ ,]+([\d.-]+)/.exec(d);
+        if (!m) return false;
+        return Math.abs(Number(m[1]) - sx) < 0.5 && Math.abs(Number(m[2]) - sy) < 0.5 && (d.includes(`${sw}`) || d.includes(`${Math.round(sw)}`) || d.includes(`${sx + sw}`));
+      });
+      expect(matchesSeamPath, 'exported SVG must contain the seam path at its exact geometry').toBe(true);
 
       const clicked: { seriesId?: string; dataIndex?: number }[] = [];
       chart.on('click', params => { clicked.push({ seriesId: params.seriesId, dataIndex: params.dataIndex }); });
@@ -1177,21 +1188,38 @@ describe('T-4560-AC-FIX2 regressions', () => {
     } finally { chart.dispose(); }
   });
 
-  it('G/AC1: zoomed time stack does not accept clicks in the clipped margin outside the grid', () => {
+  it('G/AC1/T1: zoomed time stack clips edge bar via real dataZoom and rejects clicks outside grid while accepting clicks inside', () => {
     const series: ChartSeries[] = [
-      { id: 'a', name: 'A', color: 'chart-series-1', kind: 'bar', points: [['2026-11-16T00:00:00', 40], ['2026-11-16T01:00:00', 40], ['2026-11-16T02:00:00', 40]] },
-      { id: 'b', name: 'B', color: 'chart-series-2', kind: 'bar', points: [['2026-11-16T00:00:00', 40], ['2026-11-16T01:00:00', 40], ['2026-11-16T02:00:00', 40]] },
+      { id: 'a', name: 'A', color: 'chart-series-1', kind: 'bar', points: [['2026-11-16T00:00:00', 40], ['2026-11-16T01:00:00', 40], ['2026-11-16T02:00:00', 40], ['2026-11-16T03:00:00', 40]] },
+      { id: 'b', name: 'B', color: 'chart-series-2', kind: 'bar', points: [['2026-11-16T00:00:00', 40], ['2026-11-16T01:00:00', 40], ['2026-11-16T02:00:00', 40], ['2026-11-16T03:00:00', 40]] },
     ];
     const opt = frameOption(series, { horizontal: false, xType: 'time', stacked: true, explicitStack: true, zoom: [0, 100] });
     const { chart, model } = renderChart(opt, 400, 260);
     try {
+      // Dispatch a real zoom that puts 01:00 (33.3%) right on the left edge so its bar is clipped by the grid.
+      chart.dispatchAction({ type: 'dataZoom', start: 33, end: 90 });
       const gridRect = model.getComponent('grid', 0).coordinateSystem!.getRect();
+      let clippedBar: { index: number; rect: Rect } | undefined;
+      model.eachSeries(s => {
+        if (s.id !== 'b') return;
+        const data = s.getData();
+        for (let i = 0; i < data.count(); i++) {
+          const rect = normalizeRect(data.getItemLayout(i) as Rect);
+          if (rect.x < gridRect.x - 1 && rect.x + rect.width > gridRect.x + 2) {
+            clippedBar = { index: i, rect };
+            break;
+          }
+        }
+      });
+      expect(clippedBar, 'a zoomed edge bar must cross the left grid boundary').toBeDefined();
       const clicked: number[] = [];
       chart.on('click', params => { clicked.push(params.dataIndex); });
-      let b0: Rect | undefined;
-      model.eachSeries(s => { if (s.id === 'b') b0 = normalizeRect(s.getData().getItemLayout(0) as Rect); });
-      dispatchClickAt(chart, gridRect.x - 4, b0!.y + b0!.height / 2);
+      // Click in the clipped portion outside the grid -> rejected.
+      dispatchClickAt(chart, gridRect.x - 2, clippedBar!.rect.y + clippedBar!.rect.height / 2);
       expect(clicked).toEqual([]);
+      // Click in the visible portion inside the grid -> accepted (raw dataIndex 1 = 01:00).
+      dispatchClickAt(chart, gridRect.x + 2, clippedBar!.rect.y + clippedBar!.rect.height / 2);
+      expect(clicked).toEqual([1]);
     } finally { chart.dispose(); }
   });
 
@@ -1314,7 +1342,7 @@ describe('T-4560-AC-FIX2 regressions', () => {
       expect(rightExt[1]).toBeLessThan(10);
     } finally { zoomed.chart.dispose(); }
 
-    const pair = alignedAxisPair({ low: -1, high: 100 }, { low: -100, high: 1 });
+    const pair = alignedAxisPair({ low: -1, high: 100 }, { low: -100, high: 1 })!;
     const leftZeroPos = (0 - pair.left.min) / (pair.left.max - pair.left.min);
     const rightZeroPos = (0 - pair.right.min) / (pair.right.max - pair.right.min);
     expect(leftZeroPos).toBeCloseTo(rightZeroPos, 6);
@@ -1353,18 +1381,18 @@ describe('T-4560-AC-FIX2 regressions', () => {
   });
 
   it('AC6: alignedAxisScale preserves precision at 1e-16 and 1e12, and narrow splitNumber 1..4 keeps <= 25% empty', () => {
-    const tiny = alignedAxisScale(0, 1e-16, 5);
+    const tiny = alignedAxisScale(0, 1e-16, 5)!;
     expect(Number.isFinite(tiny.interval) && tiny.interval > 0).toBe(true);
     expect(tiny.min).toBeLessThanOrEqual(0);
     expect(tiny.max).toBeGreaterThanOrEqual(1e-16);
 
-    const huge = alignedAxisScale(0, 1e12, 5);
+    const huge = alignedAxisScale(0, 1e12, 5)!;
     expect(Number.isFinite(huge.interval) && huge.interval > 0).toBe(true);
     expect(huge.max).toBeGreaterThanOrEqual(1e12);
 
     const narrow = stepAlignedEnds(0, 3.1, 1);
     expect(narrow.max).toBeLessThanOrEqual(4);
-    expect((narrow.max - 3.1) / narrow.max).toBeLessThanOrEqual(0.25 + 1e-9);
+    expect((narrow.max! - 3.1) / narrow.max!).toBeLessThanOrEqual(0.25 + 1e-9);
     expect(stepAlignedEnds(0, 32.4)).toMatchObject({ min: 0, max: 40 });
   });
 
@@ -1472,5 +1500,464 @@ describe('T-4560-AC-FIX2 regressions', () => {
       });
       expect(h0).toBe(0);
     } finally { raw.chart.dispose(); }
+  });
+});
+
+describe('T-4560-ABC-FIX3: unified bar slot geometry (B1, B2, B3)', () => {
+  const withinPlot = (r: Rect, plot: Rect, tol = 0.75) =>
+    r.x >= plot.x - tol
+    && r.y >= plot.y - tol
+    && r.x + r.width <= plot.x + plot.width + tol
+    && r.y + r.height <= plot.y + plot.height + tol;
+
+  it('B1: right-axis null dashed box uses right-axis zero and matches right-axis bar slot edges', () => {
+    const opt = frameOption([
+      { id: 'l', name: 'Left', color: 'chart-series-1', kind: 'bar', axis: 'left', points: [['C1', 10], ['C2', 20]] },
+      { id: 'r', name: 'Right', color: 'chart-series-2', kind: 'bar', axis: 'right', points: [['C1', -5], ['C2', null]] },
+    ], {
+      horizontal: false,
+      stacked: false,
+      rightAxis: { unit: '%', valueFormat: v => `${v}` },
+    });
+    const { chart, model, displayList } = renderChart(opt, 500, 280);
+    try {
+      const plot = model.getComponent('grid', 0).coordinateSystem!.getRect();
+      let rightBar0: Rect | undefined;
+      model.eachSeries(s => {
+        if (s.id === 'r') rightBar0 = normalizeRect(s.getData().getItemLayout(0) as Rect);
+      });
+      const nullBox = displayList.find(el => (el as unknown as { extra?: { slotKind?: string } }).extra?.slotKind === 'null');
+      expect(nullBox).toBeDefined();
+      const s = nullBox!.shape as Rect;
+      // Outer painted rect of 1px stroke is [x - 0.5, x + width + 0.5].
+      const outer = { x: s.x - 0.5, y: s.y - 0.5, width: s.width + 1, height: s.height + 1 };
+      // Right axis is negative-only -> zero is at plot.y (top), so null box hangs down from plot.y, NOT from plot.y + plot.height!
+      expect(outer.y).toBeCloseTo(plot.y, 1);
+      expect(withinPlot(outer, plot)).toBe(true);
+      // Same width as neighbouring real right-axis bar in the same slot.
+      expect(Math.abs(outer.width - rightBar0!.width)).toBeLessThanOrEqual(1);
+    } finally { chart.dispose(); }
+  });
+
+  it('B1: status-only singleton time bar (positive and 0) draws aligned status ring without highlights', () => {
+    for (const val of [10, 0]) {
+      const opt = frameOption([
+        { id: 'a', name: 'A', color: 'chart-series-1', kind: 'bar', points: [['2026-11-16T00:00:00', val]] },
+      ], {
+        horizontal: false,
+        xType: 'time',
+        stacked: false,
+        pointStatus: () => ({ tone: 'warning', label: 'Warn' }),
+      });
+      const { chart, model, displayList } = renderChart(opt, 500, 260);
+      try {
+        let bar0: Rect | undefined;
+        model.eachSeries(s => { if (s.id === 'a') bar0 = normalizeRect(s.getData().getItemLayout(0) as Rect); });
+        const rings = displayList.filter(el => el.name === BAR_STATUS_OUTLINE && !el.ignore);
+        expect(rings.length, `status ring for singleton time bar value=${val}`).toBeGreaterThan(0);
+        // Outer status border is the last child; its outer edge (x - lineWidth/2) aligns with the native bar edge.
+        const outerRing = rings.at(-1)!;
+        const ringBox = outerRing.shape as Rect;
+        const lw = Number((outerRing.style as { lineWidth?: number } | undefined)?.lineWidth ?? 0);
+        expect(Math.abs((ringBox.x - lw / 2) - bar0!.x)).toBeLessThan(0.5);
+        expect(Math.abs((ringBox.width + lw) - bar0!.width)).toBeLessThan(0.5);
+      } finally { chart.dispose(); }
+    }
+  });
+
+  it.each([
+    { label: 'left positive vertical single 0', axis: 'left' as const, sign: 'pos' as const, horizontal: false, form: 'single' as const, state: '0' as const },
+    { label: 'left positive vertical single tiny', axis: 'left' as const, sign: 'pos' as const, horizontal: false, form: 'single' as const, state: 'tiny' as const },
+    { label: 'left positive vertical single null', axis: 'left' as const, sign: 'pos' as const, horizontal: false, form: 'single' as const, state: 'null' as const },
+    { label: 'left negative vertical grouped 0', axis: 'left' as const, sign: 'neg' as const, horizontal: false, form: 'grouped' as const, state: '0' as const },
+    { label: 'left negative vertical grouped null', axis: 'left' as const, sign: 'neg' as const, horizontal: false, form: 'grouped' as const, state: 'null' as const },
+    { label: 'left both vertical grouped tiny', axis: 'left' as const, sign: 'both' as const, horizontal: false, form: 'grouped' as const, state: 'tiny' as const },
+    { label: 'right negative vertical grouped 0', axis: 'right' as const, sign: 'neg' as const, horizontal: false, form: 'grouped' as const, state: '0' as const },
+    { label: 'right negative vertical grouped null', axis: 'right' as const, sign: 'neg' as const, horizontal: false, form: 'grouped' as const, state: 'null' as const },
+    { label: 'right both vertical grouped null', axis: 'right' as const, sign: 'both' as const, horizontal: false, form: 'grouped' as const, state: 'null' as const },
+    { label: 'left positive horizontal single 0', axis: 'left' as const, sign: 'pos' as const, horizontal: true, form: 'single' as const, state: '0' as const },
+    { label: 'left negative horizontal grouped null', axis: 'left' as const, sign: 'neg' as const, horizontal: true, form: 'grouped' as const, state: 'null' as const },
+    { label: 'left both horizontal stack 0', axis: 'left' as const, sign: 'both' as const, horizontal: true, form: 'stack' as const, state: '0' as const },
+    { label: 'left positive vertical stack null', axis: 'left' as const, sign: 'pos' as const, horizontal: false, form: 'stack' as const, state: 'null' as const },
+    { label: 'left positive horizontal lane 0', axis: 'left' as const, sign: 'pos' as const, horizontal: true, form: 'lane' as const, state: '0' as const },
+    { label: 'left positive vertical single-time 0', axis: 'left' as const, sign: 'pos' as const, horizontal: false, form: 'single-time' as const, state: '0' as const },
+  ])('B1/B2 matrix ($label): stays inside plot and matches native slot cross-axis edges', ({ axis, sign, horizontal, form, state }) => {
+    const real = sign === 'neg' ? -40 : 40;
+    const otherReal = sign === 'both' ? -30 : real;
+    const target = state === '0' ? 0 : state === 'tiny' ? ((sign as string) === 'neg' ? -0.01 : 0.01) : null;
+    const isTime = form === 'single-time';
+    const xs = isTime ? ['2026-11-16T00:00:00'] : ['C1', 'C2', 'C3'];
+    const makePts = (v0: number | null, v1: number | null, v2: number | null): [string, number | null][] =>
+      isTime ? [[xs[0]!, v0]] : [[xs[0]!, v0], [xs[1]!, v1], [xs[2]!, v2]];
+    const series: ChartSeries[] = form === 'single' || form === 'single-time'
+      ? [{ id: 'a', name: 'A', color: 'chart-series-1', kind: 'bar', points: makePts(isTime ? target : real, target, otherReal) }]
+      : form === 'lane'
+        ? [
+          { id: 'a', name: 'A', color: 'chart-series-1', kind: 'bar', points: makePts(40, 30, 20) },
+          { id: 'b', name: 'B', color: 'chart-series-2', kind: 'bar', points: makePts(0, 0, 0) },
+        ]
+        : form === 'stack'
+          ? [
+            { id: 'a', name: 'A', color: 'chart-series-1', kind: 'bar', points: makePts(real, target, otherReal) },
+            { id: 'b', name: 'B', color: 'chart-series-2', kind: 'bar', points: makePts(real / 2, target, otherReal / 2) },
+          ]
+          : axis === 'right'
+            ? [
+              { id: 'l', name: 'Left', color: 'chart-series-1', kind: 'bar', axis: 'left', points: makePts(10, 20, 30) },
+              { id: 'r', name: 'Right', color: 'chart-series-2', kind: 'bar', axis: 'right', points: makePts(real, target, otherReal) },
+            ]
+            : [
+              { id: 'a', name: 'A', color: 'chart-series-1', kind: 'bar', points: makePts(real, target, otherReal) },
+              { id: 'b', name: 'B', color: 'chart-series-2', kind: 'bar', points: makePts(real / 2, real / 2, otherReal / 2) },
+            ];
+    const opt = frameOption(series, {
+      horizontal,
+      stacked: form === 'stack' || form === 'lane',
+      startAlign: form === 'lane',
+      xType: isTime ? 'time' : 'category',
+      ...(axis === 'right' ? { rightAxis: { unit: '%', valueFormat: v => `${v}` } } : {}),
+    });
+    const { chart, model, displayList } = renderChart(opt, 500, 280);
+    try {
+      const plot = model.getComponent('grid', 0).coordinateSystem!.getRect();
+      const targetSeriesId = axis === 'right' ? 'r' : form === 'lane' ? 'b' : 'a';
+      const targetIdx = isTime || form === 'lane' ? 0 : 1;
+      let neighborRect: Rect | undefined;
+      let drawnRect: Rect | undefined;
+      if (state === 'null' || (form === 'stack' && state === '0')) {
+        const markEl = displayList.find(el => (el as unknown as { extra?: { slotKind?: string } }).extra?.slotKind === (state === 'null' ? 'null' : 'zero'));
+        expect(markEl, 'slot mark drawn').toBeDefined();
+        const s = markEl!.shape as Rect;
+        drawnRect = state === 'null'
+          ? { x: s.x - 0.5, y: s.y - 0.5, width: s.width + 1, height: s.height + 1 }
+          : normalizeRect(s);
+      } else {
+        model.eachSeries(s => {
+          if (s.id === targetSeriesId) drawnRect = normalizeRect(s.getData().getItemLayout(targetIdx) as Rect);
+        });
+      }
+      if (!isTime && form !== 'lane') {
+        model.eachSeries(s => {
+          if (s.id === targetSeriesId) neighborRect = normalizeRect(s.getData().getItemLayout(0) as Rect);
+        });
+      }
+      expect(drawnRect).toBeDefined();
+      expect(withinPlot(drawnRect!, plot)).toBe(true);
+      const along = horizontal ? drawnRect!.width : drawnRect!.height;
+      expect(along).toBeGreaterThanOrEqual(1.9);
+      if (neighborRect) {
+        const crossDrawn = horizontal ? drawnRect!.height : drawnRect!.width;
+        const crossNeighbor = horizontal ? neighborRect.height : neighborRect.width;
+        expect(Math.abs(crossDrawn - crossNeighbor)).toBeLessThanOrEqual(0.75);
+      }
+    } finally { chart.dispose(); }
+  });
+
+  it('B2: zero at negative-only horizontal axis end, negative-only right axis, and trailing startAlign lane grows inwards inside plot', () => {
+    // 1. Horizontal negative-only axis ending at 0 with reference band [-10, 0]
+    const hNeg = frameOption([
+      { id: 'a', name: 'A', color: 'chart-series-1', kind: 'bar', points: [['R1', -5], ['R2', 0]] },
+    ], {
+      horizontal: true,
+      stacked: false,
+      chartWidth: 260,
+      referenceMarks: [{ type: 'band', axis: 'x', from: -10, to: 0, label: 'Neg' }],
+      pointStatus: p => p.x === 'R2' ? { tone: 'warning', label: 'Warn' } : undefined,
+      selectedPointKeys: [JSON.stringify(['a', 'R2'])],
+    });
+    const r1 = renderChart(hNeg, 260, 200);
+    try {
+      const plot = r1.model.getComponent('grid', 0).coordinateSystem!.getRect();
+      let zeroBar: Rect | undefined;
+      r1.model.eachSeries(s => { if (s.id === 'a') zeroBar = normalizeRect(s.getData().getItemLayout(1) as Rect); });
+      expect(zeroBar!.width).toBeCloseTo(2, 1);
+      expect(withinPlot(zeroBar!, plot)).toBe(true);
+      const rings = r1.displayList.filter(el => el.name === BAR_STATUS_OUTLINE && !el.ignore);
+      expect(rings.length).toBeGreaterThan(0);
+      expect(withinPlot(rings[0]!.shape as Rect, plot)).toBe(true);
+    } finally { r1.chart.dispose(); }
+
+    // 2. Upright two-axis negative-only right axis zero
+    const rNeg = frameOption([
+      { id: 'l', name: 'Left', color: 'chart-series-1', kind: 'bar', axis: 'left', points: [['C1', 10], ['C2', 20]] },
+      { id: 'r', name: 'Right', color: 'chart-series-2', kind: 'bar', axis: 'right', points: [['C1', -5], ['C2', 0]] },
+    ], {
+      horizontal: false,
+      stacked: false,
+      rightAxis: { unit: '%', valueFormat: v => `${v}` },
+    });
+    const r2 = renderChart(rNeg, 500, 260);
+    try {
+      const plot = r2.model.getComponent('grid', 0).coordinateSystem!.getRect();
+      let zeroBar: Rect | undefined;
+      r2.model.eachSeries(s => { if (s.id === 'r') zeroBar = normalizeRect(s.getData().getItemLayout(1) as Rect); });
+      expect(zeroBar!.height).toBeCloseTo(2, 1);
+      expect(withinPlot(zeroBar!, plot)).toBe(true);
+    } finally { r2.chart.dispose(); }
+
+    // 3. Horizontal startAlign trailing zero-only lane
+    const laneOpt = frameOption([
+      { id: 'a', name: 'A', color: 'chart-series-1', kind: 'bar', points: [['R1', 10], ['R2', 20]] },
+      { id: 'b', name: 'B', color: 'chart-series-2', kind: 'bar', points: [['R1', 0], ['R2', 0]] },
+    ], { horizontal: true, stacked: true, startAlign: true });
+    const r3 = renderChart(laneOpt, 500, 220);
+    try {
+      const plot = r3.model.getComponent('grid', 0).coordinateSystem!.getRect();
+      let laneZero: Rect | undefined;
+      r3.model.eachSeries(s => { if (s.id === 'b') laneZero = normalizeRect(s.getData().getItemLayout(0) as Rect); });
+      expect(laneZero!.width).toBeCloseTo(2, 1);
+      expect(withinPlot(laneZero!, plot)).toBe(true);
+    } finally { r3.chart.dispose(); }
+
+    // 4. Negative-only stack null dashed box & all-0 neutral stub stay inside plot
+    const negStackNull = frameOption([
+      { id: 'a', name: 'A', color: 'chart-series-1', kind: 'bar', points: [['C1', -10], ['C2', null], ['C3', 0]] },
+      { id: 'b', name: 'B', color: 'chart-series-2', kind: 'bar', points: [['C1', -5], ['C2', null], ['C3', 0]] },
+    ], { horizontal: false, stacked: true });
+    const r4 = renderChart(negStackNull, 500, 260);
+    try {
+      const plot = r4.model.getComponent('grid', 0).coordinateSystem!.getRect();
+      const nullBox = r4.displayList.find(el => (el as unknown as { extra?: { slotKind?: string } }).extra?.slotKind === 'null');
+      const zeroLine = r4.displayList.find(el => (el as unknown as { extra?: { slotKind?: string } }).extra?.slotKind === 'zero');
+      expect(nullBox).toBeDefined();
+      expect(zeroLine).toBeDefined();
+      expect(withinPlot(nullBox!.shape as Rect, plot)).toBe(true);
+      expect(withinPlot(zeroLine!.shape as Rect, plot)).toBe(true);
+    } finally { r4.chart.dispose(); }
+  });
+
+  it('B3: null dashed box in item-tooltip mode answers hover with series, x and «미측정», while click selects nothing', () => {
+    const opt = frameOption([
+      { id: 'a', name: 'Alpha', color: 'chart-series-1', kind: 'bar', points: [['C1', 10], ['C2', null]] },
+    ], {
+      horizontal: false,
+      stacked: false,
+      lang: 'ko',
+      itemTooltipText: (seriesId, x, value) => ({ category: x, detail: `${seriesId}: ${value}` }),
+    });
+    const { chart, displayList } = renderChart(opt, 500, 260);
+    try {
+      const nullBox = displayList.find(el => (el as unknown as { extra?: { slotKind?: string } }).extra?.slotKind === 'null');
+      expect(nullBox).toBeDefined();
+      expect(nullBox!.silent).toBe(false);
+      const tooltip = opt.tooltip as { trigger: string; formatter: (p: { seriesId?: string; dataIndex?: number }) => string };
+      expect(tooltip.trigger).toBe('item');
+      const slotSeries = (opt.series as { id?: string }[]).find(s => s.id?.startsWith('__slotMarks'));
+      expect(slotSeries).toBeDefined();
+      const html = tooltip.formatter({ seriesId: slotSeries!.id, dataIndex: 0 });
+      expect(html).toContain('Alpha');
+      expect(html).toContain('C2');
+      expect(html).toContain('미측정');
+    } finally { chart.dispose(); }
+  });
+});
+
+describe('T-4560-ABC-FIX3: seams (G2, G3) and SVG/zoom proofs (T1)', () => {
+  it('G2: seam stays above hovered bar emphasis and below value labels, status ring, selection ring and reference lines', () => {
+    const series: ChartSeries[] = [
+      { id: 'a', name: 'A', color: 'chart-series-1', kind: 'bar', points: [['C1', 50], ['C2', 40]] },
+      { id: 'b', name: 'B', color: 'chart-series-2', kind: 'bar', points: [['C1', 50], ['C2', 40]] },
+    ];
+    const opt = frameOption(series, {
+      horizontal: false,
+      stacked: true,
+      valueLabels: 'segment',
+      pointStatus: p => p.seriesId === 'b' && p.x === 'C1' ? { tone: 'warning', label: 'Warn' } : undefined,
+      selectedPointKeys: [JSON.stringify(['a', 'C1'])],
+      referenceMarks: [{ type: 'line', axis: 'y', value: 60, label: 'Limit' }],
+    });
+    const { chart, model } = renderChart(opt, 600, 300);
+    try {
+      // Enter emphasis on the upper piece b[0] (in browser/jsdom this is driven by highlight action; verified there too).
+      let b0El: (ZRElement & { z?: number; z2?: number; currentStates?: string[]; useStates?: (s: string[]) => void }) | undefined;
+      model.eachSeries(s => { if (s.id === 'b') b0El = s.getData().getItemGraphicEl(0) as typeof b0El; });
+      expect(b0El).toBeDefined();
+      b0El!.useStates?.(['emphasis']);
+      const list = (chart as unknown as { getZr: () => { storage: { getDisplayList: (u: boolean) => (ZRElement & { z?: number; z2?: number; currentStates?: string[] })[] } } }).getZr().storage.getDisplayList(true);
+      const seam = list.find(el => el.name === '__sdkPieceGap' && !el.ignore);
+      const ring = list.find(el => el.name === BAR_STATUS_OUTLINE && !el.ignore);
+      const valLabel = list.find(el => el.type === 'tspan' && String(el.style?.text ?? '') === '50');
+      const refLine = list.find(el => el.type === 'line' && (el.shape as { y1?: number; y2?: number } | undefined)?.y1 === (el.shape as { y1?: number; y2?: number } | undefined)?.y2 && el.z !== undefined && el.z >= 5);
+      expect(b0El).toBeDefined();
+      expect(b0El!.currentStates).toContain('emphasis');
+      expect(seam).toBeDefined();
+      expect(ring).toBeDefined();
+      expect(valLabel).toBeDefined();
+      const seamIdx = list.indexOf(seam!);
+      const barIdx = list.indexOf(b0El!);
+      const ringIdx = list.indexOf(ring!);
+      const labelIdx = list.indexOf(valLabel!);
+      expect(seamIdx, `seam (z=${seam!.z},z2=${seam!.z2}) must paint above highlighted bar (z=${b0El!.z},z2=${b0El!.z2})`).toBeGreaterThan(barIdx);
+      expect(ringIdx, 'status ring must paint above seam').toBeGreaterThan(seamIdx);
+      expect(labelIdx, `value label (z=${valLabel!.z},z2=${valLabel!.z2}) must paint above seam (z=${seam!.z},z2=${seam!.z2})`).toBeGreaterThan(seamIdx);
+      if (refLine) expect(list.indexOf(refLine), 'reference line must paint above seam').toBeGreaterThan(seamIdx);
+    } finally { chart.dispose(); }
+  });
+
+  it('G3: donut skips centred seam when either side is thinner than 6px of arc', () => {
+    const opt = buildDonutOption({
+      rows: [
+        { key: 'a', label: 'A', value: 49.99, color: 'chart-series-1' },
+        { key: 'thin', label: 'Thin', value: 0.02, color: 'chart-series-2' },
+        { key: 'b', label: 'B', value: 49.99, color: 'chart-series-3' },
+      ],
+      activeSet: new Set(),
+      valueText: v => String(v ?? ''),
+      share: () => '',
+    });
+    const { chart, displayList } = renderChart(opt, 300, 300);
+    try {
+      const seam = displayList.find(el => el.name === '__sdkPieceGap' && !el.ignore);
+      const quads = ((seam?.shape as { quads?: number[] } | undefined)?.quads ?? []).length / 8;
+      // Only the seam between B and A (both thick) should be drawn; neither seam touching `thin` (arc ~0.13px) may be drawn.
+      expect(quads).toBe(1);
+    } finally { chart.dispose(); }
+  });
+});
+
+describe('T-4560-ABC-FIX3: AC3, AC4, AC6', () => {
+  it('AC3: dual-axis scale includes carried-over projected bound crossing visible zoom window and ignores reversed bounds', () => {
+    const opt = frameOption([
+      { id: 'l', name: 'Left', color: 'chart-series-1', kind: 'line', axis: 'left', points: [['C1', 10], ['C2', 10], ['C3', 12]] },
+      { id: 'r', name: 'Right', color: 'chart-series-2', kind: 'line', axis: 'right', points: [['C1', 1], ['C2', 1], ['C3', 2]] },
+    ], {
+      horizontal: false,
+      rightAxis: { unit: '%', valueFormat: v => `${v}` },
+      zoom: [34, 100], // C2..C3 visible; C1 is before the window
+      bounds: new Map([
+        ['C1', { upper: 100 }],
+        ['C3', { lower: 500, upper: 10 }], // reversed -> rejected by normalizeBound
+      ]),
+    });
+    const yAxes = opt.yAxis as { min?: number; max?: number }[];
+    expect(yAxes[0]?.max, 'carried-over upper bound 100 from C1 must be included').toBeGreaterThanOrEqual(100);
+    expect(yAxes[0]?.max, 'reversed bound 500 must be ignored').toBeLessThan(200);
+  });
+
+  it('AC4: histogram and scatter opt into reference label deduping, and tolerance is 1/1000 of axis step', () => {
+    const histOpt = histogramData({
+      kind: 'histogram',
+      xLabel: 'X',
+      xUnit: 's',
+      bins: [{ start: 0, end: 7, count: 20 }],
+      referenceMarks: [{ type: 'line', axis: 'y', value: 10, label: '10' }],
+    }, 'en').option([]);
+    const histChart = renderChart(histOpt, 500, 260);
+    try {
+      const refTexts = histChart.displayList.filter(el => el.type === 'tspan' && !el.ignore && String(el.style?.text ?? '') === '10');
+      // Only the y-axis tick '10' should remain; the duplicate reference line label '10' is hidden.
+      expect(refTexts).toHaveLength(1);
+    } finally { histChart.chart.dispose(); }
+
+    const scatterOpt = scatterData({
+      kind: 'scatter',
+      xLabel: 'X',
+      yLabel: 'Y',
+      xUnit: 's',
+      points: [{ id: 'p1', x: 0, y: 0 }, { id: 'p2', x: 7, y: 20 }],
+      referenceMarks: [{ type: 'line', axis: 'y', value: 10, label: '10' }],
+    }, 'en', 's').option([]);
+    const scatterChart = renderChart(scatterOpt, 500, 260);
+    try {
+      const refTexts = scatterChart.displayList.filter(el => el.type === 'tspan' && !el.ignore && String(el.style?.text ?? '') === '10');
+      expect(refTexts).toHaveLength(1);
+    } finally { scatterChart.chart.dispose(); }
+
+    // Scientific-scale precision: 5e-10 must NOT match tick 0 when axis step is 1e-9.
+    const sciOpt = frameOption([
+      { id: 'a', name: 'A', color: 'chart-series-1', kind: 'line', points: [['C1', 0], ['C2', 2e-9]] },
+    ], {
+      horizontal: false,
+      referenceMarks: [{ type: 'line', axis: 'y', value: 5e-10, label: '0' }],
+    });
+    const sciChart = renderChart(sciOpt, 500, 260);
+    try {
+      const zeros = sciChart.displayList.filter(el => el.type === 'tspan' && !el.ignore && String(el.style?.text ?? '').trim() === '0');
+      // Both the y-axis '0' tick AND the reference label '0' at 5e-10 must be painted.
+      expect(zeros.length).toBeGreaterThanOrEqual(2);
+    } finally { sciChart.chart.dispose(); }
+  });
+
+  it('AC6: narrow splitNumber 1 with [-0.001, 3.1] keeps <= 25% empty room, and Pareto MAX_VALUE leaves axis to engine', () => {
+    const narrow = stepAlignedEnds(-0.001, 3.1, 1);
+    expect(narrow.min).toBeDefined();
+    expect(narrow.max).toBeDefined();
+    expect(narrow.min!).toBeLessThanOrEqual(-0.001);
+    expect(narrow.max!).toBeGreaterThanOrEqual(3.1);
+    const span = narrow.max! - narrow.min!;
+    const empty = (span - (3.1 - -0.001)) / span;
+    expect(empty).toBeLessThanOrEqual(0.25 + 1e-9);
+
+    const maxPareto = paretoData({
+      kind: 'pareto',
+      items: [{ id: 'a', label: 'A', value: Number.MAX_VALUE }],
+    }, 'en', 'ea').option([]) as { yAxis: { min?: number; max?: number; interval?: number }[] };
+    const leftY = maxPareto.yAxis[0]!;
+    // Must not collapse to min: 0, max: 0!
+    expect(leftY.max === 0 && leftY.min === 0).toBe(false);
+    if (leftY.max !== undefined) expect(leftY.max).toBeGreaterThanOrEqual(Number.MAX_VALUE);
+  });
+
+  it('B2-1: upright value axis thinning keeps 0 and steps evenly from 0 on line, bar, signed, and paired Pareto axes', () => {
+    const paintedYTicks = (
+      chart: ReturnType<typeof renderChart>,
+      side: 'left' | 'right' = 'left',
+    ) => {
+      const plot = chart.model.getComponent('grid', 0).coordinateSystem!.getRect();
+      return chart.displayList
+        .filter(el => el.type === 'tspan' && !el.ignore && !el.invisible && el.parent?.anid?.startsWith('label_'))
+        .map(el => ({
+          text: String(el.style?.text ?? '').trim(),
+          val: Number(el.parent!.anid!.slice(6)),
+          x: (el.transform?.[4] ?? 0) + Number((el.style as { x?: number })?.x ?? 0),
+        }))
+        .filter(t => Number.isFinite(t.val) && (side === 'left' ? t.x < plot.x : t.x > plot.x + plot.width))
+        .sort((a, b) => a.val - b.val);
+    };
+
+    // 1. Line at 550x112 with lowFoot (low plot height of a 550x170 panel): ticks 0..25 thin to 0, 10, 20 (NOT 5, 15, 25).
+    const lineOpt = frameOption([
+      { id: 'a', name: 'A', color: 'chart-series-1', kind: 'line', points: [['C1', 0], ['C2', 25]] },
+    ], { horizontal: false, lowFoot: true });
+    const lChart = renderChart(lineOpt, 550, 100);
+    try {
+      const ticks = paintedYTicks(lChart);
+      expect(ticks.map(t => t.val)).toContain(0);
+      expect(ticks.map(t => t.text)).toEqual(['0', '10', '20']);
+    } finally { lChart.chart.dispose(); }
+
+    // 2. Bar at 550x100 with lowFoot (ticks 0..10): thins to 0, 4, 8 (NOT 2, 6, 10).
+    const barOpt = frameOption([
+      { id: 'a', name: 'A', color: 'chart-series-1', kind: 'bar', points: [['C1', 0], ['C2', 10]] },
+    ], { horizontal: false, stacked: false, lowFoot: true });
+    const bChart = renderChart(barOpt, 550, 100);
+    try {
+      const ticks = paintedYTicks(bChart);
+      expect(ticks.map(t => t.val)).toContain(0);
+      expect(ticks.map(t => t.text)).toEqual(['0', '4', '8']);
+    } finally { bChart.chart.dispose(); }
+
+    // 3. Pareto at 550x112: both axes keep the same thinned indices (0%, 40%, 80%).
+    const paretoOpt = paretoData({
+      kind: 'pareto',
+      items: [{ id: 'a', label: 'A', value: 50 }, { id: 'b', label: 'B', value: 30 }, { id: 'c', label: 'C', value: 20 }],
+    }, 'en', 'ea').option([], undefined, ['ea']);
+    const pChart = renderChart(paretoOpt, 550, 112);
+    try {
+      const left = paintedYTicks(pChart, 'left');
+      const right = paintedYTicks(pChart, 'right');
+      expect(right.map(t => t.text)).toEqual(['0%', '40%', '80%']);
+      expect(left.map(t => t.val)).toEqual([0, 20, 40]);
+    } finally { pChart.chart.dispose(); }
+
+    // 4. Signed axis [-20, 20] at 550x100: 0 stays.
+    const signedOpt = frameOption([
+      { id: 'a', name: 'A', color: 'chart-series-1', kind: 'bar', points: [['C1', -20], ['C2', 20]] },
+    ], { horizontal: false, stacked: false, lowFoot: true });
+    const sChart = renderChart(signedOpt, 550, 100);
+    try {
+      const ticks = paintedYTicks(sChart);
+      expect(ticks.map(t => t.val)).toContain(0);
+    } finally { sChart.chart.dispose(); }
   });
 });

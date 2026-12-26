@@ -4,7 +4,7 @@ import type { ChartOptionInput } from './buildChartOption';
 import type { LaneLayout } from './chartLanes';
 import { chartPointKey, statusBacking, statusBorderColor, statusRing, type ChartStatus } from './chartStatus';
 import { toMs } from './analysisChartShared';
-import { BAR_STATUS_OUTLINE, barRadius, chartMarkFontSize, CHART_MARKS, minTimeInterval, resolveBarSlotPlacement, selectionRing } from './chartMarks';
+import { BAR_STATUS_OUTLINE, barRadius, chartMarkFontSize, CHART_MARKS, minTimeInterval, resolveBarSlotRect, selectionRing } from './chartMarks';
 import { helperSeriesId } from './helperSeriesId';
 import { itemAt } from '../itemAt';
 import type { LabelRect } from './chartValueLabels';
@@ -88,28 +88,20 @@ export function barStatusBackingSeries(input: ChartOptionInput, statuses: Readon
       const category = Number(api.value(0));
       const start = Number(api.value(1)); const end = Number(api.value(2));
       const slotIndex = input.stacked && (alignedByIndex || hasHighlights || !byTime) ? 0 : slot;
-      const layout = resolveBarSlotPlacement(api, params.coordSys as { width?: number } | undefined, {
+      const enforceMin = !input.stacked || lanes !== null;
+      const full = resolveBarSlotRect(api, params.coordSys as { x?: number; y?: number; width?: number; height?: number } | undefined, {
+        category,
+        start,
+        end,
         count,
         slot: slotIndex,
         horizontal: input.horizontal,
-        singleTime: hasHighlights && times.length === 1,
+        singleTime: times.length <= 1,
         interval,
+        minLen: enforceMin ? CHART_MARKS.barMinLength : 0,
       });
-      if (!layout) return;
+      if (!full) return;
       const piece = itemAt(pieces, pieceIndex);
-      const { width, offset } = layout;
-      const [fromX = NaN, fromY = NaN] = api.coord(input.horizontal ? [start, category] : [category, start]);
-      const [toX = NaN, toY = NaN] = api.coord(input.horizontal ? [end, category] : [category, end]);
-      const rawFull = input.horizontal
-        ? { x: Math.min(fromX, toX), y: fromY + offset, width: Math.abs(toX - fromX), height: width }
-        : { x: fromX + offset, y: Math.min(fromY, toY), width, height: Math.abs(toY - fromY) };
-      const minLen = CHART_MARKS.barMinLength;
-      const enforceMin = !input.stacked || lanes !== null;
-      const full = enforceMin
-        ? input.horizontal
-          ? rawFull.width < minLen ? { ...rawFull, x: end < start ? fromX - minLen : fromX, width: minLen } : rawFull
-          : rawFull.height < minLen ? { ...rawFull, y: end < start ? fromY : fromY - minLen, height: minLen } : rawFull
-        : rawFull;
       const rect = (inset: number) => ({ x: full.x + inset, y: full.y + inset,
         width: Math.max(0, full.width - 2 * inset), height: Math.max(0, full.height - 2 * inset),
         r: piece.corners?.map(radius => Math.max(0, radius - inset)) });

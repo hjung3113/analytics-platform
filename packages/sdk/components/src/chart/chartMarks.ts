@@ -197,16 +197,18 @@ export function minTimeInterval(times: readonly number[]): number {
   return min;
 }
 
+export type BarPlotRect = { x: number; y: number; width: number; height: number };
+
 /**
  * Shared bar slot placement (width and offset from category/time coord) for both `barStatusBackingSeries`
- * and `barSlotMarksSeries`, including category and time axes (#4560 B1-3).
+ * and `barSlotMarksSeries`, including category and time axes and ECharts' 1px band floor (#4560 B1).
  */
 export function resolveBarSlotPlacement(
   api: {
     barLayout?: (option: { count: number; barMaxWidth?: number; barMinWidth?: number; barGap?: string; barCategoryGap?: string }) => { width: number; offset: number }[] | null | undefined;
     size?: (value: number[]) => unknown;
   },
-  coordSys: { width?: number } | undefined,
+  coordSys: { width?: number; height?: number } | undefined,
   { count, slot, horizontal, singleTime, interval, barMinWidth }: {
     count: number; slot: number; horizontal: boolean; singleTime: boolean; interval: number; barMinWidth?: number;
   },
@@ -223,17 +225,93 @@ export function resolveBarSlotPlacement(
   if (layouts?.[slot]) return layouts[slot];
   let band: number;
   if (singleTime) {
-    if (typeof coordSys?.width !== 'number') return undefined;
-    band = coordSys.width * SINGLE_TIME_BAND_RATIO;
+    const span = horizontal ? coordSys?.height : coordSys?.width;
+    if (typeof span !== 'number') return undefined;
+    band = span * SINGLE_TIME_BAND_RATIO;
   } else {
-    const size = api.size?.([interval, 0]);
+    const size = api.size?.(horizontal ? [0, interval] : [interval, 0]);
     if (!Array.isArray(size)) return undefined;
-    band = Math.abs(size[0] ?? NaN);
+    band = Math.abs(size[horizontal ? 1 : 0] ?? NaN);
   }
   if (!Number.isFinite(band) || band <= 0) return undefined;
-  const width = Math.max(minW, Math.min(barMaxWidth, band * (1 - CATEGORY_GAP_RATIO) / (count + (count - 1) * BAR_GAP_RATIO)));
+  // ECharts `barGrid.js` floors the band at 1px before applying `barCategoryGap`.
+  const effectiveBand = Math.max(1, band);
+  const width = Math.max(minW, Math.min(barMaxWidth, effectiveBand * (1 - CATEGORY_GAP_RATIO) / (count + (count - 1) * BAR_GAP_RATIO)));
   const totalWidth = width * (count + (count - 1) * BAR_GAP_RATIO);
   return { width, offset: -totalWidth / 2 + slot * width * (1 + BAR_GAP_RATIO) };
+}
+
+/**
+ * Computes the signed `[start, start + length]` span along the value axis for a bar or slot mark:
+ * grows away from the baseline into the plot (and inwards at an axis boundary or trailing lane),
+ * enforces `minLen`, and never leaves `plot` (#4560 B1, B2).
+ */
+export function fitBarAlongPlot(
+  base: number,
+  rawLen: number,
+  horizontal: boolean,
+  plot: BarPlotRect | undefined,
+  minLen: number,
+): { start: number; length: number } | undefined {
+  if (!Number.isFinite(base) || !Number.isFinite(rawLen)) return undefined;
+  if (!(minLen > 0) || Math.abs(rawLen) >= minLen) return { start: base, length: rawLen };
+  const posDir = horizontal ? 1 : -1;
+  if (!plot) {
+    const dir = rawLen !== 0 ? Math.sign(rawLen) : posDir;
+    return { start: base, length: dir * minLen };
+  }
+  const plotMin = horizontal ? plot.x : plot.y;
+  const plotMax = horizontal ? plot.x + plot.width : plot.y + plot.height;
+  if (base < plotMin - 0.5 || base > plotMax + 0.5) return undefined;
+  const b = Math.min(plotMax, Math.max(plotMin, base));
+  let dir = rawLen !== 0 ? Math.sign(rawLen) : posDir;
+  const dirRoom = dir > 0 ? plotMax - b : b - plotMin;
+  const oppRoom = dir > 0 ? b - plotMin : plotMax - b;
+  if (dirRoom < minLen - 0.01 && oppRoom > dirRoom + 0.01) dir = -dir;
+  const avail = dir > 0 ? plotMax - b : b - plotMin;
+  const len = Math.min(minLen, Math.max(0, avail));
+  if (!(len > 0)) return undefined;
+  return { start: b, length: dir * len };
+}
+
+/**
+ * Single source of truth for the drawn rectangle of a bar or slot mark (native min-length, status ring,
+ * selection, dashed null box, all-0 stack neutral line) in its series' axis and slot (#4560 B1, B2).
+ */
+export function resolveBarSlotRect(
+  api: {
+    coord: (at: number[]) => number[];
+    barLayout?: (option: { count: number; barMaxWidth?: number; barMinWidth?: number; barGap?: string; barCategoryGap?: string }) => { width: number; offset: number }[] | null | undefined;
+    size?: (value: number[]) => unknown;
+  },
+  coordSys: Partial<BarPlotRect> | undefined,
+  options: {
+    category: number;
+    start: number;
+    end: number;
+    count: number;
+    slot: number;
+    horizontal: boolean;
+    singleTime: boolean;
+    interval: number;
+    minLen: number;
+    barMinWidth?: number;
+  },
+): BarPlotRect | undefined {
+  const place = resolveBarSlotPlacement(api, coordSys, options);
+  if (!place) return undefined;
+  const [fromX = NaN, fromY = NaN] = api.coord(options.horizontal ? [options.start, options.category] : [options.category, options.start]);
+  const [toX = NaN, toY = NaN] = api.coord(options.horizontal ? [options.end, options.category] : [options.category, options.end]);
+  const plot = typeof coordSys?.x === 'number' && typeof coordSys?.y === 'number' && typeof coordSys?.width === 'number' && typeof coordSys?.height === 'number'
+    ? { x: coordSys.x, y: coordSys.y, width: coordSys.width, height: coordSys.height }
+    : undefined;
+  const base = options.horizontal ? fromX : fromY;
+  const rawLen = options.horizontal ? toX - fromX : toY - fromY;
+  const span = fitBarAlongPlot(base, rawLen, options.horizontal, plot, options.minLen);
+  if (!span) return undefined;
+  return options.horizontal
+    ? { x: Math.min(span.start, span.start + span.length), y: fromY + place.offset, width: Math.abs(span.length), height: place.width }
+    : { x: fromX + place.offset, y: Math.min(span.start, span.start + span.length), width: place.width, height: Math.abs(span.length) };
 }
 
 /** Width of an upright column or box plot box in a slot of `bandWidth` px: 65% of the slot, capped at `columnMaxWidth` (#4560 C2, AC9). */

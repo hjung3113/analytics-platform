@@ -1,11 +1,12 @@
 import * as echarts from 'echarts/core';
 import type { ECharts } from 'echarts/core';
 import { readColorToken } from '@ap/ui/theme';
-import { ACTIVE_ROW_FONT_WEIGHT, BAR_STATUS_OUTLINE, CHART_MARKS, columnSlotWidth, pieceGapTrim } from './chartMarks';
+import { ACTIVE_ROW_FONT_WEIGHT, BAR_STATUS_OUTLINE, CHART_MARKS, columnSlotWidth, fitBarAlongPlot, pieceGapTrim } from './chartMarks';
 import { chartTextLineHeight, getChartFontGeneration, measureChartText, type ChartTextFont } from './chartTextMeasure';
 import type { StackValue } from './barSelectionPaint';
 import { CANVAS_INSET, clears, donutRing, firstGap, fitAxisNames, fitTitle, labelFitsSegment, LOW_PANEL, nameGutter, nameStrip, placeValues, plotFoot, TICK_CLEARANCE, VALUE_DISTANCE, type FitTitle, type PlotFoot, type ValueBar, type ValueObstacle, type WidthScan } from './chartTextFit';
 import { referenceLabelMatchesTick } from './referenceMarks';
+import { thinValueTickIndices } from './valueAxisTicks';
 
 /**
  * Asks `chartTextFit` inside the engine's own pass, where the drawn size, the zoom window and the layout of the bars are known. An option
@@ -54,7 +55,7 @@ type BarItem = { label?: { fitValue?: FitValue; fitText?: FitText } };
 /** What this file reads of an element of the engine. */
 type Element = {
   type: string; id: number; name?: string; /** `name`: the name of an axis. */ anid?: string; ignore?: boolean; invisible?: boolean; silent?: boolean; parent?: Element; __hostTarget?: Element; __position?: string; __clipPaths?: Element[]; transform?: number[] | null;
-  x: number; y: number; z?: number; z2?: number; path?: { data: ArrayLike<number>; len: () => number };
+  x: number; y: number; z?: number; z2?: number; z2EmphasisLift?: number; states?: { emphasis?: { z2?: number } }; path?: { data: ArrayLike<number>; len: () => number };
   shape?: Partial<Rect> & { symbolType?: string; x1?: number; x2?: number; y1?: number; y2?: number; cx?: number; cy?: number; r?: number; r0?: number; startAngle?: number; endAngle?: number; clockwise?: boolean };
   style: { fill?: unknown; stroke?: unknown; lineWidth?: number; opacity?: number; fontSize?: number; width?: number; text?: string }; extra?: { stackValue?: StackValue };
   textConfig?: { position?: unknown };
@@ -389,6 +390,73 @@ function movesOver(painted: Map<Element, Paint>, yields: ReadonlySet<Element>) {
   };
 }
 type Moves = ReturnType<typeof movesOver>;
+
+/**
+ * When an upright value axis thins its labels for lack of height, anchors at 0 and keeps every n-th step
+ * (matching the same indices on paired axes of the same grid, e.g. Pareto 0%, 40%, 80%) while leaving grid lines intact (#4560 B2-1).
+ */
+function fitVerticalValueTicks(ecModel: GlobalModel, api: Api) {
+  type AxisEntry = {
+    items: { el: Element; value: number }[];
+    stride: number;
+  };
+  const byGrid = new Map<object | undefined, AxisEntry[]>();
+  ecModel.eachComponent('yAxis', axisModel => {
+    const axis = axisModel.axis;
+    if (!axis || axis.type !== 'value' || axisModel.option.axisLabel?.show === false) return;
+    const view = api.getViewOfComponentModel(axisModel);
+    if (!view?.group) return;
+    const items: { el: Element; value: number }[] = [];
+    view.group.traverse?.(el => {
+      if (!el.anid?.startsWith('label_') || el.invisible) return;
+      const value = Number(el.anid.slice(6));
+      if (!Number.isFinite(value)) return;
+      items.push({ el, value });
+    });
+    if (items.length < 2) return;
+    items.sort((a, b) => a.value - b.value);
+    const labelOpt = axisModel.option.axisLabel;
+    if (labelOpt?.showMinLabel === false && items.length > 0) items.shift();
+    if (labelOpt?.showMaxLabel === false && items.length > 0) items.pop();
+    if (items.length < 2) return;
+    const firstItem = items[0];
+    const lastItem = items.at(-1);
+    if (!firstItem || !lastItem) return;
+    const firstY = axis.toGlobalCoord(axis.dataToCoord(firstItem.value));
+    const lastY = axis.toGlobalCoord(axis.dataToCoord(lastItem.value));
+    const stepPx = Math.abs(lastY - firstY) / (items.length - 1);
+    if (!(stepPx > 0)) return;
+    const font = fontOf(axisModel.getModel('axisLabel'), ecModel);
+    let labelH = font.fontSize;
+    for (const { el } of items) {
+      const h = el.getBoundingRect().height;
+      if (Number.isFinite(h) && h > labelH) labelH = h;
+    }
+    const minPitch = labelH + 2;
+    const needsThin = stepPx < minPitch || items.some(({ el }) => el.ignore);
+    const stride = needsThin ? Math.max(2, Math.ceil(minPitch / stepPx)) : 1;
+    const gridKey = axisModel.getCoordSysModel?.();
+    const list = byGrid.get(gridKey) ?? [];
+    list.push({ items, stride });
+    byGrid.set(gridKey, list);
+  });
+  for (const group of byGrid.values()) {
+    for (const entry of group) {
+      // Paired axes with the same tick count share the coarsest stride so their kept ticks stay aligned.
+      const sharedStride = group.reduce((max, other) =>
+        other.items.length === entry.items.length ? Math.max(max, other.stride) : max, entry.stride);
+      if (sharedStride <= 1) continue;
+      const kept = thinValueTickIndices(entry.items.map(it => it.value), sharedStride);
+      entry.items.forEach(({ el }, i) => {
+        const shouldIgnore = !kept.has(i);
+        if (el.ignore !== shouldIgnore) {
+          el.ignore = shouldIgnore;
+          el.markRedraw();
+        }
+      });
+    }
+  }
+}
 
 /** Hides a reference line's label only when a tick label really painted (not hidden by overlap) on its carrying axis writes that exact value and text (#4560 C1, AC4). */
 function dedupeReferenceLabels(ecModel: GlobalModel, api: Api) {
@@ -869,6 +937,7 @@ function placeTexts(ecModel: GlobalModel, api: Api) {
     });
   });
   if (!grid) return;
+  fitVerticalValueTicks(ecModel, api);
   dedupeReferenceLabels(ecModel, api);
   const area = grid.getArea();
   // Only names that are fitted here stand beside the plot; a time axis keeps its own rules.
@@ -969,7 +1038,7 @@ function restoreBoxplotWidths(ecModel: GlobalModel) {
   });
 }
 
-/** M1 (#4560 B1-2): 0 and tiny (< 2px) SDK-marked unstacked, lane, Top N and Pareto bars draw at least 2px from their baseline. */
+/** M1 (#4560 B1-2, B2): 0 and tiny (< 2px) SDK-marked unstacked, lane, Top N and Pareto bars draw at least 2px inside the plot. */
 function enforceMinBarLength(ecModel: GlobalModel) {
   const minLen = CHART_MARKS.barMinLength;
   ecModel.eachSeries(series => {
@@ -980,14 +1049,23 @@ function enforceMinBarLength(ecModel: GlobalModel) {
     const baseAxis = series.coordinateSystem?.getBaseAxis();
     if (!baseAxis) return;
     const horizontal = !baseAxis.isHorizontal();
+    const plot = series.coordinateSystem?.getArea?.();
     const data = series.getData();
     data.each(index => {
       const layout = data.getItemLayout(index);
       if (!layout || ![layout.x, layout.y, layout.width, layout.height].every(Number.isFinite)) return;
+      const base = horizontal ? layout.x : layout.y;
       const length = horizontal ? layout.width : layout.height;
       if (Math.abs(length) >= minLen) return;
-      if (horizontal) layout.width = length < 0 ? -minLen : minLen;
-      else layout.height = length > 0 ? minLen : -minLen;
+      const fitted = fitBarAlongPlot(base, length, horizontal, plot, minLen);
+      if (!fitted) return;
+      if (horizontal) {
+        layout.x = fitted.start;
+        layout.width = fitted.length;
+      } else {
+        layout.y = fitted.start;
+        layout.height = fitted.length;
+      }
     });
   });
 }
@@ -1031,8 +1109,9 @@ const hasStrokeBorder = (el: Element) => Boolean(el.style?.stroke && el.style.st
 
 /**
  * Single owner of the 1 px card-surface seam between touching SDK pieces (#4560 C3, G):
- * paints ONE silent ZRender Path per chart above pieces/hover (z=2, z2=2.5) and below glyphs, value labels, rings and reference lines,
- * leaving engine geometry and hit testing untouched.
+ * paints ONE silent ZRender Path per chart above pieces and their emphasis (z=2, z2=2.5; piece emphasis lift capped at 0.5)
+ * and below glyphs, value labels (z2=3), status/selection rings (z=3) and reference lines (z=5), leaving engine geometry and hit
+ * testing untouched. It reads the final shapes drawn by the engine (no per-frame animation tracking or custom grid clip).
  */
 function paintPieceGaps(ecModel: GlobalModel, api: Api) {
   const zr = api.getZr();
@@ -1040,6 +1119,13 @@ function paintPieceGaps(ecModel: GlobalModel, api: Api) {
   const quads: number[] = [];
   const gap = CHART_MARKS.pieceGap;
   const stackTracks = new Map<string, Map<string, { outer: number; cross: number }>>();
+  const capEmphasisLift = (el: Element) => {
+    // Keep hovered pieces above non-hovered siblings (z2=1 -> 1.5) while staying strictly below the seam (z2=2.5) and value labels (z2=3) (#4560 G2).
+    el.z2EmphasisLift = 0.5;
+    if (el.states?.emphasis && el.states.emphasis.z2 !== undefined && el.states.emphasis.z2 >= 2.5) {
+      el.states.emphasis.z2 = (el.z2 ?? 1) + 0.5;
+    }
+  };
 
   ecModel.eachSeries(series => {
     const mark = series.option.sdkMark;
@@ -1076,6 +1162,7 @@ function paintPieceGaps(ecModel: GlobalModel, api: Api) {
         tracks.set(trackKey, { outer: outerEdge, cross: crossCenter });
         if (!prev || Math.abs(prev.outer - baseEdge) > 0.5 || Math.abs(prev.cross - crossCenter) > 0.5) return;
         if (pieceGapTrim(Math.abs(len)) === 0) return;
+        capEmphasisLift(el);
         if (horizontal) {
           const sy = Math.min(ry, ry + height);
           const sh = Math.abs(height);
@@ -1090,7 +1177,7 @@ function paintPieceGaps(ecModel: GlobalModel, api: Api) {
       });
     } else if (series.subType === 'pie' && mark === 'donut') {
       const data = series.getData();
-      type Slice = { cx: number; cy: number; r0: number; r: number; startAngle: number; endAngle: number; selected: boolean };
+      type Slice = { el: Element; cx: number; cy: number; r0: number; r: number; startAngle: number; endAngle: number; selected: boolean };
       const slices: Slice[] = [];
       data.each(index => {
         const el = data.getItemGraphicEl(index);
@@ -1098,7 +1185,7 @@ function paintPieceGaps(ecModel: GlobalModel, api: Api) {
         const { cx = NaN, cy = NaN, r0 = 0, r = NaN, startAngle = NaN, endAngle = NaN } = el.shape;
         if (![cx, cy, r0, r, startAngle, endAngle].every(Number.isFinite) || !(r > 0)) return;
         if (Math.abs(endAngle - startAngle) <= 1e-6) return;
-        slices.push({ cx: cx + el.x, cy: cy + el.y, r0, r, startAngle, endAngle, selected: hasStrokeBorder(el) });
+        slices.push({ el, cx: cx + el.x, cy: cy + el.y, r0, r, startAngle, endAngle, selected: hasStrokeBorder(el) });
       });
       if (slices.length < 2) return;
       const half = gap / 2;
@@ -1106,7 +1193,10 @@ function paintPieceGaps(ecModel: GlobalModel, api: Api) {
         const cur = slices[i];
         const prev = slices[(i - 1 + slices.length) % slices.length];
         if (!cur || !prev || cur.selected || prev.selected) continue;
-        if (pieceGapTrim(Math.abs(cur.endAngle - cur.startAngle) * cur.r) === 0) continue;
+        // Centred seam covers 0.5px of both touching slices, so both must have >= 6px of arc (#4560 G3).
+        if (pieceGapTrim(Math.abs(cur.endAngle - cur.startAngle) * cur.r) === 0 || pieceGapTrim(Math.abs(prev.endAngle - prev.startAngle) * prev.r) === 0) continue;
+        capEmphasisLift(cur.el);
+        capEmphasisLift(prev.el);
         const ux = Math.cos(cur.startAngle);
         const uy = Math.sin(cur.startAngle);
         const nx = -uy * half;
@@ -1129,6 +1219,7 @@ function paintPieceGaps(ecModel: GlobalModel, api: Api) {
         const ry = y + el.y;
         const selected = hasStrokeBorder(el);
         if (prev && Math.abs(prev.x + prev.w - rx) <= 0.5 && !selected && !prev.selected && pieceGapTrim(width) > 0) {
+          capEmphasisLift(el);
           rects.push(rx, ry, gap, height);
         }
         prev = { x: rx, w: width, selected };

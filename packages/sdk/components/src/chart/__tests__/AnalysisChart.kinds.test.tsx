@@ -201,11 +201,11 @@ it('matches scatter legend shapes to their plotted group shapes and uses first-p
   await screen.findByRole('img');
   const legend = screen.getByRole('list', { name: '범례' });
   expect(legend.textContent).toBe('B기본 그룹CD');
-  const marks = legend.querySelectorAll('svg');
-  expect(marks[0]?.querySelector('circle')).toHaveAttribute('fill', readColorToken('chart-series-1'));
-  expect(marks[1]?.querySelector('rect')).toHaveAttribute('fill', readColorToken('chart-series-2'));
-  expect(marks[2]?.querySelector('path')).toHaveAttribute('d', 'M7 1 L13 13 L1 13 Z');
-  expect(marks[3]?.querySelector('path')).toHaveAttribute('d', 'M7 1 L13 7 L7 13 L1 7 Z');
+  const samples = legend.querySelectorAll('[data-legend-sample]');
+  expect(samples[0]?.querySelector('circle')).toHaveAttribute('fill', readColorToken('chart-series-1'));
+  expect(samples[1]).toHaveStyle({ backgroundColor: readColorToken('chart-series-2') });
+  expect(samples[2]?.querySelector('path')).toHaveAttribute('d', 'M6 1 L11 11 L1 11 Z');
+  expect(samples[3]?.querySelector('path')).toHaveAttribute('d', 'M6 1 L11 6 L6 11 L1 6 Z');
 });
 
 it.each([
@@ -257,7 +257,7 @@ it.each([NaN, Infinity, 0, -1, 1.1])('diagnoses invalid target %s and uses neutr
   mount({ ...pareto, cumulativeTarget }); await screen.findByRole('img');
   const option = plot.option as { yAxis: { min: number; max?: number }[]; series: { markLine?: { data: unknown[] } }[] };
   expect(option.yAxis[0]?.min).toBe(0); expect(option.yAxis[1]).toMatchObject({ min: 0, max: 100 });
-  expect(option.series[1]?.markLine?.data).toEqual([{ name: '80%', yAxis: 80, label: { show: false } }]);
+  expect(option.series[1]?.markLine?.data).toEqual([{ name: '80%', yAxis: 80 }]);
   expect(error).toHaveBeenCalledWith(expect.stringContaining('invalid Pareto target'));
 });
 
@@ -417,7 +417,7 @@ it.each(['ko', 'en'])('marks an unknown box slot at its category centre and uses
   const missing = within(legend).getByText(lang === 'ko' ? '미측정' : 'Not measured').querySelector('rect');
   expect(missing).toHaveAttribute('fill', readColorToken('chart-no-data'));
   expect(missing).toHaveAttribute('stroke', readColorToken('chart-no-data-pattern'));
-  expect(missing).toHaveAttribute('stroke-dasharray', '2 2');
+  expect(missing).toHaveAttribute('stroke-dasharray', '3 2');
 });
 
 it.each<ChartSpec>([

@@ -909,7 +909,7 @@ it('shows a neutral diamond with a one-pixel outline in the point legend', () =>
   const legend = screen.getByText('점 이벤트').querySelector('svg');
   expect(legend).toHaveClass('fill-chart-no-data', 'stroke-text-secondary');
   expect(legend).toHaveAttribute('stroke-width', '1');
-  expect(legend?.querySelector('path')).toHaveAttribute('d', 'M4 1 7 4 4 7 1 4Z');
+  expect(legend?.querySelector('path')).toHaveAttribute('d', 'M6 1 L11 6 L6 11 L1 6 Z');
 });
 it.each([1, 9, 10, 30])(
   'draws a two-pixel interval halo only at widths of at least ten pixels (%s)',

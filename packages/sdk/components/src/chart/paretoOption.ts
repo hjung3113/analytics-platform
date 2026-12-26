@@ -100,7 +100,7 @@ export function paretoData(spec: ParetoSpec, lang: Lang, unit: string): KindProj
         }),
         xAxis: { type: 'category', data: rows.map(row => row.label), axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, fitNames: {} } },
         yAxis: [
-          { type: 'value', ...leftScale, ...axisName(unitName), axisLine: { show: false }, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine },
+          { type: 'value', ...(leftScale ?? { min: 0 }), ...axisName(unitName), axisLine: { show: false }, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine },
           { type: 'value', min: 0, max: 100, interval: 20, position: 'right', axisLine: { show: false }, axisLabel: valueAxisLabel({ ...theme.axisLabel, formatter: '{value}%' }), splitLine: { show: false } },
         ],
         series: [

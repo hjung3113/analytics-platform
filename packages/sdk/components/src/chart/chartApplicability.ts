@@ -114,6 +114,8 @@ export type BarSlotMark = {
   readonly x: string;
   readonly slot: number;
   readonly count: number;
+  readonly axis: 'left' | 'right';
+  readonly seriesIds: readonly string[];
 };
 
 export type BarSlotSummary = {
@@ -157,11 +159,12 @@ export function collectBarSlotMarks(
       const plotIndex = plotById.get(bar.id);
       if (!plotIndex) continue;
       const rawIndex = rawById.get(bar.id) ?? plotIndex;
+      const axis = bar.axis === 'right' ? 'right' : 'left';
       for (const x of xs) {
         const state = classifySlot(rawIndex, x, plotIndex);
         if (state === 'null') {
           hasNullBox = true;
-          marks.push({ kind: 'null', x, slot, count: bars.length });
+          marks.push({ kind: 'null', x, slot, count: bars.length, axis, seriesIds: [bar.id] });
         } else if (state === 'none') {
           hasNone = true;
         }
@@ -174,6 +177,8 @@ export function collectBarSlotMarks(
     let hasFiniteZero = false;
     let slotNull = false;
     let slotNone = false;
+    const nullIds: string[] = [];
+    const zeroIds: string[] = [];
     for (const bar of bars) {
       const plotIndex = plotById.get(bar.id);
       if (!plotIndex) continue;
@@ -181,21 +186,22 @@ export function collectBarSlotMarks(
       const state = classifySlot(rawIndex, x, plotIndex);
       if (state === 'finite') {
         if (plotIndex.values.get(x) !== 0) hasNonZeroDrawn = true;
-        else hasFiniteZero = true;
+        else { hasFiniteZero = true; zeroIds.push(bar.id); }
       } else if (state === 'no-share') {
-        if (percent && rawIndex.values.get(x) === 0) hasFiniteZero = true;
+        if (percent && rawIndex.values.get(x) === 0) { hasFiniteZero = true; zeroIds.push(bar.id); }
       } else if (state === 'null') {
         slotNull = true;
+        nullIds.push(bar.id);
       } else if (state === 'none') {
         slotNone = true;
       }
     }
     if (hasNonZeroDrawn) continue;
     if (hasFiniteZero) {
-      marks.push({ kind: 'zero', x, slot: 0, count: 1 });
+      marks.push({ kind: 'zero', x, slot: 0, count: 1, axis: 'left', seriesIds: zeroIds });
     } else if (slotNull) {
       hasNullBox = true;
-      marks.push({ kind: 'null', x, slot: 0, count: 1 });
+      marks.push({ kind: 'null', x, slot: 0, count: 1, axis: 'left', seriesIds: nullIds });
     } else if (slotNone) {
       hasNone = true;
     }

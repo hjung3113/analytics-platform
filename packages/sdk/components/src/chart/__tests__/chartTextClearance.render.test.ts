@@ -407,7 +407,7 @@ describe('every text clears every other text on its canvas', () => {
       const known = (leaves: Leaf[]) => { const counts = new Map<string, number>(); return new Map(leaves.filter(({ owner }) => !owner || !PLACED.has(owner.role)).map(leaf => {
         const bar = leaf.owner?.role === 'K' ? leaves.find(({ element }) => element === leaf.element.__hostTarget) : undefined;
         const kind = leaf.owner?.role === 'K' ? `K ${bar ? `${bar.name} ${leaves.filter(({ name }) => name === bar.name).indexOf(bar)}` : ''}`
-          : leaf.owner?.role === 'R' ? `R ${leaf.owner.text}` : leaf.owner?.role ?? leaf.name;
+          : leaf.owner?.role === 'R' ? `R ${leaf.element.style?.text ?? leaf.owner.text}` : leaf.owner?.role ?? leaf.name;
         const n = counts.get(kind) ?? 0;
         counts.set(kind, n + 1);
         return [`${kind} ${n}`, leaf] as const;

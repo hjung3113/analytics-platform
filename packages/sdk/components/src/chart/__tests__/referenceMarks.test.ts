@@ -153,7 +153,7 @@ it('draws the default Pareto 80% line with declared lines on the shared marker',
   const spec: ParetoSpec = { kind: 'pareto', items: [{ id: 'a', label: 'A', value: 10 }],
     referenceMarks: [{ type: 'line', axis: 'y', kind: 'previous', value: 90, label: 'Previous target' }] };
   const option = paretoData(spec, 'en', 's').option([]) as { series: { markLine: { data: unknown[] } }[] };
-  expect(option.series[1]?.markLine.data).toEqual([{ name: '80%', yAxis: 80, label: { show: false } }, { name: 'Previous target', yAxis: 90 }]);
+  expect(option.series[1]?.markLine.data).toEqual([{ name: '80%', yAxis: 80 }, { name: 'Previous target', yAxis: 90 }]);
 });
 
 it('ignores non-finite legacy values and non-finite band endpoints', () => {

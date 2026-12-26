@@ -27,7 +27,7 @@
 - 차트 기본 글자는 12px이며 축 라벨·축 이름과 마크 안 값 라벨은 12px 이상이다. [작은 다중 차트의 상태 기호 예외](../../../packages/sdk/components/src/chart/DESIGN.md#rule-chart-status-glyph)를 따른다.
 - 격자: 값 축에만 1px(`chart-grid`), 산점도만 양축(히트맵 제외). 오른축은 왼격자에 맞춘다. 기준선 이름이 눈금과 같으면 빼고, 한계선 축은 눈금에서 끝난다.
 - 축: 값 축 선 없음. 행 축에서 높이가 모자라 빠진 행 이름 자리에는 축 선 색 4px 눈금을 둔다(이름이 있는 행은 없음). 기준선은 `border-control`, 음수 막대는 가장자리에 두고 0 좌표 유지.
-- 막대·상자: 세로·파레토·상자 65%·최대 64px(`columnMaxWidth`), 가로·Top N·테마 40px(`barMaxWidth`), 간격 35%·12%. 바깥 끝만 `barRadius`. 맞닿은 SDK 누적·히스토그램(직각)은 6px 이상 경계에 카드색 1px(`pieceGap`)을 덮고 도형·클릭·테두리 유지. 비누적·레인·Top N·파레토의 0과 2px 미만 값은 기준선에 2px로 그린다(클릭·선택·상태 공유). `null`은 1px 점선 칸(`text-muted`, 최대 14px, 비클릭), 기록 없음은 빈자리. 누적(백분율 포함)은 그려진 조각이 없을 때만 전부 0이면 중립 2px 선, 유한 값 없이 `null`이면 점선 칸 하나.
+- 막대·상자: 세로·파레토(엔진 1px 칸 바닥)·상자 65%·최대 64px(`columnMaxWidth`), 가로·Top N·테마 40px(`barMaxWidth`), 간격 35%·12%. 바깥 끝만 `barRadius`. 맞닿은 SDK 누적·히스토그램(직각)은 6px 이상 경계에 카드색 1px(`pieceGap`)을 덮고 도형·클릭·테두리 유지. 비누적·레인·Top N·파레토의 0과 2px 미만 값은 기준선에 2px로 그린다(클릭·선택·상태 공유). `null`은 1px 점선 칸(`text-muted`, 최대 14px, 비클릭), 기록 없음은 빈자리. 누적(백분율 포함)은 그려진 조각이 없을 때만 전부 0이면 중립 2px 선, 유한 값 없이 `null`이면 점선 칸 하나.
 - 도넛: 직각(`donutRadius: 0`), 맞닿는 호 6px 이상 1px 비움. 옆 범례가 있으면 고리와 범례를 함께 가운데 배치.
 - `LaneTimeline`과 `OrderedIntervalTrack`은 행 높이의 10%(`CHART_MARKS.timelineRowGapRatio`)만큼 행 사이를 띄운다. 구간 띠의 모서리 반경은 2px(`CHART_MARKS.timelineRadius`)이다. 시간과 순서의 양 끝은 같은 좌표에 두며 맞닿거나 잘린 끝에는 반경을 적용하지 않는다. 좁거나 밀도가 높은 마크는 반경을 생략한다. `separateRows`를 선언한 LaneTimeline은 기존 간격을 쓴다.
 - 순서 구간 트랙은 `미수신` 글자와 좌우 4px씩의 여백(`CHART_MARKS.timelineGapLabelPadding`)이 들어가는 구간이 있으면 축 주석 아래에 높이 20px(`CHART_MARKS.timelineGapLabelRowHeight`)의 행을 추가한다. 미수신 구간의 음영은 이 행까지 이어진다. 글자가 들어가는 구간은 왼쪽에서 4px 띄우고, 행 아래에서 4px 위에 글자 기준선을 맞춘다. 구간의 시작과 끝은 접근 가능한 요약과 표에서 읽을 수 있다.

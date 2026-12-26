@@ -49,6 +49,7 @@ function rectOf(element: Element): DOMRect {
   if (part === 'hint' || part === 'quiet') return new DOMRect(0, 0, width, LINE);
   if (part === 'slack') return new DOMRect(0, 0, width, (element as HTMLElement).style.height === 'auto' ? LINE : 36);
   if (part === 'legend') return new DOMRect(0, 0, width, own || Math.ceil(flow(element).length / perLine()) * LINE + 8);
+  if (part === 'side') return new DOMRect(0, 0, 128, own || Math.max(flow(element).length, element.querySelectorAll('li, label').length) * LINE + 8);
   if (part === 'table') return new DOMRect(0, 0, width, 600);
   const list = element.closest('[data-fill-part="legend"]');
   if (list) {
@@ -301,5 +302,12 @@ describe('a chart that fills a low panel (#4557)', () => {
     it('and leaves a chart of a fixed size as it is', async () => {
       expect((await laidOut(<AnalysisChartFrame chartId="f" title="차트" unit="건" size="regular" chrome="standard" series={seriesOf(2)} valueFormat={String} xType="category" />, 100)).grid?.bottom).toBe(44);
     });
+  });
+
+  it('B2-2: drops «선택 없음» when a side legend is cut, even if the plot already has >= 60%', async () => {
+    const manySlices = Array.from({ length: 10 }, (_, i) => ({ id: `s${i}`, label: `항목 ${i + 1}`, value: 10 }));
+    await mount(170, <AnalysisChart chartId="c" title="차트" unit="건" size="fill" chrome="standard" legendPlacement="side" spec={{ kind: 'donut', slices: manySlices }} />);
+    // Room under toolbar = 170 - 32 = 138; quiet = 20 -> plot would be 118 (85.5% >= 60%), but 6 side entries = 128px > 118px (cut!).
+    expect(screen.getByText('선택 없음')).not.toBeVisible();
   });
 });

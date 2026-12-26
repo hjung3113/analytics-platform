@@ -444,3 +444,28 @@ describe('M3 round chart with side legend stands in the middle', () => {
     expect(plotWrap?.className).toContain('flex-1');
   });
 });
+
+describe('T-4560-ABC-FIX3: M2 legend sample details & G2 live highlight order', () => {
+  it('M2: interval diamond keeps declared fill class without currentColor override, and borderless square keeps forced-colors outline', async () => {
+    await mount(
+      <OrderedIntervalTrack
+        ariaLabel="Track"
+        domain={[0, 100]}
+        lanes={[{ laneKey: 'a', label: 'A' }]}
+        states={{ ok: { label: 'OK', colorToken: 'chart-series-1' } }}
+        items={[
+          { id: '1', laneKey: 'a', orderStart: 10, orderEnd: 40, state: 'ok', label: 'I1' } as never,
+          { id: 'p', kind: 'point', laneKey: 'a', orderStart: 50, state: 'ok', label: 'P1' } as never,
+        ]}
+      />,
+      SIZE,
+    );
+    const diamond = document.querySelector('[data-legend-sample="diamond"]');
+    expect(diamond).not.toBeNull();
+    expect(diamond).toHaveClass('fill-chart-no-data', 'stroke-text-secondary');
+    expect(diamond!.querySelector('path')).not.toHaveAttribute('fill', 'currentColor');
+    const square = document.querySelector('[data-legend-sample="rect"]');
+    expect(square).not.toBeNull();
+    expect(square!.className).toContain('forced-colors:outline');
+  });
+});

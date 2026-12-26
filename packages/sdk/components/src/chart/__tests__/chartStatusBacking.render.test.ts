@@ -46,8 +46,8 @@ it('pins the time stacked-bar option and rounded status outlines with shared typ
   // #4604 draws a reference line at its exact value: `precision: -1` on the `markLine`. `fitText` marks the texts the SDK may fit, and nothing else moved.
   // #4605 keeps the name of the axis out of the room of the plot (`outerBoundsContain`) and lets the SDK fit it (`fitTitle`); nothing else moved.
   // #4778 names the status outlines (`name: 'statusOutline'`), by which the glyphs keep off them, and gives the backing its place in the group also where none is drawn; nothing else moved.
-  // #4560 C2+C3 sets upright Frame column `barMaxWidth: 64` and trims 1px at the base-facing edge of touching stacked pieces.
-  expect(createHash('sha256').update(JSON.stringify({ option, rendered })).digest('hex')).toBe('d5e2217df5f73bbdd629fb362846d61c8a5cd934078fc6d58d30970742b4ede7');
+  // #4560 C2+C3+G+B1 sets upright Frame column `barMaxWidth: 64`, `sdkMark: 'bar'`, and uses unified `resolveBarSlotRect` geometry.
+  expect(createHash('sha256').update(JSON.stringify({ option, rendered })).digest('hex')).toBe('842f396098a723d987399e302aecb589eb7410627fa9c08f763424048fbe5227');
 });
 
 it('adds a dashed emphasis around only the matching status bar', () => {
@@ -81,7 +81,7 @@ describe('effective status borders drawn by ECharts (#2326 C1)', () => {
     const input = baselineInput({ ...extra, categories, displayed, activeCategory: null, extremes: undefined, palette: resolveChartPalette(displayed), pointStatus: p => ({ tone: p.seriesId === 'a' ? 'warning' : 'danger', label: 'Status' }) });
     const option = buildChartOption(input) as { series: CustomSeriesOption[] };
     const captured = new Map<number, { shape: Rect; lineWidth: number }[][]>();
-    for (const [slot, s] of option.series.filter(s => s.type === 'custom' && s.z === 3).entries()) {
+    for (const [slot, s] of option.series.filter(s => s.type === 'custom' && String(s.id ?? '').startsWith('__statusBarBacking')).entries()) {
       const original = s.renderItem as Exclude<CustomSeriesOption['renderItem'], undefined | string>;
       s.renderItem = (params, api) => {
         const result = original(params, api) as { children: { shape: Rect; style: { fill: string; lineWidth: number } }[] };

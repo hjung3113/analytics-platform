@@ -751,7 +751,8 @@ describe('not-applicable series points', () => {
 
     view.rerender(declared('Unmeasured'));
 
-    expect(plot.option).toBe(installed);
+    // M1 (#4560): switching notApplicable updates the null dashed-box series, while preserving the declared panel zoom.
+    expect(plot.option.dataZoom).toEqual([expect.objectContaining({ start: 25, end: 75 })]);
     expect(screen.getByRole('button', { name: '축소' })).toBeEnabled();
     expect(plain(returned(0))).toBe('Absent<br/>One: 미측정<br/>Two: 3 s');
     expect(plain(omitted(0))).toBe('Absent<br/>Two: 3 s');

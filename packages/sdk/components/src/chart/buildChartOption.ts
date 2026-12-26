@@ -2,7 +2,7 @@ import { format, type EChartsCoreOption } from 'echarts/core';
 import { formatText, type Lang } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { absentLabel, absentValueText, collectBarSlotMarks, isNotApplicable } from './chartApplicability';
+import { absentLabel, absentValueText, collectBarSlotMarks, isNotApplicable, type BarSlotMark } from './chartApplicability';
 import { REMAINDER_COLOR } from './categoryTopN';
 import { CHART_TOOLTIP_FIT, chartTheme, strokeToken, token } from './EChart';
 import { boundSeries, boundText, projectChartBounds, type ChartBounds, type ChartBoundLabels } from './chartBounds';
@@ -26,7 +26,7 @@ import type { AxisTooltip, AxisTooltipRow } from './chartAxisTooltip';
 import { axisName, bareUnit, frameUnitPlaces, leastGroupGutter, ownUnit, rowValueAxisName, unitTexts, valueWithUnit, type FrameUnitPlaces } from './chartUnit';
 import type { Selection } from './useChartRange';
 import { laneLayout, type LaneLayout, type SeriesExtremes } from './chartLanes';
-import { ACTIVE_ROW_FONT_WEIGHT, rowAxisFont, axisBreakGraphic, barMaxWidthFor, barRadius, chartAxisFontSize, chartFontFamily, chartMarkFontSize, CHART_MARKS, COLUMN_MIN_WIDTH, lineSymbolShown, MIN_MAX_DASH, MIN_MAX_OUTLINE_WIDTH, MIN_MAX_TOKENS, minTimeInterval, rangeBandFill, resolveBarSlotPlacement, selectionRing } from './chartMarks';
+import { ACTIVE_ROW_FONT_WEIGHT, rowAxisFont, axisBreakGraphic, barMaxWidthFor, barRadius, chartAxisFontSize, chartFontFamily, chartMarkFontSize, CHART_MARKS, COLUMN_MIN_WIDTH, lineSymbolShown, MIN_MAX_DASH, MIN_MAX_OUTLINE_WIDTH, MIN_MAX_TOKENS, minTimeInterval, rangeBandFill, resolveBarSlotRect, selectionRing } from './chartMarks';
 import { createTextWidths, type TextWidths } from './chartTextMeasure';
 import type { ProjectedRowLabels } from './projectCategoryVisibility';
 import { partialTotalText } from './chartNumbers';
@@ -591,7 +591,18 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     const text = rowLabels.byCategory.get(category);
     return text === undefined ? undefined : escapeHtml(`${rowLabels.name}: ${text}`);
   }
+  const slotMarksLookup = new Map<string, readonly BarSlotMark[]>();
   function itemTooltip(p: TooltipPoint) {
+    const slotMark = p.seriesId ? slotMarksLookup.get(p.seriesId)?.[p.dataIndex ?? -1] : undefined;
+    if (slotMark && slotMark.kind === 'null') {
+      const names = slotMark.seriesIds.map(id => i.displayed.find(s => s.id === id)?.name ?? id).join(', ');
+      const singleId = slotMark.seriesIds.length === 1 ? slotMark.seriesIds[0] : undefined;
+      const absent = (singleId !== undefined ? i.absentText?.(singleId, slotMark.x) : undefined) ?? absentLabel('null', lang);
+      const category = tooltipRowName(slotMark.x) ?? (xType === 'time' ? pointTimeText(slotMark.x) : slotMark.x);
+      const rowLabel = tooltipRowLabel(slotMark.x);
+      const detail = `${escapeHtml(category)} · ${escapeHtml(`${names}: ${absent}`)}`;
+      return rowLabel === undefined ? detail : `${detail}<br/>${rowLabel}`;
+    }
     const series = i.displayed.find(series => series.id === p.seriesId);
     const point = series?.points[p.dataIndex ?? series.points.findIndex(([x]) => x === p.name)];
     if (!series || !point || point[1] === null) return '';
@@ -727,15 +738,29 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       }
     }
     if (!hasLeft || !hasRight) return undefined;
-    if (i.bounds?.size) {
-      for (const [x, b] of i.bounds) {
-        if (!inWindow(x)) continue;
-        if (typeof b.lower === 'number' && Number.isFinite(b.lower) && b.lower < leftLow) leftLow = b.lower;
-        if (typeof b.upper === 'number' && Number.isFinite(b.upper) && b.upper > leftHigh) leftHigh = b.upper;
+    if (bounds) {
+      let winStart = -Infinity;
+      let winEnd = Infinity;
+      if (xType === 'category') {
+        if (visibleCategories) {
+          winStart = categories.findIndex(c => visibleCategories.has(c));
+          winEnd = categories.reduce((last, c, idx) => visibleCategories.has(c) ? idx : last, -1);
+        } else {
+          winStart = 0;
+          winEnd = categories.length - 1;
+        }
+      } else if (zoomedAxis && timeBoundaries?.length) {
+        const tMin = timeBoundaries[0] ?? 0;
+        const tMax = timeBoundaries.at(-1) ?? tMin;
+        const span = tMax - tMin;
+        winStart = tMin + span * i.zoom[0] / 100;
+        winEnd = tMin + span * i.zoom[1] / 100;
       }
-    } else if (boundExtent) {
-      if (boundExtent.min < leftLow) leftLow = boundExtent.min;
-      if (boundExtent.max > leftHigh) leftHigh = boundExtent.max;
+      for (const seg of bounds.segments) {
+        if (seg.end < winStart || seg.start > winEnd) continue;
+        if (seg.lower !== undefined && seg.lower < leftLow) leftLow = seg.lower;
+        if (seg.upper !== undefined && seg.upper > leftHigh) leftHigh = seg.upper;
+      }
     }
     for (const ref of valueReferences) {
       if (ref < leftLow) leftLow = ref;
@@ -928,7 +953,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
         return [...spacer, real];
       }),
       ...barStatusBackingSeries(i, statuses, lanes, highlightedValues, nativeBarBorders, takenSeriesIds, roundsEnd, selectedBars),
-      ...barSlotMarksSeries(i, lanes, categories, theme, takenSeriesIds),
+      ...barSlotMarksSeries(i, lanes, categories, theme, takenSeriesIds, slotMarksLookup),
       ...lineStatusSeries(i, statuses, highlightedValues, takenSeriesIds),
       ...(bounds ? boundSeries(bounds, takenSeriesIds) : []),
       ...(totalTexts ? [totalSeries(totalTexts)] : []),
@@ -986,8 +1011,9 @@ function laneMarkLine(lanes: LaneLayout, theme: ReturnType<typeof chartTheme>, p
 }
 
 /**
- * Draws bar slot marks for M1 (#4560): a low 1px dashed box in `text-muted` for null bar slots (and all-null stacks),
- * and a 2px neutral baseline line for all-0 stacks (including percent). All marks are silent (not clickable).
+ * Draws bar slot marks for M1 (#4560 B1, B2, B3): a low 1px dashed box in `text-muted` for null bar slots (and all-null stacks),
+ * and a 2px neutral baseline line for all-0 stacks (including percent). Uses the unified `resolveBarSlotRect` geometry, respects
+ * each series' value axis (left/right), clips to the plot, and answers hover in item-tooltip mode while staying unclickable.
  */
 function barSlotMarksSeries(
   input: ChartOptionInput,
@@ -995,6 +1021,7 @@ function barSlotMarksSeries(
   categories: readonly string[],
   theme: ReturnType<typeof chartTheme>,
   takenSeriesIds: Set<string>,
+  lookup: Map<string, readonly BarSlotMark[]>,
 ) {
   const { marks } = collectBarSlotMarks(input.displayed, input.rawDisplayed ?? input.displayed, {
     stacked: Boolean(input.stacked),
@@ -1013,72 +1040,91 @@ function barSlotMarksSeries(
   const muted = token('text-muted');
   const neutral = theme.axisLine.lineStyle.color;
   const dash = [...CHART_MARKS.nullBoxDash];
-  const data = marks.flatMap((mark, idx) => {
-    const pos = input.xType === 'time' ? toMs(mark.x) : categoryIndex.get(mark.x);
-    return pos === undefined || !Number.isFinite(pos) ? [] : [{ value: input.horizontal ? [0, pos, idx] : [pos, 0, idx] }];
-  });
-  if (!data.length) return [];
-  return [{
-    id: helperSeriesId('__slotMarks', takenSeriesIds),
-    type: 'custom' as const,
-    silent: true,
-    animation: false,
-    tooltip: { show: false },
-    z: 3,
-    encode: input.horizontal ? { x: 0, y: 1 } : { x: 0, y: 1 },
-    data,
-    renderItem: (
-      params: { coordSys?: { x?: number; y?: number; width?: number; height?: number } },
-      api: {
-        value: (dim: number) => unknown;
-        coord: (at: number[]) => number[];
-        size?: (val: number[]) => number[];
-        barLayout?: (o: object) => { width: number; offset: number }[];
+  const hoverable = Boolean(input.itemTooltipText);
+
+  const byAxis = new Map<'left' | 'right', BarSlotMark[]>();
+  for (const mark of marks) {
+    const axis = input.rightAxis && !input.horizontal && mark.axis === 'right' ? 'right' : 'left';
+    const list = byAxis.get(axis) ?? [];
+    list.push(mark);
+    byAxis.set(axis, list);
+  }
+
+  return [...byAxis.entries()].flatMap(([axis, axisMarks]) => {
+    const kept: BarSlotMark[] = [];
+    const data = axisMarks.flatMap(mark => {
+      const pos = input.xType === 'time' ? toMs(mark.x) : categoryIndex.get(mark.x);
+      if (pos === undefined || !Number.isFinite(pos)) return [];
+      const idx = kept.length;
+      kept.push(mark);
+      return [{ value: input.horizontal ? [0, pos, idx] : [pos, 0, idx] }];
+    });
+    if (!data.length) return [];
+    const id = helperSeriesId(axis === 'right' ? '__slotMarks-right' : '__slotMarks', takenSeriesIds);
+    lookup.set(id, kept);
+    const hasHoverableNull = hoverable && kept.some(m => m.kind === 'null');
+    return [{
+      id,
+      type: 'custom' as const,
+      silent: !hasHoverableNull,
+      animation: false,
+      clip: true,
+      tooltip: { show: hasHoverableNull },
+      z: 3,
+      ...(axis === 'right' ? { yAxisIndex: 1 } : {}),
+      encode: input.horizontal ? { x: 0, y: 1 } : { x: 0, y: 1 },
+      data,
+      renderItem: (
+        params: { coordSys?: { x?: number; y?: number; width?: number; height?: number } },
+        api: {
+          value: (dim: number) => unknown;
+          coord: (at: number[]) => number[];
+          size?: (val: number[]) => number[];
+          barLayout?: (o: object) => { width: number; offset: number }[];
+        },
+      ) => {
+        const idx = Number(api.value(2));
+        const mark = kept[idx];
+        if (!mark) return;
+        const category = Number(api.value(input.horizontal ? 1 : 0));
+        const plotSpan = input.horizontal ? (params.coordSys?.width ?? CHART_MARKS.nullBoxDepth) : (params.coordSys?.height ?? CHART_MARKS.nullBoxDepth);
+        const minLen = mark.kind === 'zero'
+          ? CHART_MARKS.barMinLength
+          : Math.min(CHART_MARKS.nullBoxDepth, Math.max(CHART_MARKS.barMinLength, plotSpan - 2));
+        const rect = resolveBarSlotRect(api, params.coordSys, {
+          category,
+          start: 0,
+          end: 0,
+          count: mark.count,
+          slot: mark.slot,
+          horizontal: input.horizontal,
+          singleTime: times.length <= 1,
+          interval,
+          minLen,
+        });
+        if (!rect) return;
+        if (mark.kind === 'zero') {
+          return { type: 'rect', silent: true, extra: { slotKind: 'zero' }, shape: rect, style: { fill: neutral } };
+        }
+        // Inset the 1px stroke strictly inside the slot rectangle so narrow slots are never widened past the bar's edges.
+        const insetX = rect.width >= 1 ? 0.5 : rect.width / 2;
+        const insetY = rect.height >= 1 ? 0.5 : rect.height / 2;
+        const shape = {
+          x: rect.x + insetX,
+          y: rect.y + insetY,
+          width: Math.max(0, rect.width - 2 * insetX),
+          height: Math.max(0, rect.height - 2 * insetY),
+        };
+        const isSilent = !hoverable;
+        return {
+          type: 'rect',
+          silent: isSilent,
+          ...(isSilent ? {} : { cursor: 'default' }),
+          extra: { slotKind: 'null' },
+          shape,
+          style: { fill: isSilent ? 'none' : 'rgba(0,0,0,0)', stroke: muted, lineWidth: 1, lineDash: dash },
+        };
       },
-    ) => {
-      const idx = Number(api.value(2));
-      const mark = marks[idx];
-      if (!mark) return;
-      const place = resolveBarSlotPlacement(api, params.coordSys, {
-        count: mark.count,
-        slot: mark.slot,
-        horizontal: input.horizontal,
-        singleTime: times.length <= 1,
-        interval,
-      });
-      if (!place) return;
-      const coord = api.coord(input.horizontal ? [0, Number(api.value(1))] : [Number(api.value(0)), 0]);
-      const [bx = NaN, by = NaN] = coord;
-      if (!Number.isFinite(bx) || !Number.isFinite(by)) return;
-      if (mark.kind === 'zero') {
-        const len = CHART_MARKS.barMinLength;
-        const shape = input.horizontal
-          ? { x: bx, y: by + place.offset, width: len, height: place.width }
-          : { x: bx + place.offset, y: by - len, width: place.width, height: len };
-        return { type: 'rect', silent: true, extra: { slotKind: 'zero' }, shape, style: { fill: neutral } };
-      }
-      const plotSpan = input.horizontal ? (params.coordSys?.width ?? CHART_MARKS.nullBoxDepth) : (params.coordSys?.height ?? CHART_MARKS.nullBoxDepth);
-      const depth = Math.min(CHART_MARKS.nullBoxDepth, Math.max(CHART_MARKS.barMinLength, plotSpan - 2));
-      const shape = input.horizontal
-        ? {
-            x: Math.round(bx) + 0.5,
-            y: Math.round(by + place.offset) + 0.5,
-            width: Math.max(1, Math.round(depth) - 1),
-            height: Math.max(1, Math.round(place.width) - 1),
-          }
-        : {
-            x: Math.round(bx + place.offset) + 0.5,
-            y: Math.round(by - depth) + 0.5,
-            width: Math.max(1, Math.round(place.width) - 1),
-            height: Math.max(1, Math.round(depth) - 1),
-          };
-      return {
-        type: 'rect',
-        silent: true,
-        extra: { slotKind: 'null' },
-        shape,
-        style: { fill: 'none', stroke: muted, lineWidth: 1, lineDash: dash },
-      };
-    },
-  }];
+    }];
+  });
 }

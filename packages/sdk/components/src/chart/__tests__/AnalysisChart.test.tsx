@@ -445,7 +445,7 @@ it('preserves rich compact descriptions in a keyboard tooltip and keeps metric v
   expect(tooltip).toHaveTextContent('Rich details');
   expect(tooltip.querySelector('strong')).toBeTruthy();
   expect(screen.getByRole('button', { name: '차트 설명' })).toHaveAccessibleDescription('Rich details');
-  expect(container.querySelector('header + div')).toHaveClass('text-tiny');
+  expect(container.querySelector('header + div')).toHaveClass('text-xs');
   for (const name of ['초기화', '구간 선택', '표로 보기']) expect(screen.getByRole('button', { name })).toBeVisible();
 });
 it('keeps selection, table, brush and focused actions across size changes', async () => {
@@ -479,10 +479,9 @@ it.each<ChartSpec>([
 ])('uses compact legend text while preserving $kind symbols and labels', async spec => {
   const { container } = render(sizedChart({ spec, size: 'compact' })); await screen.findByRole('img');
   const legend = spec.kind === 'heatmap' ? container.querySelector('header + div')! : screen.getByRole('list', { name: '범례' });
-  expect(legend).toHaveClass('text-tiny'); expect(legend).not.toHaveClass('text-xs');
+  expect(legend).toHaveClass('text-xs'); expect(legend).not.toHaveClass('text-tiny');
   expect(legend.textContent?.length).toBeGreaterThan(0);
   expect(legend.querySelectorAll('svg, [aria-hidden]')).not.toHaveLength(0);
-  expect(legend.querySelector('.text-xs')).toBeNull();
 });
 it.each([undefined, 'Details', <em key="rich">Details</em>])('keeps version visible with description %j in every chart size', description => {
   const view = render(sizedChart({ description, metricVersion: 'v1' }));

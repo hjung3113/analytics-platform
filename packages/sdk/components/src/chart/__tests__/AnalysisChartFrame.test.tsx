@@ -633,7 +633,7 @@ describe('chart legend and comparison encoding (#207)', () => {
       const barSwatch = swatch('Run count').querySelector('[aria-hidden="true"]') as HTMLElement;
       expect(barSwatch.tagName).toBe('SPAN');
       expect(barSwatch.className).toContain('size-3');
-      expect(barSwatch.className).toContain('border-2');
+      expect(barSwatch.style.borderWidth).toBe('2px');
       expect(barSwatch.style.backgroundColor).toBe('rgb(161, 116, 245)');
       expect(barSwatch.style.borderColor).toBe('rgb(129, 84, 206)');
 
@@ -1667,7 +1667,7 @@ it('keeps compare, hidden series, brush selection, annotation draft and focus ac
   expect(screen.getByRole('button', { name: '비교' })).toHaveAttribute('aria-pressed', 'true');
   expect(screen.getByRole('checkbox', { name: 'S1' })).not.toBeChecked();
   const legend = screen.getByRole('group', { name: '범례' });
-  for (const label of legend.querySelectorAll('label, strong')) expect(label).toHaveClass('text-tiny');
+  for (const label of legend.querySelectorAll('label, strong')) expect(label).toHaveClass('text-xs');
 });
 
 it.each([undefined, 'Details', <em key="rich">Details</em>])('keeps frame version visible with description %j in every size', async description => {

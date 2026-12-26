@@ -20,6 +20,8 @@ describe('panelFit (#4557): the plot has 60% of the height under the toolbar', (
     ['leaves the plot no negative height', parts(40, { kept: 60 }), [0, false, 1, 0]],
     ['counts the lines of the axes as text', parts(350, { axes: 48 }), [0, false, 4, 270]],
     ['needs no legend', parts(100, { legend: { lines: [], most: 80 } }), [1, true, 0, 60]],
+    ['drops quiet when a side legend is cut even if plot has >= 60%', parts(200, { hints: [], quiet: 20, legend: { lines: [], most: 80 }, side: 190 }), [0, false, 0, 200]],
+    ['keeps quiet when a side legend fits beside the plot', parts(200, { hints: [], quiet: 20, legend: { lines: [], most: 80 }, side: 150 }), [0, true, 0, 180]],
   ])('%s', (_name, input, expected) => {
     expect(shown(panelFit(input))).toEqual(expected);
   });
@@ -44,7 +46,7 @@ describe('panelFit (#4557): the plot has 60% of the height under the toolbar', (
     });
   });
 
-  const everyPart = [parts(0), parts(0, { kept: 24 }), parts(0, { hints: [], quiet: 0 }), parts(0, { legend: { lines: [24], most: 80 } }), parts(0, { table: 150 }), parts(0, { table: 900, kept: 24 })];
+  const everyPart = [parts(0), parts(0, { kept: 24 }), parts(0, { hints: [], quiet: 0 }), parts(0, { legend: { lines: [24], most: 80 } }), parts(0, { legend: { lines: [], most: 80 }, side: 150 }), parts(0, { table: 150 }), parts(0, { table: 900, kept: 24 })];
   it('never shows less in a higher panel, and says the same on the way up and down', () => {
     for (const part of everyPart) {
       const up = Array.from({ length: 1000 }, (_, room) => panelFit({ ...part, room }));

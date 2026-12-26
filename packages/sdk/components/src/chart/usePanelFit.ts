@@ -92,6 +92,7 @@ function readNatural(section: HTMLElement): Natural | null {
     for (const element of section.querySelectorAll<HTMLElement>(PART)) {
       const part = partOf(element);
       if (part === 'hint' || part === 'quiet' || part === 'legend') free(element, { height: '', maxHeight: '' });
+      if (part === 'side') free(element, { height: 'auto', maxHeight: 'none' });
       if (part === 'slack') free(element, { height: 'auto' });
       if (part === 'table') free(element, { display: 'block', flex: 'none', maxHeight: '' });
     }
@@ -104,7 +105,12 @@ function readNatural(section: HTMLElement): Natural | null {
         const part = partOf(element);
         if (style.display !== 'contents' && !inFlow(style)) continue;
         if (part === undefined && (style.display === 'contents' || element.querySelector(PART))) { walk(element); continue; }
-        if (part === 'side' || part === 'more') continue;
+        if (part === 'more') continue;
+        if (part === 'side') {
+          const naturalSide = Math.max(outerHeight(element, style), element.scrollHeight);
+          if (naturalSide > 0) read.side = naturalSide;
+          continue;
+        }
         if (part === 'plot') { read.plotPadding = px(style.paddingTop) + px(style.paddingBottom); continue; }
         if (part === 'legend') {
           const list = element as HTMLElement;
