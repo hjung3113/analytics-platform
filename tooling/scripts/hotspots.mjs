@@ -25,7 +25,7 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { guideRules, RULE_ID } from '../../.github/scripts/check-doc-code-paths.mjs';
+import { guideRules, matchesGlob, RULE_ID } from '../../.github/scripts/check-doc-code-paths.mjs';
 import { isSourceFile } from './quality-report.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -100,10 +100,13 @@ export function render({ ref, until, days, minFixes, files }) {
   return `${head.slice(0, -1)},\n  "files": {\n${body}${body ? '\n' : ''}  }\n}\n`;
 }
 
-/** Hotspot files no rule covers: a rule covers its target and, for a folder target, every file under it. */
+/** Hotspot files no rule covers: a rule covers its targets and, for a folder target, every file under it (globs supported). */
 export function uncovered(files, rules) {
-  const targets = rules.map((rule) => rule.target.replace(/\/$/, ''));
-  return files.filter(([file]) => !targets.some((target) => file === target || file.startsWith(`${target}/`)));
+  const targets = rules.flatMap((rule) => (rule.targets ?? (rule.target ? [rule.target] : [])))
+    .map((target) => target.replace(/\/$/, ''))
+    .filter(Boolean);
+  return files.filter(([file]) => !targets.some((target) =>
+    target.includes('*') ? matchesGlob(target, file) : (file === target || file.startsWith(`${target}/`))));
 }
 
 /** Rules whose ID no report text names, skipping rules added after `since` (addedAt(rule) gives an ISO date or null). */
@@ -166,7 +169,7 @@ export function reportFiles(dir) {
 
 function report({ out, reports, since }) {
   const { files: hot } = JSON.parse(readFileSync(path.resolve(ROOT, out), 'utf8'));
-  const guides = git(['ls-files', '--', 'AGENTS.md', '*/AGENTS.md']).split('\n').filter(Boolean);
+  const guides = git(['ls-files', '--', 'AGENTS.md', '*/AGENTS.md', 'rules.md', '*/rules.md', '.agents/rules/common.md']).split('\n').filter(Boolean);
   const rules = guideRules(guides.map((file) => ({ file, text: readFileSync(path.join(ROOT, file), 'utf8') })));
 
   const missing = uncovered(Object.entries(hot), rules);

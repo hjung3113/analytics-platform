@@ -146,6 +146,7 @@ test('uncovered lists hotspots no rule path covers; a folder rule covers files u
   const rules = [{ target: 'pkg/a' }, { target: 'pkg/b/z.ts' }];
   assert.deepEqual(uncovered(files, rules).map(([file]) => file), ['pkg/ab/y.ts', 'other.ts']);
   assert.deepEqual(uncovered([['pkg/a/x.ts', {}]], [{ target: 'pkg/a/' }]), [], 'a trailing slash still covers the folder');
+  assert.deepEqual(uncovered([['pkg/a/x.ts', {}], ['pkg/c/y.ts', {}]], [{ targets: ['pkg/a/*.ts'] }, { targets: [] }]).map(([file]) => file), ['pkg/c/y.ts'], 'glob targets cover matching files and empty targets (common rules) cover none');
 });
 
 test('uncited lists rules no report names, skipping rules added after since or of unknown age', () => {
