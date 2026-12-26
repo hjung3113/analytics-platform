@@ -44,7 +44,7 @@ async function send(context: CallContext, request: Omit<SendRequest, 'timeoutMs'
     const correlationId = options.correlationId ?? newRequestId();
     return options.signal?.aborted ? { kind: 'aborted' } : { kind: 'response', status: 401, ok: false, text: '', correlationId };
   }
-  const headers = { ...(options.csrf ? { 'X-CSRF-Token': context.store.csrfToken() } : {}), ...options.headers };
+  const headers = { ...request.headers, ...(options.csrf ? { 'X-CSRF-Token': context.store.csrfToken() } : {}), ...options.headers };
   const raw = await context.transport.send({
     ...request,
     headers,

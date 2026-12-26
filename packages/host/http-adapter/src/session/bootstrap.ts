@@ -23,6 +23,11 @@ export type HttpAdapterOptions = {
   /** `recordUsage`, `reportClientError`. Default 10 s. */
   fireAndForgetTimeoutMs?: number;
   /**
+   * Digest of the menu declaration snapshot this web was built with, sent with menu queries and actions (contract §8). By default the
+   * one the build wrote into the page. A value that is not `sha256:<64 lowercase hex>` is not sent.
+   */
+  declarationsDigest?: string;
+  /**
    * A re-bootstrap confirmed that this session is over; called once. The host signs in again, with optional recovery guidance.
    * With `reason: 'account-changed'` another user is already signed in: the host reloads the current address instead of opening the login.
    */
@@ -45,6 +50,9 @@ export type BootstrapResult =
   /** 429: the rate limit is full. `retryAfterSeconds` is the server's `Retry-After` when it sent a parseable delay in seconds (#1179). */
   | { kind: 'throttled'; correlationId: string; retryAfterSeconds?: number };
 
+/** The digest `menuDeclarationSnapshotPlugin` (`@ap/contracts/build`) wrote into the page. None on a dev server or in a page of an older build. */
+const pageDigest = (): string | undefined => globalThis.document?.querySelector<HTMLMetaElement>('meta[name="ap-declarations"]')?.content;
+
 /**
  * Reads `GET /api/v1/platform/bootstrap` and, when it answers, returns the adapter. Never rejects: the host picks
  * the screen from `kind` (contract §3).
@@ -65,7 +73,7 @@ export async function bootstrapHttpAdapter(options: HttpAdapterOptions = {}): Pr
     }
     if (read.kind === 'failed') return { kind: 'unavailable', correlationId: read.correlationId || newRequestId() };
     const store = createSessionStore(read.payload, { transport, pollMs: options.pollMs ?? 300_000, timeoutMs, onSessionLost: options.onSessionLost });
-    const context = { base: options.base ?? '', transport, store, timeoutMs, fireAndForgetTimeoutMs: options.fireAndForgetTimeoutMs ?? 10_000 };
+    const context = { base: options.base ?? '', transport, store, timeoutMs, fireAndForgetTimeoutMs: options.fireAndForgetTimeoutMs ?? 10_000, declarationsDigest: options.declarationsDigest ?? pageDigest() };
     const adapter = createHttpAdapter(context);
     const savedViews = createHttpSavedViews(context);
     return {

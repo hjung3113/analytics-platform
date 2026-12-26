@@ -55,6 +55,7 @@ export type AdapterConfig = {
   store: SessionStore;
   timeoutMs: number;
   fireAndForgetTimeoutMs: number;
+  declarationsDigest?: string | undefined;
 };
 
 /** A 2xx whose body is not the documented type is a broken response, not a result; it keeps the response's correlation id. */
@@ -71,6 +72,9 @@ export function createHttpAdapter(config: AdapterConfig): PlatformAdapter {
   const context: CallContext = config;
   const envelope = <T>(request: Parameters<typeof envelopeCall>[1], signal?: AbortSignal, csrf = false) =>
     envelopeCall<T>(context, request, { signal, csrf });
+  const digest = config.declarationsDigest ?? '';
+  /** The declaration digest of this web, on the two routes the server judges by declaration (contract §8). */
+  const declared: Record<string, string> = /^sha256:[0-9a-f]{64}$/.test(digest) ? { 'X-Platform-Declarations': digest } : {};
 
   return {
     session: () => store.session(),
@@ -104,8 +108,8 @@ export function createHttpAdapter(config: AdapterConfig): PlatformAdapter {
     },
 
     getEntity: (ref: EntityRef, signal) => envelope({ method: 'POST', path: `${PLATFORM}/entity`, body: ref }, signal),
-    menuQuery: (req, signal) => envelope({ method: 'POST', path: '/api/v1/menu-query', body: req }, signal),
-    menuAction: (req, signal) => actionCall(context, { method: 'POST', path: '/api/v1/menu-action', body: req }, req, signal),
+    menuQuery: (req, signal) => envelope({ method: 'POST', path: '/api/v1/menu-query', body: req, headers: declared }, signal),
+    menuAction: (req, signal) => actionCall(context, { method: 'POST', path: '/api/v1/menu-action', body: req, headers: declared }, req, signal),
 
     usageSummary(range: UsageRange, signal): Promise<ApiResponse<UsageSummary>> {
       const query = 'preset' in range ? { preset: range.preset } : { from: String(range.from), to: String(range.to) };
