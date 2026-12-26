@@ -733,6 +733,7 @@ const rows: Row[] = [
   { file: 'apps/platform-web/src/__tests__/query/server-conformance.test.ts', code: `import { x } from '@ap/http-adapter';`, rule: 'no-restricted-imports' },
   { file: 'apps/platform-web/src/__tests__/query/published-metrics.test.ts', code: `import { x } from '@ap/http-adapter';`, rule: 'no-restricted-imports' },
   { file: 'apps/platform-web/scripts/menu-declaration-snapshot.ts', code: `import { menuDeclarationSnapshotPlugin } from '@ap/contracts/build';`, rule: '' },
+  { file: 'apps/platform-web/scripts/__tests__/menu-declaration-snapshot.test.ts', code: `import { menuDeclarationSnapshotPlugin } from '@ap/contracts/build';`, rule: '' },
   { file: 'apps/platform-web/src/x.ts', code: `import { menuDeclarationSnapshotPlugin } from '@ap/contracts/build';`, rule: 'no-restricted-imports' },
   { file: 'apps/platform-web/src/real/http-assembly.tsx', code: `import { bootstrapHttpAdapter } from '@ap/http-adapter';`, rule: '' },
   { file: 'apps/platform-web/src/real/http-assembly.tsx', code: `const m = await import('@ap/http-adapter');`, rule: '' },
@@ -1010,6 +1011,7 @@ rows.push(
 rows.push(
   { file: `${FEATURE_PKG}/feature/FeatureBridge.tsx`, code: `import { useLinkEquipmentSelectionNotice } from '@ap/kernel/host';`, rule: '' },
   { file: `${FEATURE_PKG}/feature/session.ts`, code: `import { useHostPlatform } from '@ap/kernel/host';`, rule: '' },
+  { file: `${FEATURE_PKG}/feature/links.tsx`, code: `import { useHostPlatform } from '@ap/kernel/host';`, rule: '' },
   { file: `${FEATURE_PKG}/feature/__tests__/session.test.tsx`, code: `vi.mock('@ap/kernel/host', () => ({}));`, rule: '' },
   { file: `${FEATURE_PKG}/feature/FeatureScreenPage.tsx`, code: `import { useLinkEquipmentSelectionNotice } from '@ap/kernel/host';`, rule: 'no-restricted-imports', token: 'ADR-0076' },
 );

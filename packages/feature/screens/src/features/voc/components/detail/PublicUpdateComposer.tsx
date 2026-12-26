@@ -62,6 +62,7 @@
 //   conflict.idempotency_key_reuse            → lock Submit + Preview until VOC switch
 
 import { useComposerEditorFocus } from '../../../cross-system/composer-editor/useComposerEditorFocus';
+import { useDraftSendRevision } from '../../../cross-system/progress-notes/useDraftSendRevision';
 import {
   isForbiddenTransition,
   useReporterStatusTransitions,
@@ -75,12 +76,13 @@ import { useHostSeam } from '../../../../lib/host/host-seam';
 import {
   type ReporterFacingStatusEnum,
   type VocDetailEnvelope,
+  type VocSummaryEnvelope,
   isTipTapDocBlank,
 } from '@ap/feature-shared';
-import { Button, Callout, PreviewModal, RichEditor, personFallbackLabel } from '@ap/ui';
+import { Button, Callout, PreviewModal, RichEditor, personFallbackLabel, useFormSurface } from '@ap/ui';
 import type { TipTapDoc } from '@ap/ui';
 import { AlertCircle, Megaphone } from 'lucide-react';
-import { type ReactElement, useRef, useState } from 'react';
+import { type ReactElement, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ComposerAttachmentDropzone } from './ComposerAttachmentDropzone';
 import { ComposerFooter } from './ComposerFooter';
 import { ComposerPublicPreview } from './ComposerPublicPreview';
@@ -108,8 +110,20 @@ export interface PublicUpdateComposerProps {
   onDraftChange?: (doc: TipTapDoc | null) => void;
   /** Select the public conversation timeline after a successful post. */
   onPosted?: (tab: 'public') => void;
+  /** Reports whether a successful post cleared the draft or preserved newer edits (#4801, C5). */
+  onPublishSettled?: (result: { draftCleared: boolean }) => void;
+  /** Reports whether a publish request from this composer is currently in flight. */
+  onSendingChange?: (sending: boolean) => void;
   /** Reports user edits so a parent close action can ask before discarding. */
   onDirtyChange?: (dirty: boolean) => void;
+  /** True when ComposerSection / useDetailCloseGuard owns the single detail guard. */
+  guardedByParent?: boolean;
+  /** Reports non-body edits (status change, attachments) to a parent composer guard. */
+  onExtraDirtyChange?: (dirty: boolean) => void;
+  /** Incremented by a parent guard on confirmed discard to reset non-body state in place. */
+  discardGeneration?: number;
+  /** Called when a confirmed route discard drops this standalone composer. */
+  onRouteDiscard?: () => void;
   /** Parent gate for writes that need a fresh VOC version before submit. */
   submissionBlocked?: boolean;
 }
@@ -126,6 +140,18 @@ function getComposerErrorTone(code: string): 'red' | 'amber' | null {
   return null;
 }
 
+function isDetailLaterThanAnswer(
+  detailUpdatedAt: string,
+  answerVoc: VocDetailEnvelope | VocSummaryEnvelope,
+): boolean {
+  if (!('updated_at' in answerVoc) || typeof answerVoc.updated_at !== 'string') {
+    return false;
+  }
+  const detailMs = Date.parse(detailUpdatedAt);
+  const answerMs = Date.parse(answerVoc.updated_at);
+  return Number.isFinite(detailMs) && Number.isFinite(answerMs) && detailMs > answerMs;
+}
+
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export function PublicUpdateComposer({
@@ -134,7 +160,13 @@ export function PublicUpdateComposer({
   draftDoc: controlledDraftDoc,
   onDraftChange,
   onPosted,
+  onPublishSettled,
+  onSendingChange,
   onDirtyChange,
+  guardedByParent = false,
+  onExtraDirtyChange,
+  discardGeneration = 0,
+  onRouteDiscard,
   submissionBlocked = false,
   initialDraftDoc,
   initialNextStatus,
@@ -150,7 +182,6 @@ export function PublicUpdateComposer({
   const draftDoc = isControlled ? (controlledDraftDoc ?? null) : localDraftDoc;
 
   function setDraftDoc(doc: TipTapDoc | null) {
-    onDirtyChange?.(true);
     if (isControlled) {
       onDraftChange?.(doc);
     } else {
@@ -158,29 +189,82 @@ export function PublicUpdateComposer({
     }
   }
 
-  const [nextStatus, setNextStatus] = useState<ReporterFacingStatusEnum>(
-    initialNextStatus ?? voc.reporter_facing_status,
-  );
+  const initialStatus = initialNextStatus ?? voc.reporter_facing_status;
+  const [stagedStatus, setStagedStatus] = useState<ReporterFacingStatusEnum>(initialStatus);
+  const [pickedStatus, setPickedStatus] = useState<ReporterFacingStatusEnum | null>(null);
+  const [savedStatus, setSavedStatus] = useState<ReporterFacingStatusEnum | null>(null);
+  const [hasStartedSend, setHasStartedSend] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const submitInFlightRef = useRef(false);
+  const latestVocRef = useRef({
+    id: voc.id,
+    status: voc.reporter_facing_status,
+    updatedAt: voc.updated_at,
+  });
+  const sentVocIdRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    latestVocRef.current = {
+      id: voc.id,
+      status: voc.reporter_facing_status,
+      updatedAt: voc.updated_at,
+    };
+  });
 
   // PLAN-22 C7a: composer-level attachment dropzone state.
   const [attachmentIds, setAttachmentIds] = useState<string[]>([]);
   const [attachmentsUploading, setAttachmentsUploading] = useState(false);
-  // #354: bumped on publish success so the dropzone drops the rows the server
+  // #354: bumped on publish success so the dropzone drops only the rows the server
   // has now linked to the published update.
-  const [attachmentResetToken, setAttachmentResetToken] = useState(0);
+  const [attachmentReset, setAttachmentReset] = useState<{ token: number; serverIds: readonly string[] }>({
+    token: 0,
+    serverIds: [],
+  });
+  const sentAttachmentIdsRef = useRef<readonly string[]>([]);
+  // #4801: bumped on confirmed discard so the dropzone aborts running uploads
+  // and drops all rows (kept separate from send-success resetToken).
+  const [attachmentDiscardToken, setAttachmentDiscardToken] = useState(0);
+  const [seenDiscardGeneration, setSeenDiscardGeneration] = useState(discardGeneration);
+  if (seenDiscardGeneration !== discardGeneration) {
+    setSeenDiscardGeneration(discardGeneration);
+    setStagedStatus(initialStatus);
+    setPickedStatus(null);
+    setSavedStatus(null);
+    setHasStartedSend(false);
+    setPreviewOpen(false);
+    setAttachmentDiscardToken((n) => n + 1);
+    setAttachmentIds([]);
+    setAttachmentsUploading(false);
+  }
 
   // Reset state when VOC changes (status + preview; draft reset handled by parent for controlled).
-  const prevVocIdRef = useRef(voc.id);
-  if (prevVocIdRef.current !== voc.id) {
-    prevVocIdRef.current = voc.id;
+  const [seenVocId, setSeenVocId] = useState(voc.id);
+  if (seenVocId !== voc.id) {
+    setSeenVocId(voc.id);
     if (!isControlled) {
       setLocalDraftDoc(initialDraftDoc ?? null);
     }
-    setNextStatus(initialNextStatus ?? voc.reporter_facing_status);
+    setStagedStatus(initialStatus);
+    setPickedStatus(null);
+    setSavedStatus(null);
+    setHasStartedSend(false);
     setPreviewOpen(false);
   }
+
+  const [seenVocStatus, setSeenVocStatus] = useState(voc.reporter_facing_status);
+  const [seenVocUpdatedAt, setSeenVocUpdatedAt] = useState(voc.updated_at);
+  if (seenVocStatus !== voc.reporter_facing_status || seenVocUpdatedAt !== voc.updated_at) {
+    setSeenVocStatus(voc.reporter_facing_status);
+    setSeenVocUpdatedAt(voc.updated_at);
+    setSavedStatus(null);
+  }
+
+  const nextStatus = pickedStatus ?? stagedStatus;
+  const draftRevision = useDraftSendRevision(`${voc.id}:${discardGeneration}`, {
+    body: draftDoc,
+    status: nextStatus,
+    attachmentIds,
+    uploading: attachmentsUploading,
+  });
 
   // Gate check: Publish is disabled when reporter_status_gate.blocking_for includes nextStatus.
   const isGateBlocked = voc.reporter_status_gate?.blocking_for.includes(nextStatus) ?? false;
@@ -201,25 +285,104 @@ export function PublicUpdateComposer({
   );
 
   const isEmpty = isTipTapDocBlank(draftDoc);
+  const statusBaseline =
+    savedStatus ?? (hasStartedSend ? voc.reporter_facing_status : initialStatus);
+  const statusDirty = pickedStatus !== null && pickedStatus !== statusBaseline;
+  const extraDirty = statusDirty || attachmentIds.length > 0 || attachmentsUploading;
+  const onExtraDirtyChangeRef = useRef(onExtraDirtyChange);
+  onExtraDirtyChangeRef.current = onExtraDirtyChange;
+  useEffect(() => {
+    onExtraDirtyChangeRef.current?.(extraDirty);
+  }, [extraDirty, discardGeneration]);
+
+  const handleAttachmentIdsChange = useCallback(
+    (ids: string[]) => {
+      draftRevision.update({ attachmentIds: ids });
+      setAttachmentIds(ids);
+    },
+    [draftRevision],
+  );
+  const handleAttachmentsUploadingChange = useCallback(
+    (uploading: boolean) => {
+      draftRevision.update({ uploading });
+      setAttachmentsUploading(uploading);
+    },
+    [draftRevision],
+  );
+
+  const bodyDirty = isEmpty
+    ? false
+    : hasStartedSend || !initialDraftDoc
+      ? true
+      : JSON.stringify(draftDoc) !== JSON.stringify(initialDraftDoc);
+  const isDirty = bodyDirty || extraDirty;
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
+  useEffect(() => {
+    onDirtyChangeRef.current?.(isDirty);
+  }, [isDirty]);
+
+  const surface = useFormSurface({
+    values: { draftDoc, nextStatus, attachmentIds },
+    dirty: isDirty,
+    active: !guardedByParent,
+    modal: true,
+    leaves: 'address',
+    onSubmit: () => {},
+    onRouteDiscard: () => {
+      draftRevision.markDiscarded();
+      setDraftDoc(initialDraftDoc ?? null);
+      setStagedStatus(initialStatus);
+      setPickedStatus(null);
+      setSavedStatus(null);
+      setHasStartedSend(false);
+      setAttachmentDiscardToken((n) => n + 1);
+      setAttachmentIds([]);
+      setAttachmentsUploading(false);
+      onRouteDiscard?.();
+    },
+  });
 
   const mutation = useVocPublicUpdateMutation({
     onSuccess: (data) => {
       submitInFlightRef.current = false;
-      // clear draft (calls onDraftChange?.(null) when controlled)
-      setDraftDoc(null);
-      setNextStatus(data.voc.reporter_facing_status);
-      // #354: these attachments belong to the published update now. Keeping
-      // them would re-send already-linked ids on the next publish (422).
-      // The dropzone drops the linked rows and reports the shrunk list back
-      // through onChange, so attachmentIds clears along the one path it always
-      // travels — clearing it here as well would be a second, silent writer.
-      setAttachmentResetToken((n) => n + 1);
+      const sameGeneration = draftRevision.isSentGenerationCurrent();
+      const sentVocId = sentVocIdRef.current;
+      const latestVoc = latestVocRef.current;
+      const sameVoc = sentVocId !== null && sentVocId === latestVoc.id;
+      const publishedStatus = data.voc.reporter_facing_status;
+      const detailLaterThanAnswer =
+        sameVoc && isDetailLaterThanAnswer(latestVoc.updatedAt, data.voc);
+      if (sameVoc) {
+        setStagedStatus(detailLaterThanAnswer ? latestVoc.status : publishedStatus);
+      }
+      const linkedIds = sentAttachmentIdsRef.current;
+      if (sameGeneration && linkedIds.length > 0) {
+        // #354: these attachments belong to the published update now. Drop only
+        // the linked ids so files added while the publish was in flight survive.
+        setAttachmentReset((prev) => ({ token: prev.token + 1, serverIds: linkedIds }));
+      }
+      const draftCleared = sameGeneration && draftRevision.isSentCurrent();
+      if (sameGeneration) {
+        setSavedStatus(
+          !detailLaterThanAnswer && publishedStatus !== latestVoc.status ? publishedStatus : null,
+        );
+        setPickedStatus((prev) => (prev === publishedStatus ? null : prev));
+        if (draftCleared) {
+          surface.markSaved();
+          // clear draft (calls onDraftChange?.(null) when controlled)
+          setDraftDoc(null);
+          focusEditor();
+        }
+      }
       notifySuccess('답변이 공개되었습니다.');
       onPosted?.('public');
-      focusEditor();
+      onPublishSettled?.({ draftCleared });
+      onSendingChange?.(false);
     },
     onError: (error) => {
       submitInFlightRef.current = false;
+      onSendingChange?.(false);
       if (getComposerErrorTone(error.code) == null) {
         notifyError(mapUnknownError(error).message);
       }
@@ -241,6 +404,15 @@ export function PublicUpdateComposer({
   function handleSubmit() {
     if (!draftDoc || isSubmitBlocked || submitInFlightRef.current) return;
     submitInFlightRef.current = true;
+    setHasStartedSend(true);
+    onSendingChange?.(true);
+    sentVocIdRef.current = voc.id;
+    draftRevision.markSending({
+      body: draftDoc,
+      status: nextStatus,
+      attachmentIds,
+    });
+    sentAttachmentIdsRef.current = attachmentIds;
     mutation.mutate({
       vocId: voc.id,
       ifMatch: voc.updated_at,
@@ -308,7 +480,10 @@ export function PublicUpdateComposer({
         // editor honors an explicit clear after submit-success / VOC switch.
         // Omitting the prop left stale content visible.
         value={draftDoc}
-        onChange={(doc) => setDraftDoc(doc)}
+        onChange={(doc) => {
+          draftRevision.update({ body: doc });
+          setDraftDoc(doc);
+        }}
         placeholder="담당자 답변 내용을 입력하세요..."
         minHeight={84}
         // #745: the public-update allowlist has no attachmentRef, so the editor cannot hold an attachment here; files go
@@ -324,12 +499,11 @@ export function PublicUpdateComposer({
       {/* PLAN-22 C7a: composer-level attachment dropzone (compact). */}
       <ComposerAttachmentDropzone
         testId="public-update-attachment-dropzone"
-        onChange={(ids) => {
-          setAttachmentIds(ids);
-          onDirtyChange?.(true);
-        }}
-        onUploadingChange={setAttachmentsUploading}
-        resetToken={attachmentResetToken}
+        onChange={handleAttachmentIdsChange}
+        onUploadingChange={handleAttachmentsUploadingChange}
+        resetToken={attachmentReset.token}
+        resetServerIds={attachmentReset.serverIds}
+        discardToken={attachmentDiscardToken}
       />
 
       {/* ReporterStatusChangeBlock — always shown in the public-update composer */}
@@ -337,8 +511,8 @@ export function PublicUpdateComposer({
         voc={voc}
         nextStatus={nextStatus}
         onChangeStatus={(status) => {
-          setNextStatus(status);
-          onDirtyChange?.(true);
+          draftRevision.update({ status });
+          setPickedStatus(status);
         }}
         draftDoc={draftDoc}
         owner={owner}
@@ -398,6 +572,7 @@ export function PublicUpdateComposer({
           </Button>
         </div>
       </PreviewModal>
+      {surface.confirmation}
     </div>
   );
 }

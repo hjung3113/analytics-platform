@@ -114,4 +114,55 @@ describe('useAttachmentUploadQueue', () => {
     });
     expect(result.current.rows).toHaveLength(0);
   });
+
+  it('discardToken aborts running uploads, drops all rows, and ignores late answers while resetToken keeps uploading and error rows', async () => {
+    let resolveUploading!: (attachment: UploadedAttachment) => void;
+    let rejectLate!: (error: Error) => void;
+    const uploadSpy = vi.spyOn(attachmentsApi, 'uploadAttachment')
+      .mockResolvedValueOnce(ATTACHMENT)
+      .mockReturnValueOnce(new Promise<UploadedAttachment>((resolve) => { resolveUploading = resolve; }))
+      .mockReturnValueOnce(new Promise<UploadedAttachment>((_, reject) => { rejectLate = reject; }));
+    const onChange = vi.fn();
+    const onUploadingChange = vi.fn();
+    const onErrorCountChange = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ resetToken, discardToken }: { resetToken: number; discardToken: number }) =>
+        useAttachmentUploadQueue({ onChange, onUploadingChange, onErrorCountChange, resetToken, discardToken }),
+      { initialProps: { resetToken: 0, discardToken: 0 } },
+    );
+
+    const oversized = new File(['big'], 'big.bin', { type: 'application/octet-stream' });
+    Object.defineProperty(oversized, 'size', { value: 30 * 1024 * 1024 });
+
+    act(() => result.current.addFiles([makeFile(), makeFile(), makeFile(), oversized]));
+    await waitFor(() => expect(result.current.rows[0]?.state.kind).toBe('uploaded'));
+    expect(result.current.rows).toHaveLength(4);
+
+    // resetToken only drops already-uploaded rows; uploading and error rows remain.
+    rerender({ resetToken: 1, discardToken: 0 });
+    await waitFor(() => expect(result.current.rows).toHaveLength(3));
+    expect(result.current.rows.map((r) => r.state.kind)).toEqual(['uploading', 'uploading', 'error']);
+
+    const signal1 = uploadSpy.mock.calls[1]?.[1]?.signal;
+    const signal2 = uploadSpy.mock.calls[2]?.[1]?.signal;
+    expect(signal1?.aborted).toBe(false);
+    expect(signal2?.aborted).toBe(false);
+
+    // discardToken aborts all running uploads and drops every row.
+    rerender({ resetToken: 1, discardToken: 1 });
+    await waitFor(() => expect(result.current.rows).toHaveLength(0));
+    expect(signal1?.aborted).toBe(true);
+    expect(signal2?.aborted).toBe(true);
+    expect(onUploadingChange).toHaveBeenLastCalledWith(false);
+    expect(onErrorCountChange).toHaveBeenLastCalledWith(0);
+
+    // Late resolve and reject from discarded uploads are ignored.
+    await act(async () => {
+      resolveUploading({ ...ATTACHMENT, id: '00000000-0000-4000-8000-000000000002' });
+      rejectLate(new ApiError(503, { code: 'storage.unavailable', message: 'down' }));
+      await Promise.resolve();
+    });
+    expect(result.current.rows).toHaveLength(0);
+    expect(onChange).toHaveBeenLastCalledWith([]);
+  });
 });
