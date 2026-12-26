@@ -35,11 +35,13 @@ it('reads a missing saved row height when an unrelated shared height exists', ()
   expect(result.sharedRows).toEqual({ other: { height: 500 } });
 });
 
-it('preserves memory when a new preference equals the clamped minimum', () => {
+it('gives memory a new preference that a minimum already covers', () => {
   const spec = { ...ctx.spec, rowMinimum: () => 800 };
   const saved = { ...state, sharedRows: { comparison: { height: 420 } } };
   const result = applyCommand(saved, { type: 'constraints' }, { ...ctx, spec });
-  expect(result.sharedRows).toEqual({ comparison: { height: 420 } });
+  // `b` asks 800 and `c` 500: both are answered, so the memory they share holds the higher one.
+  expect(result.preferredSeen).toEqual({ b: 800, c: 500 });
+  expect(result.sharedRows).toEqual({ comparison: { height: 800 } });
 });
 
 it('leaves memory absent when a declared preference raises an unremembered row', () => {

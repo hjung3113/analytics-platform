@@ -3,7 +3,8 @@ import { sumWeights } from '../../../dock/engine/shares';
 import { groups, type FreeBranch, type FreeGroup, type FreeNode, type Layout } from '../../../dock/engine/tree';
 import { applyCommand } from '../commands';
 import { readWorkspace } from '../read';
-import { layoutRows } from '../rows';
+import { layoutForDisplay, layoutRows } from '../rows';
+import { openScope } from '../scope';
 import { standaloneWorkspaceKeys } from '../storage';
 import { readRawRecord, writeRawBaseRecord } from './seedStorage';
 import type { Ctx, WorkspaceSpec, WorkspaceState } from '../types';
@@ -49,8 +50,10 @@ function stored(state: WorkspaceState, ctx: Ctx): WorkspaceState {
   const wire = new Map<string, string>();
   const storage = { getItem: (key: string) => wire.get(key) ?? null, setItem: (key: string, value: string) => { wire.set(key, value); } };
   writeRawBaseRecord(storage, keys, state);
-  return readWorkspace(readRawRecord(storage, keys), ctx.spec, ctx);
+  return openScope(ctx, readRawRecord(storage, keys)).state;
 }
+/** What a state stores: a reopening gives the limits anew. */
+const asStored = (state: WorkspaceState): unknown => JSON.parse(JSON.stringify(state));
 
 describe.each([
   { path: 'live', read: (state: WorkspaceState, ctx: Ctx) => applyCommand(state, { type: 'stage' }, ctx) },
@@ -402,7 +405,7 @@ describe.each(['fit', 'stack'] as const)('F11-3 shared row order in %s', mode =>
   it('keeps the existing predecessor on a stage arrival', () => {
     const live = applyCommand(start, { type: 'stage' }, next);
     expect(layoutGroups(live.layout)).toEqual(expected);
-    expect(stored(start, next)).toEqual(live);
+    expect(asStored(stored(start, next))).toEqual(asStored(live));
   });
 
   it('keeps the existing predecessor when showing the hidden row from the workspace', () => {
@@ -422,7 +425,7 @@ it('F11-2 keeps exact remaining fit shares after a declaration disappears', () =
   const next = stage(['trend', 'a'], { sharedRows: [{ id: 'a-row', panels: ['a'] }] });
   const live = applyCommand(start, { type: 'stage' }, next);
   proportions(root(live), branch('column', [625, 375], group('trend'), group('a')));
-  expect(stored(start, next)).toEqual(live);
+  expect(asStored(stored(start, next))).toEqual(asStored(live));
 });
 
 it('F11-2 retains the surviving fixed stack height when a declared row disappears (D3)', () => {
@@ -432,7 +435,7 @@ it('F11-2 retains the surviving fixed stack height when a declared row disappear
   const next = stage(['trend']);
   const live = applyCommand(start, { type: 'stage' }, next);
   expect(live.layout).toEqual({ mode: 'stack', rows: [{ node: group('trend'), px: 500 }] });
-  expect(stored(start, next)).toEqual(live);
+  expect(asStored(stored(start, next))).toEqual(asStored(live));
 });
 
 describe.each(['fit', 'stack'] as const)('shared-row preservation in %s', mode => {
@@ -495,9 +498,9 @@ describe.each(['fit', 'stack'] as const)('shared-row preservation in %s', mode =
 });
 
 describe.each([
-  { path: 'live', read: (state: WorkspaceState, ctx: Ctx) => applyCommand(state, { type: 'stage' }, ctx) },
-  { path: 'stored', read: stored },
-])('$path repeat reads of shared rows', ({ read }) => {
+  { path: 'live', read: (state: WorkspaceState, ctx: Ctx) => applyCommand(state, { type: 'stage' }, ctx), seen: (state: WorkspaceState): unknown => state },
+  { path: 'stored', read: stored, seen: asStored },
+])('$path repeat reads of shared rows', ({ read, seen }) => {
   it.each([
     { seed: 47296, width: 54, mode: 'fit' },
     { seed: 47297, width: 55, mode: 'stack' },
@@ -520,7 +523,8 @@ describe.each([
     for (const [first, context] of [[withMixedRow, mixed], [departed, bulk]] as const) {
       const repeat = read(first, context);
       expect.soft(JSON.stringify(repeat)).toBe(JSON.stringify(first));
-      expect(repeat).toEqual(first);
+      expect(seen(repeat)).toEqual(seen(first));
+      expect(layoutForDisplay(repeat, context, 250)).toEqual(layoutForDisplay(first, context, 250));
     }
   });
 });

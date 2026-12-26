@@ -1454,7 +1454,7 @@ describe('PanelWorkspace: height mode (#686)', () => {
       await chooseFromMenu('상세 동작', '숨기기');
       expect(rowHeights()).toEqual([300, 600, 360]);
       await sleep(400);
-      expect(lastStored()).toMatchObject({ rows: [300, 600, 360], sharedRowSizes: [{ id: 'shared', height: 600 }] });
+      expect(lastStored()).toMatchObject({ rows: [300, 840, 360], sharedRowSizes: [{ id: 'shared', height: 840 }] });
     } finally {
       vi.unstubAllGlobals();
     }

@@ -1,4 +1,5 @@
 import { drawTracks, type Limits } from './draw';
+import { divideSize, sizeOf, type RowSize } from './rowLimit';
 import { CAP, FULL, allot, divmod, rebase, refine, roundProduct, sumWeights } from './shares';
 import { flattenChild, isStackRowNode, layoutAddress, locate, locatePanel, panelOrder, type Edge, type FlattenShares, type FreeBranch, type FreeGroup, type FreeNode, type Layout, type LayoutAddress, type StackRow } from './tree';
 
@@ -13,7 +14,7 @@ type SlotBase = {
 };
 export type Slot = SlotBase & (
   | { tab: { group: string[]; at: number }; share?: undefined }
-  | { share: { px?: number } }
+  | { share: RowSize }
   | {
     share: Fraction;
     recipient?: string;
@@ -31,10 +32,10 @@ export function flattenOf(slot: Slot | undefined): FlattenShares | undefined {
 }
 
 export type Target =
-  | { rowAt: number; px?: number }
+  | ({ rowAt: number } & RowSize)
   | { panelId: string; position: 'center' | Edge }
   | { root: Edge }
-  | { below: number; px?: number };
+  | ({ below: number } & RowSize);
 
 /**
  * A part of a layout: a whole row (in Fit the whole), or the `tracks` from one index up to another, but not all, of the split at `path` in it.
@@ -189,14 +190,14 @@ export function removePanels(
       rows.push(node === row.node ? row : { ...row, node });
     } else if (node) {
       // A collapsed column branch becomes top-level stack rows in the same order.
-      const heights = row.px === undefined ? [] : allot(row.px, node.sizes);
+      const sizes = divideSize(row, node.sizes);
       for (const [at, child] of node.children.entries()) {
         if (!isStackRowNode(child)) continue;
-        const px = heights[at];
-        rows.push(px ? { node: child, px } : { node: child });
+        const size = sizes[at];
+        rows.push(size?.px ? { node: child, ...size } : { node: child });
       }
     } else {
-      slots.push({ panels: panelOrder(row.node), path: [], index: rows.length, share: row.px === undefined ? {} : { px: row.px } });
+      slots.push({ panels: panelOrder(row.node), path: [], index: rows.length, share: sizeOf(row) });
     }
   }
   const rowsAfter = rows.map(({ node }) => node);
@@ -289,7 +290,7 @@ export function insert(
   let rebased = false;
   if ('below' in target || ('rowAt' in target && layout.mode === 'stack')) {
     if (layout.mode !== 'stack' || !isStackRowNode(group)) return { layout, rebased };
-    const row = target.px === undefined ? { node: group } : { node: group, px: target.px };
+    const row = { node: group, ...sizeOf(target) };
     const index = 'below' in target ? target.below : target.rowAt;
     return { layout: { mode: 'stack', rows: insertAt(layout.rows, index, row) }, rebased };
   }
@@ -557,7 +558,7 @@ function insertAtSlot(layout: Layout, group: FreeGroup, target: RestoreTarget): 
   const { slot } = target;
   if ('below' in target) {
     if (layout.mode !== 'stack' || !slot.share || 'w' in slot.share) return { layout, rebased: false };
-    const row = slot.share.px === undefined ? { node: group } : { node: group, px: slot.share.px };
+    const row = { node: group, ...sizeOf(slot.share) };
     return { layout: { mode: 'stack', rows: insertAt(layout.rows, target.below, row) }, rebased: false };
   }
 

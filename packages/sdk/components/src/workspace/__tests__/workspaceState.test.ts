@@ -11,6 +11,7 @@ import { presetRoot } from '../state/preset';
 import { readWorkspace } from '../state/read';
 import * as hostile from './hostileWorkspaceInputs';
 import { seedWorkspacePreference, workspacePreferenceRecord } from './workspacePreferenceSeed';
+import { drawnRows } from '../state/rows';
 import { standaloneWorkspaceKeys, type PanelWorkspaceStorage } from '../state/storage';
 import { readRawRecord, writeRawBaseRecord } from '../state/__tests__/seedStorage';
 import type { Command, Ctx, PanelWorkspaceLayout, WorkspacePreset, WorkspaceSpec, WorkspaceState } from '../state/types';
@@ -671,7 +672,11 @@ describe('placement below (#2398)', () => {
     expect(stageFixture(previous, { ...remaining, rowMinimum: () => 650 }, ['extra'], 400).rows).toEqual([650]);
     const taller = saved([720, 500]);
     const grown = { ...remaining, preferredHeights: new Map([['trend', 800]]), rowPreferred: () => 800 };
-    expect(stageFixture(taller, grown, ['extra'], 600).rows).toEqual([720]);
+    const raised = stageFixture(taller, grown, ['extra'], 600);
+    expect(raised.rows).toEqual([800]);
+    // It is drawn as high as it was.
+    const { layout } = raised.engine!;
+    expect(layout.mode === 'stack' && drawnRows(layout.rows, grown, 600).map(({ px }) => px)).toEqual([720]);
   });
 
   it('a panel without placement still joins the primary group as a tab', () => {

@@ -1,12 +1,13 @@
 // Extended row-height property (advisor prototype, second pass).
 // Session model = what PanelWorkspace does around the pure functions:
-//   open (read at the current viewport state) -> [steps] -> first measured stack render settles once -> [steps]
+//   open (read at the current viewport state) -> [steps] -> a measured render ends what waits for the area -> [steps]
+// A stored height never depends on the visible height (`rowHeights.laws` compares histories and checks how high a row is drawn).
 // Laws carry an id; A3548_LAWS=S3,S6 asserts only those (used to shrink HEAD to one finding at a time).
 import fc from 'fast-check';
 import { expect, it } from 'vitest';
 import { applyCommand } from '../commands';
-import { automaticRows, layoutForDisplay, type RowCaps } from '../rows';
-import { applyWorkspaceCommands, filterScopedPreferredSeen, openScope, reconcileWorkspaceDeclaration, settleOpeningRows, type ScopeOpening } from '../scope';
+import { automaticRows, layoutForDisplay } from '../rows';
+import { applyWorkspaceCommands, filterScopedPreferredSeen, openScope, reconcileWorkspaceDeclaration, settleWaitingRows, type ScopeOpening } from '../scope';
 import type { Command, Ctx, WorkspaceSpec, WorkspaceState } from '../types';
 
 const only = (process.env.A3548_LAWS ?? '').split(',').filter(Boolean);
@@ -74,12 +75,12 @@ const layoutIds = (state: WorkspaceState): string[] => state.layout.mode === 'st
   ? state.layout.rows.flatMap(({ node }) => panelsOf(node as Node)) : panelsOf(state.layout.root as Node);
 const mem = (state: WorkspaceState) => state.sharedRows?.details?.height;
 const keep = (px: number, min = MIN) => Math.max(min, Math.min(px, 1_000_000));
-const fit = (px: number, vis: number, min = MIN) => keep(Math.min(px, vis), min);
 const seenOf = (state: WorkspaceState) => state.preferredSeen ?? {};
-/** A recording replaces the entry of every catalog panel and keeps the entries of panels outside the catalog. */
-const recordedPrefs = (seen: Record<string, number>, d: Decl) => {
-  const next = Object.fromEntries(Object.entries(seen).filter(([id]) => !catalog(d).includes(id)));
-  return { ...next, ...declaredPrefs(d) };
+/** A recording takes the declaration of every panel with a row in `after`, or with one kept by the undo record. The others keep the entry they had. */
+const recordedPrefs = (seen: Record<string, number>, d: Decl, after: WorkspaceState) => {
+  const answered = [...layoutIds(after), ...after.hiddenLayout?.hidden ?? []];
+  const kept = Object.entries(seen).filter(([id]) => !catalog(d).includes(id) || declaredPrefs(d)[id] !== undefined);
+  return { ...Object.fromEntries(kept), ...Object.fromEntries(Object.entries(declaredPrefs(d)).filter(([id]) => answered.includes(id))) };
 };
 const newPref = (panels: readonly string[], seen: Record<string, number>, d: Decl) =>
   panels.some(id => (declaredPrefs(d)[id] ?? 0) > (seen[id] ?? 0));
@@ -126,25 +127,25 @@ function placedAfter(placed: ReadonlySet<string>, before: WorkspaceState, after:
 }
 
 // ---- session -------------------------------------------------------------------------------------------------
-type Session = { state: WorkspaceState; caps: RowCaps | null; opened: ScopeOpening; settled: boolean };
+type Session = { state: WorkspaceState; opened: ScopeOpening };
 function settle(s: Session, d: Decl, vis: number | null): Session {
-  if (s.settled || s.state.layout.mode !== 'stack' || vis === null) return s;
-  const next = settleOpeningRows(s.state, s.opened, { spec: specOf(d), viewport: measured(vis) });
-  return { state: next.state, caps: next.caps, opened: next.opened, settled: true };
+  return vis === null ? s : settleWaitingRows(s, { spec: specOf(d), viewport: measured(vis) });
 }
 function read(input: unknown, d: Decl, vis: number | null): Session {
   const opened = openScope(ctxOf(d, vis), input === undefined ? null : structuredClone(input));
-  return { state: opened.state, caps: null, opened, settled: false };
+  return { state: opened.state, opened };
 }
 const openSession = (input: unknown, d: Decl, vis: number | null) => settle(read(input, d, vis), d, vis);
-/** PanelWorkspace.tsx:366-372: declaration reconciliation. */
-function declareSession(s: Session, d: Decl, vis: number | null): Session {
-  return { ...s, ...reconcileWorkspaceDeclaration(s, ctxOf(d, vis)) };
+function declareSession(s: Session, before: Decl, d: Decl, vis: number | null): Session {
+  return reconcileWorkspaceDeclaration(s, { followsDefault: false, seen: s.state.layout, rowMinimum: specOf(before).rowMinimum }, ctxOf(d, vis));
 }
-/** PanelWorkspace.tsx:428-440: dispatch. */
 function dispatchSession(s: Session, commands: Command[], d: Decl, vis: number | null): Session {
-  const next = applyWorkspaceCommands({ state: s.state, caps: s.caps }, commands, ctxOf(d, vis));
-  return { ...s, state: next.state, caps: next.caps };
+  return { ...s, state: applyWorkspaceCommands(s.state, commands, ctxOf(d, vis)) };
+}
+/** The heights the rows are drawn at while `vis` px can be seen. */
+function drawnRows(s: Session, d: Decl, vis: number): (number | undefined)[] {
+  const display = layoutForDisplay(s.state, ctxOf(d, vis), vis);
+  return display.mode === 'stack' ? display.rows.map(({ px }) => px) : [];
 }
 
 // ---- stored bytes ------------------------------------------------------------------------------------------
@@ -212,23 +213,15 @@ function checkOpening(input: unknown, d: Decl, v1: number, v2: number, label: st
         } else if (overlapping.length) {
           expect(r.px, `${label}: row ${r.panels.join('+')} depends on the opening viewport`).toBe(baselineRows[index]!.px);
         } else if (r.px !== undefined) {
-          expect(r.px, `${label}: new row with no stored source`).toBeLessThanOrEqual(Math.max(r.min, visible));
+          expect(drawnRows(opening, d, visible)[index], `${label}: new row with no stored source`).toBeLessThanOrEqual(Math.max(r.min, visible));
         }
       });
     }
-    if (law('O5')) checkDisplay(opening, d, visible, visible, rows.map(r => opening.opened.hasStoredState && r.px !== undefined && r.px > visible), label);
+    // O5: an opening draws every row it has a height for within the visible height.
+    if (law('O5') && opening.opened.hasStoredState) rows.forEach((r, index) => {
+      if (r.px !== undefined) expect(drawnRows(opening, d, visible)[index], `${label}: display for ${r.panels.join('+')}`).toBe(keep(Math.min(r.px, visible), r.min));
+    });
   }
-}
-
-function checkDisplay(s: Session, d: Decl, vis: number | null, capVis: number, capped: readonly (boolean | undefined)[], label: string) {
-  const display = layoutForDisplay(s.state, ctxOf(d, vis), s.caps);
-  if (display.mode !== 'stack') return;
-  rowsOf(s.state, d).forEach(({ px, panels, min }, index) => {
-    if (capped[index] === undefined) return;
-    expect(s.caps?.capped.has(index) ?? false, `${label}: cap lineage for ${panels.join('+')}`).toBe(capped[index]);
-    if (px === undefined || (vis !== null && newPref(panels, seenOf(s.state), d))) return;
-    expect(display.rows[index]?.px, `${label}: display for ${panels.join('+')}`).toBe(capped[index] ? fit(px, capVis, min) : px);
-  });
 }
 
 // ---- steps ----------------------------------------------------------------------------------------------------
@@ -364,24 +357,9 @@ const subjectsOf = (cmd: Cmd | Command): string[] => 'panelId' in cmd ? [cmd.pan
   : cmd.type === 'engineEdit' && cmd.edit.kind === 'drop' ? cmd.edit.panels
   : cmd.type === 'engineEdit' && cmd.edit.kind === 'float' ? [cmd.edit.panel.panelId] : [];
 
-type Run = { s: Session; d: Decl; vis: number | null; capVis: number; capped: (boolean | undefined)[]; pending: string[][]; placed: ReadonlySet<string> };
+type Run = { s: Session; d: Decl; vis: number | null; placed: ReadonlySet<string> };
 
-/** S11 (F2): the first measured pass sizes every row whose shared membership changed while the viewport was unknown. */
-function checkPending(pending: string[][], before: WorkspaceState, after: WorkspaceState, d: Decl, vis: number, label: string) {
-  const remembered = mem(before);
-  if (!law('S11') || remembered === undefined || mem(after) === undefined) return;
-  for (const group of pending) {
-    const r = rowsOf(after, d).find(candidate => group.every(id => candidate.panels.includes(id)));
-    const old = rowsOf(before, d).find(candidate => group.every(id => candidate.panels.includes(id)));
-    if (!r || !old || !r.shared || r.panels.join() !== old.panels.join()) continue;
-    const pendingPref = r.pref !== undefined && newPref(r.panels, seenOf(before), d);
-    const base = fit(remembered, vis, r.min);
-    expect(r.px, `${label}: row ${r.panels.join('+')} changed shared membership while unmeasured and is sized at the first measurement`)
-      .toBe(pendingPref ? Math.max(base, fit(r.pref!, vis, r.min)) : base);
-  }
-}
-
-function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: number | null, current: Step, label: string, sized: boolean, pending: string[][], placed: ReadonlySet<string>) {
+function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: number | null, current: Step, label: string, sized: boolean, placed: ReadonlySet<string>) {
   const B = rowsOf(before.state, d0);
   const A = rowsOf(after.state, d, layoutIds(after.state).includes('x') && !layoutIds(before.state).includes('x'));
   const commands = current.k === 'cmd' ? current.commands : [];
@@ -401,35 +379,35 @@ function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: numb
   const keptIds = new Set(keptRows.flatMap(row => row.panels));
   // A catalog departure with no arrival in the same transition re-sizes every shared row (pinned rule, K7b R5-1).
   const departure = current.k === 'declare' && before.state.layout.mode === 'stack' && [...beforeIds].some(id => !catalog(d).includes(id));
-  const drawnBefore = vis === null ? before.state.layout : layoutForDisplay(before.state, ctxOf(d0, vis), null);
+  const drawnBefore = vis === null ? before.state.layout : layoutForDisplay(before.state, ctxOf(d0, vis), vis);
   const projected = drawnBefore.mode === 'stack' ? drawnBefore.rows.map(({ px: value }) => value) : [];
   const hadRecord = (id: string) => before.state.panels?.[id]?.slot !== undefined || (before.state.memory?.departures ?? []).some(record => record.panelId === id);
 
   if (law('S0') && commands.some(cmd => cmd.type === 'reset') && single) expect(mem(after.state), `${label}: reset clears remembered height`).toBeUndefined();
-  // S1 (O1): memory changes only by a user resize of a shared row, a bounded declared raise, or the reset.
+  // S1 (O1): memory changes only by a user resize of a shared row, a declared raise, or the reset.
   if (law('S1') && mem(after.state) !== memBefore) {
     const byResize = resized.some(index => A[index]?.shared === true) || (!single && resized.length > 0);
     const cleared = commands.some(cmd => cmd.type === 'reset');
-    const byRaise = vis !== null && memBefore !== undefined && A.some(r => r.shared && r.pref !== undefined && newPref(r.panels, seenBefore, d)
-      && r.px === mem(after.state) && r.px === fit(r.pref, vis, r.min));
+    const byRaise = memBefore !== undefined && A.some(r => r.shared && r.pref !== undefined && newPref(r.panels, seenBefore, d)
+      && mem(after.state) === keep(r.pref));
     expect(byResize || cleared || byRaise, `${label}: memory ${memBefore} -> ${mem(after.state)} without a writer`).toBe(true);
   }
-  // S2: a preference is recorded only by a measured pass or by a replacement, and always as the whole declaration.
+  // S2: the preferences of all panels with a row are recorded together, also before the area is known.
   if (law('S2') && JSON.stringify(seenOf(after.state)) !== JSON.stringify(seenBefore)) {
-    expect(vis !== null || replacing, `${label}: preference recorded without measurement`).toBe(true);
-    expect(seenOf(after.state), `${label}: recorded preferences`).toEqual(recordedPrefs(seenBefore, d));
+    expect(seenOf(after.state), `${label}: recorded preferences`).toEqual(recordedPrefs(seenBefore, d, after.state));
   }
   if (after.state.layout.mode !== 'stack') return;
   if (after.state === before.state) return;
   // S2r: a replacement allocates from the current declarations, so it records them whether or not the viewport is known (P2).
   // An unmeasured return of the kept rows allocates nothing, so it may leave the declarations for the first measurement.
-  if (law('S2r') && single && replacing && (vis !== null || !keptRows.length)) expect(seenOf(after.state), `${label}: a replacement consumes the declarations`).toEqual(recordedPrefs(seenBefore, d));
+  if (law('S2r') && single && replacing && (vis !== null || !keptRows.length)) expect(seenOf(after.state), `${label}: a replacement consumes the declarations`).toEqual(recordedPrefs(seenBefore, d, after.state));
   // Activation, maximize, restore and the shell commands return before any sizing pass.
   const pureActivation = !sized;
   const first = commands[0];
   const measuresBeforeEditing = first?.type === 'move' || first?.type === 'split' || first?.type === 'moveBelow'
     || (first?.type === 'engineEdit' && (first.edit.kind === 'drop' || first.edit.kind === 'structure'));
 
+  const drawnNow = vis === null ? [] : drawnRows(after, d, vis);
   A.forEach((r, index) => {
     const moved = r.panels.some(id => subjects.has(id) || arrived.includes(id));
     const predecessors = B.filter(b => b.panels.some(id => !subjects.has(id) && r.panels.includes(id)));
@@ -440,7 +418,7 @@ function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: numb
     // Structural edits inherit from a layout measured before the moved panels leave their old rows.
     if (kept !== undefined && predecessor?.pref !== undefined && measuresBeforeEditing && vis !== null
       && newPref(predecessor.panels, seenBefore, d0)) {
-      kept = Math.max(kept, fit(predecessor.pref, vis, predecessor.min));
+      kept = Math.max(kept, keep(predecessor.pref, predecessor.min));
     }
     const userResize = resized.includes(index);
     const memberArrivals = arrived.filter(id => r.panels.includes(id) && members(d).includes(id));
@@ -448,13 +426,13 @@ function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: numb
     const mixed = departure && arrived.length > 0;
     const besideReturn = arrived.some(id => !members(d).includes(id) && hadRecord(id));
     const uncertainMark = (!departure && memberArrivals.some(hadRecord)) || (marks && current.k !== 'declare') || (marks && (mixed || besideReturn));
-    const pendingPref = vis !== null && r.pref !== undefined && newPref(r.panels, seenBefore, d);
-    const raiseTo = (base: number) => pendingPref ? Math.max(base, fit(r.pref!, vis!, r.min)) : base;
+    const pendingPref = r.pref !== undefined && newPref(r.panels, seenBefore, d);
+    const raiseTo = (base: number) => pendingPref ? Math.max(base, keep(r.pref!, r.min)) : base;
 
-    // S3 (F1): a measured pass that consumes a new preference leaves the row at least at the bounded preferred height.
-    if (law('S3') && vis !== null && !replacing && !pureActivation && r.px !== undefined && pendingPref
-      && JSON.stringify(seenOf(after.state)) === JSON.stringify(recordedPrefs(seenBefore, d))) {
-      expect(r.px, `${label}: row ${r.panels.join('+')} consumed a new preference without the raise`).toBeGreaterThanOrEqual(fit(r.pref!, vis, r.min));
+    // S3 (F1): a pass that consumes a new preference leaves the row at least at the preferred height.
+    if (law('S3') && !replacing && !pureActivation && r.px !== undefined && pendingPref
+      && JSON.stringify(seenOf(after.state)) === JSON.stringify(recordedPrefs(seenBefore, d, after.state))) {
+      expect(r.px, `${label}: row ${r.panels.join('+')} consumed a new preference without the raise`).toBeGreaterThanOrEqual(keep(r.pref!, r.min));
     }
     // S6 (O4, F3, marks): a row with one surviving predecessor keeps its px unless it is marked, raised or resized.
     if (single && !replacing && kept !== undefined && !userResize && !uncertainMark && !pureActivation) {
@@ -462,15 +440,11 @@ function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: numb
         // S6k (O4, F3): only the row whose shared membership changed is sized again.
         if (law('S6k')) expect(r.px, `${label}: retained height for ${r.panels.join('+')}`).toBe(raiseTo(keep(kept, r.min)));
       } else if (keep(kept, r.min) === keep(memBefore!, r.min)) {
-        // S6x: a row that already holds its remembered height keeps it; the visible bound limits a newly applied height.
+        // S6x: a row that already holds its remembered height keeps it.
         if (law('S6x')) expect(r.px, `${label}: row ${r.panels.join('+')} already holds its remembered height`).toBe(raiseTo(keep(kept, r.min)));
-      } else if (vis !== null) {
-        // S6m: a marked row takes its remembered height within the visible height, then the raise.
-        if (law('S6m')) expect(r.px, `${label}: marked row ${r.panels.join('+')} takes its remembered height within the visible height`).toBe(raiseTo(fit(memBefore!, vis, r.min)));
-      } else {
-        // S6p: without a viewport the marked row gives up its px and waits.
-        if (law('S6p')) expect(r.px, `${label}: marked row ${r.panels.join('+')} waits for the first measurement`).toBeUndefined();
-        pending.push(r.panels);
+      } else if (law('S6m')) {
+        // S6m: a marked row takes its remembered height, then the raise, also before the area is known.
+        expect(r.px, `${label}: marked row ${r.panels.join('+')} takes its remembered height`).toBe(raiseTo(keep(memBefore!, r.min)));
       }
     }
     // S13: a member that arrives while a returning panel holds a place beside the declaration gets a new 360 row (reserved), not memory.
@@ -479,27 +453,25 @@ function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: numb
     if (law('S13') && reservedBy !== undefined && r.shared && memberArrivals.length > 0 && !memberArrivals.some(hadRecord) && !departure) {
       expect(r.px, `${label}: reserved arrival ${r.panels.join('+')}`).toBe(raiseTo(keep(NEW, r.min)));
     }
-    // S12 (RECHECK7): a row an edit created is a new row: preferred height or 360 within the visible height, never memory or a donor's px.
+    // S12 (RECHECK7): a row an edit created is a new row: preferred height or 360, never memory or a donor's px.
     const createdBy = single && first && (first.type === 'move' || first.type === 'split'
       || (first.type === 'moveBelow' && (B.find(b => b.panels.includes(first.panelId))?.panels.length ?? 0) > 1)
       || (first.type === 'engineEdit' && first.edit.kind === 'drop' && !first.edit.whole)) ? subjectsOf(first)[0] : undefined;
     if (law('S12') && createdBy !== undefined && before.state.layout.mode === 'stack' && r.panels.length === 1 && r.panels[0] === createdBy) {
-      if (vis !== null) expect(r.px, `${label}: created row ${createdBy}`).toBe(fit(r.pref ?? NEW, vis, r.min));
-      else expect(r.px, `${label}: created row ${createdBy} without a viewport`).toBe(r.shared && memBefore !== undefined ? keep(r.pref ?? NEW, r.min) : undefined);
+      expect(r.px, `${label}: created row ${createdBy}`).toBe(keep(r.pref ?? NEW, r.min));
     }
-    // S7: a replacement allocates a shared row from its remembered height and consumes the declarations (P2). A returned row keeps
-    // its stored px, taller than the visible height included, raised only by a new preference.
+    // S7: a replacement allocates a shared row from its remembered height (P2), a returned row keeps its stored px, taller than the
+    // visible height included. Only a new preference raises either (#3660).
     const keptPx = keptRows.find(row => row.panels.join() === r.panels.join())?.px;
     if (law('S7') && single && replacing && vis !== null && r.shared && memBefore !== undefined && !commands.some(cmd => cmd.type === 'reset')
       && (commands[0]!.type !== 'mode' || before.state.layout.mode === 'fit')) {
-      expect(r.px, `${label}: live allocation uses bounded memory, a returned row its own height`)
-        .toBe(keptPx === undefined ? fit(memBefore, vis, r.min) : raiseTo(keptPx));
+      expect(r.px, `${label}: live allocation uses the memory, a returned row its own height`)
+        .toBe(raiseTo(keptPx ?? keep(memBefore, r.min)));
     }
     if (r.px === undefined) return;
     // An edit starts from the measured layout, so an automatic or pending row hands on the height it was drawn at (D3).
     const drawn = (b: Row) => b.px ?? projected[B.indexOf(b)];
     const inherited = !replacing && B.some(b => drawn(b) !== undefined && keep(drawn(b)!, r.min) === r.px && (b.panels.some(id => r.panels.includes(id)) || (b.shared && r.shared)));
-    const constant = moved && r.px === keep(r.pref ?? NEW, r.min);
     // A panel that returns to its recorded place brings the row height its departure record holds (placement memory).
     const returned = r.panels.some(id => arrived.includes(id) && hadRecord(id));
     // A row returned from the kept Stack layout brings the height it was left with (#4493). Only the row descending from that kept row
@@ -509,13 +481,9 @@ function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: numb
       && b.panels.filter(id => afterIds.has(id)).sort().join() === lineage);
     // The engine divides a row's px when the row's node collapses into several rows; the floor may then apply.
     const divided = !replacing && !undivided && predecessors.some(b => drawn(b) !== undefined && (r.px! <= drawn(b)! || r.px === r.min));
-    if (vis === null) {
-      // S4 (O3 at ⊥): without a viewport nothing is sized; only a constant for a created or reserved row.
-      if (law('S4')) expect(inherited || divided || returned || userResize || constant || fromKept || !single, `${label}: row ${r.panels.join('+')} got ${r.px}px without a viewport`).toBe(true);
-      return;
-    }
-    // S5 (O3 live): a newly assigned px never exceeds the visible height.
-    if (law('S5') && r.px > Math.max(r.min, vis)) {
+    if (vis === null) return;
+    // S5 (O3 live): a newly assigned height is drawn within the visible height, or as high as the row was drawn before.
+    if (law('S5') && (drawnNow[index] ?? 0) > Math.max(r.min, vis, ...predecessors.map(b => projected[B.indexOf(b)] ?? 0))) {
       expect(inherited || divided || returned || userResize || fromKept || !single, `${label}: row ${r.panels.join('+')} assigned ${r.px}px above the ${vis}px viewport`).toBe(true);
     }
   });
@@ -529,51 +497,16 @@ function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: numb
   }
 }
 
-function expectedCaps(run: Run, before: Session, after: Session, d0: Decl, current: Step): (boolean | undefined)[] {
-  const B = rowsOf(before.state, d0);
-  const A = rowsOf(after.state, run.d);
-  const commands = current.k === 'cmd' ? current.commands : [];
-  // Even when the stored arrangement stays the same object (#3660).
-  const replacing = commands.some(cmd => cmd.type === 'preset' || cmd.type === 'reset');
-  const subjects = new Set(commands.flatMap(subjectsOf));
-  const resized = commands.flatMap(cmd => resizeIndex(cmd) ?? []);
-  if (after.state.layout.mode !== 'stack') return [];
-  // A switch into Stack caps the rows taller than the visible height at that moment (#4493).
-  if (before.state.layout.mode === 'fit' && commands.some(cmd => cmd.type === 'mode') && run.vis !== null) {
-    const visible = run.capVis = run.vis;
-    return A.map(r => r.px !== undefined && r.px > visible);
-  }
-  if (commands.length > 1) return A.map(r => r.px === undefined || r.px <= run.capVis ? false : undefined);
-  return A.map((r, index) => {
-    const created = r.panels.length === 1 && subjects.has(r.panels[0]!);
-    if (replacing || r.px === undefined) return false;
-    if (resized.includes(index)) return false;
-    if (created) return r.px <= run.capVis ? false : undefined;
-    const residents = r.panels.filter(id => !subjects.has(id));
-    const donors = B.flatMap((previous, old) => previous.px === r.px && previous.panels.some(id => residents.includes(id)) ? [old] : []);
-    // A divided row has several heirs; which one keeps the cap is not part of the contract.
-    const heirs = donors.length === 1 ? A.filter(other => B[donors[0]!]!.panels.some(id => !subjects.has(id) && other.panels.includes(id))).length : 0;
-    if (heirs === 1 && run.capped.length === B.length) return run.capped[donors[0]!];
-    if (r.px <= run.capVis) return false;
-    return undefined;
-  });
-}
-
 function runSteps(s0: Stored, d0: Decl, v1: number | null, v2: number, steps: Step[]) {
   checkOpening(storedState(s0), d0, v1 ?? v2, v2, 'open');
   const first = openSession(storedState(s0), d0, v1);
-  const run: Run = { s: first, d: d0, vis: v1, capVis: v1 ?? 0, capped: v1 === null ? [] : rowsOf(first.state, d0).map(r => first.opened.hasStoredState && r.px !== undefined && r.px > v1), pending: [], placed: new Set() };
+  const run: Run = { s: first, d: d0, vis: v1, placed: new Set() };
   const settleNow = (label: string) => {
-    if (run.s.settled || run.s.state.layout.mode !== 'stack' || run.vis === null) return;
-    const untouched = run.s.state === run.s.opened.state;
+    if (run.s.state.layout.mode !== 'stack' || run.vis === null) return;
     const previous = run.s;
     run.s = settle(run.s, run.d, run.vis);
-    checkPending(run.pending, previous.state, run.s.state, run.d, run.vis, label);
-    const waited = run.pending.flat();
-    run.pending = [];
-    run.capVis = run.vis;
+    if (run.s.state === previous.state) return;
     const rows = rowsOf(run.s.state, run.d);
-    run.capped = rows.map(r => r.px === undefined || r.px <= run.vis! || !previous.opened.hasStoredState ? false : untouched ? true : undefined);
     // S10 (F2): the first measurement sizes what the unmeasured steps left pending and changes nothing else.
     if (law('S10')) {
       const B = rowsOf(previous.state, run.d);
@@ -581,16 +514,14 @@ function runSteps(s0: Stored, d0: Decl, v1: number | null, v2: number, steps: St
         const old = B[index];
         if (!old || old.panels.join() !== r.panels.join()) return;
         const pendingPref = r.pref !== undefined && newPref(r.panels, seenOf(previous.state), run.d);
-        const raiseTo = (base: number) => pendingPref ? Math.max(base, fit(r.pref!, run.vis!, r.min)) : base;
-        if (r.panels.some(id => waited.includes(id))) return;
+        const raiseTo = (base: number) => pendingPref ? Math.max(base, keep(r.pref!, r.min)) : base;
         if (old.px !== undefined) expect(r.px, `${label}: settle keeps ${r.panels.join('+')}`).toBe(raiseTo(keep(old.px, r.min)));
         else if (r.px !== undefined && r.shared && mem(previous.state) !== undefined && previous.opened.hasStoredState) {
-          expect(r.px, `${label}: settle sizes pending ${r.panels.join('+')} from memory`).toBe(raiseTo(fit(mem(previous.state)!, run.vis!, r.min)));
-        } else if (r.px !== undefined) expect(r.px, `${label}: settle bounds ${r.panels.join('+')}`).toBeLessThanOrEqual(Math.max(r.min, run.vis!));
+          expect(r.px, `${label}: settle sizes pending ${r.panels.join('+')} from memory`).toBe(raiseTo(keep(mem(previous.state)!, r.min)));
+        } else if (r.px !== undefined) expect(drawnRows(run.s, run.d, run.vis!)[index], `${label}: settle bounds ${r.panels.join('+')}`).toBeLessThanOrEqual(Math.max(r.min, run.vis!));
       });
       expect(rows.every(r => r.px !== undefined) || automaticRows(run.s.state, specOf(run.d)), `${label}: settle leaves a row unsized`).toBe(true);
     }
-    if (law('O5')) checkDisplay(run.s, run.d, run.vis, run.capVis, run.capped, `${label} settle`);
   };
   steps.forEach((generated, at) => {
     let current = generated;
@@ -598,7 +529,6 @@ function runSteps(s0: Stored, d0: Decl, v1: number | null, v2: number, steps: St
     if (current.k === 'viewport') {
       run.vis = current.vis;
       settleNow(label);
-      if (law('O5')) checkDisplay(run.s, run.d, run.vis, run.capVis, run.capped, label);
       return;
     }
     if (current.k === 'reopen') {
@@ -607,9 +537,6 @@ function runSteps(s0: Stored, d0: Decl, v1: number | null, v2: number, steps: St
       checkOpening(bytes, run.d, current.vis ?? current.v2, current.v2, label);
       run.vis = current.vis;
       run.s = openSession(bytes, run.d, run.vis);
-      run.capVis = run.vis ?? 0;
-      run.capped = run.vis === null ? [] : rowsOf(run.s.state, run.d).map(r => run.s.opened.hasStoredState && r.px !== undefined && r.px > run.vis!);
-      run.pending = [];
       return;
     }
     const before = run.s;
@@ -618,7 +545,7 @@ function runSteps(s0: Stored, d0: Decl, v1: number | null, v2: number, steps: St
     let sized = true;
     if (current.k === 'declare') {
       run.d = applyChange(run.d, current.change);
-      run.s = declareSession(run.s, run.d, run.vis);
+      run.s = declareSession(run.s, dBefore, run.d, run.vis);
     } else {
       const resolved = current.commands.reduce<{ state: WorkspaceState; list: Command[]; sized: boolean }>((acc, cmd) => {
         const next = resolve(cmd, acc.state);
@@ -632,14 +559,7 @@ function runSteps(s0: Stored, d0: Decl, v1: number | null, v2: number, steps: St
       run.s = dispatchSession(run.s, resolved.list, run.d, run.vis);
       current = { k: 'cmd', commands: resolved.list };
     }
-    // Pending marks survive declaration steps only; the first measured sizing pass must apply them.
-    if (run.vis !== null && sized && run.s.state !== before.state) { checkPending(run.pending, before.state, run.s.state, run.d, run.vis, label); run.pending = []; }
-    else if (current.k !== 'declare' && run.s.state !== before.state) run.pending = [];
-    checkStep(before, run.s, dBefore, run.d, run.vis, current, label, sized, run.pending, placed);
-    const caps = expectedCaps(run, before, run.s, dBefore, current);
-    if (run.s.state.layout.mode !== 'stack') { if (law('O5')) expect(run.s.caps, `${label}: cap ends on leaving stack`).toBeNull(); }
-    else if (law('O5') && run.s.settled) checkDisplay(run.s, run.d, run.vis, run.capVis, caps, label);
-    run.capped = caps;
+    checkStep(before, run.s, dBefore, run.d, run.vis, current, label, sized, placed);
     settleNow(label);
   });
 }
@@ -690,12 +610,12 @@ export const examples: Record<string, [Stored, Decl, number | null, number, Step
   'F2': [one, none, null, 1000, [declare({ peer: true }), viewport(600)]],
   // RECHECK11 F3: an arrival leaves the separate row of the same declaration alone.
   'F3': [{ ...base, secondPx: 600 }, pair, 600, 1000, [cmd({ type: 'moveBelow', panelId: 'peer' }), declare({ third: true })]],
-  // The same through a departure, and a row already at its remembered height under an opening cap.
+  // The same through a departure, and a row already at its remembered height in an opened row.
   'F2 departure': [base, pair, null, 1000, [declare({ peer: false }), viewport(600)]],
   // A member arrives while a returning panel takes back its place inside the declaration's row: the arrival is a new 360 row.
   'reserved': [{ ...base, secondPx: 500, mem: 840 }, { ...pair, extra: true, returnSlot: true }, 1000, 600,
     [cmd({ type: 'move', panelId: 'extra', target: { panelId: 'detail', position: 'left' } }), declare({ extra: false }), declare({ extra: true, third: true })]],
-  // Cap lineage: the row a panel came from outranks another row of the same declaration (found by the generator at 27,364 runs).
+  // Lineage: the row a panel came from outranks another row of the same declaration (found by the generator at 27,364 runs).
   'lineage tie': [{ variant: 'apart', mode: 'stack', primaryPx: 'bad', secondPx: 200, thirdPx: 200, mem: undefined, seen: {} },
     { ...pair, third: true, low: true, minimum: 700 }, 361, 300, [declare({ third: false, prefs: { peer: 900 } })]],
   'X at memory': [{ ...base, secondPx: 840 }, pair, 600, 1000, [declare({ peer: false }), reopen(1000, 600)]],

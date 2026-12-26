@@ -5,6 +5,7 @@ import { applyCommand } from '../commands';
 import { readWorkspace } from '../read';
 import type { Ctx, WorkspaceSpec, WorkspaceState, DepartureRecord } from '../types';
 import { type Slot, insert, removePanels } from '../../../dock/engine/edit';
+import { drawnRows, resolveRowLimits } from '../rows';
 import { comparePlacementTargets, placementTarget } from '../placement';
 
 // Placement witnesses across explicit edits
@@ -152,13 +153,15 @@ it('marks a measured row preference seen once and retains a later user resize', 
   expect(heights(applyCommand(resized, { type: 'measure' }, ctx))).toEqual([360, 500]);
 });
 
-it('leaves a preference unseen until the viewport is measured', () => {
+it('answers a preference before the viewport is measured, and draws it no higher than the first one', () => {
   const ctx = context(['p'], { preferredHeights: new Map([['p', 700]]), rowPreferred: () => 700 });
   const start = state({ mode: 'stack', rows: [{ node: group('p') }] });
-  expect(applyCommand(start, { type: 'measure' }, ctx)).toBe(start);
-  const measured = applyCommand(start, { type: 'measure' }, { ...ctx, viewport });
-  expect(measured.preferredSeen).toEqual({ p: 700 });
+  const answered = applyCommand(start, { type: 'measure' }, ctx);
+  expect(answered.preferredSeen).toEqual({ p: 700 });
+  expect(heights(answered)).toEqual([700]);
+  const measured = resolveRowLimits(answered, { ...viewport, visible: 500 });
   expect(heights(measured)).toEqual([700]);
+  expect(measured.layout.mode === 'stack' && drawnRows(measured.layout.rows, ctx.spec, 1200).map(({ px }) => px)).toEqual([500]);
 });
 
 it('restores a single stored return without replacing its skewed weights', () => {
@@ -196,7 +199,7 @@ it('prevents a new shared row from borrowing a surviving exact row’s height', 
   const ctx = context(['p', 'b', 'c'], { sharedRows: [{ id: 'shared', panels: ['b', 'c'] }] });
   const start = state({ mode: 'stack', rows: [{ node: group('p'), px: 300 }, { node: group('b'), px: 840 }] }, ['b']);
   const result = applyCommand(start, { type: 'stage' }, ctx);
-  expect(heights(result)).toEqual([300, 840, undefined]);
+  expect(heights(result)).toEqual([300, 840, 360]);
 });
 
 
@@ -613,7 +616,7 @@ it('keeps the newest recoverable return records within the history limit', () =>
     primaryId: 'p', panelIds: ['p', 'b', 'c'], initialPreset: 'base', presets: [], below: ['b'],
   } };
   const next = applyCommand(input, { type: 'stage' }, ctx);
-  expect(next.layout).toEqual({ mode: 'stack', rows: [{ node: p }, { node: c }, { node: b }] });
+  expect(JSON.parse(JSON.stringify(next.layout))).toEqual({ mode: 'stack', rows: [{ node: p, px: 360 }, { node: c, px: 360 }, { node: b, px: 360 }] });
   expect(next.memory?.departures).toEqual(oldTabs.slice(-16));
 });
 }
