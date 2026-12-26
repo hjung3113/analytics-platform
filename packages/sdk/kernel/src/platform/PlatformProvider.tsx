@@ -424,8 +424,13 @@ export function PlatformProvider({ adapter, registry, location: firstLocation = 
   const dismissToast = useCallback((id: number) => {
     setToastState(state => removeToast(state, id));
   }, []);
-  const rewordToast = useCallback((id: number, text: string) => {
-    setToastState(state => ({ ...state, entries: state.entries.map(entry => entry.toast.id === id ? { ...entry, toast: { ...entry.toast, text } } : entry) }));
+  const rewordToast = useCallback((id: number, text: string, detail?: string) => {
+    setToastState(state => ({
+      ...state,
+      entries: state.entries.map(entry => entry.toast.id === id
+        ? { ...entry, toast: { ...entry.toast, text, ...(detail === undefined ? {} : { detail }) } }
+        : entry),
+    }));
   }, []);
   const holdToast = useCallback((id: number, held: boolean) => {
     const now = performance.now();

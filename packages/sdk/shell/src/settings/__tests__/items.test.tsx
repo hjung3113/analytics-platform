@@ -543,18 +543,22 @@ describe('a failed save', () => {
 });
 
 describe('who tells a failed save (#4783)', () => {
-  let toasts: string[] = [];
+  let toasts: ReturnType<typeof useToastList> = [];
   let account: NonNullable<ReturnType<typeof usePreferenceController>>;
-  function Covered() { toasts = useToastList().map(toast => toast.text); account = usePreferenceController()!; return null; }
-  async function openOver(values: Record<string, JsonValue> = {}) {
+  let platform: ReturnType<typeof useHostPlatform>;
+  function Covered() { toasts = useToastList(); account = usePreferenceController()!; platform = useHostPlatform(); return null; }
+  async function openOver(values: Record<string, JsonValue> = {}, openViaHistory = false) {
     const f = server(values);
+    if (openViaHistory) window.history.replaceState(null, '', '/first?v=1&q=x');
     render(app(f.adapter, { children: <Covered /> }));
+    if (openViaHistory) { await settle(); await settle(() => { platform.setSettingsOpen(true); }); }
     await loaded();
     await settle();
     f.control.refuse = true;
     return f;
   }
-  const UNSAVED = /저장하거나 불러오지 못했습니다|could not be saved or loaded/, REVERTED = /이전 값으로 되돌렸습니다/;
+  const UNSAVED = /저장하거나 불러오지 못했습니다|could not be saved or loaded/, REVERTED = /이전 값으로 되돌렸습니다|previous setting/;
+  const summary = () => toasts.map(({ text, detail }) => ({ text, detail }));
 
   it.each([['English', 'Language', UNSAVED], ['움직임 줄이기', '움직임', UNSAVED], ['퍼플', '화면 테마', REVERTED]])('tells «%s» beside the item alone, and in one toast once the window closes with it', async (choice, name, text) => {
     await openOver({ theme: 'green' });
@@ -562,7 +566,70 @@ describe('who tells a failed save (#4783)', () => {
     expect(within(item(name)).getByRole('alert')).toBeInTheDocument();
     expect(toasts).toEqual([]);
     await press(name === 'Language' ? 'Back' : '돌아가기');
-    expect(toasts).toEqual([expect.stringMatching(text)]);
+    expect(summary()).toEqual([{ text: expect.stringMatching(text), detail: name }]);
+  });
+
+  type Exit = 'back' | 'escape' | 'history' | 'navigate';
+  const leaveBy = async (exit: Exit, backLabel: string) => {
+    if (exit === 'back') await press(backLabel);
+    else if (exit === 'escape') { await userEvent.setup().keyboard('{Escape}'); await settle(); }
+    else if (exit === 'history') await settle(() => { window.history.back(); });
+    else await settle(() => { platform.navigate('/second'); });
+  };
+
+  it.each<[Exit, string, string, RegExp, boolean]>([
+    ['back', 'English', 'Language', UNSAVED, true],
+    ['back', 'English', 'Language', UNSAVED, false],
+    ['escape', '움직임 줄이기', '움직임', UNSAVED, true],
+    ['escape', '움직임 줄이기', '움직임', UNSAVED, false],
+    ['history', '퍼플', '화면 테마', REVERTED, true],
+    ['history', '퍼플', '화면 테마', REVERTED, false],
+    ['navigate', '움직임 줄이기', '움직임', UNSAVED, true],
+    ['navigate', '움직임 줄이기', '움직임', UNSAVED, false],
+  ])('closes via %s during an in-flight retry of «%s» (%s)', async (exit, choice, name, text, fails) => {
+    const f = await openOver({ theme: 'green' }, exit === 'history');
+    await choose(choice);
+    expect(within(item(name)).getByRole('alert')).toBeInTheDocument();
+    const answer = holdNext(f);
+    f.control.refuse = fails;
+    await press(name === 'Language' ? 'Save again' : '다시 저장', item(name));
+    await leaveBy(exit, name === 'Language' ? 'Back' : '돌아가기');
+    expect(toasts).toEqual([]);
+    await settle(answer);
+    expect(summary()).toEqual(fails ? [{ text: expect.stringMatching(text), detail: name }] : []);
+  });
+
+  it.each<['motion' | 'theme' | 'navigate']>([['motion'], ['theme'], ['navigate']])('hands over two failed items with both names when %s retries', async kind => {
+    const f = await openOver({ theme: 'green' });
+    await choose('움직임 줄이기');
+    await choose('퍼플');
+    expect(toasts).toEqual([]);
+    const answer = holdNext(f);
+    if (kind === 'motion') { await press('다시 저장', item('움직임')); await press('돌아가기'); }
+    else if (kind === 'theme') { await press('다시 저장', item('화면 테마')); await press('돌아가기'); }
+    else await settle(() => { platform.navigate('/second'); });
+    await settle(answer);
+    expect(toasts).toHaveLength(2);
+    expect(summary()).toEqual(expect.arrayContaining([
+      { text: expect.stringMatching(UNSAVED), detail: '움직임' },
+      { text: expect.stringMatching(REVERTED), detail: '화면 테마' },
+    ]));
+  });
+
+  it('rewords a handed-over toast and its item name in place when the language changes', async () => {
+    const f = await openOver({ theme: 'green' });
+    await choose('퍼플');
+    await press('돌아가기');
+    expect(summary()).toEqual([{ text: expect.stringMatching(REVERTED), detail: '화면 테마' }]);
+    const id = toasts[0]!.id;
+    f.control.refuse = false;
+    await settle(() => { platform.setSettingsOpen(true); });
+    await loaded();
+    await choose('English');
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]!.id).toBe(id);
+    expect(toasts[0]!.text).toMatch(/previous setting/);
+    expect(toasts[0]!.detail).toBe('Theme');
   });
 
   it('raises no toast when the window closes after «다시 저장» worked', async () => {
@@ -577,11 +644,11 @@ describe('who tells a failed save (#4783)', () => {
   it('raises the toast when the value was not chosen in the window, or another key failed with it', async () => {
     await openOver({ theme: 'green' });
     await settle(() => { account.set('theme', 'violet', { revertOnFailure: true }); });
-    expect(toasts).toEqual([expect.stringMatching(REVERTED)]);
+    expect(summary()).toEqual([{ text: expect.stringMatching(REVERTED), detail: undefined }]);
     await choose('움직임 줄이기');
     expect(toasts).toHaveLength(1);
     await settle(() => { account.set('lastScope', 's1'); });
-    expect(toasts).toEqual([expect.stringMatching(REVERTED), expect.stringMatching(UNSAVED)]);
+    expect(summary()).toEqual([{ text: expect.stringMatching(REVERTED), detail: undefined }, { text: expect.stringMatching(UNSAVED), detail: undefined }]);
   });
 
   it('says of a language that is not saved what a reload brings, in the language on the screen', async () => {
@@ -594,7 +661,8 @@ describe('who tells a failed save (#4783)', () => {
   const long = 'W'.repeat(40);
   it.each<[string, () => Promise<void>, string]>([
     ['a card', () => choose('퍼플'), '«퍼플» 테마'],
-    ['an own colour without a name', () => choose('직접 고르기'), '«직접 고르기» 테마'],
+    ['an own colour without a name', () => choose('직접 고르기'), '«내 색» 테마'],
+    ['a named file without an accent', async () => { await give(JSON.stringify({ version: 1, from: 'violet', name: 'Sample' })); await press('적용', preview()); }, '«Sample» 테마'],
     ['an own colour with a name of 40 characters', async () => { await give(JSON.stringify({ ...own, name: long })); await press('적용', preview()); }, `«${long}» 테마`],
     ['a name with a replacement pattern', async () => { await give(JSON.stringify({ ...own, name: '$& $1' })); await press('적용', preview()); }, '«$& $1» 테마'],
   ])('names the theme that was not saved, also for «다시 저장»: %s', async (_, act_, named) => {

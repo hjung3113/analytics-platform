@@ -1,4 +1,5 @@
-import { sha256Hex, instantEpochMs, PREFERENCE_KEYS_MAX, PREFERENCE_REQUEST_MAX_BYTES, PREFERENCE_VALUE_MAX_BYTES, type ApiResponse, type JsonValue, type PlatformAdapter, type PreferencesSnapshot } from '@ap/contracts';
+import { sha256Hex, instantEpochMs, PREFERENCE_KEYS_MAX, PREFERENCE_REQUEST_MAX_BYTES, PREFERENCE_VALUE_MAX_BYTES, type ApiResponse, type JsonValue, type PlatformAdapter, type PreferencesSnapshot, type Text } from '@ap/contracts';
+import { jsonEqual } from '../json-equal';
 import { collectLegacyPreferences, type LegacyCandidates } from './preferenceLegacy';
 
 export type PreferenceStatus = 'loading' | 'ready' | 'failed';
@@ -39,6 +40,15 @@ export type PreferenceController = {
   readonly retry: () => void;
 };
 
+export type PreferenceFailureKind = 'waiting' | 'lost';
+/** Host-only seam (`useToldPreferenceFailures`): an item owns a failed value while open and hands it over to Kernel toasts on close (#4783). */
+export type ToldPreferenceFailures = {
+  readonly tell: (key: string, value: JsonValue, name: Text, kind: PreferenceFailureKind) => void;
+  readonly handoff: (key: string) => void;
+  readonly clear: (key: string) => void;
+};
+export type HandedPreferenceFailure = { readonly notice: 'preferencesUnsaved' | 'preferenceReverted'; readonly name: Text };
+
 /** Kernel-internal extension (not exported from the package): an ordered, value-independent edit of one key. Before the account's value is known the edit waits on the account lane (it survives controller replacement and remount of the SAME adapter + user) and is applied in order to the value the server (or the import) delivers. */
 export type PreferenceUpdate = { readonly key: string; readonly apply: (current: JsonValue | undefined) => JsonValue };
 export type UpdatingPreferenceController = PreferenceController & {
@@ -53,8 +63,10 @@ export type UpdatingPreferenceController = PreferenceController & {
   readonly refresh: () => void;
   /** The value the server confirmed last, without what is still waiting or being saved; `undefined` when absent or not loaded yet. */
   readonly confirmed: (key: string) => JsonValue | undefined;
-  /** Key → the failed value an item tells beside its setting (`useToldPreferenceFailures`): a toast tells only the others. Emptied once everything is saved. */
-  readonly told: Map<string, JsonValue>;
+  /** Host-only seam for failures an item tells beside its setting (`useToldPreferenceFailures`). */
+  readonly told: ToldPreferenceFailures;
+  /** Handed-over failures settled as failed and not in flight; each is returned once. */
+  readonly takeHandedFailures: () => readonly HandedPreferenceFailure[];
   /** The failure of now holds back something that is not `told`. */
   readonly untold: () => boolean;
   /** The same for the values given up after the first `count` times. */
@@ -149,7 +161,8 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
   const reverts: Given[] = [];
   // What the last failed save left waiting; a value chosen after it is not a failure yet.
   let stuck = new Set<Intent>();
-  const told = new Map<string, JsonValue>();
+  type ToldEntry = { value: JsonValue; name: Text; kind: PreferenceFailureKind; phase: 'shown' | 'handed' | 'toasted' };
+  const toldEntries = new Map<string, ToldEntry>();
   let server: Record<string, JsonValue> = {};
   let importedAt: string | null = null;
   let loaded = false;
@@ -320,7 +333,11 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
     if (result.status !== 'failed') {
       if (result.status === 'ok') receive(result.snapshot.values, result.stamp);
       if (failure === 'write') failure = null;
-      if (failure === null) told.clear();
+      if (failure === null) {
+        for (const [key, entry] of [...toldEntries]) {
+          if (entry.kind === 'waiting' || jsonEqual(server[key], entry.value)) toldEntries.delete(key);
+        }
+      }
       emit();
       drainSettled(batch);
       void flush(gen);
@@ -417,6 +434,9 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
     // A delayed older intent (a slow hash) never overrides a newer edit of the same key, in any generation.
     if ((lane.applied.get(key) ?? 0) > intent.seq) return;
     lane.applied.set(key, intent.seq);
+    const prevTold = toldEntries.get(key);
+    // A toast told the failure before this write; one of this write is news again, the same value too.
+    if (prevTold?.phase === 'toasted' || (prevTold?.phase === 'handed' && (intent.remove || !jsonEqual(prevTold.value, intent.value)))) toldEntries.delete(key);
     if (released) { releaseIntent(new Map([[key, intent]])); return; }
     pending.set(key, intent);
     emit();
@@ -495,10 +515,52 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
   };
 
   // The item tells the very value it handed over, so the same key changed elsewhere is not taken for it.
-  const isTold = (key: string, value: JsonValue | undefined) => value !== undefined && told.get(key) === value;
+  const isTold = (key: string, value: JsonValue | undefined) => {
+    const entry = toldEntries.get(key);
+    return entry !== undefined && value !== undefined && jsonEqual(entry.value, value);
+  };
+  const inFlight = (key: string, value: JsonValue) => {
+    const sent = sending.get(key);
+    if (sent && !sent.remove && jsonEqual(sent.value, value)) return true;
+    const queued = pending.get(key);
+    return Boolean(queued && !queued.remove && jsonEqual(queued.value, value) && status !== 'failed' && !stuck.has(queued));
+  };
+  const told: ToldPreferenceFailures = {
+    tell(key, value, name, kind) { toldEntries.set(key, { value, name, kind, phase: 'shown' }); },
+    clear(key) { if (toldEntries.get(key)?.phase === 'shown') toldEntries.delete(key); },
+    handoff(key) {
+      const entry = toldEntries.get(key);
+      if (!entry || entry.phase !== 'shown') return;
+      if (!started || !sessionMatches()) { toldEntries.delete(key); return; }
+      entry.phase = 'handed';
+      emit();
+    },
+  };
 
   return {
     told,
+    takeHandedFailures: () => {
+      if (!started || !sessionMatches()) return [];
+      const ready: HandedPreferenceFailure[] = [];
+      for (const [key, entry] of [...toldEntries]) {
+        if (entry.phase !== 'handed' || inFlight(key, entry.value)) continue;
+        if (entry.kind === 'waiting') {
+          const queued = pending.get(key);
+          if (queued && !queued.remove && jsonEqual(queued.value, entry.value) && (status === 'failed' || stuck.has(queued))) {
+            entry.phase = 'toasted';
+            ready.push({ notice: 'preferencesUnsaved', name: entry.name });
+          } else {
+            toldEntries.delete(key);
+          }
+        } else if (jsonEqual(server[key], entry.value)) {
+          toldEntries.delete(key);
+        } else {
+          entry.phase = 'toasted';
+          ready.push({ notice: 'preferenceReverted', name: entry.name });
+        }
+      }
+      return ready;
+    },
     untold: () => lane.rawTable.size > 0
       // A failed read or import holds back every edit, and is news of its own while there is none.
       || (status === 'failed' && (pending.size === 0 || lane.queued.length > 0))
@@ -569,6 +631,7 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
       refreshing?.abort();
       refreshing = null;
       released = true;
+      toldEntries.clear();
       if (lane.active === adopt) lane.active = null;
       if (lane.receive === receive) lane.receive = null;
       if (lane.reverted === countReverted) lane.reverted = null;

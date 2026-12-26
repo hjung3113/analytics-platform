@@ -2,9 +2,9 @@ import { useEffect } from 'react';
 import { act, cleanup, render } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { groupId, spaceId, type JsonValue } from '@ap/contracts';
+import { groupId, spaceId, type JsonValue, type Text } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry } from '../../index';
-import { useToastList, useToldPreferenceFailures } from '../../host';
+import { useToastList, useToldPreferenceFailures, type PreferenceFailureKind, type ToldPreferenceFailures } from '../../host';
 import { textFor, useI18n } from '../../i18n';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '../../testing';
 import { usePreferenceController, usePreferenceState } from '../preferenceContext';
@@ -12,10 +12,12 @@ import { usePreferenceController, usePreferenceState } from '../preferenceContex
 const registry = createRegistry({ spaces: [testSpace()], groups: [{ id: groupId('g'), label: { ko: '그룹', en: 'Group' }, icon: House, space: spaceId('mars') }], menus: [{ id: 'home', primary: true, group: groupId('g'), path: '/', label: { ko: '홈', en: 'Home' }, description: { ko: '', en: '' }, icon: House, permission: 'platform:view', requiresScope: false, context: noContext, pageType: 'overview', features: { export: false, savedView: false, annotate: false, compare: false }, pageKeys: [] }] });
 const settle = (act_: () => void = () => {}) => act(async () => { act_(); for (let i = 0; i < 8; i++) await new Promise(done => setTimeout(done, 0)); });
 const REVERT = { revertOnFailure: true } as const;
+const LABEL: Record<string, Text> = { lang: { ko: '언어', en: 'Language' }, theme: { ko: '화면 테마', en: 'Theme' } };
 
-let raised: string[], ids: Set<number>, shown: string[], preferences: NonNullable<ReturnType<typeof usePreferenceController>>, told: Map<string, JsonValue>;
+let raised: string[], ids: Set<number>, shown: string[], shownToasts: ReturnType<typeof useToastList>, preferences: NonNullable<ReturnType<typeof usePreferenceController>>, told: ToldPreferenceFailures;
 function Probe() {
   const toasts = useToastList();
+  shownToasts = toasts;
   shown = toasts.map(toast => toast.text);
   for (const toast of toasts) if (!ids.has(toast.id)) { ids.add(toast.id); raised.push(toast.text); }
   preferences = usePreferenceController()!;
@@ -23,32 +25,36 @@ function Probe() {
   return <p data-testid="lang">{useI18n().lang}</p>;
 }
 /** An item that tells the failure of `value` as long as the value is not the saved one. */
-function Teller({ name, value }: { name: string; value: JsonValue }) {
+function Teller({ name, value, kind = 'waiting' }: { name: string; value: JsonValue; kind?: PreferenceFailureKind }) {
   const { failure, reverted = 0 } = usePreferenceState(usePreferenceController());
   const notes = useToldPreferenceFailures(), failed = failure !== null || reverted > 0;
   useEffect(() => {
     if (!failed) return undefined;
-    notes!.set(name, value);
-    return () => { notes!.delete(name); };
-  }, [notes, name, value, failed]);
+    notes!.tell(name, value, LABEL[name] ?? { ko: name, en: name }, kind);
+    return () => { notes!.clear(name); };
+  }, [notes, name, value, kind, failed]);
   return null;
 }
 async function open(values: Record<string, JsonValue> = {}) {
-  const control = { values, refuse: false };
-  const session = testSession(['platform:view']);
+  const control = { values, refuse: false, userId: 'u1', gate: null as Promise<void> | null };
+  let session = testSession(['platform:view'], { user: { id: 'u1', name: 'u1' } });
   const answer = (ok: boolean) => ({ outcome: ok ? 'ok' as const : 'error' as const, data: ok ? { values: { ...control.values }, importedAt: '2026-11-01T00:00:00Z' } : null, assessments: [], trust: null, correlationId: 'c' });
   const adapter = testAdapter({
     session: () => session,
     readPreferences: async () => answer(true),
-    patchPreferences: async ({ set }) => { if (control.refuse) return answer(false); control.values = { ...control.values, ...set }; return answer(true); },
+    patchPreferences: async ({ set }) => { await control.gate; if (control.refuse) return answer(false); control.values = { ...control.values, ...set }; return answer(true); },
   });
   const ui = (tellers: Record<string, JsonValue>) => <I18nProvider><PlatformProvider registry={registry} adapter={adapter} serverPreferences>
-    <Probe />{Object.entries(tellers).map(([name, value]) => <Teller key={name} name={name} value={value} />)}
+    <Probe />{Object.entries(tellers).map(([name, value]) => <Teller key={name} name={name} value={value} kind={name === 'theme' ? 'lost' : 'waiting'} />)}
   </PlatformProvider></I18nProvider>;
   const view = render(ui({}));
   await settle();
   control.refuse = true;
-  return { control, tell: (tellers: Record<string, JsonValue>) => settle(() => { view.rerender(ui(tellers)); }) };
+  return {
+    control,
+    tell: (tellers: Record<string, JsonValue>) => settle(() => { view.rerender(ui(tellers)); }),
+    switchUser: (id: string) => settle(() => { session = testSession(['platform:view'], { user: { id, name: id } }); view.rerender(ui({})); }),
+  };
 }
 const [UNSAVED, REVERTED] = [textFor('preferencesUnsaved', 'ko'), textFor('preferenceReverted', 'ko')];
 
@@ -115,7 +121,7 @@ describe('a failure told beside its setting (#4783)', () => {
 
   it('raises the toast when the same value fails again after everything was saved', async () => {
     const f = await open();
-    told.set('lang', 'ko');
+    told.tell('lang', 'ko', LABEL.lang!, 'waiting');
     await settle(() => { preferences.set('lang', 'ko'); });
     expect(raised).toEqual([]);
     f.control.refuse = false;
@@ -133,5 +139,40 @@ describe('a failure told beside its setting (#4783)', () => {
     await settle(() => { preferences.retry(); });
     await f.tell({});
     expect(raised).toEqual([]);
+  });
+
+  it('tells a new write of a value whose failure a toast already told', async () => {
+    const f = await open({ theme: 'green' });
+    told.tell('theme', 'violet', LABEL.theme!, 'lost');
+    await settle(() => { preferences.set('theme', 'violet', REVERT); });
+    await settle(() => { told.handoff('theme'); });
+    expect(raised).toEqual([REVERTED]);
+    await settle(() => { preferences.set('theme', 'violet', REVERT); });
+    expect(raised).toEqual([REVERTED, REVERTED]);
+    expect(f.control.values).toEqual({ theme: 'green' });
+  });
+
+  it('rewords a handed-over toast text and detail in place, and never leaks it to another account or stopped controller', async () => {
+    const f = await open({ theme: 'green' });
+    told.tell('theme', 'violet', LABEL.theme!, 'lost');
+    await settle(() => { preferences.set('theme', 'violet', REVERT); });
+    expect(shownToasts).toEqual([]);
+    await settle(() => { told.handoff('theme'); });
+    expect(shownToasts.map(({ text, detail }) => ({ text, detail }))).toEqual([{ text: REVERTED, detail: '화면 테마' }]);
+    const toastId = shownToasts[0]!.id;
+    f.control.refuse = false;
+    await settle(() => { preferences.set('lang', 'en'); });
+    expect(shownToasts).toHaveLength(1);
+    expect(shownToasts[0]!.id).toBe(toastId);
+    expect(shownToasts[0]!.text).toBe(textFor('preferenceReverted', 'en'));
+    expect(shownToasts[0]!.detail).toBe('Theme');
+    // A stopped controller or another account never raises a toast for the old account's handoff.
+    f.control.refuse = true;
+    const oldTold = told;
+    told.tell('lang', 'ko', LABEL.lang!, 'waiting');
+    await settle(() => { preferences.set('lang', 'ko'); });
+    await f.switchUser('u2');
+    await settle(() => { oldTold.handoff('lang'); });
+    expect(shownToasts).toEqual([]);
   });
 });

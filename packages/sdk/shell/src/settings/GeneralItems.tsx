@@ -11,7 +11,7 @@ const DEFAULT_LANGUAGE = 'ko' satisfies Lang;
 
 export function LanguageItem() {
   const { lang, setLang, tx } = useI18n();
-  const saving = useSaving<Lang>('lang', lang, tx(T.language));
+  const saving = useSaving<Lang>('lang', lang, T.language);
   const choose = (next: Lang) => { setLang(next); saving.note(next); };
   return <Setting item="language" name={tx(T.language)} hint={tx(T.languageHint)} changed={lang !== DEFAULT_LANGUAGE} onReset={() => choose(DEFAULT_LANGUAGE)}
     problem={saving.problem && tx(T.waiting)} onAgain={() => saving.again(choose)}>
@@ -27,7 +27,7 @@ export function MotionItem() {
   // The account's value first: the page takes it over one effect later, and a reset must find the new choice marked.
   const applied = useMotionPreference();
   const motion = parseMotionPreference(account?.get('motion')) ?? applied;
-  const saving = useSaving<MotionPreference>('motion', motion, tx(T.motionPreference));
+  const saving = useSaving<MotionPreference>('motion', motion, T.motionPreference);
   const id = useId();
   const choose = (next: MotionPreference) => {
     if (account) account.set('motion', next);

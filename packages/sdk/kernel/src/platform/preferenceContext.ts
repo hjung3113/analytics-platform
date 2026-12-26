@@ -1,7 +1,9 @@
 import { createContext, useContext, useMemo, useSyncExternalStore } from 'react';
 import { sameItems } from '../stable';
 import type { JsonValue } from '@ap/contracts';
-import type { PreferenceController, PreferenceState, UpdatingPreferenceController } from './preferenceController';
+import type { PreferenceController, PreferenceFailureKind, PreferenceState, ToldPreferenceFailures, UpdatingPreferenceController } from './preferenceController';
+
+export type { PreferenceFailureKind, ToldPreferenceFailures };
 
 /** With the host-only parts (`useConfirmedPreference`, `useToldPreferenceFailures`); menus get the public part. A read-only preview has no failures to tell. */
 type HostPreferenceController = PreferenceController & Pick<UpdatingPreferenceController, 'confirmed'> & Partial<Pick<UpdatingPreferenceController, 'told'>>;
@@ -19,8 +21,8 @@ export function useConfirmedPreference(key: string): JsonValue | undefined {
   const controller = useContext(PreferenceContext);
   return useSyncExternalStore(controller?.subscribe ?? noop, () => controller?.confirmed(key));
 }
-/** Where an item notes a failed value it tells itself, so that no toast says it too (#4783). Undefined without an account. */
-export const useToldPreferenceFailures = (): Map<string, JsonValue> | undefined => useContext(PreferenceContext)?.told;
+/** Where an item notes a failed value it tells itself, and hands it over on close (#4783). Undefined without an account. */
+export const useToldPreferenceFailures = (): ToldPreferenceFailures | undefined => useContext(PreferenceContext)?.told;
 /** Read controller health and the watched preference keys. Omit keys to follow every change. */
 export function usePreferenceState(controller: PreferenceController | null, keys?: readonly string[]): PreferenceState {
   const signature = keys === undefined ? null : JSON.stringify(keys);
