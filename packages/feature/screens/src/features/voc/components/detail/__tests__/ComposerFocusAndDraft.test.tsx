@@ -21,6 +21,11 @@ import { InternalCommentComposer } from '../InternalCommentComposer';
 import { PublicUpdateComposer } from '../PublicUpdateComposer';
 import { ReporterReplyComposer } from '../ReporterReplyComposer';
 import { jsonResponse } from '../../../../../test/json-response';
+import {
+  makeInternalCommentReceipt,
+  makePublicUpdateReceipt,
+  makeReporterReplyReceipt,
+} from './_fixtures';
 
 const ME_ID = '00000000-0000-0000-0000-000000000002';
 
@@ -131,18 +136,22 @@ const CASES: ComposerCase[] = [
 ];
 
 function installFetch(outcome: 'ok' | 'fail'): void {
-  globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method !== 'POST') return jsonResponse({});
     if (outcome === 'fail') {
       return jsonResponse({ error: { code: 'internal', message: '서버 오류' } }, 500);
     }
-    // Union of the three success bodies; each composer reads only its own fields.
-    return jsonResponse({
-      voc: VOC,
-      public_update: { id: 'p1' },
-      reporter_reply: { id: 'r1' },
-      internal_comment: { id: 'i1' },
-    });
+    const url = String(input);
+    if (url.includes('/public-updates')) {
+      return jsonResponse(makePublicUpdateReceipt(VOC, { id: 'p1' }), 201);
+    }
+    if (url.includes('/reporter-replies')) {
+      return jsonResponse(makeReporterReplyReceipt(VOC, { id: 'r1', actor_id: ME_ID }), 201);
+    }
+    if (url.includes('/internal-comments')) {
+      return jsonResponse(makeInternalCommentReceipt(VOC, { id: 'i1', actor_id: ME_ID }), 201);
+    }
+    return jsonResponse({});
   }) as typeof globalThis.fetch;
 }
 

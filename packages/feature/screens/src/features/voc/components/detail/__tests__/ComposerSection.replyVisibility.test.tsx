@@ -41,6 +41,7 @@ vi.mock('@ap/ui', async (importOriginal) => {
 import type { MeResponse } from '../../../../../lib/auth/useMe';
 import type { VocDetailEnvelope } from '@ap/feature-shared';
 import { ComposerSection } from '../ComposerSection';
+import { makeInternalCommentReceipt } from './_fixtures';
 
 const ADMIN_ID = '00000000-0000-0000-0000-000000000002';
 const OTHER_ID = '00000000-0000-0000-0000-000000000003';
@@ -147,10 +148,15 @@ describe('<ComposerSection> reply visibility (real useComposerVisibility)', () =
   it('reports a successful Internal comment so the timeline can show 내부', async () => {
     globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
       init?.method === 'POST'
-        ? new Response(JSON.stringify({ voc: ownReporter, internal_comment: { id: 'i1' } }), {
-            status: 201,
-            headers: { 'content-type': 'application/json' },
-          })
+        ? new Response(
+            JSON.stringify(
+              makeInternalCommentReceipt(someoneElses, { id: 'i1', actor_id: ADMIN_ID }),
+            ),
+            {
+              status: 201,
+              headers: { 'content-type': 'application/json' },
+            },
+          )
         : new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }),
     ) as typeof globalThis.fetch;
     const onConversationPosted = vi.fn();

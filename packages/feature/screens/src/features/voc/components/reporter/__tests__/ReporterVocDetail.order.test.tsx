@@ -30,6 +30,7 @@ vi.mock('@ap/ui', async (importActual) => {
 });
 
 import { ReporterVocDetail } from '../ReporterVocDetail';
+import { makeReporterReplyReceipt } from '../../detail/__tests__/_fixtures';
 
 const VOC_ID = '11111111-1111-4111-8111-111111111111';
 const ME = '44444444-4444-4444-8444-444444444444';
@@ -120,7 +121,15 @@ beforeEach(() => {
       if (path === `/vocs/${VOC_ID}/reporter-replies` && init?.method === 'POST') {
         const posted = reply(50);
         timeline = [posted, ...timeline];
-        return json({ reporter_reply: posted, voc: envelope() }, 201);
+        return json(
+          makeReporterReplyReceipt(envelope() as unknown as VocDetailEnvelope, {
+            id: posted.id,
+            actor_id: posted.actor_id,
+            body_rich_content: posted.body_rich_content,
+            created_at: posted.created_at,
+          }),
+          201,
+        );
       }
       if (path === '/actors?workspace=current') return json({ actors: [] });
       return json({ code: 'internal.unexpected', message: 'not mocked' }, 500);

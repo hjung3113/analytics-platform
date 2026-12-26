@@ -22,19 +22,32 @@ vi.mock('../../../../../lib/api/client', () => {
     ) => {
       const res = (await apiClient(method, path, opts)) as { data: unknown; [k: string]: unknown };
       const raw = res?.data;
-      const data =
-        raw && typeof raw === 'object' && 'voc' in raw
-          ? {
-              public_update: {
-                id: 'pu-mock',
-                reporter_facing_status_after: (raw as { voc: { reporter_facing_status?: string } }).voc
-                  .reporter_facing_status,
-              },
-              reporter_reply: { id: 'rr-mock' },
-              internal_comment: { id: 'ic-mock' },
-              ...(raw as Record<string, unknown>),
-            }
-          : raw;
+      let data: unknown = raw;
+      if (raw && typeof raw === 'object' && 'voc' in raw) {
+        const {
+          makeInternalCommentReceipt,
+          makePublicUpdateReceipt,
+          makeReporterReplyReceipt,
+        } = await import('./_fixtures');
+        const voc = (raw as { voc: VocDetailEnvelope }).voc;
+        const body = (opts as { body?: { body_rich_content?: unknown } } | undefined)?.body;
+        const bodyOverride =
+          body?.body_rich_content !== undefined
+            ? { body_rich_content: body.body_rich_content }
+            : {};
+        const base = path.includes('/public-updates')
+          ? makePublicUpdateReceipt(voc, { id: 'pu-mock', ...bodyOverride })
+          : path.includes('/reporter-replies')
+            ? makeReporterReplyReceipt(voc, { id: 'rr-mock', ...bodyOverride })
+            : path.includes('/internal-comments')
+              ? makeInternalCommentReceipt(voc, {
+                  id: 'ic-mock',
+                  actor_id: voc.owner_user_id ?? voc.reporter_id,
+                  ...bodyOverride,
+                })
+              : {};
+        data = { ...base, ...(raw as Record<string, unknown>) };
+      }
       const parse = typeof parser === 'function' ? parser : (input: unknown) => parser.parse(input);
       return { ...res, data: parse(data) };
     },

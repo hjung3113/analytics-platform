@@ -359,7 +359,7 @@ export function PublicUpdateComposer({
       const latestVoc = latestVocRef.current;
       const sameVoc = sentVocId !== null && sentVocId === latestVoc.id;
       const receiptStatus =
-        data.public_update.reporter_facing_status_after ?? data.voc.reporter_facing_status;
+        data.public_update.reporter_facing_status_after;
       const detailLaterThanAnswer =
         sameVoc && isDetailLaterThanAnswer(latestVoc.updatedAt, data.voc);
       const presentStatus = detailLaterThanAnswer

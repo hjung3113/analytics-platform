@@ -339,6 +339,8 @@ describe.each(SURFACES)('$name idempotency key per draft content (#4858)', (surf
           201,
         ),
     ],
+    ['only the ids', () => jsonResponse(onlyIds(surface.successPayload()), 201)],
+    ['an entry of another VOC', () => jsonResponse(entryOfAnotherVoc(surface.successPayload()), 201)],
   ])('keeps draft and reuses the same key when 201 returns %s', async (_label, makeBadResponse) => {
     const keys: string[] = [];
     let attempt = 0;
@@ -374,6 +376,17 @@ describe.each(SURFACES)('$name idempotency key per draft content (#4858)', (surf
     await waitFor(() => expect(editor.value).toBe(''));
   });
 });
+
+type Receipt = Record<string, { id?: string; voc_id?: string }>;
+const onlyIds = (payload: object) =>
+  Object.fromEntries(Object.entries(payload as Receipt).map(([key, { id, voc_id }]) => [key, key === 'voc' ? { id } : { id, voc_id }]));
+const entryOfAnotherVoc = (payload: object) =>
+  Object.fromEntries(
+    Object.entries(payload as Receipt).map(([key, part]) => [
+      key,
+      key === 'voc' ? part : { ...part, voc_id: '00000000-0000-4000-8000-000000000099' },
+    ]),
+  );
 
 describe('PublicUpdateComposer unknown-outcome retry across status refresh', () => {
   const originalFetch = globalThis.fetch;

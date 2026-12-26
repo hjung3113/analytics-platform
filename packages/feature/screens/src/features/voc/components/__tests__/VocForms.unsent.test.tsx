@@ -60,7 +60,12 @@ import { ReporterReplyComposer } from '../detail/ReporterReplyComposer';
 import { VocDetailBody } from '../detail/VocDetailBody';
 import { ReporterVocDetail } from '../reporter/ReporterVocDetail';
 import { useDetailCloseGuard } from '../detail/useDetailCloseGuard';
-import { DETAIL_ENVELOPE } from '../detail/__tests__/_fixtures';
+import {
+  DETAIL_ENVELOPE,
+  makeInternalCommentReceipt,
+  makePublicUpdateReceipt,
+  makeReporterReplyReceipt,
+} from '../detail/__tests__/_fixtures';
 import { VocTriageScreen } from '../triage/VocTriageScreen';
 import type { MeResponse } from '../../../../lib/api/me';
 
@@ -137,27 +142,36 @@ beforeEach(() => {
       }
       if (url.includes('/apply-public-update-candidate')) return json({ status: 'applied' }, 200);
       if (url.includes('/public-updates')) {
-        return json({
-          voc: { ...DETAIL_ENVELOPE, updated_at: '2026-10-02T00:00:00Z' },
-          public_update: {
-            id: 'e-1',
-            voc_id: DETAIL_ENVELOPE.id,
-            reporter_facing_status_before: DETAIL_ENVELOPE.reporter_facing_status,
-            reporter_facing_status_after: DETAIL_ENVELOPE.reporter_facing_status,
-          },
-        }, 201);
+        return json(
+          makePublicUpdateReceipt(
+            { ...DETAIL_ENVELOPE, updated_at: '2026-10-02T00:00:00Z' },
+            {
+              id: 'e-1',
+              reporter_facing_status_before: DETAIL_ENVELOPE.reporter_facing_status,
+              reporter_facing_status_after: DETAIL_ENVELOPE.reporter_facing_status,
+            },
+          ),
+          201,
+        );
       }
       if (url.includes('/internal-comments')) {
-        return json({
-          internal_comment: { id: 'c-1', created_at: '2026-10-02T00:00:00Z' },
-          voc: DETAIL_ENVELOPE,
-        }, 201);
+        return json(
+          makeInternalCommentReceipt(DETAIL_ENVELOPE, {
+            id: 'c-1',
+            actor_id: ME_ADMIN.actor.id,
+            created_at: '2026-10-02T00:00:00Z',
+          }),
+          201,
+        );
       }
       if (url.includes('/reporter-replies')) {
-        return json({
-          reporter_reply: { id: 'r-1', created_at: '2026-10-02T00:00:00Z' },
-          voc: DETAIL_ENVELOPE,
-        }, 201);
+        return json(
+          makeReporterReplyReceipt(DETAIL_ENVELOPE, {
+            id: 'r-1',
+            created_at: '2026-10-02T00:00:00Z',
+          }),
+          201,
+        );
       }
       if (url.includes('/description')) {
         return json({ ...DETAIL_ENVELOPE, title: '수정한 제목', updated_at: '2026-10-02T00:00:00Z' }, 200);
@@ -454,19 +468,18 @@ describe('5. PublicUpdateComposer & InternalCommentComposer standalone reload gu
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input).includes('/public-updates') && (init?.method ?? 'GET').toUpperCase() === 'POST') {
         return json(
-          {
-            voc: {
+          makePublicUpdateReceipt(
+            {
               ...DETAIL_ENVELOPE,
               reporter_facing_status: 'reviewing',
               updated_at: '2026-10-02T00:00:00Z',
             },
-            public_update: {
+            {
               id: 'e-1',
-              voc_id: DETAIL_ENVELOPE.id,
               reporter_facing_status_before: DETAIL_ENVELOPE.reporter_facing_status,
               reporter_facing_status_after: 'reviewing',
             },
-          },
+          ),
           201,
         );
       }
