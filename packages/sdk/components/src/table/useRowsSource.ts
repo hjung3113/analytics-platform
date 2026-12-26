@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { filterRows, groupPage, sortAndPage, validateFilters, type ApiResponse, type GroupedPageResult, type TableQuery } from '@ap/contracts';
+import { filterRows, groupPage, sortAndPage, validateFilters, type ApiResponse, type ColumnFilter, type GroupedPageResult, type TableQuery } from '@ap/contracts';
 import { columnKind } from './columnPresentation';
 import type { PlatformColumn, PlatformDataTableProps, TableLoadPage } from './PlatformDataTable';
 import type { TableFilterField } from './filterFields';
@@ -67,10 +67,22 @@ function envelope<T>(correlationId: string, rows: readonly T[], total: number, g
   return { outcome: total === 0 ? 'empty' : 'ok', data: { rows: [...rows], total, ...(groups ? { groups } : {}) }, assessments: [], trust: null, correlationId };
 }
 
-function localPage<T>(correlationId: string, rows: readonly T[], query: TableQuery, columns: PlatformColumn<T>[], fields: TableFilterField[] | undefined): ApiResponse<GroupedPageResult<T>> {
+function filterModel<T>(columns: PlatformColumn<T>[], fields: TableFilterField[] | undefined) {
   const byId = new Map(columns.map(c => [c.id, c]));
-  const accessor = (row: T, id: string) => byId.get(id)?.value?.(row) ?? (row as Record<string, unknown>)[id];
-  const specs = Object.fromEntries([...columns.flatMap(c => c.filter ? [[c.id, c.filter] as const] : []), ...(fields ?? []).map(f => [f.id, f.spec] as const)]);
+  return {
+    accessor: (row: T, id: string) => byId.get(id)?.value?.(row) ?? (row as Record<string, unknown>)[id],
+    specs: Object.fromEntries([...columns.flatMap(c => c.filter ? [[c.id, c.filter] as const] : []), ...(fields ?? []).map(f => [f.id, f.spec] as const)]),
+  };
+}
+
+/** The given rows that pass the column filters, on every page. A filter list the read refuses hides nothing. */
+export function rowsPassingFilters<T>(rows: readonly T[], filters: ColumnFilter[], columns: PlatformColumn<T>[], fields: TableFilterField[] | undefined): readonly T[] {
+  const { accessor, specs } = filterModel(columns, fields);
+  return filters.length > 0 && validateFilters(filters, specs).ok ? filterRows(rows, filters, accessor, { specs }) : rows;
+}
+
+function localPage<T>(correlationId: string, rows: readonly T[], query: TableQuery, columns: PlatformColumn<T>[], fields: TableFilterField[] | undefined): ApiResponse<GroupedPageResult<T>> {
+  const { accessor, specs } = filterModel(columns, fields);
   if (query.filters?.length) {
     const check = validateFilters(query.filters, specs);
     if (!check.ok) return { outcome: 'error', data: null, assessments: [], trust: null, correlationId, message: `filter rejected: ${check.reason} (${check.filter.id})`, recovery: { retryable: false } };

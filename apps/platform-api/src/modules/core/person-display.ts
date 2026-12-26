@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import type { Tx } from '../../db/tx.js';
-import { UUID_REGEX } from '../../lib/http-headers.js';
+import { UUID_PATTERN } from '../../lib/input/fields.js';
 
 export function loginId(email: string): string {
   return email.split('@', 1)[0] ?? email;
@@ -25,7 +25,7 @@ export async function projectInternalPeople(tx: Tx, workspaceId: string, ids: re
   const result = await tx.execute<{ id: string; display_name: string; email: string | null; displayed: boolean; display_name_is_login: boolean }>(sql`
     WITH directory AS (
       SELECT id, display_name, btrim(display_name, ${nameWhitespace}) AS trimmed_name,
-        CASE WHEN email ~ ${emailShape} AND split_part(email, '@', 1) !~* ${UUID_REGEX.source}
+        CASE WHEN email ~ ${emailShape} AND split_part(email, '@', 1) !~* ${UUID_PATTERN.source}
           THEN email END AS email
       FROM core.actors
       WHERE workspace_id = ${workspaceId}::uuid AND actor_type = 'internal_member'

@@ -1,5 +1,5 @@
 import type { Text } from '@ap/kernel';
-import { HW_TIME_LABELS, HW_TIME_CHART_LABELS, HW_TIME_NEW_PANEL_LABELS, HW_TIME_OVERVIEW_LABELS, HW_TIME_STEPPED_LABELS } from './manifestLabels';
+import { HW_TIME_ANSWER_LABELS, HW_TIME_LABELS, HW_TIME_CHART_LABELS, HW_TIME_NEW_PANEL_LABELS, HW_TIME_OVERVIEW_LABELS, HW_TIME_STEPPED_LABELS } from './manifestLabels';
 
 export const HW_TIME_MESSAGES = {
   ...HW_TIME_LABELS,
@@ -114,7 +114,6 @@ export const HW_TIME_OVERVIEW_MESSAGES = {
   moduleStatusNote: { ko: 'Module 시간은 선택한 Motion의 합이며, 상태는 선택한 Motion의 서버 판정을 모은 결과입니다.', en: 'Module time sums checked Motions; status rolls up the server judgements of checked Motions.' },
   runReady: { ko: '표시할 회차 {points}개 · 일별 평균 {daily}개', en: '{points} runs · {daily} daily averages to display' },
   invalidPanelFilters: { ko: '이 패널만 필터가 유효하지 않아 결과를 표시하지 않습니다.', en: 'Panel-only filters are invalid; results are hidden.' },
-  noChecks: { ko: '표시할 Module·Motion을 선택하세요.', en: 'Select Modules and Motions to display.' },
   hiddenDrill: { ko: '선택한 Module 또는 Motion이 표시 조건에서 꺼져 있습니다.', en: 'The picked Module or Motion is unchecked in the display filters.' },
   back: { ko: 'Module 선택 해제', en: 'Clear Module selection' },
   synthetic: { ko: '합성 데이터', en: 'Synthetic data' },
@@ -128,21 +127,17 @@ export const HW_TIME_WORKSPACE_MESSAGES = {
   pickModule: { ko: 'Module을 고르세요', en: 'Select a Module' },
   pickMotion: { ko: 'Motion을 고르세요', en: 'Select a Motion' },
   activeRow: { ko: '선택한 막대 행', en: 'Selected bar row' },
-  unreadablePanels: { ko: '저장된 패널 구성을 읽을 수 없어 기본 패널로 열었습니다.', en: 'The saved panel configuration could not be read, so the default panels were opened.' },
   missingPanel: { ko: '이 패널은 더 이상 없습니다: {id}', en: 'This panel is no longer available: {id}' },
-  heldPanel: { ko: '붙잡음 · 설비 {count}대 — 원래 차트의 선택이 바뀌거나 차트가 빠져도 그대로', en: 'Held · {count} equipment — stays when the original chart changes or leaves' },
-  followInstead: { ko: '따라가기로 바꾸기', en: 'Switch to follow' },
-  heldSource: { ko: '이 차트에서 붙잡은 패널이 있습니다', en: 'A panel holds this chart’s selection' },
-  heldRejected: { ko: '붙잡은 설비 선택을 적용할 수 없습니다.', en: 'The held equipment selection could not be applied.' },
+  heldPanel: { ko: '선택 유지 중 · 설비 {count}대 — 원래 차트의 선택이 바뀌거나 차트가 빠져도 그대로', en: 'Held · {count} equipment — stays when the original chart changes or leaves' },
+  heldRejected: { ko: '유지하던 설비 선택을 적용할 수 없습니다.', en: 'The held equipment selection could not be applied.' },
   followUnavailable: { ko: '연결한 차트의 선택을 읽을 수 없습니다.', en: 'The connected chart selection is unavailable.' },
-  heldEquipmentOnly: { ko: '설비 선택만 붙잡을 수 있습니다.', en: 'Only equipment selections can be held.' },
+  heldEquipmentOnly: { ko: '설비 선택만 유지할 수 있습니다.', en: 'Only equipment selections can be held.' },
   heldInputsFull: { ko: '패널 입력은 최대 {max}개까지 저장할 수 있습니다.', en: 'You can save up to {max} inputs per panel.' },
-  heldConfigurationInvalid: { ko: '이 선택을 붙잡으면 패널 구성을 저장할 수 없습니다.', en: 'Holding this selection would make the panel configuration invalid.' },
+  heldConfigurationInvalid: { ko: '이 선택을 유지하면 패널 구성을 저장할 수 없습니다.', en: 'Holding this selection would make the panel configuration invalid.' },
   panelsFull: { ko: '저장 한도 {max}개. 패널 ⋯에서 삭제하세요.', en: 'Limit: {max} saved panels. Choose Delete from a panel’s ⋯ menu.' },
-  heldTitle: { ko: '{panel} · 붙잡음', en: '{panel} · held' },
+  heldTitle: { ko: '{panel} · 선택 유지 중', en: '{panel} · held' },
   samePanelMax: { ko: '같은 패널은 {max}개까지 함께 엽니다. 이 패널은 저장된 뷰에만 있습니다.', en: 'Up to {max} of the same panel open together. This one stays in the saved view only.' },
   secondTitle: { ko: '{panel} 2', en: '{panel} 2' },
-  unsupportedPanel: { ko: '이 저장된 패널을 열 수 없습니다: {id}', en: 'This saved panel cannot be opened: {id}' },
   /** The minimized 표시 조건 chip: the current conditions in one line. */
   filterSummary: { ko: '{type} · Module {modules}/{moduleTotal} · Motion {motions}/{motionTotal}', en: '{type} · Module {modules}/{moduleTotal} · Motion {motions}/{motionTotal}' },
 } satisfies Record<string, Text>;
@@ -157,9 +152,9 @@ export const HW_TIME_PANEL_MESSAGES = {
   needType: { ko: 'Module 타입이 필요합니다', en: 'A Module type is needed' },
   needMotion: { ko: 'Motion이 필요합니다', en: 'A Motion is needed' },
   needModule: { ko: 'Module이 필요합니다', en: 'A Module is needed' },
-  typeMotionModule: { ko: 'Module 타입, Motion, Module을 차례로 고르면 볼 수 있음', en: 'Choose a Module type, a Motion, then a Module to view' },
-  motionOnly: { ko: 'Motion을 고르면 볼 수 있음', en: 'Choose a Motion to view' },
-  motionModule: { ko: 'Motion, Module을 차례로 고르면 볼 수 있음', en: 'Choose a Motion, then a Module to view' },
+  typeMotionModule: { ko: 'Module 타입 → Motion → Module 선택 시 표시', en: 'Choose a Module type, a Motion, then a Module to view' },
+  motionOnly: { ko: 'Motion 선택 시 표시', en: 'Choose a Motion to view' },
+  motionModule: { ko: 'Motion → Module 선택 시 표시', en: 'Choose a Motion, then a Module to view' },
   alternateTrend: { ko: "막대의 'HTM 추세 열기'로도 열 수 있음", en: 'You can also use Open HTM trend on a bar' },
   noMotion: { ko: '선택할 Motion 없음', en: 'No Motion available to select' },
   noModule: { ko: '선택할 Module 없음', en: 'No Module available to select' },
@@ -167,9 +162,12 @@ export const HW_TIME_PANEL_MESSAGES = {
   noTarget: { ko: '계층에서 이 Module·Motion 조합을 찾을 수 없음', en: 'This Module and Motion pair is absent from the hierarchy' },
   noPanelInput: { ko: '이 패널에 연결된 입력 없음', en: 'No input connected to this panel' },
   noTypeData: { ko: '이 패널에 연결된 Module 타입 결과 없음', en: 'No Module type result connected to this panel' },
-  filtered: { ko: '필터로 가려진 결과', en: 'Results hidden by filters' },
-  filteredValues: { ko: '{values}이 표시 조건에서 빠져 있음', en: 'Hidden by display filters: {values}' },
-  showInFilter: { ko: '필터에서 다시 표시', en: 'Show in filters' },
+  hiddenByChecks: { ko: '체크 해제로 가려진 결과', en: 'Results hidden by unchecked items' },
+  uncheckedValues: { ko: '계층에서 체크 해제함: {values}', en: 'Unchecked in the hierarchy: {values}' },
+  uncheckedAll: { ko: '계층에서 모두 체크 해제함', en: 'Everything is unchecked in the hierarchy' },
+  showAgain: { ko: '다시 표시', en: 'Show again' },
+  /** The words of the hierarchy head's button (SDK `chartShowAll`), which does the same. */
+  showAll: { ko: '모두 보이기', en: 'Show all' },
   localFilterEmpty: { ko: '패널 필터에 맞는 결과 없음', en: 'No results match the panel filters' },
   resetPanelFilter: { ko: '패널 필터 초기화', en: 'Reset panel filters' },
   noExceedance: { ko: '상한 초과 0건', en: 'No upper-limit exceedances' },
@@ -216,10 +214,11 @@ export const HW_TIME_STEPPED_MESSAGES = {
   distributionCaption: { ko: '{module} · {motion} 회차 {total}개 · 설비 {equipment}', en: '{module} · {motion} · {total} runs · {equipment} equipment' },
   distributionX: { ko: '회차별', en: 'Per run' },
   distributionCount: { ko: '회차', en: 'Runs' },
-  distributionUpper: { ko: 'HTM 상한 {value}s', en: 'HTM upper {value}s' },
-  distributionLower: { ko: 'HTM 하한 {value}s', en: 'HTM lower {value}s' },
+  distributionUpper: { ko: 'HTM 상한 {value} {unit}', en: 'HTM upper {value} {unit}' },
+  distributionLower: { ko: 'HTM 하한 {value} {unit}', en: 'HTM lower {value} {unit}' },
   selectionEquipment: { ko: '분석 선택 설비', en: 'Analysis selection equipment' },
   selectionInvalid: { ko: '원본 표 거르기에 사용할 설비는 1대 이상, 최대 {limit}대까지 지정할 수 있습니다.', en: 'The raw table filter needs between 1 and {limit} distinct equipment IDs.' },
+  openModule: { ko: '모듈 상세', en: 'Module details' },
   openTrend: { ko: 'HTM 추세 열기', en: 'Open HTM trend' },
   drillTo: { ko: '{value}로 내려가기', en: 'Drill into {value}' },
   recipe: { ko: 'Recipe: 분리 안 됨', en: 'Recipe: unsplit' },
@@ -274,9 +273,7 @@ export const HW_TIME_CHART_MESSAGES = {
 } as const;
 
 export const HW_TIME_RANGE_MESSAGES = {
-  breakdown: { ko: '설비별 평균', en: 'Mean by equipment' },
-  linkedDistribution: { ko: '구간 분포', en: 'Range distribution' },
-  equipmentList: { ko: '설비 목록', en: 'Equipment list' },
+  ...HW_TIME_ANSWER_LABELS,
   entirePeriod: { ko: '전체 기간', en: 'Full period' },
   rangeClear: { ko: '구간 지우기', en: 'Clear range' },
   nextAnalysis: { ko: '다음 분석', en: 'Next analysis' },
@@ -288,6 +285,14 @@ export const HW_TIME_RANGE_MESSAGES = {
   runCount: { ko: '건수', en: 'Runs' },
   fullPeriodDelta: { ko: '전체 대비 ({unit})', en: 'Δ from full ({unit})' },
   equipmentDetails: { ko: '{equipment} 상세 열기', en: 'Open {equipment} details' },
+} satisfies Record<string, Text>;
+
+/** What a row of «최근 본 화면» says comes back with it. */
+export const HW_TIME_RECENT_MESSAGES = {
+  count: { ko: '{count}개', en: '{count}' },
+  trendRange: { ko: '추세 구간', en: 'Trend range' },
+  detail: { ko: '설비 상세', en: 'Equipment details' },
+  comparison: { ko: '설비 비교', en: 'Equipment comparison' },
 } satisfies Record<string, Text>;
 
 export const HW_TIME_RUN_SOURCE_MESSAGES = {
@@ -303,7 +308,7 @@ export const HW_TIME_RUN_SOURCE_MESSAGES = {
   duration: { ko: '소요 시간', en: 'Duration' },
   verdict: { ko: 'HTM 판정', en: 'HTM verdict' },
   needTarget: { ko: '회차를 보려면 Module과 Motion을 고르세요.', en: 'Choose a Module and Motion to see runs.' },
-  targetExcluded: { ko: '회차를 보려면 조회 조건에서 해당 Module과 Motion을 표시하세요.', en: 'Show this Module and Motion in the query filters to see runs.' },
+  targetExcluded: { ko: '회차를 보려면 계층에서 해당 Module과 Motion을 체크하세요.', en: 'Check this Module and Motion in the hierarchy to see runs.' },
   unavailable: { ko: '회차 수를 불러올 수 없습니다.', en: 'The run count is unavailable.' },
   droppedRange: { ko: '현재 추세에 선택한 구간이 없어 구간을 적용하지 않았습니다.', en: 'The selected range is unavailable in this trend.' },
   changedTarget: { ko: '추세 대상이 바뀌어 기존 선택 구간을 지웠습니다.', en: 'The range was cleared because the trend target changed.' },
@@ -313,7 +318,7 @@ export const HW_TIME_RUN_SOURCE_MESSAGES = {
   trend: { ko: '추세에서 다른 설비와 날짜를 고를 수 있도록 조회 기간 전체를 보여 줍니다.', en: 'The trend keeps the full query period so you can select other equipment and dates.' },
   summary: { ko: '조회 기간 전체의 집계를 비교합니다.', en: 'This comparison uses aggregates for the full query period.' },
   sourceRange: { ko: '설비별 집계는 조회 기간 전체에서 계산합니다.', en: 'Equipment aggregates use the full query period.' },
-  held: { ko: '붙잡은 설비를 보여 줍니다.', en: 'This table uses the held equipment selection.' },
+  held: { ko: '이전에 선택한 설비를 보여 줍니다.', en: 'This table uses the held equipment selection.' },
   scatter: { ko: '회차 산점도는 조회 조건에 맞는 표본을 보여 줍니다.', en: 'The scatter shows sampled runs under the query conditions.' },
   detached: { ko: '구간 분포의 연결이 해제돼 있습니다.', en: 'The range distribution is unlinked.' },
   conditions: { ko: '이 패널은 조회 조건을 따릅니다.', en: 'This panel uses the query conditions.' },

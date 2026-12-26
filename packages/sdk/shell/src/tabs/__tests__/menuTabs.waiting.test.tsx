@@ -1,0 +1,52 @@
+import { act, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+/** What a pick does while the code of the tab list is still on its way (#4523). Each test loads the shell anew, because loaded code stays. */
+let arrive: () => Promise<void>;
+let shell: typeof import('./test-support');
+let tidy: () => void;
+beforeEach(async () => {
+  vi.resetModules();
+  let release = () => {};
+  const held = new Promise<void>(resolve => { release = resolve; });
+  vi.doMock('../WindowTabs', async () => { await held; return vi.importActual('../WindowTabs'); });
+  shell = await import('./test-support');
+  tidy = shell.setUpTabsApp();
+  arrive = async () => {
+    await act(async () => { release(); await vi.importActual('../WindowTabs'); });
+    await shell.settle();
+  };
+});
+afterEach(() => { tidy(); vi.doUnmock('../WindowTabs'); });
+
+it('drops a pick of the person before when another one is there by the time the code comes', async () => {
+  const { rerender } = await shell.start('/mars/a?v=1');
+  await shell.click(shell.row('b'));
+  expect(shell.title()).toBe('메뉴 a');
+  rerender(shell.app(shell.otherPerson));
+  await shell.settle();
+  await arrive();
+  expect([shell.title(), shell.strip(), window.location.pathname]).toEqual(['메뉴 a', null, '/mars/a']);
+  await shell.open('c');
+  expect(shell.names()).toEqual(['메뉴 a', '*메뉴 c']);
+});
+
+it('does not close a menu search opened after the one the pick was made in', async () => {
+  await shell.start('/mars/a?v=1');
+  await shell.search('b');
+  await act(async () => { shell.host.setPaletteOpen(false); });
+  await act(async () => { shell.host.setPaletteOpen(true); });
+  await arrive();
+  await waitFor(() => { expect(shell.names()).toEqual(['메뉴 a', '*메뉴 b']); });
+  expect(screen.getByRole('option', { name: /메뉴 c/ })).toBeTruthy();
+});
+
+it('keeps the only tab’s screen as a tab when the person went to the board before there was a list', async () => {
+  await shell.start('/mars/a?v=1&part=x');
+  await act(async () => { shell.host.navigate('/board'); });
+  await shell.search('c');
+  await arrive();
+  await waitFor(() => { expect(shell.names()).toEqual(['메뉴 a', '*메뉴 c']); });
+  await shell.click(shell.card('메뉴 a'));
+  expect([shell.title(), shell.host.pageParam('part')]).toEqual(['메뉴 a', 'x']);
+});

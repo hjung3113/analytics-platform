@@ -3,7 +3,7 @@ import type { CustomSeriesOption } from 'echarts/charts';
 import type { ChartPoint, ChartSeries } from './AnalysisChartFrame';
 import { chartTheme, token } from './EChart';
 import { CHART_MARKS, chartMarkFontSize } from './chartMarks';
-import { chartTextLineHeight, measureChartText, measureChartTextLines, type ChartTextFont } from './chartTextMeasure';
+import { chartTextLineHeight, measureChartText, measureChartTextLines, type ChartTextFont, type TextWidthOf } from './chartTextMeasure';
 import { helperSeriesId } from './helperSeriesId';
 import { itemAt } from '../itemAt';
 import { heatmapCellGap, heatmapCellRadius, heatmapSymbolSize, roundedHeatmapPath } from './analysisChartGeometry';
@@ -86,6 +86,38 @@ export function statusRing(size: number) {
   return { border, backing: backing >= 0.5 ? backing : 0 };
 }
 type HeatmapRingItem = { value: (number | null)[]; stroke: string };
+type HeatmapRect = { x: number; y: number; width: number; height: number };
+type HeatmapCellApi = { value: (dimension: number) => unknown; coord: (point: unknown[]) => number[]; size?: (size: number[]) => number[]; getDevicePixelRatio?: () => number };
+
+/** Silent marks drawn cell by cell, at the size the engine gives the cells. */
+function heatmapCellMarks<T extends { value: (number | null)[] }>(
+  id: string,
+  z: number,
+  items: readonly T[],
+  symbolSize: number[],
+  drawCell: (item: T, cell: HeatmapRect, api: HeatmapCellApi) => object,
+  /** What `drawCell` paints with, written into the data: a held drawing compares data, and any two functions as equal. */
+  drawnWith?: (item: T) => object,
+) {
+  const [width = 0, height = 0] = symbolSize;
+  const unmeasured = width === 0 && height === 0;
+  return {
+    id, type: 'custom', z, silent: true, animation: false, clip: true, tooltip: { show: false }, emphasis: { disabled: true },
+    data: items.map((c, index) => {
+      const value = [c.value[0], c.value[1], index];
+      return drawnWith ? { value, ...drawnWith(c) } : value;
+    }),
+    renderItem: (params: { coordSys?: { width: number; height: number } } | null, api: HeatmapCellApi) => {
+      // The band size uses the absolute axis span even when margins leave a negative grid dimension.
+      const grid = params?.coordSys;
+      if (grid && (grid.width <= 0 || grid.height <= 0)) return;
+      const [cx = 0, cy = 0] = api.coord([api.value(0), api.value(1)]);
+      const live = unmeasured ? api.size?.([1, 1]) : undefined;
+      const [cellWidth, cellHeight] = live ? heatmapSymbolSize(live[0] ?? 0, live[1] ?? 0, 1, 1) : [width, height];
+      return drawCell(itemAt(items, Number(api.value(2))), { x: cx - cellWidth / 2, y: cy - cellHeight / 2, width: cellWidth, height: cellHeight }, api);
+    },
+  };
+}
 
 function heatmapRectRing<T extends HeatmapRingItem>(
   id: string,
@@ -94,31 +126,17 @@ function heatmapRectRing<T extends HeatmapRingItem>(
   symbolSize: number[],
   measureRing: (shortSide: number, item: T) => { lineWidth: number; inset: number; stroke?: string },
 ) {
-  const [width = 0, height = 0] = symbolSize;
-  const unmeasured = width === 0 && height === 0;
-  return {
-    id, type: 'custom', z, silent: true, animation: false, clip: true, tooltip: { show: false }, emphasis: { disabled: true },
-    data: items.map((c, index) => [c.value[0], c.value[1], index]),
-    renderItem: (params: { coordSys?: { width: number; height: number } } | null, api: { value: (dimension: number) => unknown; coord: (point: unknown[]) => number[]; size?: (size: number[]) => number[] }) => {
-      // The band size uses the absolute axis span even when margins leave a negative grid dimension.
-      const grid = params?.coordSys;
-      if (grid && (grid.width <= 0 || grid.height <= 0)) return;
-      const [cx = 0, cy = 0] = api.coord([api.value(0), api.value(1)]);
-      const live = unmeasured ? api.size?.([1, 1]) : undefined;
-      const [cellWidth, cellHeight] = live ? heatmapSymbolSize(live[0] ?? 0, live[1] ?? 0, 1, 1) : [width, height];
-      const cellDrawn = cellWidth > 0 && cellHeight > 0;
-      const item = itemAt(items, Number(api.value(2)));
-      const { lineWidth, inset, stroke = item.stroke } = measureRing(Math.min(cellWidth, cellHeight), item);
-      const shape = {
-        x: cx - cellWidth / 2 + inset,
-        y: cy - cellHeight / 2 + inset,
-        width: Math.max(0, cellWidth - 2 * inset),
-        height: Math.max(0, cellHeight - 2 * inset),
-        r: Math.max(0, heatmapCellRadius(cellWidth, cellHeight) - inset),
-      };
-      return { type: 'rect', ignore: !cellDrawn || lineWidth <= 0, shape, style: { fill: 'none', stroke, lineWidth, lineDash: item.value[2] === null ? 'dashed' : undefined }, blur: { style: { opacity: 1 } } };
-    },
-  };
+  return heatmapCellMarks(id, z, items, symbolSize, (item, cell) => {
+    const { lineWidth, inset, stroke = item.stroke } = measureRing(Math.min(cell.width, cell.height), item);
+    const shape = {
+      x: cell.x + inset,
+      y: cell.y + inset,
+      width: Math.max(0, cell.width - 2 * inset),
+      height: Math.max(0, cell.height - 2 * inset),
+      r: Math.max(0, heatmapCellRadius(cell.width, cell.height) - inset),
+    };
+    return { type: 'rect', ignore: cell.width <= 0 || cell.height <= 0 || lineWidth <= 0, shape, style: { fill: 'none', stroke, lineWidth, lineDash: item.value[2] === null ? 'dashed' : undefined }, blur: { style: { opacity: 1 } } };
+  }, ({ stroke }) => ({ stroke }));
 }
 
 // Pixel borders share the same inset geometry and paint before the selection series.
@@ -196,8 +214,49 @@ export function heatmapStatusOutlines(
   ];
 }
 
+/** The edge of a heatmap cell on which its category marks a status (#4647). */
+export type HeatmapStatusEdge = 'top' | 'bottom';
+
+/** Widths of the closed ring and of the band that includes it, in px. */
+export function heatmapEdgeFrame({ width, height }: { width: number; height: number }) {
+  const share = Math.min(1, Math.max(0, height) / CHART_MARKS.heatmapEdgeFullHeight);
+  return { ring: Math.min(CHART_MARKS.heatmapEdgeRing * share, Math.max(0, width) / 4), band: CHART_MARKS.heatmapEdgeBand * share };
+}
+/** The frame as drawn: marks of full width are whole device pixels, at least one, and the band is thicker than the ring. Thinned marks keep their proportion. */
+function snappedEdgeFrame(cell: { width: number; height: number }, ratio: number) {
+  const { ring, band } = heatmapEdgeFrame(cell);
+  const ringPixels = Math.max(1, Math.round(CHART_MARKS.heatmapEdgeRing * ratio));
+  const bandPixels = Math.max(ringPixels + 1, Math.round(CHART_MARKS.heatmapEdgeBand * ratio));
+  return {
+    ring: ring === CHART_MARKS.heatmapEdgeRing ? ringPixels / ratio : ring,
+    band: band === CHART_MARKS.heatmapEdgeBand ? bandPixels / ratio : band,
+  };
+}
+
+/** Statuses told apart by where the cell is marked: a ring, and a band on one edge. A missing reading keeps its dash in the ring. */
+export function heatmapStatusEdges(items: readonly (HeatmapRingItem & { edge: HeatmapStatusEdge })[], symbolSize: number[], takenSeriesIds: Set<string>) {
+  if (!items.length) return [];
+  return [heatmapCellMarks(helperSeriesId('__statusEdge', takenSeriesIds), 4, items, symbolSize, ({ value, stroke, edge }, cell, api) => {
+    const radius = heatmapCellRadius(cell.width, cell.height);
+    // On whole device pixels: a 1px line that falls between two is drawn over both at half strength, and the ring fades.
+    const ratio = api.getDevicePixelRatio?.() || 1;
+    const { ring, band } = snappedEdgeFrame(cell, ratio);
+    const snap = (at: number) => Math.round(at * ratio) / ratio;
+    const [x, y] = [snap(cell.x), snap(cell.y)];
+    const width = Math.max(1 / ratio, snap(cell.x + cell.width) - x);
+    const height = Math.max(1 / ratio, snap(cell.y + cell.height) - y);
+    const blur = { style: { opacity: 1 } };
+    return {
+      type: 'group', ignore: cell.width <= 0 || cell.height <= 0,
+      children: [
+        { type: 'rect', shape: { x: x + ring / 2, y: y + ring / 2, width: Math.max(0, width - ring), height: Math.max(0, height - ring), r: Math.max(0, radius - ring / 2) }, style: { fill: 'none', stroke, lineWidth: ring, lineDash: value[2] === null ? 'dashed' : undefined }, blur },
+        { type: 'rect', shape: { x, y: edge === 'top' ? y : y + height - band, width, height: band, r: edge === 'top' ? [radius, radius, 0, 0] : [0, 0, radius, radius] }, style: { fill: stroke }, blur },
+      ],
+    };
+  }, ({ stroke, edge }) => ({ stroke, edge }))];
+}
+
 type HeatmapSelectionItem = { x: number; y: number; dashed: boolean };
-type HeatmapRect = { x: number; y: number; width: number; height: number };
 type RenderSelection = Exclude<CustomSeriesOption['renderItem'], string | undefined>;
 const COMPACT_SELECTION_WIDTH = CHART_MARKS.heatmapCompactSelectionWidth;
 const COMPACT_SELECTION_HALO = CHART_MARKS.heatmapCompactSelectionHalo;
@@ -357,7 +416,8 @@ export function heatmapSelectionOutlines(
 }
 export const statusKey = (status: ChartStatus) => JSON.stringify([status.tone, status.label]);
 export const statusLabel = (status: Pick<ChartStatus, 'label' | 'reason'>) => `${status.label}${status.reason ? ` · ${status.reason}` : ''}`;
-export const statusText = (status: ChartStatus | undefined) => status ? `${statusGlyph(status)} ${statusLabel(status)}` : '';
+/** A status marked on an edge has no glyph anywhere, so its text is the name alone. */
+export const statusText = (status: ChartStatus | undefined, edge?: HeatmapStatusEdge) => !status ? '' : edge ? statusLabel(status) : `${statusGlyph(status)} ${statusLabel(status)}`;
 export function distinctStatuses(statuses: readonly (ChartStatus | undefined)[]): ChartStatus[] {
   const distinct = new Map<string, ChartStatus>();
   for (const status of statuses) if (status && !distinct.has(statusKey(status))) distinct.set(statusKey(status), status);
@@ -391,20 +451,28 @@ export function statusMarker(status: ChartStatus, paint?: { fontSize: number; co
   };
 }
 
-/** Space occupied by the centered value and rich status badge, in the font drawn by EChart. */
+/** Space occupied by the centered value and rich status badge, in the font drawn by EChart: the badge under the value or, `inline`, beside it. */
 export function heatmapStatusLabelSize(
   value: string | undefined,
   status: ChartStatus | undefined,
   font: ChartTextFont,
+  measure?: TextWidthOf,
+  inline = false,
 ) {
   if (value === undefined && !status) return { width: 0, height: 0 };
-  const lineHeight = chartTextLineHeight(font);
+  const lineHeight = chartTextLineHeight(font, measure);
   const lines = value?.split('\n') ?? [];
-  let width = value === undefined ? 0 : measureChartTextLines(value, font);
+  let width = value === undefined ? 0 : measureChartTextLines(value, font, measure);
   let height = lines.length * lineHeight;
   if (status) {
-    width = Math.max(width, measureChartText(statusGlyph(status), font) + 2 * (STATUS_MARKER_PADDING_X + STATUS_MARKER_BORDER));
-    height += lineHeight + 2 * STATUS_MARKER_BORDER;
+    const badge = { width: (measure ?? measureChartText)(statusGlyph(status), font) + 2 * (STATUS_MARKER_PADDING_X + STATUS_MARKER_BORDER), height: lineHeight + 2 * STATUS_MARKER_BORDER };
+    // Beside a value of several lines the badge stands on the last one.
+    if (inline && lines.length) {
+      const last = measureChartTextLines(lines.at(-1) ?? '', font, measure) + CHART_MARKS.heatmapStatusInlineGap + badge.width;
+      return { width: Math.max(width, last), height: height - lineHeight + Math.max(lineHeight, badge.height) };
+    }
+    width = Math.max(width, badge.width);
+    height += badge.height;
     if (lines.length) height += CHART_MARKS.heatmapStatusLabelGap;
   }
   return { width, height };

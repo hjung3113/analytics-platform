@@ -559,7 +559,7 @@ describe('MyQueuePage', () => {
   it('shows the denied panel (never empty) on initial forbidden and withdraws rows/counts when forbidden follows ok', async () => {
     createHarness(() => forbidden);
     await waitFor(() => expect(document.body.textContent).toContain('로그 검증 항목 결정'));
-    expect(document.body.textContent).toContain('내가 결정할 수 있는 로그 검증 항목');
+    expect(document.body.textContent).toContain('내가 결정할 로그 검증 항목');
     expect(document.body.textContent).not.toContain('결정할 로그 검증 항목이 없습니다.');
     // #3728: a denial is a neutral notice; asking again cannot change the answer, so there is no retry.
     expect([...document.querySelectorAll('h2')].map(heading => heading.textContent)).toContain('로그 검증 항목 결정 권한이 없습니다.');

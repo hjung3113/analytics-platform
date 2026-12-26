@@ -10,7 +10,7 @@ import { lineStatusSeries } from './linePointStatus';
 import { noteLabelWidths, selectionLabelRow } from './annotationLayout';
 import { rowSelectionLabel } from './rowSelectionLabel';
 import { selectionBand } from './selectionBand';
-import { GRID_BOTTOM, GRID_TOP, rowAxisLabelWidth, rowLabelGutter, SHARE_MAX, SHARE_UNIT } from './analysisChartGeometry';
+import { GRID_BOTTOM, GRID_TOP, rowAxisLabelWidth, rowLabelGutter, SHARE_MAX } from './analysisChartGeometry';
 import { toMs, unknownLabel } from './analysisChartShared';
 import { itemAt, lastAt } from '../itemAt';
 import type { ChartSeries } from './AnalysisChartFrame';
@@ -22,10 +22,11 @@ import { groupedRowText, MIN_LABEL_TEXT, MIN_PLOT_WIDTH, rowGroupLayout, rowGrou
 import { emptyCategoryLabels, emptyCategorySeries } from './chartEmptyCategories';
 import { helperSeriesId } from './helperSeriesId';
 import type { AxisTooltip, AxisTooltipRow } from './chartAxisTooltip';
+import { axisName, bareUnit, frameUnitPlaces, ownUnit, rowValueAxisName, unitTexts, valueWithUnit, type FrameUnitPlaces } from './chartUnit';
 import type { Selection } from './useChartRange';
 import { laneLayout, type LaneLayout, type SeriesExtremes } from './chartLanes';
 import { ACTIVE_ROW_FONT_WEIGHT, rowAxisFont, axisBreakGraphic, barRadius, chartAxisFontSize, chartFontFamily, chartMarkFontSize, CHART_MARKS, lineSymbolShown, MIN_MAX_DASH, MIN_MAX_OUTLINE_WIDTH, MIN_MAX_TOKENS, rangeBandFill, selectionRing } from './chartMarks';
-import { chartTextLineHeight, createTextWidths, type TextWidths } from './chartTextMeasure';
+import { createTextWidths, type TextWidths } from './chartTextMeasure';
 import type { ProjectedRowLabels } from './projectCategoryVisibility';
 import { partialTotalText } from './chartNumbers';
 import { labelFitsSegment } from './chartTextFit';
@@ -57,7 +58,6 @@ const PARTIAL_MARKER = 8;
 const MAX_CATEGORY_ROOM = 160;
 const GRID_LEFT = 52;
 const GRID_RIGHT = 20;
-const AXIS_NAME_GAP = 15;
 /** Extra right grid room for the right value axis' labels and name (a left axis gets 52, the plain right margin is 20). */
 const RIGHT_AXIS_ROOM = 32;
 
@@ -152,6 +152,10 @@ export type ChartOptionInput = {
   rowLabels?: ProjectedRowLabels;
   emptyCategoryLabel?: string;
   unit: string;
+  /** Where the Frame says the unit, decided from its whole data; decided here from the drawn data when omitted. */
+  unitPlaces?: FrameUnitPlaces;
+  /** Whether a vertical chart declares bars, drawn or hidden; read from the drawn series when omitted. */
+  declaresBars?: boolean;
   lang: Lang;
   stacked: boolean | undefined;
   /** An approved stackMode request enables line stacking and has aligned time data. */
@@ -302,6 +306,20 @@ export function zoomedTimes(boundaries: readonly number[] | undefined, zoom: rea
   return (x: string) => { const time = toMs(x); return time >= from && time <= to; };
 }
 
+/** How far below 0 a horizontal value axis has to reach: a value, a declared mark, or the negative pieces of a stacked row. */
+export function lowestValue({ series, stacked, others }: { series: readonly ChartSeries[]; stacked: boolean; others: Iterable<number | null> }): number {
+  let min = 0;
+  for (const value of others) min = Math.min(min, value ?? 0);
+  const sums = new Map<string, number>();
+  for (const { points } of series) for (const [x, value] of points) {
+    if (value === null || !(value < 0)) continue;
+    const sum = stacked ? (sums.get(x) ?? 0) + value : value;
+    if (stacked) sums.set(x, sum);
+    min = Math.min(min, sum);
+  }
+  return min;
+}
+
 export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const { horizontal, xType, categories, palette, lang } = i;
   const markFontSize = chartMarkFontSize();
@@ -347,7 +365,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const bounds = projectChartBounds(i);
   const segments = horizontal && !!i.stacked && i.displayed.length > 1 && (i.valueLabels === 'segment' || i.valueLabels === 'both');
   const totalTexts = horizontal && !!i.stacked && (i.valueLabels === 'total' || i.valueLabels === 'both') && i.totals?.size ? i.totals : null;
-  const totalSuffix = i.totalUnit && i.unit ? ` ${i.unit}` : '';
+  const totalSuffix = i.totalUnit && bareUnit(i.unit) ? ` ${bareUnit(i.unit)}` : '';
   const zoomedAxis = (!horizontal || i.rowPitch === undefined) && (i.zoom[0] !== 0 || i.zoom[1] !== 100);
   const visibleCategories = zoomedAxis && xType === 'category' ? zoomedCategories(categories, i.zoom) : undefined;
   // A category outside the zoomed window is not drawn, so its text is not written either.
@@ -376,8 +394,13 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     (i.rightAxis ? series.axis ?? 'left' : 'left') === axis
     && series.points.some(([x, value]) => Number.isFinite(value) && inWindow(x)));
   const hasVisibleCategoryMark = categoryMarks && [...categoryMarks.byCategory].some(([x, value]) => Number.isFinite(value) && inWindow(x));
-  const valueAxisName = i.percent || hasVisibleCategoryMark || hasValueOn('left') ? i.unit : '';
-  const rightAxisName = i.rightAxis && hasValueOn('right') ? i.rightAxis.unit : '';
+  const { places: unitPlaces, startGap } = i.unitPlaces ?? frameUnitPlaces({
+    unit: i.unit, rightUnit: i.rightAxis?.unit, horizontal, lanes: lanes !== null, rowPitch: i.rowPitch, rowLabelWidth: i.rowLabelWidth,
+    narrowsRows: groups ? 'groups' : i.rowLabels ? 'labels' : undefined, min: horizontal ? lowestValue({ series: i.displayed, stacked: !!i.stacked, others: [markMin, ...valueReferences] }) : 0,
+  });
+  const { names: [leftUnit = '', rightUnit = ''] } = unitTexts(unitPlaces, lang);
+  const valueAxisName = i.percent || hasVisibleCategoryMark || hasValueOn('left') ? leftUnit : '';
+  const rightAxisName = i.rightAxis && hasValueOn('right') ? rightUnit : '';
   const rowLabelData = horizontal ? rowEndLabels(i, lanes) : [];
   const rowLabelFont = rowLabelData.length ? { fontFamily: chartFontFamily(), fontSize: markFontSize, fontWeight: 'bold' as const } : undefined;
   const rowGutter = rowLabelGutter(i.rowLabelWidth, autoRowGutter && !groups ? categories.map(axisLabel) : [], measuredAxisFont, widthOf);
@@ -387,12 +410,13 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const anchorRoom = TOTAL_GAP + ROW_LABEL_ANCHOR_SIZE;
   const fullLabelWidth = rowLabelFont ? Math.ceil(rowLabelData.reduce((max, { text }) => Math.max(max, widthOf(text, rowLabelFont)), 0)) : 0;
   // The row identity columns on the left and the minimum plot come first; the bar-end text takes what is left (#3771).
-  // The tooltip and export retain text that the canvas ellipsizes.
+  // The rows write their texts whole together or not at all (#4747): beside its neighbours, one row without a text reads as a row without a
+  // value. The tooltip and the export still hold the texts.
   const leftNeed = !rowLabelFont ? 0 : groups && groupStyle
     ? rowGroupLayout(groups, categories, { chartWidth: i.chartWidth, gridRight: Math.min(baseGridRight, Math.max(0, i.chartWidth)) }, groupStyle, widthOf).gutter
     : categoryRoom;
   const labelWidthBudget = Math.max(0, i.chartWidth - baseGridRight - leftNeed - MIN_PLOT_WIDTH - anchorRoom);
-  const labelWidthOnCanvas = Math.min(fullLabelWidth, labelWidthBudget);
+  const labelWidthOnCanvas = fullLabelWidth <= labelWidthBudget ? fullLabelWidth : 0;
   const rawGridRight = baseGridRight + (labelWidthOnCanvas > 0 ? labelWidthOnCanvas + anchorRoom : 0);
   // A declared row-label column on a fixed-pitch chart fits both gutters into the chart, whether or not any text is drawn (#3771):
   // the right gutter first, then the row column down to its floor, then the minimum plot. Without the declaration, as before.
@@ -416,9 +440,10 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const noteWidths = noteLabelWidths(i.noteSpans, pxPerUnit, plotWidth);
   // The selection label is one more row of the note labels, above the plot, so it hides no bar's end (#4522) and never lands on a note saved over
   // it (#320). Where notes hold the first row it goes above them if the grid has the headroom, else to the next free row. Rows leave the grid alone.
-  const gridTop = !groupLayout && !horizontal && barSeries.length && (valueAxisName || rightAxisName) ? CHART_MARKS.barAxisNameTop : GRID_TOP;
-  const axisNameGap = Math.min(AXIS_NAME_GAP, gridRight);
-  const axisNameMaxWidth = Math.max(0, i.chartWidth - gridRight);
+  // The room of the names follows what is declared: hiding a series or zooming takes a name away, never moves the plot.
+  // An axis name is no part of the engine's bounds, so its line is kept free here.
+  const nameTop = (i.declaresBars ?? barSeries.length > 0) ? CHART_MARKS.barAxisNameTop : CHART_MARKS.axisNameTop;
+  const gridTop = !horizontal && unitPlaces.some(({ onAxis }) => onAxis) ? nameTop : GRID_TOP;
   // An inside label gets ECharts' default outline in the band colour, which reads as the word drawn twice (#2790): plain text in the selection colour on the card surface, so it keeps 4.5:1 over the band and a line's area fill with any accent.
   const selectionAxis = horizontal ? 'yAxis' : 'xAxis';
   const selectionName = formatText(COMPONENTS_MESSAGES.chartSelection, lang);
@@ -438,19 +463,8 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   /** A horizontal chart has rows above the band, not headroom: the label sits in the gap under the last selected row. */
   function horizontalSelectionLabel() {
     const ends = i.selection ? [categories.indexOf(i.selection.from), categories.indexOf(i.selection.to)] : [];
-    // Without a row pitch the value axis name ends beside the plot and stands on its bottom edge, in the caption size of the mounted chart.
-    // ECharts shortens each of its lines to the canvas.
-    const nameRoom = () => {
-      const font = rowAxisFont(i.rowAxisFontSize);
-      const drawn = format.truncateText(valueAxisName, axisNameMaxWidth, `${font.fontWeight} ${font.fontSize}px ${font.fontFamily}`, '...');
-      return {
-        widths: drawn.split('\n').map(line => Math.max(0, Math.ceil(widthOf(line, font) - axisNameGap + SELECTION_LABEL_PADDING[1]))),
-        lineHeight: chartTextLineHeight(font, widthOf),
-      };
-    };
-    const axisName = i.selection && i.rowPitch === undefined && !lanes && valueAxisName ? nameRoom() : { widths: [], lineHeight: 0 };
     return rowSelectionLabel(ends.length && Math.min(...ends) >= 0 ? Math.max(...ends) : null, selectionName, { ...selectionChip, ...selectionFont },
-      { width: selectionWidth, lineHeight: chartTextLineHeight(selectionFont, widthOf) }, axisName);
+      selectionWidth);
   }
   function verticalSelectionLabel(selection: { from: string; to: string }) {
     return { ...selectionChip, padding: [...SELECTION_LABEL_PADDING], textBorderWidth: 0,
@@ -499,9 +513,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     id: helperSeriesId('__rowLabel', takenSeriesIds), type: 'scatter', silent: true, animation: false, z: 4,
     symbol: 'circle', symbolSize: ROW_LABEL_ANCHOR_SIZE, itemStyle: { color: 'transparent', opacity: 1 },
     tooltip: { show: false },
-    label: { show: true, position: 'right', distance: TOTAL_GAP, color: palette.totalText, ...rowLabelFont,
-      ...(labelWidthOnCanvas < fullLabelWidth ? { width: labelWidthOnCanvas, overflow: 'truncate', ellipsis: '…' } : {}),
-    },
+    label: { show: true, position: 'right', distance: TOTAL_GAP, color: palette.totalText, ...rowLabelFont },
     // `text` is data as well as the formatter's result: a declared panel holds an equal drawing, and functions compare equal (#3771).
     data: rowLabelData.map(({ category, end, text }) => ({ value: [end, category], text, label: { formatter: () => text } })),
   } : undefined;
@@ -552,7 +564,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     const right = i.rightAxis && s.axis === 'right' ? i.rightAxis : null;
     const axis = right ?? i;
     const unit = i.tooltipSeriesUnit ? i.tooltipSeriesUnit(s.id) : s.unit?.trim();
-    return `${axis.valueFormat(v)} ${unit || axis.unit}`;
+    return valueWithUnit(axis.valueFormat(v), unit || axis.unit);
   }
   function seriesTooltipRow(index: number, name: string, value: string, extra = '', marker?: string) {
     const dot = marker || format.getTooltipMarker(itemAt(palette.series, index).fill);
@@ -578,7 +590,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       const value = y === null && isAbsent(s, x) ? notApplicableText
         : (y === null ? emptyLabels?.get(x) : undefined) ?? seriesTooltipValue(s, y);
       const status = statuses.get(chartPointKey({ seriesId: s.id, x }));
-      const bound = bounds && !i.previousIds.has(s.id) ? ` · ${boundText(bounds, x, i.boundFormat ?? i.valueFormat)}` : '';
+      const bound = bounds && !i.previousIds.has(s.id) ? ` · ${boundText(bounds, x, v => valueWithUnit((i.boundFormat ?? i.valueFormat)(v), i.unit))}` : '';
       // The min/max outlines carry no text, so the tooltip names them (#3325).
       const e = y === null ? undefined : i.extremes?.get(s.id);
       const extreme = e?.min.x === x ? ` · ${formatText(COMPONENTS_MESSAGES.chartMin, lang)}` : e?.max.x === x ? ` · ${formatText(COMPONENTS_MESSAGES.chartMax, lang)}` : '';
@@ -599,7 +611,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     }
     const mark = category === undefined ? undefined : categoryMarks?.byCategory.get(category);
     // The value mark is not a series line: it stays below the series lines and takes one of the fitted lines.
-    const markRow = categoryMarks && mark !== undefined ? escapeHtml(`${categoryMarks.label}: ${i.valueFormat(mark)} ${i.unit}`) : undefined;
+    const markRow = categoryMarks && mark !== undefined ? escapeHtml(`${categoryMarks.label}: ${valueWithUnit(i.valueFormat(mark), i.unit)}`) : undefined;
     const fixed = markRow === undefined ? [] : [markRow];
     const rowLabel = tooltipRowLabel(category);
     if (rowLabel !== undefined) fixed.push(rowLabel);
@@ -615,7 +627,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       : [...(header === undefined ? [] : [header]), ...rows.map(row => row.html), ...fixed];
     return lines.join('<br/>');
   }
-  const formatSegment = (value: number) => `${i.segmentText?.get(value) ?? i.valueFormat(value)}${i.percent ? SHARE_UNIT : ''}`;
+  const formatSegment = (value: number) => i.segmentText?.get(value) ?? i.valueFormat(value);
   const shareAxis = i.percent ? { max: SHARE_MAX } : {};
   const fitY = i.yFit && !horizontal && i.displayed.every(series => (series.kind ?? 'line') === 'line');
   /** The only shown series is a solid line: it gets a light area (#2725). */
@@ -625,7 +637,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const insideLabel = (n: number) => insideLabelStyle(itemAt(palette.segmentText, n), palette.labelSurface);
   const boundExtent = bounds?.extent;
   /** A vertical value axis hides the labels that overlap (#3462): its ticks and extent stay ECharts'. */
-  const valueAxis = { type: 'value', ...(fitY ? { scale: true } : { min: valueMin }), ...shareAxis, name: valueAxisName, nameTextStyle: { align: 'right' }, splitLine: theme.splitLine, axisLabel: valueAxisLabel({}),
+  const valueAxis = { type: 'value', ...(fitY ? { scale: true } : { min: valueMin }), ...shareAxis, ...axisName(valueAxisName), nameTextStyle: { align: 'right' }, splitLine: theme.splitLine, axisLabel: valueAxisLabel({}),
     ...(boundExtent || valueReferences.length ? {
       ...axisEnds(extent => Math.min(fitY ? extent.min : 0, extent.min, boundExtent?.min ?? Infinity, ...valueReferences),
         extent => Math.max(extent.max, boundExtent?.max ?? -Infinity, ...valueReferences)),
@@ -641,9 +653,9 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   };
   const option = {
     // Row-pitch mode: no containLabel, so the category band is exactly height - top - bottom = rows × pitch and row i starts at top + i × pitch (the reveal maths relies on it).
-    grid: groupLayout ? { left: groupLayout.gutter, right: gridRight, top: GRID_TOP, bottom: GRID_BOTTOM, containLabel: false } : horizontal && i.rowPitch !== undefined ? { left: pitchGutter, right: gridRight, top: GRID_TOP, bottom: GRID_BOTTOM, containLabel: false }
-      : { left: GRID_LEFT, right: gridRight, top: gridTop, bottom: GRID_BOTTOM, ...(horizontal ? { containLabel: true } : {}) },
-    ...(fitY && i.axisBreak ? { graphic: [axisBreakGraphic(i.axisBreak, { left: 52, top: GRID_TOP, bottom: GRID_BOTTOM }, { line: theme.axisLine.lineStyle.color, surface: palette.labelSurface })] } : {}),
+    grid: groupLayout ? { left: groupLayout.gutter, right: gridRight, top: GRID_TOP, bottom: GRID_BOTTOM, containLabel: false, outerBoundsContain: 'axisLabel' } : horizontal && i.rowPitch !== undefined ? { left: pitchGutter, right: gridRight, top: GRID_TOP, bottom: GRID_BOTTOM, containLabel: false, outerBoundsContain: 'axisLabel' }
+      : { left: GRID_LEFT, right: gridRight, top: gridTop, bottom: GRID_BOTTOM, ...(horizontal ? { containLabel: true } : { outerBoundsContain: 'axisLabel' }) },
+    ...(fitY && i.axisBreak ? { graphic: [axisBreakGraphic(i.axisBreak, { left: 52, top: gridTop, bottom: GRID_BOTTOM }, { line: theme.axisLine.lineStyle.color, surface: palette.labelSurface })] } : {}),
     tooltip: i.itemTooltipText ? {
       trigger: 'item', ...CHART_TOOLTIP_FIT, renderMode: 'html', textStyle: { fontSize: chartAxisFontSize() }, formatter: itemTooltip,
     } : {
@@ -653,19 +665,13 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
         position: (point: [number, number], _params: unknown, dom: HTMLElement, _rect: unknown, sizes: { contentSize: [number, number] }) =>
           i.axisTooltip?.()?.position(point, sizes.contentSize, dom),
       } : {}),
-      valueFormatter: (v: number | null) => (v === null || v === undefined ? unknownLabel(lang) : `${i.valueFormat(v)} ${i.unit}`),
+      valueFormatter: (v: number | null) => (v === null || v === undefined ? unknownLabel(lang) : valueWithUnit(i.valueFormat(v), i.unit)),
     },
     // Lane mode: ticks sit at scale intervals and cannot mark lane starts, so the numbers and the unit go; lane names are drawn by the overlay's markLine.
     xAxis: lanes ? { type: 'value', min: 0, max: lanes.span || undefined, axisLabel: { show: false }, axisTick: { show: false }, splitLine: { show: false } }
       : horizontal ? { type: 'value', min: markMin < 0 || valueReferences.length ? horizontalEnds.min : valueMin,
         ...(valueReferences.length ? { max: horizontalEnds.max } : {}),
-        ...shareAxis, name: valueAxisName,
-        // Keep the horizontal end name inside the canvas without moving the ticks or row gutters.
-        ...(i.rowPitch === undefined ? {
-          nameGap: axisNameGap,
-          nameTextStyle: { align: 'right', verticalAlign: 'bottom' },
-          nameTruncate: { maxWidth: axisNameMaxWidth },
-        } : {}),
+        ...shareAxis, ...rowValueAxisName(valueAxisName, startGap),
         splitLine: theme.splitLine, ...valueAxisTicks } : timeBuckets
       ? { type: 'time', axisLine: categoryAxisLine, splitLine: { show: false }, ...(i.timeAxisLayout ?? createTimeAxisLayout())(timeBuckets, i.zoom, plotWidth) }
       : { type: 'category', data: categories, axisLine: categoryAxisLine, axisTick: { alignWithLabel: true },
@@ -713,7 +719,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
           const isSelected = hasSelected && y !== null && selectedPoints.has(key)
             && (kind !== 'bar' || barHasArea(y));
           const text = isSelected && inWindow(x) && (!marker || (kind === 'bar' && i.stacked))
-            ? i.selectedPointText?.get(selectedPointLabelKey(s.id, index)) ?? `${axis.valueFormat(y)} ${s.unit?.trim() || axis.unit}`.trim()
+            ? i.selectedPointText?.get(selectedPointLabelKey(s.id, index)) ?? valueWithUnit(axis.valueFormat(y), s.unit?.trim() ? ownUnit(s.unit, axis.unit) : '')
             : undefined;
           const selectedPaint = isSelected && barDecorations ? (barPaint ??= selectedBarPaint(palette, color)) : undefined;
           const stackLabel = selectedPaint && i.stacked && text !== undefined
@@ -847,7 +853,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
 
 /** The right value axis: its own scale from 0, no grid lines (the left axis owns them), its unit above the labels. */
 function rightValueAxis(name: string) {
-  return { type: 'value', min: 0, position: 'right', name, nameTextStyle: { align: 'left' }, splitLine: { show: false }, axisLabel: valueAxisLabel({}) };
+  return { type: 'value', min: 0, position: 'right', ...axisName(name), nameTextStyle: { align: 'left' }, splitLine: { show: false }, axisLabel: valueAxisLabel({}) };
 }
 
 /** A separator at every lane start with the series name under the plot, cut to its lane's pixel width. Reference markLines are ignored in lane mode: x is no longer one value scale. */

@@ -233,7 +233,7 @@ describe.skipIf(!runIntegration)('lib/tombstone saved-view set moves (#3764)', (
       expect(await rows(from, view.id)).toEqual(before);
       expect(await rows(to, view.id)).toEqual([]);
       expect(failure).toMatchObject({ code: 'incomplete', message: 'row move: removed 2, inserted 1' });
-      expect(probe).toMatchObject({ code: '25P02' });
+      expect(probe).toMatchObject({ cause: { code: '25P02' } });
     } finally {
       await migrate.pool.query(`
         drop trigger move_rows_skip_share on platform.${target};

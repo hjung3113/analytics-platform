@@ -1,7 +1,7 @@
 {
   "name": "@ap/menu-log-analysis",
   "private": true,
-  "version": "0.4.1",
+  "version": "0.4.2",
   "ap": {
     "sdk": ">=0.68.0 <0.69.0"
   },
@@ -23,7 +23,7 @@
     "@ap/feature-screens": "workspace:*",
     "@ap/kernel": "workspace:*",
     "@ap/mock-server": "workspace:*",
-    "lucide-react": "^1.94.0",
+    "lucide-react": "^1.95.0",
     "@ap/ui": "workspace:*"
   },
   "peerDependencies": {

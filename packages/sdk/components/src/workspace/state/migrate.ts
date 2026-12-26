@@ -314,6 +314,17 @@ function readHiddenLayout(raw: Record<string, unknown>, layout: Layout, panels: 
   }
 }
 
+/** The places of the panels that are not on screen. Whether they still belong to `layout` needs the declaration (`agreesWithLayout`). */
+function readWholeLayout(raw: Record<string, unknown>, layout: Layout): Layout | undefined {
+  try {
+    const whole = Object.hasOwn(raw, 'wholeLayout') ? readCanonicalLayout(raw.wholeLayout)?.layout : undefined;
+    return whole?.mode === layout.mode ? whole : undefined;
+  } catch {
+    // This optional record can be discarded independently of the saved layout.
+    return undefined;
+  }
+}
+
 function fromV2(
   raw: Record<string, unknown>, presetLayout?: PresetLayout, defaultPreset?: string,
 ): WorkspaceState | null {
@@ -331,11 +342,13 @@ function fromV2(
   const preferredSeen = mapRecord(raw.preferredSeen, (value) => positiveInteger(value) ? value : undefined);
   const hiddenLayout = readHiddenLayout(raw, layout, panels);
   const otherMode = readOtherMode(raw, layout);
+  const wholeLayout = readWholeLayout(raw, layout);
   return fields<WorkspaceState>(raw, {
     version: 2, preset, layout,
     ...(panels ? { panels } : {}), ...(shell ? { shell } : {}), ...(maximized ? { maximized } : {}),
     ...(memory ? { memory } : {}), ...(sharedRows ? { sharedRows } : {}), ...(preferredSeen ? { preferredSeen } : {}),
     ...(hiddenLayout ? { hiddenLayout } : {}), ...(otherMode ? { otherMode } : {}),
+    ...(wholeLayout ? { wholeLayout } : {}),
   });
 }
 

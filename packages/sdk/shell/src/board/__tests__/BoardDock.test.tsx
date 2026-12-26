@@ -9,7 +9,10 @@ import { I18nProvider, PlatformProvider, createRegistry, useMenuQuery } from '@a
 import { useHostPlatform } from '@ap/kernel/host';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { AnalysisChartFrame, PlatformPage } from '@ap/components';
+import { DetailPanelFullscreenContext } from '@ap/ui';
 import { RouteOutlet } from '../../routing/RouteOutlet';
+import { BoardSurface } from '../BoardSurface';
+import { resetBoardPresentationForTests } from '../boardPresentation';
 import { addPane, freshBoard, parseBoardV2, setPane, setTree, type Board, type LayoutNode } from '../boardModel';
 import { groupsOf, toDockTree } from '../boardDockTree';
 import { BOARD_LAYOUT_ENGINE_KEY } from '../layoutEngine';
@@ -1510,5 +1513,556 @@ describe('dock renderer: tab total and display groups are separate caps (893e, A
     await waitFor(() => { expect(tabLabels()).toHaveLength(8); });
     await settle();
     expect(menuQuery).toHaveBeenCalledTimes(alphas);
+  });
+});
+
+describe('dock renderer: pending focus hand-offs respect user focus moves (#4834)', () => {
+  function holdTimers(delays: readonly number[] = [0]) {
+    const real = globalThis.setTimeout;
+    const realClear = globalThis.clearTimeout;
+    let nextId = 100_000;
+    let capturing = true;
+    const held = new Map<number, { delay: number; run: () => void }>();
+    const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: TimerHandler, delay?: number, ...args: unknown[]) => {
+      const ms = delay ?? 0;
+      if (capturing && typeof fn === 'function' && delays.includes(ms)) {
+        const id = nextId++;
+        held.set(id, { delay: ms, run: () => { fn(...args); } });
+        return id as unknown as ReturnType<typeof setTimeout>;
+      }
+      return real(fn, delay, ...args);
+    }) as typeof setTimeout);
+    const clearSpy = vi.spyOn(globalThis, 'clearTimeout').mockImplementation(((id?: ReturnType<typeof setTimeout>) => {
+      if (typeof id === 'number' && held.delete(id)) return;
+      realClear(id);
+    }) as typeof clearTimeout);
+    return {
+      count: (delay?: number) => (delay === undefined ? held.size : Array.from(held.values()).filter(item => item.delay === delay).length),
+      stopCapturing() { capturing = false; },
+      startCapturing() { capturing = true; },
+      flush(delay?: number) {
+        const batch = Array.from(held.entries()).filter(([, item]) => delay === undefined || item.delay === delay);
+        for (const [id] of batch) held.delete(id);
+        act(() => { for (const [, item] of batch) item.run(); });
+      },
+      restore() { capturing = false; spy.mockRestore(); clearSpy.mockRestore(); },
+    };
+  }
+
+  function trackFocusInListeners() {
+    const added = new Map<EventListenerOrEventListenerObject, boolean>();
+    const realAdd = document.addEventListener.bind(document);
+    const realRemove = document.removeEventListener.bind(document);
+    const captureOf = (options?: boolean | AddEventListenerOptions) =>
+      typeof options === 'boolean' ? options : Boolean(options?.capture);
+    const addSpy = vi.spyOn(document, 'addEventListener').mockImplementation((type, listener, options) => {
+      if (type === 'focusin' && listener) added.set(listener, captureOf(options));
+      realAdd(type, listener, options);
+    });
+    const removeSpy = vi.spyOn(document, 'removeEventListener').mockImplementation((type, listener, options) => {
+      if (type === 'focusin' && listener && added.get(listener) === captureOf(options)) added.delete(listener);
+      realRemove(type, listener, options);
+    });
+    return {
+      count: () => added.size,
+      restore() { addSpy.mockRestore(); removeSpy.mockRestore(); },
+    };
+  }
+
+  function mountSurface(sheetId: string, options: { visible?: boolean; expanded?: boolean } = {}) {
+    session = testSession(['platform:view', 'console:access']);
+    const adapter = testAdapter({
+      session: () => session,
+      subscribe: l => { listeners.add(l); return () => { listeners.delete(l); }; },
+      menuQuery: menuQuery as unknown as PlatformAdapter['menuQuery'],
+    });
+    const Outlet = () => <p>pane</p>;
+    const tree = (opts: { visible?: boolean; expanded?: boolean }) => (
+      <I18nProvider>
+        <PlatformProvider adapter={adapter} registry={registry}>
+          <DetailPanelFullscreenContext.Provider value={{ expanded: opts.expanded ?? false, toggle: () => {} }}>
+            <BoardSurface sheetId={sheetId} onSheetChange={() => {}} arrivalKey="x" visible={opts.visible ?? true} Outlet={Outlet} />
+          </DetailPanelFullscreenContext.Provider>
+        </PlatformProvider>
+      </I18nProvider>
+    );
+    const view = render(tree(options));
+    return {
+      rerender: (next: { visible?: boolean; expanded?: boolean }) => { view.rerender(tree(next)); },
+    };
+  }
+
+  it('칸 추가 leaves focus on another pane tab when the person moved focus before the hand-off timer fired', async () => {
+    seed(boardOf([sheet('a', { layout: '1x2', panes: [alpha(w1), beta(w2)] })]));
+    mount('/board?sheet=a');
+    await ready(false);
+    const timers = holdTimers([0]);
+    onTestFinished(() => timers.restore());
+
+    fireEvent.click(screen.getByRole('button', { name: '칸 추가' }));
+    timers.stopCapturing();
+    await waitFor(() => { expect(tabLabels()).toContain('칸 3 · 빈 칸'); });
+    expect(timers.count()).toBeGreaterThan(0);
+
+    act(() => { tabOf('칸 1 · 알파').focus(); });
+    expect(document.activeElement).toBe(tabOf('칸 1 · 알파'));
+
+    timers.flush();
+    expect(document.activeElement).toBe(tabOf('칸 1 · 알파'));
+  });
+
+  it('칸 추가 leaves focus where an arrow key on a tab (dock interaction focus) moved it', async () => {
+    let board = v2Board(boardOf([sheet('a', { layout: '1x2', panes: [alpha(w1), beta(w2)] })]));
+    const [p1, p2] = board.sheets[0].panes;
+    board = setTree(board, 'a', group([p1.id, p2.id], p1.id));
+    seedV2(board);
+    mount('/board?sheet=a');
+    await ready(false);
+
+    act(() => { tabOf('칸 1 · 알파').focus(); });
+    expect(document.activeElement).toBe(tabOf('칸 1 · 알파'));
+
+    const timers = holdTimers([0]);
+    onTestFinished(() => timers.restore());
+
+    fireEvent.click(screen.getByRole('button', { name: '칸 추가' }));
+    timers.stopCapturing();
+    await waitFor(() => { expect(tabLabels()).toContain('칸 3 · 빈 칸'); });
+    expect(document.activeElement).toBe(tabOf('칸 1 · 알파'));
+    expect(timers.count()).toBeGreaterThan(0);
+
+    fireEvent.keyDown(tabOf('칸 1 · 알파'), { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(tabOf('칸 2 · 베타'));
+
+    timers.flush();
+    expect(document.activeElement).toBe(tabOf('칸 2 · 베타'));
+  });
+
+  it('a dock recovery focus in between does not end the 칸 추가 hand-off: the new tab still gets focus', async () => {
+    seed(boardOf([sheet('a', { layout: '1x2', panes: [alpha(w1), beta(w2)] })]));
+    mount('/board?sheet=a');
+    await ready(false);
+    onTestFinished(() => observer.resize(900, 600));
+
+    act(() => { tabOf('칸 1 · 알파').focus(); });
+    expect(document.activeElement).toBe(tabOf('칸 1 · 알파'));
+
+    const timers = holdTimers([0]);
+    onTestFinished(() => timers.restore());
+
+    fireEvent.click(screen.getByRole('button', { name: '칸 추가' }));
+    timers.stopCapturing();
+    await waitFor(() => { expect(tabLabels()).toContain('칸 3 · 빈 칸'); });
+    expect(timers.count()).toBeGreaterThan(0);
+
+    // Narrowing rebuilds the groups; useDockGroupFocus recovers focus to the rebuilt tab with kind='recovery'.
+    observer.resize(600);
+    await waitFor(() => { expect(document.querySelectorAll('.dv-groupview')).toHaveLength(1); });
+    expect(document.activeElement).toBe(tabOf('칸 1 · 알파'));
+
+    timers.flush();
+    expect(document.activeElement).toBe(tabOf('칸 3 · 빈 칸'));
+  });
+
+  it('after maximize ends, a person focus move stops both the toggle hand-off and its fallback', async () => {
+    seed(boardOf([sheet('a', { layout: '1x2', panes: [alpha(w1), beta(w2)] })]));
+    mount('/board?sheet=a');
+    await ready(false);
+
+    fireEvent.click(screen.getByRole('button', { name: '칸 1 최대화' }));
+    await waitFor(() => { expect(screen.getByRole('button', { name: '원래 크기로' })).toBeInTheDocument(); });
+    await waitFor(() => { expect(paneRoot(2).closest('[inert]')).not.toBeNull(); });
+
+    const timers = holdTimers([0]);
+    onTestFinished(() => timers.restore());
+
+    fireEvent.click(screen.getByRole('button', { name: '원래 크기로' }));
+    timers.stopCapturing();
+    await waitFor(() => { expect(paneRoot(2).closest('[inert]')).toBeNull(); });
+    expect(timers.count()).toBeGreaterThan(0);
+
+    act(() => { tabOf('칸 2 · 베타').focus(); });
+    expect(document.activeElement).toBe(tabOf('칸 2 · 베타'));
+
+    timers.flush();
+    expect(document.activeElement).toBe(tabOf('칸 2 · 베타'));
+  });
+
+  it('covering the board while a hand-off waits cancels it: nothing is focused later and no focusin listener is left', async () => {
+    seed(boardOf([sheet('a', { layout: '1x2', panes: [alpha(w1), beta(w2)] })]));
+    const surface = mountSurface('a', { visible: true });
+    await ready(false);
+
+    const focusListeners = trackFocusInListeners();
+    const timers = holdTimers([0]);
+    onTestFinished(() => { timers.restore(); focusListeners.restore(); });
+
+    fireEvent.click(screen.getByRole('button', { name: '칸 추가' }));
+    timers.stopCapturing();
+    await waitFor(() => { expect(tabLabels()).toContain('칸 3 · 빈 칸'); });
+    expect(timers.count()).toBeGreaterThan(0);
+    expect(focusListeners.count()).toBeGreaterThan(0);
+
+    surface.rerender({ visible: false });
+    await waitFor(() => { expect(focusListeners.count()).toBe(0); });
+
+    const before = document.activeElement;
+    timers.flush();
+    expect(document.activeElement).toBe(before);
+    expect(document.activeElement).not.toBe(tabOf('칸 3 · 빈 칸'));
+  });
+
+  it('칸 닫기 leaves focus where the person moved it before the selected-tab hand-off fires', async () => {
+    let board = freshBoard('시트');
+    const id = board.sheets[0].id;
+    board = addPane(addPane(board, id), id);
+    board = setPane(setPane(setPane(board, id, 0, alpha(w1)), id, 1, null), id, 2, alpha(w2));
+    seedV2(board);
+    mount(`/board?sheet=${id}`);
+    await ready(false);
+
+    openMenu(paneMenu(2));
+    const closeItem = await screen.findByRole('menuitem', { name: '칸 2 닫기' });
+    const timers = holdTimers([0]);
+    onTestFinished(() => timers.restore());
+
+    fireEvent.click(closeItem);
+    timers.stopCapturing();
+    await waitFor(() => { expect(tabLabels()).toEqual(['칸 1 · 알파', '칸 2 · 알파']); });
+    expect(timers.count()).toBeGreaterThan(0);
+
+    const addButton = screen.getByRole('button', { name: '칸 추가' });
+    act(() => { addButton.focus(); });
+    expect(document.activeElement).toBe(addButton);
+
+    timers.flush();
+    expect(document.activeElement).toBe(addButton);
+  });
+
+  it('C1: ordinary dropdown restore does not restart focus hand-off after a person focus move before close callback', async () => {
+    seed(boardOf([sheet('a', { layout: '1x2', panes: [alpha(w1), beta(w2)] })]));
+    mount('/board?sheet=a');
+    await ready(false);
+
+    fireEvent.click(screen.getByRole('button', { name: '칸 1 최대화' }));
+    await waitFor(() => { expect(screen.getByRole('button', { name: '원래 크기로' })).toBeInTheDocument(); });
+    await waitFor(() => { expect(paneRoot(2).closest('[inert]')).not.toBeNull(); });
+
+    openMenu(paneMenu(1));
+    const restoreItem = await screen.findByRole('menuitem', { name: '원래 크기로' });
+    const timers = holdTimers([0]);
+    onTestFinished(() => timers.restore());
+
+    fireEvent.click(restoreItem);
+    timers.stopCapturing();
+    await waitFor(() => { expect(paneRoot(2).closest('[inert]')).toBeNull(); });
+    expect(timers.count()).toBeGreaterThan(0);
+
+    act(() => { tabOf('칸 2 · 베타').focus(); });
+    expect(document.activeElement).toBe(tabOf('칸 2 · 베타'));
+
+    timers.flush();
+    await settle();
+    expect(document.activeElement).toBe(tabOf('칸 2 · 베타'));
+  });
+
+  it('C1: layout move from dropdown does not steal focus moved before the close callback fires', async () => {
+    seed(boardOf([sheet('a', { layout: '1x2', panes: [alpha(w1), beta(w2)] })]));
+    mount('/board?sheet=a');
+    await ready(false);
+
+    openMenu(paneMenu(1));
+    const moveItem = await screen.findByRole('menuitem', { name: '칸 2 묶음으로 옮기기' });
+    const timers = holdTimers([0]);
+    onTestFinished(() => timers.restore());
+
+    fireEvent.click(moveItem);
+    timers.stopCapturing();
+    await waitFor(() => { expect(document.querySelectorAll('.dv-groupview')).toHaveLength(1); });
+    expect(timers.count()).toBeGreaterThan(0);
+
+    const addButton = screen.getByRole('button', { name: '칸 추가' });
+    act(() => { addButton.focus(); });
+    expect(document.activeElement).toBe(addButton);
+
+    timers.flush();
+    await settle();
+    expect(document.activeElement).toBe(addButton);
+  });
+
+  it('C2: expanding detail cancels a waiting hand-off and leaves no focusin listener', async () => {
+    seed(boardOf([sheet('a', { layout: '1x2', panes: [alpha(w1), beta(w2)] })]));
+    const surface = mountSurface('a', { visible: true, expanded: false });
+    await ready(false);
+
+    const focusListeners = trackFocusInListeners();
+    const timers = holdTimers([0]);
+    onTestFinished(() => { timers.restore(); focusListeners.restore(); });
+
+    fireEvent.click(screen.getByRole('button', { name: '칸 추가' }));
+    timers.stopCapturing();
+    await waitFor(() => { expect(tabLabels()).toContain('칸 3 · 빈 칸'); });
+    expect(timers.count()).toBeGreaterThan(0);
+    expect(focusListeners.count()).toBeGreaterThan(0);
+
+    surface.rerender({ visible: true, expanded: true });
+    await waitFor(() => { expect(document.querySelector('[data-board-body]')).toHaveAttribute('inert'); });
+    expect(focusListeners.count()).toBe(0);
+
+    const before = document.activeElement;
+    timers.flush();
+    await settle();
+    expect(document.activeElement).toBe(before);
+    expect(document.activeElement).not.toBe(tabOf('칸 3 · 빈 칸'));
+  });
+
+  it('C2: a header command while detail covers the body focuses neither a pane nor the page heading', async () => {
+    seedV2(bigBoard(4));
+    const surface = mountSurface('a', { visible: true, expanded: false });
+    await ready(false);
+
+    fireEvent.click(screen.getByRole('button', { name: '칸 1 최대화' }));
+    await waitFor(() => { expect(screen.getByRole('button', { name: '원래 크기로' })).toBeInTheDocument(); });
+
+    surface.rerender({ visible: true, expanded: true });
+    await waitFor(() => { expect(document.querySelector('[data-board-body]')).toHaveAttribute('inert'); });
+
+    const focusListeners = trackFocusInListeners();
+    const timers = holdTimers([0, 30]);
+    onTestFinished(() => { timers.restore(); focusListeners.restore(); });
+
+    const addButton = screen.getByRole('button', { name: '칸 추가' });
+    act(() => { addButton.focus(); });
+    expect(document.activeElement).toBe(addButton);
+
+    fireEvent.click(addButton);
+    timers.stopCapturing();
+    await waitFor(() => { expect(tabLabels()).toHaveLength(5); });
+    expect(focusListeners.count()).toBe(0);
+
+    timers.startCapturing();
+    for (let i = 0; i < 12 && timers.count() > 0; i++) timers.flush();
+    timers.stopCapturing();
+
+    expect(document.activeElement).toBe(addButton);
+    expect(document.activeElement).not.toBe(document.querySelector('[data-board-heading]'));
+    expect(document.activeElement).not.toBe(paneRoot(1));
+  });
+
+  it('C3: a second 칸 추가 supersedes an earlier retrying add so the older retry does not steal focus back', async () => {
+    seed(boardOf([sheet('a', { layout: '1x2', panes: [alpha(w1), beta(w2)] })]));
+    mount('/board?sheet=a');
+    await ready(false);
+
+    const timers = holdTimers([0, 30]);
+    onTestFinished(() => timers.restore());
+
+    const addButton = screen.getByRole('button', { name: '칸 추가' });
+    fireEvent.click(addButton);
+    timers.stopCapturing();
+    await waitFor(() => { expect(tabLabels()).toContain('칸 3 · 빈 칸'); });
+
+    // Force the first add's initial attempt to miss so it schedules a 30 ms retry.
+    const tab3 = tabOf('칸 3 · 빈 칸');
+    tab3.setAttribute('hidden', '');
+    timers.startCapturing();
+    timers.flush(0);
+    timers.stopCapturing();
+    expect(timers.count(30)).toBeGreaterThan(0);
+    tab3.removeAttribute('hidden');
+
+    // Second add focuses its tab before the first add's 30 ms retry runs.
+    timers.startCapturing();
+    fireEvent.click(addButton);
+    timers.stopCapturing();
+    await waitFor(() => { expect(tabLabels()).toContain('칸 4 · 빈 칸'); });
+    timers.startCapturing();
+    timers.flush(0);
+    timers.stopCapturing();
+    expect(document.activeElement).toBe(tabOf('칸 4 · 빈 칸'));
+
+    // Release any remaining retry timers: focus must stay on the second added tab.
+    timers.flush(30);
+    expect(document.activeElement).toBe(tabOf('칸 4 · 빈 칸'));
+  });
+
+  it.each(['pane', 'heading'] as const)('C4: when maximize toggle is unavailable, uninterrupted restore falls back to %s after retries', async destination => {
+    seed(boardOf([sheet('a', { layout: '1x2', panes: [alpha(w1), beta(w2)] })]));
+    mount('/board?sheet=a');
+    await ready(false);
+
+    fireEvent.click(screen.getByRole('button', { name: '칸 1 최대화' }));
+    await waitFor(() => { expect(screen.getByRole('button', { name: '원래 크기로' })).toBeInTheDocument(); });
+    await waitFor(() => { expect(paneRoot(2).closest('[inert]')).not.toBeNull(); });
+
+    const timers = holdTimers([0, 30]);
+    onTestFinished(() => timers.restore());
+
+    fireEvent.click(screen.getByRole('button', { name: '원래 크기로' }));
+    timers.stopCapturing();
+    await waitFor(() => { expect(paneRoot(2).closest('[inert]')).toBeNull(); });
+
+    const toggle = screen.getByRole('button', { name: '칸 1 최대화' });
+    toggle.setAttribute('hidden', '');
+    if (destination === 'heading') paneRoot(1).setAttribute('inert', '');
+
+    timers.startCapturing();
+    for (let i = 0; i < 12 && timers.count() > 0; i++) timers.flush();
+    timers.stopCapturing();
+
+    if (destination === 'pane') expect(document.activeElement).toBe(paneRoot(1));
+    else expect(document.activeElement).toBe(document.querySelector('[data-board-heading]'));
+  });
+
+  it('C4: when maximize toggle is unavailable and the person moves focus, fallback does not steal focus', async () => {
+    seed(boardOf([sheet('a', { layout: '1x2', panes: [alpha(w1), beta(w2)] })]));
+    mount('/board?sheet=a');
+    await ready(false);
+
+    fireEvent.click(screen.getByRole('button', { name: '칸 1 최대화' }));
+    await waitFor(() => { expect(screen.getByRole('button', { name: '원래 크기로' })).toBeInTheDocument(); });
+    await waitFor(() => { expect(paneRoot(2).closest('[inert]')).not.toBeNull(); });
+
+    const timers = holdTimers([0, 30]);
+    onTestFinished(() => timers.restore());
+
+    fireEvent.click(screen.getByRole('button', { name: '원래 크기로' }));
+    timers.stopCapturing();
+    await waitFor(() => { expect(paneRoot(2).closest('[inert]')).toBeNull(); });
+
+    screen.getByRole('button', { name: '칸 1 최대화' }).setAttribute('hidden', '');
+    act(() => { tabOf('칸 2 · 베타').focus(); });
+    expect(document.activeElement).toBe(tabOf('칸 2 · 베타'));
+
+    timers.startCapturing();
+    for (let i = 0; i < 12 && timers.count() > 0; i++) timers.flush();
+    timers.stopCapturing();
+
+    expect(document.activeElement).toBe(tabOf('칸 2 · 베타'));
+  });
+
+  it('C5: superseded dropdown move does not steal focus from a later 칸 닫기 command', async () => {
+    seed(boardOf([sheet('a', { layout: '2x2', panes: [alpha(w1), beta(w1), null, beta(w2)] })]));
+    mount('/board?sheet=a');
+    await ready(false);
+
+    openMenu(paneMenu(1));
+    const moveItem = await screen.findByRole('menuitem', { name: '칸 2 묶음으로 옮기기' });
+    const timers = holdTimers([0, 30]);
+    onTestFinished(() => timers.restore());
+
+    fireEvent.click(moveItem);
+    timers.stopCapturing();
+    await waitFor(() => { expect(document.querySelectorAll('.dv-groupview')).toHaveLength(3); });
+
+    openMenu(paneMenu(3));
+    const closeItem = await screen.findByRole('menuitem', { name: '칸 3 닫기' });
+    timers.startCapturing();
+    fireEvent.click(closeItem);
+    timers.stopCapturing();
+    await waitFor(() => { expect(tabLabels()).toEqual(['칸 2 · 베타', '칸 1 · 알파', '칸 3 · 베타']); });
+
+    timers.startCapturing();
+    for (let i = 0; i < 12 && timers.count() > 0; i++) timers.flush();
+    timers.stopCapturing();
+
+    expect(document.activeElement).toBe(tabOf('칸 3 · 베타'));
+  });
+
+  it('C5: dropdown move cancelled by expanded detail does not revive after uncover', async () => {
+    seed(boardOf([sheet('a', { layout: '1x2', panes: [alpha(w1), beta(w2)] })]));
+    const surface = mountSurface('a', { visible: true, expanded: false });
+    await ready(false);
+
+    openMenu(paneMenu(1));
+    const moveItem = await screen.findByRole('menuitem', { name: '칸 2 묶음으로 옮기기' });
+    const timers = holdTimers([0, 30]);
+    onTestFinished(() => timers.restore());
+
+    fireEvent.click(moveItem);
+    timers.stopCapturing();
+    await waitFor(() => { expect(document.querySelectorAll('.dv-groupview')).toHaveLength(1); });
+
+    surface.rerender({ visible: true, expanded: true });
+    await waitFor(() => { expect(document.querySelector('[data-board-body]')).toHaveAttribute('inert'); });
+
+    surface.rerender({ visible: true, expanded: false });
+    await waitFor(() => { expect(document.querySelector('[data-board-body]')).not.toHaveAttribute('inert'); });
+
+    timers.startCapturing();
+    for (let i = 0; i < 12 && timers.count() > 0; i++) timers.flush();
+    timers.stopCapturing();
+
+    expect(document.activeElement).not.toBe(tabOf('칸 1 · 알파'));
+  });
+
+  it('C5: dropdown move interrupted by a person destination that then disappears does not take focus', async () => {
+    seed(boardOf([sheet('a', { layout: '1x2', panes: [alpha(w1), beta(w2)] })]));
+    mount('/board?sheet=a');
+    await ready(false);
+
+    openMenu(paneMenu(1));
+    const moveItem = await screen.findByRole('menuitem', { name: '칸 2 묶음으로 옮기기' });
+    const timers = holdTimers([0, 30]);
+    onTestFinished(() => timers.restore());
+
+    fireEvent.click(moveItem);
+    timers.stopCapturing();
+    await waitFor(() => { expect(document.querySelectorAll('.dv-groupview')).toHaveLength(1); });
+
+    const destination = document.createElement('button');
+    destination.type = 'button';
+    destination.textContent = 'destination';
+    document.body.appendChild(destination);
+    onTestFinished(() => destination.remove());
+
+    act(() => { destination.focus(); });
+    expect(document.activeElement).toBe(destination);
+    act(() => { destination.remove(); });
+    expect(document.activeElement).toBe(document.body);
+
+    timers.startCapturing();
+    for (let i = 0; i < 12 && timers.count() > 0; i++) timers.flush();
+    timers.stopCapturing();
+
+    expect(document.activeElement).not.toBe(tabOf('칸 1 · 알파'));
+  });
+
+  it('C6: dropdown move does not steal focus from an item of another real open menu', async () => {
+    const widthSpy = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute('data-board-window-area') ? 1200 : 0;
+    });
+    const heightSpy = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute('data-board-window-area') ? 900 : 0;
+    });
+    onTestFinished(() => { widthSpy.mockRestore(); heightSpy.mockRestore(); resetBoardPresentationForTests(); });
+
+    seed(boardOf([sheet('a', { layout: '1x2', panes: [alpha(w1), beta(w2)] })]));
+    mount('/board?sheet=a');
+    await ready(false);
+
+    fireEvent.click(screen.getByRole('button', { name: '창으로 보기' }));
+    const windowMenuButton = await screen.findByRole('button', { name: '창 메뉴' });
+    await ready(false);
+
+    openMenu(paneMenu(1));
+    const moveItem = await screen.findByRole('menuitem', { name: '칸 2 묶음으로 옮기기' });
+    const timers = holdTimers([0, 30]);
+    onTestFinished(() => timers.restore());
+
+    fireEvent.click(moveItem);
+    timers.stopCapturing();
+    await waitFor(() => { expect(document.querySelectorAll('.dv-groupview')).toHaveLength(1); });
+
+    openMenu(windowMenuButton);
+    const otherItem = await screen.findByRole('menuitem', { name: '왼쪽 위' });
+    act(() => { otherItem.focus(); });
+    expect(document.activeElement).toBe(otherItem);
+
+    timers.startCapturing();
+    for (let i = 0; i < 12 && timers.count() > 0; i++) timers.flush();
+    timers.stopCapturing();
+
+    expect(document.activeElement).toBe(otherItem);
   });
 });

@@ -44,7 +44,9 @@ it('pins the time stacked-bar option and rounded status outlines with shared typ
   // #4131 moves the unit above the plot and rounds the exposed ends of the bars and their status outlines.
   // #4577 adds the full-date `axisPointer` label to the time axis; nothing else in the option moved.
   // #4604 draws a reference line at its exact value: `precision: -1` on the `markLine`. `fitText` marks the texts the SDK may fit, and nothing else moved.
-  expect(createHash('sha256').update(JSON.stringify({ option, rendered })).digest('hex')).toBe('a4d3642f318d2649f9b00a2d42246f67102d8346289cfcfa02a7568ac48d0723');
+  // #4605 keeps the name of the axis out of the room of the plot (`outerBoundsContain`) and lets the SDK fit it (`fitTitle`); nothing else moved.
+  // #4778 names the status outlines (`name: 'statusOutline'`), by which the glyphs keep off them, and gives the backing its place in the group also where none is drawn; nothing else moved.
+  expect(createHash('sha256').update(JSON.stringify({ option, rendered })).digest('hex')).toBe('2103c919bd70a82a510030651ab4987bbee7bd40634de4ad31138414dd4d1b23');
 });
 
 it('adds a dashed emphasis around only the matching status bar', () => {
@@ -162,8 +164,8 @@ it('draws every bar status ring in the inset layer, including a status that need
 describe('status rings stay inside thin cells (#2351)', () => {
   type Drawn = { shape: Rect; style: { lineWidth: number } };
   const drawn = (width: number, height: number) => (heatmapStatusOutlines([{ value: [0, 0, 25], status: { tone: 'danger', label: 'D' }, fill: token('chart-status-critical') }], [width, height], new Set()) as unknown as
-    { z: number; data: unknown[][]; renderItem: (params: unknown, api: unknown) => Drawn }[])
-    .map(s => ({ z: s.z, ...s.renderItem({}, { value: (d: number) => s.data[0]?.[d], coord: () => [100, 50] }) }));
+    { z: number; data: { value: unknown[] }[]; renderItem: (params: unknown, api: unknown) => Drawn }[])
+    .map(s => ({ z: s.z, ...s.renderItem({}, { value: (d: number) => s.data[0]?.value[d], coord: () => [100, 50] }) }));
   it.each([[80, 40], [24, 15], [30, 8], [6, 6]])('a %ix%i cell keeps both rings inside the cell and at most a quarter of its short side', (width, height) => {
     const ring = statusRing(Math.min(width, height));
     expect(ring.border + ring.backing).toBeLessThanOrEqual(Math.min(width, height) / 4 + 1e-9);

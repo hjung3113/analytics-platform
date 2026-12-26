@@ -289,7 +289,7 @@ describe('spaceEntry and canOpen (#264)', () => {
   it.each([
     ['partial permission', ANALYST, null, { menuId: 'later-group', href: '/mars/later-group?v=1&scopeId=MEM', resumed: false }],
     ['openable home', [...ANALYST, 'analytics:view'] as Session['user']['permissions'], null, { menuId: 'equipment', href: '/mars/equipment?v=1&scopeId=MEM', resumed: false }],
-    ['last screen before home', [...ANALYST, 'analytics:view'] as Session['user']['permissions'], '/second?v=1&page=2', { menuId: 'second', href: '/mars/second?v=1&scopeId=MEM&page=2', resumed: true }],
+    ['last screen before home', [...ANALYST, 'analytics:view'] as Session['user']['permissions'], '/second?v=1&page=2', { menuId: 'second', href: '/mars/second?v=1&scopeId=MEM&page=2', resumed: true, recorded: '/second?v=1&page=2' }],
     ['rejected last screen', ANALYST, '/equipment?v=1', { menuId: 'later-group', href: '/mars/later-group?v=1&scopeId=MEM', resumed: false }],
     ['no openable menu', NOTICES_ONLY, null, null],
   ])('chooses %s', (_label, permissions, stored, expected) => {

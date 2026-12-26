@@ -1,10 +1,13 @@
 import { useCallback, useContext, useSyncExternalStore } from 'react';
-import { MainTabContext, type SideWriteOptions } from './contexts';
+import { MainTabContext, type SideWriteOptions, type TabOpenOptions, type TabWriteOptions } from './contexts';
 import type { PaneScreen } from './PaneProviders';
 
 const noSubscribe = () => () => {};
 const noTab = () => '';
-export type { SideWriteOptions };
+const noSide = () => null;
+const noOpenings = () => 0;
+const notSeveral = () => false;
+export type { SideWriteOptions, TabOpenOptions, TabWriteOptions };
 
 /**
  * What tells the main screen of one live tab from another's (ADR-0190): empty on the tab this document opened on and in a host without
@@ -16,21 +19,49 @@ export function useTabKey(): string {
   return useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.screenKey ?? noTab);
 }
 
+const NO_TAB = { key: '', id: '' };
+/** For what a main screen keeps per live tab: `key` as `useTabKey` says it, and `id`, which stays the same after a reload. Both are empty in a pane and in a host without `mainTabs`. */
+export function useMainTabIdentity(paneId: string | null): { key: string; id: string } {
+  const tabs = useContext(MainTabContext);
+  const key = useTabKey();
+  const id = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.tab ?? noTab);
+  return paneId === null ? { key, id } : NO_TAB;
+}
+
 /**
  * The main screen's live tab, in a host that passes `mainTabs` to `PlatformProvider`; it throws in any other.
- * `activate` brings a tab to `href` as one Back step: no origin, no arrival focus, no scroll. False when nothing was written.
+ * `tab` is the id of the shown live tab.
+ * `activate` brings a tab to `href` as one Back step: no origin, no arrival focus, no scroll. With `replace` the shown entry becomes that
+ * tab's, which closes the shown one; older entries of the closed tab stay and still show it. `open` opens `href` in a tab of a new id,
+ * where the person arrives as by a link. Each asks about unsaved input in both screens first. False when nothing was written; `onWritten`
+ * runs once it is, also after the question. Neither takes the id of the shown tab: that writes nothing and asks nothing, since `setSide`
+ * changes what is beside it and `navigate` its address. Only at an address without a menu, such as the board, `activate` takes it too and
+ * brings its screens back.
+ * `setSeveral` says whether the person has several tabs, and `several` gives it back, also after a reload. While they have, a document
+ * opened at an address the shown tab did not show, such as a pasted link, starts a tab of its own.
  * `side` is the screen beside the first one, read from the history entry: admit it before drawing it in `SideScreenProvider`.
  * `setSide` opens, replaces or (null) closes it as one Back step at the same address. False when nothing was written, also while the
  * person is asked about unsaved input in the side screen; `replace` never asks. It belongs to the tab it was drawn for: kept past that
- * tab, it writes nothing.
+ * tab, it writes nothing. `sideOpenings` grows with each opening or replacement by `setSide` or `useOpenBeside`, so a host can bring
+ * the person there; a `replace` write, an edit in the side screen and Back leave it.
+ * `forget` says that a tab was closed: what the person saw in it is gone, also when it is opened again.
  */
 export function useMainTab() {
+  const tab = useMainTabOptional();
+  if (!tab) throw new Error('useMainTab needs a PlatformProvider with mainTabs');
+  return tab;
+}
+
+/** `useMainTab` for a shell part that also runs in a host without `mainTabs`: null there. */
+export function useMainTabOptional() {
   const tabs = useContext(MainTabContext);
-  if (!tabs) throw new Error('useMainTab needs a PlatformProvider with mainTabs');
-  const { writeSide } = tabs;
-  const side = useSyncExternalStore(tabs.subscribe, tabs.side);
+  const writeSide = tabs?.writeSide;
   const screenKey = useTabKey();
-  const setSide = useCallback((screen: PaneScreen | null, { replace, onWritten }: SideWriteOptions = {}) => writeSide(screenKey, screen, { kind: 'navigate', replace, onWritten }),
+  const side = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.side ?? noSide);
+  const sideOpenings = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.sideOpenings ?? noOpenings);
+  const tab = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.tab ?? noTab);
+  const several = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.several ?? notSeveral);
+  const setSide = useCallback((screen: PaneScreen | null, { replace, onWritten }: SideWriteOptions = {}) => writeSide?.(screenKey, screen, { kind: 'navigate', replace, onWritten, opens: screen !== null && !replace }) ?? false,
     [writeSide, screenKey]);
-  return { screenKey, activate: tabs.activate, side, setSide };
+  return tabs && { screenKey, tab, several, setSeveral: tabs.setSeveral, open: tabs.open, activate: tabs.activate, forget: tabs.forget, side, sideOpenings, setSide };
 }

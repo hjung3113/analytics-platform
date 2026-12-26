@@ -1,7 +1,7 @@
 {
   "name": "@ap/menu-hw-time",
   "private": true,
-  "version": "0.13.0",
+  "version": "0.14.0",
   "ap": {
     "sdk": ">=0.68.0 <0.69.0"
   },
@@ -23,7 +23,7 @@
     "@ap/kernel": "workspace:*",
     "@ap/mock-server": "workspace:*",
     "@ap/ui": "workspace:*",
-    "lucide-react": "^1.94.0"
+    "lucide-react": "^1.95.0"
   },
   "peerDependencies": {
     "react": "^19.3.1",

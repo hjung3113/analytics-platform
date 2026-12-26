@@ -75,8 +75,8 @@ const COPY = 'hw-time-trend-comparison';
 const cfPeriod = { from: '2026-11-16T00:00:00', to: '2026-11-18T00:00:00' };
 async function addHeldCopy() {
   fireEvent.keyDown(await usable('새 패널'), { key: 'ArrowDown' });
-  await usable('HW Time · 붙잡기');
-  press('HW Time · 붙잡기');
+  await usable('HW Time · 선택 유지');
+  press('HW Time · 선택 유지');
   await waitFor(() => expect(dockPanels()).toContain(COPY));
 }
 const cfPage: [string, string][] = [['status', 'all'], ['trendItem', 'cfg-000000']];

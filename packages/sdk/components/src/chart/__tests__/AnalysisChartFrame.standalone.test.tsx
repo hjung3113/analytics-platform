@@ -231,6 +231,19 @@ describe('AnalysisChartFrame inside a platform keeps the manifest gate (#1953 C)
     expect(button('분석 구간으로 적용')).not.toBeNull();
   });
 
+  it('the CSV note names the file that was downloaded when the chart id holds other characters', async () => {
+    let downloaded = '';
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { downloaded = this.download; });
+    const keep = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+    URL.createObjectURL = () => 'blob:csv'; URL.revokeObjectURL = () => {};
+    onTestFinished(() => { URL.createObjectURL = keep.create; URL.revokeObjectURL = keep.revoke; });
+    mount(<>{frame({ chartId: 'made:menu:chart-1' })}<ToastProbe /></>, true);
+    fireEvent.click(await screen.findByRole('button', { name: '내보내기' }));
+    fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
+    expect(downloaded).toBe('made-menu-chart-1.csv');
+    expect(await screen.findByText(`${downloaded} 내보냄 (보이는 시리즈, 현재 적용 Context 기준)`)).toBeTruthy();
+  });
+
   it('the CSV note inside a platform still names the applied Context', async () => {
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
     const keep = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };

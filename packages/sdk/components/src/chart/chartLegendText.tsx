@@ -11,9 +11,8 @@ export function WhenShown({ children }: { children: () => ReactNode }) {
 }
 
 /** The colour ramp with its cut and pivot texts, which are written only while the ramp is on screen. */
-export function HeatmapRampLegend({ ramp, unit, lang, menuFormat, pivot, inline }: {
+export function HeatmapRampLegend({ ramp, lang, menuFormat, pivot, inline }: {
   ramp: HeatmapRampScale;
-  unit: string;
   lang: Lang;
   menuFormat: ((value: number) => string) | undefined;
   pivot: { value: number; label?: string } | undefined;
@@ -36,5 +35,5 @@ export function HeatmapRampLegend({ ramp, unit, lang, menuFormat, pivot, inline 
   const pivotLabel = pivot && ramp.steps.length > 1
     ? pivot.label ?? formatText(COMPONENTS_MESSAGES.chartTarget, lang, { pivot: writePivot(pivot.value) })
     : undefined;
-  return <HeatmapRamp scale={ramp} unit={unit} format={cutFormat} pivot={pivotLabel} inline={inline} />;
+  return <HeatmapRamp scale={ramp} format={cutFormat} pivot={pivotLabel} inline={inline} />;
 }

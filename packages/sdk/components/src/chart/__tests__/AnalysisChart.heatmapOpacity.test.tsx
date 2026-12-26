@@ -38,7 +38,7 @@ afterEach(() => {
   cleanup();
   delete document.documentElement.dataset.theme;
   document.documentElement.style.removeProperty('--chart-selection-outline');
-  document.documentElement.style.removeProperty('--accent-primary-soft');
+  document.documentElement.style.removeProperty('--accent-info-soft');
   vi.restoreAllMocks();
   vi.clearAllMocks();
 });
@@ -88,10 +88,12 @@ type HeatmapRing = {
   };
 };
 
+/** The place of a row, which a ring writes next to its colour. */
+const placeOf = (row: number[] | { value: number[] }) => Array.isArray(row) ? row : row.value;
 const pitchFor = (side: number) => side + Math.min(8, side / 3);
 
 function drawRings(helpers: HeatmapRing[], width: number, height: number) {
-  return helpers.flatMap(({ id, z, data, renderItem }) => data.flatMap(row => {
+  return helpers.flatMap(({ id, z, data, renderItem }) => data.map(placeOf).flatMap(row => {
     const column = itemAt(row, 0);
     const centerX = (column + 1) * pitchFor(width);
     const ring = renderItem({}, {
@@ -345,7 +347,7 @@ describe('value heatmap cells draw opaque matching the legend (#4131)', () => {
   it.each(stableLabelCases)('renders stable SVG value and glyph contrast for $theme/$id/$statusDisplay', async ({ theme, id, statusDisplay }) => {
     if (theme === 'violet') {
       document.documentElement.dataset.theme = 'violet';
-      document.documentElement.style.setProperty('--accent-primary-soft', '240 239 251');
+      document.documentElement.style.setProperty('--accent-info-soft', '240 239 251');
     }
     const sample = heatmapStates[id === 'default' ? 'rest' : id].sample;
     const sequentialValues = [-100, -60, -20, 30, 100];
@@ -363,7 +365,7 @@ describe('value heatmap cells draw opaque matching the legend (#4131)', () => {
       const fills = [...rendered.querySelectorAll('path[ecmeta_series_index="0"]')];
       expect(fills).toHaveLength(cells.length);
       for (const [index, cell] of cells.entries()) {
-        const label = text.find(item => item.textContent === (cell.value === null ? '미측정' : `${cell.value} s`));
+        const label = text.find(item => item.textContent === (cell.value === null ? '미측정' : `${cell.value}`));
         const bg = fills[index]?.getAttribute('fill');
         expect(label, `visible value ${cell.value}`).toBeDefined();
         expect(bg).toBeTruthy();
@@ -391,7 +393,7 @@ describe('value heatmap cells draw opaque matching the legend (#4131)', () => {
   });
 
   it.each(['43 107 203', '119 119 119'])('uses readable value text on a resolved categorical fill of %s', async rgbChannels => {
-    document.documentElement.style.setProperty('--accent-primary-soft', rgbChannels);
+    document.documentElement.style.setProperty('--accent-info-soft', rgbChannels);
     mount({ kind: 'heatmap', xLabels: ['A'], yLabels: ['Row'],
       categories: [{ id: 'info', label: { ko: '참고', en: 'Info' }, tone: 'info' }],
       cells: [{ x: 'A', y: 'Row', value: 30, category: 'info' }] });
@@ -399,7 +401,7 @@ describe('value heatmap cells draw opaque matching the legend (#4131)', () => {
     const { chart, svg } = renderSvg(plot.option as Record<string, unknown>, { symbolSize: [98, 80] });
     try {
       const rendered = new DOMParser().parseFromString(svg, 'image/svg+xml');
-      const label = [...rendered.querySelectorAll('text')].find(item => item.textContent === '30 s');
+      const label = [...rendered.querySelectorAll('text')].find(item => item.textContent === '30');
       const fill = rendered.querySelector('path[ecmeta_series_index="0"]')?.getAttribute('fill');
       expect(fill).toBe(`rgb(${rgbChannels.replaceAll(' ', ',')})`);
       const backing = label?.previousElementSibling?.getAttribute('fill');
@@ -419,7 +421,7 @@ describe('value heatmap cells draw opaque matching the legend (#4131)', () => {
     await screen.findByRole('img');
     const node = document.createElement('div');
     const chart = echarts.init(node, CHART_ECHARTS_THEME, { renderer: 'svg', width: 1440, height: 900 });
-    const frame = () => ['30 s', '100 s'].map((value, i) => {
+    const frame = () => ['30', '100'].map((value, i) => {
       const label = [...node.querySelectorAll('text')].find(el => el.textContent === value);
       const fill = readColorToken(i === 0 ? 'chart-heat-seq-3' : 'chart-heat-seq-4');
       const background = node.querySelector(`path[fill="${fill}"]`);
@@ -581,7 +583,7 @@ describe('value heatmap cells draw opaque matching the legend (#4131)', () => {
       { mode: 'click', categorical: true },
       { mode: 'table', categorical: true },
     ] as const)('$mode draws a distinct mark in value and categorical neighbours (categorical=$categorical)', async ({ mode, categorical }) => {
-      if (categorical) document.documentElement.style.setProperty('--accent-primary-soft', '18 58 122');
+      if (categorical) document.documentElement.style.setProperty('--accent-info-soft', '18 58 122');
       const cells = [
         { x: 'pale', y: 'row', value: 0, category: 'pale' },
         { x: 'dark', y: 'row', value: 100, category: 'dark' },
@@ -992,7 +994,7 @@ describe('owner-picked heatmap marks (#4131, #4132)', () => {
           expect(item.label.formatter()).toBe('미측정');
           heatmapSizeByGrid.set(gridSpec!, [18, 40]);
           expect(item.label.formatter()).toBe('');
-          expect(helpers.find(helper => helper.id === '__missingOutline')?.data).toEqual([[0, 0, 0]]);
+          expect(helpers.find(helper => helper.id === '__missingOutline')?.data).toEqual([{ value: [0, 0, 0], stroke: readColorToken('chart-no-data-pattern') }]);
           const tooltip = plot.option.tooltip as { formatter: (params: { dataIndex: number }) => string };
           expect(tooltip.formatter({ dataIndex: 0 })).toContain('미측정');
           heatmapSizeByGrid.set(gridSpec!, [42, 40]);
@@ -1000,10 +1002,10 @@ describe('owner-picked heatmap marks (#4131, #4132)', () => {
           break;
         }
         case 'ramp-narrow': {
-          const legend = screen.getByRole('group', { name: /0 s.*20 s.*100 s/ });
-          expect(within(legend).getByText('0 s')).toBeVisible();
-          expect(within(legend).getByText('100 s')).toBeVisible();
-          expect(within(legend).getByText('20 s').parentElement).toHaveClass('invisible');
+          const legend = screen.getByRole('group', { name: /0.*20.*100/ });
+          expect(within(legend).getByText('0')).toBeVisible();
+          expect(within(legend).getByText('100')).toBeVisible();
+          expect(within(legend).getByText('20').parentElement).toHaveClass('invisible');
           expect(legend.querySelectorAll('[data-heatmap-step]')).toHaveLength(5);
           break;
         }
@@ -1021,7 +1023,7 @@ describe('owner-picked heatmap marks (#4131, #4132)', () => {
         case 'scale-diverging-reversed': {
           const colors = [...design.tokens].reverse().map(color => readColorToken(color));
           expect(scatter.data.map(cell => cell.itemStyle.color)).toEqual(colors);
-          const legend = screen.getByRole('group', { name: /-20 s.*20 s/ });
+          const legend = screen.getByRole('group', { name: /-20.*20/ });
           const steps = legend.querySelectorAll('[data-heatmap-step]');
           expect(steps).toHaveLength(colors.length);
           colors.forEach((color, index) => expect(steps[index]).toHaveStyle({ 'background-color': color }));
@@ -1039,7 +1041,7 @@ describe('owner-picked heatmap marks (#4131, #4132)', () => {
           break;
         }
         case 'scale-flat': {
-          const steps = screen.getByRole('group', { name: '7 s' }).querySelectorAll('[data-heatmap-step]');
+          const steps = screen.getByRole('group', { name: '7' }).querySelectorAll('[data-heatmap-step]');
           expect(steps).toHaveLength(1);
           expect(scatter.data[0]?.itemStyle.color).toBe(readColorToken('chart-heat-seq-2'));
           expect(steps[0]).toHaveStyle({ backgroundColor: readColorToken('chart-heat-seq-2') });
@@ -1141,10 +1143,10 @@ describe('owner-picked heatmap marks (#4131, #4132)', () => {
             expect(onActivate).toHaveBeenLastCalledWith(selectedX, 'SYN');
           };
           for (const step of steps) {
-            if (step.kind === 'update-value') checkSelection(initiallyUnknown ? '미측정' : '90 s');
+            if (step.kind === 'update-value') checkSelection(initiallyUnknown ? '미측정' : '90');
             applyStep(step);
           }
-          checkSelection(initiallyUnknown ? '90 s' : '미측정');
+          checkSelection(initiallyUnknown ? '90' : '미측정');
           expect(onActivate).toHaveBeenCalledTimes(2);
           break;
         }
@@ -1174,8 +1176,8 @@ it('keeps Shift+click from triggering the native keyboard focus frame on the hea
 it('draws five solid numeric legend steps at the actual rounding boundaries with units', async () => {
   mount({ kind: 'heatmap', xLabels: ['A'], yLabels: ['SYN'], cells: [{ x: 'A', y: 'SYN', value: 25 }], scale: { type: 'sequential', domain: [0, 100] } });
   await screen.findByRole('img');
-  const legend = screen.getByRole('group', { name: /0 s.*100 s/ });
-  for (const boundary of ['20 s', '40 s', '60 s', '80 s']) expect(legend).toHaveTextContent(boundary);
+  const legend = screen.getByRole('group', { name: /0.*100/ });
+  for (const boundary of ['20', '40', '60', '80']) expect(legend).toHaveTextContent(boundary);
   expect(legend.querySelectorAll('[data-heatmap-step]')).toHaveLength(5);
 });
 
@@ -1184,10 +1186,10 @@ it('keeps the legend accessible while hiding labels that would overlap at a narr
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(32);
   mount({ kind: 'heatmap', xLabels: ['A'], yLabels: ['SYN'], cells: [{ x: 'A', y: 'SYN', value: 25 }], scale: { type: 'sequential', domain: [0, 100] } });
   await screen.findByRole('img');
-  const legend = screen.getByRole('group', { name: /0 s.*20 s.*100 s/ });
-  expect(within(legend).getByText('0 s')).toBeVisible();
-  expect(within(legend).getByText('100 s')).toBeVisible();
-  expect(within(legend).getByText('20 s').parentElement).toHaveClass('invisible');
+  const legend = screen.getByRole('group', { name: /0.*20.*100/ });
+  expect(within(legend).getByText('0')).toBeVisible();
+  expect(within(legend).getByText('100')).toBeVisible();
+  expect(within(legend).getByText('20').parentElement).toHaveClass('invisible');
   expect(legend.querySelectorAll('[data-heatmap-step]')).toHaveLength(5);
 });
 
@@ -1202,16 +1204,16 @@ it.each([
   const minimumGap = 8;
   vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(width);
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
-    return this.textContent === '-16 s' || this.textContent === '16 s' ? endpointWidth : textWidth;
+    return this.textContent === '-16' || this.textContent === '16' ? endpointWidth : textWidth;
   });
   mount({
     kind: 'heatmap', xLabels: ['A'], yLabels: ['SYN'], cells: [{ x: 'A', y: 'SYN', value: 0 }],
     scale: { type: 'diverging', domain: [-16, 16], pivot: 0, pivotLabel: 'Baseline' },
   });
   await screen.findByRole('img');
-  const legend = screen.getByRole('group', { name: /-16 s.*-4 s.*4 s.*16 s.*Baseline/ });
-  for (const name of ['-16 s', '16 s', 'Baseline']) expect(within(legend).getByText(name)).toBeVisible();
-  for (const name of ['-12 s', '12 s']) {
+  const legend = screen.getByRole('group', { name: /-16.*-4.*4.*16.*Baseline/ });
+  for (const name of ['-16', '16', 'Baseline']) expect(within(legend).getByText(name)).toBeVisible();
+  for (const name of ['-12', '12']) {
     const label = within(legend).getByText(name).parentElement!;
     expect(label.style.transform).toBe('');
     if (outerVisible) expect(label).toBeVisible();
@@ -1220,8 +1222,8 @@ it.each([
   const baselineLeft = width / 2 - textWidth / 2;
   const baselineRight = baselineLeft + textWidth;
   for (const { name, cut, side } of [
-    { name: '-4 s', cut: width * 3 / 8, side: 'left' },
-    { name: '4 s', cut: width * 5 / 8, side: 'right' },
+    { name: '-4', cut: width * 3 / 8, side: 'left' },
+    { name: '4', cut: width * 5 / 8, side: 'right' },
   ]) {
     const label = within(legend).getByText(name).parentElement!;
     if (placement === 'hidden') {
@@ -1295,7 +1297,7 @@ it.each(['full', 'standard'] as const)('shows one middle swatch and the sole val
   const spec: HeatmapSpec = { kind: 'heatmap', xLabels: ['A'], yLabels: ['SYN'], cells: [{ x: 'A', y: 'SYN', value: 7 }] };
   render(<I18nProvider><AnalysisChart chartId="flat" title="Flat" unit="s" spec={spec} chrome={chrome} /></I18nProvider>);
   await screen.findByRole('img');
-  const steps = screen.getByRole('group', { name: '7 s' }).querySelectorAll('[data-heatmap-step]');
+  const steps = screen.getByRole('group', { name: '7' }).querySelectorAll('[data-heatmap-step]');
   expect(steps).toHaveLength(1);
   const color = (plot.option.series as HeatmapScatter[])[0]?.data[0]?.itemStyle.color;
   expect(color).toBe(readColorToken('chart-heat-seq-2'));
@@ -1315,7 +1317,7 @@ it.each([
   };
   mount(spec);
   await screen.findByRole('img');
-  expect(screen.getAllByText(`${text} s`)).toHaveLength(1);
+  expect(screen.getAllByText(`${text}`)).toHaveLength(1);
   expect((plot.option.series as HeatmapScatter[])[0]?.data.map(item => item.itemStyle.color)).toEqual([
     readColorToken(colors[0]), readColorToken(colors[1]), readColorToken(colors[1]),
   ]);
@@ -1356,15 +1358,15 @@ it('formats all diverging legend endpoints and cuts with a signed valueFormat', 
     cells: [{ x: 'A', y: 'SYN', value: -1.6 }, { x: 'B', y: 'SYN', value: 1.6 }],
   });
   await screen.findByRole('img');
-  const legend = screen.getByRole('group', { name: /-1\.6 s · -1\.2 s · -0\.4 s · \+0\.4 s · \+1\.2 s · \+1\.6 s/ });
-  for (const label of ['-1.6 s', '-1.2 s', '-0.4 s', '+0.4 s', '+1.2 s', '+1.6 s']) {
+  const legend = screen.getByRole('group', { name: /-1\.6 · -1\.2 · -0\.4 · \+0\.4 · \+1\.2 · \+1\.6/ });
+  for (const label of ['-1.6', '-1.2', '-0.4', '+0.4', '+1.2', '+1.6']) {
     expect(within(legend).getByText(label)).toBeInTheDocument();
   }
 });
 
 it.each([
-  { domain: [0, 1] as [number, number], expectedTicks: ['0 s', '1 s'], cells: [0.1, 0.3, 0.7, 0.9], colors: ['chart-heat-seq-0', 'chart-heat-seq-1', 'chart-heat-seq-3', 'chart-heat-seq-4'] as const },
-  { domain: [0, 2] as [number, number], expectedTicks: ['0 s', '1 s', '2 s'], cells: [0.2, 0.7, 1.3, 1.8], colors: ['chart-heat-seq-0', 'chart-heat-seq-1', 'chart-heat-seq-3', 'chart-heat-seq-4'] as const },
+  { domain: [0, 1] as [number, number], expectedTicks: ['0', '1'], cells: [0.1, 0.3, 0.7, 0.9], colors: ['chart-heat-seq-0', 'chart-heat-seq-1', 'chart-heat-seq-3', 'chart-heat-seq-4'] as const },
+  { domain: [0, 2] as [number, number], expectedTicks: ['0', '1', '2'], cells: [0.2, 0.7, 1.3, 1.8], colors: ['chart-heat-seq-0', 'chart-heat-seq-1', 'chart-heat-seq-3', 'chart-heat-seq-4'] as const },
 ])('hides repeated legend ticks from an integer formatter on $domain without moving cuts or cell colours', async ({ domain, expectedTicks, cells, colors }) => {
   const xLabels = ['A', 'B', 'C', 'D'];
   mount({

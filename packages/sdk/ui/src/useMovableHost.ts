@@ -12,7 +12,8 @@ export function useMovableHost({ enabled, tag = 'div', className, restoreFocus =
   /** Let a nested movable host capture its focus before this surface is removed. */
   onRelease?: () => void;
 }) {
-  const [host, setHost] = useState<HTMLElement | null>(null);
+  // Made in the first render, so the first commit already has a target and nothing in it waits for a second one.
+  const [host, setHost] = useState<HTMLElement | null>(() => (enabled && typeof document !== 'undefined' ? document.createElement(tag) : null));
   const pendingFocus = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     if (enabled && !host) setHost(document.createElement(tag));

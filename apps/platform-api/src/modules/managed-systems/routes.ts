@@ -27,6 +27,7 @@ const createBodySchema = z.object({
 // any client payload that includes it with `validation.immutable_field`
 // (FO ADR-0017 slug immutability).
 const updateBodySchema = z.object({
+  expected_updated_at: z.string().datetime().optional(),
   name: z.string().min(1).max(200).optional(),
   external_key: z.string().min(1).max(200).nullable().optional(),
   default_owner_actor_id: z.string().uuid().nullable().optional(),

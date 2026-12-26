@@ -13,7 +13,9 @@ export function VocPermissionEditor({ row, state }: { row: SystemPermissionRow; 
   const saved = state.saved(row.id, row.platform);
   const draft = state.drafts[row.id] ?? saved;
   const dirty = !sameVocSetting(draft, saved);
-  const locked = row.platform || row.archived || state.busy || !state.ready || !state.known(row.id);
+  const serverRow = state.systems?.data?.find(s => s.id === row.id);
+  const archived = row.archived || (serverRow !== undefined && serverRow.archived_at !== null);
+  const locked = row.platform || archived || state.busy || !state.ready || !state.known(row.id);
   const rawActors = state.actors.actors;
   const directoryState = classifyActorDirectory(state.actors);
   const directoryPending = directoryState === 'pending';
@@ -89,7 +91,7 @@ export function VocPermissionEditor({ row, state }: { row: SystemPermissionRow; 
         </RadioGroup>
         {row.platform && <p className="flex items-start gap-2 text-xs text-text-secondary"><LockKeyhole className="size-4 shrink-0" aria-hidden />플랫폼은 모든 사용자의 VOC를 받으므로 항상 모두로 유지합니다.</p>}
         {!state.known(row.id) && <p role="alert" className="text-sm text-text-danger-label">추적 시스템이 목록에 없습니다. 설정을 다시 불러오세요.</p>}
-      {row.archived && <p className="text-xs text-text-secondary">보관된 시스템은 수정할 수 없습니다.</p>}
+      {archived && <p className="text-xs text-text-secondary">보관된 시스템은 수정할 수 없습니다.</p>}
         <p className="text-xs text-text-secondary">Admin은 별도 지정 없이 등록할 수 있습니다. 명시적인 거부 권한은 우선 적용됩니다.</p>
         <p className="text-xs text-text-muted">새 VOC 등록에만 적용됩니다. 기존 VOC는 영향을 받지 않습니다.</p>
         <p className="text-xs text-text-muted">전체 VOC 등록 권한도 적용됩니다. 여기서는 이 추적 시스템에 직접 부여한 사람만 관리합니다.</p>
@@ -112,7 +114,7 @@ export function VocPermissionEditor({ row, state }: { row: SystemPermissionRow; 
             </tr>;
           })}</tbody>
         </table>}
-        {!row.platform && !row.archived && <div className="flex flex-col gap-2">
+        {!row.platform && !archived && <div className="flex flex-col gap-2">
           <label htmlFor={`${id}-search`} className="text-xs font-medium">이름으로 사람 추가</label>
           <Input id={`${id}-search`} aria-label="추가할 사람 이름 검색" placeholder="이름 검색" value={query} disabled={locked} onChange={event => setQuery(event.target.value)} />
           {directoryState === 'pending' ? <p role="status" className="text-xs text-text-muted">사람을 불러오는 중…</p> : directoryState === 'failed' ? <div role="alert"><p>사람을 불러오지 못했습니다.</p><Button size="sm" variant="secondary" onClick={() => void state.actors.refetch()}>사람 다시 불러오기</Button></div> : <div>
@@ -127,6 +129,7 @@ export function VocPermissionEditor({ row, state }: { row: SystemPermissionRow; 
       {error && <p role="alert" className="text-sm text-text-danger-label">{error}</p>}
       {!state.ready && <div role="alert"><p>저장된 설정을 확인하지 못했습니다.</p><Button size="sm" variant="secondary" disabled={state.busy} onClick={() => void state.refresh()}>설정 다시 불러오기</Button></div>}
     </div>
+    {state.notice?.id === row.id && <p role="status" className="shrink-0 text-sm text-text-secondary">{state.notice.text}</p>}
     <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-border-subtle pt-3">
       {dirty && <Button size="sm" variant="subtle" disabled={state.busy} onClick={() => state.clearDraft(row.id)}>초안 버리기</Button>}
       <Button size="sm" disabled={locked || (!dirty && !error)} onClick={() => void state.save(row.id, row.platform)}>{state.busy ? '저장 중…' : '저장'}</Button>

@@ -64,6 +64,13 @@ it.each(['body', 'null', 'outside', 'hidden', 'hidden child', 'removed', 'detach
   },
 );
 
+it('has its host in the first render, so nothing waits for a second commit to find the target', () => {
+  const hosts: unknown[] = [];
+  renderHook(() => { hosts.push(useMovableHost({ enabled: true }).host); });
+  expect(hosts[0]).toBeInstanceOf(HTMLDivElement);
+  expect(new Set(hosts).size).toBe(1);
+});
+
 it('releases the host on disable and creates a fresh one when enabled again', () => {
   const { first } = fixture();
   const { result, rerender } = renderHook(enabled => useMovableHost({ enabled }), { initialProps: true });

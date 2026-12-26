@@ -1,6 +1,5 @@
 import { CORE_SAVED_VIEW_SURFACES, type SavedViewSurface } from '@ap/feature-shared/enums';
 import { and, asc, eq } from 'drizzle-orm';
-import type { DatabaseError } from 'pg';
 import { z } from 'zod';
 
 import {
@@ -14,6 +13,7 @@ import {
 import type { Db } from '../../db/client.js';
 import { savedViews } from '../../db/schema/core.js';
 import { HttpError } from '../../lib/errors.js';
+import { isUniqueViolation } from '../../lib/pg-unique-violation.js';
 import type { ActorContext } from '../permissions/check-service.js';
 
 export const savedViewSurfaceSchema = z.enum(CORE_SAVED_VIEW_SURFACES);
@@ -139,7 +139,7 @@ export function createSavedViewsService({ db }: { db: Db }) {
           throw new HttpError('internal.unexpected', 'saved view insert returned no row');
         return toDto(rows[0]);
       } catch (error) {
-        if ((error as DatabaseError).code === '23505') {
+        if (isUniqueViolation(error)) {
           throw new HttpError('conflict.saved_view_name_taken', 'saved view name already exists');
         }
         throw error;
@@ -169,7 +169,7 @@ export function createSavedViewsService({ db }: { db: Db }) {
         if (!rows[0]) throw new HttpError('not_found.record', 'saved view not found');
         return toDto(rows[0]);
       } catch (error) {
-        if ((error as DatabaseError).code === '23505') {
+        if (isUniqueViolation(error)) {
           throw new HttpError('conflict.saved_view_name_taken', 'saved view name already exists');
         }
         throw error;

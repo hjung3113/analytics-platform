@@ -56,7 +56,7 @@ const configuration: Menu = {
     menuSchemaVersion: 2, context: { from: '2026-11-16T00:00:00', to: '2026-11-18T00:00:00', selection: ['PHOTO0103', 'PHOTO0108'] },
     page: [['status', 'all'], ['trendItem', 'cfg-000000']],
   },
-  notice: '붙잡은 기간을 열 수 없습니다.',
+  notice: '유지하던 기간을 열 수 없습니다.',
   async change() { await usable('따라가기로 바꾸기'); press('따라가기로 바꾸기'); },
   replaced: COPY,
 };

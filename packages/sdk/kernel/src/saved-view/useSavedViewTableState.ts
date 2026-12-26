@@ -2,6 +2,8 @@ import { useContext, useLayoutEffect, useMemo, useRef } from 'react';
 import type { TableViewState } from '@ap/contracts';
 import { AppContext } from '../platform/contexts';
 import { useHostPlatformOptional } from '../platform/platform';
+import { useMainTabIdentity } from '../platform/useMainTab';
+import { slotScreenKey } from './table-slots';
 import { resolveSavedViewSupport } from './useSavedViewSupport';
 
 /** Host-only table contribution. Board panes and screens without saved-view support never contribute. */
@@ -12,7 +14,8 @@ export function useSavedViewTableState(preferenceKey: string, options: { value: 
   const menuId = menu?.id;
   const scopeId = host?.global.scopeId;
   const registry = app?.internal.savedViewSlots;
-  const slots = useMemo(() => registry?.screen(JSON.stringify([menuId, scopeId])), [registry, menuId, scopeId]);
+  const tab = useMainTabIdentity(host?.paneId ?? null).key;
+  const slots = useMemo(() => registry?.screen(slotScreenKey(menuId, scopeId, tab)), [registry, menuId, scopeId, tab]);
   const committed = useRef(options);
   useLayoutEffect(() => { committed.current = options; });
   const valueKey = useMemo(() => JSON.stringify(options.value), [options.value]);

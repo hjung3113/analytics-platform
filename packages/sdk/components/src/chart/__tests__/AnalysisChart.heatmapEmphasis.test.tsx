@@ -34,8 +34,8 @@ type SymbolPath = {
     childrenRef: () => {
       type: string;
       style: { text?: string; lineWidth: number; stroke?: string };
-      shape: { y: number };
-      getBoundingRect: () => { y: number; height: number };
+      shape: { x: number; y: number; height: number };
+      getBoundingRect: () => { x: number; y: number; width: number; height: number };
     }[];
   } | undefined;
 };
@@ -119,13 +119,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it.each([{ rows: 1, showValue: true }, { rows: 6, showValue: false }])(
-  'leaves room for the status marker in a $rows-row heatmap',
-  async ({ rows, showValue }) => {
+it.each([{ rows: 1, columns: 1, form: 'above' }, { rows: 6, columns: 1, form: 'beside' }, { rows: 6, columns: 12, form: 'none' }] as const)(
+  'leaves room for the status marker in a heatmap of $rows rows and $columns columns',
+  async ({ rows, columns, form }) => {
     const spec: HeatmapSpec = {
       kind: 'heatmap',
       scale: { type: 'sequential', domain: [0, 100] },
-      xLabels: ['M1'],
+      xLabels: Array.from({ length: columns }, (_, i) => `M${i + 1}`),
       yLabels: Array.from({ length: rows }, (_, i) => `SYN-${i}`),
       cells: [{ x: 'M1', y: 'SYN-0', value: 84, status: { tone: 'danger', label: 'Alert' } }],
     };
@@ -139,12 +139,18 @@ it.each([{ rows: 1, showValue: true }, { rows: 6, showValue: false }])(
       const children = path?.getTextContent?.()?.childrenRef() ?? [];
       const badge = children.find(el => el.type === 'rect' && el.style.stroke === readColorToken('chart-status-critical'));
       expect(badge).toBeDefined();
-      const value = children.find(el => el.style.text === '84 s');
-      if (showValue) {
-        const box = value!.getBoundingRect();
+      const value = children.find(el => el.style.text === '84');
+      if (form === 'none') {
+        expect(value).toBeUndefined();
+        return;
+      }
+      const box = value!.getBoundingRect();
+      if (form === 'above') {
         expect(badge!.shape.y - badge!.style.lineWidth / 2 - (box.y + box.height)).toBeGreaterThanOrEqual(1);
       } else {
-        expect(value).toBeUndefined();
+        // A cell too low for two lines holds both on one (#4605).
+        expect(badge!.shape.x - badge!.style.lineWidth / 2 - (box.x + box.width)).toBeGreaterThanOrEqual(1);
+        expect(Math.abs(badge!.shape.y + badge!.shape.height / 2 - (box.y + box.height / 2))).toBeLessThan(2);
       }
     });
   },
@@ -387,8 +393,8 @@ describe('heatmap cells keep resting fill colour and size in hover, highlight an
       });
     };
     const beforeBrush = labels();
-    expect(beforeBrush[0]).toMatch(/ s/);
-    expect(beforeBrush[1]).toMatch(/ s/);
+    expect(beforeBrush[0]).toMatch(/^\d/);
+    expect(beforeBrush[1]).toMatch(/^\d/);
     fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
     act(() => {
       const zr = chart.getZr().handler;

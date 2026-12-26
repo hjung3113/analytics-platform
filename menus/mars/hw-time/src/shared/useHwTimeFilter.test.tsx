@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { groupId, menuPermission, spaceId } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
 import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
+import type { HwTimeModuleType } from '../endpoints';
 import { manifests } from '../index';
 import { useHwTimeFilter } from './useHwTimeFilter';
 const registry = createRegistry({  permissions: [menuPermission('analytics:view')],
@@ -20,10 +21,10 @@ const fixtureHierarchy = [
 ].map(type => ({
   ...type, modulesByMotion: Object.fromEntries(type.motions.map(motion => [motion, type.modules])),
 }));
-function setup(search = '') {
+function setup(search = '', types: readonly HwTimeModuleType[] = fixtureHierarchy) {
   vi.stubGlobal('localStorage', memoryStorage());
   window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM${search}`);
-  return renderHook(() => ({ ...useHwTimeFilter(fixtureHierarchy), align: usePlatform().pageParam('align'), moduleKey: usePlatform().pageParams('module') }), { wrapper });
+  return renderHook(() => ({ ...useHwTimeFilter(types), align: usePlatform().pageParam('align'), moduleKey: usePlatform().pageParams('module') }), { wrapper });
 }
 const address = () => new URLSearchParams(window.location.search);
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -62,6 +63,15 @@ describe('shared HW Time filter', () => {
     for (const [type, modules] of Object.entries(all)) act(() => result.current.setTypeChecked(type, { modules }));
     expect(result.current.modules).toEqual(['LK1', 'LK2']);
     expect(result.current.moduleKey).toEqual([]);
+  });
+  it('reads ahead the checks a restore leaves, also for a Module id two types share', () => {
+    const { result } = setup('&module=PM1&module=PM9&motion=TR/Pick', fixtureHierarchy.map(type => type.id === 'LK' ? { ...type, modules: ['PM2', 'LK2'], modulesByMotion: { Pump: ['PM2', 'LK2'] } } : type));
+    const exclusions = [{ typeId: 'PM', modules: ['PM2'], motions: ['Chuck'] }, { typeId: 'LK', modules: [], motions: ['Pump'] }];
+    const ahead = ['PM', 'TR', 'LK'].map(result.current.selectionAfterRestoring(exclusions));
+    expect(ahead.map(checks => [checks.modules, checks.motions])).toEqual([[['PM1', 'PM2'], ['Chuck']], [[], ['Pick']], [['PM2'], ['Pump']]]);
+    expect(result.current.moduleKey).toEqual(['PM1', 'PM9']);
+    act(() => result.current.restoreExcluded(exclusions));
+    expect(['PM', 'TR', 'LK'].map(result.current.selectionFor)).toEqual(ahead);
   });
   it('reads ~none as an empty selection, not as a widened one', () => {
     const { result } = setup('&motion=~none');

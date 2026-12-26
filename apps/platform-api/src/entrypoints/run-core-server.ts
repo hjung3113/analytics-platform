@@ -32,6 +32,7 @@ import { RuntimeRoleError, assertRuntimeDbRole } from '../db/runtime-role.js';
 import { type JobLog, toJobLog } from '../lib/job-log.js';
 import { type Boss, initBoss, registerJobsUnlessDisabled, shutdownBoss } from '../lib/jobs.js';
 import { createRootLogger } from '../lib/logger.js';
+import { driverError } from '../lib/pg-unique-violation.js';
 import { createDrainState, createShutdown } from '../lib/shutdown.js';
 import { getStorage } from '../lib/storage/factory.js';
 import type { StorageBackend } from '../lib/storage/index.js';
@@ -160,8 +161,9 @@ export async function runCoreServer(
       filePath: config.PLATFORM_SYSTEMS_FILE,
     }).run();
   } catch (err) {
+    const cause = driverError(err);
     logger.error(
-      { errName: err instanceof Error ? err.name : 'unknown', code: (err as { code?: unknown }).code },
+      { errName: cause instanceof Error ? cause.name : 'unknown', code: (cause as { code?: unknown }).code },
       'platform systems sync failed; continuing without it',
     );
   }

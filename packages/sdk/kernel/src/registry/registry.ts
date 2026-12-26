@@ -7,7 +7,7 @@ import { DETAIL_EXPAND_KEY } from '../links/detail-expansion';
 import { storedAppAddress } from '../context/location';
 import type { ComponentType, LazyExoticComponent, ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { ADDRESS_STATE_KEY, GLOBAL_KEYS, KERNEL_PERMISSIONS, parseQuery, requiredContextError, RETURN_TO_KEY, menuPermissions, type CarrySetDef, type CarrySetId, type ContextKey, type GroupId, type HostFeature, type HierarchySource, type MenuMeta, type MenuPermission, type ModuleScopedId, type ModuleScreenProps, type PageType, type Permission, type SavedViewSupport, type SpaceDef, type SpaceId, type Text } from '@ap/contracts';
+import { ADDRESS_STATE_KEY, GLOBAL_KEYS, KERNEL_PERMISSIONS, LOGIN_ATTEMPT_KEY, parseQuery, requiredContextError, RETURN_TO_KEY, menuPermissions, type CarrySetDef, type CarrySetId, type ContextKey, type GroupId, type HostFeature, type HierarchySource, type MenuMeta, type MenuPermission, type ModuleScopedId, type ModuleScreenProps, type PageType, type Permission, type SavedViewSupport, type SpaceDef, type SpaceId, type Text } from '@ap/contracts';
 import { isIdShape, isObjectKindShape, isPermissionShape } from './shapes';
 
 /** docs/06 §5: menus declare, the shell consumes. Metadata lives in @ap/contracts; this adds the React bindings. */
@@ -207,6 +207,8 @@ const isParam = (seg: string) => seg.startsWith(':');
 
 /** The analysis board's reserved path (docs/16 §7). A platform screen, not a Registry route; no menu may take it or live under it. */
 export const BOARD_PATH = `/${BOARD_ROOT}` as const;
+/** What an error report carries as its menu id when the board itself failed (`ClientErrorReport.menuId`). `createRegistry` refuses it as a menu id. */
+export const BOARD_REPORT_ID = BOARD_ROOT;
 /** True for `/board` itself, with or without a trailing slash. Deeper paths are not the board. */
 export const isBoardPath = (pathname: string) => pathname.replace(/\/+$/, '') === BOARD_PATH;
 
@@ -218,7 +220,7 @@ export const isSharePath = (pathname: string) => pathname === SHARE_PATH || path
  * Validates the declared IA once and returns the lookup functions the kernel and shell use
  * (docs/integration/platform-packages.md §5). Throws RegistryError on any violation.
  */
-const RESERVED_PAGE_KEYS = [DETAIL_EXPAND_KEY, ADDRESS_STATE_KEY] as const;
+const RESERVED_PAGE_KEYS = [DETAIL_EXPAND_KEY, ADDRESS_STATE_KEY, LOGIN_ATTEMPT_KEY] as const;
 
 export function createRegistry({ spaces, groups, menus: menusIn, permissions: declared = [], carrySets = [], platformHomeMenuId, reservedRoots = [], linkTargetCheck = 'enforce', endpoints = [], retiredMenus = [] }: { /** Endpoint ownership declarations used by pageConditions sources; no lookup or permission grant. */ endpoints?: readonly { id: string; menuId: string }[]; spaces: readonly SpaceDef[]; groups: readonly GroupDef[]; menus: readonly MenuEntry[]; /** The app's menu permissions. Omit when the menus use only kernel permissions. */ permissions?: readonly MenuPermission[]; /** The app's carry sets. Omit when no page key follows the user between menus. */ carrySets?: readonly CarrySetDef[]; /** Id of the menu at the platform home path. Required when a space-less menu declares `/`. */ platformHomeMenuId?: string; /** Roots the app serves outside the Registry (its menu roots, e.g. `voc`); a space id may not take one. Added to the platform's own `board`, `share`, `api` and `auth`. */ reservedRoots?: readonly string[]; /** `'report'` lists unregistered `linkTargets.required` in `missingLinkTargets` instead of rejecting them — only for a Registry that holds just its own menus (package tests, a start kit before other menus are added). A deployed assembly omits it (06 §22, ADR-0158). */ linkTargetCheck?: 'enforce' | 'report'; /** Menu ids this assembly no longer registers and the menu that opens in their place (#2330). Omit when no menu was retired. */ retiredMenus?: readonly RetiredMenu[] }): Registry {
   const fail = (message: string): never => { throw new RegistryError(message); };
@@ -260,6 +262,7 @@ export function createRegistry({ spaces, groups, menus: menusIn, permissions: de
   }
   const byId = new Map<string, MenuEntry>();
   for (const m of menusIn) {
+    if (m.id === BOARD_REPORT_ID) fail(`Menu id "${m.id}" is reserved for the analysis board`);
     if (byId.has(m.id)) fail(`Duplicate menu id "${m.id}"`);
     byId.set(m.id, m);
   }
@@ -269,6 +272,7 @@ export function createRegistry({ spaces, groups, menus: menusIn, permissions: de
   const retiredBySuccessor = new Map<string, RetiredMenu[]>();
   for (const r of retiredMenus) {
     if (!isIdShape(r?.id)) fail(`Retired menu id "${String(r?.id)}" must be non-empty without whitespace or ? # & /`);
+    if (r.id === BOARD_REPORT_ID) fail(`Retired menu id "${r.id}" is reserved for the analysis board`);
     if (byId.has(r.id)) fail(`Retired menu "${r.id}" is still registered`);
     if (retiredById.has(r.id)) fail(`Duplicate retired menu id "${r.id}"`);
     const successor = byId.get(r.successor) ?? fail(`Retired menu "${r.id}" successor "${String(r.successor)}" is not a registered menu`);
@@ -591,6 +595,14 @@ export function createRegistry({ spaces, groups, menus: menusIn, permissions: de
         if (basisKeys.has(key)) fail(`Menu "${m.id}" drill resetKey "${key}" is a drill basisKey`);
         if (key === RETURN_TO_KEY) fail(`Menu "${m.id}" drill resetKey "${RETURN_TO_KEY}" cannot be reset by a drill step`);
       }
+      const seenView = new Set<string>();
+      for (const key of m.drill.viewKeys ?? []) {
+        const prefix = `Menu "${m.id}" drill viewKey "${key}"`;
+        if (seenView.has(key)) fail(`${prefix} is duplicated`);
+        seenView.add(key);
+        if (!m.pageKeys.includes(key)) fail(`${prefix} is not a declared pageKeys entry`);
+        if (seen.has(key) || basisKeys.has(key) || key === RETURN_TO_KEY) fail(`${prefix} is a drill level key, a basisKey or returnTo`);
+      }
     }
     // A repeated key holds a list; a drill level, a condition-preset holder and a navView preset key hold exactly one value (plan-review P1).
     if (m.repeatedPageKeys?.length) {
@@ -765,6 +777,11 @@ export function createRegistry({ spaces, groups, menus: menusIn, permissions: de
   };
 
   return { panels, lentPanels, panelsReading, panelsWriting, groups, menus, spaces, carrySets, permissions, groupById, spaceById, spaceOf, carrySetOf, menuById, has, successorOf, retiredMenuIds: [...retiredById.keys()], missingLinkTargets, objectDestinations, platformHome, matchRoute, canonicalHref, safeReturnTo };
+}
+
+/** The menus a pane may start from («분석 화면 넣기», «옆에 열기»): board-declared, listed in navigation, no route parameter to ask for, openable by the person. */
+export function placeableMenus(registry: Registry, canOpen: (menuId: string) => boolean): MenuEntry[] {
+  return registry.menus.filter(menu => menu.features.board === true && !menu.navHidden && routeParamNames(menu.path).length === 0 && canOpen(menu.id));
 }
 
 /** Parameter names declared by route segments, in route order. */

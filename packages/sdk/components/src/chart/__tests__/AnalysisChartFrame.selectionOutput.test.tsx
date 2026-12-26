@@ -9,10 +9,11 @@ import { stubCompactTableGeometry } from '../../testing';
 import * as visibleArea from '../../visibleArea';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { House } from 'lucide-react';
-import { Activity, useId, useState, type ReactNode } from 'react';
+import { Activity, useEffect, useId, useState, type ReactNode } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { I18nProvider, PlatformProvider, createRegistry, usePlatform, ANALYSIS_SELECTION_MAX_VALUES } from '@ap/kernel';
+import { PaneScreenProvider, type PaneScreen } from '@ap/kernel/host';
 import { noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { EQUIPMENT_SELECTION_DIMENSION, defineEndpoint, groupId, parseDateTime, spaceId, type AnalysisSelection, type ApiResponse, type MenuQuery, type PlatformAdapter, type ScopeCheck } from '@ap/contracts';
 import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } from '../AnalysisChartFrame';
@@ -859,9 +860,9 @@ function ChartChipWorkspace({ frame, onAdd, hold = false }: { frame: 'live' | 'u
  * Adds the receiver panel for real: it joins the source panel's group as the active tab, as in HW Time. `below` opens it as a new row
  * instead and keeps a second candidate, so the source panel and its row «새 패널» stay in place.
  */
-function AddingWorkspace({ below = false, hold = false, again, slot, returnsOpened = slot !== undefined, stray = false, category, extraCandidate = below }: {
+function AddingWorkspace({ below = false, hold = false, again, slot, returnsOpened = slot !== undefined, stray = false, category, extraCandidate = below, holds }: {
   below?: boolean; hold?: boolean; again?: 'follow' | 'hold'; slot?: string; returnsOpened?: boolean; stray?: boolean;
-  category?: PanelAddItem['category']; extraCandidate?: boolean;
+  category?: PanelAddItem['category']; extraCandidate?: boolean; holds?: readonly string[];
 }) {
   const { route } = usePlatform();
   const [added, setAdded] = useState(false);
@@ -872,7 +873,7 @@ function AddingWorkspace({ below = false, hold = false, again, slot, returnsOpen
   return <PanelWorkspace label={chipLabel('Workspace')} persistKey="adding" initialMode="stack"
     presets={[{ id: 'chip', label: chipLabel('Preset'), layout: { type: 'group', panels: ['bars'], active: 'bars' } }]} initialPreset="chip"
     revealRequest={reveal}
-    analysisPanelAddition={{ items: [{ id: 'receiver', title: chipLabel('수신 패널'), again, category, ...(slot ? { slots: [slot] } : {}), ...(stray ? { placed: true } : {}) } as PanelAddItem,
+    analysisPanelAddition={{ items: [{ id: 'receiver', title: chipLabel('수신 패널'), again, category, holds, ...(slot ? { slots: [slot] } : {}), ...(stray ? { placed: true } : {}) } as PanelAddItem,
       ...(extraCandidate ? [{ id: 'receiver-two', title: chipLabel('둘째 수신 패널') }] : [])], onAdd: () => {
       setAdded(true);
       setReveal(current => ({ panelId: opened, seq: (current?.seq ?? 0) + 1 }));
@@ -925,7 +926,7 @@ describe('Next analysis chip actions', () => {
   });
 
   it.each([
-    ['수신 패널 · 붙잡기', 'hold'],
+    ['수신 패널 · 선택 유지', 'hold'],
     ['수신 패널', undefined],
   ] as const)('offers follow and hold when the workspace holds, and adds %s (#2862)', async (name, mode) => {
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM&equipment=a');
@@ -950,7 +951,7 @@ describe('Next analysis chip actions', () => {
     await user.click(await screen.findByRole('menuitem', { name: item }));
   };
 
-  const addingPage = (below: boolean, hold = false, again?: 'follow' | 'hold', slot?: string, extra: { returnsOpened?: boolean; stray?: boolean } = {}) => <I18nProvider><PlatformProvider adapter={adapter} registry={chipRegistry} slots={chipSlots}>
+  const addingPage = (below: boolean, hold = false, again?: 'follow' | 'hold', slot?: string, extra: { returnsOpened?: boolean; stray?: boolean; holds?: readonly string[] } = {}) => <I18nProvider><PlatformProvider adapter={adapter} registry={chipRegistry} slots={chipSlots}>
     <PlatformPage><AddingWorkspace below={below} hold={hold} again={again} slot={slot} {...extra} /></PlatformPage>
   </PlatformProvider></I18nProvider>;
   const tabOf = (id: string) => screen.getAllByRole('tab').find(tab => tab.dataset.tabPanelId === id);
@@ -984,7 +985,7 @@ describe('Next analysis chip actions', () => {
   };
   it.each([
     ['no `again` (as before)', true, undefined, []],
-    ['`again: hold`', true, 'hold', ['수신 패널 · 붙잡기']],
+    ['`again: hold`', true, 'hold', ['수신 패널 · 선택 유지']],
     ['`again: follow`', true, 'follow', ['수신 패널']],
     ['`again: hold` without the addition `hold`', false, 'hold', []],
     ['`again: follow` without the addition `hold`', false, 'follow', ['수신 패널']],
@@ -1043,13 +1044,28 @@ describe('Next analysis chip actions', () => {
     await screen.findByRole('menuitem', { name: '둘째 수신 패널' });
     const names = screen.getAllByRole('menuitem').map(item => item.textContent ?? '').filter(text => text.startsWith('수신 패널'))
       .map(text => text.replace(/(선택을 따라감|지금 선택으로 고정)$/, ''));
-    expect(names).toEqual(['수신 패널', '수신 패널 · 붙잡기']);
+    expect(names).toEqual(['수신 패널', '수신 패널 · 선택 유지']);
   });
 
-  it('moves focus to the added panel tab after «붙잡기» too, by the panel id of the held choice (#2862 R C5)', async () => {
+  it.each([
+    ['holds the picked key', ['equipment'], undefined, ['수신 패널', '수신 패널 · 선택 유지', '둘째 수신 패널', '둘째 수신 패널 · 선택 유지']],
+    ['holds another key only', ['region'], undefined, ['수신 패널', '둘째 수신 패널', '둘째 수신 패널 · 선택 유지']],
+    ['is placed and could only be held again', ['region'], 'hold', ['둘째 수신 패널', '둘째 수신 패널 · 선택 유지']],
+  ] as const)('offers «선택 유지» by what the panel can hold: it %s (#4493)', async (_name, holds, again, expected) => {
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM&equipment=a');
+    render(addingPage(true, true, again, again && 'bars', { holds, returnsOpened: false }));
+    const user = userEvent.setup();
+    within(await screen.findByRole('group', { name: '다음 분석' })).getByRole('button', { name: '새 패널' }).focus();
+    await user.keyboard('{Enter}');
+    await screen.findByRole('menuitem', { name: '둘째 수신 패널' });
+    expect(screen.getAllByRole('menuitem').map(item => (item.textContent ?? '').replace(/(선택을 따라감|지금 선택으로 고정)$/, ''))
+      .filter(name => name.includes('수신 패널'))).toEqual(expected);
+  });
+
+  it('moves focus to the added panel tab after «선택 유지» too, by the panel id of the held choice (#2862 R C5)', async () => {
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM&equipment=a');
     render(addingPage(false, true));
-    await addFromRow('수신 패널 · 붙잡기');
+    await addFromRow('수신 패널 · 선택 유지');
     await waitFor(() => expect(tabOf('receiver')).toHaveFocus());
   });
 
@@ -1327,7 +1343,7 @@ describe('Categorized panel picker from a selection (#2744)', () => {
   it.each(entries)('adds from %s with the exact selection draft', async entry => {
     const { user, onAdd, opener } = await mountPicker(entry, true, true);
     const column = within(picker().getByRole('group', { name: /^기타/ }));
-    await user.click(column.getByRole('option', { name: '수신 패널 · 붙잡기' }));
+    await user.click(column.getByRole('option', { name: '수신 패널 · 선택 유지' }));
     expect(onAdd).toHaveBeenCalledExactlyOnceWith({ source: 'home/receiver', inputs: { equipment: { shape: 'set', values: ['a'] } }, mode: 'hold' });
     await waitFor(() => expect(opener).toHaveFocus());
   });
@@ -1844,70 +1860,239 @@ describe('directRange reconciles with shared markSelection ranges', () => {
     expect(directChange).toHaveBeenCalledWith({ from: 'b', to: 'c' });
   });
 
-  it('clears URL range output and any stray markSelection.range together without touching point highlights', async () => {
-    window.history.replaceState(null, '', '/?v=1&scopeId=MEM&range=b/c');
+  type Range = { from: string; to: string };
+  type Changed = { horizontal?: boolean; points?: [string, number][] };
+  const search = () => new URLSearchParams(window.location.search).get('range');
+  const grip = (host: HTMLElement, name: string) => host.querySelector<HTMLElement>(`[data-range-grip="${name}"]`)!;
+  function pointer(target: EventTarget, type: string, clientX: number, clientY = 10) {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX, clientY });
+    Object.assign(event, { pointerId: 1, isPrimary: true });
+    act(() => { target.dispatchEvent(event); });
+  }
+  const frame = () => act(() => new Promise<void>(resolve => { requestAnimationFrame(() => requestAnimationFrame(() => resolve())); }));
+  const x = (index: number) => 20 + index * 40;
+  /** Draws a new range from one category to another; `null` leaves the pointer down. */
+  async function sweep(host: HTMLElement, from: number, to: number, end: string | null = 'pointerup') {
+    pointer(grip(host, 'sweep'), 'pointerdown', x(from));
+    pointer(window, 'pointermove', x(to));
+    await frame();
+    if (end) pointer(window, end, x(to));
+  }
+  const shownRange = (host: HTMLElement) => {
+    const active = ['start', 'end'].map(name => grip(host, name));
+    return active[0]!.firstElementChild!.hasAttribute('hidden') ? null : active.map(node => node.getAttribute('aria-valuetext')).join('/');
+  };
+
+  async function mountDirect({ range, mark, late, first = 'a' }: { range?: string; mark?: Range; late?: { apply: (screen: PaneScreen) => void }; first?: string } = {}) {
+    window.history.replaceState(null, '', `/?v=1&scopeId=MEM${range ? `&range=${range}` : ''}`);
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    HTMLElement.prototype.setPointerCapture = vi.fn();
+    HTMLElement.prototype.hasPointerCapture = vi.fn(() => false);
     const markChange = vi.fn();
     const directChange = vi.fn();
-    const { rerender } = render(<I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}>
-      <AnalysisChartFrame chartId="sel" title="Sel" series={lineSeries} unit="s" xType="category"
-        analysisSelectionOutput={output}
-        directRange={{ value: null, onChange: directChange }}
-        markSelection={{ pointKeys: [JSON.stringify(['a', 'a'])], range: null, onChange: markChange }} />
-    </PlatformProvider></I18nProvider>);
+    const proposals: string[] = [];
+    // The consumer's own value is not echoed: with an output the chart must not depend on it.
+    const chartWith = ({ horizontal, points = [] }: Changed = {}) => <AnalysisChartFrame chartId="sel" title="Sel" series={[{ ...lineSeries[0]!, points: [[first, 1], ['b', 2], ['c', 3], ...points] }]} unit="s" xType="category" nextAnalysis {...(horizontal && { orientation: 'horizontal' })}
+      analysisSelectionOutput={output} directRange={{ value: null, onChange: directChange }}
+      markSelection={{ pointKeys: [], range: mark ?? null, onChange: markChange }} />;
+    // A board pane whose host applies a proposal when it chooses to.
+    function Pane({ children }: { children: ReactNode }) {
+      const [current, setCurrent] = useState<PaneScreen>({ menuId: 'home', params: {}, query: window.location.search });
+      useEffect(() => { late!.apply = setCurrent; }, []);
+      return <PaneScreenProvider paneId="one" screen={current} onLeave={() => {}}
+        onChange={next => { proposals.push(new URLSearchParams(next.query).get('range') ?? ''); }}>{children}</PaneScreenProvider>;
+    }
+    const page = (changed?: Changed) => <I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}>{late ? <Pane>{chartWith(changed)}</Pane> : chartWith(changed)}</PlatformProvider></I18nProvider>;
+    const { rerender } = render(page());
     const host = await readyDirectChart();
-    const startSlider = await waitFor(() => {
-      const el = host.querySelector<HTMLButtonElement>('[data-range-grip="start"]');
-      expect(el).toBeTruthy();
-      return el!;
-    });
-    // Normal published range + point highlight: direct change clears URL range only and leaves point highlight untouched.
-    fireEvent.keyDown(startSlider, { key: 'ArrowRight' });
-    expect(search().has('range')).toBe(false);
-    expect(markChange).not.toHaveBeenCalled();
-    expect(directChange).toHaveBeenCalledWith({ from: 'b', to: 'c' });
+    host.getBoundingClientRect = () => new DOMRect(0, 0, 120, 100);
+    await waitFor(() => expect(grip(host, 'start')).toBeTruthy());
+    await frame();
+    const push = vi.spyOn(window.history, 'pushState');
+    const replace = vi.spyOn(window.history, 'replaceState');
+    // A push first stamps the entry it leaves with a replace of the same address. Only a call that changes the address is a write.
+    const left = window.location.pathname + window.location.search;
+    const writes = () => push.mock.calls.length + replace.mock.calls.filter(([, , url]) => url != null && !String(url).endsWith(left)).length;
+    return { host, directChange, markChange, proposals, writes, push, change: (changed: Changed) => rerender(page(changed)) };
+  }
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-    // Crafted URL with both URL range and stray markSelection.range: clears both in one history step (replace: true).
-    cleanup();
-    window.history.replaceState(null, '', '/?v=1&scopeId=MEM&range=b/c');
-    markChange.mockClear();
-    directChange.mockClear();
-    render(<I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}>
-      <AnalysisChartFrame chartId="sel" title="Sel" series={lineSeries} unit="s" xType="category"
-        analysisSelectionOutput={output}
-        directRange={{ value: null, onChange: directChange }}
-        markSelection={{ pointKeys: [JSON.stringify(['a', 'a'])], range: { from: 'a', to: 'b' }, onChange: markChange }} />
-    </PlatformProvider></I18nProvider>);
-    const host2 = await readyDirectChart();
-    const startSlider2 = await waitFor(() => {
-      const el = host2.querySelector<HTMLButtonElement>('[data-range-grip="start"]');
-      expect(el).toBeTruthy();
-      return el!;
-    });
-    fireEvent.keyDown(startSlider2, { key: 'ArrowRight' });
-    expect(search().has('range')).toBe(false);
-    expect(markChange).toHaveBeenCalledWith({ range: null }, { replace: true });
-    expect(directChange).toHaveBeenCalledWith({ from: 'b', to: 'c' });
+  const cancels = {
+    pointercancel: () => pointer(window, 'pointercancel', x(1)),
+    blur: () => { act(() => { window.dispatchEvent(new Event('blur')); }); },
+    'lost capture': (host: HTMLElement) => pointer(host, 'lostpointercapture', x(1)),
+  };
 
-    // Crafted URL with empty URL range and stray markSelection.range: clears stray markSelection.range without replacing history.
-    cleanup();
-    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
-    markChange.mockClear();
+  it.each([
+    ['no range', undefined],
+    ['another range', 'b/c'],
+    ['a range the axis cannot draw', 'gone-a/gone-b'],
+  ])('previews a pointer move without touching an output that holds %s', async (_name, range) => {
+    const { host, directChange, writes } = await mountDirect({ range });
+    await sweep(host, 0, 1, null);
+    expect(directChange.mock.calls).toEqual([[{ from: 'a', to: 'b' }, 'drag']]);
+    expect(shownRange(host)).toBe('a/b');
+    expect(search()).toBe(range ?? null);
+    expect(writes()).toBe(0);
+    pointer(window, 'pointerup', x(1));
+    expect(directChange.mock.lastCall).toEqual([{ from: 'a', to: 'b' }]);
+    expect(search()).toBe('a/b');
+    expect(writes()).toBe(1);
+  });
+
+  it('writes one push at release and shows the range it wrote', async () => {
+    const { host, push, writes } = await mountDirect({ range: 'b/c' });
+    await sweep(host, 0, 1);
+    expect(shownRange(host)).toBe('a/b');
+    expect(push).toHaveBeenCalledOnce();
+    expect(writes()).toBe(1);
+    expect(within(summary()).getByText(/선택 구간: a – b/)).toBeTruthy();
+  });
+
+  it('writes nothing at a release on the range the output already holds', async () => {
+    const { host, directChange, writes } = await mountDirect({ range: 'a/b' });
+    await sweep(host, 0, 1);
+    expect(directChange.mock.lastCall).toEqual([{ from: 'a', to: 'b' }]);
+    expect(writes()).toBe(0);
+    expect(shownRange(host)).toBe('a/b');
+  });
+
+  it.each(Object.entries(cancels))('puts the output range back on %s without a write', async (_name, cancel) => {
+    const { host, directChange, writes } = await mountDirect({ range: 'b/c' });
+    await sweep(host, 0, 1, null);
+    cancel(host);
+    expect(directChange.mock.lastCall).toEqual([{ from: 'b', to: 'c' }]);
+    expect(directChange).toHaveBeenCalledTimes(2);
+    expect(shownRange(host)).toBe('b/c');
+    expect(writes()).toBe(0);
+  });
+
+  it.each<[string, Changed]>([
+    ['its categories change', { points: [['d', 4]] }],
+    ['it turns horizontal', { horizontal: true }],
+  ])('puts the output range back without a write when %s under the gesture', async (_name, changed) => {
+    const { host, directChange, writes, change } = await mountDirect({ range: 'b/c' });
+    await sweep(host, 0, 1, null);
+    change(changed);
+    await waitFor(() => expect(directChange.mock.lastCall).toEqual([{ from: 'b', to: 'c' }]));
+    pointer(window, 'pointerup', x(1));
+    expect(directChange).toHaveBeenCalledTimes(2);
+    expect(search()).toBe('b/c');
+    expect(writes()).toBe(0);
+  });
+
+  it('writes two presses on the rail once, at the second press', async () => {
+    const { host, directChange, writes } = await mountDirect();
+    const press = (index: number) => { pointer(grip(host, 'sweep'), 'pointerdown', x(index)); pointer(window, 'pointerup', x(index)); };
+    press(2);
+    expect(directChange.mock.calls).toEqual([[{ from: 'c', to: 'c' }, 'drag']]);
+    expect(writes()).toBe(0);
+    press(0);
+    expect(directChange.mock.lastCall).toEqual([{ from: 'a', to: 'c' }]);
+    expect(search()).toBe('a/c');
+    expect(writes()).toBe(1);
+  });
+
+  it('drops the first rail press when the next press is somewhere else', async () => {
+    const { host, directChange, writes } = await mountDirect({ range: 'b/c' });
+    pointer(grip(host, 'sweep'), 'pointerdown', x(0));
+    pointer(window, 'pointerup', x(0));
+    pointer(document.body, 'pointerdown', 400);
+    expect(directChange.mock.lastCall).toEqual([{ from: 'b', to: 'c' }]);
+    expect(shownRange(host)).toBe('b/c');
+    expect(writes()).toBe(0);
+  });
+
+  it('drops a first rail press on the one day already picked when the next press is somewhere else', async () => {
+    const { host, directChange, writes } = await mountDirect({ range: 'a/a' });
+    const press = (index: number) => { pointer(grip(host, 'sweep'), 'pointerdown', x(index)); pointer(window, 'pointerup', x(index)); };
+    press(0);
+    pointer(document.body, 'pointerdown', 400);
+    pointer(window, 'pointerup', 400);
+    press(2);
+    expect(writes()).toBe(0);
+    expect(search()).toBe('a/a');
+    expect(directChange.mock.calls).toEqual([[{ from: 'c', to: 'c' }, 'drag']]);
+    press(1);
+    expect(search()).toBe('b/c');
+    expect(writes()).toBe(1);
+  });
+
+  it.each(['key up', 'blur'])('writes a held, repeating handle key once on %s', async end => {
+    const { host, directChange, writes } = await mountDirect({ range: 'a/c' });
+    const start = grip(host, 'start');
+    start.focus();
+    fireEvent.keyDown(start, { key: 'ArrowRight' });
+    fireEvent.keyDown(start, { key: 'ArrowRight', repeat: true });
+    expect(directChange.mock.calls).toEqual([[{ from: 'b', to: 'c' }, 'drag'], [{ from: 'c', to: 'c' }, 'drag']]);
+    expect(writes()).toBe(0);
+    if (end === 'blur') act(() => start.blur());
+    else fireEvent.keyUp(start, { key: 'ArrowRight' });
+    fireEvent.blur(start);
+    expect(directChange.mock.lastCall).toEqual([{ from: 'c', to: 'c' }]);
+    expect(search()).toBe('c/c');
+    expect(writes()).toBe(1);
+  });
+
+  it.each(['double-click on the band', 'Escape on a handle'])('clears the output once on %s', async how => {
+    const { host, directChange, writes } = await mountDirect({ range: 'a/b' });
+    if (how === 'Escape on a handle') fireEvent.keyDown(grip(host, 'end'), { key: 'Escape' });
+    else act(() => { host.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: x(0), clientY: 50 })); });
+    expect(directChange.mock.calls).toEqual([[null]]);
+    expect(search()).toBeNull();
+    expect(writes()).toBe(1);
+    expect(shownRange(host)).toBeNull();
+  });
+
+  it.each([
+    ['the write', 'b/c', { replace: true }],
+    ['no write', 'a/b', { replace: false }],
+  ])('clears a stray mark range at release in the history step of %s', async (_name, range, options) => {
+    const { host, markChange } = await mountDirect({ range, mark: { from: 'b', to: 'b' } });
+    await sweep(host, 0, 1);
+    expect(markChange.mock.calls).toEqual([[{ range: null }, options]]);
+    expect(search()).toBe('a/b');
+  });
+
+  it('draws the output range with the handles only, not as a second band', async () => {
+    const { host } = await mountDirect({ range: 'a/b' });
+    expect(shownRange(host)).toBe('a/b');
+    expect(grip(host, 'start').hasAttribute('data-active')).toBe(true);
+    expect(JSON.stringify((plot.option as { series: { markArea?: unknown }[] }).series.map(series => series.markArea))).not.toContain('선택');
+  });
+
+  it('ends the gesture and reports the new range when the address changes under it', async () => {
+    const { host, directChange } = await mountDirect({ range: 'b/c' });
+    await sweep(host, 0, 1, null);
+    act(() => { window.history.replaceState(null, '', '/?v=1&scopeId=MEM&range=c/c'); window.dispatchEvent(new PopStateEvent('popstate')); });
+    await waitFor(() => expect(shownRange(host)).toBe('c/c'));
+    expect(directChange.mock.lastCall).toEqual([{ from: 'c', to: 'c' }]);
     directChange.mockClear();
-    render(<I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}>
-      <AnalysisChartFrame chartId="sel" title="Sel" series={lineSeries} unit="s" xType="category"
-        analysisSelectionOutput={output}
-        directRange={{ value: null, onChange: directChange }}
-        markSelection={{ pointKeys: [JSON.stringify(['a', 'a'])], range: { from: 'a', to: 'b' }, onChange: markChange }} />
-    </PlatformProvider></I18nProvider>);
-    const host3 = await readyDirectChart();
-    const startSlider3 = await waitFor(() => {
-      const el = host3.querySelector<HTMLButtonElement>('[data-range-grip="start"]');
-      expect(el).toBeTruthy();
-      return el!;
-    });
-    fireEvent.keyDown(startSlider3, { key: 'ArrowRight' });
-    expect(markChange).toHaveBeenCalledWith({ range: null }, { replace: false });
-    expect(directChange).toHaveBeenCalledWith({ from: 'b', to: 'c' });
+    pointer(window, 'pointerup', x(1));
+    expect(directChange).not.toHaveBeenCalled();
+    expect(search()).toBe('c/c');
+  });
+
+  it('keeps the released range while a pane host has not handed it back, then follows the host', async () => {
+    const late = { apply: (_screen: PaneScreen) => {} };
+    const { host, proposals } = await mountDirect({ range: 'b/c', late });
+    await sweep(host, 0, 1);
+    expect(proposals).toEqual(['a/b']);
+    expect(shownRange(host)).toBe('a/b');
+    act(() => late.apply({ menuId: 'home', params: {}, query: '?v=1&scopeId=MEM&range=a/b' }));
+    expect(shownRange(host)).toBe('a/b');
+    act(() => late.apply({ menuId: 'home', params: {}, query: '?v=1&scopeId=MEM&range=b/c' }));
+    expect(shownRange(host)).toBe('b/c');
+  });
+
+  it('shows the output range again when the write is refused', async () => {
+    // The address joins the ends with a slash, so it cannot carry an end that has one.
+    const { host, directChange, writes } = await mountDirect({ range: 'b/c', first: 'a/1' });
+    await sweep(host, 0, 1);
+    expect(directChange.mock.calls).toEqual([[{ from: 'a/1', to: 'b' }, 'drag'], [{ from: 'b', to: 'c' }]]);
+    expect(shownRange(host)).toBe('b/c');
+    expect(search()).toBe('b/c');
+    expect(writes()).toBe(0);
   });
 });
 

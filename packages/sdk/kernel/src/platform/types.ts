@@ -218,6 +218,9 @@ export type SelectionLinkResolution =
   | { kind: 'tooLong'; href: null; allowed: false; droppedPageKeys: []; droppedSelections: readonly DroppedSelection[] };
 export type ObjectSelectionLink = Exclude<SelectionLinkResolution, { kind: 'none' }> & Pick<ObjectLink, 'menuId' | 'label'>;
 
+/** What failed when it is not the screen of the address: the analysis board, which has no menu (#4641). */
+export type FailurePlace = 'board';
+
 /**
  * The full platform value the shell, the platform components and the app read through `useHostPlatform()` (`@ap/kernel/host`, ADR-0076).
  * Menus see the narrow `MenuPlatform` of the same runtime value, so a change to a shell-only field never breaks a menu.
@@ -315,8 +318,8 @@ export type HostPlatform = {
    * identity fields go out — no URL, Context value or stack.
    */
   reportError: (error: unknown) => string;
-  /** Host-only: `reportError` for a shell region failing beside a healthy screen. Same report, but the pending arrival focus of the screen stays. */
-  reportShellError: (error: unknown) => string;
+  /** Host-only: `reportError` for a shell region failing beside a healthy screen. Same report, but the pending arrival focus of the screen stays. `place`: from `useFailurePlace()`. */
+  reportShellError: (error: unknown, place?: FailurePlace) => string;
   returnTarget: () => string;
   /** Accepted `returnTo`: that menu's label and its leading drill values. Otherwise an openable parent (or home), an empty trail and no reverted Context. Accepted origins report changed global Context keys. `href` equals `returnTarget()` (06 §22, ADR-0025). */
   returnOrigin: () => ReturnOrigin;
@@ -351,8 +354,8 @@ export type HostPlatform = {
   spaceResume: (spaceId: SpaceId) => { menuId: string; href: string } | null;
   /** Rebuilds a recent visit's link with the current global Context and only that menu's own stored page state (06 §6.4, #3504). Null when invalid or not openable. */
   recentHref: (visit: Pick<Recent, 'menuId' | 'url'>) => string | null;
-  /** Last screen, then openable home, then first openable sidebar menu (06 §9.1). */
-  spaceEntry: (spaceId: SpaceId) => { menuId: string; href: string; resumed: boolean } | null;
+  /** Last screen, then openable home, then first openable sidebar menu (06 §9.1). `recorded`: the last screen's address as it was left; `href` carries the present conditions. */
+  spaceEntry: (spaceId: SpaceId) => { menuId: string; href: string; resumed: boolean; recorded?: string } | null;
   /** No-op when spaceId is the current space or has no entry; else push spaceEntry. */
   switchSpace: (spaceId: SpaceId) => void;
   scope: ScopeState;

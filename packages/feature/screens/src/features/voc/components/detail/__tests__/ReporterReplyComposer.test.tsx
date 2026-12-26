@@ -122,7 +122,7 @@ describe('<ReporterReplyComposer>', () => {
     });
     expect(onPosted).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('textbox'));
-    fireEvent.click(screen.getByRole('button', { name: '답변 보내기' }));
+    fireEvent.click(screen.getByRole('button', { name: '답글 보내기' }));
 
     expect(onPosted).toHaveBeenCalledWith('public');
   });
@@ -167,7 +167,7 @@ describe('<ReporterReplyComposer>', () => {
     expect(screen.getByTestId('reporter-reply-composer')).toBeInTheDocument();
 
     // Send button is present
-    expect(screen.getByRole('button', { name: /답변 보내기/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /답글 보내기/ })).toBeInTheDocument();
 
     // Trigger onSuccess (simulates mutation callback)
     capturedOnSuccess?.();
@@ -204,7 +204,7 @@ describe('<ReporterReplyComposer>', () => {
     );
 
     expect(screen.getByTestId('reporter-reply-composer')).toBeInTheDocument();
-    const send = screen.getByRole('button', { name: /답변 보내기/ });
+    const send = screen.getByRole('button', { name: /답글 보내기/ });
     expect(send).toBeDisabled();
     fireEvent.click(send);
     expect(mockMutate).not.toHaveBeenCalled();
@@ -224,6 +224,6 @@ describe('<ReporterReplyComposer>', () => {
     );
 
     expect(screen.getByTestId('reporter-reply-composer')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /답변 보내기/ })).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: /답글 보내기/ })).not.toBeDisabled();
   });
 });

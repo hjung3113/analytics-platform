@@ -208,8 +208,8 @@ it('keeps both table connections after following the second via «새 패널» (
   await waitFor(() => expect(new URLSearchParams(window.location.search).getAll(MOTION_EQUIPMENT_KEY)).toEqual([c2Equipment]));
   const settings = within(await openTableSettings());
   fireEvent.click(settings.getByRole('radio', { name: '거르기' }));
-  fireEvent.click(settings.getByRole('radio', { name: '붙잡기' }));
-  expect(screen.getByRole('tab', { name: '원본 표 · 붙잡음 2' })).toBeTruthy();
+  fireEvent.click(settings.getByRole('radio', { name: '선택 유지' }));
+  expect(screen.getByRole('tab', { name: '원본 표 · 선택 유지 중 2' })).toBeTruthy();
   fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
@@ -217,7 +217,7 @@ it('keeps both table connections after following the second via «새 패널» (
   const actions = within(await screen.findByRole('group', { name: '다음 분석' }));
   fireEvent.click(actions.getByRole('button', { name: '새 패널' }));
   fireEvent.click(within(await screen.findByRole('dialog', { name: '새 패널' })).getByRole('option', { name: '원본 표' }));
-  expect(screen.getAllByRole('tab', { name: '원본 표 · 붙잡음' })).toHaveLength(1);
+  expect(screen.getAllByRole('tab', { name: '원본 표 · 선택 유지 중' })).toHaveLength(1);
   const following = within(await openTableSettings());
   expect(following.getByRole('radio', { name: '거르기', checked: true })).toBeTruthy();
   expect(following.getByRole('radio', { name: '따라가기', checked: true })).toBeTruthy();
@@ -230,9 +230,9 @@ it('keeps both table connections after following the second via «새 패널» (
 
 it('keeps both table connections after reopening the view saved with them (#2999 C2)', async () => {
   await mountPanelView(c2Saved.instances, { savedPage: c2Saved.page, realChart: 'hw-current' });
-  const held = within(await openTableSettings({ name: '원본 표 · 붙잡음' }));
+  const held = within(await openTableSettings({ name: '원본 표 · 선택 유지 중' }));
   expect(held.getByRole('radio', { name: '강조만', checked: true })).toBeTruthy();
-  expect(held.getByRole('radio', { name: '붙잡기', checked: true })).toBeTruthy();
+  expect(held.getByRole('radio', { name: '선택 유지', checked: true })).toBeTruthy();
   fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(within(await openTableSettings()).getByRole('radio', { name: '거르기', checked: true })).toBeTruthy();
@@ -297,7 +297,7 @@ it.each([['무시', 'ignore'], ['따라가기', 'follow']] as const)('applies %s
     id: `other-${index}`, source: { kind: 'declared', panel: 'retired' }, inputs: [], outputs: [],
   }));
   await mountPanelView([...others, table, hidden]);
-  const drawer = await openTableSettings({ name: '원본 표 · 붙잡음' });
+  const drawer = await openTableSettings({ name: '원본 표 · 선택 유지 중' });
   fireEvent.click(within(drawer).getByRole('radio', { name: label }));
   expect(within(drawer).queryByRole('alert')).toBeNull();
   const follow = action === 'follow';
@@ -355,8 +355,8 @@ it('protects an unavailable source and saves the input held through panel settin
   fireEvent.click(screen.getByRole('button', { name: 'Select equipment' }));
   const drawer = await openTableSettings();
   fireEvent.click(within(drawer).getByRole('radio', { name: '거르기' }));
-  fireEvent.click(within(drawer).getByRole('radio', { name: '붙잡기' }));
-  expect(within(drawer).getByRole('radio', { name: '붙잡기', checked: true })).toBeTruthy();
+  fireEvent.click(within(drawer).getByRole('radio', { name: '선택 유지' }));
+  expect(within(drawer).getByRole('radio', { name: '선택 유지', checked: true })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Pump 단계로 이동' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(new URLSearchParams(window.location.search).get('drillModule')).toBeNull();
@@ -365,7 +365,7 @@ it('protects an unavailable source and saves the input held through panel settin
   expect(await screen.findByText('Module이 필요합니다')).toBeTruthy();
   fireEvent.keyDown(source, { key: 'F10', shiftKey: true });
   const menu = await screen.findByRole('menu');
-  const reason = '이 차트에서 붙잡은 패널이 있습니다';
+  const reason = '이 차트의 선택을 유지 중인 패널이 있습니다';
   for (const name of ['삭제', '숨기기']) {
     expect(within(menu).getByRole('menuitem', { name }).getAttribute('aria-disabled')).toBe('true');
     expect(within(menu).getByRole('menuitem', { name, description: reason })).toBeTruthy();
@@ -413,7 +413,7 @@ it.each(holders)('does not let the source chart of %s close in a reopened view',
   await mountPanelView([...held, drawnSource], { savedPage: withoutPins });
   const menu = await sourceMenu();
   for (const name of ['삭제', '숨기기']) {
-    expect(menu.getByRole('menuitem', { name, description: '이 차트에서 붙잡은 패널이 있습니다' }).getAttribute('aria-disabled')).toBe('true');
+    expect(menu.getByRole('menuitem', { name, description: '이 차트의 선택을 유지 중인 패널이 있습니다' }).getAttribute('aria-disabled')).toBe('true');
   }
   fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
   // Saving again stores the same graph, byte for byte.
@@ -428,15 +428,15 @@ it.each(holders)('keeps the values of %s after the user tries to delete the sour
   const kept = (await savedInstances('After deleting')).find(({ id }) => id === holder.id);
   expect(kept?.inputs).toMatchObject([{ key: MOTION_EQUIPMENT_KEY, mode: 'hold', value: { shape: 'set', values: ['PHOTO0105'] } }]);
   if (holder.id === 'table') {
-    expect(screen.getByRole('tab', { name: '원본 표 · 붙잡음' }).getAttribute('aria-description')).toContain('붙잡음 · 설비 1대');
+    expect(screen.getByRole('tab', { name: '원본 표 · 선택 유지 중' }).getAttribute('aria-description')).toContain('선택 유지 중 · 설비 1대');
   }
 });
 
 it.each(['따라가기로 바꾸기', '삭제'])('lets the source chart of a reopened view close after «%s» on the held table', async release => {
   await mountPanelView([storedTable('table', holdFrom(drawnSource.id)), drawnSource], { savedPage: withoutPins });
-  fireEvent.keyDown(await screen.findByRole('tab', { name: '원본 표 · 붙잡음' }), { key: 'F10', shiftKey: true });
+  fireEvent.keyDown(await screen.findByRole('tab', { name: '원본 표 · 선택 유지 중' }), { key: 'F10', shiftKey: true });
   fireEvent.click(await screen.findByRole('menuitem', { name: release }));
-  await waitFor(() => expect(screen.queryByRole('tab', { name: '원본 표 · 붙잡음' })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole('tab', { name: '원본 표 · 선택 유지 중' })).toBeNull());
   await tryToDeleteSource();
   await waitFor(() => expect(screen.queryByRole('tab', { name: 'PM1 · Motion별' })).toBeNull());
   expect((await savedInstances('Chart closed')).map(({ id }) => id)).not.toContain(drawnSource.id);
@@ -448,7 +448,7 @@ it('lets a drawn chart close in a reopened view whose table was held through «�
   await mountPanelView([table, drawnSource, hidden], { savedPage: withoutPins });
   await tryToDeleteSource();
   await waitFor(() => expect(screen.queryByRole('tab', { name: 'PM1 · Motion별' })).toBeNull());
-  expect(screen.getByRole('tab', { name: '원본 표 · 붙잡음' }).getAttribute('aria-description')).toContain('붙잡음 · 설비 1대');
+  expect(screen.getByRole('tab', { name: '원본 표 · 선택 유지 중' }).getAttribute('aria-description')).toContain('선택 유지 중 · 설비 1대');
   expect(await savedInstances('Chart closed')).toEqual([table, hidden]);
 });
 
@@ -580,7 +580,7 @@ it.each(['follow', 'hold'] as const)('highlights the %s selection without filter
   expect(rows.queryByRole('row', { name: new RegExp(other) })).toBeNull();
   fireEvent.click(within(settings).getByRole('radio', { name: '강조만' }));
   if (mode === 'hold') {
-    fireEvent.click(within(settings).getByRole('radio', { name: '붙잡기' }));
+    fireEvent.click(within(settings).getByRole('radio', { name: '선택 유지' }));
     fireEvent.click(screen.getByRole('button', { name: 'Clear equipment for highlight' }));
   }
   await expectHighlighted();
@@ -589,7 +589,7 @@ it.each(['follow', 'hold'] as const)('highlights the %s selection without filter
   cleanup();
   await mount();
   await select(saved.value.view.id);
-  const reopened = await openTableSettings({ name: mode === 'hold' ? '원본 표 · 붙잡음' : '원본 표' });
+  const reopened = await openTableSettings({ name: mode === 'hold' ? '원본 표 · 선택 유지 중' : '원본 표' });
   await expectHighlighted();
   fireEvent.click(within(reopened).getByRole('radio', { name: '무시' }));
   await waitFor(() => {
@@ -601,8 +601,8 @@ it.each(['follow', 'hold'] as const)('highlights the %s selection without filter
 it('keeps settings open when the pinned following table becomes an instance beside a held table (#3080 C5, #4493 D5)', async () => {
   await mountPanelView([storedTable('table', holdFrom('held-source')), { ...drawnSource, id: 'held-source' }]);
   // The pin opens a following table beside the held one, which takes no pin.
-  expect(screen.getByRole('tab', { name: '원본 표 · 붙잡음' })).toBeTruthy();
-  expect(screen.queryByRole('button', { name: '원본 표 · 붙잡음 고정' })).toBeNull();
+  expect(screen.getByRole('tab', { name: '원본 표 · 선택 유지 중' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '원본 표 · 선택 유지 중 고정' })).toBeNull();
   const settings = await openTableSettings();
   fireEvent.click(within(settings).getByRole('radio', { name: '강조만' }));
   expect(screen.getByRole('dialog', { name: '원본 표' })).toBe(settings);
@@ -635,7 +635,7 @@ it('saves the active default publisher and can hold a selection from the chart a
   expect.soft(saved).toMatchObject({ ok: true, value: { view: { panels: { instances: expect.arrayContaining([
     expect.objectContaining({ id: 'table', inputs: [{ key: MOTION_EQUIPMENT_KEY, from: `moduleMotions.${MOTION_EQUIPMENT_KEY}`, mode: 'follow' }] }),
   ]) } } } });
-  fireEvent.click(within(settings).getByRole('radio', { name: '붙잡기' }));
+  fireEvent.click(within(settings).getByRole('radio', { name: '선택 유지' }));
   expect(within(settings).getByText('PHOTO0103')).toBeTruthy();
 });
 
@@ -806,16 +806,16 @@ it('blocks the table population and export until a rejected held filter is remov
 
   await waitFor(() => expect(views.status).toBe('ready'));
   await act(async () => { expect(await views.select('rejected')).toMatchObject({ ok: true }); });
-  fireEvent.click(await screen.findByRole('tab', { name: '원본 표 · 붙잡음' }));
-  expect((await screen.findByText('붙잡은 설비 선택을 적용할 수 없습니다.')).closest('[role="alert"]')).toBeTruthy();
+  fireEvent.click(await screen.findByRole('tab', { name: '원본 표 · 선택 유지 중' }));
+  expect((await screen.findByText('유지하던 설비 선택을 적용할 수 없습니다.')).closest('[role="alert"]')).toBeTruthy();
   expect(reads).toEqual([]);
   expect(screen.queryByRole('table', { name: 'HW Time 동작시간 표' })).toBeNull();
   expect(screen.queryByRole('button', { name: /^내보내기/ })).toBeNull();
 
-  const settings = await openTableSettings({ name: '원본 표 · 붙잡음' });
+  const settings = await openTableSettings({ name: '원본 표 · 선택 유지 중' });
   fireEvent.click(within(settings).getByRole('radio', { name: '무시' }));
   await waitFor(() => expect(reads.some(request => request.endpoint === hwTime.tableRows.id)).toBe(true));
-  expect(screen.queryByText('붙잡은 설비 선택을 적용할 수 없습니다.')).toBeNull();
+  expect(screen.queryByText('유지하던 설비 선택을 적용할 수 없습니다.')).toBeNull();
 });
 
 it.each([

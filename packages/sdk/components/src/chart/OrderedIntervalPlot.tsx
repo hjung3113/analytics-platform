@@ -8,6 +8,7 @@ import {
   orderX,
   ORDER_GUTTER,
   ORDER_ROW_HEIGHT,
+  placeAxisTexts,
   visibleOrderedItems,
   visiblePartialGaps,
 } from './orderedIntervalGeometry';
@@ -15,8 +16,12 @@ import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import type { OrderedIntervalTrackProps, OrderedTrackItem } from './orderedIntervalTypes';
 import { RANGE_BRUSH_DRAG_THRESHOLD, type AxisRange } from './useRangeBrush';
 import { CHART_MARKS, fillTimelineRect, paintRangeBand, strokeTimelineRect, timelineCorners, timelineRowInset } from './chartMarks';
-import { useChartFontGeneration } from './chartTextMeasure';
+import { fitName, fitRowNames } from './chartTextFit';
+import { elementTextFont, useChartFontGeneration } from './chartTextMeasure';
 import { itemAt } from '../itemAt';
+import { useSameValue } from './chartDrawing';
+import { clearGutterName, showGutterName } from './gutterName';
+import { useShownInputs } from './usePanelShown';
 
 type PlotProps = Pick<
   OrderedIntervalTrackProps,
@@ -48,7 +53,11 @@ type PlotProps = Pick<
   onBrush: (from: number, to: number) => void;
   onZoom: (factor: number, anchor?: number) => void;
 };
-const AXIS_HEIGHT = 48;
+// The axis from the top: tick text (13), two caption rows, then the point density strip on the plot. Baselines are 15–16px apart and the lower
+// caption row ends 4px above the strip, so no caption touches the ticks or the strip (#4656).
+const CAPTION_BASELINES = { upper: 28, lower: 44 };
+const DENSITY_STRIP_HEIGHT = 8;
+const AXIS_HEIGHT = CAPTION_BASELINES.lower + 4 + DENSITY_STRIP_HEIGHT;
 const { timelineGapLabelPadding: gapLabelPadding, timelineGapLabelRowHeight: gapLabelRowHeight } = CHART_MARKS;
 function orderedIntervalEdges(items: readonly OrderedTrackItem[]) {
   const lanes = new Map<string, { starts: Set<number>; ends: Set<number> }>();
@@ -65,6 +74,8 @@ function plotFont(element: HTMLCanvasElement) {
   const { fontWeight, fontSize, fontFamily } = getComputedStyle(element);
   return `${fontWeight} ${fontSize} ${fontFamily}`;
 }
+/** The place of a name in the gutter: 8px from each side of it. */
+const NAME_ROOM = { width: ORDER_GUTTER - 16, height: ORDER_ROW_HEIGHT };
 
 type PlotTheme = { font: string; colors: ReadonlyMap<ThemeColorToken, string> };
 
@@ -118,6 +129,8 @@ export function OrderedIntervalPlot(props: PlotProps) {
     pointCounts: Map<string, number>;
     intervalEdges?: ReturnType<typeof orderedIntervalEdges>;
   } | null>(null);
+  /** The names of the gutter, kept over zoom, pan and hover: only a new name or font measures them again. */
+  const gutter = useRef<{ inputs: object | undefined; font: string; axis: string; rows: string[] } | null>(null);
   const binCache = useRef<{
     items: readonly OrderedTrackItem[];
     v0: number;
@@ -148,13 +161,15 @@ export function OrderedIntervalPlot(props: PlotProps) {
   const showTimeLabels = props.timeLabels && props.axis !== 'time';
   const formatTime = showTimeLabels ? props.formatTime : undefined;
   const gapLabel = m('intervalUnreceived');
+  const labels = useSameValue(lanes.map(lane => lane.label));
+  const nameInputs = useShownInputs({ labels, axisLabel, fontGeneration });
   const layout = useMemo(
     () => ({
-      view, width, height, top, plotWidth, dpr, fontGeneration,
+      view, width, height, top, plotWidth, dpr, fontGeneration, nameInputs,
       axisLabel, formatTick, showTimeLabels, formatTime, gapLabel, selected, focused, brush,
     }),
     [
-      view, width, height, top, plotWidth, dpr, fontGeneration,
+      view, width, height, top, plotWidth, dpr, fontGeneration, nameInputs,
       axisLabel, formatTick, showTimeLabels, formatTime, gapLabel, selected, focused, brush,
     ],
   );
@@ -260,7 +275,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
 
     const {
       view, width, height, top, plotWidth, dpr,
-      axisLabel, formatTick, showTimeLabels, formatTime, gapLabel, selected, focused, brush,
+      axisLabel, formatTick, showTimeLabels, formatTime, gapLabel, selected, focused, brush, nameInputs,
     } = layout;
     const setup = (target: HTMLCanvasElement, h: number) => {
       target.width = Math.round(width * dpr);
@@ -280,8 +295,9 @@ export function OrderedIntervalPlot(props: PlotProps) {
       return ctx;
     };
     const ctx = setup(element, height);
-    const captionOffset = showTimeLabels ? 20 : 0;
-    const axisHeight = AXIS_HEIGHT + (captionOffset ? 24 : 0);
+    // Time labels take the baseline of the upper caption row and move both rows down by one.
+    const captionOffset = showTimeLabels ? 16 : 0;
+    const axisHeight = AXIS_HEIGHT + captionOffset;
     const x = (order: number) => orderX(order, view, plotWidth);
     const gaps = visiblePartialGaps(partialGaps, view).map(gap => {
       const start = x(gap.orderStart);
@@ -306,17 +322,25 @@ export function OrderedIntervalPlot(props: PlotProps) {
     };
     head.font = font;
     head.fillStyle = color('--text-secondary');
-    if (axisLabel) head.fillText(axisLabel, 8, 13, ORDER_GUTTER - 16);
-    let previousEnd = ORDER_GUTTER;
-    for (const tick of orderTicks(view, plotWidth)) {
+    let names = gutter.current;
+    if (names?.inputs !== nameInputs || names?.font !== font) {
+      const textFont = elementTextFont(element);
+      names = gutter.current = {
+        inputs: nameInputs, font,
+        axis: nameInputs?.axisLabel ? fitName(nameInputs.axisLabel, NAME_ROOM.width, [], textFont) : '',
+        rows: nameInputs ? fitRowNames(nameInputs.labels, NAME_ROOM, textFont) : [],
+      };
+    }
+    if (names.axis) head.fillText(names.axis, 8, 13);
+    const ticks = orderTicks(view, plotWidth).map((tick) => {
       const text = formatTick(tick);
       const extra = formatTime?.(tick) ?? '';
       const w = Math.max(head.measureText(text).width, head.measureText(extra).width);
-      const left = Math.max(ORDER_GUTTER, Math.min(width - w, x(tick) - w / 2));
-      if (left < previousEnd) continue;
+      return { text, extra, left: x(tick) - w / 2, width: w };
+    });
+    for (const { item: { text, extra }, left } of placeAxisTexts(ticks, width)) {
       head.fillText(text, left, 13, plotWidth);
       if (extra) head.fillText(extra, left, 28, plotWidth);
-      previousEnd = left + w + 12;
     }
     const first = Math.max(0, Math.floor(top / ORDER_ROW_HEIGHT));
     const last = Math.min(lanes.length, Math.ceil((top + height) / ORDER_ROW_HEIGHT));
@@ -402,14 +426,14 @@ export function OrderedIntervalPlot(props: PlotProps) {
     bins.forEach((count, i) =>
       head.fillRect(
         ORDER_GUTTER + (i * plotWidth) / bins.length,
-        axisHeight - (count / max) * 8,
+        axisHeight - (count / max) * DENSITY_STRIP_HEIGHT,
         plotWidth / bins.length,
-        (count / max) * 8,
+        (count / max) * DENSITY_STRIP_HEIGHT,
       ),
     );
     ctx.fillStyle = color('--text-secondary');
     for (let row = first; row < last; row++)
-      ctx.fillText(itemAt(lanes, row).label, 8, row * ORDER_ROW_HEIGHT - top + 16, ORDER_GUTTER - 16);
+      ctx.fillText(names.rows[row] ?? '', 8, row * ORDER_ROW_HEIGHT - top + 16);
     ctx.save();
     ctx.beginPath();
     ctx.rect(ORDER_GUTTER, 0, plotWidth, height);
@@ -535,26 +559,27 @@ export function OrderedIntervalPlot(props: PlotProps) {
         ctx.stroke();
         ctx.setLineDash([]);
       }
-    // Marker captions stay in the axis, after all lines; no label plates over interval fills.
-    for (const marker of markers ?? [])
-      if (marker.order >= view[0] && marker.order <= view[1]) {
+    // Marker captions stay in the axis, after all lines; no label plates over interval fills. The table and the summary name every marker,
+    // also one whose caption has no room (#4658).
+    const captions = (markers ?? [])
+      .filter((marker) => marker.order >= view[0] && marker.order <= view[1])
+      .sort((a, b) => a.order - b.order)
+      .map((marker) => {
         const nearBoundary =
           marker.kind === 'inversion' &&
           markers?.some(
             (other) => other.kind === 'boundary' && Math.abs(x(other.order) - x(marker.order)) < 96,
           );
         const text = marker.kind === 'inversion' ? `↶ ${marker.label}` : marker.label;
-        head.fillStyle = color('--text-primary');
-        head.fillText(
-          text,
-          Math.max(
-            ORDER_GUTTER,
-            Math.min(width - head.measureText(text).width, x(marker.order) + 3),
-          ),
-          (nearBoundary ? 24 : 40) + captionOffset,
-          plotWidth,
-        );
-      }
+        const row: keyof typeof CAPTION_BASELINES = nearBoundary ? 'upper' : 'lower';
+        return { text, row, left: x(marker.order) + 3, width: head.measureText(text).width };
+      })
+      // A name with nothing to draw takes no room from its neighbour.
+      .filter((caption) => caption.text.trim() !== '');
+    head.fillStyle = color('--text-primary');
+    for (const row of ['upper', 'lower'] as const)
+      for (const { item, left } of placeAxisTexts(captions.filter((caption) => caption.row === row), width))
+        head.fillText(item.text, left, CAPTION_BASELINES[row] + captionOffset, plotWidth);
     if (brush) {
       paintRangeBand(ctx, color('chart-selection-outline'), x(brush[0]), x(brush[1]), height);
     }
@@ -585,7 +610,9 @@ export function OrderedIntervalPlot(props: PlotProps) {
               : inBand && item.orderStart <= order && (item.orderEnd ?? view[1]) >= order,
           );
     const hit = hits.filter((item) => item.kind === 'point').at(-1) ?? hits.at(-1);
-    return { order, hit };
+    // The name under the pointer now: `top` is the scroll position of the last render.
+    const row = Math.floor((py + (scroll.current?.scrollTop ?? top)) / ORDER_ROW_HEIGHT);
+    return { order, hit, row, inGutter: px < ORDER_GUTTER };
   }
   if (unavailable) return <ChartUnavailable height={height} />;
   return (
@@ -597,6 +624,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
         className="relative scrollbar-panel overflow-y-auto"
         onScroll={(event) => {
           setTop(event.currentTarget.scrollTop);
+          clearGutterName(canvas.current);
           props.onHover(null, 0, 0);
         }}
       >
@@ -607,10 +635,15 @@ export function OrderedIntervalPlot(props: PlotProps) {
             aria-label={props.ariaLabel}
             className="block w-full touch-pan-y t-caption"
             onPointerMove={(event) => {
-              if (!drag.current)
-                props.onHover(position(event).hit ?? null, event.clientX, event.clientY);
+              if (drag.current) return;
+              const { hit, row, inGutter } = position(event);
+              showGutterName(event.currentTarget, inGutter ? labels[row] : undefined, gutter.current?.rows[row]);
+              props.onHover(hit ?? null, event.clientX, event.clientY);
             }}
-            onPointerLeave={() => props.onHover(null, 0, 0)}
+            onPointerLeave={(event) => {
+              clearGutterName(event.currentTarget);
+              props.onHover(null, 0, 0);
+            }}
             onPointerDown={(event) => {
               if (
                 event.button !== 0 ||

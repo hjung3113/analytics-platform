@@ -134,7 +134,7 @@ function readSummaryCounts() {
 }
 
 describe('C1 · Import progress counts after a refusal or stop', () => {
-  it('labels preflight counts as last confirmed and hides unread job status when the first apply call commits a row, returns forbidden, and detail read is forbidden', async () => {
+  it('drops preflight counts and the unread job status when the first apply call commits a row, returns forbidden, and detail read is forbidden', async () => {
     let detailForbidden = false;
     state.detailOverride = () => detailForbidden
       ? ({ outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'test' } as unknown as ApiResponse<never>)
@@ -151,11 +151,9 @@ describe('C1 · Import progress counts after a refusal or stop', () => {
     fireEvent.click(applyButton);
 
     expect(await screen.findByText(catalogMessages.forbidden.ko, {}, slow)).toBeTruthy();
-    // Shows the last confirmed snapshot from preflight (applied 0, remaining 2) and explicitly says it is last confirmed.
-    const summary = readSummaryCounts();
-    expect(summary.get(importMessages.applied.ko)).toBe('0');
-    expect(summary.get(importMessages.remaining.ko)).toBe('2');
-    expect(screen.getByText(/마지막으로 확인한 값/)).toBeTruthy();
+    // The preflight counts came from a read that is refused now, and the apply reported none.
+    expect(readSummaryCounts().size).toBe(0);
+    expect(screen.queryByText(/마지막으로 확인한 값/)).toBeNull();
     expect(screen.getByText(/더 반영됐을 수 있습니다/)).toBeTruthy();
     // Never presents the unread preflight job status as current.
     expect(screen.queryByText(/작업 상태:/)).toBeNull();
@@ -334,7 +332,7 @@ describe('C4 · Failed retry and failed preflight from partial_failure', () => {
     failPreflight = true;
     fireEvent.click(retryFailed);
 
-    expect(await screen.findByText(importMessages.jobReadFailed.ko, {}, slow)).toBeTruthy();
+    expect(await screen.findByText('데이터를 불러오지 못했습니다', {}, slow)).toBeTruthy();
     expect(screen.getByText(importMessages.someFailed.ko)).toBeTruthy();
     expect(screen.getByText('작업 상태: 일부 실패')).toBeTruthy();
     const summary = readSummaryCounts();

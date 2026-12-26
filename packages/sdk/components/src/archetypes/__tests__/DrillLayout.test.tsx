@@ -683,6 +683,8 @@ describe('DrillLayout path row end holds the workspace top chips (#3999, owner d
   }
   const chip = () => document.querySelector<HTMLElement>('[data-workspace-edge-panel="fold"]')!;
   const top = () => chip().closest<HTMLElement>('[data-workspace-edge="top"]')!;
+  /** The top row's own element: the strip and the scroll buttons over its ends. */
+  const topRow = () => top().parentElement!;
   const end = () => chip().closest<HTMLElement>('[data-drill-path-end]')!;
   const frame = () => document.querySelector<HTMLElement>('[data-workspace-frame]')!;
   const root = () => document.querySelector<HTMLElement>('[data-panel-workspace]')!;
@@ -785,7 +787,7 @@ describe('DrillLayout path row end holds the workspace top chips (#3999, owner d
       await collapse();
       const folded = chip();
       expect(folded).toHaveAttribute('title', '접는 패널');
-      allocation = 48;
+      allocation = 96;
       observer.touch(target => target === top(), allocation);
       expect(folded).not.toHaveAttribute('title');
       expect(folded).toHaveAccessibleName('접는 패널');
@@ -930,7 +932,7 @@ describe('DrillLayout path row end holds the workspace top chips (#3999, owner d
     expect(Array.from(layout.children).filter(child => !child.hasAttribute('hidden'))).toHaveLength(2);
     expect(end().parentElement?.parentElement).toBe(layout);
     expect(end()).toContainElement(top());
-    expect(host).toBe(top().parentElement);
+    expect(host).toBe(topRow().parentElement);
     expect(end().previousElementSibling).not.toBeVisible();
   });
 
@@ -940,7 +942,7 @@ describe('DrillLayout path row end holds the workspace top chips (#3999, owner d
     await collapse();
     const summary = screen.getByText('요약');
     expect(summary.parentElement).toBe(end());
-    expect(top().parentElement).toHaveAttribute('data-workspace-edge-slot');
+    expect(topRow().parentElement).toHaveAttribute('data-workspace-edge-slot');
     expect(summary.compareDocumentPosition(top()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
@@ -1006,9 +1008,180 @@ describe('DrillLayout path row end holds the workspace top chips (#3999, owner d
     await waitFor(() => expect(innerChip).not.toBeNull());
     const innerRoot = innerChip.closest<HTMLElement>('[data-panel-workspace]')!;
     expect(innerChip.closest('[data-drill-path-end]')).toBeNull();
-    expect(innerChip.closest('[data-workspace-edge="top"]')!.parentElement).toBe(innerRoot);
+    expect(innerChip.closest('[data-workspace-edge-row]')!.parentElement).toBe(innerRoot);
     expect(root()).toContainElement(innerRoot);
     expect(document.querySelectorAll('[data-workspace-edge="top"]')).toHaveLength(2);
     expect(end()).toContainElement(chip());
+  });
+});
+
+describe('DrillLayout focus recovery on browser Back (#4819)', () => {
+  it('moves focus to the current step chip when browser Back removes the focused step chip', async () => {
+    const user = userEvent.setup();
+    function Page() {
+      const drill = useDrill();
+      return <PlatformPage><DrillLayout>
+        <button type="button" onClick={() => drill.enter('drillStgroup', 'A')}>enter-stgroup</button>
+      </DrillLayout></PlatformPage>;
+    }
+    mount('/mars/source?v=1&drillRoom=PHOTO', <Page />);
+    const enter = screen.getByRole('button', { name: 'enter-stgroup' });
+    enter.focus();
+    await user.keyboard('{Enter}');
+    const secondChip = await screen.findByRole('button', { name: 'StGroup: A' });
+    secondChip.focus();
+    expect(secondChip).toHaveFocus();
+    act(() => {
+      window.history.replaceState(null, '', '/mars/source?v=1&drillRoom=PHOTO');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(screen.getByRole('button', { name: '공정: PHOTO' })).toHaveFocus();
+  });
+
+  it('moves focus to the page title when browser Back removes the last step chip', async () => {
+    const user = userEvent.setup();
+    function Page() {
+      const drill = useDrill();
+      return <PlatformPage><DrillLayout>
+        <button type="button" onClick={() => drill.enter('drillRoom', 'PHOTO')}>enter-room</button>
+      </DrillLayout></PlatformPage>;
+    }
+    mount('/mars/source?v=1', <Page />);
+    const enter = screen.getByRole('button', { name: 'enter-room' });
+    enter.focus();
+    await user.keyboard('{Enter}');
+    const firstChip = await screen.findByRole('button', { name: '공정: PHOTO' });
+    firstChip.focus();
+    expect(firstChip).toHaveFocus();
+    act(() => {
+      window.history.replaceState(null, '', '/mars/source?v=1');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(screen.getByRole('heading', { level: 1, name: '생산성 개요' })).toHaveFocus();
+  });
+
+  it('does not steal focus moved elsewhere when browser Back removes a step chip', async () => {
+    const user = userEvent.setup();
+    function Page() {
+      const drill = useDrill();
+      return <PlatformPage><DrillLayout>
+        <button type="button" onClick={() => drill.enter('drillStgroup', 'A')}>enter-stgroup</button>
+        <button type="button">stay-here</button>
+      </DrillLayout></PlatformPage>;
+    }
+    mount('/mars/source?v=1&drillRoom=PHOTO', <Page />);
+    const enter = screen.getByRole('button', { name: 'enter-stgroup' });
+    enter.focus();
+    await user.keyboard('{Enter}');
+    await screen.findByRole('button', { name: 'StGroup: A' });
+    const stay = screen.getByRole('button', { name: 'stay-here' });
+    stay.focus();
+    act(() => {
+      window.history.replaceState(null, '', '/mars/source?v=1&drillRoom=PHOTO');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(stay).toHaveFocus();
+  });
+
+  it('moves focus to the current step chip when browser Back removes a step with an open sibling portal', async () => {
+    mount('/mars/source?v=1&drillRoom=PHOTO&drillStgroup=A', <PlatformPage><DrillLayout siblings={siblings}><p>본문</p></DrillLayout></PlatformPage>);
+    openMenu('StGroup 바꾸기');
+    const option = await screen.findByRole('menuitemradio', { name: /A/ });
+    option.focus();
+    expect(option).toHaveFocus();
+    act(() => {
+      window.history.replaceState(null, '', '/mars/source?v=1&drillRoom=PHOTO');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(screen.getByRole('button', { name: '공정: PHOTO' })).toHaveFocus();
+  });
+
+  it('moves focus to the current step chip when browser Back removes the compressed middle-step menu while open', async () => {
+    mount('/mars/source?v=1&drillRoom=PHOTO&drillStgroup=A&drillLine=L1&drillEquipment=E1', <PlatformPage><DrillLayout><p>본문</p></DrillLayout></PlatformPage>);
+    openMenu('가운데 단계');
+    const item = await screen.findByRole('menuitem', { name: '공정: PHOTO' });
+    item.focus();
+    expect(item).toHaveFocus();
+    act(() => {
+      window.history.replaceState(null, '', '/mars/source?v=1&drillRoom=PHOTO&drillStgroup=A');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(screen.getByRole('button', { name: 'StGroup: A' })).toHaveFocus();
+  });
+
+  it('keeps focus inside the open compressed menu when browser Back removes only its focused item at depth 5', async () => {
+    const user = userEvent.setup();
+    const deepKeys = ['a', 'b', 'c', 'd', 'e'];
+    const deepRegistry = createRegistry({
+      spaces: [testSpace()],
+      groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
+      menus: [
+        entry({ id: 'home', path: '/', primary: true }),
+        entry({ id: 'deep', path: '/deep', pageKeys: deepKeys, contextResetKeys: deepKeys, drill: { levels: deepKeys.map(key => level(key, key, key)) } }),
+      ],
+    });
+    const stepOptions = vi.fn();
+    window.history.replaceState(null, '', '/mars/deep?v=1&a=1&b=2&c=3&d=4&e=5');
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={deepRegistry}><PlatformPage><DrillLayout stepOptions={stepOptions}><p>본문</p></DrillLayout></PlatformPage></PlatformProvider></I18nProvider>);
+    openMenu('가운데 단계');
+    const third = await screen.findByRole('menuitem', { name: 'c: 3' });
+    third.focus();
+    expect(third).toHaveFocus();
+    act(() => {
+      window.history.replaceState(null, '', '/mars/deep?v=1&a=1&b=2&c=3&d=4');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    const menu = screen.getByRole('menu');
+    expect(menu).toContainElement(document.activeElement as HTMLElement);
+    expect(screen.queryByRole('menuitem', { name: 'c: 3' })).toBeNull();
+    if (document.activeElement === menu) await user.keyboard('{Home}');
+    await user.keyboard('{Enter}');
+    expect(window.location.search).toBe('?v=1&a=1');
+    expect(stepOptions).toHaveBeenCalledTimes(1);
+    expect(stepOptions.mock.calls[0]?.[0].map((s: { key: string }) => s.key)).toEqual(['a']);
+  });
+
+  it.each([
+    ['compressed', 'escape'],
+    ['compressed', 'outside'],
+    ['compressed', 'select'],
+    ['sibling', 'escape'],
+    ['sibling', 'outside'],
+    ['sibling', 'select'],
+  ] as const)('places focus after closing %s menu via %s', async (kind, how) => {
+    const user = userEvent.setup();
+    const withEquipment = { ...siblings, drillEquipment: [{ value: 'E1' }, { value: 'E2' }] };
+    mount('/mars/source?v=1&drillRoom=PHOTO&drillStgroup=A&drillLine=L1&drillEquipment=E1',
+      <PlatformPage><DrillLayout siblings={withEquipment}><button type="button">outside</button></DrillLayout></PlatformPage>);
+    const triggerName = kind === 'compressed' ? '가운데 단계' : '설비 바꾸기';
+    const outside = screen.getByRole('button', { name: 'outside' });
+    openMenu(triggerName);
+    const firstItem = kind === 'compressed'
+      ? await screen.findByRole('menuitem', { name: '공정: PHOTO' })
+      : await screen.findByRole('menuitemradio', { name: 'E2' });
+    firstItem.focus();
+    expect(firstItem).toHaveFocus();
+    if (how === 'escape') {
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+      expect(screen.getByRole('button', { name: triggerName })).toHaveFocus();
+    } else if (how === 'outside') {
+      await act(async () => {
+        outside.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }));
+      });
+      await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+      expect(screen.getByRole('button', { name: triggerName })).toHaveFocus();
+    } else {
+      await user.keyboard('{Enter}');
+      await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+      const expectedStep = kind === 'compressed' ? '공정: PHOTO' : '설비: E2';
+      expect(screen.getByRole('button', { name: expectedStep })).toHaveFocus();
+    }
   });
 });

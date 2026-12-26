@@ -1,15 +1,17 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId, spaceId } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
+import { DrillLayout } from '../../archetypes/DrillLayout';
 import { WorkspaceQueryBarContext } from '../../archetypes/WorkspaceQueryBar';
 import { installResizeObserver } from '../../dock/__tests__/harness';
 import { PanelWorkspace, type PanelWorkspaceLayout, type PanelWorkspaceProps } from '../PanelWorkspace';
 import type { Command } from '../state/types';
+import { WorkspaceEdges } from '../WorkspaceEdges';
 import { seedWorkspacePreference } from './workspacePreferenceSeed';
 
 vi.mock('../../chart/EChartImpl', () => ({ default: () => <div role="img" aria-label="plot" /> }));
@@ -23,6 +25,11 @@ const registry = createRegistry({
   spaces: [testSpace()],
   groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
   menus: [{ id: 'home', group: groupId('overview'), primary: true, label: { ko: '홈', en: 'Home' }, description: { ko: '', en: '' }, path: '/', icon: House, permission: 'platform:view', requiresScope: false, context: apply, pageType: 'analysis', features: { export: false, savedView: false, annotate: false, compare: false }, pageKeys: [] }],
+});
+const drillRegistry = createRegistry({
+  spaces: [testSpace()],
+  groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
+  menus: [{ id: 'home', group: groupId('overview'), primary: true, label: { ko: '홈', en: 'Home' }, description: { ko: '', en: '' }, path: '/', icon: House, permission: 'platform:view', requiresScope: false, context: apply, pageType: 'analysis', features: { export: false, savedView: false, annotate: false, compare: false }, pageKeys: ['room'], contextResetKeys: ['room'], drill: { levels: [{ key: 'room', label: { ko: '공정', en: 'Room' } }] } }],
 });
 // One session for every read: a new session object is a new generation and reads again (ADR-0086).
 const session = testSession(['platform:view'], { user: { id: 'u1', name: 'u', title: { ko: 'u', en: 'u' } } });
@@ -452,5 +459,280 @@ describe('PanelWorkspace: only the enabled edges are collapse destinations (#359
     await waitFor(() => expect(floating('selector')).toBeNull());
     expect(chip('selector')).toBeNull();
     expect(hiddenList()).toHaveTextContent('숨긴 패널 1');
+  });
+});
+
+describe('top edge row: mouse access to overflowing chips (#3697)', () => {
+  const [PITCH, PADDING] = [36, 6];
+  const items = (count: number) => Array.from({ length: count }, (_, index) => ({ id: `p${index}`, title: `Panel ${index}`, summary: '' }));
+  const bar = () => screen.getByRole('toolbar', { name: 'edge' });
+  const chips = () => Array.from(bar().querySelectorAll<HTMLElement>('[data-workspace-edge-panel]'));
+  const previous = () => screen.queryByRole('button', { name: '이전 접힌 패널 보기' });
+  const next = () => screen.queryByRole('button', { name: '다음 접힌 패널 보기' });
+  /** `previous()` or `next()` without the query by role, which was half the test when asked for every chip and key. It also finds a hidden button. */
+  const buttonAt = (side: 'left' | 'right') => document.querySelector(`[data-workspace-edge-scroll="${side}"]`);
+  /** Icon-only chips on a 36px pitch in a `width` px strip; `labelled` is what the labels would need. */
+  const geometry = (width: number, { labelled = 9_999, smooth = false } = {}) => {
+    let left = 0;
+    /** Where a smooth scroll still under way will end; any later scroll of the strip replaces it. */
+    let ahead: number | null = null;
+    const isBar = (element: Element) => (element as HTMLElement).dataset.workspaceEdge !== undefined;
+    const content = (element: Element) => element.querySelectorAll('[data-workspace-edge-panel]').length * PITCH - 4 + 2 * PADDING;
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) { return isBar(this) ? width : 0; });
+    vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) { return isBar(this) ? Math.max(width, content(this)) : 0; });
+    vi.spyOn(Element.prototype, 'scrollLeft', 'get').mockImplementation(function (this: Element) { return isBar(this) ? left : 0; });
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const strip = this.parentElement;
+      if (this.dataset.workspaceEdgePanel !== undefined && strip && isBar(strip)) {
+        return new DOMRect(PADDING + Array.from(strip.querySelectorAll('[data-workspace-edge-panel]')).indexOf(this) * PITCH - left, 0, 32, 32);
+      }
+      return new DOMRect(0, 0, this.hasAttribute('data-workspace-edge-measure') ? labelled : isBar(this) ? width : 0, 36);
+    });
+    const scrollBy = vi.fn(function (this: Element, options: ScrollToOptions) {
+      const end = Math.max(0, Math.min(content(this) - width, left + options.left!));
+      ahead = smooth && options.behavior === 'smooth' ? end : null;
+      if (ahead !== null) return;
+      left = end;
+      fireEvent.scroll(this);
+    });
+    Object.defineProperty(Element.prototype, 'scrollBy', { configurable: true, value: scrollBy });
+    return {
+      scrollBy,
+      /** Lets a smooth scroll that is still under way reach its end. */
+      settle: () => {
+        if (ahead === null) return;
+        left = ahead;
+        ahead = null;
+        fireEvent.scroll(bar());
+      },
+      /** Whether the whole chip is inside the strip and clear of the 24px buttons now shown, where a mouse can press it. */
+      shows: (index: number) => PADDING + index * PITCH >= left + (buttonAt('left') ? 24 : 0)
+        && PADDING + index * PITCH + 32 <= left + width - (buttonAt('right') ? 24 : 0),
+    };
+  };
+  const mount = (count: number, props: Partial<Parameters<typeof WorkspaceEdges>[0]> = {}) => {
+    const onPeek = vi.fn();
+    const element = (size: number) => <I18nProvider><WorkspaceEdges edge="top" items={items(size)} label="edge" peekId={null} onPeek={onPeek} onTooltipEscape={() => {}} {...props} /></I18nProvider>;
+    const view = render(element(count));
+    return { onPeek, resizeTo: (size: number) => { view.rerender(element(size)); } };
+  };
+  afterEach(() => {
+    vi.restoreAllMocks();
+    delete (Element.prototype as { scrollBy?: unknown }).scrollBy;
+  });
+
+  // The strip here jumps to each stop, as it does with reduced motion: nothing between two stops can be pressed.
+  it.each([
+    { count: 5, width: 96 },
+    { count: 19, width: 300 },
+    { count: 27, width: 760 },
+  ])('brings every one of $count chips clear of the buttons at some stop of a $width px strip, both ways', ({ count, width }) => {
+    const strip = geometry(width);
+    const { onPeek } = mount(count);
+    const all = Array.from({ length: count }, (_, index) => index);
+    const walk = (button: () => HTMLElement | null) => {
+      const seen = new Set(all.filter(strip.shows));
+      for (let press = 0; button(); press += 1) {
+        expect(press).toBeLessThan(count);
+        fireEvent.click(button()!);
+        for (const index of all.filter(strip.shows)) seen.add(index);
+      }
+      return all.filter(index => !seen.has(index));
+    };
+    expect(previous()).toBeNull();
+    expect(strip.shows(count - 1)).toBe(false);
+    expect(walk(next)).toEqual([]);
+    expect(strip.shows(count - 1)).toBe(true);
+    fireEvent.click(chips().at(-1)!);
+    expect(onPeek).toHaveBeenCalledWith(`p${count - 1}`, chips().at(-1));
+    expect(walk(previous)).toEqual([]);
+    expect(strip.shows(0)).toBe(true);
+    expect(next()).not.toBeNull();
+  });
+
+  it('keeps one Tab stop, focus and the roving keys on the chips', async () => {
+    geometry(300);
+    mount(19);
+    fireEvent.click(next()!);
+    expect([previous(), next()].map(button => button!.tabIndex)).toEqual([-1, -1]);
+    expect(buttonAt('left')).toBe(previous());
+    expect(buttonAt('right')).toBe(next());
+    expect(Array.from(document.querySelectorAll('button')).filter(button => button.tabIndex === 0)).toEqual([chips()[0]]);
+    await userEvent.tab();
+    expect(chips()[0]).toHaveFocus();
+    // A press leaves focus where it is: the button goes away at the end of the row and would take focus with it.
+    await userEvent.click(next()!);
+    expect(chips()[0]).toHaveFocus();
+    await userEvent.keyboard('{End}');
+    expect(chips()[18]).toHaveFocus();
+    await userEvent.keyboard('{ArrowRight}');
+    expect(chips()[0]).toHaveFocus();
+    await userEvent.keyboard('{ArrowLeft}');
+    expect(chips()[18]).toHaveFocus();
+    await userEvent.keyboard('{Home}');
+    expect(chips()[0]).toHaveFocus();
+    await userEvent.tab();
+    expect(document.body).toHaveFocus();
+  });
+
+  it('leaves a row that fits as it was and follows chips that come and go', () => {
+    geometry(300);
+    const { resizeTo } = mount(8);
+    const row = bar().parentElement!;
+    const fitting = row.outerHTML;
+    expect(bar().querySelectorAll('button')).toHaveLength(8);
+    expect(Array.from(bar().children).slice(1)).toEqual(chips());
+    expect(fitting).not.toMatch(/scroll-m|sticky/);
+    resizeTo(9);
+    expect(next()).not.toBeNull();
+    expect(chips()).toHaveLength(9);
+    // The same row element, so an overflow that comes and goes remounts no chip.
+    expect(bar().parentElement).toBe(row);
+    resizeTo(8);
+    expect(bar().parentElement).toBe(row);
+    expect(row.outerHTML).toBe(fitting);
+  });
+
+  it('takes no part in the choice between labels and icons', () => {
+    geometry(300, { labelled: 300 });
+    mount(19);
+    // The labels need exactly the strip: they stay, with the buttons there or not.
+    expect(next()).not.toBeNull();
+    expect(chips()[0]).toHaveTextContent('Panel 0');
+    expect(bar().querySelector('[data-workspace-edge-measure]')!.children).toHaveLength(19);
+    // The buttons lie over the ends of the strip, outside its scrolled content and its toolbar role.
+    fireEvent.click(next()!);
+    expect(bar().querySelector('[data-workspace-edge-scroll]')).toBeNull();
+    expect([previous(), next()].map(button => button!.closest('[data-workspace-edge-row]'))).toEqual([bar().parentElement, bar().parentElement]);
+  });
+
+  // The browser leaves a chip that is inside the strip where it is, also when a button lies over it.
+  it.each([
+    { count: 5, width: 96, key: 'ArrowRight' },
+    { count: 5, width: 96, key: 'ArrowLeft' },
+    { count: 27, width: 760, key: 'ArrowRight' },
+    { count: 27, width: 760, key: 'ArrowLeft' },
+  ])('keeps the chip reached with $key clear of the buttons, all round $count chips in $width px', async ({ count, width, key }) => {
+    const strip = geometry(width);
+    mount(count);
+    await userEvent.tab();
+    const reached = new Set<number>();
+    const covered: number[] = [];
+    for (let press = 0; press < count; press += 1) {
+      fireEvent.keyDown(document.activeElement!, { key });
+      const index = chips().findIndex(button => button === document.activeElement);
+      reached.add(index);
+      if (!strip.shows(index)) covered.push(index);
+    }
+    expect(reached.size).toBe(count);
+    expect(covered).toEqual([]);
+  });
+
+  it('brings a focused chip out from under a button on a key that moves no focus', async () => {
+    const strip = geometry(760);
+    mount(27);
+    act(() => { chips()[0]!.focus(); });
+    for (let press = 0; press < 6; press += 1) fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' });
+    fireEvent.click(next()!);
+    expect(chips()[6]).toHaveFocus();
+    // The chip is inside the strip, under a button the user sees.
+    expect(previous()).not.toBeNull();
+    expect(strip.shows(6)).toBe(false);
+    fireEvent.keyDown(chips()[6]!, { key: 'Escape' });
+    expect(chips()[6]).toHaveFocus();
+    expect(strip.shows(6)).toBe(true);
+    fireEvent.keyDown(chips()[6]!, { key: 'Home' });
+    fireEvent.click(next()!);
+    expect(strip.shows(0)).toBe(false);
+    fireEvent.keyDown(chips()[0]!, { key: 'Home' });
+    expect(strip.shows(0)).toBe(true);
+  });
+
+  it('lets the keyboard take over from a scroll that is still under way', () => {
+    const strip = geometry(760, { smooth: true });
+    mount(27);
+    act(() => { chips()[4]!.focus(); });
+    fireEvent.click(next()!);
+    fireEvent.keyDown(chips()[4]!, { key: 'ArrowRight' });
+    act(() => { strip.settle(); });
+    expect(chips()[5]).toHaveFocus();
+    expect(strip.shows(5)).toBe(true);
+  });
+
+  it('names the buttons in English and shows the name on hover', async () => {
+    storage.setItem('platform:lang', 'en');
+    geometry(300);
+    mount(19);
+    const button = screen.getByRole('button', { name: 'Show next collapsed panels' });
+    await userEvent.hover(button);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Show next collapsed panels');
+    fireEvent.click(button);
+    expect(screen.getByRole('button', { name: 'Show previous collapsed panels' })).toBeInTheDocument();
+  });
+
+  it.each(['its own row', 'a drill path row'] as const)('keeps an open peek and the focused chip when a button is pressed in %s', async place => {
+    geometry(96);
+    const ids = Array.from({ length: 5 }, (_, index) => `c${index}`);
+    const props: PanelWorkspaceProps = { ...PROPS, panels: [PROPS.panels[0]!, ...ids.map(id => ({ id, title: { ko: id, en: id }, render: () => <p>{id} body</p> }))] };
+    seedWorkspacePreference({ ...SPEC, panelIds: props.panels.map(panel => panel.id) },
+      { commands: ids.map(panelId => ({ type: 'collapse', panelId, edge: 'top' })) }, { storage, key: 'edges', platform: { user: 'u1', menu: 'home' } });
+    const workspace = <PanelWorkspace {...props} />;
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={place === 'its own row' ? registry : drillRegistry}>
+      {place === 'its own row' ? workspace : <DrillLayout>{workspace}</DrillLayout>}
+    </PlatformProvider></I18nProvider>);
+    await screen.findAllByRole('tab');
+    await waitFor(() => expect(chip('c0')).not.toBeNull());
+    expect(chip('c0')!.closest('[data-workspace-edge-slot]') !== null).toBe(place === 'a drill path row');
+    await userEvent.click(chip('c0')!);
+    await waitFor(() => expect(floating('c0')).not.toBeNull());
+    await userEvent.keyboard('{ArrowRight}');
+    expect(chip('c1')).toHaveFocus();
+    await userEvent.click(next()!);
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(floating('c0')).not.toBeNull();
+    expect(chip('c1')).toHaveFocus();
+    // Any other press outside still closes it.
+    await userEvent.click(document.body);
+    await waitFor(() => expect(floating('c0')).toBeNull());
+  });
+
+  it('keeps a peek opened from the left rail when a button of the top row is pressed', async () => {
+    geometry(96);
+    const ids = Array.from({ length: 6 }, (_, index) => `c${index}`);
+    const panels = [PROPS.panels[0]!, ...ids.map(id => ({ id, title: { ko: id, en: id }, render: () => <p>{id} body</p> }))];
+    seedWorkspacePreference({ ...SPEC, panelIds: panels.map(panel => panel.id) },
+      { commands: ids.map((panelId, index) => ({ type: 'collapse', panelId, edge: index === 0 ? 'left' : 'top' })) }, { storage, key: 'edges', platform: { user: 'u1', menu: 'home' } });
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><PanelWorkspace {...PROPS} panels={panels} /></PlatformProvider></I18nProvider>);
+    await waitFor(() => expect(chip('c0')).not.toBeNull());
+    await userEvent.click(chip('c0')!);
+    await waitFor(() => expect(floating('c0')).not.toBeNull());
+    await userEvent.click(next()!);
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(floating('c0')).not.toBeNull();
+  });
+
+  it('closes an open peek when a button of another workspace is pressed', async () => {
+    geometry(96);
+    const ids = Array.from({ length: 5 }, (_, index) => `c${index}`);
+    const panels = [PROPS.panels[0]!, ...ids.map(id => ({ id, title: { ko: id, en: id }, render: () => <p>{id} body</p> }))];
+    for (const key of ['edges', 'other']) {
+      seedWorkspacePreference({ ...SPEC, panelIds: panels.map(panel => panel.id) },
+        { commands: ids.map(panelId => ({ type: 'collapse', panelId, edge: 'top' })) }, { storage, key, platform: { user: 'u1', menu: 'home' } });
+    }
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+      <PanelWorkspace {...PROPS} panels={panels} />
+      <div data-testid="other"><PanelWorkspace {...PROPS} panels={panels} persistKey="other" /></div>
+    </PlatformProvider></I18nProvider>);
+    await waitFor(() => expect(document.querySelectorAll('[data-workspace-edge-panel="c0"]')).toHaveLength(2));
+    await userEvent.click(chip('c0')!);
+    await waitFor(() => expect(floating('c0')).not.toBeNull());
+    await userEvent.click(within(screen.getByTestId('other')).getByRole('button', { name: '다음 접힌 패널 보기' }));
+    await waitFor(() => expect(floating('c0')).toBeNull());
+  });
+
+  it('adds nothing to the left rail', () => {
+    geometry(30);
+    mount(19, { edge: 'left' });
+    expect(bar().querySelectorAll('button')).toHaveLength(19);
   });
 });

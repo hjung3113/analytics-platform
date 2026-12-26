@@ -208,6 +208,40 @@ it('leaves another panel maximized on a period already read', async () => {
   expect(screen.getByRole('button', { name: '원래 크기로' })).toBeTruthy();
 });
 
+/** The layout, and with it a maximized panel, belongs to the Scope and the bound view: another view id ends it, whatever the conditions. */
+it.each<[name: string, from: string, gesture: (views: SavedViews) => Promise<unknown>, stays: boolean]>([
+  ['stays for the same view again', 'a', views => views.select('a'), true],
+  ['ends with another view of the same conditions', 'a', views => views.select('b'), false],
+  ['ends with a Save As of a readable view', 'a', views => views.saveAs({ name: 'Copy', kind: 'menu-view' }), false],
+  ['ends with a Save As that replaces an unreadable view', 'unreadable', views => views.saveAs({ name: 'Copy', kind: 'menu-view' }), false],
+  ['ends when the view is let go', 'a', async views => { views.clearSelection(); }, false],
+])('a maximized hierarchy %s', async (_, from, gesture, stays) => {
+  const view = (id: string, panelsUnreadable?: true) => testSavedView({
+    id, kind: 'menu-view', menuId: 'hw-time', menuSchemaVersion: 1, savedScopeId: 'MEM',
+    context: { roomNames: ['PHOTO'], from: PERIODS[0]!, to: '2026-09-26T09:00:00' },
+    page: [['moduleType', 'PM']], chartOptions: {}, layout: null, panels: panelsUnreadable ? null : { version: 1, instances: [] }, panelsUnreadable,
+  });
+  let views!: SavedViews;
+  function Views() { views = useSavedViews(); return null; }
+  await renderOverview('', undefined, { realWorkspace: true, savedViews: createFakeSavedViewStore([view('a'), view('b'), view('unreadable', true)]), children: <Views /> });
+  await waitFor(() => expect(views.status).toBe('ready'));
+  await act(async () => { expect(await views.select(from)).toMatchObject({ ok: true }); });
+  await settle();
+  const notice = () => screen.queryByText('저장된 패널 구성을 읽을 수 없어 기본 패널로 열었습니다.') !== null;
+  expect(notice()).toBe(from === 'unreadable');
+  // Only changed panels can replace what could not be read.
+  fireEvent.click(within(await openPanelPicker()).getByRole('option', { name: '원본 표' }));
+  await settle();
+  await click('계층 최대화');
+  expect(screen.getByRole('button', { name: '원래 크기로' })).toBeTruthy();
+  const before = views.selected?.view.id;
+  await act(async () => { await gesture(views); });
+  await settle();
+  expect(views.selected?.view.id === before).toBe(stays);
+  expect(screen.queryByRole('button', { name: '원래 크기로' }) !== null).toBe(stays);
+  expect(notice()).toBe(false);
+});
+
 it('ends a maximized hierarchy when Back opens a trend that was closed', async () => {
   await renderOverview('&trend=PM2/Pump', undefined, { realWorkspace: true });
   fireEvent.keyDown(tab('trend')!, { key: 'F10', shiftKey: true });

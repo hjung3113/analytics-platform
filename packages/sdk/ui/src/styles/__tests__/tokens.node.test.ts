@@ -19,8 +19,10 @@ it('keeps platform extension tokens disjoint from the shared token files', () =>
   expect([...extension].filter(name => upstream.has(name))).toEqual([]);
 });
 
-function values(path: string): Map<string, string> {
-  const css = readFileSync(new URL(path, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+/** The declarations of one file, or of the one rule with this selector in it. */
+function values(path: string, selector?: string): Map<string, string> {
+  const file = readFileSync(new URL(path, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const css = selector === undefined ? file : file.slice(file.indexOf(selector)).split('}')[0] ?? '';
   return new Map([...css.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].flatMap(([, name, value]) => (name && value ? [[name, value.trim()] as const] : [])));
 }
 
@@ -69,7 +71,7 @@ function contrast(foreground: string, background: string): number {
 
 it('keeps small semantic labels readable on their soft fills and card/row states', () => {
   const softFills = {
-    success: 'accent-success-soft', info: 'accent-primary-soft',
+    success: 'accent-success-soft', info: 'accent-info-soft',
     warning: 'accent-warn-soft', danger: 'accent-danger-soft',
   };
   for (const [tone, soft] of Object.entries(softFills)) {
@@ -119,11 +121,11 @@ it('leaves reduced motion to the shared compat rule (06 §26, #289)', () => {
   expect(platform).not.toMatch(/prefers-reduced-motion/);
 });
 
-it('keeps the violet theme to the accent-primary family and readable (#2723)', () => {
-  const violet = values('../themes.css');
-  expect([...violet.keys()].sort()).toEqual(['--accent-primary-hover', '--accent-primary-soft', '--border-selected', '--color-neon-lime', '--surface-row-selected']);
+it.each(['violet', 'green'])('keeps the %s theme to the accent-primary family and readable (#2723)', name => {
+  const theme = values('../themes.css', `:root[data-theme="${name}"]`);
+  expect([...theme.keys()].sort()).toEqual(['--accent-primary-hover', '--accent-primary-label', '--accent-primary-soft', '--border-selected', '--color-neon-lime', '--surface-row-selected']);
   const themed = (name: string): number[] => {
-    const value = violet.get(`--${name}`) ?? palette.get(`--${name}`)!;
+    const value = theme.get(`--${name}`) ?? palette.get(`--${name}`)!;
     const alias = /^var\(--([\w-]+)\)$/.exec(value);
     return alias?.[1] ? themed(alias[1]) : value.split(/\s+/).map(Number);
   };

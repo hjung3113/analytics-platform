@@ -45,12 +45,12 @@ import { RECOVERY_PERMISSION_ACTIVE_STATUSES } from './recovery-read.js';
 import { randomUUID } from 'node:crypto';
 
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
-import type { DatabaseError } from 'pg';
 
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
 import { permissionRequests } from '../../db/schema/permission.js';
 import { HttpError, batchItemDetail } from '../../lib/errors.js';
+import { isUniqueViolation } from '../../lib/pg-unique-violation.js';
 import { listWorkspaceAdminActorIds, lockWorkspaceActor } from '../auth/index.js';
 import type { AuditService, CoreAuditEvent } from '../core/audit/index.js';
 import { hashRequestBody } from '../core/idempotency/canonicalize.js';
@@ -211,8 +211,7 @@ export function createRequestService(deps: RequestServiceDeps) {
       // Postgres unique_violation = 23505. The partial unique index
       // `permission_requests_active_uq` fires for an existing
       // pending|needs_more_info row with the same scope/source tuple.
-      const pgErr = err as DatabaseError;
-      if (pgErr?.code === '23505') {
+      if (isUniqueViolation(err)) {
         throw new HttpError(
           'conflict.permission_request_duplicate',
           'an open permission request already exists for this capability and scope',
@@ -525,8 +524,7 @@ export function createRequestService(deps: RequestServiceDeps) {
           }
           updatedAt = updated.updatedAt;
         } catch (err) {
-          const pgErr = err as DatabaseError;
-          if (pgErr?.code === '23505') {
+          if (isUniqueViolation(err)) {
             throw new HttpError(
               'conflict.permission_request_duplicate',
               'an open permission request already exists for this capability and scope',

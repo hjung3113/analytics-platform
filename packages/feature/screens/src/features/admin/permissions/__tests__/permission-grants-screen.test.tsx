@@ -8,7 +8,7 @@ import {
   createRoute,
   createRouter,
 } from '@tanstack/react-router';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -808,6 +808,27 @@ describe('/admin/permissions/grants screen', () => {
     api.releaseLists();
     await screen.findByRole('tab', { name: /^권한\s*,\s*2$/ });
     expect(screen.getByRole('tab', { name: /^차단\s*,\s*1$/ })).toBeInTheDocument();
+  });
+
+  test('stands the loading state, the rows, the empty and the failed list on the card (#4694)', async () => {
+    // A card has no role, so its own shadow marks it.
+    const card = (element: HTMLElement) => element.closest('.elevation-panel');
+    const api = installApi({ deferLists: true });
+    renderScreen();
+    const shared = card(await screen.findByText('활성 권한을 불러오는 중입니다.'));
+    expect(shared).not.toBeNull();
+    api.releaseLists();
+    expect(card(await screen.findByRole('button', { name: /Actor One/ }))).toBe(shared);
+    cleanup();
+
+    installApi({ initialGrants: [] });
+    renderScreen();
+    expect(card(await screen.findByText('표시할 항목이 없습니다.'))).not.toBeNull();
+    cleanup();
+
+    installApi({ listError: 'grants' });
+    renderScreen();
+    expect(card(await screen.findByText('활성 권한을 불러오지 못했습니다.'))).not.toBeNull();
   });
 
   test('keeps the failed list count unknown', async () => {

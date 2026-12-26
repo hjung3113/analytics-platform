@@ -47,6 +47,9 @@ export function chartMarkFontSize(element?: Element) {
   return Math.max(MARK_FONT_FALLBACK, readTextSize(element, '--text-chart-mark', MARK_FONT_FALLBACK));
 }
 
+/** Name of the elements that outline a bar piece for its status, over the bars and their labels; its highlight and selection bear none. The engine names an element only when it makes it, so an outline keeps its position in its group. */
+export const BAR_STATUS_OUTLINE = 'statusOutline';
+
 /**
  * Chart mark, axis and grid defaults (#2725): the one home of their numbers. `CHART_ECHARTS_GEOMETRY` is the ECharts theme every
  * `EChart` starts from, so `AnalysisChart`, `AnalysisChartFrame`, `topNBar` and a consumer's own option get the same defaults; an
@@ -67,12 +70,19 @@ export const CHART_MARKS = {
   heatmapBrushWidth: 1,
   heatmapLabelPadding: 1,
   heatmapStatusLabelGap: 2,
+  heatmapStatusInlineGap: 4,
   heatmapUnknownWidth: 1,
+  /** A judgement marked by an edge (#4647): a closed ring, and a band on the declared edge that includes it. Thinner in proportion in cells lower than `heatmapEdgeFullHeight`. */
+  heatmapEdgeRing: 1,
+  heatmapEdgeBand: 3,
+  heatmapEdgeFullHeight: 12,
   barMaxWidth: 40,
   barCategoryGap: '35%',
   barGap: '12%',
   barRadius: 3,
   barAxisNameTop: 32,
+  /** The top margin of a vertical plot without bars whose axis has a name: the engine's gap of 15px and a line of 12px. */
+  axisNameTop: 27,
   donutRadius: 2,
   timelineRadius: 2,
   timelineRowGapRatio: 0.1,

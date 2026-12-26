@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Rollup } from 'vite';
-import { findStartOffenders, START_BUDGET_GZIP_KB, startGraph, startGraphGuard } from '../start-graph.ts';
+import { findStartOffenders, START_BUDGET_GZIP_KB, START_TEXT_LIMIT_KB, startGraph, startGraphGuard } from '../start-graph.ts';
 
 const HTML = 'index.html';
 const html = (src: string) => `<!doctype html><html><head><script type="module" crossorigin src="/${src}"></script></head><body></body></html>`;
@@ -71,6 +71,11 @@ describe('findStartOffenders (#4380)', () => {
     ['menu message table', 'C:\\repo\\menus\\mars\\hw-time\\src\\messages.ts'],
     ['menu screen', '/repo/menus/log-dev/log-models/src/pages/vf-item/VfItemViewBody.tsx'],
     ['menu screen', '/repo/menus/mars/hw-time/src/pages/analysis/lentTrendInputs.ts'],
+    // #4648: the built-in features sit one level deep, at platform/<feature>/.
+    ['menu message table', '/repo/platform/improvement-items/src/messages.ts'],
+    ['menu message table', 'C:\\repo\\platform\\notice-voc\\src\\messages.ts'],
+    ['menu screen', '/repo/platform/improvement-items/src/pages/ImprovementItems.tsx'],
+    ['menu screen', '/repo/platform/admin/src/pages/access/AccessPage.tsx'],
     // #4380 second cut: the parts that left the start may not come back through a static import.
     ['shell condition bar', '/repo/packages/sdk/shell/src/context/QueryBar.tsx'],
     ['shell condition bar', 'C:\\repo\\packages\\sdk\\shell\\src\\context\\TargetPicker.tsx'],
@@ -79,11 +84,19 @@ describe('findStartOffenders (#4380)', () => {
     ['saved views', '/repo/packages/sdk/components/src/saved-view/ViewSelector.tsx'],
     ['saved views', '/repo/packages/sdk/components/src/saved-view/ShareTargetPicker.tsx'],
     ['module screen frame', '/repo/packages/sdk/shell/src/routing/ModuleScreen.tsx'],
+    // #4639: the words of those parts load with them.
+    ['shell condition bar', '/repo/packages/sdk/shell/src/context/text.ts'],
+    ['saved views', '/repo/packages/sdk/shell/src/saved-view/text.ts'],
+    ['module screen frame', '/repo/packages/sdk/shell/src/routing/moduleText.ts'],
     ['board destination dialog', '/repo/packages/sdk/shell/src/board/OpenInBoardDialog.tsx'],
+    ['board text', '/repo/packages/sdk/shell/src/board/text.ts'],
     ['board storage', '/repo/packages/sdk/shell/src/board/boardModel.ts'],
     ['board storage', '/repo/packages/sdk/shell/src/board/boardSession.ts'],
-  ])('names a forbidden module with its rule: %s', (rule, id) => {
-    expect(findStartOffenders({ ...entry, modules: [{ id: '/repo/packages/sdk/kernel/src/index.ts', renderedBytes: 1 }, { id, renderedBytes: 3 }] }).modules).toEqual([{ id, rule, renderedBytes: 3 }]);
+    // #4648: the whole improvement-items table, 11.9 KB, under the name that is allowed while it is small.
+    ['start words over 4 KB', '/repo/platform/improvement-items/src/start-text.ts', 12_186],
+    ['start words over 4 KB', 'C:\\repo\\platform\\improvement-items\\src\\start-text.ts', START_TEXT_LIMIT_KB * 1024 + 1],
+  ])('names a forbidden module with its rule: %s', (rule, id, renderedBytes = 3) => {
+    expect(findStartOffenders({ ...entry, modules: [{ id: '/repo/packages/sdk/kernel/src/index.ts', renderedBytes: 1 }, { id, renderedBytes }] }).modules).toEqual([{ id, rule, renderedBytes }]);
   });
 
   it('does not flag a sibling outside the forbidden folders', () => {
@@ -91,10 +104,14 @@ describe('findStartOffenders (#4380)', () => {
       { id: '/repo/packages/sdk/components/src/chart/EChart.tsx', renderedBytes: 1 },
       { id: '/repo/packages/sdk/components/src/messages.ts', renderedBytes: 1 },
       { id: '/repo/packages/sdk/shell/src/context/LazyGlobalContextBar.tsx', renderedBytes: 1 },
+      { id: '/repo/packages/sdk/shell/src/board/start-text.ts', renderedBytes: 1 },
       { id: '/repo/packages/sdk/shell/src/context/ScopeSelector.tsx', renderedBytes: 1 },
+      { id: '/repo/packages/sdk/shell/src/messages.ts', renderedBytes: 1 },
       { id: '/repo/packages/sdk/shell/src/saved-view/ApprovalReviewFrame.tsx', renderedBytes: 1 },
       { id: '/repo/packages/sdk/components/src/saved-view/ApprovalReviewPanel.tsx', renderedBytes: 1 },
-      { id: '/repo/platform/improvement-items/src/messages.ts', renderedBytes: 1 },
+      { id: '/repo/platform/improvement-items/src/start-text.ts', renderedBytes: START_TEXT_LIMIT_KB * 1024 },
+      { id: '/repo/platform/improvement-items/src/HomeAssignments.tsx', renderedBytes: 1 },
+      { id: '/repo/apps/platform-web/src/pages/Example.tsx', renderedBytes: 1 },
       { id: '/repo/menus/log-dev/log-knowledge/src/manifestLabels.ts', renderedBytes: 1 },
       { id: '/repo/menus/log-dev/log-models/src/start-board-review-slot.ts', renderedBytes: 1 },
     ] }).modules).toEqual([]);

@@ -8,7 +8,7 @@ import { type AnyPgColumn, alias } from 'drizzle-orm/pg-core';
 import { actors } from '../../../db/schema/core.js';
 import { improvementItemEvents, improvementItemTargets, improvementItems } from '../../../db/schema/improvement.js';
 import type { Tx } from '../../../db/tx.js';
-import { UUID_REGEX } from '../../../lib/http-headers.js';
+import { isUuid } from '../../../lib/input/fields.js';
 import type { FilterCondition } from '../../../lib/list-params/catalog-filters.js';
 import { escapeLikePattern } from '../../../lib/sql-like.js';
 import type { DetailKey, EventQuery, ItemListQuery } from '../domain/item-params.js';
@@ -172,7 +172,7 @@ export async function getItemReference(
   workspaceId: string,
   itemId: string,
 ): Promise<{ itemNo: number; status: ImprovementItemStatus } | null> {
-  if (!UUID_REGEX.test(itemId)) return null;
+  if (!isUuid(itemId)) return null;
   const [row] = await tx
     .select({ itemNo: i.itemNo, status: i.status })
     .from(i)

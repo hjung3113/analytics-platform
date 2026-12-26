@@ -9,7 +9,7 @@ import type { PanelListRowDrag } from './PanelListRows';
 import { PanelPreviewContext } from './panelPreview';
 
 export type PanelPickerRow = Pick<PanelAddItem, 'id' | 'category' | 'kind'> & {
-  label: string; description?: string; reason?: string; note?: string; onSelect: () => void; drag?: PanelListRowDrag;
+  label: string; description?: string; reason?: string; note?: string; onSelect: () => void; /** Chosen in place of `onSelect` on a row with a `reason`, which can then be chosen. */ onShow?: () => void; drag?: PanelListRowDrag;
   renderPreview?: () => ReactNode;
   previewAction?: { label: string; onSelect: () => void };
 };
@@ -134,7 +134,7 @@ function PanelChoices({ rows, categorized, live, close }: {
   }
 
   function choose(row: PanelPickerRow | undefined) {
-    if (row && row.reason === undefined) row.onSelect();
+    if (row) (row.reason === undefined ? row.onSelect : row.onShow)?.();
   }
 
   function keys(event: KeyboardEvent<HTMLInputElement>) {
@@ -171,7 +171,7 @@ function PanelChoices({ rows, categorized, live, close }: {
             const status = row.reason ?? row.note;
             const detail = [kindLabel(row), row.description].filter(Boolean).join(' · ');
             return <div key={row.id} id={optionId(row)} role="option" aria-label={row.label} aria-selected={selected}
-              aria-disabled={row.reason !== undefined || undefined} aria-describedby={status || detail ? `${optionId(row)}-detail` : undefined}
+              aria-disabled={(row.reason !== undefined && !row.onShow) || undefined} aria-describedby={status || detail ? `${optionId(row)}-detail` : undefined}
               data-list-row data-selected={selected ? '' : undefined} data-panel-row={row.id} data-panel-add-source={row.drag?.id}
               title={row.label} className={cn('flex min-w-0 items-start gap-2 rounded-md px-2 py-1',
                 selected && 'popup-search-option-active forced-active-outline', row.drag && 'cursor-grab touch-none select-none')}
@@ -249,7 +249,7 @@ export function PanelPickerContent({ rows, categorized, label, inputLabel, pinni
     node.querySelector<HTMLElement>('input[type="search"]')?.focus();
   }, [generation]);
   const live = rows.some(row => row.renderPreview !== undefined);
-  const actions = rows.map(row => ({ ...row, onSelect: () => { row.onSelect(); close(); } }));
+  const actions = rows.map(row => ({ ...row, onSelect: () => { row.onSelect(); close(); }, onShow: row.onShow && (() => { row.onShow?.(); close(); }) }));
   return <PopoverContent align="end" aria-label={label} onCloseAutoFocus={event => {
     if (actionClosed.current) {
       actionClosed.current = false;

@@ -5,6 +5,7 @@
     "test": {
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/tooling/test-support/late-timers-setup.mjs",
         "$TURBO_ROOT$/DESIGN.md",
         "$TURBO_ROOT$/packages/sdk/components/src/archetypes/DESIGN.md",
         "$TURBO_ROOT$/packages/sdk/components/src/chart/DESIGN.md",

@@ -42,6 +42,16 @@ it('starts on page one with the first table’s validated sort', async () => {
     .toMatchObject({ page: 0, sorting: [{ id: 'equipmentId', desc: false }] }));
 });
 
+it('names the Modules turned off by hand in a preview, without a recovery button', async () => {
+  await renderOverview('&moduleType=PM&module=~none', answer, { waitForData: false });
+  const dialog = within(await openPanelPicker(await screen.findByRole('button', { name: '패널 추가' })));
+  fireEvent.change(dialog.getByPlaceholderText('패널 검색'), { target: { value: '판정 비율 도넛' } });
+  const preview = within(dialog.getByRole('complementary'));
+  expect(await preview.findByText('계층에서 체크 해제함: PM1 · PM2')).toBeTruthy();
+  // The preview is hidden from assistive technology, so a role query would never find a button here.
+  expect(preview.queryByText(/^(다시 표시|모두 보이기)$/)).toBeNull();
+});
+
 it('isolates a same-key heatmap answer and refusal from a mounted daily line', async () => {
   let phase: 'line' | 'preview' | 'refusal' = 'line';
   const keyReads: MenuQuery[] = [];
@@ -60,7 +70,7 @@ it('isolates a same-key heatmap answer and refusal from a mounted daily line', a
   fireEvent.click(builder.getByRole('radio', { name: 'Motion 평균 동작시간' }));
   fireEvent.click(builder.getByRole('radio', { name: '설비' }));
   fireEvent.click(builder.getByRole('button', { name: '더하기' }));
-  const line = await screen.findByTestId('hw-chart-1');
+  const line = await screen.findByTestId('made:hw-time:chart-1:motionSeconds:equipment');
   const panel = line.closest('[aria-busy]');
   const lineBefore = panel?.textContent;
   expect(line.textContent).toContain('"points":[["2026-09-19T00:00:00",4]]');
@@ -84,7 +94,7 @@ it('isolates a same-key heatmap answer and refusal from a mounted daily line', a
   await waitFor(() => expect(aside.getByText('이 Scope에 접근 권한이 없습니다')).toBeTruthy());
   expect(aside.queryByTestId('hw-equipment-days')).toBeNull();
   expect.soft(panel?.textContent).toBe(lineBefore);
-  expect(screen.getByTestId('hw-chart-1')).toBe(line);
+  expect(screen.getByTestId('made:hw-time:chart-1:motionSeconds:equipment')).toBe(line);
   expect(keyReads).toHaveLength(3);
 });
 

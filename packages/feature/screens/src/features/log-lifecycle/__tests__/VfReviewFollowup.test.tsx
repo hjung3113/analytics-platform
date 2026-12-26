@@ -735,3 +735,55 @@ describe('VF part c — review-final fixes (#3426 part c FIX1)', () => {
   });
 
 });
+
+describe('an unsent reason to cancel a follow-up request (#4801)', () => {
+  const TEXT = '보내지 않은 글';
+  const open = makeFollowup();
+  const asking = () => screen.queryByRole('alertdialog', { name: '작성 중인 내용을 버릴까요?' });
+  const reloadAsks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  const reason = () => screen.getByLabelText(/취소 사유 \(한 줄\)/);
+  const cancelDialog = () => screen.queryByLabelText(/취소 사유 \(한 줄\)/);
+  const closeDialog = () => fireEvent.click(dialog().getByRole('button', { name: '취소' }));
+  function openCancel(text?: string) {
+    const harness = setup({ read: () => done(makeReview({ followups: { open, lastSuccessfulApply: null, history: [open], hasMoreHistory: false, updateNeeded: false } })) });
+    fireEvent.click(followups().getByRole('button', { name: '요청 취소' }));
+    if (text) fireEvent.change(reason(), { target: { value: text } });
+    return harness;
+  }
+
+  it.each(['the close button', 'Escape'])('asks before %s closes the dialog', async way => {
+    openCancel(TEXT);
+    const close = () => { if (way === 'Escape') fireEvent.keyDown(reason(), { key: 'Escape' }); else closeDialog(); };
+    close();
+    expect(asking()).toBeVisible();
+    fireEvent.click(within(screen.getByRole('alertdialog', { name: '작성 중인 내용을 버릴까요?' })).getByRole('button', { name: '계속 작성' }));
+    await waitFor(() => expect(asking()).toBeNull());
+    expect(reason()).toHaveValue(TEXT);
+    close();
+    fireEvent.click(within(screen.getByRole('alertdialog', { name: '작성 중인 내용을 버릴까요?' })).getByRole('button', { name: '버리기' }));
+    await waitFor(() => expect(cancelDialog()).toBeNull());
+    expect(reloadAsks()).toBe(false);
+  });
+
+  it('asks before the page goes away', () => {
+    openCancel(TEXT);
+    expect(reloadAsks()).toBe(true);
+  });
+
+  it('asks nothing when nothing was typed', async () => {
+    openCancel();
+    expect(reloadAsks()).toBe(false);
+    closeDialog();
+    await waitFor(() => expect(cancelDialog()).toBeNull());
+    expect(asking()).toBeNull();
+  });
+
+  it('asks nothing once the cancellation is sent', async () => {
+    const { vfFollowupCancel } = openCancel(TEXT);
+    fireEvent.click(dialog().getByRole('button', { name: '요청 취소' }));
+    await waitFor(() => expect(vfFollowupCancel).toHaveBeenCalledOnce());
+    await waitFor(() => expect(cancelDialog()).toBeNull());
+    expect(asking()).toBeNull();
+    expect(reloadAsks()).toBe(false);
+  });
+});

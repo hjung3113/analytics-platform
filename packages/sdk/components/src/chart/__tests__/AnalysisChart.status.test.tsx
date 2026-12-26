@@ -30,12 +30,12 @@ describe('heatmap cell statuses (#2326)', () => {
     await screen.findByRole('img');
     const series = plot.option.series as {
       id?: string;
-      data: number[][];
+      data: { value: number[] }[];
       renderItem: (params: unknown, api: unknown) => { style: { stroke: string } };
     }[];
     const backing = series.find(s => s.id?.startsWith('__statusBacking'))!;
     expect(backing).toBeDefined();
-    expect(backing.renderItem({}, { value: (d: number) => backing.data[0]?.[d], coord: () => [0, 0] }).style.stroke)
+    expect(backing.renderItem({}, { value: (d: number) => backing.data[0]?.value[d], coord: () => [0, 0] }).style.stroke)
       .toBe(readColorToken('surface-card'));
     expect(series.some(s => s.id?.startsWith('__selection'))).toBe(false);
   });
@@ -59,7 +59,7 @@ describe('heatmap cell statuses (#2326)', () => {
     expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('판정 불가 · Recipe 미구분');
     fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
     const table = screen.getByRole('table');
-    expect(within(table).getAllByRole('columnheader').map(c => c.textContent)).toEqual(['x', 'y', '값', '상태', '선택']);
+    expect(within(table).getAllByRole('columnheader').map(c => c.textContent)).toEqual(['x', 'y', '값 (s)', '상태', '선택']);
     expect(within(table).getAllByRole('row')[2]).toHaveTextContent('미측정○ 판정 불가 · Recipe 미구분');
     fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
     fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
@@ -73,7 +73,7 @@ describe('heatmap cell statuses (#2326)', () => {
     expect(option().tooltip.formatter({ dataIndex: 1 })).toBe('PM2 · EQ1: 미측정');
     expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('선택 없음');
     fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
-    expect(within(screen.getByRole('table')).getAllByRole('columnheader').map(c => c.textContent)).toEqual(['x', 'y', '값', '선택']);
+    expect(within(screen.getByRole('table')).getAllByRole('columnheader').map(c => c.textContent)).toEqual(['x', 'y', '값 (s)', '선택']);
     fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
     fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
     expect(downloadChartCsv).toHaveBeenCalledWith(expect.anything(), ['x', 'y', '값 (s)'], [['PM1', 'EQ1', 15], ['PM2', 'EQ1', '미측정']]);
@@ -88,8 +88,8 @@ it.each([
   const series = plot.option.series as { z?: number; itemStyle?: { opacity?: number; borderColor?: string; borderWidth?: number }; data: Datum[] }[];
   expect(itemAt(itemAt(series, 0)?.data, 0).itemStyle.color).toBe(readColorToken(fill));
   expect(series[0]?.itemStyle?.opacity).toBe(1);
-  type Ring = { renderItem: (params: unknown, api: unknown) => { style: { stroke: string; opacity?: number } }; data: unknown[][] };
-  const stroke0 = (s: unknown) => { const ring = s as Ring; return ring.renderItem({}, { value: (d: number) => ring.data[0]?.[d], coord: () => [0, 0] }).style; };
+  type Ring = { renderItem: (params: unknown, api: unknown) => { style: { stroke: string; opacity?: number } }; data: { value: unknown[] }[] };
+  const stroke0 = (s: unknown) => { const ring = s as Ring; return ring.renderItem({}, { value: (d: number) => ring.data[0]?.value[d], coord: () => [0, 0] }).style; };
   const outline = series.find(s => s.z === 4)!;
   expect(outline).toBeDefined();
   expect(stroke0(outline).opacity).toBeUndefined(); // opaque

@@ -39,7 +39,7 @@ const SUBJECT_TITLE = '선택기';
 const SUBJECT_MENU_LABEL = '선택기 동작';
 const BODY_ACTION_LABEL = '선택기 본문 동작';
 const DRAFT_INPUT_LABEL = '선택기 메모';
-const SELECTION_HOLD_ITEM = '분석 선택 붙잡기 · equipment E1';
+const SELECTION_HOLD_ITEM = '분석 선택 유지 · equipment E1';
 
 const PANEL_STATES = [
   'dockedActive',

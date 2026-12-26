@@ -94,6 +94,11 @@ export function clearAddressStateCache(location: PlatformLocation, userId: strin
   createAddressStateCache(location.absoluteUrl('/'), userId).clear();
 }
 
+/** The short address `ref` stands for `href`. */
+function names(ref: { path: string; id: string }, href: unknown, policy: AddressStatePolicy): href is string {
+  return isAddressStateHref(href) && policy.samePath(ref.path, addressPath(href)) && policy.canStore(href) && addressStateId(href) === ref.id;
+}
+
 /** Translate writes at the browser boundary. Admission and all menus see logical addresses. */
 export function createAddressStateLocation(options: Options) {
   const { location: base, store, userId, cacheLimits } = options;
@@ -133,11 +138,18 @@ export function createAddressStateLocation(options: Options) {
     if (!ref || !ADDRESS_STATE_ID_PATTERN.test(ref.id)) return;
     const state = base.readState?.();
     const entry = isRecord(state) && state.apAddrOwner === owner && isRecord(state.apAddr) && state.apAddr.v === 1 ? state.apAddr.href : undefined;
-    const matches = (href: unknown): href is string => isAddressStateHref(href)
-      && policy.samePath(ref.path, addressPath(href)) && policy.canStore(href) && addressStateId(href) === ref.id;
-    if (matches(entry)) return { id: ref.id, href: entry };
+    if (names(ref, entry, policy)) return { id: ref.id, href: entry };
     const href = cache.get(ref.id)?.href;
-    if (matches(href)) return { id: ref.id, href };
+    if (names(ref, href, policy)) return { id: ref.id, href };
+  }
+
+  /** Whether two addresses are one, also where a short one is not resolved yet, as with an empty cache. */
+  function sameAddress(policy: AddressStatePolicy, a: string, b: string) {
+    const isShortOf = (raw: string, href: string) => {
+      const ref = addressStateReference(raw);
+      return ref !== null && names(ref, href, policy);
+    };
+    return a === b || isShortOf(a, b) || isShortOf(b, a);
   }
 
   /** Look up an already known destination with the same admission checks as Back/Forward. */
@@ -371,7 +383,7 @@ export function createAddressStateLocation(options: Options) {
   }
 
   return {
-    location, store, observe, read, readReference, isCurrent, allowsWrite, readVisible: () => base.read(), clearCache: cache.clear,
+    location, store, observe, read, readReference, sameAddress, isCurrent, allowsWrite, readVisible: () => base.read(), clearCache: cache.clear,
     legacyHref(href: string) {
       const policy = livePolicy();
       if (!policy || base.read() !== href || !policy.canStore(href)) return;

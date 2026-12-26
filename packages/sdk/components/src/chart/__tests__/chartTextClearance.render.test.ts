@@ -8,6 +8,7 @@ import { assignNoteLevels } from '../annotationLayout';
 import { boxPlotData } from '../boxPlotOption';
 import { buildChartOption } from '../buildChartOption';
 import { CHART_MARKS } from '../chartMarks';
+import { frameUnitPlaces, unitLineText, unitTexts } from '../chartUnit';
 import { resolveRowTotals } from '../chartValueLabels';
 import { baselineInput, type BaselineOverrides } from '../__fixtures__/baselineInput';
 import { buildHeatmapOption, type HeatmapSpec } from '../heatmapOption';
@@ -61,11 +62,11 @@ const ends = (text: string, ...rows: string[]) => ({ rowLabels: { name: 'Tag', b
 const inGroups = (count: number) => ({ rowGroups: { header: 'Hall', byCategory: new Map(rowNames(count).map((row, i) => [row, { group: `G${i}` }])) } });
 
 const topN = (values: readonly number[], labels: readonly string[], more: { referenceMarks?: ChartReferenceMark[]; valueFormat?: (value: number) => string } = {}) => () =>
-  topNData({ kind: 'topNBar', topN: values.length, items: values.map((value, i) => ({ id: String(i), label: itemAt(labels, i), value, colorToken: 'chart-series-1' })), ...more }, 'en', 's').option([]);
+  topNData({ kind: 'topNBar', topN: values.length, items: values.map((value, i) => ({ id: String(i), label: itemAt(labels, i), value, colorToken: 'chart-series-1' })), ...more }, 'en', 's').option([], undefined, ['s']);
 const pareto = (values: readonly number[], referenceMarks: ChartReferenceMark[]) => () =>
-  paretoData({ kind: 'pareto', maxItems: values.length + 1, items: values.map((value, i) => ({ id: String(i), label: `Item ${i}`, value })), referenceMarks }, 'en', 'ea').option([]);
+  paretoData({ kind: 'pareto', maxItems: values.length + 1, items: values.map((value, i) => ({ id: String(i), label: `Item ${i}`, value })), referenceMarks }, 'en', 'ea').option([], undefined, ['ea']);
 const boxPlot = (unknown: number, referenceMarks: ChartReferenceMark[]) => () => boxPlotData({ kind: 'boxPlot', whisker: 'minMax', referenceMarks,
-  groups: [...Array.from({ length: unknown }, (_, i) => ({ id: `u${i}`, label: `U${i}`, stats: null })), { id: 'k', label: 'K', stats: { min: 0, q1: 20, median: 40, q3: 60, max: 100 } }] }, 'en', 's').option([]);
+  groups: [...Array.from({ length: unknown }, (_, i) => ({ id: `u${i}`, label: `U${i}`, stats: null })), { id: 'k', label: 'K', stats: { min: 0, q1: 20, median: 40, q3: 60, max: 100 } }] }, 'en', 's').option([], undefined, ['s']);
 const heatmap = (xLabels: string[], yLabels: string[], referenceMarks: ChartReferenceMark[]) => () => {
   const cells = yLabels.flatMap(y => xLabels.map(x => ({ x, y, value: 1234 })));
   const spec: HeatmapSpec = { kind: 'heatmap', xLabels, yLabels, cells, referenceMarks };
@@ -81,8 +82,8 @@ const cases: Case[] = [
   ['the stack of the review', [550, 320], frame([[100, 74, 57, 20], [25, 60, 40, 80]], { ...segments, valueFormat: lines, ...marks(line(2, 'x', limit)) }), 'NTUSR'],
   ['the same stack below zero', [550, 320], frame([[-100, -74, -57, -20], [-25, -60, -40, -80]], { ...segments, valueFormat: lines, ...marks(line(-2, 'x', limit)) }), 'NTUSR'],
   ['the same stack in groups', [550, 320], frame([[100, 74, 57, 20], [25, 60, 40, 80]], { ...segments, ...inGroups(4), valueFormat: lines, ...marks(line(2, 'x', 'Target')) }), 'NTUGSR'],
-  ['Top N of milliseconds', [340, 170], topN([0.013, 0.00715], STATIONS, marks(line(0.0051))), 'NTPR'],
-  ['Top N in a band', [340, 170], topN([90, 40, 8], ['A', 'B', 'C'], marks(line(45), band(30, 60))), 'NTPRB'],
+  ['Top N of milliseconds', [340, 170], topN([0.013, 0.00715], STATIONS, marks(line(0.0051))), 'NTUPR'],
+  ['Top N in a band', [340, 170], topN([90, 40, 8], ['A', 'B', 'C'], marks(line(45), band(30, 60))), 'NTUPRB'],
   ['a segment under a limit', [340, 170], frame([[100], [100]], { ...segments, ...marks(line(45)) }), 'NTUSR'],
   ['a selected segment under a limit', [340, 170], frame([[100], [100]], { ...segments, picked: [[0, 0]], ...marks(line(45)) }), 'NTUSIR'],
   ['segments in a band', [340, 120], frame([[50], [50]], { ...segments, ...marks(line(20), band(15, 35)) }), 'NTUSRB'],
@@ -97,11 +98,11 @@ const cases: Case[] = [
   ['a selected bar above the range', [340, 90], frame([[100], [100]], { ...plain, rowPitch: 30, picked: [[1, 0]], ranged: true }), 'NTUVQ'],
   ['a selected bar beside a declared end', [340, 110], frame([[1, 1, 100]], { ...plain, picked: [[0, 1]], ...ends('Tag', 'R0') }), 'NTUVD'],
   ['a selected bar beside an empty row', [340, 110], frame([[null, 1, 100]], { ...plain, picked: [[0, 1]], emptyCategoryLabel: 'Empty' }), 'NTUVE'],
-  ['a selected bar beside a long unit', [340, 110], frame([[100]], { ...plain, unit: 'milliseconds', picked: [[0, 0]] }), 'NTUV'],
-  ['a status beside a long unit', [340, 110], frame([[100], [100]], { ...plain, unit: 'milliseconds', flagged: [[1, 0]] }), 'NTUK'],
-  ['segments beside a long unit', [340, 110], frame([[100], [100]], { ...segments, unit: 'milliseconds' }), 'NTUS'],
-  ['a selected segment beside a unit', [340, 110], frame([[100], [100]], { ...segments, unit: 'seconds', picked: [[1, 0]] }), 'NTUSI'],
-  ['a chip beside a unit', [340, 110], frame([[1], [1]], { ...segments, unit: 'seconds', picked: [[0, 0]], ...marks(band(0, 4)) }), 'NTUSIB'],
+  ['a selected bar beside a long unit', [340, 110], frame([[100]], { ...plain, unit: 'milliseconds', picked: [[0, 0]] }), 'NTV'],
+  ['a status beside a long unit', [340, 110], frame([[100], [100]], { ...plain, unit: 'milliseconds', flagged: [[1, 0]] }), 'NTK'],
+  ['segments beside a long unit', [340, 110], frame([[100], [100]], { ...segments, unit: 'milliseconds' }), 'NTS'],
+  ['a selected segment beside a unit', [340, 110], frame([[100], [100]], { ...segments, unit: 'seconds', picked: [[1, 0]] }), 'NTSI'],
+  ['a chip beside a unit', [340, 110], frame([[1], [1]], { ...segments, unit: 'seconds', picked: [[0, 0]], ...marks(band(0, 4)) }), 'NTSIB'],
   ['a segment beside a status', [340, 170], frame([[100], [1]], { ...segments, flagged: [[1, 0]], ...marks(band(0, 750)) }), 'NTUSKB'],
   ['a selected segment beside a status', [340, 170], frame([[90], [1]], { ...segments, picked: [[0, 0]], flagged: [[1, 0]], ...marks(band(0, 470)) }), 'NTUIKB'],
   ['segments under a total on three lines', [340, 127], frame([[100, 10], [100, 1]], { ...totals, valueFormat: v => v === 11 ? '11\nsec\ntotal' : `${v}` }), 'NTUSO'],
@@ -148,24 +149,19 @@ const LOW = 'the plot is lower than two lines of text, and neither is fitted by 
 const PILE = 'three and more notes on one row are written below each other, past the plot and over the names';
 /** Pairs that still meet, each in the one chart that shows it. A pair that no longer meets there has to leave the list. */
 const EXCEPTIONS: [chart: string, pair: string, reason: string][] = [
-  ['the same stack below zero', 'R–U', FIXED],
   ['segments in a band', 'B–R', FIXED],
   ['a selected segment in a band', 'B–R', FIXED],
   ['a chip past its stack', 'A–B', FIXED],
   ['a chip past its stack', 'A–R', FIXED],
   ['a chip past its stack', 'B–R', FIXED],
-  ['a status beside a long unit', 'K–U', FIXED],
   ['totals above the range', 'O–O', LOW],
   ['a selected column under a line point', 'M–M', FIXED],
   ['the same under a note and the range', 'A–M', FIXED],
   ['the same under a note and the range', 'A–Q', FIXED],
   ['the same under a note and the range', 'M–Q', FIXED],
   ['a line point on a limit', 'M–R', FIXED],
-  ['a long limit across grouped rows', 'O–U', LOW],
-  ['a band at the edge of grouped rows', 'O–U', LOW],
   ['a pile of notes', 'A–N', PILE],
   ['totals under a limit', 'O–R', FIXED],
-  ['totals under a limit', 'R–U', FIXED],
   ['a glyph on a limit', 'A–B', FIXED],
   ['a glyph on a limit', 'A–K', FIXED],
   ['a glyph on a limit', 'A–R', FIXED],
@@ -221,6 +217,17 @@ describe('every text clears every other text on its canvas', () => {
       }
     } finally { chart.dispose(); }
   });
+  /** The rows whose unit has no room at the axis: it is on the page, once, and not on the canvas. */
+  it.each([
+    ['a selected bar beside a long unit', 'milliseconds'], ['a status beside a long unit', 'milliseconds'], ['segments beside a long unit', 'milliseconds'],
+    ['a selected segment beside a unit', 'seconds'], ['a chip beside a unit', 'seconds'],
+  ] as const)('says a unit the axis has no room for on the unit line: %s', (name, unit) => {
+    const { rowPitch, rowLabelWidth } = baselineInput({ rowPitch: undefined });
+    const { names, line } = unitTexts(frameUnitPlaces({ unit, horizontal: true, lanes: false, rowPitch, rowLabelWidth, min: 0 }).places, 'en');
+    expect([names, unitLineText(line)]).toEqual([[''], `Unit: ${unit}`]);
+    const [, size, option] = itemAt(cases.filter(each => each[0] === name), 0);
+    for (const at of [size, [1400, 900]] as const) expect(ownersOf(option(at[0]), at).filter(({ text }) => text.includes(unit))).toEqual([]);
+  });
   it('leaves nothing of a value on the bar that gets another one', () => {
     const chart = engineFor(340, 170);
     const values = [[1, 100], [1, 100]];
@@ -249,9 +256,9 @@ describe('every text clears every other text on its canvas', () => {
   });
   /** The one size at which a value goes, because something other than its room changes there. */
   const LOST: Record<string, readonly [size: string, value: string, reason: string]> = {
-    'two selected bars of one low row': ['484x90', '100 s', 'the value axis ends at 100 and no longer at 120, so the bars reach the edge of the plot'],
-    'a selected bar beside a status': ['484x90', '100 s', 'the value axis ends at 100 and no longer at 120, so the bars reach the edge of the plot'],
-    'a chip above the range': ['340x128', '1 s', 'the label of the range is drawn from here on, and not in a lower panel'],
+    'two selected bars of one low row': ['484x90', '100', 'the value axis ends at 100 and no longer at 120, so the bars reach the edge of the plot'],
+    'a selected bar beside a status': ['484x90', '100', 'the value axis ends at 100 and no longer at 120, so the bars reach the edge of the plot'],
+    'a chip above the range': ['340x128', '1', 'the label of the range is drawn from here on, and not in a lower panel'],
   };
   it.each(cases)('loses no value when the panel grows: %s', (name, size, option) => {
     const VALUES = new Set<Role>(['P', 'V', 'S', 'I', 'C']);
@@ -306,20 +313,24 @@ describe('every text clears every other text on its canvas', () => {
     expect(owners.filter(({ role }) => role === 'K')).toHaveLength(2);
     expect(covered(owners)).toBe(0);
   });
-  it('moves a status only to a clear place, and leaves it where the engine drew it when there is none', () => {
-    const stays: number[] = [];
-    // The status of the longer piece leans over the edge by a few px only: when it stays there, the other one has to keep off it.
-    for (let width = 70; width <= 340; width += 6) for (const option of [tiny([1, 1]), tiny([1, 1], { ...totals }), tiny([1, 45])]) {
+  // One case for each stack: 46 widths, each drawn twice, in one case for all three came close to the time limit of a test on CI (#4658).
+  it.each([
+    ['two short pieces', tiny([1, 1]), true],
+    ['two short pieces and their total', tiny([1, 1], { ...totals }), true],
+    // No panel has room for both: a status goes past no piece that holds its own, and a panel too narrow for that holds one status.
+    ['a short and a long piece', tiny([1, 45]), false],
+  ] as const)('moves a status only to a clear place, and leaves it out when there is none: %s', (_, option, both) => {
+    let [leftOut, whole] = [0, 0];
+    for (let width = 70; width <= 340; width += 6) {
       const [drawn, moved] = [ownersOf(unplaced(option(width)), [width, 170]), ownersOf(option(width), [width, 170])];
       const [from, to] = [drawn, moved].map(owners => owners.filter(({ role }) => role === 'K')) as [Owner[], Owner[]];
-      expect(to).toHaveLength(from.length);
-      expect(covered(moved), `${width}px`).toBeLessThanOrEqual(covered(drawn) + 0.01);
-      to.forEach((status, i) => {
-        if (Math.abs(status.box.x - itemAt(from, i).box.x) < 0.01) { stays.push(width); return; }
+      if (to.length < from.length) leftOut += 1; else whole += 1;
+      to.forEach(status => {
         expect(moved.filter(other => other !== status && overlaps(other.box, status.box)).map(({ role, text }) => `${role} ${text}`), `${width}px`).toEqual([]);
       });
     }
-    expect(stays.length, 'a panel without room for each status').toBeGreaterThan(0);
+    expect(leftOut, 'a panel without room for each status').toBeGreaterThan(0);
+    expect(whole > 0, 'a panel with room for each status').toBe(both);
   });
   it('shortens a label of a reference line to the free length of that line, and of a band to the width of the plot', () => {
     const drawnBy = (mark: ChartReferenceMark, role: Role) => ownersOf(frame([[5, 10, 15]], { ...plain, ...marks(mark) })(340), [340, 170]).find(each => each.role === role);
@@ -400,9 +411,10 @@ describe('every text clears every other text on its canvas', () => {
       engine.setOption(rooted(unplaced(option)));
       chart.setOption(rooted(option));
       const [before, after] = [paintedLeaves(engine), paintedLeaves(chart)];
-      // The two drawings hold the same leaves in the same order, but for the values, which yield.
+      // The two drawings hold the same leaves in the same order, but for the values, which yield, and the statuses without room (#4778), so a status is known by its bar.
       const known = (leaves: Leaf[]) => { const counts = new Map<string, number>(); return new Map(leaves.filter(({ owner }) => !owner || !PLACED.has(owner.role)).map(leaf => {
-        const kind = leaf.owner?.role ?? leaf.name;
+        const bar = leaf.owner?.role === 'K' ? leaves.find(({ element }) => element === leaf.element.__hostTarget) : undefined;
+        const kind = leaf.owner?.role === 'K' ? `K ${bar ? `${bar.name} ${leaves.filter(({ name }) => name === bar.name).indexOf(bar)}` : ''}` : leaf.owner?.role ?? leaf.name;
         const n = counts.get(kind) ?? 0;
         counts.set(kind, n + 1);
         return [`${kind} ${n}`, leaf] as const;
@@ -421,7 +433,9 @@ describe('every text clears every other text on its canvas', () => {
           if (now > then + 1) found.push(`${leaf.name} on ${each.name}: ${then} to ${now}`);
         }
       }
-      expect([...was.keys()].filter(key => !is.has(key)), 'what the engine draws and is no value').toEqual([]);
+      const { plot } = read(chart);
+      const hadRoom = ({ owner }: Leaf) => owner !== undefined && within(owner.box, plot) && before.every(other => other.owner === owner || other.owner?.role !== 'K' || !overlaps(other.owner.box, owner.box));
+      expect([...was].filter(([key, leaf]) => !is.has(key) && (leaf.owner?.role !== 'K' || hadRoom(leaf))).map(([key]) => key), 'what the engine draws and is no value or status without room').toEqual([]);
       const level = (option.yAxis as { type?: string }).type === 'category';
       for (const value of after) if (value.owner && PLACED.has(value.owner.role)) for (const other of after) if (other !== value && !other.holds(value)) {
         const { x, y, width: wide, height: high } = value.owner.box;
@@ -457,9 +471,8 @@ describe('every text clears every other text on its canvas', () => {
   });
   it.each([['a piece with room for its own', {}], ['the start of the next lane', { startAlign: true }]] as const)('carries no status past %s, where it would be read as that of another bar', (_, more) => {
     const option = frame([[1], [100]], { ...flag, ...more })(340);
-    const [kept, engine] = [option, unplaced(option)].map(each => ownersOf(each, [340, 170]).find(({ role }) => role === 'K')?.box.x);
-    expect(engine).toBeDefined();
-    expect(kept).toBe(engine);
+    const [now, engine] = [option, unplaced(option)].map(each => ownersOf(each, [340, 170]).filter(({ role }) => role === 'K').length);
+    expect([engine, now], 'without a place of its own it is left out (#4778)').toEqual([1, 0]);
   });
   it('places captions and statuses the same while a Brush is dragged', () => {
     const chart = engineFor(340, 170);

@@ -1,10 +1,11 @@
 import type { Text } from '../i18n';
+import type { UnsavedPanels } from './useSavedViewPanels';
 
 // Inline NODE_ENV comparison so production builds drop the warning (#3028); typed locally as in context/drillValueLabel.ts.
 declare const process: { env: { NODE_ENV?: string } };
 type SaveBlock = string | Text;
 const NO_SAVE_BLOCKS: readonly SaveBlock[] = [];
-type Slot = { value: unknown; ready?: boolean | undefined; edit?: object | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: never, viewId: string) => void; onViewIdChange?: (viewId: string | null) => void; accepts?: (value: never) => boolean; project?: (value: never) => unknown };
+type Slot = { value: unknown; heldBy?: string | null; ready?: boolean | undefined; edit?: object | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: never, viewId: string) => void; onViewIdChange?: (viewId: string | null, stored?: unknown, created?: boolean) => void; accepts?: (value: never) => boolean; project?: (value: never) => unknown };
 export type ViewSlots = ReturnType<typeof createScreenSlots>;
 export const saveBlockKey = (reason: SaveBlock): string =>
   JSON.stringify(typeof reason === 'string' ? [reason, reason] : [reason.ko, reason.en]);
@@ -30,7 +31,7 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
   const fields = new Map<string, Map<string, Slot[]>>();
   const listeners = new Set<() => void>();
   let revision = 0;
-  let applied: { token: object; viewId: string; fields: Record<string, Record<string, unknown> | undefined>; consumed: Set<string> } | null = null;
+  let applied: { token: object; viewId: string; fields: Record<string, Record<string, unknown> | undefined>; consumed: Set<string>; handed?: (() => void) | undefined } | null = null;
   const emit = () => { revision += 1; listeners.forEach(listener => listener()); };
   const applyKey = (field: string, key: string) => {
     if (!applied) return;
@@ -41,8 +42,9 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
     const accepted = entries.filter(entry => !entry.accepts || entry.accepts(values[key] as never));
     if (!accepted.length) return;
     applied.consumed.add(tokenKey);
-    const { viewId } = applied;
+    const { viewId, handed } = applied;
     for (const entry of accepted) entry.apply(values[key] as never, viewId);
+    handed?.();
   };
   /** A view that brings its own values for a field ends the edits made there before: they belong to what was open until now (#4592). */
   const endEdits = (field: string) => {
@@ -53,7 +55,7 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
     snapshot: () => revision,
     changed: emit,
     retry(field: string, key: string) { applyKey(field, key); emit(); },
-    register<T>(field: string, key: string, slot: { value: T; ready?: boolean | undefined; edit?: object | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: T, viewId: string) => void; onViewIdChange?: Slot['onViewIdChange']; accepts?: (value: T) => boolean; project?: (value: T) => T; single?: boolean }) {
+    register<T>(field: string, key: string, slot: { value: T; heldBy?: string | null; ready?: boolean | undefined; edit?: object | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: T, viewId: string) => void; onViewIdChange?: Slot['onViewIdChange']; accepts?: (value: T) => boolean; project?: (value: T) => T; single?: boolean }) {
       let keys = fields.get(field);
       if (!keys) { keys = new Map(); fields.set(field, keys); }
       const entry = slot as Slot;
@@ -89,6 +91,11 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
       // `vacated`: the screen registered this field before and its page is not mounted now, so there is nothing to read yet.
       return { value: entry?.value as T | undefined, vacated: entry === undefined && fields.has(field), isCurrent: () => current() === entry && entry?.lifetime === lifetime };
     },
+    /** What the user's standing edits of a field would lose, as its registration says; an edit a view ended loses nothing. */
+    unsaved(field: string): UnsavedPanels | null {
+      const levels = [...(fields.get(field)?.values() ?? [])].flat().flatMap(({ edit, unsaved }) => unsaved && edit && !endedEdits.has(edit) ? [unsaved] : []);
+      return levels.includes('costly') ? 'costly' : levels[0] ?? null;
+    },
     differs(field: string, saved: Record<string, unknown> | undefined): boolean {
       if (!saved) return false;
       return [...(fields.get(field) ?? [])].some(([key, entries]) => {
@@ -96,31 +103,38 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
         return entry !== undefined && Object.hasOwn(saved, key) && (!entry.accepts || entry.accepts(saved[key] as never)) && !sameValue(entry.value, entry.project ? entry.project(saved[key] as never) : saved[key]);
       });
     },
-    apply(viewId: string, values: Record<string, Record<string, unknown> | undefined>) {
+    /** `handed` runs once a registration has taken a value, which can be long after the call. */
+    apply(viewId: string, values: Record<string, Record<string, unknown> | undefined>, handed?: () => void) {
       Object.keys(values).forEach(endEdits);
-      applied = { token: {}, viewId, fields: values, consumed: new Set() };
+      applied = { token: {}, viewId, fields: values, consumed: new Set(), handed };
       for (const [field, keys] of fields) for (const key of keys.keys()) applyKey(field, key);
     },
     /**
      * Re-entry and the personal default: deliver a view's values once. For the view already applied, only fields it did not carry yet are
      * added, so a re-entry restore and a default apply of the same view, in either order, reach each slot once. A pick uses `apply`.
      */
-    restore(viewId: string, values: Record<string, Record<string, unknown> | undefined>) {
-      if (applied?.viewId !== viewId) { this.apply(viewId, values); return; }
+    restore(viewId: string, values: Record<string, Record<string, unknown> | undefined>, handed?: () => void) {
+      if (applied?.viewId !== viewId) { this.apply(viewId, values, handed); return; }
       const current = applied;
       for (const [field, value] of Object.entries(values)) {
         if (Object.hasOwn(current.fields, field)) continue;
         endEdits(field);
         current.fields[field] = value;
+        current.handed = handed;
         for (const key of fields.get(field)?.keys() ?? []) applyKey(field, key);
       }
     },
-    changeViewId(field: string, key: string, viewId: string | null) {
-      for (const entry of fields.get(field)?.get(key) ?? []) entry.onViewIdChange?.(viewId);
+    /** The view that holds what the last registration shows, selected or not. */
+    heldBy: (field: string, key: string): string | null => fields.get(field)?.get(key)?.at(-1)?.heldBy ?? null,
+    changeViewId(field: string, key: string, viewId: string | null, stored?: unknown, created?: boolean) {
+      for (const entry of fields.get(field)?.get(key) ?? []) entry.onViewIdChange?.(viewId, stored, created);
     },
     select(viewId: string | null) { if (applied?.viewId !== viewId) applied = null; },
   };
 }
+/** Whose slots: one main screen of a menu in a Scope. `tab` is what `useTabKey` says: two live tabs of a menu are two screens (ADR-0190). */
+export const slotScreenKey = (menuId: string | undefined, scopeId: string | null | undefined, tab: string, field?: string): string =>
+  JSON.stringify([menuId, scopeId, ...(field || tab ? [field ?? null] : []), ...(tab ? [tab] : [])]);
 export function createViewSlotStore(generation?: string | object) {
   const screens = new Map<string, ViewSlots>();
   const endedEdits = new WeakSet<object>();

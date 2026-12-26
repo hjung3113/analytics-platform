@@ -8,6 +8,7 @@ import { PanelListRows } from '../workspace/PanelListRows';
 import type { AnalysisChartHorizontalOptions, ChartPoint, ChartPointAction, ChartSeries } from './AnalysisChartFrame';
 import { unknownLabel } from './analysisChartShared';
 import { chartPointKey, statusText, type ChartStatus } from './chartStatus';
+import { valueWithUnit } from './chartUnit';
 import type { FramePointEntry, useFramePointActivation, useFramePointSelection } from './useFramePoints';
 import type { useFrameSelectionOutput } from './useFrameSelectionOutput';
 import type { PointMenuAnchor, usePointMenu } from './usePointMenu';
@@ -94,7 +95,7 @@ export function FramePointTools({
     const { key, point, series } = entry;
     const itemLabel = itemPointText(entry);
     if (itemLabel !== undefined) return { key, label: itemLabel };
-    const value = point.value === null ? unknownLabel(lang) : `${fmtOf(series)(point.value)} ${unitOf(series)}`;
+    const value = point.value === null ? unknownLabel(lang) : valueWithUnit(fmtOf(series)(point.value), unitOf(series));
     const status = statusEnabled ? resolvedStatus(point) : undefined;
     const label = `${labelOf(point.x)} · ${series.name} · ${value}${extremeText(point)}${pointBoundsText(point)}${status ? ` · ${statusText(status)}` : ''}`;
     return { key, label };

@@ -58,7 +58,7 @@ describe('ExecutionDetail return origin (#2008 KER-2)', () => {
     render(<I18nProvider><PlatformProvider equipmentAxes={TEST_AXES} adapter={adapter} registry={restrictedRegistry}><ExecutionDetail params={{ equipmentId: 'EQ1' }} /></PlatformProvider></I18nProvider>);
     await screen.findByTestId('occurrence-key');
     fireEvent.click(screen.getByRole('button', { name: '더보기' }));
-    expect(screen.getByText(/returnTo가 없어 사이클타임 분석의 현재 Context로 돌아갑니다/)).toBeTruthy();
+    expect(screen.getByText('현재 조회 조건으로 사이클타임 분석을 엽니다.')).toBeTruthy();
   });
 });
 
@@ -66,7 +66,7 @@ describe('ExecutionDetail identity', () => {
   it('shows the anchor as the key, the start time as a separate field, and draws the timeline from the start time', async () => {
     renderAt('&entityType=job&anchor=2456001');
     const key = await screen.findByTestId('occurrence-key');
-    expect(within(key).getByText('anchor').nextElementSibling?.textContent).toBe('2456001');
+    expect(within(key).getByText('실행 키').nextElementSibling?.textContent).toBe('2456001');
     await screen.findByText('공정 타임라인');
     expect(screen.getByText('공정').nextElementSibling?.textContent).toBe('PHOTO');
     expect(within(key).getByText('시작 시각').nextElementSibling?.textContent).toBe('2026-09-26 01:02:03');
@@ -81,7 +81,7 @@ describe('ExecutionDetail identity', () => {
     renderAt('&entityType=job&anchor=2026-09-26T01:02:03');
     const key = await screen.findByTestId('occurrence-key');
     expect(within(key).getByText('시작 시각').nextElementSibling?.textContent).toBe('—');
-    expect(await screen.findByText(/실행 키\(anchor\)의 형식이 올바르지 않습니다/)).toBeTruthy();
+    expect(await screen.findByText(/실행 키의 형식이 올바르지 않습니다/)).toBeTruthy();
     expect(queries.some(q => q.endpoint === 'analytics.execution.occurrence')).toBe(false);
   });
 });
@@ -104,7 +104,7 @@ describe('ExecutionDetail compact identity band (#2302)', () => {
     renderAt(`&entityType=job&anchor=2456001${returnTo}`);
     await screen.findByTestId('occurrence-key');
     fireEvent.click(screen.getByRole('button', { name: '더보기' }));
-    const guidance = screen.queryByText(/returnTo가 없어 사이클타임 분석의 현재 Context로 돌아갑니다/);
+    const guidance = screen.queryByText('현재 조회 조건으로 사이클타임 분석을 엽니다.');
     expect(Boolean(guidance)).toBe(!restored);
     if (guidance) expect(within(guidance.parentElement!).getByRole('link', { name: /사이클타임/ })).toBeTruthy();
   });
@@ -113,7 +113,7 @@ describe('ExecutionDetail compact identity band (#2302)', () => {
     renderAt('&entityType=job&anchor=2456001');
     await screen.findByText('공정 타임라인');
     const key = screen.getByTestId('occurrence-key');
-    expect([...key.querySelectorAll('dt')].map(node => node.textContent)).toEqual(['EquipmentID', 'entityType', 'anchor', '시작 시각']);
+    expect([...key.querySelectorAll('dt')].map(node => node.textContent)).toEqual(['EquipmentID', '실행 종류', '실행 키', '시작 시각']);
     expect([...key.querySelectorAll('dd')].map(node => node.textContent)).toEqual(['EQ1', 'job', '2456001', '2026-09-26 01:02:03']);
     const band = key.parentElement!;
     for (const value of ['PHOTO', 'R', 'L', 'P', '90.0 분']) expect(within(band).getByText(value)).toBeTruthy();
@@ -122,7 +122,7 @@ describe('ExecutionDetail compact identity band (#2302)', () => {
     const tip = within(band).getByRole('button', { name: '설명' });
     const description = document.getElementById(tip.getAttribute('aria-describedby')!)!;
     expect(description.className).toContain('sr-only');
-    expect(description.textContent).toContain('Time·room·condition');
+    expect(description.textContent).toContain('출발한 화면의 기간과 대상 조건은 실행 구간을 자르지 않습니다');
     expect(description.textContent).toContain('Lot은 검색 보조');
   });
 });

@@ -1,11 +1,10 @@
 // Input safety shared by the saved-view module: opaque ids are never cast blindly, and a string PostgreSQL
 // cannot store (NUL, lone surrogate) is a documented `invalid`, never a 500.
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { isUuid } from '../../lib/input/fields.js';
 
 /** Lower-cased uuid, or null for any other (opaque, unknown, forged) string. */
 export function asUuid(value: string): string | null {
-  return UUID.test(value) ? value.toLowerCase() : null;
+  return isUuid(value) ? value.toLowerCase() : null;
 }
 
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;

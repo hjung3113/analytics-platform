@@ -3,6 +3,7 @@
 // Environment: DATABASE_URL (runtime role), WORKSPACE_ID. Exit 0: compared, whatever the counts; 1: error;
 // 2: usage, or a workspace that is not in the database.
 import { createDb } from '../db/client.js';
+import { driverError } from '../lib/pg-unique-violation.js';
 import { compareFindingTaskLinks } from '../modules/findings/task-link-comparison.js';
 import { UsageError } from './jobs-inventory.js';
 import { reportedByQuery } from './pool.js';
@@ -36,7 +37,8 @@ if (/(?:^|\/)finding-task-links\.(?:ts|js)$/.test(process.argv[1] ?? '')) {
       console.error(`finding-task-links: ${err.message}`);
       process.exitCode = 2;
     } else {
-      console.error(`finding-task-links failed: ${err instanceof Error ? err.name : typeof err}`);
+      const cause = driverError(err);
+      console.error(`finding-task-links failed: ${cause instanceof Error ? cause.name : typeof cause}`);
       process.exitCode = 1;
     }
   });

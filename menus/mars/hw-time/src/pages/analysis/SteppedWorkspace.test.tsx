@@ -262,11 +262,13 @@ describe('HW Time saved view panels', () => {
     flushLayout();
     const state = JSON.parse(savedLayout('A')!) as {
       memory?: { marked?: string[]; receivers?: Record<string, string[]>; departures?: { panelId: string }[] };
+      wholeLayout?: unknown;
     };
     expect(state.memory?.marked ?? []).not.toContain('trend');
     expect(state.memory?.marked ?? []).toContain('default-trend');
     expect((state.memory?.departures ?? []).some(record => record.panelId === 'trend')).toBe(false);
-    expect((state.memory?.departures ?? []).some(record => record.panelId === 'default-trend')).toBe(true);
+    expect(JSON.stringify(state.wholeLayout)).toContain('"default-trend"');
+    expect(JSON.stringify(state.wholeLayout)).not.toContain('"trend"');
   });
 
   // What views C and D save (#3080 C6); the first half checks it and the second half starts from it.
@@ -295,7 +297,7 @@ describe('HW Time saved view panels', () => {
       fireEvent.keyDown(chartTab, { key: 'Enter' });
     }
     activateCurrent();
-    await newTable('원본 표 · 붙잡기');
+    await newTable('원본 표 · 선택 유지');
     activateCurrent();
     await newTable('원본 표');
     const tableId = () => screen.getByRole('tab', { name: '원본 표' }).dataset.tabPanelId;
@@ -324,7 +326,7 @@ describe('HW Time saved view panels', () => {
     expect.soft(visible('원본 표')).toBe(true);
     await open('D');
     expect(visible('원본 표')).toBe(false);
-    expect(visible('원본 표 · 붙잡음')).toBe(true);
+    expect(visible('원본 표 · 선택 유지 중')).toBe(true);
   });
 
   it('keeps B’s stored hide through a deferred open with a different alias set (#3080 C7)', async () => {
@@ -538,12 +540,12 @@ describe('HW Time saved view panels', () => {
     const view = held ? saved({ page: stepFourPage, panels: { version: 1, instances: [makeInstance('table'), heldTable('held-copy'), equipmentSource()] } }) : aliasView('saved');
     await real(createFakeSavedViewStore([view]));
     await open('saved');
-    await command(held ? '원본 표 · 붙잡음' : donutTitle, '이 패널 만든 방법');
+    await command(held ? '원본 표 · 선택 유지 중' : donutTitle, '이 패널 만든 방법');
     const body = await screen.findByRole('region', { name: '패널 설명 본문' });
     const pin = within(body).getByText('고정').closest('li')?.textContent;
     // The alias answers the donut's pin (#4493 D8); a held table takes none (D5). The recipe says what the panel has.
     if (held) expect(pin).toContain('미사용'); else expect(pin).not.toContain('미사용');
-    expect(screen.queryAllByRole('button', { name: `${held ? '원본 표 · 붙잡음' : donutTitle} 고정` })).toHaveLength(held ? 0 : 1);
+    expect(screen.queryAllByRole('button', { name: `${held ? '원본 표 · 선택 유지 중' : donutTitle} 고정` })).toHaveLength(held ? 0 : 1);
   });
 
   it('saves two added panels and restores their order after reopening and reloading', async () => {
@@ -635,8 +637,8 @@ describe('HW Time saved view panels', () => {
     await mount(createFakeSavedViewStore([saved({ page, panels: { version: 1, instances } })]), '&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=PHOTO0103');
     await open('saved');
     await waitFor(() => expect(config().ids).toEqual(expect.arrayContaining(['table', 'saved-instance-kept'])));
-    expect(screen.getByRole('tab', { name: 'saved-instance-kept' }).getAttribute('aria-description')).toContain('붙잡음 · 설비 1대');
-    expect(screen.getByRole('tab', { name: 'table' }).getAttribute('aria-description') ?? '').not.toContain('붙잡음');
+    expect(screen.getByRole('tab', { name: 'saved-instance-kept' }).getAttribute('aria-description')).toContain('선택 유지 중 · 설비 1대');
+    expect(screen.getByRole('tab', { name: 'table' }).getAttribute('aria-description') ?? '').not.toContain('선택 유지 중');
     await waitFor(() => {
       const equipment = new Set(tableReads().map(read => (read.params as { motionEquipment?: string[] }).motionEquipment?.join()));
       expect(equipment).toEqual(new Set(['PHOTO0103', 'PHOTO0105']));
@@ -649,8 +651,8 @@ describe('HW Time saved view panels', () => {
     const instances = [heldTable('table'), equipmentSource('module')];
     await mount(createFakeSavedViewStore([saved({ panels: { version: 1, instances } })]), '&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=PHOTO0103');
     await open('saved');
-    expect(await screen.findByText('붙잡은 설비 선택을 적용할 수 없습니다.')).toBeTruthy();
-    expect(screen.getByRole('tab', { name: 'table' }).getAttribute('aria-description')).toBe('붙잡은 설비 선택을 적용할 수 없습니다.');
+    expect(await screen.findByText('유지하던 설비 선택을 적용할 수 없습니다.')).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'table' }).getAttribute('aria-description')).toBe('유지하던 설비 선택을 적용할 수 없습니다.');
     expect(tableReads()).toEqual([]);
     expect(screen.queryByRole('table', { name: 'HW Time 동작시간 표' })).toBeNull();
     const result = await act(() => views.saveAs({ name: 'Other', kind: 'menu-view' }));
@@ -683,7 +685,7 @@ describe('HW Time saved view panels', () => {
     expect([config().titles.table, config().titles['saved-instance-table-2']]).toEqual(['원본 표', '원본 표 2']);
     fireEvent.click(screen.getByRole('button', { name: 'hold table' }));
     await settle();
-    expect([config().titles.table, config().titles['saved-instance-table-2']]).toEqual(['원본 표', '원본 표 · 붙잡음']);
+    expect([config().titles.table, config().titles['saved-instance-table-2']]).toEqual(['원본 표', '원본 표 · 선택 유지 중']);
     expect(config().ids.filter((id: string) => id === 'table' || id.startsWith('saved-instance-') || id.startsWith('table-'))).toHaveLength(2);
   });
 
@@ -866,7 +868,7 @@ describe('HW Time saved view panels', () => {
     const store = createFakeSavedViewStore([saved({
       page: stepFourPage, panels: { version: 1, instances: [source, table, extraDonut] },
     })]);
-    const panelSlots = () => [screen.getAllByRole('tab').find(tab => tab.getAttribute('aria-description')?.includes('붙잡음'))?.textContent,
+    const panelSlots = () => [screen.getAllByRole('tab').find(tab => tab.getAttribute('aria-description')?.includes('선택 유지 중'))?.textContent,
       screen.getByTestId('hw-verdict-donut').closest('section[aria-label^="panel "]')?.getAttribute('aria-label')];
     await mount(store);
     await open('saved');
@@ -952,7 +954,8 @@ describe('HW Time approved stepped workspace', () => {
     }
     await drawn(() => screen.getByTestId('hw-overview-trend'));
     expect.soft(trendTab().getAttribute('aria-selected')).toBe('true');
-    expect.soft(currentTab()).toBeTruthy();
+    // The step 4 answers are at their declared places: the breakdown leads the group of the current step.
+    expect.soft(document.querySelector('[data-dock-group-actions][data-dock-active="motion-breakdown"]')).toBeTruthy();
     expect.soft(rowBoundary()?.getAttribute('aria-valuenow')).toBe('60');
 
     if (entry === 'live') {
@@ -1079,7 +1082,7 @@ describe('HW Time approved stepped workspace', () => {
 
   it('blocks the day read for an incomplete branch while keeping the restored drill', async () => {
     await renderOverview('&moduleType=PM&drillMotion=Pump&motionBasis=day&module=PM1', answer, { waitForData: false });
-    expect(await screen.findByText('PM2이 표시 조건에서 빠져 있음')).toBeTruthy();
+    expect(await screen.findByText('계층에서 체크 해제함: PM2')).toBeTruthy();
     const page = new URLSearchParams(window.location.search);
     expect([page.get('drillMotion'), page.get('motionBasis')]).toEqual(['Pump', 'day']);
     expect(requests.some(request => request.endpoint === 'hwTime.equipmentDays')).toBe(false);
@@ -1126,7 +1129,7 @@ describe('HW Time approved stepped workspace', () => {
     fireEvent.click(motion); await settle();
     const page = new URLSearchParams(window.location.search);
     expect([page.get('moduleType'), page.get('drillMotion'), page.get('motionBasis'), page.get('drillModule')]).toEqual(['PM', 'Pump', 'day', null]);
-    expect(screen.getByText('PM2이 표시 조건에서 빠져 있음')).toBeTruthy();
+    expect(screen.getByText('계층에서 체크 해제함: PM2')).toBeTruthy();
     expect(requests.some(request => request.endpoint === 'hwTime.equipmentDays')).toBe(false);
   });
   it('Motion branch checks use the existing repeated filter and leave the Module checks selected', async () => {
@@ -1168,8 +1171,8 @@ describe('HW Time approved stepped workspace', () => {
     expect(check('TR').getAttribute('aria-checked')).toBe('true');
   });
   it('show all restores both filter axes after every leaf is excluded', async () => {
-    await renderOverview('&moduleType=PM&module=~none&motion=~none');
-    fireEvent.click(screen.getByRole('button', { name: '모두 보이기' })); await settle();
+    await renderOverview('&moduleType=PM&module=~none&motion=~none', answer, { waitForData: false });
+    fireEvent.click(await screen.findByRole('button', { name: '모두 보이기' })); await settle();
     expect(screen.queryByRole('button', { name: '모두 보이기' })).toBeNull();
     expect(within(tree()).getByRole('checkbox', { name: 'Pump' }).getAttribute('aria-checked')).toBe('true');
     fireEvent.click(within(tree()).getByRole('button', { name: 'Pump 펼치기' }));
@@ -1248,6 +1251,21 @@ describe('HW Time approved stepped workspace', () => {
     expect(within(table).queryByText(/미등록/)).toBeNull();
   });
   it.each([
+    ['ko', '미측정', '3.00 초'],
+    ['en', 'Not measured', '3.00 s'],
+  ])('shows «—» for the bounds of a measured Motion without criteria (%s)', async (lang, notMeasured, average) => {
+    layoutStorage.setItem('platform:lang', lang);
+    await renderOverview('&moduleType=LK&drillMotion=Pump&drillModule=LK1&pins=motionTable', request => {
+      const response = answer(request);
+      if (request.endpoint !== 'hwTime.motionStats') return response;
+      return { ...response, data: { rows: [{ motion: 'Pump', judgement: { value: 3, lower: null, upper: null, status: 'unjudgeable', reason: 'no-criteria' } }] } };
+    });
+    const table = await screen.findByRole('table', { name: 'LK1 · Motion' });
+    expect(within(table).getByText(average)).toBeTruthy();
+    expect(within(table).getByText('—')).toBeTruthy();
+    expect(within(table).queryByText(notMeasured)).toBeNull();
+  });
+  it.each([
     ['type', '', 'PHOTO0103', 'moduleType', 'PM'],
     ['Motion', '&moduleType=PM', 'PHOTO0103 · PM1', 'drillMotion', 'Chuck'],
     ['Module', '&moduleType=PM&drillMotion=Pump', 'PHOTO0103 · PM1', 'drillModule', 'PM1'],
@@ -1300,9 +1318,9 @@ describe('HW Time approved stepped workspace', () => {
     expect(screen.getByRole('tab', { name: 'trend' }).getAttribute('aria-selected')).toBe('true');
     expect(new URLSearchParams(window.history.state.apHidden.pairs).get('trend')).toBe(target);
   });
-  it('keeps drill and trend ahead of equipment comparison in keyboard point actions', async () => {
+  it('puts the next screens before drill, trend and equipment comparison in keyboard point actions', async () => {
     await renderOverview('&moduleType=PM');
-    expect(chart().actions).toEqual(['Chuck로 내려가기', 'HTM 추세 열기', '다른 설비와 비교']);
+    expect(chart().actions).toEqual(['모듈 상세', '회차 원본', 'Chuck로 내려가기', 'HTM 추세 열기', '다른 설비와 비교']);
     fireEvent.click(screen.getByRole('button', { name: 'point action hw-current drill' })); await settle();
     expect(new URLSearchParams(window.location.search).get('drillMotion')).toBe('Chuck');
     expect(config().ids).not.toContain('trend');

@@ -1,14 +1,20 @@
 import { useCallback, useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from 'react';
+import { pageTitleOf } from './pageFocus';
 
 /** Row keys per list on the page, in display order (the table row ids); null while the lists read. */
 export type InPlaceDetailRows = Readonly<Record<string, readonly string[]>>;
 
-export type InPlaceDetailOptions = {
+export type InPlaceDetailOptions<S = unknown> = {
   rows: InPlaceDetailRows | null;
   /** False: `control` adds nothing, so the links keep their own navigation. */
   enabled: boolean;
   /** Re-reads the lists, for example after the detail saved a change. */
   refresh?: () => void;
+  /**
+   * Set by the open detail while another row would drop what the user typed: a plain click then waits, and the row opens when
+   * the detail calls `proceed`, also after a re-read replaced the row. While it is null, a click opens the row at once.
+   */
+  leave?: RefObject<((next: S, proceed: () => void) => void) | null>;
 };
 
 /** Props for the row's opening link or button: a plain click opens the detail in place; a modifier or middle click is left alone. */
@@ -45,22 +51,24 @@ function returnKey(opened: Opened<unknown>, keys: readonly string[]): string | n
     ?? null;
 }
 
-/** Focus nobody owns: the closed detail's content is gone, or the drawer parked focus on the page container. */
-function focusIsParked(): boolean {
+/** Focus nobody owns: the closed detail's content is gone, or it was parked on the page container or the place of the screen `target` is in. On another screen a person put it there. */
+function focusIsParked(target: HTMLElement): boolean {
   const active = document.activeElement;
-  return !active || active === document.body || !active.isConnected || active.matches('main, [data-platform-page-content]');
+  if (!active || active === document.body || !active.isConnected) return true;
+  if (active.matches('[data-platform-page-content]')) return (active.closest('[data-platform-page]') ?? active).contains(target);
+  return active.matches('main, [data-side-screen]') && active.contains(target);
 }
 
 /**
  * A list page that opens a row's detail in place instead of navigating (06 §26 focus return). The selection is page memory,
  * never a URL key; the consumer mounts its detail once for the page's lifetime and passes `selected`, so state the detail
  * owns survives close and reopen. On close, and after each list answer while a detail is open, the return target is the
- * opening control, else the next row of the same list as it was when opened, else the previous row, else the page heading
- * (`[data-platform-page] h1`, also when the list body was replaced by a denial). Rows a virtual table mounts after the
+ * opening control, else the next row of the same list as it was when opened, else the previous row, else the page title
+ * (`pageTitleOf`, also when the list body was replaced by a denial). Rows a virtual table mounts after the
  * answer take the target when they mount, and a close during a re-read moves focus once the rows are back. Focus moves only
- * while nobody holds it.
+ * while nobody holds it, and never out of another screen.
  */
-export function useInPlaceDetail<S>({ rows, enabled, refresh }: InPlaceDetailOptions): InPlaceDetail<S> {
+export function useInPlaceDetail<S>({ rows, enabled, refresh, leave }: InPlaceDetailOptions<S>): InPlaceDetail<S> {
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const controls = useRef(new Map<string, HTMLElement>());
   const rowsRef = useRef(rows);
@@ -76,7 +84,7 @@ export function useInPlaceDetail<S>({ rows, enabled, refresh }: InPlaceDetailOpt
 
   const land = useCallback((target: HTMLElement, focus: boolean) => {
     returnFocusRef.current = target;
-    if (focus && focusIsParked()) target.focus({ preventScroll: true });
+    if (focus && focusIsParked(target)) target.focus({ preventScroll: true });
   }, []);
 
   useLayoutEffect(() => {
@@ -87,7 +95,7 @@ export function useInPlaceDetail<S>({ rows, enabled, refresh }: InPlaceDetailOpt
     awaited.current = null;
     const key = returnKey(subject, rows[subject.list] ?? []);
     if (key === null) {
-      const heading = subject.page?.isConnected ? subject.page.querySelector<HTMLElement>('h1') : null;
+      const heading = subject.page?.isConnected ? pageTitleOf(subject.page) : null;
       if (heading) land(heading, focus);
       return;
     }
@@ -125,14 +133,19 @@ export function useInPlaceDetail<S>({ rows, enabled, refresh }: InPlaceDetailOpt
           value, list, key, order: rowsRef.current?.[list] ?? [],
           page: event.currentTarget.closest<HTMLElement>('[data-platform-page]'),
         };
-        returnFocusRef.current = event.currentTarget;
-        closing.current = null;
-        awaited.current = null;
-        openedRef.current = next;
-        setOpened(next);
+        const opener = event.currentTarget;
+        const open = () => {
+          returnFocusRef.current = opener;
+          closing.current = null;
+          awaited.current = null;
+          openedRef.current = next;
+          setOpened(next);
+        };
+        if (leave?.current) leave.current(value, open);
+        else open();
       },
     };
-  }, [enabled, land]);
+  }, [enabled, land, leave]);
 
   function activeRowId(list: string): string | null {
     if (!opened || opened.list !== list || !rows?.[list]?.includes(opened.key)) return null;

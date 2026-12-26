@@ -72,6 +72,7 @@ export { RecoverButton } from './state/RecoverButton';
 export { AccessRequestEntry, scopeRequestTarget, useAccessRequestSlot, useScopeAccessRequest, type AccessRequestEntryRead } from './state/AccessRequestEntry';
 export { useAccessRequestRead, useAccessRequestState } from './state/useAccessRequestState';
 export { focusPageFallback } from './state/pageFocus';
+export { focusChartPlot } from './chart/useFrameFocus';
 export { useCursorWalk, type CursorWalk, type CursorWalkOptions, type CursorWalkPage, type CursorWalkRead } from './state/useCursorWalk';
 export { useInPlaceDetail, type InPlaceDetail, type InPlaceDetailControl, type InPlaceDetailOptions, type InPlaceDetailRows } from './state/useInPlaceDetail';
 export { checkWorkbook, toWorkbookXlsx, WorkbookError, WORKBOOK_LIMITS, type WorkbookCell, type WorkbookErrorCode, type WorkbookSheet } from './table/workbook';
@@ -106,7 +107,7 @@ export { PanelAddMenu, usePinnedPanels, type AnalysisPanelAddition, type Analysi
 export { usePanelPreview } from './workspace/panelPreview';
 export { EmbeddedPane, useWorkspacePanelRemove, type WorkspacePanelRemove } from './workspace/panelContext';
 export { AnalysisLayout, type AnalysisLayoutProps, type AnalysisSection } from './archetypes/AnalysisLayout';
-export { DrillLayout, DrillPath, ReturnLink, type DrillLayoutProps, type DrillPathProps, type DrillSibling, type DrillSiblings } from './archetypes/DrillLayout';
+export { DrillLayout, DrillPath, ReturnLink, type DrillLayoutProps, type DrillPathProps, type DrillRecentScreen, type DrillSibling, type DrillSiblings } from './archetypes/DrillLayout';
 export { LegendTree, type LegendTreeNode, type LegendTreeSort, type LegendTreeProps } from './chart/LegendTree';
 
 export { formatQuerySummary, presetOutsideAxes, querySummaryItems, summaryPreset, type QuerySummaryOptions, type QuerySummaryItem, type SummaryPreset } from './filters/querySummary';
@@ -146,6 +147,7 @@ export { type HierarchyNavState } from './hierarchy/hierarchyState';
 export { ObjectLinks, type ObjectLinksProps } from './archetypes/ObjectLinks';
 
 export { browserPreferenceKey } from './preferences/browserPreference';
+export { followScrollOffset, type FollowEnd, type FollowLimit, type ScrollFollowOptions } from './visibleArea';
 export { useCollapsePreference, type CollapsePreference, type CollapsePreferenceOptions } from './filters/useCollapsePreference';
 
 export { PageConditionLayer, type PageConditionLayerProps } from './filters/PageConditionLayer';
@@ -155,10 +157,10 @@ export { FacetedSetDialog, type FacetedSetDialogProps } from './filters/FacetedS
 export type { FacetedSetFacet, FacetedSetItem, FacetedSetValue } from './filters/facetedSet';
 export { ApprovalReviewPanel, type ApprovalReviewPanelProps } from './saved-view/ApprovalReviewPanel';
 
-export { CHART_PANEL_CANNOT_DRAW, OUTCOME_OPEN_CONDITIONS } from './messages';
+export { OUTCOME_OPEN_CONDITIONS } from './messages';
 
 export { KernelFormSurfaceHost } from './forms/FormSurface';
-export { BatchActionBar, type BatchAction, type BatchActionBarProps, type BatchRowOutcome } from './table/BatchActionBar';
+export { BatchActionBar, type BatchAction, type BatchActionBarProps, type BatchRowOutcome, type BatchUndoResult } from './table/BatchActionBar';
 export { useTableSelection } from './table/useTableSelection';
 export { useRowOrderMotion } from './table/useRowOrderMotion';
 export { preloadWorkspaceEngines } from './preloadWorkspaceEngines';
