@@ -5,12 +5,13 @@ import type { ChartTrust } from '../state/trustFormat';
 import { DeclaredQueryPanelContext, QueryPanelContentContext, useEmbeddedChrome, useInWorkspacePanel, WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { NextAnalysisActionButton, NextAnalysisItems, OpenBesideMenu, type DirectNextAnalysisAction } from './NextAnalysisItems';
 import { NextAnalysisRowsDrawer, type NextAnalysisRows } from './NextAnalysisRowsDrawer';
-import { toMs, unknownLabel, warnMissingChartUnit } from './analysisChartShared';
+import { toMs, warnMissingChartUnit } from './analysisChartShared';
 import { useCategoryVisibility } from './projectCategoryVisibility';
 import { itemTooltipDetail } from './chartText';
 import { ChartUnitLine } from './ChartUnitLine';
-import { bareLabel, bareUnit, frameUnitPlaces, seriesUnits, unitLineText, unitTexts, valueWithUnit, withUnit } from './chartUnit';
-import { isNotApplicable } from './chartApplicability';
+import { bareLabel, bareUnit, frameUnitPlaces, leastGroupGutter, seriesUnits, unitLineText, unitTexts, valueWithUnit, withUnit } from './chartUnit';
+import { absentLabel, absentStates, absentValueText, collectBarSlotMarks, indexSeriesSlots, isNotApplicable, lineSlots } from './chartApplicability';
+import { pointTimeText } from './chartTimeLabels';
 import { itemAt, lastAt } from '../itemAt';
 import { BrushIcon, ChartNoAxesColumn, Eye, GitCompare, MessageSquarePlus, RotateCcw, ZoomIn, ZoomOut, ArrowLeft, ArrowRight } from 'lucide-react';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -61,12 +62,14 @@ import { groupedRowText, rowGroup, rowLabel, type ChartRowGroups } from './chart
 export type { ChartStatus } from './chartStatus';
 export type { ChartRowGroups } from './chartRowGroups';
 
+import { fillChosen, fillPart, usePanelFit } from './usePanelFit';
 import { AnalysisChartPart, chartDescriptionContent, ChartHeading, ChartTrustFooter, ChartZoomButton, ChartLegendLayout, summaryPresentation } from './analysisChartFrameParts';
 import { FrameLegend } from './FrameLegend';
 import { FrameAnchoredPointMenu, FramePointTools } from './FramePointTools';
 import { FrameSummary } from './FrameSummary';
 import { FrameTable } from './FrameTable';
-import { revealRow, useFrameFocusAnchors, useFrameFocusReveal, useFramePlotFocus } from './useFrameFocus';
+import { focusChartPlot, revealRow, useFrameFocusAnchors, useFrameFocusReveal, useFramePlotFocus } from './useFrameFocus';
+import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
 import { useFramePointActivation, useFramePointEntries, useFramePointMenu, useFramePointSelection, type ChartBasisDrill } from './useFramePoints';
 import { addsToSelection, isCtrlPrimaryClick, useCtrlPrimaryPress, type PointerGesture } from '../selectionGesture';
 import { usePanelPreview } from '../workspace/panelPreview';
@@ -82,6 +85,8 @@ export type ChartSeries = {
   points: [string, number | null][];
   /** X keys where a null or omitted observation is structurally absent. Keep null placeholders for category order and aligned time stacks. */
   notApplicable?: ReadonlySet<string>;
+  /** X keys written as `null` placeholders for geometry because the series has no record of them. */
+  noRecord?: ReadonlySet<string>;
   /** Display unit for this series. Omission falls back to its axis unit and warns in development. */
   unit?: string;
   kind?: 'line' | 'bar';
@@ -275,7 +280,7 @@ export type AnalysisChartFrameProps<P = never, T = never> = ChartChromeOptions &
   isPointSelectable?: (point: ChartPoint) => boolean;
   /** Default true. False omits the Frame's own series legend and checkboxes, for a page that owns visibility through `visibleSeriesIds`. */
   legend?: boolean;
-  /** `size="fill"` only. Full/minimal: plot floor (default 320). Standard: initial unmeasured height (default 320), then the plot fits the remaining space but never below this value (default 160 when omitted); when the space runs short the card grows and the panel body scrolls (#2869). Values below 160 are raised to 160 with a dev warning. */
+  /** `size="fill"` only. Full/minimal: plot floor (default 320). Standard: a declared value is the least height of the plot, every text around it stays, and the panel body scrolls what does not fit (#2869); omitted, the plot has no floor and the texts around it give way in a low panel (06 §16.3). Values below 160 are raised to 160 with a dev warning. */
   fillMin?: number;
   unit: string;
   /** The text of every value in the chart: segment and total labels, tooltip, table, point picker and summary. Omit it to let the loaded values decide one digit count per axis (06 §16). */
@@ -507,10 +512,8 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const { ref: fillRef, height: fillHeight } = useElementSize(size === 'fill', true, true);
   const fillMin = p.fillMin === undefined ? FILL_CHART_MIN_HEIGHT : Math.max(FILL_MIN_FLOOR, p.fillMin);
   const loweredFill = fillMin !== FILL_CHART_MIN_HEIGHT;
-  // `standard` fits the panel, but never below a readable plot: the declared `fillMin`, else the floor. The panel body scrolls the rest (#2869).
+  // `standard` fits the panel, but never below a declared `fillMin`: the panel body scrolls the rest (#2869). The floor holds until `usePanelFit` has divided the panel.
   const fillFloor = chrome === 'standard' && p.fillMin === undefined ? FILL_MIN_FLOOR : fillMin;
-  // The engine's box is whole px: a fractional attach read and the observer's exact box are the same height.
-  const viewportHeight = p.height ?? (size === 'fill' ? Math.max(fillFloor, Math.round(fillHeight ?? fillMin)) : analysisChartHeight(size, CHART_HEIGHTS.regularFrame));
   const { global, features, notify, url, applyPeriod } = host;
   const givenSeries = useSameValue(p.series); const givenCompareSeries = useSameValue(p.compareSeries);
   // An invalid reading is a missing one from here on, for every surface (#4578).
@@ -547,7 +550,18 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const isRight = (s: ChartSeries) => rightActive && s.axis === 'right';
   const chart = useRef<ECharts | null>(null);
   const { brushToggle, zoomInButton, rangeStart, focusRangeForm, applyRangeButton,
-    annotateButton } = useFrameFocusAnchors();
+    annotateButton, tableToggle } = useFrameFocusAnchors();
+  const frameRef = useRef<HTMLElement>(null);
+  const notesButton = useRef<HTMLButtonElement>(null);
+  const watchNoteForm = useDetachFocusFallback(() => {
+    const annotate = annotateButton.current;
+    if (annotate?.isConnected && !annotate.disabled) { annotate.focus({ preventScroll: true }); return; }
+    const brush = brushToggle.current;
+    if (brush?.isConnected && !brush.disabled) { brush.focus({ preventScroll: true }); return; }
+    if (frameRef.current?.isConnected && focusChartPlot(frameRef.current)) return;
+    const table = tableToggle.current;
+    if (table?.isConnected && !table.disabled) table.focus({ preventScroll: true });
+  });
   const returnFromConfirmation = useRef<(() => boolean) | undefined>(undefined);
   const confirmPeriodButton = useRef<HTMLButtonElement | null>(null);
   const pointOwner = JSON.stringify([contextKey, p.chartId, xType]);
@@ -651,6 +665,12 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const { categories, realCategories, rawSeries: displayed, realSeries, series: plotSeries, other: plotOther, hiddenCategories,
     percent, negativeShares, categoryValueMarks: plotCategoryValueMarks, rowLabels: plotRowLabels, totals: plotTotals, startAlign, valueLabels, emptyCategoryLabel } = plot;
   const activeCategory = plot.activeCategory(rawActive);
+  const drawsLanes = horizontal && !!startAlign && !!stacked;
+  // A `fillMin` that the menu declares wins: the chart keeps that height and the panel scrolls. Lanes have a height of their own.
+  const fit = usePanelFit(frameRef, size === 'fill' && chrome === 'standard' && p.height === undefined && p.fillMin === undefined && !drawsLanes, true);
+  const fitted = fit !== null;
+  // The engine's box is whole px: a fractional attach read and the observer's exact box are the same height.
+  const viewportHeight = p.height ?? fit?.plot ?? (size === 'fill' ? Math.max(fillFloor, Math.round(fillHeight ?? fillMin)) : analysisChartHeight(size, CHART_HEIGHTS.regularFrame));
   // With a row pitch the chart is as tall as its rows and `viewportHeight` is only the window the plot box scrolls in.
   const height = rowPitch !== undefined ? rowPitchChartHeight(categories.length, rowPitch) : viewportHeight;
   const itemPercentSeries = itemTooltipMode && percent ? plotSeries : undefined;
@@ -699,7 +719,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const statusLegend = useMemo(() => distinctStatuses([...statuses.values()]), [statuses]);
   const statusEnabled = !!p.pointStatus && displayed.length > 0;
   const resolvedStatus = (point: ChartPoint) => statuses.get(chartPointKey(point));
-  const labelOf = (x: string) => groupedRowText(rowGroups, x);
+  const labelOf = (x: string) => xType === 'time' ? pointTimeText(x) : groupedRowText(rowGroups, x);
   const categoryTableLabel = (x: string) => x === categoryOther?.key ? categoryOther.groupLabel : rowLabel(rowGroups, x);
   const timeBounds = useMemo(() => (xType === 'time' ? timeBoundaries(heldSeries, global.from, global.to) : []), [xType, heldSeries, global.from, global.to]);
   const frameOutput = useFrameSelectionOutput({
@@ -749,7 +769,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const equalIds = useMemo(() => showExtremes ? equalSeriesIds(realSeries, isPointSelectable) : undefined, [showExtremes, realSeries, isPointSelectable]);
   const {
     pointKeys, points, canSelectPoint, pointControls, pointToolsInMore, setSelectedPointKey, selectedPointKeys,
-    chosenPoints, selectedPoint, choosePoint, actionsFor, selectedActions, noActions, resetPointSelection,
+    chosenPoints, selectedPoint, pointChosen, choosePoint, actionsFor, selectedActions, noActions, resetPointSelection,
   } = useFramePointSelection({
     pointEntries, priorResult, plotPointControls, compactChrome, pointOwner, chartId: p.chartId, xType,
     activeCategory, setOutput, urlSet, selectSet, pointActions, hasPointActions, markSelection: p.markSelection,
@@ -829,7 +849,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     if (!series) return undefined;
     const axis = percent ? { valueFormat: plotFormat, unit: SHARE_UNIT } : { valueFormat: fmtOf(series), unit: unitOf(series) };
     return {
-      category: tooltipRowName(x) ?? x,
+      category: tooltipRowName(x) ?? labelOf(x),
       detail: itemTooltipDetail(series.name, value, axis),
     };
   };
@@ -846,7 +866,13 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     const text = plotRowLabels.byCategory.get(x);
     return text === undefined ? undefined : `${plotRowLabels.name}: ${text}`;
   };
-  const renderValues = { plotFormat, formatBound, rightFormat, itemText, axisApplicability, tooltipSeriesUnit, tooltipRowName, tooltipRowLabel };
+  const rawTableIndex = useMemo(() => indexSeriesSlots(rawTableSeries), [rawTableSeries]);
+  const tableIndex = useMemo(() => tableSeries === rawTableSeries ? rawTableIndex : indexSeriesSlots(tableSeries), [tableSeries, rawTableSeries, rawTableIndex]);
+  const displayedIndex = useMemo(() => indexSeriesSlots(displayed), [displayed]);
+  const plotIndex = useMemo(() => plotSeries === displayed ? displayedIndex : indexSeriesSlots(plotSeries), [plotSeries, displayed, displayedIndex]);
+  const absentText = (seriesId: string, x: string) => absentValueText(displayedIndex.get(seriesId), x, lang, plotIndex.get(seriesId));
+  const tableAbsentText = useCallback((seriesId: string, x: string) => absentValueText(rawTableIndex.get(seriesId), x, lang, tableIndex.get(seriesId)), [rawTableIndex, tableIndex, lang]);
+  const renderValues = { plotFormat, formatBound, rightFormat, itemText, axisApplicability, absentText, tooltipSeriesUnit, tooltipRowName, tooltipRowLabel };
   // Option callbacks read live values only from this ref instead of capturing render data.
   const live = useRef<{ renderValues: typeof renderValues; axisTooltip: AxisTooltip | undefined }>({ renderValues, axisTooltip: undefined });
   useLayoutEffect(() => { live.current.renderValues = renderValues; });
@@ -855,6 +881,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const rightValueFormat = useCallback((v: number) => live.current.renderValues.rightFormat(v), []);
   const liveItemText = useCallback((seriesId: string, x: string, value: number) => live.current.renderValues.itemText(seriesId, x, value), []);
   const liveAxisApplicability = useCallback(() => live.current.renderValues.axisApplicability, []);
+  const liveAbsentText = useCallback((seriesId: string, x: string) => live.current.renderValues.absentText(seriesId, x), []);
   const liveTooltipSeriesUnit = useCallback((seriesId: string) => live.current.renderValues.tooltipSeriesUnit(seriesId), []);
   const liveTooltipRowName = useCallback((category: string) => live.current.renderValues.tooltipRowName(category), []);
   const liveTooltipRowLabel = useCallback((category: string) => live.current.renderValues.tooltipRowLabel(category), []);
@@ -890,10 +917,10 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       ? [...xs].sort()
       : [...new Set(tableCategories.filter(x => xs.has(x))), ...[...xs].filter(x => !tableCategories.includes(x))];
     return order.map(x => [x, tableSeries.map(s => {
-      const value = s.points.find(([px]) => px === x)?.[1] ?? null;
+      const value = tableIndex.get(s.id)?.values.get(x) ?? null;
       return isNotApplicable(s, x, value) ? notApplicableText : value;
     })] as const);
-  }, [tableSeries, xType, tableCategories, notApplicableText]);
+  }, [tableSeries, tableIndex, xType, tableCategories, notApplicableText]);
   const tableFormat = (s: ChartSeries) => percent ? plotFormat : fmtOf(s);
   const rows = useMemo(() => showTable ? chartRows() : undefined, [showTable, chartRows]);
 
@@ -904,7 +931,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     p.markSelection?.onChange({ pointKeys: [], range: null }, { replace: outputWritten });
     closeEditor(); resetPointSelection([]);
   }, [closeEditor, onVisibleSeriesChange, allSeries, setSelectedPointKey, closePointMenu, rangeActions, setRangeEditorOpen, clearOutput, p.markSelection, resetPointSelection]);
-  useAnnotationDeleteFocus(editor, { annotateButton, brushToggle });
+  useAnnotationDeleteFocus(editor, { annotateButton, brushToggle, notesButton });
 
   const showKeyboard = !zoomOnly && !outputSuspended && xType === 'time' && global.to !== null && timeBounds.length >= 2;
   // A category axis has no query end to wait for: the start/end selects are the non-pointer path to a range (06 §16, #2024). StartAlign turns Brush off, and the selects with it.
@@ -1055,11 +1082,11 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       if (value === null || x === plotOther?.key || !selected.has(key) || drawnWindow?.has(x) === false || inTimeWindow?.(x) === false) return [];
       const isBar = horizontal || series.kind === 'bar';
       const stackedBar = stacked && isBar;
-      if (isBar && !barHasArea(value)) return [];
+      if (isBar && !barHasArea(value, Boolean(stacked && !(horizontal && startAlign)))) return [];
       if (!stackedBar && paintsStatusMarker(series, horizontal, statuses.get(key))) return [];
       return [{ key: selectedPointLabelKey(series.id, index), series, value }];
     }));
-  }, [zoomOnly, selectedPointKeys, plotSeries, plotOther?.key, horizontal, stacked, statuses, drawnWindow, pickedBoundaries, isZoomed, zoom]);
+  }, [zoomOnly, selectedPointKeys, plotSeries, plotOther?.key, horizontal, stacked, startAlign, statuses, drawnWindow, pickedBoundaries, isZoomed, zoom]);
   // Read this render's formats so the option depends on the painted text.
   const selectedPointTextKey = useMemo(() => selectedLabelPoints.length ? JSON.stringify(selectedLabelPoints.map(({ key, series, value }) => {
     const labelFormat = percent ? plotFormat : fmtOf(series);
@@ -1079,17 +1106,17 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const [textWidths] = useState(createTextWidths);
   const panelShown = usePanelShown();
   const { rowLabelWidth } = horizontalOptions ?? {};
-  const drawsLanes = horizontal && !!startAlign && !!stacked;
   // Loaded data and declared marks, drawn or not: hiding a series or zooming never moves the unit.
   const valueMin = useMemo(() => horizontal && !percent ? lowestValue({
     series: allSeries, stacked: !!stacked,
     others: [...markDeclaration?.byCategory.values() ?? [], ...referenceValues(rawReferences, 'x', { bandExtent: 'required' })],
   }) : 0, [horizontal, percent, allSeries, stacked, markDeclaration, rawReferences]);
+  const groupGutter = useMemo(() => rowGroups && leastGroupGutter(rowGroups, allSeries.flatMap(s => s.points.map(([x]) => x))), [rowGroups, allSeries]);
   const pictureShown = panelShown && !plotEmpty && allSeries.length > 0;
   const unitPlaces = useMemo(() => pictureShown ? frameUnitPlaces({
     unit, rightUnit: rightActive ? rightUnit : undefined, horizontal, lanes: drawsLanes, rowPitch, rowLabelWidth,
-    narrowsRows: rowGroups ? 'groups' : rowLabelDeclaration ? 'labels' : undefined, min: valueMin,
-  }) : undefined, [pictureShown, unit, rightActive, rightUnit, horizontal, drawsLanes, rowPitch, rowLabelWidth, rowGroups, rowLabelDeclaration, valueMin]);
+    groupGutter, rowLabels: !!rowLabelDeclaration, min: valueMin,
+  }) : undefined, [pictureShown, unit, rightActive, rightUnit, horizontal, drawsLanes, rowPitch, rowLabelWidth, groupGutter, rowLabelDeclaration, valueMin]);
   // Where the legend is not in the picture, the line also names each drawn series whose unit its axis does not say. Its row is kept for
   // every declared one, so hiding a series never moves the plot.
   const legendShown = p.legend !== false && chrome !== 'minimal';
@@ -1106,16 +1133,17 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     // A root `data-theme` change re-resolves them too (#2723).
     void engineMounted; void themeRevision; void fontGeneration;
     return buildChartOption({
-      bounds: boundsProp, boundLabels, rowGroups, statuses, emphasisFocus: p.emphasisFocus, highlightedValues: p.highlightedValues, displayed: plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, categoryOther: plotOther, zoom, timeAxisLayout, textWidths, brushMode, selection: bandSelection, directRange: directEnabled, markContinuity: p.markContinuity, annotations: drawnAnnotations, noteSpans, noteLevels, timeExtent, chartWidth: optionWidth, tickRoom, referenceMarks, categoryValueMarks: plotCategoryValueMarks, rowLabels: plotRowLabels, emptyCategoryLabel, unit, unitPlaces, declaresBars, lang, stacked, explicitStack, areaFill, valueFormat, boundFormat, itemTooltipText: itemTooltipMode ? liveItemText : undefined, axisApplicability: liveAxisApplicability, axisTooltip: liveAxisTooltip, rowPitch, rowLabelWidth: horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totalUnit, totals: plotTotals, totalText, totalRoomText, segmentText, rightAxis: rightAxisOption, yFit, axisBreak, ...(zoomOnly ? {} : { selectedPointKeys, selectedPointText, exactPointOutline }),
+      bounds: boundsProp, boundLabels, rowGroups, statuses, emphasisFocus: p.emphasisFocus, highlightedValues: p.highlightedValues, displayed: plotSeries, rawDisplayed: displayed, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, categoryOther: plotOther, zoom, timeAxisLayout, textWidths, brushMode, selection: bandSelection, directRange: directEnabled, markContinuity: p.markContinuity, annotations: drawnAnnotations, noteSpans, noteLevels, timeExtent, chartWidth: optionWidth, tickRoom, referenceMarks, categoryValueMarks: plotCategoryValueMarks, rowLabels: plotRowLabels, emptyCategoryLabel, unit, unitPlaces, declaresBars, lang, stacked, explicitStack, areaFill, valueFormat, boundFormat, itemTooltipText: itemTooltipMode ? liveItemText : undefined, axisApplicability: liveAxisApplicability, absentText: liveAbsentText, axisTooltip: liveAxisTooltip, rowPitch, rowLabelWidth: horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totalUnit, totals: plotTotals, totalText, totalRoomText, segmentText, rightAxis: rightAxisOption, yFit, axisBreak, ...(zoomOnly ? {} : { selectedPointKeys, selectedPointText, exactPointOutline }),
       barStackMeta,
       rowAxisFontSize,
+      lowFoot: fitted,
       tooltipSeriesUnit: liveTooltipSeriesUnit,
       tooltipRowName: liveTooltipRowName,
       // Always the live reader: labels declared later must reach a held drawing's first formatter (#3771).
       tooltipRowLabel: liveTooltipRowLabel,
       palette: resolveChartPalette(plotSeries),
     });
-  }, [plotEmpty, panelShown, boundsProp, boundLabels, rowGroups, statuses, p.emphasisFocus, p.highlightedValues, plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, plotOther, zoom, timeAxisLayout, textWidths, brushMode, bandSelection, directEnabled, p.markContinuity, drawnAnnotations, noteSpans, noteLevels, timeExtent, optionWidth, tickRoom, referenceMarks, plotCategoryValueMarks, plotRowLabels, emptyCategoryLabel, unit, unitPlaces, declaresBars, lang, stacked, explicitStack, areaFill, valueFormat, boundFormat, itemTooltipMode, liveItemText, liveAxisApplicability, liveAxisTooltip, rowPitch, horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totalUnit, plotTotals, totalText, totalRoomText, segmentText, rightAxisOption, yFit, axisBreak, selectedPointKeys, selectedPointText, exactPointOutline, barStackMeta, liveTooltipSeriesUnit, liveTooltipRowName, liveTooltipRowLabel, zoomOnly, engineMounted, themeRevision, rowAxisFontSize, fontGeneration]);
+  }, [plotEmpty, panelShown, boundsProp, boundLabels, rowGroups, statuses, p.emphasisFocus, p.highlightedValues, plotSeries, displayed, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, plotOther, zoom, timeAxisLayout, textWidths, brushMode, bandSelection, directEnabled, p.markContinuity, drawnAnnotations, noteSpans, noteLevels, timeExtent, optionWidth, tickRoom, referenceMarks, plotCategoryValueMarks, plotRowLabels, emptyCategoryLabel, unit, unitPlaces, declaresBars, lang, stacked, explicitStack, areaFill, valueFormat, boundFormat, itemTooltipMode, liveItemText, liveAxisApplicability, liveAbsentText, liveAxisTooltip, rowPitch, horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totalUnit, plotTotals, totalText, totalRoomText, segmentText, rightAxisOption, yFit, axisBreak, selectedPointKeys, selectedPointText, exactPointOutline, barStackMeta, liveTooltipSeriesUnit, liveTooltipRowName, liveTooltipRowLabel, zoomOnly, engineMounted, themeRevision, rowAxisFontSize, fontGeneration, fitted]);
   useLayoutEffect(() => {
     if (plotEmpty) {
       chart.current = null;
@@ -1365,11 +1393,27 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
 
   const legendMarks = plotCategoryValueMarks?.byCategory.size ? plotCategoryValueMarks : undefined;
   const showMinMax = !!extremes?.size;
-  const frameLegend = <FrameLegend legend={p.legend} chrome={chrome} side={p.legendPlacement === 'side'} compact={compact} horizontal={horizontal}
-    unitParts={chrome === 'minimal' ? [] : unitParts} unitReserved={chrome !== 'minimal' && unitReserved} ownUnitOf={ownUnitOf} visibleIds={visibleIds} hidden={hidden} toggleSeries={toggleSeries}
+  // The whole of the data given, not the zoomed part of it.
+  const barSlotSummary = useMemo(
+    () => plotEmpty ? { marks: [], hasNullBox: false, hasNone: false } : collectBarSlotMarks(plotSeries, displayed, {
+      stacked: Boolean(stacked), lanes: drawsLanes, percent: Boolean(percent), horizontal, xType, categories,
+    }),
+    [plotEmpty, plotSeries, displayed, stacked, drawsLanes, percent, horizontal, xType, categories],
+  );
+  const absent = useMemo(() => {
+    const lineAbsent = horizontal || plotEmpty ? [] : absentStates(lineSlots(plotSeries, displayed));
+    const states: ('null' | 'none')[] = [];
+    if (!barSlotSummary.hasNullBox && lineAbsent.includes('null')) states.push('null');
+    if (barSlotSummary.hasNone || lineAbsent.includes('none')) states.push('none');
+    return states;
+  }, [horizontal, plotEmpty, plotSeries, displayed, barSlotSummary]);
+  /** `full`: the legend that «+N» opens, beside the row that keeps the unit. */
+  const legendOf = (full: boolean) => <FrameLegend legend={p.legend} chrome={chrome} side={full || p.legendPlacement === 'side'} compact={compact} horizontal={horizontal}
+    unitParts={full || chrome === 'minimal' ? [] : unitParts} unitReserved={!full && chrome !== 'minimal' && unitReserved} ownUnitOf={ownUnitOf} visibleIds={visibleIds} hidden={hidden} toggleSeries={toggleSeries}
     allSeries={allSeries} series={heldSeries} compareSeries={heldCompareSeries} showPeriodGroups={showPeriodGroups}
-    currentPeriodId={currentPeriodId} previousPeriodId={previousPeriodId} bounds={bounds} statusLegend={statusLegend}
+    currentPeriodId={full ? `${currentPeriodId}-full` : currentPeriodId} previousPeriodId={full ? `${previousPeriodId}-full` : previousPeriodId} bounds={bounds} absent={absent} barNullBox={barSlotSummary.hasNullBox} statusLegend={statusLegend}
     plotCategoryValueMarks={legendMarks} showMinMax={showMinMax} t={t} m={m} />;
+  const frameLegend = legendOf(false);
 
   // min-w-0: the plot canvas owns a fixed px width; without it that width becomes the card's min-content and a
   // grid cell can never shrink the card (the ResizeObserver then never sees a smaller width on column switch).
@@ -1608,10 +1652,35 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     brushing: brushMode,
   });
   const gestureHint = direct && !brushMode ? m('chartDirectHint') : brushGestureHint;
+  const annotateNote = !previewMode && showAnnotate ? annotateReason : undefined;
+  const hasChosenPointLine = !previewMode && !selection && chosenPoints.length > 0;
+  const nothingChosen = !pointChosen && !selection && drawnActive === null;
+  const extraSummaryHints: ReactNode[] = [];
+  if (!previewMode && showSummary && fit?.extra === false) {
+    if (!nothingChosen) {
+      if (drawnActive !== null && (!!selection || hasChosenPointLine)) extraSummaryHints.push(`${m('chartActiveRow')}: ${labelOf(drawnActive)}`);
+      if ((rowGroups || statusEnabled) && selectedPoint && (!!selection || hasChosenPointLine || drawnActive !== null)) {
+        const st = resolvedStatus(selectedPoint);
+        const seriesName = allSeries.find(s => s.id === selectedPoint.seriesId)?.name;
+        extraSummaryHints.push(`${labelOf(selectedPoint.x)} · ${seriesName ?? ''}${st ? `: ${st.label}${st.reason ? ` (${st.reason})` : ''}` : ''}`);
+      }
+      const bText = bounds && selectedPoint && !previousIds.has(selectedPoint.seriesId) ? boundText(bounds, selectedPoint.x, readBound) : '';
+      if (bText) extraSummaryHints.push(m('chartCurrentBounds', { bounds: bText }));
+      if (selectedSeries && equalIds?.has(selectedSeries.id)) extraSummaryHints.push(`${selectedSeries.name}: ${allEqualText}`);
+      if (selectedSeries && selectedExtremes) extraSummaryHints.push(`${selectedSeries.name}: ${m('chartMin')} ${xType === 'time' ? labelOf(selectedExtremes.min.x) : selectedExtremes.min.x} ${valueWithUnit(fmtOf(selectedSeries)(selectedExtremes.min.value), unitOf(selectedSeries))} · ${m('chartMax')} ${xType === 'time' ? labelOf(selectedExtremes.max.x) : selectedExtremes.max.x} ${valueWithUnit(fmtOf(selectedSeries)(selectedExtremes.max.value), unitOf(selectedSeries))}`);
+      if (selection && selectionCounts.length > 0) {
+        const stats = selectionCounts.map(c => `${c.s.name}: n=${c.n}${c.avg !== null && c.max !== null ? ` · avg ${valueWithUnit(averageOf(c.s)(c.avg), unitOf(c.s))} · max ${valueWithUnit(fmtOf(c.s)(c.max), unitOf(c.s))}` : ''}`);
+        if (selectionCounts.every(c => c.n === 0)) stats.push(m('chartNoValuesInRange'));
+        extraSummaryHints.push(stats.join(' · '));
+      }
+    }
+    if (omittedAnnotations > 0) extraSummaryHints.push(m('chartAnnotationsOmitted', { count: omittedAnnotations }));
+  }
+  const hints: (ReactNode | false | undefined)[] = [gestureHint, fit?.hints === 0 && annotateNote, ...extraSummaryHints];
   const inlineHeading = zoomOnly ? <div className="min-w-0">
     <h3 id={titleId} className="t-card-title">{p.title}</h3>
     {p.legendCaption != null && <div className="t-caption">{p.legendCaption}</div>}
-  </div> : <ChartHeading titleId={titleId} title={p.title} description={p.description} gestureHint={gestureHint} descriptionId={gestureDescriptionId} metricVersion={p.metricVersion}
+  </div> : <ChartHeading titleId={titleId} title={p.title} description={p.description} hints={hints} descriptionId={gestureDescriptionId} metricVersion={p.metricVersion}
     compact={compact || compactChrome} hideTitle={(compactChrome || queryPanel !== null) && !p.headingInToolbar} />;
   const lockDockRange = docked && declaredPanel !== null && priorResult;
   const rangeLockReason = lockDockRange ? m('chartPreviousRangeLocked') : undefined;
@@ -1650,7 +1719,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     compare={canCompare && <Button type="button" variant={chartToolVariant(compactTools, compare)} size={toolbarButtonSize} aria-label={m('chartCompare')} title={m('chartCompare')} aria-pressed={compare} disabled={priorResult} onClick={toggleCompare}><GitCompare className="size-3.5" aria-hidden />{!compactTools && <span className="t-chart-tool">{m('chartCompare')}</span>}</Button>}
     annotate={showAnnotate && <Button type="button" ref={annotateButton} variant={chartToolVariant(compactTools)} size={toolbarButtonSize} aria-label={m('chartAnnotate')} aria-describedby={annotateReason ? annotateReasonId : undefined} disabled={!selection || !!annotateReason}
       title={annotateReason ?? (selection ? m('chartAnnotate') : m('chartAnnotateBrushFirst'))} onClick={editor.openEditor}><MessageSquarePlus className="size-3.5" aria-hidden />{!compactTools && <span className="t-chart-tool">{m('chartAnnotate')}</span>}</Button>}
-    table={zoomOnly && !docked ? undefined : { shown: showTable, toggle: () => setShowTable(open => !open) }}
+    table={zoomOnly && !docked ? undefined : { shown: showTable, toggle: () => setShowTable(open => !open), buttonRef: tableToggle }}
     exportCsv={canExport ? exportCsv : undefined}
     exportDisabled={priorResult}
     exportTools={canExport && <>
@@ -1665,23 +1734,23 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     </>} secondaryOpen={panelToolsOpen} onSecondaryOpenChange={setPanelToolsOpen} />;
   const basisChoices = basisActivation && basisDrill?.choices(basisActivation.value);
   const rememberedBasis = basisActivation && basisDrill?.current(basisActivation.value);
-  return <section role="region" aria-labelledby={titleId} data-analysis-chart={analysisSection ? '' : undefined} className={cn(compactChrome && 'group/chart', 'relative flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface-card elevation-panel', size === 'fill' && (chrome === 'standard' ? 'h-full min-h-min' : FILL_CARD_CLASS), (docked || (compactEmbedded && !zoomOnly)) && 'rounded-none border-0 shadow-none')}>
+  return <section ref={frameRef} {...fillChosen(size === 'fill' && chrome === 'standard' && !nothingChosen)} role="region" aria-labelledby={titleId} data-fill-tip-id={gestureDescriptionId} data-analysis-chart={analysisSection ? '' : undefined} className={cn(compactChrome && 'group/chart', 'relative flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface-card elevation-panel', size === 'fill' && (chrome === 'standard' ? 'h-full min-h-min' : FILL_CARD_CLASS), (docked || (compactEmbedded && !zoomOnly)) && 'rounded-none border-0 shadow-none')}>
     <AnalysisChartPart enabled={analysisSection !== null}>
       {previewMode ? <h3 id={titleId} className="sr-only">{p.title}</h3> : dockHead?.toolbar ? <>
         <h2 id={titleId} className="sr-only">{p.title}</h2>
         {zoomOnly && p.legendCaption != null && <p className="t-caption px-2">{p.legendCaption}</p>}
-        {(p.description || gestureHint) && dockHead.description && createPortal(
-          <InfoTip label={m('chartDescription')} descriptionId={gestureDescriptionId}>{chartDescriptionContent(p.description, gestureHint)}</InfoTip>, dockHead.description,
+        {(p.description || hints.some(Boolean)) && dockHead.description && createPortal(
+          <InfoTip label={m('chartDescription')} descriptionId={gestureDescriptionId} data-fill-tip={gestureDescriptionId}>{chartDescriptionContent(p.description, hints)}</InfoTip>, dockHead.description,
         )}
         {createPortal(<DockChartToolbarWidth.Provider value={stripWidth ?? null}>{toolbar}</DockChartToolbarWidth.Provider>, dockHead.toolbar)}
       </> : toolbar}
-      {!previewMode && showAnnotate && annotateReason && <p id={annotateReasonId} className="px-2 py-0.5 text-xs text-text-secondary">{annotateReason}</p>}
+      {annotateNote && <p {...fillPart('hint')} id={annotateReasonId} hidden={fit?.hints === 0} className="px-2 py-0.5 text-xs text-text-secondary">{annotateReason}</p>}
       {!previewMode && !pointToolsInMore && pointTools && <div className="px-4 pt-1">{pointTools}</div>}
       {menuAnchor && <FrameAnchoredPointMenu {...pointMenuProps} />}
       {chrome === 'full' && frameLegend}
       {chartNotes}
     </AnalysisChartPart>
-    <AnalysisChartPart enabled={analysisSection !== null} body bounded={chrome === 'standard' && size === 'fill'}>
+    <AnalysisChartPart enabled={analysisSection !== null} body bounded={chrome === 'standard' && size === 'fill'} floor={fit !== null}>
     {allSeries.length > 0 && visible.length === 0 && <>
       <div className="flex flex-wrap items-center gap-3 px-4 py-3">
         <p role="status" className="text-text-secondary">{m('chartAllSeriesOff')}</p>
@@ -1689,13 +1758,13 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       </div>
     </>}
     {chrome === 'minimal' && <ChartUnitLine parts={unitParts} reserve={unitReserved} compact={compact} place="row" />}
-    <ChartLegendLayout enabled={chrome === 'standard' && (p.legend !== false || plotLegendCaption != null || legendMarks !== undefined || showMinMax || unitParts.length > 0 || unitReserved)} keys={p.legend !== false} fill={size === 'fill'} floor={size === 'fill'} placement={p.legendPlacement} legend={frameLegend} caption={plotLegendCaption}>
+    <ChartLegendLayout enabled={chrome === 'standard' && (p.legend !== false || plotLegendCaption != null || legendMarks !== undefined || showMinMax || unitParts.length > 0 || unitReserved)} keys={p.legend !== false} fill={size === 'fill'} floor={size === 'fill' && !fit} placement={p.legendPlacement} fit={fit} full={() => legendOf(true)} legend={frameLegend} caption={plotLegendCaption}>
     {/* Keep the plot container in place when its contents switch so focus can stay on it. */}
-    {plotEmptyLabel !== undefined ? <div ref={plotTarget} data-chart-plot="" tabIndex={-1} role="group" aria-label={plotEmptyLabel} id={plotEmptyReasonId} className="px-2">
+    {plotEmptyLabel !== undefined ? <div ref={plotTarget} data-chart-plot="" hidden={fit?.table?.place === 'instead'} tabIndex={-1} role="group" aria-label={plotEmptyLabel} id={plotEmptyReasonId} className="px-2">
       <StateMessage compact tone="neutral" icon={<ChartNoAxesColumn className="size-4" aria-hidden />} title={plotEmptyLabel} />
-    </div> : <div ref={attachPlot} data-chart-plot="" className={cn('px-2', docked && 'pt-2', basisDrill && 'relative', size === 'fill' && fillPlotClass, rowPitch !== undefined && 'overflow-y-auto scrollbar-panel')}
+    </div> : <div ref={attachPlot} {...fillPart('plot')} data-chart-plot="" hidden={fit?.table?.place === 'instead'} className={cn('px-2', docked && 'pt-2', basisDrill && 'relative', size === 'fill' && fillPlotClass, rowPitch !== undefined && 'overflow-y-auto scrollbar-panel')}
       // eslint-disable-next-line shadcn/no-inline-styles -- the scroll window is the given height at runtime
-      style={rowPitch !== undefined && size !== 'fill' ? { maxHeight: viewportHeight } : size === 'fill' && chrome === 'standard' ? { minHeight: fillFloor } : size === 'fill' && loweredFill ? { minHeight: fillMin } : undefined} role={plotPointControls ? 'group' : undefined} aria-label={plotPointControls ? m('chartPointsGroup') : undefined} tabIndex={plotPointControls && !priorResult ? 0 : -1}
+      style={rowPitch !== undefined && size !== 'fill' ? { maxHeight: viewportHeight } : size === 'fill' && chrome === 'standard' ? { minHeight: fit ? fit.plotBox : fillFloor } : size === 'fill' && loweredFill ? { minHeight: fillMin } : undefined} role={plotPointControls ? 'group' : undefined} aria-label={plotPointControls ? m('chartPointsGroup') : undefined} tabIndex={plotPointControls && !priorResult ? 0 : -1}
       aria-describedby={gestureHint ? gestureDescriptionId : undefined}
       // A Ctrl+primary press off the points is not the chart's (macOS Ctrl+click): the browser keeps its menu.
       onContextMenu={event => { if (hasPointActions && !isCtrlPrimaryClick(event.nativeEvent)) event.preventDefault(); }}
@@ -1738,27 +1807,27 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
         const { point, series } = entry;
         const itemText = itemPointText(entry);
         if (itemText) return itemText;
-        const value = point.value === null ? unknownLabel(lang) : valueWithUnit(fmtOf(series)(point.value), unitOf(series));
+        const value = point.value === null ? absentLabel('null', lang) : valueWithUnit(fmtOf(series)(point.value), unitOf(series));
         return `${labelOf(point.x)} · ${series.name} · ${value}`;
       }).join(' / ')}
     </p>}
 
-    {rows && <FrameTable rows={rows} titleId={!plotEmpty && roundedParts ? `${titleId} ${roundingNoteId}` : titleId} rowGroups={rowGroups} xType={xType} fmt={fmt} visible={visible}
+    {rows && <FrameTable fit={fit} rows={rows} titleId={!plotEmpty && roundedParts ? `${titleId} ${roundingNoteId}` : titleId} rowGroups={rowGroups} xType={xType} fmt={fmt} visible={visible}
       columnName={columnName} totals={totals} totalName={totalName} unit={unit} bounds={bounds} statusEnabled={statusEnabled}
       categoryValueMarks={categoryValueMarks} rowLabels={rowLabels} categoryTableLabel={categoryTableLabel} tableFormat={tableFormat}
-      emptyLabels={emptyLabels} formatTotal={formatTotal} formatBound={formatBound} missingText={missingText} statusParts={statusParts} formatMark={formatMark} m={m}
+      emptyLabels={emptyLabels} absentText={tableAbsentText} formatTotal={formatTotal} formatBound={formatBound} missingText={missingText} statusParts={statusParts} formatMark={formatMark} m={m}
       pointSelection={p.markSelection && !priorResult ? { pointKeys, selectedPointKeys, choosePoint } : undefined} />}
 
     {canExport && !host.inPlatform && <span role="status" className={host.status ? 'px-2 text-xs text-text-muted' : 'sr-only'}>{host.status}</span>}
     {!previewMode && showSummary && <FrameSummary actionsRef={dragActions} summaryFocusable={summaryFocusable} quietSummary={quietSummary} compactChrome={compactChrome}
-      quietRest={quietRest} preview={preview} drawnActive={drawnActive} labelOf={labelOf} rowGroups={rowGroups}
+      quietRest={quietRest} fit={fit} nothingChosen={nothingChosen} hasChosenPointLine={hasChosenPointLine} preview={preview} drawnActive={drawnActive} labelOf={labelOf} rowGroups={rowGroups}
       statusEnabled={statusEnabled} selectedPoint={selectedPoint} allSeries={allSeries} resolvedStatus={resolvedStatus}
       bounds={bounds} previousIds={previousIds} readBound={readBound} selectedSeries={selectedSeries} equalIds={equalIds}
       allEqualText={allEqualText} selectedExtremes={selectedExtremes} fmtOf={fmtOf} averageOf={averageOf} unitOf={unitOf} selection={selection}
       xType={xType} fmt={fmt} selectionCounts={selectionCounts} nextAnalysis={nextAnalysis} rangeEditorOpen={rangeEditorOpen}
       quickRanges={quickRanges} annotateRange={annotateRange} applyRange={applyRange} extraSelectionActions={extraSelectionActions}
       clearSelection={clearSelection} clipNotice={clipNotice} confirmPeriod={confirmPeriod} canAnnotate={canAnnotate}
-      editor={editor} annotationAlert={annotationAlert} omittedAnnotations={omittedAnnotations}
+      editor={editor} noteFormRef={watchNoteForm} notesButtonRef={notesButton} annotationAlert={annotationAlert} omittedAnnotations={omittedAnnotations}
       priorResult={priorResult} t={t} m={m} />}
 
     <ChartTrustFooter trust={p.trust} assessments={p.assessments} metricVersion={docked ? p.metricVersion : undefined} singleLine={docked} />

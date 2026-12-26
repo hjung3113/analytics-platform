@@ -2,11 +2,11 @@
 // (platform ADR-0071; #764 q). The route hands `surveyId` in; every link goes through the host seam.
 
 import { ListStateMessage } from '../../../components/ListStateMessage';
-import { ReadFailed, SurveyUnread } from '../components/SurveyUnread';
+import { ReadFailed, SurveyUnread, useSurveyUnread } from '../components/SurveyUnread';
 import { SurveyPermissionDeniedState } from '../components/results/SurveyPermissionDeniedState';
 import { SurveyResultHeader } from '../components/results/SurveyResultHeader';
 import { SurveyResultsSummary } from '../components/results/SurveyResultsSummary';
-import { RereadFailedNotice, type RereadFailure } from '../../voc/components/detail/RereadFailedNotice';
+import { RereadFailedNotice, type RereadFailure } from '../../../components/RereadFailedNotice';
 import { useSurveyWritePending } from '../hooks/useSurveyWritePending';
 import { useSurveyResultsController } from '../hooks/useSurveyResultsController';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
@@ -33,8 +33,9 @@ export function SurveyResultsScreen({ surveyId }: { surveyId: string }) {
     !gate.canRead || !survey.data || findingRead === 'unavailable',
   );
 
+  const unread = useSurveyUnread(survey);
   // A survey that settled without data is told first: its refusal moves the gate to a check that has no answer yet.
-  if (!survey.data && survey.isError) {
+  if (unread) {
     return (
       <ResultsWorkbench>
         <SurveyUnread query={survey} denied={<SurveyPermissionDeniedState />} />
@@ -51,7 +52,7 @@ export function SurveyResultsScreen({ surveyId }: { surveyId: string }) {
   if (!gate.canRead && gate.failure) {
     return (
       <ResultsWorkbench>
-        <ReadFailed title={SURVEY_RESULTS_COPY.permissionCheckFailed} onRetry={gate.failure.onRetry} />
+        <ReadFailed title={SURVEY_RESULTS_COPY.permissionCheckFailed} failure={gate.failure} />
       </ResultsWorkbench>
     );
   }

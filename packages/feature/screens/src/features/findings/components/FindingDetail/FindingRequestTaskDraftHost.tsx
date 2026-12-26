@@ -1,4 +1,5 @@
 import { TaskRequestDraftCard } from '../../../cross-system/request-task/TaskRequestDraftCard';
+import type { LeaveDraft } from '../../../cross-system/request-task/leave-draft';
 import { findingEvidenceSummaryDefault } from '../../../cross-system/request-task/evidence-summary';
 import { errorMapper } from '../../../../lib/api/errorMapper';
 import type { ApiError } from '../../../../lib/api/types';
@@ -15,6 +16,8 @@ export interface FindingRequestTaskDraftHostProps {
   finding: FindingDto | undefined;
   open: boolean;
   onClose: () => void;
+  /** Holds the draft's exit request, for an owner that can replace the draft itself. */
+  leave?: LeaveDraft | undefined;
 }
 
 function FindingRequestTaskDraftSubmission({
@@ -22,11 +25,13 @@ function FindingRequestTaskDraftSubmission({
   idempotencyKey,
   markConsumed,
   onClose,
+  leave,
 }: {
   finding: FindingDto;
   idempotencyKey: string;
   markConsumed: () => void;
   onClose: () => void;
+  leave: LeaveDraft | undefined;
 }): React.ReactElement {
   const { canLink, notifyError, useNavigate } = useHostSeam();
   const navigate = useNavigate?.();
@@ -47,6 +52,7 @@ function FindingRequestTaskDraftSubmission({
       isSubmitting={mutation.isPending}
       source={{ type: 'finding', id: finding.id }}
       onClose={onClose}
+      leave={leave}
       onSubmit={(values) => {
         mutation.mutate(values, {
           onSuccess: (request) => {
@@ -79,6 +85,7 @@ export function FindingRequestTaskDraftHost({
   finding,
   open,
   onClose,
+  leave,
 }: FindingRequestTaskDraftHostProps): React.ReactElement | null {
   const { key, markConsumed } = useIdempotencyKey();
 
@@ -90,6 +97,7 @@ export function FindingRequestTaskDraftHost({
       idempotencyKey={key}
       markConsumed={markConsumed}
       onClose={onClose}
+      leave={leave}
     />
   );
 }

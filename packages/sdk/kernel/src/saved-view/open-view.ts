@@ -24,11 +24,8 @@ export type OpenView = {
   view: OpenableView;
   /** The version an overwrite is sent at: the oldest one that anything on the screen is from. It is older than `view` where a tab came back with conditions of its own. */
   version: number;
-  /**
-   * What a refused overwrite left (06 §21.2). `told`: the person saw on this screen that the store holds a newer copy, so the next overwrite goes over
-   * the copy that is read then. `stale-schema`: that copy is of another menu version, and nothing is saved over it.
-   */
-  conflict: 'none' | 'told' | 'stale-schema';
+  /** The version the store refused on an overwrite; cleared when this record's version changes (#4745). */
+  refusedVersion: number | null;
   /**
    * It began while an overwrite of the record before it had no answer, so its version says nothing of what the store held since: a newer copy that looks like
    * this one can undo what that overwrite stored. It never goes on to one that was only handed out.
@@ -50,10 +47,10 @@ export type OpenRecords = ReturnType<typeof createOpenRecords>;
 /** `before`: the records of a store that was replaced. What is open stays open in the new one, as records of its own, so no answer of the old store reaches them. */
 function createOpenRecords(before: readonly OpenView[] = []) {
   const byPlace = new Map(before.filter(open => !open.closed)
-    .map(open => [open.place, { ...open, onlyVersion: open.onlyVersion || open.running !== null, running: null }] as [string, OpenView]));
+    .map(open => [open.place, { ...open, refusedVersion: null, onlyVersion: open.onlyVersion || open.running !== null, running: null }] as [string, OpenView]));
   /** The only place where the version of a record changes. The kept one follows while the record is still its place's, so a record that began there since keeps its own. */
   const raise = (open: OpenView, view: OpenableView) => {
-    Object.assign(open, { view, version: view.version, conflict: 'none', onlyVersion: false });
+    Object.assign(open, { view, version: view.version, refusedVersion: null, onlyVersion: false });
     if (byPlace.get(open.place) === open && !records.ended) keepOpenVersion(open.keptAt, view.id, view.version);
   };
   const records = {
@@ -63,7 +60,7 @@ function createOpenRecords(before: readonly OpenView[] = []) {
     at: (place: string): OpenView | null => byPlace.get(place) ?? null,
     /** The screen takes a copy. `version` is older than the copy's where something on the screen is from an older one. */
     begin(open: Pick<OpenView, 'place' | 'tab' | 'keptAt' | 'scopeId' | 'revision' | 'view' | 'version' | 'onlyVersion'>, screen: object): OpenView {
-      const record: OpenView = { ...open, takenBy: new WeakSet([screen]), conflict: 'none', closed: false, running: null };
+      const record: OpenView = { ...open, takenBy: new WeakSet([screen]), refusedVersion: null, closed: false, running: null };
       byPlace.set(open.place, record);
       keepOpenVersion(open.keptAt, open.view.id, open.version);
       return record;
@@ -123,9 +120,12 @@ function contentOf(view: OpenableView) {
   return rest;
 }
 
+/** Whether two views hold the same content (ignoring name, sharing, approval, version and myMenu). */
+export const sameContent = (a: OpenableView, b: OpenableView): boolean => jsonEqual(contentOf(a), contentOf(b));
+
 /** Whether the store's answer to a write of this screen, such as a new name, leaves the content the record's own, so the record may take its version. Never where only the version is known. */
 export const keepsContent = (open: OpenView, view: OpenableView): boolean =>
-  !open.onlyVersion && view.id === open.view.id && open.version === open.view.version && view.version > open.version && jsonEqual(contentOf(open.view), contentOf(view));
+  !open.onlyVersion && view.id === open.view.id && open.version === open.view.version && view.version > open.version && sameContent(open.view, view);
 
 /** Whether the store's copy has the panels, or the column groups, of the copy the screen came from. False where only the version of that one is known. */
 const sameParts = (part: 'panels' | 'tables') => (open: OpenView, view: OpenableView): boolean => {
@@ -134,14 +134,3 @@ const sameParts = (part: 'panels' | 'tables') => (open: OpenView, view: Openable
 };
 export const samePanels = sameParts('panels');
 export const sameTables = sameParts('tables');
-
-/**
- * The copy a list read brings after a conflict the person was told of, for the record to go on to. Null where it stays: without such a conflict, while
- * an overwrite runs, with nothing newer, or with a copy of another menu version.
- */
-export function readAfterConflict(open: OpenView, view: OpenableView | undefined, support: Pick<SavedViewSupport, 'menuSchemaVersion'>): OpenableView | null {
-  if (open.running || open.conflict === 'none' || !view || view.version <= open.version) return null;
-  if (isOpenable(view, support)) return view;
-  open.conflict = 'stale-schema';
-  return null;
-}

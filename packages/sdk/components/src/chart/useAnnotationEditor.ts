@@ -56,6 +56,7 @@ function useEditorState(owner: string, target: AnnotationTarget | null, { query,
   const pendingDelete = pending ?? deletingId;
   // A completion stays stale even if the editor returns to the same write target.
   const draftGen = useRef(0);
+  const savingRef = useRef(false);
   const deleteGen = useRef(0);
   const deleteButtons = useRef(new Map<string, HTMLButtonElement>());
   const focusOnConfirm = useRef(false);
@@ -64,6 +65,7 @@ function useEditorState(owner: string, target: AnnotationTarget | null, { query,
     // Suspense can disconnect layout effects while keeping the same editor and its pending operations.
     if (committedOwner.current !== writeOwner) {
       draftGen.current++;
+      savingRef.current = false;
       deleteGen.current++;
       focusOnConfirm.current = false;
     }
@@ -73,20 +75,23 @@ function useEditorState(owner: string, target: AnnotationTarget | null, { query,
   const openEditor = useCallback(() => {
     if (!enabled) return;
     draftGen.current++;
+    savingRef.current = false;
     setDraft('');
     setSavingGeneration(null);
   }, [enabled, setDraft, setSavingGeneration]);
   const closeEditor = useCallback(() => {
     draftGen.current++;
+    savingRef.current = false;
     setDraft(null);
     setSavingGeneration(null);
   }, [setDraft, setSavingGeneration]);
 
   async function saveNote(range: Selection) {
     const text = (note ?? '').trim();
-    if (!target || !text || saving || !adapter) return;
+    if (!target || !text || saving || savingRef.current || !adapter) return;
     const gen = draftGen.current;
     const failed = () => { if (gen === draftGen.current) toast(m('chartAnnotationSaveError')); };
+    savingRef.current = true;
     setSavingGeneration(gen);
     try {
       const res = await adapter.saveAnnotation({ ...target, from: range.from, to: range.to, text });
@@ -96,6 +101,7 @@ function useEditorState(owner: string, target: AnnotationTarget | null, { query,
         if (gen === draftGen.current) { closeEditor(); toast(m('chartAnnotationSaved')); }
       }
     } catch { failed(); } finally {
+      if (gen === draftGen.current) savingRef.current = false;
       setSavingGeneration(previous => previous === gen ? null : previous);
     }
   }
@@ -159,10 +165,10 @@ export type AnnotationEditor = ReturnType<typeof useEditorState>;
 /**
  * Focus handoff after a delete (06 §26). The Frame supplies its own return targets.
  */
-export function useAnnotationDeleteFocus(editor: AnnotationEditor, anchors: { annotateButton: RefObject<HTMLButtonElement | null>; brushToggle: RefObject<HTMLButtonElement | null>; returnToAnnotate?: () => void }) {
+export function useAnnotationDeleteFocus(editor: AnnotationEditor, anchors: { annotateButton: RefObject<HTMLButtonElement | null>; brushToggle: RefObject<HTMLButtonElement | null>; notesButton?: RefObject<HTMLButtonElement | null>; returnToAnnotate?: () => void }) {
   const { annotations, settled, endSettled, restoreFocus, setRestoreFocus, deleteButtons, focusOnConfirm } = editor;
-  const { annotateButton, brushToggle, returnToAnnotate } = anchors;
-  // 06 §26: the confirm row unmounts, so focus moves only if it is still on that row — the next note's delete button, else Annotate.
+  const { annotateButton, brushToggle, notesButton, returnToAnnotate } = anchors;
+  // 06 §26: the confirm row unmounts, so focus moves only if it is still on that row — the next note's delete button, else notes button / Annotate / Brush.
   useEffect(() => {
     if (!settled || annotations.some(a => a.id === settled.id)) return;
     const onConfirm = focusOnConfirm.current;
@@ -171,9 +177,11 @@ export function useAnnotationDeleteFocus(editor: AnnotationEditor, anchors: { an
     if (!onConfirm) return;
     const next = settled.nextId ? deleteButtons.current.get(settled.nextId) : undefined;
     if (!next && returnToAnnotate) { returnToAnnotate(); return; }
-    const fallback = annotateButton.current && !annotateButton.current.disabled ? annotateButton.current : brushToggle.current;
+    const notes = notesButton?.current;
+    const fallback = (notes?.isConnected && !notes.disabled ? notes : null)
+      ?? (annotateButton.current && !annotateButton.current.disabled ? annotateButton.current : brushToggle.current);
     (next ?? fallback)?.focus({ preventScroll: true });
-  }, [annotations, settled, endSettled, focusOnConfirm, deleteButtons, annotateButton, brushToggle, returnToAnnotate]);
+  }, [annotations, settled, endSettled, focusOnConfirm, deleteButtons, annotateButton, brushToggle, notesButton, returnToAnnotate]);
   // Cancel and failure keep the note: focus goes back to the button that opened the confirm.
   useEffect(() => {
     if (restoreFocus === null) return;

@@ -4,7 +4,7 @@ import {
   createTaskRequestRequestSchema,
 } from '@ap/feature-shared';
 import { OutlineBadge } from '../../../ui/index';
-import { Button, FieldLabel, Textarea } from '@ap/ui';
+import { Button, FieldLabel, Textarea, useFormSurface } from '@ap/ui';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, Check, ClipboardList, X } from 'lucide-react';
@@ -15,6 +15,7 @@ import { fetchAllTaskRequests } from '../../../lib/api/list-all';
 import { TASK_REQUEST_COPY } from '../../../lib/copy/task-requests';
 import { koreanZodErrorMap } from '../../../lib/forms/zodIssueMessage';
 import { HostLink } from '../../../lib/host/host-seam';
+import type { LeaveDraft } from './leave-draft';
 
 export interface TaskRequestDraftCardProps {
   sourceKind: 'VOC' | '반복 VOC' | 'Finding';
@@ -24,6 +25,10 @@ export interface TaskRequestDraftCardProps {
   onClose: () => void;
   onSubmit: (values: CreateTaskRequestRequest) => void;
   source?: { type: TaskRequestSourceType; id: string } | undefined;
+  /** Holds the draft's exit request while the draft is open. */
+  leave?: LeaveDraft | undefined;
+  /** Releases and clears this draft when its parent surface has already confirmed a discard. */
+  discard?: { current: (() => void) | null } | undefined;
 }
 
 export function TaskRequestDraftCard({
@@ -34,6 +39,8 @@ export function TaskRequestDraftCard({
   onClose,
   onSubmit,
   source,
+  leave,
+  discard,
 }: TaskRequestDraftCardProps): React.ReactElement {
   const form = useForm<CreateTaskRequestRequest>({
     resolver: zodResolver(createTaskRequestRequestSchema, { errorMap: koreanZodErrorMap }),
@@ -75,15 +82,54 @@ export function TaskRequestDraftCard({
     });
   }
 
+  const [evidenceSummary, requestedOutcome] = form.watch(['evidence_summary', 'requested_outcome']);
+  const surface = useFormSurface({
+    values: null,
+    dirty:
+      evidenceSummary.trim() !== (form.formState.defaultValues?.evidence_summary ?? '').trim() ||
+      requestedOutcome.trim() !== '',
+    // The card itself moves the focus and closes on Escape, also outside its fields.
+    modal: true,
+    onClose,
+    onSubmit: () => form.handleSubmit(onSubmit)(),
+  });
+
+  const { requestExit, markSaved } = surface;
+  React.useLayoutEffect(() => {
+    if (!leave) return;
+    // The card can outlive the exit (a list tab, while the list is not read), so the discarded text goes here.
+    leave.current = (proceed) =>
+      requestExit(() => {
+        resetDraft();
+        proceed();
+      });
+    return () => {
+      leave.current = null;
+    };
+  });
+
+  React.useLayoutEffect(() => {
+    if (!discard) return;
+    discard.current = () => {
+      markSaved();
+      resetDraft();
+      onClose();
+    };
+    return () => {
+      discard.current = null;
+    };
+  });
+
   function handleKeyDown(event: React.KeyboardEvent<HTMLElement>): void {
     if (event.key === 'Escape' && !isSubmitting) {
       event.preventDefault();
-      onClose();
+      surface.requestExit();
     }
   }
 
   return (
-    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- the card handles Escape bubbling from its focusable form controls (focus and Escape behavior contract); it exposes no interaction of its own
+    <>
+    {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- the card handles Escape bubbling from its focusable form controls (focus and Escape behavior contract); it exposes no interaction of its own */}
     <section
       aria-label="Task 요청 초안"
       className={[
@@ -112,7 +158,7 @@ export function TaskRequestDraftCard({
           aria-label="초안 닫기"
           className="shrink-0"
           disabled={isSubmitting}
-          onClick={onClose}
+          onClick={() => surface.requestExit()}
           padding="compact"
           size="sm"
           title="초안 닫기"
@@ -138,7 +184,7 @@ export function TaskRequestDraftCard({
         </p>
       )}
 
-      <form className="flex flex-col gap-3" noValidate onSubmit={form.handleSubmit(onSubmit)}>
+      <form className="flex flex-col gap-3" {...surface.formProps}>
         <div className="flex flex-col gap-1.5">
           <FieldLabel required htmlFor={summaryId}>
             근거 요약
@@ -224,5 +270,7 @@ export function TaskRequestDraftCard({
         <p className="text-xs text-text-muted">제출 후 Task 요청에서 리뷰됩니다.</p>
       </form>
     </section>
+    {surface.confirmation}
+    </>
   );
 }

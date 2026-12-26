@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { HostSeamProvider } from '../../../../lib/host/host-seam';
 import { SystemVocPermissions, type SystemPermissionRow } from '../VocPermissions';
+import { ListHost } from './listHost';
 
 const P = '00000000-0000-4000-8000-000000000001';
 const A = '00000000-0000-4000-8000-000000000002';
@@ -17,8 +18,8 @@ const T2 = '2026-11-01T00:01:00.000Z';
 const T3 = '2026-11-01T00:02:00.000Z';
 
 const rows: SystemPermissionRow[] = [
-  { key: P, id: P, name: '플랫폼', kind: 'platform', platform: true, archived: false, business: '—', link: '플랫폼 기본' },
-  { key: A, id: A, name: '생산 분석', kind: 'space', platform: false, archived: false, business: '생산', link: '연결됨' },
+  { key: P, id: P, name: '플랫폼', kind: 'platform', platform: true, archived: false },
+  { key: A, id: A, name: '생산 분석', kind: 'space', platform: false, archived: false },
 ];
 const grant = (): PermissionGrantAdminItem => ({
   id: G,
@@ -110,6 +111,7 @@ function mount() {
         <SystemVocPermissions
           rows={rows}
           fallback={<p>read only</p>}
+          renderList={parts => <ListHost {...parts} />}
           renderDetail={(parts) => (
             <section role="dialog" aria-label={String(parts.title)}>
               <button type="button" onClick={parts.requestClose}>닫기</button>
@@ -815,5 +817,43 @@ describe('VocPermissions stale write (#4821)', () => {
     expect(alert).toHaveTextContent('완료: 없음.');
     expect(alert).toHaveTextContent('초안을 유지했습니다.');
     expect(alert).not.toHaveTextContent('저장을 눌러 다시 시도하세요');
+  });
+
+  it('C11 of #4824: adding a person refused with 422 because the system was archived hides save-to-retry guidance after re-read', async () => {
+    let archivedAtA: string | null = null;
+    const original = fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input);
+        if (init?.method === 'POST' && path.includes('/permissions/grants')) {
+          archivedAtA = T2;
+          updatedAtA = T2;
+          return json({ code: 'validation.failed', message: 'managed_system is archived' }, 422);
+        }
+        if (path.includes('/managed-systems?')) {
+          return json({
+            items: [
+              { id: P, name: '플랫폼', voc_create_mode: 'open', archived_at: null, updated_at: T1 },
+              { id: A, name: '생산 분석', voc_create_mode: modeA, archived_at: archivedAtA, updated_at: updatedAtA },
+            ],
+            total: 2,
+          });
+        }
+        return original(input, init);
+      }),
+    );
+
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: /^생산 분석 VOC 등록 설정,/ }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(await within(dialog).findByRole('button', { name: /추가$/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+
+    const alert = await within(dialog).findByRole('alert');
+    await waitFor(() => {
+      expect(alert).toHaveTextContent('사람 추가 실패:');
+      expect(alert).not.toHaveTextContent('저장을 눌러 다시 시도하세요');
+    });
   });
 });

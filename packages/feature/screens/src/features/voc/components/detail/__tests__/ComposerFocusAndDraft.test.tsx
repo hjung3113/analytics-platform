@@ -105,7 +105,7 @@ const CASES: ComposerCase[] = [
     name: 'ReporterReplyComposer',
     root: 'reporter-reply-composer',
     dropzone: 'reporter-reply-attachment-dropzone',
-    submit: '답변 보내기',
+    submit: '답글 보내기',
     render: () => (
       <Controlled>{(p) => <ReporterReplyComposer voc={VOC} me={ME} {...p} />}</Controlled>
     ),
@@ -258,8 +258,8 @@ describe('ReporterReplyComposer success toast', () => {
       editorWithin('reporter-reply-composer').commands.setContent('답장');
     });
 
-    fireEvent.click(screen.getByRole('button', { name: '답변 보내기' }));
+    fireEvent.click(screen.getByRole('button', { name: '답글 보내기' }));
 
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('답장이 등록되었습니다.'));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('답글이 등록되었습니다.'));
   });
 });

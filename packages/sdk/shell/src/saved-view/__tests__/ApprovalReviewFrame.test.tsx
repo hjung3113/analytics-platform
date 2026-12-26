@@ -76,6 +76,7 @@ it('clears a failed rejection when the dialog is cancelled (#3258 C5)', async ()
   await user.click(form.getByRole('button', { name: /^반려$/ }));
   expect(await form.findByRole('alert')).toBeVisible();
   await user.click(form.getByRole('button', { name: /^취소$/ }));
+  await user.click(screen.getByRole('button', { name: '버리기' }));
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(screen.queryByRole('alert')).toBeNull();
 });

@@ -19,7 +19,7 @@ const { heatmapCompactSelectionWidth: ACCENT_WIDTH, heatmapCompactSelectionHalo:
 const HALO_WIDTH = ACCENT_WIDTH + 2 * HALO;
 const OUTLINE_CONTRAST = 3;
 
-export const barHasArea = (value: number) => Number.isFinite(value) && value !== 0;
+export const barHasArea = (value: number, stacked = false) => Number.isFinite(value) && (value !== 0 || !stacked);
 
 export function selectedBarPaint(palette: ChartPalette, fill: string) {
   const surfaceContrast = chartColorContrast(palette.labelSurface, fill);
@@ -85,7 +85,7 @@ export type StackLabelRoom = {
  * What a label of a selected segment tells the layout (`chartTextLayout`), which sees what else is drawn: the side of the row it belongs to,
  * and, for a chip, its size and room. A chip is drawn at 0, 0 and hidden until that layout gives it a place.
  */
-export type StackValue = { row: string; chip?: StackLabelRoom & { width: number; height: number; border: number } };
+export type StackValue = { row: string; interior?: LabelRect; chip?: StackLabelRoom & { width: number; height: number; border: number } };
 
 export function fittedStackLabel({ row, label, piece, plot, border, hasStatus, font }: {
   row: string;
@@ -103,7 +103,7 @@ export function fittedStackLabel({ row, label, piece, plot, border, hasStatus, f
   if (hasStatus) interior.width = Math.max(0, interior.width - STATUS_END_ROOM);
   const style = stackText(label.text, font);
   if (labelFitsSegment(new graphic.Text({ style }).getBoundingRect(), interior)) {
-    const extra: { stackValue: StackValue } = { stackValue: { row } };
+    const extra: { stackValue: StackValue } = { stackValue: { row, interior } };
     return { type: 'text', ignore: false, extra, z2: LABEL_LAYER, blur: SELECTION_BLUR,
       style: { ...style, fill: label.ink, x: interior.x + interior.width / 2, y: interior.y + interior.height / 2 } };
   }

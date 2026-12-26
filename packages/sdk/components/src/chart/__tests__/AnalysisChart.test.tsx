@@ -97,7 +97,7 @@ describe('AnalysisChart heatmap', () => {
     await screen.findByRole('img');
     const option = plot.option as { series: { data: { value: unknown[] }[] }[] };
     expect(option.series[0]?.data.map(d => d.value)).toEqual([[0, 0, 0], [1, 0, null]]);
-    expect(screen.getByText(/2칸 비어 있음/)).toHaveTextContent('1칸 미측정');
+    expect(screen.getByText(/2칸 데이터 없음/)).toHaveTextContent('1칸 미측정');
     const section = screen.getByRole('region', { name: 'Chart' });
     expect(section).toHaveAccessibleDescription(expect.stringContaining('단위: ea'));
     fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
@@ -106,7 +106,7 @@ describe('AnalysisChart heatmap', () => {
     expect(rows[1]).toHaveTextContent('0');
     expect(rows[2]).toHaveTextContent('미측정');
     expect(rows[3]).toHaveTextContent('칸이 없는 행 1개');
-    expect(within(rows[4]!).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['', 'B', '비어 있음', '']);
+    expect(within(rows[4]!).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['', 'B', '데이터 없음', '']);
   });
 });
 
@@ -404,7 +404,7 @@ it.each<ChartSpec>([
   heat,
   { kind: 'donut', slices: [{ id: 'a', label: 'Alpha', value: 1 }] },
   { kind: 'scatter', xUnit: 's', xLabel: 'X', yLabel: 'Y', points: [{ id: 'a', x: 1, y: 2 }] },
-  { kind: 'boxPlot', whisker: 'minMax', groups: [{ id: 'a', label: 'Alpha', stats: { min: 0, q1: 1, median: 2, q3: 3, max: 4 } }] },
+  { kind: 'boxPlot', whisker: 'minMax', groups: [{ id: 'a', label: 'Alpha', stats: { min: 0, q1: 1, median: 2, q3: 3, max: 4 } }, { id: 'b', label: 'Beta', stats: null }] },
   { kind: 'pareto', items: [{ id: 'a', label: 'Alpha', value: 1 }] },
 ])('aligns the $kind summary and legend in the shared head before the plot', async spec => {
   const { container } = render(sizedChart({ spec, description: 'Details' }, { title: 'Section', kind: 'chart', density: 'compact', collapse() {} }));
@@ -413,7 +413,7 @@ it.each<ChartSpec>([
   const summary = document.getElementById(region.getAttribute('aria-describedby')!.split(' ')[0]!);
   const head = container.querySelector('[data-analysis-chart-head]');
   // The axis of a box plot says its unit, so its summary does not (#4605).
-  expect(region).toHaveAccessibleDescription(expect.stringContaining(spec.kind === 'boxPlot' ? '1개 그룹' : 'ea'));
+  expect(region).toHaveAccessibleDescription(expect.stringContaining(spec.kind === 'boxPlot' ? '2개 그룹' : 'ea'));
   expect(head).toContainElement(summary);
   const legend = spec.kind === 'heatmap' ? head?.querySelector<HTMLDivElement>('header + div') : screen.getByRole('list', { name: '범례' });
   expect(head).toContainElement(legend ?? null);
@@ -445,7 +445,7 @@ it('preserves rich compact descriptions in a keyboard tooltip and keeps metric v
   expect(tooltip).toHaveTextContent('Rich details');
   expect(tooltip.querySelector('strong')).toBeTruthy();
   expect(screen.getByRole('button', { name: '차트 설명' })).toHaveAccessibleDescription('Rich details');
-  expect(container.querySelector('header + div')).toHaveClass('text-tiny');
+  expect(container.querySelector('header + div')).toHaveClass('text-xs');
   for (const name of ['초기화', '구간 선택', '표로 보기']) expect(screen.getByRole('button', { name })).toBeVisible();
 });
 it('keeps selection, table, brush and focused actions across size changes', async () => {
@@ -474,15 +474,14 @@ it.each<ChartSpec>([
   { ...heat, scale: { type: 'threshold', breaks: [1, 2], labels: ['Good', 'Warning', 'Critical'] } },
   { kind: 'donut', slices: [{ id: 'a', label: 'Alpha', value: 1 }] },
   { kind: 'scatter', xUnit: 's', xLabel: 'X', yLabel: 'Y', points: [{ id: 'a', x: 1, y: 2, group: 'a' }], groups: [{ id: 'a', label: 'Alpha' }] },
-  { kind: 'boxPlot', whisker: 'minMax', groups: [{ id: 'a', label: 'Alpha', stats: { min: 0, q1: 1, median: 2, q3: 3, max: 4 } }] },
+  { kind: 'boxPlot', whisker: 'minMax', groups: [{ id: 'a', label: 'Alpha', stats: { min: 0, q1: 1, median: 2, q3: 3, max: 4 } }, { id: 'b', label: 'Beta', stats: null }] },
   { kind: 'pareto', items: [{ id: 'a', label: 'Alpha', value: 1 }] },
 ])('uses compact legend text while preserving $kind symbols and labels', async spec => {
   const { container } = render(sizedChart({ spec, size: 'compact' })); await screen.findByRole('img');
   const legend = spec.kind === 'heatmap' ? container.querySelector('header + div')! : screen.getByRole('list', { name: '범례' });
-  expect(legend).toHaveClass('text-tiny'); expect(legend).not.toHaveClass('text-xs');
+  expect(legend).toHaveClass('text-xs'); expect(legend).not.toHaveClass('text-tiny');
   expect(legend.textContent?.length).toBeGreaterThan(0);
   expect(legend.querySelectorAll('svg, [aria-hidden]')).not.toHaveLength(0);
-  expect(legend.querySelector('.text-xs')).toBeNull();
 });
 it.each([undefined, 'Details', <em key="rich">Details</em>])('keeps version visible with description %j in every chart size', description => {
   const view = render(sizedChart({ description, metricVersion: 'v1' }));

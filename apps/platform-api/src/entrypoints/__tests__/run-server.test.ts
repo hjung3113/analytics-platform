@@ -1035,9 +1035,8 @@ describe('runServer production runner (#4466 slice 1)', () => {
     const error = await runServer(missing.deps).then(() => undefined, (reason: unknown) => reason);
     expect(error).toBeInstanceOf(MenuDispatchRegistrationError);
     const { problems } = error as MenuDispatchRegistrationError;
-    expect(problems).toHaveLength(2);
-    expect(problems[0]).toContain('sample.demo.x');
-    expect(problems[1]).toContain('sample.demo.y');
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('["sample.demo.x","sample.demo.y"]');
     expect(missing.events.some((e) => e.startsWith('app.listen'))).toBe(false);
 
     const served = createHarness({ config: (await writeMenuFiles(['home.notices'])).config });
@@ -1057,6 +1056,17 @@ describe('runServer production runner (#4466 slice 1)', () => {
 
     const served = createHarness({ config: (await writeMenuFiles(['home.notices'], { unimplementedEndpoints: ['home.notices'] })).config });
     await expect(runServer(served.deps)).rejects.toThrow(/home\.notices: .*this server implements it/);
+  });
+
+  it('starts when the list the refusal shows is pasted as unimplementedEndpoints of the same bundle (#4459)', async () => {
+    const snapshotOnly = ['home.notices', 'sample.demo.x', 'sample.demo.y'];
+    const refusedBoot = createHarness({ config: (await writeMenuFiles(snapshotOnly)).config });
+    const error = await runServer(refusedBoot.deps).then(() => undefined, (reason: unknown) => reason);
+    const list = defined(/\[.*\]$/m.exec((error as Error).message)?.[0], 'list in the refusal');
+    const unimplementedEndpoints: unknown = JSON.parse(list);
+    expect(unimplementedEndpoints).toEqual(['sample.demo.x', 'sample.demo.y']);
+    const pasted = createHarness({ config: (await writeMenuFiles(snapshotOnly, { unimplementedEndpoints })).config });
+    expect(await runWithCleanup(pasted)).toBeDefined();
   });
 
   it('answers declarations_stale on both menu ports with the digest of the snapshot file (#4459)', async () => {

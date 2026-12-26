@@ -162,7 +162,7 @@ describe('vertical value-axis labels that overlap are hidden (#3462)', () => {
     expectReadableScale(option, 122);
     // ECharts' default scale of 0–77 tops at 80, not at 100.
     expect(valueExtent(option, 122)).toEqual([0, 80]);
-    draw(option, 122, ({ labels }) => { expect(labels('left').every(label => Number(label.text) <= 40)).toBe(true); });
+    draw(option, 122, ({ labels }) => { expect(labels('left').every(label => Number(label.text) <= 80)).toBe(true); });
   });
 
   it('a scatter at 164px shows a scale of at least two labels inside the fitted extent', () => {

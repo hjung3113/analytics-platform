@@ -70,7 +70,7 @@ function GrantBatch({ copy, rows, canSend, prepare, send, onSuccess, onLeaveDuri
     onRowsSucceeded={removeSelection} onRowsUnavailable={removeSelection} />;
   return <>
     {bar}
-    <table ref={tableRef} tabIndex={-1} className="w-full table-fixed text-left">
+    <table ref={tableRef} tabIndex={-1} className="w-full table-fixed border-separate border-spacing-0 text-left">
       <colgroup><col className="w-12" /><col /></colgroup>
       <thead>
         <tr>
@@ -79,8 +79,9 @@ function GrantBatch({ copy, rows, canSend, prepare, send, onSuccess, onLeaveDuri
         </tr>
       </thead>
       <tbody>
-        {rows.map(row => <tr key={row.id} className="border-b border-border-subtle">
-          <td className="px-3">
+        {rows.map(row => <tr key={row.id}>
+          {/* The content draws its own line, so this cell draws only the part under the checkbox. */}
+          <td className="border-b border-border-subtle px-3">
             <Checkbox aria-label={copy.select(row.label)} checked={selection.rowSelection[row.id] === true} disabled={selectionLocked}
               ref={element => {
                 if (element) checkboxes.current.set(row.id, element);
