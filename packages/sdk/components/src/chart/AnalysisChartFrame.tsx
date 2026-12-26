@@ -1758,7 +1758,10 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       xType={xType} fmt={fmt} selectionCounts={selectionCounts} nextAnalysis={nextAnalysis} rangeEditorOpen={rangeEditorOpen}
       quickRanges={quickRanges} annotateRange={annotateRange} applyRange={applyRange} extraSelectionActions={extraSelectionActions}
       clearSelection={clearSelection} clipNotice={clipNotice} confirmPeriod={confirmPeriod} canAnnotate={canAnnotate}
-      editor={editor} annotationAlert={annotationAlert} omittedAnnotations={omittedAnnotations}
+      editor={editor} onNoteFormDetach={() => {
+        const target = annotateButton.current?.isConnected && !annotateButton.current.disabled ? annotateButton.current : brushToggle.current;
+        if (target?.isConnected) target.focus({ preventScroll: true });
+      }} annotationAlert={annotationAlert} omittedAnnotations={omittedAnnotations}
       priorResult={priorResult} t={t} m={m} />}
 
     <ChartTrustFooter trust={p.trust} assessments={p.assessments} metricVersion={docked ? p.metricVersion : undefined} singleLine={docked} />

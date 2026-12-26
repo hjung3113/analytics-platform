@@ -1014,3 +1014,75 @@ describe('DrillLayout path row end holds the workspace top chips (#3999, owner d
     expect(end()).toContainElement(chip());
   });
 });
+
+describe('DrillLayout focus recovery on browser Back (#4819)', () => {
+  it('moves focus to the current step chip when browser Back removes the focused step chip', async () => {
+    const user = userEvent.setup();
+    function Page() {
+      const drill = useDrill();
+      return <PlatformPage><DrillLayout>
+        <button type="button" onClick={() => drill.enter('drillStgroup', 'A')}>enter-stgroup</button>
+      </DrillLayout></PlatformPage>;
+    }
+    mount('/mars/source?v=1&drillRoom=PHOTO', <Page />);
+    const enter = screen.getByRole('button', { name: 'enter-stgroup' });
+    enter.focus();
+    await user.keyboard('{Enter}');
+    const secondChip = await screen.findByRole('button', { name: 'StGroup: A' });
+    secondChip.focus();
+    expect(secondChip).toHaveFocus();
+    act(() => {
+      window.history.replaceState(null, '', '/mars/source?v=1&drillRoom=PHOTO');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(screen.getByRole('button', { name: '공정: PHOTO' })).toHaveFocus();
+  });
+
+  it('moves focus to the page title when browser Back removes the last step chip', async () => {
+    const user = userEvent.setup();
+    function Page() {
+      const drill = useDrill();
+      return <PlatformPage><DrillLayout>
+        <button type="button" onClick={() => drill.enter('drillRoom', 'PHOTO')}>enter-room</button>
+      </DrillLayout></PlatformPage>;
+    }
+    mount('/mars/source?v=1', <Page />);
+    const enter = screen.getByRole('button', { name: 'enter-room' });
+    enter.focus();
+    await user.keyboard('{Enter}');
+    const firstChip = await screen.findByRole('button', { name: '공정: PHOTO' });
+    firstChip.focus();
+    expect(firstChip).toHaveFocus();
+    act(() => {
+      window.history.replaceState(null, '', '/mars/source?v=1');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(screen.getByRole('heading', { level: 1, name: '생산성 개요' })).toHaveFocus();
+  });
+
+  it('does not steal focus moved elsewhere when browser Back removes a step chip', async () => {
+    const user = userEvent.setup();
+    function Page() {
+      const drill = useDrill();
+      return <PlatformPage><DrillLayout>
+        <button type="button" onClick={() => drill.enter('drillStgroup', 'A')}>enter-stgroup</button>
+        <button type="button">stay-here</button>
+      </DrillLayout></PlatformPage>;
+    }
+    mount('/mars/source?v=1&drillRoom=PHOTO', <Page />);
+    const enter = screen.getByRole('button', { name: 'enter-stgroup' });
+    enter.focus();
+    await user.keyboard('{Enter}');
+    await screen.findByRole('button', { name: 'StGroup: A' });
+    const stay = screen.getByRole('button', { name: 'stay-here' });
+    stay.focus();
+    act(() => {
+      window.history.replaceState(null, '', '/mars/source?v=1&drillRoom=PHOTO');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(stay).toHaveFocus();
+  });
+});

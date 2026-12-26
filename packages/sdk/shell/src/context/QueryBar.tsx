@@ -93,6 +93,23 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const m = useMessages(CONDITION_MESSAGES);
   const id = useId();
   const disclosure = useRef<HTMLButtonElement>(null);
+  const lostDisclosure = useRef<HTMLButtonElement | null>(null);
+  const setDisclosure = useCallback((node: HTMLButtonElement | null) => {
+    if (node) {
+      if (lostDisclosure.current === node) lostDisclosure.current = null;
+      disclosure.current = node;
+      return;
+    }
+    const previous = disclosure.current;
+    disclosure.current = null;
+    if (previous && document.activeElement === previous) lostDisclosure.current = previous;
+  }, []);
+  useLayoutEffect(() => {
+    const lost = lostDisclosure.current;
+    lostDisclosure.current = null;
+    if (!lost || lost.isConnected || document.activeElement !== document.body) return;
+    disclosure.current?.focus({ preventScroll: true });
+  });
   const [foldedLane, setFoldedLane] = useState<HTMLDivElement | null>(null);
   const [summaryProbe, setSummaryProbe] = useState<HTMLSpanElement | null>(null);
   const editor = useRef<HTMLDivElement>(null);
@@ -473,7 +490,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     {toolPortals}
     {diagnostics}
   </div>;
-  const trigger = <Button ref={disclosure} type="button" variant="secondary" size="toolbar" aria-label={expanded ? m('queryCollapseConditions') : m('queryExpandConditions')} aria-expanded={expanded} aria-controls={`${id}-editor`} onClick={board ? undefined : () => toggle(!expanded)}>{expanded ? <ChevronUp aria-hidden className="size-4" /> : <ChevronDown aria-hidden className="size-4" />}{label?.visible ?? m('queryConditionsTitle')}</Button>;
+  const trigger = <Button ref={setDisclosure} type="button" variant="secondary" size="toolbar" aria-label={expanded ? m('queryCollapseConditions') : m('queryExpandConditions')} aria-expanded={expanded} aria-controls={`${id}-editor`} onClick={board ? undefined : () => toggle(!expanded)}>{expanded ? <ChevronUp aria-hidden className="size-4" /> : <ChevronDown aria-hidden className="size-4" />}{label?.visible ?? m('queryConditionsTitle')}</Button>;
   if (workspace) {
     const appliedPreset = summaryPreset(conditionPreset, 'applied');
     const preset = appliedPreset?.presets.find(item => item.id === appliedPreset.id);
@@ -510,7 +527,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
             query: chips, queryOpen: expanded, queryEditorId: editorId, chip: CONDITION_CHIP,
             onQueryChip: event => toggleFrom(event.currentTarget),
             queryHandle: <PopoverTrigger asChild>
-              <Button ref={disclosure} type="button" variant="secondary" size="toolbar" className="shrink-0"
+              <Button ref={setDisclosure} type="button" variant="secondary" size="toolbar" className="shrink-0"
                 aria-label={expanded ? m('queryCollapseConditions') : m('queryExpandConditions')} aria-expanded={expanded} aria-controls={editorId}
                 title={expanded ? m('queryCollapseConditions') : m('queryExpandConditions')}
                 onClick={event => { event.preventDefault(); toggleFrom(event.currentTarget); }}>

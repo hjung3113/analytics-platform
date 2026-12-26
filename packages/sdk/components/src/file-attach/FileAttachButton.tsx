@@ -781,7 +781,7 @@ function FileUploadSession({
 
   const capacitySummary = [...new Set(retryable.map(row => row.reason))]
     .filter(reason => reason === 'busy' || reason === 'rate_limit').map(reason => m(FAILURE_MESSAGE[reason])).join(' ');
-  if (handoffStatus) button = <>{button}<div ref={restorePanelFocus} tabIndex={-1} className="flex flex-wrap items-center gap-2">
+  const handoffNotice = handoffStatus ? <div ref={restorePanelFocus} tabIndex={-1} className="flex flex-wrap items-center gap-2">
     <p className="t-caption text-text-secondary">{held ? holdReason : m('fileAttachHandoffChecking')}</p>
     {held && <>
       <Button type="button" size="toolbar" variant="secondary" disabled={!canPick} onClick={() => {
@@ -790,7 +790,7 @@ function FileUploadSession({
       }}>{m('fileAttachHandoffContinue')}</Button>
       <Button type="button" size="toolbar" variant="outline" onClick={cancelBatch}>{m('fileAttachHandoffDiscard')}</Button>
     </>}
-  </div></>;
+  </div> : null;
 
   const orderedRows = sortByName ? [...rows].sort((left, right) => {
     const leftPending = left.state === 'queued' || left.state === 'uploading';
@@ -865,7 +865,7 @@ function FileUploadSession({
       {warning}
     </div> : uploadRows;
     return children({
-      button: announcement ? <>{button}{announcement}{!noticeAfterRows && waitSummary}</> : button,
+      button: <>{button}{handoffNotice}{announcement}{announcement && !noticeAfterRows && waitSummary}</>,
       rows: reasonInRows && (reason || rows) ? <>{reason}{rows}</> : rows,
     });
   }

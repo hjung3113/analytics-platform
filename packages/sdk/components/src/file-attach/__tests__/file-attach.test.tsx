@@ -1266,4 +1266,45 @@ describe('batch handoff decisions', () => {
     await act(async () => resolve());
     expect(screen.getByRole('button', { name: '파일 선택' })).not.toHaveAttribute('aria-busy');
   });
+
+  it('keeps focus on the file picker button when a batch handoff with waitStatus refuses a file (#4819)', async () => {
+    const user = userEvent.setup();
+    const refused = { ...uploaded, id: 'refused', name: 'refused.csv' };
+    const uploadFile = vi.fn().mockResolvedValueOnce({ ...success, data: refused });
+    type RefusedDecision = { status: 'refused'; items: { attachmentId: string; reason: { ko: string; en: string } }[] };
+    let finishHandoff!: (decision: RefusedDecision) => void;
+    const onBatchHandoff = vi.fn(() => new Promise<RefusedDecision>(resolve => { finishHandoff = resolve; }));
+    renderWithPorts(batchAttachment({ onBatchHandoff, waitStatus: {} }), { uploadFile });
+    const chooser = screen.getByRole('button', { name: '파일 선택' });
+    chooser.focus();
+    expect(chooser).toHaveFocus();
+    await user.keyboard('{Enter}');
+    pick(makeFile(refused.name));
+    await waitFor(() => expect(onBatchHandoff).toHaveBeenCalledOnce());
+    finishHandoff({ status: 'refused', items: [{ attachmentId: refused.id, reason: { ko: '검사 거절', en: 'Inspection refused' } }] });
+    await screen.findByText('검사 거절');
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(screen.getByRole('button', { name: '파일 선택' })).toHaveFocus();
+  });
+
+  it('does not steal focus moved elsewhere when a batch handoff with waitStatus refuses a file (#4819)', async () => {
+    const user = userEvent.setup();
+    const refused = { ...uploaded, id: 'refused', name: 'refused.csv' };
+    const uploadFile = vi.fn().mockResolvedValueOnce({ ...success, data: refused });
+    type RefusedDecision = { status: 'refused'; items: { attachmentId: string; reason: { ko: string; en: string } }[] };
+    let finishHandoff!: (decision: RefusedDecision) => void;
+    const onBatchHandoff = vi.fn(() => new Promise<RefusedDecision>(resolve => { finishHandoff = resolve; }));
+    renderWithPorts(<><button type="button">outside</button>{batchAttachment({ onBatchHandoff, waitStatus: {} })}</>, { uploadFile });
+    const chooser = screen.getByRole('button', { name: '파일 선택' });
+    chooser.focus();
+    await user.keyboard('{Enter}');
+    pick(makeFile(refused.name));
+    await waitFor(() => expect(onBatchHandoff).toHaveBeenCalledOnce());
+    const outside = screen.getByRole('button', { name: 'outside' });
+    outside.focus();
+    finishHandoff({ status: 'refused', items: [{ attachmentId: refused.id, reason: { ko: '검사 거절', en: 'Inspection refused' } }] });
+    await screen.findByText('검사 거절');
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(outside).toHaveFocus();
+  });
 });

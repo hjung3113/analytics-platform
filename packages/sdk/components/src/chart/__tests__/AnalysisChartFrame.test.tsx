@@ -1863,3 +1863,61 @@ it.each([
   expect(screen.queryByText(/현재 축이나 기간에 맞지 않는 주석 1개/ ) !== null).toBe(!included);
   expect(screen.getByRole('button', { name: /Boundary note.*삭제|삭제.*Boundary note/ })).toBeVisible();
 });
+
+describe('AnalysisChartFrame annotation editor focus recovery (#4819)', () => {
+  it('returns focus to the annotate button after saving a note with Enter', async () => {
+    const user = userEvent.setup();
+    const f = fixture();
+    mount(f.adapter, on);
+    await user.click(await screen.findByText('fake-brush'));
+    const annotate = await screen.findByRole('button', { name: '주석' });
+    annotate.focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByLabelText('주석 내용')).toHaveFocus();
+    await user.keyboard('PM 작업{Enter}');
+    await waitFor(() => expect(f.save).toHaveBeenCalledTimes(1));
+    await screen.findByText(/PM 작업/);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(screen.getByRole('button', { name: '주석' })).toHaveFocus();
+  });
+
+  it('returns focus to the annotate button after cancelling a note with Enter', async () => {
+    const user = userEvent.setup();
+    const f = fixture();
+    mount(f.adapter, on);
+    await user.click(await screen.findByText('fake-brush'));
+    const annotate = await screen.findByRole('button', { name: '주석' });
+    annotate.focus();
+    await user.keyboard('{Enter}');
+    const cancel = screen.getByRole('button', { name: '취소' });
+    cancel.focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.queryByLabelText('주석 내용')).toBeNull());
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(screen.getByRole('button', { name: '주석' })).toHaveFocus();
+  });
+
+  it('does not steal focus moved elsewhere while saving a note', async () => {
+    const user = userEvent.setup();
+    const f = fixture();
+    let resolveSave!: () => void;
+    f.save.mockImplementationOnce(async input => {
+      await new Promise<void>(resolve => { resolveSave = resolve; });
+      const row: ChartAnnotation = { id: 'a1', chartId: input.chartId, scopeId: input.scopeId as string, from: input.from, to: input.to, text: input.text, at: '2026-09-29T10:00', mine: true };
+      f.rows.push(row);
+      return { ...envelope, outcome: 'ok', data: row };
+    });
+    mount(f.adapter, on);
+    await user.click(await screen.findByText('fake-brush'));
+    const annotate = await screen.findByRole('button', { name: '주석' });
+    annotate.focus();
+    await user.keyboard('{Enter}');
+    await user.keyboard('PM 작업{Enter}');
+    await waitFor(() => expect(f.save).toHaveBeenCalledTimes(1));
+    const other = screen.getByRole('button', { name: 'to-photo' });
+    other.focus();
+    expect(other).toHaveFocus();
+    await act(async () => { resolveSave(); await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(other).toHaveFocus();
+  });
+});

@@ -1,5 +1,5 @@
 import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
-import { createContext, useCallback, useContext, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { RETURN_CONTEXT_LABELS, PlatformLink, type ReturnOrigin, invalidValueSentence, useDrill, useI18n, useMessages, usePlatform, type DrillNavigationOptions, type DrillTrailStep } from '@ap/kernel';
 import { useHasRecentScreens, useHostPlatformSelector, useKeepsRecentScreens, useRecentScreens, type RecentScreenRow } from '@ap/kernel/host';
 import { formatPeriod } from '@ap/contracts';
@@ -91,7 +91,7 @@ function SiblingMenu({ label, value, valueLabel, items, onSwitch, scopeRef, trig
   </DropdownMenu>;
 }
 
-function DrillStep({ name, step, stepValueText, current, options, onSelectStep, onSwitchSibling, scopeRef }: {
+function DrillStep({ name, step, stepValueText, current, options, onSelectStep, onSwitchSibling, scopeRef, chipRefCallback }: {
   name: string;
   step: DrillTrailStep;
   stepValueText: string;
@@ -100,9 +100,14 @@ function DrillStep({ name, step, stepValueText, current, options, onSelectStep, 
   onSelectStep: () => void;
   onSwitchSibling: (value: string) => void;
   scopeRef: { readonly current: HTMLElement | null };
+  chipRefCallback?: (node: HTMLButtonElement | null) => void;
 }) {
   const chipRef = useRef<HTMLButtonElement>(null);
   const menuContentRef = useRef<HTMLDivElement>(null);
+  const setChip = useCallback((node: HTMLButtonElement | null) => {
+    chipRef.current = node;
+    chipRefCallback?.(node);
+  }, [chipRefCallback]);
   // When sibling options empty out while the trigger or open menu holds focus, stay on this step's chip (#3684).
   const watchSiblingTrigger = useDetachFocusFallback(
     () => {
@@ -112,7 +117,7 @@ function DrillStep({ name, step, stepValueText, current, options, onSelectStep, 
     () => [menuContentRef.current],
   );
   return <span className="inline-flex items-center">
-    <button ref={chipRef} type="button" aria-current={current ? 'step' : undefined} onClick={onSelectStep}
+    <button ref={setChip} type="button" aria-current={current ? 'step' : undefined} onClick={onSelectStep}
       className={cn('rounded-md px-2 py-1', step.basis && 'break-keep', current ? 'bg-accent-primary-soft font-medium text-text-primary' : 'text-text-secondary hover:bg-surface-sunken')}>
       {name}: {stepValueText}
     </button>
@@ -214,6 +219,24 @@ function PathRow(props: DrillPathRowProps & { hasRecent?: boolean; keepsRecent?:
   const m = useMessages(COMPONENTS_MESSAGES);
   const wentUp = useRef(false);
   const nav = useRef<HTMLElement>(null);
+  const lostChip = useRef<{ active: HTMLElement; scope: HTMLElement | null } | null>(null);
+  const watchChip = useCallback((node: HTMLButtonElement | null) => {
+    if (node) {
+      if (lostChip.current?.active === node) lostChip.current = null;
+      return;
+    }
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && nav.current?.contains(active)) {
+      lostChip.current = { active, scope: drillScopeOf(nav.current) };
+    }
+  }, []);
+  useLayoutEffect(() => {
+    const lost = lostChip.current;
+    lostChip.current = null;
+    if (!lost || lost.active.isConnected || document.activeElement !== document.body) return;
+    const source = nav.current?.isConnected ? nav.current : lost.scope;
+    if (source?.isConnected) focusDrillDestination(source);
+  });
   const hasPath = drill.depth > 0;
   const hasSummary = hasPath && !(summary === undefined || summary === null || summary === false);
   const hasChips = edgeSlot?.hasChips === true;
@@ -244,7 +267,7 @@ function PathRow(props: DrillPathRowProps & { hasRecent?: boolean; keepsRecent?:
       onSelectStep={() => goTo(index + 1)} onSwitchSibling={value => {
         const options = stepOptions?.([...drill.trail.slice(0, index), { ...step, value, valueLabel: undefined }]);
         drill.enter(step.key, value, options);
-      }} scopeRef={nav} />;
+      }} scopeRef={nav} chipRefCallback={watchChip} />;
   };
 
   const path = <nav ref={nav} hidden={!hasPath} aria-label={m('drillPathNav')}
