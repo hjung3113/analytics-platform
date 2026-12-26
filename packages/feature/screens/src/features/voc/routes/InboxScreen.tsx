@@ -286,12 +286,11 @@ export function InboxScreen({ view, renderDetail }: InboxScreenProps): React.Rea
           {outOfScopeBanner}
           <VocList
             items={items}
-            // Placeholder data keeps the previous page while the next key loads.
-            // `isLoading` is then false. VocList still mounts rows when items
-            // exist; an empty previous page must stay on the skeleton branch
-            // instead of the old query's empty state. A real error replaces
-            // placeholder data, so that branch is unchanged.
-            loading={vocList.isLoading || vocList.isPlaceholderData}
+            // Treat any pending read (including offline-paused reads) as loading so an
+            // unanswered list never renders the empty state. Placeholder data keeps the
+            // previous page's rows mounted while the next key loads; an empty previous
+            // page stays on the skeleton branch. A real error replaces placeholder data.
+            loading={vocList.isPending || vocList.isLoading || vocList.isPlaceholderData}
             error={listError ?? null}
             selectedId={search.selected ?? null}
             onSelect={handleRowSelect}
