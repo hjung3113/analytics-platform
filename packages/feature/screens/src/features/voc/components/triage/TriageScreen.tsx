@@ -123,7 +123,7 @@ export function TriageScreen(): React.ReactElement {
   // target as `selected`. Already-triaged VOCs are excluded by the queue
   // predicate, so the target must be pinned explicitly or the queue cannot show
   // it. Out-of-scope / unknown ids are dropped server-side.
-  const { data, isSuccess, isFetching, fetchStatus, isPlaceholderData, isError, error, refetch, hasMore, morePending, moreError, loadMore } =
+  const { data, isSuccess, isFetching, fetchStatus, isPlaceholderData, isError, error, refetch, markedStale, hasMore, morePending, moreError, loadMore } =
     useTriagePages({
       view: 'triage',
       ...(search.managedSystem !== undefined ? { managedSystemId: search.managedSystem } : {}),
@@ -366,7 +366,7 @@ export function TriageScreen(): React.ReactElement {
       {...(search.managedSystem !== undefined ? { managedSystemId: search.managedSystem } : {})}
       {...(area !== undefined ? { areaFilter: area } : {})}
       onAreaChange={handleAreaChange}
-      queueSettled={isSuccess && !queueReading && !isPlaceholderData}
+      queueSettled={isSuccess && !markedStale && !queueReading && !isPlaceholderData}
       {...(queueTotal !== undefined ? { queueTotal } : {})}
       {...(queueTotal === undefined ? { queueTotalUnavailableState } : {})}
       {...(tabCounts !== undefined ? { tabCounts } : {})}

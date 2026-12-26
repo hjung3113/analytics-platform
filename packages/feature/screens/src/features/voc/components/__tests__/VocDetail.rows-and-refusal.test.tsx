@@ -234,13 +234,6 @@ describe('VOC lists follow detail refusals and summaries (R6)', () => {
     inboxAnswer = () => {
       inboxCall += 1;
       if (inboxCall === 1) return inflightInbox.promise;
-      if (inboxCall === 2) {
-        // Automatic re-read triggered by row removal reflects the server's post-refusal list.
-        return json({
-          items: [listItem(VOC_2, '두 번째 VOC')],
-          page: { has_more: true, cursor: 'c-after-refusal' },
-        });
-      }
       return json({
         items: [listItem(VOC_1, '첫 번째 VOC'), listItem(VOC_2, '두 번째 VOC')],
         page: { has_more: true, cursor: 'c-later' },
@@ -249,12 +242,6 @@ describe('VOC lists follow detail refusals and summaries (R6)', () => {
     triageAnswer = () => {
       triageCall += 1;
       if (triageCall === 1) return inflightTriage.promise;
-      if (triageCall === 2) {
-        return json({
-          items: [listItem(VOC_2, '두 번째 VOC')],
-          page: { has_more: false },
-        });
-      }
       return json({
         items: [listItem(VOC_1, '첫 번째 VOC'), listItem(VOC_2, '두 번째 VOC')],
         page: { has_more: false },

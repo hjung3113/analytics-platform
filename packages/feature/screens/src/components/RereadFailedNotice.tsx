@@ -31,7 +31,7 @@ export function ReadAgainButton({
     },
     [ref],
   );
-  useFocusHandOver(buttonRef, returnFocus);
+  useFocusHandOver(buttonRef, returnFocus && (() => returnFocus.current));
 
   return (
     <Button

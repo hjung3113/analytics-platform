@@ -106,13 +106,21 @@ interface PublicUpdateSession {
   discardConfirmationOpen: boolean;
 }
 
-/** Draws no box of its own. Hands the focus to the panel frame when its content goes away with it. */
-function FocusHandOver({ returnFocus, children }: {
-  returnFocus: React.RefObject<HTMLElement | null>;
+/** Holds the panel. It takes the focus when only its content changes, and gives it to the selected tab when it leaves itself. */
+function PanelFrame({ className, tab, children }: {
+  className: string;
+  tab: () => HTMLElement | null | undefined;
   children: React.ReactNode;
 }): React.ReactElement {
   const ref = useRef<HTMLDivElement>(null);
-  useFocusHandOver(ref, returnFocus);
+  useFocusHandOver(ref, tab);
+  return <div ref={ref} tabIndex={-1} className={cn('outline-hidden', className)}>{children}</div>;
+}
+
+/** Draws no box of its own. Hands the focus to the panel frame when its content goes away with it. */
+function PanelContent({ children }: { children: React.ReactNode }): React.ReactElement {
+  const ref = useRef<HTMLDivElement>(null);
+  useFocusHandOver(ref);
   return <div ref={ref} className="contents">{children}</div>;
 }
 
@@ -296,7 +304,6 @@ export function VocTriageScreen({
     shownId !== null && shownDetailQuery.data !== undefined && !('title' in shownDetailQuery.data)
       ? shownDetailQuery.data
       : null;
-  const panelFrameRef = useRef<HTMLDivElement>(null);
 
   const { isFullscreen, toggle, close } = useFullscreenPanel();
   useEffect(() => {
@@ -583,13 +590,9 @@ export function VocTriageScreen({
         {/* Right: the detail panel, or the summary view when the VOC on screen answered with a summary. One frame for both, so that it can
             take the focus when the control that had it goes away with the other content. */}
         {(selectedSummary !== null || selectedVoc !== null) && (
-          <div
-            ref={panelFrameRef}
-            tabIndex={-1}
-            className={cn(
-              'outline-hidden',
-              isFullscreen ? 'flex-1 min-w-0 bg-surface-detail' : 'w-detail-panel shrink-0',
-            )}
+          <PanelFrame
+            className={isFullscreen ? 'flex-1 min-w-0 bg-surface-detail' : 'w-detail-panel shrink-0'}
+            tab={() => rootRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')}
           >
             <DetailPanelFullscreenContext.Provider value={{ expanded: isFullscreen, toggle }}>
               <DetailPanelReadingColumn data-testid="triage-panel-column">
@@ -610,7 +613,7 @@ export function VocTriageScreen({
                     <SummaryPermissionBody data={selectedSummary} />
                   </div>
                 ) : selectedVoc !== null ? (
-                  <FocusHandOver returnFocus={panelFrameRef}>
+                  <PanelContent>
                     <TriagePanel
                       voc={selectedVoc}
                       serverReviewPostponedAt={serverReviewPostponedAt}
@@ -631,11 +634,11 @@ export function VocTriageScreen({
                       onOptimisticRestore={handleOptimisticRestore}
                       {...(onProcessed !== undefined ? { onProcessed } : {})}
                     />
-                  </FocusHandOver>
+                  </PanelContent>
                 ) : null}
               </DetailPanelReadingColumn>
             </DetailPanelFullscreenContext.Provider>
-          </div>
+          </PanelFrame>
         )}
       </div>
 

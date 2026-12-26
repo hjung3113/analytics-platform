@@ -424,17 +424,17 @@ describe('triage optimistic exclusion survives row removal while command is pend
     await waitFor(() => expect(listReadCount).toBe(2));
     await screen.findByText('두 번째 VOC 본문');
 
-    // While PATCH is still pending, VOC_1 detail returns 403 (triggering row removal + server re-read).
+    // While PATCH is still pending, VOC_1 detail returns 403 (taking the row out).
     detailRefused = true;
     await act(async () => {
       await client.refetchQueries({ queryKey: ['voc', VOC_1], type: 'all', exact: true });
     });
 
-    // Removal must immediately start a server re-read so queueSettled stays false while it runs.
-    await waitFor(() => expect(listReadCount).toBe(3));
+    expect(listReadCount).toBe(2);
 
-    // Server re-read settles while PATCH is still uncommitted, so server still includes VOC_1.
+    // An ordinary re-read settles while PATCH is still uncommitted, so the server still includes VOC_1.
     await act(async () => {
+      void client.refetchQueries({ queryKey: ['vocs', 'triage'], type: 'active' });
       pendingListReread.resolve(undefined);
       await new Promise((r) => setTimeout(r, 10));
     });
@@ -599,7 +599,8 @@ describe('loading and next-page controls after removing the only loaded row', ()
       await client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
     });
 
-    // While the inbox re-read is running with zero visible rows, show loading and not the empty state.
+    // While an ordinary re-read is running with zero visible rows, show loading and not the empty state.
+    act(() => { void client.refetchQueries({ queryKey: ['vocs', 'inbox'], type: 'active' }); });
     await waitFor(() => {
       expect(within(listRegion).getByRole('rowgroup', { name: 'VOC 목록 로딩 중' })).toBeInTheDocument();
     });
@@ -652,6 +653,11 @@ describe('loading and next-page controls after removing the only loaded row', ()
       await client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
     });
 
+    // The paging control stands without empty copy, and the count is asked at once.
+    await waitFor(() => expect(within(queue).queryByText('첫 번째 VOC')).toBeNull());
+    expect(within(queue).getByRole('button', { name: /더 / })).toBeInTheDocument();
+    expect(within(queue).queryByText(/비어 있습니다|VOC가 없습니다/)).toBeNull();
+    act(() => { void client.refetchQueries({ queryKey: ['vocs', 'triage'], type: 'active' }); });
     await waitFor(() => {
       expect(within(queue).getByText('불러오는 중…')).toBeInTheDocument();
     });
@@ -670,7 +676,7 @@ describe('loading and next-page controls after removing the only loaded row', ()
 });
 
 describe('request counts for one detail refusal across mounted and hidden lists', () => {
-  it('asks each mounted list once (inbox, triage, my) and does not re-read the detail or loop', async () => {
+  it('asks no list, marks them stale, and does not re-read the detail', async () => {
     let refused = false;
     installTransport({
       inbox: () =>
@@ -708,25 +714,21 @@ describe('request counts for one detail refusal across mounted and hidden lists'
       await client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
     });
 
-    await waitFor(() => {
-      const after = requestedUrls.slice(beforeRefusal);
-      expect(after.filter((r) => r.url.pathname === '/vocs' && r.url.searchParams.get('view') === 'inbox')).toHaveLength(1);
-      expect(after.filter((r) => r.url.pathname === '/vocs' && r.url.searchParams.get('view') === 'triage')).toHaveLength(1);
-      expect(after.filter((r) => r.url.pathname === '/vocs' && r.url.searchParams.get('view') === 'my')).toHaveLength(1);
-    });
-
     await act(async () => {
       await new Promise((r) => setTimeout(r, 30));
     });
 
     const after = requestedUrls.slice(beforeRefusal);
     expect(after.filter((r) => r.url.pathname === `/vocs/${VOC_1}`)).toHaveLength(1);
-    expect(after.filter((r) => r.url.pathname === '/vocs' && r.url.searchParams.get('view') === 'inbox')).toHaveLength(1);
-    expect(after.filter((r) => r.url.pathname === '/vocs' && r.url.searchParams.get('view') === 'triage')).toHaveLength(1);
-    expect(after.filter((r) => r.url.pathname === '/vocs' && r.url.searchParams.get('view') === 'my')).toHaveLength(1);
+    expect(after.filter((r) => r.url.pathname === '/vocs' && r.url.searchParams.get('view') === 'inbox')).toHaveLength(0);
+    expect(client.getQueryCache().findAll({ queryKey: ['vocs', 'inbox'], type: 'active' }).some((query) => query.state.isInvalidated)).toBe(true);
+    expect(after.filter((r) => r.url.pathname === '/vocs' && r.url.searchParams.get('view') === 'triage')).toHaveLength(0);
+    expect(client.getQueryCache().findAll({ queryKey: ['vocs', 'triage'], type: 'active' }).some((query) => query.state.isInvalidated)).toBe(true);
+    expect(after.filter((r) => r.url.pathname === '/vocs' && r.url.searchParams.get('view') === 'my')).toHaveLength(0);
+    expect(client.getQueryCache().findAll({ queryKey: ['vocs', 'my'], type: 'active' }).some((query) => query.state.isInvalidated)).toBe(true);
   });
 
-  it('asks only mounted lists on refusal and marks hidden lists stale until they mount again', async () => {
+  it('marks hidden lists stale, so they ask once when they mount again', async () => {
     let refused = false;
     installTransport({
       inbox: () =>
@@ -775,10 +777,7 @@ describe('request counts for one detail refusal across mounted and hidden lists'
       await client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
     });
 
-    await waitFor(() => {
-      const after = requestedUrls.slice(beforeRefusal);
-      expect(after.filter((r) => r.url.pathname === '/vocs' && r.url.searchParams.get('view') === 'inbox')).toHaveLength(1);
-    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
 
     const whileHidden = requestedUrls.slice(beforeRefusal);
     expect(whileHidden.filter((r) => r.url.pathname === '/vocs' && r.url.searchParams.get('view') === 'triage')).toHaveLength(0);
@@ -932,6 +931,21 @@ describe('a read somebody waits for still arrives after a row was removed', () =
   });
 });
 
+it.each([403, 404])('focus goes to the selected tab when the last triage VOC leaves with a %s', async (status) => {
+  let refused = false;
+  installTransport({
+    triage: () => json({ items: [listRow(VOC_1, '첫 번째 VOC')], page: { has_more: false } }),
+    detail: (id) => (refused ? json({ code: status === 403 ? 'permission.denied' : 'not_found.record', message: 'refused' }, status) : json(detailEnvelope(id, '첫 번째 VOC'))),
+  });
+  mountScreen(<TriageScreen />, { view: 'triage', tab: 'untriaged', managedSystem: MS_A });
+  await screen.findByText('첫 번째 VOC 본문');
+  within(screen.getByTestId('triage-panel-column')).getByRole('button', { name: /확정/ }).focus();
+  refused = true;
+  await rereadDetail(VOC_1);
+  await waitFor(() => expect(screen.queryByTestId('triage-panel-column')).toBeNull());
+  expect(document.activeElement).toBe(screen.getByRole('tab', { selected: true }));
+});
+
 describe('focus stays in the screen when the element that had it leaves with the VOC', () => {
   it.each(['triage row', 'triage panel', 'inbox row'] as const)('%s', async (place) => {
     let summaryMode = false;
@@ -962,28 +976,21 @@ describe('focus stays in the screen when the element that had it leaves with the
 });
 
 describe('a list that keeps naming a VOC whose detail is refused', () => {
-  it('is asked again once, and once more only after the detail answered in full', async () => {
-    let refused = true;
+  it('is not asked by the removal, and an ordinary read that names it again starts no loop', async () => {
     installTransport({
       triage: () => twoRows(),
-      detail: (id) =>
-        refused && id === VOC_1 ? json({ code: 'permission.denied', message: 'forbidden' }, 403) : json(detailEnvelope(id, id === VOC_1 ? '첫 번째 VOC' : '두 번째 VOC')),
+      detail: (id) => (id === VOC_1 ? json({ code: 'permission.denied', message: 'forbidden' }, 403) : json(detailEnvelope(id, '두 번째 VOC'))),
     });
     const lists = () => requestedUrls.filter((r) => r.url.searchParams.get('view') === 'triage').length;
     mountScreen(<TriageScreen />, { view: 'triage', tab: 'untriaged', managedSystem: MS_A });
     await screen.findByText('두 번째 VOC 본문');
     await settle();
+    expect(lists()).toBe(1);
+    await act(async () => { await client.refetchQueries({ queryKey: ['vocs', 'triage'] }); });
+    await settle();
+    await screen.findByText('두 번째 VOC 본문');
     expect(lists()).toBe(2);
     expect(within(screen.getByRole('tabpanel')).queryByText('첫 번째 VOC')).toBeNull();
-
-    refused = false;
-    await act(async () => { await client.refetchQueries({ queryKey: ['vocs', 'triage'] }); });
-    await screen.findByText('첫 번째 VOC 본문');
-    expect(lists()).toBe(3);
-    refused = true;
-    await rereadDetail(VOC_1);
-    await settle();
-    expect(lists()).toBe(4);
   });
 });
 

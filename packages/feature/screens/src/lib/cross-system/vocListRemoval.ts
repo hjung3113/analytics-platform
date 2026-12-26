@@ -153,27 +153,21 @@ function cachedLists(client: QueryClient, families: ReadonlyArray<QueryKey>): Qu
 /**
  * Takes the row out now, and once more when a read that is already running ends, because that answer may be older than the removal. The read
  * itself goes on: a first page or a «더 불러오기» press that somebody waits for still arrives. `afterRead` runs in the same microtask as the
- * second removal, before a list is drawn: with `true` when the list holds the answer of that read, with `false` when the read failed or was
- * cancelled, which can bring back the rows from before it. A read that began after the removal is left alone.
+ * second removal, before a list is drawn. A failed or cancelled read can bring back the rows from before it, so it is handled the same way.
+ * A read that began after the removal is left alone.
  */
-function stripNowAndAfterRead(client: QueryClient, query: Query, normalizedId: string, afterRead?: (answered: boolean) => void): boolean {
+function stripNowAndAfterRead(client: QueryClient, query: Query, normalizedId: string, afterRead?: () => void): void {
   stripVocFromQuery(query, normalizedId);
   const running = query.state.fetchStatus !== 'idle' ? query.promise : undefined;
-  if (running === undefined) return false;
-  const isCached = () => client.getQueryCache().get(query.queryHash) === query;
-  void running.then(
-    () => {
-      if (query.promise !== running || !isCached()) return;
-      stripVocFromQuery(query, normalizedId);
-      afterRead?.(true);
-    },
-    () => {
-      if (!isCached()) return;
-      stripVocFromQuery(query, normalizedId);
-      afterRead?.(false);
-    },
-  );
-  return true;
+  if (running === undefined) return;
+  const again = () => {
+    if (client.getQueryCache().get(query.queryHash) !== query) return;
+    stripVocFromQuery(query, normalizedId);
+    afterRead?.();
+  };
+  void running.then(() => {
+    if (query.promise === running) again();
+  }, again);
 }
 
 /**
@@ -184,28 +178,9 @@ export function stripVocFromCachedLists(client: QueryClient, vocId: string, fami
   for (const query of cachedLists(client, families)) stripNowAndAfterRead(client, query, vocId.toLowerCase());
 }
 
-/** The VOCs whose removal has already asked the lists again, by lower-case ID. */
-const askedFor = new WeakMap<QueryClient, Set<string>>();
-
-/** The detail of this VOC answered in full: a later removal of it asks the lists again. */
-export function markVocRead(client: QueryClient, vocId: string): void {
-  askedFor.get(client)?.delete(vocId.toLowerCase());
-}
-
-/** Whether a removal of this VOC may ask. A list that keeps naming a VOC whose detail is refused would otherwise be asked without end. */
-function mayAskFor(client: QueryClient, normalizedId: string): boolean {
-  const asked = askedFor.get(client) ?? new Set<string>();
-  askedFor.set(client, asked);
-  if (asked.has(normalizedId)) return false;
-  asked.add(normalizedId);
-  return true;
-}
-
 /**
- * Removes one VOC's row from the cached lists in `families`, then asks the server once: a visible operator or `my` list is read again, after
- * the read it may be running. A hidden list and a public list are marked stale and ask on their next mount. A list whose running read fails
- * is not asked again; it shows that failure and its own retry. A further removal of the same VOC, with no full detail in between, only takes
- * the row out and marks the lists stale.
+ * Removes one VOC's row from the cached lists in `families` and marks them stale. It does not read them again: they ask the server on their
+ * next focus or mount, as any stale list does, so the freed place is filled then. Only the menu counts are asked now.
  */
 export function removeVocFromLists(
   client: QueryClient,
@@ -216,21 +191,13 @@ export function removeVocFromLists(
   const lists = cachedLists(client, families);
   const affected = lists.filter((query) => hasVocInQuery(query, normalizedId) || query.state.fetchStatus !== 'idle');
 
-  const mayAsk = affected.length > 0 && mayAskFor(client, normalizedId);
-  const askAgain = (query: Query) => {
-    query.invalidate();
-    if (mayAsk && !isPublicQuery(query) && query.getObserversCount() > 0 && !query.isDisabled()) {
-      void query.fetch().catch(() => undefined);
-    }
-  };
-
   notifyManager.batch(() => {
     for (const query of affected) {
-      const reading = stripNowAndAfterRead(client, query, normalizedId, (answered) => {
-        if (answered) askAgain(query);
-        else if (query.state.data !== undefined) query.invalidate();
+      // An answer to the running read makes the list fresh again, so it is marked once more after it.
+      stripNowAndAfterRead(client, query, normalizedId, () => {
+        if (query.state.data !== undefined) query.invalidate();
       });
-      if (!reading) askAgain(query);
+      if (query.state.data !== undefined) query.invalidate();
     }
 
     // Every cached list has lost the row by now. A list the cache has let go cannot be reached, whether or not another list holds the row,
@@ -241,6 +208,6 @@ export function removeVocFromLists(
         for (const query of client.getQueryCache().findAll({ queryKey: ['vocs', family] })) markVocListAnswer(client, query);
       });
     }
-    if (mayAsk && affected.some((query) => !isPublicQuery(query))) invalidateNavCounts(client);
+    if (affected.some((query) => !isPublicQuery(query))) invalidateNavCounts(client);
   });
 }

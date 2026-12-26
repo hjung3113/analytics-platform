@@ -54,6 +54,8 @@ export function useTriagePages(params: UseVocListParams) {
     isFetching: first.isFetching || more.isFetching,
     // A later page that waits for the network has not answered either.
     fetchStatus: first.fetchStatus === 'idle' ? more.fetchStatus : first.fetchStatus,
+    // A row was taken out here and not by an answer: the items do not say what the server has confirmed.
+    markedStale: client.getQueryCache().findAll({ queryKey: ['vocs', 'triage'], type: 'active' }).some((query) => query.state.isInvalidated),
     hasMore,
     morePending: more.isFetching,
     moreError: more.isError,
