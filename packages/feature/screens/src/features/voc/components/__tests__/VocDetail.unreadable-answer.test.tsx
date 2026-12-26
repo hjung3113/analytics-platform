@@ -346,4 +346,20 @@ describe('unreadable or mismatched-id VOC detail answers', () => {
     expect(document.body.textContent).not.toContain(LOAD_ERROR);
     expect(document.body.textContent).not.toContain('VOC를 찾을 수 없습니다');
   });
+
+  it('reporter detail keeps content and typed reply when a full re-read omits title', async () => {
+    mount(<ReporterVocDetail vocId={VOC_ID} />);
+    const replyField = await screen.findByTestId<HTMLTextAreaElement>('editor-reporter-reply');
+    fireEvent.change(replyField, { target: { value: '제목 누락 재조회 중 작성 중인 답글' } });
+
+    const { title: _omitted, ...withoutTitle } = makeEnvelope(VOC_ID, TITLE);
+    detailAnswer = () => json(withoutTitle);
+    await refetchKey(['voc', VOC_ID]);
+
+    expect(document.body.textContent).toContain(TITLE);
+    expect(document.body.textContent).toContain(BODY_TEXT);
+    expect(screen.getByTestId('editor-reporter-reply')).toHaveValue('제목 누락 재조회 중 작성 중인 답글');
+    expect(document.body.textContent).not.toContain('VOC를 찾을 수 없습니다');
+    await waitFor(() => expect(rereadNotice()).toBeTruthy(), SLOW);
+  });
 });
