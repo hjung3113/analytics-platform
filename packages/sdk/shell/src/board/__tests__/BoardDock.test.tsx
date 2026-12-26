@@ -1512,3 +1512,194 @@ describe('dock renderer: tab total and display groups are separate caps (893e, A
     expect(menuQuery).toHaveBeenCalledTimes(alphas);
   });
 });
+
+describe('dock renderer: pending focus hand-offs respect user focus moves (#4834)', () => {
+  function holdTimers(delays: readonly number[] = [0]) {
+    const real = globalThis.setTimeout;
+    const realClear = globalThis.clearTimeout;
+    let nextId = 100_000;
+    const held = new Map<number, () => void>();
+    const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: TimerHandler, delay?: number, ...args: unknown[]) => {
+      if (typeof fn === 'function' && delays.includes(delay ?? 0)) {
+        const id = nextId++;
+        held.set(id, () => { fn(...args); });
+        return id as unknown as ReturnType<typeof setTimeout>;
+      }
+      return real(fn, delay, ...args);
+    }) as typeof setTimeout);
+    const clearSpy = vi.spyOn(globalThis, 'clearTimeout').mockImplementation(((id?: ReturnType<typeof setTimeout>) => {
+      if (typeof id === 'number' && held.delete(id)) return;
+      realClear(id);
+    }) as typeof clearTimeout);
+    return {
+      count: () => held.size,
+      stopCapturing() { spy.mockRestore(); },
+      flush() {
+        const batch = Array.from(held.entries());
+        held.clear();
+        act(() => { for (const [, fn] of batch) fn(); });
+      },
+      restore() { spy.mockRestore(); clearSpy.mockRestore(); },
+    };
+  }
+
+  it('칸 추가 leaves focus on another pane tab when the person moved focus before the hand-off timer fired', async () => {
+    seed(boardOf([sheet('a', { layout: '1x2', panes: [alpha(w1), beta(w2)] })]));
+    mount('/board?sheet=a');
+    await ready(false);
+    const timers = holdTimers([0]);
+    onTestFinished(() => timers.restore());
+
+    fireEvent.click(screen.getByRole('button', { name: '칸 추가' }));
+    timers.stopCapturing();
+    await waitFor(() => { expect(tabLabels()).toContain('칸 3 · 빈 칸'); });
+    expect(timers.count()).toBeGreaterThan(0);
+
+    act(() => { tabOf('칸 1 · 알파').focus(); });
+    expect(document.activeElement).toBe(tabOf('칸 1 · 알파'));
+
+    timers.flush();
+    expect(document.activeElement).toBe(tabOf('칸 1 · 알파'));
+  });
+
+  it('칸 추가 leaves focus where an arrow key on a tab (dock interaction focus) moved it', async () => {
+    let board = v2Board(boardOf([sheet('a', { layout: '1x2', panes: [alpha(w1), beta(w2)] })]));
+    const [p1, p2] = board.sheets[0].panes;
+    board = setTree(board, 'a', group([p1.id, p2.id], p1.id));
+    seedV2(board);
+    mount('/board?sheet=a');
+    await ready(false);
+
+    act(() => { tabOf('칸 1 · 알파').focus(); });
+    expect(document.activeElement).toBe(tabOf('칸 1 · 알파'));
+
+    const timers = holdTimers([0]);
+    onTestFinished(() => timers.restore());
+
+    fireEvent.click(screen.getByRole('button', { name: '칸 추가' }));
+    timers.stopCapturing();
+    await waitFor(() => { expect(tabLabels()).toContain('칸 3 · 빈 칸'); });
+    expect(document.activeElement).toBe(tabOf('칸 1 · 알파'));
+    expect(timers.count()).toBeGreaterThan(0);
+
+    fireEvent.keyDown(tabOf('칸 1 · 알파'), { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(tabOf('칸 2 · 베타'));
+
+    timers.flush();
+    expect(document.activeElement).toBe(tabOf('칸 2 · 베타'));
+  });
+
+  it('a dock recovery focus in between does not end the 칸 추가 hand-off: the new tab still gets focus', async () => {
+    seed(boardOf([sheet('a', { layout: '1x2', panes: [alpha(w1), beta(w2)] })]));
+    mount('/board?sheet=a');
+    await ready(false);
+    onTestFinished(() => observer.resize(900, 600));
+
+    act(() => { tabOf('칸 1 · 알파').focus(); });
+    expect(document.activeElement).toBe(tabOf('칸 1 · 알파'));
+
+    const timers = holdTimers([0]);
+    onTestFinished(() => timers.restore());
+
+    fireEvent.click(screen.getByRole('button', { name: '칸 추가' }));
+    timers.stopCapturing();
+    await waitFor(() => { expect(tabLabels()).toContain('칸 3 · 빈 칸'); });
+    expect(timers.count()).toBeGreaterThan(0);
+
+    // Narrowing rebuilds the groups; useDockGroupFocus recovers focus to the rebuilt tab with kind='recovery'.
+    observer.resize(600);
+    await waitFor(() => { expect(document.querySelectorAll('.dv-groupview')).toHaveLength(1); });
+    expect(document.activeElement).toBe(tabOf('칸 1 · 알파'));
+
+    timers.flush();
+    expect(document.activeElement).toBe(tabOf('칸 3 · 빈 칸'));
+  });
+
+  it('after maximize ends, a person focus move stops both the toggle hand-off and its fallback', async () => {
+    seed(boardOf([sheet('a', { layout: '1x2', panes: [alpha(w1), beta(w2)] })]));
+    mount('/board?sheet=a');
+    await ready(false);
+
+    fireEvent.click(screen.getByRole('button', { name: '칸 1 최대화' }));
+    await waitFor(() => { expect(screen.getByRole('button', { name: '원래 크기로' })).toBeInTheDocument(); });
+    await waitFor(() => { expect(paneRoot(2).closest('[inert]')).not.toBeNull(); });
+
+    const timers = holdTimers([0]);
+    onTestFinished(() => timers.restore());
+
+    fireEvent.click(screen.getByRole('button', { name: '원래 크기로' }));
+    timers.stopCapturing();
+    await waitFor(() => { expect(paneRoot(2).closest('[inert]')).toBeNull(); });
+    expect(timers.count()).toBeGreaterThan(0);
+
+    act(() => { tabOf('칸 2 · 베타').focus(); });
+    expect(document.activeElement).toBe(tabOf('칸 2 · 베타'));
+
+    timers.flush();
+    expect(document.activeElement).toBe(tabOf('칸 2 · 베타'));
+  });
+
+  it('covering the board while a hand-off waits cancels it: nothing is focused later and no focusin listener is left', async () => {
+    seed(boardOf([sheet('a', { layout: '1x2', panes: [alpha(w1), beta(w2)] })]));
+    mount('/board?sheet=a');
+    await ready(false);
+
+    const added = new Map<EventListenerOrEventListenerObject, boolean>();
+    const realAdd = document.addEventListener.bind(document);
+    const realRemove = document.removeEventListener.bind(document);
+    const captureOf = (options?: boolean | AddEventListenerOptions) =>
+      typeof options === 'boolean' ? options : Boolean(options?.capture);
+    const addSpy = vi.spyOn(document, 'addEventListener').mockImplementation((type, listener, options) => {
+      if (type === 'focusin' && listener) added.set(listener, captureOf(options));
+      realAdd(type, listener, options);
+    });
+    const removeSpy = vi.spyOn(document, 'removeEventListener').mockImplementation((type, listener, options) => {
+      if (type === 'focusin' && listener && added.get(listener) === captureOf(options)) added.delete(listener);
+      realRemove(type, listener, options);
+    });
+    const timers = holdTimers([0]);
+    onTestFinished(() => { timers.restore(); addSpy.mockRestore(); removeSpy.mockRestore(); });
+
+    fireEvent.click(screen.getByRole('button', { name: '칸 추가' }));
+    timers.stopCapturing();
+    await waitFor(() => { expect(tabLabels()).toContain('칸 3 · 빈 칸'); });
+    expect(timers.count()).toBeGreaterThan(0);
+    expect(added.size).toBeGreaterThan(0);
+
+    act(() => { window.history.pushState(null, '', '/beta'); window.dispatchEvent(new PopStateEvent('popstate')); });
+    await waitFor(() => { expect(document.querySelector('[data-board]')?.closest('[hidden], [inert]')).not.toBeNull(); });
+
+    expect(added.size).toBe(0);
+    const before = document.activeElement;
+    timers.flush();
+    expect(document.activeElement).toBe(before);
+    expect(document.activeElement).not.toBe(tabOf('칸 3 · 빈 칸'));
+  });
+
+  it('칸 닫기 leaves focus where the person moved it before the selected-tab hand-off fires', async () => {
+    let board = freshBoard('시트');
+    const id = board.sheets[0].id;
+    board = addPane(addPane(board, id), id);
+    board = setPane(setPane(setPane(board, id, 0, alpha(w1)), id, 1, null), id, 2, alpha(w2));
+    seedV2(board);
+    mount(`/board?sheet=${id}`);
+    await ready(false);
+
+    openMenu(paneMenu(2));
+    const closeItem = await screen.findByRole('menuitem', { name: '칸 2 닫기' });
+    const timers = holdTimers([0]);
+    onTestFinished(() => timers.restore());
+
+    fireEvent.click(closeItem);
+    timers.stopCapturing();
+    await waitFor(() => { expect(tabLabels()).toEqual(['칸 1 · 알파', '칸 2 · 알파']); });
+    expect(timers.count()).toBeGreaterThan(0);
+
+    const addButton = screen.getByRole('button', { name: '칸 추가' });
+    act(() => { addButton.focus(); });
+    expect(document.activeElement).toBe(addButton);
+
+    timers.flush();
+    expect(document.activeElement).toBe(addButton);
+  });
+});

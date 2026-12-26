@@ -1,7 +1,7 @@
 import { Plus, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useLatestRef } from '../latestRef';
-import { DockLayout, DockMenuItem, DockMenuSeparator, dockLayoutMenu, dockStripElement, movePanel, type DockPanel } from '@ap/components/dock';
+import { DockLayout, DockMenuItem, DockMenuSeparator, dockLayoutMenu, dockStripElement, focusSoon, movePanel, type DockPanel } from '@ap/components/dock';
 import { useI18n } from '@ap/kernel';
 import { useHostPlatform, type PaneScreen } from '@ap/kernel/host';
 import { Button, useSurfacePaused } from '@ap/ui';
@@ -86,28 +86,35 @@ export function BoardDock({ sheet, update, paneProps, onSelect, onClear, onClose
   };
   /** Focus goes to an element once the engine has laid the new tree out: the one it had may have been rebuilt or moved to another group. */
   const paused = useSurfacePaused();
+  const pausedRef = useLatestRef(paused);
   // Covering the board drops the focus hand-offs still waiting: they would otherwise land on whatever is in front.
-  const pending = useRef(new Set<ReturnType<typeof setTimeout>>());
-  useEffect(() => {
-    if (!paused) return;
-    for (const timer of pending.current) clearTimeout(timer);
+  const pending = useRef(new Set<() => void>());
+  const cancelAll = useCallback(() => {
+    for (const cancel of Array.from(pending.current)) cancel();
     pending.current.clear();
-  }, [paused]);
-  const later = (run: () => void, ms: number) => {
-    if (paused) return;
-    const timer = setTimeout(() => { pending.current.delete(timer); run(); }, ms);
-    pending.current.add(timer);
+  }, []);
+  useEffect(() => {
+    if (paused) cancelAll();
+  }, [paused, cancelAll]);
+  useEffect(() => cancelAll, [cancelAll]);
+  const focusLater = (find: () => HTMLElement | null | undefined, fallback?: () => void) => {
+    if (pausedRef.current) return;
+    let finished = false;
+    let cancel: (() => void) | undefined;
+    cancel = focusSoon(
+      find,
+      undefined,
+      () => !pausedRef.current && wrap.current?.isConnected === true,
+      outcome => {
+        finished = true;
+        if (cancel) pending.current.delete(cancel);
+        if (outcome === 'gave-up') fallback?.();
+      },
+      { preventScroll: true },
+    );
+    if (!finished) pending.current.add(cancel);
   };
-  const focusSoon = (find: () => HTMLElement | null | undefined, fallback?: () => void) => {
-    let tries = 0;
-    const attempt = () => {
-      const element = find();
-      if (usable(element)) { element.focus({ preventScroll: true }); return; }
-      if (++tries < 10 && wrap.current?.isConnected) later(attempt, 30); else fallback?.();
-    };
-    later(attempt, 0);
-  };
-  const focusTabSoon = (paneId: string) => { focusSoon(() => tabOfPane(paneId)); };
+  const focusTabSoon = (paneId: string) => { focusLater(() => tabOfPane(paneId)); };
 
   // The heads of the panes that are their group's active tab, by pane: the slot each draws into and the strip it is fitted against.
   const [heads, setHeads] = useState<Record<string, HeadInfo>>({});
@@ -135,7 +142,7 @@ export function BoardDock({ sheet, update, paneProps, onSelect, onClear, onClose
     // another group (`칸 추가` ended the maximize and selected the new pane there): focus stays where the user pressed.
     const current = latestSelected.current;
     if (!groupHolding(tree, was)?.panes.includes(current)) return;
-    focusSoon(() => toggleOfPane(current), () => {
+    focusLater(() => toggleOfPane(current), () => {
       const pane = Array.from(wrap.current?.querySelectorAll<HTMLElement>('[data-pane-id]') ?? []).find(item => item.dataset.paneIndex === String(numberOf(current) - 1));
       if (usable(pane)) pane.focus({ preventScroll: true }); else heading.current?.focus({ preventScroll: true });
     });
@@ -168,7 +175,7 @@ export function BoardDock({ sheet, update, paneProps, onSelect, onClear, onClose
     // Move targets are numbered by the lowest pane number of the group (a dock tree does not carry it), so the board hands the helper that order.
     const menu = dockLayoutMenu(toDockTree(tree), paneId, { maximized: maximizedHere(paneId), orderOf: group => Math.min(...group.panels.map(numberOf)) });
     if (menu.maximized) {
-      return <DockMenuItem onSelect={() => { afterMenuClose.current = () => { focusSoon(() => toggleOfPane(paneId)); }; onMaximizedChange(null); }}>{text.restoreSize}</DockMenuItem>;
+      return <DockMenuItem onSelect={() => { afterMenuClose.current = () => { focusLater(() => toggleOfPane(paneId)); }; onMaximizedChange(null); }}>{text.restoreSize}</DockMenuItem>;
     }
     const move = (build: Parameters<typeof command>[0]) => { afterMenuClose.current = () => { focusTabSoon(paneId); }; command(build); };
     const split = menu.split;
@@ -197,7 +204,7 @@ export function BoardDock({ sheet, update, paneProps, onSelect, onClear, onClose
         onClosePane={slot.screen === null && sheet.panes.length > 1 ? () => {
           onClosePane(index);
           // The pane (and the menu that closed it) is gone: focus goes to the selected pane's tab.
-          later(() => { tabOfPane(latestSelected.current)?.focus({ preventScroll: true }); }, 0);
+          focusLater(() => tabOfPane(latestSelected.current));
         } : undefined} />,
     };
   });

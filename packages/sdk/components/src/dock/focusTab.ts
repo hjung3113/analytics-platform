@@ -26,41 +26,40 @@ function focusWhenDrawn(
   find: () => HTMLElement | null | undefined,
   focus: (element: HTMLElement) => void,
   alive: () => boolean = () => true,
-  done?: () => void,
+  done?: (outcome: 'focused' | 'gave-up' | 'interrupted' | 'stopped' | 'cancelled') => void,
   ignoreFocus?: (target: EventTarget | null) => boolean,
 ): () => void {
   let tries = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let finished = false;
-  const finish = () => {
+  const finish = (outcome: 'focused' | 'gave-up' | 'interrupted' | 'stopped' | 'cancelled') => {
     if (finished) return;
     finished = true;
     clearTimeout(timer);
     document.removeEventListener('focusin', onFocus, true);
-    done?.();
+    done?.(outcome);
   };
   function onFocus(event: FocusEvent) {
-    if (!isRecoveryFocus() && !ignoreFocus?.(event.target)) finish();
+    if (!isRecoveryFocus() && !ignoreFocus?.(event.target)) finish('interrupted');
   }
   const attempt = () => {
     if (finished) return;
-    if (!alive()) { finish(); return; }
+    if (!alive()) { finish('stopped'); return; }
     const element = find();
     if (element?.isConnected && !element.closest('[inert], [hidden]')) {
       programmaticFocus(() => { focus(element); }, 'recovery');
-      finish();
+      finish('focused');
     } else if (++tries < 10) timer = setTimeout(attempt, 30);
-    else finish();
+    else finish('gave-up');
   };
   document.addEventListener('focusin', onFocus, true);
   timer = setTimeout(attempt, 0);
-  return finish;
+  return () => { finish('cancelled'); };
 }
 
 /**
  * Focuses the tab of `panelId` in the layout under `root` once the engine has laid a changed tree out: the tab it had may have been rebuilt or
- * moved to another group, so it retries for about 300 ms. Same retry as the board's `focusTabSoon`; the board keeps its own copy because the
- * dependency direction forbids `@ap/shell` importing it from here.
+ * moved to another group, so it retries for about 300 ms. The board shares the underlying `focusSoon` retry through `@ap/components/dock`.
  */
 export function focusTabSoon(root: () => HTMLElement | null | undefined, panelId: string, placement?: RowPlacement): () => void {
   return focusTabWhenDrawn(root, () => workspaceTab(root(), panelId), placement);
@@ -95,9 +94,16 @@ export function focusSoon(
   find: () => HTMLElement | null | undefined,
   ignoreFocus?: (target: EventTarget | null) => boolean,
   alive?: () => boolean,
-  done?: () => void,
+  done?: (outcome: 'focused' | 'gave-up' | 'interrupted' | 'stopped' | 'cancelled') => void,
+  options?: { preventScroll?: boolean },
 ): () => void {
-  return focusWhenDrawn(find, element => { element.focus(); }, alive, done, ignoreFocus);
+  return focusWhenDrawn(
+    find,
+    element => { element.focus(options?.preventScroll ? { preventScroll: true } : undefined); },
+    alive,
+    done,
+    ignoreFocus,
+  );
 }
 
 const shown = (element: Element | null | undefined): element is HTMLElement =>
