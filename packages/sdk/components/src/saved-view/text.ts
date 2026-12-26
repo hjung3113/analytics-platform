@@ -167,8 +167,8 @@ export function contentLines(view: SavedView, tx: (text: Text) => string, lang: 
   return lines;
 }
 
-export const failureText = (outcome: Extract<Result<unknown>, { ok: false }>, tx: (text: Text) => string): string =>
-  tx(COMPONENTS_MESSAGES[FAILURE_KEYS[outcome.reason]]);
+export const failureText = (outcome: Extract<Result<unknown>, { ok: false }>, tx: (text: Text) => string, options?: { overwrite?: boolean }): string =>
+  tx(COMPONENTS_MESSAGES[options?.overwrite && outcome.reason === 'conflict' ? 'svFailureOverwriteConflict' : FAILURE_KEYS[outcome.reason]]);
 
 export const memberCountText = (n: number, lang: Lang): string => formatText(COMPONENTS_MESSAGES.svMemberCount, lang, { count: n });
 export const groupCreatedText = (name: string, lang: Lang): string => formatText(COMPONENTS_MESSAGES.svGroupCreated, lang, { name });

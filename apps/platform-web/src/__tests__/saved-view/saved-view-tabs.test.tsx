@@ -197,8 +197,7 @@ async function makeChart() {
   await settle();
 }
 
-it('a chart saved slowly while its tab is left, shown and left again: the next save is refused with its message, and pressing it again stores the chart and the condition', async () => {
-  const CONFLICT = '다른 곳에서 먼저 바뀌었습니다. 바뀐 저장본을 불러왔습니다. 내용을 확인하고 다시 저장하세요.';
+it('a chart saved slowly while its tab is left, shown and left again: the next save asks before overwriting, and confirming stores the chart and the condition', async () => {
   const stored = () => { const view = store.rows.get('Chart')!; return view.kind === 'menu-view' ? { version: view.version, module: new Map(view.page as [string, string][]).get('drillModule'), charts: view.panels?.instances.map(({ id }) => id) } : null; };
   /** The step the path on the screen marks as the current one. */
   const shownStep = () => [...document.querySelectorAll('[aria-current=step]')].map(node => node.textContent);
@@ -224,13 +223,13 @@ it('a chart saved slowly while its tab is left, shown and left again: the next s
 
   await click(cards()[0]!);
   await click(control('button', 'PM2 단계로 이동'));
-  expect(screen.queryByText(CONFLICT)).toBeNull();
-  await saveOver(true);
-  expect(screen.getByText(CONFLICT)).toBeVisible();
-  expect(stored()).toEqual({ version: 2, module: 'PM1', charts: ['chart-1', 'chart-2'] });
   expect([await seen(), shownStep()]).toEqual([{ open: true, changed: true, charts: 2, stored: 2 }, ['Module: PM2']]);
-
+  expect(screen.queryByRole('alertdialog', { name: '저장본이 바뀌었습니다' })).toBeNull();
   await saveOver(true);
+  const ask = await screen.findByRole('alertdialog', { name: '저장본이 바뀌었습니다' });
+  expect(stored()).toEqual({ version: 2, module: 'PM1', charts: ['chart-1', 'chart-2'] });
+
+  await click(within(ask).getByRole('button', { name: '덮어쓰기' }));
   expect(screen.getByText('현재 뷰에 저장했습니다.')).toBeVisible();
   expect(stored()).toEqual({ version: 3, module: 'PM2', charts: ['chart-1', 'chart-2'] });
   expect([await seen(), shownStep()]).toEqual([{ open: true, changed: false, charts: 2, stored: 2 }, ['Module: PM2']]);
@@ -259,8 +258,9 @@ it('while a save has no answer, «현재 뷰에 저장» from the menu and from 
   answer();
   await settle();
   expect([sent, store.rows.get('Chart')!.version]).toEqual([1, 2]);
-  // The same dialog saves what it was opened with.
+  // Under #4745 C1, the dialog opened at v1 before the in-flight save landed at v2 asks before overwriting v2.
   await click(dialog.getByRole('button', { name: '저장' }));
+  await click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '덮어쓰기' }));
   await waitFor(() => { expect(screen.queryByRole('dialog', { name: '뷰 저장' })).toBeNull(); });
   expect([sent, store.rows.get('Chart')!.version, await seen()]).toEqual([2, 3, { ...kept, changed: false, stored: 2 }]);
 });

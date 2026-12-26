@@ -23,7 +23,7 @@ import {
   SelectTrigger,
   SelectValue,
   Textarea,
-  useImeEnterGuard,
+  useFormSurface,
 } from '@ap/ui';
 import { zodResolver } from '@hookform/resolvers/zod';
 import type * as React from 'react';
@@ -54,7 +54,6 @@ export function CreateFindingFromClusterModal({
   cluster: Pick<VocClusterDto, 'id' | 'title' | 'summary' | 'members'>;
   onClose: () => void;
 }): React.ReactElement {
-  const ime = useImeEnterGuard();
   const navigate = useHostNavigate();
   const { canLink, notifyError, notifySuccess } = useHostSeam();
   const { key: idempotencyKey, markConsumed } = useIdempotencyKey();
@@ -118,6 +117,7 @@ export function CreateFindingFromClusterModal({
       {
         onSuccess: (finding) => {
           markConsumed();
+          surface.markSaved();
           form.reset({
             title: cluster.title,
             summary: cluster.summary ?? '',
@@ -149,12 +149,26 @@ export function CreateFindingFromClusterModal({
   }
 
   const isSubmitting = mutation.isPending;
+  const [title, summary] = form.watch(['title', 'summary']);
+  // The text this opening was filled with: the cluster itself can be read again while the form is open.
+  const prefill = form.formState.defaultValues;
+  const surface = useFormSurface({
+    values: null,
+    dirty:
+      title.trim() !== (prefill?.title ?? '').trim() ||
+      summary.trim() !== (prefill?.summary ?? '').trim(),
+    active: open,
+    modal: true,
+    onClose: closeAndReset,
+    onSubmit: () => form.handleSubmit(handleSubmit)(),
+  });
 
   return (
+    <>
     <Dialog
       open={open}
       onOpenChange={(isOpen) => {
-        if (!isOpen && !mutation.isPending) closeAndReset();
+        if (!mutation.isPending) surface.onOpenChange(isOpen);
       }}
     >
       <DialogContent className="max-w-lg" data-testid="create-finding-from-cluster-modal">
@@ -163,13 +177,9 @@ export function CreateFindingFromClusterModal({
         </DialogHeader>
 
         <form
-          onKeyDown={ime.onKeyDown}
-          onCompositionStart={ime.onCompositionStart}
-          onCompositionEnd={ime.onCompositionEnd}
+          {...surface.formProps}
           id="create-finding-from-cluster-form"
           data-testid="create-finding-from-cluster-form"
-          onSubmit={form.handleSubmit(handleSubmit)}
-          noValidate
           className="flex flex-col gap-4"
         >
           {/* Title */}
@@ -291,7 +301,7 @@ export function CreateFindingFromClusterModal({
           <Button
             type="button"
             variant="secondary"
-            onClick={closeAndReset}
+            onClick={() => surface.requestExit()}
             disabled={isSubmitting}
             data-testid="create-finding-from-cluster-cancel"
           >
@@ -308,5 +318,7 @@ export function CreateFindingFromClusterModal({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    {surface.confirmation}
+    </>
   );
 }

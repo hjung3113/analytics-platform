@@ -1,4 +1,4 @@
-import { useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useReducer, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { RadioGroup, RadioGroupItem } from '@ap/ui';
 import { itemAt } from './itemAt';
 
@@ -26,10 +26,13 @@ export function SegmentedRadio<T extends string>({ label, labelledBy, value, onC
   // report a keyboard move a second time before the parent re-renders.
   const reported = useRef(value);
   reported.current = value;
+  // An owner may keep the old value, as when it asks first. The re-render then drops the report, so the same option can be chosen again.
+  const [, settle] = useReducer((count: number) => count + 1, 0);
   const report = (next: T) => {
     if (next === reported.current) return;
     reported.current = next;
     onChange(next);
+    settle();
   };
   // The keyboard contract (a11y.test.tsx) needs the target focused and selected synchronously; Radix roving focus
   // defers focus to a timer. Handling the keys in the capture phase with preventDefault makes Radix skip its own handler.

@@ -17,6 +17,7 @@ export const TASK_REQUEST_COPY = {
   evidenceNoteRequired: '근거 메모를 입력해 주세요.',
   submittingDecision: '결정을 처리하는 중입니다.',
   decisionComplete: '결정 처리가 완료되었습니다.',
+  decisionAlreadyHandled: '이미 처리된 요청이라 이 결정은 저장되지 않았습니다.',
   unassigned: '담당자 없음',
   unknownTeam: '이름 확인 불가',
   assigneesLoading: '담당자 후보를 불러오는 중…',

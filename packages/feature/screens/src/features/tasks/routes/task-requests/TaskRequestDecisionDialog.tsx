@@ -11,6 +11,7 @@ import {
   DialogTitle,
   FormField,
   Textarea,
+  useFormSurface,
   useValidatedSubmit,
 } from '@ap/ui';
 import { Loader2 } from 'lucide-react';
@@ -24,6 +25,7 @@ export interface DecisionDialogState {
   value: string;
   error: string | null;
   reasonInvalid?: boolean;
+  blocked?: boolean;
 }
 
 export function TaskRequestDecisionDialog({
@@ -164,6 +166,8 @@ export function TaskRequestDecisionDialog({
           };
   const inputId = `task-request-${content?.action}-reason`;
   const reasonRef = React.useRef<HTMLTextAreaElement>(null);
+  const cancelRef = React.useRef<HTMLButtonElement>(null);
+  const submitRef = React.useRef<HTMLButtonElement>(null);
   const serverReasonError =
     content && content.error !== null && content.reasonInvalid !== false
       ? content.error
@@ -182,11 +186,37 @@ export function TaskRequestDecisionDialog({
   React.useLayoutEffect(() => {
     if (serverReasonError) reasonRef.current?.focus();
   }, [opening.key, serverReasonError]);
+  const isBlocked = Boolean(liveDialog?.blocked);
+  React.useLayoutEffect(() => {
+    if (!isBlocked) return;
+    const active = document.activeElement;
+    if (
+      !active ||
+      active === document.body ||
+      active === submitRef.current ||
+      (active instanceof HTMLButtonElement && active.disabled)
+    ) {
+      cancelRef.current?.focus();
+    }
+  }, [opening.key, isBlocked]);
   const fieldError = errors.reason ?? serverReasonError;
   const submit = handleSubmit({ reason: content?.value ?? '' });
+  const surface = useFormSurface({
+    values: null,
+    dirty: (liveDialog?.value ?? '').trim() !== '',
+    active: liveDialog !== null,
+    modal: true,
+    onClose: dismiss,
+    // The form below keeps its own submit: the panel's handler takes the event.
+    onSubmit: () => undefined,
+  });
+  function requestDismiss() {
+    if (!isSubmitting && !successfulClose) surface.requestExit();
+  }
 
   return (
-    <Dialog open={liveDialog !== null} onOpenChange={(open) => !open && dismiss()}>
+    <>
+    <Dialog open={liveDialog !== null} onOpenChange={(open) => !open && requestDismiss()}>
       {content && (
         <DialogContent
           key={opening.key}
@@ -231,8 +261,9 @@ export function TaskRequestDecisionDialog({
           </DialogHeader>
           {successfulClose && recovery}
           <form
+            {...surface.formProps}
             onSubmit={(event) => {
-              if (isSubmitting || successfulClose) {
+              if (isSubmitting || successfulClose || liveDialog?.blocked) {
                 event.preventDefault();
                 return;
               }
@@ -269,6 +300,7 @@ export function TaskRequestDecisionDialog({
             )}
             <DialogFooter spacing="compact">
               <Button
+                ref={cancelRef}
                 type="button"
                 variant="secondary"
                 disabled={isSubmitting || successfulClose}
@@ -279,14 +311,15 @@ export function TaskRequestDecisionDialog({
                       ? TASK_REQUEST_COPY.decisionComplete
                       : undefined
                 }
-                onClick={dismiss}
+                onClick={requestDismiss}
                 data-testid="task-request-decision-cancel"
               >
                 취소
               </Button>
               <Button
+                ref={submitRef}
                 type="submit"
-                disabled={successfulClose}
+                disabled={successfulClose || Boolean(liveDialog?.blocked)}
                 aria-busy={isSubmitting}
                 aria-disabled={isSubmitting || undefined}
               >
@@ -298,5 +331,7 @@ export function TaskRequestDecisionDialog({
         </DialogContent>
       )}
     </Dialog>
+    {surface.confirmation}
+    </>
   );
 }

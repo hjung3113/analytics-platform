@@ -781,7 +781,7 @@ function FileUploadSession({
 
   const capacitySummary = [...new Set(retryable.map(row => row.reason))]
     .filter(reason => reason === 'busy' || reason === 'rate_limit').map(reason => m(FAILURE_MESSAGE[reason])).join(' ');
-  if (handoffStatus) button = <>{button}<div ref={restorePanelFocus} tabIndex={-1} className="flex flex-wrap items-center gap-2">
+  const handoffNotice = handoffStatus ? <div ref={restorePanelFocus} tabIndex={-1} className="flex flex-wrap items-center gap-2">
     <p className="t-caption text-text-secondary">{held ? holdReason : m('fileAttachHandoffChecking')}</p>
     {held && <>
       <Button type="button" size="toolbar" variant="secondary" disabled={!canPick} onClick={() => {
@@ -790,7 +790,7 @@ function FileUploadSession({
       }}>{m('fileAttachHandoffContinue')}</Button>
       <Button type="button" size="toolbar" variant="outline" onClick={cancelBatch}>{m('fileAttachHandoffDiscard')}</Button>
     </>}
-  </div></>;
+  </div> : null;
 
   const orderedRows = sortByName ? [...rows].sort((left, right) => {
     const leftPending = left.state === 'queued' || left.state === 'uploading';
@@ -857,6 +857,7 @@ function FileUploadSession({
   const noticeAfterRows = atomic && dropZone?.noticePlacement === 'after-rows';
   const visibleNotice = notice && <p className="t-caption break-keep text-text-secondary">{notice}</p>;
   const warning = storageWarning && <p role={dropZone ? undefined : 'status'} className="t-caption break-keep text-text-secondary">{storageWarning}</p>;
+  const hasButtonSiblings = !!(dropZone?.onBatchHandoff || waitStatus);
   function renderSlots(announcement: ReactNode, waitSummary: ReactNode) {
     const rows = (atomic && (visibleNotice || uploadRows || (noticeAfterRows && waitSummary))) || warning ? <div className="grid gap-1.5">
       {!noticeAfterRows && visibleNotice}
@@ -865,7 +866,7 @@ function FileUploadSession({
       {warning}
     </div> : uploadRows;
     return children({
-      button: announcement ? <>{button}{announcement}{!noticeAfterRows && waitSummary}</> : button,
+      button: hasButtonSiblings ? <>{button}{handoffNotice}{announcement}{announcement && !noticeAfterRows && waitSummary}</> : button,
       rows: reasonInRows && (reason || rows) ? <>{reason}{rows}</> : rows,
     });
   }

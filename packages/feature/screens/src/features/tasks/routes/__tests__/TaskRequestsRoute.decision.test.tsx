@@ -1003,6 +1003,8 @@ describe('TaskRequestsRoute decision dialogs', () => {
         );
         if (dismissal === 'Escape') fireEvent.keyDown(dialog, { key: 'Escape' });
         else fireEvent.click(within(dialog).getByTestId('task-request-decision-cancel'));
+        // The typed reason is asked about first (#4801).
+        fireEvent.click(await screen.findByRole('button', { name: '버리기' }));
         expect(dialog).toBeInTheDocument();
         expect(dialog).toHaveAttribute('data-state', 'closed');
         expect(
