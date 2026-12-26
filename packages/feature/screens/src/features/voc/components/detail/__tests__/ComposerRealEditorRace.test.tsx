@@ -717,4 +717,300 @@ describe('C5g (real editor, detail panel): status baseline across discard and sa
     expect(onCloseRequest).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
   });
+
+  it('C5i: discard while send A is held then late success + re-read follows new status and lets B send at once', async () => {
+    const RECEIVED_VOC: VocDetailEnvelope = {
+      ...BASE_VOC,
+      reporter_facing_status: 'received',
+      updated_at: '2026-05-01T00:00:00Z',
+      next_reporter_states: { allowed: ['reviewing', 'progress'], forbidden: {} },
+    } as unknown as VocDetailEnvelope;
+    const REVIEWING_VOC: VocDetailEnvelope = {
+      ...BASE_VOC,
+      reporter_facing_status: 'reviewing',
+      updated_at: '2026-05-01T00:01:00Z',
+      next_reporter_states: {
+        allowed: ['progress', 'prep'],
+        forbidden: { received: '다시 접수 상태로 돌릴 수 없습니다.' },
+      },
+    } as unknown as VocDetailEnvelope;
+
+    let resolveSendA!: () => void;
+    const sentBodies: Array<{ next_reporter_facing_status: string; body_rich_content: unknown }> = [];
+    vi.mocked(apiClient).mockImplementation((method, _path, options) => {
+      if (method !== 'POST') {
+        return Promise.resolve({ data: { items: [] }, status: 200, headers: new Headers() } as never);
+      }
+      const body = (options as { body: { next_reporter_facing_status: string; body_rich_content: unknown } }).body;
+      sentBodies.push(body);
+      if (sentBodies.length === 1) {
+        return new Promise((resolve) => {
+          resolveSendA = () =>
+            resolve({
+              data: { voc: REVIEWING_VOC },
+              status: 201,
+              headers: new Headers(),
+            } as never);
+        });
+      }
+      return Promise.resolve({
+        data: { voc: { ...REVIEWING_VOC, updated_at: '2026-05-01T00:02:00Z' } },
+        status: 201,
+        headers: new Headers(),
+      } as never);
+    });
+
+    let latestDirty = false;
+    let discardFn: (() => void) | null = null;
+    const Wrapper = makeQueryWrapper();
+    const ui = (voc: VocDetailEnvelope) => (
+      <Wrapper>
+        <ComposerSection
+          voc={voc}
+          me={ME}
+          canTriage
+          onDirtyChange={(dirty) => { latestDirty = dirty; }}
+          onRegisterDiscard={(fn) => { discardFn = fn; }}
+        />
+      </Wrapper>
+    );
+    const { rerender } = render(ui(RECEIVED_VOC));
+
+    const editor = await getLiveEditor('public-update-composer');
+    fireEvent.click(screen.getByRole('combobox', { name: '다음 공개 상태 선택' }));
+    fireEvent.click(await screen.findByRole('option', { name: '검토 중' }));
+    act(() => { editor.commands.setContent('답변 A'); });
+    await waitFor(() => expect(latestDirty).toBe(true));
+
+    fireEvent.click(screen.getByRole('button', { name: '답변 공개' }));
+    await waitFor(() => expect(resolveSendA).toBeDefined());
+
+    // Discard while same VOC stays open.
+    act(() => { discardFn?.(); });
+    await waitFor(() => expect(latestDirty).toBe(false));
+    expect(editor.getText()).toBe('');
+
+    // Late success of A arrives and detail re-reads with 'reviewing'.
+    await act(async () => {
+      resolveSendA();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    rerender(ui(REVIEWING_VOC));
+
+    expect(screen.getByRole('combobox', { name: '다음 공개 상태 선택' })).toHaveValue('reviewing');
+    expect(
+      screen.queryByText('선택한 상태로는 더 이상 전환할 수 없습니다'),
+    ).not.toBeInTheDocument();
+    expect(latestDirty).toBe(false);
+
+    // Typing B lets it send immediately with the current status ('reviewing').
+    act(() => { editor.commands.setContent('답변 B'); });
+    const publish = screen.getByRole('button', { name: '답변 공개' });
+    await waitFor(() => expect(publish).not.toBeDisabled());
+    fireEvent.click(publish);
+
+    await waitFor(() => expect(sentBodies).toHaveLength(2));
+    expect(sentBodies[1]?.next_reporter_facing_status).toBe('reviewing');
+  });
+
+  it('C5i sibling: a pick made after discard and before the late success stays', async () => {
+    const RECEIVED_VOC: VocDetailEnvelope = {
+      ...BASE_VOC,
+      reporter_facing_status: 'received',
+      updated_at: '2026-05-01T00:00:00Z',
+      next_reporter_states: { allowed: ['reviewing', 'progress'], forbidden: {} },
+    } as unknown as VocDetailEnvelope;
+    const REVIEWING_VOC: VocDetailEnvelope = {
+      ...BASE_VOC,
+      reporter_facing_status: 'reviewing',
+      updated_at: '2026-05-01T00:01:00Z',
+      next_reporter_states: { allowed: ['progress', 'prep'], forbidden: {} },
+    } as unknown as VocDetailEnvelope;
+
+    let resolveSendA!: () => void;
+    vi.mocked(apiClient).mockImplementation((method) => {
+      if (method !== 'POST') {
+        return Promise.resolve({ data: { items: [] }, status: 200, headers: new Headers() } as never);
+      }
+      return new Promise((resolve) => {
+        resolveSendA = () =>
+          resolve({
+            data: { voc: REVIEWING_VOC },
+            status: 201,
+            headers: new Headers(),
+          } as never);
+      });
+    });
+
+    let latestDirty = false;
+    let discardFn: (() => void) | null = null;
+    const Wrapper = makeQueryWrapper();
+    const ui = (voc: VocDetailEnvelope) => (
+      <Wrapper>
+        <ComposerSection
+          voc={voc}
+          me={ME}
+          canTriage
+          onDirtyChange={(dirty) => { latestDirty = dirty; }}
+          onRegisterDiscard={(fn) => { discardFn = fn; }}
+        />
+      </Wrapper>
+    );
+    const { rerender } = render(ui(RECEIVED_VOC));
+
+    const editor = await getLiveEditor('public-update-composer');
+    fireEvent.click(screen.getByRole('combobox', { name: '다음 공개 상태 선택' }));
+    fireEvent.click(await screen.findByRole('option', { name: '검토 중' }));
+    act(() => { editor.commands.setContent('답변 A'); });
+    fireEvent.click(screen.getByRole('button', { name: '답변 공개' }));
+    await waitFor(() => expect(resolveSendA).toBeDefined());
+
+    act(() => { discardFn?.(); });
+    await waitFor(() => expect(latestDirty).toBe(false));
+
+    // Pick 'progress' after discard and before A succeeds.
+    fireEvent.click(screen.getByRole('combobox', { name: '다음 공개 상태 선택' }));
+    fireEvent.click(await screen.findByRole('option', { name: '처리 중' }));
+    await waitFor(() => expect(latestDirty).toBe(true));
+
+    await act(async () => {
+      resolveSendA();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    rerender(ui(REVIEWING_VOC));
+
+    expect(screen.getByRole('combobox', { name: '다음 공개 상태 선택' })).toHaveValue('progress');
+    expect(latestDirty).toBe(true);
+  });
+
+  it('C5h: after success and another person moving the VOC, picking current status with an empty editor closes without asking', async () => {
+    const PREP_VOC: VocDetailEnvelope = {
+      ...PROGRESS_VOC,
+      reporter_facing_status: 'prep',
+      updated_at: '2026-05-02T00:00:00Z',
+      next_reporter_states: { allowed: ['progress', 'resolved'], forbidden: {} },
+    } as unknown as VocDetailEnvelope;
+    const MOVED_BACK_PROGRESS_VOC: VocDetailEnvelope = {
+      ...PROGRESS_VOC,
+      reporter_facing_status: 'progress',
+      updated_at: '2026-05-03T00:00:00Z',
+      next_reporter_states: { allowed: ['prep', 'resolved'], forbidden: {} },
+    } as unknown as VocDetailEnvelope;
+
+    vi.mocked(apiClient).mockImplementation((method) => {
+      if (method !== 'POST') {
+        return Promise.resolve({ data: { items: [] }, status: 200, headers: new Headers() } as never);
+      }
+      return Promise.resolve({
+        data: { voc: PREP_VOC },
+        status: 201,
+        headers: new Headers(),
+      } as never);
+    });
+
+    let latestDirty = false;
+    const onCloseRequest = vi.fn();
+    const Wrapper = makeQueryWrapper();
+    const ui = (voc: VocDetailEnvelope) => (
+      <Wrapper>
+        <ComposerSection
+          voc={voc}
+          me={ME}
+          canTriage
+          onDirtyChange={(dirty) => { latestDirty = dirty; }}
+          onCloseRequest={onCloseRequest}
+        />
+      </Wrapper>
+    );
+    const { rerender } = render(ui(PROGRESS_VOC));
+
+    const editor = await getLiveEditor('public-update-composer');
+    act(() => { editor.commands.setContent('준비 완료'); });
+    fireEvent.click(screen.getByRole('combobox', { name: '다음 공개 상태 선택' }));
+    fireEvent.click(await screen.findByRole('option', { name: '해결 준비 중' }));
+    fireEvent.click(screen.getByRole('button', { name: '답변 공개' }));
+
+    await waitFor(() => expect(editor.getText()).toBe(''));
+    rerender(ui(PREP_VOC));
+    // Another person moves the VOC to 'progress'.
+    rerender(ui(MOVED_BACK_PROGRESS_VOC));
+
+    // Pick '처리 중 (현재)' with an empty editor: closing must not ask.
+    fireEvent.click(screen.getByRole('combobox', { name: '다음 공개 상태 선택' }));
+    fireEvent.click(await screen.findByRole('option', { name: '처리 중 (현재)' }));
+    await waitFor(() => expect(latestDirty).toBe(false));
+
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }));
+    expect(onCloseRequest).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
+  it('re-read during an unpicked send keeps staged status until own publish settles, clears the unchanged sent draft, and does not alter the running request', async () => {
+    const RECEIVED_VOC: VocDetailEnvelope = {
+      ...BASE_VOC,
+      reporter_facing_status: 'received',
+      updated_at: '2026-05-01T00:00:00Z',
+      next_reporter_states: { allowed: ['reviewing'], forbidden: {} },
+    } as unknown as VocDetailEnvelope;
+    const REVIEWING_VOC: VocDetailEnvelope = {
+      ...BASE_VOC,
+      reporter_facing_status: 'reviewing',
+      updated_at: '2026-05-01T00:01:00Z',
+      next_reporter_states: { allowed: ['progress'], forbidden: {} },
+    } as unknown as VocDetailEnvelope;
+
+    let resolveSend!: () => void;
+    const sentStatuses: string[] = [];
+    vi.mocked(apiClient).mockImplementation((method, _path, options) => {
+      if (method !== 'POST') {
+        return Promise.resolve({ data: { items: [] }, status: 200, headers: new Headers() } as never);
+      }
+      sentStatuses.push(
+        (options as { body: { next_reporter_facing_status: string } }).body.next_reporter_facing_status,
+      );
+      return new Promise((resolve) => {
+        resolveSend = () =>
+          resolve({
+            data: { voc: RECEIVED_VOC },
+            status: 201,
+            headers: new Headers(),
+          } as never);
+      });
+    });
+
+    let latestDirty = false;
+    const Wrapper = makeQueryWrapper();
+    const ui = (voc: VocDetailEnvelope) => (
+      <Wrapper>
+        <ComposerSection
+          voc={voc}
+          me={ME}
+          canTriage
+          onDirtyChange={(dirty) => { latestDirty = dirty; }}
+        />
+      </Wrapper>
+    );
+    const { rerender } = render(ui(RECEIVED_VOC));
+
+    const editor = await getLiveEditor('public-update-composer');
+    act(() => { editor.commands.setContent('상태 미선택 답변'); });
+    fireEvent.click(screen.getByRole('button', { name: '답변 공개' }));
+    await waitFor(() => expect(resolveSend).toBeDefined());
+    expect(sentStatuses).toEqual(['received']);
+
+    // While POST is in flight, a re-read alone does not move stagedStatus.
+    rerender(ui(REVIEWING_VOC));
+    expect(screen.getByRole('combobox', { name: '다음 공개 상태 선택' })).toHaveValue('received');
+    expect(sentStatuses).toEqual(['received']);
+
+    await act(async () => {
+      resolveSend();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    expect(screen.getByRole('combobox', { name: '다음 공개 상태 선택' })).toHaveValue('reviewing');
+    expect(editor.getText()).toBe('');
+    expect(latestDirty).toBe(false);
+    expect(sentStatuses).toEqual(['received']);
+  });
 });

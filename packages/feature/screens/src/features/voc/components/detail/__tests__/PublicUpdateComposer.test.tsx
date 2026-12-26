@@ -444,4 +444,123 @@ describe('<PublicUpdateComposer>', () => {
       body: { next_reporter_facing_status: 'resolved' },
     });
   });
+
+  // ── W-4801C15: stagedStatus keeps main rule; moves only on own publish ───────
+
+  it('keeps staged status, shows the notice, and blocks publish when another person moves the VOC with nothing picked, before and after an own success', async () => {
+    const REVIEWING_FORBID_RECEIVED = {
+      ...BASE_VOC,
+      reporter_facing_status: 'reviewing',
+      updated_at: '2026-05-01T00:01:00Z',
+      next_reporter_states: {
+        allowed: ['progress'],
+        forbidden: { received: '접수됨으로 되돌릴 수 없습니다.' },
+      },
+    } as unknown as VocDetailEnvelope;
+    const PROGRESS_VOC = {
+      ...BASE_VOC,
+      reporter_facing_status: 'progress',
+      updated_at: '2026-05-01T00:02:00Z',
+      next_reporter_states: { allowed: ['prep', 'resolved'], forbidden: {} },
+    } as unknown as VocDetailEnvelope;
+    const RESOLVED_FORBID_PROGRESS = {
+      ...BASE_VOC,
+      reporter_facing_status: 'resolved',
+      updated_at: '2026-05-01T00:03:00Z',
+      next_reporter_states: {
+        allowed: ['closed'],
+        forbidden: { progress: '해결됨에서 처리 중으로 되돌릴 수 없습니다.' },
+      },
+    } as unknown as VocDetailEnvelope;
+
+    const { rerender } = render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, {
+      wrapper: makeQueryWrapper(),
+    });
+    expect(screen.getByRole('combobox', { name: '다음 공개 상태 선택' })).toHaveValue('received');
+
+    // Another person moves VOC with nothing picked -> staged status stays, notice shows, Publish blocked.
+    rerender(<PublicUpdateComposer voc={REVIEWING_FORBID_RECEIVED} me={ME_ADMIN} />);
+    expect(screen.getByRole('combobox', { name: '다음 공개 상태 선택' })).toHaveValue('received');
+    expect(screen.getByText('선택한 상태로는 더 이상 전환할 수 없습니다')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('textbox'));
+    expect(screen.getByRole('button', { name: /^답변 공개$/ })).toBeDisabled();
+
+    // Person picks an allowed status ('progress') and publishes; own publish moves stagedStatus.
+    await chooseReporterStatus('처리 중');
+    const publish = screen.getByRole('button', { name: /^답변 공개$/ });
+    expect(publish).not.toBeDisabled();
+    fireEvent.click(publish);
+    act(() => {
+      mutationMock.onSuccess?.({ ...PUBLIC_UPDATE_ENVELOPE, voc: PROGRESS_VOC });
+    });
+    expect(screen.getByRole('combobox', { name: '다음 공개 상태 선택' })).toHaveValue('progress');
+    rerender(<PublicUpdateComposer voc={PROGRESS_VOC} me={ME_ADMIN} />);
+    expect(screen.getByRole('combobox', { name: '다음 공개 상태 선택' })).toHaveValue('progress');
+    expect(
+      screen.queryByText('선택한 상태로는 더 이상 전환할 수 없습니다'),
+    ).not.toBeInTheDocument();
+
+    // Another person moves VOC again with nothing picked -> staged status ('progress') stays, notice shows, Publish blocked.
+    rerender(<PublicUpdateComposer voc={RESOLVED_FORBID_PROGRESS} me={ME_ADMIN} />);
+    expect(screen.getByRole('combobox', { name: '다음 공개 상태 선택' })).toHaveValue('progress');
+    expect(screen.getByText('선택한 상태로는 더 이상 전환할 수 없습니다')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('textbox'));
+    expect(screen.getByRole('button', { name: /^답변 공개$/ })).toBeDisabled();
+  });
+
+  it.each(['answer-first', 'reread-first-own', 'reread-first-newer'] as const)(
+    'ends on the right status across answer and re-read orders after an own publish (%s)',
+    async (order) => {
+      const PROGRESS_VOC = {
+        ...BASE_VOC,
+        reporter_facing_status: 'progress',
+        updated_at: '2026-05-01T00:05:00Z',
+        next_reporter_states: { allowed: ['prep', 'resolved'], forbidden: {} },
+      } as unknown as VocDetailEnvelope;
+      const PREP_VOC = {
+        ...BASE_VOC,
+        reporter_facing_status: 'prep',
+        updated_at: '2026-05-01T00:06:00Z',
+        next_reporter_states: { allowed: ['resolved'], forbidden: {} },
+      } as unknown as VocDetailEnvelope;
+
+      const { rerender } = render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, {
+        wrapper: makeQueryWrapper(),
+      });
+      fireEvent.click(screen.getByRole('textbox'));
+      await chooseReporterStatus('검토 중');
+      fireEvent.click(screen.getByRole('button', { name: /^답변 공개$/ }));
+
+      if (order === 'answer-first') {
+        act(() => {
+          mutationMock.onSuccess?.(PUBLIC_UPDATE_ENVELOPE);
+        });
+        expect(screen.getByRole('combobox', { name: '다음 공개 상태 선택' })).toHaveValue('reviewing');
+        rerender(<PublicUpdateComposer voc={UPDATED_VOC} me={ME_ADMIN} />);
+        expect(screen.getByRole('combobox', { name: '다음 공개 상태 선택' })).toHaveValue('reviewing');
+        // A later re-read from another actor does not move stagedStatus.
+        rerender(<PublicUpdateComposer voc={PROGRESS_VOC} me={ME_ADMIN} />);
+        expect(screen.getByRole('combobox', { name: '다음 공개 상태 선택' })).toHaveValue('reviewing');
+      } else if (order === 'reread-first-own') {
+        rerender(<PublicUpdateComposer voc={UPDATED_VOC} me={ME_ADMIN} />);
+        act(() => {
+          mutationMock.onSuccess?.(PUBLIC_UPDATE_ENVELOPE);
+        });
+        expect(screen.getByRole('combobox', { name: '다음 공개 상태 선택' })).toHaveValue('reviewing');
+        // A later re-read from another actor does not move stagedStatus.
+        rerender(<PublicUpdateComposer voc={PROGRESS_VOC} me={ME_ADMIN} />);
+        expect(screen.getByRole('combobox', { name: '다음 공개 상태 선택' })).toHaveValue('reviewing');
+      } else {
+        // Newer detail re-read already arrived before own publish response.
+        rerender(<PublicUpdateComposer voc={PROGRESS_VOC} me={ME_ADMIN} />);
+        act(() => {
+          mutationMock.onSuccess?.(PUBLIC_UPDATE_ENVELOPE);
+        });
+        expect(screen.getByRole('combobox', { name: '다음 공개 상태 선택' })).toHaveValue('progress');
+        // A later re-read alone does not move stagedStatus.
+        rerender(<PublicUpdateComposer voc={PREP_VOC} me={ME_ADMIN} />);
+        expect(screen.getByRole('combobox', { name: '다음 공개 상태 선택' })).toHaveValue('progress');
+      }
+    },
+  );
 });
