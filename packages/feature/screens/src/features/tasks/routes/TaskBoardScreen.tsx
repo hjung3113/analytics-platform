@@ -29,7 +29,6 @@ import { OutlineBadge } from '../../../ui/index';
 import {
   ActiveFilterBar,
   ListFilterButton,
-  PermissionBlockedPanel,
   SearchInput,
   WorkbenchShell,
   prefersReducedMotion,
@@ -487,6 +486,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
     !linkMissing && selectedId
       ? (items.find((item) => item.id === selectedId) ?? detailQuery.data ?? null)
       : null;
+  const openDetailId = !linkMissing ? selectedId : null;
   function moveToNextStatus(taskId: string) {
     const task =
       items.find((item) => item.id === taskId) ??
@@ -658,22 +658,15 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
       detailPanel={
         linkMissing ? (
           <LinkTargetMissingNotice message={TASK_LINK_MISSING_MESSAGE} />
-        ) : isPermissionDenied(detailQuery.error) ? (
-          <PermissionBlockedPanel
-            state="denied"
-            category="Task detail"
-            reason={PERMISSION_BLOCKED_REASONS.taskDetail}
-            className="m-4"
-          />
         ) : undefined
       }
     >
-      {selected
-        ? renderDetail(selected.id, {
+      {openDetailId
+        ? renderDetail(openDetailId, {
             actorNamesById: actorNames,
             actorsPending,
             managedSystemNamesById: systemNames,
-            hasActionFooter: selected.status !== 'released',
+            hasActionFooter: selected !== null && selected.status !== 'released',
             onMoveToNextStatus: moveToNextStatus,
             onClose: closePanel,
           })

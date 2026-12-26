@@ -1,5 +1,6 @@
 import {
   type ListEntityLinksResponse,
+  type TaskDto,
   type TaskRequestDto,
 } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -57,6 +58,25 @@ const request: TaskRequestDto = {
 const taskId = '10000000-0000-0000-0000-000000000099';
 const entityLinkKey = ['entity-links', 'task-request', request.id, 'converted_to'] as const;
 
+const mutationTask: TaskDto = {
+  id: taskId,
+  workspace_id: request.workspace_id,
+  display_id: 'TASK-901',
+  primary_managed_system_id: request.primary_managed_system_id,
+  title: '로그인 오류 수정',
+  status: 'backlog',
+  priority: 'medium',
+  assignee_actor_id: null,
+  assignee_team_id: null,
+  due_date: null,
+  milestone_id: null,
+  analytics_area_id: null,
+  source_task_request_id: request.id,
+  created_by: request.requester_actor_id,
+  created_at: request.created_at,
+  updated_at: request.updated_at,
+};
+
 const allowedPayload: ListEntityLinksResponse = {
   items: [
     {
@@ -112,6 +132,30 @@ function mountPanel(queryClient: QueryClient) {
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
+}
+
+function mockHandOver(source: 'conversion' | 'link', result: typeof mutationTask | null) {
+  if (source === 'conversion') {
+    useConversion.mockReturnValue({
+      analyticsAreaSelection: { kind: 'none' },
+      analyticsAreaUnresolvedReason: null,
+      open: false,
+      canConvert: false,
+      result,
+      setOpen: vi.fn(),
+    });
+    return;
+  }
+  useLink.mockReturnValue({
+    open: false,
+    canLinkExisting: false,
+    setOpen: vi.fn(),
+    isTasksLoading: false,
+    inScopeTasks: [],
+    result,
+    resultTaskRequestId: result ? request.id : null,
+    link: vi.fn(),
+  });
 }
 
 beforeEach(() => {
@@ -276,4 +320,106 @@ describe('TaskRequestPanel converted Task link refusal (#4855)', () => {
     expect(screen.getByRole('link', { name: /TASK-901/ })).toHaveTextContent('로그인 오류 수정');
     expect(screen.getByText('연결된 Task')).toBeInTheDocument();
   });
+
+  it.each([
+    { source: 'conversion' as const, status: 403, code: 'permission.denied' },
+    { source: 'conversion' as const, status: 404, code: 'not_found.record' },
+    { source: 'link' as const, status: 403, code: 'permission.denied' },
+    { source: 'link' as const, status: 404, code: 'not_found.record' },
+  ])(
+    'retires the $source mutation result on $status refusal through a later 503 and remount',
+    async ({ source, status, code }) => {
+      mockHandOver(source, mutationTask);
+
+      let entityLinkCalls = 0;
+      let nextResponse: () => Response = () =>
+        new Response(JSON.stringify({ code, message: 'refused' }), {
+          status,
+          headers: { 'content-type': 'application/json' },
+        });
+      vi.stubGlobal(
+        'fetch',
+        vi.fn<typeof fetch>(async (input) => {
+          const url = new URL(String(input), 'http://localhost');
+          if (url.pathname === '/entity-links') {
+            entityLinkCalls += 1;
+            return nextResponse();
+          }
+          return new Response(JSON.stringify({ items: [] }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }),
+      );
+
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retryDelay: 0 } },
+      });
+      const firstMount = mountPanel(queryClient);
+
+      await waitFor(() =>
+        expect(queryClient.getQueryState(entityLinkKey)?.status).toBe('error'),
+      );
+      expect(entityLinkCalls).toBe(1);
+      expect(screen.queryByRole('link', { name: /TASK-901/ })).not.toBeInTheDocument();
+      expect(screen.queryByText('로그인 오류 수정')).not.toBeInTheDocument();
+      expect(screen.queryByText('연결된 Task')).not.toBeInTheDocument();
+
+      nextResponse = () =>
+        new Response(JSON.stringify({ code: 'service.unavailable', message: 'down' }), {
+          status: 503,
+          headers: { 'content-type': 'application/json' },
+        });
+      await act(async () => {
+        await queryClient.invalidateQueries({ queryKey: entityLinkKey });
+      });
+
+      await waitFor(() => expect(entityLinkCalls).toBeGreaterThanOrEqual(2));
+      await waitFor(() =>
+        expect(queryClient.getQueryState(entityLinkKey)?.fetchStatus).toBe('idle'),
+      );
+      expect(screen.queryByRole('link', { name: /TASK-901/ })).not.toBeInTheDocument();
+      expect(screen.queryByText('로그인 오류 수정')).not.toBeInTheDocument();
+      expect(screen.queryByText('연결된 Task')).not.toBeInTheDocument();
+
+      // The mutation result lives in the panel, so a new mount starts without one.
+      firstMount.unmount();
+      mockHandOver(source, null);
+      const callsBeforeRemount = entityLinkCalls;
+      mountPanel(queryClient);
+
+      await waitFor(() => expect(entityLinkCalls).toBeGreaterThan(callsBeforeRemount));
+      await waitFor(() =>
+        expect(queryClient.getQueryState(entityLinkKey)?.fetchStatus).toBe('idle'),
+      );
+      expect(screen.queryByRole('link', { name: /TASK-901/ })).not.toBeInTheDocument();
+      expect(screen.queryByText('로그인 오류 수정')).not.toBeInTheDocument();
+      expect(screen.queryByText('연결된 Task')).not.toBeInTheDocument();
+    },
+  );
+
+  it.each(['conversion', 'link'] as const)(
+    'keeps the %s result while the first read only fails in passing',
+    async (source) => {
+      mockHandOver(source, mutationTask);
+      let entityLinkCalls = 0;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn<typeof fetch>(async (input) => {
+          const linked = new URL(String(input), 'http://localhost').pathname === '/entity-links';
+          if (linked) entityLinkCalls += 1;
+          return new Response(JSON.stringify(linked ? { code: 'service.unavailable', message: 'down' } : { items: [] }), {
+            status: linked ? 503 : 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }),
+      );
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } });
+      mountPanel(queryClient);
+
+      await waitFor(() => expect(queryClient.getQueryState(entityLinkKey)?.status).toBe('error'));
+      expect(entityLinkCalls).toBe(2);
+      expect(screen.getByRole('link', { name: /TASK-901/ })).toBeInTheDocument();
+    },
+  );
 });
