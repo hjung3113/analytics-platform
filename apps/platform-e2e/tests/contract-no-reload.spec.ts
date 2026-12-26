@@ -9,7 +9,10 @@ import { mainHeading, setScenario, signInAs } from './support';
  * compare, act under the slow scenario (+2.2 s, so the window is long), and count how many tagged elements are still the same objects and
  * whether a loading skeleton (`LoadingBlock` = `role=status` + `aria-busy`) appeared. Reusable for any screen: `tagNodes` → act → `survivors`.
  *
- * Thresholds: the changing section keeps ≥ 0.85 of its elements (its series-bound parts follow the new data); an untouched section keeps
+ * Once the new result is drawn, a chart's frame keeps every element but those inside its legend and its plot box (`frameLost`): legend keys follow
+ * the new series and how it draws a missing value, so their number says nothing about a rebuild.
+ *
+ * Thresholds: while it reloads, the changing section keeps ≥ 0.85 of its elements; an untouched section keeps
  * ≥ 0.95. The probe on the mock app measured 1.0 for the untouched sections of the Productivity overview except 0.986–0.989 on some runs;
  * the cause of that small turnover was not isolated, so the untouched threshold is set from that measurement, not from a proof.
  */
@@ -36,6 +39,23 @@ async function survivors(page: Page, name: string) {
     return { total: before.length, kept, share: before.length === 0 ? 0 : kept / before.length };
   }, name);
 }
+/**
+ * What a chart's section lost besides the parts that follow its data. Those are inside the legend group and inside the plot's box; the group, the
+ * box, the plot itself (`role=img`) and the canvas it is drawn on must stay. `outside`: how many elements must stay. Read from the tags, since a lost element has no place.
+ */
+async function markFrame(page: Page, name: string) {
+  await page.evaluate((key) => {
+    const w = window as unknown as { __regions: Record<string, Element[]>; __frame: { element: Element; label: string }[] };
+    w.__frame = (w.__regions[key] ?? []).filter((el) => {
+      const box = el.parentElement?.closest(':has(> [role="img"])');
+      return !el.parentElement?.closest('[role="group"][aria-label="범례"]') && (!box || el.matches('[role="img"], canvas, :has(canvas)'));
+    }).map(element => ({ element, label: `${element.tagName.toLowerCase()} «${element.getAttribute('aria-label') ?? element.textContent?.slice(0, 40) ?? ''}»` }));
+  }, name);
+}
+const frameLost = (page: Page) => page.evaluate(() => {
+  const { __frame: frame } = window as unknown as { __frame: { element: Element; label: string }[] };
+  return { outside: frame.length, lost: frame.filter(({ element }) => !element.isConnected).map(({ label }) => label) };
+});
 const skeletonsSeen = (page: Page) => page.evaluate(() => (window as unknown as { __skeletons: number }).__skeletons);
 /** The request is really in flight: a refreshing wrapper (`aria-busy=true`) or the previous-selection notice is on screen. The slow scenario holds the reply for 2.2 s. */
 const PENDING = 'main [aria-busy="true"], main [role="status"][aria-label="이전 선택의 결과 · 갱신 중"]';
@@ -81,6 +101,7 @@ test.describe('탭·카드·버전 전환은 바뀐 부분만 다시 그린다 (
 
     test('위쪽 카드를 누르면 주요 추세만 새로 읽고, 이전 차트는 새 결과가 올 때까지 남는다', async ({ page }) => {
       const before = await textOf(page, 'main section[aria-label="주요 추세"]');
+      await markFrame(page, '주요 추세');
       // The card, not the page description: at this width the header folds the description (which names every KPI) into an info button (#3764 C-09).
       await page.getByRole('region', { name: '지표 요약' }).getByRole('button', { name: /^비Process 체류/ }).click();
       await expect(page).toHaveURL(/kpi=dwell/);
@@ -95,7 +116,10 @@ test.describe('탭·카드·버전 전환은 바뀐 부분만 다시 그린다 (
       await textChangedFrom(page, 'main section[aria-label="주요 추세"]', before);
       await noBusy(page);
       expect(await skeletonsSeen(page)).toBe(0);
-      expect((await survivors(page, '주요 추세')).share).toBeGreaterThanOrEqual(0.85);
+      const frame = await frameLost(page);
+      expect(frame.outside, 'the frame has parts that must stay').toBeGreaterThan(50);
+      await expect(page.locator('main section[aria-label="주요 추세"] [role="img"] canvas').first(), 'the trend is drawn').toBeVisible();
+      expect(frame.lost, 'only the legend keys and the drawing follow the new metric').toEqual([]);
     });
 
     test('점유 구성의 그룹 기준 탭을 바꾸면 그 섹션만 새로 읽고 나머지는 다시 그리지 않는다', async ({ page }) => {
