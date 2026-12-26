@@ -180,44 +180,70 @@ export function barMaxWidthFor(horizontal: boolean): number {
   return horizontal ? CHART_MARKS.barMaxWidth : CHART_MARKS.columnMaxWidth;
 }
 
-/** Width of an upright column or box plot box in a slot of `bandWidth` px: 65% of the slot, capped at `columnMaxWidth`. */
-export function columnSlotWidth(bandWidth: number): number {
-  const share = 1 - Number.parseFloat(CHART_MARKS.barCategoryGap) / 100;
-  return Math.max(1, Math.min(CHART_MARKS.columnMaxWidth, bandWidth * share));
-}
+/** Minimum upright column width passed to ECharts so dense subpixel slots follow the 65% cap as far as the engine allows (#4560 AC9). */
+export const COLUMN_MIN_WIDTH = 1e-4;
 
-/** Gap trimmed from a touching piece of `length` px: `pieceGap` when at least `pieceGapMinSize`, else 0 (#4560 C3). */
-export function pieceGapTrim(length: number): number {
-  return length >= CHART_MARKS.pieceGapMinSize ? CHART_MARKS.pieceGap : 0;
+const BAR_GAP_RATIO = Number.parseFloat(CHART_MARKS.barGap) / 100;
+const CATEGORY_GAP_RATIO = Number.parseFloat(CHART_MARKS.barCategoryGap) / 100;
+const SINGLE_TIME_BAND_RATIO = 0.8;
+
+/** Minimum positive spacing between sorted timestamps, or Infinity when fewer than 2 points exist. */
+export function minTimeInterval(times: readonly number[]): number {
+  let min = Infinity;
+  for (let i = 1; i < times.length; i++) {
+    const diff = (times[i] ?? 0) - (times[i - 1] ?? 0);
+    if (diff < min) min = diff;
+  }
+  return min;
 }
 
 /**
- * Trims a normalized stacked-bar rectangle on its base-facing edge so touching pieces show a `pieceGap` surface-coloured gap
- * while the stack's base stays on 0 and its outer end stays on the total (#4560 C3). Shared by bar layout and status/selection overlays.
+ * Shared bar slot placement (width and offset from category/time coord) for both `barStatusBackingSeries`
+ * and `barSlotMarksSeries`, including category and time axes (#4560 B1-3).
  */
-export function trimStackedPieceRect<R extends { x: number; y: number; width: number; height: number }>(
-  rect: R,
-  { horizontal, positive, touchesEarlier }: { horizontal: boolean; positive: boolean; touchesEarlier: boolean },
-): R {
-  if (!touchesEarlier) return rect;
-  const trim = pieceGapTrim(horizontal ? rect.width : rect.height);
-  if (trim === 0) return rect;
-  if (horizontal) return positive ? { ...rect, x: rect.x + trim, width: rect.width - trim } : { ...rect, width: rect.width - trim };
-  return positive ? { ...rect, height: rect.height - trim } : { ...rect, y: rect.y + trim, height: rect.height - trim };
+export function resolveBarSlotPlacement(
+  api: {
+    barLayout?: (option: { count: number; barMaxWidth?: number; barMinWidth?: number; barGap?: string; barCategoryGap?: string }) => { width: number; offset: number }[] | null | undefined;
+    size?: (value: number[]) => unknown;
+  },
+  coordSys: { width?: number } | undefined,
+  { count, slot, horizontal, singleTime, interval, barMinWidth }: {
+    count: number; slot: number; horizontal: boolean; singleTime: boolean; interval: number; barMinWidth?: number;
+  },
+): { width: number; offset: number } | undefined {
+  const barMaxWidth = barMaxWidthFor(horizontal);
+  const minW = barMinWidth ?? (horizontal ? 1 : COLUMN_MIN_WIDTH);
+  const layouts = api.barLayout?.({
+    count,
+    barMaxWidth,
+    barMinWidth: minW,
+    barGap: CHART_MARKS.barGap,
+    barCategoryGap: CHART_MARKS.barCategoryGap,
+  });
+  if (layouts?.[slot]) return layouts[slot];
+  let band: number;
+  if (singleTime) {
+    if (typeof coordSys?.width !== 'number') return undefined;
+    band = coordSys.width * SINGLE_TIME_BAND_RATIO;
+  } else {
+    const size = api.size?.([interval, 0]);
+    if (!Array.isArray(size)) return undefined;
+    band = Math.abs(size[0] ?? NaN);
+  }
+  if (!Number.isFinite(band) || band <= 0) return undefined;
+  const width = Math.max(minW, Math.min(barMaxWidth, band * (1 - CATEGORY_GAP_RATIO) / (count + (count - 1) * BAR_GAP_RATIO)));
+  const totalWidth = width * (count + (count - 1) * BAR_GAP_RATIO);
+  return { width, offset: -totalWidth / 2 + slot * width * (1 + BAR_GAP_RATIO) };
 }
 
-/** Trims a donut slice's start angle by `pieceGap` px at the real outer radius `radius`, skipping slices under `pieceGapMinSize` px (#4560 C3). */
-export function trimDonutSliceAngles(
-  startAngle: number,
-  endAngle: number,
-  radius: number,
-  clockwise: boolean,
-): { startAngle: number; endAngle: number; trimmed: boolean } {
-  if (!(radius > 0)) return { startAngle, endAngle, trimmed: false };
-  const trim = pieceGapTrim(Math.abs(endAngle - startAngle) * radius);
-  if (trim === 0) return { startAngle, endAngle, trimmed: false };
-  const dir = clockwise ? 1 : -1;
-  return { startAngle: startAngle + dir * (trim / radius), endAngle, trimmed: true };
+/** Width of an upright column or box plot box in a slot of `bandWidth` px: 65% of the slot, capped at `columnMaxWidth` (#4560 C2, AC9). */
+export function columnSlotWidth(bandWidth: number): number {
+  return Math.min(CHART_MARKS.columnMaxWidth, Math.max(0, bandWidth * (1 - CATEGORY_GAP_RATIO)));
+}
+
+/** Gap painted at the seam of a touching piece of `length` px: `pieceGap` when at least `pieceGapMinSize`, else 0 (#4560 C3). */
+export function pieceGapTrim(length: number): number {
+  return length >= CHART_MARKS.pieceGapMinSize ? CHART_MARKS.pieceGap : 0;
 }
 
 /** ZRender measures corners from the normalized rectangle even when its value grows in the negative direction. */

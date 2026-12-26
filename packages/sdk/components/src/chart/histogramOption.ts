@@ -5,7 +5,7 @@ import { itemAt, lastAt } from '../itemAt';
 import type { HistogramBin, HistogramSpec } from './AnalysisChart';
 import { chartDiagnostic, type ChartRow } from './chartRows';
 import { statusColor, statusKey, statusMarker, type ChartStatus } from './chartStatus';
-import { pieceGapTrim, selectionRing } from './chartMarks';
+import { selectionRing } from './chartMarks';
 import { axisName, centredAxisName } from './chartUnit';
 import { verticalLines, isFiniteReferenceMark, referenceBandData, referenceLineOption, referenceValues, type ChartReferenceMark } from './referenceMarks';
 import { axisEnds, roundAxisEnds, valueAxisLabel } from './valueAxis';
@@ -71,21 +71,14 @@ export function buildHistogramOption({ spec, bins, rows, countLabel, xName, sele
       // The second label row uses the space above the axis, so the name moves into the empty margin beside it.
       ...(verticalLines(references).length > 1 ? { nameLocation: 'middle', nameGap: 32 } : {}), axisLine: theme.axisLine, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine },
     series: [
-      { type: 'custom', ...(continuity ? { id: 'histogram-bins' } : {}), clip: true, emphasis: { disabled: true }, encode: { x: [0, 1], y: 2 },
+      { type: 'custom', sdkMark: 'histogram', ...(continuity ? { id: 'histogram-bins' } : {}), clip: true, emphasis: { disabled: true }, encode: { x: [0, 1], y: 2 },
         renderItem: (params: { dataIndex: number }, api: { value: (dimension: number) => unknown; coord: (point: unknown[]) => number[]; visual: (key: string) => string }) => {
           const [left, top] = api.coord([api.value(0), api.value(2)]);
           const [right, baseline] = api.coord([api.value(1), 0]);
           const selected = selectedKey !== undefined && rows[params.dataIndex]?.key === selectedKey;
-          const rawWidth = Math.max(0, (right ?? NaN) - (left ?? NaN));
+          const width = Math.max(0, (right ?? NaN) - (left ?? NaN));
           const height = Math.max(0, (baseline ?? NaN) - (top ?? NaN));
-          const bin = bins[params.dataIndex];
-          const prev = params.dataIndex > 0 ? bins[params.dataIndex - 1] : undefined;
-          const touchesPrev = !!bin && !!prev && bin.count > 0 && prev.count > 0 && prev.end === bin.start;
-          const trim = touchesPrev ? pieceGapTrim(rawWidth) : 0;
-          const x = (left ?? NaN) + trim;
-          const width = rawWidth - trim;
-          return { type: 'rect', shape: { x, y: top, width, height },
-            ...(trim > 0 ? { extra: { hitRect: { x: left, y: top, width: rawWidth, height } } } : {}),
+          return { type: 'rect', shape: { x: left, y: top, width, height },
             ...(continuity ? { transition: ['shape'] } : {}),
             style: { fill: api.visual('color'), ...(selected ? { stroke: token('chart-selection-outline'), lineWidth: selectionRing(selected) } : {}) } };
         },

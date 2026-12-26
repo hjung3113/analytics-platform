@@ -6,12 +6,14 @@ exports[`Pareto 1`] = `
   series: [
     {
       barMaxWidth: 64,
+      barMinWidth: 0.0001,
       data: [
         { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(46,107,217)' }, value: 337.4667 },
         { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(46,107,217)' }, value: 60.1 },
         { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(46,107,217)' }, value: 8 },
         { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(46,107,217)' }, value: 0 }
       ],
+      sdkMark: 'bar',
       type: 'bar'
     },
     {
@@ -19,7 +21,7 @@ exports[`Pareto 1`] = `
       itemStyle: { color: 'rgb(11,127,117)' },
       lineStyle: { color: 'rgb(11,127,117)' },
       markLine: {
-        data: [ { label: { show: false }, name: '80%', yAxis: 80 } ],
+        data: [ { name: '80%', yAxis: 80 } ],
         fitText: 'reference',
         label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
         lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
@@ -92,11 +94,13 @@ exports[`Pareto: selection, other, target and marks 1`] = `
   series: [
     {
       barMaxWidth: 64,
+      barMinWidth: 0.0001,
       data: [
         { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 1.5, color: 'rgb(46,107,217)' }, value: 337.4667 },
         { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(46,107,217)' }, value: 60.1 },
         { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(148,163,184)' }, value: 8 }
       ],
+      sdkMark: 'bar',
       type: 'bar'
     },
     {
@@ -190,6 +194,7 @@ exports[`box plot 1`] = `
         silent: true,
         symbol: 'none'
       },
+      sdkMark: 'boxplot',
       type: 'boxplot'
     },
     {
@@ -212,6 +217,7 @@ exports[`box plot 1`] = `
     },
     {
       data: [ [ 1, 0.5 ] ],
+      fitText: 'caption',
       label: { color: 'rgb(55,65,81)', formatter: '미측정', position: 'inside', show: true },
       silent: true,
       symbolSize: 0,
@@ -321,6 +327,7 @@ exports[`box plot: selection and marks 1`] = `
         silent: true,
         symbol: 'none'
       },
+      sdkMark: 'boxplot',
       type: 'boxplot'
     },
     {
@@ -343,6 +350,7 @@ exports[`box plot: selection and marks 1`] = `
     },
     {
       data: [ [ 1, 0.5 ] ],
+      fitText: 'caption',
       label: { color: 'rgb(55,65,81)', formatter: '미측정', position: 'inside', show: true },
       silent: true,
       symbolSize: 0,
@@ -439,6 +447,7 @@ exports[`donut 1`] = `
       itemStyle: { borderRadius: 0 },
       label: { show: false },
       radius: [ '55%', '80%' ],
+      sdkMark: 'donut',
       selectedMode: false,
       type: 'pie'
     }
@@ -480,6 +489,7 @@ exports[`donut: selection, valueFormat, unclassified rest 1`] = `
       itemStyle: { borderRadius: 0 },
       label: { show: false },
       radius: [ '55%', '80%' ],
+      sdkMark: 'donut',
       selectedMode: false,
       type: 'pie'
     }
@@ -3302,17 +3312,10 @@ exports[`histogram 1`] = `
           { args: 0, result: { shape: { height: 6, width: 20, x: -20, y: 194 }, style: { fill: 'visual:color' }, type: 'rect' } },
           { args: 1, result: { shape: { height: 0, width: 25, x: 0, y: 200 }, style: { fill: 'visual:color' }, type: 'rect' } },
           { args: 2, result: { shape: { height: 42, width: 25, x: 25, y: 158 }, style: { fill: 'visual:color' }, type: 'rect' } },
-          {
-            args: 3,
-            result: {
-              extra: { hitRect: { height: 18, width: 25, x: 50, y: 182 } },
-              shape: { height: 18, width: 24, x: 51, y: 182 },
-              style: { fill: 'visual:color' },
-              type: 'rect'
-            }
-          }
+          { args: 3, result: { shape: { height: 18, width: 25, x: 50, y: 182 }, style: { fill: 'visual:color' }, type: 'rect' } }
         ]
       },
+      sdkMark: 'histogram',
       type: 'custom'
     },
     {
@@ -3470,18 +3473,10 @@ exports[`histogram: selection, continuity, shared maximum and marks 1`] = `
               type: 'rect'
             }
           },
-          {
-            args: 3,
-            result: {
-              extra: { hitRect: { height: 18, width: 25, x: 50, y: 182 } },
-              shape: { height: 18, width: 24, x: 51, y: 182 },
-              style: { fill: 'visual:color' },
-              transition: [ 'shape' ],
-              type: 'rect'
-            }
-          }
+          { args: 3, result: { shape: { height: 18, width: 25, x: 50, y: 182 }, style: { fill: 'visual:color' }, transition: [ 'shape' ], type: 'rect' } }
         ]
       },
+      sdkMark: 'histogram',
       type: 'custom'
     },
     {
@@ -3843,6 +3838,7 @@ exports[`top N 1`] = `
         position: 'insideRight',
         show: true
       },
+      sdkMark: 'bar',
       type: 'bar'
     }
   ],
@@ -3910,6 +3906,7 @@ exports[`top N: selection, other and marks 1`] = `
         silent: true,
         symbol: 'none'
       },
+      sdkMark: 'bar',
       type: 'bar'
     }
   ],

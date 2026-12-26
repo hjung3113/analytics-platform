@@ -364,8 +364,8 @@ it.each([marks[3], marks[5]])('bar-paint/$name/signed-split/preserves-labels', m
     const negative = drawn.datum('s3').layout;
     const posSign = Math.sign(positive[span]);
     const negSign = Math.sign(negative[span]);
-    expect(positive[axis]).toBeCloseTo(drawn.datum('s0').layout[axis] + drawn.datum('s0').layout[span] + posSign * CHART_MARKS.pieceGap);
-    expect(negative[axis]).toBeCloseTo(drawn.datum('s1').layout[axis] + drawn.datum('s1').layout[span] + negSign * CHART_MARKS.pieceGap);
+    expect(positive[axis]).toBeCloseTo(drawn.datum('s0').layout[axis] + drawn.datum('s0').layout[span]);
+    expect(negative[axis]).toBeCloseTo(drawn.datum('s1').layout[axis] + drawn.datum('s1').layout[span]);
     expect(posSign).toBe(-negSign);
     expect(contains(boundsOf(positive), atPoint(visibleText(drawn, printed(61))))).toBe(true);
     expect(contains(boundsOf(negative), atPoint(visibleText(drawn, printed(-62))))).toBe(true);

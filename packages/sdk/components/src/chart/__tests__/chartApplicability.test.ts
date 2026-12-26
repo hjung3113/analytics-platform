@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { renderHook } from '@testing-library/react';
 import type { ChartConfig } from '@ap/contracts';
 import type { ChartSeries } from '../AnalysisChartFrame';
+import { useFramePointEntries } from '../useFramePoints';
 import { projectStackShares, projectTimeStack } from '../analysisChartGeometry';
 import { projectCategoryBars } from '../categoryTopN';
 import { absentStates, absentValueText, classifySlot, indexSeriesSlot, lineSlots, type ProjectedSeries, type SlotState } from '../chartApplicability';
@@ -198,8 +200,18 @@ describe('classifySlot matrix (source x state -> table/tooltip, picker, line key
       expect(absentValueText(rawIndex, x, 'ko', plotIndex)).toBe(expected.word);
     }
 
-    const offeredInPicker = !synthetic && (slot === 'finite' || slot === 'null');
-    expect(offeredInPicker).toBe(!synthetic && expected.picker);
+    if (!synthetic) {
+      const { result } = renderHook(() => useFramePointEntries({
+        realSeries: [raw],
+        visible: [raw],
+        xType: source === 'time-stack' || source === 'compare' ? 'time' : 'category',
+        zoomOnly: false,
+        isPointSelectable: undefined,
+        itemPercentSeries: source === 'percent' ? [plotted] : undefined,
+      }));
+      const offeredInPicker = result.current.some(entry => entry.point.x === x && entry.point.seriesId === raw.id);
+      expect(offeredInPicker).toBe(expected.picker);
+    }
 
     // Line key checks drawn lines only (topN-rest uses bars, raw/compare omit missing x from own points).
     const expectsLineKey = (raw.kind ?? 'line') === 'line' && raw.points.some(([px]) => px === x);

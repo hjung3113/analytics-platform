@@ -250,7 +250,6 @@ describe('every text clears every other text on its canvas', () => {
   const LOST: Record<string, readonly [size: string, value: string, reason: string]> = {
     'two selected bars of one low row': ['484x90', '100', 'the value axis ends at 100 and no longer at 120, so the bars reach the edge of the plot'],
     'a selected bar beside a status': ['484x90', '100', 'the value axis ends at 100 and no longer at 120, so the bars reach the edge of the plot'],
-    'a selected segment in a band': ['412x120', '50', 'the value axis ends at 100 and no longer at 120 when fittedSplit grows, so the bar reaches the edge of the plot'],
     'a chip above the range': ['340x128', '1', 'the label of the range is drawn from here on, and not in a lower panel'],
   };
   it.each(cases)('loses no value when the panel grows: %s', (name, size, option) => {
@@ -407,7 +406,8 @@ describe('every text clears every other text on its canvas', () => {
       // The two drawings hold the same leaves in the same order, but for the values, which yield, and the statuses without room (#4778), so a status is known by its bar.
       const known = (leaves: Leaf[]) => { const counts = new Map<string, number>(); return new Map(leaves.filter(({ owner }) => !owner || !PLACED.has(owner.role)).map(leaf => {
         const bar = leaf.owner?.role === 'K' ? leaves.find(({ element }) => element === leaf.element.__hostTarget) : undefined;
-        const kind = leaf.owner?.role === 'K' ? `K ${bar ? `${bar.name} ${leaves.filter(({ name }) => name === bar.name).indexOf(bar)}` : ''}` : leaf.owner?.role ?? leaf.name;
+        const kind = leaf.owner?.role === 'K' ? `K ${bar ? `${bar.name} ${leaves.filter(({ name }) => name === bar.name).indexOf(bar)}` : ''}`
+          : leaf.owner?.role === 'R' ? `R ${leaf.owner.text}` : leaf.owner?.role ?? leaf.name;
         const n = counts.get(kind) ?? 0;
         counts.set(kind, n + 1);
         return [`${kind} ${n}`, leaf] as const;
@@ -428,7 +428,11 @@ describe('every text clears every other text on its canvas', () => {
       }
       const { plot } = read(chart);
       const hadRoom = ({ owner }: Leaf) => owner !== undefined && within(owner.box, plot) && before.every(other => other.owner === owner || other.owner?.role !== 'K' || !overlaps(other.owner.box, owner.box));
-      expect([...was].filter(([key, leaf]) => !is.has(key) && leaf.owner?.role !== 'X' && (leaf.owner?.role !== 'K' || hadRoom(leaf))).map(([key]) => key), 'what the engine draws and is no value or status without room').toEqual([]);
+      const dedupedRef = ({ owner }: Leaf) => owner?.role === 'R' && (
+        after.some(other => other.owner?.role === 'T' && other.owner.text.trim() === owner.text.trim())
+        || after.some(other => other.owner?.role === 'R' && other.owner.text === owner.text)
+      );
+      expect([...was].filter(([key, leaf]) => !is.has(key) && leaf.owner?.role !== 'X' && !dedupedRef(leaf) && (leaf.owner?.role !== 'K' || hadRoom(leaf))).map(([key]) => key), 'what the engine draws and is no value or status without room').toEqual([]);
       const level = (option.yAxis as { type?: string }).type === 'category';
       for (const value of after) if (value.owner && PLACED.has(value.owner.role)) for (const other of after) if (other !== value && !other.holds(value)) {
         const { x, y, width: wide, height: high } = value.owner.box;

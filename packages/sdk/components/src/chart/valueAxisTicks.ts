@@ -43,10 +43,14 @@ function quantityExponent(val: number): number {
 }
 
 function roundToStep(value: number, step: number): number {
-  if (value === 0) return 0;
-  const exp = quantityExponent(Math.abs(step));
-  const decimals = Math.min(15, Math.max(0, -exp + 2));
-  const rounded = Number(value.toFixed(decimals));
+  if (value === 0 || !Number.isFinite(value)) return 0;
+  const absStep = Math.abs(step);
+  if (!(absStep > 0) || !Number.isFinite(absStep)) return value;
+  if (Math.abs(value) < absStep * 1e-9) return 0;
+  const stepExp = quantityExponent(absStep);
+  const valExp = quantityExponent(Math.abs(value));
+  const sig = Math.min(15, Math.max(1, valExp - stepExp + 3));
+  const rounded = Number(value.toPrecision(sig));
   return rounded === 0 ? 0 : rounded;
 }
 
@@ -111,15 +115,40 @@ function axisEmptyShare(scale: { min: number; max: number }, low: number, high: 
 
 /**
  * Pair of value-axis scales sharing one split count (4..7) so right ticks stand on left grid lines with minimal empty room.
+ * When both axes cross zero, chooses split count and zero index together so zero stands at the exact same height (#4560 AC3).
  * On a near tie (within 5 pp of the worst empty share), prefers plain steps (1, 2, 2.5, 5) and then a count near 5.
  */
 export function alignedAxisPair(
   left: { low: number; high: number; integer?: boolean },
   right: { low: number; high: number; integer?: boolean },
 ): { left: ReturnType<typeof alignedAxisScale>; right: ReturnType<typeof alignedAxisScale> } {
-  const candidates = DUAL_SPLITS.map(splits => {
-    const leftScale = alignedAxisScale(left.low, left.high, splits, { integer: left.integer });
-    const rightScale = alignedAxisScale(right.low, right.high, splits, { integer: right.integer });
+  const bothSigned = left.low < 0 && left.high > 0 && right.low < 0 && right.high > 0;
+  const scaleWithZeroAt = (
+    axis: { low: number; high: number; integer?: boolean },
+    splits: number,
+    negSteps: number,
+  ): ReturnType<typeof alignedAxisScale> => {
+    const posSteps = splits - negSteps;
+    const interval = Math.max(
+      nextAlignedStep(-axis.low / negSteps, axis.integer),
+      nextAlignedStep(axis.high / posSteps, axis.integer),
+    );
+    return {
+      min: roundToStep(-negSteps * interval, interval),
+      max: roundToStep(posSteps * interval, interval),
+      interval,
+    };
+  };
+  type Candidate = {
+    splits: number;
+    left: ReturnType<typeof alignedAxisScale>;
+    right: ReturnType<typeof alignedAxisScale>;
+    worstEmpty: number;
+    totalEmpty: number;
+    plainCount: number;
+    nearDefault: number;
+  };
+  const score = (splits: number, leftScale: ReturnType<typeof alignedAxisScale>, rightScale: ReturnType<typeof alignedAxisScale>): Candidate => {
     const leftEmpty = axisEmptyShare(leftScale, left.low, left.high);
     const rightEmpty = axisEmptyShare(rightScale, right.low, right.high);
     return {
@@ -131,7 +160,18 @@ export function alignedAxisPair(
       plainCount: (isPlainStep(leftScale.interval) ? 1 : 0) + (isPlainStep(rightScale.interval) ? 1 : 0),
       nearDefault: Math.abs(splits - DEFAULT_TICKS),
     };
-  });
+  };
+  const candidates: Candidate[] = bothSigned
+    ? DUAL_SPLITS.flatMap(splits =>
+      Array.from({ length: splits - 1 }, (_, i) => i + 1).map(negSteps =>
+        score(splits, scaleWithZeroAt(left, splits, negSteps), scaleWithZeroAt(right, splits, negSteps)),
+      ),
+    )
+    : DUAL_SPLITS.map(splits => score(
+      splits,
+      alignedAxisScale(left.low, left.high, splits, { integer: left.integer }),
+      alignedAxisScale(right.low, right.high, splits, { integer: right.integer }),
+    ));
   const minWorst = Math.min(...candidates.map(c => c.worstEmpty));
   const sorted = candidates
     .filter(c => c.worstEmpty <= minWorst + NEAR_TIE_EMPTY + 1e-12)
@@ -158,25 +198,65 @@ function echartsInterval(span: number, splits: number, minInterval?: number): nu
 }
 
 /**
- * Moves `[low, high]` outwards to exact multiples of the step ECharts itself will pick for the resulting span,
- * so every drawn tick is evenly spaced and the last tick is the axis end.
+ * Moves `[low, high]` outwards to exact multiples of a readable step so every drawn tick is evenly spaced and the last tick is the axis end.
+ * For narrow horizontal axes (`splits` 1..4), chooses step and ends together with <= 25% empty room and returns `interval` when ECharts would pick another step (#4560 AC6).
  */
 export function stepAlignedEnds(
   low: number,
   high: number,
   splits = DEFAULT_TICKS,
   minInterval?: number,
-): { min: number; max: number } {
+): { min: number; max: number; interval?: number } {
   if (!Number.isFinite(low) || !Number.isFinite(high) || high <= low) return { min: low, max: high };
   const count = Math.max(1, Math.round(splits));
-  const baseExp = quantityExponent((high - low) / count);
+  const dataSpan = high - low;
+  const baseExp = quantityExponent(dataSpan / count);
+  if (count < DEFAULT_TICKS) {
+    const steps: number[] = [];
+    if (minInterval !== undefined && minInterval > 0) steps.push(minInterval);
+    for (let exp = baseExp - 1; exp <= baseExp + 2; exp++) {
+      const power = 10 ** exp;
+      for (const unit of ALIGNED_STEPS) {
+        const step = roundToStep(unit * power, power);
+        if (step > 0 && Number.isFinite(step) && (minInterval === undefined || step >= minInterval - 1e-12)) steps.push(step);
+      }
+    }
+    type NarrowBest = { min: number; max: number; step: number; span: number; empty: number; splitDiff: number; engineMatch: boolean; plain: boolean };
+    let best: NarrowBest | undefined;
+    const maxTicks = Math.max(count + 2, 4);
+    for (const step of steps) {
+      let min = roundToStep(Math.floor(low / step + 1e-12) * step, step);
+      if (min > low) min = roundToStep(min - step, step);
+      let max = roundToStep(Math.ceil(high / step - 1e-12) * step, step);
+      if (max < high) max = roundToStep(max + step, step);
+      const span = max - min;
+      if (!(span > 0) || !Number.isFinite(span)) continue;
+      const ticks = Math.round(span / step);
+      if (ticks < 1 || ticks > maxTicks) continue;
+      const empty = (span - dataSpan) / span;
+      const actual = echartsInterval(span, count, minInterval);
+      const engineMatch = Math.abs(actual - step) <= step * 1e-9;
+      const cand: NarrowBest = { min, max, step, span, empty, splitDiff: Math.abs(ticks - count), engineMatch, plain: isPlainStep(step) };
+      if (!best) { best = cand; continue; }
+      const candOk = cand.empty <= 0.25 + 1e-9;
+      const bestOk = best.empty <= 0.25 + 1e-9;
+      if (candOk !== bestOk) { if (candOk) best = cand; continue; }
+      if (candOk) {
+        if (cand.splitDiff !== best.splitDiff) { if (cand.splitDiff < best.splitDiff) best = cand; continue; }
+        if (cand.engineMatch !== best.engineMatch) { if (cand.engineMatch) best = cand; continue; }
+        if (cand.plain !== best.plain) { if (cand.plain) best = cand; continue; }
+      }
+      if (cand.span < best.span - step * 1e-9) best = cand;
+    }
+    if (best) return best.engineMatch ? { min: best.min, max: best.max } : { min: best.min, max: best.max, interval: best.step };
+  }
   const steps: number[] = [];
   if (minInterval !== undefined && minInterval > 0) steps.push(minInterval);
   for (let exp = baseExp - 1; exp <= baseExp + 2; exp++) {
     const power = 10 ** exp;
     for (const unit of ECHARTS_NICE_STEPS) {
       const step = roundToStep(unit * power, power);
-      if (minInterval === undefined || step >= minInterval - 1e-12) steps.push(step);
+      if (step > 0 && Number.isFinite(step) && (minInterval === undefined || step >= minInterval - 1e-12)) steps.push(step);
     }
   }
   let best: { min: number; max: number; span: number; splitDiff: number } | undefined;
@@ -195,7 +275,7 @@ export function stepAlignedEnds(
     }
   }
   if (best) return { min: best.min, max: best.max };
-  const fallback = echartsInterval(high - low, count, minInterval);
+  const fallback = echartsInterval(dataSpan, count, minInterval);
   return {
     min: roundToStep(Math.floor(low / fallback + 1e-12) * fallback, fallback),
     max: roundToStep(Math.ceil(high / fallback - 1e-12) * fallback, fallback),

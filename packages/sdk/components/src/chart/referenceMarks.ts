@@ -72,8 +72,6 @@ type LinePlacement = {
   scatterX?: boolean;
   histogramMidpoint?: number;
   axisSide?: 'left' | 'right';
-  /** Known axis ticks (e.g. Pareto 0..100% by 20%) so duplicate value-only reference labels are hidden right in the option. */
-  axisTicks?: readonly { formattedLabel: string; tick: { value: number } }[];
 };
 
 /** True when a tick of the carrying axis already writes this exact value and label text (not a menu's own name). */
@@ -106,18 +104,15 @@ export function referenceLineOption(theme: Theme, marks: readonly ChartReference
             ranked.indexOf(mark) % 2 ? -histogramLabelRow() : 0) }];
       }
       const sidePosition = mark.axis === 'y' && placement.axisSide === 'left' ? 'insideStartTop' as const : undefined;
-      const redundant = !!placement.axisTicks && referenceLabelMatchesTick(mark.label, mark.value, placement.axisTicks);
       return [{
         name: mark.label,
         [mark.axis === 'x' ? 'xAxis' : 'yAxis']: mark.value,
         ...(mark.tone ? { lineStyle: { color } } : {}),
-        ...(redundant
-          ? { label: { show: false } }
-          : mark.axis === 'x' && placement.scatterX
-            ? { label: { ...chartReferenceLineTheme.scatterXLabel, ...(mark.tone ? { color } : {}) } }
-            : (sidePosition || mark.tone)
-              ? { label: { ...(sidePosition ? { position: sidePosition } : {}), ...(mark.tone ? { color } : {}) } }
-              : {}),
+        ...(mark.axis === 'x' && placement.scatterX
+          ? { label: { ...chartReferenceLineTheme.scatterXLabel, ...(mark.tone ? { color } : {}) } }
+          : (sidePosition || mark.tone)
+            ? { label: { ...(sidePosition ? { position: sidePosition } : {}), ...(mark.tone ? { color } : {}) } }
+            : {}),
       }];
     }),
   };

@@ -80,7 +80,7 @@ export function boxPlotData(spec: BoxPlotSpec, lang: Lang, unit: string): KindPr
           ...(yReferences.length ? axisEnds(extent => Math.min(0, extent.min, ...yReferences), extent => Math.max(0, extent.max, ...yReferences)) : {}),
         }, { type: 'value', show: false, min: 0, max: 1 }],
         series: [
-          { type: 'boxplot', boxWidth: ['65%', CHART_MARKS.columnMaxWidth], itemStyle: { borderColor: token(strokeToken(itemAt(fills, 0))) },
+          { type: 'boxplot', sdkMark: 'boxplot', boxWidth: ['65%', CHART_MARKS.columnMaxWidth], itemStyle: { borderColor: token(strokeToken(itemAt(fills, 0))) },
             markLine: { ...referenceLineOption(theme, marks), fitText: 'reference' },
             ...(bands.length ? { markArea: { silent: true, fitText: 'reference', data: bands } } : {}),
             data: groups.map((g, i) => ({ value: g.stats ? [g.stats.min, g.stats.q1, g.stats.median, g.stats.q3, g.stats.max] : ['-', '-', '-', '-', '-'], itemStyle: { color: token(itemAt(fills, i % 4)), borderColor: token(strokeToken(itemAt(fills, i % 4))), borderWidth: chosen.has(itemAt(rows, i).key) ? 3 : 1.5 } })), // A box is drawn by its outline, so selection thickens it instead of a ring that would hide its colour (#2736).

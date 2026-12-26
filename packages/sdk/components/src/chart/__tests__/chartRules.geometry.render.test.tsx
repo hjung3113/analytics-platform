@@ -1,8 +1,8 @@
 // @vitest-environment node
 import * as echarts from 'echarts/core';
 import type { EChartsCoreOption } from 'echarts/core';
-import { BarChart, BoxplotChart, CustomChart, LineChart, PieChart, ScatterChart } from 'echarts/charts';
-import { BrushComponent, DataZoomComponent, GridComponent, MarkAreaComponent, MarkLineComponent, ToolboxComponent, TooltipComponent } from 'echarts/components';
+import { BarChart, BoxplotChart, CustomChart, HeatmapChart, LineChart, PieChart, ScatterChart } from 'echarts/charts';
+import { BrushComponent, DataZoomComponent, GridComponent, MarkAreaComponent, MarkLineComponent, ToolboxComponent, TooltipComponent, VisualMapComponent } from 'echarts/components';
 import { LabelLayout } from 'echarts/features';
 import { SVGRenderer } from 'echarts/renderers';
 import { describe, expect, it } from 'vitest';
@@ -11,19 +11,21 @@ import type { ChartSeries } from '../AnalysisChartFrame';
 import { baselineInput, type BaselineOverrides } from '../__fixtures__/baselineInput';
 import { boxPlotData } from '../boxPlotOption';
 import { buildChartOption, resolveChartPalette } from '../buildChartOption';
-import { BAR_STATUS_OUTLINE, CHART_ECHARTS_THEME, CHART_MARKS } from '../chartMarks';
+import { BAR_STATUS_OUTLINE, CHART_ECHARTS_THEME, CHART_MARKS, columnSlotWidth } from '../chartMarks';
 import { buildDonutOption } from '../donutOption';
+import { buildHeatmapOption } from '../heatmapOption';
 import { histogramData } from '../histogram';
 import { paretoData } from '../paretoOption';
 import type { ChartReferenceMark } from '../referenceMarks';
 import { scatterData } from '../scatterOption';
 import { topNData } from '../topNBar';
+import { alignedAxisPair, alignedAxisScale, stepAlignedEnds } from '../valueAxisTicks';
 import { installTestMeasure, rooted } from './drawnText';
 
 installTestMeasure();
 echarts.use([
-  BarChart, BoxplotChart, CustomChart, LineChart, PieChart, ScatterChart,
-  BrushComponent, DataZoomComponent, GridComponent, MarkAreaComponent, MarkLineComponent, TooltipComponent,
+  BarChart, BoxplotChart, CustomChart, HeatmapChart, LineChart, PieChart, ScatterChart,
+  BrushComponent, DataZoomComponent, GridComponent, MarkAreaComponent, MarkLineComponent, TooltipComponent, VisualMapComponent,
   LabelLayout, SVGRenderer,
 ]);
 
@@ -34,6 +36,7 @@ type ZRElement = {
   anid?: string;
   ignore?: boolean;
   invisible?: boolean;
+  silent?: boolean;
   parent?: ZRElement;
   shape?: Record<string, unknown>;
   style?: Record<string, unknown>;
@@ -653,6 +656,35 @@ describe('C2: width is a share of the slot with direction caps', () => {
   });
 });
 
+function dispatchClickAt(chart: echarts.ECharts, x: number, y: number) {
+  const zr = (chart as unknown as {
+    getZr: () => {
+      handler: {
+        findHover: (px: number, py: number) => { target?: unknown; topTarget?: unknown };
+        dispatchToElement: (targetInfo: { target?: unknown; topTarget?: unknown }, eventName: string, event: object) => void;
+      };
+    };
+  }).getZr();
+  const hit = zr.handler.findHover(x, y);
+  zr.handler.dispatchToElement(hit, 'click', { offsetX: x, offsetY: y, zrX: x, zrY: y, event: {} });
+}
+
+type SeamShape = { rects?: number[]; quads?: number[] };
+function seamRectsOf(displayList: readonly ZRElement[]): Rect[] {
+  const seam = displayList.find(el => el.name === '__sdkPieceGap' && !el.ignore);
+  const raw = (seam?.shape as SeamShape | undefined)?.rects ?? [];
+  const out: Rect[] = [];
+  for (let i = 0; i < raw.length; i += 4) out.push({ x: raw[i]!, y: raw[i + 1]!, width: raw[i + 2]!, height: raw[i + 3]! });
+  return out;
+}
+function seamQuadsOf(displayList: readonly ZRElement[]): number[][] {
+  const seam = displayList.find(el => el.name === '__sdkPieceGap' && !el.ignore);
+  const raw = (seam?.shape as SeamShape | undefined)?.quads ?? [];
+  const out: number[][] = [];
+  for (let i = 0; i < raw.length; i += 8) out.push(raw.slice(i, i + 8));
+  return out;
+}
+
 describe('C3: one thin 1px gap between touching pieces', () => {
   it.each([
     { name: 'stacked columns (category)', horizontal: false, xType: 'category' as const, percent: false, values: [[40], [40]] },
@@ -662,14 +694,14 @@ describe('C3: one thin 1px gap between touching pieces', () => {
     { name: 'negative stacked columns', horizontal: false, xType: 'category' as const, percent: false, values: [[-40], [-40]] },
     { name: 'negative stacked rows', horizontal: true, xType: 'category' as const, percent: false, values: [[-40], [-40]] },
     { name: 'stacked columns (time axis)', horizontal: false, xType: 'time' as const, percent: false, values: [[40, 20], [40, 20]] },
-  ])('leaves a 1px gap inside the farther piece for $name and keeps gap clickable', ({ horizontal, xType, percent, values }) => {
+  ])('paints a 1px seam at the foot of the farther piece for $name while keeping engine geometry and clicks', ({ horizontal, xType, percent, values }) => {
     const xs = xType === 'time' ? ['2026-11-16T00:00:00', '2026-11-16T01:00:00'] : ['C1'];
     const series: ChartSeries[] = [
       { id: 'a', name: 'A', color: 'chart-series-1', kind: 'bar', points: xs.map((x, i) => [x, itemAt(itemAt(values, 0), i)]) },
       { id: 'b', name: 'B', color: 'chart-series-2', kind: 'bar', points: xs.map((x, i) => [x, itemAt(itemAt(values, 1), i)]) },
     ];
     const option = frameOption(series, { horizontal, xType, stacked: true, explicitStack: xType === 'time', percent });
-    const { chart, model } = renderChart(option, 600, 300);
+    const { chart, model, displayList } = renderChart(option, 600, 300);
     try {
       const bars: { box: Rect; el: ZRElement }[] = [];
       model.eachSeries(s => {
@@ -686,44 +718,49 @@ describe('C3: one thin 1px gap between touching pieces', () => {
       const totalVal = itemAt(itemAt(values, 0), 0) + itemAt(itemAt(values, 1), 0);
       const totalCoord = valAxis.toGlobalCoord(valAxis.dataToCoord(totalVal));
       const positive = totalVal > 0;
+      const seams = seamRectsOf(displayList);
+      expect(seams.length).toBeGreaterThanOrEqual(1);
+      const seam = itemAt(seams, 0);
+      const clicked: (string | undefined)[] = [];
+      chart.on('click', params => { clicked.push(params.seriesId); });
       if (horizontal) {
-        // Base stays on 0, outer end stays at total, 1px gap between pieces.
         if (positive) {
           expect(first.box.x).toBeCloseTo(baseCoord, 1);
           expect(second.box.x + second.box.width).toBeCloseTo(totalCoord, 1);
-          expect(second.box.x - (first.box.x + first.box.width)).toBeCloseTo(1, 1);
-          const gapX = first.box.x + first.box.width + 0.5;
-          const midY = first.box.y + first.box.height / 2;
-          expect(first.el.contain!(gapX, midY) || second.el.contain!(gapX, midY)).toBe(true);
+          expect(second.box.x - (first.box.x + first.box.width)).toBeCloseTo(0, 1);
+          expect(seam.width).toBeCloseTo(1, 1);
+          expect(seam.x).toBeCloseTo(second.box.x, 1);
+          dispatchClickAt(chart, seam.x + 0.5, seam.y + seam.height / 2);
         } else {
           expect(first.box.x + first.box.width).toBeCloseTo(baseCoord, 1);
           expect(second.box.x).toBeCloseTo(totalCoord, 1);
-          expect(first.box.x - (second.box.x + second.box.width)).toBeCloseTo(1, 1);
-          const gapX = second.box.x + second.box.width + 0.5;
-          const midY = first.box.y + first.box.height / 2;
-          expect(first.el.contain!(gapX, midY) || second.el.contain!(gapX, midY)).toBe(true);
+          expect(first.box.x - (second.box.x + second.box.width)).toBeCloseTo(0, 1);
+          expect(seam.width).toBeCloseTo(1, 1);
+          expect(seam.x + seam.width).toBeCloseTo(second.box.x + second.box.width, 1);
+          dispatchClickAt(chart, seam.x + 0.5, seam.y + seam.height / 2);
         }
       } else {
         if (positive) {
           expect(first.box.y + first.box.height).toBeCloseTo(baseCoord, 1);
           expect(second.box.y).toBeCloseTo(totalCoord, 1);
-          expect(first.box.y - (second.box.y + second.box.height)).toBeCloseTo(1, 1);
-          const midX = first.box.x + first.box.width / 2;
-          const gapY = second.box.y + second.box.height + 0.5;
-          expect(first.el.contain!(midX, gapY) || second.el.contain!(midX, gapY)).toBe(true);
+          expect(first.box.y - (second.box.y + second.box.height)).toBeCloseTo(0, 1);
+          expect(seam.height).toBeCloseTo(1, 1);
+          expect(seam.y + seam.height).toBeCloseTo(second.box.y + second.box.height, 1);
+          dispatchClickAt(chart, seam.x + seam.width / 2, seam.y + 0.5);
         } else {
           expect(first.box.y).toBeCloseTo(baseCoord, 1);
           expect(second.box.y + second.box.height).toBeCloseTo(totalCoord, 1);
-          expect(second.box.y - (first.box.y + first.box.height)).toBeCloseTo(1, 1);
-          const midX = first.box.x + first.box.width / 2;
-          const gapY = first.box.y + first.box.height + 0.5;
-          expect(first.el.contain!(midX, gapY) || second.el.contain!(midX, gapY)).toBe(true);
+          expect(second.box.y - (first.box.y + first.box.height)).toBeCloseTo(0, 1);
+          expect(seam.height).toBeCloseTo(1, 1);
+          expect(seam.y).toBeCloseTo(second.box.y, 1);
+          dispatchClickAt(chart, seam.x + seam.width / 2, seam.y + 0.5);
         }
       }
+      expect(clicked).toEqual(['b']);
     } finally { chart.dispose(); }
   });
 
-  it('takes no pixel from a stacked piece thinner than 6px and keeps status ring whole on the trimmed rectangle', () => {
+  it('paints no seam on a stacked piece thinner than 6px and keeps status ring whole above the seam', () => {
     const series: ChartSeries[] = [
       { id: 'a', name: 'A', color: 'chart-series-1', kind: 'bar', points: [['C1', 50], ['C2', 100]] },
       { id: 'b', name: 'B', color: 'chart-status-warn', kind: 'bar', points: [['C1', 50], ['C2', 1]] },
@@ -736,81 +773,59 @@ describe('C3: one thin 1px gap between touching pieces', () => {
     });
     const { chart, model, displayList } = renderChart(option, 600, 300);
     try {
-      const seriesA: Rect[] = [];
       const seriesB: Rect[] = [];
       model.eachSeries(s => {
-        if (s.id === 'a') {
-          seriesA.push(normalizeRect(s.getData().getItemLayout(0) as Rect));
-          seriesA.push(normalizeRect(s.getData().getItemLayout(1) as Rect));
-        } else if (s.id === 'b') {
+        if (s.id === 'b') {
           seriesB.push(normalizeRect(s.getData().getItemLayout(0) as Rect));
           seriesB.push(normalizeRect(s.getData().getItemLayout(1) as Rect));
         }
       });
-      // C1: B is tall (>= 6px) -> 1px gap between A and B.
-      expect(itemAt(seriesA, 0).y - (itemAt(seriesB, 0).y + itemAt(seriesB, 0).height)).toBeCloseTo(1, 1);
-      // C2: B is thin (< 6px) -> 0px gap between A and B.
+      // C2 is thin (< 6px), so only C1 gets a seam rect (1 seam total).
       expect(itemAt(seriesB, 1).height).toBeLessThan(6);
-      expect(itemAt(seriesA, 1).y - (itemAt(seriesB, 1).y + itemAt(seriesB, 1).height)).toBeCloseTo(0, 1);
+      expect(seamRectsOf(displayList)).toHaveLength(1);
 
-      // Status ring on C1's B shares the EXACT trimmed rectangle (one rectangle).
+      // Status ring on C1's B shares the engine rectangle and is drawn above the seam path.
       const b0 = itemAt(seriesB, 0);
+      const seamEl = displayList.find(el => el.name === '__sdkPieceGap' && !el.ignore);
       const statusStrokes = displayList.filter(el => el.name === BAR_STATUS_OUTLINE && !el.ignore);
-      const ringsForB0 = statusStrokes.filter(el => {
+      const ringForB0 = statusStrokes.filter(el => {
         const s = el.shape as Rect | undefined;
         return s && Math.abs(s.x - b0.x) < 5;
-      });
-      // Outer status border is drawn after the inner backing.
-      const ringForB0 = ringsForB0.at(-1);
+      }).at(-1);
       expect(ringForB0).toBeDefined();
+      expect(displayList.indexOf(ringForB0!)).toBeGreaterThan(displayList.indexOf(seamEl!));
       const lw = Number(ringForB0!.style?.lineWidth ?? 0);
       const shape = ringForB0!.shape as Rect;
-      // Outer bottom edge of status ring equals trimmed bottom edge of b0 (NOT untrimmed b0.y + b0.height + 1).
       expect(shape.y + shape.height + lw / 2).toBeCloseTo(b0.y + b0.height, 1);
       expect(shape.y - lw / 2).toBeCloseTo(b0.y, 1);
     } finally { chart.dispose(); }
   });
 
-  it('applies 1px gap across a null/0 middle series and omits gap on startAlign lanes', () => {
+  it('paints a 1px seam across a null/0 middle series and omits seams on startAlign lanes even with narrow spacers', () => {
     const series: ChartSeries[] = [
       { id: 'a', name: 'A', color: 'chart-series-1', kind: 'bar', points: [['C1', 40]] },
       { id: 'b', name: 'B', color: 'chart-series-2', kind: 'bar', points: [['C1', null]] },
       { id: 'c', name: 'C', color: 'chart-series-3', kind: 'bar', points: [['C1', 40]] },
     ];
     const opt = frameOption(series, { horizontal: false, stacked: true });
-    const { chart, model } = renderChart(opt, 600, 300);
+    const { chart, displayList } = renderChart(opt, 600, 300);
     try {
-      let aBox: Rect | undefined;
-      let cBox: Rect | undefined;
-      model.eachSeries(s => {
-        if (s.id === 'a') aBox = normalizeRect(s.getData().getItemLayout(0) as Rect);
-        if (s.id === 'c') cBox = normalizeRect(s.getData().getItemLayout(0) as Rect);
-      });
-      expect(aBox!.y - (cBox!.y + cBox!.height)).toBeCloseTo(1, 1);
+      expect(seamRectsOf(displayList)).toHaveLength(1);
     } finally { chart.dispose(); }
 
-    // startAlign lanes stand apart -> no gap taken from lane B.
+    // startAlign lanes stand apart -> no seam even when a spacer is narrower than 0.5px.
     const laneSeries: ChartSeries[] = [
-      { id: 'a', name: 'A', color: 'chart-series-1', kind: 'bar', points: [['R1', 20], ['R2', 50]] },
+      { id: 'a', name: 'A', color: 'chart-series-1', kind: 'bar', points: [['R1', 49.99], ['R2', 50]] },
       { id: 'b', name: 'B', color: 'chart-series-2', kind: 'bar', points: [['R1', 30], ['R2', 30]] },
     ];
     const laneOpt = frameOption(laneSeries, { horizontal: true, stacked: true, startAlign: true });
-    const { chart: lc, model: lm } = renderChart(laneOpt, 600, 260);
+    const { chart: lc, displayList: ldl } = renderChart(laneOpt, 600, 260);
     try {
-      let b0: Rect | undefined;
-      let b1: Rect | undefined;
-      lm.eachSeries(s => {
-        if (s.id === 'b') {
-          b0 = normalizeRect(s.getData().getItemLayout(0) as Rect);
-          b1 = normalizeRect(s.getData().getItemLayout(1) as Rect);
-        }
-      });
-      // Both lane B bars start at the exact same lane x (no 1px trim on R2 even where A reaches the lane start).
-      expect(b0!.x).toBeCloseTo(b1!.x, 1);
+      expect(seamRectsOf(ldl)).toHaveLength(0);
     } finally { lc.dispose(); }
   });
 
-  it('draws donut slices with 1px gap at real radius, skips thin slices (<6px rim), uses square corners, and keeps gap clickable', () => {
+  it('paints 1px radial seams between donut slices, skips thin slices (<6px rim), uses square corners, and keeps seams clickable', () => {
     const opt = buildDonutOption({
       rows: [
         { key: 'a', label: 'A', value: 60, color: 'chart-series-1' },
@@ -821,10 +836,10 @@ describe('C3: one thin 1px gap between touching pieces', () => {
       valueText: String,
       share: () => '',
     });
-    const { chart, model } = renderChart(opt, 400, 300);
+    const { chart, model, displayList } = renderChart(opt, 400, 300);
     try {
-      let layouts: { startAngle: number; endAngle: number; r: number; r0: number; cx: number; cy: number; clockwise: boolean }[] = [];
-      let els: ZRElement[] = [];
+      const layouts: { startAngle: number; endAngle: number; r: number; r0: number; cx: number; cy: number; clockwise: boolean }[] = [];
+      const els: ZRElement[] = [];
       model.eachSeries(s => {
         if (s.subType !== 'pie') return;
         const data = s.getData();
@@ -835,27 +850,22 @@ describe('C3: one thin 1px gap between touching pieces', () => {
       });
       expect(layouts).toHaveLength(3);
       const [s0, s1, s2] = layouts as [typeof layouts[0], typeof layouts[0], typeof layouts[0]];
-      // Square corners (borderRadius 0).
       const cr = els[0]?.shape?.cornerRadius;
       const radii = Array.isArray(cr) ? cr : [Number(cr ?? 0)];
       expect(radii.every(r => r === 0)).toBe(true);
-      // Between s0 and s1 (both >= 6px arc): 1px gap at outer rim r.
-      const gap01Px = Math.abs(s1.startAngle - s0.endAngle) * s1.r;
-      expect(gap01Px).toBeCloseTo(1, 1);
-      // s2 is 0.5% -> outer arc < 6px -> gives up 0px of its own (touches s1's endAngle).
-      const arc2 = Math.abs(s2.endAngle - s2.startAngle) * s2.r;
-      expect(arc2).toBeLessThan(6);
-      expect(Math.abs(s2.startAngle - s1.endAngle) * s2.r).toBeCloseTo(0, 1);
-      // Click in the 1px gap between s0 and s1 hits one of them.
-      const midAngle = (s0.endAngle + s1.startAngle) / 2;
+      // s2 is 0.5% -> outer arc < 6px -> skipped, so 2 radial quads (for s0 and s1) are painted.
+      expect(Math.abs(s2.endAngle - s2.startAngle) * s2.r).toBeLessThan(6);
+      expect(seamQuadsOf(displayList)).toHaveLength(2);
+      // Dispatched click on the radial edge between s0 and s1 hits a slice.
+      const clicked: number[] = [];
+      chart.on('click', params => { clicked.push(params.dataIndex); });
       const midR = (s1.r0 + s1.r) / 2;
-      const gx = s1.cx + Math.cos(midAngle) * midR;
-      const gy = s1.cy + Math.sin(midAngle) * midR;
-      expect(els[0]!.contain!(gx, gy) || els[1]!.contain!(gx, gy)).toBe(true);
+      dispatchClickAt(chart, s1.cx + Math.cos(s1.startAngle) * midR, s1.cy + Math.sin(s1.startAngle) * midR);
+      expect(clicked).toHaveLength(1);
     } finally { chart.dispose(); }
   });
 
-  it('leaves a 1px gap between touching histogram bins, skips thin bins (<6px), keeps square corners, and keeps gap clickable', () => {
+  it('paints 1px seams between touching histogram bins, skips thin bins (<6px), keeps square corners, and keeps seams clickable', () => {
     const opt = histogramData({
       kind: 'histogram',
       xLabel: 'Time',
@@ -867,7 +877,7 @@ describe('C3: one thin 1px gap between touching pieces', () => {
         { start: 30, end: 40, count: 12 }, // non-contiguous (gap already exists)
       ],
     }, 'en').option([]);
-    const { chart, model } = renderChart(opt, 600, 300);
+    const { chart, model, displayList } = renderChart(opt, 600, 300);
     try {
       const rects: { box: Rect; el: ZRElement }[] = [];
       model.eachSeries(s => {
@@ -880,19 +890,20 @@ describe('C3: one thin 1px gap between touching pieces', () => {
       });
       expect(rects).toHaveLength(4);
       const [b0, b1, b2, b3] = rects as [typeof rects[0], typeof rects[0], typeof rects[0], typeof rects[0]];
-      // b0 and b1 touch and b1 >= 6px -> 1px gap.
-      expect(b1.box.x - (b0.box.x + b0.box.width)).toBeCloseTo(1, 1);
-      // b2 is thin (< 6px) -> gives up 0px of its own.
+      // Engine geometry is untouched: b0 and b1 touch, b2 < 6px, b3 separated. Only b1 gets a 1px painted seam.
+      expect(b1.box.x - (b0.box.x + b0.box.width)).toBeCloseTo(0, 1);
       expect(b2.box.width).toBeLessThan(6);
-      expect(b2.box.x - (b1.box.x + b1.box.width)).toBeCloseTo(0, 1);
-      // b3 does not touch b2 -> full width without extra 1px trim.
       expect(b3.box.width).toBeCloseTo(b0.box.width, 1);
-      // Square corners.
       expect(b0.el.shape?.r).toBeUndefined();
-      // Click in the 1px gap between b0 and b1 hits one of them.
-      const gapX = b0.box.x + b0.box.width + 0.5;
-      const midY = b1.box.y + b1.box.height / 2;
-      expect(b0.el.contain!(gapX, midY) || b1.el.contain!(gapX, midY)).toBe(true);
+      const seams = seamRectsOf(displayList);
+      expect(seams).toHaveLength(1);
+      expect(itemAt(seams, 0).x).toBeCloseTo(b1.box.x, 1);
+      expect(itemAt(seams, 0).width).toBeCloseTo(1, 1);
+      // Dispatched click on the seam hits bin 1.
+      const clicked: number[] = [];
+      chart.on('click', params => { clicked.push(params.dataIndex); });
+      dispatchClickAt(chart, b1.box.x + 0.5, b1.box.y + b1.box.height / 2);
+      expect(clicked).toEqual([1]);
     } finally { chart.dispose(); }
   });
 });
@@ -1088,5 +1099,378 @@ describe('M4: 4px axis tick for each hidden row name', () => {
       });
       expect(ticks).toHaveLength(rows.length - labels.length);
     } finally { chart.dispose(); }
+  });
+});
+
+describe('T-4560-AC-FIX2 regressions', () => {
+  it('G/AC1: paints one silent seam path above bars and below rings/labels, keeps engine geometry, and dispatches clicks accurately', () => {
+    const series: ChartSeries[] = [
+      { id: 'a', name: 'A', color: 'chart-series-1', kind: 'bar', points: [['C1', 50], ['C2', 100]] },
+      { id: 'b', name: 'B', color: 'chart-series-2', kind: 'bar', points: [['C1', 50], ['C2', 1]] },
+    ];
+    const opt = frameOption(series, {
+      horizontal: false,
+      stacked: true,
+      pointStatus: p => p.seriesId === 'b' ? { tone: 'warning', label: 'Warn' } : undefined,
+    });
+    const { chart, model, displayList } = renderChart(opt, 600, 300);
+    try {
+      let a0: Rect | undefined;
+      let b0: Rect | undefined;
+      model.eachSeries(s => {
+        if (s.id === 'a') a0 = normalizeRect(s.getData().getItemLayout(0) as Rect);
+        if (s.id === 'b') b0 = normalizeRect(s.getData().getItemLayout(0) as Rect);
+      });
+      expect(a0!.y - (b0!.y + b0!.height)).toBeCloseTo(0, 1);
+
+      const seamPaths = displayList.filter(el => el.name === '__sdkPieceGap' && !el.ignore);
+      expect(seamPaths).toHaveLength(1);
+      const seam = itemAt(seamPaths, 0);
+      expect(seam.silent).toBe(true);
+      const barIndex = displayList.findIndex(el => el.type === 'rect' && !el.silent);
+      const seamIndex = displayList.indexOf(seam);
+      const ringIndex = displayList.findIndex(el => el.name === BAR_STATUS_OUTLINE && !el.ignore);
+      expect(seamIndex).toBeGreaterThan(barIndex);
+      expect(ringIndex).toBeGreaterThan(seamIndex);
+      // Contained in server SVG.
+      expect(chart.renderToSVGString()).toContain('<path ');
+
+      const clicked: { seriesId?: string; dataIndex?: number }[] = [];
+      chart.on('click', params => { clicked.push({ seriesId: params.seriesId, dataIndex: params.dataIndex }); });
+      dispatchClickAt(chart, b0!.x + b0!.width / 2, b0!.y + b0!.height - 0.5);
+      expect(clicked).toHaveLength(1);
+      expect(clicked[0]?.seriesId).toBe('b');
+    } finally { chart.dispose(); }
+  });
+
+  it('G/AC1: histogram resize across 6px threshold updates seam and dispatches clicks inside the resized bin', () => {
+    const opt = histogramData({
+      kind: 'histogram',
+      xLabel: 'Time',
+      xUnit: 's',
+      bins: [
+        { start: 0, end: 10, count: 10 },
+        { start: 10, end: 11, count: 12 },
+        { start: 11, end: 100, count: 5 },
+      ],
+    }, 'en').option([]);
+    const chart = echarts.init(null, CHART_ECHARTS_THEME, { renderer: 'svg', ssr: true, width: 900, height: 300 });
+    try {
+      chart.setOption({ animation: false, ...(opt as object) });
+      const getList = () => (chart as unknown as { getZr: () => { storage: { getDisplayList: (u: boolean) => ZRElement[] } } }).getZr().storage.getDisplayList(true);
+      // At 900px, both bin 1 (~8px) and bin 2 (~730px) have seams -> 2 seam rects in 1 path.
+      expect(seamRectsOf(getList())).toHaveLength(2);
+
+      chart.resize({ width: 320, height: 300 });
+      // At 320px, bin 1 is < 6px -> only bin 2 has a seam (1 seam rect).
+      expect(seamRectsOf(getList())).toHaveLength(1);
+      const clicked: number[] = [];
+      chart.on('click', params => { clicked.push(params.dataIndex); });
+      const model = (chart as unknown as { getModel: () => ReturnType<typeof renderChart>['model'] }).getModel();
+      let bin1Rect: Rect | undefined;
+      model.eachSeries(s => {
+        if (s.subType === 'custom') bin1Rect = s.getData().getItemGraphicEl(1)?.getBoundingRect();
+      });
+      expect(bin1Rect!.width).toBeLessThan(6);
+      dispatchClickAt(chart, bin1Rect!.x + bin1Rect!.width / 2, bin1Rect!.y + bin1Rect!.height / 2);
+      expect(clicked).toEqual([1]);
+    } finally { chart.dispose(); }
+  });
+
+  it('G/AC1: zoomed time stack does not accept clicks in the clipped margin outside the grid', () => {
+    const series: ChartSeries[] = [
+      { id: 'a', name: 'A', color: 'chart-series-1', kind: 'bar', points: [['2026-11-16T00:00:00', 40], ['2026-11-16T01:00:00', 40], ['2026-11-16T02:00:00', 40]] },
+      { id: 'b', name: 'B', color: 'chart-series-2', kind: 'bar', points: [['2026-11-16T00:00:00', 40], ['2026-11-16T01:00:00', 40], ['2026-11-16T02:00:00', 40]] },
+    ];
+    const opt = frameOption(series, { horizontal: false, xType: 'time', stacked: true, explicitStack: true, zoom: [0, 100] });
+    const { chart, model } = renderChart(opt, 400, 260);
+    try {
+      const gridRect = model.getComponent('grid', 0).coordinateSystem!.getRect();
+      const clicked: number[] = [];
+      chart.on('click', params => { clicked.push(params.dataIndex); });
+      let b0: Rect | undefined;
+      model.eachSeries(s => { if (s.id === 'b') b0 = normalizeRect(s.getData().getItemLayout(0) as Rect); });
+      dispatchClickAt(chart, gridRect.x - 4, b0!.y + b0!.height / 2);
+      expect(clicked).toEqual([]);
+    } finally { chart.dispose(); }
+  });
+
+  it('B1-3: barSlotMarksSeries dashed box aligns with native bar slot on category and time axes', () => {
+    const catOpt = frameOption([
+      { id: 'a', name: 'A', color: 'chart-series-1', kind: 'bar', points: [['C1', 40], ['C2', null]] },
+      { id: 'b', name: 'B', color: 'chart-series-2', kind: 'bar', points: [['C1', 30], ['C2', 25]] },
+    ], { horizontal: false, stacked: false });
+    const cat = renderChart(catOpt, 500, 260);
+    try {
+      let barA0: Rect | undefined;
+      let barB1: Rect | undefined;
+      cat.model.eachSeries(s => {
+        if (s.id === 'a') barA0 = normalizeRect(s.getData().getItemLayout(0) as Rect);
+        if (s.id === 'b') barB1 = normalizeRect(s.getData().getItemLayout(1) as Rect);
+      });
+      const nullBox = cat.displayList.find(el => (el as unknown as { extra?: { slotKind?: string } }).extra?.slotKind === 'null');
+      expect(nullBox).toBeDefined();
+      const box = nullBox!.shape as Rect;
+      expect(Math.abs((box.width + 1) - barA0!.width)).toBeLessThanOrEqual(1.5);
+      expect(box.x).toBeLessThan(barB1!.x);
+    } finally { cat.chart.dispose(); }
+
+    const timeOpt = frameOption([
+      { id: 'a', name: 'A', color: 'chart-series-1', kind: 'bar', points: [['2026-11-16T00:00:00', 40], ['2026-11-16T01:00:00', null]] },
+      { id: 'b', name: 'B', color: 'chart-series-2', kind: 'bar', points: [['2026-11-16T00:00:00', 30], ['2026-11-16T01:00:00', 25]] },
+    ], { horizontal: false, stacked: false, xType: 'time' });
+    const time = renderChart(timeOpt, 500, 260);
+    try {
+      let barA0: Rect | undefined;
+      let barB1: Rect | undefined;
+      time.model.eachSeries(s => {
+        if (s.id === 'a') barA0 = normalizeRect(s.getData().getItemLayout(0) as Rect);
+        if (s.id === 'b') barB1 = normalizeRect(s.getData().getItemLayout(1) as Rect);
+      });
+      const nullBox = time.displayList.find(el => (el as unknown as { extra?: { slotKind?: string } }).extra?.slotKind === 'null');
+      expect(nullBox).toBeDefined();
+      const box = nullBox!.shape as Rect;
+      expect(Math.abs((box.width + 1) - barA0!.width)).toBeLessThanOrEqual(1.5);
+      expect(box.x).toBeLessThan(barB1!.x);
+    } finally { time.chart.dispose(); }
+  });
+
+  it('G/AC5: consumer raw pie, stacked bar, and boxplot with ["65%", 64] are untouched by SDK hooks', () => {
+    const rawPie = renderChart({
+      series: [{ type: 'pie', data: [{ name: 'A', value: 60 }, { name: 'B', value: 40 }] }],
+    }, 400, 300);
+    try {
+      expect(rawPie.displayList.filter(el => el.name === '__sdkPieceGap')).toHaveLength(0);
+      let s0: { startAngle: number; endAngle: number } | undefined;
+      let s1: { startAngle: number; endAngle: number } | undefined;
+      rawPie.model.eachSeries(s => {
+        if (s.subType !== 'pie') return;
+        s0 = s.getData().getItemLayout(0) as unknown as typeof s0;
+        s1 = s.getData().getItemLayout(1) as unknown as typeof s1;
+      });
+      expect(Math.abs(s1!.startAngle - s0!.endAngle)).toBeCloseTo(0, 6);
+    } finally { rawPie.chart.dispose(); }
+
+    const rawBar = renderChart({
+      xAxis: { type: 'category', data: ['A'] },
+      yAxis: { type: 'value' },
+      series: [
+        { type: 'bar', stack: 's', data: [40] },
+        { type: 'bar', stack: 's', data: [40] },
+      ],
+    }, 400, 300);
+    try {
+      expect(rawBar.displayList.filter(el => el.name === '__sdkPieceGap')).toHaveLength(0);
+      let b0: Rect | undefined;
+      let b1: Rect | undefined;
+      rawBar.model.eachSeries(s => {
+        if (s.subType !== 'bar') return;
+        const r = normalizeRect(s.getData().getItemLayout(0) as Rect);
+        if (!b0) b0 = r; else b1 = r;
+      });
+      expect(b0!.y - (b1!.y + b1!.height)).toBeCloseTo(0, 1);
+    } finally { rawBar.chart.dispose(); }
+
+    const rawBox = renderChart({
+      xAxis: { type: 'category', data: ['G1', 'G2'] },
+      yAxis: { type: 'value' },
+      series: [{ type: 'boxplot', boxWidth: ['65%', CHART_MARKS.columnMaxWidth], data: [[1, 2, 3, 4, 5], [2, 3, 4, 5, 6]] }],
+    }, 600, 300);
+    try {
+      let optBoxWidth: unknown;
+      rawBox.model.eachSeries(s => {
+        if (s.subType === 'boxplot') optBoxWidth = (s as unknown as { option: { boxWidth?: unknown } }).option.boxWidth;
+      });
+      expect(optBoxWidth).toEqual(['65%', CHART_MARKS.columnMaxWidth]);
+    } finally { rawBox.chart.dispose(); }
+  });
+
+  it('G: omits seams beside a selected donut slice so its selection ring stays whole', () => {
+    const donutOpt = buildDonutOption({
+      rows: [
+        { key: 'a', label: 'A', value: 50, color: 'chart-series-1' },
+        { key: 'b', label: 'B', value: 50, color: 'chart-series-2' },
+      ],
+      activeSet: new Set(['a']),
+      valueText: String,
+      share: () => '',
+    });
+    const donut = renderChart(donutOpt, 400, 300);
+    try {
+      expect(donut.displayList.filter(el => el.name === '__sdkPieceGap' && !el.ignore)).toHaveLength(0);
+    } finally { donut.chart.dispose(); }
+  });
+
+  it('AC3: dual-axis Frame follows visible zoom window and aligns zero height for opposing signed ranges', () => {
+    const zoomedOpt = frameOption([
+      { id: 'l', name: 'Left', color: 'chart-series-1', kind: 'bar', points: [['C1', 10000], ['C2', 10], ['C3', 12]] },
+      { id: 'r', name: 'Right', color: 'chart-series-2', kind: 'line', axis: 'right', points: [['C1', 1000], ['C2', 1], ['C3', 2]] },
+    ], { horizontal: false, rightAxis: { unit: 'ms', valueFormat: String }, zoom: [50, 100] });
+    const zoomed = renderChart(zoomedOpt, 600, 300);
+    try {
+      const leftExt = zoomed.model.getComponent('yAxis', 0).axis.scale.getExtent();
+      const rightExt = zoomed.model.getComponent('yAxis', 1).axis.scale.getExtent();
+      expect(leftExt[1]).toBeLessThan(100);
+      expect(rightExt[1]).toBeLessThan(10);
+    } finally { zoomed.chart.dispose(); }
+
+    const pair = alignedAxisPair({ low: -1, high: 100 }, { low: -100, high: 1 });
+    const leftZeroPos = (0 - pair.left.min) / (pair.left.max - pair.left.min);
+    const rightZeroPos = (0 - pair.right.min) / (pair.right.max - pair.right.min);
+    expect(leftZeroPos).toBeCloseTo(rightZeroPos, 6);
+  });
+
+  it('AC4: Pareto keeps 80% reference label when 80% tick is hidden by overlap, and Frame matches drawn marker data', () => {
+    const paretoOpt = paretoData({
+      kind: 'pareto',
+      items: [{ id: 'a', label: 'A', value: 80 }, { id: 'b', label: 'B', value: 20 }],
+      cumulativeTarget: 0.8,
+    }, 'en', 'ea').option([], undefined, ['ea']);
+    const chart = echarts.init(null, CHART_ECHARTS_THEME, { renderer: 'svg', ssr: true, width: 340, height: 90 });
+    try {
+      chart.setOption({ animation: false, ...(paretoOpt as object) });
+      const readSvg = () => chart.renderToSVGString();
+      expect(readSvg()).toContain('>80%</text>');
+      chart.resize({ width: 340, height: 320 });
+      expect(readSvg().match(/>80%<\/text>/g) ?? []).toHaveLength(1);
+    } finally { chart.dispose(); }
+
+    const frameOpt = frameOption(
+      [{ id: 'a', name: 'A', color: 'chart-series-1', kind: 'line', points: [['C1', 20], ['C2', 80]] }],
+      {
+        horizontal: false,
+        referenceMarks: [
+          { type: 'line', axis: 'y', value: 500, label: '500' },
+          { type: 'line', axis: 'y', value: 40, label: '40' },
+        ],
+      },
+    );
+    const frameRendered = renderChart(frameOpt, 500, 300);
+    try {
+      const svg = frameRendered.chart.renderToSVGString();
+      expect(svg.match(/>40<\/text>/g) ?? []).toHaveLength(1);
+    } finally { frameRendered.chart.dispose(); }
+  });
+
+  it('AC6: alignedAxisScale preserves precision at 1e-16 and 1e12, and narrow splitNumber 1..4 keeps <= 25% empty', () => {
+    const tiny = alignedAxisScale(0, 1e-16, 5);
+    expect(Number.isFinite(tiny.interval) && tiny.interval > 0).toBe(true);
+    expect(tiny.min).toBeLessThanOrEqual(0);
+    expect(tiny.max).toBeGreaterThanOrEqual(1e-16);
+
+    const huge = alignedAxisScale(0, 1e12, 5);
+    expect(Number.isFinite(huge.interval) && huge.interval > 0).toBe(true);
+    expect(huge.max).toBeGreaterThanOrEqual(1e12);
+
+    const narrow = stepAlignedEnds(0, 3.1, 1);
+    expect(narrow.max).toBeLessThanOrEqual(4);
+    expect((narrow.max - 3.1) / narrow.max).toBeLessThanOrEqual(0.25 + 1e-9);
+    expect(stepAlignedEnds(0, 32.4)).toMatchObject({ min: 0, max: 40 });
+  });
+
+  it('AC9: subpixel slots (< 1px) follow 65% cap on box plots and shrink upright columns via barMinWidth', () => {
+    expect(columnSlotWidth(0.6)).toBeCloseTo(0.39, 4);
+    const groups = Array.from({ length: 500 }, (_, i) => ({
+      id: `g${i}`,
+      label: `G${i}`,
+      stats: { min: 10, q1: 20, median: 30, q3: 40, max: 50 },
+    }));
+    const boxOpt = boxPlotData({ kind: 'boxPlot', whisker: 'minMax', groups }, 'en', 's').option([], undefined, ['s']);
+    const boxRendered = renderChart(boxOpt, 300, 220);
+    try {
+      const boxSeries = boxRendered.model.getComponent('series', 0) as unknown as {
+        getData: () => { getItemLayout: (i: number) => { bodyEnds?: number[][] } };
+        coordinateSystem: { getBaseAxis: () => { getBandWidth: () => number } };
+      };
+      const band = boxSeries.coordinateSystem.getBaseAxis().getBandWidth();
+      const layout = boxSeries.getData().getItemLayout(0);
+      const bodyW = Math.abs((layout.bodyEnds?.[1]?.[0] ?? 0) - (layout.bodyEnds?.[0]?.[0] ?? 0));
+      expect(bodyW).toBeLessThan(1);
+      expect(bodyW).toBeLessThanOrEqual(band * 0.65 + 0.05);
+    } finally { boxRendered.chart.dispose(); }
+
+    const barPoints: [string, number][] = Array.from({ length: 500 }, (_, i) => [`G${i}`, 10]);
+    const barOpt = frameOption([{ id: 'a', name: 'A', color: 'chart-series-1', kind: 'bar', points: barPoints }], { horizontal: false });
+    const barRendered = renderChart(barOpt, 300, 220);
+    try {
+      let barW = 999;
+      barRendered.model.eachSeries(s => {
+        if (s.subType === 'bar') barW = Math.abs((s.getData().getItemLayout(0) as Rect).width);
+      });
+      expect(barW).toBeLessThan(1);
+    } finally { barRendered.chart.dispose(); }
+  });
+
+  it('B1-1: 550x170 hbar, topN (inverse) and heatmap (non-inverse) draw 4px ticks on every unnamed row including first and last', () => {
+    const rows: [string, number][] = Array.from({ length: 12 }, (_, i) => [`Row ${i + 1}`, (i + 1) * 5]);
+    const checkTicks = (opt: EChartsCoreOption, rowCount: number) => {
+      const { chart, displayList, model } = renderChart(opt, 550, 170);
+      try {
+        const yAxis = model.getComponent('yAxis', 0).axis;
+        const axisX = model.getComponent('grid', 0).coordinateSystem!.getRect().x;
+        const labels = yAxis.getViewLabels().filter(l => l.formattedLabel.trim() !== '');
+        const namedIndices = new Set(labels.map(l => l.tick.value));
+        expect(namedIndices.size).toBeGreaterThan(0);
+        expect(namedIndices.size).toBeLessThan(rowCount);
+        const ticks = displayList.filter(el => {
+          if (el.type !== 'line' || el.ignore || el.invisible) return false;
+          const s = el.shape as { x1?: number; y1?: number; x2?: number; y2?: number } | undefined;
+          if (!s || s.y1 !== s.y2) return false;
+          const len = Math.abs((s.x2 ?? 0) - (s.x1 ?? 0));
+          return Math.abs(len - 4) < 0.5 && (Math.abs((s.x1 ?? 0) - axisX) < 1 || Math.abs((s.x2 ?? 0) - axisX) < 1);
+        });
+        expect(ticks).toHaveLength(rowCount - namedIndices.size);
+        for (const boundary of [0, rowCount - 1]) {
+          if (namedIndices.has(boundary)) continue;
+          const y = yAxis.toGlobalCoord(yAxis.dataToCoord(boundary));
+          expect(ticks.some(t => Math.abs(((t.shape as { y1?: number }).y1 ?? -999) - y) < 2)).toBe(true);
+        }
+      } finally { chart.dispose(); }
+    };
+
+    checkTicks(frameOption([{ id: 'a', name: 'A', color: 'chart-series-1', kind: 'bar', points: rows }], { horizontal: true }), rows.length);
+    checkTicks(topNData({
+      kind: 'topNBar',
+      topN: rows.length,
+      items: rows.map(([label, value], i) => ({ id: `r${i}`, label, value, colorToken: 'chart-series-1' })),
+    }, 'en', 's').option([], undefined, ['s']), rows.length);
+    const yLabels = rows.map(([label]) => label);
+    const cells = yLabels.map(y => ({ x: 'X1', y, value: 10 }));
+    checkTicks(buildHeatmapOption({
+      spec: { kind: 'heatmap', xLabels: ['X1'], yLabels, cells },
+      cells, rows: [], scale: undefined, validThreshold: true, ramp: undefined,
+      plotSize: { width: 550, height: 170 }, heatmapGrid: null, rowFloor: undefined,
+      effectiveControlledKey: null, isOutlinedKey: () => false, valueText: String,
+    }), yLabels.length);
+
+    // Explicitly test BOTH first (index 0) and last (index 5) row unnamed in BOTH inverse directions.
+    for (const inverse of [true, false]) {
+      checkTicks({
+        grid: { left: 60, right: 20, top: 16, bottom: 24 },
+        xAxis: { type: 'value' },
+        yAxis: {
+          type: 'category',
+          inverse,
+          data: ['R0', 'R1', 'R2', 'R3', 'R4', 'R5'],
+          axisLabel: { fitNames: { texts: ['', 'R1', '', 'R3', '', ''] } },
+        },
+        series: [{ type: 'bar', data: [1, 2, 3, 4, 5, 6] }],
+      }, 6);
+    }
+  });
+
+  it('B1-2: 2px min bar length applies only to SDK-marked bars, not raw consumer bars', () => {
+    const raw = renderChart({
+      xAxis: { type: 'category', data: ['A', 'B'] },
+      yAxis: { type: 'value' },
+      series: [{ type: 'bar', data: [0, 100] }],
+    }, 400, 260);
+    try {
+      let h0 = 999;
+      raw.model.eachSeries(s => {
+        if (s.subType === 'bar') h0 = Math.abs((s.getData().getItemLayout(0) as Rect).height);
+      });
+      expect(h0).toBe(0);
+    } finally { raw.chart.dispose(); }
   });
 });

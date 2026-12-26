@@ -4,16 +4,12 @@ import type { ChartOptionInput } from './buildChartOption';
 import type { LaneLayout } from './chartLanes';
 import { chartPointKey, statusBacking, statusBorderColor, statusRing, type ChartStatus } from './chartStatus';
 import { toMs } from './analysisChartShared';
-import { BAR_STATUS_OUTLINE, barMaxWidthFor, barRadius, chartMarkFontSize, CHART_MARKS, selectionRing, trimStackedPieceRect } from './chartMarks';
+import { BAR_STATUS_OUTLINE, barRadius, chartMarkFontSize, CHART_MARKS, minTimeInterval, resolveBarSlotPlacement, selectionRing } from './chartMarks';
 import { helperSeriesId } from './helperSeriesId';
 import { itemAt } from '../itemAt';
 import type { LabelRect } from './chartValueLabels';
 import { barSelectionBleed, barSelectionClip, barSelectionOutline, fittedStackLabel, stackLabelRoom, stackValueChips, type BarOverlayElement, type BarRenderItem, type SelectedBarDecoration } from './barSelectionPaint';
 
-// The native bars' layout (CHART_MARKS), so each ring sits on its bar.
-const { barGap, barCategoryGap } = CHART_MARKS;
-const BAR_GAP = parseFloat(barGap) / 100;
-const CATEGORY_GAP = parseFloat(barCategoryGap) / 100;
 const HIGHLIGHT_WIDTH = 2;
 // ECharts axisBand's fallback band for a single value on a time axis.
 const SINGLE_TIME_BAND_RATIO = 0.8;
@@ -40,13 +36,13 @@ export function barStatusBackingSeries(input: ChartOptionInput, statuses: Readon
   const count = input.stacked ? 1 : bars.length;
   const alignedByIndex = input.explicitStack && input.xType === 'time';
   const times = input.xType === 'time' ? [...new Set(bars.flatMap(s => s.points.map(([x]) => toMs(x))))].sort((a, b) => a - b) : [];
-  const interval = times.reduce((min, x, index) => index === 0 ? min : Math.min(min, x - itemAt(times, index - 1)), Infinity);
+  const interval = minTimeInterval(times);
   const fontSize = selectedBars.size ? chartMarkFontSize() : undefined;
   const hasHighlights = highlightedValues.size > 0 || selectedBars.size > 0;
   const needsStatusOrHighlight = statuses.size > 0 || highlightedValues.size > 0;
   const categoryIndexes = new Map(input.categories.map((x, index) => [x, index]));
   const byTime = input.xType === 'time';
-  type BarPiece = { category: number; start: number; end: number; touchesEarlier: boolean; selected?: SelectedBarDecoration;
+  type BarPiece = { category: number; start: number; end: number; selected?: SelectedBarDecoration;
     stroke?: string; backing?: string; highlighted: boolean; nativeBorder: number; corners?: number[]; /** The side of the row, and where its stack ends. */ row?: { key: string; end: number } };
   const sideKey = (x: string, index: number, value: number, axis: string | undefined) =>
     JSON.stringify([byTime ? index : x, Math.sign(value), input.rightAxis ? axis ?? 'left' : 'left']);
@@ -69,19 +65,15 @@ export function barStatusBackingSeries(input: ChartOptionInput, statuses: Readon
       // ECharts stacks time bars by data index. Keep the legacy geometry for status-only pieces.
       const stackByIndex = alignedByIndex || ((highlighted || selected) && input.xType === 'time');
       let start = 0;
-      let touchesEarlier = false;
       if (lanes) start = itemAt(lanes.lanes, n).start;
       else if (input.stacked) for (const previous of previousBars) {
         const aligned = previous.points[index];
         const v = stackByIndex || aligned?.[0] === x ? aligned?.[1] : previous.points.find(([category]) => category === x)?.[1];
-        if (typeof v === 'number' && Number.isFinite(v) && (v >= 0) === (value >= 0)) {
-          start += v;
-          if (v !== 0 && (!byTime || aligned?.[0] === x)) touchesEarlier = true;
-        }
+        if (typeof v === 'number' && Number.isFinite(v) && (v >= 0) === (value >= 0)) start += v;
       }
       const category = input.xType === 'time' ? toMs(x) : categoryIndexes.get(x);
       if (category === undefined) return [];
-      const piece: BarPiece = { category, start, end: start + value, touchesEarlier, corners: roundsEnd(series, x, value, index) ? barRadius(input.horizontal, value) : undefined,
+      const piece: BarPiece = { category, start, end: start + value, corners: roundsEnd(series, x, value, index) ? barRadius(input.horizontal, value) : undefined,
         backing, stroke, selected, highlighted, nativeBorder: nativeBarBorders.get(key) ?? 0 };
       if (selected?.label) piece.row = { key: sideKey(x, index, value, series.axis), end: stackLimit(bars, lanes, byTime, x, index, Math.sign(value)) };
       return [piece];
@@ -95,27 +87,15 @@ export function barStatusBackingSeries(input: ChartOptionInput, statuses: Readon
       const pieceIndex = Number(api.value(3));
       const category = Number(api.value(0));
       const start = Number(api.value(1)); const end = Number(api.value(2));
-      const barMaxWidth = barMaxWidthFor(input.horizontal);
-      const layouts = api.barLayout?.({ count, barMaxWidth, barMinWidth: 1, barGap, barCategoryGap });
-      let layout: { width: number; offset: number } | undefined = layouts?.[input.stacked ? 0 : slot];
-      if (!layout) {
-        // Time axes do not expose barLayout. Use the same minimum interval and category gap.
-        const singleTimeHighlight = hasHighlights && times.length === 1;
-        let band: number;
-        if (singleTimeHighlight) {
-          const plot = params.coordSys;
-          if (!plot || !('width' in plot) || typeof plot.width !== 'number') return;
-          band = plot.width * SINGLE_TIME_BAND_RATIO;
-        } else {
-          const size = api.size?.([interval, 0]);
-          if (!Array.isArray(size)) return;
-          band = Math.abs(size[0] ?? NaN);
-        }
-        const width = Math.max(1, Math.min(barMaxWidth, band * (1 - CATEGORY_GAP) / (count + (count - 1) * BAR_GAP)));
-        const totalWidth = width * (count + (count - 1) * BAR_GAP);
-        const slotIndex = alignedByIndex || (input.stacked && hasHighlights) ? 0 : slot;
-        layout = { width, offset: -totalWidth / 2 + slotIndex * width * (1 + BAR_GAP) };
-      }
+      const slotIndex = input.stacked && (alignedByIndex || hasHighlights || !byTime) ? 0 : slot;
+      const layout = resolveBarSlotPlacement(api, params.coordSys as { width?: number } | undefined, {
+        count,
+        slot: slotIndex,
+        horizontal: input.horizontal,
+        singleTime: hasHighlights && times.length === 1,
+        interval,
+      });
+      if (!layout) return;
       const piece = itemAt(pieces, pieceIndex);
       const { width, offset } = layout;
       const [fromX = NaN, fromY = NaN] = api.coord(input.horizontal ? [start, category] : [category, start]);
@@ -125,12 +105,11 @@ export function barStatusBackingSeries(input: ChartOptionInput, statuses: Readon
         : { x: fromX + offset, y: Math.min(fromY, toY), width, height: Math.abs(toY - fromY) };
       const minLen = CHART_MARKS.barMinLength;
       const enforceMin = !input.stacked || lanes !== null;
-      const sizedFull = enforceMin
+      const full = enforceMin
         ? input.horizontal
           ? rawFull.width < minLen ? { ...rawFull, x: end < start ? fromX - minLen : fromX, width: minLen } : rawFull
           : rawFull.height < minLen ? { ...rawFull, y: end < start ? fromY : fromY - minLen, height: minLen } : rawFull
         : rawFull;
-      const full = trimStackedPieceRect(sizedFull, { horizontal: input.horizontal, positive: end >= start, touchesEarlier: piece.touchesEarlier });
       const rect = (inset: number) => ({ x: full.x + inset, y: full.y + inset,
         width: Math.max(0, full.width - 2 * inset), height: Math.max(0, full.height - 2 * inset),
         r: piece.corners?.map(radius => Math.max(0, radius - inset)) });
