@@ -149,6 +149,62 @@ describe('keepModals option for reading passes', () => {
     expect(onOpenChange.mock.calls).toEqual([[true], [false]]);
   });
 
+  it('closes a tooltip swept in one batch during the skip window without disturbing an open tooltip', () => {
+    const onOpenChange = vi.fn();
+    render(<TransientOverlayScope active keepModals>
+      <TooltipProvider>
+        <Tooltip><TooltipTrigger>primer</TooltipTrigger><TooltipContent portal>primer tip</TooltipContent></Tooltip>
+        <Tooltip onOpenChange={onOpenChange}><TooltipTrigger>trigger</TooltipTrigger><TooltipContent portal>tip</TooltipContent></Tooltip>
+      </TooltipProvider>
+      <button type="button">next</button>
+    </TransientOverlayScope>);
+    const primer = screen.getByRole('button', { name: 'primer' });
+    const trigger = screen.getByRole('button', { name: 'trigger' });
+    const next = screen.getByRole('button', { name: 'next' });
+
+    act(() => { primer.focus(); });
+    act(() => { next.focus(); });
+    act(() => {
+      fireEvent.pointerMove(trigger, { pointerType: 'mouse' });
+      fireEvent.pointerLeave(trigger, { pointerType: 'mouse' });
+    });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    expect(onOpenChange.mock.calls).toEqual([[true], [false]]);
+
+    onOpenChange.mockClear();
+    act(() => { trigger.focus(); });
+    expect(screen.getByRole('tooltip')).toHaveTextContent('tip');
+    fireEvent(trigger, new MouseEvent('pointerout', { bubbles: true, clientX: 0, clientY: 0 }));
+    fireEvent(trigger, new MouseEvent('pointerleave', { bubbles: false, clientX: 0, clientY: 0 }));
+    expect(screen.getByRole('tooltip')).toHaveTextContent('tip');
+    expect(onOpenChange.mock.calls).toEqual([[true]]);
+  });
+
+  it('does not leave a tooltip to consume Escape when a pointer sweeps after a batched blur past the skip window', async () => {
+    render(<TransientOverlayScope active keepModals>
+      <TooltipProvider skipDelayDuration={20}>
+        <Tooltip><TooltipTrigger>trigger</TooltipTrigger><TooltipContent portal>tip</TooltipContent></Tooltip>
+      </TooltipProvider>
+      <button type="button">next</button>
+    </TransientOverlayScope>);
+    const trigger = screen.getByRole('button', { name: 'trigger' });
+    const next = screen.getByRole('button', { name: 'next' });
+
+    act(() => {
+      trigger.focus();
+      next.focus();
+    });
+    await act(() => new Promise(resolve => setTimeout(resolve, 40)));
+    act(() => {
+      fireEvent.pointerMove(trigger, { pointerType: 'mouse' });
+      fireEvent.pointerLeave(trigger, { pointerType: 'mouse' });
+    });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    act(() => { document.dispatchEvent(escape); });
+    expect(escape.defaultPrevented).toBe(false);
+  });
+
   it.each(['pointer', 'focus'] as const)('keeps an uncontrolled tooltip opened by %s closed after scope hide and show', async via => {
     function Fixture({ active }: { active: boolean }) {
       return <TransientOverlayScope active={active} keepModals>

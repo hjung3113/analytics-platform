@@ -12,7 +12,7 @@ type ScopeEntry = {
 };
 
 const OverlayVisibility = createContext<ScopeEntry | null>(null);
-const TooltipBlurClose = createContext<(() => void) | null>(null);
+const TooltipDroppedClose = createContext<(() => void) | null>(null);
 
 /** Hiding retained content dismisses its transient portals without unmounting ordinary state or docked content. */
 export function TransientOverlayScope({
@@ -53,11 +53,11 @@ export function withScopedOverlay<P extends OpenProps>(Root: React.ComponentType
   };
 }
 function ScopedOverlayRoot<P extends OpenProps>({ Root, props, kind }: { Root: React.ComponentType<P>; props: P; kind: OverlayKind }) {
-  const { scoped, flushBlurClose } = useScopedOverlay(props, kind);
+  const { scoped, flushDroppedClose } = useScopedOverlay(props, kind);
   const root = createElement(Root, { ...props, ...scoped });
-  return kind === 'tooltip' ? createElement(TooltipBlurClose.Provider, { value: flushBlurClose }, root) : root;
+  return kind === 'tooltip' ? createElement(TooltipDroppedClose.Provider, { value: flushDroppedClose }, root) : root;
 }
-function useScopedOverlay(props: OpenProps, kind: OverlayKind): { scoped: OpenProps; flushBlurClose: () => void } {
+function useScopedOverlay(props: OpenProps, kind: OverlayKind): { scoped: OpenProps; flushDroppedClose: () => void } {
   const active = useOverlayVisible(kind);
   const [local, setLocal] = useState(props.defaultOpen ?? false);
   const open = props.open ?? local;
@@ -76,8 +76,9 @@ function useScopedOverlay(props: OpenProps, kind: OverlayKind): { scoped: OpenPr
   useLayoutEffect(() => {
     if (!active && open) { setLocal(false); latestOnOpenChange.current?.(false); }
   }, [active, open]);
-  // Controlled Radix drops a close requested before the matching open commits (`false === renderedOpen`); take that close on blur.
-  const flushBlurClose = useCallback(() => {
+  // Controlled Radix drops a close requested before the matching open commits (`false === renderedOpen`); take that close on blur or pointer leave.
+  // Radix's provider does not hear a recovered close, so one following hover may open without its delay.
+  const flushDroppedClose = useCallback(() => {
     if (!renderedOpen.current && lastRequest.current) {
       lastRequest.current = false;
       setLocal(false);
@@ -93,11 +94,11 @@ function useScopedOverlay(props: OpenProps, kind: OverlayKind): { scoped: OpenPr
         onOpenChange?.(next);
       },
     },
-    flushBlurClose,
+    flushDroppedClose,
   };
 }
-export function useTooltipBlurClose() {
-  return useContext(TooltipBlurClose);
+export function useTooltipDroppedClose() {
+  return useContext(TooltipDroppedClose);
 }
 
 /** Read the live flag: Radix dispatches close autofocus after unmount, possibly after an identity change. */
