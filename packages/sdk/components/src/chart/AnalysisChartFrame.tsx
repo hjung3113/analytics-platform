@@ -62,7 +62,7 @@ import { groupedRowText, rowGroup, rowLabel, type ChartRowGroups } from './chart
 export type { ChartStatus } from './chartStatus';
 export type { ChartRowGroups } from './chartRowGroups';
 
-import { fillPart, usePanelFit } from './usePanelFit';
+import { fillChosen, fillPart, usePanelFit } from './usePanelFit';
 import { AnalysisChartPart, chartDescriptionContent, ChartHeading, ChartTrustFooter, ChartZoomButton, ChartLegendLayout, summaryPresentation } from './analysisChartFrameParts';
 import { FrameLegend } from './FrameLegend';
 import { FrameAnchoredPointMenu, FramePointTools } from './FramePointTools';
@@ -1654,9 +1654,9 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const gestureHint = direct && !brushMode ? m('chartDirectHint') : brushGestureHint;
   const annotateNote = !previewMode && showAnnotate ? annotateReason : undefined;
   const hasChosenPointLine = !previewMode && !selection && chosenPoints.length > 0;
+  const nothingChosen = !pointChosen && !selection && drawnActive === null;
   const extraSummaryHints: ReactNode[] = [];
   if (!previewMode && showSummary && fit?.extra === false) {
-    const nothingChosen = !pointChosen && !selection && drawnActive === null;
     if (!nothingChosen) {
       if (drawnActive !== null && (!!selection || hasChosenPointLine)) extraSummaryHints.push(`${m('chartActiveRow')}: ${labelOf(drawnActive)}`);
       if ((rowGroups || statusEnabled) && selectedPoint && (!!selection || hasChosenPointLine || drawnActive !== null)) {
@@ -1734,7 +1734,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     </>} secondaryOpen={panelToolsOpen} onSecondaryOpenChange={setPanelToolsOpen} />;
   const basisChoices = basisActivation && basisDrill?.choices(basisActivation.value);
   const rememberedBasis = basisActivation && basisDrill?.current(basisActivation.value);
-  return <section ref={frameRef} role="region" aria-labelledby={titleId} data-fill-tip-id={gestureDescriptionId} data-analysis-chart={analysisSection ? '' : undefined} className={cn(compactChrome && 'group/chart', 'relative flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface-card elevation-panel', size === 'fill' && (chrome === 'standard' ? 'h-full min-h-min' : FILL_CARD_CLASS), (docked || (compactEmbedded && !zoomOnly)) && 'rounded-none border-0 shadow-none')}>
+  return <section ref={frameRef} {...fillChosen(size === 'fill' && chrome === 'standard' && !nothingChosen)} role="region" aria-labelledby={titleId} data-fill-tip-id={gestureDescriptionId} data-analysis-chart={analysisSection ? '' : undefined} className={cn(compactChrome && 'group/chart', 'relative flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface-card elevation-panel', size === 'fill' && (chrome === 'standard' ? 'h-full min-h-min' : FILL_CARD_CLASS), (docked || (compactEmbedded && !zoomOnly)) && 'rounded-none border-0 shadow-none')}>
     <AnalysisChartPart enabled={analysisSection !== null}>
       {previewMode ? <h3 id={titleId} className="sr-only">{p.title}</h3> : dockHead?.toolbar ? <>
         <h2 id={titleId} className="sr-only">{p.title}</h2>
@@ -1820,7 +1820,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
 
     {canExport && !host.inPlatform && <span role="status" className={host.status ? 'px-2 text-xs text-text-muted' : 'sr-only'}>{host.status}</span>}
     {!previewMode && showSummary && <FrameSummary actionsRef={dragActions} summaryFocusable={summaryFocusable} quietSummary={quietSummary} compactChrome={compactChrome}
-      quietRest={quietRest} fit={fit} pointChosen={pointChosen} hasChosenPointLine={hasChosenPointLine} preview={preview} drawnActive={drawnActive} labelOf={labelOf} rowGroups={rowGroups}
+      quietRest={quietRest} fit={fit} nothingChosen={nothingChosen} hasChosenPointLine={hasChosenPointLine} preview={preview} drawnActive={drawnActive} labelOf={labelOf} rowGroups={rowGroups}
       statusEnabled={statusEnabled} selectedPoint={selectedPoint} allSeries={allSeries} resolvedStatus={resolvedStatus}
       bounds={bounds} previousIds={previousIds} readBound={readBound} selectedSeries={selectedSeries} equalIds={equalIds}
       allEqualText={allEqualText} selectedExtremes={selectedExtremes} fmtOf={fmtOf} averageOf={averageOf} unitOf={unitOf} selection={selection}

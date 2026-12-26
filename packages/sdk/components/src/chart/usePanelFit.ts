@@ -10,6 +10,8 @@ import { elementTextFont, measureChartText, useChartFontGeneration } from './cha
  */
 type FillPart = 'toolbar' | 'hint' | 'quiet' | 'extra' | 'extra-host' | 'instead' | 'slack' | 'legend' | 'side' | 'plot' | 'table' | 'more';
 export const fillPart = (part: FillPart) => ({ 'data-fill-part': part });
+/** On a chart that fills its panel, while something is chosen: the drawing then keeps a higher least height. Read with the texts, because a choice always changes one. */
+export const fillChosen = (chosen: boolean) => ({ 'data-fill-chosen': chosen ? '' : undefined });
 const PART = '[data-fill-part]';
 const partOf = (element: Element) => (element as HTMLElement).dataset.fillPart as FillPart | undefined;
 
@@ -110,7 +112,7 @@ function readNatural(section: HTMLElement): Natural | null {
     }
     const hints: number[] = [];
     let slack = 0;
-    const read: Natural = { height, toolbar: 0, kept: 0, hints, quiet: 0, extra: 0, legend: { lines: [], most: 0 }, tableMargin: 0, plotPadding: 0 };
+    const read: Natural = { height, chosen: section.dataset.fillChosen !== undefined, toolbar: 0, kept: 0, hints, quiet: 0, extra: 0, legend: { lines: [], most: 0 }, tableMargin: 0, plotPadding: 0 };
     const walk = (parent: Element) => {
       for (const element of parent.children) {
         const style = getComputedStyle(element);

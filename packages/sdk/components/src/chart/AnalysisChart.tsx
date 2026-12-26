@@ -1,7 +1,7 @@
 import { usePanelPreview } from '../workspace/panelPreview';
 import { useDockChartHead } from '../dock/DockChartHead';
 import { ChartGestureHint, ChartInteractionToolbar, useChartGestureHint } from './ChartInteractionToolbar';
-import { fillPart, fittedTable, usePanelFit } from './usePanelFit';
+import { fillChosen, fillPart, fittedTable, usePanelFit } from './usePanelFit';
 import { chartToolVariant, type ChartChromeOptions } from './chartChrome';
 import { useChartContextKey } from './chartContextKey';
 import { LazySankeyChart } from './LazySankeyChart';
@@ -847,7 +847,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
       <p className="border-t border-border-subtle pt-2 text-text-secondary">{summary}</p>
     </>} />;
   const ChartPlot = spec.kind === 'histogram' && spec.markContinuity ? EChartInternal : EChart;
-  return <section ref={chartRoot} role="region" aria-labelledby={titleId} aria-describedby={heatmap && unitLine ? `${summaryId} ${unitId}` : summaryId} data-analysis-chart={section ? '' : undefined} className={cn(compactChrome && 'group/chart', 'relative flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface-card elevation-panel', size === 'fill' && (chrome === 'standard' ? cn('h-full', fit ? 'min-h-min' : 'min-h-0') : FILL_CARD_CLASS), donutFloor && 'min-h-64 overflow-y-auto', embedded && 'rounded-none border-0 shadow-none')}>
+  return <section ref={chartRoot} {...fillChosen(size === 'fill' && chrome === 'standard' && !nothingSelected)} role="region" aria-labelledby={titleId} aria-describedby={heatmap && unitLine ? `${summaryId} ${unitId}` : summaryId} data-analysis-chart={section ? '' : undefined} className={cn(compactChrome && 'group/chart', 'relative flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface-card elevation-panel', size === 'fill' && (chrome === 'standard' ? cn('h-full', fit ? 'min-h-min' : 'min-h-0') : FILL_CARD_CLASS), donutFloor && 'min-h-64 overflow-y-auto', embedded && 'rounded-none border-0 shadow-none')}>
     <AnalysisChartPart enabled={section !== null}>
       {preview ? <h3 id={titleId} className="sr-only">{p.title}</h3> : topN ? <>{rankingToolbar}{hasKeys && chrome === 'full' && kindLegend}
         {!compactChrome && <p id={summaryId} className="px-4 py-2 text-xs text-text-secondary">{summary}</p>}

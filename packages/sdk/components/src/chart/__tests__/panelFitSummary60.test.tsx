@@ -9,7 +9,7 @@ import { QueryPanelContentContext } from '../../workspace/panelContext';
 import { AnalysisChart, type ChartSpec } from '../AnalysisChart';
 import { AnalysisChartFrame, type ChartSeries } from '../AnalysisChartFrame';
 import { chartPointKey } from '../chartStatus';
-import { AXIS_LINES, LEAST_PLOT } from '../chartTextFit';
+import { AXIS_LINES, LEAST_CHOSEN_PLOT, LEAST_PLOT } from '../chartTextFit';
 import { setChartTextMeasurer } from '../chartTextMeasure';
 import type { EChartProps } from '../EChart';
 import { focusChartPlot } from '../useFrameFocus';
@@ -150,10 +150,12 @@ describe('FIX6-1: 550x170 plot share across all kinds that can have a summary', 
   // kinds with axes + 1 irreducible legend line (+ 1 chosen line) give the plot the exact room left after those irreducible lines.
   const cases: {
     name: string;
+    /** Something is chosen, so a drawing with axes keeps `LEAST_CHOSEN_PLOT` and the panel scrolls the rest. */
+    chosen?: true;
     axes: boolean;
     element: () => ReactElement;
     choose?: () => void;
-    /** Minimum drawing share (plot - axes) / room when nothing unnecessary remains. */
+    /** Minimum drawing share (room for the plot - axes) / ROOM when nothing unnecessary remains, before the least height. */
     minShare: number;
   }[] = [
     {
@@ -166,6 +168,7 @@ describe('FIX6-1: 550x170 plot share across all kinds that can have a summary', 
     },
     {
       name: 'Frame: bounds (point chosen)',
+      chosen: true,
       axes: true,
       element: () => <AnalysisChartFrame chartId="f-bounds-pick" title="차트" unit="건" size="fill" chrome="standard" xType="time" series={timeSeries} valueFormat={String}
         vertical={{ bounds: boundsMap }} markSelection={{ pointKeys: [chartPointKey({ seriesId: 's1', x: '2026-01-01T00:00:00' })], onChange: () => {} }} />,
@@ -181,6 +184,7 @@ describe('FIX6-1: 550x170 plot share across all kinds that can have a summary', 
     },
     {
       name: 'Frame: barStatus (point chosen)',
+      chosen: true,
       axes: true,
       element: () => <AnalysisChartFrame chartId="f-status-pick" title="차트" unit="건" size="fill" chrome="standard" xType="category" series={series2} valueFormat={String}
         pointStatus={() => ({ tone: 'warning', label: '주의' })} markSelection={{ pointKeys: [chartPointKey({ seriesId: 's1', x: '갑' })], onChange: () => {} }} />,
@@ -202,6 +206,7 @@ describe('FIX6-1: 550x170 plot share across all kinds that can have a summary', 
     },
     {
       name: 'Frame: range selected (stats move to tip)',
+      chosen: true,
       axes: true,
       element: () => <AnalysisChartFrame chartId="f-range" title="차트" unit="건" size="fill" chrome="standard" xType="category" series={series2} valueFormat={String}
         vertical={{ bounds: boundsMap }} />,
@@ -221,6 +226,7 @@ describe('FIX6-1: 550x170 plot share across all kinds that can have a summary', 
     },
     {
       name: 'Top N (chosen)',
+      chosen: true,
       axes: true,
       element: () => chart({ kind: 'topNBar', items: slices.map(item => ({ ...item, colorToken: 'chart-series-1' as const })), topN: 7, defaultExpanded: true, selectedId: 's0' }),
       // 138 - 20 (chosen 1 line) = 118; (118 - 48) / 138 = 50.72%
@@ -240,6 +246,7 @@ describe('FIX6-1: 550x170 plot share across all kinds that can have a summary', 
     },
     {
       name: 'donut (chosen)',
+      chosen: true,
       axes: false,
       element: () => chart({ kind: 'donut', slices }),
       choose: () => {
@@ -268,6 +275,7 @@ describe('FIX6-1: 550x170 plot share across all kinds that can have a summary', 
     },
     {
       name: 'heatmap (multi-cell with status details chosen)',
+      chosen: true,
       axes: true,
       element: () => chart({
         kind: 'heatmap', xLabels: ['갑', '을'], yLabels: ['가'],
@@ -314,18 +322,15 @@ describe('FIX6-1: 550x170 plot share across all kinds that can have a summary', 
     return Math.max(0, panel.height - taken);
   }
 
-  it.each(cases)('$name', async ({ axes, element, choose, minShare, name }) => {
+  it.each(cases)('$name', async ({ axes, chosen, element, choose, minShare, name }) => {
     const { container } = await mount(element(), 550, 170);
     choose?.();
     const section = container.querySelector<HTMLElement>('section[role="region"]')!;
     const plotHeight = plot?.height ?? 0;
     const room = wrapperRoom(section);
-    // Sankey sizes its canvas to its node layout inside an overflow-auto plot box; all other fitted kinds size their canvas to `max(LEAST_PLOT, room)`.
-    if (name.startsWith('Sankey')) expect(room / ROOM).toBeGreaterThanOrEqual(minShare);
-    else expect(plotHeight).toBe(Math.max(LEAST_PLOT, room));
-    const drawnHeight = (name.startsWith('Sankey') ? room : plotHeight) - (axes ? AXIS_LINES : 0);
-    const share = drawnHeight / ROOM;
-    expect(share).toBeGreaterThanOrEqual(minShare);
+    // Sankey sizes its canvas to its node layout inside an overflow-auto plot box; all other fitted kinds size their canvas to the room, down to the least height.
+    if (!name.startsWith('Sankey')) expect(plotHeight).toBe(Math.max(axes && chosen ? LEAST_CHOSEN_PLOT : LEAST_PLOT, room));
+    expect((room - (axes ? AXIS_LINES : 0)) / ROOM).toBeGreaterThanOrEqual(minShare);
   });
 
   it('moves extra selection lines (bounds) into the info tip when low and brings them back when tall', async () => {
@@ -334,7 +339,7 @@ describe('FIX6-1: 550x170 plot share across all kinds that can have a summary', 
         vertical={{ bounds: boundsMap }} markSelection={{ pointKeys: [chartPointKey({ seriesId: 's1', x: '2026-01-01T00:00:00' })], onChange: () => {} }} />,
       550, 170,
     );
-    expect(plot?.height).toBe(90);
+    expect(plot?.height).toBe(LEAST_CHOSEN_PLOT);
     const tip = screen.getByRole('button', { name: '차트 설명' });
     act(() => { tip.focus(); });
     expect(await screen.findByRole('tooltip')).toHaveTextContent('하한: 5 건');
@@ -343,24 +348,32 @@ describe('FIX6-1: 550x170 plot share across all kinds that can have a summary', 
     expect(screen.getByText(/하한: 5 건/)).toBeVisible();
   });
 
-  it.each([['on a card', 0], ['in a dock, whose plot box has a padding of its own', 8]])('FIX8: keeps a 72px plot floor and lets the panel scroll when a selection leaves less than 72px: %s', async (_, padding) => {
+  it.each([['on a card', 0], ['in a dock, whose plot box has a padding of its own', 8]])('keeps a least height of the drawing, a higher one while something is chosen, and lets the panel scroll: %s', async (_, padding) => {
     sheet.textContent += `[data-fill-part="plot"]{padding-top:${padding}px}`;
     const { container } = await mount(
       <AnalysisChartFrame chartId="f-floor" title="차트" unit="건" size="fill" chrome="standard" xType="category" series={series2} valueFormat={String} />,
       550, 170,
     );
-    // Shrink to 130px with a chosen range so room (98) - legend (28) - range line (20) = 50px < 72px.
+    // Nothing is chosen: a 170px panel fits without scrolling (138 - 28 of legend), and an 80px one stops at 72px.
+    const before = plot?.height ?? 0;
+    expect(before).toBe(110 - padding);
+    resize(80);
+    expect(plot?.height).toBe(LEAST_PLOT);
+    // The choice alone raises the least height, with no change of size: the drawing is no lower than before it.
+    resize(170);
     act(() => {
       (plot!.onEvents!.brushEnd as (e: object, i: object) => void)({ areas: [{ coordRange: [0, 1] }] }, { dispatchAction: () => {} });
     });
+    expect(plot?.height).toBe(LEAST_CHOSEN_PLOT);
+    expect(LEAST_CHOSEN_PLOT).toBeGreaterThanOrEqual(before);
     resize(130);
-    expect(plot?.height).toBe(LEAST_PLOT);
+    expect(plot?.height).toBe(LEAST_CHOSEN_PLOT);
     const section = container.querySelector<HTMLElement>('section[role="region"]')!;
     const layout = container.querySelector<HTMLElement>('[data-testid="chart-legend-layout"]')!;
     const plotBox = container.querySelector<HTMLElement>('[data-fill-part="plot"]')!;
     expect(section.className).toContain('min-h-min');
     expect(layout.className).toContain('min-h-min');
-    expect(plotBox.style.minHeight).toBe(`${LEAST_PLOT + padding}px`);
+    expect(plotBox.style.minHeight).toBe(`${LEAST_CHOSEN_PLOT + padding}px`);
     expect(plotBox.className).toContain('contain-size');
   });
 });
@@ -610,11 +623,7 @@ describe('FIX7: F1 notes popover, F3 side legend ramp protection', () => {
       550,
       124,
     );
-    // Select the reading-bearing cell so the inline summary stays kept (20px).
-    act(() => {
-      (plot!.onEvents!.click as (e: object) => void)({ componentType: 'series', seriesIndex: 0, dataIndex: 0, event: { event: new MouseEvent('click') } });
-    });
-    // Shrink so plot has 48px left (100 - 32 toolbar - 20 summary = 48px < 60px ramp+gap+more+pad).
+    // 100 - 32 of toolbar = 68px: the plot and the legend beside it stop at 72px.
     resize(100);
     const side = document.querySelector<HTMLElement>('[data-fill-part="side"]')!;
     const rampEntry = side.querySelector('[data-heatmap-step]')!.closest('[data-fill-part="side"] > *') as HTMLElement;
@@ -625,5 +634,14 @@ describe('FIX7: F1 notes popover, F3 side legend ramp protection', () => {
     fireEvent.click(moreBtn);
     const dialog = await screen.findByRole('dialog', { name: '범례' });
     expect(within(dialog).getByText('주의')).toBeInTheDocument();
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    act(() => { (document.activeElement as HTMLElement | null)?.blur(); });
+    // A chosen cell raises the least height, and the legend beside the plot uses it.
+    act(() => {
+      (plot!.onEvents!.click as (e: object) => void)({ componentType: 'series', seriesIndex: 0, dataIndex: 0, event: { event: new MouseEvent('click') } });
+    });
+    expect(plot?.height).toBe(LEAST_CHOSEN_PLOT);
+    expect(screen.getByRole('button', { name: /범례 모두 보기/ })).toHaveTextContent('+2');
+    expect(rampEntry.hasAttribute('data-legend-hidden')).toBe(false);
   });
 });

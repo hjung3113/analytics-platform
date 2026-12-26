@@ -377,6 +377,8 @@ const PLOT_SHARE = 0.6;
 export const AXIS_LINES = 48;
 /** Least px of the drawing box (48px of axis text and 24px of drawing) before the panel scrolls the rest. */
 export const LEAST_PLOT = 72;
+/** The same in a chart with axes while something is chosen: the 64px of drawing that a 170px panel has before the choice, so a choice does not flatten the bars it is about. */
+export const LEAST_CHOSEN_PLOT = AXIS_LINES + 64;
 /** Px of a table under the plot that still show some rows below its header. With less it takes the place of the plot. */
 const LEAST_TABLE = 224;
 
@@ -388,6 +390,8 @@ export type PanelParts = {
   kept: number;
   /** The lines of the axes, which the height of the plot includes: they are texts too, so the drawing has its part without them. */
   axes?: number;
+  /** Something is chosen: its line and actions stay, and may not take the drawing with them. */
+  chosen?: boolean;
   /** The lines that say how to use the chart, in reading order. The last goes first. */
   hints: readonly number[];
   /** The line that says that nothing is selected. */
@@ -420,9 +424,10 @@ const bare = (fit: Omit<PanelFit, 'plot'>) => fit.hints === 0 && !fit.quiet && f
  * plot cannot have its part beside it, the table takes the place of the legend and the plot, and the plot keeps the height it has without the table.
  * Once nothing is left to give way the plot keeps a least height, and the panel scrolls the rest.
  */
-export function panelFit({ table, axes = 0, ...parts }: PanelParts): PanelFit {
+export function panelFit({ table, axes = 0, chosen = false, ...parts }: PanelParts): PanelFit {
+  const leastPlot = chosen && axes > 0 ? LEAST_CHOSEN_PLOT : LEAST_PLOT;
   const least = Math.max(PLOT_SHARE * parts.room + axes, parts.sideMin ?? 0);
-  const floor = Math.max(LEAST_PLOT + (parts.plotPadding ?? 0), parts.sideMin ?? 0);
+  const floor = Math.max(leastPlot + (parts.plotPadding ?? 0), parts.sideMin ?? 0);
   const { plot, ...texts } = textsFit(parts, least);
   const alone = { ...texts, plot: bare(texts) ? Math.max(floor, plot) : Math.max(0, plot) };
   if (table === undefined) return alone;
@@ -430,7 +435,7 @@ export function panelFit({ table, axes = 0, ...parts }: PanelParts): PanelFit {
   const beside = textsFit({ ...parts, kept: parts.kept + under }, least);
   const spare = beside.plot - least;
   if (spare + (beside.extra ? 0 : parts.instead ?? 0) < -SLACK) {
-    const tableHeight = Math.max(LEAST_PLOT + (parts.tableMargin ?? 0), parts.room - parts.kept - sum(parts.hints.slice(0, alone.hints)) - (alone.quiet ? parts.quiet : 0) - ((alone.extra ? parts.extra : parts.instead) ?? 0));
+    const tableHeight = Math.max(leastPlot + (parts.tableMargin ?? 0), parts.room - parts.kept - sum(parts.hints.slice(0, alone.hints)) - (alone.quiet ? parts.quiet : 0) - ((alone.extra ? parts.extra : parts.instead) ?? 0));
     return { ...alone, table: 'instead', tableHeight };
   }
   const more = Math.min(table - under, Math.max(0, spare));
@@ -439,7 +444,7 @@ export function panelFit({ table, axes = 0, ...parts }: PanelParts): PanelFit {
 
 const sum = (heights: readonly number[]) => heights.reduce((all, height) => all + height, 0);
 
-function textsFit({ room, kept, hints, quiet, legend: { lines, most }, extra = 0, instead = 0, side }: Omit<PanelParts, 'table' | 'axes'>, least: number): PanelFit {
+function textsFit({ room, kept, hints, quiet, legend: { lines, most }, extra = 0, instead = 0, side }: Omit<PanelParts, 'table' | 'axes' | 'chosen'>, least: number): PanelFit {
   const need = side !== undefined ? Math.max(least, side) : least;
   // A fitted legend never scrolls at its height cap: it shows whole lines up to `most` (at least one) and puts the rest behind «+N».
   const maxLines = lines.length === 0 ? 0 : Math.max(1, lines.filter(height => height <= most + SLACK).length);

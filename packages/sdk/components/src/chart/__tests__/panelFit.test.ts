@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LEAST_PLOT, panelFit, type PanelParts } from '../chartTextFit';
+import { AXIS_LINES, LEAST_CHOSEN_PLOT, LEAST_PLOT, panelFit, type PanelParts } from '../chartTextFit';
 
 /** Two hint lines of 20px, a quiet line of 20px, a selection of 24px in `kept`, and a legend of four lines of 24px. */
 const parts = (room: number, over: Partial<PanelParts> = {}): PanelParts => ({ room, kept: 0, hints: [20, 20], quiet: 20, legend: { lines: [24, 46, 68, 90], most: 90 }, ...over });
@@ -100,6 +100,23 @@ describe('panelFit (#4557): the plot has 60% of the height under the toolbar', (
         expect(fit).toMatchObject({ hints: 0, quiet: false, lines: 1, extra: false });
         expect(fit.plot).toBeGreaterThanOrEqual(LEAST_PLOT);
         if (fit.table === 'instead') expect(fit.tableHeight).toBeGreaterThanOrEqual(LEAST_PLOT);
+      }
+    });
+
+    it('is 112px while something is chosen in a chart with axes, for the plot and for the table in its place, and changes nothing else', () => {
+      expect(LEAST_CHOSEN_PLOT).toBe(112);
+      const low = { kept: 95, legend: { lines: [28], most: 80 }, plotPadding: 8, tableMargin: 8 };
+      expect(panelFit(parts(138, { ...low, axes: AXIS_LINES, chosen: true })).plot).toBe(112 + 8);
+      expect(panelFit(parts(138, { ...low, axes: AXIS_LINES, chosen: true, table: 900 }))).toMatchObject({ table: 'instead', tableHeight: 112 + 8 });
+      expect(panelFit(parts(138, { ...low, axes: AXIS_LINES })).plot, 'nothing is chosen').toBe(LEAST_PLOT + 8);
+      expect(panelFit(parts(138, { ...low, chosen: true })).plot, 'no axes: the 72px are all drawing').toBe(LEAST_PLOT + 8);
+      for (const table of [undefined, 300]) for (let room = 0; room <= 600; room += 1) {
+        const input = parts(room, { kept: 40, extra: 24, quiet: 0, axes: AXIS_LINES, ...(table !== undefined && { table }) });
+        const { plot, tableHeight = 0, ...texts } = panelFit(input);
+        const { plot: chosenPlot, tableHeight: chosenTable = 0, ...chosenTexts } = panelFit({ ...input, chosen: true });
+        expect(chosenTexts, `room=${room}`).toEqual(texts);
+        expect(chosenPlot).toBe(Math.max(plot, LEAST_CHOSEN_PLOT));
+        expect(chosenTable).toBe(texts.table === 'instead' ? Math.max(tableHeight, LEAST_CHOSEN_PLOT) : tableHeight);
       }
     });
   });

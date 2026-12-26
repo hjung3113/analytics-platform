@@ -68,7 +68,7 @@ function AnnotationList({ measured = false, inPopover, compactChrome, hasSelecti
 }
 
 export function FrameSummary({
-  actionsRef, summaryFocusable, quietSummary, compactChrome, quietRest, fit, pointChosen, hasChosenPointLine, preview, drawnActive, labelOf, rowGroups,
+  actionsRef, summaryFocusable, quietSummary, compactChrome, quietRest, fit, nothingChosen, hasChosenPointLine, preview, drawnActive, labelOf, rowGroups,
   statusEnabled, selectedPoint, allSeries, resolvedStatus, bounds, previousIds, readBound, selectedSeries,
   equalIds, allEqualText, selectedExtremes, fmtOf, averageOf, unitOf, selection, xType, fmt, selectionCounts, nextAnalysis,
   rangeEditorOpen, quickRanges, annotateRange, applyRange, extraSelectionActions, clearSelection, clipNotice,
@@ -81,7 +81,7 @@ export function FrameSummary({
   compactChrome: boolean;
   quietRest: boolean;
   fit: PanelShown | null;
-  pointChosen: boolean;
+  nothingChosen: boolean;
   hasChosenPointLine: boolean;
   preview: Selection | null;
   drawnActive: string | null;
@@ -129,7 +129,6 @@ export function FrameSummary({
   const { note, closeEditor, annotations } = editor;
   const [notesPopoverOpen, setNotesPopoverOpen] = useState(false);
   const pointStatus = selectedPoint && resolvedStatus(selectedPoint);
-  const nothingChosen = !pointChosen && !selection && drawnActive === null;
   const workInHand = !!preview || (canAnnotate && note !== null && !!selection) || !!clipNotice || annotationAlert || editor.pendingDelete !== null;
   const hasNotes = omittedAnnotations > 0 || annotations.length > 0;
   const dropQuiet = fit?.quiet === false;
