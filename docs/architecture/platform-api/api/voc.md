@@ -231,6 +231,25 @@ POST /vocs/:id/internal-comments
 - Creates private Internal Comment.
 ```
 
+Idempotent replay on the three conversation endpoints (`public-updates`,
+`reporter-replies`, `internal-comments`):
+
+- Before returning a stored `201` response for a matching `Idempotency-Key` and
+  request hash, the server re-checks the command's current write access
+  (`voc.triage` for Public Updates and Internal Comments; Reporter ownership for
+  Reporter Replies) and the caller's current VOC read visibility (`resolveVocAccess`).
+- Withdrawn write access is refused (`403`) with no stored body. An archived VOC
+  is refused (`404 not_found.record`), matching the detail read rule. Mere state
+  changes after the first run (such as a changed `reporter_facing_status`) do not
+  refuse replay.
+- If the caller's read visibility narrowed after the first run (for example,
+  `voc.read` was revoked while `voc.triage` remains, or a Reporter lost operator
+  scope), the replayed `voc` field is downgraded to what the caller may see now
+  (`VocSummaryEnvelope` or the Reporter-arm detail projection).
+- The stored-response size bound is `128 KiB` for these three conversation
+  commands so threads with up to 50 inline entries replay cleanly; all other
+  commands keep the `16 KiB` default.
+
 `GET /vocs/:id` (inline conversation) and `GET /vocs/:id/conversation`
 retain skipped Public Update rows and their status-before/status-after fields.
 Only readers with `canTriage` receive the stored `skip_reason`; all other

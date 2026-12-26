@@ -33,6 +33,8 @@ export interface InternalCommentVars {
   vocId: string;
   /** voc.updated_at for If-Match concurrency guard */
   ifMatch: string;
+  /** Draft-content idempotency key supplied by the composer (#4858). */
+  idempotencyKey?: string;
   body: InternalCommentBody;
 }
 
@@ -67,14 +69,14 @@ export function useVocInternalCommentMutation(
   const { onSuccess, onError } = args;
 
   return useMutation<InternalCommentSuccess, ApiError, InternalCommentVars>({
-    mutationFn: async ({ vocId, ifMatch, body }) => {
+    mutationFn: async ({ vocId, ifMatch, idempotencyKey, body }) => {
       const res = await apiClient<InternalCommentSuccess>(
         'POST',
         apiPath`/vocs/${vocId}/internal-comments`,
         {
           body,
           ifMatch,
-          // Idempotency-Key is auto-minted by apiClient for POST/PATCH/DELETE
+          ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
         },
       );
       return res.data;

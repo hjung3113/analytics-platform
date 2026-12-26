@@ -81,6 +81,7 @@ import {
 } from '@ap/feature-shared';
 import { Button, Callout, PreviewModal, RichEditor, personFallbackLabel, useFormSurface } from '@ap/ui';
 import type { TipTapDoc } from '@ap/ui';
+import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, Megaphone } from 'lucide-react';
 import { type ReactElement, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ComposerAttachmentDropzone } from './ComposerAttachmentDropzone';
@@ -172,6 +173,7 @@ export function PublicUpdateComposer({
   initialNextStatus,
   focusOnOpen = false,
 }: PublicUpdateComposerProps): ReactElement {
+  const queryClient = useQueryClient();
   const { notifyError, notifySuccess } = useHostSeam();
   const { editorHandle, focusEditor } = useComposerEditorFocus({ focusOnRegister: focusOnOpen });
 
@@ -344,8 +346,9 @@ export function PublicUpdateComposer({
   });
 
   const mutation = useVocPublicUpdateMutation({
-    onSuccess: (data) => {
+    onSuccess: (data, vars) => {
       submitInFlightRef.current = false;
+      draftRevision.markSucceeded(vars.idempotencyKey);
       const sameGeneration = draftRevision.isSentGenerationCurrent();
       const sentVocId = sentVocIdRef.current;
       const latestVoc = latestVocRef.current;
@@ -380,9 +383,14 @@ export function PublicUpdateComposer({
       onPublishSettled?.({ draftCleared });
       onSendingChange?.(false);
     },
-    onError: (error) => {
+    onError: (error, vars) => {
       submitInFlightRef.current = false;
       onSendingChange?.(false);
+      if (error.code === 'conflict.idempotency_key_reuse') {
+        draftRevision.markConflict(vars.idempotencyKey);
+        void queryClient.invalidateQueries({ queryKey: ['voc', vars.vocId] });
+        void queryClient.invalidateQueries({ queryKey: ['voc-conversation', vars.vocId] });
+      }
       if (getComposerErrorTone(error.code) == null) {
         notifyError(mapUnknownError(error).message);
       }
@@ -390,8 +398,7 @@ export function PublicUpdateComposer({
   });
 
   const mutationError = mutation.error as ApiError | null;
-  const isIdempotencyLocked =
-    mutationError != null && mutationError.code === 'conflict.idempotency_key_reuse';
+  const isIdempotencyLocked = draftRevision.isConflictLocked;
   const isSubmitBlocked =
     submissionBlocked ||
     isEmpty ||
@@ -407,7 +414,7 @@ export function PublicUpdateComposer({
     setHasStartedSend(true);
     onSendingChange?.(true);
     sentVocIdRef.current = voc.id;
-    draftRevision.markSending({
+    const idempotencyKey = draftRevision.markSending({
       body: draftDoc,
       status: nextStatus,
       attachmentIds,
@@ -416,6 +423,7 @@ export function PublicUpdateComposer({
     mutation.mutate({
       vocId: voc.id,
       ifMatch: voc.updated_at,
+      idempotencyKey,
       body: {
         skip_public_update: false,
         body_rich_content: draftDoc,

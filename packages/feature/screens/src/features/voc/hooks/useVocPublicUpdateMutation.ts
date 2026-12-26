@@ -46,6 +46,8 @@ export interface PublicUpdateVars {
   vocId: string;
   /** voc.updated_at for If-Match concurrency guard */
   ifMatch: string;
+  /** Draft-content idempotency key supplied by the composer (#4858). */
+  idempotencyKey?: string;
   body: PublicUpdateBody;
 }
 
@@ -84,11 +86,11 @@ export function useVocPublicUpdateMutation(
   const queryClient = useQueryClient();
 
   return useMutation<PublicUpdateSuccess, ApiError, PublicUpdateVars>({
-    mutationFn: async ({ vocId, ifMatch, body }) => {
+    mutationFn: async ({ vocId, ifMatch, idempotencyKey, body }) => {
       const res = await apiClient<PublicUpdateSuccess>('POST', apiPath`/vocs/${vocId}/public-updates`, {
         body,
         ifMatch,
-        // Idempotency-Key is auto-minted by apiClient for POST/PATCH/DELETE
+        ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
       });
       return res.data;
     },

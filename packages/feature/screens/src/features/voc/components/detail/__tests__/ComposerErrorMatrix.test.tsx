@@ -298,29 +298,35 @@ describe('Composer error matrix (C5.5)', () => {
     });
   });
 
-  it('3. idempotency_key_reuse: disables both Submit and Preview buttons after mutation error', async () => {
+  it('3. idempotency_key_reuse: disables Submit and Preview for unchanged content after conflict error', async () => {
     const { useVocPublicUpdateMutation } = await import(
       '../../../hooks/useVocPublicUpdateMutation'
     );
-
-    vi.mocked(useVocPublicUpdateMutation).mockReturnValue({
-      mutate: publicMutate,
-      isPending: false,
-      isError: true,
-      error: makeIdempotencyReuseError(),
-    } as unknown as ReturnType<typeof useVocPublicUpdateMutation>);
+    const error = makeIdempotencyReuseError();
+    vi.mocked(useVocPublicUpdateMutation).mockImplementation(
+      (args = {}) =>
+        ({
+          mutate: publicMutate.mockImplementation((vars) => {
+            queueMicrotask(() => args.onError?.(error, vars));
+          }),
+          isPending: false,
+          isError: false,
+          error: null,
+        }) as unknown as ReturnType<typeof useVocPublicUpdateMutation>,
+    );
 
     render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, {
       wrapper: makeQueryWrapper(),
     });
 
-    // First click the editor to make it non-empty (so submit isn't blocked by isEmpty)
+    // Click editor to enter content, then submit to trigger conflict.idempotency_key_reuse
     fireEvent.click(screen.getByRole('textbox'));
+    fireEvent.click(screen.getByRole('button', { name: /답변 공개/ }));
 
     await waitFor(() => {
       const previewBtn = screen.getByRole('button', { name: /미리보기/ });
       const submitBtn = screen.getByRole('button', { name: /답변 공개/ });
-      // Both must be disabled when idempotency_key_reuse error is active
+      // Both must be disabled while the conflicted content is unchanged
       expect(previewBtn).toBeDisabled();
       expect(submitBtn).toBeDisabled();
     });

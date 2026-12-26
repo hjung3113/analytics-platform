@@ -48,6 +48,9 @@ import { type VocDetailEnvelope, reporterReplyRequestSchema } from '@ap/feature-
 import { ReporterReplyComposer } from '../ReporterReplyComposer';
 import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
+/** The mutation hook always hands the sent variables back; their content does not matter here. */
+const SENT_VARS = { vocId: 'sent-voc', ifMatch: '', body: {} } as never;
+
 const ADMIN_ID = '00000000-0000-0000-0000-000000000002';
 
 const BASE_VOC: VocDetailEnvelope = {
@@ -185,7 +188,7 @@ describe('<ReporterReplyComposer> attachments (PLAN-22 C7a)', () => {
     const mutateMock = vi.fn();
     let capturedOnSuccess: ((data: ReporterReplySuccess) => void) | undefined;
     vi.mocked(useVocReporterReplyMutation).mockImplementation((args) => {
-      capturedOnSuccess = args?.onSuccess as ((data: ReporterReplySuccess) => void) | undefined;
+      capturedOnSuccess = (data) => args?.onSuccess?.(data, SENT_VARS);
       return {
         ...DEFAULT_MUTATION,
         mutate: mutateMock,

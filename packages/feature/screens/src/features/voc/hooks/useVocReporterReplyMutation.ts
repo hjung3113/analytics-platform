@@ -35,6 +35,8 @@ export interface ReporterReplyVars {
   vocId: string;
   /** voc.updated_at for If-Match concurrency guard */
   ifMatch: string;
+  /** Draft-content idempotency key supplied by the composer (#4858). */
+  idempotencyKey?: string;
   body: ReporterReplyBody;
 }
 
@@ -69,11 +71,11 @@ export function useVocReporterReplyMutation(
   const { onSuccess, onError } = args;
 
   return useMutation<ReporterReplySuccess, ApiError, ReporterReplyVars>({
-    mutationFn: async ({ vocId, ifMatch, body }) => {
+    mutationFn: async ({ vocId, ifMatch, idempotencyKey, body }) => {
       const res = await apiClient<ReporterReplySuccess>('POST', apiPath`/vocs/${vocId}/reporter-replies`, {
         body,
         ifMatch,
-        // Idempotency-Key is auto-minted by apiClient for POST/PATCH/DELETE
+        ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
       });
       return res.data;
     },

@@ -188,7 +188,8 @@ export function InternalCommentComposer({
   });
 
   const mutation = useVocInternalCommentMutation({
-    onSuccess: () => {
+    onSuccess: (_data, vars) => {
+      draftRevision.markSucceeded(vars.idempotencyKey);
       queryClient.invalidateQueries({ queryKey: ['voc', voc.id] });
       const linkedIds = sentAttachmentIdsRef.current;
       if (linkedIds.length > 0) {
@@ -202,14 +203,27 @@ export function InternalCommentComposer({
       notifySuccess('내부 코멘트가 추가되었습니다.');
       onCommentAdded?.();
     },
-    onError: (error) => {
+    onError: (error, vars) => {
+      if (error.code === 'conflict.idempotency_key_reuse') {
+        draftRevision.markConflict(vars.idempotencyKey);
+        void queryClient.invalidateQueries({ queryKey: ['voc', vars.vocId] });
+        void queryClient.invalidateQueries({ queryKey: ['voc-conversation', vars.vocId] });
+      }
       notifyError(mapUnknownError(error).message);
     },
   });
 
   function handleSubmit() {
-    if (!draftDoc) return;
-    draftRevision.markSending({ body: draftDoc, attachmentIds });
+    if (
+      !draftDoc ||
+      draftRevision.isConflictLocked ||
+      mutation.isPending ||
+      attachmentsUploading ||
+      editorUpload.isUploading
+    ) {
+      return;
+    }
+    const idempotencyKey = draftRevision.markSending({ body: draftDoc, attachmentIds });
     sentAttachmentIdsRef.current = attachmentIds;
     const mentions = extractMentions(draftDoc);
     // The comment allowlist takes `{ id }` on attachmentRef; the editor's ids join the dropzone's.
@@ -217,6 +231,7 @@ export function InternalCommentComposer({
     mutation.mutate({
       vocId: voc.id,
       ifMatch: voc.updated_at,
+      idempotencyKey,
       body: {
         body_rich_content: doc,
         mentions,
@@ -305,7 +320,9 @@ export function InternalCommentComposer({
         onSubmit={handleSubmit}
         isEmpty={isEmpty}
         isSubmitting={mutation.isPending}
-        isSubmitDisabled={attachmentsUploading || editorUpload.isUploading}
+        isSubmitDisabled={
+          draftRevision.isConflictLocked || attachmentsUploading || editorUpload.isUploading
+        }
         isPreviewDisabled={true}
         statusHint={statusHint}
       />

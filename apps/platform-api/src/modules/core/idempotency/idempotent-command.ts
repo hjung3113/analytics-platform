@@ -39,6 +39,17 @@ export interface IdempotentCommandArgs<TBody> {
    */
   beforeReplay?: (tx: Tx) => Promise<void>;
   /**
+   * Optional: runs inside the transaction ONLY on a matched replay, before returning the stored body.
+   * Throwing aborts with no replay body; returning a value replaces the replayed body (e.g., to re-project
+   * a response envelope under the actor's current read scope).
+   */
+  onReplay?: (
+    tx: Tx,
+    stored: { status: number; body: TBody },
+  ) => Promise<TBody | undefined> | Promise<void>;
+  /** Optional per-call stored-response size bound (bytes). Omitted keeps the 16 KiB default. */
+  responseBodyMaxBytes?: number;
+  /**
    * Optional: runs inside the transaction as the last statement before COMMIT — on a first run (after the
    * idempotency record) and on a matched replay (before returning the stored body). Throwing rolls the
    * transaction back with nothing recorded and no body returned.
@@ -70,10 +81,12 @@ export async function runIdempotentCommand<TBody>(
     const hit = await idempotencyService.lookup(tx, actorId, idempotencyKey, requestHash);
     args.signal?.throwIfAborted();
     if (hit.kind === 'match') {
+      const stored = { status: hit.status, body: hit.body as TBody };
+      const replacement = args.onReplay ? await args.onReplay(tx, stored) : undefined;
       if (args.beforeCommit) await args.beforeCommit(tx);
       args.signal?.throwIfAborted();
       if (args.commitPhase) args.commitPhase.reached = true;
-      return { status: hit.status, body: hit.body as TBody };
+      return { status: hit.status, body: replacement === undefined ? stored.body : replacement };
     }
     if (hit.kind === 'mismatch') {
       throw new HttpError(
@@ -82,7 +95,13 @@ export async function runIdempotentCommand<TBody>(
       );
     }
     const envelope = await work(tx);
-    await idempotencyService.record(tx, actorId, idempotencyKey, requestHash, status, envelope);
+    if (args.responseBodyMaxBytes !== undefined) {
+      await idempotencyService.record(tx, actorId, idempotencyKey, requestHash, status, envelope, {
+        responseBodyMaxBytes: args.responseBodyMaxBytes,
+      });
+    } else {
+      await idempotencyService.record(tx, actorId, idempotencyKey, requestHash, status, envelope);
+    }
     args.signal?.throwIfAborted();
     if (args.beforeCommit) await args.beforeCommit(tx);
     args.signal?.throwIfAborted();
