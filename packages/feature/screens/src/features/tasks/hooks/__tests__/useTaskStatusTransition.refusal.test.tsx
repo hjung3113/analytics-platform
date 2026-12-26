@@ -256,8 +256,11 @@ describe('useTaskStatusTransition detail cache refusal handling', () => {
     expect(await screen.findByText('정산 배치 오류 수정:doing')).toBeInTheDocument();
   });
 
-  it('keeps a detail that was read after the write when the answer of the write comes late', async () => {
-    const newer: TaskDetailDto = { ...TASK_DETAIL, title: '다시 읽은 제목', status: 'doing', updated_at: '2026-07-10T00:00:09.000Z' };
+  it.each([
+    ['a later version', '2026-07-10T00:00:09.000Z'],
+    ['the same version', '2026-07-10T00:00:05.000Z'],
+  ])('keeps a detail that was read after the write, in %s, when the answer of the write comes late', async (_name, readVersion) => {
+    const newer: TaskDetailDto = { ...TASK_DETAIL, title: '다시 읽은 제목', status: 'doing', updated_at: readVersion };
     let resolvePatch!: (response: Response) => void;
     let read: () => Response = () => json(TASK_DETAIL);
     const json = (body: unknown, status = 200) =>

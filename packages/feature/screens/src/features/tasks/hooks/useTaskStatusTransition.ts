@@ -471,10 +471,11 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
         return;
       }
       if (context) pendingDeltas.current.delete(context);
-      if (context?.detailKey) {
-        // Neither a withdrawn detail nor one read after this write gives way to the write's own answer.
-        client.setQueryData<TaskDetailDto>(context.detailKey, (old) =>
-          old && Date.parse(old.updated_at) <= Date.parse(data.updated_at) ? data : old);
+      // The save settles only what it wrote. The rest of the detail, a source VOC among it, belongs to the reads: this answer can come
+      // after a later read that shows less.
+      const detail = context?.detailKey ? client.getQueryData<TaskDetailDto>(context.detailKey) : undefined;
+      if (context?.detailKey && detail && Date.parse(detail.updated_at) <= Date.parse(data.updated_at)) {
+        client.setQueryData<TaskDetailDto>(context.detailKey, { ...detail, status: data.status, updated_at: data.updated_at });
       }
       void invalidateRecovery(client);
     },
