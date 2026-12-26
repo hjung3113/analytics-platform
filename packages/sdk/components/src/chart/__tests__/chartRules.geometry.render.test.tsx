@@ -1132,19 +1132,45 @@ describe('T-4560-AC-FIX2 regressions', () => {
       const ringIndex = displayList.findIndex(el => el.name === BAR_STATUS_OUTLINE && !el.ignore);
       expect(seamIndex).toBeGreaterThan(barIndex);
       expect(ringIndex).toBeGreaterThan(seamIndex);
-      // Contained in server SVG with the seam's own geometry (T1).
+      // Contained in server SVG with the seam's own geometry across all four edges (T1, C10).
       const svg = chart.renderToSVGString();
       const [sx = NaN, sy = NaN, sw = NaN, sh = NaN] = ((seam.shape as { rects?: number[] } | undefined)?.rects ?? []);
       expect([sx, sy, sw, sh].every(Number.isFinite)).toBe(true);
+      const pathBounds = (d: string) => {
+        const tokens = d.match(/[A-Za-z]|-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi) ?? [];
+        let x = 0; let y = 0; let minX = Infinity; let minY = Infinity; let maxX = -Infinity; let maxY = -Infinity;
+        const record = (px: number, py: number) => {
+          if (px < minX) minX = px;
+          if (px > maxX) maxX = px;
+          if (py < minY) minY = py;
+          if (py > maxY) maxY = py;
+        };
+        let cmd = ''; let i = 0;
+        while (i < tokens.length) {
+          const tok = tokens[i]!;
+          if (/^[A-Za-z]$/.test(tok)) { cmd = tok; i += 1; if (cmd === 'Z' || cmd === 'z') continue; }
+          if (cmd === 'M' || cmd === 'L') { x = Number(tokens[i++]); y = Number(tokens[i++]); record(x, y); }
+          else if (cmd === 'm' || cmd === 'l') { x += Number(tokens[i++]); y += Number(tokens[i++]); record(x, y); }
+          else if (cmd === 'H') { x = Number(tokens[i++]); record(x, y); }
+          else if (cmd === 'h') { x += Number(tokens[i++]); record(x, y); }
+          else if (cmd === 'V') { y = Number(tokens[i++]); record(x, y); }
+          else if (cmd === 'v') { y += Number(tokens[i++]); record(x, y); }
+          else { i += 1; }
+        }
+        return Number.isFinite(minX) ? { minX, minY, maxX, maxY } : undefined;
+      };
       const pathTags = svg.match(/<path\b[^>]*>/g) ?? [];
       const matchesSeamPath = pathTags.some(tag => {
         const d = /\bd="([^"]+)"/.exec(tag)?.[1];
         if (!d) return false;
-        const m = /^M([\d.-]+)[ ,]+([\d.-]+)/.exec(d);
-        if (!m) return false;
-        return Math.abs(Number(m[1]) - sx) < 0.5 && Math.abs(Number(m[2]) - sy) < 0.5 && (d.includes(`${sw}`) || d.includes(`${Math.round(sw)}`) || d.includes(`${sx + sw}`));
+        const b = pathBounds(d);
+        if (!b) return false;
+        return Math.abs(b.minX - sx) < 0.5
+          && Math.abs(b.minY - sy) < 0.5
+          && Math.abs(b.maxX - (sx + sw)) < 0.5
+          && Math.abs(b.maxY - (sy + sh)) < 0.5;
       });
-      expect(matchesSeamPath, 'exported SVG must contain the seam path at its exact geometry').toBe(true);
+      expect(matchesSeamPath, 'exported SVG must contain the seam path matching all four edges').toBe(true);
 
       const clicked: { seriesId?: string; dataIndex?: number }[] = [];
       chart.on('click', params => { clicked.push({ seriesId: params.seriesId, dataIndex: params.dataIndex }); });
@@ -1534,8 +1560,12 @@ describe('T-4560-ABC-FIX3: unified bar slot geometry (B1, B2, B3)', () => {
       // Right axis is negative-only -> zero is at plot.y (top), so null box hangs down from plot.y, NOT from plot.y + plot.height!
       expect(outer.y).toBeCloseTo(plot.y, 1);
       expect(withinPlot(outer, plot)).toBe(true);
-      // Same width as neighbouring real right-axis bar in the same slot.
+      // Same width and same cross-axis slot offset as neighbouring real right-axis bar in the same slot (B1).
       expect(Math.abs(outer.width - rightBar0!.width)).toBeLessThanOrEqual(1);
+      const xAxis = model.getComponent('xAxis', 0).axis;
+      const x0 = xAxis.toGlobalCoord(xAxis.dataToCoord(0));
+      const x1 = xAxis.toGlobalCoord(xAxis.dataToCoord(1));
+      expect(Math.abs((outer.x - x1) - (rightBar0!.x - x0)), 'null box must share cross-axis slot offset with right-axis bar').toBeLessThanOrEqual(1);
     } finally { chart.dispose(); }
   });
 
@@ -1776,21 +1806,36 @@ describe('T-4560-ABC-FIX3: seams (G2, G3) and SVG/zoom proofs (T1)', () => {
       const list = (chart as unknown as { getZr: () => { storage: { getDisplayList: (u: boolean) => (ZRElement & { z?: number; z2?: number; currentStates?: string[] })[] } } }).getZr().storage.getDisplayList(true);
       const seam = list.find(el => el.name === '__sdkPieceGap' && !el.ignore);
       const ring = list.find(el => el.name === BAR_STATUS_OUTLINE && !el.ignore);
+      const selRing = list.find(el =>
+        el.type === 'rect' && !el.ignore && el.name !== BAR_STATUS_OUTLINE
+        && el.style?.fill === 'none' && Number(el.style?.lineWidth) === CHART_MARKS.heatmapCompactSelectionWidth
+        && (el.z ?? 0) >= 3,
+      );
       const valLabel = list.find(el => el.type === 'tspan' && String(el.style?.text ?? '') === '50');
-      const refLine = list.find(el => el.type === 'line' && (el.shape as { y1?: number; y2?: number } | undefined)?.y1 === (el.shape as { y1?: number; y2?: number } | undefined)?.y2 && el.z !== undefined && el.z >= 5);
+      const refLine = list.find(el =>
+        !el.ignore && (el.type === 'line' || el.type === 'ec-line')
+        && (el.z ?? 0) >= 5
+        && (el.shape as { y1?: number; y2?: number } | undefined)?.y1 !== undefined
+        && (el.shape as { y1?: number; y2?: number } | undefined)?.y1 === (el.shape as { y1?: number; y2?: number } | undefined)?.y2,
+      );
       expect(b0El).toBeDefined();
       expect(b0El!.currentStates).toContain('emphasis');
       expect(seam).toBeDefined();
       expect(ring).toBeDefined();
+      expect(selRing, 'selection ring must paint in fixture').toBeDefined();
       expect(valLabel).toBeDefined();
+      expect(refLine, 'reference line must paint in fixture').toBeDefined();
       const seamIdx = list.indexOf(seam!);
       const barIdx = list.indexOf(b0El!);
       const ringIdx = list.indexOf(ring!);
+      const selRingIdx = list.indexOf(selRing!);
       const labelIdx = list.indexOf(valLabel!);
+      const refLineIdx = list.indexOf(refLine!);
       expect(seamIdx, `seam (z=${seam!.z},z2=${seam!.z2}) must paint above highlighted bar (z=${b0El!.z},z2=${b0El!.z2})`).toBeGreaterThan(barIdx);
       expect(ringIdx, 'status ring must paint above seam').toBeGreaterThan(seamIdx);
+      expect(selRingIdx, 'selection ring must paint above seam').toBeGreaterThan(seamIdx);
       expect(labelIdx, `value label (z=${valLabel!.z},z2=${valLabel!.z2}) must paint above seam (z=${seam!.z},z2=${seam!.z2})`).toBeGreaterThan(seamIdx);
-      if (refLine) expect(list.indexOf(refLine), 'reference line must paint above seam').toBeGreaterThan(seamIdx);
+      expect(refLineIdx, 'reference line must paint above seam').toBeGreaterThan(seamIdx);
     } finally { chart.dispose(); }
   });
 
@@ -1832,6 +1877,48 @@ describe('T-4560-ABC-FIX3: AC3, AC4, AC6', () => {
     const yAxes = opt.yAxis as { min?: number; max?: number }[];
     expect(yAxes[0]?.max, 'carried-over upper bound 100 from C1 must be included').toBeGreaterThanOrEqual(100);
     expect(yAxes[0]?.max, 'reversed bound 500 must be ignored').toBeLessThan(200);
+  });
+
+  it('C4: dual-axis scale widens both sides for active one-sided bounds when all values lie beyond their limit', () => {
+    // Upper limit (-100) below all values (10..12)
+    const upperBelowOpt = frameOption([
+      { id: 'l', name: 'Left', color: 'chart-series-1', kind: 'line', axis: 'left', points: [['C1', 10], ['C2', 10], ['C3', 12]] },
+      { id: 'r', name: 'Right', color: 'chart-series-2', kind: 'line', axis: 'right', points: [['C1', 1], ['C2', 1], ['C3', 2]] },
+    ], {
+      horizontal: false,
+      rightAxis: { unit: '%', valueFormat: v => `${v}` },
+      zoom: [34, 100],
+      bounds: new Map([['C1', { upper: -100 }]]),
+    });
+    const upperAxes = upperBelowOpt.yAxis as { min?: number; max?: number }[];
+    expect(upperAxes[0]?.min, 'upper bound -100 below all values must lower left min').toBeLessThanOrEqual(-100);
+    const upperChart = renderChart(upperBelowOpt, 500, 260);
+    try {
+      const plot = upperChart.model.getComponent('grid', 0).coordinateSystem!.getRect();
+      const boundLines = upperChart.displayList.filter(el => el.type === 'line' && !el.ignore && Array.isArray((el.style as { lineDash?: number[] })?.lineDash));
+      const yOfLine = boundLines.map(el => (el.shape as { y1?: number }).y1 ?? NaN).find(y => y >= plot.y - 1 && y <= plot.y + plot.height + 1);
+      expect(yOfLine, 'upper bound line must paint inside plot').toBeDefined();
+    } finally { upperChart.chart.dispose(); }
+
+    // Lower limit (100) above all values (10..12)
+    const lowerAboveOpt = frameOption([
+      { id: 'l', name: 'Left', color: 'chart-series-1', kind: 'line', axis: 'left', points: [['C1', 10], ['C2', 10], ['C3', 12]] },
+      { id: 'r', name: 'Right', color: 'chart-series-2', kind: 'line', axis: 'right', points: [['C1', 1], ['C2', 1], ['C3', 2]] },
+    ], {
+      horizontal: false,
+      rightAxis: { unit: '%', valueFormat: v => `${v}` },
+      zoom: [34, 100],
+      bounds: new Map([['C1', { lower: 100 }]]),
+    });
+    const lowerAxes = lowerAboveOpt.yAxis as { min?: number; max?: number }[];
+    expect(lowerAxes[0]?.max, 'lower bound 100 above all values must raise left max').toBeGreaterThanOrEqual(100);
+    const lowerChart = renderChart(lowerAboveOpt, 500, 260);
+    try {
+      const plot = lowerChart.model.getComponent('grid', 0).coordinateSystem!.getRect();
+      const boundLines = lowerChart.displayList.filter(el => el.type === 'line' && !el.ignore && Array.isArray((el.style as { lineDash?: number[] })?.lineDash));
+      const yOfLine = boundLines.map(el => (el.shape as { y1?: number }).y1 ?? NaN).find(y => y >= plot.y - 1 && y <= plot.y + plot.height + 1);
+      expect(yOfLine, 'lower bound line must paint inside plot').toBeDefined();
+    } finally { lowerChart.chart.dispose(); }
   });
 
   it('AC4: histogram and scatter opt into reference label deduping, and tolerance is 1/1000 of axis step', () => {
@@ -1959,5 +2046,58 @@ describe('T-4560-ABC-FIX3: AC3, AC4, AC6', () => {
       const ticks = paintedYTicks(sChart);
       expect(ticks.map(t => t.val)).toContain(0);
     } finally { sChart.chart.dispose(); }
+  });
+
+  it('C5: reference label deduping uses the axis own step, not the thinned tick spacing', () => {
+    // Low Frame with ticks 0, 5, 10, 15, 20, 25 -> thinned to 0, 10, 20.
+    // Axis step is 5 (tolerance 0.005), so reference at 0.007 labelled '0' must NOT be hidden.
+    const opt = frameOption([
+      { id: 'a', name: 'A', color: 'chart-series-1', kind: 'line', points: [['C1', 0], ['C2', 25]] },
+    ], {
+      horizontal: false,
+      lowFoot: true,
+      referenceMarks: [{ type: 'line', axis: 'y', value: 0.007, label: '0' }],
+    });
+    const r = renderChart(opt, 550, 100);
+    try {
+      const refLabels = r.displayList.filter(el =>
+        el.type === 'tspan' && !el.ignore && !el.invisible
+        && String(el.style?.text ?? '').trim() === '0'
+        && !el.parent?.anid?.startsWith('label_'),
+      );
+      expect(refLabels, 'reference label at 0.007 must stay painted when axis step is 5').toHaveLength(1);
+    } finally { r.chart.dispose(); }
+  });
+
+  it('C6: paired axes with zero at different indices keep the same label heights anchored on the left axis zero', () => {
+    const opt = frameOption([
+      { id: 'l', name: 'Left', color: 'chart-series-1', kind: 'line', axis: 'left', points: [['C1', 0], ['C2', 25]] },
+      { id: 'r', name: 'Right', color: 'chart-series-2', kind: 'line', axis: 'right', points: [['C1', -25], ['C2', 0]] },
+    ], {
+      horizontal: false,
+      lowFoot: true,
+      rightAxis: { unit: '%', valueFormat: v => `${v}` },
+    });
+    const r = renderChart(opt, 550, 100);
+    try {
+      const plot = r.model.getComponent('grid', 0).coordinateSystem!.getRect();
+      const ticksOf = (side: 'left' | 'right') => r.displayList
+        .filter(el => el.type === 'tspan' && !el.ignore && !el.invisible && el.parent?.anid?.startsWith('label_'))
+        .map(el => ({
+          val: Number(el.parent!.anid!.slice(6)),
+          x: (el.transform?.[4] ?? 0) + Number((el.style as { x?: number })?.x ?? 0),
+          y: (el.transform?.[5] ?? 0) + Number((el.style as { y?: number })?.y ?? 0),
+        }))
+        .filter(t => Number.isFinite(t.val) && (side === 'left' ? t.x < plot.x : t.x > plot.x + plot.width))
+        .sort((a, b) => a.y - b.y);
+      const left = ticksOf('left');
+      const right = ticksOf('right');
+      expect(left.map(t => t.val)).toContain(0);
+      expect(left.length).toBeGreaterThanOrEqual(2);
+      expect(right.length).toBe(left.length);
+      left.forEach((lt, i) => {
+        expect(Math.abs(lt.y - right[i]!.y), `paired tick ${i} must align vertically`).toBeLessThanOrEqual(1);
+      });
+    } finally { r.chart.dispose(); }
   });
 });

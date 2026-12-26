@@ -758,8 +758,11 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       }
       for (const seg of bounds.segments) {
         if (seg.end < winStart || seg.start > winEnd) continue;
-        if (seg.lower !== undefined && seg.lower < leftLow) leftLow = seg.lower;
-        if (seg.upper !== undefined && seg.upper > leftHigh) leftHigh = seg.upper;
+        for (const end of [seg.lower, seg.upper]) {
+          if (end === undefined || !Number.isFinite(end)) continue;
+          if (end < leftLow) leftLow = end;
+          if (end > leftHigh) leftHigh = end;
+        }
       }
     }
     for (const ref of valueReferences) {

@@ -421,12 +421,13 @@ export function panelFit({ table, axes = 0, ...parts }: PanelParts): PanelFit {
 const sum = (heights: readonly number[]) => heights.reduce((all, height) => all + height, 0);
 
 function textsFit({ room, kept, hints, quiet, legend: { lines, most }, side }: Omit<PanelParts, 'table' | 'axes'>, least: number): PanelFit {
+  const need = side !== undefined ? Math.max(least, side) : least;
   const legendHeight = (count: number) => Math.min(lines[count - 1] ?? 0, count === lines.length ? most : Infinity);
   const plotWith = (shown: Omit<PanelFit, 'plot'>) => room - kept - sum(hints.slice(0, shown.hints)) - (shown.quiet ? quiet : 0) - legendHeight(shown.lines);
   const shown = { hints: hints.length, quiet: quiet > 0, lines: lines.length };
-  const short = () => plotWith(shown) < least - SLACK;
+  const short = () => plotWith(shown) < need - SLACK;
   while (shown.hints > 0 && short()) shown.hints -= 1;
-  if (short() || (side !== undefined && side > plotWith(shown) + SLACK)) shown.quiet = false;
+  if (short()) shown.quiet = false;
   while (shown.lines > 1 && short()) shown.lines -= 1;
   return { ...shown, plot: plotWith(shown) };
 }

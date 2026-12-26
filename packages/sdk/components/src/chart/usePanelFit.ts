@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { useContext, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { observeDockPanelGeometry } from '../dock/panelGeometry';
+import { WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { AXIS_LINES, panelFit, type PanelParts } from './chartTextFit';
 import { elementTextFont, measureChartText, useChartFontGeneration } from './chartTextMeasure';
 
@@ -91,6 +92,7 @@ function readNatural(section: HTMLElement): Natural | null {
     for (let element = plot.parentElement; element && element !== section; element = element.parentElement) free(element, {});
     for (const element of section.querySelectorAll<HTMLElement>(PART)) {
       const part = partOf(element);
+      if (part === 'plot') free(element, {});
       if (part === 'hint' || part === 'quiet' || part === 'legend') free(element, { height: '', maxHeight: '' });
       if (part === 'side') free(element, { height: 'auto', maxHeight: 'none' });
       if (part === 'slack') free(element, { height: 'auto' });
@@ -179,40 +181,83 @@ function cutLegend({ list, legend }: Natural, count: number): PanelShown['cut'] 
 
 const same = (a: PanelShown | null, b: PanelShown | null) => JSON.stringify(a) === JSON.stringify(b);
 
+const REMOVABLE_FOCUS = '[data-fill-part="legend"],[data-fill-part="hint"],[data-fill-part="quiet"],[data-fill-tip]';
+const isFitNode = (node: Node) => node instanceof Element && (partOf(node) === 'more' || node.hasAttribute('data-fill-tip'));
+
+/** True when `target` is inside something the fit could hide or unmount: legend keys, «+N» and its popover, a hint, a hints-only tip, or the idle summary (#4560 C1). */
+function isHeldTarget(section: HTMLElement, target: EventTarget | null): boolean {
+  if (!(target instanceof Element) || target === document.body) return false;
+  if (section.contains(target) && target.closest(REMOVABLE_FOCUS)) return true;
+  const more = section.querySelector('[data-fill-part="more"]');
+  const popoverId = more?.getAttribute('aria-controls');
+  if (popoverId) {
+    const popover = document.getElementById(popoverId);
+    if (popover?.contains(target)) return true;
+  }
+  return false;
+}
+
 /** Reads the parts when the width or a text changes, and divides the height when that changes. A hidden panel keeps what it had. */
-function watchPanel(section: HTMLElement, axes: boolean, show: (next: PanelShown | null) => void) {
+function watchPanel(section: HTMLElement, initial: { visible: boolean; fonts: number; axes: boolean }, show: (next: PanelShown | null) => void) {
   let natural: Natural | null = null;
   let [width, height] = [0, 0];
-  let changed = false;
-  const read = (now: boolean) => {
+  let changed = true;
+  let deferred = false;
+  let hasFit = false;
+  let { visible, fonts, axes } = initial;
+  const read = (now: boolean, force = false) => {
     changed ||= now;
+    if (!visible) return;
+    if (!force && hasFit && isHeldTarget(section, document.activeElement)) { deferred = true; return; }
+    deferred = false;
     const [nextWidth, nextHeight] = [section.clientWidth, section.clientHeight];
     if (nextWidth === 0 || nextHeight === 0 || (!changed && nextWidth === width && nextHeight === height)) return;
     const reread = changed || nextWidth !== width || !natural;
     if (reread) natural = readNatural(section);
     changed = false;
     [width, height] = [nextWidth, nextHeight];
-    if (!natural) { show(null); return; }
+    if (!natural) { hasFit = false; show(null); return; }
     if (reread) height = natural.height;
     const { hints, quiet, lines, plot, table, tableHeight = 0 } = panelFit({ ...natural, axes: axes ? AXIS_LINES : 0, room: Math.max(0, height - natural.toolbar) });
     const cut = cutLegend(natural, lines);
+    hasFit = true;
     show({
       hints, quiet, plot: Math.max(0, Math.round(plot - natural.plotPadding)), ...(cut && { cut }),
       ...(table && { table: { place: table, height: Math.max(0, Math.floor(tableHeight - natural.tableMargin)) } }),
     });
   };
-  // The plot draws by itself and never changes what stands around it.
-  const outside = ({ target }: MutationRecord) => !(target instanceof Element ? target : target.parentElement)?.closest('[data-fill-part="plot"],[data-fill-part="more"]');
+  const onFocusOut = (event: FocusEvent) => {
+    if (!deferred) return;
+    if (isHeldTarget(section, event.relatedTarget)) return;
+    deferred = false;
+    read(false, true);
+  };
+  // The plot draws by itself and never changes what stands around it; adding/removing «+N» or a hints-only tip by the fit itself must not re-measure (#4560 B2).
+  const outside = ({ target, type, addedNodes, removedNodes }: MutationRecord) => {
+    if ((target instanceof Element ? target : target.parentElement)?.closest('[data-fill-part="plot"],[data-fill-part="more"],[data-fill-tip]')) return false;
+    if (type === 'childList' && (addedNodes.length > 0 || removedNodes.length > 0)
+      && [...addedNodes].every(isFitNode) && [...removedNodes].every(isFitNode)) return false;
+    return true;
+  };
   const changes = new MutationObserver(records => { if (records.some(outside)) read(true); });
   changes.observe(section, { childList: true, characterData: true, subtree: true });
   const sizes = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => { read(false); });
   sizes?.observe(section);
   const leaveDock = observeDockPanelGeometry(section, { fill() { read(false); } });
-  read(true);
+  document.addEventListener('focusout', onFocusOut);
+  if (visible) read(true);
   return {
     section,
-    commit() { if (changes.takeRecords().some(outside)) read(true); },
-    stop() { changes.disconnect(); sizes?.disconnect(); leaveDock?.(); },
+    sync(next: { visible: boolean; fonts: number; axes: boolean }) {
+      const becameVisible = !visible && next.visible;
+      const dirty = next.fonts !== fonts || next.axes !== axes || changes.takeRecords().some(outside);
+      visible = next.visible;
+      fonts = next.fonts;
+      axes = next.axes;
+      if (dirty) changed = true;
+      if (visible && (becameVisible || dirty)) read(false);
+    },
+    stop() { document.removeEventListener('focusout', onFocusOut); changes.disconnect(); sizes?.disconnect(); leaveDock?.(); },
   };
 }
 
@@ -222,16 +267,17 @@ function watchPanel(section: HTMLElement, axes: boolean, show: (next: PanelShown
  * its engine starts, and every later one before the engine resizes, so the plot is drawn once.
  */
 export function usePanelFit(section: RefObject<HTMLElement | null>, enabled: boolean, axes: boolean): PanelShown | null {
+  const visible = useContext(WorkspacePanelVisibleContext);
   const fonts = useChartFontGeneration({ enabled });
   const [shown, setShown] = useState<PanelShown | null>(null);
-  const watch = useRef<(ReturnType<typeof watchPanel> & { fonts: number; axes: boolean }) | null>(null);
+  const watch = useRef<ReturnType<typeof watchPanel> | null>(null);
   useLayoutEffect(() => {
     const node = enabled ? section.current : null;
     const now = watch.current;
-    if (now && now.section === node && now.fonts === fonts && now.axes === axes) { now.commit(); return; }
+    if (now && now.section === node) { now.sync({ visible, fonts, axes }); return; }
     now?.stop();
     const show = (next: PanelShown | null) => { setShown(previous => same(previous, next) ? previous : next); };
-    watch.current = node && { ...watchPanel(node, axes, show), fonts, axes };
+    watch.current = node && watchPanel(node, { visible, fonts, axes }, show);
     if (!node) show(null);
   });
   useLayoutEffect(() => () => { watch.current?.stop(); watch.current = null; }, []);

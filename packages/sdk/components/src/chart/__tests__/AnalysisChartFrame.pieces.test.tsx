@@ -1,5 +1,9 @@
 import { frameOverrides } from '../__fixtures__/frameOverrides';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import * as echarts from 'echarts/core';
+import { BarChart, CustomChart, LineChart } from 'echarts/charts';
+import { BrushComponent, DataZoomComponent, GridComponent, ToolboxComponent, TooltipComponent } from 'echarts/components';
+import { SVGRenderer } from 'echarts/renderers';
 import { House } from 'lucide-react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -748,10 +752,14 @@ describe('not-applicable series points', () => {
     expect(plain(returned(0))).toContain('Absent<br/>One: 해당 없음');
     expect(plain(omitted(0))).toContain('Absent<br/>Two: 3 s<br/>One: 해당 없음');
     expect(plain(returned(1))).toContain('Unmeasured<br/>One: 미측정');
+    const slotPositions = () => ((plot.option.series as { id?: string; data?: { value?: number[] }[] }[])
+      .find(s => s.id === '__slotMarks')?.data ?? []).map(d => d.value?.[0]);
+    expect(slotPositions()).toEqual([1, 2, 2, 3]);
 
     view.rerender(declared('Unmeasured'));
 
-    // M1 (#4560): switching notApplicable updates the null dashed-box series, while preserving the declared panel zoom.
+    // M1 (#4560 C11): switching notApplicable moves __slotMarks to the newly applicable null slot while preserving declared panel zoom.
+    expect(slotPositions()).toEqual([0, 2, 2, 3]);
     expect(plot.option.dataZoom).toEqual([expect.objectContaining({ start: 25, end: 75 })]);
     expect(screen.getByRole('button', { name: '축소' })).toBeEnabled();
     expect(plain(returned(0))).toBe('Absent<br/>One: 미측정<br/>Two: 3 s');
@@ -839,4 +847,72 @@ it('keeps the all-off notice without a Show all control in a preview', () => {
   render(<PanelPreviewContext.Provider value>{frame({ visibleSeriesIds: [] })}</PanelPreviewContext.Provider>);
   expect(screen.getByText('표시할 시리즈를 모두 껐습니다')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '모두 보이기' })).toBeNull();
+});
+
+it('C10/B3: real hover on a null dashed box shows tooltip text and real click through mounted Frame selects nothing', async () => {
+  echarts.use([BarChart, CustomChart, LineChart, BrushComponent, DataZoomComponent, GridComponent, ToolboxComponent, TooltipComponent, SVGRenderer]);
+  const canvasSpy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  const onSelectionChange = vi.fn();
+  const onActivate = vi.fn();
+  await mount({
+    series: [{ id: 'a', name: 'Alpha', color: 'chart-series-1', kind: 'bar', points: [['C1', 10], ['C2', null]] }],
+    tooltipMode: 'item',
+    markSelection: { pointKeys: [], range: null, onChange: onSelectionChange },
+    pointActivation: { on: 'click', onActivate },
+  });
+  const engine = echarts.init(null, undefined, { renderer: 'svg', ssr: true, width: 500, height: 260 });
+  try {
+    engine.setOption({ ...plot.option, animation: false });
+    const zr = (engine as unknown as {
+      getZr: () => {
+        storage: { getDisplayList: (u: boolean) => { type?: string; shape?: { x?: number; y?: number; width?: number; height?: number }; extra?: { slotKind?: string } }[] };
+        handler: {
+          findHover: (px: number, py: number) => { target?: unknown; topTarget?: unknown };
+          dispatchToElement: (targetInfo: { target?: unknown; topTarget?: unknown }, eventName: string, event: object) => void;
+          dispatch: (type: string, event: { offsetX: number; offsetY: number; zrX: number; zrY: number; button: number }) => void;
+        };
+      };
+    }).getZr();
+    const list = zr.storage.getDisplayList(true);
+    const nullBox = list.find(el => el.extra?.slotKind === 'null');
+    expect(nullBox?.shape).toBeDefined();
+    const s = nullBox!.shape!;
+    const cx = (s.x ?? 0) + (s.width ?? 0) / 2;
+    const cy = (s.y ?? 0) + (s.height ?? 0) / 2;
+
+    const hovered: { seriesId?: string; dataIndex?: number }[] = [];
+    const clicked: Record<string, unknown>[] = [];
+    engine.on('mouseover', params => { hovered.push({ seriesId: params.seriesId, dataIndex: params.dataIndex }); });
+    engine.on('click', params => { clicked.push(params as unknown as Record<string, unknown>); });
+
+    const pointerAt = (x: number, y: number) => ({ offsetX: x, offsetY: y, zrX: x, zrY: y, button: 0, event: {} });
+    zr.handler.dispatch('mousemove', pointerAt(cx, cy));
+    expect(hovered).toHaveLength(1);
+    expect(hovered[0]?.seriesId).toMatch(/^__slotMarks/);
+    const tooltip = plot.option.tooltip as { trigger: string; formatter: (p: { seriesId?: string; dataIndex?: number }) => string };
+    expect(tooltip.trigger).toBe('item');
+    const html = tooltip.formatter(hovered[0]!);
+    expect(html).toContain('Alpha');
+    expect(html).toContain('C2');
+    expect(html).toContain('미측정');
+
+    zr.handler.dispatchToElement(zr.handler.findHover(cx, cy), 'click', pointerAt(cx, cy));
+    expect(clicked).toHaveLength(1);
+    act(() => { plot.onEvents?.click?.(clicked[0] as never, engine as never); });
+    expect(onSelectionChange).not.toHaveBeenCalled();
+    expect(onActivate).not.toHaveBeenCalled();
+
+    // Control check: clicking the real bar C1 through the same Frame handler DOES select.
+    const model = (engine as unknown as { getModel: () => { getSeriesByIndex: (i: number) => { getData: () => { getItemLayout: (i: number) => { x: number; y: number; width: number; height: number } } } } }).getModel();
+    const bar0 = model.getSeriesByIndex(0).getData().getItemLayout(0);
+    const bx = bar0.x + bar0.width / 2;
+    const by = bar0.y + bar0.height / 2;
+    zr.handler.dispatchToElement(zr.handler.findHover(bx, by), 'click', pointerAt(bx, by));
+    expect(clicked).toHaveLength(2);
+    act(() => { plot.onEvents?.click?.(clicked[1] as never, engine as never); });
+    expect(onSelectionChange).toHaveBeenCalledTimes(1);
+  } finally {
+    engine.dispose();
+    canvasSpy.mockRestore();
+  }
 });

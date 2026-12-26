@@ -399,6 +399,7 @@ function fitVerticalValueTicks(ecModel: GlobalModel, api: Api) {
   type AxisEntry = {
     items: { el: Element; value: number }[];
     stride: number;
+    position: string;
   };
   const byGrid = new Map<object | undefined, AxisEntry[]>();
   ecModel.eachComponent('yAxis', axisModel => {
@@ -437,16 +438,17 @@ function fitVerticalValueTicks(ecModel: GlobalModel, api: Api) {
     const stride = needsThin ? Math.max(2, Math.ceil(minPitch / stepPx)) : 1;
     const gridKey = axisModel.getCoordSysModel?.();
     const list = byGrid.get(gridKey) ?? [];
-    list.push({ items, stride });
+    list.push({ items, stride, position: axis.position });
     byGrid.set(gridKey, list);
   });
   for (const group of byGrid.values()) {
     for (const entry of group) {
-      // Paired axes with the same tick count share the coarsest stride so their kept ticks stay aligned.
-      const sharedStride = group.reduce((max, other) =>
-        other.items.length === entry.items.length ? Math.max(max, other.stride) : max, entry.stride);
+      // Paired axes with the same tick count share the coarsest stride and a common phase anchored on the left axis's 0 (#4560 C6).
+      const paired = group.filter(other => other.items.length === entry.items.length);
+      const sharedStride = paired.reduce((max, other) => Math.max(max, other.stride), entry.stride);
       if (sharedStride <= 1) continue;
-      const kept = thinValueTickIndices(entry.items.map(it => it.value), sharedStride);
+      const anchorAxis = paired.find(other => other.position !== 'right') ?? entry;
+      const kept = thinValueTickIndices(anchorAxis.items.map(it => it.value), sharedStride);
       entry.items.forEach(({ el }, i) => {
         const shouldIgnore = !kept.has(i);
         if (el.ignore !== shouldIgnore) {
@@ -458,23 +460,32 @@ function fitVerticalValueTicks(ecModel: GlobalModel, api: Api) {
   }
 }
 
-/** Hides a reference line's label only when a tick label really painted (not hidden by overlap) on its carrying axis writes that exact value and text (#4560 C1, AC4). */
+/** Hides a reference line's label only when a tick label really painted (not hidden by overlap) on its carrying axis writes that exact value and text (#4560 C1, AC4, C5). */
 function dedupeReferenceLabels(ecModel: GlobalModel, api: Api) {
-  const paintedTicksByAxis = new Map<object, { formattedLabel: string; tick: { value: number } }[]>();
-  const paintedTicksFor = (axis: Axis) => {
+  const tickInfoByAxis = new Map<object, { painted: { formattedLabel: string; tick: { value: number } }[]; step: number | undefined }>();
+  const tickInfoFor = (axis: Axis) => {
     const axisModel = axis.model;
-    if (!axisModel) return [];
-    let ticks = paintedTicksByAxis.get(axisModel);
-    if (ticks) return ticks;
-    const found: { formattedLabel: string; tick: { value: number } }[] = [];
+    if (!axisModel) return { painted: [], step: undefined };
+    let info = tickInfoByAxis.get(axisModel);
+    if (info) return info;
+    const painted: { formattedLabel: string; tick: { value: number } }[] = [];
+    const allValues: number[] = [];
     api.getViewOfComponentModel(axisModel)?.group.traverse?.(el => {
-      if (!el.anid?.startsWith('label_') || el.ignore || el.invisible) return;
+      if (!el.anid?.startsWith('label_') || el.invisible) return;
       const value = Number(el.anid.slice(6));
       if (!Number.isFinite(value)) return;
-      found.push({ formattedLabel: String(el.style.text ?? ''), tick: { value } });
+      allValues.push(value);
+      if (!el.ignore) painted.push({ formattedLabel: String(el.style.text ?? ''), tick: { value } });
     });
-    paintedTicksByAxis.set(axisModel, found);
-    return found;
+    const sorted = [...new Set(allValues)].sort((a, b) => a - b);
+    let minGap = Infinity;
+    for (let i = 1; i < sorted.length; i++) {
+      const gap = (sorted[i] ?? 0) - (sorted[i - 1] ?? 0);
+      if (gap > 0 && gap < minGap) minGap = gap;
+    }
+    info = { painted, step: Number.isFinite(minGap) ? minGap : undefined };
+    tickInfoByAxis.set(axisModel, info);
+    return info;
   };
   ecModel.eachComponent('markLine', model => {
     const drawn = api.getViewOfComponentModel(model)?.markerGroupMap;
@@ -492,7 +503,8 @@ function dedupeReferenceLabels(ecModel: GlobalModel, api: Api) {
         const axis = axisDim ? series.coordinateSystem?.getAxis?.(axisDim) : undefined;
         if (!axis || value === undefined) return;
         const label = String(text.style.text ?? raw.name ?? '');
-        const redundant = referenceLabelMatchesTick(label, value, paintedTicksFor(axis));
+        const { painted, step } = tickInfoFor(axis);
+        const redundant = referenceLabelMatchesTick(label, value, painted, step);
         if (text.ignore !== redundant) {
           text.ignore = redundant;
           text.markRedraw();
@@ -1121,6 +1133,7 @@ function paintPieceGaps(ecModel: GlobalModel, api: Api) {
   const stackTracks = new Map<string, Map<string, { outer: number; cross: number }>>();
   const capEmphasisLift = (el: Element) => {
     // Keep hovered pieces above non-hovered siblings (z2=1 -> 1.5) while staying strictly below the seam (z2=2.5) and value labels (z2=3) (#4560 G2).
+    // Lead decision (#4560 C7): above 3,000 drawn elements ECharts lifts the hovered piece onto its canvas hover layer over the 1 px seam while hovered; accepted as-is.
     el.z2EmphasisLift = 0.5;
     if (el.states?.emphasis && el.states.emphasis.z2 !== undefined && el.states.emphasis.z2 >= 2.5) {
       el.states.emphasis.z2 = (el.z2 ?? 1) + 0.5;

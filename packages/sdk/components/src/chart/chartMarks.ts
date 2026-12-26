@@ -267,6 +267,7 @@ export function fitBarAlongPlot(
   let dir = rawLen !== 0 ? Math.sign(rawLen) : posDir;
   const dirRoom = dir > 0 ? plotMax - b : b - plotMin;
   const oppRoom = dir > 0 ? b - plotMin : plotMax - b;
+  // Lead decision (#4560 C3): a mark under 2 px at the plot edge grows inwards also when its value is not 0; being seen comes before the direction of 2 px, and the number is in the tooltip and the table.
   if (dirRoom < minLen - 0.01 && oppRoom > dirRoom + 0.01) dir = -dir;
   const avail = dir > 0 ? plotMax - b : b - plotMin;
   const len = Math.min(minLen, Math.max(0, avail));

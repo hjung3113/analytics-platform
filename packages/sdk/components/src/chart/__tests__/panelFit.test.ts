@@ -61,6 +61,23 @@ describe('panelFit (#4557): the plot has 60% of the height under the toolbar', (
       });
     }
   });
+  it('C9: never shows less in a higher panel across generated hints, quiet, side, and axes combinations (room 60..600)', () => {
+    const hintSets: readonly (readonly number[])[] = [[], [20], [20, 20]];
+    const quiets = [0, 20] as const;
+    const sides = [undefined, 80, 100, 150, 220] as const;
+    const axesList = [0, 48] as const;
+    const kepts = [0, 24] as const;
+    for (const hints of hintSets) for (const quiet of quiets) for (const side of sides) for (const axes of axesList) for (const kept of kepts) {
+      const base: Omit<PanelParts, 'room'> = { kept, hints, quiet, axes, legend: { lines: side === undefined ? [24, 46] : [], most: 80 }, ...(side !== undefined && { side }) };
+      let prev = panelFit({ ...base, room: 60 });
+      for (let room = 61; room <= 600; room += 1) {
+        const cur = panelFit({ ...base, room });
+        const label = `hints=${hints.join(',')} quiet=${quiet} side=${String(side)} axes=${axes} kept=${kept} room=${room}`;
+        expect([cur.hints >= prev.hints, Number(cur.quiet) >= Number(prev.quiet), cur.lines >= prev.lines], label).toEqual([true, true, true]);
+        prev = cur;
+      }
+    }
+  });
   it('gives the plot 60% wherever something is left to give way', () => {
     for (const part of everyPart.filter(({ table }) => table === undefined)) for (let room = 0; room < 1000; room += 1) {
       const fit = panelFit({ ...part, room });

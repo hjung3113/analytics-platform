@@ -57,7 +57,9 @@ export function ChartHeading({ titleId, title, description, hints = [], descript
       <h2 id={titleId} className={cn('t-card-title', hideTitle && 'sr-only')}>{title}</h2>
       {/* Compact charts carry the description in an InfoTip (#2364): a persistent sr-only copy describes the button, so screen readers get it
           without the tooltip. Full charts show it as the visible subtitle below; a focused ⓘ stays mounted when the chart leaves compact size. */}
-      {info && <InfoTip label={m('chartDescription')} descriptionId={descriptionId} onFocus={() => setInfoFocused(compact)} onBlur={() => setInfoFocused(false)}>{info}</InfoTip>}
+      {info && (!description && hints.some(Boolean)
+        ? <span className="contents" data-fill-tip=""><InfoTip label={m('chartDescription')} descriptionId={descriptionId} onFocus={() => setInfoFocused(compact)} onBlur={() => setInfoFocused(false)}>{info}</InfoTip></span>
+        : <InfoTip label={m('chartDescription')} descriptionId={descriptionId} onFocus={() => setInfoFocused(compact)} onBlur={() => setInfoFocused(false)}>{info}</InfoTip>)}
     </div>
     {hideTitle && metricVersion && <span className="sr-only">{t('metricVersion')} {formatMetricVersion(metricVersion)}</span>}
     {((!compact && description) || (!hideTitle && metricVersion)) && <p className="t-caption">{!compact && description}{!hideTitle && metricVersion && <>{!compact ? ' · ' : null}<span className="tabular">{t('metricVersion')} {formatMetricVersion(metricVersion)}</span></>}</p>}

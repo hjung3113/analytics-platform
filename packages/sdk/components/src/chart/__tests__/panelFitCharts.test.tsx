@@ -7,6 +7,7 @@ import { SVGRenderer } from 'echarts/renderers';
 import { I18nProvider } from '@ap/kernel';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { commitDockPanelGeometry } from '../../dock/panelGeometry';
+import { WorkspacePanelVisibleContext } from '../../workspace/panelContext';
 import { AnalysisChart, type ChartSpec } from '../AnalysisChart';
 import { AnalysisChartFrame, type ChartSeries } from '../AnalysisChartFrame';
 import { setChartTextMeasurer } from '../chartTextMeasure';
@@ -106,8 +107,10 @@ const shown = () => {
 
 const names = ['가', '나', '다', '라', '마', '바', '사'];
 const seriesOf = (count: number) => names.slice(0, count).map((name, i): ChartSeries => ({ id: `s${i}`, name, color: 'chart-series-1', kind: 'bar', points: [['갑', 3 + i], ['을', 5 + i]] }));
-const frame = (count: number, over: { fillMin?: number; height?: number } = {}) =>
-  <AnalysisChartFrame chartId="f" title="차트" unit="건" size="fill" chrome="standard" series={seriesOf(count)} valueFormat={String} xType="category" {...over} />;
+const frame = (count: number, over: { fillMin?: number; height?: number; legend?: boolean; unit?: string } = {}) => {
+  const { unit = '건', ...rest } = over;
+  return <AnalysisChartFrame chartId="f" title="차트" unit={unit} size="fill" chrome="standard" series={seriesOf(count)} valueFormat={String} xType="category" {...rest} />;
+};
 const chart = (spec: ChartSpec) => <AnalysisChart chartId="c" title="차트" unit="건" size="fill" chrome="standard" spec={spec} />;
 const slices = names.map((label, i) => ({ id: `s${i}`, label, value: 10 + i }));
 const donut = () => chart({ kind: 'donut', slices });
@@ -173,8 +176,9 @@ describe('a chart that fills a low panel (#4557)', () => {
     expect(part('hint')).toHaveLength(0);
     act(() => { open(screen.getByRole('button', { name: '차트 설명' })); });
     expect(await screen.findByRole('tooltip')).toHaveTextContent('클릭');
-    // A higher panel has it under the plot again, and this chart then has no tip.
+    // A higher panel has it under the plot again, and this chart then has no tip (once focus leaves it, #4560 C1).
     resize(400);
+    if (document.activeElement instanceof HTMLElement) act(() => { (document.activeElement as HTMLElement).blur(); });
     expect(part('hint')).toHaveLength(1);
     expect(screen.queryByRole('button', { name: '차트 설명' })).toBeNull();
   });
@@ -309,5 +313,133 @@ describe('a chart that fills a low panel (#4557)', () => {
     await mount(170, <AnalysisChart chartId="c" title="차트" unit="건" size="fill" chrome="standard" legendPlacement="side" spec={{ kind: 'donut', slices: manySlices }} />);
     // Room under toolbar = 170 - 32 = 138; quiet = 20 -> plot would be 118 (85.5% >= 60%), but 6 side entries = 128px > 118px (cut!).
     expect(screen.getByText('선택 없음')).not.toBeVisible();
+  });
+
+  it('C1: holds the present cut while focus is in legend keys, +N, its popover, hints tip, or idle summary, and refits when focus leaves', async () => {
+    // 1. Legend key focused -> shrink from 320 (2 lines) to 170 (would cut to 1 line)
+    await mount(320, frame(7));
+    expect(more()).toHaveTextContent('+1');
+    const secondLineKey = screen.getByRole('checkbox', { name: /라/ });
+    act(() => { secondLineKey.focus(); });
+    resize(170);
+    expect(secondLineKey.closest('[data-legend-hidden]')).toBeNull();
+    expect(document.activeElement).toBe(secondLineKey);
+    expect(more()).toHaveTextContent('+1');
+    act(() => { secondLineKey.blur(); });
+    expect(more()).toHaveTextContent('+4');
+
+    // 2. +N trigger focused -> grow to 400 (all keys would fit)
+    const trigger = more()!;
+    act(() => { trigger.focus(); });
+    resize(400);
+    expect(more()).toBe(trigger);
+    expect(document.activeElement).toBe(trigger);
+    act(() => { trigger.blur(); });
+    expect(more()).toBeNull();
+
+    // 3. +N popover checkbox focused -> grow to 400
+    resize(170);
+    fireEvent.click(more()!);
+    const list = await screen.findByRole('dialog', { name: '범례' });
+    const box = within(list).getByRole('checkbox', { name: /사/ });
+    act(() => { box.focus(); });
+    resize(400);
+    expect(screen.getByRole('dialog', { name: '범례' })).toBeInTheDocument();
+    expect(document.activeElement).toBe(box);
+    fireEvent.keyDown(box, { key: 'Escape' });
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    // Focus returned to +N, so cut still holds until focus leaves +N.
+    expect(document.activeElement).toBe(more());
+    act(() => { more()!.blur(); });
+    expect(more()).toBeNull();
+    cleanup();
+
+    // 4. Hints-only InfoTip focused in Top N -> grow to 400
+    await mount(170, topN());
+    const tip = screen.getByRole('button', { name: '차트 설명' });
+    act(() => { tip.focus(); });
+    resize(400);
+    expect(screen.getByRole('button', { name: '차트 설명' })).toBe(tip);
+    expect(document.activeElement).toBe(tip);
+    act(() => { tip.blur(); });
+    expect(part('hint')).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: '차트 설명' })).toBeNull();
+    cleanup();
+
+    // 5. Focusable idle summary focused in Top N -> shrink to 170
+    await mount(240, topN());
+    const summary = screen.getByRole('region', { name: '선택 요약' });
+    act(() => { summary.focus(); });
+    resize(170);
+    expect(part('quiet')).toHaveLength(1);
+    expect(document.activeElement).toBe(summary);
+    act(() => { summary.blur(); });
+    expect(part('quiet')).toHaveLength(0);
+  });
+
+  it('C2: open table replaces the plot in a low Frame even with legend off and no unit row', async () => {
+    await mount(170, frame(2, { legend: false, unit: '' }));
+    const height = plot!.height;
+    fireEvent.click(screen.getByRole('button', { name: /표/ }));
+    expect(part('table')).toHaveLength(1);
+    expect(part('table')[0]!).toHaveStyle({ flex: '1 1 0' });
+    const plotEl = document.querySelector<HTMLElement>('[data-fill-part="plot"]')!;
+    expect(getComputedStyle(plotEl).display).toBe('none');
+    fireEvent.click(screen.getByRole('button', { name: /표/ }));
+    expect(part('table')).toHaveLength(0);
+    expect(getComputedStyle(plotEl).display).not.toBe('none');
+    expect(drawn).toEqual([height]);
+  });
+
+  it('C8: hidden dock tab does not measure or write, and fits once on reveal only if size, font or content changed', async () => {
+    panel.height = 170;
+    const view = render(ui(<WorkspacePanelVisibleContext.Provider value={false}>{frame(7)}</WorkspacePanelVisibleContext.Provider>));
+    await screen.findByRole('img');
+    expect(more()).toBeNull();
+    expect(document.querySelectorAll('[data-legend-hidden]')).toHaveLength(0);
+
+    // Resize and font load while hidden -> zero reads and no writes.
+    reads.count = 0;
+    resize(200);
+    letters = 1.2;
+    act(() => { fonts.dispatchEvent(new Event('loadingdone')); });
+    expect(reads.count).toBe(0);
+    expect(more()).toBeNull();
+
+    // First reveal -> fits once.
+    letters = 1;
+    panel.height = 170;
+    view.rerender(ui(<WorkspacePanelVisibleContext.Provider value={true}>{frame(7)}</WorkspacePanelVisibleContext.Provider>));
+    expect(reads.count).toBeGreaterThan(0);
+    expect(more()).toHaveTextContent('+4');
+
+    // Hide and reveal at unchanged size/font/content -> zero reads.
+    view.rerender(ui(<WorkspacePanelVisibleContext.Provider value={false}>{frame(7)}</WorkspacePanelVisibleContext.Provider>));
+    reads.count = 0;
+    view.rerender(ui(<WorkspacePanelVisibleContext.Provider value={true}>{frame(7)}</WorkspacePanelVisibleContext.Provider>));
+    expect(reads.count).toBe(0);
+    expect(more()).toHaveTextContent('+4');
+
+    // Hide, change size, reveal -> fits once.
+    view.rerender(ui(<WorkspacePanelVisibleContext.Provider value={false}>{frame(7)}</WorkspacePanelVisibleContext.Provider>));
+    panel.height = 320;
+    reads.count = 0;
+    view.rerender(ui(<WorkspacePanelVisibleContext.Provider value={true}>{frame(7)}</WorkspacePanelVisibleContext.Provider>));
+    expect(more()).toHaveTextContent('+1');
+    // Height-only change reuses cached natural measurements.
+    expect(reads.count).toBe(0);
+  });
+
+  it('B2 cost: adding or removing +N by the fit itself does not start a second natural measurement', async () => {
+    await mount(170, frame(7));
+    expect(more()).toHaveTextContent('+4');
+    // Grow to 400 (removes +N) then back to 170 (adds +N): height-only changes must not trigger natural re-reads.
+    reads.count = 0;
+    resize(400);
+    expect(more()).toBeNull();
+    expect(reads.count).toBe(0);
+    resize(170);
+    expect(more()).toHaveTextContent('+4');
+    expect(reads.count).toBe(0);
   });
 });
