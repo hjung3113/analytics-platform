@@ -4,7 +4,7 @@ import type { VirtualItem } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { cn, RowSelectionBar, Skeleton, TransientOverlayScope } from '@ap/ui';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { TABLE_MESSAGES } from './messages';
 import { MATRIX_TONE_CLASS } from '../matrix/tones';
 import { SCROLLPORT_LABEL } from '../scrollportLabel';
 import { itemAt } from '../itemAt';
@@ -267,7 +267,7 @@ export function TableBody<T>({
   const placeholderRef = useRef<HTMLDivElement | null>(null);
   const skeletonRef = useRef<HTMLDivElement | null>(null);
   const { lang } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(TABLE_MESSAGES);
   const { paths, hasColumnGroups, inWidthGroup } = columnGroups;
   const rowOpenHintId = `${columnPrefsId}-row-open`;
   const { pan, tableWidth, widthOf, displayedSize, lineClass, cellStyle, groupHeadStyle: groupSpanStyle, renderCells } = columnLayout;
