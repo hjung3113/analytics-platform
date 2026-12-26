@@ -4,7 +4,7 @@ import { createVocRequestSchema, FORBIDDEN_CREATE_FIELDS } from '../create-reque
 // The body used to be `content: []`, which encoded a weaker contract than the
 // product has: the create form marks 상세 설명 required and the prototype gates
 // submit on `body.trim()`. #327 shipped that rule to the wire, so the shared
-// fixture has to carry a real body. The detail screen's `설명 없음` state stays
+// fixture has to carry a real body. The detail screen's `본문 없음` state stays
 // — it renders rows created before the rule, not new ones.
 const VALID = {
   primary_managed_system_id: '00000000-0000-4000-8000-000000000001',

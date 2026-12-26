@@ -512,6 +512,52 @@ describe('VOC through the feature bridge', () => {
     expect(new URL(href.searchParams.get('returnTo')!, origin()).pathname).toBe('/voc');
   });
 
+  it('#4694: the pane keeps its actions on the detail header line, and the full page has none', async () => {
+    vocFetch();
+    mountAt(session(['features:access']).adapter, `/voc?v=1&focus=${ID_B}`);
+    await screen.findByText('공개 본문입니다.', {}, LAZY_MOUNT_WAIT);
+    const line = screen.getByRole('list', { name: '진행 단계' }).parentElement!.parentElement!;
+    expect(within(line).getByRole('button', { name: '목록 보기' })).toBeTruthy();
+    expect(within(line).getByRole('link', { name: '업무 흐름에서 처리' })).toBeTruthy();
+    expect(within(line).getByRole('link', { name: '전체 화면' })).toBeTruthy();
+    cleanup();
+    mountAt(session(['features:access']).adapter, `/voc/${ID_B}?v=1`);
+    await screen.findByText('공개 본문입니다.', {}, LAZY_MOUNT_WAIT);
+    for (const name of ['업무 흐름에서 처리', '전체 화면']) expect(screen.queryByRole('link', { name })).toBeNull();
+    expect(screen.queryByRole('button', { name: '목록 보기' })).toBeNull();
+  });
+
+  it('#4694: an action focused while the detail loads keeps focus when the detail arrives', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    vocFetch({ pub: async id => { await gate; return json(publicView(id, '차트가 안 열립니다')); } });
+    mountAt(session().adapter, `/voc?v=1&focus=${ID_B}`);
+    await screen.findByLabelText('VOC 상세 불러오는 중', {}, LAZY_MOUNT_WAIT);
+    screen.getByRole('link', { name: '전체 화면' }).focus();
+    release();
+    await screen.findByText('공개 본문입니다.', {}, LAZY_MOUNT_WAIT);
+    expect(document.activeElement).toBe(screen.getByRole('link', { name: '전체 화면' }));
+  });
+
+  it.each([
+    ['not found', 404, 'not_found.record', 'VOC를 찾을 수 없습니다'],
+    ['failed', 500, 'internal.unexpected', '데이터를 불러오지 못했습니다.'],
+  ])('#4694: a VOC that is %s has no full page to open, and the way back to the list stays', async (_name, status, code, text) => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    vocFetch({ pub: async () => { await gate; return json({ code, message: 'boom' }, status); } });
+    mountAt(session(['features:access']).adapter, `/voc?v=1&focus=${ID_B}`);
+    await screen.findByLabelText('VOC 상세 불러오는 중', {}, LAZY_MOUNT_WAIT);
+    screen.getByRole('link', { name: '전체 화면' }).focus();
+    release();
+    expect(await screen.findByText(text, {}, LAZY_MOUNT_WAIT)).toBeTruthy();
+    expect(screen.queryByRole('link', { name: '전체 화면' })).toBeNull();
+    const pane = screen.getByRole('region', { name: 'VOC 상세' });
+    expect(within(pane).getByRole('button', { name: '목록 보기' })).toBeTruthy();
+    // The action that held focus has no successor here: the pane takes it.
+    expect(document.activeElement).toBe(pane);
+  });
+
   it('V7: the detail page offers the way back to the origin, and only that', async () => {
     vocFetch();
     mountAt(session().adapter, `/voc/${ID_A}?v=1&returnTo=${encodeURIComponent('/notifications?v=1')}`);

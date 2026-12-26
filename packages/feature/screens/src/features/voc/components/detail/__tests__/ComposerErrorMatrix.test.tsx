@@ -261,7 +261,7 @@ describe('Composer error matrix (C5.5)', () => {
 
     render(<ReporterReplyComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeQueryWrapper() });
     fireEvent.click(screen.getByRole('textbox'));
-    fireEvent.click(screen.getByRole('button', { name: /답변 보내기/ }));
+    fireEvent.click(screen.getByRole('button', { name: /답글 보내기/ }));
 
     await waitFor(() => {
       expect(replyMutate).toHaveBeenCalledTimes(1);

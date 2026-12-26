@@ -280,9 +280,9 @@ describe('PublicVocDetail', () => {
     expect(screen.queryByRole('textbox')).toBeNull();
   });
 
-  it('puts a reopened VOC on the reviewing stage and says so when there is no reply yet', () => {
+  it('puts a reopened VOC at the reviewing stage under its own label and says so when there is no reply yet', () => {
     render(<PublicVocDetail voc={{ ...view, reporter_facing_status: 'reopened', entries: [] }} />);
-    expect(screen.getByRole('listitem', { current: 'step' }).textContent).toBe('검토 중');
+    expect(screen.getByRole('listitem', { current: 'step' }).textContent).toBe('다시 처리 중');
     expect(screen.getByText('아직 답변이 없습니다.')).toBeTruthy();
   });
 });
