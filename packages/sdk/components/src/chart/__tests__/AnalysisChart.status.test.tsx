@@ -30,12 +30,12 @@ describe('heatmap cell statuses (#2326)', () => {
     await screen.findByRole('img');
     const series = plot.option.series as {
       id?: string;
-      data: number[][];
+      data: { value: number[] }[];
       renderItem: (params: unknown, api: unknown) => { style: { stroke: string } };
     }[];
     const backing = series.find(s => s.id?.startsWith('__statusBacking'))!;
     expect(backing).toBeDefined();
-    expect(backing.renderItem({}, { value: (d: number) => backing.data[0]?.[d], coord: () => [0, 0] }).style.stroke)
+    expect(backing.renderItem({}, { value: (d: number) => backing.data[0]?.value[d], coord: () => [0, 0] }).style.stroke)
       .toBe(readColorToken('surface-card'));
     expect(series.some(s => s.id?.startsWith('__selection'))).toBe(false);
   });
@@ -88,8 +88,8 @@ it.each([
   const series = plot.option.series as { z?: number; itemStyle?: { opacity?: number; borderColor?: string; borderWidth?: number }; data: Datum[] }[];
   expect(itemAt(itemAt(series, 0)?.data, 0).itemStyle.color).toBe(readColorToken(fill));
   expect(series[0]?.itemStyle?.opacity).toBe(1);
-  type Ring = { renderItem: (params: unknown, api: unknown) => { style: { stroke: string; opacity?: number } }; data: unknown[][] };
-  const stroke0 = (s: unknown) => { const ring = s as Ring; return ring.renderItem({}, { value: (d: number) => ring.data[0]?.[d], coord: () => [0, 0] }).style; };
+  type Ring = { renderItem: (params: unknown, api: unknown) => { style: { stroke: string; opacity?: number } }; data: { value: unknown[] }[] };
+  const stroke0 = (s: unknown) => { const ring = s as Ring; return ring.renderItem({}, { value: (d: number) => ring.data[0]?.value[d], coord: () => [0, 0] }).style; };
   const outline = series.find(s => s.z === 4)!;
   expect(outline).toBeDefined();
   expect(stroke0(outline).opacity).toBeUndefined(); // opaque

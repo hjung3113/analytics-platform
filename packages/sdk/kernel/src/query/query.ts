@@ -479,6 +479,20 @@ export function menuRequest<P, T>(spec: EndpointSpec<P, T>, inputs: MenuRequestI
   return { projected, ready: endpointAllowed && scopeReady && !groupReadPending && periodReady && screenReady, missing, read, send, notReady };
 }
 
+// The gate and identity of a screen-bound menu read. `spec.id` and the projected Context name what is asked; the lent instance
+// keeps one lent panel's answer out of another. The validation ID, only where the answer depends on Scope grants (`requiresScope`
+// or a chosen custom group), drops answers from before a revalidation. Callers add params; the lifecycle adds the session.
+function useMenuReadIdentity<P, T>(spec: EndpointSpec<P, T>) {
+  const platform = useMenuRequestInputs();
+  const scopeValidationId = useScopeValidationId();
+  const queryEngine = useQueryEngine();
+  const lent = useContext(LentPanelQueryContext);
+  const { projected, ready, missing, read } = menuRequest(spec, { ...platform, queryEngine }, { lent });
+  const identity = [spec.id, projected, lent?.instanceId ?? null,
+    spec.requiresScope || projected.condition?.[CUSTOM_GROUP_AXIS]?.length ? scopeValidationId : null] as const;
+  return { ready, missing, read, identity };
+}
+
 /** `useMenuQuery` result: `QueryState` with `resultParams` typed as the endpoint's `P` (the params the shown result was loaded with). */
 export type MenuQueryState<P, T> = QueryState<T> & {
   resultParams?: P;
@@ -509,14 +523,8 @@ export function useMenuQuery<P, T>(spec: EndpointSpec<P, T>, params: NoInfer<P>,
 export function useMenuQuery<P, T>(spec: EndpointSpec<P, T>, params: NoInfer<P>, third?: boolean | MenuQueryOptions | undefined, fourth?: MenuQueryOptions): MenuQueryState<P, T> {
   const options = typeof third === 'object' ? third : fourth;
   const enabled = (typeof third === 'boolean' ? third : true) && (options?.enabled ?? true);
-  const platform = useMenuRequestInputs();
-  const scopeValidationId = useScopeValidationId();
-  const queryEngine = useQueryEngine();
-  const lent = useContext(LentPanelQueryContext);
-  const { projected, ready, missing, read } = menuRequest(spec, { ...platform, queryEngine }, { lent });
+  const { ready, missing, read, identity } = useMenuReadIdentity(spec);
   // `resultParams` is the `params` object handed to the lifecycle below, so it is a `P`; the engine layer types it `unknown`.
-  const identity = [spec.id, projected, lent?.instanceId ?? null,
-    spec.requiresScope || projected.condition?.[CUSTOM_GROUP_AXIS]?.length ? scopeValidationId : null] as const;
   const parts = ['menu', ...identity, params] as const;
   return useQueryLifecycle<T>(parts, signal => read(params, signal), enabled && ready, 0, missing, options?.keepPrevious ? identity : undefined, { params, requestReady: ready, screen: { endpointMenuId: spec.menuId } }) as MenuQueryState<P, T>;
 }
@@ -585,13 +593,8 @@ export function useEndpointWatchSnapshot(endpointIds: readonly string[]): string
  * the instance and generation, so no other observer or earlier generation can supply its answer. `requestReady` is the gate.
  */
 export function useIsolatedMenuRead<P, T>(spec: EndpointSpec<P, T>, params: P, generation: readonly [instance: string, step: number, watchRevision: number], enabled: boolean): QueryState<T> & { requestReady: boolean } {
-  const platform = useMenuRequestInputs();
-  const scopeValidationId = useScopeValidationId();
-  const queryEngine = useQueryEngine();
-  const lent = useContext(LentPanelQueryContext);
-  const { projected, ready, missing, read } = menuRequest(spec, { ...platform, queryEngine }, { lent });
-  const parts = ['menu-isolated', generation, spec.id, projected, lent?.instanceId ?? null,
-    spec.requiresScope || projected.condition?.[CUSTOM_GROUP_AXIS]?.length ? scopeValidationId : null, params] as const;
+  const { ready, missing, read, identity } = useMenuReadIdentity(spec);
+  const parts = ['menu-isolated', generation, ...identity, params] as const;
   const state = useQueryLifecycle<T>(parts, signal => read(params, signal), enabled && ready, 0, missing, undefined, { params, requestReady: ready });
   return { ...state, requestReady: ready };
 }

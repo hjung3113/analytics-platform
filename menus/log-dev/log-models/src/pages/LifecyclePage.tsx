@@ -1,4 +1,4 @@
-import { createContext, Fragment, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
+import { createContext, Fragment, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type SyntheticEvent } from 'react';
 import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, PersonPicker, usePageKeyRules, DetailRegions, useDetailReading, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, formatText, useActorLabels, useEndpointRefreshEpoch, useI18n, useMessages, usePlatform, useScopeValidationId, useTimeNotation, useUnsavedGuard, type PageProps } from '@ap/kernel';
 import { formatNumber, isRecord, personFallbackLabel, type AuditEvent, type Text } from '@ap/contracts';
@@ -33,6 +33,11 @@ function MetadataTable<T extends { id: string }>({ rows, title, columns, rowActi
 }
 /** Own keys only: history snapshots are server JSON, so a key like `constructor` must not resolve to an inherited member. */
 const own = <T,>(table: Readonly<Record<string, T>>, key: string): T | undefined => (Object.hasOwn(table, key) ? table[key] : undefined);
+const ROUND_LEAVES = { pageKeys: ['round'] };
+/** Round forms keep their text while the Round stays; another Round drops it as another menu does. A form can name its own keys. */
+const useRoundUnsavedGuard: NonNullable<ComponentProps<typeof MenuQueryHost>['useUnsavedGuard']> = (dirty, options) => {
+  useUnsavedGuard(dirty, { ...options, leaves: options?.leaves ?? ROUND_LEAVES });
+};
 const projectKinds = { new: formText.kindNew, redevelopment: formText.kindRedevelopment };
 /** Text a person typed is shown as typed (LOG-12). UUIDs in system text are shortened. */
 const TYPED_TEXT_FIELDS = new Set(['recipient']);
@@ -403,7 +408,7 @@ export default function LifecyclePage({ params = {} }: PageProps) {
   const ownerName = personFallbackLabel({ id: user.id, displayName: user.name, unavailableText: '' });
   const ownerCandidates = ownerName ? [{ userId: user.id, displayName: ownerName, affiliation: '' }] : [];
   const invalid = (projectId && !isUuid(projectId)) || (roundId && !isUuid(roundId)) || (selection && !isUuid(selection));
-  return <MenuQueryHost navigate={navigateScreen} time={time} lang={lang} ids={lifecycleIds}><ReplacedScreen.Provider value={replaced}><div key={sessionGeneration} className="contents"><IssueCommentScope><VfIssueDraftScope api={protectedLifecycleApi}><Fragment key={`${platform.global.scopeId}:${scopeValidation}`}><PeopleNamesScope>
+  return <MenuQueryHost navigate={navigateScreen} time={time} lang={lang} ids={lifecycleIds} useUnsavedGuard={useRoundUnsavedGuard}><ReplacedScreen.Provider value={replaced}><div key={sessionGeneration} className="contents"><IssueCommentScope><VfIssueDraftScope api={protectedLifecycleApi}><Fragment key={`${platform.global.scopeId}:${scopeValidation}`}><PeopleNamesScope>
     {keys.invalid ? ui.page({ title: tx(platform.route?.menu.label ?? lifecycleMessages.pageFallback), children: <PageKeyWarning sentences={keys.sentences} onRecover={recoverPageKeys} /> }) : invalid ? ui.page({ title: tx(lifecycleMessages.pageFallback), children: <p role="alert" className="text-sm">{tx(lifecycleMessages.invalidId)}</p> }) : projectId ? <ProjectScreen key={projectId} {...props} projectId={projectId} canReview={can(ITEM_DECIDE)} {...(recoveringLogsAddress ? { recoverLogsAddress: clearLogsReset } : {})} api={protectedLifecycleApi} protectedRegion={protectedUi} {...(roundId ? { roundId } : { files: {
       materials: (id, rows) => <WorkspaceMaterials projectId={id} rows={rows} />,
       materialUpload: (id, subject) => <WorkspaceMaterialUpload key={id} projectId={id} subject={subject} />,

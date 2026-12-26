@@ -255,7 +255,11 @@ describe('시스템 default owner', () => {
     expect(captured[0]).toEqual({
       method: 'PATCH',
       pathname: `/managed-systems/${UNKNOWN_OWNER_SYSTEM_ID}`,
-      body: { default_owner_actor_id: ACTOR_ID, default_owner_team_id: null },
+      body: {
+        expected_updated_at: '2026-08-01T00:00:00.000Z',
+        default_owner_actor_id: ACTOR_ID,
+        default_owner_team_id: null,
+      },
     });
   });
 
@@ -272,6 +276,7 @@ describe('시스템 default owner', () => {
 
     await waitFor(() => expect(captured).toHaveLength(1));
     expect(captured[0]?.body).toEqual({
+      expected_updated_at: '2026-08-01T00:00:00.000Z',
       default_owner_actor_id: ACTOR_ID,
       default_owner_team_id: null,
     });
@@ -334,6 +339,7 @@ describe('시스템 default owner', () => {
     fireEvent.submit(screen.getByTestId('edit-managed-system-form-team-owned'));
     await waitFor(() => expect(captured).toHaveLength(1));
     expect(captured[0]?.body).toEqual({
+      expected_updated_at: '2026-08-01T00:00:00.000Z',
       default_reviewer_actor_id: ACTOR_ID,
       default_reviewer_team_id: null,
     });
@@ -350,6 +356,7 @@ describe('시스템 default owner', () => {
     fireEvent.submit(screen.getByTestId('edit-managed-system-form-team-owned'));
     await waitFor(() => expect(captured).toHaveLength(1));
     expect(captured[0]?.body).toEqual({
+      expected_updated_at: '2026-08-01T00:00:00.000Z',
       default_reviewer_actor_id: null,
       default_reviewer_team_id: null,
     });

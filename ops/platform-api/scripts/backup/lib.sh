@@ -191,9 +191,9 @@ bk_write_pins() { # bk_write_pins <file> <backend-id> <migrate-id> <web-id> <ori
     printf '  edge:\n    image: %s\n    pull_policy: never\n' "$4"
   } >"$file"
 }
-bk_pins_backend() { # bk_pins_backend <pin file>: the backend image id it names; fails unless that is one immutable id
+bk_pins_image() { # bk_pins_image <pin file> <service>: the image id it names for that service; fails unless that is one immutable id
   local id
-  id="$(awk '/^[^ #]/ {svc = 0} /^  [^ #]/ {svc = ($0 == "  backend:")} svc && /^    image: / {print $2; exit}' "$1" 2>/dev/null)" || return 1
+  id="$(awk -v key="  $2:" '/^[^ #]/ {svc = 0} /^  [^ #]/ {svc = ($0 == key)} svc && /^    image: / {print $2; exit}' "$1" 2>/dev/null)" || return 1
   [[ "$id" =~ ^sha256:[A-Za-z0-9]+$ ]] || return 1
   printf '%s\n' "$id"
 }

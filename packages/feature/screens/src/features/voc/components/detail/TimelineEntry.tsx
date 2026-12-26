@@ -117,7 +117,11 @@ export function TimelineEntry({
     typeof entry.reporter_facing_status_after === 'string';
 
   return (
-    <div className="flex flex-col gap-1 py-2 border-b border-border-subtle last:border-b-0">
+    // Focusable by script only: the entry a finished load added takes over focus from the removed control.
+    <div
+      tabIndex={-1}
+      className="flex flex-col gap-1 py-2 border-b border-border-subtle last:border-b-0 outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring"
+    >
       {/* Top row: actor chip + kind badge */}
       <div className="flex items-center justify-between gap-2">
         <UserChip user={actorUser} pending={actorPending} size="sm" />

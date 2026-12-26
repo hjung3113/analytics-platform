@@ -52,6 +52,7 @@ import { CORE_AUDIT_EVENTS, auditActionsOf, createAuditService } from '../module
 import { healthRoutes } from '../modules/core/health/routes.js';
 import { createIdempotencyService } from '../modules/core/idempotency/idempotency-service.js';
 import { type VocFollowUpReader, createEntityLinksService, entityLinksRoutes } from '../modules/entity-links/index.js';
+import { createDeclarationsMismatchRecord } from '../modules/menu-dispatch/stale-declarations.js';
 import { undeclaredMenuPermissionLines, undeclaredMenuPermissions } from '../modules/menu-dispatch/undeclared-menu-permissions.js';
 import {
   createManagedSystemService,
@@ -617,6 +618,9 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
   // one snapshot factory (platform-port/session-snapshot.ts) feeds both hashes.
   const buildMenuSession = createSessionState({ permissions: platformPermissions, checkService, ...scopeDeps, scopeWarning: () => app.log.warn('Scope resolution failed') });
   const menuSessionVersionOf = async (loaded: LoadedSession, reads?: RequestReads) => (await buildMenuSession(loaded, reads)).version;
+  // One record for both ports, so a digest pair is logged once.
+  const onDeclarationsMismatch = createDeclarationsMismatchRecord(({ web, server }) =>
+    app.log.warn({ web, server }, 'The web was built with menu declarations other than this server\'s'));
   await mountRoutePlugins('before-menu-dispatch');
   await app.register(menuQueryRoutes, {
     prefix: MENU_QUERY_PREFIX,
@@ -627,6 +631,7 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
     registry: menuRegistry,
     sessionVersionOf: menuSessionVersionOf,
     requestReadsFor: actor => createRequestReads(checkService, actor, menuRegistry.permissions, scopeResolver),
+    onDeclarationsMismatch,
   });
   await app.register(menuActionRoutes, {
     prefix: MENU_ACTION_PREFIX,
@@ -636,6 +641,7 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
     registry: menuRegistry,
     sessionVersionOf: menuSessionVersionOf,
     tokenIsActive: apiTokenService.isActive,
+    onDeclarationsMismatch,
   });
   await mountRoutePlugins('after-menu-dispatch');
   await app.register(notificationRoutes, {

@@ -1,4 +1,4 @@
-import { useHostIds } from '../../lib/host/host-seam';
+import { useHostIds, useHostUnsavedGuard } from '../../lib/host/host-seam';
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { FeatureTimestamp, useFeatureTime } from '../../components/FeatureTimestamp';
 import { ChevronDown } from 'lucide-react';
@@ -62,12 +62,19 @@ export function gateSubject<T extends GateRound>(identity: string, { canGate, ro
 
 type GateBinding = ReturnType<typeof useSubject<RoundDetail>>;
 const LinkedGateAdmitted = createContext(true);
+/** A Gate opened from a result keeps its draft for the address's request and attempt only. */
+const LINKED_GATE_GUARD = { leaves: { pageKeys: ['round', 'request', 'attempt'] } };
 
-function useGateController(action: Action | null, actorId: string, generation: number, canSubmit: boolean, owner?: ReturnType<typeof useWriteAdmission>, gate?: GateBinding, canInteract?: () => boolean) {
+function useGateController(action: Action | null, actorId: string, generation: number, canSubmit: boolean, owner?: ReturnType<typeof useWriteAdmission>, gate?: GateBinding, canInteract?: () => boolean, guard?: typeof LINKED_GATE_GUARD) {
   const [stored, setStored] = useState(() => ({ generation, draft: emptyGateDraft(actorId) }));
   const current = stored.generation === generation ? stored : { generation, draft: emptyGateDraft(actorId) };
   if (current !== stored) setStored(current);
   const { draft } = current;
+  // The Round keeps the draft across its views, so only leaving the Round drops it, or what `guard` names.
+  // Another decision hides the exception's own fields and sends none of them.
+  const unsent = draft.reason.trim() !== ''
+    || draft.decision === 'exception' && (draft.scope.trim() !== '' || draft.until !== '' || draft.riskActor !== actorId);
+  useHostUnsavedGuard(unsent, guard);
   const update = (patch: Partial<GateDraft>) => {
     if (owner && !owner.isCurrent() || gate && !gate.isCurrent()) return;
     owner?.acknowledge();
@@ -78,7 +85,7 @@ function useGateController(action: Action | null, actorId: string, generation: n
   const receive = (result: WriteResult) => {
     if (gate && !gate.isCurrent()) return;
     if (owner && result.outcome === 'forbidden') owner.refuse(result);
-    else update({ result, ...(result.outcome === 'ok' ? { reason: '' } : {}) });
+    else update({ result, ...(result.outcome === 'ok' ? { ...emptyGateDraft(actorId), decision: draft.decision, result } : {}) });
   };
   const fail = (cause: unknown) => { const failure = writeFailure(cause); if (failure) update({ result: failure }); };
   const canDispatch = () => (!canInteract || canInteract()) && (!owner || owner.nextStep() === 'send') && (!gate || gate.canSend());
@@ -106,7 +113,7 @@ function useGateController(action: Action | null, actorId: string, generation: n
   const edit = (patch: Partial<GateDraft>) => {
     if (!canInteract || canDispatch()) update(patch);
   };
-  return { draft, update: edit, defaultRiskActor: actorId, pending: action?.pending ?? false, canSubmit, canDispatch, submit, retry, refusal: owner?.refusal ?? null, awaitingProof: owner?.awaitingProof ?? false };
+  return { draft, unsent, update: edit, defaultRiskActor: actorId, pending: action?.pending ?? false, canSubmit, canDispatch, submit, retry, refusal: owner?.refusal ?? null, awaitingProof: owner?.awaitingProof ?? false };
 }
 export type GateController = ReturnType<typeof useGateController>;
 
@@ -123,7 +130,8 @@ export function RoundGateOwner({ api, actorId, proof, gate, linkedPresentation, 
     return () => { presented.current = false; };
   }, [linkedPresentation]);
   const canInteract = linkedPresentation === undefined ? undefined : () => presented.current;
-  const controller = useGateController(action, actorId, owner.generation, owner.canSubmit, owner, gate, canInteract);
+  const controller = useGateController(action, actorId, owner.generation, owner.canSubmit, owner, gate, canInteract,
+    linkedPresentation === undefined ? undefined : LINKED_GATE_GUARD);
   return <>{active && <WriteActionSlot key={owner.generation} api={api} name="gateDecide" onAction={onAction} />}
     <LinkedGateAdmitted.Provider value={linkedPresentation !== true || gate.subject.isHeld}>{children(controller)}</LinkedGateAdmitted.Provider>
   </>;

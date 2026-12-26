@@ -40,13 +40,13 @@ it('follows the controlled cell coordinates across updates and clears the border
   const missing = () => option().series.find(series => series.id === '__missingOutline')?.data;
   const selection = () => option().series.find(series => series.id === '__selectionOutline')?.data;
   expect(selection()).toEqual([[0, 0, 0]]);
-  expect(missing()).toEqual([[1, 0, 0]]);
+  expect(missing()).toEqual([{ value: [1, 0, 0], stroke: readColorToken('chart-no-data-pattern') }]);
   view.update({ ...heat, selectedCell: { x: 'B', y: 'Row' } });
   expect(selection()).toEqual([[1, 0, 0]]);
-  expect(missing()).toEqual([[1, 0, 0]]);
+  expect(missing()).toEqual([{ value: [1, 0, 0], stroke: readColorToken('chart-no-data-pattern') }]);
   view.update({ ...heat, selectedCell: null });
   expect(selection()).toBeUndefined();
-  expect(missing()).toEqual([[1, 0, 0]]);
+  expect(missing()).toEqual([{ value: [1, 0, 0], stroke: readColorToken('chart-no-data-pattern') }]);
 });
 
 it('uses the highlighted cell in the selection summary on initial render, update and clear', async () => {

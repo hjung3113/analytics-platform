@@ -54,7 +54,7 @@ function written() {
     return {
       cell: `${width}x${height}`,
       labels: series[0]!.data.map(item => item.label!.formatter()),
-      drawn: series.slice(1).map(({ data, renderItem }) => (data as unknown as number[][]).map(row => renderItem!(
+      drawn: series.slice(1).map(({ data, renderItem }) => (data as (number[] | { value: number[] })[]).map(item => Array.isArray(item) ? item : item.value).map(row => renderItem!(
         { coordSys: { type: 'cartesian2d', x: 0, y: 0, width: 5 * pitch[0], height: pitch[1] } },
         { value: (at: number) => row[at], coord: ([x = 0]: number[]) => [(x + 0.5) * pitch[0], pitch[1] / 2], size: () => pitch },
       ))),

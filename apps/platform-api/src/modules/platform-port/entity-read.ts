@@ -3,7 +3,8 @@
 // never a repo and never the entity-link provider `canRead` (looser than the screen detail endpoints).
 // A denial carries no row fields.
 
-import { isUuid, parseEntityRef } from './audit-query.js';
+import { isUuid } from '../../lib/input/fields.js';
+import { parseEntityRef } from './audit-query.js';
 import type {
   PlatformEntity,
   PlatformEntityActor,
