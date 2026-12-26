@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -66,25 +66,38 @@ type Event =
   | 'renew'
   | 'changeScopeAway'
   | 'changeScopeMounted'
+  | 'scopeBack'
+  | 'scopeAwayBack'
   | 'noScope'
   | 'reload'
   | 'makePanels'
+  | 'closeMade'
+  | 'pick'
   | 'scopeEnd'
   | 'scopeFail'
   | 'listEnd'
   | 'listFail'
+  | 'listRetry'
   | 'pageMount';
 const EVENTS: readonly Event[] = [
   'renew',
   'changeScopeAway',
   'changeScopeMounted',
+  'scopeBack',
+  'scopeAwayBack',
   'noScope',
   'reload',
   'makePanels',
+  'makePanels',
+  'closeMade',
+  'closeMade',
+  'pick',
   'scopeEnd',
   'scopeFail',
   'listEnd',
+  'listEnd',
   'listFail',
+  'listRetry',
   'pageMount',
 ];
 
@@ -92,9 +105,9 @@ beforeEach(() => { window.sessionStorage.clear(); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); window.history.replaceState(null, '', '/'); });
 
 describe('open-view panels missing random walk (#4745, #4868)', () => {
-  it('never dispatches a menu view with null panels across 64 seeded sequences, and every sequence can save once reads end', async () => {
+  it('holds both oracles across 64 seeded sequences with round trips, C8 orders, and recovery', async () => {
     const SEEDS = 64;
-    const STEPS = 8;
+    const STEPS = 10;
     let sequencesWithRefusal = 0;
     let sequencesWithSave = 0;
     let sequencesEndingWithSave = 0;
@@ -102,13 +115,9 @@ describe('open-view panels missing random walk (#4745, #4868)', () => {
     let failedStoreDispatches = 0;
     let scopeTwiceAfterRenewal = 0;
     let withoutScope = 0;
+    let sequencesWithRoundTrip = 0;
+    let sequencesWithC8Order = 0;
 
-    // Independent oracle:
-    // Every sequence opens `saved`, which has non-null `initialPanels` (`trend`) and `context: {}`, `page: []`.
-    // Conditions never mismatch `saved`, `saved` is never deleted, any user-made panel is non-null (`madePanels`),
-    // and any saved copy inherits non-null panels before the walk re-selects `saved`.
-    // Therefore this screen ALWAYS has non-null panels to store: EVERY dispatched menu-view draft MUST have
-    // `draft.panels !== null`, regardless of whether `store.save` returns ok or fails.
     for (let seed = 1; seed <= SEEDS; seed += 1) {
       cleanup();
       window.sessionStorage.clear();
@@ -123,10 +132,27 @@ describe('open-view panels missing random walk (#4745, #4868)', () => {
       let failNextSave = false;
       const savedDrafts: SavedViewDraft[] = [];
 
+      // Harness log for Oracle 1 (no lost panels) and C8 order tracking.
+      let arrivalEpoch = 0;
+      let shownSinceArrival = false;
+      let closedByUser = false;
+      let onOpenAfterClose = false;
+      let listSucceededEpoch = -1;
+      const markArrival = () => {
+        arrivalEpoch += 1;
+        shownSinceArrival = false;
+        closedByUser = false;
+        onOpenAfterClose = false;
+        listSucceededEpoch = -1;
+      };
+
       store.list = async key => {
+        const myEpoch = arrivalEpoch;
         if (listGate) await listGate.promise;
         if (listOffline) throw new Error('offline');
-        return origList(key);
+        const rows = await origList(key);
+        if (myEpoch === arrivalEpoch) listSucceededEpoch = arrivalEpoch;
+        return rows;
       };
       store.save = async draft => {
         savedDrafts.push(draft);
@@ -161,10 +187,13 @@ describe('open-view panels missing random walk (#4745, #4868)', () => {
       let host!: ReturnType<typeof useHostPlatform>;
       let views!: SavedViews;
       let setPageMounted!: (v: boolean) => void;
+      let pageMounted = true;
       let makeUserPanels: (() => void) | null = null;
+      let closeUserPanels: (() => boolean) | null = null;
 
       function PanelBody() {
         const { revision, global: { scopeId } } = useHostPlatform();
+        const reached = useRef(false);
         const [state, setState] = useState(() => ({
           value: null as MenuViewPanels | null,
           made: false,
@@ -174,23 +203,46 @@ describe('open-view panels missing random walk (#4745, #4868)', () => {
           heldBy: null as string | null,
         }));
         if (state.revision !== revision || state.scopeId !== scopeId) {
+          reached.current = false;
           setState({ value: null, made: false, revision, scopeId, lifetime: {}, heldBy: null });
         }
-        makeUserPanels = () => setState(now => ({ ...now, made: true, value: madePanels }));
+        makeUserPanels = () => {
+          shownSinceArrival = true;
+          setState(now => ({ ...now, made: true, value: madePanels }));
+        };
+        closeUserPanels = () => {
+          if (!state.made || state.heldBy !== null) return false;
+          closedByUser = true;
+          onOpenAfterClose = false;
+          setState(now => ({ ...now, made: false, value: null, heldBy: null }));
+          return true;
+        };
         useSavedViewPanels({
           value: state.value,
           lifetime: state.lifetime,
+          awaitsView: () => !reached.current,
           unsaved: state.made ? 'easy' : null,
           current: () => ({ viewId: state.heldBy, heldBy: state.heldBy, unsaved: state.made ? 'easy' : null }),
-          onOpen: (outcome, viewId) => setState({
-            value: outcome === 'unreadable' ? null : outcome,
-            made: false,
-            revision,
-            scopeId,
-            lifetime: {},
-            heldBy: viewId ?? null,
-          }),
-          onViewIdChange: (viewId, stored) => setState(now => ({ ...now, heldBy: viewId, ...(stored ? { made: false } : {}) })),
+          onOpen: (outcome, viewId) => {
+            reached.current = true;
+            const nextVal = outcome === 'unreadable' ? null : outcome;
+            if (nextVal !== null) {
+              shownSinceArrival = true;
+              if (closedByUser) onOpenAfterClose = true;
+            }
+            setState({
+              value: nextVal,
+              made: false,
+              revision,
+              scopeId,
+              lifetime: {},
+              heldBy: viewId ?? null,
+            });
+          },
+          onViewIdChange: (viewId, stored, created) => {
+            if (stored === undefined || created) reached.current = true;
+            setState(now => ({ ...now, heldBy: viewId, ...(stored ? { made: false } : {}) }));
+          },
         });
         return null;
       }
@@ -200,13 +252,15 @@ describe('open-view panels missing random walk (#4745, #4868)', () => {
         host = useHostPlatform();
         views = useSavedViews();
         const [mounted, setMounted] = useState(true);
-        setPageMounted = setMounted;
+        setPageMounted = (v: boolean) => { pageMounted = v; setMounted(v); };
         if (!mounted) {
           makeUserPanels = null;
+          closeUserPanels = null;
           return <ScreenContentLoading />;
         }
         if (host.scope.status !== 'valid') {
           makeUserPanels = null;
+          closeUserPanels = null;
           return null;
         }
         return <PanelBody />;
@@ -233,28 +287,75 @@ describe('open-view panels missing random walk (#4745, #4868)', () => {
       let scopeIdx = 0;
       let sawRefusal = false;
       let sawSave = false;
+      let sawRoundTrip = false;
+      // C8 stage: 0=none, 1=roundTrip(held), 2=renew(held), 3=makePanels(held), 4=listReady, 5=closeMade
+      let c8Stage = 0;
+      let sawC8Order = false;
       const trace: string[] = [];
 
-      // Vary the starting trigger across seeds (not always a renewal).
-      const startMode = seed % 4;
+      const doScopeBack = async (awayInB: boolean) => {
+        const curScope = host.global.scopeId ?? SCOPES[scopeIdx]!;
+        const curIdx = SCOPES.indexOf(curScope as typeof SCOPES[number]);
+        scopeIdx = curIdx >= 0 ? curIdx : 0;
+        const bScope = SCOPES[(scopeIdx + 1) % SCOPES.length]!;
+        const aScope = SCOPES[scopeIdx]!;
+        if (!listGate) listGate = gateOf();
+        scopeFailNext = false;
+        const sGate = scopeGate;
+        scopeGate = null;
+        sGate?.release();
+        markArrival();
+        act(() => {
+          if (awayInB) setPageMounted(false);
+          host.setGlobal({ scopeId: bScope });
+        });
+        await flush();
+        markArrival();
+        act(() => {
+          if (awayInB) setPageMounted(true);
+          host.setGlobal({ scopeId: aScope });
+        });
+        await flush();
+        sawRoundTrip = true;
+        c8Stage = 1;
+      };
+
+      // Vary the starting trigger across seeds (including round trip + renewal for C8 coverage).
+      const startMode = seed % 5;
       if (startMode === 0) {
         trace.push('init:renew');
         listGate = gateOf();
+        markArrival();
         act(() => { listeners.forEach(l => l()); });
       } else if (startMode === 1) {
         trace.push('init:reload');
         listGate = gateOf();
+        markArrival();
         rendered.unmount();
         rendered = mountApp();
       } else if (startMode === 2) {
         trace.push('init:scopeMounted');
         scopeIdx = 1;
         listGate = gateOf();
+        markArrival();
         act(() => { host.setGlobal({ scopeId: SCOPES[scopeIdx] }); });
-      } else {
+      } else if (startMode === 3) {
         trace.push('init:noScope');
         listGate = gateOf();
+        markArrival();
         act(() => { host.setGlobal({ scopeId: null }); });
+      } else {
+        trace.push('init:scopeBack+renew+makePanels');
+        await doScopeBack(seed % 2 === 0);
+        markArrival();
+        act(() => { listeners.forEach(l => l()); });
+        await flush();
+        if (makeUserPanels) {
+          act(() => { makeUserPanels?.(); });
+          c8Stage = 3;
+        } else {
+          c8Stage = 2;
+        }
       }
       await flush();
 
@@ -263,15 +364,20 @@ describe('open-view panels missing random walk (#4745, #4868)', () => {
         trace.push(ev);
         if (ev === 'renew') {
           if (!listGate) listGate = gateOf();
+          markArrival();
           act(() => { listeners.forEach(l => l()); });
+          if (c8Stage === 1) c8Stage = 2;
+          else c8Stage = 0;
         } else if (ev === 'changeScopeAway') {
           scopeIdx = (scopeIdx + 1) % SCOPES.length;
           if (!scopeGate) scopeGate = gateOf();
           if (!listGate) listGate = gateOf();
+          markArrival();
           act(() => {
             setPageMounted(false);
             host.setGlobal({ scopeId: SCOPES[scopeIdx] });
           });
+          c8Stage = 0;
         } else if (ev === 'changeScopeMounted') {
           scopeIdx = (scopeIdx + 1) % SCOPES.length;
           scopeFailNext = false;
@@ -279,20 +385,45 @@ describe('open-view panels missing random walk (#4745, #4868)', () => {
           scopeGate = null;
           gate?.release();
           if (!listGate) listGate = gateOf();
+          markArrival();
           act(() => {
             setPageMounted(true);
             host.setGlobal({ scopeId: SCOPES[scopeIdx] });
           });
+          c8Stage = 0;
+        } else if (ev === 'scopeBack') {
+          await doScopeBack(false);
+        } else if (ev === 'scopeAwayBack') {
+          await doScopeBack(true);
         } else if (ev === 'noScope') {
           if (!listGate) listGate = gateOf();
+          markArrival();
           act(() => { host.setGlobal({ scopeId: null }); });
+          c8Stage = 0;
         } else if (ev === 'reload') {
           if (!listGate) listGate = gateOf();
+          markArrival();
           rendered.unmount();
           rendered = mountApp();
+          c8Stage = 0;
         } else if (ev === 'makePanels') {
           if (makeUserPanels) {
             act(() => { makeUserPanels?.(); });
+            if (c8Stage === 2 && listGate !== null) c8Stage = 3;
+          }
+        } else if (ev === 'closeMade') {
+          if (closeUserPanels) {
+            let closed = false;
+            act(() => { closed = closeUserPanels?.() ?? false; });
+            if (closed && c8Stage === 4) {
+              c8Stage = 5;
+              sawC8Order = true;
+            }
+          }
+        } else if (ev === 'pick') {
+          if (host.scope.status === 'valid' && pageMounted) {
+            await act(async () => { await views.select('saved'); });
+            c8Stage = 0;
           }
         } else if (ev === 'scopeEnd') {
           scopeFailNext = false;
@@ -300,7 +431,9 @@ describe('open-view panels missing random walk (#4745, #4868)', () => {
           scopeGate = null;
           gate?.release();
           if (host.global.scopeId === null) {
+            markArrival();
             act(() => { host.setGlobal({ scopeId: SCOPES[scopeIdx] }); });
+            c8Stage = 0;
           } else if (host.scope.status === 'error') {
             act(() => { host.retryScope(); });
           }
@@ -323,44 +456,81 @@ describe('open-view panels missing random walk (#4745, #4868)', () => {
           listGate = null;
           if (gate) gate.release();
           else act(() => { views.refresh(); });
+        } else if (ev === 'listRetry') {
+          if (views.status === 'unavailable') {
+            listOffline = false;
+            if (!listGate) listGate = gateOf();
+            act(() => { views.refresh(); });
+          }
         } else if (ev === 'pageMount') {
           act(() => { setPageMounted(true); });
         }
         await flush();
 
-        const beforeCount = savedDrafts.length;
-        // Exercise both ok and failed store.save answers; check EVERY dispatched draft regardless.
-        failNextSave = rand() < 0.3;
-        let res!: Awaited<ReturnType<SavedViews['saveAs']>>;
-        await act(async () => {
-          res = await views.saveAs({ name: `walk-${seed}-${step}`, kind: 'menu-view' });
-        });
-        failNextSave = false;
-
-        for (let i = beforeCount; i < savedDrafts.length; i += 1) {
-          const draft = savedDrafts[i];
-          if (draft?.kind === 'menu-view') {
-            expect(
-              draft.panels,
-              `seed=${seed} step=${step} trace=[${trace.join(',')}] scope=${host.global.scopeId}/${host.scope.status} selected=${views.selected?.view.id ?? 'null'}`,
-            ).not.toBeNull();
-          }
+        if (c8Stage === 3 && listGate === null && !listOffline && views.status === 'ready') {
+          c8Stage = 4;
         }
 
-        if (!res.ok && savedDrafts.length === beforeCount) {
-          sawRefusal = true;
-        } else if (res.ok) {
-          sawSave = true;
-          // Do not stop at the first save: select the first view again and keep walking.
-          await act(async () => { await views.select('saved'); });
-          await flush();
+        // Oracle 2: no refusal without a cause.
+        const settledAndPresent = listGate === null && !listOffline && scopeGate === null && !scopeFailNext
+          && views.status === 'ready' && host.scope.status === 'valid' && host.global.scopeId !== null && pageMounted;
+        if (settledAndPresent) {
+          expect(
+            views.readSaveBlocks(),
+            `Oracle 2 (readSaveBlocks) seed=${seed} step=${step} trace=[${trace.join(',')}] scope=${host.global.scopeId}/${host.scope.status}`,
+          ).toEqual([]);
+        }
+
+        const beforeCount = savedDrafts.length;
+        // Probe saveAs on most steps (and always after closeMade); skipping some steps lets multi-step orders like makePanels -> listEnd -> closeMade finish before a save re-selects `saved`.
+        const runSave = ev === 'closeMade' || rand() < 0.55;
+        if (runSave) {
+          let res!: Awaited<ReturnType<SavedViews['saveAs']>>;
+          // Exercise both ok and failed store.save answers; check EVERY dispatched draft regardless.
+          failNextSave = rand() < 0.3;
+          await act(async () => {
+            res = await views.saveAs({ name: `walk-${seed}-${step}`, kind: 'menu-view' });
+          });
+          failNextSave = false;
+
+          if (settledAndPresent) {
+            const isBlocked = !res.ok && res.reason === 'invalid' && 'code' in res && res.code === 'blocked';
+            expect(
+              isBlocked,
+              `Oracle 2 (saveAs blocked) seed=${seed} step=${step} trace=[${trace.join(',')}] res=${JSON.stringify(res)}`,
+            ).toBe(false);
+          }
+
+          // Oracle 1: no lost panels.
+          const intentionalEmpty = shownSinceArrival && closedByUser && !onOpenAfterClose && listSucceededEpoch === arrivalEpoch;
+          for (let i = beforeCount; i < savedDrafts.length; i += 1) {
+            const draft = savedDrafts[i];
+            if (draft?.kind === 'menu-view' && !intentionalEmpty) {
+              expect(
+                draft.panels,
+                `Oracle 1 (null panels) seed=${seed} step=${step} trace=[${trace.join(',')}] scope=${host.global.scopeId}/${host.scope.status} selected=${views.selected?.view.id ?? 'null'}`,
+              ).not.toBeNull();
+            }
+          }
+
+          if (!res.ok && savedDrafts.length === beforeCount) {
+            sawRefusal = true;
+          } else if (res.ok) {
+            sawSave = true;
+            // Do not stop at the first save: select the first view again and keep walking.
+            await act(async () => { await views.select('saved'); });
+            await flush();
+            c8Stage = 0;
+          }
         }
       }
 
-      // The two orders a review found by hand: the walk has to keep meeting them.
+      // The orders a review found by hand: the walk has to keep meeting them.
       const [, ...afterRenewal] = trace.join(' ').split('renew');
-      if (afterRenewal.some(rest => (rest.split('reload')[0]!.match(/changeScope/g) ?? []).length > 1)) scopeTwiceAfterRenewal += 1;
+      if (afterRenewal.some(rest => (rest.split('reload')[0]!.match(/changeScope|scopeBack|scopeAwayBack/g) ?? []).length > 1)) scopeTwiceAfterRenewal += 1;
       if (trace.some(event => event.endsWith('noScope'))) withoutScope += 1;
+      if (sawRoundTrip) sequencesWithRoundTrip += 1;
+      if (sawC8Order) sequencesWithC8Order += 1;
 
       // End every read and verify this sequence can save cleanly (nobody stays blocked).
       listOffline = false;
@@ -374,7 +544,7 @@ describe('open-view panels missing random walk (#4745, #4868)', () => {
       await flush();
       act(() => {
         setPageMounted(true);
-        if (host.global.scopeId === null) host.setGlobal({ scopeId: 'MEM' });
+        if (host.global.scopeId === null) { markArrival(); host.setGlobal({ scopeId: 'MEM' }); }
         else if (host.scope.status === 'error') host.retryScope();
       });
       await flush();
@@ -388,15 +558,21 @@ describe('open-view panels missing random walk (#4745, #4868)', () => {
       }, { interval: 1, timeout: 1000 });
       await flush();
 
+      expect(
+        views.readSaveBlocks(),
+        `Oracle 2 (final readSaveBlocks) seed=${seed} trace=[${trace.join(',')}]`,
+      ).toEqual([]);
+
       const beforeFinal = savedDrafts.length;
       let finalRes!: Awaited<ReturnType<SavedViews['saveAs']>>;
       await act(async () => {
         finalRes = await views.saveAs({ name: `walk-${seed}-final`, kind: 'menu-view' });
       });
       expect(finalRes, `seed=${seed} final save stayed blocked; trace=[${trace.join(',')}]`).toMatchObject({ ok: true });
+      const intentionalEmptyFinal = shownSinceArrival && closedByUser && !onOpenAfterClose && listSucceededEpoch === arrivalEpoch;
       for (let i = beforeFinal; i < savedDrafts.length; i += 1) {
         const draft = savedDrafts[i];
-        if (draft?.kind === 'menu-view') {
+        if (draft?.kind === 'menu-view' && !intentionalEmptyFinal) {
           expect(draft.panels, `seed=${seed} final save had null panels`).not.toBeNull();
         }
       }
@@ -412,6 +588,8 @@ describe('open-view panels missing random walk (#4745, #4868)', () => {
     expect(totalDispatches).toBeGreaterThan(0);
     expect(scopeTwiceAfterRenewal).toBeGreaterThan(5);
     expect(withoutScope).toBeGreaterThan(5);
+    expect(sequencesWithRoundTrip).toBeGreaterThan(10);
+    expect(sequencesWithC8Order).toBeGreaterThan(0);
     expect(failedStoreDispatches).toBeGreaterThan(0);
     expect(sequencesEndingWithSave).toBe(SEEDS);
   });
