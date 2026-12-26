@@ -1086,3 +1086,280 @@ describe('empty preserved pages and single retry button', () => {
     expect(await screen.findByRole('button', { name: /네 번째 VOC/ })).toBeInTheDocument();
   });
 });
+
+/**
+ * Real Chromium blurs a focused button when it becomes disabled (dispatching
+ * blur/focusout with relatedTarget: null and moving document.activeElement to
+ * document.body) once the commit settles and React's event system is active again.
+ * jsdom does not do this, so we trap `disabled` on the button to match the browser.
+ */
+function imitateBrowserDisabledBlur(button: HTMLButtonElement): () => void {
+  const protoDesc = Object.getOwnPropertyDescriptor(HTMLButtonElement.prototype, 'disabled');
+  const protoGet = protoDesc?.get;
+  const protoSet = protoDesc?.set;
+  if (!protoGet || !protoSet) throw new Error('HTMLButtonElement.prototype.disabled descriptor missing');
+  const origSetAttribute = button.setAttribute.bind(button);
+  let scheduled = false;
+  const scheduleBrowserBlur = () => {
+    if (scheduled) return;
+    scheduled = true;
+    queueMicrotask(() => {
+      scheduled = false;
+      if (!button.disabled || document.activeElement !== button) return;
+      // jsdom ignores button.blur() while disabled=true, so temporarily re-enable
+      // to let jsdom clear activeElement to body, then restore disabled=true and
+      // dispatch blur/focusout with relatedTarget: null as Chromium does.
+      const stop = (event: Event) => event.stopImmediatePropagation();
+      button.addEventListener('blur', stop, true);
+      button.addEventListener('focusout', stop, true);
+      protoSet.call(button, false);
+      button.blur();
+      protoSet.call(button, true);
+      button.removeEventListener('blur', stop, true);
+      button.removeEventListener('focusout', stop, true);
+      button.dispatchEvent(new FocusEvent('blur', { bubbles: false, relatedTarget: null }));
+      button.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+    });
+  };
+  Object.defineProperty(button, 'disabled', {
+    configurable: true,
+    get() {
+      return protoGet.call(this);
+    },
+    set(value: boolean) {
+      protoSet.call(this, value);
+      if (value) scheduleBrowserBlur();
+    },
+  });
+  button.setAttribute = (name: string, value: string) => {
+    origSetAttribute(name, value);
+    if (name.toLowerCase() === 'disabled') scheduleBrowserBlur();
+  };
+  return () => {
+    Reflect.deleteProperty(button, 'disabled');
+    button.setAttribute = origSetAttribute;
+  };
+}
+
+describe('load-more keyboard focus under browser disabled-blur and inward focus rings', () => {
+  it.each([
+    ['more pages remain', { has_more: true, cursor: 'c3' }],
+    ['last page reached', { has_more: false }],
+  ])('holds focus off body during load and moves focus to the first newly added row when %s', async (_label, nextPage) => {
+    const pending = deferred<Response>();
+    listNextPage = () => pending.promise;
+
+    render(
+      <QueryClientProvider client={client}>
+        <PublicVocListScreen
+          query={{ q: '', mine: false, systemId: null }}
+          onQueryChange={vi.fn()}
+          selectedId={null}
+          onSelect={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    const loadMore = (await screen.findByRole('button', { name: '더 불러오기' })) as HTMLButtonElement;
+    const cleanup = imitateBrowserDisabledBlur(loadMore);
+    try {
+      loadMore.focus();
+      expect(document.activeElement).toBe(loadMore);
+
+      fireEvent.click(loadMore);
+
+      await waitFor(() => expect(loadMore).toBeDisabled());
+      expect(document.activeElement).toBe(screen.getByRole('region', { name: 'VOC 목록' }));
+
+      await act(async () => {
+        pending.resolve(json({ items: [listItem(ID_3, '세 번째 VOC'), listItem(ID_4, '네 번째 VOC')], page: nextPage }));
+        await pending.promise;
+      });
+
+      const firstNewRow = await screen.findByRole('button', { name: /세 번째 VOC/ });
+      expect(document.activeElement).toBe(firstNewRow);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('returns focus to the load-more retry button after a 503 transient failure, and moves to the first new row on retry', async () => {
+    const firstAttempt = deferred<Response>();
+    let attempts = 0;
+    listNextPage = () => {
+      attempts += 1;
+      if (attempts === 1) return firstAttempt.promise;
+      return failWith(503)();
+    };
+
+    render(
+      <QueryClientProvider client={client}>
+        <PublicVocListScreen
+          query={{ q: '', mine: false, systemId: null }}
+          onQueryChange={vi.fn()}
+          selectedId={null}
+          onSelect={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    const loadMore = (await screen.findByRole('button', { name: '더 불러오기' })) as HTMLButtonElement;
+    const cleanup = imitateBrowserDisabledBlur(loadMore);
+    try {
+      loadMore.focus();
+      fireEvent.click(loadMore);
+
+      await waitFor(() => expect(loadMore).toBeDisabled());
+      expect(document.activeElement).toBe(screen.getByRole('region', { name: 'VOC 목록' }));
+
+      await act(async () => {
+        firstAttempt.resolve(failWith(503)());
+        await firstAttempt.promise;
+      });
+
+      const retryButton = await screen.findByRole('button', { name: '다시 시도' });
+      expect(retryButton).toBeEnabled();
+      expect(document.activeElement).toBe(retryButton);
+
+      listNextPage = () => json({ items: [listItem(ID_4, '네 번째 VOC')], page: { has_more: false } });
+      fireEvent.click(retryButton);
+
+      const firstNewRow = await screen.findByRole('button', { name: /네 번째 VOC/ });
+      expect(document.activeElement).toBe(firstNewRow);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('keeps focus on the VOC 목록 section when focused load-more fails finally with 422 under browser disabled-blur', async () => {
+    const pending = deferred<Response>();
+    listNextPage = () => pending.promise;
+
+    render(
+      <QueryClientProvider client={client}>
+        <PublicVocListScreen
+          query={{ q: '', mine: false, systemId: null }}
+          onQueryChange={vi.fn()}
+          selectedId={null}
+          onSelect={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    const loadMore = (await screen.findByRole('button', { name: '더 불러오기' })) as HTMLButtonElement;
+    const cleanup = imitateBrowserDisabledBlur(loadMore);
+    try {
+      loadMore.focus();
+      expect(document.activeElement).toBe(loadMore);
+
+      fireEvent.click(loadMore);
+      await waitFor(() => expect(loadMore).toBeDisabled());
+
+      await act(async () => {
+        pending.resolve(failWith(422, 'validation.invalid_cursor')());
+        await pending.promise;
+      });
+
+      expect(await screen.findByText('불러오기 실패')).toBeInTheDocument();
+      expect(document.activeElement).toBe(screen.getByRole('region', { name: 'VOC 목록' }));
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('never steals focus back if the reader moved focus elsewhere while load-more was in flight', async () => {
+    const pending = deferred<Response>();
+    listNextPage = () => pending.promise;
+
+    render(
+      <QueryClientProvider client={client}>
+        <PublicVocListScreen
+          query={{ q: '', mine: false, systemId: null }}
+          onQueryChange={vi.fn()}
+          selectedId={null}
+          onSelect={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    const loadMore = (await screen.findByRole('button', { name: '더 불러오기' })) as HTMLButtonElement;
+    const cleanup = imitateBrowserDisabledBlur(loadMore);
+    try {
+      loadMore.focus();
+      fireEvent.click(loadMore);
+
+      await waitFor(() => expect(loadMore).toBeDisabled());
+      const searchInput = screen.getByRole('searchbox');
+      searchInput.focus();
+      expect(document.activeElement).toBe(searchInput);
+
+      await act(async () => {
+        pending.resolve(json({ items: [listItem(ID_3, '세 번째 VOC')], page: { has_more: false } }));
+        await pending.promise;
+      });
+
+      await screen.findByRole('button', { name: /세 번째 VOC/ });
+      expect(document.activeElement).toBe(searchInput);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('does not take focus back when the reader clicks an empty place during load (focus on body)', async () => {
+    const pending = deferred<Response>();
+    listNextPage = () => pending.promise;
+
+    render(
+      <QueryClientProvider client={client}>
+        <PublicVocListScreen
+          query={{ q: '', mine: false, systemId: null }}
+          onQueryChange={vi.fn()}
+          selectedId={null}
+          onSelect={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    const loadMore = (await screen.findByRole('button', { name: '더 불러오기' })) as HTMLButtonElement;
+    const cleanup = imitateBrowserDisabledBlur(loadMore);
+    try {
+      loadMore.focus();
+      fireEvent.click(loadMore);
+
+      await waitFor(() => expect(loadMore).toBeDisabled());
+      const section = screen.getByRole('region', { name: 'VOC 목록' });
+      expect(document.activeElement).toBe(section);
+
+      section.blur();
+      expect(document.activeElement).toBe(document.body);
+
+      await act(async () => {
+        pending.resolve(json({ items: [listItem(ID_3, '세 번째 VOC')], page: { has_more: false } }));
+        await pending.promise;
+      });
+
+      await screen.findByRole('button', { name: /세 번째 VOC/ });
+      expect(document.activeElement).toBe(document.body);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('uses an inward focus-ring offset on the VOC 목록 section and list rows so containers do not clip it', async () => {
+    render(
+      <QueryClientProvider client={client}>
+        <PublicVocListScreen
+          query={{ q: '', mine: false, systemId: null }}
+          onQueryChange={vi.fn()}
+          selectedId={null}
+          onSelect={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    const section = screen.getByRole('region', { name: 'VOC 목록' });
+    const firstRow = await screen.findByRole('button', { name: /첫 번째 VOC/ });
+    expect(section).toHaveClass('focus-visible:-outline-offset-2');
+    expect(firstRow).toHaveClass('focus-visible:-outline-offset-2');
+  });
+});

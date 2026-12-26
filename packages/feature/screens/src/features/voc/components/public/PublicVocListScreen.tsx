@@ -90,8 +90,11 @@ export function PublicVocListScreen({
 
   const sectionRef = React.useRef<HTMLElement>(null);
   const listBodyRef = React.useRef<HTMLDivElement>(null);
+  const loadMoreButtonRef = React.useRef<HTMLButtonElement>(null);
   const focusInListBody = React.useRef(false);
+  const loadMoreFocusRef = React.useRef<{ key: string; previousIds: Set<string> } | null>(null);
   const claimedFocus = React.useRef(initialFocus);
+  const queryKeyId = JSON.stringify([q, mine, systemId]);
   React.useEffect(() => {
     const section = sectionRef.current;
     const claimed = claimedFocus.current;
@@ -120,6 +123,21 @@ export function PublicVocListScreen({
   const showEmptyError = (error !== null || offline) && items.length === 0;
   const showLoadMore = list.hasNextPage && !showEmptyError;
 
+  React.useLayoutEffect(() => {
+    if (list.isFetchingNextPage || loadMoreFocusRef.current === null) return;
+    const pending = loadMoreFocusRef.current;
+    loadMoreFocusRef.current = null;
+    if (document.activeElement !== sectionRef.current || pending.key !== queryKeyId) return;
+    if (list.isFetchNextPageError && showLoadMore) {
+      loadMoreButtonRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    const firstNewIndex = items.findIndex((voc) => !pending.previousIds.has(voc.id));
+    if (firstNewIndex !== -1) {
+      listBodyRef.current?.querySelectorAll<HTMLButtonElement>('[data-list-row]')[firstNewIndex]?.focus();
+    }
+  }, [list.isFetchingNextPage, list.isFetchNextPageError, showLoadMore, items, queryKeyId]);
+
   let body: React.ReactNode;
   if (loading && items.length === 0) {
     body = <div aria-busy="true">{SKELETON_KEYS.map((key) => <div key={key} className="h-18 border-b border-border-subtle" />)}</div>;
@@ -147,7 +165,7 @@ export function PublicVocListScreen({
         {items.map((voc) => (
           <li key={voc.id}>
             <button type="button" aria-current={selectedId === voc.id ? 'true' : undefined} data-list-row="" data-selected={selectedId === voc.id ? '' : undefined} onClick={() => { onSelect(voc.id); }}
-              className={cn('group/public-voc-row relative flex w-full flex-col gap-1 border-b border-border-subtle px-4 py-3 text-left',
+              className={cn('group/public-voc-row relative flex w-full flex-col gap-1 border-b border-border-subtle px-4 py-3 text-left focus-visible:-outline-offset-2',
                 selectedId === voc.id ? 'bg-surface-row-selected' : 'hover:bg-surface-row-hover')}>
               {selectedId === voc.id && <RowSelectionBar data-testid="public-voc-row-selected-bar" />}
               <span title={voc.title} className="line-clamp-2 w-full min-w-0 wrap-anywhere text-sm font-medium text-text-primary">{voc.title}</span>
@@ -170,7 +188,7 @@ export function PublicVocListScreen({
   }
 
   return (
-    <section ref={sectionRef} aria-label="VOC 목록" tabIndex={-1} className="flex h-full min-h-0 flex-col">
+    <section ref={sectionRef} aria-label="VOC 목록" tabIndex={-1} className="flex h-full min-h-0 flex-col focus-visible:-outline-offset-2">
       {/* At 36rem of toolbar content width, the filter pair leaves room for search beside it. */}
       <ListToolbar
         className="@container [&>[data-list-toolbar-actions]]:w-full [&>[data-list-toolbar-actions]]:py-0"
@@ -217,8 +235,19 @@ export function PublicVocListScreen({
         }}
       >
         {body}
-        <ListLoadMore hasMore={showLoadMore} loadingMore={list.isFetchingNextPage} failed={list.isFetchNextPageError}
-          onLoadMore={() => { void list.fetchNextPage(); }} />
+        <ListLoadMore
+          buttonRef={loadMoreButtonRef}
+          hasMore={showLoadMore}
+          loadingMore={list.isFetchingNextPage}
+          failed={list.isFetchNextPageError}
+          onLoadMore={() => {
+            if (loadMoreButtonRef.current !== null && document.activeElement === loadMoreButtonRef.current) {
+              loadMoreFocusRef.current = { key: queryKeyId, previousIds: new Set(items.map((voc) => voc.id)) };
+              sectionRef.current?.focus({ preventScroll: true });
+            }
+            void list.fetchNextPage();
+          }}
+        />
       </div>
     </section>
   );
