@@ -42,10 +42,10 @@ import { HeatmapEmptyNames } from './HeatmapEmptyNames';
 import { ChartUnitLine } from './ChartUnitLine';
 import { bareUnit, placeUnits, unitLineText, unitTexts, valueWithUnit, withUnit } from './chartUnit';
 import { HeatmapRampLegend, WhenShown } from './chartLegendText';
-import { ChartLegendSample, ChartStatusLegend, ChartStatusSample, type LegendEdgeMark } from './ChartStatusLegend';
+import { CHART_LEGEND_ITEM, CHART_LEGEND_ROW, ChartLegendLabel, ChartLegendSample, ChartStatusLegend, ChartStatusSample, type LegendEdgeMark } from './ChartStatusLegend';
 import { ChartStatusText } from './ChartStatusText';
 import { distinctStatuses, statusBorderColor, statusColor, statusKey, statusLabel, statusText, type ChartStatus } from './chartStatus';
-import { AnalysisChartPart, ChartHeading, ChartTrustFooter, ChartLegendLabel, ChartLegendLayout } from './analysisChartFrameParts';
+import { AnalysisChartPart, ChartHeading, ChartTrustFooter, ChartLegendLayout } from './analysisChartFrameParts';
 import { DeclaredQueryPanelContext, useEmbeddedChrome, useInWorkspacePanel, WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { useHeldDrawing, useSameValue } from './chartDrawing';
 import { createTextWidths, useChartFontGeneration } from './chartTextMeasure';
@@ -695,7 +695,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     const covered = coversStatus?.[lang];
     const isConveyed = (status: ChartStatus) => status.label === name || status.label === covered;
     const fill = token(HEATMAP_CATEGORY_TOKENS[tone].fill);
-    const entry = (key: string, name: string, marks: readonly ChartStatus[]) => <span key={key} className={cn('inline-flex items-center gap-1', chrome === 'standard' && 'min-w-0 max-w-full')}>
+    const entry = (key: string, name: string, marks: readonly ChartStatus[]) => <span key={key} className={cn(CHART_LEGEND_ITEM, chrome === 'standard' && 'min-w-0 max-w-full')}>
       {marks.length === 0 && <Swatch color={fill} fixed={chrome === 'standard'} />}
       {marks.map(status => <Swatch key={statusKey(status)} color={fill} fixed={chrome === 'standard'} mark={statusEdge && { edge: statusEdge, color: statusBorderColor(status, fill) }} />)}
       {marks.filter(status => glyphOwners.get(statusKey(status)) === id).map(status => <ChartStatusSample key={statusKey(status)} status={status} fixed={chrome === 'standard'} />)}
@@ -716,21 +716,21 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   // The minimal chrome keeps its legend in a closed menu, so there the line stands above the plot.
   const unitRow = chrome === 'minimal' || (chrome === 'full' && (preview || !hasKeys));
   const kindUnitParts = unitRow ? [] : unitParts;
-  const kindLegend = <WhenShown>{() => <>{spec.kind === 'heatmap' && <div className="px-4 py-2 text-xs text-text-secondary">
+  const kindLegend = <WhenShown>{() => <>{spec.kind === 'heatmap' && <div className="flex flex-col gap-1 px-4 py-2 text-xs text-text-secondary">
         <div className="flex items-center gap-x-3"><ChartUnitLine id={unitId} parts={kindUnitParts} compact={compact} place="beside" />
-        {categorical && <div className="flex min-w-0 flex-1 flex-wrap gap-3">{categoryLegend}</div>}
-        {!categorical && (scale?.type === 'threshold' && validThreshold ? <div className="flex min-w-0 flex-1 gap-3">{scale.labels.map((label, i) => {
+        {categorical && <div className={cn(CHART_LEGEND_ROW, 'min-w-0 flex-1')}>{categoryLegend}</div>}
+        {!categorical && (scale?.type === 'threshold' && validThreshold ? <div className={cn(CHART_LEGEND_ROW, 'min-w-0 flex-1')}>{scale.labels.map((label, i) => {
           const shade = thresholdColors[i];
-          return <span key={i} className="flex items-center gap-1"><Swatch color={shade === undefined ? undefined : token(shade)} />{label}</span>;
+          return <span key={i} className={CHART_LEGEND_ITEM}><Swatch color={shade === undefined ? undefined : token(shade)} />{label}</span>;
         })}</div> : rampLegend)}</div>
-        {absent.length > 0 && <div className="flex flex-wrap gap-3">
-          {absent.includes('null') && <span className="flex items-center gap-1"><Swatch color={token(colors.unknown)} unknown />{nullLabel}</span>}
+        {absent.length > 0 && <div className={CHART_LEGEND_ROW}>
+          {absent.includes('null') && <span className={CHART_LEGEND_ITEM}><Swatch color={token(colors.unknown)} unknown />{nullLabel}</span>}
           <AbsentKey states={absent.filter(state => state === 'none')} compact={compact} />
         </div>}
-        {listedStatuses.length > 0 && <div className="flex flex-wrap gap-3" role="group" aria-label={m('chartLegend')}><ChartStatusLegend statuses={listedStatuses} /></div>}
+        {listedStatuses.length > 0 && <div className={CHART_LEGEND_ROW} role="group" aria-label={m('chartLegend')}><ChartStatusLegend statuses={listedStatuses} /></div>}
       </div>}
       {extended && <KindLegend compact={compact} items={extended.legend} unitParts={kindUnitParts} label={m('chartLegend')} />}
-      {spec.kind === 'donut' && <ul aria-label={m('chartLegend')} className="flex flex-wrap gap-3 px-4 py-2 text-xs text-text-secondary"><ChartUnitLine as="li" parts={kindUnitParts} compact={compact} />{rows.map(row => <li key={row.key} className="flex items-center gap-1"><Swatch color={row.color === undefined ? undefined : token(row.color)} rounded />{row.label} · {cellText(row.value)} · {shareOf(row)}</li>)}</ul>}</>}</WhenShown>;
+      {spec.kind === 'donut' && <ul aria-label={m('chartLegend')} className={cn(CHART_LEGEND_ROW, 'px-4 py-2 text-xs text-text-secondary')}><ChartUnitLine as="li" parts={kindUnitParts} compact={compact} />{rows.map(row => <li key={row.key} className={CHART_LEGEND_ITEM}><Swatch color={row.color === undefined ? undefined : token(row.color)} rounded />{row.label} · {cellText(row.value)} · {shareOf(row)}</li>)}</ul>}</>}</WhenShown>;
   const donutNames = useSameValue(spec.kind === 'donut' ? rows.map(row => row.label) : []);
   const donutOthers = useMemo(() => othersIn(donutNames), [donutNames]);
   /** `full`: the legend that «+N» opens, beside the row that keeps the unit and the colour ramp. */
@@ -739,16 +739,16 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
       {categorical && categoryLegend}
       {!categorical && (scale?.type === 'threshold' && validThreshold ? scale.labels.map((label, i) => {
         const shade = thresholdColors[i];
-        return <span key={i} className="inline-flex min-w-0 max-w-full items-center gap-1">
+        return <span key={i} className={cn(CHART_LEGEND_ITEM, 'min-w-0 max-w-full')}>
           <Swatch color={shade === undefined ? undefined : token(shade)} fixed /><ChartLegendLabel name={label} />
         </span>;
       }) : ramp && !full && <div data-legend-keep="" className="flex w-96 max-w-full min-w-0 items-center gap-x-3"><ChartUnitLine id={unitId} parts={unitParts} place="beside" />{rampLegend}</div>)}
-      {absent.includes('null') && <span className="inline-flex min-w-0 max-w-full items-center gap-1"><Swatch color={token(colors.unknown)} unknown fixed /><ChartLegendLabel name={nullLabel} /></span>}
+      {absent.includes('null') && <span className={cn(CHART_LEGEND_ITEM, 'min-w-0 max-w-full')}><Swatch color={token(colors.unknown)} unknown fixed /><ChartLegendLabel name={nullLabel} /></span>}
       <AbsentKey states={absent.filter(state => state === 'none')} />
       <ChartStatusLegend statuses={listedStatuses} singleLine />
     </>}
     {extended && <KindLegend compact singleLine items={extended.legend} />}
-    {spec.kind === 'donut' && rows.map(row => <span key={row.key} className="inline-flex min-w-0 max-w-full items-center gap-1">
+    {spec.kind === 'donut' && rows.map(row => <span key={row.key} className={cn(CHART_LEGEND_ITEM, 'min-w-0 max-w-full')}>
       <Swatch color={row.color === undefined ? undefined : token(row.color)} fixed rounded /><DonutLegendLabel name={row.label} others={donutOthers} value={cellText(row.value)} share={shareOf(row)} />
     </span>)}
   </>}</WhenShown>}</>;

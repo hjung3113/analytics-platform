@@ -12,6 +12,7 @@ import { AbsentKey } from './AbsentKey';
 import { absentLabel, absentStates } from './chartApplicability';
 import { chartPrecision, valueWriter } from './chartNumbers';
 import { ChartBoundsLegend } from './ChartBoundsLegend';
+import { CHART_LEGEND_ROW } from './ChartStatusLegend';
 import { ChartUnitLine } from './ChartUnitLine';
 import { placeUnits, unitTexts, valueWithUnit, withUnit } from './chartUnit';
 import { useSameValue } from './chartDrawing';
@@ -307,7 +308,7 @@ export function SmallMultiplesGrid({ title, unit, series, columns = DEFAULT_COLU
   }
 
   return <section aria-label={title} className="flex h-full min-h-0 min-w-0 flex-col break-keep">
-    <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border-subtle px-3 py-1">
+    <div className={cn(CHART_LEGEND_ROW, 'shrink-0 border-b border-border-subtle px-3 py-1')}>
       {from && <InfoTip label={m(independent ? 'smallMultiplesIndependentScale' : 'smallMultiplesScale')}>
         <div className="space-y-1 tabular">
           <p>{formatWallClock(from, precision)} – {formatWallClock(to, precision)}</p>
