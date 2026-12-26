@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Result } from '@ap/contracts';
 import { BatchActionBar, type BatchAction, type BatchRowOutcome } from '../BatchActionBar';
+import { SelectionBar } from '../selectionBar';
 
 afterEach(cleanup);
 
@@ -1254,6 +1255,155 @@ describe('confirm', () => {
     expect(prepare).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
     expect(screen.getByRole('listitem')).toHaveTextContent(`Alpha · ${CHANGED}`);
+  });
+
+  it.each([
+    { barKind: 'standalone bar', inSelectionBar: false },
+    { barKind: 'table bar', inSelectionBar: true },
+  ])('C3: opens the required reason field with error on retryFailed when optional flips to required on empty reason ($barKind)', async ({ inSelectionBar }) => {
+    let outcome: BatchRowOutcome = { kind: 'refused', message: 'Busy' };
+    const confirm = vi.fn(async () => true);
+    const prepare = vi.fn((row: Row, reason: string | undefined) => ({ row, reason }));
+    const send = vi.fn(async () => outcome);
+    let setRule!: (next: BatchAction<Row, { row: Row; reason: string | undefined }>['reason']) => void;
+
+    function Harness() {
+      const [ids, setIds] = useState(['a']);
+      const [rule, updateRule] = useState<BatchAction<Row, { row: Row; reason: string | undefined }>['reason']>('optional');
+      setRule = updateRule;
+      const action: BatchAction<Row, { row: Row; reason: string | undefined }> = {
+        id: 'apply',
+        label: 'Apply',
+        reason: rule,
+        confirmKey: 'mode:open',
+        rowConfirmKey: row => `${row.id}:v1`,
+        canSend: () => null,
+        prepare,
+        send,
+        confirm,
+      };
+      const bar = (
+        <BatchActionBar
+          rows={rows}
+          selectedIds={ids}
+          getRowId={r => r.id}
+          getRowLabel={r => r.name}
+          actions={[action]}
+          onRowsSucceeded={ok => setIds(cur => cur.filter(id => !ok.includes(id)))}
+        />
+      );
+      if (inSelectionBar) {
+        return (
+          <SelectionBar lang="ko" embedded={false} count={ids.length} hidden={0} collapsed={0} onKeepVisible={() => {}} onClear={() => setIds([])}>
+            {bar}
+          </SelectionBar>
+        );
+      }
+      return bar;
+    }
+
+    render(<Harness />, { wrapper: I18nProvider });
+    press();
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm).toHaveBeenLastCalledWith([rows[0]], undefined);
+    expect(screen.getByRole('status')).toHaveTextContent('0개 완료 · 1개 실패');
+    expect(screen.getByRole('listitem')).toHaveTextContent('Alpha · Busy');
+
+    act(() => setRule('required'));
+
+    const retryButton = screen.getByRole('button', { name: '실패한 행만 다시 시도' });
+    fireEvent.click(retryButton);
+    await act(async () => {});
+
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('textbox')).toHaveFocus();
+    expect(screen.getByRole('textbox')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByText('사유를 입력해 주세요.')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('0개 완료 · 1개 실패');
+    expect(screen.getByRole('listitem')).toHaveTextContent('Alpha · Busy');
+
+    // A reason typed before retry is pressed again stays in the field.
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '먼저 쓴 사유' } });
+    retryButton.focus();
+    fireEvent.click(retryButton);
+    await act(async () => {});
+    expect(screen.getByRole('textbox')).toHaveValue('먼저 쓴 사유');
+    expect(screen.getByRole('textbox')).toHaveFocus();
+    expect(send).toHaveBeenCalledTimes(1);
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '' } });
+
+    // Pressing retry again while the error is already shown re-focuses the reason input without asking or sending.
+    retryButton.focus();
+    fireEvent.click(retryButton);
+    await act(async () => {});
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('textbox')).toHaveFocus();
+
+    // Typing a reason and pressing the action runs once with the typed reason.
+    outcome = done;
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '필수 사유' } });
+    fireEvent.click(apply());
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(confirm).toHaveBeenLastCalledWith([rows[0]], '필수 사유');
+    expect(prepare).toHaveBeenCalledTimes(2);
+    expect(prepare).toHaveBeenLastCalledWith(rows[0], '필수 사유');
+    expect(send).toHaveBeenLastCalledWith({ row: rows[0], reason: '필수 사유' }, expect.objectContaining({ attempt: 'first' }));
+    expect(screen.getByRole('status')).toHaveTextContent('1개 완료 · 0개 실패');
+  });
+
+  it('C3: retries failed rows that already carry a reason when optional flips to required', async () => {
+    let outcome: BatchRowOutcome = { kind: 'refused', message: 'Busy' };
+    const confirm = vi.fn(async () => true);
+    const prepare = vi.fn((row: Row, reason: string | undefined) => ({ row, reason }));
+    const send = vi.fn(async () => outcome);
+    let setRule!: (next: BatchAction<Row, { row: Row; reason: string | undefined }>['reason']) => void;
+
+    function Harness() {
+      const [ids, setIds] = useState(['a']);
+      const [rule, updateRule] = useState<BatchAction<Row, { row: Row; reason: string | undefined }>['reason']>('optional');
+      setRule = updateRule;
+      const action: BatchAction<Row, { row: Row; reason: string | undefined }> = {
+        id: 'apply',
+        label: 'Apply',
+        reason: rule,
+        confirmKey: 'mode:open',
+        rowConfirmKey: row => `${row.id}:v1`,
+        canSend: () => null,
+        prepare,
+        send,
+        confirm,
+      };
+      return (
+        <BatchActionBar
+          rows={rows}
+          selectedIds={ids}
+          getRowId={r => r.id}
+          getRowLabel={r => r.name}
+          actions={[action]}
+          onRowsSucceeded={ok => setIds(cur => cur.filter(id => !ok.includes(id)))}
+        />
+      );
+    }
+
+    render(<Harness />, { wrapper: I18nProvider });
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '기존 사유' } });
+    press();
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+
+    act(() => setRule('required'));
+    outcome = done;
+    fireEvent.click(screen.getByRole('button', { name: '실패한 행만 다시 시도' }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(confirm).toHaveBeenLastCalledWith([rows[0]], '기존 사유');
+    expect(prepare).toHaveBeenLastCalledWith(rows[0], '기존 사유');
+    expect(screen.getByRole('status')).toHaveTextContent('1개 완료 · 0개 실패');
   });
 });
 

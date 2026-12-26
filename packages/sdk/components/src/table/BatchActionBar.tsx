@@ -283,13 +283,22 @@ export function BatchActionBar<Row, Request>({
     if (active === summary?.ownerDocument.body || active === undoRef.current) (undoRef.current ?? summary)?.focus();
   }, [undoing]);
 
+  function readReasonRule(target: BatchAction<Row, Request>): BatchAction<Row, Request>['reason'] | undefined {
+    try { return target.reason; } catch { return undefined; }
+  }
+
+  function requireReason(target: BatchAction<Row, Request>) {
+    const current = target.id === action?.id;
+    // Text already typed for this action stays; pressing the action sends it.
+    if (current && (reasonError || reason.trim())) reasonInput.current?.focus();
+    else setDraft({ actionId: target.id, reason: current ? reason : '', showReasonError: true });
+  }
+
   function press(target: BatchAction<Row, Request>) {
     const current = target.id === action?.id;
-    let reasonRule: BatchAction<Row, Request>['reason'] | undefined;
-    try { reasonRule = target.reason; } catch { reasonRule = undefined; }
+    const reasonRule = readReasonRule(target);
     if (reasonRule === 'required' && (!current || !reason.trim())) {
-      if (current && reasonError) reasonInput.current?.focus();
-      else setDraft({ actionId: target.id, reason: current ? reason : '', showReasonError: true });
+      requireReason(target);
       return;
     }
     if (reasonRule === 'optional' && !current) {
@@ -428,9 +437,14 @@ export function BatchActionBar<Row, Request>({
       return;
     }
     const askReason = firstInvalid.reason;
+    const reasonRule = readReasonRule(target);
+    if (reasonRule === 'required' && !askReason?.trim()) {
+      requireReason(target);
+      return;
+    }
     const askedFailed = retriedFailed.filter(attempt => attempt.reason === askReason);
     const askedSelection = new Map(askedFailed.map(attempt => [attempt.rowId, selection.get(attempt.rowId)] as const));
-    const actionApproval = readActionApproval(target);
+    const actionApproval = reasonRule === undefined ? null : readActionApproval(target, reasonRule);
     return askApproval(
       target,
       actionApproval,

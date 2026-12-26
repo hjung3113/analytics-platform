@@ -535,6 +535,29 @@ const RESTORED_CELLS: CellTest[] = [
   },
   {
     state: 'waiting-never-sent',
+    event: 'retry-failed',
+    run: async () => {
+      const holdA = deferred<BatchRowOutcome>();
+      const h = createHarness({ initialSelected: ['a', 'b'] });
+      h.setSend(async () => ({ kind: 'refused', message: 'Busy' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.setSend(async req => req.rowId === 'a' ? holdA.promise : { kind: 'done' });
+      h.clickRetry();
+      await h.flush();
+      // During running, retry button is disabled (locked)
+      expect(screen.getByRole('button', { name: 'Open' })).toBeDisabled();
+      holdA.resolve({ kind: 'done' });
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(1);
+      expect(h.sendCalls.map(c => c.rowId)).toEqual(['a', 'b', 'a', 'b']);
+      expect(h.statusText()).toContain('2개 완료 · 0개 실패');
+    },
+  },
+  {
+    state: 'waiting-never-sent',
     event: 'confirm-unknown',
     run: async () => {
       const holdB = deferred<BatchRowOutcome>();
@@ -1146,6 +1169,50 @@ const RESTORED_CELLS: CellTest[] = [
       expect(h.confirmCalls).toHaveLength(2);
       expect(h.sendCalls).toHaveLength(1);
       expect(h.listItems()).toEqual(['Alpha · Busy']);
+    },
+  },
+  {
+    state: 'failed-stale',
+    event: 'retry-failed',
+    run: async () => {
+      // Two reasons in one failed batch -> Rule 7 asks one reason at a time
+      const h = createHarness({ initialSelected: ['a'] });
+      h.setSend(async () => ({ kind: 'unknown', message: 'Lost' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.setReason('Reason one');
+      h.clickAction('Open');
+      await h.flush();
+      h.select(['b']);
+      h.setReason('Reason two');
+      h.clickAction('Open');
+      await h.flush();
+      h.select(['c']);
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.select(['a', 'b']);
+      h.setSend(async () => ({ kind: 'refused', message: 'Refused' }));
+      h.clickConfirmUnknown('Open 결과 확인');
+      await h.flush();
+      // Change key so both A and B are stale
+      h.setActionSpecs([
+        { id: 'open', label: 'Open', confirmKey: 'open:v2', hasConfirm: true },
+        { id: 'restricted', label: 'Restricted', confirmKey: 'restricted:v1', hasConfirm: true },
+      ]);
+      h.setSend(async () => ({ kind: 'done' }));
+      h.confirmCalls.length = 0;
+      h.clickRetry();
+      await h.flush();
+      expect(h.confirmCalls).toEqual([{ actionId: 'open', rowIds: ['a'], reason: 'Reason one' }]);
+      expect(h.listItems()).toEqual(['Beta · Refused']);
+      h.clickRetry();
+      await h.flush();
+      expect(h.confirmCalls).toEqual([
+        { actionId: 'open', rowIds: ['a'], reason: 'Reason one' },
+        { actionId: 'open', rowIds: ['b'], reason: 'Reason two' },
+      ]);
+      expect(h.listItems()).toEqual([]);
     },
   },
   {
@@ -2968,7 +3035,7 @@ describe('DESIGN-4785-APPROVAL Table 1: row state x event', () => {
       expect(restoredKeys.has(key)).toBe(false);
       restoredKeys.add(key);
     }
-    expect(restoredKeys.size).toBe(73);
+    expect(restoredKeys.size).toBe(75);
   });
 
   it.each(RESTORED_CELLS)('$state x $event', async ({ run }) => {
@@ -2981,6 +3048,41 @@ describe('DESIGN-4785-APPROVAL Table 1: row state x event', () => {
 });
 
 describe('DESIGN-4785-APPROVAL Table 2: extra events', () => {
+  it('another run starts: replaces shown batch; failed/succeeded leave with approval, unknown moves to earlier list with approval and reason', async () => {
+    const h = createHarness({ initialSelected: ['a', 'b'] });
+    h.setSend(async req => req.rowId === 'a' ? { kind: 'unknown', message: 'Lost A' } : { kind: 'refused', message: 'Busy B' });
+    h.clickAction('Open');
+    await h.flush();
+    h.setReason('Reason one');
+    h.clickAction('Open');
+    await h.flush();
+
+    // Another run on C replaces shown batch; A moves to earlier list, B leaves with its approval
+    h.select(['c']);
+    h.setSend(async () => ({ kind: 'done' }));
+    h.clickAction('Restricted');
+    await h.flush();
+    h.clickAction('Restricted');
+    await h.flush();
+    expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+    expect(h.listItems()).toEqual(['Alpha · Lost A']);
+
+    // Earlier list confirm replays A's original request without asking; if refused, A keeps A1 and Reason one
+    h.select(['a']);
+    h.setSend(async () => ({ kind: 'refused', message: 'Refused A' }));
+    h.clickConfirmUnknown('Open 결과 확인');
+    await h.flush();
+    expect(h.confirmCalls).toHaveLength(2);
+    expect(h.sendCalls.at(-1)?.attempt).toBe('after-unknown');
+    expect(h.sendCalls.at(-1)?.reason).toBe('Reason one');
+    // Retry A without key change -> A1 held, no question
+    h.setSend(async () => ({ kind: 'done' }));
+    h.clickRetry();
+    await h.flush();
+    expect(h.confirmCalls).toHaveLength(2);
+    expect(h.sendCalls.at(-1)?.reason).toBe('Reason one');
+  });
+
   it('another run starts: failed and succeeded leave with their approvals; unknown moves to earlier list with approval and reason', async () => {
     const undoTargets: (readonly string[])[] = [];
     const rowsWithD: Row[] = [...BASE_ROWS, { id: 'd', name: 'Delta', version: 1 }];
@@ -3050,6 +3152,36 @@ describe('DESIGN-4785-APPROVAL Table 2: extra events', () => {
   });
 
   it('canSend refuses: voids open question on change, fails at send keeping approval, drops gone, skips after-unknown', async () => {
+    // 1) Changed in open question -> void
+    const q = deferred<boolean>();
+    const h = createHarness({ initialSelected: ['a', 'b'] });
+    h.setConfirm(() => q.promise);
+    h.clickAction('Open');
+    await h.flush();
+    h.clickAction('Open');
+    await h.flush();
+    h.setCanSend((_id, row) => row.id === 'a' ? 'Blocked' : null);
+    q.resolve(true);
+    await h.flush();
+    expect(h.sendCalls).toEqual([]);
+    expect(h.statusText()).toContain(CHANGED);
+
+    // 2) Refused at send (same answer as when opened) -> fails with page message, keeps approval
+    h.setConfirm(async () => true);
+    h.setSend(async () => ({ kind: 'unknown', message: 'Lost B' }));
+    h.clickAction('Open');
+    await h.flush();
+    expect(h.listItems()).toEqual(['Alpha · Blocked', 'Beta · Lost B']);
+    // Allow A again -> A's approval still holds, retry sends A without asking, and confirms B without canSend
+    h.setCanSend((_id, row) => row.id === 'b' ? 'Blocked B' : null);
+    h.setSend(async () => ({ kind: 'done' }));
+    h.clickRetry();
+    await h.flush();
+    expect(h.confirmCalls).toHaveLength(2);
+    expect(h.sendCalls.slice(-2).map(c => `${c.rowId}:${c.attempt}`)).toEqual(['a:first', 'b:after-unknown']);
+  });
+
+  it('canSend refuses: voids open question on change, fails at send keeping approval, drops gone, skips after-unknown (with gone branch)', async () => {
     // 1) Changed answer in open question -> voided
     const q = deferred<boolean>();
     const h = createHarness({ initialSelected: ['a', 'b', 'c'] });
@@ -3083,6 +3215,21 @@ describe('DESIGN-4785-APPROVAL Table 2: extra events', () => {
     expect(h.prepareCalls.map(r => r.rowId)).toEqual(['b', 'a']);
     expect(h.sendCalls.slice(1).map(c => `${c.rowId}:${c.attempt}`)).toEqual(['a:first', 'b:after-unknown']);
     expect(h.sendCalls[2]!.req).toBe(origReqB);
+  });
+
+  it('action leaves actions: voids open question; waiting retried row returns as failed; previous unknown returns as unknown', async () => {
+    const q = deferred<boolean>();
+    const h = createHarness({ initialSelected: ['a'] });
+    h.setConfirm(() => q.promise);
+    h.clickAction('Open');
+    await h.flush();
+    h.clickAction('Open');
+    await h.flush();
+    h.setActionSpecs([{ id: 'restricted', label: 'Restricted', confirmKey: 'restricted:v1', hasConfirm: true }]);
+    q.resolve(true);
+    await h.flush();
+    expect(h.sendCalls).toEqual([]);
+    expect(h.statusText()).toContain(CHANGED);
   });
 
   it('action leaves actions: voids open question; waiting retried row returns as failed; waiting previous unknown returns as unknown', async () => {
@@ -3137,6 +3284,35 @@ describe('DESIGN-4785-APPROVAL Table 2: extra events', () => {
     await h2.flush();
     expect(h2.sendCalls.at(-1)).toMatchObject({ rowId: 'b', attempt: 'after-unknown' });
     expect(h2.sendCalls.at(-1)?.req).toBe(origReqB);
+  });
+
+  it('clear in standalone bar: forgets open question without note; keeps settled/previous during wait; moves unknown to earlier list when idle', async () => {
+    // 1) Open question forgotten without note
+    const q = deferred<boolean>();
+    const h = createHarness({ initialSelected: ['a'] });
+    h.setConfirm(() => q.promise);
+    h.clickAction('Open');
+    await h.flush();
+    h.clickAction('Open');
+    await h.flush();
+    h.clickClear();
+    q.resolve(true);
+    await h.flush();
+    expect(h.sendCalls).toEqual([]);
+    expect(h.statusText()).not.toContain(CHANGED);
+
+    // 2) Idle clear removes shown result and moves unknown to earlier list
+    h.select(['a']);
+    h.setConfirm(async () => true);
+    h.setSend(async () => ({ kind: 'unknown', message: 'Lost' }));
+    h.clickAction('Open');
+    await h.flush();
+    h.clickAction('Open');
+    await h.flush();
+    h.clickClear();
+    await h.flush();
+    expect(screen.getByRole('list', { name: '이전 실행의 미확정 결과' })).toHaveTextContent('Alpha · Lost');
+    expect(h.statusText()).not.toContain('0개 완료');
   });
 
   it('clear: standalone forgets open question, keeps settled/previous during wait, moves unknown when idle; table bar only empties selection', async () => {
