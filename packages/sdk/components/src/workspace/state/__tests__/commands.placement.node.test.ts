@@ -120,7 +120,7 @@ it('retains automatic row heights at the exact two-row minimums', () => {
   const root = split('column', [1, 1], a, b);
   const ctx: Ctx = {
     ...context(root, ['a', 'b'], { below: ['b'], rowMinimum: node => node === a ? 300 : 299 }),
-    viewport: { visible: 605, fitBaseline: 605, oneRow: 605 },
+    viewport: { visible: 607, fitBaseline: 607, oneRow: 607 },
   };
   const state: WorkspaceState = { ...fit(root), layout: { mode: 'stack', rows: [{ node: a }, { node: b }] } };
   expect(layoutWithRowPx(state, ctx)).toEqual({
@@ -128,7 +128,7 @@ it('retains automatic row heights at the exact two-row minimums', () => {
   });
   const impossible = { ...ctx, spec: { ...ctx.spec, rowMinimum: (node: FreeNode) => node === a ? 301 : 299 } };
   expect(layoutWithRowPx(state, impossible)).toEqual({
-    mode: 'stack', rows: [{ node: a, px: 605 }, { node: b, px: 360 }],
+    mode: 'stack', rows: [{ node: a, px: 607 }, { node: b, px: 360 }],
   });
 });
 

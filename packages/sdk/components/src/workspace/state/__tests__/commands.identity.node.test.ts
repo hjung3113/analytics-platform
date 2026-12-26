@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { applyCommand } from '../commands';
 import type { Command, Ctx, WorkspaceState } from '../types';
-import { readWorkspace } from '../read';
+import { initializedWorkspace, readWorkspace } from '../read';
 
 // Workspace command identity
 {
@@ -196,5 +196,57 @@ it('restores the stored preset when an empty Fit group is pruned', () => {
   expect(applyCommand(input, { type: 'stage' }, ctx).layout).toEqual({
     mode: 'fit', root: { ...p, panels: ['p', 'a'] },
   });
+});
+}
+
+
+// #3580: a preset or reset that gives the same value
+{
+const group = (id: string) => ({ type: 'group' as const, panels: [id], active: id });
+const layout = { type: 'branch' as const, dir: 'column' as const, sizes: [60, 40], children: [group('p'), group('a')] };
+const viewport = { visible: 900, fitBaseline: 850, oneRow: 800 };
+const cases = (['fit', 'stack'] as const).flatMap(initialMode => [null, viewport].flatMap(measured =>
+  [undefined, new Set<string>(), new Set(['away'])].map(awayIds => ({
+    name: `${initialMode}, ${measured ? 'measured' : 'unmeasured'}, ${awayIds ? `${awayIds.size} away` : 'no steps'}`,
+    ctx: { viewport: measured, spec: {
+      panelIds: ['p', 'a'], primaryId: 'p', initialPreset: 'base', initialMode, presets: [{ id: 'base', layout }],
+      preferredHeights: new Map([['a', 420]]), sharedRows: [{ id: 'row', panels: ['a'] }], ...(awayIds ? { awayIds } : {}),
+    } } satisfies Ctx,
+  }))));
+const commands = [{ type: 'reset' }, { type: 'preset', id: 'base' }] satisfies Command[];
+
+it.each(cases)('reset and the preset in use keep the default arrangement as it is: $name', ({ ctx }) => {
+  const initial = initializedWorkspace(ctx);
+  for (const command of commands) {
+    const settled = applyCommand(initial, command, ctx);
+    expect(settled.layout, command.type).toEqual(initial.layout);
+    expect(applyCommand(settled, command, ctx), command.type).toBe(settled);
+    expect(settled, `${command.type} of the opened state`).toBe(initial);
+  }
+});
+
+const ctx: Ctx = { viewport: null, spec: { panelIds: ['p', 'a'], primaryId: 'p', initialPreset: 'base', initialMode: 'fit', presets: [{ id: 'base', layout }] } };
+const initial = initializedWorkspace(ctx);
+it.each([
+  ['marks', { memory: { marked: ['a'] } }],
+  ['departures', { memory: { departures: [{ panelId: 'x', slot: { panels: ['x'], path: [], index: 1, branch: layout, share: { w: 1, of: 3 } } }] } }],
+  ['otherMode', { otherMode: { preset: 'base', layout: initial.layout, entered: initial.layout } }],
+  ['maximized', { maximized: { panelId: 'p', restore: { openEdges: [] } } }],
+  ['hiddenLayout', { hiddenLayout: { base: initial.layout, hidden: ['a'] } }],
+  ['wholeLayout', { wholeLayout: initial.layout }],
+] satisfies [string, Partial<WorkspaceState>][])('reset and preset still clear %s beside an unchanged layout', (key, extra) => {
+  for (const command of commands) {
+    const next = applyCommand({ ...initial, ...extra }, command, ctx);
+    expect(next, command.type).toStrictEqual(initial);
+    expect(next, `${command.type} ${key}`).not.toHaveProperty(key);
+  }
+});
+
+it('reset clears a remembered shared row, and a Stack reset records a preference not seen before', () => {
+  expect(applyCommand({ ...initial, sharedRows: { row: { height: 500 } } }, { type: 'reset' }, ctx)).toStrictEqual(initial);
+  const stack: Ctx = { ...ctx, spec: { ...ctx.spec, initialMode: 'stack', preferredHeights: new Map([['a', 420]]) } };
+  const { preferredSeen, ...unseen } = initializedWorkspace(stack);
+  expect(preferredSeen).toEqual({ a: 420 });
+  expect(applyCommand(unseen, { type: 'reset' }, stack).preferredSeen).toEqual({ a: 420 });
 });
 }

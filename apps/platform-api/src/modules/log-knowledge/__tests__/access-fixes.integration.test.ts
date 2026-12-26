@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { loadConfig } from '../../../config.js';
 import { createDb, type DbHandle } from '../../../db/client.js';
 import { knowledgeDrafts } from '../../../db/schema/knowledge.js';
+import { driverError } from '../../../lib/pg-unique-violation.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
@@ -82,7 +83,7 @@ it.each(['ready', 'empty', 'failed'] as const)('uses and releases one read trans
       actor, params: { draftId }, context: {}, scopes: [], sessionVersion: async () => '', correlationId: 'detail-query',
     });
     if (scenario === 'failed') {
-      await expect(result).rejects.toBe(failure);
+      expect(await Promise.resolve(result).catch(driverError)).toBe(failure);
     } else {
       expect(await result).toMatchObject({ outcome: 'ok', data: scenario === 'empty' ? null : {
         draft: { id: draftId, version: '3', createdAt: at },
@@ -174,10 +175,10 @@ it.each(['begin', 'commit', 'rollback'] as const)('releases the detail connectio
     const checkCapability = vi.spyOn(checkService, 'checkCapability');
     const registry = createMenuDispatchRegistry([logKnowledgeContribution({ db, checkService })]);
     const endpoint = defined(registry.endpoint('logKnowledge.draftDetail'));
-    await expect(endpoint.handle({
+    expect(await Promise.resolve(endpoint.handle({
       actor: { workspace_id: randomUUID(), actor_id: randomUUID(), role_level: 'admin' },
       params: { draftId: randomUUID() }, context: {}, scopes: [], sessionVersion: async () => '', correlationId: 'detail-query',
-    })).rejects.toBe(failure);
+    })).catch(driverError)).toBe(failure);
     expect(connect).toHaveBeenCalledTimes(1);
     if (phase === 'begin') {
       expect(trace.slice(0, -1)).toEqual(['begin isolation level repeatable read read only']);

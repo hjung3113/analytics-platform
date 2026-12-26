@@ -763,7 +763,7 @@ This section specifies the transport contract for [ADR-0181](../../../adr/0181-v
 
 ### Worker REST for VF review
 
-All routes are `POST`, set `tokenCallable: true`, and use the `/api/v1/validation-queue` prefix. The [existing worker guard](#worker-rest-token-only-v0) requires a service token with the `validation.worker` scope. Authentication failures use the existing token codes (401). A session or a token without that scope gets 403 `permission.denied`. Before looking up the target, lease or receipt, the server checks the Workspace and the original Round's [immutable Model/SW and current ACL](../05-permission-policy.md#vf-review-permissions). An absent or hidden target gets 404 `not_found.record`.
+All routes are `POST`, set `tokenCallable: true`, and use the `/api/v1/validation-queue` prefix. The [existing worker guard](#worker-rest-token-only-v0) requires a service token with the `validation.worker` scope. Authentication failures use the existing token codes (401). A session or a token without that scope gets 403 `permission.denied`. Before looking up the target, lease or receipt, the server checks the Workspace and the original Round's [immutable Model/SW and current ACL](../05-permission-policy.md#vf-review-permissions). An absent or hidden target gets 404 `not_found.record`. A call over the request limit gets 429 `rate_limited.actor` with `detail.retry_after_seconds` and `Retry-After`, as on `/claim`.
 
 The VF worker request bodies are public contracts in `@ap/contract-schemas`. VF is the first external worker and uses these routes, so the release bundle provides machine-checkable request shapes alongside the validation queue contracts.
 

@@ -1,11 +1,12 @@
 import { PICK_FAILURE_KEYS, useSavedViewPickWarning, type PickFailure } from './useSavedViewPickWarning';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { personFallbackLabel, randomUuidV4, type ApprovalRequestInfo, type GroupMember, type SavedViewSupport, type Result, type SavedView, type SavedViewListItem, type SavedViewStore, type ViewVisibility } from '@ap/contracts';
+import { personFallbackLabel, randomUuidV4, type ApprovalRequestInfo, type GroupMember, type SavedViewSupport, type Result, type SavedView, type SavedViewEntry, type SavedViewListItem, type SavedViewStore, type ViewGroupEntry, type ViewVisibility } from '@ap/contracts';
 import { CONTEXT_LABELS, diagnoseSavedView, useActorLabels, useEquipmentAxes, useI18n, useMessages, type SavedViewDiagnosis } from '@ap/kernel';
 import { captureApplied, prepareSavedViewPreview, useAnalysisSelectionLabels, useHostPlatform, useHostPlatformSelector, useMyMenus, useSavedViews, type SavedViews } from '@ap/kernel/host';
 import { DirtyConfirmation } from '@ap/ui';
 import { failureText, useWriteAttempts, SaveViewDialog, ShareTargetPicker, ViewManagement, ViewSelector, type SaveViewDialogProps, type ShareGroupsState, type ShareTargetDraft, type ViewFilter, type ViewSelectorState } from '@ap/components';
 import { SHELL_MESSAGES } from '../messages';
+import { SAVED_VIEW_MESSAGES } from './text';
 import { QueryBarTools } from '../context/queryBarTools';
 import { OpenApprovalReview, type ReviewHandle } from './approvalReview';
 import { savedViewDeleteResponse } from './saved-view-delete-response';
@@ -46,6 +47,10 @@ const generationKey = (generation: object): number => {
 
 const entriesOf = (items: readonly SavedViewListItem[]) => items.flatMap(item => item.denied ? [] : [item]);
 const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n');
+/** Only the owner sees the view, and no official request is on its way to anyone (#4799). */
+const onlyMine = (view: SavedView) => view.visibility.kind === 'private' && view.approval !== 'pending' && view.approval !== 'approved';
+/** A published view, also while a change to it waits for approval: the store refuses its owner any other visibility. */
+const isPublished = (view: SavedView) => view.visibility.kind === 'official' || view.approval === 'approved';
 /** Whether the stored view already holds what the share step asks for: the same people or groups, or an official request on its way or granted. */
 function shareApplied(view: SavedView, official: boolean, wanted: ViewVisibility): boolean {
   if (official) return view.approval === 'pending' || view.approval === 'approved';
@@ -55,8 +60,24 @@ function shareApplied(view: SavedView, official: boolean, wanted: ViewVisibility
   return false;
 }
 
+/** The copy the share step goes to: its panels tell whether a switch after the share would lose any (#4755). */
+const storedCopy = (view: SavedView) => ({ id: view.id, version: view.version, panels: view.kind === 'menu-view' ? view.panels : undefined });
+
+/** A write that threw: whether the store applied it is not known. */
+const NO_ANSWER = { ok: false, reason: 'unavailable' } as const;
+
 type SaveStart = ReturnType<SavedViews['startSave']>;
-type OverwriteLoss = NonNullable<ReturnType<SaveStart['overwriteLoss']>>;
+type Overwrite = ReturnType<SaveStart['overwrite']>;
+type OverwriteLoss = NonNullable<Overwrite['loss']>;
+/** What the save dialog lets the user store. */
+type SaveChoices = { units: SaveViewDialogProps['units']; update: boolean };
+const ANY_SAVE: SaveChoices = { units: ['menu-view', 'condition-set'], update: true };
+/**
+ * What a save that the switch question started may store (#4733): the other view replaces what is on screen right after it. Only a new menu view holds panels at
+ * stake, and a view the screen has yet to take again refuses the update.
+ */
+const switchChoices = (views: SavedViews): SaveChoices => views.unsavedPanels !== null ? { units: ['menu-view'], update: false } : { ...ANY_SAVE, update: !views.awaitsReopening() };
+type SaveRefusal = Extract<Awaited<ReturnType<SavedViews['saveToSelected']>>, { code: string }>['code'];
 
 function Ready({ views, store, support }: { views: SavedViews; store: Pick<SavedViewStore, 'get' | 'listGroups' | 'listApprovalRequests' | 'searchPeople' | 'listMyMenus'>; support: SavedViewSupport }) {
   const host = useHostPlatform();
@@ -69,11 +90,11 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   const external = tools?.folded ? tools : null;
   const axes = useEquipmentAxes();
   const { lang, t, tx } = useI18n();
-  const m = useMessages(SHELL_MESSAGES);
+  const m = useMessages(SAVED_VIEW_MESSAGES);
+  const shellMessage = useMessages(SHELL_MESSAGES);
   const userId = host.user.id;
   // False once this surface was replaced or unmounted: its pending writes may finish, but nothing of theirs reaches the screen, the toasts or the parent.
   const alive = useRef(true);
-  useLayoutEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const toast = (text: string, options?: Parameters<typeof host.toast>[1]) => { if (alive.current) host.toast(text, options); };
   const wrapper = useRef<HTMLSpanElement>(null);
   const saveTrigger = useRef<HTMLButtonElement>(null);
@@ -93,6 +114,15 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     }
     settle?.resolve(settle.ok);
   }, []);
+  useLayoutEffect(() => {
+    alive.current = true;
+    return () => {
+      // A switch that waits for an open attempt ends here: it never happens (#4755).
+      const { current } = latestSaveShare;
+      if (current.kind !== 'idle') dispatchSaveShare({ type: 'leave', attempt: current.attempt });
+      alive.current = false;
+    };
+  }, [dispatchSaveShare]);
   const isCurrentAttempt = (attempt: SaveShareAttempt) => alive.current && isSaveShareAttempt(latestSaveShare.current, attempt);
   const dialogAttempt = saveShare.kind === 'idle' ? null : saveShare.attempt;
   const saveOpen = saveShare.kind === 'saving';
@@ -104,6 +134,9 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   const shareError = saveShare.kind === 'sharing' ? saveShare.error : null;
   // What the save dialog and the share step after it store: the screen the dialog opened on (#4592).
   const [saving, setSaving] = useState<SaveStart | null>(null);
+  const [choices, setChoices] = useState(ANY_SAVE);
+  const latestViews = useRef(views);
+  useLayoutEffect(() => { latestViews.current = views; }, [views]);
   const [manageOpen, setManageOpen] = useState(false);
   const [groups, setGroups] = useState<{ status: ShareGroupsState['status']; entries: ShareGroupsState['entries'] }>({ status: 'loading', entries: [] });
   const [groupTick, setGroupTick] = useState(0);
@@ -122,12 +155,13 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   };
   const blockedMessage = saveBlock?.reasons ?? m('savedViewBlocked');
   const fail = (reason: Extract<Result<never>, { ok: false }>['reason']) => failureText({ ok: false, reason }, tx);
-  const report = (result: Result<unknown> & { code?: 'blocked' }, done: string): boolean => {
-    if (result.ok) toast(done); else toast(result.code === 'blocked' ? blockedMessage : fail(result.reason), { tone: 'warning' });
+  const refusal = (code: SaveRefusal) => code === 'blocked' ? blockedMessage : code === 'not-reopened' ? m('savedViewNotReopened') : shellMessage('savedViewStaleSchema');
+  const report = (result: Result<unknown> & { code?: SaveRefusal }, done: string): boolean => {
+    if (result.ok) toast(done); else toast(result.code ? refusal(result.code) : fail(result.reason), { tone: 'warning' });
     return result.ok;
   };
   const pickFailed = useSavedViewPickWarning(toast);
-  const pickFailureText = (reason: PickFailure) => m(PICK_FAILURE_KEYS[reason]);
+  const pickFailureText = (reason: PickFailure) => shellMessage(PICK_FAILURE_KEYS[reason]);
 
   // Focus goes back to the selector after a surface that has no trigger of its own; deferred so it lands after the dialog's own cleanup.
   const [returnFocus, setReturnFocus] = useState(0);
@@ -151,6 +185,15 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     request.then(entries => { if (live) setGroups({ status: 'ready', entries }); }, () => { if (live) setGroups(previous => ({ ...previous, status: 'error' })); });
     return () => { live = false; };
   }, [shareOpen, store, groupTick]);
+  // The names of the groups made or changed in this attempt's picker. The picker shows them over whatever list is read, so the question does too (#4799).
+  const pickerGroups = useRef<{ attempt: SaveShareAttempt | null; names: Map<string, string> }>({ attempt: null, names: new Map() });
+  const withGroup = (result: Result<ViewGroupEntry>) => {
+    // An answer that comes after its picker was closed is not for the one open now.
+    if (!result.ok || dialogAttempt === null || !isCurrentAttempt(dialogAttempt)) return result;
+    if (pickerGroups.current.attempt !== dialogAttempt) pickerGroups.current = { attempt: dialogAttempt, names: new Map() };
+    pickerGroups.current.names.set(result.value.group.id, result.value.group.name);
+    return result;
+  };
 
   const items = useMemo(() => [...views.menuViews, ...views.conditionSets], [views.menuViews, views.conditionSets]);
   const diagnoses = useMemo(() => {
@@ -284,16 +327,14 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     setBaseline({ id: selectedId, key: appliedNow, edited: views.modifiedBesidesPanels, kept: lost });
   } else if (selectedId !== null && baseline.edited !== views.modifiedBesidesPanels) setBaseline({ ...baseline, edited: views.modifiedBesidesPanels });
   const discards = modified || unapplied || views.unsavedPanels !== null || (unsaved && (baseline.kept || appliedNow !== baseline.key));
-  const updatable = saving?.view?.capabilities.canEdit ? { name: saving.view.view.name, unit: saving.view.view.kind } : undefined;
+  const updatable = choices.update && saving?.view?.capabilities.canEdit ? { name: saving.view.view.name, unit: saving.view.view.kind } : undefined;
 
   // A save holds the applied conditions only; with an unapplied draft the user is told the draft is lost, and cancelling saves nothing.
   const confirmDraft = () => new Promise<boolean>(resolve => { setDraftAsk(() => resolve); });
   const [overwriteAsk, setOverwriteAsk] = useState<{ open: boolean; loss: OverwriteLoss; resolve: (ok: boolean) => void } | null>(null);
   // One question for everything an overwrite would lose: Site-bound values saved in another Scope (#2175) and changed panels over unreadable ones (#4493).
-  const confirmOverwrite = (start: SaveStart): Promise<boolean> => {
-    const loss = start.overwriteLoss();
-    return loss ? new Promise(resolve => { setOverwriteAsk({ open: true, loss, resolve }); }) : Promise.resolve(true);
-  };
+  const confirmOverwrite = ({ loss }: Overwrite): Promise<boolean> =>
+    loss ? new Promise(resolve => { setOverwriteAsk({ open: true, loss, resolve }); }) : Promise.resolve(true);
   const answerOverwrite = (ok: boolean) => { overwriteAsk?.resolve(ok); setOverwriteAsk(ask => ask && { ...ask, open: false }); };
   // Context keys read as condition names; panel input keys (#2862) read as the menu's declared selection label, the key only
   // when none is declared (#3139, ADR-0034); any other key stays as declared.
@@ -301,30 +342,56 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   const keyText = (keys: readonly string[], panelKeys: readonly string[] = []) => keys.map(key => panelKeys.includes(key) ? panelText(key) : Object.hasOwn(CONTEXT_LABELS, key) ? tx(CONTEXT_LABELS[key as keyof typeof CONTEXT_LABELS]) : key).join(', ');
   // The store can answer while another view is open: only the saved view is then named.
   const updatedMessage = (start: SaveStart) => start.view && !start.isSelected() ? m('savedViewSavedAs', { name: start.view.view.name }) : m('savedViewUpdated');
+  /** «나만» over a view that others can see (#4799). `picker` is the open share step: it takes the focus back. */
+  const [privateAsk, setPrivateAsk] = useState<{ open: boolean; attempt: SaveShareAttempt; message: string; picker: HTMLElement | null; resolve: (ok: boolean) => void } | null>(null);
+  const answerPrivate = (ok: boolean) => { privateAsk?.resolve(ok); setPrivateAsk(ask => ask && { ...ask, open: false }); };
+  // An attempt or a surface that ends with the question open answers it «no». After an answer this does nothing.
+  useEffect(() => () => privateAsk?.resolve(false), [privateAsk, dialogAttempt]);
+  // The confirm button that opened the question is disabled while it waits, so the dialog itself has no opener to return to.
+  useEffect(() => { if (privateAsk?.open === false) privateAsk.picker?.focus(); }, [privateAsk]);
+  /** Who can see the stored view now, in words; groups by the names the picker shows. `afterShare`: the text follows a share that failed, whose sentence names the view already. */
+  const sharingText = (view: SavedView, { afterShare = false } = {}): string => {
+    const { name, visibility } = view;
+    if (isPublished(view)) return m(afterShare ? 'savedViewOfficialNotShared' : 'savedViewNowOfficial', { name });
+    if (onlyMine(view)) return m('savedViewStillPrivate', { name });
+    const facts: string[] = [];
+    if (visibility.kind === 'people') facts.push(m('savedViewNowPeople', { name, count: visibility.userIds.length }));
+    if (visibility.kind === 'groups') {
+      const { attempt, names } = pickerGroups.current;
+      const known = visibility.groupIds.flatMap(id => (attempt === dialogAttempt ? names.get(id) : undefined) ?? groupNames.get(id) ?? []);
+      facts.push(known.length === visibility.groupIds.length ? m('savedViewNowGroups', { name, groups: known.join(', ') }) : m('savedViewNowGroupCount', { name, count: visibility.groupIds.length }));
+    }
+    if (view.approval === 'pending') facts.push(afterShare && facts.length > 0 ? m('savedViewAlsoRequested') : m('savedViewNowRequested', { name }));
+    return facts.join(' ');
+  };
   const saveCurrent = async (start = views.startSave()): Promise<boolean> => {
     if (start.refused) return report(start.refused, '');
     if (unapplied && !(await confirmDraft())) return false;
-    if (!(await confirmOverwrite(start))) return false;
-    const result = await start.saveToSelected();
+    const overwrite = start.overwrite();
+    if (!(await confirmOverwrite(overwrite))) return false;
+    const result = await overwrite.save({ isCurrent: () => alive.current });
     return report(result, updatedMessage(start));
   };
-  const openSave = (start = views.startSave()) => {
+  const openSave = (start = views.startSave(), offered = ANY_SAVE) => {
     if (!alive.current || latestSaveShare.current.kind !== 'idle') return Promise.resolve(false);
     if (start.refused) return Promise.resolve(report(start.refused, ''));
     const attempt = Symbol();
     setSaving(start);
+    setChoices(offered);
     return new Promise<boolean>(resolve => dispatchSaveShare({ type: 'open-save', attempt, resolve }));
   };
   // The switch question saves the screen it opened on. Where no save could start then, its press starts one.
   const askSwitch = () => {
-    const start = views.startSave();
-    const started = start.refused ? undefined : start;
+    const begin = (shown: SavedViews) => ({ start: views.startSave(), offered: switchChoices(shown) });
+    // What the question is about was read from this render. A waiting pick asks before `latestViews` has it.
+    const now = begin(views);
+    const started = now.start.refused ? undefined : now;
     // Panels made while the save was on its way are not in it: the pick that waited is given up, and they stay on screen (#4638).
-    const then = (save: (start: SaveStart) => Promise<boolean>) => async () => {
-      const own = started ?? views.startSave();
-      return await save(own) && !own.overtaken();
+    const then = (save: (start: SaveStart, offered: SaveChoices) => Promise<boolean>) => async () => {
+      const { start, offered } = started ?? begin(latestViews.current);
+      return await save(start, offered) && !start.overtaken();
     };
-    return { onSave: then(saveCurrent), onSaveAs: then(openSave) };
+    return { onSave: then(start => saveCurrent(start)), onSaveAs: then(openSave) };
   };
   const submit = async (attempt: SaveShareAttempt | null, input: Parameters<SaveViewDialogProps['onSubmit']>[0]): ReturnType<SaveViewDialogProps['onSubmit']> => {
     // An old dialog can finish without displaying a failure. Its close still carries the old attempt.
@@ -333,16 +400,17 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     if (saveBlock) return { ok: false, reason: 'invalid', detail: blockedMessage };
     let result: Awaited<ReturnType<SavedViews['saveAs']>>;
     if (input.mode === 'update') {
-      const accepted = await confirmOverwrite(saving);
+      const overwrite = saving.overwrite();
+      const accepted = await confirmOverwrite(overwrite);
       if (!isCurrentAttempt(attempt)) return done;
       if (!accepted) return { ok: false, reason: 'unavailable' };
-      result = await saving.saveToSelected();
+      result = await overwrite.save({ isCurrent: () => isCurrentAttempt(attempt) });
     } else if (input.visibility === 'share') {
       dispatchSaveShare({ type: 'prepare-share', attempt, pending: { unit: input.unit, name: input.name, myMenu: input.myMenu } });
       return done;
     } else result = await saving.saveAs({ name: input.name, kind: input.unit, myMenu: input.myMenu, isCurrent: () => isCurrentAttempt(attempt) });
     if (!isCurrentAttempt(attempt)) return done;
-    if (!result.ok && 'code' in result) return { ...result, detail: blockedMessage };
+    if (!result.ok && 'code' in result) return { ...result, detail: refusal(result.code) };
     if (result.ok) {
       toast(input.mode === 'update' ? updatedMessage(saving) : m('savedViewSavedAs', { name: input.name }));
       dispatchSaveShare({ type: 'saved', attempt });
@@ -350,58 +418,96 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     return result;
   };
 
-  // Visibility is decided only here, after the user confirmed `공유 대상 저장`. The picker closes only on a store `ok`; a refusal keeps the name,
+  // Visibility is decided only here, after the user confirmed `공유 대상 저장`. The picker closes only when the store holds what was asked for; otherwise it keeps the name,
   // the unit and the chosen targets, and a view this step already created is shared again on retry instead of being saved twice.
   const confirmShare = async (attempt: SaveShareAttempt | null, draft: ShareTargetDraft): Promise<boolean> => {
     const sharing = latestSaveShare.current;
     if (attempt === null || !saving || !isCurrentAttempt(attempt) || sharing.kind !== 'sharing' || saveBlock) return false;
     const { pending: made } = sharing;
     let created = sharing.created;
+    const picker = document.activeElement?.closest<HTMLElement>('[role="dialog"]') ?? null;
     dispatchSaveShare({ type: 'share-error', attempt, error: null });
-    const refused = (reason: Parameters<typeof fail>[0], { saved }: { saved: boolean }) => {
-      const text = saved
-        ? m('savedViewSavedShareFailed', { name: made.name, reason: fail(reason) })
-        : m('savedViewSaveFailed', { name: made.name, reason: fail(reason) });
-      dispatchSaveShare({ type: 'share-error', attempt, error: text });
-      return false;
+    /** The step stays open and the picker says why. */
+    const stay = (...parts: string[]) => { dispatchSaveShare({ type: 'share-error', attempt, error: parts.filter(Boolean).join(' ') }); return false; };
+    const finish = (...parts: string[]) => { dispatchSaveShare({ type: 'shared', attempt }); toast(parts.filter(Boolean).join(' ')); return true; };
+    /** Takes the stored copy as it is now, which another tab can have stored again, or why there is none. The list is read again with it. */
+    const look = async (id: string): Promise<SavedView | 'missing' | 'forbidden' | 'unavailable'> => {
+      const item = await store.get(id).catch(() => 'unavailable' as const);
+      if (isCurrentAttempt(attempt)) views.refresh();
+      if (item === 'unavailable') return item;
+      if (!item) return 'missing';
+      if (item.denied) return 'forbidden';
+      dispatchSaveShare({ type: 'created', attempt, view: storedCopy(item.view) });
+      return item.view;
     };
-    try {
-      if (!created) {
-        const saved = await saving.saveAs({ name: made.name, kind: made.unit, myMenu: made.myMenu, isCurrent: () => isCurrentAttempt(attempt) });
-        if (!isCurrentAttempt(attempt)) return false;
-        if (!saved.ok) return 'code' in saved ? false : refused(saved.reason, { saved: false });
-        created = { id: saved.value.view.id, version: saved.value.view.version };
-        dispatchSaveShare({ type: 'created', attempt, view: created });
+    const noCopy = (why: 'missing' | 'forbidden' | 'unavailable') => why === 'missing' ? m('savedViewGone', { name: made.name }) : m('savedViewSharingUnread', { name: made.name, reason: fail(why) });
+    /**
+     * Takes the answer of a write to the stored view: the copy that holds what was asked for, or `null` when the attempt is over or the step stays and the picker says why.
+     * Only an `ok` is final. A write that reads as refused can have been applied, or have met another tab's (#2046, #4799, #4803), so after it the store is asked and
+     * what it holds is what is said. A retry goes at the version just read. `already` is what this confirm did before the write.
+     * A rejection above the version the write went at answers a request that was submitted since, so that request did not fail.
+     */
+    const written = async ({ id, version }: { id: string; version: number }, write: (at: { expectedVersion: number }) => Promise<Result<SavedViewEntry>>, { applied, failed, already = '' }: { applied: (view: SavedView) => boolean; failed: 'savedViewSavedShareFailed' | 'savedViewSavedRequestFailed' | 'savedViewPrivateFailed'; already?: string }): Promise<SavedView | null> => {
+      const result = await write({ expectedVersion: version }).catch(() => NO_ANSWER);
+      if (!isCurrentAttempt(attempt)) return null;
+      if (result.ok) {
+        dispatchSaveShare({ type: 'created', attempt, view: storedCopy(result.value.view) });
+        return result.value.view;
       }
-      const { id, version } = created;
-      const at = { expectedVersion: version };
-      const visibility: ViewVisibility = draft.mode === 'people' ? { kind: 'people', userIds: draft.people.map(p => p.userId) } : { kind: 'groups', groupIds: [...draft.groupIds] };
-      if (draft.mode !== 'private' && views.readSaveBlocks().length > 0) return false;
-      let shared = null;
-      if (draft.mode === 'official') shared = await views.requestOfficial(id, at);
-      else if (draft.mode !== 'private') shared = await views.setVisibility(id, visibility, at);
+      const now = await look(id);
+      if (!isCurrentAttempt(attempt)) return null;
+      if (typeof now === 'string') stay(already, noCopy(now));
+      // Exactly what the person asked for, whoever did it.
+      else if (applied(now)) return now;
+      else {
+        const rejected = failed === 'savedViewSavedRequestFailed' && now.approval === 'rejected' && now.version > version;
+        const outcome = rejected ? m('savedViewRequestRejected', { name: now.name }) : m(failed, { name: now.name, reason: fail(result.reason) });
+        stay(already, isPublished(now) ? '' : outcome, sharingText(now, { afterShare: failed !== 'savedViewPrivateFailed' }));
+      }
+      return null;
+    };
+    /** «나만» over a view that an earlier confirm stored: that confirm can have shared it although its answer was lost (#4799). */
+    const keepPrivate = async (id: string): Promise<boolean> => {
+      const found = await look(id);
       if (!isCurrentAttempt(attempt)) return false;
-      if (shared !== null && !shared.ok) {
-        if (shared.reason !== 'conflict') return refused(shared.reason, { saved: true });
-        // The view changed since this step read it, possibly by this step's own earlier try whose answer was lost: reread it, so a retry goes at
-        // the current version, and a share that is already in place counts as done instead of a refusal (#2046).
-        let now: SavedViewListItem | null;
-        try { now = await store.get(id); } catch { now = null; }
-        if (!isCurrentAttempt(attempt)) return false;
-        // The conflict text says the latest version was loaded: a denied reread says so, a failed or missing one is unavailable.
-        if (now?.denied) return refused('forbidden', { saved: true });
-        const current = latestSaveShare.current;
-        if (!now || current.kind !== 'sharing' || current.created?.id !== id) return refused('unavailable', { saved: true });
-        dispatchSaveShare({ type: 'created', attempt, view: { id, version: now.view.version } });
-        if (!shareApplied(now.view, draft.mode === 'official', visibility)) return refused('conflict', { saved: true });
+      if (typeof found === 'string') return stay(noCopy(found));
+      if (onlyMine(found)) return finish(m('savedViewSavedAs', { name: made.name }));
+      const fact = sharingText(found);
+      if (isPublished(found)) return stay(fact);
+      const message = [fact, found.approval === 'pending' ? m('savedViewMakePrivateWithdraws') : ''].filter(Boolean).join(' ');
+      const agreed = await new Promise<boolean>(resolve => { setPrivateAsk({ open: true, attempt, message, picker, resolve }); });
+      if (!isCurrentAttempt(attempt)) return false;
+      if (!agreed) return stay(m('savedViewPrivateUnchanged'), fact);
+      if (views.readSaveBlocks().length > 0) return false;
+      // Each write goes at the version of the answer before it, so the «yes» covers only the copy it was asked about. A copy read after a lost answer comes back
+      // only when it is private already, and then nothing is left to write.
+      let view: SavedView | null = found;
+      let already = '';
+      if (view.approval === 'pending') {
+        view = await written(view, at => views.withdraw(id, at), { applied: onlyMine, failed: 'savedViewPrivateFailed' });
+        already = m('savedViewRequestWithdrawn');
       }
-      dispatchSaveShare({ type: 'shared', attempt });
-      if (shared === null) { toast(m('savedViewSavedAs', { name: made.name })); return true; }
-      toast(draft.mode === 'official' ? m('savedViewSavedOfficialRequested', { name: made.name }) : m('savedViewSavedShared', { name: made.name }));
-      return true;
-    } catch {
-      return isCurrentAttempt(attempt) ? refused('unavailable', { saved: created !== undefined }) : false;
+      if (view && view.visibility.kind !== 'private') {
+        view = await written(view, at => views.setVisibility(id, { kind: 'private' }, at), { applied: onlyMine, failed: 'savedViewPrivateFailed', already });
+      }
+      return view !== null && finish(m('savedViewNowPrivate', { name: view.name }));
+    };
+    if (!created) {
+      const saved = await saving.saveAs({ name: made.name, kind: made.unit, myMenu: made.myMenu, isCurrent: () => isCurrentAttempt(attempt) }).catch(() => NO_ANSWER);
+      if (!isCurrentAttempt(attempt)) return false;
+      if (!saved.ok) return 'code' in saved ? false : stay(m('savedViewSaveFailed', { name: made.name, reason: fail(saved.reason) }));
+      created = storedCopy(saved.value.view);
+      dispatchSaveShare({ type: 'created', attempt, view: created });
     }
+    const { id } = created;
+    if (draft.mode === 'private') return sharing.created ? keepPrivate(id) : finish(m('savedViewSavedAs', { name: made.name }));
+    if (views.readSaveBlocks().length > 0) return false;
+    const official = draft.mode === 'official';
+    const visibility: ViewVisibility = draft.mode === 'people' ? { kind: 'people', userIds: draft.people.map(p => p.userId) } : { kind: 'groups', groupIds: [...draft.groupIds] };
+    const shared = await written(created, at => official ? views.requestOfficial(id, at) : views.setVisibility(id, visibility, at), { applied: now => shareApplied(now, official, visibility), failed: official ? 'savedViewSavedRequestFailed' : 'savedViewSavedShareFailed' });
+    if (!shared) return false;
+    const { name } = shared;
+    return official ? finish(m('savedViewSavedOfficialRequested', { name })) : finish(m('savedViewSavedShared', { name }), shared.approval === 'pending' ? m('savedViewNowRequested', { name }) : '');
   };
 
   const migrate = async (id: string) => {
@@ -487,7 +593,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   return <span ref={wrapper} className="inline-flex flex-wrap items-center gap-1">
     <ViewSelector
       picker={picker}
-      views={items} currentId={selected?.view.id ?? null} defaultId={views.defaultId} state={state} discardsChanges={discards} discardsPanels={views.unsavedPanels !== null}
+      views={items} currentId={selected?.view.id ?? null} defaultId={views.defaultId} state={state} discardsChanges={discards} discardsPanels={views.unsavedPanels !== null} awaitsReopening={views.awaitsReopening}
       selectionDisabled={host.queryPolicy.autoApplyingDefault === true}
       selectionRequest={selectionRequest && {
         ...selectionRequest,
@@ -524,7 +630,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     />
     {!external && note && <span role="status" className="max-w-56 truncate text-xs text-text-secondary" title={noteTitle}>{note}</span>}
     <SaveViewDialog
-      open={saveOpen} onOpenChange={next => { if (!next) closeSave(); }} units={['menu-view', 'condition-set']} {...(updatable ? { updatable } : {})} initialMode="new"
+      open={saveOpen} onOpenChange={next => { if (!next) closeSave(); }} units={choices.units} {...(updatable ? { updatable } : {})} initialMode="new"
       context={saving?.context ?? {}} hasDraft={unapplied} returnFocusRef={external?.anchorRef ?? saveTrigger}
       visibilityOptions={[{ value: 'private', label: m('savedViewVisibilityPrivate') }, { value: 'share', label: m('savedViewVisibilityShare'), hint: m('savedViewVisibilityShareHint') }]}
       showMyMenus={store.listMyMenus !== undefined}
@@ -535,8 +641,8 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
       lang={lang}
       open={shareOpen} onOpenChange={next => { if (!next && dialogAttempt !== null) dispatchSaveShare({ type: 'close-share', attempt: dialogAttempt }); }} value={{ mode: 'groups', people: [], groupIds: [] }}
       groups={{ ...groups, retry: () => setGroupTick(n => n + 1) }} currentUserId={userId} searchPeople={searchPeople}
-      onCreateGroup={input => views.createGroup(input, { personPresentation: true })}
-      onUpdateGroup={(id, patch) => views.updateGroup(id, patch, { personPresentation: true })} onConfirm={draft => confirmShare(dialogAttempt, draft)} confirmError={shareError}
+      onCreateGroup={async input => withGroup(await views.createGroup(input, { personPresentation: true }))}
+      onUpdateGroup={async (id, patch) => withGroup(await views.updateGroup(id, patch, { personPresentation: true }))} onConfirm={draft => confirmShare(dialogAttempt, draft)} confirmError={shareError}
       saveBlock={saveBlock}
     />
     <ViewManagement
@@ -551,6 +657,13 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
       title={m(cross ? 'savedViewCrossScopeTitle' : 'savedViewUnreadablePanelsTitle')}
       message={overwriteMessage}
       confirmLabel={m(cross ? 'savedViewCrossScopeConfirm' : 'savedViewUnreadablePanelsConfirm')} cancelLabel={t('cancel')}
+      confirmBlock={saveBlock}
+    />
+    <DirtyConfirmation
+      open={privateAsk?.open === true && privateAsk.attempt === dialogAttempt} onCancel={() => answerPrivate(false)} onConfirm={() => answerPrivate(true)}
+      title={m('savedViewMakePrivateTitle')}
+      message={privateAsk?.message ?? ''}
+      confirmLabel={m('savedViewMakePrivateConfirm')} cancelLabel={t('cancel')}
       confirmBlock={saveBlock}
     />
     <DirtyConfirmation

@@ -3,7 +3,7 @@ import { createContext, useContext, useId, useLayoutEffect, useRef, useState, ty
 import { FeatureTimestamp, useFeatureTime } from '../../components/FeatureTimestamp';
 import { ChevronDown } from 'lucide-react';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, DecisionReasonField, FieldList, FieldRow, FormField, Input, Label, RadioGroup, RadioGroupItem, Textarea, personFallbackLabel, requiredDecisionReasonError, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
-import { GATE_TEXT, REASON_TEXT, STATE_TEXT, type Action, type Attempt, type CursorPage, type Page, type ProtectedPresentation, type ValidationIssueRow, type ReadState, type RequestDetail, type RuleResult, type RoundDetail, type ScreenProps, type WriteResult } from './contracts';
+import { GATE_TEXT, ISSUE_READ_FOLLOWS, REASON_TEXT, STATE_TEXT, type Action, type Attempt, type CursorPage, type Page, type ProtectedPresentation, type ValidationIssueRow, type ReadState, type RequestDetail, type RuleResult, type RoundDetail, type ScreenProps, type WriteResult } from './contracts';
 import { Disclosure, GateBadge, HeldRegion, ReadView, writeFailure, WriteError } from './presentation';
 import { decisiveReference, type OwnedRequestRead } from './RoundExecution';
 import { formText, projectText, sharedText } from './messages';
@@ -288,7 +288,7 @@ function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary
     decisive = request.data.attempts.find(attempt => attempt.id === basisAttempt.attemptId);
   }
   const failing = api.useRead<Page<RuleResult>>('ruleResults', { attemptId: reference?.attemptId ?? '', results: ['FAIL'], page: 0, pageSize: 25 }, hasReference);
-  const issues = api.useRead<CursorPage<ValidationIssueRow>>('validationIssues', { roundId: round.id, limit: 10 });
+  const issues = api.useRead<CursorPage<ValidationIssueRow>>('validationIssues', { roundId: round.id, limit: 10 }, true, undefined, ISSUE_READ_FOLLOWS);
   const selected = showBasis && decision ? available.decisions[decision] : undefined;
   const reasons = [...new Set([...available.reasons, ...(selected?.reasons ?? [])])];
   const locked = pending || result?.outcome === 'unknown' || result?.outcome === 'error';

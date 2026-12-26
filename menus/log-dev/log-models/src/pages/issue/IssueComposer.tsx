@@ -1,6 +1,7 @@
 import { COMMENT_BODY_MAX, type RowReference } from '@ap/contracts';
 import { RichCommentComposer, attachmentReferenceError, useCommentFieldErrorText, useCommentSends, type FileCitationDraft, type FileAttachmentsOptions } from '@ap/components';
 import { useI18n, usePlatform } from '@ap/kernel';
+import { richContentPlainText } from '@ap/ui';
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { LifecycleApi } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import type { TipTapDoc } from '../../endpoints';
@@ -25,12 +26,31 @@ function useSendErrorText() {
   };
 }
 
-/** Owned by the session-keyed Round host so closing or changing drawers keeps the draft and an unconfirmed send (SDK `useCommentSends`). */
+/** A lost attachment list, and whether the draft cited it at any time since the loss: `cited` stays after the last citation is removed. */
+export type FilesWithdrawal = 'cited' | 'uncited';
+
+export type IssueCitations = Pick<FileAttachmentsOptions, 'draft' | 'updateDraft'> & {
+  /**
+   * The issue's attachment list was lost and no readable list has answered since; null otherwise. It lives as long as the
+   * draft whose file names it withholds, so closing the drawer or a transient failure cannot bring them back.
+   */
+  filesWithdrawal: FilesWithdrawal | null;
+  withdrawFiles(withdrawal: FilesWithdrawal | null): void;
+};
+
+/** For reading a slot through its composer binding; it is never submitted. */
+const neverSent = () => Promise.reject(new Error('Reading the draft sends nothing'));
+
+/**
+ * Owned by the session-keyed page host, so closing or changing drawers, or the Scope, keeps the draft and an unconfirmed send (SDK
+ * `useCommentSends`). Every record is kept by Scope and issue; a drawer reaches them only through `forScope`.
+ */
 export function useIssueComments(api: LifecycleApi) {
   const { toast } = usePlatform();
   const { tx } = useI18n();
   const action = api.useAction('validationIssueComment');
   const [citations, setCitations] = useState<Record<string, FileCitationDraft>>({});
+  const [withdrawnFiles, setWithdrawnFiles] = useState<ReadonlyMap<string, FilesWithdrawal>>(() => new Map());
   function updateCitations(id: string, update: Parameters<FileAttachmentsOptions['updateDraft']>[0]) {
     setCitations(current => {
       const draft = current[id] ?? null;
@@ -42,22 +62,69 @@ export function useIssueComments(api: LifecycleApi) {
       return updated;
     });
   }
+  function withdrawFiles(id: string, withdrawal: FilesWithdrawal | null) {
+    setWithdrawnFiles(current => {
+      if ((current.get(id) ?? null) === withdrawal) return current;
+      const next = new Map(current);
+      if (withdrawal) next.set(id, withdrawal);
+      else next.delete(id);
+      return next;
+    });
+  }
   const sends = useCommentSends<Result>({ errorText: useSendErrorText(), onPosted: id => {
     updateCitations(id, () => null);
     toast(tx(issueText.commentPosted));
   } });
+  // The issues whose editor was used here. Their drafts are read from the send slots, so an edit, a send or a replay needs no second record.
+  const [edited, setEdited] = useState<ReadonlySet<string>>(() => new Set());
+  const composer: typeof sends.composer = (id, run, options) => {
+    const binding = sends.composer(id, run, options);
+    return { ...binding, props: { ...binding.props, onDraftChange: doc => {
+      setEdited(current => (current.has(id) ? current : new Set(current).add(id)));
+      binding.props.onDraftChange?.(doc);
+    } } };
+  };
+  const hasText = (id: string) => {
+    const { initialDraft } = sends.composer(id, neverSent).props;
+    return !!initialDraft && richContentPlainText(initialDraft) !== '';
+  };
+  function withdraw(id: string) {
+    const status = sends.state(id)?.status;
+    if (status === 'sending' || status === 'unconfirmed') return;
+    const { initialDraft, onDraftChange } = sends.composer(id, neverSent).props;
+    if (initialDraft) onDraftChange?.(null);
+    updateCitations(id, () => null);
+  }
+  const forScope = (scopeId: string | null) => {
+    const keyOf = (issueId: string) => JSON.stringify([scopeId, issueId]);
+    const scopedComposer: typeof sends.composer = (issueId, run, options) => composer(keyOf(issueId), run, options);
+    return {
+      busy: sends.busy,
+      state: (issueId: string) => sends.state(keyOf(issueId)),
+      composer: scopedComposer,
+      citationDraft(issueId: string): IssueCitations {
+        const id = keyOf(issueId);
+        return {
+          draft: citations[id] ?? null,
+          updateDraft: update => updateCitations(id, update),
+          filesWithdrawal: withdrawnFiles.get(id) ?? null,
+          withdrawFiles: withdrawal => withdrawFiles(id, withdrawal),
+        };
+      },
+      /** The issue was refused: its unsent text and citations go. A send whose answer is not certain keeps them. */
+      withdraw: (issueId: string) => withdraw(keyOf(issueId)),
+      run: (issueId: string, doc: TipTapDoc, references: readonly RowReference[] = []) =>
+        action.run({ issueId, bodyRichContent: doc, ...(references.length ? { references } : {}) }),
+    };
+  };
   return {
-    ...sends,
-    citationDraft: (id: string): Pick<FileAttachmentsOptions, 'draft' | 'updateDraft'> => ({
-      draft: citations[id] ?? null,
-      updateDraft: update => updateCitations(id, update),
-    }),
-    run: (id: string, doc: TipTapDoc, references: readonly RowReference[] = []) =>
-      action.run({ issueId: id, bodyRichContent: doc, ...(references.length ? { references } : {}) }),
+    forScope,
+    /** Some issue, in any Scope, holds comment text or a file reference that was not sent for certain. The blank rule is the composer's own. */
+    unsent: [...edited].some(hasText) || Object.values(citations).some(draft => draft.citations.length > 0),
   };
 }
 
-export type IssueComments = Pick<ReturnType<typeof useIssueComments>, 'busy' | 'state' | 'composer' | 'run'>;
+export type IssueComments = Pick<ReturnType<ReturnType<typeof useIssueComments>['forScope']>, 'busy' | 'state' | 'composer' | 'run'>;
 
 export function IssueComposer({ issueId, comments, references, referenceChips, submitBlockedReason, withheld, canDispatch }: {
   issueId: string; comments: IssueComments; withheld?: boolean; canDispatch?(): boolean;

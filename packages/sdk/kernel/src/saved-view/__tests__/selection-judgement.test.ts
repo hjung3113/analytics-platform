@@ -12,8 +12,8 @@ const selected = { id: view.id, view, binding };
 const applied = { global: { ...emptyGlobal, scopeId: scope }, page: [] };
 const traversal = { departureMenuId: 'home', departureScopeId: scope };
 const arrival: SelectionArrival = {
-  state: { entry, scope, traversal: { kind: 'none' } },
-  entry, scope, traversal: null, list: 'ready', sidebar: 'none', drillPath: new Set(['level']), anchor: null,
+  state: { entry, scope, revision: 1, traversal: { kind: 'none' } },
+  entry, scope, revision: 1, traversal: null, resumed: false, list: 'ready', sidebar: 'none', drillPath: new Set(['level']), anchor: null,
 };
 
 describe('judgeSelection', () => {
@@ -47,12 +47,22 @@ describe('judgeSelection', () => {
     })).toMatchObject({ kind: 'keep', delivery: 'none' });
   });
 
-  it('restores on Scope change after the list revalidates', () => {
-    const next = { ...arrival, scope: 'FDRY' };
+  it.each([['Scope change', { scope: 'FDRY' }], ['a renewed session (#4733)', { revision: 2 }]])('restores on %s after the list revalidates, once', (_name, change) => {
+    const next = { ...arrival, ...change };
     const waiting = judgeSelection(selected, applied, support, { ...next, list: 'unavailable' });
     expect(waiting.kind).toBe('wait');
-    expect(judgeSelection(selected, applied, support, { ...next, state: waiting.state })).toMatchObject({
-      kind: 'keep', delivery: 'restore',
-    });
+    const restored = judgeSelection(selected, applied, support, { ...next, state: waiting.state });
+    expect(restored).toMatchObject({ kind: 'keep', delivery: 'restore' });
+    expect(judgeSelection(selected, applied, support, { ...next, state: restored.state })).toMatchObject({ kind: 'keep', delivery: 'none' });
+  });
+
+  it('keeps a changed view on a tab brought back, also when the list comes after another change, but not on Back there', () => {
+    const changed = { ...applied, page: [['filter', 'different']] as [string, string][] }, back = { ...arrival, entry: {} };
+    expect(judgeSelection(selected, changed, support, back).kind).toBe('clear');
+    expect(judgeSelection(selected, changed, support, { ...back, resumed: true })).toMatchObject({ kind: 'keep', delivery: 'restore' });
+    const { state } = judgeSelection(selected, changed, support, { ...back, resumed: true, list: 'unavailable' });
+    expect(judgeSelection(selected, changed, support, { ...back, state }).kind).toBe('keep');
+    expect(judgeSelection(selected, changed, support, { ...back, state, traversal }).kind).toBe('clear');
+    expect(judgeSelection(selected, changed, support, { ...back, entry: {}, state }).kind).toBe('clear');
   });
 });

@@ -7,6 +7,12 @@ export type ChartTextFont = {
   fontStyle?: 'normal' | 'italic' | 'oblique';
 };
 
+/** The font in which the page draws the text of an element. */
+export function elementTextFont(element: Element): ChartTextFont {
+  const { fontFamily, fontSize, fontWeight } = getComputedStyle(element);
+  return { fontFamily, fontSize: Number.parseFloat(fontSize) || 12, fontWeight: Number.parseFloat(fontWeight) || (fontWeight === 'bold' ? 'bold' : 400) };
+}
+
 /** Answers as `measureChartText` does. */
 export type TextWidthOf = (text: string, font: ChartTextFont) => number;
 
@@ -112,6 +118,13 @@ export function measureChartTextLines(text: string, font: ChartTextFont, widthOf
 /** Height in CSS pixels of one drawn line: zrender uses the wide-character width for its default line height. */
 export function chartTextLineHeight(font: ChartTextFont, widthOf: TextWidthOf = measureChartText): number {
   return Math.max(font.fontSize, widthOf('国', font));
+}
+
+/** Height of a figure as a share of the font size, rounded up from the chart fonts' 0.73. */
+const FIGURE_HEIGHT = 0.75;
+/** Height in CSS pixels that a plain number on one line covers: nothing of it is below the baseline, so it needs less than its line. Undefined for any other text. */
+export function plainNumberHeight(text: string, { fontSize }: ChartTextFont): number | undefined {
+  return /^[-+−]?[\d.]+$/.test(text) ? fontSize * FIGURE_HEIGHT : undefined;
 }
 
 /** Width in CSS pixels of the text in the font used by its drawing style. */

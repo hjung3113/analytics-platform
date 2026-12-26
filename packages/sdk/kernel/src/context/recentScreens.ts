@@ -120,6 +120,12 @@ export function useHasRecentScreens(): boolean {
   return useSyncExternalStore((recent?.store ?? noStore).subscribe, () => recent != null && shown !== undefined && recent.store.read(recent.owner).some(({ id }) => id !== shown));
 }
 
+/** Whether the shown screen is one this place records, so that a list may fill here. Not in a board pane or a lent panel, nor for a menu without `drill` or a path with a gap. */
+export function useKeepsRecentScreens(): boolean {
+  const lent = use(LentPanelPlatformContext);
+  return useScreenMetadata(screen => !lent && screen?.recent?.shown != null) === true;
+}
+
 const noStore = { subscribe: () => () => {}, read: () => NONE };
 
 /** The screens of this menu the person saw in this place (a tab or its side screen). Empty for a menu without `drill`, in a board pane and in a lent panel. */

@@ -25,7 +25,7 @@ export const dbOnClient = (client: pg.PoolClient): Db => drizzle(client, { schem
 // adapter across checkouts of that client, while Drizzle creates a fresh transaction each time.
 const transactionDbs = new WeakMap<pg.PoolClient, Db>();
 
-/** Own checkout through transaction startup and cleanup. Drizzle 0.38.2 starts BEGIN before its release guard. */
+/** Own checkout through transaction startup and cleanup. Drizzle 0.45.4 starts BEGIN before its release guard. */
 export async function transactionOnPool<T>(
   db: Db,
   work: (tx: DrizzleTx) => Promise<T>,

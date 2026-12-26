@@ -167,8 +167,8 @@ test.describe('4493 baseline hosts', () => {
     await openConfiguration(page);
     await expect(workspace(page)).toHaveAttribute('data-workspace-mode', 'stack');
     await expect(panel(page, 'matrix')).toHaveAttribute('data-workspace-primary');
-    // Two rows split the viewport until a third one overflows it.
-    await expect.poll(async () => [(await groupBox(page, 'matrix')).height, (await groupBox(page, 'trend')).height, (await groupBox(page, 'hw-time-trend')).height]).toEqual([388, 387, 387]);
+    // Two rows split the viewport, less the 8 px gap between them, until a third one overflows it.
+    await expect.poll(async () => [(await groupBox(page, 'matrix')).height, (await groupBox(page, 'trend')).height, (await groupBox(page, 'hw-time-trend')).height]).toEqual([387, 386, 386]);
     const g01Matrix = await groupBox(page, 'matrix');
     const g01Trend = await groupBox(page, 'trend');
     const g01Live = await groupBox(page, 'hw-time-trend');

@@ -19,6 +19,15 @@ export function useTabKey(): string {
   return useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.screenKey ?? noTab);
 }
 
+const NO_TAB = { key: '', id: '' };
+/** For what a main screen keeps per live tab: `key` as `useTabKey` says it, and `id`, which stays the same after a reload. Both are empty in a pane and in a host without `mainTabs`. */
+export function useMainTabIdentity(paneId: string | null): { key: string; id: string } {
+  const tabs = useContext(MainTabContext);
+  const key = useTabKey();
+  const id = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.tab ?? noTab);
+  return paneId === null ? { key, id } : NO_TAB;
+}
+
 /**
  * The main screen's live tab, in a host that passes `mainTabs` to `PlatformProvider`; it throws in any other.
  * `tab` is the id of the shown live tab.
