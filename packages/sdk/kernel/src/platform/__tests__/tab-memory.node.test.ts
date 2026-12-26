@@ -1,25 +1,29 @@
 import { describe, expect, it } from 'vitest';
-import { createTabMemory, screenName, type TabEntry, type TabGeneration, type WorkPlace } from '../tab-memory';
+import { createTabMemory, EMPTY_ADDRESS, screenName, type EntryPlace, type LostOn, type PlaceAddress, type TabEntry, type TabGeneration, type WorkPlace } from '../tab-memory';
 
 // The transitions of what a live tab remembers (#4523). Each row starts from two tabs that both keep work and a «최근 본 화면» row.
 const FIRST = screenName('first', {}), SECOND = screenName('second', {}), OTHER = screenName('second', { id: '1' });
 const NOW: TabGeneration = { session: 's1', renewal: 's1:0' };
+const ADDR_A: PlaceAddress = { conditions: '?v=1&scopeId=MEM&from=1', page: '[["step","1"]]' };
+const ADDR_COND: PlaceAddress = { conditions: '?v=1&scopeId=MEM&from=2', page: '[["step","1"]]' };
+const ADDR_PAGE: PlaceAddress = { conditions: '?v=1&scopeId=MEM&from=1', page: '[["step","2"]]' };
+const entryPlace = (screen: string, scopeId: string | null = 'MEM', address: PlaceAddress = ADDR_A): EntryPlace => ({ screen, scopeId, address });
 const MAIN: WorkPlace = { tab: 'a', place: 'main', screen: FIRST, scopeId: 'MEM' }, SIDE: WorkPlace = { tab: 'a', place: 'side', screen: SECOND, scopeId: 'MEM' };
-const LEFT_WITH: Extract<TabEntry, { kind: 'menu' }> = { kind: 'menu', tab: 'a', main: FIRST, side: SECOND, scopeId: 'MEM' };
-const IN_B: Extract<TabEntry, { kind: 'menu' }> = { kind: 'menu', tab: 'b', main: FIRST, side: null, scopeId: 'MEM' };
+const LEFT_WITH: Extract<TabEntry, { kind: 'menu' }> = { kind: 'menu', tab: 'a', main: entryPlace(FIRST), side: entryPlace(SECOND) };
+const IN_B: Extract<TabEntry, { kind: 'menu' }> = { kind: 'menu', tab: 'b', main: entryPlace(FIRST), side: null };
 const session = {} as never;
 const OWNER = { session, place: 'p' };
 
 /** Tab `a` holds work in both places, with a row each, and `b` is shown. */
-function left(unsaved = true) {
+function left(unsaved = true, lostOn: { main?: LostOn; side?: LostOn } = {}) {
   let asks = 0;
   const store = createTabMemory({ register: () => { asks += 1; return () => { asks -= 1; }; } });
   store.enter(NOW);
   const detach = store.attach();
   const memory = store.of(NOW), main = {}, side = {};
   memory.arrive(LEFT_WITH);
-  memory.work.put(MAIN, main, 'main work', unsaved, true);
-  memory.work.put(SIDE, side, 'side work', unsaved, true);
+  memory.work.put(MAIN, main, 'main work', unsaved, true, { address: ADDR_A, lostOn: lostOn.main });
+  memory.work.put(SIDE, side, 'side work', unsaved, true, { address: ADDR_A, lostOn: lostOn.side });
   for (const place of ['main', 'side'] as const) {
     const rows = memory.recents.of(place, 'a');
     rows.own(OWNER);
@@ -40,14 +44,16 @@ describe('an entry of a tab that is not shown', () => {
   it.each<[string, TabEntry, work: boolean[], seen: boolean[], loses: boolean]>([
     ['the same screens', LEFT_WITH, ALL, ALL, false],
     ['no side screen', { ...LEFT_WITH, side: null }, MAIN_ONLY, MAIN_ONLY, true],
-    ['another side screen', { ...LEFT_WITH, side: FIRST }, MAIN_ONLY, ALL, true],
-    ['the side menu at other route params', { ...LEFT_WITH, side: OTHER }, MAIN_ONLY, ALL, true],
-    ['another main screen', { ...LEFT_WITH, main: SECOND }, SIDE_ONLY, ALL, true],
-    ['another Scope (ends without asking)', { ...LEFT_WITH, scopeId: 'MEM2' }, NONE, ALL, false],
+    ['another side screen', { ...LEFT_WITH, side: entryPlace(FIRST) }, MAIN_ONLY, ALL, true],
+    ['the side menu at other route params', { ...LEFT_WITH, side: entryPlace(OTHER) }, MAIN_ONLY, ALL, true],
+    ['another main screen', { ...LEFT_WITH, main: entryPlace(SECOND) }, SIDE_ONLY, ALL, true],
+    ['another main Scope only (asks and ends main work only)', { ...LEFT_WITH, main: entryPlace(FIRST, 'MEM2') }, SIDE_ONLY, ALL, true],
+    ['another side Scope only (asks and ends side work only)', { ...LEFT_WITH, side: entryPlace(SECOND, 'MEM2') }, MAIN_ONLY, ALL, true],
+    ['another Scope on both places (asks and ends both)', { ...LEFT_WITH, main: entryPlace(FIRST, 'MEM2'), side: entryPlace(SECOND, 'MEM2') }, NONE, ALL, true],
     ['unread short address without side (asks, ends nothing yet)', { kind: 'short', tab: 'a', main: FIRST, side: null }, ALL, ALL, true],
     ['unread share link (asks for all, ends nothing yet)', { kind: 'share', tab: 'a' }, ALL, ALL, true],
     ['board (asks nothing, ends nothing)', { kind: 'none', tab: 'a' }, ALL, ALL, false],
-    ['a third tab', { kind: 'menu', tab: 'c', main: SECOND, side: null, scopeId: 'MEM' }, ALL, ALL, false],
+    ['a third tab', { kind: 'menu', tab: 'c', main: entryPlace(SECOND), side: null }, ALL, ALL, false],
   ])('%s', (_name, entry, work, seen, loses) => {
     const { memory, kept } = left();
     expect(memory.loses(entry)).toBe(loses);
@@ -55,6 +61,39 @@ describe('an entry of a tab that is not shown', () => {
     expect(kept()).toEqual({ work: ALL, seen: ALL });
     memory.arrive(entry);
     expect(kept()).toEqual({ work, seen });
+  });
+
+  it.each<[string, TabEntry, { main?: LostOn; side?: LostOn }, boolean]>([
+    ['other main conditions with lostOn.conditions', { ...LEFT_WITH, main: entryPlace(FIRST, 'MEM', ADDR_COND) }, { main: { conditions: true } }, true],
+    ['other main conditions without lostOn.conditions', { ...LEFT_WITH, main: entryPlace(FIRST, 'MEM', ADDR_COND) }, { main: { page: true } }, false],
+    ['other main page with lostOn.page', { ...LEFT_WITH, main: entryPlace(FIRST, 'MEM', ADDR_PAGE) }, { main: { page: true } }, true],
+    ['other side conditions with lostOn.conditions', { ...LEFT_WITH, side: entryPlace(SECOND, 'MEM', ADDR_COND) }, { side: { conditions: true } }, true],
+    ['other side page with lostOn.page', { ...LEFT_WITH, side: entryPlace(SECOND, 'MEM', ADDR_PAGE) }, { side: { page: true } }, true],
+    ['unread short address of same main screen with lostOn.conditions', { kind: 'short', tab: 'a', main: FIRST, side: entryPlace(SECOND) }, { main: { conditions: true } }, true],
+    ['unread short address of same main screen without lostOn', { kind: 'short', tab: 'a', main: FIRST, side: entryPlace(SECOND) }, {}, false],
+  ])('address-only difference (%s): asks=%s and keeps work in memory on arrival', (_name, entry, lostOn, asks) => {
+    const { memory, kept } = left(true, lostOn);
+    expect(memory.loses(entry)).toBe(asks);
+    if (asks) {
+      memory.giveUp(entry);
+      expect(memory.loses(entry)).toBe(false);
+    }
+    memory.arrive(entry);
+    // Surviving panels must come back: same screen & Scope stays in memory.
+    expect(kept().work).toEqual(ALL);
+  });
+
+  it('a Scope change on the shown screen never asks, and each place keeps its own Scope', () => {
+    const { memory, kept } = left();
+    memory.arrive(LEFT_WITH);
+    const mainMount = {}, sideMount = {};
+    memory.work.put(MAIN, mainMount, 'main work', true, true, { address: EMPTY_ADDRESS });
+    memory.work.put(SIDE, sideMount, 'side work', true, true, { address: EMPTY_ADDRESS });
+    // Drawn work never asks on a Scope change.
+    const mainChanged: TabEntry = { ...LEFT_WITH, main: entryPlace(FIRST, 'MEM2') };
+    expect(memory.loses(mainChanged)).toBe(false);
+    memory.arrive(mainChanged);
+    expect(kept().work).toEqual(SIDE_ONLY);
   });
 
   it('asks about work that a reload would lose only, and not about a closed tab', () => {
@@ -123,7 +162,7 @@ describe('the work of one mount', () => {
     memory.work.leave(MAIN, again);
     memory.work.put(MAIN, again, 'main work', true, true);
     expect(memory.work.read(MAIN)).toBe('main work');
-    memory.arrive({ ...LEFT_WITH, main: SECOND });
+    memory.arrive({ ...LEFT_WITH, main: entryPlace(SECOND) });
     memory.work.put(MAIN, again, 'main work', true, true);
     expect(memory.work.read(MAIN)).toBeUndefined();
   });

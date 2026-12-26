@@ -51,3 +51,18 @@ it.each([
   screen.register('tables', 'raw', { value: 'second', apply, ...second });
   expect(screen.capture('tables')).toEqual(stored === undefined ? {} : { raw: stored });
 });
+
+it('settles a handed callback when the screen replaces its lifetime even if its registered value differs (#4523)', () => {
+  const screen = createViewSlotStore().screen('home');
+  let value: unknown = null;
+  let lifetime: object = {};
+  const handed = vi.fn();
+  screen.register('panels', 'panels', {
+    get value() { return value; },
+    get lifetime() { return lifetime; },
+    apply: () => { value = { version: 1, instances: [] }; lifetime = {}; },
+  });
+  screen.apply('v', { panels: { panels: { version: 1, instances: [{ id: 'a' }] } } }, handed);
+  screen.changed();
+  expect(handed).toHaveBeenCalledExactlyOnceWith('applied');
+});

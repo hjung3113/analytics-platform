@@ -4,7 +4,7 @@ import { memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useM
 import { addressPath, addressStateReference, historyOwner } from '../context/address-state-location';
 import { hiddenKeysOf } from '../context/hiddenState';
 import { isImplementedMenu, routeParamNames, SHARE_PATH } from '../registry/registry';
-import { addressStateId, isAddressStateHref, isShareSnapshotHref, type MainUsageVia, type ShareSnapshotOpened, type SpaceId } from '@ap/contracts';
+import { addressStateId, ContractError, emptyGlobal, isAddressStateHref, isShareSnapshotHref, parseQuery, type MainUsageVia, type Pair, type ShareSnapshotOpened, type SpaceId } from '@ap/contracts';
 import { readSpaceLast, writeSpaceLast } from './preferences';
 import { resolveStoredResume } from './resume';
 import { MainTabContext, type AppValue, type MainBound, type MainTabs, type ScreenSource } from './contexts';
@@ -21,7 +21,7 @@ import { useMainAddress, type MainTraversal } from './main-address';
 import { nextDerivation, type Derivation } from '../stable-derivation';
 import { readArrival, type MainCommitOptions, type OriginAddress } from './main-address-plan';
 import type { PaneScreen } from './PaneProviders';
-import { screenName, type TabEntry } from './tab-memory';
+import { EMPTY_ADDRESS, placeAddress, screenName, type EntryPlace, type TabEntry } from './tab-memory';
 import { besideOf, type TabStamp } from './tab-stamp';
 import type { ScreenVisit } from './visit';
 
@@ -66,32 +66,45 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   const publishVia = useCallback((via: MainUsageVia | null) => mainAddress.publishVia(via), [mainAddress]);
   const { read: readPick, subscribe: subscribePick, admits: admitsPick, settle: settlePick, drop: dropPick, open: openPick } = useMyMenuPick({ isCurrentGeneration, canOpen, publishVia, isOnMenu });
   const tabOwner = useMemo(() => ({ id: historyOwner(location.absoluteUrl('/'), userId), userId }), [location, userId]);
-  /** One function for both asking (`loses`, `giveUp`) and ending (`arrive`): which screens an entry shows or will show. */
-  const entryOf = useCallback((url: string, stamp: TabStamp | undefined): TabEntry => {
+  /** One function for both asking (`loses`, `giveUp`) and ending (`arrive`): which screens an entry shows or will show, each with its own Scope and address. */
+  const placeOf = useCallback((menu: NonNullable<ReturnType<typeof matchRoute>>['menu'], params: Record<string, string>, search: string, hidden: readonly Pair[] = []): EntryPlace => {
+    const screen = screenName(menu.id, params);
+    try {
+      const { global, page } = parseQuery(search, menu.pageKeys, { repeated: menu.repeatedPageKeys });
+      return { screen, scopeId: global.scopeId, address: placeAddress(global, hidden.length ? [...page, ...hidden] : page, menu) };
+    } catch (error) {
+      if (!(error instanceof ContractError)) throw error;
+      return { screen, scopeId: null, address: placeAddress(emptyGlobal, [], menu) };
+    }
+  }, []);
+  const entryOf = useCallback((url: string, stamp: TabStamp | undefined, hidden: readonly Pair[] = []): TabEntry => {
     const tab = mainAddress.screenKey(tabOwner, { stamp });
     const side = stamp?.owner === tabOwner.id ? besideOf(stamp) : null;
-    const sideName = side && screenName(side.menuId, side.params);
+    const sideMenu = side && registry.has(side.menuId) ? registry.menuById(side.menuId) : null;
+    const sidePlace: EntryPlace | null = side
+      ? (sideMenu ? placeOf(sideMenu, side.params, side.query) : { screen: screenName(side.menuId, side.params), scopeId: null, address: EMPTY_ADDRESS })
+      : null;
     const pending = pendingAddressFor(url);
     if (pending !== null) {
       const route = matchRoute(pending.path);
-      return { kind: 'short', tab, main: route ? screenName(route.menu.id, route.params) : null, side: sideName };
+      return { kind: 'short', tab, main: route ? screenName(route.menu.id, route.params) : null, side: sidePlace };
     }
-    const [path = ''] = url.split('?');
+    const q = url.indexOf('?');
+    const path = q === -1 ? url : url.slice(0, q);
     if (path.startsWith(`${SHARE_PATH}/`)) return { kind: 'share', tab };
     const route = matchRoute(path);
     if (!route) return { kind: 'none', tab };
-    const scopeId = originProofs.address(url)?.scopeId ?? null;
-    return { kind: 'menu', tab, main: screenName(route.menu.id, route.params), side: sideName, scopeId };
-  }, [mainAddress, tabOwner, pendingAddressFor, matchRoute, originProofs]);
-  const losesWork = useCallback((url: string, stamp: TabStamp | undefined) => mainTabs && tabMemory.loses(entryOf(url, stamp)), [mainTabs, entryOf, tabMemory]);
-  const giveUpWork = useCallback((url: string, stamp: TabStamp | undefined) => { if (mainTabs) tabMemory.giveUp(entryOf(url, stamp)); }, [mainTabs, entryOf, tabMemory]);
+    return { kind: 'menu', tab, main: placeOf(route.menu, route.params, q === -1 ? '' : url.slice(q), hidden), side: sidePlace };
+  }, [mainAddress, tabOwner, registry, placeOf, pendingAddressFor, matchRoute]);
+  const losesWork = useCallback((url: string, stamp: TabStamp | undefined, hidden?: readonly Pair[]) => mainTabs && tabMemory.loses(entryOf(url, stamp, hidden)), [mainTabs, entryOf, tabMemory]);
+  const giveUpWork = useCallback((url: string, stamp: TabStamp | undefined, hidden?: readonly Pair[]) => { if (mainTabs) tabMemory.giveUp(entryOf(url, stamp, hidden)); }, [mainTabs, entryOf, tabMemory]);
   const keepsTabWork = useCallback((url: string, stamp: TabStamp | undefined): 'all' | 'main' | undefined => {
     if (!mainTabs) return undefined;
     const target = entryOf(url, stamp);
     if (target.kind === 'none') return 'all';
     if (target.kind === 'short') {
-      const current = entryOf(mainAddress.get().arrival.url, mainAddress.get().stamp);
-      if (current.kind === 'menu' && current.tab === target.tab && current.main === target.main) return 'main';
+      const current = entryOf(mainAddress.get().arrival.url, mainAddress.get().stamp, mainAddress.get().arrival.hidden);
+      if (current.kind === 'menu' && current.tab === target.tab && current.main.screen === target.main) return 'main';
     }
     return undefined;
   }, [mainTabs, entryOf, mainAddress]);
@@ -113,7 +126,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   // The accepted entry says which records of its tab are over, whichever way it was reached.
   useLayoutEffect(() => {
     if (!mainTabs) return;
-    const arrived = () => { tabMemory.arrive(entryOf(mainAddress.get().arrival.url, mainAddress.get().stamp)); };
+    const arrived = () => { const { arrival, stamp } = mainAddress.get(); tabMemory.arrive(entryOf(arrival.url, stamp, arrival.hidden)); };
     arrived();
     return mainAddress.subscribe(arrived);
   }, [mainTabs, mainAddress, entryOf, tabMemory]);

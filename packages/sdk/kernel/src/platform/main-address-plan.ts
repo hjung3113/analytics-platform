@@ -153,7 +153,7 @@ function changesStamp(from: TabStamp | undefined, to: TabStamp | undefined) {
 }
 
 type Refused = { kind: 'refused'; cancelFocus: boolean; report?: 'NavTargetRefused' | 'NavMovedUnderWrite' };
-type Held = { kind: 'held'; change: AddressChange; raw: string; stamp?: TabStamp };
+type Held = { kind: 'held'; change: AddressChange; raw: string; stamp?: TabStamp; hidden?: readonly Pair[] };
 type WritePosition = { here: number | null; hereSeg: string | null };
 type Admitted = WritePosition & {
   kind: 'admitted';

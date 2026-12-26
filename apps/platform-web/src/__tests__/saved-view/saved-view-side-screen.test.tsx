@@ -206,3 +206,15 @@ it.each([['nothing made', async () => {}], ['a list panel without a pin', () => 
   await go(MOVES['replace by another menu']!);
   expect([questions(), tabs.side?.menuId]).toEqual([[], 'equipment-master']);
 });
+
+it('a chart made in HW Time beside Configuration whose Scope moved to FDRY stays across another tab and Back', async () => {
+  await mount(HW);
+  await go(() => { tabs.holdTabs(['a', 'b'], []); host.setGlobal({ scopeId: 'FDRY' }); });
+  expect([host.global.scopeId, tabs.side?.query.includes('scopeId=MEM')]).toEqual(['FDRY', true]);
+  await makeChart('side');
+  expect([charts('side').length, reloadAsks()]).toEqual([1, true]);
+  await go(() => { tabs.activate('b', CONFIGURATION_ADDRESS, []); });
+  expect([questions(), tabs.tab, tabs.side, charts('side').length, reloadAsks()]).toEqual([[], 'b', null, 0, true]);
+  await go(() => { window.history.back(); });
+  expect([questions(), tabs.tab, host.global.scopeId, tabs.side?.menuId, charts('side').length, reloadAsks()]).toEqual([[], 'a', 'FDRY', 'hw-time', 1, true]);
+});

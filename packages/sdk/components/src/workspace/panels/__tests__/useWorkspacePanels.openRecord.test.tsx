@@ -15,13 +15,13 @@ type Store = ReturnType<typeof createFakeSavedViewStore>;
 const RULES = panelSlots({
   source: { panel: 'bars', reserved: 'held-source' },
   keep: { query: 'pinned', depth: 'held' }, pins: 'pins', layoutPerView: true,
-  panels: { bars: {}, detail: {} },
+  panels: { bars: {}, detail: { address: { item: 'item' } } },
 });
 const permission = menuPermission('analytics:view');
 const endpoint = defineEndpoint<Record<string, never>, string>({
   id: 'demo.main', menuId: 'demo', permission, requiresScope: true, paramKeys: {}, kinds: [], mergeTimeDomain: false, context: { time: 'apply' },
 });
-const pageKeys = ['q', 'pins'];
+const pageKeys = ['q', 'pins', 'item'];
 const group = groupId('demo');
 const registry = createRegistry({
   permissions: [permission], spaces: [testSpace({ homeMenuId: 'demo' })],
@@ -366,5 +366,47 @@ describe('Section 1: kept panels never silently overwrite a colleague\'s panel c
     await show();
     expect(shownIds()).toEqual(['held', 'new']);
     expect([await overwrite(), store.rows.get('view')!.version, storedIds(store)]).toEqual(['conflict', 2, ['held']]);
+  });
+});
+
+describe('views whose panels a workspace cannot give back verbatim still save on the first press (#4523)', () => {
+  const unknownPanel: PanelInstance = { id: 'gone', source: { kind: 'declared', panel: 'no-longer-declared' }, inputs: [], outputs: [] };
+  const CASES = [
+    ['undeclared panel', () => viewOf({ version: 1, instances: [chart('held'), unknownPanel] })],
+    ['unreadable list', () => ({ ...viewOf(null), panelsUnreadable: true as const })],
+    ['empty list', () => viewOf({ version: 1, instances: [] })],
+    ['address opening one more panel', () => ({ ...viewOf(HELD), page: [['q', '1'], ['item', 'x']] as [string, string][] })],
+    ['pin in the address', () => ({ ...viewOf(HELD), page: [['q', '1'], ['pins', 'detail']] as [string, string][] })],
+    ['reserved-only panel list (graph normalizes to null)', () => viewOf({ version: 1, instances: [{ id: 'held-source', source: { kind: 'declared', panel: 'bars' }, inputs: [], outputs: [] }] })],
+  ] as const;
+
+  it.each(CASES)('%s: saves on the first press after a pick, a reload and a tab return', async (_name, makeView) => {
+    const store = createFakeSavedViewStore([makeView()]);
+    const session = testSession(['analytics:view']);
+    const adapter = testAdapter({ session: () => session });
+    const renderApp = (address: string) => {
+      window.history.replaceState(null, '', address);
+      return step(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} savedViews={store} mainTabs><Frame depth={2} drawsPanels /></PlatformProvider></I18nProvider>));
+    };
+    await renderApp(HOME);
+    await step(() => { tabs.setSeveral(true); });
+    // 1. After a pick
+    await open('view');
+    await edit('2');
+    expect(await overwrite()).toBe('saved');
+    // 2. After a reload (unmount + remount at the current address)
+    const afterPick = window.location.pathname + window.location.search;
+    act(() => root.unmount());
+    root = createRoot(document.createElement('div'));
+    await renderApp(afterPick);
+    await step(() => { tabs.setSeveral(true); });
+    await edit('3');
+    expect(await overwrite()).toBe('saved');
+    // 3. After a tab return
+    await hide();
+    await show();
+    await edit('4');
+    expect(await overwrite()).toBe('saved');
+    expect(storedQ(store)).toBe('4');
   });
 });

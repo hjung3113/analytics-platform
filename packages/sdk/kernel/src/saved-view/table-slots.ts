@@ -39,14 +39,17 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
   let applied: {
     token: object; viewId: string; fields: Record<string, Record<string, unknown> | undefined>; consumed: Set<string>;
     reentry: boolean; handed?: ((how: 'applied' | 'kept') => void) | undefined;
-    awaiting?: { field: string; key: string; value: unknown; onAck: () => void } | null;
+    awaiting?: { field: string; key: string; value: unknown; beforeLifetime?: object | undefined; onAck: () => void } | null;
   } | null = null;
   const checkAwaiting = () => {
     const current = applied;
     const waiting = current?.awaiting;
     if (!current || !waiting) return;
     const entry = fields.get(waiting.field)?.get(waiting.key)?.at(-1);
-    if (!entry || !sameValue(entry.value, projected(entry, waiting.value))) return;
+    if (!entry) return;
+    const valueMatches = sameValue(entry.value, projected(entry, waiting.value));
+    const lifetimeChanged = waiting.beforeLifetime !== undefined && entry.lifetime !== undefined && entry.lifetime !== waiting.beforeLifetime;
+    if (!valueMatches && !lifetimeChanged) return;
     current.awaiting = null;
     waiting.onAck();
   };
@@ -61,6 +64,7 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
     if (!accepted.length) return;
     applied.consumed.add(tokenKey);
     const { viewId, reentry, handed } = applied;
+    const beforeLifetime = accepted.at(-1)?.lifetime;
     let kept = false;
     for (const entry of accepted) {
       if (reentry && keeps(entry, values[key])) { kept = true; entry.onViewIdChange?.(viewId); }
@@ -68,8 +72,8 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
     }
     if (!handed) return;
     if (kept) { handed('kept'); return; }
-    // A new version counts only after the screen has given the handed panels back as its registered value.
-    applied.awaiting = { field, key, value: values[key], onAck: () => handed('applied') };
+    // A hand-over settles once the screen gives the handed panels back as its registered value or replaces its `lifetime`.
+    applied.awaiting = { field, key, value: values[key], beforeLifetime, onAck: () => handed('applied') };
     checkAwaiting();
   };
   /** A view that brings its own values for a field ends the edits made there before: they belong to what was open until now (#4592). */

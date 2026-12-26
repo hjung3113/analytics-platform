@@ -209,7 +209,21 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
     });
     return opened;
   };
-  const keepWork = (kept: PanelState, at: PanelNow): boolean => work?.keep(kept, unsavedOf(rules, kept, at, false) === 'costly') ?? false;
+  const keepWork = (kept: PanelState, at: PanelNow): boolean => {
+    if (!work) return false;
+    if (unsavedOf(rules, kept, at, false) !== 'costly') return work.keep(kept, false);
+    const settledState = kept.settled ? kept : { ...kept, settled: { query: at.query, depth: at.depth } };
+    const losesOn = (next: PanelNow) => {
+      const after = settle(rules, settledState, next);
+      const surviving = new Set(after.entries.map(({ instance: { id } }) => id));
+      const dropped = settledState.entries.filter(({ instance: { id } }) => !surviving.has(id));
+      return dropped.length > 0 && unsavedOf(rules, { ...settledState, entries: dropped, closed: [] }, at, false) === 'costly';
+    };
+    return work.keep(kept, true, {
+      conditions: losesOn({ ...at, query: `${at.query}\0other` }),
+      page: losesOn({ ...at, depth: (at.depth ?? 0) + 1 }),
+    });
+  };
   /** An answer of the saved view, not a gesture. Whether panels that are shown, or that a tab keeps, took it. */
   const receive = (event: PanelEvent, change?: { focus: null }): boolean => {
     const current = live.current;

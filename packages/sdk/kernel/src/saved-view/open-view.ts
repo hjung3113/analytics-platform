@@ -72,13 +72,6 @@ function createOpenRecords(before: readonly OpenView[] = []) {
     },
     /** The record goes on to `view` as the store has it, for any reason but the answer of its own overwrite: while one runs it stays. */
     move(open: OpenView, view: OpenableView) { if (!open.running) raise(open, view); },
-    /** Puts an earlier record back at its place once a returning page has given back the panels it was handed. */
-    restore(open: OpenView, screen: object) {
-      if (open.closed) return;
-      open.takenBy.add(screen);
-      byPlace.set(open.place, open);
-      if (!records.ended) keepOpenVersion(open.keptAt, open.view.id, open.version);
-    },
     run(open: OpenView, panels: unknown, lifetime?: object): RunningOverwrite {
       open.running = { panels, ...(lifetime !== undefined && { lifetime }), stored: null };
       return open.running;

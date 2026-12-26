@@ -77,16 +77,17 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
 type Part = 'q' | 'p' | 't';
+const serializePanels = (value: MenuViewPanels | null | undefined) => JSON.stringify(value?.instances ?? []);
 const stored = (store: Store): Record<Part, string> => {
   const row = store.rows.get('view')!;
   if (row.kind !== 'menu-view') throw new Error('no menu view');
-  return { q: new URLSearchParams(row.page as [string, string][]).get('q') ?? '', p: JSON.stringify(row.panels?.instances.map(({ id }) => id) ?? []), t: JSON.stringify(row.tables ?? {}) };
+  return { q: new URLSearchParams(row.page as [string, string][]).get('q') ?? '', p: serializePanels(row.panels), t: JSON.stringify(row.tables ?? {}) };
 };
-const shownIds = () => panels?.open.map(({ slot }) => slot.replace('saved-instance-', '')) ?? [];
-const madeIn = (json: string) => (JSON.parse(json) as string[]).filter(id => id.startsWith('made'));
+const shownGraph = () => serializePanels(panels?.graph);
+const madeIn = (json: string) => (JSON.parse(json) as PanelInstance[]).filter(({ id }) => id.startsWith('made')).map(({ id }) => id);
 
 const ACTS = {
-  shown: ['make', 'edit', 'regroup', 'save', 'leave'],
+  shown: ['make', 'editChart', 'edit', 'regroup', 'save', 'leave'],
   hidden: ['return', 'close', 'reopen'],
   always: ['stored', 'answer', 'theirPanels', 'theirCondition', 'theirGroups'],
 } as const;
@@ -110,18 +111,21 @@ async function play(order: readonly Act[]): Promise<string[]> {
   let unseen: { part: Part; value: string }[] = [];
   let told = false;
   let cameWith = stored(store).t;
-  /** Charts the person made in tab A that they never agreed to lose. */
-  const madeCharts: string[] = [];
+  /** Charts the person made or edited in tab A that they never agreed to lose, keyed by id -> serialized instance. */
+  const madeCharts = new Map<string, string>();
 
   type Sent = { stored: boolean; went: boolean; record: number; visit: number; known: number; accepted: boolean; store: () => Promise<void>; done: () => void };
   const waiting: Sent[] = [];
   let record = 0, visit = 0, behind = false, closed = false, hidden = false, count = 0;
   let address = HOME;
   let last = '';
+  let handedPanels: string | null = null;
+  let takenPanels = true;
 
   store.update = (...args) => new Promise(done => {
     const [, patch] = args;
     const isOverwrite = 'context' in patch;
+    if (isOverwrite && waiting.some(w => w.record === record)) wrong.push('sent two overwrites for one record');
     let result: Awaited<ReturnType<Store['update']>>;
     const sent: Sent = {
       stored: false, went: false, record, visit, known, accepted: behind || waiting.some(w => w.record !== record),
@@ -166,11 +170,17 @@ async function play(order: readonly Act[]): Promise<string[]> {
 
   const checkKeptCharts = () => {
     if (hidden) return;
-    const shown = shownIds();
-    for (const id of madeCharts) if (!shown.includes(id)) wrong.push(`made chart ${id} disappeared without agreement`);
+    const currentInstances = panels?.graph?.instances ?? [];
+    if (handedPanels !== null && serializePanels(panels?.graph) === handedPanels) takenPanels = true;
+    for (const [id, expected] of madeCharts) {
+      const found = currentInstances.find(instance => instance.id === id);
+      if (!found) wrong.push(`made chart ${id} disappeared without agreement`);
+      else if (JSON.stringify(found) !== expected) wrong.push(`made chart ${id} lost its edited setting`);
+    }
+    const serialized = shownGraph();
     unseen = unseen.filter(({ part, value }) => {
       if (part === 'q') return new URLSearchParams(window.location.search).get('q') !== value;
-      if (part === 'p') return JSON.stringify(shown) !== value;
+      if (part === 'p') return !takenPanels || serialized !== value;
       return value !== cameWith;
     });
   };
@@ -178,8 +188,16 @@ async function play(order: readonly Act[]): Promise<string[]> {
   const acts: Record<Act, () => unknown> = {
     make: async () => {
       const id = `made${count}`;
-      madeCharts.push(id);
-      await move(() => { panels!.addChart(chart(id)); });
+      const instance = chart(id);
+      madeCharts.set(id, JSON.stringify(instance));
+      await move(() => { panels!.addChart(instance); });
+    },
+    editChart: async () => {
+      const target = panels?.graph?.instances.find(instance => instance.source.kind === 'chart');
+      if (!target) return;
+      const updated = chart(target.id, `m${count}`);
+      if (madeCharts.has(target.id)) madeCharts.set(target.id, JSON.stringify(updated));
+      await move(() => { panels!.edit(updated); });
     },
     edit: () => move(() => { platform.setPage({ q: `e${count}` }); }),
     regroup: () => move(() => { regroup(groups(`g${count}`)); }),
@@ -218,6 +236,8 @@ async function play(order: readonly Act[]): Promise<string[]> {
     reopen: async () => {
       if (!closed) return;
       visit += 1;
+      handedPanels = stored(store).p;
+      takenPanels = false;
       await move(() => { tabs.holdTabs(['a', 'b'], []); });
       await move(() => { tabs.activate('a', address); });
       closed = false;
@@ -226,6 +246,8 @@ async function play(order: readonly Act[]): Promise<string[]> {
     return: async () => {
       if (closed) return;
       visit += 1;
+      handedPanels = stored(store).p;
+      takenPanels = false;
       await move(() => { tabs.activate('a', address); });
       hidden = false;
     },

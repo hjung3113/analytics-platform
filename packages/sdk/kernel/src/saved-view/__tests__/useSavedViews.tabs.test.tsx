@@ -1705,6 +1705,75 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
         await move(() => { arrivePanels(); });
         expect([await save(), storedPanels(store, 'second')]).toEqual(['saved', 2]);
       });
+
+      it.each(['none', 'renewal', 'scope', 'close-reopen'] as const)('FIX2 1 (%s): own answer does not credit a page that registers its panels late', async between => {
+        const store = await mount();
+        await move(() => { shown.make(Y); });
+        await edit('8');
+        const held = holdWrites(store);
+        press();
+        await held.store();
+        await edit('9');
+        await open('b', at('2'));
+        if (between === 'renewal') await renew();
+        if (between === 'scope') await move(() => { platform.setGlobal({ scopeId: 'MEM2' }); });
+        if (between === 'close-reopen') act(() => { tabs.forget('a'); });
+        outlet = false;
+        await show('a', at('9'));
+        panelsWait = true;
+        outlet = true;
+        await move(() => { redraw(); });
+        await held.land();
+        held.free();
+        expect([await save(), storedPanels(store), storedQ(store)]).toEqual(['conflict', 2, '8']);
+        // After the conflict's list read settles the hand-over, the next save goes through.
+        expect([await save(), storedQ(store)]).toEqual(['saved', '9']);
+      });
+
+      it.each(['none', 'renewal', 'scope', 'close-reopen'] as const)('FIX2 2 (%s): explicit pick before any panel registration conflicts while the late page defers onOpen, and saves when no slot is registered', async between => {
+        const second = { ...view(menuId), id: 'second', name: 'second', panels: Y };
+        const store = createFakeSavedViewStore([view(menuId), second]);
+        outlet = false;
+        draw(store, at('1'));
+        await waitFor(() => expect(views.status).toBe('ready'));
+        await quiet();
+        await pick('second');
+        if (between === 'none') {
+          // Without any panel slot registered, panels are not written and saving goes through.
+          await edit('8');
+          expect([await save(), storedPanels(store, 'second')]).toEqual(['saved', 2]);
+          await pick('second');
+        }
+        if (between === 'renewal') await renew();
+        if (between === 'scope') await move(() => { platform.setGlobal({ scopeId: 'MEM2' }); });
+        if (between === 'close-reopen') {
+          await open('b', at('2'));
+          act(() => { tabs.forget('a'); });
+          await show('a', at('1'));
+        }
+        panelsWait = true;
+        outlet = true;
+        await move(() => { redraw(); });
+        const beforeCalls = store.calls.length;
+        expect([await save(), store.calls.length, storedPanels(store, 'second')]).toEqual(['conflict', beforeCalls, 2]);
+        expect([await save(), storedPanels(store, 'second')]).toEqual(['saved', 0]);
+      });
+
+      it('FIX2 3: a returning page with deferred onOpen shares the in-flight overwrite and never sends a second one', async () => {
+        const store = await mount();
+        await edit('8');
+        const held = holdWrites(store);
+        press();
+        await open('b', at('2'));
+        panelsWait = true;
+        await show('a', at('8'));
+        let secondResult!: Awaited<ReturnType<SavedViews['saveToSelected']>>;
+        await act(async () => { secondResult = await views.saveToSelected(); });
+        expect([secondResult.ok ? 'saved' : 'code' in secondResult ? secondResult.code : secondResult.reason, held.sentAt().length]).toEqual(['saving', 1]);
+        await held.land();
+        held.free();
+        expect([await save(), storedPanels(store)]).toEqual(['conflict', 1]);
+      });
     });
   });
 });

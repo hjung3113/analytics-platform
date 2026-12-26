@@ -3,6 +3,7 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { startAppHost } from '@ap/app-host';
 import { preloadWorkspaceEngines } from '@ap/components';
 import { I18nProvider, PlatformProvider } from '@ap/kernel';
+import { useHostPlatform, useSavedViews } from '@ap/kernel/host';
 import { createFakeSavedViewStore, memoryStorage, settleQueries, testAdapter, testSavedView } from '@ap/kernel/testing';
 import { AppShell, GlobalContextBar, RouteOutlet } from '@ap/shell';
 import { createAssembly, type Assembly } from '#platform-assembly';
@@ -37,6 +38,9 @@ const settle = async () => {
   }
 };
 let store: ReturnType<typeof createFakeSavedViewStore>;
+let host: ReturnType<typeof useHostPlatform>;
+let views: ReturnType<typeof useSavedViews>;
+function Host() { host = useHostPlatform(); views = useSavedViews(); return null; }
 /** The list of tabs lives as long as the document, one per person, so each test is another person. */
 let person = 0;
 /** The window with what it has stored: the first call opens it, a later one after `cleanup` reloads it. */
@@ -57,7 +61,7 @@ async function draw() {
     };
   } });
   render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter} equipmentAxes={EQUIPMENT_AXES} savedViews={store} mainTabs slots={{ contextBar: <GlobalContextBar /> }}>
-    <AppShell><RouteOutlet /></AppShell>
+    <AppShell><RouteOutlet /><Host /></AppShell>
   </PlatformProvider></I18nProvider>);
   await settle();
 }
@@ -185,10 +189,11 @@ it('a view changed in its tab is there with its chart and the changed mark when 
 });
 
 /** Makes a chart with the panel picker, as a person does. */
-async function makeChart() {
+async function makeChart(pinned = true) {
   const before = chartsOnScreen();
   fireEvent.click(control('button', '패널 추가'));
   const picker = within(await screen.findByRole('dialog', { name: '패널 추가' }));
+  if (!pinned) fireEvent.click(picker.getByRole('checkbox', { name: '추가하면 고정' }));
   fireEvent.click(picker.getByRole('button', { name: '종류로 만들기' }));
   for (const name of ['막대', 'Module 평균 동작시간', '설비']) fireEvent.click(picker.getByRole('radio', { name }));
   fireEvent.click(picker.getByRole('button', { name: '더하기' }));
@@ -257,4 +262,100 @@ it('while a save has no answer, «현재 뷰에 저장» from the menu and from 
   await click(dialog.getByRole('button', { name: '저장' }));
   await waitFor(() => { expect(screen.queryByRole('dialog', { name: '뷰 저장' })).toBeNull(); });
   expect([sent, store.rows.get('Chart')!.version, await seen()]).toEqual([2, 3, { ...kept, changed: false, stored: 2 }]);
+});
+
+const questions = () => screen.queryAllByRole('alertdialog', { name: '저장하지 않은 변경이 있습니다' });
+async function answer(name: '머무르기' | '변경 버리고 이동') {
+  fireEvent.click(within(questions()[0]!).getByRole('button', { name }));
+  await waitFor(() => expect(questions()).toEqual([]));
+  await settle();
+}
+
+it('older history with another period asks before dropping an unpinned chart; refusing keeps it and agreeing closes it', async () => {
+  act(() => { host.setGlobal({ from: '2026-09-20T09:00:00', to: '2026-09-27T09:00:00' }); });
+  await settle();
+  await makeChart(false);
+  expect(chartsOnScreen()).toBe(2);
+  await newTab();
+  expect(questions()).toEqual([]);
+  // Jump past the new-tab push and the period change to the earlier HW Time entry in tab 1.
+  act(() => { window.history.go(-2); });
+  await settle();
+  expect(questions()).toHaveLength(1);
+  await answer('머무르기');
+  expect(cards()[1]!.getAttribute('aria-selected')).toBe('true');
+  // Switching via the tab strip returns to tab 1's last entry with the unpinned chart intact.
+  await click(cards()[0]!);
+  expect([questions(), chartsOnScreen()]).toEqual([[], 2]);
+  await click(cards()[1]!);
+  act(() => { window.history.go(-4); });
+  await settle();
+  expect(questions()).toHaveLength(1);
+  await answer('변경 버리고 이동');
+  expect([host.global.from, chartsOnScreen()]).toEqual(['2026-09-19T09:00:00', 1]);
+});
+
+it('older history with another drill step asks before dropping an unpinned chart; refusing keeps it and agreeing closes it', async () => {
+  // Move up one drill depth (from Module PM1 to Motion Pump) and make an unpinned chart there.
+  act(() => { host.setPage({ drillModule: null }); });
+  await settle();
+  await makeChart(false);
+  expect(chartsOnScreen()).toBe(2);
+  await newTab();
+  expect(questions()).toEqual([]);
+  act(() => { window.history.go(-2); });
+  await settle();
+  expect(questions()).toHaveLength(1);
+  await answer('머무르기');
+  await click(cards()[0]!);
+  expect([questions(), chartsOnScreen()]).toEqual([[], 2]);
+  await click(cards()[1]!);
+  act(() => { window.history.go(-4); });
+  await settle();
+  expect(questions()).toHaveLength(1);
+  await answer('변경 버리고 이동');
+  expect([new URLSearchParams(window.location.search).get('drillModule'), chartsOnScreen()]).toEqual(['PM1', 1]);
+});
+
+it('older history with another period asks nothing for a pinned chart and keeps it', async () => {
+  act(() => { host.setGlobal({ from: '2026-09-20T09:00:00', to: '2026-09-27T09:00:00' }); });
+  await settle();
+  await makeChart(true);
+  expect(chartsOnScreen()).toBe(2);
+  await newTab();
+  act(() => { window.history.go(-2); });
+  await settle();
+  expect([questions(), host.global.from, chartsOnScreen()]).toEqual([[], '2026-09-19T09:00:00', 2]);
+});
+
+it('tab strip switch never asks after a drill, a period change, or a relative period', async () => {
+  await newTab();
+  await click(cards()[0]!);
+  // 1. After a drill
+  await click(control('button', 'PM2 단계로 이동'));
+  await makeChart(false);
+  const afterDrill = chartsOnScreen();
+  await click(cards()[1]!);
+  await click(cards()[0]!);
+  expect([questions(), chartsOnScreen()]).toEqual([[], afterDrill]);
+  // 2. After an absolute period change
+  act(() => { host.setGlobal({ from: '2026-09-20T09:00:00', to: '2026-09-27T09:00:00' }); });
+  await settle();
+  await makeChart(false);
+  const afterPeriod = chartsOnScreen();
+  await click(cards()[1]!);
+  await click(cards()[0]!);
+  expect([questions(), chartsOnScreen()]).toEqual([[], afterPeriod]);
+  // 3. After a relative period (saved view with relativePeriod applied)
+  store.rows.set('Rel', testSavedView<'menu-view'>({
+    id: 'Rel', name: 'Rel', kind: 'menu-view', menuId: 'hw-time', menuSchemaVersion: 1, savedScopeId: 'MEM', chartOptions: {}, layout: null,
+    context: { relativePeriod: { hours: 24 }, roomNames: ['PHOTO'] }, page: [['moduleType', 'PM'], ['drillMotion', 'Pump'], ['drillModule', 'PM1']], panels: null,
+  }));
+  await act(async () => { expect(await views.select('Rel')).toMatchObject({ ok: true }); });
+  await settle();
+  await makeChart(false);
+  const afterRelative = chartsOnScreen();
+  await click(cards()[1]!);
+  await click(cards()[0]!);
+  expect([questions(), chartsOnScreen()]).toEqual([[], afterRelative]);
 });

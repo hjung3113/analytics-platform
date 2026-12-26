@@ -39,7 +39,11 @@ const registry = createRegistry({
 const SUPPORT: SavedViewSupport = { menuId: MENU, menuSchemaVersion: 1, contextKeys: [], pageKeys: ['q'] };
 const session = testSession(['platform:view']);
 const groups = (label: string): TableViewState => ({ groups: { basis: 'b', items: [{ id: 'u:1', label, members: ['m'] }] } });
-const charts = (...ids: string[]): MenuViewPanels => ({ version: 1, instances: ids.map(id => ({ id, source: { kind: 'declared', panel: 'trend' }, inputs: [], outputs: [] })) });
+const chartInstance = (id: string, field = 'quantity'): MenuViewPanels['instances'][number] => ({
+  id, source: { kind: 'chart', config: { version: 1, kind: 'bar', x: { field: 'storeId', type: 'category' }, measures: [{ field }] } }, inputs: [], outputs: [],
+});
+const charts = (...ids: string[]): MenuViewPanels => ({ version: 1, instances: ids.map(id => chartInstance(id)) });
+const serializePanels = (panels: MenuViewPanels | null | undefined) => JSON.stringify(panels?.instances ?? []);
 const viewOf = (name: string, q: string) => testSavedView<'menu-view'>({
   id: 'chart', name: 'chart', kind: 'menu-view', menuId: MENU, menuSchemaVersion: 1, context: {}, page: [['q', q]], chartOptions: {}, layout: null, panels: charts(name), tables: { rows: groups(name) },
 });
@@ -51,6 +55,8 @@ let tableKept: TableViewState = {};
 let outlet = true, redraw = () => {};
 /** Separate steps for receiving (`onOpen`) and opening (applying to registered value) handed panels (#4523). */
 let panelsWait = false, pendingPanels: (() => void) | null = null;
+/** What the page has taken via `onOpen` (kept apart from what was handed, also while no page is registered). */
+let takenByPage: string | null = null;
 const listeners = new Set<() => void>();
 const adapter = testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
 
@@ -61,7 +67,7 @@ function Page() {
     value: panels,
     onOpen: outcome => {
       if (outcome === 'unreadable') return;
-      const open = () => { pendingPanels = null; make(outcome); };
+      const open = () => { pendingPanels = null; takenByPage = serializePanels(outcome); make(outcome); };
       if (panelsWait) pendingPanels = open;
       else open();
     },
@@ -91,12 +97,12 @@ type Part = 'q' | 'p' | 't' | 'c';
 const stored = (store: Store): Record<Part, string> => {
   const row = store.rows.get('chart')!;
   if (row.kind !== 'menu-view') throw new Error('no menu view');
-  return { q: new URLSearchParams(row.page as [string, string][]).get('q') ?? '', p: JSON.stringify(row.panels?.instances.map(({ id }) => id) ?? []), t: JSON.stringify(row.tables ?? {}), c: row.savedScopeId?.startsWith('ELSEWHERE') ? row.savedScopeId : '' };
+  return { q: new URLSearchParams(row.page as [string, string][]).get('q') ?? '', p: serializePanels(row.panels), t: JSON.stringify(row.tables ?? {}), c: row.savedScopeId?.startsWith('ELSEWHERE') ? row.savedScopeId : '' };
 };
-const madeIn = (panels: string) => (JSON.parse(panels) as string[]).filter(id => id.startsWith('made'));
+const madeIn = (panels: string) => (JSON.parse(panels) as MenuViewPanels['instances']).filter(({ id }) => id.startsWith('made')).map(({ id }) => id);
 
 const ACTS = {
-  shown: ['edit', 'editToStored', 'editBack', 'regroup', 'make', 'save', 'leave', 'pick', 'renew', 'read', 'rename', 'scope'],
+  shown: ['edit', 'editToStored', 'editBack', 'regroup', 'make', 'editChart', 'save', 'leave', 'pick', 'renew', 'read', 'rename', 'scope'],
   hidden: ['return', 'returnFirst', 'close'],
   always: ['stored', 'answer', 'lose', 'page', 'deferPanels', 'applyPanels', 'theirCondition', 'theirSameCondition', 'theirOldCondition', 'theirPanels', 'theirGroups', 'theirNoGroups', 'theirOldGroups', 'theirElsewhere', 'store', 'storedLast', 'answerLast'],
 } as const;
@@ -114,6 +120,9 @@ async function play(order: readonly Act[]): Promise<string[]> {
   outlet = true;
   panelsWait = false;
   pendingPanels = null;
+  takenByPage = null;
+  let handedPanels: string | null = null;
+  let pickedAwaitingPanels: { theirs: number; copy: Record<Part, string> } | null = null;
   const wrong: string[] = [];
   /**
    * What each of the two stores holds that somebody else saved and this screen has not shown: single values, and a copy as a whole. `theirs` counts their saves:
@@ -139,6 +148,7 @@ async function play(order: readonly Act[]): Promise<string[]> {
       if (of !== side) wrong.push('sent to a store that was replaced');
       const [, patch, { expectedVersion }] = args, press = 'context' in patch ? making : null, { swapped } = of;
       if (press && running('this record').length > 0) wrong.push('sent while an overwrite of the record ran');
+      if (press && waiting.some(other => other.press !== null && other.of === of && other.press.record === record)) wrong.push('two overwrites in flight for one record');
       const judged = !swapped || swapped.from === of.store || (expectedVersion > swapped.at && !swapped.taken);
       let result: Awaited<ReturnType<Store['update']>>;
       const sent: Sent = { of, press, record, visit, stored: false, went: false, done: () => { done(result); }, fail: () => { reject(new Error('offline')); }, store: async () => {
@@ -197,7 +207,7 @@ async function play(order: readonly Act[]): Promise<string[]> {
       if (!sent.stored) await sent.store();
       if (sent.press) {
         sent.press.lost = true;
-        if (sent.went && sent.press.record === record) behind = true;
+        if (sent.went && (sent.press.record === record || sent.of === side)) behind = true;
       }
       sent.fail();
     });
@@ -209,18 +219,28 @@ async function play(order: readonly Act[]): Promise<string[]> {
     if (closed || running('this record').some(({ press }) => press!.panels !== stored(side.store).p)) begins();
     outlet = withPage;
     visit += 1;
+    handedPanels = stored(side.store).p;
+    takenByPage = null;
     await move(() => { tabs.activate('a', address); });
     hidden = false;
     closed = false;
   };
+  const pageTookHanded = () => outlet && pendingPanels === null && (handedPanels === null || takenByPage === handedPanels || serializePanels(shown.panels) === handedPanels);
   const acts: Record<Act, () => unknown> = {
     edit: () => edit(`e${count}`),
     editToStored: () => edit(stored(side.store).q),
     editBack: () => edit(conditions.at(-2) ?? '1'),
-    make: () => move(() => { shown.make(charts(...(shown.panels?.instances.map(({ id }) => id) ?? []), `made${count}`)); }),
+    make: () => move(() => { shown.make({ version: 1, instances: [...(shown.panels?.instances ?? []), chartInstance(`made${count}`)] }); }),
+    editChart: () => move(() => {
+      const current = shown.panels?.instances ?? [];
+      if (!current.length) return;
+      const [first, ...rest] = current;
+      shown.make({ version: 1, instances: [chartInstance(first!.id, `m${count}`), ...rest] });
+    }),
     regroup: () => move(() => { shown.regroup(groups(`g${count}`)); }),
     save: () => {
-      const of = side, mine: Press = { panels: JSON.stringify(shown.panels?.instances.map(({ id }) => id) ?? []), known: of.known, record, visit, accepted: behind || pendingPanels !== null || of.swapped !== null || running('another').length > 0, lost: false };
+      const of = side, handoverPending = outlet && handedPanels !== null && !pageTookHanded();
+      const mine: Press = { panels: outlet ? serializePanels(shown.panels) : '', known: of.known, record, visit, accepted: behind || handoverPending || of.swapped !== null || running('another').length > 0, lost: false };
       const runs = running('this record').length > 0;
       pressed.push(mine);
       making = mine;
@@ -236,8 +256,10 @@ async function play(order: readonly Act[]): Promise<string[]> {
           const refused = last === 'conflict';
           if (refused && !mine.accepted && of.theirs === Math.max(mine.known, of.own)) wrong.push('(ii) conflicted with oneself');
           if (mine.record === record && (result.ok || (refused && !hidden && mine.visit === visit))) behind = running('another').length > 0;
+          if (result.ok && mine.visit === visit) handedPanels = null;
           if (refused && !hidden && of === side && mine.record === record && mine.visit === visit) {
             tell(of);
+            handedPanels = null;
             of.renamed = false;
             if (!numberIsHigher(of)) of.swapped = null;
           }
@@ -255,10 +277,31 @@ async function play(order: readonly Act[]): Promise<string[]> {
     returnFirst: () => comesBack(false),
     page: () => { if (outlet) return undefined; outlet = true; return move(() => { redraw(); }); },
     deferPanels: () => { panelsWait = true; },
-    applyPanels: () => { panelsWait = false; if (pendingPanels) return move(() => { pendingPanels?.(); }); },
-    pick: async () => { await move(() => { void views.select('chart'); }); if (!pendingPanels || JSON.stringify(shown.panels?.instances.map(({ id }) => id) ?? []) === stored(side.store).p) tell(side); Object.assign(side, { renamed: false, swapped: null }); behind = false; begins(); },
-    renew: () => { handedAgain(); begins(); return move(() => { listeners.forEach(listener => listener()); }); },
-    scope: () => { handedAgain(); begins(); scope = !scope; return move(() => { platform.setGlobal({ scopeId: scope ? 'MEM2' : 'MEM' }); }); },
+    applyPanels: async () => {
+      panelsWait = false;
+      if (pendingPanels) await move(() => { pendingPanels?.(); });
+      if (pickedAwaitingPanels && pageTookHanded()) {
+        const { theirs: atPick, copy } = pickedAwaitingPanels;
+        pickedAwaitingPanels = null;
+        side.known = Math.max(side.known, atPick);
+        side.cameWith = copy.t;
+        if (side.theirs === atPick) tell(side);
+      }
+    },
+    pick: async () => {
+      const copy = stored(side.store);
+      const atPick = side.theirs;
+      handedPanels = copy.p;
+      takenByPage = null;
+      await move(() => { void views.select('chart'); });
+      if (pageTookHanded()) { tell(side); pickedAwaitingPanels = null; }
+      else pickedAwaitingPanels = { theirs: atPick, copy };
+      Object.assign(side, { renamed: false, swapped: null });
+      behind = false;
+      begins();
+    },
+    renew: () => { handedAgain(); handedPanels = stored(side.store).p; takenByPage = null; begins(); return move(() => { listeners.forEach(listener => listener()); }); },
+    scope: () => { handedAgain(); handedPanels = stored(side.store).p; takenByPage = null; begins(); scope = !scope; return move(() => { platform.setGlobal({ scopeId: scope ? 'MEM2' : 'MEM' }); }); },
     read: () => move(() => { views.refresh(); }),
     rename: async () => { act(() => { void views.update('chart', { name: `n${count}` }, { expectedVersion: side.store.rows.get('chart')!.version }); }); await quiet(); },
     theirCondition: () => theirs({ page: [['q', `c${count}`]] }, 'q'),
@@ -286,13 +329,13 @@ async function play(order: readonly Act[]): Promise<string[]> {
     side.unseen = side.unseen.filter(({ part, value }) => part !== 't' || value !== side.cameWith);
     if (JSON.stringify(stored(side.store)) === side.cameFrom) side.unshown = null;
     if (hidden) return;
-    const now: Record<Part, string | null> = { q: q(), p: outlet ? JSON.stringify(shown.panels?.instances.map(({ id }) => id) ?? []) : null, t: JSON.stringify({ rows: tableKept }), c: null }, held = stored(side.store);
+    const now: Record<Part, string | null> = { q: q(), p: outlet ? serializePanels(shown.panels) : null, t: JSON.stringify({ rows: tableKept }), c: null }, held = stored(side.store);
     side.unseen = side.unseen.filter(({ part, value }) => now[part] !== value);
     if (side.unshown && now.q === held.q && now.p === held.p && (!side.unshown.groups || now.t === held.t || side.cameWith === held.t)) side.unshown = null;
   };
   const run = async (next: Act) => {
     if (hidden ? (ACTS.shown as readonly Act[]).includes(next) : (ACTS.hidden as readonly Act[]).includes(next)) return;
-    if (!outlet && (next === 'make' || next === 'regroup' || next === 'save' || next === 'pick')) return;
+    if (!outlet && (next === 'make' || next === 'editChart' || next === 'regroup' || next === 'save')) return;
     count += 1;
     await acts[next]();
     look();
@@ -464,5 +507,15 @@ describe('an overwrite in generated orders (#4523)', () => {
 
   it.each([1000, 2000, 3000])('goes against none of the three in the orders drawn from %d', { timeout: LOADED }, async seed => {
     expect(await playAll(drawnOrders(seed, 200))).toEqual({ played: 200, failed: '' });
+  });
+
+  it('catches late-registration loss, pick-before-registration loss, and chart setting loss', { timeout: LOADED }, async () => {
+    const targeted: readonly (readonly Act[])[] = [
+      ['make', 'edit', 'save', 'stored', 'edit', 'leave', 'returnFirst', 'deferPanels', 'page', 'answer', 'save'],
+      ['make', 'editChart', 'save', 'stored', 'edit', 'leave', 'returnFirst', 'deferPanels', 'page', 'answer', 'save'],
+      ['leave', 'returnFirst', 'theirPanels', 'pick', 'deferPanels', 'page', 'save'],
+      ['edit', 'save', 'leave', 'deferPanels', 'return', 'save'],
+    ];
+    expect(await playAll(targeted)).toEqual({ played: targeted.length, failed: '' });
   });
 });
