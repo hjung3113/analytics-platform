@@ -518,7 +518,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
       neutralTrackColor ??= color(DENSE_TRACK_TOKEN);
       paintDenseBins(ctx, paintedRow, stateColors, neutralTrackColor);
     }
-    const denseDrawn = paintedDenseRows.size > 0;
+    const denseDrawn = [...paintedDenseRows.values()].some((row) => row.bins.length > 0);
     if (denseDrawn !== lastDenseDrawn.current) {
       lastDenseDrawn.current = denseDrawn;
       denseObserver.current?.(denseDrawn);

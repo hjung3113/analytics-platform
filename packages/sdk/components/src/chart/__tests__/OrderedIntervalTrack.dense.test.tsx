@@ -596,6 +596,36 @@ describe('OrderedIntervalTrack dense bins (#4560)', () => {
     expect(tip).toContain('활성 50% · 구간 없음 50%');
   });
 
+  it('hides the legend key while no bin is painted, and shows it again once an answer paints one', async () => {
+    let resizeCb: ResizeObserverCallback | undefined;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(cb: ResizeObserverCallback) { resizeCb = cb; }
+      observe() {}
+      disconnect() {}
+    });
+    let answer!: (items: OrderedTrackItem[]) => void;
+    const loader = vi.fn(() => new Promise<OrderedTrackItem[]>(resolve => { answer = resolve; }));
+    const item = (orderEnd: number, orderStart = 159): OrderedTrackItem => ({ id: 'seed', laneKey: 'dense', orderStart, orderEnd, state: 'active', label: 'Seed' });
+    const items = [item(162)];
+    const track = (domain: [number, number]) => (
+      <I18nProvider>
+        <OrderedIntervalTrack ariaLabel="Track" lanes={[{ laneKey: 'dense', label: 'Dense Lane' }]} states={states} domain={domain} initialView={[0, 160]} onRangeRequest={loader} items={items} />
+      </I18nProvider>
+    );
+    const { rerender } = render(track([0, 400]));
+    Object.defineProperty(document.querySelector('[data-ordered-scroll]'), 'clientWidth', { configurable: true, value: 272 }); // plotWidth = 160
+    act(() => resizeCb?.([], {} as ResizeObserver));
+    const key = () => screen.getByText('묶음: 가장 긴 상태');
+    expect(key()).not.toHaveClass('invisible');
+    // The view moves to [161, 321]: the item reaches into it, but its known part ends at 160.
+    rerender(track([161, 400]));
+    expect(key()).toHaveClass('invisible');
+    await act(async () => { answer([item(163, 161)]); await Promise.resolve(); });
+    expect(key()).not.toHaveClass('invisible');
+    fireEvent.pointerMove(screen.getByRole('img', { name: 'Track' }), { clientX: 114, clientY: 12 });
+    expect(screen.getByText(/확대하면 하나씩 보임/).textContent).toContain('Dense Lane · 161–169');
+  });
+
   it('excludes partialGaps from uncovered shares on seed items through first pending, rejected and answered, and without a loader (C2)', async () => {
     let resizeCb: ResizeObserverCallback | undefined;
     vi.stubGlobal('ResizeObserver', class {

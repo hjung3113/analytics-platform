@@ -300,7 +300,7 @@ export function createLaneRenderer(input: RendererInput) {
         prevDrawn.plotWidth !== plotWidth || prevDrawn.height !== height || prevDrawn.sourceModel !== sourceModel ||
         prevDrawn.model.rowInset !== model.rowInset || prevDrawn.lang !== lang || prevDrawn.cache !== cache)
     ) { tooltip.hidden = true; lastHover = null; hoverIsBin = false; onHover(null); }
-    const denseDrawn = paintedRows.size > 0;
+    const denseDrawn = [...paintedRows.values()].some((row) => row.bins.length > 0);
     if (denseDrawn !== lastDenseDrawn) { lastDenseDrawn = denseDrawn; onDenseChange?.(denseDrawn); }
     ctx.restore();
   }
