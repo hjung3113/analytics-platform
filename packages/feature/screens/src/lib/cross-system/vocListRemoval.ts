@@ -77,14 +77,6 @@ export function useVocListRemovalRevision(
   );
 }
 
-function isPublicQuery(query: Query): boolean {
-  return (
-    query.queryKey[0] === 'vocs' &&
-    query.queryKey[1] === 'public' &&
-    query.queryKey[2] === 'pages'
-  );
-}
-
 function revisionFamilyOf(query: Query): VocListRevisionFamily | null {
   if (query.queryKey[0] !== 'vocs') return null;
   const view = query.queryKey[1];
@@ -208,6 +200,7 @@ export function removeVocFromLists(
         for (const query of client.getQueryCache().findAll({ queryKey: ['vocs', family] })) markVocListAnswer(client, query);
       });
     }
-    if (affected.some((query) => !isPublicQuery(query))) invalidateNavCounts(client);
+    // The counts cover VOCs that no loaded list holds, so they do not depend on what is cached. The public list has no count.
+    if (families.some((key) => key[1] !== 'public')) invalidateNavCounts(client);
   });
 }

@@ -1,11 +1,17 @@
 // One VOC, or two, leave the lists: every state a list can be in, for every list kind, with real hooks and only the transport controlled.
-import { type QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { type QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createFeatureQueryClient } from '../../../../lib/query/query-client';
-import { removeVocFromLists } from '../../../../lib/cross-system/vocListRemoval';
+import { NAV_COUNTS_QUERY_KEY } from '../../../../lib/query/navCounts';
+import {
+  OPERATOR_VOC_LIST_FAMILIES,
+  PUBLIC_VOC_PAGES_KEY,
+  removeVocFromLists,
+  stripVocFromCachedLists,
+} from '../../../../lib/cross-system/vocListRemoval';
 import { useTriagePages } from '../useTriagePages';
 import { useVocListPages } from '../useVocListPages';
 
@@ -170,5 +176,51 @@ describe.each(['inbox', 'my', 'triage'] as const)('a VOC leaves the %s list', (k
     const again = mountList(kind);
     expect(again.ids()).toEqual([B, C]);
     await waitFor(() => expect(reads).toHaveLength(2));
+  });
+});
+
+describe('the menu counts after a VOC is refused', () => {
+  /** A badge on screen. `asked`: how often the counts were read. */
+  const mountBadge = async () => {
+    let served = 2;
+    const read = vi.fn(async () => ({ triage: served }));
+    const badge = renderHook(() => useQuery({ queryKey: [...NAV_COUNTS_QUERY_KEY, MS], queryFn: read }), { wrapper });
+    await waitFor(() => expect(badge.result.current.data).toEqual({ triage: 2 }));
+    served = 1;
+    return { shown: () => badge.result.current.data?.triage, asked: () => read.mock.calls.length };
+  };
+
+  it.each([
+    ['every family', undefined],
+    ['the operator families', OPERATOR_VOC_LIST_FAMILIES],
+  ])('%s, with the VOC in no loaded list: the counts are read once more, the lists are not', async (_name, families) => {
+    const badge = await mountBadge();
+    const list = mountList('inbox');
+    await (await read(0)).answer({ status: 200, ids: [B, C] });
+    await act(async () => { removeVocFromLists(client, A, families); });
+    await waitFor(() => expect(badge.shown()).toBe(1));
+    expect(badge.asked()).toBe(2);
+    expect(reads).toHaveLength(1);
+    expect(list.ids()).toEqual([B, C]);
+  });
+
+  it('with no list opened yet: the counts are read once more', async () => {
+    const badge = await mountBadge();
+    await remove(A);
+    await waitFor(() => expect(badge.shown()).toBe(1));
+    expect(badge.asked()).toBe(2);
+  });
+
+  it('the public family alone: the counts are not read', async () => {
+    const badge = await mountBadge();
+    client.setQueryData(PUBLIC_VOC_PAGES_KEY, { pages: [{ items: [{ id: A }, { id: B }] }], pageParams: [undefined] });
+    await act(async () => {
+      removeVocFromLists(client, A, [PUBLIC_VOC_PAGES_KEY]);
+      stripVocFromCachedLists(client, B, [PUBLIC_VOC_PAGES_KEY]);
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(client.getQueryData(PUBLIC_VOC_PAGES_KEY)).toMatchObject({ pages: [{ items: [] }] });
+    expect(badge.asked()).toBe(1);
+    expect(badge.shown()).toBe(2);
   });
 });
