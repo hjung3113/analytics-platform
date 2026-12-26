@@ -10,6 +10,32 @@ export interface RereadFailure {
   onRetry: () => void;
 }
 
+/** The one «다시 시도» of a failed detail read. It keeps its focus while the read runs, and asks once. */
+export function ReadAgainButton({
+  failure: { retrying, onRetry },
+  ref,
+}: {
+  failure: RereadFailure;
+  ref: React.Ref<HTMLButtonElement>;
+}): React.ReactElement {
+  return (
+    <Button
+      ref={ref}
+      type="button"
+      variant="secondary"
+      size="sm"
+      aria-busy={retrying || undefined}
+      aria-disabled={retrying || undefined}
+      className="shrink-0 aria-disabled:opacity-50"
+      onClick={() => {
+        if (!retrying) onRetry();
+      }}
+    >
+      다시 시도
+    </Button>
+  );
+}
+
 /** Without a scroll: the person stays where they are reading. */
 function focusDetail(detailRef: React.RefObject<HTMLElement | null>): void {
   detailRef.current?.focus({ preventScroll: true });
@@ -21,15 +47,18 @@ function focusDetail(detailRef: React.RefObject<HTMLElement | null>): void {
  * It sticks to the top of the scroll area for as long as its parent box is in view, so draw it as a child of the box that holds
  * the whole detail. It is 4px wider than the content on each side, over focus rings and letter edges that stand out of it, and
  * opaque, because the tint of the Callout lets the content below show through.
+ * `surface`: what the detail stands on, so that the opaque line does not show as a frame around the band: a white `card` or the `canvas` of a page.
  * `framed`: the host draws it outside the scroll area, on a surface of its own.
  */
 export function RereadFailedNotice({
-  failure: { count, retrying, onRetry },
+  failure,
   detailRef,
+  surface = 'card',
   framed = false,
 }: {
   failure: RereadFailure;
   detailRef: React.RefObject<HTMLElement | null>;
+  surface?: 'card' | 'canvas';
   framed?: boolean;
 }): React.ReactElement {
   const retryButton = React.useRef<HTMLButtonElement>(null);
@@ -44,8 +73,11 @@ export function RereadFailedNotice({
   return (
     <div
       role="alert"
+      data-voc-reread-notice={framed ? undefined : ''}
       className={
-        framed ? undefined : 'sticky top-[var(--page-sticky-offset,0px)] z-20 -mx-1 mb-2 shrink-0 bg-surface-card px-1 py-2'
+        framed
+          ? undefined
+          : `sticky top-[var(--page-sticky-offset,0px)] z-20 -mx-1 mb-2 shrink-0 px-1 py-2 ${surface === 'canvas' ? 'bg-surface-canvas' : 'bg-surface-card'}`
       }
     >
       <Callout
@@ -54,24 +86,11 @@ export function RereadFailedNotice({
         action={
           // The button is taller than a line of text: it reaches into the padding, so its middle is that of the first line.
           <div className="-my-1.5 flex">
-            <Button
-              ref={retryButton}
-              type="button"
-              variant="secondary"
-              size="sm"
-              aria-busy={retrying || undefined}
-              aria-disabled={retrying || undefined}
-              className="shrink-0 aria-disabled:opacity-50"
-              onClick={() => {
-                if (!retrying) onRetry();
-              }}
-            >
-              다시 시도
-            </Button>
+            <ReadAgainButton ref={retryButton} failure={failure} />
           </div>
         }
       >
-        <span key={count} className="break-keep">최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.</span>
+        <span key={failure.count} className="break-keep">최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.</span>
       </Callout>
     </div>
   );
