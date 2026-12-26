@@ -76,6 +76,32 @@ it.each([false, true])('clears the main selection across a remount and preserves
   expect(window.sessionStorage.getItem(legacy)).toBe(saved.id);
 });
 
+// A click can come between the paint of the restored selection and the effects of that render, as on a busy page.
+it.each([false, true])('keeps a selection cleared as soon as it is painted cleared after a remount (refused write: %s)', async refused => {
+  // What a refused write keeps outlives a test, so each case has its own user.
+  const id = `00000000-0000-4000-8000-00000000001${Number(refused)}`;
+  const earlier = `platform:saved-view:selected:${id}:${moduleId}`;
+  window.sessionStorage.setItem(earlier, saved.id);
+  const tree = setup(false);
+  const view = render(tree(id));
+  await new Promise<void>(resolve => {
+    const observer = new MutationObserver(() => {
+      if (screen.getByLabelText('selection').textContent !== saved.id) return;
+      observer.disconnect();
+      if (refused) vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Storage refused'); });
+      screen.getByRole('button', { name: 'Clear' }).click();
+      resolve();
+    });
+    observer.observe(view.container, { childList: true, characterData: true, subtree: true });
+  });
+  await selected('none');
+  view.unmount();
+  render(tree(id));
+  await waitFor(() => expect(screen.getByLabelText('selection').textContent).not.toBe('loading'));
+  expect(screen.getByLabelText('selection').textContent).toBe('none');
+  expect(window.sessionStorage.getItem(earlier)).toBe(saved.id);
+});
+
 it('isolates the selection when a mounted selector changes to a colliding old identity', async () => {
   const tree = setup(true);
   const first = `platform:saved-view:main-selected:v2:${JSON.stringify([user, moduleId])}`;
