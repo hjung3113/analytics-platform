@@ -236,6 +236,8 @@ platform-api의 `menuQuery`·`menuAction`은 `apps/platform-api/src/modules/menu
 
 묶음이 다루지 않는 것(메뉴별 수치·행, `maxHours` 등 한도 경계값 — `maxRows`는 초과 표본만, `maxEquipment`는 `equipmentLimit` 표본이 있을 때 경계를 검사한다, 시간 도메인 경계값, 메뉴 조회 원천의 비 mart `trust: null` — 주석·`accessDirectory`의 비 mart 응답은 검사한다)은 메뉴 테스트와 E2E(`pnpm e2e`)가 맡는다.
 
+- 재지 않음, 사내 서버에서 잴 것: 설비 64대와 긴 기간으로 `hwTime.matrix`를 `runCounts` 없이, 그리고 넣어서 요청한 응답 시간(#4391).
+
 ## 5. 세션·사용자
 
 - 클라이언트는 사용자 id·actor를 보내지 않는다. 사용자는 서버가 세션으로 찍는다(활용률·오류 보고·감사·내 VOC).

@@ -35,12 +35,12 @@
 
 | 질문 | 필드·지표 | 엔드포인트 |
 | --- | --- | --- |
-| Q2 | 설비 × Module 셀의 Module 평균·Motion 평균과 판정 | `hwTime.matrix` |
+| Q2 | 설비 × Module 셀의 Module 평균·Motion 평균과 판정, 요청하면 Motion별 회차 수·소요 초 합과 판정한 Motion의 이탈 회차 수 | `hwTime.matrix` |
 | Q3 | Module의 Motion별 평균과 판정 | `hwTime.matrix`, `hwTime.motionStats` |
 | Q4 | 회차 소요 초, 표본 shown/total, 전체 모집단 구간별 회차 수 | `hwTime.runs`, `hwTime.distribution` |
 | Q5 | 일별 평균과 판정, 설비 × 일 판정 | `hwTime.runs`(`daily`), `hwTime.equipmentDays` |
 | Q6 | 기준 변경 감사 이벤트 | `hwTime.boundHistory` |
-| Q7 | 단계별 원본 행, 내보내기 행, 선택한 회차의 원본 행 | `hwTime.levelRows`, `hwTime.tableRows`, `hwTime.exportRows`, `hwTime.trend`, `hwTime.runRows` |
+| Q7 | 단계별 원본 행, 내보내기 행, 선택한 회차의 원본 행(회차 ID 단건 조회 포함) | `hwTime.levelRows`, `hwTime.tableRows`, `hwTime.exportRows`, `hwTime.trend`, `hwTime.runRows` |
 
 ## 2. 데이터 계약
 
@@ -81,10 +81,12 @@
   - 제안: 역채움, `menus/mars/hw-time/src/panels.ts`
 - **D10** 서버는 Motion 평균과 HTM 판정을 계산하고, Motion 평균의 합을 Module 값으로 낸다. 기존 차트의 히트맵은 Motion 드릴 전에는 체크한 Motion 값의 합을, Motion으로 드릴한 뒤에는 그 Motion의 서버 값만 표시한다. 깊이 1의 차트는 그 합의 Module 타입별 평균을 설비마다 표시한다. «종류로 만들기»의 Module·Motion 지표에는 `reaggregation: 'none'`을 선언해 서버 값을 설비·일·Motion에 걸쳐 재집계하지 않는다. 4단계 구간 분석은 별도의 회차 합계와 횟수를 사용한다. 선택한 날짜의 설비별 합을 횟수의 합으로 나누어 평균을 구하고, 전체 기간 평균과의 차이를 표시한다. 일별 평균을 다시 평균하지 않으며 구간 평균에는 HTM 판정을 붙이지 않는다.
   - Module 판정 롤업(및 체크한 Motion만 따르는 화면의 판정 롤업)은 값 기반 상태 우선순위 `상한 초과 > 하한 미달 > 미측정(값 없음, 판정 불가) > 정상 > 기준 없음(값 있음, 판정 불가)` 순서를 따른다(`rollUpHtm`). 판단 대상 Motion 가운데 값이 없는 항목이 하나라도 있고 나머지 항목이 정상이면(값이 있으나 기준이 없는 항목 포함) 결과는 «판정 불가»다. 체크를 따르는 화면(설비 × Module 히트맵, 산점도·추세 «Module 시간», 원본 표 Motion 단계)은 대상 Module에 속한 체크 Motion(`motionsByModule`)만 판정해 체크하지 않은 `상한 초과`나 미측정이 섞이지 않게 하고, 원본 표 Motion 단계는 체크·적용 대상 Motion 값이 명시적 `null`이고 서버 판정 항목이 없어도 미측정으로 집계한다(명시된 서버 사유와 생략·비대상 값은 유지). 체크를 무시하는 화면(설비 × 날짜 히트맵, 원본 표 Module 단계의 서버 Module 판정)은 서버의 전체 Motion 롤업을 따른다.
+  - `hwTime.matrix`는 선택 매개변수 `runCounts: true`를 받는다. 요청한 경우에만 각 셀에 `runCounts`를 싣고, 지원하지 않는 서버는 필드를 생략한다. 생략은 «세지 않음»이며 0이 아니다. Motion별 항목은 `{ total, sumSeconds, over?, under? }`이다. `total`은 표본이 아니라 적용 기간의 전체 회차 수이고, `sumSeconds`는 `total`이 센 모든 회차의 소요 초 합이다. 총 소요 시간은 `sumSeconds`이며 화면이 평균 × `total`로 계산하지 않는다. 같은 적용 Context와 기간에서 한 설비·Module·Motion을 판정·날짜·`runId`로 더 좁히지 않고 비교하면, `total`은 `hwTime.motionDays`의 일별 회차 수 합과 `hwTime.runRows.total`과 같고, `sumSeconds`는 `hwTime.motionDays`의 일별 `sumSeconds` 합과 같다. `over`·`under`는 평균과 같은 HTM 기준으로 판정한 개별 이탈 회차 수다. 판정한 Motion은 0건이어도 두 키를 모두 싣고, 판정 불가 Motion은 둘 다 싣지 않는다. 없는 키는 «판정하지 않음»이며 0으로 읽지 않는다. 여러 칸을 더할 때 세지 않은 칸이 하나라도 있으면 합계를 내지 않는다(`sumMotionRunCounts`). 평균이 정상인 Motion도 `over > 0`일 수 있으므로 화면은 «평균 이탈»과 «회차 이탈»을 구분한다. `runCounts`는 배치가 아니라 그 수가 필요한 패널이 열려 있을 때만 요청하며, 조건이 같은 패널은 한 요청을 나눈다. 계약은 평균을 먼저 보이고 뒤이어 `runCounts: true` 요청으로 회차 수를 채우는 흐름을 허용한다. 옛 선언이 배포된 서버는 선언에 없는 매개변수를 받으면 조회 전체를 거절하므로(`outcome: 'error'`), 화면은 `runCounts` 없이도 동작할 수 있어야 한다.
   - 이유: 판정 키(Maker + Model + PPID + Recipe + Module + Motion)를 서버만 안다.
   - 제안: 판정 계약 #1794, `newPanelData.ts`의 `heatmapValues`, `stepped.ts`의 `chartRows`, `chartFields`의 `reaggregation: 'none'`(#2761)
 - **D11** 산점도는 표본이고 `shown`/`total`을 함께 낸다. 일별 평균과 분포 구간은 표본 전 전체 모집단에서 서버가 계산한다. `hwTime.motionDays`는 같은 조회 조건과 Module·Motion 드릴, 판정(`verdict`), 날짜(`date`)를 적용한 전체 회차를 집계한다. 응답은 전체 기간의 분포 경계·횟수와 기준선, 일별 설비 회차 수·초 합계와 분포 구간별 횟수를 싣는다. 데이터의 크기는 일 수 × (설비 수 + 분포 구간 수)에 비례한다. Scope, 시간 커버리지, 64대 상한 및 초과 응답은 기존 분포 조회와 같다.
-  회차 원본 조회 `hwTime.runRows`(#4390, 소유자 결정 B 2026-12-19)는 같은 조회 조건과 드릴·판정·날짜에 설비 선택(`motionEquipment`, 기존 키)과 벽시계 일 범위(`fromDate`·`toDate`, 양끝 포함)를 적용한 모든 회차를 표본 없이 페이지로 낸다. 행은 회차 ID, 설비 ID, Module, Motion, 원천 시각(`at`), 소요 초, 판정이다. `total`은 걸러진 모집단의 정확한 건수다. 정렬은 첫 `sorting` 키만 쓴다. 정렬이 없거나 값이 같으면 회차 시각, 회차 ID 오름차순으로 순서를 고정해 페이지 사이에 반복되거나 빠지는 행이 없다. 일 범위는 둘 다 주거나 둘 다 생략해야 하고 D1의 날짜 규칙대로 적용 기간과 겹쳐야 한다. 반쪽·역순·형식이 틀린 범위와 형식이 틀린 설비 ID는 원본 표의 설비 거르기와 같게 거절한다. 적용 모집단 밖의 설비 ID는 빈 교집합이며 데이터를 더하지 않는다. `hwTime.motionDays`는 같은 설비 선택을 받아 좁힌 모집단을 집계한다(생략하면 기존 응답). 두 조회는 같은 회차 모집단을 읽으므로 같은 조건에서 범위 안 날짜의 `motionDays` 설비 회차 수 합은 `runRows.total`과 같다. 설비 상한·Scope·필수 Context·시간 커버리지는 `motionDays`와 같다.
+  회차 원본 조회 `hwTime.runRows`(#4390, 소유자 결정 B 2026-12-19)는 같은 조회 조건과 드릴·판정·날짜에 설비 선택(`motionEquipment`, 기존 키)과 벽시계 일 범위(`fromDate`·`toDate`, 양끝 포함)를 적용한 모든 회차를 표본 없이 페이지로 낸다. 행은 회차 ID, 설비 ID, Module, Motion, 원천 시각(`at`), 소요 초, 판정이다. `total`은 걸러진 모집단의 정확한 건수다. 정렬은 첫 `sorting` 키만 쓴다. 정렬이 없거나 값이 같으면 회차 시각, 회차 ID 오름차순으로 순서를 고정해 페이지 사이에 반복되거나 빠지는 행이 없다. 일 범위는 둘 다 주거나 둘 다 생략해야 하고 D1의 날짜 규칙대로 적용 기간과 겹쳐야 한다. 반쪽·역순·형식이 틀린 범위와 형식이 틀린 설비 ID는 원본 표의 설비 거르기와 같게 거절한다. 적용 모집단 밖의 설비 ID는 빈 교집합이며 데이터를 더하지 않는다. `hwTime.motionDays`는 같은 설비 선택을 받아 좁힌 모집단을 집계한다(생략하면 기존 응답). 두 조회는 같은 회차 모집단을 읽으므로 `runId`를 주지 않은 같은 조건에서 범위 안 날짜의 `motionDays` 설비 회차 수 합은 `runRows.total`과 같다. 설비 상한·Scope·필수 Context·시간 커버리지는 `motionDays`와 같다.
+  - `hwTime.runRows`는 선택 매개변수 `runId`를 받는다. `runId`는 불투명한 식별자이며 설비를 찾기 위해 해석하지 않는다. 같은 적용 모집단·필터·권한 안에서 0건 또는 1건으로 좁히기만 하며, 다른 room·기간·Module·설비 선택·판정·날짜 범위의 ID는 알 수 없는 ID와 같게 빈 결과(`total: 0`)로 답한다. 문자열이 아니거나 비었거나 공백뿐인 값은 다른 형식 오류와 같게 거절하고, 그 밖의 값은 받은 그대로 비교한다. `total`은 0 또는 1이며 페이지 규칙은 유지한다.
   산점도 점의 툴팁과 «표로 보기»의 이름은 해당 회차의 원천 시각(`HwTimeRunObservation.at`)을 표시한다. [Kernel §6.3](../../../../docs/contract/kernel/06-04-time-contract.md#ctx-time)에 따라 설비 시각의 날짜와 정밀도를 보존한다.
   회차 시간은 툴팁과 표에서 소수 둘째 자리까지 표시한다. 점 위치, HTM 기준·판정과 CSV에는 원래 값을 쓴다.
   - 이유: 회차 점을 다 그리지 않으면서 평균과 분포는 표본에 휘둘리지 않게 하고, 선택 줄이 가리키는 회차는 원본 표에서 빠짐없이 보게 한다.
