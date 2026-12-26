@@ -656,12 +656,13 @@ export function OutcomeFollowUpReview({
 }) {
   const controlled = selection !== undefined;
   const queryClient = useQueryClient();
-  const readUpdateCount =
-    queryClient.getQueryState(surveyKeys.outcomeRead(survey.id))?.dataUpdateCount ?? 0;
+  const cachedRead = readOutcomeQuerySnapshot(queryClient, survey.id, followUpRead);
   const [refusedWrites, setRefusedWrites] = useState<Record<string, RefusedDecisionWrite>>({});
-  const activeRefusedWrites = followUpRead
-    ? pruneAllowedRefusedWrites(refusedWrites, followUpRead, readUpdateCount)
-    : refusedWrites;
+  // The cache can be one read ahead of the screen. The older read still shown says nothing about what came after a refusal.
+  const activeRefusedWrites =
+    followUpRead && followUpRead === cachedRead.followUpRead
+      ? pruneAllowedRefusedWrites(refusedWrites, followUpRead, cachedRead.readUpdateCount)
+      : refusedWrites;
   if (activeRefusedWrites !== refusedWrites) setRefusedWrites(activeRefusedWrites);
   const [hasRead, setHasRead] = useState(false);
   const [localSelectedId, setLocalSelectedId] = useState<string | null>(null);

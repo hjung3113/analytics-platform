@@ -1,11 +1,13 @@
 import { MS_1, S1, S1_ID } from '../../__tests__/surveys-seam-fixtures';
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
 import { type OutcomeSurveyReadPayload } from '../../hooks/useOutcomeFollowUp';
+import { OutcomeFollowUpReview } from '../../components/results/OutcomeFollowUpReview';
 import { surveyKeys } from '../../hooks/useSurveys';
 import { type SurveyRead } from '../../policy/resultsReadDenial';
 import { SurveyFollowUpScreen } from '../SurveyFollowUpScreen';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import type * as React from 'react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -433,5 +435,77 @@ describe('OutcomeFollowUpReview terminal refusal blocking (C22)', () => {
     await waitFor(() => expect(submitA3).toBeEnabled());
     await user.click(submitA3);
     await waitFor(() => expect(env.postCalls).toBe(3));
+  });
+
+  it('keeps the block while the screen still shows an older read than the one cached when the refusal arrived', async () => {
+    const user = userEvent.setup();
+    const post = deferred<Response>();
+    let postCalls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        if ((init?.method ?? 'GET').toUpperCase() !== 'POST') return json({});
+        postCalls += 1;
+        return post.promise;
+      }),
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    // The cache and the screen are driven apart by hand: the cache takes a read before its observers render it.
+    type FollowUp = NonNullable<React.ComponentProps<typeof OutcomeFollowUpReview>['followUpRead']>;
+    const results = makeResultsPayload() as unknown as NonNullable<
+      React.ComponentProps<typeof OutcomeFollowUpReview>['results']
+    >;
+    const cacheRead = (value: number): FollowUp => {
+      const base = makeFollowUpPayload('mark');
+      const followUp = {
+        ...base,
+        items: base.items.map((item) => ({
+          ...item,
+          low_answers: item.low_answers.map((answer) => ({ ...answer, value })),
+        })),
+      } as unknown as FollowUp;
+      const stored = queryClient.setQueryData(surveyKeys.outcomeRead(S1_ID), {
+        data: { kind: 'agreed', access: 'holder', results, followUp },
+      }) as unknown as { data: { followUp: FollowUp } };
+      return stored.data.followUp;
+    };
+    const view = (followUpRead: FollowUp) => (
+      <QueryClientProvider client={queryClient}>
+        <HostSeamProvider value={seam}>
+          <OutcomeFollowUpReview
+            survey={{ ...S1, type: 'outcome', status: 'closed', questions: [] } as never}
+            followUpRead={followUpRead}
+            results={results}
+            renderDetail={(parts) => <aside>{parts.body}</aside>}
+          />
+        </HostSeamProvider>
+      </QueryClientProvider>
+    );
+    const read1 = cacheRead(1);
+    const { rerender } = render(view(read1));
+    await user.click(await screen.findByRole('button', { name: '후속 조치 없음…' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.type(within(dialog).getByTestId('follow-up-decision-reason'), '겹친 읽기 사유');
+    const submit = within(dialog).getByRole('button', { name: '후속 조치 없음' });
+    await user.click(submit);
+    await waitFor(() => expect(postCalls).toBe(1));
+
+    const read2 = cacheRead(2);
+    expect(read2).not.toBe(read1);
+    post.resolve(
+      json({ code: 'conflict.stale_write', message: 'stale', detail: { failure_code: 'recovery_item_resolved' } }, 409),
+    );
+    expect(await within(dialog).findByTestId('follow-up-decision-notice')).toHaveTextContent('이미 처리된 응답입니다.');
+    expect(submit).toBeDisabled();
+
+    // The read cached before the refusal reaches the screen: it is not a newer read either.
+    rerender(view(read2));
+    expect(submit).toBeDisabled();
+    await user.click(submit);
+    expect(postCalls).toBe(1);
+
+    // A read after the refusal that allows the action lifts the block.
+    rerender(view(cacheRead(3)));
+    await waitFor(() => expect(submit).toBeEnabled());
   });
 });
