@@ -616,7 +616,7 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
         /** The first one, or the one `at` that place, is in the store, and its answer still waits. */
         store: async (at = 0) => { const write = waiting[at]!; write.stored = write.store(); await quiet(); },
         /** Answers it: as the store has it, with `ending`, or with a failure of the transport. */
-        land: async (ending?: true | { ok: false; reason: string }, at = 0) => {
+        land: async (ending?: true | { ok: false; reason: string } | { ok: true; value: unknown }, at = 0) => {
           const first = waiting.splice(at, 1)[0]!;
           await act(async () => {
             if (ending === true) first.fail(new Error('offline'));
@@ -719,8 +719,9 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
     });
 
     describe('two writes of this screen, one over the other, answered in the wrong order (#4828)', () => {
-      const answeredBackwards = async (between: (held: ReturnType<typeof holdWrites>) => Promise<unknown>) => {
-        const store = await mount([view(menuId), view(menuId, 'second', '2')]);
+      type Held = ReturnType<typeof holdWrites>;
+      const answeredBackwards = async (between: (held: Held) => Promise<unknown>, beforeLast: (held: Held, store: Store) => Promise<unknown> = async () => {}) => {
+        const store = await mount([view(menuId), { ...view(menuId, 'second', '2'), version: 2 }]);
         await edit('9');
         const held = holdWrites(store);
         act(() => { void views.update('chart', { myMenu: true }, { expectedVersion: 1 }); });
@@ -729,6 +730,7 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
         act(() => { void views.update('chart', { name: 'renamed' }, { expectedVersion: row(store)!.version }); });
         await held.store(1);
         await held.land(undefined, 1);
+        await beforeLast(held, store);
         await held.land();
         held.free();
         expect(row(store)).toMatchObject({ name: 'renamed', myMenu: true });
@@ -736,6 +738,20 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
       };
       it('let the next save through when nobody stored anything in between', async () => {
         const store = await answeredBackwards(async () => {});
+        expect([await save(), storedQ(store)]).toEqual(['saved', '9']);
+      });
+      // Both go over version 2, as the second write did.
+      it.each([
+        ['another view is renamed', async (held: Held) => {
+          act(() => { void views.update('second', { name: 'other' }, { expectedVersion: 2 }); });
+          await held.land(undefined, 1);
+        }],
+        ['a write that changes nothing is answered', async (held: Held, store: Store) => {
+          act(() => { void views.update('chart', {}, { expectedVersion: 2 }); });
+          await held.land({ ok: true, value: { view: { ...row(store)!, version: 2 }, canEdit: true } }, 1);
+        }],
+      ])('let the next save through when %s before the last answer', async (_name, beforeLast) => {
+        const store = await answeredBackwards(async () => {}, beforeLast);
         expect([await save(), storedQ(store)]).toEqual(['saved', '9']);
       });
       it('do not when a colleague changed the conditions between them and put them back', async () => {
