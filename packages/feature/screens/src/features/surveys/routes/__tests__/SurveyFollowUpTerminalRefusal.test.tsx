@@ -99,7 +99,7 @@ function mountScreen(options: {
   });
   let followUpGets = 0;
   let postCalls = 0;
-  let heldFollowUpGet: ReturnType<typeof deferred<Response>> | null = null;
+  let heldFollowUpGets: Array<ReturnType<typeof deferred<Response>>> = [];
   let holdNextFollowUpGet = false;
 
   vi.stubGlobal(
@@ -125,8 +125,9 @@ function mountScreen(options: {
       if (url.pathname === `/surveys/${S1_ID}/outcome-follow-up`) {
         followUpGets += 1;
         if (holdNextFollowUpGet) {
-          heldFollowUpGet = deferred<Response>();
-          return heldFollowUpGet.promise;
+          const pending = deferred<Response>();
+          heldFollowUpGets.push(pending);
+          return pending.promise;
         }
         return json(options.followUpPayload ? options.followUpPayload(followUpGets) : makeFollowUpPayload(options.action));
       }
@@ -151,8 +152,9 @@ function mountScreen(options: {
 
   const releaseFollowUpGet = (payload = makeFollowUpPayload(options.action)) => {
     holdNextFollowUpGet = false;
-    heldFollowUpGet?.resolve(json(payload));
-    heldFollowUpGet = null;
+    const pending = heldFollowUpGets;
+    heldFollowUpGets = [];
+    for (const entry of pending) entry.resolve(json(payload));
   };
   activeRelease = () => releaseFollowUpGet();
 
@@ -351,5 +353,85 @@ describe('OutcomeFollowUpReview terminal refusal blocking (C22)', () => {
     // Button and command agree: clicking the now-enabled button really sends POST #2.
     await user.click(submitBtn);
     await waitFor(() => expect(env.postCalls).toBe(2));
+  });
+
+  it('keeps response A blocked after response B is also refused while reads are held, and frees only A when a later read allows only A', async () => {
+    const user = userEvent.setup();
+    const env = mountScreen({
+      action: 'mark',
+      postResponse: () =>
+        json({ code: 'conflict.stale_write', message: 'stale', detail: { failure_code: 'recovery_item_resolved' } }, 409),
+    });
+
+    // Refuse response A while holding all subsequent reads.
+    await user.click(await screen.findByRole('button', { name: '후속 조치 없음…' }));
+    const dialogA1 = await screen.findByRole('dialog');
+    await user.type(within(dialogA1).getByTestId('follow-up-decision-reason'), '사유 A');
+    env.holdNextFollowUpGet();
+    await user.click(within(dialogA1).getByRole('button', { name: '후속 조치 없음' }));
+    expect(await within(dialogA1).findByTestId('follow-up-decision-notice')).toHaveTextContent('이미 처리된 응답입니다.');
+    expect(within(dialogA1).getByRole('button', { name: '후속 조치 없음' })).toBeDisabled();
+    expect(env.postCalls).toBe(1);
+
+    // Discard A, select B, and refuse B too while all reads stay held.
+    await user.click(within(dialogA1).getByRole('button', { name: '취소' }));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '버리기' }));
+    await user.click(await screen.findByTestId('follow-up-row-5'));
+    await user.click(await screen.findByRole('button', { name: '후속 조치 없음…' }));
+    const dialogB1 = await screen.findByRole('dialog');
+    await user.type(within(dialogB1).getByTestId('follow-up-decision-reason'), '사유 B');
+    await user.click(within(dialogB1).getByRole('button', { name: '후속 조치 없음' }));
+    expect(await within(dialogB1).findByTestId('follow-up-decision-notice')).toHaveTextContent('이미 처리된 응답입니다.');
+    expect(within(dialogB1).getByRole('button', { name: '후속 조치 없음' })).toBeDisabled();
+    expect(env.postCalls).toBe(2);
+
+    // Discard B and reopen A while reads are still held: A must stay blocked (2 POSTs, not 3).
+    await user.click(within(dialogB1).getByRole('button', { name: '취소' }));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '버리기' }));
+    await user.click(await screen.findByTestId('follow-up-row-4'));
+    await user.click(await screen.findByRole('button', { name: '후속 조치 없음…' }));
+    const dialogA2 = await screen.findByRole('dialog');
+    await user.type(within(dialogA2).getByTestId('follow-up-decision-reason'), '다시 보낼 사유 A');
+    const submitA2 = within(dialogA2).getByRole('button', { name: '후속 조치 없음' });
+    expect(submitA2).toBeDisabled();
+    await user.click(submitA2);
+    expect(env.postCalls).toBe(2);
+
+    // Switch back to B with a dirty dialog, then release a read that allows only A (not B).
+    await user.click(within(dialogA2).getByRole('button', { name: '취소' }));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '버리기' }));
+    await user.click(await screen.findByTestId('follow-up-row-5'));
+    await user.click(await screen.findByRole('button', { name: '후속 조치 없음…' }));
+    const dialogB2 = await screen.findByRole('dialog');
+    await user.type(within(dialogB2).getByTestId('follow-up-decision-reason'), '다시 보낼 사유 B');
+    expect(within(dialogB2).getByRole('button', { name: '후속 조치 없음' })).toBeDisabled();
+
+    const base = makeFollowUpPayload('mark');
+    const onlyAAllowed = {
+      ...base,
+      items: base.items.map((item) =>
+        item.response_id === RESPONSE_B ? { ...item, next_actions: [] } : item,
+      ),
+    };
+    env.releaseFollowUpGet(onlyAAllowed);
+
+    // B stays blocked after the read that allows only A.
+    await waitFor(() => expect(env.followUpGets).toBeGreaterThanOrEqual(2));
+    const submitB2 = within(dialogB2).getByRole('button', { name: '후속 조치 없음' });
+    expect(submitB2).toBeDisabled();
+    await user.click(submitB2);
+    expect(env.postCalls).toBe(2);
+
+    // A is freed by that read and can submit again.
+    await user.click(within(dialogB2).getByRole('button', { name: '취소' }));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '버리기' }));
+    await user.click(await screen.findByTestId('follow-up-row-4'));
+    await user.click(await screen.findByRole('button', { name: '후속 조치 없음…' }));
+    const dialogA3 = await screen.findByRole('dialog');
+    await user.type(within(dialogA3).getByTestId('follow-up-decision-reason'), '허용 후 사유 A');
+    const submitA3 = within(dialogA3).getByRole('button', { name: '후속 조치 없음' });
+    await waitFor(() => expect(submitA3).toBeEnabled());
+    await user.click(submitA3);
+    await waitFor(() => expect(env.postCalls).toBe(3));
   });
 });

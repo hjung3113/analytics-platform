@@ -115,6 +115,7 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
     },
     [write, selectedParam],
   );
+  const [decisionDialogOpen, setDecisionDialogOpen] = useState(false);
   const queue = useTaskRequestsQueue({
     selectedParam,
     managedSystem,
@@ -123,6 +124,7 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
     onSelectionChange: replaceSelection,
     autoSelect,
     keepMissingSelection: renderMissingDetail !== undefined,
+    decisionDialogOpen,
     ...(detailOnly ? { detailOnly } : {}),
   });
   useDenialFocusReturn(!detailOnly && !queue.isLoading && queue.permissionDeniedError !== null, denialCard);
@@ -227,7 +229,6 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
   );
   const panelItem = handoffItem ?? queue.selected ?? opened?.item ?? null;
   const recentlyApproved = panelItem !== null && queue.recentlyApprovedRequestId === panelItem.id;
-  const [decisionDialogOpen, setDecisionDialogOpen] = useState(false);
   // Auto-close a drawer opened from this queue after a settled exclusion. A
   // just-approved request stays selected for conversion after leaving its tab,
   // and an open decision dialog holds the drawer until the user closes it.
@@ -330,6 +331,7 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
     : !detailOnly &&
         queue.hasError &&
         !retainedPanel &&
+        !(decisionDialogOpen && !queue.queueReadRefused) &&
         isInList !== false &&
         (queue.permissionDeniedError !== null || !recentlyApproved)
       ? null

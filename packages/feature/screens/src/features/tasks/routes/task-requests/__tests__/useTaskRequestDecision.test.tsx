@@ -154,7 +154,7 @@ describe('useTaskRequestDecision success toast', () => {
     });
     expect(api.rejectTaskRequest).not.toHaveBeenCalled();
   });
-  it('keeps the open dialog on a rerender with the same item object and clears it for a new object with an equal id', () => {
+  it('keeps the open dialog and its text on a rerender with the same item object and with a new object of the same id', () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const { result, rerender } = renderHook(
       ({ item }: { item: TaskRequestDto }) =>

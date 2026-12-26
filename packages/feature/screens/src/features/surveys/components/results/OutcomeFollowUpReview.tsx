@@ -70,6 +70,42 @@ function readOutcomeQuerySnapshot(
   };
 }
 
+function refusalKey(responseId: string, action: DecisionAction): string {
+  return `${responseId}:${action}`;
+}
+
+function readAllowsDecisionAction(
+  followUpRead: OutcomeFollowUpReadDto,
+  responseId: string,
+  action: DecisionAction,
+): boolean {
+  if (!followUpRead.personal_access || !followUpRead.classifiable) return false;
+  const item = followUpRead.items.find((entry) => entry.response_id === responseId);
+  if (!item) return false;
+  return item.next_actions.some(
+    (entry) => entry.id === DECISION_ACTION_IDS[action] && entry.availability === 'allowed',
+  );
+}
+
+function pruneAllowedRefusedWrites(
+  current: Record<string, RefusedDecisionWrite>,
+  followUpRead: OutcomeFollowUpReadDto,
+  readUpdateCount: number,
+): Record<string, RefusedDecisionWrite> {
+  let changed = false;
+  const next: Record<string, RefusedDecisionWrite> = {};
+  for (const [key, record] of Object.entries(current)) {
+    const newerReadArrived =
+      followUpRead !== record.followUpRead || readUpdateCount > record.readUpdateCount;
+    if (newerReadArrived && readAllowsDecisionAction(followUpRead, record.responseId, record.action)) {
+      changed = true;
+      continue;
+    }
+    next[key] = record;
+  }
+  return changed ? next : current;
+}
+
 const DECISION_ACTION_IDS = { mark: 'mark_no_follow_up', reopen: 'reopen_follow_up' } as const;
 
 function isTerminalDecisionRefusal(error: unknown): boolean {
@@ -211,7 +247,7 @@ function OutcomeFollowUpDetail({
   onClose,
   onDecisionDirtyChange,
   onDecisionTerminalRefusal,
-  refusedAction,
+  isActionRefused,
   writeNotice,
   setWriteNotice,
   renderDetail,
@@ -226,7 +262,7 @@ function OutcomeFollowUpDetail({
   onClose: () => void;
   onDecisionDirtyChange: (dirty: boolean) => void;
   onDecisionTerminalRefusal: (action: DecisionAction) => void;
-  refusedAction: DecisionAction | null;
+  isActionRefused: (action: DecisionAction) => boolean;
   writeNotice: string | null;
   setWriteNotice: (notice: string | null) => void;
   renderDetail: (parts: ClosableDetailParts) => ReactNode;
@@ -256,7 +292,7 @@ function OutcomeFollowUpDetail({
     if (decisionDirty) setDecisionDirty(false);
   }
   const decisionAction = activeEditor === 'mark' || activeEditor === 'reopen' ? activeEditor : null;
-  const refusedByWrite = decisionAction !== null && refusedAction === decisionAction;
+  const refusedByWrite = decisionAction !== null && isActionRefused(decisionAction);
   const decisionBlocked = refusedByWrite || (followUpLoaded && (!item || !actionAllowed));
 
   useEffect(() => {
@@ -622,13 +658,11 @@ export function OutcomeFollowUpReview({
   const queryClient = useQueryClient();
   const readUpdateCount =
     queryClient.getQueryState(surveyKeys.outcomeRead(survey.id))?.dataUpdateCount ?? 0;
-  const [refusedWrite, setRefusedWrite] = useState<RefusedDecisionWrite | null>(null);
-  const newerReadArrived =
-    refusedWrite !== null &&
-    followUpRead !== null &&
-    (followUpRead !== refusedWrite.followUpRead || readUpdateCount > refusedWrite.readUpdateCount);
-  if (newerReadArrived) setRefusedWrite(null);
-  const activeRefusedWrite = newerReadArrived ? null : refusedWrite;
+  const [refusedWrites, setRefusedWrites] = useState<Record<string, RefusedDecisionWrite>>({});
+  const activeRefusedWrites = followUpRead
+    ? pruneAllowedRefusedWrites(refusedWrites, followUpRead, readUpdateCount)
+    : refusedWrites;
+  if (activeRefusedWrites !== refusedWrites) setRefusedWrites(activeRefusedWrites);
   const [hasRead, setHasRead] = useState(false);
   const [localSelectedId, setLocalSelectedId] = useState<string | null>(null);
   if (followUpRead && !hasRead) {
@@ -741,9 +775,13 @@ export function OutcomeFollowUpReview({
         onDecisionDirtyChange={handleDecisionDirtyChange}
         onDecisionTerminalRefusal={(action) => {
           const snapshot = readOutcomeQuerySnapshot(queryClient, survey.id, followUpRead);
-          setRefusedWrite({ responseId: detailId, action, ...snapshot });
+          const key = refusalKey(detailId, action);
+          setRefusedWrites((current) => ({
+            ...current,
+            [key]: { responseId: detailId, action, ...snapshot },
+          }));
         }}
-        refusedAction={activeRefusedWrite?.responseId === detailId ? activeRefusedWrite.action : null}
+        isActionRefused={(action) => Boolean(activeRefusedWrites[refusalKey(detailId, action)])}
         readFailure={followUpRead ? null : readFailure}
         renderDetail={frame}
         setWriteNotice={(message) => setNotice(message === null ? null : { responseId: detailId, message })}
