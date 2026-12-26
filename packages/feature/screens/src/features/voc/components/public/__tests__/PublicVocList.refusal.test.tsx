@@ -1363,3 +1363,201 @@ describe('load-more keyboard focus under browser disabled-blur and inward focus 
     expect(firstRow).toHaveClass('focus-visible:-outline-offset-2');
   });
 });
+
+describe('paused load-more focus handover, empty-body retry lock, and scroll-preserving focus', () => {
+  it.each([
+    ['success', () => json({ items: [listItem(ID_3, '세 번째 VOC')], page: { has_more: false } }), 'row'],
+    ['final 422 failure', failWith(422, 'validation.invalid_cursor'), 'section'],
+    ['transient 503 failure', failWith(503), 'button'],
+  ] as const)(
+    'keeps focus handover alive across an offline pause before retry and settles on %s',
+    async (_label, resumeAnswer, expectedTarget) => {
+      let rejectFirst!: (reason?: unknown) => void;
+      const firstAttempt = new Promise<Response>((_resolve, reject) => {
+        rejectFirst = reject;
+      });
+      let attempts = 0;
+      listNextPage = () => {
+        attempts += 1;
+        if (attempts === 1) return firstAttempt;
+        return resumeAnswer();
+      };
+
+      render(
+        <QueryClientProvider client={client}>
+          <PublicVocListScreen
+            query={{ q: '', mine: false, systemId: null }}
+            onQueryChange={vi.fn()}
+            selectedId={null}
+            onSelect={vi.fn()}
+          />
+        </QueryClientProvider>,
+      );
+
+      const loadMore = (await screen.findByRole('button', { name: '더 불러오기' })) as HTMLButtonElement;
+      const cleanup = imitateBrowserDisabledBlur(loadMore);
+      try {
+        loadMore.focus();
+        fireEvent.click(loadMore);
+
+        await waitFor(() => expect(loadMore).toBeDisabled());
+        const section = screen.getByRole('region', { name: 'VOC 목록' });
+        expect(document.activeElement).toBe(section);
+
+        // Network error followed by offline before the automatic retry pauses the fetch.
+        await act(async () => {
+          onlineManager.setOnline(false);
+          rejectFirst(new TypeError('Failed to fetch'));
+          await firstAttempt.catch(() => undefined);
+        });
+
+        await waitFor(() => expect(client.getQueryState(ACTIVE_LIST_KEY)?.fetchStatus).toBe('paused'));
+        await waitFor(() => expect(loadMore).toBeEnabled());
+        expect(document.activeElement).toBe(section);
+
+        // Coming back online resumes the paused retry and completes the handover.
+        await act(async () => {
+          onlineManager.setOnline(true);
+        });
+
+        if (expectedTarget === 'row') {
+          const firstNewRow = await screen.findByRole('button', { name: /세 번째 VOC/ });
+          expect(document.activeElement).toBe(firstNewRow);
+        } else if (expectedTarget === 'section') {
+          expect(await screen.findByText('불러오기 실패')).toBeInTheDocument();
+          expect(document.activeElement).toBe(section);
+        } else {
+          const retryButton = await screen.findByRole('button', { name: '다시 시도' });
+          expect(retryButton).toBeEnabled();
+          expect(document.activeElement).toBe(retryButton);
+        }
+      } finally {
+        cleanup();
+      }
+    },
+  );
+
+  it('disables the empty-body retry button while the next-page retry is in flight so two presses send one request', async () => {
+    const firstNext = deferred<Response>();
+    let firstPhase = true;
+    listNextPage = () => {
+      if (firstPhase) {
+        firstPhase = false;
+        return firstNext.promise;
+      }
+      return failWith(503)();
+    };
+
+    render(
+      <QueryClientProvider client={client}>
+        <ListAndPane />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: /첫 번째 VOC/ }));
+    await screen.findByTestId('public-voc-detail');
+    publicDetailAnswer = failWith(404, 'not_found.record');
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['voc-public', ID_1] });
+    });
+    await waitFor(() => expect(screen.queryByRole('button', { name: /첫 번째 VOC/ })).toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: '더 불러오기' }));
+    await waitFor(() => expect(listRequests().some((p) => p.includes('cursor=c2'))).toBe(true));
+
+    fireEvent.click(screen.getByRole('button', { name: /두 번째 VOC/ }));
+    await screen.findByText('두 번째 VOC 본문');
+    publicDetail2Answer = failWith(404, 'not_found.record');
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['voc-public', ID_2] });
+    });
+    await waitFor(() => expect(screen.queryByRole('button', { name: /두 번째 VOC/ })).toBeNull());
+
+    await act(async () => {
+      firstNext.resolve(failWith(503)());
+      await firstNext.promise;
+    });
+
+    const retryButton = await screen.findByRole('button', { name: '다시 시도' });
+    const slowRetry = deferred<Response>();
+    listNextPage = () => slowRetry.promise;
+    const beforeRetry = listRequests().length;
+
+    fireEvent.click(retryButton);
+    await waitFor(() => expect(listRequests().length).toBe(beforeRetry + 1));
+    expect(retryButton).toBeDisabled();
+
+    // A second press while the answer is slow must not start another request.
+    fireEvent.click(retryButton);
+    expect(listRequests().slice(beforeRetry)).toHaveLength(1);
+
+    await act(async () => {
+      slowRetry.resolve(json({ items: [listItem(ID_4, '네 번째 VOC')], page: { has_more: false } }));
+      await slowRetry.promise;
+    });
+
+    expect(await screen.findByRole('button', { name: /네 번째 VOC/ })).toBeInTheDocument();
+    const afterRetry = listRequests().slice(beforeRetry);
+    expect(afterRetry).toHaveLength(1);
+    expect(afterRetry[0]).toContain('cursor=c2');
+  });
+
+  it.each([
+    ['scrolled since press', 40, { preventScroll: true }],
+    ['did not scroll since press', 200, undefined],
+  ] as const)(
+    'focuses the first new row with the right preventScroll option when the reader %s',
+    async (_label, scrollAfterPress, expectedFocusArg) => {
+      const pending = deferred<Response>();
+      listNextPage = () => pending.promise;
+
+      render(
+        <QueryClientProvider client={client}>
+          <PublicVocListScreen
+            query={{ q: '', mine: false, systemId: null }}
+            onQueryChange={vi.fn()}
+            selectedId={null}
+            onSelect={vi.fn()}
+          />
+        </QueryClientProvider>,
+      );
+
+      const listBody = screen.getByTestId('public-voc-list-scroll');
+      const loadMore = (await screen.findByRole('button', { name: '더 불러오기' })) as HTMLButtonElement;
+      const cleanup = imitateBrowserDisabledBlur(loadMore);
+      const focusCalls: Array<{ target: HTMLElement; arg: FocusOptions | undefined }> = [];
+      const origFocus = HTMLElement.prototype.focus;
+      const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (
+        this: HTMLElement,
+        options?: FocusOptions,
+      ) {
+        focusCalls.push({ target: this, arg: options });
+        return origFocus.call(this, options);
+      });
+
+      try {
+        listBody.scrollTop = 200;
+        loadMore.focus();
+        fireEvent.click(loadMore);
+
+        await waitFor(() => expect(loadMore).toBeDisabled());
+        listBody.scrollTop = scrollAfterPress;
+        focusCalls.length = 0;
+
+        await act(async () => {
+          pending.resolve(json({ items: [listItem(ID_3, '세 번째 VOC')], page: { has_more: false } }));
+          await pending.promise;
+        });
+
+        const firstNewRow = await screen.findByRole('button', { name: /세 번째 VOC/ });
+        expect(document.activeElement).toBe(firstNewRow);
+        const rowFocusCall = focusCalls.find((entry) => entry.target === firstNewRow);
+        expect(rowFocusCall).toBeDefined();
+        expect(rowFocusCall?.arg).toEqual(expectedFocusArg);
+      } finally {
+        focusSpy.mockRestore();
+        cleanup();
+      }
+    },
+  );
+});

@@ -60,7 +60,7 @@ export interface RefusalBehavior<TData> {
  * a `queryFn` is not given its query or client in this version of TanStack Query.
  * `alsoRefused` names the other cached answers that the same refusal covers.
  * `TData` is always written out. Left to inference, the result depended on the order in which files are checked, so an omitted one is `never`
- * and does not compile.
+ * and does not compile where the option is given to a query (a bare `const` still does).
  */
 export function withdrawOnRefusal<TData = never>(alsoRefused?: (error: unknown) => Iterable<CachedAnswer>): RefusalBehavior<NoInfer<TData>> {
   return {
