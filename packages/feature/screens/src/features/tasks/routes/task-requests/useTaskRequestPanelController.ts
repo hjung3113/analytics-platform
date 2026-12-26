@@ -1,7 +1,5 @@
-import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import { useFindingDetail } from '../../../findings/hooks/useFindingDetail';
 import type { TaskDto, TaskRequestDto } from '@ap/feature-shared';
-import { useState } from 'react';
 
 import { useTaskRequestConversion } from './useTaskRequestConversion';
 import { useTaskRequestConvertedTaskLink } from './useTaskRequestConvertedTaskLink';
@@ -40,10 +38,8 @@ export function useTaskRequestPanelController({
   const convertedTaskLink = useTaskRequestConvertedTaskLink(item.id, item.status === 'converted');
   // The conversion or link result is a hand-over until the canonical read has answered for this request: a value, null or
   // a refusal retires it, and a later passing failure does not bring it back. A first read that only failed in passing is
-  // no answer, so the hand-over stays. The query keeps no trace of a first refusal once a later failure replaces its error.
-  const [refusedItemId, setRefusedItemId] = useState<string | null>(null);
-  if (refusedItemId !== item.id && withdrawsRecord(convertedTaskLink.error)) setRefusedItemId(item.id);
-  const answered = convertedTaskLink.dataUpdatedAt > 0 || refusedItemId === item.id;
+  // no answer, so the hand-over stays.
+  const answered = convertedTaskLink.dataUpdatedAt > 0;
   const taskForOutcome = answered ? (convertedTaskLink.data ?? null) : resultingTask;
 
   return { sourceFindingQuery, conversion, link, resultingTask, taskForOutcome };

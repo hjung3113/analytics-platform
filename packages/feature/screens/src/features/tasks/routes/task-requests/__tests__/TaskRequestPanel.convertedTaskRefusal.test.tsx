@@ -3,7 +3,7 @@ import {
   type TaskDto,
   type TaskRequestDto,
 } from '@ap/feature-shared';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   RouterProvider,
   createMemoryHistory,
@@ -420,6 +420,50 @@ describe('TaskRequestPanel converted Task link refusal (#4855)', () => {
       await waitFor(() => expect(queryClient.getQueryState(entityLinkKey)?.status).toBe('error'));
       expect(entityLinkCalls).toBe(2);
       expect(screen.getByRole('link', { name: /TASK-901/ })).toBeInTheDocument();
+    },
+  );
+
+  it.each(['conversion', 'link'] as const)(
+    'retires the %s result when a refusal and a passing failure settle without a render between them',
+    async (source) => {
+      mockHandOver(source, mutationTask);
+      const answers: ((response: Response) => void)[] = [];
+      const answer = (index: number, status: number, code: string) =>
+        answers[index]?.(new Response(JSON.stringify({ code, message: 'x' }), { status, headers: { 'content-type': 'application/json' } }));
+      vi.stubGlobal(
+        'fetch',
+        vi.fn<typeof fetch>((input) =>
+          new URL(String(input), 'http://localhost').pathname === '/entity-links'
+            ? new Promise<Response>((resolve) => answers.push(resolve))
+            : Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200, headers: { 'content-type': 'application/json' } })),
+        ),
+      );
+      // The next read starts in the step in which the refusal settles, before React hears of either.
+      let refusals = 0;
+      const queryClient: QueryClient = new QueryClient({
+        queryCache: new QueryCache({
+          onError: (_error, query) => {
+            if (query.queryKey[0] !== 'entity-links' || refusals > 0) return;
+            refusals += 1;
+            void queryClient.invalidateQueries({ queryKey: entityLinkKey });
+          },
+        }),
+        defaultOptions: { queries: { retryDelay: 0 } },
+      });
+      mountPanel(queryClient);
+      expect(await screen.findByRole('link', { name: /TASK-901/ })).toBeInTheDocument();
+
+      await act(async () => {
+        answer(0, 403, 'permission.denied');
+        await vi.waitFor(() => expect(answers).toHaveLength(2));
+        answer(1, 503, 'service.unavailable');
+        await vi.waitFor(() => expect(answers).toHaveLength(3));
+        answer(2, 503, 'service.unavailable');
+      });
+      expect(refusals).toBe(1);
+
+      await waitFor(() => expect(queryClient.getQueryState(entityLinkKey)?.fetchStatus).toBe('idle'));
+      expect(screen.queryByRole('link', { name: /TASK-901/ })).not.toBeInTheDocument();
     },
   );
 });

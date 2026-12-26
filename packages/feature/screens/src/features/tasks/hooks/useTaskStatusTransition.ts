@@ -472,7 +472,9 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
       }
       if (context) pendingDeltas.current.delete(context);
       if (context?.detailKey) {
-        client.setQueryData<TaskDetailDto>(context.detailKey, (old) => (old ? data : old));
+        // Neither a withdrawn detail nor one read after this write gives way to the write's own answer.
+        client.setQueryData<TaskDetailDto>(context.detailKey, (old) =>
+          old && Date.parse(old.updated_at) <= Date.parse(data.updated_at) ? data : old);
       }
       void invalidateRecovery(client);
     },

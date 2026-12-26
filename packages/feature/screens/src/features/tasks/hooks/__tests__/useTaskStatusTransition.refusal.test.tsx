@@ -255,4 +255,43 @@ describe('useTaskStatusTransition detail cache refusal handling', () => {
 
     expect(await screen.findByText('정산 배치 오류 수정:doing')).toBeInTheDocument();
   });
+
+  it('keeps a detail that was read after the write when the answer of the write comes late', async () => {
+    const newer: TaskDetailDto = { ...TASK_DETAIL, title: '다시 읽은 제목', status: 'doing', updated_at: '2026-07-10T00:00:09.000Z' };
+    let resolvePatch!: (response: Response) => void;
+    let read: () => Response = () => json(TASK_DETAIL);
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>((input, init) => {
+        const own = new URL(String(input), 'http://localhost').pathname === `/tasks/${TASK_ID}`;
+        if (own && (init?.method ?? 'GET').toUpperCase() === 'PATCH') return new Promise((resolve) => { resolvePatch = resolve; });
+        return Promise.resolve(own ? read() : json({ items: [] }));
+      }),
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: shouldRetryQuery, retryDelay: 0 } } });
+    let transition!: ReturnType<typeof useTaskStatusTransition>;
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TransitionHarness onReady={(value) => { transition = value; }} />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(TASK_DETAIL.title)).toBeInTheDocument();
+    let write!: Promise<unknown>;
+    act(() => { write = transition.mutateAsync({ task: TASK_DETAIL, status: 'doing' }); });
+    await waitFor(() => expect(resolvePatch).toBeDefined());
+
+    read = () => json(newer);
+    await act(async () => { await queryClient.invalidateQueries({ queryKey: DETAIL_KEY }); });
+    expect(await screen.findByText(newer.title)).toBeInTheDocument();
+    read = () => json({ code: 'service.unavailable', message: 'down' }, 503);
+    await act(async () => {
+      resolvePatch(json({ ...TASK_DETAIL, status: 'doing', updated_at: '2026-07-10T00:00:05.000Z' }));
+      await write;
+    });
+
+    expect(queryClient.getQueryData<TaskDetailDto>(DETAIL_KEY)?.title).toBe(newer.title);
+    expect(screen.getByText(newer.title)).toBeInTheDocument();
+  });
 });
