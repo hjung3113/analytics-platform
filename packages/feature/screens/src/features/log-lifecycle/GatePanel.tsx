@@ -265,6 +265,7 @@ function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [rawBasisOpen, setRawBasisOpen] = useState(false);
   const rawBasisId = useId();
+  const submitRef = useRef<HTMLButtonElement>(null);
   const available = round.gateAvailability;
   const orderedGateDecisions = [...round.gateDecisions].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const latestGateDecision = orderedGateDecisions.at(-1);
@@ -371,8 +372,8 @@ function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary
         }}
       />
       {decision === 'exception' ? <><FormField id="gate-risk" label={tx(gateText.riskAccepter)} required requiredMark="text" requiredText={tx(sharedText.requiredMark)} error={errorText(errors.riskActor)}>{control => <Input {...control} inputSize="toolbar" value={showBasis || riskActor !== controller.defaultRiskActor ? riskActor : ''} onChange={e => { update({ riskActor: e.target.value }); clearError('riskActor'); }} disabled={locked} />}</FormField><FormField id="gate-scope" label={tx(gateText.exceptionScope)} required requiredMark="text" requiredText={tx(sharedText.requiredMark)} error={errorText(errors.scope)}>{control => <Textarea {...control} value={scope} onChange={e => { update({ scope: e.target.value }); clearError('scope'); }} disabled={locked} />}</FormField><Label htmlFor="gate-until">{tx(gateText.exceptionUntil)}</Label><Input inputSize="toolbar" id="gate-until" type="date" value={until} onChange={e => update({ until: e.target.value })} disabled={locked} /></> : null}
-      <WriteError result={result} retryDisabled={!canSubmit} onRetry={() => { void retry(); }} />
-      <Button type="submit" variant="primary" size="toolbar" className="w-full" disabled={!canSubmit || locked || !selected?.allowed} disabledReason={locked ? undefined : submitBlockedReason}>{pending ? tx(gateText.recording) : tx(gateText.recordDecision)}</Button>
+      <WriteError result={result} retryDisabled={!canSubmit} onRetry={() => { void retry(); }} successFocusRef={submitRef} />
+      <Button ref={submitRef} type="submit" variant="primary" size="toolbar" className="w-full" disabled={!canSubmit || locked || !selected?.allowed} disabledReason={locked ? undefined : submitBlockedReason}>{pending ? tx(gateText.recording) : tx(gateText.recordDecision)}</Button>
       {result?.outcome === 'ok' ? <p role="status" className="text-xs">{tx(gateText.recorded)}</p> : null}<p className="text-xs text-text-muted">{tx(gateText.verdictKept)}</p>
     </form>
     <AlertDialog open={linkedAdmitted && confirmOpen} onOpenChange={open => { if (!locked && (!open || canDispatch())) setConfirmOpen(open); }}><AlertDialogContent onEscapeKeyDown={event => { if (locked) event.preventDefault(); }}><AlertDialogHeader className="space-y-2"><AlertDialogTitle>{tx(gateText.recordDecision)}</AlertDialogTitle><AlertDialogDescription className="grid break-keep">

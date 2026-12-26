@@ -898,3 +898,42 @@ it('places the suggestion title beside the kind chip in the panel identity group
   expect(header.firstElementChild).toHaveTextContent('반복 VOC 제안');
   expect(header.firstElementChild).toHaveTextContent('반복 VOC');
 });
+
+it('keeps undo button aria-disabled without native disabled while restore is pending and focuses the restored row (#4819)', async () => {
+  mount();
+  let resolveRestore!: (response: Response) => void;
+  postResponse = async (path) => {
+    if (path.endsWith('/discard')) {
+      items = [];
+      return json({
+        id: pair.id,
+        revision: 4,
+        discarded_at: new Date().toISOString(),
+        undo_until: new Date(Date.now() + 60_000).toISOString(),
+      });
+    }
+    items = [{ ...pair, revision: 5 }];
+    return new Promise<Response>((resolve) => {
+      resolveRestore = resolve;
+    });
+  };
+
+  fireEvent.click(await screen.findByRole('button', { name: /VOC-12/ }));
+  fireEvent.click(screen.getByRole('button', { name: '기각' }));
+  const undoButton = await screen.findByRole('button', { name: '되돌리기' });
+  undoButton.focus();
+  fireEvent.click(undoButton);
+
+  await waitFor(() => expect(undoButton).toHaveAttribute('aria-disabled', 'true'));
+  expect(undoButton).not.toBeDisabled();
+  expect(document.activeElement).toBe(undoButton);
+  const postsDuringPending = posts.length;
+  fireEvent.click(undoButton);
+  expect(posts).toHaveLength(postsDuringPending);
+
+  await act(async () => {
+    resolveRestore(json({ id: pair.id, revision: 5 }));
+  });
+  const restoredRow = await screen.findByRole('button', { name: /VOC-12/ });
+  await waitFor(() => expect(document.activeElement).toBe(restoredRow));
+});

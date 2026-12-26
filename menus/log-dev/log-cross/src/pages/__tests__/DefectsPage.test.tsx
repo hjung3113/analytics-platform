@@ -937,7 +937,10 @@ describe('DefectsPage', () => {
       expect(text).not.toContain('근거 변경으로 재확인 대기');
       expect(text).not.toContain('종료된 차수');
       expect(text).not.toContain('VF-004');
-      expect(document.querySelector('[role="combobox"][aria-label="모델"]')).toBeNull();
+      const modelSelect = document.querySelector('[role="combobox"][aria-label="모델"]');
+      expect(modelSelect).not.toBeNull();
+      expect(modelSelect?.textContent ?? '').not.toContain('ETCH-300');
+      expect(modelSelect?.textContent ?? '').not.toContain('7건');
 
       network(true);
       await waitFor(() => expect(document.body.textContent).toContain('이 Scope에 접근 권한이 없습니다'));
@@ -982,4 +985,132 @@ it.each(['', ACTOR_1, 'synthetic-actor-id'])('normalizes the defect verifier and
   })));
   await waitFor(() => expect(document.body.textContent).toContain('VF-004'));
   expect(document.body.textContent?.match(/이름 확인 불가/g)).toHaveLength(2);
+});
+
+describe('focus continuity across reads (#4819)', () => {
+  it.each([
+    ['model', '모델', 'MODEL-B · 2건'],
+    ['period', '확인 기간', '최근 7일'],
+    ['sort', '정렬', '확인 시각 오래된 순'],
+  ] as const)('keeps focus on the %s select while loading and after settling', async (_name, ariaLabel, optionText) => {
+    let resolveNext: ((value: ApiResponse<never>) => void) | null = null;
+    let call = 0;
+    mount(() => {
+      call++;
+      if (call === 1) return ok(makeResponse());
+      return new Promise<ApiResponse<never>>(resolve => { resolveNext = resolve; });
+    });
+    await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
+
+    const trigger = element(`[role="combobox"][aria-label="${ariaLabel}"]`);
+    act(() => trigger.focus());
+    expect(document.activeElement).toBe(trigger);
+
+    await selectOption(ariaLabel, optionText);
+    await waitFor(() => expect(resolveNext).not.toBeNull());
+    expect(document.activeElement).toBe(trigger);
+    expect(document.body.textContent).not.toContain('VF-001');
+
+    await act(async () => {
+      resolveNext!(ok(makeResponse({ rows: [makeDefect({ itemId: 'VF-009' })] })));
+      await settleQueries();
+    });
+    await waitFor(() => expect(document.body.textContent).toContain('VF-009'));
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('keeps focus on the period select when a filter settles to filtered zero-result or error', async () => {
+    let mode: 'rows' | 'empty' | 'error' = 'rows';
+    mount(() => {
+      if (mode === 'empty') return ok(makeResponse({ rows: [], total: 0 }));
+      if (mode === 'error') return errorResponse('client_timeout', 'timeout');
+      return ok(makeResponse());
+    });
+    await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
+
+    const trigger = element('[role="combobox"][aria-label="확인 기간"]');
+    act(() => trigger.focus());
+
+    mode = 'empty';
+    await selectOption('확인 기간', '최근 7일');
+    await waitFor(() => expect(document.body.textContent).toContain('확인된 결함이 없습니다.'));
+    expect(document.activeElement).toBe(trigger);
+
+    mode = 'error';
+    await selectOption('확인 기간', '최근 30일');
+    await waitFor(() => expect(document.body.textContent).toContain('조회 시간이 초과되었습니다'));
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('does not steal focus moved elsewhere while a filter read is in flight', async () => {
+    let resolveNext: ((value: ApiResponse<never>) => void) | null = null;
+    let call = 0;
+    mount(() => {
+      call++;
+      if (call === 1) return ok(makeResponse());
+      return new Promise<ApiResponse<never>>(resolve => { resolveNext = resolve; });
+    });
+    await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
+
+    const period = element('[role="combobox"][aria-label="확인 기간"]');
+    const sort = element('[role="combobox"][aria-label="정렬"]');
+    act(() => period.focus());
+    await selectOption('확인 기간', '최근 7일');
+    await waitFor(() => expect(resolveNext).not.toBeNull());
+
+    act(() => sort.focus());
+    expect(document.activeElement).toBe(sort);
+
+    await act(async () => {
+      resolveNext!(ok(makeResponse({ rows: [makeDefect({ itemId: 'VF-010' })] })));
+      await settleQueries();
+    });
+    await waitFor(() => expect(document.body.textContent).toContain('VF-010'));
+    expect(document.activeElement).toBe(sort);
+  });
+
+  it('shows loading state rather than an empty table on first load', async () => {
+    let resolveFirst!: (value: ApiResponse<never>) => void;
+    mount(() => new Promise<ApiResponse<never>>(resolve => { resolveFirst = resolve; }));
+    await waitFor(() => expect(document.body.textContent).toContain('불러오는 중'));
+    expect(document.body.textContent).not.toContain('확인된 결함이 없습니다.');
+    expect(document.body.textContent).not.toContain('표시할 데이터가 없습니다');
+
+    await act(async () => {
+      resolveFirst(ok(makeResponse()));
+      await settleQueries();
+    });
+    await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
+  });
+
+  it('shows truthful emptyText in the table when the list read fails', async () => {
+    let fail = false;
+    mount(() => (fail ? errorResponse('client_timeout', 'timeout') : ok(makeResponse())));
+    await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
+
+    fail = true;
+    await selectOption('정렬', '확인 시각 오래된 순');
+    await waitFor(() => expect(document.body.textContent).toContain('조회 시간이 초과되었습니다'));
+    const table = element('[data-testid="vf-defects-table"]');
+    expect(table.textContent).toContain('목록을 불러오지 못해 표시할 행이 없습니다.');
+    expect(table.textContent).not.toContain('표시할 데이터가 없습니다');
+    expect(table.textContent).not.toContain('확인된 결함이 없습니다.');
+  });
+
+  it('keeps focus on the sort select when picking a sort while offline', async () => {
+    mount(() => ok(makeResponse()));
+    await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
+
+    const sort = element('[role="combobox"][aria-label="정렬"]');
+    network(false);
+    try {
+      act(() => sort.focus());
+      expect(document.activeElement).toBe(sort);
+      await selectOption('정렬', '확인 시각 오래된 순');
+      await act(async () => { await settleQueries(); });
+      expect(document.activeElement).toBe(sort);
+    } finally {
+      network(true);
+    }
+  });
 });

@@ -99,7 +99,7 @@ const rowId = (row: Pick<VfMyQueueRow, 'requestId' | 'itemId'>) => `${row.reques
 
 export default function MyQueuePage(_props: PageProps) {
   const { resolveLink } = usePlatform();
-  const { lang, t } = useI18n();
+  const { lang } = useI18n();
   const m = useMessages(messages);
   const title = m('title');
   const [order, setOrder] = useState<VfMyQueueOrder>('oldest');
@@ -213,13 +213,9 @@ export default function MyQueuePage(_props: PageProps) {
   );
 
   function renderContent() {
-    if (list.status === 'loading') return <p role="status" className="text-sm text-text-secondary">{t('loading')}</p>;
-    if (list.status === 'error') {
-      return <OutcomeView response={list.response} onRetry={list.retry} compact>{() => null}</OutcomeView>;
-    }
-    if (list.status !== 'answered') return null;
-    const { data } = list;
-    if (data.total === 0) {
+    if (list.status === 'idle') return null;
+    const data = list.status === 'answered' ? list.data : null;
+    if (data && data.total === 0) {
       return (
         <StateMessage
           icon={<Inbox className="size-4" aria-hidden />}
@@ -236,45 +232,53 @@ export default function MyQueuePage(_props: PageProps) {
     );
 
     return (
-      <div className="grid min-w-0 grid-cols-1" data-testid="vf-my-queue-table">
-        <PlatformDataTable
-          title={title}
-          hideTitle
-          ariaLabel={title}
-          getRowId={rowId}
-          activeRowId={vfItem.activeRowId('queue')}
-          rows={data.rows}
-          columns={columns}
-          pageControls={controls}
-          filterKey={JSON.stringify([order, cursor ?? null])}
-          preferenceKey="log-my-queue"
-          externalPagination={{
-            summary: m('pageSummary', { total: data.total, page: list.page.queue }),
-            controls: (
-              <div className="flex items-center justify-end gap-2 text-xs">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="toolbar"
-                  disabled={!cursor}
-                  onClick={() => list.prev('queue')}
-                >
-                  {m('previous')}
-                </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="toolbar"
-                  disabled={!data.nextCursor}
-                  onClick={() => { if (data.nextCursor) list.next('queue', data.nextCursor); }}
-                >
-                  {m('next')}
-                </Button>
-              </div>
-            ),
-          }}
-        />
-      </div>
+      <>
+        {list.status === 'error' ? (
+          <OutcomeView response={list.response} onRetry={list.retry} compact>{() => null}</OutcomeView>
+        ) : null}
+        <div className="grid min-w-0 grid-cols-1" data-testid="vf-my-queue-table">
+          <PlatformDataTable
+            title={title}
+            hideTitle
+            ariaLabel={title}
+            getRowId={rowId}
+            activeRowId={vfItem.activeRowId('queue')}
+            rows={data?.rows ?? []}
+            rowsLoading={list.status === 'loading'}
+            withholdRowsWhileLoading
+            columns={columns}
+            pageControls={controls}
+            emptyText={list.status === 'error' ? m('loadFailedEmpty') : undefined}
+            filterKey={JSON.stringify([order, cursor ?? null])}
+            preferenceKey="log-my-queue"
+            externalPagination={data ? {
+              summary: m('pageSummary', { total: data.total, page: list.page.queue }),
+              controls: (
+                <div className="flex items-center justify-end gap-2 text-xs">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="toolbar"
+                    disabled={!cursor}
+                    onClick={() => list.prev('queue')}
+                  >
+                    {m('previous')}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="toolbar"
+                    disabled={!data.nextCursor}
+                    onClick={() => { if (data.nextCursor) list.next('queue', data.nextCursor); }}
+                  >
+                    {m('next')}
+                  </Button>
+                </div>
+              ),
+            } : undefined}
+          />
+        </div>
+      </>
     );
   }
 

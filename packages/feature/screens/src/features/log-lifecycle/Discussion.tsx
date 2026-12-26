@@ -356,18 +356,22 @@ function TextField({ id, label, value, limit, multiline = true, required = false
 const textError = (value: string | undefined, limit: number, required: string | null) => required !== null && !(value ?? '').trim() ? required : length(value ?? '') > limit ? 'tooLong' : undefined;
 /** A pending send or an answer awaiting the same-request retry locks the draft so a new key cannot duplicate it. */
 const lockedBy = (result: WriteResult | null, pending: boolean) => pending || !!result?.retry;
-function WriteFeedback({ controller, slotKey, onRetry }: { controller: DiscussionController; slotKey: string; onRetry?(): void }) {
+function WriteFeedback({ controller, slotKey, onRetry, successFocusRef }: { controller: DiscussionController; slotKey: string; onRetry?(): void; successFocusRef?: RefObject<HTMLElement | null> }) {
   const { tx } = useHostText();
   const { result } = controller.slot(slotKey);
-  if (!result || result.outcome === 'ok') return null;
   const busy = controller.busy(slotKey);
   const retryDisabled = busy || !controller.canRetry(slotKey);
-  return <div className="grid gap-2"><WriteError result={result} retryDisabled={retryDisabled} onRetry={onRetry ?? (() => controller.retry(slotKey))} />{result.outcome === 'error' && result.retry ? <Button type="button" variant="ghost" size="toolbar" className="justify-self-start" disabled={busy} onClick={() => controller.unlock(slotKey)}>{tx(discussionText.editAndResend)}</Button> : null}</div>;
+  const showing = !!result && result.outcome !== 'ok';
+  return <div className={showing ? 'grid gap-2' : 'contents'}>
+    <WriteError result={result} retryDisabled={retryDisabled} onRetry={onRetry ?? (() => controller.retry(slotKey))} {...(successFocusRef ? { successFocusRef } : {})} />
+    {showing && result.outcome === 'error' && result.retry ? <Button type="button" variant="ghost" size="toolbar" className="justify-self-start" disabled={busy} onClick={() => controller.unlock(slotKey)}>{tx(discussionText.editAndResend)}</Button> : null}
+  </div>;
 }
 
 export function CommentComposer({ controller, slotKey, input, label, disabled = false }: { controller: DiscussionController; slotKey: string; input: Params; label: string; disabled?: boolean }) {
   const { tx } = useHostText();
   const ime = useImeEnterGuard();
+  const submitRef = useRef<HTMLButtonElement>(null);
   const { draft, result } = controller.slot(slotKey);
   const action = 'roundDiscussionComment';
   const pending = controller.pending(action);
@@ -381,8 +385,8 @@ export function CommentComposer({ controller, slotKey, input, label, disabled = 
   const submit = handleSubmit({ body });
   return <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-2" aria-label={label} onSubmit={e => { if (locked) e.preventDefault(); else submit(e); }}>
     <TextField id={id} label={label} value={body} limit={COMMENT_BODY_MAX} required disabled={locked} error={errors.body} onChange={value => { controller.edit(slotKey, 'body', value); clearError('body'); }}
-      footerAction={<Button type="submit" variant="primary" size="toolbar" className="ml-auto" disabled={locked}>{pending ? tx(formText.saving) : tx(discussionText.postComment)}</Button>} />
-    <WriteFeedback controller={controller} slotKey={slotKey} />
+      footerAction={<Button ref={submitRef} type="submit" variant="primary" size="toolbar" className="ml-auto" disabled={locked}>{pending ? tx(formText.saving) : tx(discussionText.postComment)}</Button>} />
+    <WriteFeedback controller={controller} slotKey={slotKey} successFocusRef={submitRef} />
     {result?.outcome === 'ok' ? <p role="status" className="text-xs text-text-secondary">{tx(discussionText.commentPosted)}</p> : null}
   </form>;
 }
@@ -441,16 +445,26 @@ export function useIssueTableRead(api: LifecycleApi, roundId: string, cursor: st
 /** One page of the Round's issue table. Its owner remains mounted when the Results view is concealed. */
 export function IssueTablePage({ query, cursor, onRefresh, pageControls, description, children }: {
   query: ReadState<CursorPage<ValidationIssueRow>>; cursor: string | undefined; onRefresh(): void;
-  pageControls: ReactNode; description: ReactNode; children(page: CursorPage<ValidationIssueRow>): ReactNode;
+  pageControls: ReactNode; description: ReactNode; children(page: CursorPage<ValidationIssueRow> | null, state: { loading: boolean; error?: boolean; emptyText?: string; outcome?: ReactNode }): ReactNode;
 }) {
   const { tx } = useHostText();
   const data = query.data;
-  if (query.status === 'done' && data && (data.rows.length > 0 || cursor || data.nextCursor)) return children(data);
+  const [tableMounted, setTableMounted] = useState(false);
+  const showTable = query.status === 'done' && !!data && (data.rows.length > 0 || !!cursor || !!data.nextCursor);
+  const keepOnError = query.status === 'error' && !query.denied;
+  if (showTable && !tableMounted) setTableMounted(true);
+  else if (!showTable && query.status !== 'loading' && !keepOnError && tableMounted) setTableMounted(false);
+
   const readOutcome = <ReadView query={query}>{() => <p role="status" className="text-xs text-text-secondary">{tx(roundText.noIssues)}</p>}</ReadView>;
   const outcome = cursor && query.status !== 'done' ? <div className="grid gap-2">
     {query.status === 'error' ? <p role="alert" className="text-xs text-text-danger-label">{tx(discussionText.nextPageError)}</p> : readOutcome}
     <Button variant="secondary" size="toolbar" className="justify-self-start" onClick={onRefresh}>{tx(discussionText.restartFirstPage)}</Button>
   </div> : readOutcome;
+  if (showTable) return children(data, { loading: false });
+  if (tableMounted && (query.status === 'loading' || keepOnError)) {
+    const emptyText = keepOnError ? tx(cursor ? discussionText.nextPageError : sharedText.loadError) : undefined;
+    return children(null, { loading: query.status === 'loading', error: keepOnError, ...(emptyText ? { emptyText } : {}), outcome });
+  }
   return <Card className="min-w-0">
     <div className="flex min-h-10 flex-wrap items-center justify-between gap-2 px-2 py-1.5">
       <h2 className="text-sm font-semibold">{tx(roundText.issuesTitle)}</h2>

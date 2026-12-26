@@ -167,7 +167,7 @@ function duplicateItemLabels(rows: readonly VfQueueRowBase[]) {
 
 export default function DefectsPage(_props: PageProps) {
   const { resolveLink } = usePlatform();
-  const { lang, t } = useI18n();
+  const { lang } = useI18n();
   const m = useMessages(messages);
   const title = m('title');
   const [filters, setFilters] = useState(initialFilters);
@@ -390,18 +390,24 @@ export default function DefectsPage(_props: PageProps) {
   );
 
   function renderContent() {
-    if (list.status === 'loading') return <p role="status" className="text-sm text-text-secondary">{t('loading')}</p>;
-    if (list.status === 'error') {
-      return <OutcomeView response={list.response} onRetry={list.retry} compact>{() => null}</OutcomeView>;
+    if (list.status === 'idle') return null;
+    const data = list.status === 'answered' ? list.data : null;
+    if (data && data.total === 0 && data.reconfirm.total === 0 && !filtered) {
+      return <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={m('emptyDefects')} />;
     }
-    if (list.status !== 'answered') return null;
-    const { data } = list;
-    const selectedAbsent = filters.modelId !== null && !data.modelCounts.some(m => m.modelId === filters.modelId);
-    const modelOptions: [string, string][] = [
-      ['all', m('allModels')],
-      ...(filters.modelId !== null && selectedAbsent ? [[filters.modelId, m('selectedModelEmpty')] as [string, string]] : []),
-      ...data.modelCounts.map((entry): [string, string] => [entry.modelId, m('modelOption', { code: entry.modelCode, count: entry.count })]),
-    ];
+
+    const loading = list.status === 'loading';
+    const selectedAbsent = data !== null && filters.modelId !== null && !data.modelCounts.some(entry => entry.modelId === filters.modelId);
+    const modelOptions: [string, string][] = data
+      ? [
+          ['all', m('allModels')],
+          ...(filters.modelId !== null && selectedAbsent ? [[filters.modelId, m('selectedModelEmpty')] as [string, string]] : []),
+          ...data.modelCounts.map((entry): [string, string] => [entry.modelId, m('modelOption', { code: entry.modelCode, count: entry.count })]),
+        ]
+      : [
+          ['all', m('allModels')],
+          ...(filters.modelId !== null ? [[filters.modelId, m('selectedModel')] as [string, string]] : []),
+        ];
     const handleModelChange = (value: string) => {
       setFilters({ ...filters, modelId: value === 'all' ? null : value });
     };
@@ -419,7 +425,7 @@ export default function DefectsPage(_props: PageProps) {
         <ToolbarSelect label={m('model')} value={filters.modelId ?? 'all'} options={modelOptions} onChange={handleModelChange} />
         <ToolbarSelect label={m('period')} value={filters.period} options={periodOptions} onChange={handlePeriodChange} />
         <ToolbarSelect label={m('sort')} value={filters.order} options={orderOptions} onChange={handleOrderChange} />
-        {data.reconfirm.total > 0 ? (
+        {data && data.reconfirm.total > 0 ? (
           <span className="flex flex-wrap items-center gap-1.5 text-xs text-text-secondary">
             {m('reconfirmHeading', { total: data.reconfirm.total })}
             {data.reconfirm.rows.map(row => (
@@ -432,68 +438,60 @@ export default function DefectsPage(_props: PageProps) {
       </div>
     );
 
-    if (data.total === 0 && data.reconfirm.total === 0 && !filtered) {
-      return <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={m('emptyDefects')} />;
-    }
-
     return (
       <>
-        {data.total === 0 ? (
-          <div className="grid min-w-0 grid-cols-1 gap-3">
-            {controls}
-            <StateMessage
-              icon={<Inbox className="size-4" aria-hidden />}
-              title={m('emptyDefects')}
-              action={filtered ? (
-                <Button type="button" variant="secondary" size="toolbar" onClick={() => setFilters({ ...filters, modelId: null, period: 'all' })}>
-                  {m('resetFilters')}
-                </Button>
-              ) : undefined}
-            />
-          </div>
-        ) : (
-          <div className="grid min-w-0 grid-cols-1" data-testid="vf-defects-table">
-            <PlatformDataTable
-              title={title}
-              hideTitle
-              ariaLabel={title}
-              getRowId={rowId}
-              activeRowId={vfItem.activeRowId('defects')}
-              rows={data.rows}
-              columns={defectColumns}
-              pageControls={controls}
-              filterKey={JSON.stringify([filters.modelId, filters.period, filters.order, cursor ?? null])}
-              preferenceKey="log-defects"
-              externalPagination={{
-                summary: m('pageSummary', { total: data.total, page: list.page.defects }),
-                controls: (
-                  <div className="flex items-center justify-end gap-2 text-xs">
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="toolbar"
-                      disabled={!cursor}
-                      onClick={() => list.prev('defects')}
-                    >
-                      {m('previous')}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="toolbar"
-                      disabled={!data.nextCursor}
-                      onClick={() => { if (data.nextCursor) list.next('defects', data.nextCursor); }}
-                    >
-                      {m('next')}
-                    </Button>
-                  </div>
-                ),
-              }}
-            />
-          </div>
-        )}
+        {list.status === 'error' ? (
+          <OutcomeView response={list.response} onRetry={list.retry} compact>{() => null}</OutcomeView>
+        ) : null}
+        <div className="grid min-w-0 grid-cols-1" data-testid="vf-defects-table">
+          <PlatformDataTable
+            title={title}
+            hideTitle
+            ariaLabel={title}
+            getRowId={rowId}
+            activeRowId={vfItem.activeRowId('defects')}
+            rows={data?.rows ?? []}
+            rowsLoading={loading}
+            withholdRowsWhileLoading
+            columns={defectColumns}
+            pageControls={controls}
+            emptyText={list.status === 'error' ? m('loadFailedEmpty') : data && data.total === 0 ? m('emptyDefects') : undefined}
+            emptyAction={data && data.total === 0 && filtered ? (
+              <Button type="button" variant="secondary" size="toolbar" onClick={() => setFilters({ ...filters, modelId: null, period: 'all' })}>
+                {m('resetFilters')}
+              </Button>
+            ) : undefined}
+            filterKey={JSON.stringify([filters.modelId, filters.period, filters.order, cursor ?? null])}
+            preferenceKey="log-defects"
+            externalPagination={data && data.total > 0 ? {
+              summary: m('pageSummary', { total: data.total, page: list.page.defects }),
+              controls: (
+                <div className="flex items-center justify-end gap-2 text-xs">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="toolbar"
+                    disabled={!cursor}
+                    onClick={() => list.prev('defects')}
+                  >
+                    {m('previous')}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="toolbar"
+                    disabled={!data.nextCursor}
+                    onClick={() => { if (data.nextCursor) list.next('defects', data.nextCursor); }}
+                  >
+                    {m('next')}
+                  </Button>
+                </div>
+              ),
+            } : undefined}
+          />
+        </div>
 
-        {data.reconfirm.total > 0 ? (
+        {data && data.reconfirm.total > 0 ? (
           <section
             className="grid min-w-0 grid-cols-1 gap-2"
             aria-label={m('reconfirmHeading', { total: data.reconfirm.total })}

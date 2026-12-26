@@ -1,3 +1,4 @@
+import { createRef } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -71,5 +72,31 @@ describe('ListStateMessage', () => {
     expect(title.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
     expect(card).toContainElement(screen.getByText('먼저 그룹을 만드세요.'));
     expect(screen.getByTestId('list-state-message')).toContainElement(card);
+  });
+
+  it('moves focus to focusTarget before invoking onClick when the action button is pressed (#4819)', () => {
+    const inputRef = createRef<HTMLInputElement>();
+    const order: string[] = [];
+    render(
+      <div>
+        <input ref={inputRef} aria-label="검색" onFocus={() => order.push('focus')} />
+        <ListStateMessage
+          variant="filtered"
+          title="조건에 맞는 항목이 없습니다"
+          action={{
+            label: '필터 초기화',
+            focusTarget: inputRef,
+            onClick: () => order.push('click'),
+          }}
+        />
+      </div>,
+    );
+
+    const resetButton = screen.getByRole('button', { name: '필터 초기화' });
+    resetButton.focus();
+    fireEvent.click(resetButton);
+
+    expect(order).toEqual(['focus', 'click']);
+    expect(document.activeElement).toBe(inputRef.current);
   });
 });

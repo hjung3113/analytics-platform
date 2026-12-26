@@ -876,16 +876,19 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
         {combinedResults && attempt && !attempt.manifestMatches && <p role="alert" className="text-xs text-text-warning-label">{tx(roundText.manifestMismatch)}</p>}
         {requestId ? <ReadView query={request}>{detail => !matchesRoundRequest(detail, r, requestId) ? <p role="alert">{tx(roundText.wrongRoundRequest)}</p> : attempt?.outcome === 'succeeded' ? <RuleTable key={attempt.id} {...props} workspaceEmbedded={!!workspace} round={r} attempt={attempt} requestId={requestId} result={result} onResultChange={setResult} required={required === 'true'} sort={sort} detailVisible={resultsVisible && !gateOpen && !issue && !overlay} excerptLocator={excerptLocator} setExcerptLocator={setExcerptLocator} discussion={discussion} read={ruleRead} onOpenDiagnostic={openDiagnostic} onOpenIssue={openIssue} onOpenDetail={(patch, apply, local) => replaceDetail({ ...patch, issue: undefined }, apply, () => { if (issue) setIssue(''); local?.(); })} {...(ui.sourceView ? { onOpenSource: openSource } : {})} /> : <p role="status" className="text-sm text-text-secondary">{attemptId ? tx(roundText.noResultsSelected) : tx(roundText.noResultsYet)}</p>}</ReadView> : <p className="text-sm text-text-secondary">{tx(roundText.noResultsYet)}</p>}
         <div ref={defectsRef} role="region" aria-label={tx(roundText.issuesTitle)} tabIndex={-1} className={`grid min-w-0 grid-cols-1 gap-3 ${roundSectionFocus}`}>
-          <IssueTablePage query={issueRead} cursor={issueCursor} onRefresh={firstIssuePage} pageControls={issueRegister} description={issueDescription}>{data => {
-            const next = data.nextCursor;
-            const pagination = issueCursor || next ? <div className="flex items-center justify-end gap-2 text-xs">
+          <IssueTablePage query={issueRead} cursor={issueCursor} onRefresh={firstIssuePage} pageControls={issueRegister} description={issueDescription}>{(data, { loading, error, emptyText, outcome }) => {
+            const next = data?.nextCursor;
+            const prevDisabled = loading || !issueCursor;
+            const nextDisabled = loading || !next;
+            const pagination = issueCursor || next || loading || error ? <div className="flex items-center justify-end gap-2 text-xs">
               <span>{tx(roundText.pageNum(issueCursors.length + 1))}</span>
-              <Button variant="secondary" size="toolbar" disabled={!issueCursor} onClick={() => setIssueCursors(old => old.slice(0, -1))}>{tx(sharedText.previous)}</Button>
-              <Button variant="secondary" size="toolbar" disabled={!next} onClick={() => { if (next) setIssueCursors(old => [...old, next]); }}>{tx(sharedText.next)}</Button>
+              <Button type="button" variant="secondary" size="toolbar" aria-disabled={prevDisabled || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50" onClick={() => { if (!prevDisabled) setIssueCursors(old => old.slice(0, -1)); }}>{tx(sharedText.previous)}</Button>
+              <Button type="button" variant="secondary" size="toolbar" aria-disabled={nextDisabled || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50" onClick={() => { if (!nextDisabled && next) setIssueCursors(old => [...old, next]); }}>{tx(sharedText.next)}</Button>
             </div> : null;
             return ui.table({
               title: tx(roundText.issuesTitle), compact: true, compactDescription: issueDescription, pageControls: issueRegister,
-              fill: !workspace, preferenceKey: 'log-lifecycle-validation-issues', rows: data.rows,
+              fill: !workspace, preferenceKey: 'log-lifecycle-validation-issues', rows: data?.rows ?? [],
+              loading, withholdRows: true, emptyText, emptyAction: outcome,
               activeRowId: issue, summary: `${tx(sharedText.issueTotalUnavailable)} · ${tx(roundText.recentActivityOrder)}`, pagination, columns: defectColumns,
             });
           }}</IssueTablePage>

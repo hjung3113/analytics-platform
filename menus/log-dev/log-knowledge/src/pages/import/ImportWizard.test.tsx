@@ -26,7 +26,7 @@ let refuse: Partial<ActionResponse<unknown>> | null;
 let refuseCancel: boolean;
 let applyAnswer: Partial<ActionResponse<unknown>> | null;
 let holdApply: Promise<void> | null;
-let detailFails: boolean;
+let detailFails: boolean | 'forbidden';
 let failDetailAfterApply: boolean;
 let holdDetail: Promise<void> | null;
 let currentSession = session;
@@ -45,7 +45,7 @@ const adapter = testAdapter({
   menuQuery: async (req: MenuQuery) => {
     if (req.endpoint === 'logKnowledge.importDetail') {
       if (holdDetail) await holdDetail;
-      if (detailFails) return { outcome: 'error', data: null, assessments: [], trust: null, correlationId: 'fixture' } as unknown as ApiResponse<never>;
+      if (detailFails) return { outcome: detailFails === true ? 'error' : detailFails, data: null, assessments: [], trust: null, correlationId: 'fixture' } as unknown as ApiResponse<never>;
       const all = rows();
       return ok({
         job: { id: 'job-1', status: applied > 1 ? 'completed' : applied === 1 ? 'applying' : 'review_required', planVersion: 4, rowVersion: version, mapping: null, headers: [] },
@@ -672,5 +672,24 @@ describe('importPaste input', () => {
     fireEvent.click(screen.getByRole('button', { name: '검사' }));
     const expected = remove ? { text: `${canonical}\n${unchanged.join('\t')}` } : { text: csvText, sourceName: 'models.csv' };
     await waitFor(() => expect(calls[0]?.input).toEqual(expected), slow);
+  });
+});
+
+describe('ImportWizard refused export focus (#4819)', () => {
+  it('moves focus to the step heading when an export read is refused while the export menu is closing', async () => {
+    open();
+    await paste();
+    await screen.findByText('아직 아무것도 저장되지 않았습니다', {}, slow);
+    const exportButton = await screen.findByRole('button', { name: /^내보내기/ }, slow);
+    exportButton.focus();
+    fireEvent.keyDown(exportButton, { key: 'Enter' });
+    const exportItem = await screen.findByRole('menuitem', { name: /CSV로 내보내기/ }, slow);
+
+    detailFails = 'forbidden';
+    fireEvent.click(exportItem);
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^내보내기/ })).toBeNull(), slow);
+    await waitFor(() => expect(document.activeElement).not.toBe(document.body), slow);
+    expect(document.activeElement?.tagName).toBe('H3');
   });
 });

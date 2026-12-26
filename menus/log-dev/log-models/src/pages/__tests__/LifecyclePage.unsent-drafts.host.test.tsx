@@ -642,7 +642,8 @@ describe('the project workspace, whose Gate stage mounts a new Round view', () =
     expect(await screen.findByRole('button', { name: CREATED }, wait)).toBeVisible();
     expect(screen.getByRole('button', { name: EXISTING })).toBeVisible();
     expect(screen.queryByRole('button', { name: NEXT })).toBeNull();
-    expect(pager('이전')).toBeDisabled();
+    expect(pager('이전')).toHaveAttribute('aria-disabled', 'true');
+    expect(pager('이전')).not.toBeDisabled();
   });
 });
 

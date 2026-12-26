@@ -19,7 +19,7 @@ const comment = (id: string, body: string, author = 'other-actor-id'): Discussio
 type Read = unknown;
 /** Marks a read state (status/denied) rather than data; RoundDetail itself has a `status` field. */
 const state = (value: Partial<ReadState<unknown>>) => ({ readState: value });
-type Options = { /** Labels the host's rule gives (3763i); omitted, the host gives no labels. */ people?: Record<string, string>; source?: boolean; issueDetail?: Presentation['issueDetail'] | null; canContribute?: boolean; canLink?: boolean; reads?: Record<string, (params: Record<string, unknown>) => Read>; answers?: Record<string, (input: Record<string, unknown>) => Promise<WriteResult>> };
+type Options = { /** Labels the host's rule gives (3763i); omitted, the host gives no labels. */ people?: Record<string, string>; source?: boolean; issueDetail?: Presentation['issueDetail'] | null; canContribute?: boolean; canLink?: boolean; pendingActions?: ReadonlySet<string>; reads?: Record<string, (params: Record<string, unknown>) => Read>; answers?: Record<string, (input: Record<string, unknown>) => Promise<WriteResult>> };
 const ok = (data: Record<string, unknown>): WriteResult => ({ outcome: 'ok', data, version: null, fieldErrors: [] });
 const page = <T,>(rows: T[], nextCursor?: string): CursorPage<T> => ({ rows, ...(nextCursor ? { nextCursor } : {}) });
 const base: Record<string, (params: Record<string, unknown>) => Read> = {
@@ -48,7 +48,7 @@ function setup(options: Options = {}) {
           return { status: 'done', data: null, retry: vi.fn(), ...shaped } as ReadState<T>;
         },
         ...(options.people ? { useActorLabels: (ids: readonly string[]) => { asked.push(ids); return (id: string) => options.people?.[id] ?? `fallback ${id}`; } } : {}),
-        useAction: (name: string) => ({ pending: false, run: (input: Record<string, unknown>) => { runs.push({ name, input }); return options.answers?.[name]?.(input) ?? Promise.resolve(ok({ id: 'new' })); } }),
+        useAction: (name: string) => ({ pending: options.pendingActions?.has(name) ?? false, run: (input: Record<string, unknown>) => { runs.push({ name, input }); return options.answers?.[name]?.(input) ?? Promise.resolve(ok({ id: 'new' })); } }),
       },
     };
     return <RoundScreen {...props} project={project} roundId={ROUND} />;
@@ -127,7 +127,8 @@ it('shows the cursor pager only when the human-registered list can move to anoth
   } });
   await user.click(issues().getByRole('button', { name: '다음' }));
   expect(issues().getByText('둘째 항목')).toBeVisible();
-  expect(issues().getByRole('button', { name: '다음' })).toBeDisabled();
+  expect(issues().getByRole('button', { name: '다음' })).toHaveAttribute('aria-disabled', 'true');
+  expect(issues().getByRole('button', { name: '다음' })).not.toBeDisabled();
   expect(calls.filter(call => call.name === 'validationIssues').at(-1)?.params).toHaveProperty('cursor', 'next');
   await user.click(issues().getByRole('button', { name: '이전' }));
   expect(issues().getByText('합성 관찰 항목')).toBeVisible();
@@ -390,14 +391,15 @@ it('waits for both steps of another rule link before allowing an evidence retry'
   await user.click(next.getByRole('button', { name: '상세 닫기' }));
   await user.click(screen.getByRole('button', { name: 'SYN-R001 · 종료 이벤트 상세 열기' }));
   const retry = screen.getByRole('button', { name: '같은 요청 다시 확인' });
-  expect(retry).toBeDisabled();
+  expect(retry).toHaveAttribute('aria-disabled', 'true');
+  expect(retry).not.toBeDisabled();
   await user.click(retry);
   expect(evidenceRetry).not.toHaveBeenCalled();
   finishOccurrenceB(ok({ id: 'occ-b', added: true }));
   await waitFor(() => expect(t.runs.filter(run => run.name === 'validationIssueLinkEvidence' && run.input.occurrenceId === 'occ-b')).toHaveLength(1));
-  expect(retry).toBeDisabled();
+  expect(retry).toHaveAttribute('aria-disabled', 'true');
   finishEvidenceB(ok({ id: 'occ-b', count: 1 }));
-  await waitFor(() => expect(retry).toBeEnabled());
+  await waitFor(() => expect(retry).not.toHaveAttribute('aria-disabled', 'true'));
   await user.click(retry);
   expect(evidenceRetry).toHaveBeenCalledTimes(1);
 });
@@ -422,4 +424,173 @@ it('shows «이름 확인 불가» when the host gives no label rule (#4085)', (
   expect(within(screen.getByRole('region', { name: '사람 등록 항목' })).getByText('이름 확인 불가')).toBeVisible();
   tab('차수 토론');
   expect(within(screen.getByRole('list', { name: '차수 전체 댓글' })).getByText('Round 전체 의견').closest('article')).toHaveTextContent(/^이름 확인 불가 · /);
+});
+
+it('keeps focus on issue pager buttons while loading and uses aria-disabled with guard at bounds (#4819)', async () => {
+  let page2: Read = state({ status: 'loading', data: null });
+  let page1: Read = page([issueRow], 'next');
+  const { refresh, calls } = setup({ reads: {
+    validationIssues: params => params.cursor ? page2 : page1,
+  } });
+  const user = userEvent.setup();
+  const issues = () => within(screen.getByRole('region', { name: '사람 등록 항목' }));
+
+  const prev = issues().getByRole('button', { name: '이전' });
+  const next = issues().getByRole('button', { name: '다음' });
+  expect(prev).toHaveAttribute('aria-disabled', 'true');
+  expect(prev).not.toBeDisabled();
+
+  next.focus();
+  await user.keyboard('{Enter}');
+  expect(document.activeElement).toBe(next);
+  expect(next).toHaveAttribute('aria-disabled', 'true');
+  expect(next).not.toBeDisabled();
+
+  const callsWhileLoading = calls.filter(c => c.name === 'validationIssues').length;
+  await user.click(next);
+  expect(calls.filter(c => c.name === 'validationIssues')).toHaveLength(callsWhileLoading);
+
+  page2 = page([{ ...issueRow, id: 'issue-2', title: '둘째 항목' }]);
+  refresh();
+  expect(issues().getByText('둘째 항목')).toBeVisible();
+  expect(document.activeElement).toBe(next);
+  expect(next).toHaveAttribute('aria-disabled', 'true');
+  expect(next).not.toBeDisabled();
+
+  const callsAtEnd = calls.filter(c => c.name === 'validationIssues').length;
+  await user.click(next);
+  expect(calls.filter(c => c.name === 'validationIssues')).toHaveLength(callsAtEnd);
+
+  page1 = state({ status: 'loading', data: null });
+  const prevOnPage2 = issues().getByRole('button', { name: '이전' });
+  prevOnPage2.focus();
+  await user.keyboard('{Enter}');
+  expect(document.activeElement).toBe(prevOnPage2);
+  page1 = page([issueRow], 'next');
+  refresh();
+  expect(document.activeElement).toBe(prevOnPage2);
+  expect(prevOnPage2).toHaveAttribute('aria-disabled', 'true');
+  expect(prevOnPage2).not.toBeDisabled();
+});
+
+it('does not steal focus moved elsewhere while the next issue page is loading (#4819)', async () => {
+  let page2: Read = state({ status: 'loading', data: null });
+  const { refresh } = setup({ reads: {
+    validationIssues: params => params.cursor ? page2 : page([issueRow], 'next'),
+  } });
+  const user = userEvent.setup();
+  const issues = () => within(screen.getByRole('region', { name: '사람 등록 항목' }));
+
+  const next = issues().getByRole('button', { name: '다음' });
+  next.focus();
+  await user.keyboard('{Enter}');
+
+  const jump = screen.getByRole('button', { name: '사람 등록 항목으로 이동' });
+  jump.focus();
+  expect(document.activeElement).toBe(jump);
+
+  page2 = page([{ ...issueRow, id: 'issue-2', title: '둘째 항목' }]);
+  refresh();
+  expect(issues().getByText('둘째 항목')).toBeVisible();
+  expect(document.activeElement).toBe(jump);
+});
+
+it('keeps issue pager mounted with usable 이전 and failure emptyText when next page fails (#4819)', async () => {
+  let page2: Read = state({ status: 'error', data: null });
+  const { refresh } = setup({ reads: {
+    validationIssues: params => params.cursor ? page2 : page([issueRow], 'next'),
+  } });
+  const user = userEvent.setup();
+  const issues = () => within(screen.getByRole('region', { name: '사람 등록 항목' }));
+
+  const next = issues().getByRole('button', { name: '다음' });
+  next.focus();
+  await user.keyboard('{Enter}');
+
+  expect(document.activeElement).toBe(next);
+  expect(next).toHaveAttribute('aria-disabled', 'true');
+  expect(next).not.toBeDisabled();
+  const prev = issues().getByRole('button', { name: '이전' });
+  expect(prev).not.toHaveAttribute('aria-disabled', 'true');
+  expect(issues().getByRole('button', { name: '처음부터 다시 보기' })).toBeVisible();
+  expect(issues().getByRole('alert')).toHaveTextContent('다음 페이지를 읽지 못했습니다.');
+
+  await user.click(prev);
+  expect(issues().getByText('합성 관찰 항목')).toBeVisible();
+
+  // Recovery works and does not leave error state behind.
+  page2 = page([{ ...issueRow, id: 'issue-2', title: '둘째 항목' }]);
+  refresh();
+});
+
+it('keeps WriteError retry mounted with aria-disabled while pending and moves focus to submit on success in CommentComposer (#4819)', async () => {
+  const pendingActions = new Set<string>();
+  let resolveRetry!: (result: WriteResult) => void;
+  let refreshView: () => void = () => {};
+  const retry = vi.fn(() => {
+    pendingActions.add('roundDiscussionComment');
+    refreshView();
+    return new Promise<WriteResult>(resolve => {
+      resolveRetry = value => { pendingActions.delete('roundDiscussionComment'); refreshView(); resolve(value); };
+    });
+  });
+  const view = setup({
+    canContribute: true,
+    pendingActions,
+    answers: {
+      roundDiscussionComment: () => Promise.resolve({ outcome: 'unknown', data: null, version: null, fieldErrors: [], retry }),
+    },
+  });
+  refreshView = view.refresh;
+  const user = userEvent.setup();
+  tab('차수 토론');
+  const form = screen.getByRole('form', { name: '차수 전체 댓글' });
+  await user.type(within(form).getByRole('textbox'), '첫 번째 댓글');
+  await user.click(within(form).getByRole('button', { name: '댓글 남기기' }));
+
+  const retryButton = await within(form).findByRole('button', { name: '같은 요청 다시 확인' });
+  retryButton.focus();
+  await user.keyboard('{Enter}');
+
+  // While retry is in flight: alert and button stay mounted, aria-disabled (not native disabled), and second press does nothing.
+  expect(within(form).getByRole('alert')).toBeVisible();
+  expect(retryButton).toBeInTheDocument();
+  expect(document.activeElement).toBe(retryButton);
+  expect(retryButton).toHaveAttribute('aria-disabled', 'true');
+  expect(retryButton).not.toBeDisabled();
+  await user.click(retryButton);
+  expect(retry).toHaveBeenCalledTimes(1);
+
+  resolveRetry(ok({ id: 'comment-1' }));
+  await waitFor(() => expect(within(form).queryByRole('button', { name: '같은 요청 다시 확인' })).toBeNull());
+  const submitButton = within(form).getByRole('button', { name: '댓글 남기기' });
+  expect(document.activeElement).toBe(submitButton);
+});
+
+it('does not steal focus when the user moves away while WriteError retry is pending in CommentComposer (#4819)', async () => {
+  let resolveRetry!: (result: WriteResult) => void;
+  const retry = vi.fn(() => new Promise<WriteResult>(resolve => { resolveRetry = resolve; }));
+  setup({
+    canContribute: true,
+    answers: {
+      roundDiscussionComment: () => Promise.resolve({ outcome: 'unknown', data: null, version: null, fieldErrors: [], retry }),
+    },
+  });
+  const user = userEvent.setup();
+  tab('차수 토론');
+  const form = screen.getByRole('form', { name: '차수 전체 댓글' });
+  await user.type(within(form).getByRole('textbox'), '두 번째 댓글');
+  await user.click(within(form).getByRole('button', { name: '댓글 남기기' }));
+
+  const retryButton = await within(form).findByRole('button', { name: '같은 요청 다시 확인' });
+  retryButton.focus();
+  await user.keyboard('{Enter}');
+
+  const otherTab = screen.getByRole('tab', { name: '결과·결함' });
+  otherTab.focus();
+  expect(document.activeElement).toBe(otherTab);
+
+  resolveRetry(ok({ id: 'comment-2' }));
+  await waitFor(() => expect(within(form).queryByRole('button', { name: '같은 요청 다시 확인' })).toBeNull());
+  expect(document.activeElement).toBe(otherTab);
 });

@@ -285,10 +285,14 @@ export function TableToolbar<T>({
     {canExport && !exportIn && <DropdownMenu onOpenChange={onExportOpenChange}>
       <DropdownMenuTrigger asChild>
         {/* aria-disabled, not native disabled (#173 UX P2-2): the trigger stays focusable so Radix can return
-            focus here after an item runs. The keyboard can still open the menu while busy, so its items are disabled
-            then (#173 review N-P3-1); runExport also guards re-entry. The polite status is announced separately. */}
-        <Button variant="secondary" size="toolbar" className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
-          aria-disabled={exporting || withholding || undefined} aria-busy={exporting || undefined}>
+            focus here after an item runs. Keeping pointer events lets a second press keep focus while busy (#4819);
+            pointer presses do not open the menu while busy, and the keyboard can still open the menu with its items
+            disabled (#173 review N-P3-1); runExport also guards re-entry. The polite status is announced separately. */}
+        {/* eslint-disable-next-line shadcn/no-restyle -- keeps the variant's own resting fill while busy: the button must stay a pointer target so a second press keeps focus (#4819) */}
+        <Button variant="secondary" size="toolbar" className="aria-disabled:opacity-50 aria-disabled:hover:bg-surface-raised aria-disabled:on-canvas-band:hover:bg-transparent"
+          aria-disabled={exporting || withholding || undefined} aria-busy={exporting || undefined}
+          onPointerDown={e => { if (exporting || withholding) e.preventDefault(); }}
+          onClick={e => { if (exporting || withholding) e.preventDefault(); }}>
           <Download className="size-3.5" aria-hidden />{t('export')}
           {exporting ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <ChevronDown className="size-3.5" aria-hidden />}
         </Button>

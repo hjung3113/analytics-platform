@@ -525,8 +525,9 @@ function ClusterListBody({
       controlsId: 'cluster-list-panel',
       testId: 'cluster-tab-suggestions',
     });
+  const sectionRef = React.useRef<HTMLElement>(null);
   return (
-    <section className="flex min-h-full flex-col">
+    <section ref={sectionRef} className="flex min-h-full flex-col">
       <ListToolbar
         tabs={tabs}
         activeTab={activeTab}
@@ -570,6 +571,9 @@ function ClusterListBody({
             body={`선택한 조건: ${activeTab === 'confirmed' ? '확정' : 'Finding 없음'}`}
             action={{
               label: '필터 초기화',
+              focusTarget: () =>
+                sectionRef.current?.querySelector<HTMLElement>('#cluster-tab-all, [role="tab"]') ??
+                null,
               onClick: () => onTabChange('all'),
             }}
           />

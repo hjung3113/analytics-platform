@@ -670,10 +670,18 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
 
   return <div ref={rootRef} className="grid min-w-0 gap-3"
     onFocusCapture={event => {
-      // A dialog or menu drawn elsewhere reports its focus here too; it is not a control of this part.
-      focused.current = event.currentTarget.contains(event.target) ? { control: event.target, own: event.target.closest('[data-own-focus]') } : null;
+      // A portaled menu opened from this step (e.g. table Export) keeps the trigger as the owned focus so a refusal
+      // arriving while the menu closes still hands focus to the step heading instead of dropping to body (#4819).
+      if (event.currentTarget.contains(event.target)) {
+        focused.current = { control: event.target, own: event.target.closest('[data-own-focus]') };
+      } else if (!event.target.closest('[role="menu"], [data-radix-popper-content-wrapper]')) {
+        focused.current = null;
+      }
     }}
-    onBlurCapture={event => { if (event.target.isConnected && !event.target.matches(':disabled')) focused.current = null; }}>
+    onBlurCapture={event => {
+      if (event.relatedTarget instanceof Element && event.relatedTarget.closest('[role="menu"], [data-radix-popper-content-wrapper]')) return;
+      if (event.target.isConnected && !event.target.matches(':disabled')) focused.current = null;
+    }}>
     <div className="flex items-center justify-between rounded-lg border border-border-subtle bg-surface-card elevation-panel px-4 py-3">
       <div><h2 className="text-base font-semibold text-text-primary">{tx(importMessages.title)}</h2>
         <p className="t-caption text-text-muted">{tx(importMessages.description)}</p></div>

@@ -233,6 +233,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
     },
     [navigate, boardHref, q],
   );
+  const searchRef = React.useRef<HTMLDivElement>(null);
   const { draft, setDraft, commit } = useCommittedSearchDraft({
     committed: q ?? '',
     write: writeSearch,
@@ -636,12 +637,14 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
                 </HostLink>
               ) : null}
             </span>
-            <SearchInput
-              placeholder={LIST_SEARCH_PLACEHOLDER}
-              value={draft}
-              onValueChange={setDraft}
-              onCommit={commit}
-            />
+            <div ref={searchRef}>
+              <SearchInput
+                placeholder={LIST_SEARCH_PLACEHOLDER}
+                value={draft}
+                onValueChange={setDraft}
+                onCommit={commit}
+              />
+            </div>
             <ListFilterButton
               categories={filterCategories}
               values={filters}
@@ -743,7 +746,11 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
               <ListStateMessage
                 variant="filtered"
                 title={LIST_SEARCH_EMPTY_LABEL}
-                action={{ label: '검색 초기화', onClick: () => writeSearch('') }}
+                action={{
+                  label: '검색 초기화',
+                  focusTarget: () => searchRef.current?.querySelector<HTMLElement>('input') ?? null,
+                  onClick: () => writeSearch(''),
+                }}
               />
             ) : boardEmpty ? (
               <output className="flex flex-1 items-center justify-center p-6">

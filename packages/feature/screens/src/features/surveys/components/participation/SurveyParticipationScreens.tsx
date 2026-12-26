@@ -392,6 +392,8 @@ export function RespondSurveyScreen({
   const payloadToken = JSON.stringify(builtSubmission.body);
   const { key: idempotencyKey } = useIdempotencyKey(payloadToken);
   const pageRef = React.useRef<HTMLElement>(null);
+  const [formSurveyId, setFormSurveyId] = React.useState<string | null>(null);
+  if (form.data !== undefined && formSurveyId !== surveyId) setFormSurveyId(surveyId);
 
   // A refused read takes the form out of the cache: the written answers and the errors told about them go with it.
   if (form.isError && !form.data) {
@@ -413,7 +415,7 @@ export function RespondSurveyScreen({
       : null;
 
   function send(): void {
-    if (closedOnSubmit !== null) return;
+    if (submit.isPending || closedOnSubmit !== null) return;
     const validation = buildSurveyResponseSubmission(visibleQuestions, answers);
     setFieldErrors(validation.errors);
     if (validation.body.answers.length === 0) {
@@ -472,6 +474,7 @@ export function RespondSurveyScreen({
         <RespondentPageMessage
           variant={variant}
           message={errorMapper(form.error.envelope).message}
+          focusOnMount={formSurveyId === surveyId}
         />
       );
     }
@@ -600,7 +603,14 @@ export function RespondSurveyScreen({
                   countNonEmptyRespondentAnswers(visibleQuestions, answers),
                 )}
               </span>
-              <Button type="submit" disabled={submit.isPending || closedOnSubmit !== null}>
+              <Button
+                type="submit"
+                aria-disabled={submit.isPending || closedOnSubmit !== null || undefined}
+                className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                onClick={(event) => {
+                  if (submit.isPending || closedOnSubmit !== null) event.preventDefault();
+                }}
+              >
                 {SURVEY_PARTICIPATION_COPY.submit}
               </Button>
             </footer>
@@ -612,10 +622,29 @@ export function RespondSurveyScreen({
   );
 }
 
-function RespondentPageMessage({ message, variant }: { message: string; variant: Variant }) {
+function RespondentPageMessage({
+  message,
+  variant,
+  focusOnMount = false,
+}: {
+  message: string;
+  variant: Variant;
+  focusOnMount?: boolean;
+}) {
+  const sectionRef = React.useRef<HTMLElement>(null);
+  React.useLayoutEffect(() => {
+    if (focusOnMount && document.activeElement === document.body) {
+      sectionRef.current?.focus({ preventScroll: true });
+    }
+  }, [focusOnMount]);
   return (
     <Frame variant={variant} layout="centered">
-      <section className="w-full max-w-xl pt-16 text-center" role="alert">
+      <section
+        ref={sectionRef}
+        tabIndex={-1}
+        className="w-full max-w-xl pt-16 text-center outline-none"
+        role="alert"
+      >
         <p className="text-sm text-text-primary">{message}</p>
         <HostLink
           to="/surveys/participate"

@@ -30,6 +30,10 @@ it.each([false, true])('keeps load-more focus pending and hands off at the termi
   expect(document.activeElement).toBe(more);
   expect(more).toHaveAttribute('aria-disabled', 'true');
   expect(more).not.toBeDisabled();
+  expect(more.className).not.toContain('aria-disabled:pointer-events-none');
+  const callsWhileBusy = api.apiClient.mock.calls.length;
+  fireEvent.click(more);
+  expect(api.apiClient).toHaveBeenCalledTimes(callsWhileBusy);
   if (moveFocus) screen.getByRole('button', { name: 'Elsewhere' }).focus();
   await act(async () => resolve({ data: { items: [], page: { has_more: false } } }));
   await waitFor(() => expect(more.isConnected).toBe(false));

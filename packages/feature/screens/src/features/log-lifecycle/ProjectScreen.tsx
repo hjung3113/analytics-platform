@@ -5,7 +5,7 @@ import { useHostText, type HostText } from '../../lib/host/host-text';
 import { isClosedProjectStage, STAGE_TEXT, type Project, type ProtectedLifecycleApi, type ProtectedPresentation, type Page, type ProjectEvent, type ReadState, type RoundDetail, type RoundWorkspace, type ScreenProps, type Params, type WriteResult } from './contracts';
 import { useLifecycleNavigate } from './host';
 import { pageMove, usePageValue } from './usePageValue';
-import { HeldRegion, Pager, ReadView, Section, writeFailure } from './presentation';
+import { HeldRegion, Pager, ReadView, Section, usePagerShown, writeFailure } from './presentation';
 import { LifecycleForm } from './forms';
 import { gatePermissionWithdrawn } from './GatePanel';
 import { evaluateSubject, isReadPending, proveRead, requireRight, type SubjectHandle } from './readAdmission';
@@ -59,6 +59,12 @@ function ProjectWorkspace(props: WorkspaceProps) {
   const [tab, setTab] = usePageValue(props, 'tab', 'rounds');
   const [page, setPage] = usePageValue(props, 'page', 0);
   const events = api.useRead<Page<ProjectEvent>>('projectEvents', { projectId, page, pageSize: 25 }, tab === 'history');
+  const answeredEventsTotal = events.status === 'done' && events.data ? events.data.total : null;
+  const eventsPagerShown = usePagerShown(
+    JSON.stringify([props.sessionGeneration ?? props.actorId, projectId, props.workspaceId]),
+    answeredEventsTotal !== null,
+    events.status === 'done' || !!events.denied,
+  );
   const navigate = useLifecycleNavigate();
   const [manage, setManage] = useState(false);
   const returnFocus = useRef<HTMLButtonElement>(null);
@@ -164,8 +170,10 @@ function ProjectWorkspace(props: WorkspaceProps) {
         </TabsContent>
         <TabsContent value="history" forceMount hidden={!history}>
           {history && <Section title={tx(projectText.historyTitle)}>
-            {data ? <ReadView query={events}>{result => <>{ui.timeline(result.rows, projectId, data.rounds)}<Pager page={page} total={result.total} onChange={setPage} /></>}</ReadView>
-              : <ReadView query={{ ...query, data }}>{() => null}</ReadView>}
+            {data ? <>
+              <ReadView query={events}>{result => ui.timeline(result.rows, projectId, data.rounds)}</ReadView>
+              {eventsPagerShown && <Pager page={page} total={answeredEventsTotal} busy={events.status === 'loading'} onChange={setPage} />}
+            </> : <ReadView query={{ ...query, data }}>{() => null}</ReadView>}
           </Section>}
         </TabsContent>
       </Tabs>}

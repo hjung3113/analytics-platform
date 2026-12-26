@@ -1,6 +1,6 @@
 import type { EntityLinkDto } from '@ap/feature-shared';
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 
 import { EntityLinksInventoryTable } from '../EntityLinksInventoryTable';
 
@@ -137,5 +137,111 @@ describe('EntityLinksInventoryTable identity', () => {
     expect(screen.queryByText('TASK-1000')).not.toBeInTheDocument();
     expect(screen.queryByText('20000000')).not.toBeInTheDocument();
     expect(screen.queryByText('30000000')).not.toBeInTheDocument();
+  });
+});
+
+describe('EntityLinksInventoryTable load-more focus continuity (#4819)', () => {
+  const makeLink = (id: string, displayId: string): EntityLinkDto => ({
+    ...ALLOWED_LINK,
+    id,
+    source_summary: {
+      ...(ALLOWED_LINK as unknown as { source_summary: Record<string, unknown> }).source_summary,
+      display_id: displayId,
+    },
+  } as unknown as EntityLinkDto);
+
+  it('uses aria-disabled with a click guard while loadingMore is true', () => {
+    const onLoadMore = vi.fn();
+    render(
+      <EntityLinksInventoryTable
+        items={[ALLOWED_LINK]}
+        hasMore
+        loadingMore
+        onLoadMore={onLoadMore}
+      />,
+    );
+
+    const button = screen.getByRole('button', { name: '불러오는 중…' });
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(button).not.toBeDisabled();
+    fireEvent.click(button);
+    expect(onLoadMore).not.toHaveBeenCalled();
+  });
+
+  it('moves focus to the first added row when the last page removes 더 보기 while it held focus', () => {
+    const onLoadMore = vi.fn();
+    const added1 = makeLink('10000000-0000-0000-0000-000000000002', 'FIN-13');
+    const added2 = makeLink('10000000-0000-0000-0000-000000000003', 'FIN-14');
+    const view = render(
+      <EntityLinksInventoryTable
+        items={[ALLOWED_LINK]}
+        hasMore
+        loadingMore={false}
+        onLoadMore={onLoadMore}
+      />,
+    );
+
+    const button = screen.getByRole('button', { name: '더 보기' });
+    button.focus();
+    expect(document.activeElement).toBe(button);
+
+    view.rerender(
+      <EntityLinksInventoryTable
+        items={[ALLOWED_LINK]}
+        hasMore
+        loadingMore
+        onLoadMore={onLoadMore}
+      />,
+    );
+    expect(document.activeElement).toBe(button);
+
+    view.rerender(
+      <EntityLinksInventoryTable
+        items={[ALLOWED_LINK, added1, added2]}
+        hasMore={false}
+        loadingMore={false}
+        onLoadMore={onLoadMore}
+      />,
+    );
+
+    const rows = screen.getAllByRole('listitem');
+    expect(rows).toHaveLength(3);
+    expect(document.activeElement).toBe(rows[1]);
+  });
+
+  it('does not steal focus if the user moved focus elsewhere before the last page arrives', () => {
+    const onLoadMore = vi.fn();
+    const added1 = makeLink('10000000-0000-0000-0000-000000000002', 'FIN-13');
+    const view = render(
+      <>
+        <button type="button">outside</button>
+        <EntityLinksInventoryTable
+          items={[ALLOWED_LINK]}
+          hasMore
+          loadingMore
+          onLoadMore={onLoadMore}
+        />
+      </>,
+    );
+
+    const loadMore = screen.getByRole('button', { name: '불러오는 중…' });
+    const outside = screen.getByRole('button', { name: 'outside' });
+    loadMore.focus();
+    outside.focus();
+    expect(document.activeElement).toBe(outside);
+
+    view.rerender(
+      <>
+        <button type="button">outside</button>
+        <EntityLinksInventoryTable
+          items={[ALLOWED_LINK, added1]}
+          hasMore={false}
+          loadingMore={false}
+          onLoadMore={onLoadMore}
+        />
+      </>,
+    );
+
+    expect(document.activeElement).toBe(outside);
   });
 });

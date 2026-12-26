@@ -160,30 +160,50 @@ function ManagerLinks({ modelId, software, links, onDone }: { modelId: string; s
 
 /** The model profile's Top View section (#1656): the pointer that applies to a chosen SW version, the read-only drawing from the app-injected slot, the Studio link, and for catalog managers the link list. */
 export function TopViewSection({ modelId, canEdit }: { modelId: string; canEdit: boolean }) {
-  const [softwareId, setSoftwareId] = useState('');
+  const [selection, setSelection] = useState<{ modelId: string; softwareId: string }>({ modelId, softwareId: '' });
+  const softwareId = selection.modelId === modelId ? selection.softwareId : '';
+  if (selection.modelId !== modelId) setSelection({ modelId, softwareId: '' });
   const { tx, lang } = useI18n();
   const query = useMenuQuery(modelTopViewEndpoint, softwareId ? { modelId, softwareId } : { modelId });
-  return <QueryView widgetName="Top View" query={query}>{data => {
-    if (!data) return <EmptyNote text={tx(k.notFoundTitle)} />;
-    const software = newestFirst(data.softwareOptions);
-    const shown = softwareId || data.target?.softwareId || '';
-    const resolved = data.resolved;
-    return <div className="grid gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        {resolved && <p className="min-w-0 break-keep text-sm text-text-primary">{`${tx(m.applied)}${startLabel(resolved.fromSoftwareVersion, lang)} · Layout `}<span className="t-mono break-all" title={resolved.layoutId}>{shortId(resolved.layoutId)}</span>{' · Revision '}<span className="t-mono" title={resolved.revision}>{shortRevision(resolved.revision)}</span></p>}
-        <div className="flex shrink-0 items-center gap-2">
-          {/* The SW choice stays in every state (linked, unlinked, Revision unavailable): it is the way back to another SW. */}
-          {software.length > 0 && <div className="flex items-center gap-1.5"><span id="topview-base-sw" className="whitespace-nowrap break-keep text-xs text-text-secondary">{tx(m.baseSw)}</span>
-            <Select value={shown} onValueChange={setSoftwareId}><SelectTrigger density="compact" className="w-auto min-w-20" aria-labelledby="topview-base-sw"><SelectValue /></SelectTrigger>
-              <SelectContent>{software.map(s => <SelectItem key={s.softwareId} value={s.softwareId}>{s.version}</SelectItem>)}</SelectContent></Select></div>}
-          {resolved && <StudioLink layoutId={resolved.layoutId} revision={resolved.revision} />}
-        </div>
+  const answer = query.response?.outcome === 'ok' ? query.response.data : null;
+  const [known, setKnown] = useState<{ modelId: string; software: Software; targetId: string }>({ modelId, software: [], targetId: '' });
+  const currentKnown = known.modelId === modelId ? known : { modelId, software: [], targetId: '' };
+  if (currentKnown !== known) setKnown(currentKnown);
+  const answerSoftware = answer ? newestFirst(answer.softwareOptions) : null;
+  const answerTargetId = answer?.target?.softwareId ?? '';
+  if (answer && answerSoftware && (
+    currentKnown.targetId !== answerTargetId
+    || currentKnown.software.length !== answerSoftware.length
+    || currentKnown.software.some((entry, index) => entry.softwareId !== answerSoftware[index]?.softwareId || entry.version !== answerSoftware[index]?.version)
+  )) {
+    setKnown({ modelId, software: answerSoftware, targetId: answerTargetId });
+  }
+  const software = answerSoftware ?? currentKnown.software;
+  const shown = softwareId || (answer ? answerTargetId : currentKnown.targetId);
+  const resolved = answer?.resolved ?? null;
+  const hasHeader = !!resolved || software.length > 0;
+  return <div className="grid gap-3">
+    {hasHeader && <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      {resolved && <p className="min-w-0 break-keep text-sm text-text-primary">{`${tx(m.applied)}${startLabel(resolved.fromSoftwareVersion, lang)} · Layout `}<span className="t-mono break-all" title={resolved.layoutId}>{shortId(resolved.layoutId)}</span>{' · Revision '}<span className="t-mono" title={resolved.revision}>{shortRevision(resolved.revision)}</span></p>}
+      <div className="flex shrink-0 items-center gap-2">
+        {/* The SW choice stays in every state (linked, unlinked, Revision unavailable): it is the way back to another SW. */}
+        {software.length > 0 && <div className="flex items-center gap-1.5"><span id="topview-base-sw" className="whitespace-nowrap break-keep text-xs text-text-secondary">{tx(m.baseSw)}</span>
+          <Select value={shown} onValueChange={next => setSelection({ modelId, softwareId: next })}><SelectTrigger density="compact" className="w-auto min-w-20" aria-labelledby="topview-base-sw"><SelectValue /></SelectTrigger>
+            <SelectContent>{software.map(s => <SelectItem key={s.softwareId} value={s.softwareId}>{s.version}</SelectItem>)}</SelectContent></Select></div>}
+        {resolved && <StudioLink layoutId={resolved.layoutId} revision={resolved.revision} />}
       </div>
-      {resolved ? <Drawing data={data} />
-        : data.resolvedError
-          ? <p className="break-keep rounded-md border border-border-subtle bg-surface-sunken px-3 py-4 text-sm text-text-danger-label" role="alert">{tx(m.revisionUnreadable)}</p>
-          : <div className="grid gap-1 break-keep rounded-md bg-surface-sunken p-3"><p className="text-sm font-medium text-text-primary">{tx(m.unlinked)}</p><p className="text-sm text-text-secondary">{tx(m.noTopView)}</p></div>}
-      {canEdit && <ManagerLinks modelId={modelId} software={software} links={data.links} onDone={query.refetch} />}
-    </div>;
-  }}</QueryView>;
+    </div>}
+    <QueryView widgetName="Top View" query={query}>{data => {
+      if (!data) return <EmptyNote text={tx(k.notFoundTitle)} />;
+      const currentSoftware = newestFirst(data.softwareOptions);
+      const currentResolved = data.resolved;
+      return <div className="grid gap-3">
+        {currentResolved ? <Drawing data={data} />
+          : data.resolvedError
+            ? <p className="break-keep rounded-md border border-border-subtle bg-surface-sunken px-3 py-4 text-sm text-text-danger-label" role="alert">{tx(m.revisionUnreadable)}</p>
+            : <div className="grid gap-1 break-keep rounded-md bg-surface-sunken p-3"><p className="text-sm font-medium text-text-primary">{tx(m.unlinked)}</p><p className="text-sm text-text-secondary">{tx(m.noTopView)}</p></div>}
+        {canEdit && <ManagerLinks modelId={modelId} software={currentSoftware} links={data.links} onDone={query.refetch} />}
+      </div>;
+    }}</QueryView>
+  </div>;
 }

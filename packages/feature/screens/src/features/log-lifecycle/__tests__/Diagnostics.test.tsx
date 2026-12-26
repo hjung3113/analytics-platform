@@ -234,4 +234,284 @@ describe('attempt diagnostics (#1815 B2)', () => {
     expect(screen.getByLabelText('형태 요약')).toHaveTextContent('synthetic-timing');
   });
 
+  it('keeps diagnostic list and table pagers mounted with aria-disabled while loading and at bounds (#4819)', async () => {
+    let listPage1Loading = true;
+    let tablePage1Loading = true;
+    const item: DiagnosticItem = { ...timingItem, tables: [{ ...required(timingItem.tables[0]), totalRows: 101 }, required(timingItem.tables[1])] };
+    function Host() {
+      const [state, setState] = useState<Record<string, string>>({ view: 'diagnostics', diagnostic: 'synthetic-validator:synthetic-timing' });
+      const props: ScreenProps = {
+        ui,
+        state,
+        setState: patch => setState(previous => {
+          const next = { ...previous };
+          for (const [key, value] of Object.entries(patch)) {
+            if (value === undefined) delete next[key]; else next[key] = value;
+          }
+          return next;
+        }),
+        actorId: 'actor',
+        canProject: false,
+        canRound: false,
+        setSelection: vi.fn(),
+        api: {
+          useAction: () => ({ pending: false, run: vi.fn() }),
+          useRead: <T,>(name: string, params: Record<string, unknown>) => {
+            if (name === 'diagnostics' && params.page === 1 && listPage1Loading) {
+              return { status: 'loading', data: null, retry: vi.fn() };
+            }
+            if (name === 'diagnosticItem' && params.tableKey === 'timing' && params.rowOffset === 100 && tablePage1Loading) {
+              return { status: 'loading', data: null, retry: vi.fn() };
+            }
+            const detailItem = params.tableKey
+              ? { ...item, tables: item.tables.filter(t => t.tableKey === params.tableKey).map(t => ({ ...t, rowOffset: Number(params.rowOffset), rows: [{ event: '합성 다음 페이지' }] })) }
+              : item;
+            return {
+              status: 'done',
+              data: ({
+                roundDetail: round,
+                requests: { rows: [request], total: 1 },
+                requestDetail: request,
+                ruleResults: { rows: [rule], total: 1 },
+                diagnostics: { ...listData, total: 30 },
+                diagnosticItem: { item: detailItem },
+              }[name] ?? null) as T,
+              retry: vi.fn(),
+            };
+          },
+        },
+      };
+      return <RoundScreen {...props} project={project} roundId={round.id} />;
+    }
+    const view = render(<Host />);
+    const user = userEvent.setup();
+
+    // 1. Diagnostic list pager
+    const listFrame = screen.getByTestId('diagnostic-list-frame');
+    const listNext = within(listFrame).getByRole('button', { name: '다음' });
+    listNext.focus();
+    await user.keyboard('{Enter}');
+    expect(document.activeElement).toBe(listNext);
+    expect(listNext).toHaveAttribute('aria-disabled', 'true');
+    expect(listNext).not.toBeDisabled();
+
+    listPage1Loading = false;
+    view.rerender(<Host />);
+    expect(document.activeElement).toBe(listNext);
+    expect(listNext).toHaveAttribute('aria-disabled', 'true');
+    expect(listNext).not.toBeDisabled();
+
+    // 2. Diagnostic table pager
+    const tableWrapper = required(screen.getByRole('table', { name: '합성 이벤트 간격' }).parentElement ?? undefined);
+    const tableNext = within(tableWrapper).getByRole('button', { name: '다음' });
+    tableNext.focus();
+    await user.keyboard('{Enter}');
+    expect(document.activeElement).toBe(tableNext);
+    expect(tableNext).toHaveAttribute('aria-disabled', 'true');
+    expect(tableNext).not.toBeDisabled();
+
+    tablePage1Loading = false;
+    view.rerender(<Host />);
+    expect(document.activeElement).toBe(tableNext);
+    expect(tableNext).toHaveAttribute('aria-disabled', 'true');
+    expect(tableNext).not.toBeDisabled();
+  });
+
+  it('hides former totals while loading and keeps pagers usable on failed diagnostic reads (#4819)', async () => {
+    let listPage1State: 'loading' | 'error' | 'done' = 'loading';
+    let tablePage1State: 'loading' | 'error' | 'done' = 'loading';
+    const item = {
+      ...timingItem,
+      tables: [{ ...required(timingItem.tables[0]), totalRows: 150 }],
+    };
+    function Host() {
+      const [state, setState] = useState<Record<string, string>>({ view: 'diagnostics' });
+      const props: ScreenProps = {
+        ui: fakeUi(),
+        state,
+        setState: patch => setState(previous => {
+          const next = { ...previous };
+          for (const [key, value] of Object.entries(patch)) {
+            if (value === undefined) delete next[key];
+            else next[key] = value;
+          }
+          return next;
+        }),
+        actorId: 'actor',
+        canProject: false,
+        canRound: false,
+        setSelection: vi.fn(),
+        api: {
+          useAction: () => ({ pending: false, run: vi.fn() }),
+          useRead: <T,>(name: string, params: Record<string, unknown>) => {
+            if (name === 'diagnostics' && params.page === 1 && listPage1State !== 'done') {
+              return { status: listPage1State, data: null, retry: vi.fn() };
+            }
+            if (name === 'diagnosticItem' && params.tableKey === 'timing' && params.rowOffset === 100 && tablePage1State !== 'done') {
+              return { status: tablePage1State, data: null, retry: vi.fn() };
+            }
+            return {
+              status: 'done',
+              data: ({
+                roundDetail: round,
+                requests: { rows: [request], total: 1 },
+                requestDetail: request,
+                ruleResults: { rows: [rule], total: 1 },
+                diagnostics: { ...listData, total: 30 },
+                diagnosticItem: { item },
+              }[name] ?? null) as T,
+              retry: vi.fn(),
+            };
+          },
+        },
+      };
+      return <RoundScreen {...props} project={project} roundId={round.id} />;
+    }
+    const view = render(<Host />);
+    const user = userEvent.setup();
+
+    // 1. Diagnostic list loading hides former total; error keeps pager with usable 이전.
+    const listFrame = screen.getByTestId('diagnostic-list-frame');
+    const listNext = within(listFrame).getByRole('button', { name: '다음' });
+    listNext.focus();
+    await user.keyboard('{Enter}');
+    expect(listFrame.textContent).toContain('2페이지');
+    expect(listFrame.textContent).not.toContain('30건');
+    expect(within(listFrame).getByRole('button', { name: '이전' })).toHaveAttribute('aria-disabled', 'true');
+
+    listPage1State = 'error';
+    view.rerender(<Host />);
+    expect(document.activeElement).toBe(listNext);
+    expect(listNext).toHaveAttribute('aria-disabled', 'true');
+    const listPrev = within(listFrame).getByRole('button', { name: '이전' });
+    expect(listPrev).not.toHaveAttribute('aria-disabled', 'true');
+    expect(listFrame.textContent).toContain('데이터를 불러오지 못했습니다.');
+    expect(within(listFrame).getByRole('button', { name: '다시 시도' })).toBeVisible();
+    await user.click(listPrev);
+    expect(within(listFrame).getByText('이벤트 간격 차이')).toBeVisible();
+
+    // 2. Diagnostic table loading hides former total; error keeps pager with usable 이전.
+    const tableWrapper = required(screen.getByRole('table', { name: '합성 이벤트 간격' }).parentElement ?? undefined);
+    const tableNext = within(tableWrapper).getByRole('button', { name: '다음' });
+    tableNext.focus();
+    await user.keyboard('{Enter}');
+    expect(tableWrapper.textContent).toContain('2페이지');
+    expect(tableWrapper.textContent).not.toContain('150건');
+
+    tablePage1State = 'error';
+    view.rerender(<Host />);
+    expect(document.activeElement).toBe(tableNext);
+    expect(tableNext).toHaveAttribute('aria-disabled', 'true');
+    const tablePrev = within(tableWrapper).getByRole('button', { name: '이전' });
+    expect(tablePrev).not.toHaveAttribute('aria-disabled', 'true');
+    expect(tableWrapper.textContent).toContain('데이터를 불러오지 못했습니다.');
+    expect(within(tableWrapper).getByRole('button', { name: '다시 시도' })).toBeVisible();
+    await user.click(tablePrev);
+    expect(within(tableWrapper).getByText(/시작/)).toBeVisible();
+  });
+
+  it('removes diagnostic item completely on table page denial and drops heldItem for 모든 표 (#4819)', async () => {
+    let mode: 'done' | 'denied' | 'loadingAll' | 'loadingPage' = 'done';
+    let currentAttemptId = attempt.id;
+    const item = {
+      ...timingItem,
+      tables: [{ ...required(timingItem.tables[0]), totalRows: 150 }],
+    };
+    function Host() {
+      const [state, setState] = useState<Record<string, string>>({ view: 'diagnostics' });
+      const activeAttempt = { ...attempt, id: currentAttemptId };
+      const activeRequest = { ...request, attempts: [activeAttempt] };
+      const props: ScreenProps = {
+        ui: fakeUi(),
+        state,
+        setState: patch => setState(previous => {
+          const next = { ...previous };
+          for (const [key, value] of Object.entries(patch)) {
+            if (value === undefined) delete next[key];
+            else next[key] = value;
+          }
+          return next;
+        }),
+        actorId: 'actor',
+        canProject: false,
+        canRound: false,
+        setSelection: vi.fn(),
+        api: {
+          useAction: () => ({ pending: false, run: vi.fn() }),
+          useRead: <T,>(name: string, params: Record<string, unknown>) => {
+            if (name === 'diagnosticItem') {
+              if (params.tableKey === 'timing' && params.rowOffset === 100 && mode === 'denied') {
+                return { status: 'error', denied: true, data: null, retry: vi.fn() };
+              }
+              if (params.tableKey === 'timing' && params.rowOffset === 100 && mode === 'loadingPage') {
+                return { status: 'loading', data: null, retry: vi.fn() };
+              }
+              if (!params.tableKey && mode === 'loadingAll') {
+                return { status: 'loading', data: null, retry: vi.fn() };
+              }
+            }
+            return {
+              status: 'done',
+              data: ({
+                roundDetail: round,
+                requests: { rows: [activeRequest], total: 1 },
+                requestDetail: activeRequest,
+                ruleResults: { rows: [rule], total: 1 },
+                diagnostics: { ...listData, total: 4 },
+                diagnosticItem: { item },
+              }[name] ?? null) as T,
+              retry: vi.fn(),
+            };
+          },
+        },
+      };
+      return <RoundScreen {...props} project={project} roundId={round.id} />;
+    }
+    const view = render(<Host />);
+    const user = userEvent.setup();
+    const detailFrame = () => screen.getByTestId('diagnostic-detail-frame');
+
+    // Navigate to page 2 (answered), then click «전체 표 보기» while loading -> must NOT keep heldItem.
+    await user.click(within(detailFrame()).getByRole('button', { name: '다음' }));
+    mode = 'loadingAll';
+    await user.click(within(detailFrame()).getByRole('button', { name: '전체 표 보기' }));
+    expect(detailFrame().textContent).toContain('불러오는 중');
+    expect(detailFrame().textContent).not.toContain('해석하지 않는 HTML');
+    expect(detailFrame().textContent).not.toContain('synthetic.log:184');
+
+    // Return to answered, then page read answered with denial -> removes everything at once.
+    mode = 'done';
+    view.rerender(<Host />);
+    expect(detailFrame().textContent).toContain('해석하지 않는 HTML');
+    mode = 'denied';
+    await user.click(within(detailFrame()).getByRole('button', { name: '다음' }));
+    expect(detailFrame().textContent).toContain('본문 열람 권한 없음');
+    expect(detailFrame().textContent).not.toContain('해석하지 않는 HTML');
+    expect(detailFrame().textContent).not.toContain('synthetic.log:184');
+    expect(within(detailFrame()).queryByRole('table')).toBeNull();
+    expect(within(detailFrame()).queryByRole('button', { name: '다음' })).toBeNull();
+    // List titles are also hidden after denial.
+    expect(screen.getByTestId('diagnostic-list-frame').textContent).not.toContain('이벤트 간격 차이');
+
+    // Even if attempt changes while loading, no held item from a previous attempt leaks.
+    currentAttemptId = 'attempt-2';
+    mode = 'loadingPage';
+    view.rerender(<Host />);
+    expect(detailFrame().textContent).not.toContain('합성 다음 페이지');
+  });
+
+  it('moves focus to a staying list region when clearing the rule filter (#4819)', async () => {
+    setup({ state: { view: 'diagnostics', diagnosticRule: rule.id } });
+    const user = userEvent.setup();
+    const clearButton = screen.getByRole('button', { name: '규칙 필터 해제' });
+    clearButton.focus();
+    expect(document.activeElement).toBe(clearButton);
+
+    await user.keyboard('{Enter}');
+    expect(screen.queryByRole('button', { name: '규칙 필터 해제' })).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBeInstanceOf(HTMLElement);
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('진단 목록');
+  });
+
 });

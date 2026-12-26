@@ -233,6 +233,8 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
   // just-approved request stays selected for conversion after leaving its tab,
   // and an open decision dialog holds the drawer until the user closes it.
   const canJudgeMembership = selectedInQueue || !queue.hasMore || excludedByFilter;
+  const reviewerFilterRef = useRef<HTMLButtonElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
   const isInList =
     !retainedPanel &&
     !recentlyApproved &&
@@ -393,12 +395,17 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
     return detail ?? <p className="p-4 text-sm text-text-muted">Task 요청을 불러오는 중…</p>;
   }
 
+  const resetFocusTarget = () =>
+    reviewerFilterRef.current ??
+    toolbarRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"], [role="tab"]') ??
+    null;
+
   return (
     <>
       <ListShell
         list={
           <>
-            {!queue.permissionDeniedError && <ListToolbar
+            {!queue.permissionDeniedError && <div ref={toolbarRef}><ListToolbar
               tabs={queue.tabs}
               activeTab={queue.activeTab}
               onTabChange={(next) => {
@@ -408,7 +415,7 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
               action={
                 showReviewerFilter ? (
                   <Select value={filterValue} onValueChange={applyFilterValue}>
-                    <SelectTrigger density="compact" aria-label="검토자 필터" className="w-44">
+                    <SelectTrigger ref={reviewerFilterRef} density="compact" aria-label="검토자 필터" className="w-44">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -454,7 +461,7 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
                   </Select>
                 ) : undefined
               }
-            />}
+            /></div>}
             <div ref={listRef} role={queueLabel ? 'group' : undefined} aria-label={queueLabel}
               tabIndex={queueLabel ? -1 : undefined} className="flex min-h-0 flex-1 flex-col focus:outline-2 focus:outline-focus-ring focus:-outline-offset-2">
               {queue.isLoading ? (
@@ -514,6 +521,7 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
                         body={`검토자 필터가 설정되어 있습니다. 선택한 상태: ${activeTabLabel}`}
                         action={{
                           label: '필터 초기화',
+                          focusTarget: resetFocusTarget,
                           onClick: () => changeReviewer(undefined, undefined),
                         }}
                       />
@@ -530,6 +538,7 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
                         body={`선택한 상태: ${activeTabLabel}`}
                         action={{
                           label: '필터 초기화',
+                          focusTarget: resetFocusTarget,
                           onClick: () => queue.setActiveTab('pending_review'),
                         }}
                       />

@@ -1,10 +1,10 @@
 // Order, control place and focus of the VOC conversation (#4741). The real useVocConversation runs on a mocked
 // apiRequest, so the paging, the merge with the detail envelope and the focus rules are proven together.
 import type { ConversationEntry, ConversationPage } from '@ap/feature-shared';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type * as React from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../../../lib/api/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../../lib/api/client')>()),
@@ -73,6 +73,7 @@ function held(): { promise: Promise<ConversationPage>; release: (value: Conversa
 }
 
 beforeEach(() => {
+  onlineManager.setOnline(true);
   answers = {};
   vi.mocked(apiRequest).mockImplementation(async (_method, path) => {
     const cursor = new URL(path, 'http://test.local').searchParams.get('cursor') ?? '';
@@ -81,6 +82,10 @@ beforeEach(() => {
     if (answer instanceof Error) throw answer;
     return { data: answer } as never;
   });
+});
+
+afterEach(() => {
+  onlineManager.setOnline(true);
 });
 
 function withClient(node: React.ReactNode): React.ReactElement {
@@ -777,5 +782,189 @@ describe('conversation from the newest staff answer', () => {
     } finally {
       rect.mockRestore();
     }
+  });
+});
+
+describe('first-read retry focus (#4819)', () => {
+  const pubEntries = (...numbers: number[]) => numbers.map((n) => entry(n, 'public_update'));
+
+  it.each([
+    ['newest-first', undefined],
+    ['newest-first', 'p2'],
+    ['answer-first', undefined],
+    ['answer-first', 'p2'],
+  ] as const)(
+    'moves focus to the first new entry (never 이전 항목 더보기) in %s with cursor=%s',
+    async (order, cursor) => {
+      answers = { '': new Error('first read failed') };
+      const inline = order === 'answer-first' ? pubEntries(6) : [];
+      render(withClient(<PublicTimeline vocId={VOC_ID} inline={inline} hasMore={false} order={order} />));
+      await screen.findByRole('alert');
+
+      const next = held();
+      answers[''] = next.promise;
+      const retry = screen.getByRole('button', { name: RETRY });
+      retry.focus();
+      fireEvent.click(retry);
+      await waitFor(() => expect(apiRequest).toHaveBeenCalledTimes(2));
+      expect(retry).toBeInTheDocument();
+      expect(retry).toHaveAttribute('aria-disabled', 'true');
+      expect(retry).toHaveFocus();
+
+      // Second press while fetching does nothing.
+      fireEvent.click(retry);
+      expect(apiRequest).toHaveBeenCalledTimes(2);
+
+      await next.release(page(pubEntries(6, 5), cursor));
+      await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+      expectFocusOnEntry(6);
+      if (cursor) {
+        expect(screen.getByRole('button', { name: LOAD_MORE })).not.toHaveFocus();
+      }
+    },
+  );
+
+  it('keeps focus on retry after a second failure, then moves to first new entry on success', async () => {
+    answers = { '': new Error('first fail') };
+    render(withClient(<PublicTimeline vocId={VOC_ID} inline={[]} hasMore={false} />));
+    await screen.findByRole('alert');
+
+    answers[''] = new Error('second fail');
+    const retry = screen.getByRole('button', { name: RETRY });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(apiRequest).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(retry).not.toHaveAttribute('aria-disabled'));
+    expect(screen.getByRole('button', { name: RETRY })).toBe(retry);
+    expect(retry).toHaveFocus();
+
+    answers[''] = page(pubEntries(8, 7));
+    fireEvent.click(retry);
+    await waitFor(() => expect(shown()).toEqual([8, 7]));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expectFocusOnEntry(8);
+  });
+
+  it('keeps the retry button mounted and not aria-disabled while paused offline, then moves focus when resumed', async () => {
+    answers = { '': new Error('first fail') };
+    render(withClient(<PublicTimeline vocId={VOC_ID} inline={[]} hasMore={false} />));
+    await screen.findByRole('alert');
+
+    onlineManager.setOnline(false);
+    answers[''] = page(pubEntries(6, 5));
+    const retry = screen.getByRole('button', { name: RETRY });
+    retry.focus();
+    fireEvent.click(retry);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(screen.getByRole('button', { name: RETRY })).toBe(retry);
+    expect(retry).not.toHaveAttribute('aria-disabled');
+    expect(retry).toHaveFocus();
+
+    act(() => {
+      onlineManager.setOnline(true);
+    });
+    await waitFor(() => expect(shown()).toEqual([6, 5]));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expectFocusOnEntry(6);
+  });
+
+  it('keeps the retry button mounted and usable after cancelQueries', async () => {
+    answers = { '': new Error('first fail') };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <PublicTimeline vocId={VOC_ID} inline={[]} hasMore={false} />
+        <input aria-label="composer" />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole('alert');
+
+    const next = held();
+    answers[''] = next.promise;
+    const retry = screen.getByRole('button', { name: RETRY });
+    retry.focus();
+    await act(async () => {
+      fireEvent.click(retry);
+      await client.cancelQueries({ queryKey: ['voc-conversation', VOC_ID] });
+    });
+
+    expect(screen.getByRole('button', { name: RETRY })).toBe(retry);
+    expect(retry).not.toHaveAttribute('aria-disabled');
+    expect(retry).toHaveFocus();
+  });
+
+  it('does not steal focus when the user moved focus elsewhere during retry', async () => {
+    answers = { '': new Error('first fail') };
+    render(withClient(<PublicTimeline vocId={VOC_ID} inline={[]} hasMore={false} />));
+    await screen.findByRole('alert');
+
+    const next = held();
+    answers[''] = next.promise;
+    const retry = screen.getByRole('button', { name: RETRY });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(apiRequest).toHaveBeenCalledTimes(2));
+
+    const composer = screen.getByLabelText('composer');
+    composer.focus();
+    expect(composer).toHaveFocus();
+
+    await next.release(page(pubEntries(6, 5)));
+    await waitFor(() => expect(shown()).toEqual([6, 5]));
+    expect(composer).toHaveFocus();
+  });
+
+  it.each(['newest-first', 'answer-first'] as const)(
+    'falls back to newest entry shown when retry brings no new entries in %s, and to root when empty',
+    async (order) => {
+      answers = { '': new Error('first fail') };
+      const inline = pubEntries(6, 5);
+      const view = render(withClient(<PublicTimeline vocId={VOC_ID} inline={inline} hasMore={false} order={order} />));
+      await screen.findByRole('alert');
+
+      answers[''] = page(pubEntries(6, 5));
+      const retry = screen.getByRole('button', { name: RETRY });
+      retry.focus();
+      fireEvent.click(retry);
+      await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+      expectFocusOnEntry(6);
+      view.unmount();
+
+      // Empty result -> falls back to root (never body).
+      answers = { '': new Error('first fail') };
+      render(withClient(<PublicTimeline vocId={VOC_ID} inline={[]} hasMore={false} order={order} />));
+      await screen.findByRole('alert');
+      answers[''] = page([]);
+      const retryEmpty = screen.getByRole('button', { name: RETRY });
+      retryEmpty.focus();
+      fireEvent.click(retryEmpty);
+      await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement).toHaveAttribute('tabindex', '-1');
+    },
+  );
+
+  it('starts without the old failure when switching to another VOC', async () => {
+    answers = { '': new Error('first fail') };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const otherVocId = '00000000-0000-4000-8000-000000000999';
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <PublicTimeline vocId={VOC_ID} inline={[]} hasMore={false} />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole('alert');
+
+    const pendingOther = held();
+    answers[''] = pendingOther.promise;
+    rerender(
+      <QueryClientProvider client={client}>
+        <PublicTimeline vocId={otherVocId} inline={[]} hasMore={false} />
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

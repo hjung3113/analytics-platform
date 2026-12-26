@@ -381,3 +381,19 @@ it.each(['chip', 'clear all'] as const)('clears Task q through %s', async (actio
   await waitFor(() => expect(queries.at(-1)?.q).toBeUndefined());
   expect(queries.at(-1)?.assignee).toBe('me');
 });
+
+it.each(['my', 'board'] as const)(
+  '%s moves focus to the search input when pressing 검색 초기화 (#4819)',
+  async (surface) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => reply({ items: [], page: { has_more: false, total: 0 } })),
+    );
+    mount(surface, { q: '없는검색어' });
+    const reset = await screen.findByRole('button', { name: '검색 초기화' });
+    const search = screen.getByPlaceholderText('제목 또는 ID');
+    reset.focus();
+    fireEvent.click(reset);
+    expect(document.activeElement).toBe(search);
+  },
+);

@@ -12,6 +12,7 @@ export const messages = {
   },
   cursorReset: { ko: '목록 기준이 바뀌어 첫 페이지부터 다시 불러왔습니다.', en: 'List criteria changed; reloaded from the first page.' },
   emptyDefects: { ko: '확인된 결함이 없습니다.', en: 'No confirmed defects.' },
+  loadFailedEmpty: { ko: '목록을 불러오지 못해 표시할 행이 없습니다.', en: 'No rows to show because the list could not be read.' },
   resetFilters: { ko: '필터 초기화', en: 'Reset filters' },
   unknownActor: { ko: '이름 확인 불가', en: 'Name unavailable' },
   noneValue: { ko: '—', en: '—' },
@@ -34,6 +35,8 @@ export const messages = {
   modelOption: { ko: '{code} · {count}건', en: '{code} · {count}' },
   /** The selected model is absent from the current response; no code from an earlier response is shown (#3427 F2). */
   selectedModelEmpty: { ko: '선택한 모델 · 0건', en: 'Selected model · 0' },
+  /** Placeholder label for the selected model while a new read is in flight. */
+  selectedModel: { ko: '선택한 모델', en: 'Selected model' },
   period: { ko: '확인 기간', en: 'Confirmed period' },
   periodAll: { ko: '전체 기간', en: 'All time' },
   period7d: { ko: '최근 7일', en: 'Last 7 days' },

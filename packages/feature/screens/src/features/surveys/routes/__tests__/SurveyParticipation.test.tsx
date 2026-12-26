@@ -777,11 +777,72 @@ describe('respondent form', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent(message);
     expect(screen.getByRole('radio', { name: '아니오' })).toBeChecked();
-    expect(screen.getByRole('button', { name: '제출' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '제출' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: '제출' })).not.toBeDisabled();
     expect(screen.getByRole('link', { name: '설문 참여로 돌아가기' })).toHaveAttribute(
       'href',
       '/surveys/participate',
     );
+  });
+
+  it('keeps submit aria-disabled on 409, focuses RespondentPageMessage when refused re-read replaces the form, and does not focus on direct closed open (#4819)', async () => {
+    // 1. Direct open of a closed survey: message takes no focus.
+    installFetch({ formStatus: 409, formCode: 'conflict.survey_not_open' });
+    const direct = renderWithQuery(<RespondSurveyPage surveyId={surveyId} />);
+    const directAlert = await screen.findByRole('alert');
+    expect(directAlert).toHaveTextContent('이 설문은 현재 응답을 받을 수 없습니다.');
+    expect(document.activeElement).not.toBe(directAlert);
+    direct.unmount();
+
+    // 2. Submit answered with 409: submit button stays aria-disabled (not native disabled) while form is shown,
+    //    then when the refused re-read replaces the form with RespondentPageMessage, focus moves to the message.
+    let form409 = false;
+    let postCount = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input), 'http://localhost');
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.pathname === `/surveys/${surveyId}/form` && method === 'GET') {
+          if (form409) {
+            return jsonResponse({ code: 'conflict.survey_not_open', message: 'survey is not open' }, 409);
+          }
+          return jsonResponse(formDto);
+        }
+        if (url.pathname === `/surveys/${surveyId}/responses` && method === 'POST') {
+          postCount += 1;
+          return jsonResponse({ code: 'conflict.survey_not_open', message: 'survey is not open' }, 409);
+        }
+        return jsonResponse({ items: [], page: { has_more: false } });
+      }),
+    );
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    renderWithQuery(<RespondSurveyPage surveyId={surveyId} />, client);
+    await screen.findByText('사용하기 쉬웠나요?');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('radio', { name: '아니오' }));
+    const submitButton = screen.getByRole('button', { name: '제출' });
+    submitButton.focus();
+    await user.keyboard('{Enter}');
+
+    await screen.findByRole('alert');
+    expect(submitButton).toHaveAttribute('aria-disabled', 'true');
+    expect(submitButton).not.toBeDisabled();
+    expect(document.activeElement).toBe(submitButton);
+    await user.click(submitButton);
+    expect(postCount).toBe(1);
+
+    // Refused re-read replaces the form with RespondentPageMessage -> focus goes to the message.
+    form409 = true;
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    await waitFor(() => expect(screen.queryByRole('button', { name: '제출' })).toBeNull());
+    const messageSection = screen.getByRole('alert');
+    expect(document.activeElement).toBe(messageSection);
   });
 
   it('reuses the idempotency key when retrying an unchanged payload', async () => {

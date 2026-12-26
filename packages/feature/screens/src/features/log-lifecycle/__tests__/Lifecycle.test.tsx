@@ -6,7 +6,7 @@ import { StageBadge, StageStepper } from '../presentation';
 import { ModelsScreen } from '../ModelsScreen';
 import { Attempts, RequestRegister, RequestsScreen } from '../RequestsScreen';
 import { MenuQueryHost } from '../../../lib/host/MenuQueryHost';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { LifecycleForm } from '../forms';
 import { GatePanel } from '../GatePanel';
 import { ActorName } from '../Discussion';
@@ -678,4 +678,108 @@ it('does not present a session-superseded Gate delivery as a server write error'
   await user.type(screen.getByRole('textbox', { name: '결정 사유 (한 줄)' }), '검토 완료');
   await user.click(screen.getByRole('button', { name: /결정 기록/ }));
   expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('keeps ProjectScreen history pager mounted with aria-disabled while loading and at bounds (#4819)', async () => {
+  let page1Loading = true;
+  const workspace = {
+    project: { ...project, softwareLabel: null, nextRoundSeq: 1, gateAvailability: null },
+    materials: { rows: [] },
+    rounds: [],
+  };
+  const api: LifecycleApi = {
+    useRead: <T,>(name: string, params: Record<string, unknown>, enabled = true): ReadState<T> => {
+      if (!enabled) return { status: 'done', data: null, retry: vi.fn() };
+      if (name === 'roundWorkspace') return { status: 'done', data: workspace as T, retry: vi.fn() };
+      if (name === 'projectEvents') {
+        if (params.page === 1 && page1Loading) return { status: 'loading', data: null, retry: vi.fn() };
+        return { status: 'done', data: { rows: [], total: 30 } as T, retry: vi.fn() };
+      }
+      return { status: 'done', data: null, retry: vi.fn() };
+    },
+    useAction: () => ({ pending: false, run }),
+  };
+  function Host() {
+    const [state, setState] = useState<Record<string, string>>({ tab: 'history' });
+    const screenProps: ScreenProps = {
+      api, ui, canProject: true, canRound: true, actorId: ID, setSelection: vi.fn(), state,
+      setState: patch => setState(previous => {
+        const next = { ...previous };
+        for (const [key, value] of Object.entries(patch)) {
+          if (value === undefined) delete next[key]; else next[key] = value;
+        }
+        return next;
+      }),
+    };
+    return <ProjectScreen {...screenProps} projectId={ID} />;
+  }
+  const view = render(<Host />);
+  const user = userEvent.setup();
+
+  const next = screen.getByRole('button', { name: '다음' });
+  next.focus();
+  await user.keyboard('{Enter}');
+  expect(document.activeElement).toBe(next);
+  expect(next).toHaveAttribute('aria-disabled', 'true');
+  expect(next).not.toBeDisabled();
+
+  page1Loading = false;
+  view.rerender(<MenuQueryHost navigate={vi.fn()}><Host /></MenuQueryHost>);
+  expect(document.activeElement).toBe(next);
+  expect(next).toHaveAttribute('aria-disabled', 'true');
+  expect(next).not.toBeDisabled();
+});
+
+it('hides former total while loading and keeps ProjectScreen history pager usable on failed read (#4819)', async () => {
+  let page1State: 'loading' | 'error' | 'done' = 'loading';
+  const workspace = {
+    project: { ...project, softwareLabel: null, nextRoundSeq: 1, gateAvailability: null },
+    materials: { rows: [] },
+    rounds: [],
+  };
+  const api: LifecycleApi = {
+    useRead: <T,>(name: string, params: Record<string, unknown>, enabled = true): ReadState<T> => {
+      if (!enabled) return { status: 'done', data: null, retry: vi.fn() };
+      if (name === 'roundWorkspace') return { status: 'done', data: workspace as T, retry: vi.fn() };
+      if (name === 'projectEvents') {
+        if (params.page === 1 && page1State !== 'done') return { status: page1State, data: null, retry: vi.fn() };
+        return { status: 'done', data: { rows: [], total: 30 } as T, retry: vi.fn() };
+      }
+      return { status: 'done', data: null, retry: vi.fn() };
+    },
+    useAction: () => ({ pending: false, run }),
+  };
+  function Host() {
+    const [state, setState] = useState<Record<string, string>>({ tab: 'history' });
+    const screenProps: ScreenProps = {
+      api, ui, canProject: true, canRound: true, actorId: ID, setSelection: vi.fn(), state,
+      setState: patch => setState(previous => {
+        const next = { ...previous };
+        for (const [key, value] of Object.entries(patch)) {
+          if (value === undefined) delete next[key]; else next[key] = value;
+        }
+        return next;
+      }),
+    };
+    return <ProjectScreen {...screenProps} projectId={ID} />;
+  }
+  const view = render(<Host />);
+  const user = userEvent.setup();
+
+  const next = screen.getByRole('button', { name: '다음' });
+  next.focus();
+  await user.keyboard('{Enter}');
+  expect(document.body.textContent).toContain('2페이지');
+  expect(document.body.textContent).not.toContain('30건');
+  expect(screen.getByRole('button', { name: '이전' })).toHaveAttribute('aria-disabled', 'true');
+
+  page1State = 'error';
+  view.rerender(<MenuQueryHost navigate={vi.fn()}><Host /></MenuQueryHost>);
+  expect(document.activeElement).toBe(next);
+  expect(next).toHaveAttribute('aria-disabled', 'true');
+  const prev = screen.getByRole('button', { name: '이전' });
+  expect(prev).not.toHaveAttribute('aria-disabled', 'true');
+  expect(screen.getByRole('button', { name: '다시 시도' })).toBeVisible();
+  await user.click(prev);
+  expect(document.body.textContent).toContain('30건 · 1페이지');
 });

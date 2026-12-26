@@ -362,7 +362,8 @@ export function ClusterSuggestionSession({
               <Button
                 variant="secondary"
                 size="sm"
-                disabled={pending.has(row.item.id)}
+                aria-disabled={pending.has(row.item.id) || undefined}
+                className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
                 ref={(node) => {
                   if (node) {
                     undoNodes.current.set(row.item.id, node);
@@ -372,7 +373,9 @@ export function ClusterSuggestionSession({
                     }
                   } else undoNodes.current.delete(row.item.id);
                 }}
-                onClick={() => void actOn('restore', row.item, row.undo)}
+                onClick={() => {
+                  if (!pending.has(row.item.id)) void actOn('restore', row.item, row.undo);
+                }}
               >
                 {COPY.undo}
               </Button>

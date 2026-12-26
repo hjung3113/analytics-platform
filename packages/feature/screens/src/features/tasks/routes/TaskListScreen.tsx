@@ -131,6 +131,7 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
     },
     [search.q, write],
   );
+  const searchRef = React.useRef<HTMLDivElement>(null);
   const { draft, setDraft, commit } = useCommittedSearchDraft({
     committed: filters.q ?? '',
     write: writeSearch,
@@ -298,12 +299,14 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
         ? {
             toolbar: {
               actions: (
-                <SearchInput
-                  placeholder={LIST_SEARCH_PLACEHOLDER}
-                  value={draft}
-                  onValueChange={setDraft}
-                  onCommit={commit}
-                />
+                <div ref={searchRef}>
+                  <SearchInput
+                    placeholder={LIST_SEARCH_PLACEHOLDER}
+                    value={draft}
+                    onValueChange={setDraft}
+                    onCommit={commit}
+                  />
+                </div>
               ),
               title: (
                 <span className="flex items-center gap-2">
@@ -436,7 +439,11 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
                   <ListStateMessage
                     variant="filtered"
                     title={LIST_SEARCH_EMPTY_LABEL}
-                    action={{ label: '검색 초기화', onClick: () => writeSearch('') }}
+                    action={{
+                      label: '검색 초기화',
+                      focusTarget: () => searchRef.current?.querySelector<HTMLElement>('input') ?? null,
+                      onClick: () => writeSearch(''),
+                    }}
                   />
                 ) : activeFilters.length > 0 ? (
                   <ListStateMessage

@@ -832,12 +832,105 @@ describe('MyQueuePage', () => {
       expect(text).not.toContain('VF-PROTECTED');
       expect(text).not.toContain('ETCH-300');
       expect(text).not.toContain('7건');
-      expect(document.querySelector('[role="combobox"][aria-label="정렬"]')).toBeNull();
+      const sortSelect = document.querySelector('[role="combobox"][aria-label="정렬"]');
+      expect(sortSelect).not.toBeNull();
+      expect(sortSelect?.textContent ?? '').not.toContain('ETCH-300');
+      expect(sortSelect?.textContent ?? '').not.toContain('7건');
 
       network(true);
       await waitFor(() => expect(document.body.textContent).toContain('로그 검증 항목 결정'));
       expect(host.queries).toHaveLength(before + 1);
       expect(document.body.textContent).not.toContain('VF-PROTECTED');
+    } finally {
+      network(true);
+    }
+  });
+
+  it('keeps focus on the sort select while the read runs and after it settles (#4819)', async () => {
+    let resolveNext: ((value: ApiResponse<never>) => void) | null = null;
+    let call = 0;
+    createHarness(() => {
+      call++;
+      if (call === 1) return ok(makeResponse({ rows: [makeRow({ itemId: 'VF-001' })] }));
+      return new Promise<ApiResponse<never>>(resolve => { resolveNext = resolve; });
+    });
+    await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
+
+    const trigger = element('[role="combobox"][aria-label="정렬"]');
+    act(() => trigger.focus());
+    expect(document.activeElement).toBe(trigger);
+
+    await selectOption('정렬', '대기 시작 최신순');
+    await waitFor(() => expect(resolveNext).not.toBeNull());
+    expect(document.activeElement).toBe(trigger);
+    expect(document.body.textContent).not.toContain('VF-001');
+
+    await act(async () => {
+      resolveNext!(ok(makeResponse({ rows: [makeRow({ itemId: 'VF-002' })] })));
+      await settleQueries();
+    });
+    await waitFor(() => expect(document.body.textContent).toContain('VF-002'));
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('does not steal focus moved elsewhere while a sort read is in flight (#4819)', async () => {
+    let resolveNext: ((value: ApiResponse<never>) => void) | null = null;
+    let call = 0;
+    createHarness(() => {
+      call++;
+      if (call === 1) return ok(makeResponse({ rows: [makeRow({ itemId: 'VF-001' })] }));
+      return new Promise<ApiResponse<never>>(resolve => { resolveNext = resolve; });
+    });
+    await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
+
+    const trigger = element('[role="combobox"][aria-label="정렬"]');
+    act(() => trigger.focus());
+    await selectOption('정렬', '대기 시작 최신순');
+    await waitFor(() => expect(resolveNext).not.toBeNull());
+
+    const outside = document.createElement('button');
+    outside.textContent = 'outside';
+    document.body.append(outside);
+    try {
+      act(() => outside.focus());
+      expect(document.activeElement).toBe(outside);
+
+      await act(async () => {
+        resolveNext!(ok(makeResponse({ rows: [makeRow({ itemId: 'VF-002' })] })));
+        await settleQueries();
+      });
+      await waitFor(() => expect(document.body.textContent).toContain('VF-002'));
+      expect(document.activeElement).toBe(outside);
+    } finally {
+      outside.remove();
+    }
+  });
+
+  it('shows truthful emptyText in the table when the list read fails (#4819)', async () => {
+    let fail = false;
+    createHarness(() => (fail ? errorResponse('client_timeout', 'timeout') : ok(makeResponse({ rows: [makeRow({ itemId: 'VF-001' })] }))));
+    await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
+
+    fail = true;
+    await selectOption('정렬', '대기 시작 최신순');
+    await waitFor(() => expect(document.body.textContent).toContain('조회 시간이 초과되었습니다'));
+    const table = element('[data-testid="vf-my-queue-table"]');
+    expect(table.textContent).toContain('목록을 불러오지 못해 표시할 행이 없습니다.');
+    expect(table.textContent).not.toContain('표시할 데이터가 없습니다');
+  });
+
+  it('keeps focus on the sort select when picking a sort while offline (#4819)', async () => {
+    createHarness(() => ok(makeResponse({ rows: [makeRow({ itemId: 'VF-001' })] })));
+    await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
+
+    const sort = element('[role="combobox"][aria-label="정렬"]');
+    network(false);
+    try {
+      act(() => sort.focus());
+      expect(document.activeElement).toBe(sort);
+      await selectOption('정렬', '대기 시작 최신순');
+      await act(async () => { await settleQueries(); });
+      expect(document.activeElement).toBe(sort);
     } finally {
       network(true);
     }

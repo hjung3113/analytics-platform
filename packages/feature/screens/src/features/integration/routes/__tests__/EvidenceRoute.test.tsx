@@ -344,6 +344,19 @@ it('keeps first-page rows on page-two failure and retries the failed cursor', as
   await screen.findByRole('button', { name: /다음 페이지 메모/ });
   expect(screen.getByRole('button', { name: /월간 다운로드/ })).toBeVisible();
 });
+
+it('moves focus to the search input when pressing 필터 초기화 on an empty filtered evidence list (#4819)', async () => {
+  installFetch((url) =>
+    url.searchParams.has('q')
+      ? response({ items: [], page: { has_more: false } })
+      : response({ items: [item], page: { has_more: false } }),
+  );
+  await mount('/integration/evidence?q=없는검색어');
+  const reset = await within(await screen.findByTestId('list-state-message')).findByRole('button');
+  reset.focus();
+  fireEvent.click(reset);
+  expect(document.activeElement).toBe(screen.getByRole('searchbox'));
+});
 it.each([404, 403])('shows explicit selected %s without opening a substitute', async (status) => {
   installFetch(undefined, () =>
     response({ code: status === 404 ? 'not_found.record' : 'permission.denied' }, status),

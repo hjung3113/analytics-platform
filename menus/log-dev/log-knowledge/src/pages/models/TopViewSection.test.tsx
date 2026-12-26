@@ -435,3 +435,96 @@ describe('Top View Revision sibling outcomes', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
+
+describe('focus continuity across 기준 SW reads (#4819)', () => {
+  it('keeps focus on 기준 SW while the read runs and after it settles', async () => {
+    let resolveNext: ((value: ReturnType<typeof linked>) => void) | null = null;
+    answer = p => {
+      if (p.softwareId === 's1') return new Promise(resolve => { resolveNext = resolve; });
+      return linked();
+    };
+    mount();
+    await screen.findByText(appliedText(/^적용: 모델 기본/), {}, slow);
+
+    const trigger = screen.getByRole('combobox', { name: '기준 SW' });
+    trigger.focus();
+    expect(document.activeElement).toBe(trigger);
+
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole('option', { name: 'v1.0' }, slow));
+    await waitFor(() => expect(resolveNext).not.toBeNull());
+    expect(document.activeElement).toBe(trigger);
+
+    resolveNext!(linked({ target: { softwareId: 's1', version: 'v1.0' }, resolved: resolved({ fromSoftwareId: 's1', fromSoftwareVersion: 'v1.0' }) }));
+    await screen.findByText(appliedText(/^적용: v1\.0/), {}, slow);
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('does not steal focus moved elsewhere while a 기준 SW read is in flight', async () => {
+    let resolveNext: ((value: ReturnType<typeof linked>) => void) | null = null;
+    answer = p => {
+      if (p.softwareId === 's1') return new Promise(resolve => { resolveNext = resolve; });
+      return linked();
+    };
+    mount();
+    await screen.findByText(appliedText(/^적용: 모델 기본/), {}, slow);
+
+    const trigger = screen.getByRole('combobox', { name: '기준 SW' });
+    trigger.focus();
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole('option', { name: 'v1.0' }, slow));
+    await waitFor(() => expect(resolveNext).not.toBeNull());
+
+    const outside = document.createElement('button');
+    outside.textContent = 'outside';
+    document.body.append(outside);
+    try {
+      outside.focus();
+      expect(document.activeElement).toBe(outside);
+
+      resolveNext!(linked({ target: { softwareId: 's1', version: 'v1.0' }, resolved: resolved({ fromSoftwareId: 's1', fromSoftwareVersion: 'v1.0' }) }));
+      await screen.findByText(appliedText(/^적용: v1\.0/), {}, slow);
+      expect(document.activeElement).toBe(outside);
+    } finally {
+      outside.remove();
+    }
+  });
+
+  it('drops cached SW options when modelId changes', async () => {
+    const MODEL_B = '00000003-0000-4000-8000-000000000099';
+    let resolveB: ((value: ReturnType<typeof linked>) => void) | null = null;
+    const session = testSession(['platform:view', 'knowledge:catalog-manage', 'eqv-studio:view'] as Parameters<typeof testSession>[0], { user: { id: 'u', name: 'u', title: { ko: '사용자', en: 'User' } } });
+    const adapter = testAdapter({
+      session: () => session,
+      menuQuery: async (req: MenuQuery) => {
+        if (req.endpoint === 'logKnowledge.modelTopView') {
+          const p = req.params as { modelId?: string };
+          if (p.modelId === MODEL_B) return ok(await new Promise<ReturnType<typeof linked>>(resolve => { resolveB = resolve; }));
+          return ok(linked());
+        }
+        return ok({ rows: [], total: 0 });
+      },
+      menuAction: async () => ({ correlationId: 'tv', ...actionResult } as unknown as ActionResponse<never>),
+    });
+    const registry = registryWith(true);
+    window.history.replaceState(null, '', `/logDev/log-knowledge-model/${MODEL}?v=1`);
+    const view = render(
+      <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+        <TopViewSection modelId={MODEL} canEdit />
+      </PlatformProvider></I18nProvider>,
+    );
+    await screen.findByRole('combobox', { name: '기준 SW' }, slow);
+
+    view.rerender(
+      <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+        <TopViewSection modelId={MODEL_B} canEdit />
+      </PlatformProvider></I18nProvider>,
+    );
+    await waitFor(() => expect(resolveB).not.toBeNull());
+    expect(screen.queryByRole('combobox', { name: '기준 SW' })).toBeNull();
+
+    resolveB!(linked({ softwareOptions: [{ softwareId: 'sb1', version: 'v9.0', releaseOrder: 1 }], target: { softwareId: 'sb1', version: 'v9.0' } }));
+    const nextTrigger = await screen.findByRole('combobox', { name: '기준 SW' }, slow);
+    expect(nextTrigger.textContent).toContain('v9.0');
+  });
+});
