@@ -11,7 +11,7 @@ import {
   hasRetryableRows, planRun, rememberConfirmations, settledAttempts, waitingRows,
   type AttemptRecords, type ConfirmationLedger, type RunMode,
 } from './batchAttempts';
-import { approvalHolds, readApproval, runBatch, type Approval } from './batchRun';
+import { approvalHolds, readActionApproval, readRowApproval, runBatch, type Approval } from './batchRun';
 
 const messages = {
   selected: { ko: '{count}개 선택', en: '{count} selected' },
@@ -97,8 +97,10 @@ export type BatchAction<Row, Request> = {
    * or a rejection returns focus to the action's button. Rows with an unconfirmed result under any offered action are left out
    * before `confirm` opens; if no listed row remains, `confirm` is not called and the bar tells the user to confirm earlier results first.
    * Only rows handed to `confirm` can be approved: returning `true` approves all of them and returning a list of row IDs approves
-   * only those rows. Each approved row keeps its own approval (`confirmKey` and `rowConfirmKey` read at opening). If the selection,
-   * the action, a `canSend` answer, `confirmKey` or `rowConfirmKey` changed meanwhile (or a key throws), nothing is sent and the bar says so.
+   * only those rows. Each approved row keeps its own approval (`confirmKey` and `reason` rule read once per question,
+   * `rowConfirmKey` once per listed row at opening), and the approved run sends the exact reason shown to `confirm`.
+   * If the selection, the action, its `reason` rule, a `canSend` answer, `confirmKey` or `rowConfirmKey` changed meanwhile
+   * (or a key throws), nothing is sent and the bar says so.
    * An explicit retry of failed rows reuses each row's approval when it still holds, and opens `confirm` again for the failed rows
    * sharing the first mismatched row's reason otherwise.
    */
@@ -318,13 +320,14 @@ export function BatchActionBar<Row, Request>({
     held.current = question;
     setNote(initialNote);
     const asked = sendAnswers(target, askedSelection, byId);
+    const actionApproval = readActionApproval(target);
     const askedRows: Row[] = [];
     const askedApprovals = new Map<string, Approval | null>();
     for (const id of askedSelection.keys()) {
       const row = byId.get(id);
       if (row !== undefined) {
         askedRows.push(row);
-        askedApprovals.set(id, readApproval(target, row));
+        askedApprovals.set(id, readRowApproval(actionApproval, target, row));
       }
     }
     let answer: boolean | readonly string[] = false;
@@ -376,15 +379,16 @@ export function BatchActionBar<Row, Request>({
       if (leftOut) setNote(t('nothingSentUnknownFirst'));
       return;
     }
+    const confirmReason = sharedReasonOf(target, enteredReason);
     return askApproval(
       target,
       filtered,
       live => new Map([...live.selection].filter(([id]) => !isUnknownUnderOfferedActions(id, live.actions, live.confirmations))),
-      sharedReasonOf(target, enteredReason),
+      confirmReason,
       leftOut ? t('unknownFirst') : null,
       () => actionButtonRefs.current.get(target.id),
       (live, liveTarget, approvals) => {
-        void live.execute(liveTarget, 'new', enteredReason, undefined, approvals);
+        void live.execute(liveTarget, 'new', confirmReason, undefined, approvals);
       },
     );
   }
@@ -477,8 +481,8 @@ export function BatchActionBar<Row, Request>({
     approvals?: ReadonlyMap<string, Approval>,
   ) {
     if (activeRun.current || held.current || selection.size === 0) return;
-    const sharedReason = sharedReasonOf(target, enteredReason);
-    if (mode === 'new' && target.reason === 'required' && !sharedReason) return;
+    const sharedReason = approvals !== undefined ? enteredReason : sharedReasonOf(target, enteredReason);
+    if (mode === 'new' && approvals === undefined && target.reason === 'required' && !sharedReason) return;
     const prior = retryRecords ?? confirmations.get(target.id) ?? new Map();
     const planned = planRun(selection, prior, sharedReason, mode, approvals);
     if (planned.size === 0) return;

@@ -7,18 +7,45 @@ type LiveBatch<Row, Request> = {
   actions: readonly BatchAction<Row, Request>[];
 };
 
-export type Approval = { actionKey: string | undefined; rowKey: string | undefined };
+export type ActionApproval = {
+  actionKey: string | undefined;
+  reasonRule: BatchAction<unknown, unknown>['reason'];
+};
 
-/** null when either key throws. Such a row is never approved and never matches. */
-export function readApproval<Row, Request>(action: BatchAction<Row, Request>, row: Row): Approval | null {
+export type Approval = ActionApproval & { rowKey: string | undefined };
+
+/** null when reading the action's confirmKey or reason rule throws. */
+export function readActionApproval<Row, Request>(action: BatchAction<Row, Request>): ActionApproval | null {
   try {
     return {
       actionKey: action.confirmKey,
+      reasonRule: action.reason,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** null when the action key is unreadable or reading rowConfirmKey throws. */
+export function readRowApproval<Row, Request>(
+  actionApproval: ActionApproval | null,
+  action: BatchAction<Row, Request>,
+  row: Row,
+): Approval | null {
+  if (actionApproval === null) return null;
+  try {
+    return {
+      ...actionApproval,
       rowKey: action.rowConfirmKey?.(row),
     };
   } catch {
     return null;
   }
+}
+
+/** null when either key throws. Such a row is never approved and never matches. */
+export function readApproval<Row, Request>(action: BatchAction<Row, Request>, row: Row): Approval | null {
+  return readRowApproval(readActionApproval(action), action, row);
 }
 
 export function approvalHolds<Row, Request>(
@@ -28,7 +55,10 @@ export function approvalHolds<Row, Request>(
 ): boolean {
   if (!approval) return !action.confirm;
   const live = readApproval(action, row);
-  return live !== null && live.actionKey === approval.actionKey && live.rowKey === approval.rowKey;
+  return live !== null
+    && live.actionKey === approval.actionKey
+    && live.reasonRule === approval.reasonRule
+    && live.rowKey === approval.rowKey;
 }
 
 type BatchRunOptions<Row, Request> = {

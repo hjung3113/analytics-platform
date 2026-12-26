@@ -918,6 +918,231 @@ describe('confirm', () => {
     expect(send).toHaveBeenCalledOnce();
     expect(screen.getByRole('status')).toHaveTextContent(NOTHING_SENT_UNKNOWN_FIRST);
   });
+
+  it.each([
+    { from: 'optional' as const, to: 'forbidden' as const, input: 'approved reason', shown: 'approved reason' },
+    { from: 'optional' as const, to: 'required' as const, input: '', shown: undefined },
+    { from: 'forbidden' as const, to: 'optional' as const, input: undefined, shown: undefined },
+  ])('N1: voids a new run when reason rule changes from $from to $to while asking', async ({ from, to, input, shown }) => {
+    const q = deferred<boolean>();
+    const confirm = vi.fn(() => q.promise);
+    const prepare = vi.fn((row: Row, reason: string | undefined) => ({ row, reason }));
+    const send = vi.fn(async () => done);
+    let setRule!: (rule: BatchAction<Row, { row: Row; reason: string | undefined }>['reason']) => void;
+    function Harness() {
+      const [rule, updateRule] = useState<BatchAction<Row, { row: Row; reason: string | undefined }>['reason']>(from);
+      const [ids, setIds] = useState(['a']);
+      setRule = updateRule;
+      const action: BatchAction<Row, { row: Row; reason: string | undefined }> = {
+        id: 'apply',
+        label: 'Apply',
+        reason: rule,
+        confirmKey: 'mode:open',
+        rowConfirmKey: row => `${row.id}:v1`,
+        canSend: () => null,
+        prepare,
+        send,
+        confirm,
+      };
+      return <BatchActionBar rows={rows} selectedIds={ids} getRowId={r => r.id} getRowLabel={r => r.name}
+        actions={[action]} onRowsSucceeded={ok => setIds(cur => cur.filter(id => !ok.includes(id)))} />;
+    }
+    render(<Harness />, { wrapper: I18nProvider });
+    if (input !== undefined) fireEvent.change(screen.getByRole('textbox'), { target: { value: input } });
+    press();
+    expect(confirm).toHaveBeenCalledWith([rows[0]], shown);
+
+    act(() => setRule(to));
+    await act(async () => q.resolve(true));
+    expect(prepare).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toHaveTextContent(CHANGED);
+  });
+
+  it.each([
+    { from: 'optional' as const, to: 'forbidden' as const, input: 'approved reason', shown: 'approved reason' },
+    { from: 'optional' as const, to: 'required' as const, input: '', shown: undefined },
+    { from: 'forbidden' as const, to: 'optional' as const, input: undefined, shown: undefined },
+  ])('N1: voids a failed-row retry when reason rule changes from $from to $to while asking', async ({ from, to, input, shown }) => {
+    const retryQ = deferred<boolean>();
+    const confirm = vi.fn<NonNullable<BatchAction<Row, { row: Row; reason: string | undefined }>['confirm']>>()
+      .mockResolvedValueOnce(true)
+      .mockImplementationOnce(() => retryQ.promise);
+    const prepare = vi.fn((row: Row, reason: string | undefined) => ({ row, reason }));
+    const send = vi.fn<BatchAction<Row, { row: Row; reason: string | undefined }>['send']>()
+      .mockResolvedValueOnce({ kind: 'refused', message: 'Busy' })
+      .mockResolvedValue(done);
+    let setRule!: (rule: BatchAction<Row, { row: Row; reason: string | undefined }>['reason']) => void;
+    let setKey!: (key: string) => void;
+    function Harness() {
+      const [rule, updateRule] = useState<BatchAction<Row, { row: Row; reason: string | undefined }>['reason']>(from);
+      const [key, updateKey] = useState('mode:v1');
+      const [ids, setIds] = useState(['a']);
+      setRule = updateRule;
+      setKey = updateKey;
+      const action: BatchAction<Row, { row: Row; reason: string | undefined }> = {
+        id: 'apply',
+        label: 'Apply',
+        reason: rule,
+        confirmKey: key,
+        rowConfirmKey: row => `${row.id}:v1`,
+        canSend: () => null,
+        prepare,
+        send,
+        confirm,
+      };
+      return <BatchActionBar rows={rows} selectedIds={ids} getRowId={r => r.id} getRowLabel={r => r.name}
+        actions={[action]} onRowsSucceeded={ok => setIds(cur => cur.filter(id => !ok.includes(id)))} />;
+    }
+    render(<Harness />, { wrapper: I18nProvider });
+    if (input !== undefined) fireEvent.change(screen.getByRole('textbox'), { target: { value: input } });
+    press();
+    const retryBtn = await screen.findByRole('button', { name: '실패한 행만 다시 시도' });
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(prepare).toHaveBeenLastCalledWith(rows[0], shown);
+
+    act(() => setKey('mode:v2'));
+    fireEvent.click(retryBtn);
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(confirm.mock.calls[1]).toEqual([[rows[0]], shown]);
+
+    act(() => setRule(to));
+    await act(async () => retryQ.resolve(true));
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('status')).toHaveTextContent(CHANGED);
+  });
+
+  it('N1: a reason rule change during a wait blocks send and keeps the approved reason on retry', async () => {
+    vi.useFakeTimers();
+    try {
+      const confirm = vi.fn(async () => true as const);
+      const prepare = vi.fn((row: Row, reason: string | undefined) => ({ row, reason }));
+      const send = vi.fn<BatchAction<Row, { row: Row; reason: string | undefined }>['send']>()
+        .mockResolvedValueOnce({ kind: 'retry-after', seconds: 3, message: 'Slow' })
+        .mockResolvedValue(done);
+      let setRule!: (rule: BatchAction<Row, { row: Row; reason: string | undefined }>['reason']) => void;
+      function Harness() {
+        const [rule, updateRule] = useState<BatchAction<Row, { row: Row; reason: string | undefined }>['reason']>('optional');
+        const [ids, setIds] = useState(['a', 'b']);
+        setRule = updateRule;
+        const action: BatchAction<Row, { row: Row; reason: string | undefined }> = {
+          id: 'apply',
+          label: 'Apply',
+          reason: rule,
+          confirmKey: 'mode:open',
+          rowConfirmKey: row => `${row.id}:v1`,
+          canSend: () => null,
+          prepare,
+          send,
+          confirm,
+        };
+        return <BatchActionBar rows={rows} selectedIds={ids} getRowId={r => r.id} getRowLabel={r => r.name}
+          actions={[action]} onRowsSucceeded={ok => setIds(cur => cur.filter(id => !ok.includes(id)))} />;
+      }
+      render(<Harness />, { wrapper: I18nProvider });
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: '  approved reason  ' } });
+      press();
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      expect(prepare).toHaveBeenCalledTimes(1);
+      expect(prepare).toHaveBeenLastCalledWith(rows[0], 'approved reason');
+
+      // Rule changes during wait -> neither after-unapplied A nor first B sends; both fail as changed
+      act(() => setRule('forbidden'));
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(prepare).toHaveBeenCalledTimes(1);
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(screen.getAllByRole('listitem').map(el => el.textContent)).toEqual([
+        `Alpha · ${CHANGED}`,
+        `Beta · ${CHANGED}`,
+      ]);
+
+      // Retry while rule is still forbidden: re-asks with the original approved reason and sends it if approved
+      fireEvent.click(screen.getByRole('button', { name: '실패한 행만 다시 시도' }));
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      expect(confirm).toHaveBeenCalledTimes(2);
+      expect(confirm.mock.calls[1]).toEqual([[rows[0], rows[1]], 'approved reason']);
+      expect(prepare).toHaveBeenCalledTimes(3);
+      expect(prepare.mock.calls[1]).toEqual([rows[0], 'approved reason']);
+      expect(prepare.mock.calls[2]).toEqual([rows[1], 'approved reason']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('N4: reads action confirmKey once and rowConfirmKey once per listed row when opening a question', async () => {
+    const q = deferred<boolean>();
+    let actionKeyReads = 0;
+    const rowConfirmKey = vi.fn((row: Row) => `${row.id}:v1`);
+    const confirm = vi.fn(() => q.promise);
+    const prepare = vi.fn((row: Row) => row);
+    const send = vi.fn(async () => done);
+    const action: BatchAction<Row, Row> = {
+      id: 'apply',
+      label: 'Apply',
+      reason: 'optional',
+      get confirmKey() {
+        actionKeyReads++;
+        return 'mode:open';
+      },
+      rowConfirmKey,
+      canSend: () => null,
+      prepare,
+      send,
+      confirm,
+    };
+    render(
+      <BatchActionBar rows={rows} selectedIds={['a', 'b', 'c']} getRowId={r => r.id} getRowLabel={r => r.name}
+        actions={[action]} onRowsSucceeded={() => {}} />,
+      { wrapper: I18nProvider },
+    );
+    press();
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(actionKeyReads).toBe(1);
+    expect(rowConfirmKey).toHaveBeenCalledTimes(3);
+    await act(async () => q.resolve(false));
+  });
+
+  it('N4: a throwing action confirmKey reads once and makes every row of the question unreadable', async () => {
+    const q = deferred<boolean>();
+    let shouldThrow = true;
+    let actionKeyReads = 0;
+    const rowConfirmKey = vi.fn((row: Row) => `${row.id}:v1`);
+    const confirm = vi.fn(() => q.promise);
+    const prepare = vi.fn((row: Row) => row);
+    const send = vi.fn(async () => done);
+    const action: BatchAction<Row, Row> = {
+      id: 'apply',
+      label: 'Apply',
+      reason: 'optional',
+      get confirmKey() {
+        actionKeyReads++;
+        if (shouldThrow) throw new Error('unreadable');
+        return 'mode:open';
+      },
+      rowConfirmKey,
+      canSend: () => null,
+      prepare,
+      send,
+      confirm,
+    };
+    render(
+      <BatchActionBar rows={rows} selectedIds={['a', 'b', 'c']} getRowId={r => r.id} getRowLabel={r => r.name}
+        actions={[action]} onRowsSucceeded={() => {}} />,
+      { wrapper: I18nProvider },
+    );
+    press();
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(actionKeyReads).toBe(1);
+    expect(rowConfirmKey).not.toHaveBeenCalled();
+
+    // Even if confirmKey stops throwing before the answer, every row of the question was unreadable
+    shouldThrow = false;
+    await act(async () => q.resolve(true));
+    expect(prepare).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toHaveTextContent(CHANGED);
+  });
 });
 
 describe('undo', () => {
