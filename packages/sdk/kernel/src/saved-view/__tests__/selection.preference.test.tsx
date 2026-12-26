@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { buildQuery, contextCapabilities, emptyGlobal, groupId, spaceId } from '@ap/contracts';
 import { useSavedViews } from '../../host';
 import { createRegistry, I18nProvider, PlatformProvider } from '../../index';
+import { memory } from '../selection-storage';
 import { createFakeSavedViewStore, testAdapter, testMenu, testSavedView, testSession, testSpace } from '../../testing';
 
 const period = { from: '2026-09-01T00:00:00', to: '2026-09-02T00:00:00' };
@@ -49,6 +50,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   window.sessionStorage.clear();
+  memory.clear();
   window.history.replaceState(null, '', '/');
 });
 
@@ -78,16 +80,14 @@ it.each([false, true])('clears the main selection across a remount and preserves
 
 // A click can come between the paint of the restored selection and the effects of that render, as on a busy page.
 it.each([false, true])('keeps a selection cleared as soon as it is painted cleared after a remount (refused write: %s)', async refused => {
-  // What a refused write keeps outlives a test, so each case has its own user.
-  const id = `00000000-0000-4000-8000-00000000001${Number(refused)}`;
-  const earlier = `platform:saved-view:selected:${id}:${moduleId}`;
-  window.sessionStorage.setItem(earlier, saved.id);
+  window.sessionStorage.setItem(legacy, saved.id);
   const tree = setup(false);
-  const view = render(tree(id));
+  const view = render(tree());
   await new Promise<void>(resolve => {
     const observer = new MutationObserver(() => {
       if (screen.getByLabelText('selection').textContent !== saved.id) return;
       observer.disconnect();
+      expect(window.sessionStorage.getItem(`platform:saved-view:main-selected:v2:${JSON.stringify([user, moduleId])}`)).toBeNull();
       if (refused) vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Storage refused'); });
       screen.getByRole('button', { name: 'Clear' }).click();
       resolve();
@@ -96,10 +96,10 @@ it.each([false, true])('keeps a selection cleared as soon as it is painted clear
   });
   await selected('none');
   view.unmount();
-  render(tree(id));
+  render(tree());
   await waitFor(() => expect(screen.getByLabelText('selection').textContent).not.toBe('loading'));
   expect(screen.getByLabelText('selection').textContent).toBe('none');
-  expect(window.sessionStorage.getItem(earlier)).toBe(saved.id);
+  expect(window.sessionStorage.getItem(legacy)).toBe(saved.id);
 });
 
 it('isolates the selection when a mounted selector changes to a colliding old identity', async () => {

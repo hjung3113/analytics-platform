@@ -233,7 +233,8 @@ const claimKey = (userId: string, menuId: string) => `platform:saved-view:main-s
 
 // Each live tab's main screen and each pane keep separate selections in the window's sessionStorage (06 §21.3).
 type StoredSelection = { id: string | null; /** Kept by an earlier version under a key of no tab, and not yet this tab's own. */ earlier?: true };
-const ownSelection = (key: string) => { try { return readKept(key) !== null; } catch { return false; } };
+/** What the tab has as its own by now, which can be newer than the `id` a render read, or that `id` where it has nothing yet. */
+const latestSelection = (key: string, id: string | null) => { try { const own = readKept(key); return own === null ? id : own || null; } catch { return id; } };
 /** `takesEarlier`: this tab may take what a version before live tabs kept, which only the first tab of the window does (#4725). */
 function readSelected(
   key: string, paneId: string | null, userId: string, menuId: string, registry: ReturnType<typeof useHostPlatform>['registry'], takesEarlier: boolean,
@@ -883,8 +884,8 @@ function useSavedViewController(
     judgementState.current = judgement.state;
     if (judgement.kind === 'clear') clearSelection();
     if (judgement.kind === 'keep') {
-      // A clear can come before this effect of the render it was pressed on. What it wrote stands.
-      if (selection.earlier && key !== null && !ownSelection(key)) keepSelection(selectedId);
+      // A clear or a pick can come before this effect of the render it was made on, and what it wrote stands. Every keep writes, since the storage can have refused before.
+      if (selection.earlier && key !== null) keepSelection(latestSelection(key, selectedId));
       // Without its record the screen has not taken the selected view: one that was updated to this menu's schema since, or a condition set, which has nothing to hand to the screen.
       const open = records.at(place);
       const untaken = selected && comparisonSupport && sidebar === 'none' && !(open?.takenBy.has(entryGen) && open.revision === revision && open !== scopeLeft.current) && isOpenable(selected.view, comparisonSupport)
