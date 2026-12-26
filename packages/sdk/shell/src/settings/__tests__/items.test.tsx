@@ -686,6 +686,27 @@ describe('who tells a failed save (#4783)', () => {
     expect(summary()).toEqual([{ text: expect.stringMatching(REVERTED), detail: undefined }, { text: expect.stringMatching(UNSAVED), detail: undefined }]);
   });
 
+  it('keeps a delayed background visit silent beside Motion while open, and raises one named toast on close (C9)', async () => {
+    const f = server();
+    window.history.replaceState(null, '', '/first?v=1&q=x');
+    render(app(f.adapter, { children: <Covered /> }));
+    await settle();
+    // Same-menu URL change schedules a delayed recents write (1 s).
+    await settle(() => { platform.navigate('/first?v=1&q=y'); });
+    await settle(() => { platform.setSettingsOpen(true); });
+    await loaded();
+    await settle();
+    f.control.refuse = true;
+    await choose('움직임 줄이기');
+    expect(within(item('움직임')).getByRole('alert')).toBeInTheDocument();
+    expect(toasts).toEqual([]);
+    await waitFor(() => expect(f.control.patches.some(p => Boolean(p.set && 'recents' in p.set && 'motion' in p.set))).toBe(true), { timeout: 2500 });
+    await settle();
+    expect(toasts).toEqual([]);
+    await press('돌아가기');
+    expect(summary()).toEqual([{ text: expect.stringMatching(UNSAVED), detail: '움직임' }]);
+  });
+
   it('says of a language that is not saved what a reload brings, in the language on the screen', async () => {
     await openOver();
     await choose('English');

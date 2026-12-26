@@ -162,8 +162,6 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
   let stuck = new Set<Intent>();
   type ToldEntry = { value: JsonValue; name: Text; phase: 'shown' | 'handed' | 'toasted' };
   const toldEntries = new Map<string, ToldEntry>();
-  // The visit that failed with a named setting: nobody chose it, and the named toast says the same sentence.
-  let coveredVisit: Intent | undefined;
   let server: Record<string, JsonValue> = {};
   let importedAt: string | null = null;
   let loaded = false;
@@ -336,7 +334,7 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
       if (failure === 'write') failure = null;
       if (failure === null) {
         for (const [key, entry] of [...toldEntries]) {
-          if (batch.has(key) || jsonEqual(server[key], entry.value)) toldEntries.delete(key);
+          if (entry.phase === 'toasted' || batch.has(key) || jsonEqual(server[key], entry.value)) toldEntries.delete(key);
         }
       }
       emit();
@@ -548,7 +546,6 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
         const queued = pending.get(key);
         if (queued && !queued.remove && jsonEqual(queued.value, entry.value) && (status === 'failed' || stuck.has(queued))) {
           entry.phase = 'toasted';
-          coveredVisit = pending.get('recents');
           ready.push({ notice: 'preferencesUnsaved', name: entry.name });
         } else if (jsonEqual(server[key], entry.value)) {
           toldEntries.delete(key);
@@ -562,7 +559,8 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
     untold: () => lane.rawTable.size > 0
       // A failed read or import holds back every edit, and is news of its own while there is none.
       || (status === 'failed' && (pending.size === 0 || lane.queued.length > 0))
-      || [...pending].some(([key, intent]) => (status === 'failed' || stuck.has(intent)) && intent !== coveredVisit && !isTold(key, intent.value)),
+      // `recents` is written in the background: it stays silent while any item tells a failure in any phase.
+      || [...pending].some(([key, intent]) => (status === 'failed' || stuck.has(intent)) && !(key === 'recents' && toldEntries.size > 0) && !isTold(key, intent.value)),
     untoldReverts: count => reverts.slice(count).some(given => given.some(([key, value]) => !isTold(key, value))),
     state: () => snapshotState,
     subscribe: l => { listeners.add(l); return () => { listeners.delete(l); }; },

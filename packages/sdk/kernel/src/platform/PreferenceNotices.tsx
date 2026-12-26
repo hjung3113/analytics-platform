@@ -12,31 +12,36 @@ type Notice = 'preferencesUnsaved' | 'preferenceReverted' | 'preferencesPartialI
  * so its effects run after those of the items, and inside `ServerLanguage`, so it speaks the language on the screen.
  */
 export function PreferenceNotices({ preferences, toast, reword }: { preferences: UpdatingPreferenceController; toast: HostPlatform['toast']; reword: (id: number, text: string, detail?: string) => void }) {
-  const { t, tx } = useI18n();
+  const { t, tx, text } = useI18n();
   const state = usePreferenceState(preferences);
   const said = useRef({ preferences, unsaved: false, partial: false, reverted: 0 });
-  const raised = useRef<[id: number, notice: Notice, detail?: Text][]>([]);
+  const raised = useRef<[id: number, notice: Notice, names?: readonly Text[]][]>([]);
   useEffect(() => {
     const { failure, partialImport = false, reverted = 0 } = state;
     const same = said.current.preferences === preferences;
     if (!same) raised.current = [];
     const before = same ? said.current : { unsaved: false, partial: false, reverted: 0 };
-    const say = (notice: Notice, detail?: Text) => {
-      raised.current.push([toast(t(notice), { tone: 'warning', ...(detail && { detail: tx(detail) }) }), notice, detail]);
+    const say = (notice: Notice, names?: readonly Text[]) => {
+      const detail = names?.length ? names.map(tx).join(', ') : undefined;
+      raised.current.push([toast(t(notice), { tone: 'warning', ...(detail && { detail }) }), notice, names]);
     };
     const handed = preferences.takeHandedFailures();
-    const unsaved = failure !== null && (before.unsaved || preferences.untold());
-    // General notices first so the two-toast stack keeps the named ones when more than two arrive in one pass.
-    if (unsaved && !before.unsaved) say('preferencesUnsaved');
+    const unsavedNames = handed.filter(item => item.notice === 'preferencesUnsaved').map(item => item.name);
+    const revertedNames = handed.filter(item => item.notice === 'preferenceReverted').map(item => item.name);
+    const untoldUnsaved = failure !== null && !before.unsaved && preferences.untold();
+    const unsaved = failure !== null && (before.unsaved || untoldUnsaved);
     if (partialImport && !before.partial) say('preferencesPartialImport');
+    if (unsavedNames.length > 0) say('preferencesUnsaved', untoldUnsaved ? [...unsavedNames, text('preferencesOther')] : unsavedNames);
+    else if (untoldUnsaved) say('preferencesUnsaved');
     // Each value given up is told, a second one too: the choice the person made is no longer on the screen.
-    if (preferences.untoldReverts(before.reverted)) say('preferenceReverted');
-    for (const { notice, name } of handed) say(notice, name);
+    const untoldRevert = preferences.untoldReverts(before.reverted);
+    if (revertedNames.length > 0) say('preferenceReverted', untoldRevert ? [...revertedNames, text('preferencesOther')] : revertedNames);
+    else if (untoldRevert) say('preferenceReverted');
     said.current = { preferences, unsaved, partial: partialImport, reverted };
-  }, [preferences, state, toast, t, tx]);
+  }, [preferences, state, toast, t, tx, text]);
   // A toast still on the screen follows a change of the language; it is not announced again.
   useEffect(() => {
-    for (const [id, notice, detail] of raised.current) reword(id, t(notice), detail ? tx(detail) : undefined);
+    for (const [id, notice, names] of raised.current) reword(id, t(notice), names?.length ? names.map(tx).join(', ') : undefined);
   }, [reword, t, tx]);
   return null;
 }

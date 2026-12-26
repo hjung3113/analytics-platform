@@ -189,7 +189,7 @@ describe('a failure told beside its setting (#4783)', () => {
     expect(shownToasts.map(({ text, detail }) => ({ text, detail }))).toEqual([{ text: UNSAVED, detail: undefined }]);
   });
 
-  it('raises both a general toast and a named toast when an unowned and a named failure settle together', async () => {
+  it('joins an unowned failure with a named failure into one toast with Other settings', async () => {
     const f = await open();
     let release!: () => void;
     f.control.gate = new Promise<void>(resolve => { release = resolve; });
@@ -202,29 +202,137 @@ describe('a failure told beside its setting (#4783)', () => {
     expect(shownToasts).toEqual([]);
     await settle(release);
     expect(shownToasts.map(({ text, detail }) => ({ text, detail }))).toEqual([
+      { text: UNSAVED, detail: '움직임, 다른 설정' },
+    ]);
+  });
+
+  it('joins Motion, Language and Favorite into one toast, and silences a second refused favorite in the same outage', async () => {
+    const f = await open();
+    let release!: () => void;
+    f.control.gate = new Promise<void>(resolve => { release = resolve; });
+    told.tell('motion', 'reduce', LABEL.motion!);
+    told.tell('lang', 'ko', LABEL.lang!);
+    await settle(() => {
+      preferences.set('motion', 'reduce');
+      preferences.set('lang', 'ko');
+      preferences.set('favorites', ['home']);
+      told.handoff('motion');
+      told.handoff('lang');
+    });
+    expect(shownToasts).toEqual([]);
+    await settle(release);
+    expect(shownToasts.map(({ text, detail }) => ({ text, detail }))).toEqual([
+      { text: UNSAVED, detail: '움직임, 언어, 다른 설정' },
+    ]);
+    await settle(() => { dismissToast(shownToasts[0]!.id); });
+    expect(shownToasts).toEqual([]);
+    await settle(() => { preferences.set('favorites', ['home', 'second']); });
+    expect(shownToasts).toEqual([]);
+  });
+
+  it('joins two named failures into one toast and still tells a later refused favorite', async () => {
+    const f = await open();
+    let release!: () => void;
+    f.control.gate = new Promise<void>(resolve => { release = resolve; });
+    told.tell('motion', 'reduce', LABEL.motion!);
+    told.tell('lang', 'ko', LABEL.lang!);
+    await settle(() => {
+      preferences.set('motion', 'reduce');
+      preferences.set('lang', 'ko');
+      told.handoff('motion');
+      told.handoff('lang');
+    });
+    await settle(release);
+    expect(shownToasts.map(({ text, detail }) => ({ text, detail }))).toEqual([
+      { text: UNSAVED, detail: '움직임, 언어' },
+    ]);
+    await settle(() => { dismissToast(shownToasts[0]!.id); });
+    expect(shownToasts).toEqual([]);
+    await settle(() => { preferences.set('favorites', ['home']); });
+    expect(shownToasts.map(({ text, detail }) => ({ text, detail }))).toEqual([
       { text: UNSAVED, detail: undefined },
+    ]);
+  });
+
+  it('joins an unowned revert with a named revert into one toast with Other settings', async () => {
+    const f = await open({ theme: 'green' });
+    let releaseFirst!: () => void, releaseBatch!: () => void;
+    f.control.refuse = false;
+    f.control.gate = new Promise<void>(resolve => { releaseFirst = resolve; });
+    await settle(() => { preferences.set('lang', 'ko'); });
+    told.tell('theme', 'violet', LABEL.theme!);
+    await settle(() => {
+      preferences.set('theme', 'violet', REVERT);
+      preferences.set('other', 'x', REVERT);
+      told.handoff('theme');
+    });
+    f.control.gate = new Promise<void>(resolve => { releaseBatch = resolve; });
+    await settle(releaseFirst);
+    expect(shownToasts).toEqual([]);
+    f.control.refuse = true;
+    f.control.gate = null;
+    await settle(releaseBatch);
+    expect(shownToasts.map(({ text, detail }) => ({ text, detail }))).toEqual([
+      { text: REVERTED, detail: '화면 테마, 다른 설정' },
+    ]);
+  });
+
+  it('rewords a joined list in place when the language changes', async () => {
+    const f = await open();
+    let release!: () => void;
+    f.control.gate = new Promise<void>(resolve => { release = resolve; });
+    told.tell('motion', 'reduce', LABEL.motion!);
+    told.tell('lang', 'ko', LABEL.lang!);
+    await settle(() => {
+      preferences.set('motion', 'reduce');
+      preferences.set('lang', 'ko');
+      preferences.set('favorites', ['home']);
+      told.handoff('motion');
+      told.handoff('lang');
+    });
+    await settle(release);
+    expect(shownToasts.map(({ text, detail }) => ({ text, detail }))).toEqual([
+      { text: UNSAVED, detail: '움직임, 언어, 다른 설정' },
+    ]);
+    const toastId = shownToasts[0]!.id;
+    f.control.refuse = false;
+    await settle(() => { preferences.set('lang', 'en'); });
+    expect(shownToasts).toHaveLength(1);
+    expect(shownToasts[0]!.id).toBe(toastId);
+    expect(shownToasts[0]!.text).toBe(textFor('preferencesUnsaved', 'en'));
+    expect(shownToasts[0]!.detail).toBe('Motion, Language, Other settings');
+  });
+
+  it('keeps a co-failed background recents write silent while an item tells a failure and on handoff', async () => {
+    const f = await open();
+    await f.tell({ motion: 'reduce' });
+    // Both recents and motion fail in one refused patch before Teller's effect calls tell.
+    await settle(() => {
+      preferences.set('recents', [{ menuId: 'home', url: '/?q=2', at: 1 }]);
+      preferences.set('motion', 'reduce');
+    });
+    expect(shownToasts).toEqual([]);
+    await settle(() => { told.handoff('motion'); });
+    expect(shownToasts.map(({ text, detail }) => ({ text, detail }))).toEqual([
       { text: UNSAVED, detail: '움직임' },
     ]);
   });
 
-  it('keeps the two named toasts when two named failures and one unowned failure settle together', async () => {
-    const f = await open();
-    let release!: () => void;
-    f.control.gate = new Promise<void>(resolve => { release = resolve; });
-    told.tell('lang', 'ko', LABEL.lang!);
-    told.tell('motion', 'reduce', LABEL.motion!);
-    await settle(() => {
-      preferences.set('lang', 'ko');
-      preferences.set('motion', 'reduce');
-      preferences.set('favorites', ['home']);
-      told.handoff('lang');
-      told.handoff('motion');
-    });
-    expect(shownToasts).toEqual([]);
-    await settle(release);
+  it.each<[string, string, () => void]>([
+    ['unsaved Motion', 'motion', () => { told.tell('motion', 'reduce', LABEL.motion!); preferences.set('motion', 'reduce'); }],
+    ['reverted Theme', 'theme', () => { told.tell('theme', 'violet', LABEL.theme!); preferences.set('theme', 'violet', REVERT); }],
+  ])('tells a refused visit again after recovery from %s', async (_, key, failNamed) => {
+    const f = await open({ theme: 'green' });
+    await settle(failNamed);
+    await settle(() => { told.handoff(key); });
+    expect(shownToasts).toHaveLength(1);
+    await settle(() => { dismissToast(shownToasts[0]!.id); });
+    f.control.refuse = false;
+    await settle(() => { preferences.set('lang', 'ko'); });
+    f.control.refuse = true;
+    await settle(() => { preferences.set('recents', [{ menuId: 'home', url: '/?q=2', at: 1 }]); });
     expect(shownToasts.map(({ text, detail }) => ({ text, detail }))).toEqual([
-      { text: UNSAVED, detail: '언어' },
-      { text: UNSAVED, detail: '움직임' },
+      { text: UNSAVED, detail: undefined },
     ]);
   });
 });
