@@ -5,6 +5,9 @@ import {
   denseBinWinner,
   formatDenseBinTooltip,
   formatUndeclaredStateNames,
+  hitPaintedDenseRow,
+  layoutDenseRow,
+  paintDenseBins,
   paintDenseRow,
   prepareDenseRowPieces,
 } from '../denseIntervalBins';
@@ -223,5 +226,114 @@ describe('denseIntervalBins', () => {
     expect(formatUndeclaredStateNames(['A', 'B'], 'ko')).toBe('A, B');
     expect(formatUndeclaredStateNames(['A', 'B', 'C'], 'ko')).toBe('A, B 외 1');
     expect(formatUndeclaredStateNames(['A', 'B', 'C', 'D'], 'en')).toBe('A, B +2');
+  });
+
+  // F3: Bin with intervals whose covered height snaps to less than 2 px paints at least a 2 px neutral track.
+  it('paints at least a 2 px neutral track when covered height snaps to less than 2 px (F3)', () => {
+    // Bin [80, 88) has a 0.1-unit interval -> coveredShare = 0.0125 -> 0.0125 * 20 = 0.25 px (< 2 px).
+    const segs: Seg[] = [
+      ...Array.from({ length: 10 }, (_, i) => ({ start: i * 2, end: i * 2 + 1, state: 0 })),
+      { start: 80, end: 80.1, state: 0 },
+    ];
+    const row = computeDenseRow(prep(segs), 1, [0, 400], 400, 0, [0, 400], 1)!;
+    const log: Op[] = [];
+    paintDenseRow(recordingContext(log), row, {
+      colors: ['#111'],
+      neutral: '#ccc',
+      y: 2,
+      height: 20,
+      left: 0,
+      right: 400,
+      x: (v) => v,
+    });
+    const binRects = log.filter((op) => op[0] === 'fillRect' && op[1] === 80);
+    expect(binRects.length).toBeGreaterThanOrEqual(1);
+    const trackRect = binRects[0]!;
+    expect(trackRect[4]).toBeGreaterThanOrEqual(2);
+    expect(trackRect[2]).toBe(20);
+  });
+
+  // F1 & F2: Painted row hit testing (row band + 1 px seam, row gap misses, 0 px snapped column not painted & not a target).
+  it('hits anywhere in the painted row band including the 1 px right seam, misses the row gap, and omits 0 px snapped columns (F1, F2)', () => {
+    // 1 unit = 1 px (plotWidth = 240, view = [0, 240], bin size = 8).
+    // Two adjacent populated bins: [0, 8) and [8, 16), plus extra narrow intervals for median < 4 px.
+    const segs: Seg[] = [
+      { start: 0, end: 2, state: 0 },
+      { start: 8, end: 10, state: 1 },
+      ...Array.from({ length: 10 }, (_, i) => ({ start: 40 + i * 2, end: 40 + i * 2 + 1, state: 0 })),
+    ];
+    const row = computeDenseRow(prep(segs), 2, [0, 240], 240, 0, [0, 240], 1)!;
+    const painted = layoutDenseRow(row, { y: 2, height: 20, left: 0, right: 240, x: (v) => v });
+
+    // Bin 0 is painted at [0, 7] (1 px seam before bin 1 at [8, 16]), hitRight = 8.
+    expect(painted.bins[0]!.x).toBe(0);
+    expect(painted.bins[0]!.width).toBe(7);
+    expect(painted.bins[0]!.hitRight).toBe(8);
+    // Seam at x = 7.5 belongs to bin 0; anywhere vertically in band [2, 22] (even y = 2 above the 25% bar) hits bin 0.
+    expect(hitPaintedDenseRow(painted, 7.5, 2)?.range).toEqual([0, 8]);
+    // Gap above/below band misses.
+    expect(hitPaintedDenseRow(painted, 4, 1.5)).toBeNull();
+    expect(hitPaintedDenseRow(painted, 4, 22.5)).toBeNull();
+    // x = 8 belongs to bin 1.
+    expect(hitPaintedDenseRow(painted, 8, 10)?.range).toEqual([8, 16]);
+
+    // F2: Edge sliver bin [0, 8) with view = [7.6, 247.6] -> edge(0) = 0, edge(1) = round(0.4) = 0 -> 0 px wide.
+    const rowSliver = computeDenseRow(prep(segs), 2, [7.6, 247.6], 240, 0, [0, 300], 1, 300)!;
+    const paintedSliver = layoutDenseRow(rowSliver, {
+      y: 2,
+      height: 20,
+      left: 0,
+      right: 240,
+      x: (v) => v - 7.6,
+    });
+    const log: Op[] = [];
+    paintDenseBins(recordingContext(log), paintedSliver, ['#111', '#222'], '#ccc');
+    // Bin 0 ([0, 8)) was 0 px wide after snapping -> not painted and not a hit target.
+    expect(paintedSliver.bins.some((b) => b.range[0] === 0 && b.range[1] === 8)).toBe(false);
+    expect(hitPaintedDenseRow(paintedSliver, 0, 10)?.range).toEqual([8, 16]);
+    expect(log.filter((op) => op[0] === 'fillRect' && op[3] === 0)).toHaveLength(0);
+  });
+
+  // C5: Zero-length interval on a bin edge stays in its fixed axis bin across same-scale pan;
+  // zero-length at domainEnd (which is a bin edge) belongs to the bin before it;
+  // positive interval clipped to a point does not count; bin wholly outside clip holds nothing.
+  it('keeps a zero-length interval on a bin edge in its fixed axis bin across same-scale pan and ignores positive intervals clipped to a point (C5)', () => {
+    // Domain [0, 300], plotWidth = 240, span = 240 -> 1 unit = 1 px, bin size = 8.
+    // Zero-length interval at 240 (a bin edge inside domain [0, 300]) belongs to [240, 248), NEVER [232, 240).
+    const segs: Seg[] = [
+      { start: 20, end: 22, state: 0 },
+      { start: 30, end: 32, state: 0 },
+      { start: 240, end: 240, state: 0 },
+    ];
+    const pieces = prep(segs);
+    const rowBeforePan = computeDenseRow(pieces, 1, [0, 240], 240, 0, [0, 300], 1, 300)!;
+    expect(denseBinAt(rowBeforePan, 236)).toBeNull();
+    const rowAfterPan = computeDenseRow(pieces, 1, [10, 250], 240, 0, [0, 300], 1, 300)!;
+    expect(denseBinAt(rowAfterPan, 236)).toBeNull();
+    const hitAfterPan = denseBinAt(rowAfterPan, 242)!;
+    expect(hitAfterPan).not.toBeNull();
+    expect(hitAfterPan.range).toEqual([240, 248]);
+    expect(hitAfterPan.count).toBe(1);
+
+    // Zero-length interval at domainEnd = 240 (a bin edge): belongs to [232, 240) regardless of view.
+    const rowAtDomainEnd = computeDenseRow(pieces, 1, [0, 240], 240, 0, [0, 240], 1, 240)!;
+    const hitDomainEnd = denseBinAt(rowAtDomainEnd, 236)!;
+    expect(hitDomainEnd).not.toBeNull();
+    expect(hitDomainEnd.range).toEqual([232, 240]);
+    expect(hitDomainEnd.count).toBe(1);
+
+    // Positive interval [2, 4] clipped by known range [4, 244] has zero-length overlap -> must not count in [4, 8).
+    const clippedSegs: Seg[] = [
+      { start: 2, end: 4, state: 0 },
+      { start: 12, end: 14, state: 0 },
+      { start: 16, end: 18, state: 0 },
+    ];
+    const rowClipped = computeDenseRow(prep(clippedSegs), 1, [4, 244], 240, 0, [4, 244], 1, 300)!;
+    expect(denseBinAt(rowClipped, 5)).toBeNull();
+
+    // Bin wholly outside clip [16, 240] holds nothing and is not drawn.
+    const rowOutside = computeDenseRow(prep(clippedSegs), 1, [0, 240], 240, 0, [16, 240], 1, 300)!;
+    expect(denseBinAt(rowOutside, 13)).toBeNull();
+    expect(denseBinAt(rowOutside, 17)?.count).toBe(1);
   });
 });

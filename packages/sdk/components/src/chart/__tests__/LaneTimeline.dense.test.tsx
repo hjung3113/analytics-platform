@@ -1,8 +1,9 @@
 import { I18nProvider } from '@ap/kernel';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ThemeColorToken } from '@ap/ui/theme';
+import { readColorToken, type ThemeColorToken } from '@ap/ui/theme';
 import { LaneTimeline, type TimelineLane } from '../LaneTimeline';
+import * as denseBins from '../denseIntervalBins';
 import { recordingContext, type Op } from './laneTimelineLod.helpers';
 
 const logs = new Map<HTMLCanvasElement, Op[]>();
@@ -351,5 +352,194 @@ describe('LaneTimeline dense bins and legend (#4560)', () => {
     expect(table).toBeInTheDocument();
     expect(screen.getByText(/1\/13/)).toBeInTheDocument();
     expect(table.querySelectorAll('tbody tr')).toHaveLength(20);
+  });
+
+  // F1 (LaneTimeline): row gap misses, row band hits (including the 1 px seam at the right of a column).
+  it('ignores pointer in the gap between dense rows and hits anywhere in the row band (F1)', () => {
+    const lane = makeDenseLane('g', 'GapLane', 250, 0, 4, 2);
+    render(<I18nProvider><LaneTimeline ariaLabel="Timeline" lanes={[lane]} /></I18nProvider>);
+    flush();
+    // Row 0 is [0, 24) with inset 2 -> band is [2, 22]. y = 0.5 is in the gap above the band.
+    fireEvent.pointerMove(dataCanvas(), { clientX: 140, clientY: 0.5 });
+    expect(screen.queryByText(/확대하면 하나씩 보임/)).not.toBeInTheDocument();
+    // Clicking in the gap does not zoom.
+    fireEvent.pointerDown(dataCanvas(), { button: 0, clientX: 140, clientY: 0.5, pointerId: 1 });
+    fireEvent.pointerUp(dataCanvas(), { button: 0, clientX: 140, clientY: 0.5, pointerId: 1 });
+    flush();
+    expect(screen.getByText('묶음: 가장 긴 상태')).not.toHaveClass('invisible');
+
+    // Inside the band (y = 3, near the top of the band even above a 50% bar) hits the bin.
+    fireEvent.pointerMove(dataCanvas(), { clientX: 140, clientY: 3 });
+    expect(screen.getByText(/확대하면 하나씩 보임/)).toBeInTheDocument();
+  });
+
+  // F4 (LaneTimeline): pointer event between zoom/scroll and animation frame reads the painted frame.
+  it('reads the painted frame when a pointer event arrives between zoom/scroll and the next animation frame (F4)', () => {
+    const lanes = [
+      makeDenseLane('l0', 'LaneZero', 250, 0, 4_000, 2_000),
+      makeDenseLane('l1', 'LaneOne', 250, 0, 4_000, 2_000),
+    ];
+    render(<I18nProvider><LaneTimeline ariaLabel="Timeline" lanes={lanes} height={120} /></I18nProvider>);
+    flush();
+    // Hover at x = 300, y = 12 (LaneZero) to record what is currently painted on canvas.
+    fireEvent.pointerMove(dataCanvas(), { clientX: 300, clientY: 12 });
+    const paintedTip = screen.getByText(/확대하면 하나씩 보임/).textContent!;
+    expect(paintedTip).toContain('LaneZero');
+
+    // Queue a wheel zoom AND vertical scroll, but do NOT flush the animation frame yet!
+    fireEvent.wheel(dataCanvas(), { ctrlKey: true, deltaY: -200, clientX: 200 });
+    const scroller = dataCanvas().parentElement!.parentElement as HTMLDivElement;
+    scroller.scrollTop = 24;
+    fireEvent.scroll(scroller);
+
+    // Deliver pointerMove before rAF: must still read the painted frame (LaneZero at the old view/scroll).
+    fireEvent.pointerMove(dataCanvas(), { clientX: 300, clientY: 12 });
+    expect(screen.getByText(/확대하면 하나씩 보임/).textContent).toBe(paintedTip);
+  });
+
+  // F6 (LaneTimeline): open bin tooltip closes on width/data repaint, stays on selection/theme/overlay repaint.
+  it('closes an open bin tooltip on width or data repaint and keeps it on selection, overlay or theme repaint (F6)', async () => {
+    let resizeCb: ResizeObserverCallback | undefined;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(cb: ResizeObserverCallback) { resizeCb = cb; }
+      observe() {}
+      disconnect() {}
+    });
+    const lanes = [makeDenseLane('f6', 'F6Lane', 250, 0, 4, 2)];
+    const { rerender } = render(<I18nProvider><LaneTimeline ariaLabel="Timeline" lanes={lanes} /></I18nProvider>);
+    flush();
+
+    // Open bin tooltip.
+    fireEvent.pointerMove(dataCanvas(), { clientX: 140, clientY: 12 });
+    const tip = () => screen.queryByText(/확대하면 하나씩 보임/);
+    expect(tip()).toBeVisible();
+
+    // Selection change -> tooltip stays open.
+    rerender(<I18nProvider><LaneTimeline ariaLabel="Timeline" lanes={lanes} selectedId="f6-1" /></I18nProvider>);
+    flush();
+    expect(tip()).toBeVisible();
+
+    // Overlay change -> tooltip stays open.
+    const overlays = [{ kind: 'instant' as const, id: 'o1', time: 500, label: 'M' }];
+    rerender(<I18nProvider><LaneTimeline ariaLabel="Timeline" lanes={lanes} selectedId="f6-1" overlays={overlays} /></I18nProvider>);
+    flush();
+    expect(tip()).toBeVisible();
+
+    // Theme change -> tooltip stays open.
+    await act(async () => {
+      document.documentElement.setAttribute('data-theme', 'violet');
+      await Promise.resolve();
+    });
+    flush();
+    expect(tip()).toBeVisible();
+    document.documentElement.removeAttribute('data-theme');
+
+    // Width change -> tooltip closes.
+    const scroller = dataCanvas().parentElement!.parentElement as HTMLDivElement;
+    Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 480 });
+    act(() => resizeCb?.([], {} as ResizeObserver));
+    flush();
+    expect(tip()).toBeNull();
+  });
+
+  // F7 (LaneTimeline): pointer-up zooms without formatting a bin tooltip.
+  it('does not format a bin tooltip on pointer-up (F7)', () => {
+    const formatSpy = vi.spyOn(denseBins, 'formatDenseBinTooltip');
+    const formatState = vi.fn((seg: { rank?: string }) => seg.rank ?? '');
+    const lane = makeDenseLane('f7', 'F7Lane', 250, 0, 4, 2);
+    render(<I18nProvider><LaneTimeline ariaLabel="Timeline" lanes={[lane]} formatState={formatState} /></I18nProvider>);
+    flush();
+    formatSpy.mockClear();
+    formatState.mockClear();
+
+    fireEvent.pointerDown(dataCanvas(), { button: 0, clientX: 200, clientY: 12, pointerId: 1 });
+    fireEvent.pointerUp(dataCanvas(), { button: 0, clientX: 200, clientY: 12, pointerId: 1 });
+    flush();
+    expect(formatSpy).not.toHaveBeenCalled();
+    expect(formatState).not.toHaveBeenCalled();
+    // And it did zoom (no longer dense).
+    expect(screen.getByText('묶음: 가장 긴 상태')).toHaveClass('invisible');
+  });
+
+  // Review gap: front rule end-to-end in LaneTimeline (higher depth wins overlapping time).
+  it('applies depth front priority end to end in LaneTimeline dense bins', () => {
+    // width=600 -> plotWidth=488, domain=[0, 488] -> 1 unit = 1 px, bin 0 is [0, 8).
+    // depth 0 covers [0, 8) (chart-series-1), depth 1 covers [0, 6) (chart-series-2) -> 75% series-2, 25% series-1.
+    const lane: TimelineLane = {
+      id: 'dep',
+      label: 'DepthLane',
+      segments: [
+        { id: 'bg', start: 0, end: 8, depth: 0, colorToken: 'chart-series-1' },
+        { id: 'fg', start: 0, end: 6, depth: 1, colorToken: 'chart-series-2' },
+        ...Array.from({ length: 40 }, (_, i) => ({
+          id: `n-${i}`,
+          start: 20 + i * 10,
+          end: 20 + i * 10 + 1,
+          depth: 0,
+          colorToken: 'chart-series-1' as ThemeColorToken,
+        })),
+        { id: 'end', start: 487, end: 488, depth: 0, colorToken: 'chart-series-1' },
+      ],
+    };
+    render(
+      <I18nProvider>
+        <LaneTimeline
+          ariaLabel="Timeline"
+          lanes={[lane]}
+          legend={[
+            { label: '배경', colorToken: 'chart-series-1' },
+            { label: '앞쪽', colorToken: 'chart-series-2' },
+          ]}
+        />
+      </I18nProvider>,
+    );
+    flush();
+    fireEvent.pointerMove(dataCanvas(), { clientX: 114, clientY: 12 });
+    const tip = screen.getByText(/확대하면 하나씩 보임/).textContent ?? '';
+    expect(tip).toContain('배경 25%');
+    expect(tip).toContain('앞쪽 75%');
+    expect(tip).not.toContain('구간 없음');
+  });
+
+  // Review gap: undeclared colour actually wins a bin on the canvas when legend is given.
+  it('paints an undeclared colour as the bin winner when it has the longest share', () => {
+    // plotWidth = 488, domain = [0, 488] -> bin 0 is [0, 8): 2u series-1 (declared), 6u series-3 (undeclared).
+    const lane: TimelineLane = {
+      id: 'uw',
+      label: 'UndeclaredWin',
+      segments: [
+        { id: 'd1', start: 0, end: 2, colorToken: 'chart-series-1', rank: 'r1' },
+        { id: 'u1', start: 2, end: 8, colorToken: 'chart-series-3', rank: '미선언승' },
+        ...Array.from({ length: 40 }, (_, i) => ({
+          id: `s-${i}`,
+          start: 20 + i * 10,
+          end: 20 + i * 10 + 1,
+          colorToken: 'chart-series-1' as ThemeColorToken,
+        })),
+        { id: 'end', start: 487, end: 488, colorToken: 'chart-series-1' },
+      ],
+    };
+    render(
+      <I18nProvider>
+        <LaneTimeline
+          ariaLabel="Timeline"
+          lanes={[lane]}
+          legend={[{ label: '공정', colorToken: 'chart-series-1' }]}
+        />
+      </I18nProvider>,
+    );
+    flush();
+    const expectedSeries3 = readColorToken('chart-series-3', document.documentElement);
+    const expectedSeries1 = readColorToken('chart-series-1', document.documentElement);
+    expect(expectedSeries3).not.toBe(expectedSeries1);
+    // Check canvas fillStyle right before the winning bar fillRect at x = 112 (GUTTER).
+    const ops = logs.get(dataCanvas())!;
+    let bin0BarIdx = -1;
+    for (let i = ops.length - 1; i >= 0; i--) {
+      if (ops[i]?.[0] === 'fillRect' && ops[i]?.[1] === 112) { bin0BarIdx = i; break; }
+    }
+    expect(bin0BarIdx).toBeGreaterThan(0);
+    const fillStyleBefore = ops.slice(0, bin0BarIdx).filter((op) => op[0] === '=fillStyle').at(-1);
+    expect(fillStyleBefore?.[1]).toBe(expectedSeries3);
   });
 });

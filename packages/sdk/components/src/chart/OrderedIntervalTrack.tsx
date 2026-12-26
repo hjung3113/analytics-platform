@@ -80,7 +80,7 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
   );
   const [viewState, setView] = useState(() => clampOrderView(props.initialView ?? domain, domain));
   const view = useMemo(() => clampOrderView(viewState, domain), [viewState, domain]);
-  const [loaded, setLoaded] = useState<readonly OrderedTrackItem[] | null>(null);
+  const [loaded, setLoaded] = useState<{ items: readonly OrderedTrackItem[]; range: [number, number] } | null>(null);
   const [request, setRequest] = useState<OrderedTrackLoadState>('ready');
   const [round, setRound] = useState(0);
   // The request generation of the last successful response: CSV exports only the answer to the current request (#2792 C2).
@@ -119,7 +119,7 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
   const kind = props.state?.kind ?? 'ready';
   const restricted =
     !domainValid || kind === 'forbidden' || kind === 'unsupported' || kind === 'empty';
-  const sourceItems = props.onRangeRequest && loaded !== null ? loaded : props.items;
+  const sourceItems = props.onRangeRequest && loaded !== null ? loaded.items : props.items;
   const overCap = sourceItems.length > ORDERED_TRACK_RESPONSE_LIMIT;
   const data = useMemo(
     () => (overCap ? [] : validOrderedItems(sourceItems)),
@@ -139,14 +139,18 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
       stateTokens.push(isThemeColorToken(state.colorToken) ? state.colorToken : 'chart-no-data');
       stateLabels.push(state.label);
     }
-    const byLaneItems = new Map<string, OrderedTrackItem[]>();
-    for (const item of sortedData) {
+    // Register undeclared states in first-appearance input order (`data`), not start-sorted order.
+    for (const item of data) {
       if (item.kind === 'point') continue;
       if (!stateIndex.has(item.state)) {
         stateIndex.set(item.state, stateTokens.length);
         stateTokens.push('chart-no-data');
         stateLabels.push(item.state);
       }
+    }
+    const byLaneItems = new Map<string, OrderedTrackItem[]>();
+    for (const item of sortedData) {
+      if (item.kind === 'point') continue;
       const list = byLaneItems.get(item.laneKey);
       if (list) list.push(item);
       else byLaneItems.set(item.laneKey, [item]);
@@ -164,7 +168,7 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
       );
     }
     return { byLane, stateTokens, stateLabels };
-  }, [sortedData, props.states, domain]);
+  }, [data, sortedData, props.states, domain]);
   const laneKeys = useMemo(() => props.lanes.map((lane) => lane.laneKey), [props.lanes]);
   const pointOrders = useMemo(() => {
     const keys = new Set(laneKeys);
@@ -228,15 +232,17 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
     }
     const controller = new AbortController();
     const generation = requestGen.n;
+    const reqFrom = view[0];
+    const reqTo = view[1];
     setRequest('loading');
     reportLoad('loading');
     const load = async () => {
       try {
-        const result = await loader(view[0], view[1], controller.signal);
+        const result = await loader(reqFrom, reqTo, controller.signal);
         if (controller.signal.aborted) return;
         if (result.length > ORDERED_TRACK_RESPONSE_LIMIT)
           throw new Error('OrderedIntervalTrack response limit exceeded');
-        setLoaded(result);
+        setLoaded({ items: result, range: [reqFrom, reqTo] });
         setAnswered(generation);
         setRequest('ready');
         reportLoad('ready');
@@ -264,6 +270,18 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
     element.style.left = `${left}px`;
     element.style.top = `${top}px`;
   }, [hover]);
+  const knownRange = useMemo<[number, number]>(
+    () =>
+      hasRangeLoader
+        ? loaded !== null
+          ? [Math.max(loaded.range[0], view[0]), Math.min(loaded.range[1], view[1])]
+          : [view[0], view[1]]
+        : domain,
+    [hasRangeLoader, loaded, view, domain],
+  );
+  const clearBinHover = useCallback(() => {
+    setHover((prev) => (prev?.text !== undefined ? null : prev));
+  }, []);
   const moveView = useCallback(
     (range: [number, number]) => {
       setView((previous) => {
@@ -648,7 +666,7 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
                   items={visible}
                   pointOrders={pointOrders}
                   domain={domain}
-                  rangeLoaded={hasRangeLoader}
+                  knownRange={knownRange}
                   denseModel={denseModel}
                   lang={lang}
                   view={view}
@@ -658,6 +676,7 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
                   onPointerInteract={clearKeyboardFocus}
                   onDensityStripChange={setStripVisible}
                   onDenseChange={(drawn) => setDenseShown((prev) => drawn || (prev === null ? null : false))}
+                  onDenseInvalidate={clearBinHover}
                   focusedLane={props.lanes.findIndex((lane) => lane.laneKey === focused?.laneKey)}
                   laneReveal={laneReveal}
                   gestureClears={gestureClears}

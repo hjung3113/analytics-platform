@@ -16,7 +16,8 @@ export const DENSE_TRACK_TOKEN = 'border-subtle' as const;
 /**
  * Per-row interval data prepared once per model:
  * - `piece*`: disjoint, start-sorted positive-length pieces resolved by the chart's front rule (shares never exceed 100%).
- * - `int*`: original intervals (including zero-length), start-sorted with running max-end for O(log n + visible) queries.
+ * - `int*`: original intervals (including zero-length), start-sorted with running max-end
+ *   (prunes the backward scan: O(log n + visible) without long spanning intervals, O(n) worst case).
  */
 export type DenseRowPieces = {
   pieceStart: Float64Array;
@@ -39,6 +40,21 @@ export const EMPTY_DENSE_ROW_PIECES: DenseRowPieces = {
   intMaxEnd: new Float64Array(0),
   intCount: 0,
 };
+
+/** Value equality for two prepared rows, so metadata-only item refreshes do not invalidate painted caches. */
+export function sameDenseRowPieces(a: DenseRowPieces, b: DenseRowPieces): boolean {
+  if (a === b) return true;
+  if (a.intCount !== b.intCount || a.pieceCount !== b.pieceCount) return false;
+  for (let i = 0; i < a.intCount; i++) {
+    if (a.intStart[i] !== b.intStart[i] || a.intEnd[i] !== b.intEnd[i]) return false;
+  }
+  for (let i = 0; i < a.pieceCount; i++) {
+    if (a.pieceStart[i] !== b.pieceStart[i] || a.pieceEnd[i] !== b.pieceEnd[i] || a.pieceState[i] !== b.pieceState[i]) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /**
  * Prepares the flattened front-winner pieces and start-indexed intervals of one row, once per model.
@@ -285,6 +301,7 @@ export function computeDenseRow(
   origin: number,
   clip: readonly [number, number],
   minSpan: number,
+  domainEnd: number = clip[1],
 ): DenseRow | null {
   const span = view[1] - view[0];
   if (
@@ -300,7 +317,8 @@ export function computeDenseRow(
   const threshold = DENSE_MEDIAN_PX * perPx;
   const { intStart, intEnd, intMaxEnd, intCount } = pieces;
 
-  // Check exact median width of visible positive-length intervals in O(log n + visible) with O(1) space.
+  // Check exact median width of visible positive-length intervals in O(1) space
+  // (O(log n + visible) without long spanning intervals; a long spanning interval can hold the prefix-max scan open to O(n)).
   const visLimit = upperBound(intStart, intCount, view[1]);
   const v0 = view[0];
   let positiveCount = 0;
@@ -337,22 +355,19 @@ export function computeDenseRow(
 
   const binWindowStart = Math.max(c0, origin + k0 * size);
   const binWindowEnd = Math.min(c1, origin + (k0 + bins) * size);
-  if (binWindowEnd >= binWindowStart) {
+  if (c1 > c0 && binWindowEnd >= binWindowStart) {
     // 1. Count original intervals touching each bin (including zero-length intervals).
     const countLimit = upperBound(intStart, intCount, binWindowEnd);
+    const eps = size * 1e-9;
     for (let i = countLimit - 1; i >= 0; i--) {
       if ((intMaxEnd[i] ?? -Infinity) < binWindowStart) break;
       const rawB = intEnd[i] ?? 0;
       if (rawB < binWindowStart) continue;
       const rawA = intStart[i] ?? 0;
-      const a = rawA > c0 ? rawA : c0;
-      const b = rawB < c1 ? rawB : c1;
-      if (b < a) continue;
-      if (a === b) {
-        let k = Math.floor((a - origin) * invSize) - k0;
-        if (k === bins && a <= origin + (k0 + bins) * size + 1e-9) k = bins - 1;
-        if (k >= 0 && k < bins) counts[k] = (counts[k] ?? 0) + 1;
-      } else {
+      if (rawB > rawA) {
+        const a = rawA > c0 ? rawA : c0;
+        const b = rawB < c1 ? rawB : c1;
+        if (b <= a) continue;
         const rawFrom = Math.floor((a - origin) * invSize) - k0;
         const rawTo = Math.floor((b - origin) * invSize) - k0;
         const from = rawFrom > 0 ? rawFrom : 0;
@@ -360,6 +375,19 @@ export function computeDenseRow(
         for (let k = from; k <= to; k++) {
           const lo = origin + (k0 + k) * size;
           if (Math.min(b, lo + size) - Math.max(a, lo) > 0) {
+            counts[k] = (counts[k] ?? 0) + 1;
+          }
+        }
+      } else {
+        if (rawA < c0 || rawA > c1) continue;
+        let absK = Math.floor((rawA - origin) * invSize);
+        if (rawA >= domainEnd - eps && Math.abs((rawA - origin) - absK * size) <= eps && absK > 0) {
+          absK -= 1;
+        }
+        const k = absK - k0;
+        if (k >= 0 && k < bins) {
+          const lo = origin + (k0 + k) * size;
+          if (Math.min(lo + size, c1) - Math.max(lo, c0) > 0) {
             counts[k] = (counts[k] ?? 0) + 1;
           }
         }
@@ -504,9 +532,7 @@ export function formatDenseBinTooltip(
   return parts.length > 0 ? `${header}\n${countLine}\n${parts.join(' · ')}\n${hint}` : `${header}\n${countLine}\n${hint}`;
 }
 
-export type DensePaintOptions = {
-  colors: readonly string[];
-  neutral: string;
+export type DenseRowLayout = {
   y: number;
   height: number;
   left: number;
@@ -514,42 +540,124 @@ export type DensePaintOptions = {
   x: (value: number) => number;
 };
 
+export type PaintedDenseBin = DenseBinHit & {
+  bestState: number;
+  /** Painted left edge on canvas (snapped & clipped to plot). */
+  x: number;
+  /** Painted width on canvas (> 0; excludes the 1 px seam when another painted bin follows). */
+  width: number;
+  /** Right hit edge on canvas (includes the 1 px seam at the right of this column). */
+  hitRight: number;
+  trackTop: number;
+  trackHeight: number;
+  barTop: number;
+  barHeight: number;
+};
+
+export type PaintedDenseRow = {
+  row: DenseRow;
+  bandTop: number;
+  bandBottom: number;
+  bins: PaintedDenseBin[];
+};
+
 /**
- * Paints one dense row onto a 2D canvas (variant B):
- * - Neutral track of height proportional to total covered share (or 2 px when a bin holds only zero-length intervals).
- * - Winning state colour bar of height proportional to the winning state's share, over the neutral track.
+ * Turns a computed dense row into its painted bins (snapped & clipped screen edges, track and bar heights).
+ * Both painting and hit testing read this single result so visible columns and pointer targets never diverge.
  */
-export function paintDenseRow(ctx: CanvasRenderingContext2D, row: DenseRow, opts: DensePaintOptions): void {
-  const edge = (k: number) => Math.max(opts.left, Math.min(opts.right, Math.round(opts.x(row.origin + (row.k0 + k) * row.size))));
+export function layoutDenseRow(row: DenseRow, layout: DenseRowLayout): PaintedDenseRow {
+  const edge = (k: number) =>
+    Math.max(layout.left, Math.min(layout.right, Math.round(layout.x(row.origin + (row.k0 + k) * row.size))));
   const snap = (v: number) => Math.round(v * 2) / 2;
-  const bottom = opts.y + opts.height;
+  const bottom = layout.y + layout.height;
   const snappedBottom = snap(bottom);
+  const minTrackHeight = Math.min(DENSE_ZERO_TRACK_PX, layout.height);
+  const minTrackTop = snap(bottom - minTrackHeight);
+  const bins: PaintedDenseBin[] = [];
 
   for (let k = 0; k < row.bins; k++) {
-    if (!itemAt(row.counts, k)) continue;
+    const count = itemAt(row.counts, k);
+    if (count <= 0) continue;
     const x0 = edge(k);
-    const hasNext = k + 1 < row.bins && itemAt(row.counts, k + 1) > 0;
-    const width = edge(k + 1) - x0 - (hasNext ? 1 : 0);
+    const x1 = edge(k + 1);
+    if (x1 <= x0) continue;
+    const hasNext = k + 1 < row.bins && itemAt(row.counts, k + 1) > 0 && edge(k + 2) > x1;
+    const width = x1 - x0 - (hasNext ? 1 : 0);
     if (width <= 0) continue;
 
+    const lo = row.origin + (row.k0 + k) * row.size;
+    const range: [number, number] = [Math.max(lo, row.clip[0]), Math.min(lo + row.size, row.clip[1])];
     const { bestState, bestShare, coveredShare } = denseBinWinner(row, k);
-    if (coveredShare <= 0) {
-      // Bin holds only zero-length intervals: draw a 2 px neutral track, never nothing.
-      const h = Math.min(DENSE_ZERO_TRACK_PX, opts.height);
-      const top = snap(bottom - h);
-      ctx.fillStyle = opts.neutral;
-      ctx.fillRect(x0, top, width, snappedBottom - top);
-      continue;
-    }
+    const rawTrackTop = coveredShare > 0 ? snap(bottom - coveredShare * layout.height) : snappedBottom;
+    const trackTop = Math.min(rawTrackTop, minTrackTop);
+    const trackHeight = snappedBottom - trackTop;
+    const barTop = bestState >= 0 && bestShare > 0 ? snap(bottom - bestShare * layout.height) : snappedBottom;
+    const barHeight = snappedBottom - barTop;
 
-    const trackTop = snap(bottom - coveredShare * opts.height);
-    ctx.fillStyle = opts.neutral;
-    ctx.fillRect(x0, trackTop, width, snappedBottom - trackTop);
+    bins.push({
+      binIndex: k,
+      range,
+      count,
+      coveredShare,
+      uncoveredShare: Math.max(0, 1 - coveredShare),
+      bestState,
+      x: x0,
+      width,
+      hitRight: x1,
+      trackTop,
+      trackHeight,
+      barTop,
+      barHeight,
+    });
+  }
 
-    if (bestState >= 0 && bestShare > 0) {
-      const barTop = snap(bottom - bestShare * opts.height);
-      ctx.fillStyle = opts.colors[bestState] ?? opts.neutral;
-      ctx.fillRect(x0, barTop, width, snappedBottom - barTop);
+  return { row, bandTop: layout.y, bandBottom: bottom, bins };
+}
+
+/** Hit-tests a painted dense row anywhere in its row band (including the 1 px seam at a column's right). */
+export function hitPaintedDenseRow(painted: PaintedDenseRow, px: number, py: number): PaintedDenseBin | null {
+  if (py < painted.bandTop || py > painted.bandBottom) return null;
+  const { bins } = painted;
+  let lo = 0;
+  let hi = bins.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const bin = itemAt(bins, mid);
+    if (px < bin.x) hi = mid - 1;
+    else if (px >= bin.hitRight) lo = mid + 1;
+    else return bin;
+  }
+  return null;
+}
+
+/** Paints a pre-laid-out dense row onto a 2D canvas (variant B). */
+export function paintDenseBins(
+  ctx: CanvasRenderingContext2D,
+  painted: PaintedDenseRow,
+  colors: readonly string[],
+  neutral: string,
+): void {
+  for (let i = 0; i < painted.bins.length; i++) {
+    const bin = itemAt(painted.bins, i);
+    ctx.fillStyle = neutral;
+    ctx.fillRect(bin.x, bin.trackTop, bin.width, bin.trackHeight);
+    if (bin.bestState >= 0 && bin.barHeight > 0) {
+      ctx.fillStyle = colors[bin.bestState] ?? neutral;
+      ctx.fillRect(bin.x, bin.barTop, bin.width, bin.barHeight);
     }
   }
+}
+
+export type DensePaintOptions = DenseRowLayout & {
+  colors: readonly string[];
+  neutral: string;
+};
+
+/**
+ * Lays out and paints one dense row onto a 2D canvas (variant B), returning the painted geometry for hit testing.
+ */
+export function paintDenseRow(ctx: CanvasRenderingContext2D, row: DenseRow, opts: DensePaintOptions): PaintedDenseRow {
+  const painted = layoutDenseRow(row, opts);
+  paintDenseBins(ctx, painted, opts.colors, opts.neutral);
+  return painted;
 }

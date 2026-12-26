@@ -19,12 +19,14 @@ import { CHART_MARKS, DENSITY_STRIP_TOKEN, fillTimelineRect, paintDensityStrip, 
 import { densityBins } from './laneTimelineGeometry';
 import {
   computeDenseRow,
-  denseBinAt,
   DENSE_TRACK_TOKEN,
   formatDenseBinTooltip,
-  paintDenseRow,
-  type DenseRow,
+  hitPaintedDenseRow,
+  layoutDenseRow,
+  paintDenseBins,
+  sameDenseRowPieces,
   type DenseRowPieces,
+  type PaintedDenseRow,
 } from './denseIntervalBins';
 import { fitName, fitRowNames } from './chartTextFit';
 import { elementTextFont, useChartFontGeneration } from './chartTextMeasure';
@@ -55,7 +57,7 @@ type PlotProps = Pick<
   items: readonly OrderedTrackItem[];
   pointOrders: readonly number[];
   domain: [number, number];
-  rangeLoaded: boolean;
+  knownRange: [number, number];
   denseModel: OrderedDenseModel;
   lang: Lang;
   view: [number, number];
@@ -65,6 +67,7 @@ type PlotProps = Pick<
   onPointerInteract?: () => void;
   onDensityStripChange?: (drawn: boolean) => void;
   onDenseChange?: (dense: boolean) => void;
+  onDenseInvalidate?: () => void;
   timeLabels: boolean;
   brushMode: boolean;
   brush: AxisRange | null;
@@ -132,6 +135,23 @@ function sameMark(a: OrderedTrackItem, b: OrderedTrackItem) {
     a.carryover === b.carryover;
 }
 
+function sameDenseModel(a: OrderedDenseModel, b: OrderedDenseModel): boolean {
+  if (a === b) return true;
+  if (
+    a.stateTokens.length !== b.stateTokens.length ||
+    a.stateLabels.length !== b.stateLabels.length ||
+    a.byLane.size !== b.byLane.size
+  ) return false;
+  for (let i = 0; i < a.stateTokens.length; i++) {
+    if (a.stateTokens[i] !== b.stateTokens[i] || a.stateLabels[i] !== b.stateLabels[i]) return false;
+  }
+  for (const [key, pa] of a.byLane) {
+    const pb = b.byLane.get(key);
+    if (!pb || !sameDenseRowPieces(pa, pb)) return false;
+  }
+  return true;
+}
+
 /** Draws only the current horizontal and vertical window; no per-item DOM nodes. */
 export function OrderedIntervalPlot(props: PlotProps) {
   const m = useMessages(COMPONENTS_MESSAGES);
@@ -166,10 +186,23 @@ export function OrderedIntervalPlot(props: PlotProps) {
   const lastStripDrawn = useRef<boolean | null>(null);
   const stripObserver = useRef(props.onDensityStripChange);
   useEffect(() => { stripObserver.current = props.onDensityStripChange; }, [props.onDensityStripChange]);
-  const denseRowsRef = useRef<Map<string, DenseRow>>(new Map());
+  const denseFrameRef = useRef<{
+    view: [number, number];
+    width: number;
+    plotWidth: number;
+    top: number;
+    lanes: PlotProps['lanes'];
+    items: PlotProps['items'];
+    selected: string | null;
+    focused: string | null;
+    denseModel: OrderedDenseModel;
+    rows: Map<string, PaintedDenseRow>;
+  } | null>(null);
   const lastDenseDrawn = useRef<boolean | null>(null);
   const denseObserver = useRef(props.onDenseChange);
   useEffect(() => { denseObserver.current = props.onDenseChange; }, [props.onDenseChange]);
+  const denseInvalidateObserver = useRef(props.onDenseInvalidate);
+  useEffect(() => { denseInvalidateObserver.current = props.onDenseInvalidate; }, [props.onDenseInvalidate]);
   const [width, setWidth] = useState(600);
   const [top, setTop] = useState(0);
   const [themeRevision, setThemeRevision] = useState(0);
@@ -187,21 +220,29 @@ export function OrderedIntervalPlot(props: PlotProps) {
   const height = Math.max(24, Number.isFinite(props.height) ? (props.height ?? 288) : 288);
   const plotWidth = Math.max(1, width - ORDER_GUTTER);
   const {
-    view, onZoom, items, pointOrders, lanes, markers, partialGaps, states, axisLabel, formatTick, selected, focused, showFocus, brush, domain, rangeLoaded, denseModel, lang,
+    view, onZoom, items, pointOrders, lanes, markers, partialGaps, states, axisLabel, formatTick, selected, focused, showFocus, brush, domain, knownRange, denseModel, lang,
   } = props;
+  // Drop the painted dense frame when data changes before the next paint.
+  useLayoutEffect(() => {
+    if (denseFrameRef.current && !sameDenseModel(denseFrameRef.current.denseModel, denseModel)) {
+      denseFrameRef.current = null;
+    }
+  }, [denseModel]);
   const showTimeLabels = props.timeLabels && props.axis !== 'time';
   const formatTime = showTimeLabels ? props.formatTime : undefined;
   const gapLabel = m('intervalUnreceived');
   const labels = useSameValue(lanes.map(lane => lane.label));
   const nameInputs = useShownInputs({ labels, axisLabel, fontGeneration });
+  const knownFrom = knownRange[0];
+  const knownTo = knownRange[1];
   const layout = useMemo(
     () => ({
       view, width, height, top, plotWidth, dpr, fontGeneration, nameInputs,
-      axisLabel, formatTick, showTimeLabels, formatTime, gapLabel, selected, focused, showFocus, brush, domain, rangeLoaded,
+      axisLabel, formatTick, showTimeLabels, formatTime, gapLabel, selected, focused, showFocus, brush, domain, knownFrom, knownTo,
     }),
     [
       view, width, height, top, plotWidth, dpr, fontGeneration, nameInputs,
-      axisLabel, formatTick, showTimeLabels, formatTime, gapLabel, selected, focused, showFocus, brush, domain, rangeLoaded,
+      axisLabel, formatTick, showTimeLabels, formatTime, gapLabel, selected, focused, showFocus, brush, domain, knownFrom, knownTo,
     ],
   );
   const painted = useRef<{
@@ -212,6 +253,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
     markers: PlotProps['markers'];
     partialGaps: PlotProps['partialGaps'];
     states: PlotProps['states'];
+    denseModel: OrderedDenseModel;
     theme: PlotTheme;
   } | null>(null);
   useEffect(() => {
@@ -298,17 +340,22 @@ export function OrderedIntervalPlot(props: PlotProps) {
     if (
       previous?.layout === layout &&
       previous.states === states &&
+      sameDenseModel(previous.denseModel, denseModel) &&
       samePlotRows(previous.pointOrders, pointOrders, (a, b) => a === b) &&
       samePlotRows(previous.lanes, lanes, (a, b) => a.laneKey === b.laneKey && a.label === b.label) &&
       samePlotRows(previous.markers, markers, (a, b) => a.order === b.order && a.kind === b.kind && a.label === b.label) &&
       samePlotRows(previous.partialGaps, partialGaps, (a, b) => a.orderStart === b.orderStart && a.orderEnd === b.orderEnd) &&
       samePlotRows(previous.items, items, sameMark) &&
       plotThemeMatches(element, previous.theme)
-    ) return;
+    ) {
+      // The canvas already shows this data: a refresh of names alone still hands the new items to a click.
+      if (denseFrameRef.current) Object.assign(denseFrameRef.current, { items, lanes, denseModel });
+      return;
+    }
 
     const {
       view, width, height, top, plotWidth, dpr,
-      axisLabel, formatTick, showTimeLabels, formatTime, gapLabel, selected, focused, showFocus, brush, nameInputs, domain, rangeLoaded,
+      axisLabel, formatTick, showTimeLabels, formatTime, gapLabel, selected, focused, showFocus, brush, nameInputs, domain, knownFrom, knownTo,
     } = layout;
     const setup = (target: HTMLCanvasElement, h: number) => {
       target.width = Math.round(width * dpr);
@@ -474,8 +521,8 @@ export function OrderedIntervalPlot(props: PlotProps) {
     const bandHeight = ORDER_ROW_HEIGHT - rowInset * 2;
     const canRound = typeof ctx.roundRect === 'function' && bandHeight >= minRoundedWidth;
     const minSpan = Math.min(1, domain[1] - domain[0]);
-    const denseClip: readonly [number, number] = rangeLoaded ? view : domain;
-    const denseRows = new Map<string, DenseRow>();
+    const denseClip: readonly [number, number] = [knownFrom, knownTo];
+    const paintedDenseRows = new Map<string, PaintedDenseRow>();
     const stateColors = denseModel.stateTokens.map((t) => color(t));
     let neutralTrackColor: string | null = null;
     for (let rowIndex = first; rowIndex < last; rowIndex++) {
@@ -491,29 +538,49 @@ export function OrderedIntervalPlot(props: PlotProps) {
         domain[0],
         denseClip,
         minSpan,
+        domain[1],
       );
       if (!denseRow) continue;
-      denseRows.set(lane.laneKey, denseRow);
-      neutralTrackColor ??= color(DENSE_TRACK_TOKEN);
-      paintDenseRow(ctx, denseRow, {
-        colors: stateColors,
-        neutral: neutralTrackColor,
+      const paintedRow = layoutDenseRow(denseRow, {
         y: rowIndex * ORDER_ROW_HEIGHT - top + rowInset,
         height: bandHeight,
         left: ORDER_GUTTER,
         right: ORDER_GUTTER + plotWidth,
         x,
       });
+      paintedDenseRows.set(lane.laneKey, paintedRow);
+      neutralTrackColor ??= color(DENSE_TRACK_TOKEN);
+      paintDenseBins(ctx, paintedRow, stateColors, neutralTrackColor);
     }
-    denseRowsRef.current = denseRows;
-    const denseDrawn = denseRows.size > 0;
+    denseFrameRef.current = {
+      view: [view[0], view[1]],
+      width,
+      plotWidth,
+      top,
+      lanes,
+      items,
+      selected,
+      focused,
+      denseModel,
+      rows: paintedDenseRows,
+    };
+    if (
+      previous &&
+      (!sameDenseModel(previous.denseModel, denseModel) ||
+        previous.layout.width !== width ||
+        previous.layout.knownFrom !== knownFrom ||
+        previous.layout.knownTo !== knownTo)
+    ) {
+      denseInvalidateObserver.current?.();
+    }
+    const denseDrawn = paintedDenseRows.size > 0;
     if (denseDrawn !== lastDenseDrawn.current) {
       lastDenseDrawn.current = denseDrawn;
       denseObserver.current?.(denseDrawn);
     }
     let focusOutline: { x: number; y: number; width: number; height: number; gap: boolean } | null = null;
     for (const item of intervalItems) {
-      const isDense = denseRows.has(item.laneKey);
+      const isDense = paintedDenseRows.has(item.laneKey);
       const isSelected = item.id === selected;
       const isFocused = item.id === focused;
       if (isDense && !isSelected && !isFocused) continue;
@@ -666,7 +733,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
       paintRangeBand(ctx, color('chart-selection-outline'), x(brush[0]), x(brush[1]), height);
     }
     ctx.restore();
-    painted.current = { layout, lanes, items, pointOrders, states, markers, partialGaps, theme: { font, colors } };
+    painted.current = { layout, lanes, items, pointOrders, states, markers, partialGaps, denseModel, theme: { font, colors } };
   }, [layout, lanes, items, pointOrders, states, markers, partialGaps, denseModel, themeRevision]);
   useEffect(() => {
     if (unavailable) {
@@ -680,50 +747,61 @@ export function OrderedIntervalPlot(props: PlotProps) {
       }
     }
   }, [unavailable]);
-  function position(event: React.PointerEvent<HTMLCanvasElement>) {
+  function position(event: React.PointerEvent<HTMLCanvasElement>, includeBinText: boolean) {
     const box = event.currentTarget.getBoundingClientRect();
     const px = event.clientX - box.left;
     const py = event.clientY - box.top;
-    const laneIndex = Math.floor((py + top) / ORDER_ROW_HEIGHT);
-    const lane = props.lanes[laneIndex];
-    const rowTop = laneIndex * ORDER_ROW_HEIGHT - top;
+    const frame = denseFrameRef.current;
+    const hitView = frame ? frame.view : view;
+    const hitPlotWidth = frame ? frame.plotWidth : plotWidth;
+    const hitTop = frame ? frame.top : top;
+    const hitLanes = frame ? frame.lanes : props.lanes;
+    const hitItems = frame ? frame.items : props.items;
+    const hitSelected = frame ? frame.selected : props.selected;
+    const hitFocused = frame ? frame.focused : props.focused;
+
+    const laneIndex = Math.floor((py + hitTop) / ORDER_ROW_HEIGHT);
+    const lane = hitLanes[laneIndex];
+    const rowTop = laneIndex * ORDER_ROW_HEIGHT - hitTop;
     const rowInset = timelineRowInset(ORDER_ROW_HEIGHT);
     const inBand = py >= rowTop + rowInset && py <= rowTop + ORDER_ROW_HEIGHT - rowInset;
     const order = Math.max(
-      view[0],
-      Math.min(view[1], view[0] + ((px - ORDER_GUTTER) / plotWidth) * (view[1] - view[0])),
+      hitView[0],
+      Math.min(hitView[1], hitView[0] + ((px - ORDER_GUTTER) / hitPlotWidth) * (hitView[1] - hitView[0])),
     );
-    const laneItems = lane ? visibleOrderedItems(props.items, view, [lane.laneKey]) : [];
-    const dense = laneItems.filter(item => item.kind === 'point').length * 24 > plotWidth;
+    const laneItems = lane ? visibleOrderedItems(hitItems, hitView, [lane.laneKey]) : [];
+    const dense = laneItems.filter(item => item.kind === 'point').length * 24 > hitPlotWidth;
     const hits =
       px < ORDER_GUTTER || !lane
         ? []
         : laneItems.filter((item) =>
             item.kind === 'point'
-              ? (!dense || item.id === props.selected || item.id === props.focused) && Math.abs(orderX(item.orderStart, view, plotWidth) - px) <= 5
-              : inBand && item.orderStart <= order && (item.orderEnd ?? view[1]) >= order,
+              ? (!dense || item.id === hitSelected || item.id === hitFocused) && Math.abs(orderX(item.orderStart, hitView, hitPlotWidth) - px) <= 5
+              : inBand && item.orderStart <= order && (item.orderEnd ?? hitView[1]) >= order,
           );
     const pointHit = hits.filter((item) => item.kind === 'point').at(-1);
-    const denseRow = lane && inBand && px >= ORDER_GUTTER ? denseRowsRef.current.get(lane.laneKey) : undefined;
-    let bin: { range: [number, number]; text: string } | null = null;
-    if (!pointHit && denseRow && lane) {
-      const hitBin = denseBinAt(denseRow, order);
+    const paintedDenseRow = lane && px >= ORDER_GUTTER ? frame?.rows.get(lane.laneKey) : undefined;
+    let bin: { range: [number, number]; text?: string } | null = null;
+    if (!pointHit && paintedDenseRow && lane && frame) {
+      const hitBin = hitPaintedDenseRow(paintedDenseRow, px, py);
       if (hitBin) {
-        bin = {
-          range: hitBin.range,
-          text: formatDenseBinTooltip(denseRow, hitBin, {
-            laneName: lane.label,
-            formatAxis: formatTick,
-            stateLabel: (s) => denseModel.stateLabels[s] ?? '',
-            lang,
-          }),
-        };
+        bin = includeBinText
+          ? {
+              range: hitBin.range,
+              text: formatDenseBinTooltip(paintedDenseRow.row, hitBin, {
+                laneName: lane.label,
+                formatAxis: formatTick,
+                stateLabel: (s) => frame.denseModel.stateLabels[s] ?? '',
+                lang,
+              }),
+            }
+          : { range: hitBin.range };
       }
     }
-    const hit = pointHit ?? (denseRow ? undefined : hits.at(-1));
+    const hit = pointHit ?? (paintedDenseRow ? undefined : hits.at(-1));
     // The name under the pointer now: `top` is the scroll position of the last render.
     const row = Math.floor((py + (scroll.current?.scrollTop ?? top)) / ORDER_ROW_HEIGHT);
-    return { order, hit, bin, row, inGutter: px < ORDER_GUTTER };
+    return { order, hitView, hit, bin, row, inGutter: px < ORDER_GUTTER };
   }
   if (unavailable) return <ChartUnavailable height={height} />;
   return (
@@ -748,7 +826,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
             className="block w-full touch-pan-y t-caption"
             onPointerMove={(event) => {
               if (drag.current) return;
-              const { hit, bin, row, inGutter } = position(event);
+              const { hit, bin, row, inGutter } = position(event, true);
               showGutterName(event.currentTarget, inGutter ? labels[row] : undefined, gutter.current?.rows[row]);
               props.onHover(hit ?? null, event.clientX, event.clientY, bin?.text);
             }}
@@ -764,7 +842,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
                 return;
               drag.current = {
                 x: event.clientX,
-                order: position(event).order,
+                order: position(event, false).order,
                 pointer: event.pointerId,
               };
               event.currentTarget.setPointerCapture?.(event.pointerId);
@@ -774,11 +852,11 @@ export function OrderedIntervalPlot(props: PlotProps) {
               const start = drag.current;
               if (!start || event.pointerId !== start.pointer) return;
               drag.current = null;
-              const { order, hit, bin } = position(event);
+              const { order, hitView, hit, bin } = position(event, false);
               if (Math.abs(event.clientX - start.x) > RANGE_BRUSH_DRAG_THRESHOLD) {
                 if (props.brushMode)
                   props.onBrush(start.order, order);
-                else props.onView([view[0] + start.order - order, view[1] + start.order - order]);
+                else props.onView([hitView[0] + start.order - order, hitView[1] + start.order - order]);
               } else if (!props.brushMode && hit) props.onSelect(hit);
               else if (!props.brushMode && bin) props.onView(bin.range);
               if (event.currentTarget.hasPointerCapture?.(event.pointerId))
