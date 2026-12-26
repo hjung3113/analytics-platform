@@ -3,7 +3,6 @@ import { scrollMain } from './main-scroll';
 import type { MainUsageVia, Pair } from '@ap/contracts';
 import { isAppPath, type PlatformLocation } from '../context/location';
 import { withHiddenState } from '../context/hiddenState';
-import { stripDetailExpansion } from '../links/detail-expansion';
 import type { AppValue, SavedViewTraversal } from './contexts';
 import { createEntryMemos } from './entry-memos';
 import {
@@ -104,8 +103,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     const held = homes.get(id);
     if (held && (held.for === null || held.for === url)) return held.tab;
     // Hidden conditions that the address names are never said by the address of a shown tab, so it is another one.
-    // `keepTab` stores the stripped address; the shown one still finds a short address made with `expand`.
-    const tab = openingTab(userId, at => !rewrite && [url, stripDetailExpansion(url)].some(from => (decorator ? decorator.sameAddress(adoptedPolicy, from, at) : from === at)));
+    const tab = openingTab(userId, at => !rewrite && (decorator ? decorator.sameAddress(adoptedPolicy, url, at) : url === at));
     homes.set(id, { tab, for: url });
     return tab;
   };
@@ -134,7 +132,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     const stamp = seenTab(entry.stamp);
     if (!owner || !stamp) return;
     homes.set(owner.id, { tab: homeTab(owner), for: null });
-    keepWindowTab(owner.userId, stamp.tab, hasSeveral(owner) ? stripDetailExpansion(entry.arrival.url) : null);
+    keepWindowTab(owner.userId, stamp.tab, hasSeveral(owner) ? entry.arrival.url : null);
   }
   const seen = (): MainAddressEntry => ({ ...entry, stamp: seenTab(entry.stamp) });
   /** What keys the screen drawn for `owner`: the tab id of an entry of theirs, empty on their home tab and for any other entry. */

@@ -1,4 +1,5 @@
 import { isRecord } from '@ap/contracts';
+import { enterPane } from '../links/detail-expansion';
 import type { PaneScreen } from './PaneProviders';
 import { originPosition } from './return-origin';
 import type { ScreenOver } from './window-stamp';
@@ -19,13 +20,13 @@ export const stepOf = ({ seg, idx, stamp, over }: { seg: string | null; idx: num
 /** Never equal to a position's name, which holds a `:`. */
 export const newStep = () => `e${Math.random().toString(36).slice(2, 10)}`;
 
-/** The shape the board's `parsePane` accepts, restated so the start-up chunk carries no board code. */
 const isSideScreen = (value: unknown): value is PaneScreen => isRecord(value) && typeof value.menuId === 'string'
   && typeof value.query === 'string' && (value.query === '' || value.query.startsWith('?'))
   && isRecord(value.params) && Object.values(value.params).every(param => typeof param === 'string');
 
-/** The screen without a `carried` that says nothing: a label is not worth losing the screen for. */
-function withReadableCarried(screen: PaneScreen): PaneScreen {
+/** The screen as it enters from a store or an entry, without a `carried` that says nothing: a label is not worth losing the screen for. */
+function readScreen(stored: PaneScreen): PaneScreen {
+  const screen = { ...stored, query: enterPane(stored.query) };
   if (screen.carried === undefined) return screen;
   const { carried, ...rest } = screen as Omit<PaneScreen, 'carried'> & { carried: unknown };
   const before = isRecord(carried) && isRecord(carried.before) ? carried.before : null;
@@ -34,8 +35,8 @@ function withReadableCarried(screen: PaneScreen): PaneScreen {
     ? { ...rest, carried: { menuId: carried.menuId, before: { from: before.from, to: before.to } } } : rest;
 }
 
-/** A stored screen as an entry's stamp holds it, with the period it carries; undefined for anything else. */
-export const readPaneScreen = (value: unknown): PaneScreen | undefined => (isSideScreen(value) ? withReadableCarried(value) : undefined);
+/** A stored screen, of an entry, a tab list or a board, with the period it carries; undefined for anything else. */
+export const readPaneScreen = (value: unknown): PaneScreen | undefined => (isSideScreen(value) ? readScreen(value) : undefined);
 
 const periodOf = (query: string) => { const read = new URLSearchParams(query); return JSON.stringify([read.get('from'), read.get('to')]); };
 /** `next` as a write to `shown`: a carried period stays one until a write changes the period. */
@@ -51,7 +52,7 @@ export function readTabStamp(state: unknown): TabStamp | undefined {
   // The copy turns a hole into undefined, which `every` would skip.
   const side: unknown[] = [...field.side];
   if (!side.every(isSideScreen)) return;
-  return { owner: field.owner, tab: field.tab, side: side.map(withReadableCarried), ...(typeof field.step === 'string' && field.step !== '' && { step: field.step }) };
+  return { owner: field.owner, tab: field.tab, side: side.map(readScreen), ...(typeof field.step === 'string' && field.step !== '' && { step: field.step }) };
 }
 
 /** `state` with the stamp set; without a stamp, `state` as given. */

@@ -777,49 +777,83 @@ describe('several tabs', () => {
   });
 });
 
-describe.each([['long addresses', {}], ['short addresses', short]] as const)('no stored screen holds a presentation key, with %s', (_, host) => {
-  const query = `?v=1&expand=1&q=a%2Bb+c&${KEY}=1&t=x`, clean = { ...third, query: '?v=1&q=a%2Bb+c&t=x' };
-  const stored = () => [tabs!.side, state()?.apTab?.side];
+describe('where an address enters', () => {
+  const at = () => sessionStorage.getItem(`platform:tab-at:${session.user.id}`);
+  const long = '/mars/first?v=1&q=x', id = addressStateId(long), damaged = `/mars/first?s=${id}&${KEY}=1`;
 
-  it('at a share link that is not resolved, whose tab is found again', () => {
-    const url = `/share/AAAAAAAAAAAAAAAA?${KEY}=1`;
-    start(url, { ...host, mainTabs: true });
-    act(() => { tabs!.setSeveral(true); });
-    expect([here(), left().url, sessionStorage.getItem(`platform:tab-at:${session.user.id}`)]).toEqual([url, url, '/share/AAAAAAAAAAAAAAAA']);
+  it.each([['a damaged short address', damaged, `/mars/first?s=${id}`], ['a valid short address', `/mars/first?s=${id}`, damaged]])('%s keeps a tab apart from the one it resembles', (_, shownUrl, url) => {
+    const host: Host = { ...short, mainTabs: true };
+    // The short address is known to this browser.
+    start(long, host);
     cleanup();
-    start(url, { ...host, mainTabs: true });
-    expect([tabs!.several, tabs!.tab]).toEqual([true, 'a']);
-  });
-
-  it('finds the tab of an expanded screen again after a login', () => {
-    start('/mars/first?v=1&q=x&expand=1', { ...host, mainTabs: true });
+    start(shownUrl, host);
     act(() => { tabs!.setSeveral(true); });
-    expect(sessionStorage.getItem(`platform:tab-at:${session.user.id}`)).toBe('/mars/first?v=1&q=x');
-    cleanup();
-    start('/mars/first?v=1&q=x&expand=1', { ...host, mainTabs: true });
-    expect([tabs!.tab, left().detailExpanded]).toEqual(['a', true]);
-  });
-
-  it('finds the tab again by a short address made with `expand` that was not resolved', () => {
-    const url = '/mars/first?v=1&q=x&expand=1';
-    start(`/mars/first?s=${addressStateId(url)}`, { ...host, mainTabs: true });
-    act(() => { tabs!.setSeveral(true); });
-    cleanup();
-    start(url, { ...short, mainTabs: true });
     expect(tabs!.tab).toBe('a');
+    cleanup();
+    start(url, host);
+    expect([tabs!.several, tabs!.tab === 'a', left().settingsOpen]).toEqual([true, false, false]);
   });
+
+  it.each<[string, string, Host]>([
+    ['a share link, long addresses', `/share/AAAAAAAAAAAAAAAA?${KEY}=1`, {}], ['a share link, short addresses', `/share/AAAAAAAAAAAAAAAA?${KEY}=1`, short], ['a damaged short address', damaged, short],
+  ])('that is not resolved never opens the window: %s', async (_, url, mode) => {
+    const host: Host = { ...mode, mainTabs: true }, seen = () => [tabs!.tab, left().settingsOpen, here(), at()], as = ['a', false, url, url];
+    start(url, host);
+    act(() => { tabs!.setSeveral(true); });
+    expect(seen()).toEqual(as);
+    cleanup();
+    load(host);
+    expect([seen(), 'reload']).toEqual([as, 'reload']);
+    cleanup();
+    start(url, host);
+    expect([seen(), 'login']).toEqual([as, 'login']);
+    act(() => { tabs!.open('b', '/mars/second?v=1'); });
+    expect([tabs!.tab, at()]).toEqual(['b', '/mars/second?v=1']);
+    await go(-1);
+    expect([seen(), 'shown again']).toEqual([as, 'shown again']);
+  });
+
+  it('finds the tab of an expanded screen by its long and its short address, also with an empty cache', () => {
+    const url = `${long}&expand=1`, host: Host = { ...short, mainTabs: true };
+    start(url, host);
+    act(() => { tabs!.setSeveral(true); });
+    expect([at(), left().detailExpanded]).toEqual([url, true]);
+    for (const next of [url, `/mars/first?s=${addressStateId(url)}`, url]) {
+      cleanup();
+      localStorage.clear();
+      start(next, host);
+      expect([next, tabs!.tab]).toEqual([next, 'a']);
+    }
+  });
+});
+
+describe.each([['long addresses', {}], ['short addresses', short]] as const)('the screen beside the first one never has the key, with %s', (_, host) => {
+  const query = `?v=1&expand=1&q=a%2Bb+c&${KEY}=1&t=x`, clean = { ...third, query: '?v=1&expand=1&q=a%2Bb+c&t=x' };
+  const stored = () => [tabs!.side, state()?.apTab?.side];
 
   it.each<[string, () => boolean]>([
     ['set', () => tabs!.setSide({ ...third, query })],
     ['opened with a tab', () => tabs!.open('b', '/mars/second?v=1', { side: [{ ...third, query }] })],
     ['brought forward with a tab', () => tabs!.activate('b', '/mars/second?v=1', [{ ...third, query }])],
-  ])('beside the first one, %s', (_way, write) => {
+  ])('%s', (_way, write) => {
     start('/mars/first?v=1', { ...host, mainTabs: true });
     act(() => { expect(write()).toBe(true); });
     expect([stored(), left().settingsOpen]).toEqual([[clean, [clean]], false]);
     const { length } = window.history;
     act(() => { expect(tabs!.setSide({ ...third, query })).toBe(false); });
     expect(window.history.length).toBe(length);
+  });
+
+  it('moved by its own menu, and read from an entry', () => {
+    start('/mars/first?v=1', { ...host, mainTabs: true });
+    act(() => { tabs!.setSide(third); });
+    act(() => { right().navigate(`/mars/third${query}`); });
+    expect([stored(), right().settingsOpen]).toEqual([[clean, [clean]], false]);
+    cleanup();
+    const { apTab } = state()!;
+    window.history.replaceState({ ...state(), apTab: { ...apTab, side: [{ ...third, query }] } }, '');
+    load({ ...host, mainTabs: true });
+    expect([tabs!.side, right().url, right().settingsOpen]).toEqual([clean, `/mars/third${clean.query}`, false]);
   });
 });
 

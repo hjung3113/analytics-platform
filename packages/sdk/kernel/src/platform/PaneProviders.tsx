@@ -6,6 +6,7 @@ import { createPageNavigation } from '../context/pageNavigation';
 import { paneHref } from '../context/paneContext';
 import { createDraftStore, type DraftStore } from '../query/draft-state';
 import type { RecentScreensStore } from '../context/recentScreens';
+import { enterPane } from '../links/detail-expansion';
 import { withPagePreset } from '../registry/registry';
 import { keepCarried, routeKey } from './tab-stamp';
 import { useMainTab } from './useMainTab';
@@ -183,7 +184,8 @@ function PaneScreenBody({ paneId, paneLabel, screen, write, readLive, recentStor
   // Refusals raised before the reporter is wired (a child's first layout effect runs before this provider's) wait here and are delivered once.
   const reportRef = useRef<((error: unknown) => string) | null>(null);
   const pendingRef = useRef<unknown[]>([]);
-  const go = useCallback<ScreenSource['go']>((href, options) => {
+  const go = useCallback<ScreenSource['go']>((to, options) => {
+    const href = enterPane(to);
     const current = readAddress();
     if (!current) return false;
     // Path-only check, as on the main screen (#1875): a refused destination is reported, a same-address one is a quiet no-op.

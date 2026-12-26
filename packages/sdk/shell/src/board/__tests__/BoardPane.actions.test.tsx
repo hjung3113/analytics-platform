@@ -28,6 +28,7 @@ function Body() {
     <p data-testid="tab">{pageParam('tab') ?? 'no-tab'}</p>
     <button type="button" onClick={() => navigate('/beta')}>go beta</button>
     <button type="button" onClick={() => navigate('/beta', { replace: true })}>replace beta</button>
+    <button type="button" onClick={() => navigate(`/mars/alpha?${w1}&tab=a%2Bb+c&personal-settings=1&expand=1`)}>go settings</button>
   </PlatformPage>;
 }
 function DrawerBody() {
@@ -683,18 +684,32 @@ describe('이 시트 조건을 다른 시트에 복사 (docs/16 §4)', () => {
 describe('이전 화면 (docs/16 §4)', () => {
   const previousButton = (n: number) => within(paneGroup(n)).queryByRole('button', { name: '이전 화면' });
 
-  it('appears after a push to another menu, goes back one step, and is then gone', async () => {
-    seed(boardOf([sheet('a', { panes: [pane(`?${w1}&tab=x`)] })]));
+  // The settings window's key never enters a pane (#4648); every other byte stays.
+  it.each([
+    { name: 'a pane', from: `?${w1}&tab=x`, to: `?${w1}&tab=x`, moves: false },
+    { name: 'a pane whose menu moved with the settings window’s key', from: `?${w1}`, to: `?${w1}&tab=a%2Bb+c&expand=1`, moves: true },
+    { name: 'a stored pane that holds the settings window’s key', from: `?${w1}&personal-settings=1&tab=a%2Bb+c`, to: `?${w1}&tab=a%2Bb+c`, moves: false },
+  ])('appears after a push to another menu, goes back one step, and is then gone: $name', async ({ from, to, moves }) => {
+    seed(boardOf([sheet('a', { panes: [pane(from)] })]));
+    // As saved: `stored` reads through the board's own entrance.
+    const saved = () => (JSON.parse(localStorage.getItem(V2_KEY)!) as ReturnType<typeof v2Board>).sheets[0].panes[0];
     mount();
     await settle();
+    if (moves) {
+      fireEvent.click(within(paneGroup(1)).getByRole('button', { name: 'go settings' }));
+      await settle();
+      expect(saved()).toMatchObject({ screen: pane(to), previous: null });
+    }
     expect(previousButton(1)).toBeNull();
     fireEvent.click(within(paneGroup(1)).getByRole('button', { name: 'go beta' }));
     await settle();
     expect(stored().sheets[0].panes[0]!.menuId).toBe('beta');
-    expect(stored().sheets[0].previous).toEqual([pane(`?${w1}&tab=x`)]);
+    expect(stored().sheets[0].previous).toEqual([pane(to)]);
+    expect(saved().previous).toEqual(pane(to));
     fireEvent.click(previousButton(1)!);
     await settle();
-    expect(stored().sheets[0].panes[0]).toEqual(pane(`?${w1}&tab=x`));
+    expect(stored().sheets[0].panes[0]).toEqual(pane(to));
+    expect(saved()).toMatchObject({ screen: pane(to), previous: null });
     expect(stored().sheets[0].previous).toBeUndefined();
     expect(previousButton(1)).toBeNull();
   });

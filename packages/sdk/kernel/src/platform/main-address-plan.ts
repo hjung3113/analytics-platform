@@ -1,7 +1,7 @@
 import type { MainUsageVia, Pair } from '@ap/contracts';
 import { readHiddenState, sameHidden, splitHidden, validateHidden, withHiddenState } from '../context/hiddenState';
 import type { PageFocus } from '../context/pageNavigation';
-import { stripDetailExpansion } from '../links/detail-expansion';
+import { enterPane, stripDetailExpansion } from '../links/detail-expansion';
 import { withPagePreset, type Registry, type RouteMatch } from '../registry/registry';
 import type { MyMenuPick } from '../saved-view/my-menus';
 import type { CommitOptions } from './contexts';
@@ -155,10 +155,10 @@ function windowAfter(entry: MainAddressEntry, { kind, side, settings }: MainComm
   return { window, covered, paired: entry.paired === true && sameScreen && window === (entry.window === true) };
 }
 
-/** An address without a menu (the board, a share link) has no screen beside it. A side screen that is asked for is stored without the platform's presentation keys. */
+/** An address without a menu (the board, a share link) has no screen beside it. A side screen that is asked for enters here. */
 function stampFor(shown: TabStamp | undefined, { tab, side = tab?.side }: MainCommitOptions, hasMenu: boolean): TabStamp | undefined {
   const base = tab ?? shown;
-  const stamp = base && side ? { ...base, side: side.map(screen => ({ ...screen, query: stripDetailExpansion(screen.query) })) } : base;
+  const stamp = base && side ? { ...base, side: side.map(screen => ({ ...screen, query: enterPane(screen.query) })) } : base;
   return !stamp || hasMenu || stamp.side.length === 0 ? stamp : { ...stamp, side: [] };
 }
 

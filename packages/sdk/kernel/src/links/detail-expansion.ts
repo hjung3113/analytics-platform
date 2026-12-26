@@ -5,7 +5,7 @@ export const PERSONAL_SETTINGS_KEY = 'personal-settings';
 /** Every key that says how a screen is presented and not what it shows. */
 export const PRESENTATION_KEYS = [DETAIL_EXPAND_KEY, PERSONAL_SETTINGS_KEY] as const;
 
-/** Remove only the platform's presentation keys, preserving the encoding/order of every other pair. It decides how an address, or a query on its own, is written where it is kept beyond the shown entry. */
+/** Remove only the platform's presentation keys, preserving the encoding/order of every other pair. */
 export function stripDetailExpansion(url: string, keys: readonly string[] = PRESENTATION_KEYS): string {
   const q = url.indexOf('?');
   if (q === -1) return url;
@@ -26,6 +26,8 @@ function withPresentationKey(url: string, key: string, on: boolean): string {
 }
 export const withDetailExpansion = (url: string, expanded: boolean): string => withPresentationKey(url, DETAIL_EXPAND_KEY, expanded);
 export const withPersonalSettings = (url: string, open: boolean): string => withPresentationKey(url, PERSONAL_SETTINGS_KEY, open);
+/** An address, or a query on its own, on its way into a pane: a board pane or the side screen has no settings window (ADR-0191), so it never holds the key. Every other byte stays. */
+export const enterPane = (url: string): string => stripDetailExpansion(url, [PERSONAL_SETTINGS_KEY]);
 /** Most addresses hold neither the key nor an escape that could spell it, and are not parsed. */
 export const hasPersonalSettings = (url: string): boolean => (url.includes(PERSONAL_SETTINGS_KEY) || url.includes('%'))
   && stripDetailExpansion(url, [PERSONAL_SETTINGS_KEY]) !== url;
