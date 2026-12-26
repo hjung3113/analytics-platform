@@ -5,10 +5,10 @@ import { useCallback, useContext, useEffect, useId, useImperativeHandle, useMemo
 import { BrushIcon, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import { Button, cn, InfoTip } from '@ap/ui';
 import { useI18n, useMessages } from '@ap/kernel';
-import type { ThemeColorToken } from '@ap/ui/theme';
+import { isThemeColorToken, useThemeRevision, type ThemeColorToken } from '@ap/ui/theme';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { useSameValue } from './chartDrawing';
-import { rowAxisFont } from './chartMarks';
+import { CHART_MARKS, rowAxisFont } from './chartMarks';
 import { fitRowNames } from './chartTextFit';
 import { useChartFontGeneration } from './chartTextMeasure';
 import { boundaryNotes, densityBins, GUTTER, prepareLanes, ROW_HEIGHT, segmentText, utcTick } from './laneTimelineGeometry';
@@ -32,6 +32,7 @@ import { PaintedText } from './FittedText';
 import { clearGutterName, showGutterName } from './gutterName';
 import { useShownInputs } from './usePanelShown';
 import { useRangeBrush, type RangeBrushOptions } from './useRangeBrush';
+import { token } from './EChart';
 import { chartToolVariant } from './chartChrome';
 
 export type { TimelineOverlay } from './laneTimelineTypes';
@@ -76,6 +77,8 @@ export type LaneTimelineProps = {
   separateRows?: boolean;
   /** Target tick spacing in pixels. The default is 160. */
   tickSpacing?: number;
+  /** Optional colour-state legend in declared order (same shape as `topNBar.legend`): shown in the legend row, used for dense-bin hover names and tie order. */
+  legend?: { label: string; colorToken: ThemeColorToken }[];
 };
 const noInstants: number[] = [];
 /** The cell of a lane name inside its padding. */
@@ -83,6 +86,11 @@ const LANE_NAME_ROOM = { width: GUTTER - 16, height: ROW_HEIGHT };
 /** Lane times are equipment wall-clock encoded as UTC epoch ms (ADR-0064): the CSV keeps the calendar digits and the ms, with no zone suffix (#2792 C3). */
 const wallClockCsv = (time: number) => new CsvVerbatim(new Date(time).toISOString().replace(/Z$/, ''));
 const noOverlays: TimelineOverlay[] = [];
+/** A swatch reads its token while it renders, so it renders again with the theme (#2723); the chart around it does not. */
+function StateSwatch({ kind, colorToken }: { kind: 'rect' | 'dense-bin'; colorToken: ThemeColorToken }) {
+  useThemeRevision();
+  return <ChartLegendSample kind={kind} fill={token(colorToken)} {...(kind === 'rect' && { rx: CHART_MARKS.legendSwatchRadius })} />;
+}
 /** A standalone wall-clock interval chart. Pan, zoom and scroll never enter React state. */
 export function LaneTimeline(props: LaneTimelineProps) {
   const { lang, t } = useI18n();
@@ -101,9 +109,21 @@ export function LaneTimeline(props: LaneTimelineProps) {
     ...(model.flat.some(({ segment }) => segment.startBoundary === 'orphan') ? [{ sample: 'carryover', text: m('laneStartUnknown') } as const] : []),
     ...(model.flat.some(({ segment }) => segment.endBoundary === 'open') ? [{ sample: 'open-end', text: m('laneEndUnknown') } as const] : []),
   ], [model, m]);
+  const validLegend = useMemo(() => {
+    const seen = new Set<ThemeColorToken>();
+    return (props.legend ?? []).filter(entry => {
+      if (!isThemeColorToken(entry.colorToken) || seen.has(entry.colorToken)) return false;
+      seen.add(entry.colorToken);
+      return true;
+    });
+  }, [props.legend]);
+  const denseFillToken: ThemeColorToken = validLegend[0]?.colorToken ?? model.tokens[0] ?? props.paletteTokens?.find(isThemeColorToken) ?? 'chart-series-1';
   const hasDomainDensity = useMemo(() => !props.quiet && !unavailable && (densityBins(model.density, model.domain, 1)[0] ?? 0) > 0, [model, props.quiet, unavailable]);
   /** What the renderer last drew; it reports each change, so nothing here guesses it from the data. */
   const [stripVisible, setStripVisible] = useState(true);
+  /** `model` had a dense row on screen: its key then keeps its room, so that zooming does not move the plot. */
+  const [dense, setDense] = useState<{ model: typeof model | null; shown: boolean }>({ model: null, shown: false });
+  const denseKey = dense.model === model;
   const generation = useChartFontGeneration({ enabled: true });
   const labels = useSameValue(model.lanes.map(lane => lane.label));
   const shown = useShownInputs({ labels, generation });
@@ -143,6 +163,7 @@ export function LaneTimeline(props: LaneTimelineProps) {
     model, props, selectedId: selectedItem?.segment.id ?? null, lang, overlays,
     onSelect: id => { setLocalSelection(id); props.onSelectedChange?.(id); }, onHover: setHover,
     onDensityStripChange: setStripVisible,
+    onDenseChange: drawn => setDense(prev => drawn ? { model, shown: true } : prev.shown ? { ...prev, shown: false } : prev),
     brush: brushOn ? { mode: brush.mode, range: brush.range, onSelect: brush.select } : null,
   };
   // The renderer is created once per mount; every later render only hands it the latest values, and `update()` diffs them.
@@ -227,14 +248,26 @@ export function LaneTimeline(props: LaneTimelineProps) {
         </>} />}
         {exportGate.allowed && <ImageActionStatus text={exportGate.status} />}
       </>} />
-    {(hasDomainDensity || boundaryKeys.length > 0) && (
+    {(validLegend.length > 0 || hasDomainDensity || boundaryKeys.length > 0 || denseKey) && (
       <div className={props.quiet ? 'sr-only' : cn(CHART_LEGEND_ROW, 'px-4 py-2 t-caption text-text-secondary')}>
+        {validLegend.map(entry => (
+          <span key={entry.colorToken} className={CHART_LEGEND_ITEM}>
+            <StateSwatch kind="rect" colorToken={entry.colorToken} />
+            {entry.label}
+          </span>
+        ))}
         {hasDomainDensity && <span className={cn(CHART_LEGEND_ITEM, !stripVisible && 'invisible')} aria-hidden={!stripVisible || undefined}>
           <ChartLegendSample kind="event-count" />
           {m('chartEventCount')}
         </span>}
-        {props.quiet ? <span className="sr-only">{boundaryKeys.map(({ text }) => text).join(' · ')}</span>
+        {props.quiet ? (boundaryKeys.length > 0 && <span className="sr-only">{boundaryKeys.map(({ text }) => text).join(' · ')}</span>)
           : boundaryKeys.map(({ sample, text }) => <span key={sample} className={CHART_LEGEND_ITEM}><ChartLegendSample kind={sample} />{text}</span>)}
+        {denseKey && (props.quiet
+          ? dense.shown && <span className="sr-only">{m('chartDenseBinKey')}</span>
+          : <span className={cn(CHART_LEGEND_ITEM, !dense.shown && 'invisible')} aria-hidden={!dense.shown || undefined}>
+              <StateSwatch kind="dense-bin" colorToken={denseFillToken} />
+              {m('chartDenseBinKey')}
+            </span>)}
       </div>
     )}
     <p id={helpId} className="sr-only">{m(brushOn ? 'laneInteractionHelpBrush' : 'laneInteractionHelp')}</p>
@@ -267,6 +300,6 @@ export function LaneTimeline(props: LaneTimelineProps) {
     {overlayLines.length > 0 && <ul aria-label={m('laneMarkedTimes')} className="sr-only">{overlayLines.map((line, i) => <li key={i}>{line}</li>)}</ul>}
     <p id={summaryId} role="status" aria-live="polite" className={props.quiet ? 'sr-only' : 'px-4 py-2 text-text-secondary'}>{summary(focused)}</p>
     <ChartTrustFooter trust={props.trust} assessments={props.assessments} />
-    <BodyTooltipPortal domRef={tooltip} hidden={!hover} className="pointer-events-none fixed z-50 max-w-xs break-words rounded border border-border-subtle bg-surface-card px-3 py-2 text-xs text-text-primary shadow-lg">{hover}</BodyTooltipPortal>
+    <BodyTooltipPortal domRef={tooltip} hidden={!hover} className="pointer-events-none fixed z-50 max-w-xs whitespace-pre-line break-words rounded border border-border-subtle bg-surface-card px-3 py-2 text-xs text-text-primary shadow-lg">{hover}</BodyTooltipPortal>
   </section>;
 }

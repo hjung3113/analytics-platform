@@ -97,23 +97,25 @@ const DECO_REACH = 8;
  * Per depth, ascending and never reordered: the exact rects of that depth, then the LOD lanes' runs grouped by colour, then the decorations of the
  * winning rects (each clipped to the columns no later-painted winner of that depth takes). `buf` is scratch for the exact lanes' rects.
  */
-export function paintFrame(ctx: CanvasRenderingContext2D, style: LaneStyle, frame: { view: [number, number]; width: number; height: number; scroll: number }, buf: RectBuffer, lodAt: number, stats?: LodStats, lodLanes?: Set<number>) {
+export function paintFrame(ctx: CanvasRenderingContext2D, style: LaneStyle, frame: { view: [number, number]; width: number; height: number; scroll: number }, buf: RectBuffer, lodAt: number, stats?: LodStats, lodLanes?: Set<number>, dense?: ReadonlyMap<number, unknown>) {
   const { model } = style; const { view, width, height, scroll } = frame;
   lodLanes?.clear();
   const plot = Math.max(1, width - GUTTER); const [first, last] = visibleLanes(model, height, scroll);
   const windows: number[][] = []; const lodLane = new Uint8Array(model.lanes.length); let anyLod = false;
   if (stats) { stats.bucketBytes = 0; stats.groupBytes = 0; }
+  if (dense) for (const l of dense.keys()) lodLane[l] = 2;
   if (lodAt !== Infinity) {
     for (let l = first; l < last; l++) {
+      if (lodLane[l] === 2) continue;
       const w: number[] = []; laneWindow(itemAt(model.cols, l), view[0], view[1], w);
       if (w.length > 0 && w.length >= lodAt) { lodLane[l] = 1; lodLanes?.add(l); windows[l] = w; anyLod = true; }
     }
   }
-  const count = fillVisibleRects(model, view, width, height, scroll, buf, undefined, anyLod ? lodLane : undefined);
+  const count = fillVisibleRects(model, view, width, height, scroll, buf, undefined, anyLod || dense?.size ? lodLane : undefined);
   const passes = new Map<number, Pass>();
   if (anyLod) {
     const columns = Math.ceil(width) + 2; const scratch = allocScratch(columns, stats);
-    for (let l = first; l < last; l++) if (lodLane[l]) bucketLane(style, l, itemAt(windows, l), frame, plot, columns, passes, scratch, stats);
+    for (let l = first; l < last; l++) if (lodLane[l] === 1) bucketLane(style, l, itemAt(windows, l), frame, plot, columns, passes, scratch, stats);
   }
   const depthAt = (i: number) => itemAt(itemAt(model.cols, itemAt(buf.laneIndex, i)).depth, itemAt(buf.offset, i));
   const lodDepths = [...passes.keys()].sort((a, b) => a - b); let nextLod = 0;
