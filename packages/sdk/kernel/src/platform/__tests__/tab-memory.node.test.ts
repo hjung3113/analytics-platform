@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { emptyGlobal } from '@ap/contracts';
+import type { NavigationGuard } from '../navigationGuard';
 import { createTabMemory, screenName, type EntryPlace, type PlaceDestination, type TabEntry, type TabGeneration, type WorkLoses, type WorkPlace } from '../tab-memory';
 
 // The transitions of what a live tab remembers (#4523). Each row starts from two tabs that both keep work and a «최근 본 화면» row.
@@ -19,18 +20,11 @@ const OWNER = { session, place: 'p' };
 
 /** Tab `a` holds work in both places, with a row each, and `b` is shown. */
 function left(unsaved = true, loses: { main?: WorkLoses; side?: WorkLoses } = {}) {
-  let unloadAsks = 0;
-  let navAsks = 0;
+  // Read when it is asked, as the real guard does.
+  const asked = new Set<Parameters<NavigationGuard['register']>[0]>();
   const store = createTabMemory({
-    register: read => {
-      const countsUnload = read().unload !== false;
-      if (countsUnload) unloadAsks += 1;
-      navAsks += 1;
-      return () => {
-        if (countsUnload) unloadAsks -= 1;
-        navAsks -= 1;
-      };
-    },
+    register: read => { asked.add(read); return () => { asked.delete(read); }; },
+    recheck: () => {},
   });
   store.enter(NOW);
   const detach = store.attach();
@@ -50,7 +44,7 @@ function left(unsaved = true, loses: { main?: WorkLoses; side?: WorkLoses } = {}
     work: [of.work.read(MAIN), of.work.read(SIDE)].map(value => value !== undefined),
     seen: (['main', 'side'] as const).map(place => of.recents.of(place, 'a').read(OWNER).length > 0),
   });
-  return { store, memory, detach, main, side, kept, asks: () => unloadAsks > 0, navGuard: () => navAsks > 0 };
+  return { store, memory, detach, main, side, kept, asks: () => [...asked].some(read => read().unload !== false), navGuard: () => asked.size > 0 };
 }
 const ALL = [true, true], NONE = [false, false], MAIN_ONLY = [true, false], SIDE_ONLY = [false, true];
 

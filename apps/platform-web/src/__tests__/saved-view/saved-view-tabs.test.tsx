@@ -802,3 +802,73 @@ it.each(['is left out of', 'is denied in'])('the chart of a hidden tab stays sav
   await settle();
   expect(reloadAsks()).toBe(false);
 });
+
+/** Deletes and brings back «Chart» with the versions a server gives: each write one above the last. */
+const undoable = () => {
+  const row = store.rows.get('Chart')!;
+  let version = row.version;
+  const { remove } = store;
+  store.remove = async (...args) => { await remove(...args); return { ok: true, value: { id: 'Chart', version: ++version } }; };
+  store.restore = async () => { store.rows.set('Chart', { ...row, version: ++version }); return { ok: true, value: { id: 'Chart', version, notRestored: 0 } }; };
+  return () => views.restore('Chart', { expectedVersion: version, idempotencyKey: 'undo' });
+};
+
+it('an undone delete leaves the question about the unsaved chart of another tab open', async () => {
+  await makeChart();
+  await saveOver(true);
+  await newTab();
+  act(() => { host.navigate('/mars/configuration?v=1&scopeId=MEM&from=2026-11-16T00:00:00&to=2026-11-18T00:00:00&status=all'); });
+  await settle();
+  act(() => { host.navigate(HW.replace('view=overview&', '')); });
+  await settle();
+  await makeChart(false);
+  await newTab();
+  const undo = undoable();
+  await removeChart();
+  act(() => { window.history.go(-2); });
+  await settle();
+  expect(questions()).toHaveLength(1);
+  await act(async () => { expect(await undo()).toMatchObject({ ok: true }); });
+  await settle();
+  expect([questions().length, reloadAsks()]).toEqual([1, true]);
+  await answer('머무르기');
+  expect([questions(), reloadAsks()]).toEqual([[], true]);
+});
+
+it('a reload asks for the chart of a deleted view as soon as its tab is back, before the list answers', async () => {
+  await makeChart();
+  await saveOver(true);
+  await newTab();
+  await removeChart();
+  const { list } = store;
+  let answerList = () => {};
+  const waits = new Promise<void>(resolve => { answerList = resolve; });
+  store.list = async key => { await waits; return list(key); };
+  await click(cards()[0]!);
+  expect([chartsOnScreen(), views.unsavedPanels, reloadAsks()]).toEqual([2, 'costly', true]);
+  await act(async () => { answerList(); });
+  await settle();
+  expect([chartsOnScreen(), views.selected, views.unsavedPanels, reloadAsks()]).toEqual([2, null, 'costly', true]);
+});
+
+it('a question about the chart of a deleted view stays when that view is deleted again, and goes when it is brought back', async () => {
+  act(() => { host.navigate('/mars/configuration?v=1&scopeId=MEM&from=2026-11-16T00:00:00&to=2026-11-18T00:00:00&status=all'); });
+  await settle();
+  act(() => { host.navigate(HW.replace('view=overview&', '')); });
+  await settle();
+  await inBar(/^저장된 뷰: /, button => { fireEvent.click(button); });
+  await click(await waitFor(() => { const row = document.querySelector<HTMLElement>('[data-view-row]'); expect(row).not.toBeNull(); return row!; }));
+  await makeChart();
+  await saveOver(true);
+  await newTab();
+  const undo = undoable();
+  await removeChart();
+  act(() => { window.history.go(-2); });
+  await settle();
+  expect(questions()).toHaveLength(1);
+  await removeChart();
+  expect(questions()).toHaveLength(1);
+  await act(async () => { expect(await undo()).toMatchObject({ ok: true }); });
+  await settle();
+  expect([questions(), reloadAsks(), cards()[1]!.getAttribute('aria-selected')]).toEqual([[], false, 'true']);
+});

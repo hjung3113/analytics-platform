@@ -45,7 +45,7 @@ const sameScreen = (target: EntryPlace | null, at: WorkPlace): target is EntryPl
  * The one owner of what the Kernel remembers per live tab, in memory only (#4523): which tab, which generation, and when a record retires. `of` gives it
  * as one generation sees it. A read compares that generation at the call, so the first render of a new one already finds nothing.
  */
-export function createTabMemory(guard: Pick<NavigationGuard, 'register'>) {
+export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'recheck'>) {
   let current: TabGeneration | null = null;
   const seen = new Map<string, { drafts: ReturnType<typeof createTabDrafts>; recents: ReturnType<typeof createRecentPlaces> }>();
   let works: readonly Work[] = [];
@@ -65,14 +65,14 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register'>) {
     return held !== undefined && held.viewId !== null && held.losesAlone && views.deleted.has(held.viewId);
   };
   /** A reload would lose open hidden tabs; a history move that loses work asks for closed tabs too. What is drawn asks by itself. */
-  const sync = (askAnew = false) => {
+  const sync = () => {
     const open = attached && works.some(work => !work.drawn && !work.givenUp && !closed.has(work.tab) && isUnsaved(work));
     const any = open || (attached && works.some(work => !work.drawn && !work.givenUp && isUnsaved(work)));
-    const nextMode: 'none' | 'nav' | 'both' = open ? 'both' : any ? 'nav' : 'none';
-    if (nextMode === guardMode && !askAnew) return;
-    release?.();
-    release = nextMode === 'none' ? null : guard.register(() => (nextMode === 'both' ? {} : { unload: false }), 'away');
-    guardMode = nextMode;
+    guardMode = open ? 'both' : any ? 'nav' : 'none';
+    // One registration while any work asks: an open question is about its own destination, so it outlives a change in other work.
+    if (any) release ??= guard.register(() => (guardMode === 'both' ? {} : { unload: false }), 'away');
+    else { release?.(); release = null; }
+    guard.recheck();
   };
   /** Work whose screen or Scope `entry` leaves behind: removed on menu arrival. */
   const endedBy = (entry: TabEntry): readonly Work[] => {
@@ -177,9 +177,10 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register'>) {
           viewRead(store: unknown, id: string, version: number) {
             if (!isCurrent() || views.store !== store || version <= (views.versions.get(id) ?? -Infinity)) return;
             views.versions.set(id, version);
-            // An open question can be about this view: it goes, and the next move asks about what is still unsaved.
-            if (views.deleted.delete(id)) sync(works.some(({ holder }) => holder?.().viewId === id));
+            if (views.deleted.delete(id)) sync();
           },
+          /** Whether this window deleted that view of `store` and has not heard of it since. */
+          isDeleted: (store: unknown, id: string): boolean => isCurrent() && views.store === store && views.deleted.has(id),
           /** Delivers a late save answer to kept work, whether its tab is hidden, closed, or drawn again after a return. */
           send(at: WorkPlace, message: unknown): boolean {
             if (!isCurrent()) return false;
