@@ -27,54 +27,62 @@ interface ConversationEntriesProps extends Omit<TimelineProps, 'vocId'> {
   pageEntries: ConversationEntry[];
 }
 
-// The server's order: created_at, then id, both descending. Ids compare by code unit, as the database compares uuids.
+// The server's order is created_at, then id, both descending. It sorts by microseconds and answers in milliseconds, so
+// this comparison knows it only for entries of different milliseconds. Ids compare by code unit, as uuids do there.
 function compareNewestFirst(a: ConversationEntry, b: ConversationEntry): number {
   const byTime = Date.parse(b.created_at) - Date.parse(a.created_at);
   if (byTime !== 0) return byTime;
   return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
 }
 
-// Either source can be the fresher one (the detail after a post, the pages after a re-read), so position in the
-// sources says nothing about order. An id in both keeps the page's copy.
+// Both sources arrive in the server's order, each from its own moment, and either can be the fresher one. So each
+// keeps its order, and the entries both hold tell where the others belong. Timestamps decide only between two entries
+// that each source holds alone; if those share a millisecond with no common entry between them, nothing here can tell
+// which is newer and the larger id goes first. An id in both keeps the page's copy.
 function mergeEntries(pageEntries: ConversationEntry[], inline: ConversationEntry[]): ConversationEntry[] {
-  const seenIds = new Set<string>();
-  return [...pageEntries, ...inline]
-    .filter((entry) => {
-      if (seenIds.has(entry.id)) return false;
-      seenIds.add(entry.id);
-      return true;
-    })
-    .sort(compareNewestFirst);
-}
-
-interface FocusSnapshot {
-  control: HTMLElement;
-  oldestShown: Element | null;
+  const pageIds = new Set(pageEntries.map((entry) => entry.id));
+  const inlineIds = new Set(inline.map((entry) => entry.id));
+  const merged = new Map<string, ConversationEntry>();
+  let next = 0;
+  for (const entry of pageEntries) {
+    for (let own = inline[next]; own && !pageIds.has(own.id); own = inline[++next]) {
+      if (!inlineIds.has(entry.id) && compareNewestFirst(entry, own) < 0) break;
+      merged.set(own.id, own);
+    }
+    if (inline[next]?.id === entry.id) next += 1;
+    merged.set(entry.id, entry);
+  }
+  for (const own of inline.slice(next)) if (!pageIds.has(own.id)) merged.set(own.id, own);
+  return [...merged.values()];
 }
 
 const BUSY_BUTTON_CLASS = 'aria-disabled:cursor-not-allowed aria-disabled:opacity-50';
 
 // A class for getSnapshotBeforeUpdate: only there is it known, just before the control leaves the DOM, whether it
-// still holds focus and which entry was the oldest.
-export class ConversationEntries extends React.Component<ConversationEntriesProps, object, FocusSnapshot | null> {
+// still holds focus.
+export class ConversationEntries extends React.Component<ConversationEntriesProps, object, HTMLElement | null> {
   private readonly root = React.createRef<HTMLDivElement>();
   private readonly list = React.createRef<HTMLDivElement>();
   private readonly loadMore = React.createRef<HTMLButtonElement>();
   private readonly retryNextPage = React.createRef<HTMLButtonElement>();
 
-  override getSnapshotBeforeUpdate(): FocusSnapshot | null {
+  /** The control that holds focus. */
+  override getSnapshotBeforeUpdate(): HTMLElement | null {
     const control = [this.loadMore.current, this.retryNextPage.current].find(
       (button) => button !== null && button.ownerDocument.activeElement === button,
     );
-    return control ? { control, oldestShown: this.list.current?.lastElementChild ?? null } : null;
+    return control ?? null;
   }
 
-  override componentDidUpdate(_props: ConversationEntriesProps, _state: object, snapshot: FocusSnapshot | null): void {
-    if (snapshot === null || snapshot.control.isConnected) return;
-    const { oldestShown } = snapshot;
+  override componentDidUpdate(previous: ConversationEntriesProps, _state: object, control: HTMLElement | null): void {
+    if (control === null || control.isConnected) return;
+    // The added entries need not follow the ones already shown: the detail can hold an older entry than the pages did.
+    const shownBefore = new Set(mergeEntries(previous.pageEntries, previous.inline).map((entry) => entry.id));
+    const firstAdded = mergeEntries(this.props.pageEntries, this.props.inline).findIndex(
+      (entry) => !shownBefore.has(entry.id),
+    );
     const list = this.list.current;
-    const firstAdded = oldestShown ? oldestShown.nextElementSibling : list?.firstElementChild;
-    const target = this.loadMore.current ?? firstAdded ?? list?.lastElementChild ?? this.root.current;
+    const target = this.loadMore.current ?? list?.children[firstAdded] ?? list?.lastElementChild ?? this.root.current;
     if (target instanceof HTMLElement) target.focus();
   }
 

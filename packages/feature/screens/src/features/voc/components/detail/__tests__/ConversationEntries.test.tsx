@@ -165,6 +165,68 @@ describe.each([
     expect(shown()).toEqual([3, 2, 1]);
   });
 
+  // The server orders by microseconds and answers in milliseconds: inside one millisecond only the order of the
+  // answer tells which entry is newer, and the ids may run the other way.
+  describe('entries of one millisecond', () => {
+    const at = '2026-05-01T00:05:00.123Z';
+    const tied = (...numbers: number[]) => numbers.map((n) => entry(n, kind, at));
+
+    it('keep the order of a detail that no page repeats', async () => {
+      answers = { '': page([]) };
+      mount(tied(1, 3, 2), false);
+      await settled();
+      expect(shown()).toEqual([1, 3, 2]);
+    });
+
+    it('keep the order of a page that the detail does not repeat', async () => {
+      answers = { '': page(tied(1, 3, 2)) };
+      mount([], false);
+      await waitFor(() => expect(shown()).toHaveLength(3));
+      expect(shown()).toEqual([1, 3, 2]);
+    });
+
+    it.each([
+      ['the detail is fresher', [4, 1, 3], [1, 3, 2], [4, 1, 3, 2]],
+      ['the page is fresher', [1, 3], [4, 1, 3, 2], [4, 1, 3, 2]],
+      ['the page holds a newer one with a smaller id', [3, 2], [1, 3, 2], [1, 3, 2]],
+      ['each holds one the other lacks on either side of a shared one', [1, 3], [3, 4], [1, 3, 4]],
+    ])('take their place from the entries both sources hold when %s', async (_case, detail, first, expected) => {
+      answers = { '': page(tied(...first)) };
+      mount(tied(...detail), false);
+      await waitFor(() => expect(shown()).toHaveLength(expected.length));
+      expect(shown()).toEqual(expected);
+    });
+
+    it('keep their order across a page boundary', async () => {
+      answers = { '': page([...entries(9), ...tied(1, 3)], 'p2'), p2: page([...tied(2, 4), entry(0, kind)]) };
+      mount([...entries(9), ...tied(1, 3)]);
+      await pressLoadMore();
+      await waitFor(() => expect(shown()).toHaveLength(6));
+      expect(shown()).toEqual([9, 1, 3, 2, 4, 0]);
+    });
+  });
+
+  it('moves focus to the first entry not shown before when the last page adds it between shown ones', async () => {
+    // The detail was read when 1 was all there was, the pages after 51 more had come.
+    const at = (n: number) => entry(n, kind, new Date(Date.UTC(2026, 4, 1, 0, n)).toISOString());
+    const down = (from: number, to: number) => Array.from({ length: from - to + 1 }, (_, i) => from - i);
+    answers = { '': page(down(52, 3).map(at), 'p2'), p2: page([at(2), at(1)]) };
+    mount([at(1)]);
+    await waitFor(() => expect(shown()).toEqual([...down(52, 3), 1]));
+    await pressLoadMore();
+    await waitFor(() => expect(shown()).toEqual(down(52, 1)));
+    expect(screen.queryByRole('button', { name: LOAD_MORE })).toBeNull();
+    expectFocusOnEntry(2);
+  });
+
+  it('does not take an entry only the detail holds for a new one when it moves focus', async () => {
+    answers = { '': page(entries(5, 4), 'p2'), p2: page(entries(3, 2)) };
+    mount(entries(6, 5, 4));
+    await pressLoadMore();
+    await waitFor(() => expect(shown()).toEqual([6, 5, 4, 3, 2]));
+    expectFocusOnEntry(3);
+  });
+
   it('moves focus to the first added entry when the last page takes the control away', async () => {
     const last = held();
     answers = { '': page(entries(6, 5), 'p2'), p2: last.promise };
