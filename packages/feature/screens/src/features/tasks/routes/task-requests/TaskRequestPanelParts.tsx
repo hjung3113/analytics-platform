@@ -55,6 +55,7 @@ export interface TaskRequestPanelProps extends DetailPartsOptions {
   currentRole: string | null;
   onClose: () => void;
   onDecisionComplete?: (item: TaskRequestDto) => void;
+  onDecisionDialogOpenChange?: (open: boolean) => void;
   onReopenRequest?: (id: string) => void;
   recentlyApproved?: boolean;
   hasNextRequest?: boolean;
@@ -96,6 +97,7 @@ export function TaskRequestPanelBody({
   currentActorId,
   currentRole,
   onDecisionComplete,
+  onDecisionDialogOpenChange,
   onReopenRequest,
   recentlyApproved = false,
   hasNextRequest = false,
@@ -132,6 +134,11 @@ export function TaskRequestPanelBody({
     currentRole,
     onReopen: onReopenRequest,
   });
+  const decisionDialogOpen = decision.dialog !== null && decision.dialog.requestId === item.id;
+  React.useEffect(() => {
+    onDecisionDialogOpenChange?.(decisionDialogOpen);
+    return () => onDecisionDialogOpenChange?.(false);
+  }, [decisionDialogOpen, onDecisionDialogOpenChange]);
   const deliveredDecisionResultRef = React.useRef<TaskRequestDto | null>(null);
   React.useEffect(() => {
     const result = decision.result;

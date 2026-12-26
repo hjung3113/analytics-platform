@@ -227,12 +227,20 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
   );
   const panelItem = handoffItem ?? queue.selected ?? opened?.item ?? null;
   const recentlyApproved = panelItem !== null && queue.recentlyApprovedRequestId === panelItem.id;
+  const [decisionDialogOpen, setDecisionDialogOpen] = useState(false);
   // Auto-close a drawer opened from this queue after a settled exclusion. A
-  // just-approved request stays selected for conversion after leaving its tab.
+  // just-approved request stays selected for conversion after leaving its tab,
+  // and an open decision dialog holds the drawer until the user closes it.
   const canJudgeMembership = selectedInQueue || !queue.hasMore || excludedByFilter;
-  const isInList = !retainedPanel && !recentlyApproved && queue.queueSettled && opened !== null && canJudgeMembership
-    ? selectedInQueue
-    : undefined;
+  const isInList =
+    !retainedPanel &&
+    !recentlyApproved &&
+    !decisionDialogOpen &&
+    queue.queueSettled &&
+    opened !== null &&
+    canJudgeMembership
+      ? selectedInQueue
+      : undefined;
   const completeDecision = (result: TaskRequestDto) => {
     if (
       queue.selected?.id === result.id &&
@@ -348,6 +356,7 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
                   queue.setSelectedId(null);
                 },
                 onDecisionComplete: completeDecision,
+                onDecisionDialogOpenChange: setDecisionDialogOpen,
                 onReopenRequest: queue.reopenRequest,
                 getCompletedFocusTarget: completedFocusTarget,
                 onDecisionCloseComplete: clearHandoff,

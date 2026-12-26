@@ -359,5 +359,145 @@ describe('useTaskRequestDecision success toast', () => {
       await waitFor(() => expect(result.current.error).not.toBeNull());
       expect(result.current.dialog?.reasonInvalid).toBe(true);
     });
+
+    it.each([
+      ['approve', 'approved', () => api.approveTaskRequest],
+      ['reject', 'rejected', () => api.rejectTaskRequest],
+      ['request-more-evidence', 'needs_more_evidence', () => api.requestMoreEvidenceForTaskRequest],
+    ] as const)(
+      'blocks locally before refetch, preserves reason, and invalidates queries on real 422 status invalid_transition (%s)',
+      async (action, nextStatus, getMock) => {
+        const mock = getMock();
+        mock.mockReset().mockRejectedValue(
+          new ApiError(422, {
+            code: 'validation.failed',
+            message: 'invalid task request status transition',
+            detail: { fields: [{ path: ['status'], code: 'invalid_transition' }] },
+          }),
+        );
+        const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        const spy = vi.spyOn(queryClient, 'invalidateQueries');
+        const { result, rerender } = renderHook(
+          ({ item }: { item: TaskRequestDto }) =>
+            useTaskRequestDecision({
+              item,
+              currentActorId: '60000000-0000-0000-0000-000000000006',
+              currentRole: 'admin',
+            }),
+          {
+            initialProps: { item: taskRequest },
+            wrapper: ({ children }: PropsWithChildren) => (
+              <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+            ),
+          },
+        );
+
+        act(() => {
+          if (action === 'approve') result.current.approve();
+          else if (action === 'reject') result.current.reject();
+          else result.current.requestEvidence();
+        });
+        act(() => result.current.changeValue('작성한 결정 사유'));
+        submitDecision(result.current);
+        await waitFor(() => expect(result.current.error).not.toBeNull());
+
+        // Block holds immediately from the refusal itself, BEFORE any refetch arrives.
+        expect(result.current.dialog).toMatchObject({
+          requestId: taskRequest.id,
+          action,
+          value: '작성한 결정 사유',
+          error: TASK_REQUEST_COPY.decisionAlreadyHandled,
+          reasonInvalid: false,
+          blocked: true,
+        });
+
+        // Typing neither unblocks nor clears the message.
+        act(() => result.current.changeValue('작성한 결정 사유 추가'));
+        expect(result.current.dialog).toMatchObject({
+          value: '작성한 결정 사유 추가',
+          error: TASK_REQUEST_COPY.decisionAlreadyHandled,
+          reasonInvalid: false,
+          blocked: true,
+        });
+
+        // Second submit sends nothing.
+        submitDecision(result.current);
+        expect(mock).toHaveBeenCalledTimes(1);
+
+        // Queries and counts are invalidated.
+        const keys = spy.mock.calls.map((c) => JSON.stringify(c[0]?.queryKey));
+        expect(keys).toContain(JSON.stringify(['task-requests']));
+        expect(keys).toContain(JSON.stringify(['task-request']));
+        expect(keys).toContain(JSON.stringify(['nav-counts']));
+        expect(keys).toContain(JSON.stringify(['home-pending-task-requests']));
+
+        // Refetch delivers the decided DTO of the same id: dialog and typed text survive.
+        rerender({ item: { ...taskRequest, status: nextStatus } });
+        expect(result.current.dialog).toMatchObject({
+          requestId: taskRequest.id,
+          action,
+          value: '작성한 결정 사유 추가',
+          error: TASK_REQUEST_COPY.decisionAlreadyHandled,
+          reasonInvalid: false,
+          blocked: true,
+        });
+
+        // Closing and reopening on a decidable request is not blocked.
+        act(() => result.current.close());
+        expect(result.current.dialog).toBeNull();
+        rerender({ item: taskRequest });
+        act(() => {
+          if (action === 'approve') result.current.approve();
+          else if (action === 'reject') result.current.reject();
+          else result.current.requestEvidence();
+        });
+        expect(result.current.dialog).toMatchObject({
+          requestId: taskRequest.id,
+          action,
+          value: '',
+          error: null,
+        });
+        expect(result.current.dialog?.blocked).toBeFalsy();
+      },
+    );
+
+    it.each([
+      [
+        'validation.sensitive_reason_required',
+        new ApiError(422, { code: 'validation.sensitive_reason_required', message: 'reason required' }),
+      ],
+      [
+        'validation.failed on non-status field with invalid_transition code',
+        new ApiError(422, {
+          code: 'validation.failed',
+          message: 'bad reason',
+          detail: { fields: [{ path: ['reason'], code: 'invalid_transition' }] },
+        }),
+      ],
+    ] as const)('keeps field error and allows retry for other 422 (%s)', async (_label, err) => {
+      api.rejectTaskRequest
+        .mockReset()
+        .mockRejectedValueOnce(err)
+        .mockResolvedValue({ ...taskRequest, status: 'rejected' });
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const spy = vi.spyOn(queryClient, 'invalidateQueries');
+      const { result } = renderDecision(queryClient);
+
+      act(() => result.current.reject());
+      act(() => result.current.changeValue('사유'));
+      submitDecision(result.current);
+      await waitFor(() => expect(result.current.error).not.toBeNull());
+
+      expect(result.current.dialog?.reasonInvalid).toBe(true);
+      expect(result.current.dialog?.blocked).toBeFalsy();
+      expect(spy).not.toHaveBeenCalled();
+
+      // Editing clears error and retry sends again.
+      act(() => result.current.changeValue('보완한 사유'));
+      expect(result.current.dialog?.error).toBeNull();
+      submitDecision(result.current);
+      await waitFor(() => expect(result.current.result).not.toBeNull());
+      expect(api.rejectTaskRequest).toHaveBeenCalledTimes(2);
+    });
   });
 });

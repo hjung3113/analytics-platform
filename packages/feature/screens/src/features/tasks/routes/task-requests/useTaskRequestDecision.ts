@@ -7,6 +7,7 @@ import {
   requestMoreEvidenceForTaskRequest,
 } from '../../../../lib/api/task-requests';
 import type { ApiError } from '../../../../lib/api/types';
+import { hasValidationField } from '../../../../lib/api/validationFields';
 import { TASK_REQUEST_COPY } from '../../../../lib/copy/task-requests';
 import { useHostNavigate, useHostNotice, useHostSeam } from '../../../../lib/host/host-seam';
 import { searchHref } from '../../../../lib/host/search';
@@ -120,7 +121,8 @@ export function useTaskRequestDecision({
   const decisionBlocked =
     decisionDialog !== null &&
     decisionDialog.requestId === item.id &&
-    ((decisionDialog.action === 'approve' && !canApprove) ||
+    (Boolean(decisionDialog.blocked) ||
+      (decisionDialog.action === 'approve' && !canApprove) ||
       (decisionDialog.action === 'reject' && !canReject) ||
       (decisionDialog.action === 'request-more-evidence' && !canRequestEvidence));
   const dialog: DecisionDialogState | null =
@@ -130,7 +132,7 @@ export function useTaskRequestDecision({
         ? {
             ...decisionDialog,
             blocked: true,
-            error: decisionDialog.error ?? TASK_REQUEST_COPY.decisionComplete,
+            error: decisionDialog.error ?? TASK_REQUEST_COPY.decisionAlreadyHandled,
             reasonInvalid: decisionDialog.error !== null ? (decisionDialog.reasonInvalid ?? false) : false,
           }
         : decisionDialog;
@@ -187,16 +189,32 @@ export function useTaskRequestDecision({
       setIsDecisionSubmitting(false);
       // #561: computed outside the updater; React runs updaters during render, so a throw
       // there (a non-ApiError has no envelope) would take down the whole screen.
-      const message = mapUnknownError(err).message;
-      // Only a validation rejection points at the reason field; 409/404/429/network do not.
+      const invalidTransition = hasValidationField(err, 'status', 'invalid_transition');
+      const message = invalidTransition
+        ? TASK_REQUEST_COPY.decisionAlreadyHandled
+        : mapUnknownError(err).message;
+      // Only a validation rejection points at the reason field; invalid_transition and 409/404/429/network do not.
       const reasonInvalid =
-        err.code === 'validation.failed' || err.code === 'validation.sensitive_reason_required';
-      if (err.status === 409 || err.status === 404) {
+        !invalidTransition &&
+        (err?.code === 'validation.failed' || err?.code === 'validation.sensitive_reason_required');
+      if (invalidTransition) {
+        invalidateNavCounts(queryClient);
+        void queryClient.invalidateQueries({ queryKey: ['task-requests'] });
+        void queryClient.invalidateQueries({ queryKey: ['task-request'] });
+        void queryClient.invalidateQueries({ queryKey: ['home-pending-task-requests'] });
+      } else if (err?.status === 409 || err?.status === 404) {
         void queryClient.invalidateQueries({ queryKey: ['task-requests'] });
         void queryClient.invalidateQueries({ queryKey: ['task-request'] });
       }
       setDecisionDialog((current) => {
-        if (current) return { ...current, error: message, reasonInvalid };
+        if (current) {
+          return {
+            ...current,
+            error: message,
+            reasonInvalid,
+            ...(invalidTransition ? { blocked: true } : {}),
+          };
+        }
         notifyError(message);
         return current;
       });
@@ -256,7 +274,9 @@ export function useTaskRequestDecision({
 
   function changeValue(value: string): void {
     setDecisionDialog((current) =>
-      current ? { ...current, value, error: decisionBlocked ? current.error : null } : current,
+      current
+        ? { ...current, value, error: current.blocked || decisionBlocked ? current.error : null }
+        : current,
     );
   }
 

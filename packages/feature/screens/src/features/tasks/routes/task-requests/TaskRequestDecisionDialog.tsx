@@ -166,6 +166,8 @@ export function TaskRequestDecisionDialog({
           };
   const inputId = `task-request-${content?.action}-reason`;
   const reasonRef = React.useRef<HTMLTextAreaElement>(null);
+  const cancelRef = React.useRef<HTMLButtonElement>(null);
+  const submitRef = React.useRef<HTMLButtonElement>(null);
   const serverReasonError =
     content && content.error !== null && content.reasonInvalid !== false
       ? content.error
@@ -184,6 +186,19 @@ export function TaskRequestDecisionDialog({
   React.useLayoutEffect(() => {
     if (serverReasonError) reasonRef.current?.focus();
   }, [opening.key, serverReasonError]);
+  const isBlocked = Boolean(liveDialog?.blocked);
+  React.useLayoutEffect(() => {
+    if (!isBlocked) return;
+    const active = document.activeElement;
+    if (
+      !active ||
+      active === document.body ||
+      active === submitRef.current ||
+      (active instanceof HTMLButtonElement && active.disabled)
+    ) {
+      cancelRef.current?.focus();
+    }
+  }, [opening.key, isBlocked]);
   const fieldError = errors.reason ?? serverReasonError;
   const submit = handleSubmit({ reason: content?.value ?? '' });
   const surface = useFormSurface({
@@ -285,6 +300,7 @@ export function TaskRequestDecisionDialog({
             )}
             <DialogFooter spacing="compact">
               <Button
+                ref={cancelRef}
                 type="button"
                 variant="secondary"
                 disabled={isSubmitting || successfulClose}
@@ -301,6 +317,7 @@ export function TaskRequestDecisionDialog({
                 취소
               </Button>
               <Button
+                ref={submitRef}
                 type="submit"
                 disabled={successfulClose || Boolean(liveDialog?.blocked)}
                 aria-busy={isSubmitting}
