@@ -1,4 +1,5 @@
 import { ME_QUERY_KEY } from '../../../../lib/auth/useMe';
+import { vocListKey } from '../../../../lib/cross-system/vocReadState';
 import { TriageRoute } from '../../../../test/screen-host/features/voc/routes/TriageRoute';
 import type { VocListItem } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -162,7 +163,7 @@ it('skips stale cached tab refresh motion, then preserves motion and scroll for 
   await screen.findByRole('heading', { name: 'Queue item 2' });
   await waitFor(() => expect(client.isFetching()).toBe(0));
   client.setQueryData(
-    ['vocs', 'triage', undefined, 'high', undefined, undefined, undefined, undefined, undefined],
+    vocListKey(client, { view: 'triage', tab: 'high' }),
     { items: rows },
     { updatedAt: Date.now() - 60_000 },
   );

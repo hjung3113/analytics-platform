@@ -1,5 +1,6 @@
 import { apiPath } from '../../../lib/api/path';
 import { apiRequest } from '../../../lib/api/client';
+import { vocPrefix } from '../../../lib/cross-system/vocReadState';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
 import { invalidateRecovery } from '../../../lib/query/recovery';
 import { recordVocNoFollowUpRequestSchema, vocNoFollowUpResponseSchema } from '@ap/feature-shared';
@@ -24,7 +25,7 @@ export function useVocNoFollowUp() {
     onSuccess: async (_, intent) => {
       invalidateNavCounts(client);
       await Promise.all([
-        client.invalidateQueries({ queryKey: ['voc', intent.vocId] }),
+        client.invalidateQueries({ queryKey: vocPrefix(intent.vocId) }),
         client.invalidateQueries({ queryKey: ['vocs'] }),
         invalidateRecovery(client),
         client.invalidateQueries({ queryKey: ['dashboard-area-report'] }),

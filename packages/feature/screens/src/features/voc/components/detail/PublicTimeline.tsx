@@ -12,14 +12,25 @@
 // right visibility surface by the BE.
 
 import type * as React from 'react';
+import { useVocReadState } from '../../../../lib/cross-system/vocReadState';
 import { useVocConversation } from '../../hooks/useVocConversation';
 import { ConversationEntries, type TimelineProps } from './ConversationEntries';
 
-export function PublicTimeline({ vocId, ...props }: TimelineProps): React.ReactElement {
+export function PublicTimeline({ vocId, inline, hasMore, ...props }: TimelineProps): React.ReactElement {
   const query = useVocConversation({ vocId });
+  const { refusal, inlineSuppressed } = useVocReadState(vocId);
   const pageEntries =
     query.data?.pages
       .flatMap((p) => p.items)
       .filter((e) => e.kind === 'public_update' || e.kind === 'reporter_reply') ?? [];
-  return <ConversationEntries {...props} query={query} pageEntries={pageEntries} />;
+  return (
+    <ConversationEntries
+      {...props}
+      inline={inlineSuppressed ? [] : inline}
+      hasMore={inlineSuppressed ? false : hasMore}
+      query={query}
+      refusal={refusal}
+      pageEntries={pageEntries}
+    />
+  );
 }

@@ -17,6 +17,7 @@ import { invalidateRecovery } from '../../../lib/query/recovery';
 //     resolves.
 
 import { ApiError } from '../../../lib/api/types';
+import { vocPrefix } from '../../../lib/cross-system/vocReadState';
 import { useHostNotice } from '../../../lib/host/host-seam';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
 import type { VocListItem } from '@ap/feature-shared';
@@ -134,7 +135,7 @@ export function useTriageCommand({
         }
         if (output && !isTriageFullOutput(output)) {
           void queryClient.invalidateQueries({
-            queryKey: ['voc', input.vocId],
+            queryKey: vocPrefix(input.vocId),
             refetchType: 'active',
           });
         }

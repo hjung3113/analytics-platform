@@ -70,6 +70,7 @@ vi.mock('@ap/ui', async (importOriginal) => {
 import { uploadAttachment } from '../../../../lib/api/attachments';
 import { toast } from 'sonner';
 import { ComposerSection } from '../../components/detail/ComposerSection';
+import { vocDetailKey, vocPrefix } from '../../../../lib/cross-system/vocReadState';
 import { jsonResponse } from '../../../../test/json-response';
 import { makeQueryWrapper } from '../../../../test/query-wrapper';
 
@@ -399,7 +400,7 @@ describe('Composer flow — integration (C6.3)', () => {
     });
 
     // Pre-seed the query cache so we can observe invalidation
-    qc.setQueryData(['voc', VOC_ADMIN_VIEW.id], VOC_ADMIN_VIEW);
+    qc.setQueryData(vocDetailKey(qc, VOC_ADMIN_VIEW.id), VOC_ADMIN_VIEW);
 
     const invalidateSpy = vi.spyOn(qc, 'invalidateQueries');
 
@@ -423,7 +424,7 @@ describe('Composer flow — integration (C6.3)', () => {
 
     await waitFor(() => {
       expect(invalidateSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ queryKey: ['voc', VOC_ADMIN_VIEW.id] }),
+        expect.objectContaining({ queryKey: vocPrefix(VOC_ADMIN_VIEW.id) }),
       );
     });
   });

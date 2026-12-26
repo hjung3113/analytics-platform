@@ -10,6 +10,7 @@ import * as React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../../../../lib/api';
+import { vocPrefix } from '../../../../lib/cross-system/vocReadState';
 import {
   isCrossManagedSystemError,
   useConfirmVocRecommendation,
@@ -134,7 +135,7 @@ describe('#168 recommendation hooks', () => {
       ['voc-recommendations', VOC_ID],
       ['voc-clusters'],
       ['voc-cluster', CLUSTER_ID],
-      ['voc', VOC_ID],
+      vocPrefix(VOC_ID),
     ]);
     spy.mockRestore();
   });

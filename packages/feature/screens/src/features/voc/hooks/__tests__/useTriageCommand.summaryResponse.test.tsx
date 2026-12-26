@@ -1,4 +1,5 @@
 import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
+import { vocDetailKey } from '../../../../lib/cross-system/vocReadState';
 import { noticeMessages, registerNoticeHost } from '../../../../test/notice-host';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
@@ -128,7 +129,7 @@ describe('useTriageCommand with a summary response (#1187)', () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
-    queryClient.setQueryData(['voc', VOC_ID], FULL_VOC);
+    queryClient.setQueryData(vocDetailKey(queryClient, VOC_ID), FULL_VOC);
     const wrapper = ({ children }: { children: React.ReactNode }) => (
       <QueryClientProvider client={queryClient}>
         <SummaryCacheObserver />
@@ -149,8 +150,8 @@ describe('useTriageCommand with a summary response (#1187)', () => {
     await waitFor(() => expect(result.current.isSubmitting).toBe(false));
     expect(noticeMessages('error')).toEqual([]);
 
-    await waitFor(() => expect(queryClient.getQueryData(['voc', VOC_ID])).toEqual(SUMMARY_VOC));
-    const forwardCacheValue = queryClient.getQueryData(['voc', VOC_ID]);
+    await waitFor(() => expect(queryClient.getQueryData(vocDetailKey(queryClient, VOC_ID))).toEqual(SUMMARY_VOC));
+    const forwardCacheValue = queryClient.getQueryData(vocDetailKey(queryClient, VOC_ID));
     expect(vocSummaryEnvelopeSchema.parse(forwardCacheValue)).toEqual(SUMMARY_VOC);
     expect(forwardCacheValue).toEqual(SUMMARY_VOC);
     expect(forwardCacheValue).not.toHaveProperty('title');
@@ -164,7 +165,7 @@ describe('useTriageCommand with a summary response (#1187)', () => {
       expect(noticeMessages('error')).toContain(COMPENSATE_FAILURE_TOAST);
     });
 
-    const refetchedCacheValue = queryClient.getQueryData(['voc', VOC_ID]);
+    const refetchedCacheValue = queryClient.getQueryData(vocDetailKey(queryClient, VOC_ID));
     expect(vocSummaryEnvelopeSchema.parse(refetchedCacheValue)).toEqual(SUMMARY_VOC);
     expect(refetchedCacheValue).toEqual(SUMMARY_VOC);
     expect(vocDetailEnvelopeSchema.safeParse(refetchedCacheValue).success).toBe(false);
@@ -191,7 +192,7 @@ describe('useTriageCommand with a summary response (#1187)', () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
-    queryClient.setQueryData(['voc', VOC_ID], FULL_VOC);
+    queryClient.setQueryData(vocDetailKey(queryClient, VOC_ID), FULL_VOC);
     const wrapper = ({ children }: { children: React.ReactNode }) => (
       <QueryClientProvider client={queryClient}>
         <SummaryCacheObserver />
@@ -206,7 +207,7 @@ describe('useTriageCommand with a summary response (#1187)', () => {
     await waitFor(() => expect(result.current.isSubmitting).toBe(false));
 
     expect(detailReads).toBe(0);
-    expect(queryClient.getQueryState(['voc', VOC_ID])?.isInvalidated).toBe(false);
-    expect(queryClient.getQueryData(['voc', VOC_ID])).toEqual(FULL_VOC);
+    expect(queryClient.getQueryState(vocDetailKey(queryClient, VOC_ID))?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryData(vocDetailKey(queryClient, VOC_ID))).toEqual(FULL_VOC);
   });
 });

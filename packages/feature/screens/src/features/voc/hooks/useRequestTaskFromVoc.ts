@@ -1,6 +1,7 @@
 import { apiPath } from '../../../lib/api/path';
 import { apiClient } from '../../../lib/api/client';
 import type { ApiError } from '../../../lib/api/types';
+import { vocPrefix } from '../../../lib/cross-system/vocReadState';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
 import { invalidateRecovery } from '../../../lib/query/recovery';
 import type { CreateTaskRequestFromVocRequest, TaskRequestDto } from '@ap/feature-shared';
@@ -30,7 +31,7 @@ export function useRequestTaskFromVoc(
     onSuccess: (data) => {
       void invalidateRecovery(queryClient);
       invalidateNavCounts(queryClient);
-      void queryClient.invalidateQueries({ queryKey: ['voc', vocId] });
+      void queryClient.invalidateQueries({ queryKey: vocPrefix(vocId) });
       void queryClient.invalidateQueries({ queryKey: ['task-requests'] });
       void queryClient.invalidateQueries({ queryKey: ['entity-links'] });
       onSuccess?.(data);

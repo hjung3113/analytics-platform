@@ -52,6 +52,7 @@ vi.mock('../../../hooks/useVocEditDescriptionMutation', () => ({
 
 import { useVocEditDescriptionMutation } from '../../../hooks/useVocEditDescriptionMutation';
 import { EditDescriptionModal } from '../EditDescriptionModal';
+import { vocPrefix } from '../../../../../lib/cross-system/vocReadState';
 import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
 // ── Fixture ─────────────────────────────────────────────────────────────────
@@ -200,7 +201,7 @@ describe('<EditDescriptionModal>', () => {
 
     // ['voc', id] must be invalidated
     expect(invalidateSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ queryKey: ['voc', VOC.id] }),
+      expect.objectContaining({ queryKey: vocPrefix(VOC.id) }),
     );
   });
 

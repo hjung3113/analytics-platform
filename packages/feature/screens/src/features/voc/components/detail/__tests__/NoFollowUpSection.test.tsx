@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NoFollowUpSection } from '../NoFollowUpSection';
+import { vocPrefix } from '../../../../../lib/cross-system/vocReadState';
 
 const request = vi.hoisted(() => vi.fn());
 vi.mock('../../../../../lib/api/client', async (original) => ({
@@ -60,7 +61,7 @@ describe('VOC no-follow-up detail', () => {
     );
     const { client } = setup();
     for (const key of [
-      ['voc', id],
+      vocPrefix(id),
       ['vocs'],
       ['nav-counts'],
       ['recovery'],
@@ -81,7 +82,7 @@ describe('VOC no-follow-up detail', () => {
     await act(async () => resolve({ data: {} }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     for (const key of [
-      ['voc', id],
+      vocPrefix(id),
       ['vocs'],
       ['nav-counts'],
       ['recovery'],

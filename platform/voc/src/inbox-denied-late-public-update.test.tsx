@@ -105,22 +105,24 @@ it('keeps a late Public Update response out of the detail cache after an Inbox d
   await act(async () => { await featureQueryClient.refetchQueries({ queryKey: ['vocs', 'inbox', 'pages'], type: 'active' }); });
   await screen.findByRole('heading', { name: 'VOC 처리함', level: 3 });
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-  expect(featureQueryClient.getQueryState(DETAIL_KEY)).toBeUndefined();
+  const detailQuery = () =>
+    featureQueryClient.getQueryCache().find({ queryKey: DETAIL_KEY, exact: false, predicate: (q) => typeof q.queryKey[2] === 'number' });
+  expect(detailQuery()).toBeUndefined();
 
   await act(async () => { releasePublicUpdate(json(LATE_PUBLIC_UPDATE, 201)); });
   await waitFor(() => expect(publicUpdateMutation()).toBe('success'));
 
   detailPending = true;
   await reopen();
-  await waitFor(() => expect(featureQueryClient.getQueryState(DETAIL_KEY)).toBeDefined());
+  await waitFor(() => expect(detailQuery()).toBeDefined());
   const assertNoFullDetail = () => {
-    expect(featureQueryClient.getQueryData(DETAIL_KEY)).toBeUndefined();
+    expect(detailQuery()?.state.data).toBeUndefined();
     expect(screen.queryByRole('dialog', { name: FULL_TITLE })).toBeNull();
     expect(screen.queryByText(FULL_TITLE)).toBeNull();
     expect(screen.queryByText(FULL_BODY)).toBeNull();
   };
   assertNoFullDetail();
   await waitFor(() => expect(detailReads()).toHaveLength(2));
-  expect(featureQueryClient.getQueryState(DETAIL_KEY)?.fetchStatus).toBe('fetching');
+  expect(detailQuery()?.state.fetchStatus).toBe('fetching');
   assertNoFullDetail();
 });

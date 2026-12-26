@@ -5,6 +5,7 @@ import {
   undoNoticeRenderer,
 } from '../../../../../test/notice-host';
 import { ME_QUERY_KEY, type MeResponse, useMeBridge } from '../../../../../lib/api/me';
+import { vocDetailKey } from '../../../../../lib/cross-system/vocReadState';
 import type { TipTapDoc, TipTapEditor } from '@ap/ui';
 import type { VocDetailEnvelope, VocListItem } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -247,7 +248,7 @@ function setup({
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  if (seededDetail !== undefined) client.setQueryData(['voc', seededDetail.id], seededDetail);
+  if (seededDetail !== undefined) client.setQueryData(vocDetailKey(client, seededDetail.id), seededDetail);
   if (Screen === WithSessionRead) client.setQueryData(ME_QUERY_KEY, ME);
   const onProcessed = vi.fn();
   const rendered = render(
@@ -374,11 +375,11 @@ describe('VOC triage confirm and Public Update', () => {
 
     let invalidation!: Promise<void>;
     await act(async () => {
-      invalidation = client.invalidateQueries({ queryKey: ['voc', VOC_ID], exact: true });
+      invalidation = client.invalidateQueries({ queryKey: vocDetailKey(client, VOC_ID), exact: true });
       await refetch.started;
     });
 
-    await waitFor(() => expect(client.getQueryState(['voc', VOC_ID])?.fetchStatus).toBe('fetching'));
+    await waitFor(() => expect(client.getQueryState(vocDetailKey(client, VOC_ID))?.fetchStatus).toBe('fetching'));
     expect(screen.queryByText(VOC_TRIAGE_PUBLIC_UPDATE_COPY.loading)).not.toBeInTheDocument();
     expect(screen.getByTestId('editor-public-update')).toHaveValue('작성 중인 답변');
     refetch.release();
@@ -390,16 +391,17 @@ describe('VOC triage confirm and Public Update', () => {
     confirmTriage();
     await waitForPublicUpdateDialog();
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ code: 'permission.denied', message: 'no' }, 403)));
-    await act(async () => client.refetchQueries({ queryKey: ['voc', VOC_ID], exact: true }));
+    await act(async () => client.refetchQueries({ queryKey: vocDetailKey(client, VOC_ID), exact: true }));
     expect(await screen.findByText(VOC_TRIAGE_PUBLIC_UPDATE_COPY.loadError)).toBeInTheDocument();
     expect(screen.queryByTestId('editor-public-update')).not.toBeInTheDocument();
   });
 
   it.each([
-    { read: '/me', queryKey: ME_QUERY_KEY },
-    { read: 'the VOC', queryKey: ['voc', VOC_ID] },
-  ])('keeps the dialog and the typed text after a 401 on $read (#4757)', async ({ queryKey }) => {
+    { read: '/me', getKey: () => ME_QUERY_KEY },
+    { read: 'the VOC', getKey: (c: QueryClient) => vocDetailKey(c, VOC_ID) },
+  ])('keeps the dialog and the typed text after a 401 on $read (#4757)', async ({ getKey }) => {
     const { client } = setup({ Screen: WithSessionRead });
+    const queryKey = getKey(client);
     confirmTriage();
     await waitForPublicUpdateDialog();
     const editor = screen.getByTestId('editor-public-update');

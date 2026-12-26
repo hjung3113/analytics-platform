@@ -1,10 +1,18 @@
 import { concreteListSystemId, isListForbidden, listForbiddenHint } from '../../../lib/cross-system/useListDenial';
+import {
+  clearVocListRefusal,
+  consumeSeededListRefusal,
+  nextVocReadSeq,
+  recordVocListRefusal,
+  useVocListReadState,
+  vocListPagesKeyForGeneration,
+} from '../../../lib/cross-system/vocReadState';
 import { permissionCheckStatus } from '../../../lib/cross-system/permission-check-status';
 import { permissionCheckQueryOptions } from '../../../lib/cross-system/usePermissionCheckBridge';
 import { placeholderDataForSearchOnly } from '../../../lib/query/placeholder-data-for-search';
-import { hashKey, useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { isFinalAnswer, withdrawAnswers } from '../../../lib/query/refused-read';
+import { hashKey, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { vocListPagesKey } from '../lib/voc-list-pages-cache';
 import { type UseVocListParams, type VocListPage, fetchVocListPage } from './useVocList';
 
 export const VOC_PAGE_SIZE = 50;
@@ -59,8 +67,10 @@ export type UseVocListPagesParams = Pick<
  */
 export function useVocListPages(params: UseVocListPagesParams) {
   const { view, managedSystemId, tab, q, filters, sort } = params;
+  const client = useQueryClient();
+  const { generation } = useVocListReadState(view);
   // q sits in a plain-object segment so placeholderDataForSearchOnly can drop it.
-  const queryKey = [...vocListPagesKey(view), { managedSystemId, tab, q, filters, sort }] as const;
+  const queryKey = vocListPagesKeyForGeneration(view, { managedSystemId, tab, q, filters, sort }, generation);
   // TanStack supplies the last data-bearing query, which may predate a pending
   // search. Track the immediately requested key too, so a later tab click cannot
   // inherit that search's exception. State adjustment avoids render-time ref writes.
@@ -101,14 +111,32 @@ export function useVocListPages(params: UseVocListPagesParams) {
         ? undefined
         : placeholderPages(queryKey, transition.allowTabChange, previousData, previousQuery),
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ signal, pageParam }) =>
-      fetchVocListPage(
-        { view, managedSystemId, tab, q, filters, sort, limit: VOC_PAGE_SIZE, pinVocId: undefined },
-        { signal, cursor: pageParam },
-      ),
+    queryFn: async ({ signal, pageParam }) => {
+      const seeded = consumeSeededListRefusal(client, queryKey);
+      if (seeded !== undefined) throw seeded;
+      const readSeq = nextVocReadSeq();
+      const data = await withdrawAnswers(
+        () =>
+          fetchVocListPage(
+            { view, managedSystemId, tab, q, filters, sort, limit: VOC_PAGE_SIZE, pinVocId: undefined },
+            { signal, cursor: pageParam },
+          ),
+        (error) => {
+          if (signal.aborted) return [];
+          if (isListForbidden(error)) return recordVocListRefusal(client, view, generation, error);
+          const own = client.getQueryCache().find({ queryKey, exact: true });
+          return own ? [own] : [];
+        },
+      );
+      if (!signal.aborted) {
+        const standing = clearVocListRefusal(client, view, generation, readSeq);
+        if (standing) throw standing.error;
+      }
+      return data;
+    },
     getNextPageParam: (last: VocListPage) => (last.page?.has_more ? last.page.cursor : undefined),
     staleTime: 30_000,
-    retry: (failureCount, error) => !isListForbidden(error) && failureCount < 1,
+    retry: (failureCount, error) => !isFinalAnswer(error) && failureCount < 1,
   });
   const requestable = listForbiddenHint(list.error);
   const target = requestable?.managed_system_id;

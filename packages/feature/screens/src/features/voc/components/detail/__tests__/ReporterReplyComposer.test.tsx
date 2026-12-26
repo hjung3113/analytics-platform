@@ -54,6 +54,7 @@ vi.mock('@ap/ui', async (importActual) => {
 import type { MeResponse } from '../../../../../lib/auth/useMe';
 import type { VocDetailEnvelope } from '@ap/feature-shared';
 import { ReporterReplyComposer } from '../ReporterReplyComposer';
+import { vocPrefix } from '../../../../../lib/cross-system/vocReadState';
 import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
@@ -174,7 +175,7 @@ describe('<ReporterReplyComposer>', () => {
 
     await waitFor(() => {
       expect(invalidateSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ queryKey: ['voc', BASE_VOC.id] }),
+        expect.objectContaining({ queryKey: vocPrefix(BASE_VOC.id) }),
       );
     });
   });

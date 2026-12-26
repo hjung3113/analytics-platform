@@ -12,12 +12,14 @@
 
 import type { TipTapDoc } from '@ap/ui';
 import { useCallback, useReducer } from 'react';
+import { areDraftDocsEqual } from '../../cross-system/progress-notes/useDraftSendRevision';
 
 export type ComposerSurface = 'public' | 'reply' | 'internal';
 
 // REV-1 #7: draft values are TipTapDoc | null (not string) so rich content is preserved.
 interface DraftState {
   vocId: string;
+  generation: number;
   public: TipTapDoc | null;
   reply: TipTapDoc | null;
   internal: TipTapDoc | null;
@@ -26,11 +28,18 @@ interface DraftState {
 type DraftAction =
   | { type: 'SET'; surface: ComposerSurface; value: TipTapDoc | null }
   | { type: 'CLEAR'; surface: ComposerSurface }
+  | {
+      type: 'CLEAR_IF_MATCHES';
+      surface: ComposerSurface;
+      sentDoc: TipTapDoc;
+      expectedVocId: string;
+      expectedGeneration: number;
+    }
   | { type: 'CLEAR_ALL' }
   | { type: 'RESET_FOR_VOC'; vocId: string };
 
-function makeInitial(vocId: string): DraftState {
-  return { vocId, public: null, reply: null, internal: null };
+function makeInitial(vocId: string, generation = 0): DraftState {
+  return { vocId, generation, public: null, reply: null, internal: null };
 }
 
 function draftReducer(state: DraftState, action: DraftAction): DraftState {
@@ -39,12 +48,24 @@ function draftReducer(state: DraftState, action: DraftAction): DraftState {
       return { ...state, [action.surface]: action.value };
     case 'CLEAR':
       return { ...state, [action.surface]: null };
+    case 'CLEAR_IF_MATCHES':
+      return state.vocId === action.expectedVocId &&
+        state.generation === action.expectedGeneration &&
+        areDraftDocsEqual(state[action.surface], action.sentDoc)
+        ? { ...state, [action.surface]: null }
+        : state;
     case 'CLEAR_ALL':
-      return { ...state, public: null, reply: null, internal: null };
+      return {
+        ...state,
+        generation: state.generation + 1,
+        public: null,
+        reply: null,
+        internal: null,
+      };
     case 'RESET_FOR_VOC':
       // Idempotent — if the reducer has already absorbed the new vocId, no-op.
       if (state.vocId === action.vocId) return state;
-      return makeInitial(action.vocId);
+      return makeInitial(action.vocId, state.generation + 1);
     default:
       return state;
   }
@@ -55,7 +76,7 @@ function draftReducer(state: DraftState, action: DraftAction): DraftState {
 export interface ComposerDraftHandle {
   getDraft: (surface: ComposerSurface) => TipTapDoc | null;
   setDraft: (surface: ComposerSurface, value: TipTapDoc | null) => void;
-  clearDraft: (surface: ComposerSurface) => void;
+  clearDraft: (surface: ComposerSurface, sentDoc?: TipTapDoc | null) => void;
   clearAll: () => void;
   state: { public: TipTapDoc | null; reply: TipTapDoc | null; internal: TipTapDoc | null };
 }
@@ -66,13 +87,14 @@ export interface ComposerDraftHandle {
  * drafts on the same render, not on the next one (REV-2 #7).
  */
 export function useComposerDraft(vocId: string): ComposerDraftHandle {
-  const [stored, dispatch] = useReducer(draftReducer, vocId, makeInitial);
+  const [stored, dispatch] = useReducer(draftReducer, vocId, (id) => makeInitial(id));
 
   // Synchronously derive the state visible to consumers on THIS render. If the
   // stored reducer state still references the prior vocId (CLEAR_ALL hasn't
   // landed yet), expose fresh empty drafts so children never see stale data
   // on the first render with a new vocId.
-  const effective: DraftState = stored.vocId === vocId ? stored : makeInitial(vocId);
+  const effective: DraftState =
+    stored.vocId === vocId ? stored : makeInitial(vocId, stored.generation + 1);
   if (stored.vocId !== vocId) {
     // Schedule the reducer catch-up. React de-duplicates by reference so this
     // doesn't loop — the next render reads stored.vocId === vocId and skips.
@@ -88,9 +110,23 @@ export function useComposerDraft(vocId: string): ComposerDraftHandle {
     dispatch({ type: 'SET', surface, value });
   }, []);
 
-  const clearDraft = useCallback((surface: ComposerSurface) => {
-    dispatch({ type: 'CLEAR', surface });
-  }, []);
+  const expectedGeneration = effective.generation;
+  const clearDraft = useCallback(
+    (surface: ComposerSurface, sentDoc?: TipTapDoc | null) => {
+      if (sentDoc) {
+        dispatch({
+          type: 'CLEAR_IF_MATCHES',
+          surface,
+          sentDoc,
+          expectedVocId: vocId,
+          expectedGeneration,
+        });
+      } else {
+        dispatch({ type: 'CLEAR', surface });
+      }
+    },
+    [vocId, expectedGeneration],
+  );
 
   const clearAll = useCallback(() => {
     dispatch({ type: 'CLEAR_ALL' });

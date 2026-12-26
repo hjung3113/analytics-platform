@@ -19,7 +19,7 @@
 // draft, show DirtyConfirmation before completing the close. Draft dirtiness is tracked
 // via a shared ref that each composer signals upward via the `onDirtyChange` callback.
 
-import { type ComposerSurface, useComposerDraft } from '../../hooks/useComposerDraft';
+import { type ComposerDraftHandle, type ComposerSurface, useComposerDraft } from '../../hooks/useComposerDraft';
 import { useComposerVisibility } from '../../hooks/useComposerVisibility';
 import type { MeResponse } from '../../../../lib/api/me';
 import { type VocDetailEnvelope, isTipTapDocStructurallyEmpty } from '@ap/feature-shared';
@@ -67,6 +67,8 @@ export interface ComposerSectionProps {
   onConversationPosted?: (tab: 'public' | 'internal') => void;
   /** Registers a discard callback so a parent route guard drops all composer drafts on 버리기. */
   onRegisterDiscard?: (discard: (() => void) | null) => void;
+  /** Optional lifted draft state kept across detail re-reads. */
+  draft?: ComposerDraftHandle;
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
@@ -79,13 +81,18 @@ export function ComposerSection({
   onDirtyChange,
   onConversationPosted,
   onRegisterDiscard,
+  draft: liftedDraft,
 }: ComposerSectionProps): React.ReactElement | null {
   const visibility = useComposerVisibility(voc, me, canTriage);
   // REV-1 #7: draft state is now wired into all three composers as controlled props.
-  const draft = useComposerDraft(voc.id);
+  const localDraft = useComposerDraft(voc.id);
+  const draft = liftedDraft ?? localDraft;
 
-  // Determine the default (leftmost visible) tab surface.
+  // Determine the default tab surface, preferring a visible surface that already holds lifted draft text.
   function getDefaultTab(): ComposerSurface {
+    if (visibility?.showPublic && !isTipTapDocStructurallyEmpty(draft.state.public)) return 'public';
+    if (visibility?.showReply && !isTipTapDocStructurallyEmpty(draft.state.reply)) return 'reply';
+    if (visibility?.showInternal && !isTipTapDocStructurallyEmpty(draft.state.internal)) return 'internal';
     if (visibility?.showPublic) return 'public';
     if (visibility?.showReply) return 'reply';
     return 'internal';
@@ -251,6 +258,7 @@ export function ComposerSection({
               me={me}
               draftDoc={draft.state.public}
               onDraftChange={(doc) => draft.setDraft('public', doc)}
+              onClearSentDraft={(sentDoc) => draft.clearDraft('public', sentDoc)}
               guardedByParent
               onExtraDirtyChange={setPublicExtraDirty}
               {...(onConversationPosted ? { onPosted: onConversationPosted } : {})}
@@ -265,6 +273,7 @@ export function ComposerSection({
               me={me}
               draftDoc={draft.state.reply}
               onDraftChange={(doc) => draft.setDraft('reply', doc)}
+              onClearSentDraft={(sentDoc) => draft.clearDraft('reply', sentDoc)}
               guardedByParent
               onExtraDirtyChange={setReplyExtraDirty}
               {...(onConversationPosted ? { onPosted: onConversationPosted } : {})}
@@ -279,6 +288,7 @@ export function ComposerSection({
               me={me}
               draftDoc={draft.state.internal}
               onDraftChange={(doc) => draft.setDraft('internal', doc)}
+              onClearSentDraft={(sentDoc) => draft.clearDraft('internal', sentDoc)}
               guardedByParent
               onExtraDirtyChange={setInternalExtraDirty}
               {...(onConversationPosted

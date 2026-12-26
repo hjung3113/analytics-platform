@@ -54,6 +54,11 @@ function fingerprintDraft(snapshot: DraftSnapshot): string {
   );
 }
 
+/** Compares two TipTap draft documents with the same canonicalization as `useDraftSendRevision`. */
+export function areDraftDocsEqual(a: TipTapDoc | null, b: TipTapDoc | null): boolean {
+  return JSON.stringify(canonicalize(a ?? null)) === JSON.stringify(canonicalize(b ?? null));
+}
+
 export function useDraftSendRevision(
   scopeKey: string | number,
   current: DraftSnapshot,

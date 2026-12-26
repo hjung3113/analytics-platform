@@ -20,6 +20,7 @@ import { invalidateRecovery } from '../../../lib/query/recovery';
 
 import { apiClient } from '../../../lib/api/client';
 import type { ApiError } from '../../../lib/api/types';
+import { vocPrefix } from '../../../lib/cross-system/vocReadState';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
 import type {
   ReporterFacingStatusEnum,
@@ -94,7 +95,7 @@ export function useVocPublicUpdateMutation(
     },
     onSuccess: (data, variables) => {
       void invalidateRecovery(queryClient);
-      void queryClient.invalidateQueries({ queryKey: ['voc', variables.vocId] });
+      void queryClient.invalidateQueries({ queryKey: vocPrefix(variables.vocId) });
       void queryClient.invalidateQueries({ queryKey: ['vocs'] });
       invalidateNavCounts(queryClient);
       onSuccess?.(data, variables);

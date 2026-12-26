@@ -18,6 +18,7 @@ import { useEditorTimerCleanup, useJsdomRangeGeometry } from '../../../../../tes
 import type { TipTapEditor } from '../../../../../ui/index';
 import { jsonResponse } from '../../../../../test/json-response';
 import { VOC_TRIAGE_PUBLIC_UPDATE_COPY } from '../../../../../lib/copy/voc';
+import { vocDetailKey } from '../../../../../lib/cross-system/vocReadState';
 
 vi.mock('../../../../../lib/api/registry-reads', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../../lib/api/registry-reads')>()),
@@ -238,7 +239,7 @@ function setupRealEditorTriage({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   if (seededDetail) {
-    client.setQueryData(['voc', seededDetail.id], seededDetail);
+    client.setQueryData(vocDetailKey(client, seededDetail.id), seededDetail);
   }
 
   const { CaptureGuard, dirtyGuards } = makeGuardCollector();
@@ -426,7 +427,7 @@ describe('VocTriageScreen Public Update dialog sessions (real editor, C5a-C5c)',
     });
     statusByVoc.set(VOC_2_ID, 'reviewing');
     await act(async () => {
-      await client.refetchQueries({ queryKey: ['voc', VOC_2_ID], exact: true });
+      await client.refetchQueries({ queryKey: vocDetailKey(client, VOC_2_ID), exact: true });
       await new Promise((r) => setTimeout(r, 20));
     });
 
@@ -567,7 +568,7 @@ describe('VocTriageScreen Public Update dialog sessions (real editor, C5a-C5c)',
     // Server already reflects reviewing on a focus re-read before POST responds.
     statusByVoc.set(VOC_1_ID, 'reviewing');
     await act(async () => {
-      await client.refetchQueries({ queryKey: ['voc', VOC_1_ID], exact: true });
+      await client.refetchQueries({ queryKey: vocDetailKey(client, VOC_1_ID), exact: true });
       await new Promise((r) => setTimeout(r, 20));
     });
 
@@ -590,7 +591,7 @@ describe('VocTriageScreen Public Update dialog sessions (real editor, C5a-C5c)',
     });
     statusByVoc.set(VOC_1_ID, 'reviewing');
     await act(async () => {
-      await client.refetchQueries({ queryKey: ['voc', VOC_1_ID], exact: true });
+      await client.refetchQueries({ queryKey: vocDetailKey(client, VOC_1_ID), exact: true });
       await new Promise((r) => setTimeout(r, 20));
     });
     expect(screen.getByTestId('triage-public-update-dialog')).toBeInTheDocument();
@@ -608,7 +609,7 @@ describe('VocTriageScreen Public Update dialog sessions (real editor, C5a-C5c)',
 
     statusByVoc.set(VOC_1_ID, 'reviewing');
     await act(async () => {
-      await client.refetchQueries({ queryKey: ['voc', VOC_1_ID], exact: true });
+      await client.refetchQueries({ queryKey: vocDetailKey(client, VOC_1_ID), exact: true });
     });
 
     await waitFor(() =>
@@ -633,7 +634,7 @@ describe('VocTriageScreen Public Update dialog sessions (real editor, C5a-C5c)',
       jsonResponse({ code: 'permission.denied', message: 'denied' }, 403),
     );
     await act(async () => {
-      await client.refetchQueries({ queryKey: ['voc', VOC_1_ID], exact: true });
+      await client.refetchQueries({ queryKey: vocDetailKey(client, VOC_1_ID), exact: true });
     });
     expect(await screen.findByText(VOC_TRIAGE_PUBLIC_UPDATE_COPY.loadError)).toBeInTheDocument();
     expect(screen.queryByTestId('public-update-composer')).not.toBeInTheDocument();
@@ -664,7 +665,7 @@ describe('VocTriageScreen Public Update dialog sessions (real editor, C5a-C5c)',
       jsonResponse({ code: 'permission.denied', message: 'denied' }, 403),
     );
     await act(async () => {
-      await client.refetchQueries({ queryKey: ['voc', VOC_1_ID], exact: true });
+      await client.refetchQueries({ queryKey: vocDetailKey(client, VOC_1_ID), exact: true });
     });
     expect(await screen.findByText(VOC_TRIAGE_PUBLIC_UPDATE_COPY.loadError)).toBeInTheDocument();
     expect(screen.queryByTestId('public-update-composer')).not.toBeInTheDocument();
@@ -699,7 +700,7 @@ describe('VocTriageScreen Public Update dialog sessions (real editor, C5a-C5c)',
       jsonResponse({ code: 'permission.denied', message: 'denied' }, 403),
     );
     await act(async () => {
-      await client.refetchQueries({ queryKey: ['voc', VOC_1_ID], exact: true });
+      await client.refetchQueries({ queryKey: vocDetailKey(client, VOC_1_ID), exact: true });
     });
     expect(await screen.findByText(VOC_TRIAGE_PUBLIC_UPDATE_COPY.loadError)).toBeInTheDocument();
     expect(screen.queryByTestId('public-update-composer')).not.toBeInTheDocument();
@@ -745,7 +746,7 @@ describe('VocTriageScreen Public Update dialog sessions (real editor, C5a-C5c)',
       return jsonResponse(restricted);
     });
     await act(async () => {
-      await client.refetchQueries({ queryKey: ['voc', VOC_1_ID], exact: true });
+      await client.refetchQueries({ queryKey: vocDetailKey(client, VOC_1_ID), exact: true });
     });
     expect(await screen.findByText(VOC_TRIAGE_PUBLIC_UPDATE_COPY.loadError)).toBeInTheDocument();
     expect(screen.queryByTestId('public-update-composer')).not.toBeInTheDocument();
@@ -798,7 +799,7 @@ describe('VocTriageScreen Public Update dialog sessions (real editor, C5a-C5c)',
       }),
     );
     await act(async () => {
-      await client.refetchQueries({ queryKey: ['voc', VOC_1_ID], exact: true });
+      await client.refetchQueries({ queryKey: vocDetailKey(client, VOC_1_ID), exact: true });
       await new Promise((r) => setTimeout(r, 20));
     });
     expect(screen.getByTestId('triage-public-update-dialog')).toBeInTheDocument();

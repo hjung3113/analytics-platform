@@ -43,6 +43,7 @@ import { errorMapper } from '../../../../lib/api/errorMapper';
 import type { ApiError } from '../../../../lib/api/types';
 import { useHostNotice, useHostSeam } from '../../../../lib/host/host-seam';
 import { useVocEditDescriptionMutation } from '../../hooks/useVocEditDescriptionMutation';
+import { vocDetailKey, vocPrefix } from '../../../../lib/cross-system/vocReadState';
 import { AttachmentDropzone } from '../create/AttachmentDropzone';
 import { vocDescriptionToolbar } from '../create/VocDescriptionToolbar';
 import { AttachmentChipList } from './AttachmentChip';
@@ -158,12 +159,12 @@ export function EditDescriptionModal({
   // purpose of the action.
   const handleReloadFromVoc = React.useCallback(async () => {
     try {
-      await queryClient.refetchQueries({ queryKey: ['voc', voc.id] });
+      await queryClient.refetchQueries({ queryKey: vocDetailKey(queryClient, voc.id), exact: true });
     } catch {
       // If refetch itself failed (offline, etc.), fall back to whatever
       // vocRef currently holds — still better than a stuck modal.
     }
-    const cached = queryClient.getQueryData<EditDescriptionModalVoc>(['voc', voc.id]);
+    const cached = queryClient.getQueryData<EditDescriptionModalVoc>(vocDetailKey(queryClient, voc.id));
     const fresh = cached ?? vocRef.current;
     form.reset({
       title: fresh.title,
@@ -246,7 +247,7 @@ export function EditDescriptionModal({
           form.reset();
           setAttachmentIds([]);
           mutation.reset();
-          void queryClient.invalidateQueries({ queryKey: ['voc', voc.id] });
+          void queryClient.invalidateQueries({ queryKey: vocPrefix(voc.id) });
           notifySuccess('설명이 수정되었습니다.');
           onClose();
         },
@@ -271,7 +272,7 @@ export function EditDescriptionModal({
           // clobbered. The user clicks the action when they're ready to
           // restart from the refreshed defaults.
           if (code === 'conflict.stale_write') {
-            void queryClient.invalidateQueries({ queryKey: ['voc', voc.id] });
+            void queryClient.invalidateQueries({ queryKey: vocPrefix(voc.id) });
             notify({
               tone: 'warning',
               message:
