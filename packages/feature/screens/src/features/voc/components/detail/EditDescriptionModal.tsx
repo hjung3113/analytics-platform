@@ -35,6 +35,7 @@ import {
   Input,
   RichEditor,
   type TipTapDoc,
+  useFormSurface,
   useImeEnterGuard,
 } from '@ap/ui';
 
@@ -196,19 +197,32 @@ export function EditDescriptionModal({
 
   // ── handlers ───────────────────────────────────────────────────────────────
 
+  const dirty = isDirty || attachmentIds.length > 0 || attachmentsUploading;
+
+  function closeAndReset(): void {
+    form.reset();
+    setAttachmentIds([]);
+    mutation.reset();
+    setConfirmOpen(false);
+    onClose();
+  }
+
+  const surface = useFormSurface({
+    values: { isDirty, attachmentIds, attachmentsUploading },
+    dirty,
+    active: open,
+    modal: true,
+    leaves: 'address',
+    onSubmit: () => {},
+    onRouteDiscard: closeAndReset,
+  });
+
   function handleCancel(): void {
-    if (isDirty) {
+    if (dirty) {
       setConfirmOpen(true);
     } else {
       closeAndReset();
     }
-  }
-
-  function closeAndReset(): void {
-    form.reset();
-    mutation.reset();
-    setConfirmOpen(false);
-    onClose();
   }
 
   function handleSubmit(values: EditFormValues): void {
@@ -228,7 +242,9 @@ export function EditDescriptionModal({
       },
       {
         onSuccess: () => {
+          surface.markSaved();
           form.reset();
+          setAttachmentIds([]);
           mutation.reset();
           void queryClient.invalidateQueries({ queryKey: ['voc', voc.id] });
           notifySuccess('설명이 수정되었습니다.');
@@ -397,6 +413,7 @@ export function EditDescriptionModal({
         onConfirm={closeAndReset}
         onCancel={() => setConfirmOpen(false)}
       />
+      {surface.confirmation}
     </>
   );
 }

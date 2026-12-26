@@ -63,7 +63,7 @@ export function VocDetailBody({
   titleInHeader,
   renderRegions,
 }: VocDetailBodyProps): React.ReactElement {
-  const { setComposerDirty, setDiscardHandler, dirtyConfirmOpen, confirmClose, cancelClose } = closeGuard;
+  const { setComposerDirty, setDiscardHandler, dirtyConfirmOpen, confirmClose, cancelClose, guard } = closeGuard;
   const {
     createFindingOpen,
     setCreateFindingOpen,
@@ -283,7 +283,7 @@ export function VocDetailBody({
   const overlays = (
     <>
       <DirtyConfirmation open={dirtyConfirmOpen} onConfirm={confirmClose} onCancel={cancelClose} />
-      {closeGuard.guard}
+      {guard}
       <CreateFindingModal
         vocId={vocId}
         managedSystemId={voc.primary_managed_system_id}

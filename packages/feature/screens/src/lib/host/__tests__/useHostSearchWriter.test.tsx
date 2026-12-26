@@ -60,4 +60,20 @@ describe('useHostSearchWriter', () => {
     );
     expect(navigate).toHaveBeenLastCalledWith('/vocs?view=triage&selected=b');
   });
+
+  it('passes guard on, and does not fold a write the host held onto the next one', () => {
+    const { navigate, hook } = setup({ view: 'triage', selected: 'a' });
+    navigate.mockReturnValueOnce(false);
+    act(() =>
+      hook.result.current.write((prev: Record<string, unknown>) => ({ ...prev, selected: undefined }), {
+        replace: true,
+        guard: true,
+      }),
+    );
+    act(() =>
+      hook.result.current.write((prev: Record<string, unknown>) => ({ ...prev, q: 'x' }), { replace: true }),
+    );
+    expect(navigate).toHaveBeenNthCalledWith(1, '/vocs?view=triage', { replace: true, guard: true });
+    expect(navigate).toHaveBeenNthCalledWith(2, '/vocs?view=triage&selected=a&q=x', { replace: true });
+  });
 });

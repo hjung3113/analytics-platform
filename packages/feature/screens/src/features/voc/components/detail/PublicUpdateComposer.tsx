@@ -77,10 +77,10 @@ import {
   type VocDetailEnvelope,
   isTipTapDocBlank,
 } from '@ap/feature-shared';
-import { Button, Callout, PreviewModal, RichEditor, personFallbackLabel } from '@ap/ui';
+import { Button, Callout, PreviewModal, RichEditor, personFallbackLabel, useFormSurface } from '@ap/ui';
 import type { TipTapDoc } from '@ap/ui';
 import { AlertCircle, Megaphone } from 'lucide-react';
-import { type ReactElement, useRef, useState } from 'react';
+import { type ReactElement, useEffect, useRef, useState } from 'react';
 import { ComposerAttachmentDropzone } from './ComposerAttachmentDropzone';
 import { ComposerFooter } from './ComposerFooter';
 import { ComposerPublicPreview } from './ComposerPublicPreview';
@@ -110,6 +110,14 @@ export interface PublicUpdateComposerProps {
   onPosted?: (tab: 'public') => void;
   /** Reports user edits so a parent close action can ask before discarding. */
   onDirtyChange?: (dirty: boolean) => void;
+  /** True when ComposerSection / useDetailCloseGuard owns the single detail guard. */
+  guardedByParent?: boolean;
+  /** Reports non-body edits (status change, attachments) to a parent composer guard. */
+  onExtraDirtyChange?: (dirty: boolean) => void;
+  /** Incremented by a parent guard on confirmed discard to reset non-body state in place. */
+  discardGeneration?: number;
+  /** Called when a confirmed route discard drops this standalone composer. */
+  onRouteDiscard?: () => void;
   /** Parent gate for writes that need a fresh VOC version before submit. */
   submissionBlocked?: boolean;
 }
@@ -135,6 +143,10 @@ export function PublicUpdateComposer({
   onDraftChange,
   onPosted,
   onDirtyChange,
+  guardedByParent = false,
+  onExtraDirtyChange,
+  discardGeneration = 0,
+  onRouteDiscard,
   submissionBlocked = false,
   initialDraftDoc,
   initialNextStatus,
@@ -150,7 +162,6 @@ export function PublicUpdateComposer({
   const draftDoc = isControlled ? (controlledDraftDoc ?? null) : localDraftDoc;
 
   function setDraftDoc(doc: TipTapDoc | null) {
-    onDirtyChange?.(true);
     if (isControlled) {
       onDraftChange?.(doc);
     } else {
@@ -158,9 +169,9 @@ export function PublicUpdateComposer({
     }
   }
 
-  const [nextStatus, setNextStatus] = useState<ReporterFacingStatusEnum>(
-    initialNextStatus ?? voc.reporter_facing_status,
-  );
+  const initialStatus = initialNextStatus ?? voc.reporter_facing_status;
+  const [nextStatus, setNextStatus] = useState<ReporterFacingStatusEnum>(initialStatus);
+  const [pickedStatusStart, setPickedStatusStart] = useState<ReporterFacingStatusEnum | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const submitInFlightRef = useRef(false);
 
@@ -170,6 +181,14 @@ export function PublicUpdateComposer({
   // #354: bumped on publish success so the dropzone drops the rows the server
   // has now linked to the published update.
   const [attachmentResetToken, setAttachmentResetToken] = useState(0);
+  const [seenDiscardGeneration, setSeenDiscardGeneration] = useState(discardGeneration);
+  if (seenDiscardGeneration !== discardGeneration) {
+    setSeenDiscardGeneration(discardGeneration);
+    setNextStatus(initialStatus);
+    setPickedStatusStart(null);
+    setPreviewOpen(false);
+    setAttachmentResetToken((n) => n + 1);
+  }
 
   // Reset state when VOC changes (status + preview; draft reset handled by parent for controlled).
   const prevVocIdRef = useRef(voc.id);
@@ -179,6 +198,7 @@ export function PublicUpdateComposer({
       setLocalDraftDoc(initialDraftDoc ?? null);
     }
     setNextStatus(initialNextStatus ?? voc.reporter_facing_status);
+    setPickedStatusStart(null);
     setPreviewOpen(false);
   }
 
@@ -201,13 +221,48 @@ export function PublicUpdateComposer({
   );
 
   const isEmpty = isTipTapDocBlank(draftDoc);
+  const statusDirty = pickedStatusStart !== null && nextStatus !== pickedStatusStart;
+  const extraDirty = statusDirty || attachmentIds.length > 0 || attachmentsUploading;
+  const onExtraDirtyChangeRef = useRef(onExtraDirtyChange);
+  onExtraDirtyChangeRef.current = onExtraDirtyChange;
+  useEffect(() => {
+    onExtraDirtyChangeRef.current?.(extraDirty);
+  }, [extraDirty]);
+
+  const bodyDirty = initialDraftDoc
+    ? JSON.stringify(draftDoc) !== JSON.stringify(initialDraftDoc)
+    : !isEmpty;
+  const isDirty = bodyDirty || extraDirty;
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
+  useEffect(() => {
+    onDirtyChangeRef.current?.(isDirty);
+  }, [isDirty]);
+
+  const surface = useFormSurface({
+    values: { draftDoc, nextStatus, attachmentIds },
+    dirty: isDirty,
+    active: !guardedByParent,
+    modal: true,
+    leaves: 'address',
+    onSubmit: () => {},
+    onRouteDiscard: () => {
+      setDraftDoc(initialDraftDoc ?? null);
+      setNextStatus(initialStatus);
+      setPickedStatusStart(null);
+      setAttachmentResetToken((n) => n + 1);
+      onRouteDiscard?.();
+    },
+  });
 
   const mutation = useVocPublicUpdateMutation({
     onSuccess: (data) => {
       submitInFlightRef.current = false;
+      surface.markSaved();
       // clear draft (calls onDraftChange?.(null) when controlled)
       setDraftDoc(null);
       setNextStatus(data.voc.reporter_facing_status);
+      setPickedStatusStart(null);
       // #354: these attachments belong to the published update now. Keeping
       // them would re-send already-linked ids on the next publish (422).
       // The dropzone drops the linked rows and reports the shrunk list back
@@ -324,10 +379,7 @@ export function PublicUpdateComposer({
       {/* PLAN-22 C7a: composer-level attachment dropzone (compact). */}
       <ComposerAttachmentDropzone
         testId="public-update-attachment-dropzone"
-        onChange={(ids) => {
-          setAttachmentIds(ids);
-          onDirtyChange?.(true);
-        }}
+        onChange={setAttachmentIds}
         onUploadingChange={setAttachmentsUploading}
         resetToken={attachmentResetToken}
       />
@@ -337,8 +389,8 @@ export function PublicUpdateComposer({
         voc={voc}
         nextStatus={nextStatus}
         onChangeStatus={(status) => {
+          setPickedStatusStart((prev) => prev ?? nextStatus);
           setNextStatus(status);
-          onDirtyChange?.(true);
         }}
         draftDoc={draftDoc}
         owner={owner}
@@ -398,6 +450,7 @@ export function PublicUpdateComposer({
           </Button>
         </div>
       </PreviewModal>
+      {surface.confirmation}
     </div>
   );
 }

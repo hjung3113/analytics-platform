@@ -1,0 +1,99 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { useEditorTimerCleanup, useJsdomRangeGeometry } from '../../../../test/realEditor';
+import type { TipTapEditor } from '../../../../ui/index';
+
+vi.mock('sonner', () => ({
+  toast: { error: vi.fn(), warning: vi.fn(), info: vi.fn(), success: vi.fn() },
+}));
+
+vi.mock('../../../../lib/api/findings-comments', () => ({
+  listFindingComments: vi.fn(),
+  createFindingComment: vi.fn(),
+}));
+
+import { createFindingComment } from '../../../../lib/api/findings-comments';
+import { ProgressNotesComposer } from '../ProgressNotesComposer';
+
+const reloadAsks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+
+const NOTE = {
+  id: 'c1',
+  finding_id: 'f1',
+  actor_id: 'a1',
+  kind: 'note' as const,
+  from_status: null,
+  to_status: null,
+  body_rich_content: { type: 'doc', content: [{ type: 'paragraph' }] },
+  created_at: '2026-09-01T10:00:00Z',
+};
+
+describe('ProgressNotesComposer unsent text (#4801)', () => {
+  useJsdomRangeGeometry();
+  useEditorTimerCleanup();
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+  afterEach(() => {
+    cleanup();
+  });
+
+  async function mountEditor(): Promise<TipTapEditor> {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <ProgressNotesComposer resource={{ kind: 'finding', id: 'finding-1' }} />
+      </QueryClientProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('progress-notes-composer').querySelector('.ProseMirror')).not.toBeNull(),
+    );
+    const dom = screen
+      .getByTestId('progress-notes-composer')
+      .querySelector('.ProseMirror') as HTMLElement & { editor: TipTapEditor };
+    return dom.editor;
+  }
+
+  it('asks on reload when text is typed and does not ask when empty or whitespace-only', async () => {
+    const editor = await mountEditor();
+    expect(reloadAsks()).toBe(false);
+
+    act(() => { editor.commands.setContent('   '); });
+    expect(reloadAsks()).toBe(false);
+
+    act(() => { editor.commands.setContent('진행 상황 메모'); });
+    await waitFor(() => expect(reloadAsks()).toBe(true));
+
+    act(() => { editor.commands.clearContent(); });
+    await waitFor(() => expect(reloadAsks()).toBe(false));
+  });
+
+  it('does not ask after a successful submit', async () => {
+    vi.mocked(createFindingComment).mockResolvedValue({ comment: NOTE });
+    const editor = await mountEditor();
+    act(() => { editor.commands.setContent('보낼 메모'); });
+    await waitFor(() => expect(reloadAsks()).toBe(true));
+
+    fireEvent.click(screen.getByRole('button', { name: '메모 추가' }));
+    await waitFor(() => expect(editor.getText()).toBe(''));
+    expect(reloadAsks()).toBe(false);
+  });
+
+  it('keeps text and still asks after a failed submit', async () => {
+    vi.mocked(createFindingComment).mockRejectedValue(new Error('서버 오류'));
+    const editor = await mountEditor();
+    act(() => { editor.commands.setContent('실패 메모'); });
+    await waitFor(() => expect(reloadAsks()).toBe(true));
+
+    fireEvent.click(screen.getByRole('button', { name: '메모 추가' }));
+    await waitFor(() => expect(createFindingComment).toHaveBeenCalledTimes(1));
+    expect(editor.getText()).toBe('실패 메모');
+    expect(reloadAsks()).toBe(true);
+  });
+});

@@ -2,7 +2,7 @@ import { actorLabelsById } from '../../../lib/cross-system/actor-labels';
 // Product adaptation of the approved a2 editor and share dialog (#2408).
 import { useId, useRef, useState, type ComponentProps } from 'react';
 import { CAPABILITIES, isSensitiveCapability, canIncludeInPersonalPermissionGroup, createPermissionGroupSchema, updatePermissionGroupSchema, PERMISSION_GROUP_NAME_MAX, PERMISSION_GROUP_DESCRIPTION_MAX, PERMISSION_GROUP_SHARE_MAX, PERMISSION_BATCH_MAX_ITEMS, type PermissionGroupItem, type DeclaredCapabilityItem } from '@ap/feature-shared';
-import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, GROUPED_SELECTION_MESSAGES, GroupedSelectionList, Input, Label, SearchInput, Textarea, copyText, personFallbackLabel } from '@ap/ui';
+import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, GROUPED_SELECTION_MESSAGES, GroupedSelectionList, Input, Label, SearchInput, Textarea, copyText, personFallbackLabel, useFormSurface } from '@ap/ui';
 import { usePermissionGroupWrite, createPermissionGroup, updatePermissionGroup, sharePermissionGroup } from '../../../lib/api/permission-groups';
 import { useIdempotencyKey } from '../../../lib/api/useIdempotencyKey';
 import { useDeclaredCapabilities } from '../../../lib/api/declared-capabilities';
@@ -16,8 +16,19 @@ export function groupPersonLabel(person: PermissionGroupItem['owner'], unavailab
   return personFallbackLabel({ id: person.actor_id, displayName: person.display_name, unavailableText });
 }
 
+function sameStringSet(a: readonly string[], b: readonly string[]): boolean {
+  const left = new Set(a);
+  const right = new Set(b);
+  return left.size === right.size && [...left].every(item => right.has(item));
+}
+
 export type GroupDraft = { name: string; description: string; capabilities: string[] };
 export const draftOf = (group?: PermissionGroupItem | null): GroupDraft => ({ name: group?.name ?? '', description: group?.description ?? '', capabilities: [...(group?.capabilities ?? [])] });
+export function isGroupDraftDirty(draft: GroupDraft, initial: GroupDraft): boolean {
+  return draft.name.trim() !== initial.name.trim()
+    || draft.description.trim() !== initial.description.trim()
+    || !sameStringSet(draft.capabilities, initial.capabilities);
+}
 
 export function GroupEditorFields({ draft, onChange, kind, declared, disabled = false }: { draft: GroupDraft; onChange: (draft: GroupDraft) => void; kind: PermissionGroupItem['kind']; declared: readonly DeclaredCapabilityItem[]; disabled?: boolean }) {
   const prefix = useId();
@@ -44,6 +55,7 @@ type GroupDialogFocusProps = Pick<ComponentProps<typeof DialogContent>, 'onOpenA
 export function GroupEditorDialog({ group, kind, onClose, ...focusProps }: GroupDialogFocusProps & { group?: PermissionGroupItem; kind: PermissionGroupItem['kind']; onClose: () => void }) {
   const lang = useHostLang();
   const COPY = PERMISSION_GROUP_TEXT[lang];
+  const [initial] = useState(() => draftOf(group));
   const [draft, setDraft] = useState(() => draftOf(group));
   const declared = useDeclaredCapabilities();
   const { key } = useIdempotencyKey(JSON.stringify({ group: group?.id, version: group?.updated_at, draft, kind }));
@@ -51,29 +63,52 @@ export function GroupEditorDialog({ group, kind, onClose, ...focusProps }: Group
     if (group) return updatePermissionGroup(group.id, updatePermissionGroupSchema.parse({ ...draft, expected_updated_at: group.updated_at }), key);
     return createPermissionGroup(createPermissionGroupSchema.parse({ ...draft, kind }), key);
   });
-  return <Dialog open onOpenChange={open => { if (!open && !mutation.isPending) onClose(); }}><DialogContent className="flex max-h-screen flex-col break-keep" closeLabel={COPY.close} {...focusProps}>
+  const surface = useFormSurface({
+    values: draft,
+    dirty: isGroupDraftDirty(draft, initial),
+    active: true,
+    modal: true,
+    onSubmit: () => {},
+    onClose,
+    onRouteDiscard: onClose,
+  });
+  return <><Dialog open onOpenChange={open => { if (!open && !mutation.isPending) surface.requestExit(); }}><DialogContent className="flex max-h-screen flex-col break-keep" closeLabel={COPY.close} {...focusProps}>
     <DialogHeader className="shrink-0"><DialogTitle>{group ? COPY.editTitle(group.name) : COPY.personalCreate}</DialogTitle><DialogDescription>{COPY.kind[kind]}</DialogDescription></DialogHeader>
     <div className="min-h-0 overflow-y-auto"><GroupEditorFields draft={draft} onChange={setDraft} kind={kind} declared={declared} disabled={mutation.isPending} /></div>
     {mutation.isError ? <p role="alert">{mapUnknownError(mutation.error, { lang }).message}</p> : null}
-    <DialogFooter className="shrink-0"><Button variant="secondary" disabled={mutation.isPending} onClick={onClose}>{COPY.cancel}</Button><Button disabled={mutation.isPending || !draft.name.trim() || !draft.capabilities.length || draft.capabilities.length > PERMISSION_BATCH_MAX_ITEMS} onClick={() => mutation.mutate(undefined, { onSuccess: onClose })}>{COPY.save}</Button></DialogFooter>
-  </DialogContent></Dialog>;
+    <DialogFooter className="shrink-0"><Button variant="secondary" disabled={mutation.isPending} onClick={() => surface.requestExit()}>{COPY.cancel}</Button><Button disabled={mutation.isPending || !draft.name.trim() || !draft.capabilities.length || draft.capabilities.length > PERMISSION_BATCH_MAX_ITEMS} onClick={() => mutation.mutate(undefined, { onSuccess: () => { surface.markSaved(); onClose(); } })}>{COPY.save}</Button></DialogFooter>
+  </DialogContent></Dialog>{surface.confirmation}</>;
 }
 
 export function SharePermissionGroupDialog({ group, link, onClose, onOpenAutoFocus, ...focusProps }: GroupDialogFocusProps & { group: PermissionGroupItem; link: string; onClose: () => void }) {
   const lang = useHostLang();
   const COPY = PERMISSION_GROUP_TEXT[lang];
   const [query, setQuery] = useState('');
+  const [initialPeople] = useState(() => group.shared_with);
   const [people, setPeople] = useState(group.shared_with);
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const searchRef = useRef<HTMLInputElement>(null);
   const actors = useWorkspaceActors({ retry: false });
   const { key } = useIdempotencyKey(JSON.stringify({ id: group.id, people }));
   const mutation = usePermissionGroupWrite(() => sharePermissionGroup(group.id, { actor_ids: people.map(person => person.actor_id) }, key));
+  const shareDirty = !sameStringSet(
+    people.map(person => person.actor_id),
+    initialPeople.map(person => person.actor_id),
+  );
+  const surface = useFormSurface({
+    values: { people },
+    dirty: shareDirty,
+    active: true,
+    modal: true,
+    onSubmit: () => {},
+    onClose,
+    onRouteDiscard: onClose,
+  });
   const names = actorLabelsById(actors.actors);
   const recipientLabel = (person: PermissionGroupItem['owner']) =>
     groupPersonLabel(person, names.get(person.actor_id) ?? COPY.nameUnavailable);
   const matches = (actors.actors ?? []).filter(actor => actor.actor_type !== 'system' && actor.id !== group.owner.actor_id && !people.some(person => person.actor_id === actor.id) && query.trim() && actor.display_name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
-  return <Dialog open onOpenChange={open => { if (!open && !mutation.isPending) onClose(); }}><DialogContent className="break-keep" closeLabel={COPY.close} {...focusProps} onOpenAutoFocus={event => {
+  return <><Dialog open onOpenChange={open => { if (!open && !mutation.isPending) surface.requestExit(); }}><DialogContent className="break-keep" closeLabel={COPY.close} {...focusProps} onOpenAutoFocus={event => {
     onOpenAutoFocus?.(event);
     if (event.defaultPrevented || mutation.isPending) return;
     event.preventDefault();
@@ -92,6 +127,6 @@ export function SharePermissionGroupDialog({ group, link, onClose, onOpenAutoFoc
     <Label htmlFor="permission-group-link">{COPY.link}</Label><Input id="permission-group-link" readOnly value={link} /><Button variant="secondary" onClick={() => { void copyText(link).then(ok => setCopyState(ok ? 'copied' : 'failed')); }}>{copyState === 'copied' ? COPY.copied : COPY.copy}</Button>
     {copyState === 'failed' ? <p role="alert">{COPY.copyFailed}</p> : null}
     {mutation.isError ? <p role="alert">{mapUnknownError(mutation.error, { lang }).message}</p> : null}
-    <DialogFooter><Button variant="secondary" disabled={mutation.isPending} onClick={onClose}>{COPY.cancel}</Button><Button disabled={mutation.isPending} onClick={() => mutation.mutate(undefined, { onSuccess: onClose })}>{COPY.save}</Button></DialogFooter>
-  </DialogContent></Dialog>;
+    <DialogFooter><Button variant="secondary" disabled={mutation.isPending} onClick={() => surface.requestExit()}>{COPY.cancel}</Button><Button disabled={mutation.isPending} onClick={() => mutation.mutate(undefined, { onSuccess: () => { surface.markSaved(); onClose(); } })}>{COPY.save}</Button></DialogFooter>
+  </DialogContent></Dialog>{surface.confirmation}</>;
 }

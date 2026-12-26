@@ -296,6 +296,7 @@ export function VocTriageScreen({
         focusOnOpen
         onPosted={handlePublicUpdatePosted}
         onDirtyChange={setPublicUpdateDirty}
+        onRouteDiscard={closePublicUpdate}
       />
     );
   } else if (publicUpdateDetailQuery.isPending) {

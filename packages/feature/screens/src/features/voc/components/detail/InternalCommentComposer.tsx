@@ -39,7 +39,7 @@ import { useHostSeam } from '../../../../lib/host/host-seam';
 import { type VocDetailEnvelope, isTipTapDocBlank } from '@ap/feature-shared';
 import type { TipTapEditor } from '../../../../ui/index';
 import type { TipTapDoc } from '@ap/ui';
-import { RichEditor } from '@ap/ui';
+import { RichEditor, useFormSurface } from '@ap/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 import { mergeAttachmentIds, normalizeAttachmentRefs } from '../compose/attachment-refs';
@@ -58,6 +58,12 @@ export interface InternalCommentComposerProps {
   onDraftChange?: (doc: TipTapDoc | null) => void;
   /** Called after a comment is added (the conversation timeline switches to 내부). */
   onCommentAdded?: () => void;
+  /** True when ComposerSection / useDetailCloseGuard owns the single detail guard. */
+  guardedByParent?: boolean;
+  /** Reports non-body edits (attachments) to a parent composer guard. */
+  onExtraDirtyChange?: (dirty: boolean) => void;
+  /** Incremented by a parent guard on confirmed discard to reset non-body state in place. */
+  discardGeneration?: number;
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
@@ -70,6 +76,9 @@ export function InternalCommentComposer({
   draftDoc: controlledDraftDoc,
   onDraftChange,
   onCommentAdded,
+  guardedByParent = false,
+  onExtraDirtyChange,
+  discardGeneration = 0,
 }: InternalCommentComposerProps): React.ReactElement {
   const queryClient = useQueryClient();
   const { notifyError, notifySuccess } = useHostSeam();
@@ -107,11 +116,36 @@ export function InternalCommentComposer({
   // #354: bumped on submit success so the dropzone drops the rows the server
   // has now linked to the added comment.
   const [attachmentResetToken, setAttachmentResetToken] = React.useState(0);
+  const [seenDiscardGeneration, setSeenDiscardGeneration] = React.useState(discardGeneration);
+  if (seenDiscardGeneration !== discardGeneration) {
+    setSeenDiscardGeneration(discardGeneration);
+    setAttachmentResetToken((n) => n + 1);
+  }
 
   const isEmpty = isTipTapDocBlank(draftDoc);
+  const extraDirty = attachmentIds.length > 0 || attachmentsUploading;
+  const onExtraDirtyChangeRef = React.useRef(onExtraDirtyChange);
+  onExtraDirtyChangeRef.current = onExtraDirtyChange;
+  React.useEffect(() => {
+    onExtraDirtyChangeRef.current?.(extraDirty);
+  }, [extraDirty]);
+
+  const surface = useFormSurface({
+    values: { draftDoc, attachmentIds },
+    dirty: !isEmpty || extraDirty,
+    active: !guardedByParent,
+    modal: true,
+    leaves: 'address',
+    onSubmit: () => {},
+    onRouteDiscard: () => {
+      setDraftDoc(null);
+      setAttachmentResetToken((n) => n + 1);
+    },
+  });
 
   const mutation = useVocInternalCommentMutation({
     onSuccess: () => {
+      surface.markSaved();
       queryClient.invalidateQueries({ queryKey: ['voc', voc.id] });
       setDraftDoc(null); // calls onDraftChange?.(null) when controlled
       // #354: linked to the added comment now — re-sending would be already_linked.
@@ -219,6 +253,7 @@ export function InternalCommentComposer({
         isPreviewDisabled={true}
         statusHint={statusHint}
       />
+      {surface.confirmation}
     </div>
   );
 }

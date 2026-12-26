@@ -154,7 +154,14 @@ export type HostUnsavedGuardOptions = {
   leaves?: { pageKeys: readonly string[] };
 };
 
-export type HostNavigate = (to: string, options?: { replace?: boolean }) => void;
+export interface HostNavigate {
+  /**
+   * Holds a `replace` for unsaved text as a push is held (platform ADR-0115): only for closing a detail its row left.
+   * A host that held or refused it answers `false`; any other answer says nothing.
+   */
+  (to: string, options: { replace: true; guard: true }): unknown;
+  (to: string, options?: { replace?: boolean }): void;
+}
 
 const useNoPermissionRequestReturn = () => null;
 

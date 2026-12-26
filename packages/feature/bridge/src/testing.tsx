@@ -8,9 +8,10 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import { expect } from 'vitest';
 import { I18nProvider, PlatformProvider, createRegistry, usePlatform, type MenuEntry } from '@ap/kernel';
 // eslint-disable-next-line no-restricted-imports -- The opt-in test harness plays the shell's role when receiving a short address.
-import { useShareArrival } from '@ap/kernel/host';
+import { useLeaveRequest, useShareArrival } from '@ap/kernel/host';
 import { testAdapter, testSession } from '@ap/kernel/testing';
-import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
+import { KernelFormSurfaceHost } from '@ap/components';
+import { DetailPanelSlotProvider, DirtyConfirmation, FORM_SURFACE_MESSAGES, useDetailPanelSlotHost } from '@ap/ui';
 import { featureQueryClient } from './feature/session';
 import { carrySetId, groupId, menuPermissions, spaceId, type AddressStateStore, type Permission } from '@ap/contracts';
 
@@ -37,13 +38,21 @@ function AddressStateRoutes() {
   return useShareArrival().kind === 'done' ? <Routes /> : null;
 }
 
+/** The shell's question for a move the Kernel holds. */
+function LeaveQuestion() {
+  const request = useLeaveRequest();
+  const { title, consequence, discard, keep } = FORM_SURFACE_MESSAGES;
+  return <DirtyConfirmation open={request !== null} title={title.ko} message={consequence.ko} confirmLabel={discard.ko} cancelLabel={keep.ko}
+    onCancel={() => request?.cancel()} onConfirm={() => request?.confirm()} />;
+}
+
 /** The space a harness registry builds: menu paths are canonical under its id (`/flow/…` by default). */
 type HarnessSpace = { id: string; label: { ko: string; en: string } };
 const FLOW_SPACE: HarnessSpace = { id: 'flow', label: { ko: '업무 흐름', en: 'Workflow' } };
 
 /**
  * A `flow` space (or the given `space`) with one group holding `manifests` (plus the `globalGroups` a manifest may declare, such as 내 Task's `myActivity`), and `mountAt(url)` to render the matched page on a platform with an admin session.
- * `permissions` (default `platform:view` and `features:access`) are the session's. `space` (default `flow`) is the one space the menu paths live under (the 운영 콘솔 `operations` for the access menus). `detailSlot` (default on) adds the shell's detail slot a `DetailDrawer` portals into. `options.registry` mounts a different registry; `options.extra` renders beside the page. `options.addressStates` opts into short address mode and waits for the address to resolve before mounting the page.
+ * `permissions` (default `platform:view` and `features:access`) are the session's. `space` (default `flow`) is the one space the menu paths live under (the 운영 콘솔 `operations` for the access menus). `detailSlot` (default on) adds the shell's detail slot a `DetailDrawer` portals into. `options.registry` mounts a different registry; `options.extra` renders beside the page. `options.addressStates` opts into short address mode and waits for the address to resolve before mounting the page. `options.leaveGuard` connects the forms to the Kernel's leave guard and draws its question, as the shell does.
  */
 export function createFeatureMenuHarness({ manifests, homeMenuId, group, globalGroups = [], detailSlot = true, permissions = ['platform:view', 'features:access'], space = FLOW_SPACE }: {
   manifests: readonly MenuEntry[]; homeMenuId: string; group: Group; globalGroups?: readonly Group[]; detailSlot?: boolean; permissions?: readonly Permission[]; space?: HarnessSpace;
@@ -57,12 +66,13 @@ export function createFeatureMenuHarness({ manifests, homeMenuId, group, globalG
   const session = testSession([...permissions], { user: { id: 'admin', name: 'admin', title: { ko: 'admin', en: 'admin' } } });
   const adapter = () => testAdapter({ session: () => session });
 
-  function mountAt(url: string, options: { registry?: typeof registry; extra?: ReactNode; addressStates?: AddressStateStore } = {}) {
+  function mountAt(url: string, options: { registry?: typeof registry; extra?: ReactNode; addressStates?: AddressStateStore; leaveGuard?: boolean } = {}) {
     window.history.replaceState(null, '', url);
     const routes = options.addressStates ? <AddressStateRoutes /> : <Routes />;
     const page = detailSlot ? <DetailPanelSlotProvider>{routes}<SlotHost /></DetailPanelSlotProvider> : routes;
+    const guarded = options.leaveGuard ? <KernelFormSurfaceHost>{page}<LeaveQuestion /></KernelFormSurfaceHost> : page;
     return render(<I18nProvider><PlatformProvider adapter={adapter()} registry={options.registry ?? registry}
-      {...(options.addressStates && { addressMode: 'state', addressStates: options.addressStates })}>{page}{options.extra}</PlatformProvider></I18nProvider>);
+      {...(options.addressStates && { addressMode: 'state', addressStates: options.addressStates })}>{guarded}{options.extra}</PlatformProvider></I18nProvider>);
   }
 
   return { registry, mountAt };

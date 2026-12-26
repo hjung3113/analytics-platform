@@ -1,7 +1,7 @@
 import { OutcomeView } from '@ap/components';
-import { useCallback, useEffect, useId, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useI18n, useMenuFetch, useMenuQuery, usePlatform, type QueryState } from '@ap/kernel';
-import { Button, StatusBadge } from '@ap/ui';
+import { Button, StatusBadge, useFormSurface } from '@ap/ui';
 import { conceptMappingsEndpoint, conceptPairPlan, SPEC_PUBLISH_PERMISSION, type ConceptMappingRow, type ConceptSuggestion, type ConceptSuggestionsResult, type ConceptProposeResult } from '../../endpoints';
 import { commonMessages, specMessages } from '../../messages';
 import { useSubjectPickerSpec } from '../items/useSubjectData';
@@ -59,11 +59,11 @@ function Definition({ modelName, targetKey, name, spec, query }: { modelName: st
 /** `refused`: the server refused this reason once, so it also outlives paging away. */
 type RejectionDraft = { open: boolean; reason: string; refused: boolean };
 const emptyDraft: RejectionDraft = { open: false, reason: '', refused: false };
-type CardProps = { modelId: string; current: Spec | null; all: ConceptMappingRow[]; reload: () => void; definitions: Map<string, DefinitionState>; onComplete: (id: string, action: 'confirm' | 'reject') => void; cardId: string; headingRef?: ((element: HTMLHeadingElement | null) => void) | undefined; draft: RejectionDraft; onDraft: (draft: RejectionDraft) => void; onRefusal: (message: Text) => void; checking: boolean; sectionHeading: RefObject<HTMLHeadingElement | null> } & (
+type CardProps = { modelId: string; current: Spec | null; all: ConceptMappingRow[]; reload: () => void; definitions: Map<string, DefinitionState>; onComplete: (id: string, action: 'confirm' | 'reject') => void; cardId: string; headingRef?: ((element: HTMLHeadingElement | null) => void) | undefined; draft: RejectionDraft; onDraft: (draft: RejectionDraft) => void; onRefusal: (message: Text) => void; checking: boolean; sectionHeading: RefObject<HTMLHeadingElement | null>; onRegisterExit?: (id: string, handler: ((proceed: () => void) => void) | null) => void } & (
   | { row: ConceptMappingRow; suggestion?: undefined }
   | { row?: undefined; suggestion: ConceptSuggestion }
 );
-function ReviewCard({ modelId, current, row, suggestion, all, reload, definitions, onComplete, cardId, headingRef, draft: rejection, onDraft, onRefusal, checking, sectionHeading }: CardProps) {
+function ReviewCard({ modelId, current, row, suggestion, all, reload, definitions, onComplete, cardId, headingRef, draft: rejection, onDraft, onRefusal, checking, sectionHeading, onRegisterExit }: CardProps) {
   const { t, tx } = useI18n(), { can } = usePlatform(), uid = useId(), actions = useConceptActions(), read = useMenuFetch(conceptMappingsEndpoint);
   const [errors, setErrors] = useState<Text[]>([]), [conflict, setConflict] = useState(false), [busy, setBusy] = useState(false);
   // A computed proposal is persisted once before review; retry never creates it twice.
@@ -74,10 +74,53 @@ function ReviewCard({ modelId, current, row, suggestion, all, reload, definition
   // Set by a lost read and cleared only by a readable answer: a later read that is pending or may still pass brings no copied content back.
   const [readRefused, setReadRefused] = useState(false);
   const rejectButton = useRef<HTMLButtonElement>(null);
+  const returnFocusToReject = useRef(false);
   const pending = busy || actions.pending || checking;
+  const mustReloadRef = useRef(false);
+  const readRefusedRef = useRef(false);
+  const pendingRef = useRef(false);
+  const form = useFormSurface({
+    values: { reason: rejection.reason },
+    dirty: rejection.open && rejection.reason.trim().length > 0,
+    active: rejection.open,
+    modal: false,
+    leaves: 'address',
+    validate: ({ reason }) => {
+      const draft = reviewDraft('reject', reason);
+      return draft.ok ? {} : { reason: draft.error };
+    },
+    onSubmit: async () => {
+      if (pendingRef.current || mustReloadRef.current || readRefusedRef.current) return;
+      await decide('reject');
+    },
+    onClose: () => {
+      returnFocusToReject.current = true;
+      onDraft(emptyDraft);
+    },
+    onRouteDiscard: () => onDraft(emptyDraft),
+  });
+  const requestExitRef = useRef(form.requestExit);
+  useLayoutEffect(() => {
+    requestExitRef.current = form.requestExit;
+    mustReloadRef.current = conflict || recoveryNeeded;
+    readRefusedRef.current = readRefused;
+    pendingRef.current = pending;
+  });
+  useEffect(() => {
+    if (!rejection.open && returnFocusToReject.current) {
+      returnFocusToReject.current = false;
+      rejectButton.current?.focus();
+    }
+  }, [rejection.open]);
+  useLayoutEffect(() => {
+    if (!form.dirty) { onRegisterExit?.(cardId, null); return; }
+    onRegisterExit?.(cardId, proceed => requestExitRef.current(proceed));
+    return () => onRegisterExit?.(cardId, null);
+  }, [cardId, form.dirty, onRegisterExit]);
   // A control that went or stays off hands focus to the way on, before a withdrawn card falls back to the section.
   const keepFocus = useFocusKeeper(pending, (area, control) => {
     if (pending) return null;
+    if (returnFocusToReject.current) { returnFocusToReject.current = false; return rejectButton.current; }
     if (readRefused) return readAgain(area) ?? sectionHeading.current;
     return (control.isConnected ? readAgain(area) ?? nearbyControl(area, control) : null) ?? area.querySelector<HTMLElement>('h4');
   });
@@ -157,6 +200,7 @@ function ReviewCard({ modelId, current, row, suggestion, all, reload, definition
         if (outcome.kind !== 'done') { stop(outcome, specMessages.conceptResultUnknown, showRefusal); return; }
         if (!active) { reviewRows = reviewRows.map(old => old.id === r.id ? { ...old, reviewState: action === 'confirm' ? 'confirmed' : 'rejected' } : old); setMaterialized(reviewRows); }
       }
+      if (action === 'reject') form.markSaved();
       onDraft(emptyDraft);
       onComplete(cardId, action); reload();
     } catch (error) {
@@ -200,6 +244,12 @@ function ReviewCard({ modelId, current, row, suggestion, all, reload, definition
   // What names a card is copied content too, so a withdrawn card goes without it.
   const subject = readRefused ? null : !suggestion ? shortId(row.id) : `${key} · ${suggestion.candidate.modelName} · ${suggestion.candidate.targetKey}`;
   const cardName = [tx(specMessages.review), subject].filter(Boolean).join(' ');
+  const validationErrors: Text[] = form.errors.reason === 'required'
+    ? [specMessages.conceptRejectionReasonRequired]
+    : form.errors.reason === 'too_long'
+      ? [specMessages.conceptRejectionReasonTooLong]
+      : [];
+  const shownErrors = errors.length ? errors : validationErrors;
   return <article {...keepFocus} ref={holdCardId(cardId)} data-review-card="" aria-description={readRefused ? undefined : row?.id} aria-label={cardName} aria-busy={pending || undefined} className="grid gap-3 border-b border-border-subtle py-4">
     {!readRefused && <>
     <div className="flex flex-wrap items-center gap-2"><StatusBadge tone={waiting ? 'warning' : active?.reviewState === 'confirmed' ? 'success' : 'neutral'}>{waiting ? tx(specMessages.proposalAwaitingHumanReview) : active?.reviewState === 'confirmed' ? tx(specMessages.confirmed) : tx(specMessages.rejected)}</StatusBadge><h4 ref={headingRef} tabIndex={-1} className="text-lg font-semibold">{active?.conceptLabel ?? suggestion?.source.name}</h4><span className="text-sm">{tx(relationLabel)}</span>{active?.targetState === 'target_gone' && <StatusBadge tone="warning">{tx(commonMessages.targetGone)}</StatusBadge>}</div>
@@ -218,9 +268,10 @@ function ReviewCard({ modelId, current, row, suggestion, all, reload, definition
       if (recheck.recovery) void recover();
       else { setRecheck(null); reload(); }
     }}>{() => null}</OutcomeView>}
-    <p role="alert" aria-live="assertive" className={errors.length ? 'text-sm text-text-danger-label' : 'sr-only'}>{errors.map(tx).join(' ')}</p>
+    <p role="alert" aria-live="assertive" className={shownErrors.length ? 'text-sm text-text-danger-label' : 'sr-only'}>{shownErrors.map(tx).join(' ')}</p>
     {waiting && allowed && <><div className="flex gap-2">{!readRefused && (!active || canConfirm(active)) && <Button size="sm" variant="secondary" disabled={pending || mustReload || !actions.ready} onClick={() => void decide('confirm')}>{tx(specMessages.confirmRelation(relationLabel))}</Button>}{!readRefused && (!active || canReject(active)) && <Button ref={rejectButton} size="sm" variant="secondary" disabled={pending || mustReload || !actions.ready} onClick={() => onDraft({ ...rejection, open: true })}>{tx(specMessages.reject)}</Button>}</div>
-      {rejection.open && <div className="grid gap-2"><SpecField id={`${uid}-reason`} label={tx(specMessages.rejectionReason)} value={rejection.reason} onChange={reason => onDraft({ ...rejection, reason })} required requiredText={t('requiredMark')} multiline disabled={pending} /><div className="flex gap-2"><Button size="sm" variant="secondary" disabled={pending || mustReload || readRefused} onClick={() => void decide('reject')}>{tx(specMessages.rejectProposal)}</Button><Button size="sm" variant="ghost" disabled={pending} onClick={() => { onDraft(emptyDraft); rejectButton.current?.focus(); }}>{t('cancel')}</Button></div></div>}
+      {rejection.open && <form {...form.formProps} className="grid gap-2"><SpecField id={`${uid}-reason`} label={tx(specMessages.rejectionReason)} value={rejection.reason} onChange={reason => { onDraft({ ...rejection, reason }); form.clearError('reason'); }} required requiredText={t('requiredMark')} multiline disabled={pending} /><div className="flex gap-2"><Button type="submit" size="sm" variant="secondary" disabled={pending || mustReload || readRefused}>{tx(specMessages.rejectProposal)}</Button><Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => form.requestExit()}>{t('cancel')}</Button></div></form>}
+      {form.confirmation}
     </>}
   </article>;
 }
@@ -233,7 +284,19 @@ export function ConceptReview({ modelId, current, mappings, suggestions, reload,
   const [message, setMessage] = useState<Text | null>(null);
   // The only holder of what a person types into a rejection form, so it outlives a card that a lost read takes away.
   const [drafts, setDrafts] = useState(new Map<string, RejectionDraft>());
-  const turnPage = (next: number) => { setDrafts(previous => new Map([...previous].filter(([, draft]) => draft.refused))); onPage(next); };
+  const exitHandlers = useRef(new Map<string, (proceed: () => void) => void>());
+  const onRegisterExit = useCallback((id: string, handler: ((proceed: () => void) => void) | null) => {
+    if (handler) exitHandlers.current.set(id, handler);
+    else exitHandlers.current.delete(id);
+  }, []);
+  const guardExit = (proceed: () => void) => {
+    const ask = exitHandlers.current.values().next().value;
+    if (ask) ask(proceed);
+    else proceed();
+  };
+  const dropUnrefusedDrafts = () => setDrafts(previous => new Map([...previous].filter(([, draft]) => draft.refused)));
+  const turnPage = (next: number) => guardExit(() => { dropUnrefusedDrafts(); onPage(next); });
+  const turnHistoryPage = (next: number) => guardExit(() => { dropUnrefusedDrafts(); onHistoryPage(next); });
   const onRefusal = (reason: Text) => { setMessage(reason); reload(); };
   const checking = mappings.status !== 'done' || responseIsUnverified(mappings.response);
   const draftProps = (id: string) => {
@@ -309,7 +372,7 @@ export function ConceptReview({ modelId, current, mappings, suggestions, reload,
       ?? listFailure.current ?? (id?.startsWith(SUGGESTION_ID) ? suggestFailure.current : null);
     return (place && readAgain(place)) ?? sectionHeading.current;
   });
-  const clearFilter = () => { onPage(0); onHistoryPage(0); setPage({ event: null }); sectionHeading.current?.focus(); };
+  const clearFilter = () => guardExit(() => { dropUnrefusedDrafts(); onPage(0); onHistoryPage(0); setPage({ event: null }); sectionHeading.current?.focus(); });
   const eventName = current ? eventsOf(current).find(e => eventIdentity(e) === event)?.name : null;
   const failed = response && !isAnswered(response.outcome);
   const emptyQueue = response && !failed && suggest && isAnswered(suggest.outcome) && cards.length === 0
@@ -333,7 +396,7 @@ export function ConceptReview({ modelId, current, mappings, suggestions, reload,
     {cards.map(({ id, ...target }) => target.row && !membershipReady(target.row) ? membershipGate(target.row, id) :
       <ReviewCard key={id} modelId={modelId} current={current} all={all} reload={reload} definitions={definitions} onComplete={onComplete} cardId={id}
         headingRef={element => { if (element) headings.current.set(id, element); else headings.current.delete(id); }}
-        onRefusal={onRefusal} checking={checking || (!!target.suggestion && suggestions.status !== 'done')} sectionHeading={sectionHeading} {...draftProps(id)} {...target} />)}
+        onRefusal={onRefusal} checking={checking || (!!target.suggestion && suggestions.status !== 'done')} sectionHeading={sectionHeading} onRegisterExit={onRegisterExit} {...draftProps(id)} {...target} />)}
     {queueTotal > 10 && <Pager page={page} size={10} total={queueTotal} onChange={turnPage} />}
     {response && !failed && <section aria-label={tx(specMessages.reviewHistory)} className="grid gap-3">
       <h3 className="mt-3 text-sm font-semibold">{tx(specMessages.reviewHistory)}</h3>
@@ -341,8 +404,8 @@ export function ConceptReview({ modelId, current, mappings, suggestions, reload,
       {history.length === 0 && historyFailures.length === 0 && (emptyHistory?.response
         ? <OutcomeView compact response={emptyHistory.response} onRetry={emptyHistory.refetch} emptyText={tx(specMessages.noReviewHistory)}>{() => null}</OutcomeView>
         : <p className="text-sm text-text-muted">{tx(specMessages.noReviewHistory)}</p>)}
-      {history.map(row => !membershipReady(row) ? membershipGate(row, row.id) : <ReviewCard key={row.id} row={row} modelId={modelId} current={current} all={all} reload={reload} definitions={definitions} onComplete={onComplete} cardId={row.id} onRefusal={onRefusal} checking={checking} sectionHeading={sectionHeading} {...draftProps(row.id)} />)}
-      {historyTotal > 10 && <Pager page={historyPage} size={10} total={historyTotal} onChange={onHistoryPage} />}
+      {history.map(row => !membershipReady(row) ? membershipGate(row, row.id) : <ReviewCard key={row.id} row={row} modelId={modelId} current={current} all={all} reload={reload} definitions={definitions} onComplete={onComplete} cardId={row.id} onRefusal={onRefusal} checking={checking} sectionHeading={sectionHeading} onRegisterExit={onRegisterExit} {...draftProps(row.id)} />)}
+      {historyTotal > 10 && <Pager page={historyPage} size={10} total={historyTotal} onChange={turnHistoryPage} />}
     </section>}
   </section>;
 }

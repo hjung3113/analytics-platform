@@ -16,7 +16,7 @@ import { useHostSeam } from '../../../lib/host/host-seam';
 import { isTipTapDocBlank } from '@ap/feature-shared';
 import type { TipTapEditor } from '../../../ui/index';
 import { useMentionLabelResolver } from '../../../lib/cross-system/useMentionLabelResolver';
-import { Button, RichEditor, type TipTapDoc } from '@ap/ui';
+import { Button, RichEditor, useFormSurface, type TipTapDoc } from '@ap/ui';
 import { Bold, Code, Italic, Link, List } from 'lucide-react';
 import * as React from 'react';
 import { ComposerToolbarButton } from '../composer-editor/ComposerToolbarButton';
@@ -110,15 +110,26 @@ export function ProgressNotesComposer({
   const editorRef = React.useRef<TipTapEditor | null>(null);
   const { editorHandle, focusEditor } = useComposerEditorFocus();
 
+  const isEmpty = draftDoc === null || isTipTapDocBlank(draftDoc);
+
   const mutation = useCreateProgressNote(resource, {
     onSuccess: () => {
+      surface.markSaved();
       setDraftDoc(null); // controlled value null clears the editor (REV-3)
       focusEditor();
     },
     onError: (error: ApiError) => notifyError(errorMapper(error.envelope).message),
   });
 
-  const isEmpty = draftDoc === null || isTipTapDocBlank(draftDoc);
+  const surface = useFormSurface({
+    values: { draftDoc },
+    dirty: !isEmpty,
+    active: true,
+    modal: true,
+    leaves: 'address',
+    onSubmit: () => { handleSubmit(); },
+    onRouteDiscard: () => setDraftDoc(null),
+  });
 
   const resolveMentionLabel = useMentionLabelResolver();
 
@@ -176,6 +187,7 @@ export function ProgressNotesComposer({
           {copy.submit}
         </Button>
       </div>
+      {surface.confirmation}
     </div>
   );
 }

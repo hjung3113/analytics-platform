@@ -145,6 +145,17 @@ describe('a new investigation', () => {
     expect(await leaves()).toBe(true);
   });
 
+  it('the title kept through a discarded Source still asks before another screen', async () => {
+    await mount();
+    type('조사 이름', '작성 중');
+    type('Source 소유자', '직접 씀');
+    fireEvent.click(screen.getByRole('button', { name: 'Source b' }));
+    answer('버리기');
+    await waitFor(() => expect(field('Source 소유자').value).toBe('b'));
+    expect(field('조사 이름').value).toBe('작성 중');
+    expect(await leaves()).toBe(true);
+  });
+
   it('another saved Source asks nothing over copied values', async () => {
     await mount();
     type('조사 이름', '작성 중');

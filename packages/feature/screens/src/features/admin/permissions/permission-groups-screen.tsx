@@ -2,7 +2,7 @@ import { groupPersonLabel } from './permission-group-parts';
 import { useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
-import { Button, FieldList, FieldRow, ListShell, ListTabs, ObjectRow, PanelSectionTitle } from '@ap/ui';
+import { Button, FieldList, FieldRow, ListShell, ListTabs, ObjectRow, PanelSectionTitle, useFormSurface } from '@ap/ui';
 import { PERMISSION_BATCH_MAX_ITEMS, createPermissionGroupSchema, updatePermissionGroupSchema, type PermissionGroupItem } from '@ap/feature-shared';
 import { ListStateMessage } from '../../../components/ListStateMessage';
 import { HostPrimaryAction } from '../../../lib/host/HostPrimaryAction';
@@ -19,7 +19,7 @@ import { ApiError } from '../../../lib/api/types';
 import { PERMISSION_GROUP_TEXT } from '../../../lib/copy/permission-groups';
 import { getCapabilityDisplayLabel } from '../../../lib/copy/capabilities';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
-import { GroupEditorFields, draftOf } from './permission-group-parts';
+import { GroupEditorFields, draftOf, isGroupDraftDirty } from './permission-group-parts';
 
 type Tab = 'all' | 'operator' | 'personal';
 function validateSearch(input: Record<string, unknown>) {
@@ -70,6 +70,7 @@ function GroupDrawer({ group, onClose, renderDetail, stale, onStale }: { group: 
   const COPY = PERMISSION_GROUP_TEXT[lang];
   const requestCopy = PERMISSION_REQUESTS_PAGE_TEXT[lang];
   const [editing, setEditing] = useState(group === null);
+  const [initial] = useState(() => draftOf(group));
   const [draft, setDraft] = useState(() => draftOf(group));
   const declared = useDeclaredCapabilities();
   const { key } = useIdempotencyKey(JSON.stringify({ id: group?.id, version: group?.updated_at, draft }));
@@ -77,6 +78,16 @@ function GroupDrawer({ group, onClose, renderDetail, stale, onStale }: { group: 
     if (group && action === 'archive') return archivePermissionGroup(group.id, { expected_updated_at: group.updated_at }, key);
     if (group) return updatePermissionGroup(group.id, updatePermissionGroupSchema.parse({ ...draft, expected_updated_at: group.updated_at }), key);
     return createPermissionGroup(createPermissionGroupSchema.parse({ ...draft, kind: 'operator' }), key);
+  });
+  const surface = useFormSurface({
+    values: draft,
+    dirty: editing && isGroupDraftDirty(draft, initial),
+    active: editing,
+    modal: true,
+    leaves: 'address',
+    onSubmit: () => {},
+    onClose,
+    onRouteDiscard: onClose,
   });
   const body = <div className="flex flex-col gap-5 break-keep">
     {stale ? <p role="alert">{requestCopy.staleWrite}</p> : null}
@@ -95,9 +106,9 @@ function GroupDrawer({ group, onClose, renderDetail, stale, onStale }: { group: 
     {mutation.isError ? <p role="alert">{mapUnknownError(mutation.error, { lang }).message}</p> : null}
   </div>;
   const footer = <div className="flex justify-end gap-2">
-    <Button variant="secondary" disabled={mutation.isPending} onClick={onClose}>{editing ? COPY.cancel : COPY.close}</Button>
-    {editing ? <Button disabled={mutation.isPending || !draft.name.trim() || !draft.capabilities.length || draft.capabilities.length > PERMISSION_BATCH_MAX_ITEMS} onClick={() => mutation.mutate('save', { onSuccess: onClose, onError: error => { if (error instanceof ApiError && error.code === 'conflict.stale_write') onStale?.(); } })}>{COPY.save}</Button> : group?.can_edit ? <><Button variant="secondary" disabled={mutation.isPending} onClick={() => mutation.mutate('archive', { onSuccess: onClose, onError: error => { if (error instanceof ApiError && error.code === 'conflict.stale_write') onStale?.(); } })}>{COPY.archive}</Button><Button onClick={() => setEditing(true)}>{COPY.edit}</Button></> : null}
+    <Button variant="secondary" disabled={mutation.isPending} onClick={() => (editing ? surface.requestExit() : onClose())}>{editing ? COPY.cancel : COPY.close}</Button>
+    {editing ? <Button disabled={mutation.isPending || !draft.name.trim() || !draft.capabilities.length || draft.capabilities.length > PERMISSION_BATCH_MAX_ITEMS} onClick={() => mutation.mutate('save', { onSuccess: () => { surface.markSaved(); onClose(); }, onError: error => { if (error instanceof ApiError && error.code === 'conflict.stale_write') onStale?.(); } })}>{COPY.save}</Button> : group?.can_edit ? <><Button variant="secondary" disabled={mutation.isPending} onClick={() => mutation.mutate('archive', { onSuccess: onClose, onError: error => { if (error instanceof ApiError && error.code === 'conflict.stale_write') onStale?.(); } })}>{COPY.archive}</Button><Button onClick={() => setEditing(true)}>{COPY.edit}</Button></> : null}
   </div>;
-  const parts = { title: group?.name ?? COPY.create, body, footer, requestClose: () => { if (!mutation.isPending) onClose(); } };
-  return renderDetail ? renderDetail(parts) : <aside className="flex flex-col gap-5 p-6"><PanelSectionTitle>{parts.title}</PanelSectionTitle>{body}{footer}</aside>;
+  const parts = { title: group?.name ?? COPY.create, body: <>{body}{surface.confirmation}</>, footer, requestClose: () => { if (!mutation.isPending) surface.requestExit(); } };
+  return renderDetail ? renderDetail(parts) : <aside className="flex flex-col gap-5 p-6"><PanelSectionTitle>{parts.title}</PanelSectionTitle>{parts.body}{footer}</aside>;
 }

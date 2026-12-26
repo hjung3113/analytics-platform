@@ -11,8 +11,9 @@ Dialog·Sheet·상세 패널·페이지의 쓰기 폼은 `@ap/ui`의 `useFormSur
 | --- | --- |
 | Dialog·Sheet의 Esc·✕·바깥 클릭 | `modal: true`와 `onClose`를 선언한다. Radix Root의 `onOpenChange`, Content의 `onOpenAutoFocus`를 훅 반환값에 연결한다. |
 | 상세 패널 Esc·✕, 행 교체, 취소 | 패널의 닫기 및 교체 콜백을 `requestExit(proceed)`에 넘긴다. 확장 패널은 패널의 기존 Esc 우선순위를 따른다. |
+| 폼을 감싼 화면의 탭·행·필터 변경 | 폼이 `FormExitRef`에 `requestExit`를 넣고 닫힐 때 `null`로 비운다. 감싼 화면은 `requestFormExit(ref, proceed)`로 바꾼다. 열린 폼이 없으면 바로 `proceed`를 부른다. |
 | 페이지 폼의 Esc | `onClose`에서 취소 동작을 선언한다. 요청 페이지처럼 머무르는 페이지는 입력을 초기화한다. |
-| Kernel 주소 이동 | `useUnsavedGuard`가 푸시와 뒤로·앞으로를 보류하고 셸이 같은 질문을 하나 올린다. Kernel이 확정한 이동을 다시 실행하기 전에 `onRouteDiscard`로 폼 상태를 정리한다. 생략하면 `onClose`를 쓴다. `onClose`가 URL을 쓰는 폼은 URL을 쓰지 않는 `onRouteDiscard`를 따로 연결한다. 같은 화면의 주소가 바뀌어도 남아 있는 폼은 `leaves: 'path'`를 넘겨 다른 화면으로 갈 때만 묻는다. 생략하면(`'address'`) 조회 키만 바뀌어도 묻는다. 주소 교체와 보드 칸 이동은 [Kernel 이동 가드](../kernel/06-05-url-contract.md#64-url-계약-decided-필드명enum-문자열은-candidate)를 따른다. |
+| Kernel 주소 이동 | `useUnsavedGuard`가 푸시와 뒤로·앞으로를 보류하고 셸이 같은 질문을 하나 올린다. Kernel이 확정한 이동을 다시 실행하기 전에 `onRouteDiscard`로 폼 상태를 정리한다. 생략하면 `onClose`를 쓴다. `onClose`가 URL을 쓰는 폼은 URL을 쓰지 않는 `onRouteDiscard`를 따로 연결한다. 같은 화면의 주소가 바뀌어도 남아 있는 폼은 `leaves: 'path'`를 넘겨 다른 화면으로 갈 때만 묻는다. 생략하면(`'address'`) 조회 키만 바뀌어도 묻는다. 버린 뒤에도 폼이 남아 있고 쓴 글이 있으면 다음 이동에서 다시 묻는다. 주소 교체와 보드 칸 이동은 [Kernel 이동 가드](../kernel/06-05-url-contract.md#64-url-계약-decided-필드명enum-문자열은-candidate)를 따른다. |
 | 새로고침·탭 닫기 | `beforeunload`를 등록한다. 브라우저가 질문과 단추를 그린다. |
 
 쓰기 대화상자 연결 예시

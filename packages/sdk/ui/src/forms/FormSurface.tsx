@@ -108,6 +108,18 @@ function sameFields<T>(values: T, defaults: T): boolean {
     keys.every(key => Object.hasOwn(defaults, key) && Object.is(values[key], defaults[key]));
 }
 
+/**
+ * Where an open form puts its `requestExit`, for an owner whose tab, row or filter change drops the form; null while no form is open.
+ * The owner goes through `requestFormExit`. An address change that replaces is not held, so nothing else asks there.
+ */
+export type FormExitRef = { current: ((proceed: () => void) => void) | null };
+
+/** Asks the open form before its text is lost; proceeds at once when no form is open. */
+export function requestFormExit(form: FormExitRef | undefined, proceed: () => void): void {
+  if (form?.current) form.current(proceed);
+  else proceed();
+}
+
 /** Shared write behavior. The surface owner retains its layout and data mutation. */
 export function useFormSurface<T>({
   values, defaults, dirty: declaredDirty, validate, onSubmitAttempt, onSubmit, onClose, onRouteDiscard = onClose, modal = false,
