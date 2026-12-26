@@ -1228,7 +1228,9 @@ it('keeps Apply focusable via aria-disabled while applying and ignores a second 
   expect(onChange).toHaveBeenCalledTimes(1);
   expect(applyButton).not.toBeDisabled();
   expect(applyButton).toHaveAttribute('aria-disabled', 'true');
-  expect(applyButton).toHaveClass('aria-disabled:pointer-events-none', 'aria-disabled:opacity-50');
+  expect(applyButton).toHaveClass('aria-disabled:opacity-50', 'aria-disabled:hover:bg-accent-primary');
+  // A busy button stays a pointer target: a second mouse press must not move focus off it (#4819).
+  expect(applyButton).not.toHaveClass('aria-disabled:pointer-events-none');
   fireEvent.click(applyButton);
   expect(onChange).toHaveBeenCalledTimes(1);
 });

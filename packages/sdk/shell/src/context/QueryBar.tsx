@@ -383,7 +383,8 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     <TooltipProvider delayDuration={200}><Tooltip><TooltipTrigger asChild>
       <span className={applyBlockedByHint ? 'inline-flex cursor-not-allowed opacity-50' : 'inline-flex'}>
         <Button type="button" size="toolbar" disabled={applyDisabled} aria-disabled={applyAriaDisabled ? true : undefined}
-          className={!applyBlockedByHint && applyAriaDisabled ? 'aria-disabled:pointer-events-none aria-disabled:opacity-50' : undefined}
+          // eslint-disable-next-line shadcn/no-restyle -- keeps the variant's own resting fill while busy: the button must stay a pointer target so a second press keeps focus (#4819)
+          className={!applyBlockedByHint && applyAriaDisabled ? 'aria-disabled:opacity-50 aria-disabled:hover:bg-accent-primary' : undefined}
           aria-describedby={!applyBlockedByHint ? reasonId : `${reasonId} ${reasonId}-apply-hint`} onClick={event => {
             if (applyBlockedByHint || applyingNow) return;
             focusedApply.current = document.activeElement === event.currentTarget ? event.currentTarget : null;

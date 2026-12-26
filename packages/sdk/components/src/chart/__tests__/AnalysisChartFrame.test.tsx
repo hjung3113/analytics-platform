@@ -1969,7 +1969,9 @@ describe('AnalysisChartFrame annotation editor focus recovery (#4819)', () => {
     await waitFor(() => expect(f.save).toHaveBeenCalledTimes(1));
     expect(saveButton).not.toBeDisabled();
     expect(saveButton).toHaveAttribute('aria-disabled', 'true');
-    expect(saveButton).toHaveClass('aria-disabled:pointer-events-none', 'aria-disabled:opacity-50');
+    expect(saveButton).toHaveClass('aria-disabled:opacity-50', 'aria-disabled:hover:bg-accent-primary');
+    // A busy button stays a pointer target: a second mouse press must not move focus off it (#4819).
+    expect(saveButton).not.toHaveClass('aria-disabled:pointer-events-none');
     await user.keyboard('{Enter}');
     expect(f.save).toHaveBeenCalledTimes(1);
     await act(async () => { resolveSave(); await new Promise(resolve => setTimeout(resolve, 20)); });
