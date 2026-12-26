@@ -840,15 +840,31 @@ function readLocalAction(actionPath) {
   return null;
 }
 
+function localActionKey(step) {
+  const uses = typeof step?.uses === 'string' ? step.uses.trim() : '';
+  if (!uses.startsWith('./')) return '';
+  return uses.replace(/^\.\//, '').replace(/\/+$/, '');
+}
+
 function stepChecksOut(step, readAction, seen) {
   const uses = typeof step?.uses === 'string' ? step.uses.trim() : '';
   if (uses.startsWith('actions/checkout@')) return true;
-  if (!uses.startsWith('./')) return false;
-  const key = uses.replace(/^\.\//, '').replace(/\/+$/, '');
+  const key = localActionKey(step);
   if (!key || seen.has(key)) return false;
   seen.add(key);
   const action = readAction(key);
   return (action?.runs?.steps ?? []).some((sub) => stepChecksOut(sub, readAction, seen));
+}
+
+function stepEnvOverrides(step, prefix, envKey, readAction, seen, out) {
+  if (Object.hasOwn(step?.env ?? {}, envKey)) out.push(`${prefix}.env must not override ${envKey}`);
+  const actionKey = localActionKey(step);
+  if (!actionKey || seen.has(actionKey)) return;
+  seen.add(actionKey);
+  const action = readAction(actionKey);
+  for (const [index, sub] of (action?.runs?.steps ?? []).entries()) {
+    stepEnvOverrides(sub, `${prefix} -> ${actionKey}.steps[${index}]`, envKey, readAction, seen, out);
+  }
 }
 
 function checkoutLowSpeedViolations(name, doc, { readAction = readLocalAction } = {}) {
@@ -861,7 +877,7 @@ function checkoutLowSpeedViolations(name, doc, { readAction = readLocalAction } 
     for (const [id, job] of jobs) {
       if (Object.hasOwn(job?.env ?? {}, key)) violations.push(`${name}: jobs.${id}.env must not override ${key}`);
       for (const [index, step] of (job?.steps ?? []).entries()) {
-        if (Object.hasOwn(step?.env ?? {}, key)) violations.push(`${name}: jobs.${id}.steps[${index}].env must not override ${key}`);
+        stepEnvOverrides(step, `${name}: jobs.${id}.steps[${index}]`, key, readAction, new Set(), violations);
       }
     }
   }
@@ -899,6 +915,16 @@ test('every workflow that checks out code sets git HTTP low-speed timeouts witho
     jobs: { a: { env: { GIT_HTTP_LOW_SPEED_TIME: '99' }, steps: [{ uses: 'actions/checkout@v7', env: { GIT_HTTP_LOW_SPEED_LIMIT: '0' } }] } },
   });
   assert.equal(overrideResult.violations.length, 2, 'job and step overrides must both be reported');
+  const compositeOverrideActions = {
+    '.github/actions/outer': { runs: { using: 'composite', steps: [{ uses: './.github/actions/inner' }] } },
+    '.github/actions/inner': { runs: { using: 'composite', steps: [{ uses: 'actions/checkout@v7', env: { GIT_HTTP_LOW_SPEED_TIME: '0' } }] } },
+  };
+  const compositeOverrideResult = checkoutLowSpeedViolations('composite-override', {
+    env: { ...GIT_HTTP_LOW_SPEED },
+    jobs: { a: { steps: [{ uses: './.github/actions/outer' }] } },
+  }, { readAction: (key) => compositeOverrideActions[key] ?? null });
+  assert.equal(compositeOverrideResult.violations.length, 1, 'an internal step override inside a local composite must be reported');
+  assert.match(compositeOverrideResult.violations[0], /GIT_HTTP_LOW_SPEED_TIME/);
 
   const dir = new URL('../workflows/', import.meta.url);
   const checked = [];
