@@ -52,17 +52,21 @@ case "$1 $2" in
   "inspect --format")
     case "$*" in
       *.State.Health*) echo running healthy ;;
+      *.State.StartedAt*) echo 'running 2026-01-01T00:00:00Z' ;;
+      *.Mounts*|*Config.Volumes*) ;;
       *) echo sha256:fixture ;;
     esac ;;
   "ps -a") case "$*" in *"service="*"oneoff=False --format {{.ID}} {{.Names}} {{.State}}") echo fixture-container fixture-1 running ;; esac ;;
   compose\\ *)
     case "$*" in
       "compose version --short") echo 2.29.1 ;;
+      *" config --format json") echo '{"services":{"postgres":{"volumes":[]},"minio":{"volumes":[]}},"volumes":{}}' ;;
       *"select hash from drizzle"*) echo fixture-hash ;;
     esac
     ;;
   run\\ *)
     case "$*" in
+      *"--entrypoint node"*) cat >/dev/null ;;
       *"--entrypoint cat"*) echo '{"entries":[{"tag":"0000_fixture"}]}' ;;
       *"--entrypoint sh"*) echo 'fixture-hash  0000_fixture.sql' ;;
     esac
