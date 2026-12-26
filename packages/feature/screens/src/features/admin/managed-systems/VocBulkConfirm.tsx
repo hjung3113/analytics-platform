@@ -11,7 +11,7 @@ type Props = {
   hiddenCount: number;
   /** The settings are being saved or are unknown. */
   blocked: boolean;
-  onAnswer: (yes: boolean) => void;
+  onAnswer: (approvedIds: readonly string[] | false) => void;
 };
 
 const NAMES_SHOWN = 3;
@@ -36,7 +36,7 @@ export function VocBulkConfirm({ mode, systems, hiddenCount, blocked, onAnswer }
   const changing = systems.filter(system => system.mode !== mode);
   const same = systems.filter(system => system.mode === mode);
   const drafts = changing.filter(system => system.draft);
-  const adminOnly = mode === 'restricted' ? changing.filter(system => system.people === 0) : [];
+  const noDirectPeople = mode === 'restricted' ? changing.filter(system => system.people === 0) : [];
   return <Dialog open onOpenChange={open => { if (!open) onAnswer(false); }}>
     <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto break-keep wrap-anywhere" onOpenAutoFocus={event => { event.preventDefault(); cancel.current?.focus(); }}>
       <DialogHeader>
@@ -49,13 +49,14 @@ export function VocBulkConfirm({ mode, systems, hiddenCount, blocked, onAnswer }
         <Fact term="지정한 사람">그대로 유지</Fact>
         {drafts.length > 0 && <Fact term={`미저장 초안 ${drafts.length}개`}><Names systems={drafts}>: 저장된 설정에서 바꿉니다. 초안에 적은 내용은 적용하지 않고 남겨 둡니다.</Names></Fact>}
       </dl>
-      {adminOnly.length > 0 && <Callout tone="amber" icon={<TriangleAlert className="size-4" aria-hidden />}>
-        <Names systems={adminOnly} before={`${adminOnly.length}개는 지정한 사람이 없어 Admin만 등록 가능: `} />
+      {noDirectPeople.length > 0 && <Callout tone="amber" icon={<TriangleAlert className="size-4" aria-hidden />}>
+        <Names systems={noDirectPeople} before={`${noDirectPeople.length}개는 직접 지정한 사람이 없음: `} />
+        <p className="mt-1 text-xs">Admin은 별도 지정 없이 등록할 수 있습니다. 전체 부여·명시적 거부는 별도로 적용됩니다.</p>
       </Callout>}
       {changing.length === 0 && <p id={reasonId} className="text-sm text-text-secondary">선택한 시스템이 이미 같은 설정입니다. 변경할 시스템이 없습니다.</p>}
       <DialogFooter>
         <Button ref={cancel} variant="secondary" onClick={() => onAnswer(false)}>취소</Button>
-        <Button disabled={blocked || changing.length === 0} aria-describedby={changing.length === 0 ? reasonId : undefined} onClick={() => onAnswer(true)}>{changing.length}개 시스템에 적용</Button>
+        <Button disabled={blocked || changing.length === 0} aria-describedby={changing.length === 0 ? reasonId : undefined} onClick={() => onAnswer(changing.map(system => system.id))}>{changing.length}개 시스템에 적용</Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>;

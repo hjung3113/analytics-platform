@@ -818,4 +818,42 @@ describe('VocPermissions stale write (#4821)', () => {
     expect(alert).toHaveTextContent('초안을 유지했습니다.');
     expect(alert).not.toHaveTextContent('저장을 눌러 다시 시도하세요');
   });
+
+  it('C11 of #4824: adding a person refused with 422 because the system was archived hides save-to-retry guidance after re-read', async () => {
+    let archivedAtA: string | null = null;
+    const original = fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input);
+        if (init?.method === 'POST' && path.includes('/permissions/grants')) {
+          archivedAtA = T2;
+          updatedAtA = T2;
+          return json({ code: 'validation.failed', message: 'managed_system is archived' }, 422);
+        }
+        if (path.includes('/managed-systems?')) {
+          return json({
+            items: [
+              { id: P, name: '플랫폼', voc_create_mode: 'open', archived_at: null, updated_at: T1 },
+              { id: A, name: '생산 분석', voc_create_mode: modeA, archived_at: archivedAtA, updated_at: updatedAtA },
+            ],
+            total: 2,
+          });
+        }
+        return original(input, init);
+      }),
+    );
+
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: /^생산 분석 VOC 등록 설정,/ }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(await within(dialog).findByRole('button', { name: /추가$/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+
+    const alert = await within(dialog).findByRole('alert');
+    await waitFor(() => {
+      expect(alert).toHaveTextContent('사람 추가 실패:');
+      expect(alert).not.toHaveTextContent('저장을 눌러 다시 시도하세요');
+    });
+  });
 });

@@ -46,7 +46,8 @@ describe('VOC permission confirmation', () => {
     expect(summary.closest('details')).not.toHaveAttribute('open');
     const items = within(summary.closest('details') ?? dialog).getAllByRole('listitem', { hidden: true });
     expect(items.map(item => item.textContent)).toEqual(['Tableau', 'Looker', 'Metabase', 'Grafana']);
-    expect(within(dialog).getByText('4개는 지정한 사람이 없어 Admin만 등록 가능: Tableau, Looker, Metabase 외 1개')).toBeInTheDocument();
+    expect(within(dialog).getByText('4개는 직접 지정한 사람이 없음: Tableau, Looker, Metabase 외 1개')).toBeInTheDocument();
+    expect(within(dialog).getByText(/전체 부여·명시적 거부는 별도로 적용됩니다/)).toBeInTheDocument();
   });
   it('separates changed and unchanged systems and answers with the choice', async () => {
     mount();
@@ -55,7 +56,7 @@ describe('VOC permission confirmation', () => {
     expect(within(dialog).getByText('이미 같은 설정 1개').nextSibling).toHaveTextContent('Power BI');
     expect(within(dialog).getByRole('button', { name: '취소' })).toHaveFocus();
     fireEvent.click(within(dialog).getByRole('button', { name: '1개 시스템에 적용' }));
-    await waitFor(() => expect(screen.getByTestId('answer')).toHaveTextContent('restricted true'));
+    await waitFor(() => expect(screen.getByTestId('answer')).toHaveTextContent('restricted b'));
     fireEvent.click(screen.getByRole('button', { name: '모두로' }));
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     await waitFor(() => expect(screen.getByTestId('answer')).toHaveTextContent('open false'));
@@ -65,6 +66,19 @@ describe('VOC permission confirmation', () => {
     const apply = within(ask('지정한 사람만으로', 'Power BI')).getByRole('button', { name: '0개 시스템에 적용' });
     expect(apply).toBeDisabled();
     expect(apply).toHaveAccessibleDescription('선택한 시스템이 이미 같은 설정입니다. 변경할 시스템이 없습니다.');
+  });
+
+  it('onLeaveDuringWait separates unknowns from failures', () => {
+    const notify = vi.fn(() => 'n');
+    let capturedLeave: ((succeeded: number, failures: readonly { label: string }[], unknowns?: readonly { label: string }[]) => void) | undefined;
+    render(<QueryClientProvider client={new QueryClient()}><HostSeamProvider value={{ canLink: () => false, Link: () => null, notifyError: () => {}, notifySuccess: () => {}, notify, dismiss: () => {}, useHere: () => '/' }}>
+      <SystemVocPermissions rows={rows} fallback={null} renderList={parts => { capturedLeave = parts.bulk.onLeaveDuringWait; return null; }} renderDetail={() => null} />
+    </HostSeamProvider></QueryClientProvider>);
+    capturedLeave?.(1, [{ label: 'Tableau' }], [{ label: 'Looker' }, { label: 'Metabase' }]);
+    expect(notify).toHaveBeenCalledWith({
+      tone: 'warning',
+      message: 'VOC 등록 일괄 변경 · 1개 완료 · 1개 실패 · 2개 미확정',
+    });
   });
   it('exposes the saved mode and people count of each system as text', () => {
     mount();

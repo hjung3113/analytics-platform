@@ -28,6 +28,7 @@ import {
 import { permissionScopeCandidatesKey, usePermissionScopeCandidates } from '../../../lib/api/permission-scope-candidates';
 import { fetchManagedSystems } from '../../../lib/api/registry-reads';
 import { ApiError } from '../../../lib/api/types';
+import { withdrawOnRefusal } from '../../../lib/query/refused-read';
 import { rejectedPermissionItem } from '../../../lib/api/permission-batch-error';
 import { declaredSelectionItem, groupPermissionItems, permissionSelectionItem } from '../../../lib/copy/permission-selection';
 import { useIdempotencyKey } from '../../../lib/api/useIdempotencyKey';
@@ -126,7 +127,7 @@ export function PermissionRequestsScreen({ tabs, ...props }: PermissionRequestsP
   const tab = tabs?.active ?? localTab;
   const id = React.useId();
   const mine = useMyRequestsQuery();
-  const openCount = mine.data?.requests.filter(row => OPEN_PERMISSION_REQUEST_STATUSES.has(row.status)).length ?? 0;
+  const openCount = mine.isSuccess ? mine.data.requests.filter(row => OPEN_PERMISSION_REQUEST_STATUSES.has(row.status)).length : 0;
   const request = { value: 'request', label: COPY.newRequest, id: `${id}-request-tab`, controlsId: `${id}-request-panel` };
   const history = { value: 'history', label: HOME_PERMISSION_TEXT[lang].title, id: `${id}-history-tab`, controlsId: `${id}-history-panel`, ...(openCount > 0 ? { badgeCount: openCount } : {}) };
   const requestActive = tab === request.value;
@@ -922,6 +923,7 @@ function RefusalNote({ id, eager, label }: { id: string; eager: boolean; label: 
     queryFn: ({ signal }) => fetchPermissionRequestOwnerDetail(id, signal),
     enabled: eager || revealed,
     retry: false,
+    behavior: withdrawOnRefusal(),
   });
   if (!eager && !revealed) {
     return <div className="pt-1" data-row-actions=""><Button type="button" variant="secondary" size="sm" aria-label={`${COPY.refusalReasonShow}: ${label}`} onClick={() => setRevealed(true)}>{COPY.refusalReasonShow}</Button></div>;
@@ -945,6 +947,7 @@ function MoreInfoNote({ id, batch }: { id: string; batch: boolean }): React.Reac
     queryKey: permissionRequestOwnerDetailKey(id),
     queryFn: ({ signal }) => fetchPermissionRequestOwnerDetail(id, signal),
     retry: false,
+    behavior: withdrawOnRefusal(),
   });
   const question = detail.data?.latest_admin_question?.note;
   // A batch is answered in the field below, so only a single request needs the hint.

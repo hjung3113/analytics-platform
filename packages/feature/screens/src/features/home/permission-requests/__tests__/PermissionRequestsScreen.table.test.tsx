@@ -5,6 +5,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { configureApiClient } from '../../../../lib/api/client';
+import { permissionRequestsMineAllKey } from '../../../../lib/api/permission-requests';
 import { HostSeamProvider } from '../../../../lib/host/host-seam';
 import { PermissionRequestsScreen } from '../PermissionRequestsScreen';
 
@@ -206,4 +207,26 @@ it('stands the table in a card', async () => {
   await mountHistory();
   await rowOf('a');
   expect(card(screen.getByRole('table'))).not.toBeNull();
+});
+
+it('C11: hides the stale open count on the tab when re-reading requests fails', async () => {
+  rows = [row('pending', 'a'), row('needs_more_info', 'b')];
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  render(
+    <QueryClientProvider client={qc}>
+      <HostSeamProvider value={{
+        canLink: () => false, Link: () => null, notifyError: vi.fn(), notifySuccess: vi.fn(),
+        usePermissionRequestReturn: () => () => null,
+      }}>
+        <PermissionRequestsScreen />
+      </HostSeamProvider>
+    </QueryClientProvider>,
+  );
+  const historyTab = screen.getByRole('tab', { name: /^내 권한 요청/ });
+  await waitFor(() => expect(historyTab.textContent).toContain('2'));
+
+  mine = () => json({ code: 'internal.unexpected', message: 'boom' }, 500);
+  await qc.refetchQueries({ queryKey: permissionRequestsMineAllKey });
+
+  await waitFor(() => expect(historyTab.textContent).not.toContain('2'));
 });

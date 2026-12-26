@@ -86,14 +86,14 @@ describe('production system VOC permissions', () => {
     expect(screen.getByRole('button', { name: '생산 분석 VOC 등록 설정, 현재 확인 필요' })).toBeInTheDocument();
     expect(selection).toBeDisabled();
     expect(within(dialog).queryByText('등록할 수 있는 사람')).not.toBeInTheDocument();
-    expect(screen.queryByText('Admin만 등록 가능')).not.toBeInTheDocument();
+    expect(screen.queryByText('직접 지정 없음')).not.toBeInTheDocument();
   });
   it('lists saved counts, warns for zero and locks the platform with its reason', async () => {
     mount();
     const table = await screen.findByRole('table');
     await screen.findByText('지정 1명');
     expect(within(table).getByText('지정 0명')).toBeInTheDocument();
-    expect(within(table).getByText('Admin만 등록 가능')).toBeInTheDocument();
+    expect(within(table).getByText('직접 지정 없음')).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: '플랫폼 선택' })).toBeDisabled();
     expect(screen.getByRole('checkbox', { name: '플랫폼 선택' })).toHaveAttribute('title', '플랫폼은 항상 모두 · 일괄 변경 제외');
   });

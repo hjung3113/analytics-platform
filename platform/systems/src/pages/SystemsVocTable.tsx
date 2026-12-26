@@ -48,13 +48,16 @@ export function SystemsVocTable({ rows, status, openId, onOpen, notice, bulk }: 
       onChange: next => setSelectedIds(current => running.current ? current.filter(id => next.includes(id)) : next),
       bar: (ids, { hiddenCount }) => <>
         {notice && <p role="status">{notice}</p>}
+        {bulk.staleNotice && <p role="status">{bulk.staleNotice}</p>}
         <BatchActionBar rows={rows} selectedIds={ids} getRowId={getRowId} getRowLabel={getRowLabel}
           actions={bulk.actions.map(({ mode, label }) => ({
             id: mode, label, reason: 'forbidden' as const,
+            confirmKey: mode,
+            rowConfirmKey: (row: Row) => `${row.mode ?? ''}:${row.updatedAt ?? ''}`,
             canSend: (row: Row) => bulk.canSend(row.id),
-            prepare: (row: Row) => bulk.prepare(row.id, mode),
+            prepare: (row: Row) => bulk.prepare(row.id, mode, row.updatedAt),
             send: bulk.send,
-            confirm: (asked: readonly Row[]) => bulk.confirm(mode, asked.map(getRowId), hiddenCount),
+            confirm: (asked: readonly Row[]) => bulk.confirm(mode, asked.map(getRowId), asked.length === ids.length ? hiddenCount : 0),
             ...(bulk.undo && { undo: bulk.undo }),
           }))}
           onRunChange={signal => { running.current = signal !== null; bulk.onRunChange(signal); }}

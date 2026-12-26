@@ -16,31 +16,39 @@ const names: Record<string, string> = { [P]: '플랫폼', [A]: '생산 분석', 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 let modes: Record<string, VocMode>;
+let updatedAt: Record<string, string>;
+let tick: number;
 let archived: string[];
 let admin: boolean;
-let writes: { id: string; mode: VocMode; key: string }[];
-let answer: ((id: string, mode: VocMode) => Response | Promise<Response> | null) | null;
+let writes: { id: string; mode: VocMode; expectedUpdatedAt: string | undefined; key: string; signal: AbortSignal | null | undefined }[];
+let answer: ((id: string, mode: VocMode, body: Record<string, unknown>, key: string, signal?: AbortSignal | null) => Response | Promise<Response> | null) | null;
 let readFails: boolean;
 beforeEach(() => {
   modes = { [P]: 'open', [A]: 'restricted', [B]: 'restricted', [OLD]: 'restricted' };
+  updatedAt = { [P]: '2026-11-01T00:00:01.000Z', [A]: '2026-11-01T00:00:01.000Z', [B]: '2026-11-01T00:00:01.000Z', [OLD]: '2026-11-01T00:00:01.000Z' };
+  tick = 1;
   archived = [OLD]; admin = true; writes = []; answer = null; readFails = false;
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     if (init?.method === 'PATCH') {
       const id = path.split('/').at(-1) ?? '';
-      const mode = JSON.parse(String(init.body)).voc_create_mode as VocMode;
-      writes.push({ id, mode, key: String((init.headers as Record<string, string>)['Idempotency-Key']) });
-      const other = await answer?.(id, mode);
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      const mode = body.voc_create_mode as VocMode;
+      const key = String((init.headers as Record<string, string>)['Idempotency-Key']);
+      writes.push({ id, mode, expectedUpdatedAt: body.expected_updated_at as string | undefined, key, signal: init.signal });
+      const other = await answer?.(id, mode, body, key, init.signal);
       if (other) return other;
       modes[id] = mode;
-      return json({ id, voc_create_mode: mode });
+      tick += 1;
+      updatedAt[id] = `2026-11-01T00:00:${String(tick).padStart(2, '0')}.000Z`;
+      return json({ id, voc_create_mode: mode, updated_at: updatedAt[id] });
     }
     if (path.includes('/me/permissions/check')) return json({ state: admin ? 'approved' : 'blocked_non_requestable', decision: { allow: admin } });
     if (path.includes('/permissions/grants')) return json({ items: [] });
     if (path.includes('/actors?')) return json({ actors: [] });
     if (path.includes('/managed-systems?')) {
       if (readFails) return json({ code: 'internal.unexpected', message: 'x' }, 500);
-      const items = Object.keys(names).map(id => ({ id, name: names[id], external_key: id === P ? 'platform' : null, voc_create_mode: modes[id], archived_at: archived.includes(id) ? '2026-01-01T00:00:00Z' : null }));
+      const items = Object.keys(names).map(id => ({ id, name: names[id], external_key: id === P ? 'platform' : null, voc_create_mode: modes[id], updated_at: updatedAt[id], archived_at: archived.includes(id) ? '2026-01-01T00:00:00Z' : null }));
       return json({ items, total: items.length });
     }
     return json({}, 500);
@@ -162,6 +170,101 @@ describe('bulk change', () => {
     await undo([A]);
     expect(invalidated()).toBe(true);
   });
+
+  // C6: expected_updated_at in prepare/send, fresh-list check, no-op updated_at, 409 conflict.stale_write
+  it('sends expected_updated_at from prepare and stops with gone + staleNotice when the fresh list has a newer updated_at', async () => {
+    const { result } = await setup();
+    const request = result.current.batch.prepare(A, 'open');
+    expect((request as { expectedUpdatedAt?: string }).expectedUpdatedAt).toBe('2026-11-01T00:00:01.000Z');
+    updatedAt[A] = '2026-11-01T00:00:09.000Z';
+    const { signal } = new AbortController();
+    act(() => result.current.batch.onRunChange(signal));
+    let outcome: unknown;
+    await act(async () => { outcome = await result.current.batch.send(request, { signal, attempt: 'first' }); });
+    await act(async () => { result.current.batch.onRunChange(null); });
+    expect(outcome).toEqual({ kind: 'gone' });
+    expect(writes).toEqual([]);
+    expect((result.current.batch as { staleNotice?: string | null }).staleNotice).toContain('다른 사람이 먼저 바꿈');
+    expect((result.current.batch as { staleNotice?: string | null }).staleNotice).toContain('생산 분석');
+  });
+
+  it('does not count a 200 answer whose updated_at equals expected_updated_at for undo', async () => {
+    const { result, run } = await setup();
+    answer = (id, mode) => json({ id, voc_create_mode: mode, updated_at: updatedAt[id] });
+    const [outcome] = await run([A], 'open');
+    expect(outcome).toEqual({ kind: 'gone' });
+    expect(result.current.batch.undo).toBeUndefined();
+  });
+
+  it('treats 409 conflict.stale_write as gone (not failed) and names the system in staleNotice', async () => {
+    const { result, run } = await setup();
+    answer = () => json({ code: 'conflict.stale_write', message: 'changed' }, 409);
+    const [outcome] = await run([A], 'open');
+    expect(outcome).toEqual({ kind: 'gone' });
+    expect((result.current.batch as { staleNotice?: string | null }).staleNotice).toContain('다른 사람이 먼저 바꿈');
+    expect((result.current.batch as { staleNotice?: string | null }).staleNotice).toContain('생산 분석');
+    expect(result.current.batch.undo).toBeUndefined();
+  });
+
+  // C7: after-unknown 4xx proof rules
+  it('keeps after-unknown as unknown on 403 permission.denied instead of treating it as refused', async () => {
+    const { result } = await setup();
+    const request = result.current.batch.prepare(A, 'open');
+    answer = () => json({ code: 'internal.unexpected', message: 'x' }, 500);
+    await act(async () => { await result.current.batch.send(request, { signal: new AbortController().signal, attempt: 'first' }); });
+    answer = () => json({ code: 'permission.denied', message: 'denied' }, 403);
+    let outcome: unknown;
+    await act(async () => { outcome = await result.current.batch.send(request, { signal: new AbortController().signal, attempt: 'after-unknown' }); });
+    expect(outcome).toMatchObject({ kind: 'unknown' });
+  });
+
+  it('settles after-unknown as refused on 409 conflict.record_archived', async () => {
+    const { result } = await setup();
+    const request = result.current.batch.prepare(A, 'open');
+    answer = () => json({ code: 'internal.unexpected', message: 'x' }, 500);
+    await act(async () => { await result.current.batch.send(request, { signal: new AbortController().signal, attempt: 'first' }); });
+    answer = () => json({ code: 'conflict.record_archived', message: 'archived' }, 409);
+    let outcome: unknown;
+    await act(async () => { outcome = await result.current.batch.send(request, { signal: new AbortController().signal, attempt: 'after-unknown' }); });
+    expect(outcome).toMatchObject({ kind: 'refused' });
+  });
+
+  // C8: abort signal, boundary check before cache write, monotonic updated_at
+  it('passes the abort signal to PATCH and does not write a late answer into cache after boundary changes', async () => {
+    const { client, result } = await setup();
+    const controller = new AbortController();
+    const request = result.current.batch.prepare(A, 'open');
+    let resolvePatch!: (res: Response) => void;
+    answer = () => new Promise<Response>(resolve => { resolvePatch = resolve; });
+    const pending = result.current.batch.send(request, { signal: controller.signal, attempt: 'first' });
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]?.signal).toBe(controller.signal);
+    // Simulate admin permission loss / session change before late answer arrives.
+    admin = false;
+    await act(async () => { await result.current.refresh(); });
+    await act(async () => {
+      resolvePatch(json({ id: A, voc_create_mode: 'open', updated_at: '2026-11-01T00:00:55.000Z' }));
+      await pending;
+    });
+    const cached = client.getQueryData<{ id: string; voc_create_mode: string; updated_at: string }[]>(['managed-systems', 'voc-permissions']);
+    expect(cached?.find(s => s.id === A)?.voc_create_mode).toBe('restricted');
+  });
+
+  it('never lets an older updated_at from a replay replace a newer updated_at in the shared cache', async () => {
+    const { client, result } = await setup();
+    const request = result.current.batch.prepare(A, 'open');
+    answer = () => json({ code: 'internal.unexpected', message: 'x' }, 500);
+    await act(async () => { await result.current.batch.send(request, { signal: new AbortController().signal, attempt: 'first' }); });
+    // Another admin updated A to restricted at T9, and the cache already has T9.
+    modes[A] = 'restricted';
+    updatedAt[A] = '2026-11-01T00:00:09.000Z';
+    await act(async () => { await result.current.refresh(); });
+    // Re-asking with the same key replays the earlier T2 response from our first write.
+    answer = () => json({ id: A, voc_create_mode: 'open', updated_at: '2026-11-01T00:00:02.000Z' });
+    await act(async () => { await result.current.batch.send(request, { signal: new AbortController().signal, attempt: 'after-unknown' }); });
+    const cached = client.getQueryData<{ id: string; voc_create_mode: string; updated_at: string }[]>(['managed-systems', 'voc-permissions']);
+    expect(cached?.find(s => s.id === A)).toMatchObject({ voc_create_mode: 'restricted', updated_at: '2026-11-01T00:00:09.000Z' });
+  });
 });
 
 describe('undo', () => {
@@ -186,12 +289,37 @@ describe('undo', () => {
     expect(keys[1]).toBe(keys[0]);
   });
 
-  it('counts an undo whose answer was lost as restored once the server holds the old mode', async () => {
+  it('confirms an undo whose answer was lost by resending the same key, never by seeing the old mode in the list', async () => {
     const { run, undo } = await setup();
     await run([A], 'open');
-    answer = (id, mode) => { modes[id] = mode; answer = null; return Promise.reject(new TypeError('network')); };
+    const appliedAt = updatedAt[A];
+    // First undo answer is lost; suppose another admin independently changed A to restricted at a later timestamp,
+    // so the list shows 'restricted' even though our undo did not commit!
+    answer = () => Promise.reject(new TypeError('network'));
     expect(await undo([A])).toMatchObject({ ok: false, reason: 'unavailable', undoneIds: [] });
-    expect(await undo([A])).toEqual({ ok: true, value: null, undoneIds: [A] });
+    const undoKey = writes.at(-1)?.key;
+    expect(writes.at(-1)?.expectedUpdatedAt).toBe(appliedAt);
+    modes[A] = 'restricted';
+    updatedAt[A] = '2026-11-01T00:00:50.000Z';
+    // Re-asking with the same key hits 409 conflict.stale_write -> proves our undo did NOT commit and someone else changed it!
+    answer = () => json({ code: 'conflict.stale_write', message: 'changed' }, 409);
+    const res = await undo([A]);
+    expect(writes.at(-1)?.key).toBe(undoKey);
+    expect(writes.at(-1)?.expectedUpdatedAt).toBe(appliedAt);
+    expect(res).toMatchObject({ ok: true, undoneIds: [], note: expect.stringContaining('다른 관리자가 먼저 바꿔 되돌리지 않음: 생산 분석') });
+  });
+
+  it('undo sends this run returned updated_at as expected_updated_at and does not undo a system with 409 conflict.stale_write', async () => {
+    const { run, undo } = await setup();
+    await run([A, B], 'open');
+    const appliedAtA = updatedAt[A];
+    const appliedAtB = updatedAt[B];
+    answer = id => id === A ? json({ code: 'conflict.stale_write', message: 'changed' }, 409) : null;
+    const res = await undo([A, B]);
+    expect(res).toMatchObject({ ok: true, undoneIds: [B], note: expect.stringContaining('다른 관리자가 먼저 바꿔 되돌리지 않음: 생산 분석') });
+    const undoWrites = writes.filter(w => w.mode === 'restricted');
+    expect(undoWrites.find(w => w.id === A)?.expectedUpdatedAt).toBe(appliedAtA);
+    expect(undoWrites.find(w => w.id === B)?.expectedUpdatedAt).toBe(appliedAtB);
   });
 
   it('sends nothing without the admin right', async () => {
