@@ -38,6 +38,6 @@ describe('sumMotionRunCounts', () => {
   });
 
   it('does not read an inherited property for a Motion named like one', () => {
-    expect(sum([cell('SYNTH0001', {}, 'constructor')], 'constructor')).toBeNull();
+    expect(sum([cell('SYNTH0001', {}, 'constructor')], 'constructor', ['SYNTH0001'])).toBeNull();
   });
 });
