@@ -994,29 +994,60 @@ function placeTexts(ecModel: GlobalModel, api: Api) {
     text.ignore = true;
     text.markRedraw();
   }
-  // M5 (#4560): fit empty-box captions to their band and plot clearance; shorten with ellipsis or leave out.
+  // M5 (#4560, FIX7 F4): fit empty-box captions to the inside of their dashed cell (width and height); shorten by common text rule or leave out.
   for (const { text, band, font: captionFont, full } of captions) {
     const box = painted.get(text)?.boxes[0];
     if (!box) continue;
     const cx = box.x + box.width / 2;
-    const maxW = Math.min(band > 0 ? band - 4 : box.width, 2 * Math.min(cx - area.x, area.x + area.width - cx));
-    const fitted = maxW > 0 ? fitTitle({ name: full, unit: '' }, maxW, captionFont) : '';
-    const candidateW = fitted === full ? box.width : fitted ? measureChartText(fitted, captionFont) : 0;
-    const candidate: Rect = { x: cx - candidateW / 2, y: box.y, width: candidateW, height: box.height };
-    const clearsPainted = () => {
-      if (candidate.x < area.x - 0.5 || candidate.x + candidate.width > area.x + area.width + 0.5) return false;
+    const cy = box.y + box.height / 2;
+    let cellBox: Rect | undefined;
+    for (const [owner, paint] of painted) {
+      if (!owner.extra?.boxNullCell) continue;
+      const rect = paint.boxes[0];
+      if (rect && cx >= rect.x && cx <= rect.x + rect.width && cy >= rect.y && cy <= rect.y + rect.height) {
+        cellBox = rect;
+        break;
+      }
+    }
+    const innerLeft = cellBox ? cellBox.x + 2 : area.x;
+    const innerRight = cellBox ? cellBox.x + cellBox.width - 2 : area.x + area.width;
+    const innerTop = cellBox ? cellBox.y + 1 : area.y;
+    const innerBottom = cellBox ? cellBox.y + cellBox.height - 1 : area.y + area.height;
+    const fitsCell = (rect: Rect) => !cellBox || (
+      rect.x >= innerLeft - 0.01 && rect.x + rect.width <= innerRight + 0.01
+      && rect.y >= innerTop - 0.01 && rect.y + rect.height <= innerBottom + 0.01
+    );
+    const maxW = cellBox
+      ? Math.max(0, Math.min(innerRight - innerLeft, 2 * Math.min(cx - innerLeft, innerRight - cx)))
+      : Math.min(band > 0 ? band - 4 : box.width, 2 * Math.min(cx - area.x, area.x + area.width - cx));
+    const heightFits = !cellBox || box.height <= innerBottom - innerTop + 0.01;
+    let fitted = heightFits && maxW > 0 ? fitTitle({ name: full, unit: '' }, maxW, captionFont) : '';
+    const measureCandidate = (label: string): Rect | undefined => {
+      if (!label) return undefined;
+      if (label !== text.style.text) text.setStyle({ text: label });
+      return label === full ? box : drawnBox(text);
+    };
+    let candidate = measureCandidate(fitted);
+    if (fitted && candidate && cellBox && !fitsCell(candidate)) {
+      const scaledW = maxW * ((innerRight - innerLeft) / Math.max(1, candidate.width)) - 0.5;
+      fitted = scaledW > 0 ? fitTitle({ name: full, unit: '' }, scaledW, captionFont) : '';
+      candidate = measureCandidate(fitted);
+      if (candidate && !fitsCell(candidate)) { fitted = ''; candidate = undefined; }
+    }
+    const clearsPainted = (rect: Rect) => {
+      if (rect.x < area.x - 0.5 || rect.x + rect.width > area.x + area.width + 0.5) return false;
       for (const [owner, paint] of painted) {
         if (owner === text || yields.has(owner) || owner.extra?.boxNullCell) continue;
-        if (paint.boxes.some(other => meets(other, candidate))) return false;
+        if (paint.boxes.some(other => meets(other, rect))) return false;
       }
       return true;
     };
-    if (fitted && clearsPainted()) {
-      if (fitted !== full) text.setStyle({ text: fitted });
+    if (fitted && candidate && fitsCell(candidate) && clearsPainted(candidate)) {
       painted.set(text, { boxes: [candidate], kind: 'text' });
       yields.delete(text);
       text.markRedraw();
     } else {
+      if (text.style.text !== full) text.setStyle({ text: full });
       text.ignore = true;
       text.markRedraw();
     }

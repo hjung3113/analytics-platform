@@ -30,7 +30,7 @@ export function fittedTable(fit: PanelShown | null): CSSProperties | undefined {
   return fit.table.place === 'under' ? { flex: 'none', maxHeight: fit.table.height } : { flex: '1 1 0', minHeight: 0, maxHeight: 'none' };
 }
 
-type Entry = { element: HTMLElement; left: number; right: number; top: number; bottom: number; title: boolean };
+type Entry = { element: HTMLElement; left: number; right: number; top: number; bottom: number; title: boolean; keep?: boolean };
 type SideList = { element: HTMLElement; paddingLeft: number; paddingTop: number; paddingBottom: number; entries: Entry[] };
 type Natural = Omit<PanelParts, 'room'> & {
   /** The panel, without the least height that an undecided chart gives itself. */
@@ -121,11 +121,25 @@ function readNatural(section: HTMLElement): Natural | null {
           const box = list.getBoundingClientRect();
           const entries: Entry[] = entriesIn(list).map(entry => {
             const { left, right, top, bottom } = entry.getBoundingClientRect();
-            return { element: entry, left: left - box.left, right: right - box.left, top: top - box.top, bottom: bottom - box.top, title: entry.tagName === 'STRONG' };
+            const keep = entry.hasAttribute('data-chart-unit') || entry.hasAttribute('data-legend-keep');
+            return { element: entry, left: left - box.left, right: right - box.left, top: top - box.top, bottom: bottom - box.top, title: entry.tagName === 'STRONG', keep };
           });
-          const naturalSide = Math.max(outerHeight(list, style), list.scrollHeight);
+          const paddingBottom = px(style.paddingBottom);
+          let protectedCount = 0;
+          while (protectedCount < entries.length && entries[protectedCount]?.keep) protectedCount += 1;
+          const protectedLast = protectedCount > 0 ? entries[protectedCount - 1] : undefined;
+          const firstKey = entries[protectedCount];
+          const second = entries[1];
+          const first = entries[0];
+          const gap = first && second ? Math.max(0, second.top - first.bottom) : 4;
+          const moreLine = firstKey ? Math.max(16, firstKey.bottom - firstKey.top) : 16;
+          const sideMin = protectedLast
+            ? protectedLast.bottom + (firstKey ? gap + moreLine : 0) + paddingBottom
+            : 0;
+          const naturalSide = Math.max(outerHeight(list, style), list.scrollHeight, sideMin);
           if (naturalSide > 0) read.side = naturalSide;
-          if (entries.length > 0) read.sideList = { element: list, paddingLeft: px(style.paddingLeft), paddingTop: px(style.paddingTop), paddingBottom: px(style.paddingBottom), entries };
+          if (sideMin > 0) read.sideMin = sideMin;
+          if (entries.length > 0) read.sideList = { element: list, paddingLeft: px(style.paddingLeft), paddingTop: px(style.paddingTop), paddingBottom, entries };
           continue;
         }
         if (part === 'plot') { read.plotPadding = px(style.paddingTop) + px(style.paddingBottom); continue; }
@@ -168,6 +182,10 @@ function readNatural(section: HTMLElement): Natural | null {
       }
     };
     walk(section);
+    for (const el of section.querySelectorAll<HTMLElement>('[data-fill-extra-reserve]')) {
+      const reserve = Number.parseFloat(el.dataset.fillExtraReserve ?? '');
+      if (reserve > 0) read.extra = (read.extra ?? 0) + reserve;
+    }
     if (slack > 0) hints.push(slack);
     return read;
   } finally {
@@ -206,25 +224,29 @@ function cutLegend({ list, legend }: Natural, count: number): PanelShown['cut'] 
   }
 }
 
-/** Shows only whole items in a fitted side legend; what does not fit goes behind «+N» as the last line. */
+/** Shows only whole items in a fitted side legend; protected entries (unit, colour ramp) never go behind «+N» or count in it. */
 function cutSideLegend(sideList: SideList, plotHeight: number): PanelShown['cut'] {
   const { entries, paddingLeft, paddingTop, paddingBottom } = sideList;
   for (const { element } of entries) { element.removeAttribute(HIDDEN); element.style.maxWidth = ''; }
   const first = entries[0];
   const last = entries.at(-1);
   if (!first || !last || last.bottom + paddingBottom <= plotHeight + 0.5) return undefined;
-  const moreLine = Math.max(16, first.bottom - first.top);
+  let protectedCount = 0;
+  while (protectedCount < entries.length && entries[protectedCount]?.keep) protectedCount += 1;
+  if (protectedCount >= entries.length) return undefined;
+  const keyEntry = entries[protectedCount] ?? first;
+  const moreLine = Math.max(16, keyEntry.bottom - keyEntry.top);
   const second = entries[1];
   const gap = second ? Math.max(0, second.top - first.bottom) : 4;
-  let count = 0;
+  let count = protectedCount;
   while (count < entries.length - 1) {
     const entry = entries[count];
     if (!entry || entry.bottom + gap + moreLine + paddingBottom > plotHeight + 0.5) break;
     count += 1;
   }
-  while (count > 0 && entries[count - 1]?.title) count -= 1;
-  for (let i = count; i < entries.length; i += 1) entries[i]?.element.setAttribute(HIDDEN, '');
-  const hidden = entries.slice(count).filter(entry => !entry.title).length;
+  while (count > protectedCount && entries[count - 1]?.title) count -= 1;
+  for (let i = count; i < entries.length; i += 1) if (!entries[i]?.keep) entries[i]?.element.setAttribute(HIDDEN, '');
+  const hidden = entries.slice(count).filter(entry => !entry.title && !entry.keep).length;
   if (hidden === 0) return undefined;
   const shownLast = count > 0 ? entries[count - 1] : undefined;
   const top = shownLast ? shownLast.bottom + gap : paddingTop;
@@ -233,18 +255,18 @@ function cutSideLegend(sideList: SideList, plotHeight: number): PanelShown['cut'
 
 const same = (a: PanelShown | null, b: PanelShown | null) => JSON.stringify(a) === JSON.stringify(b);
 
-const REMOVABLE_FOCUS = '[data-fill-part="legend"],[data-fill-part="side"],[data-fill-part="hint"],[data-fill-part="quiet"],[data-fill-part="extra"],[data-fill-tip]';
+const REMOVABLE_FOCUS = '[data-fill-part="legend"],[data-fill-part="side"],[data-fill-part="hint"],[data-fill-part="quiet"],[data-fill-part="extra"],[data-fill-tip],[data-fill-popover-trigger]';
 const isFitNode = (node: Node) => node instanceof Element && (partOf(node) === 'more' || node.hasAttribute('data-fill-tip'));
 
-/** True when `target` is inside something the fit could hide or unmount: legend keys, «+N» and its popover, a hint, a hints-only tip, or the idle summary (#4560 C1). */
+/** True when `target` is inside something the fit could hide or unmount: legend keys, «+N» / «주석 N» and their popovers, a hint, a tip (including docked), or the idle summary (#4560 C1). */
 function isHeldTarget(section: HTMLElement, target: EventTarget | null): boolean {
   if (!(target instanceof Element) || target === document.body) return false;
   if (section.contains(target) && target.closest(REMOVABLE_FOCUS)) return true;
-  const more = section.querySelector('[data-fill-part="more"]');
-  const popoverId = more?.getAttribute('aria-controls');
-  if (popoverId) {
-    const popover = document.getElementById(popoverId);
-    if (popover?.contains(target)) return true;
+  const tipId = section.dataset.fillTipId;
+  if (tipId && target.closest(`[data-fill-tip="${tipId}"]`)) return true;
+  for (const trigger of section.querySelectorAll('[data-fill-part="more"],[data-fill-popover-trigger]')) {
+    const popoverId = trigger.getAttribute('aria-controls');
+    if (popoverId && document.getElementById(popoverId)?.contains(target)) return true;
   }
   return false;
 }

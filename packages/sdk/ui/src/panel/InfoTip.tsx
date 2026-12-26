@@ -36,7 +36,7 @@ export function InfoTip({ label, children, descriptionId, className, ...rest }: 
             <Info className="size-3.5" aria-hidden />
           </button>
         </TooltipTrigger>
-        <TooltipContent portal size="sm" className="max-w-72 wrap-anywhere"
+        <TooltipContent portal size="sm" data-fill-tip={id} className="max-w-72 wrap-anywhere"
           onPointerDownOutside={event => { if (trigger.current?.contains(event.target as Node)) event.preventDefault(); }}>{children}</TooltipContent>
       </Tooltip>
     </TooltipProvider>

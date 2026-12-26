@@ -97,7 +97,7 @@ async function mount(height: number, chart: ReactElement) {
   drawn.splice(0, drawn.length - 1);
   return view;
 }
-const part = (name: string) => [...document.querySelectorAll<HTMLElement>(`[data-fill-part="${name}"]`)].filter(element => getComputedStyle(element).display !== 'none');
+const part = (name: string) => [...document.querySelectorAll<HTMLElement>(`[data-fill-part="${name}"]`)].filter(element => getComputedStyle(element).display !== 'none' && !element.classList.contains('sr-only'));
 const more = () => document.querySelector<HTMLElement>('[data-fill-part="more"]');
 /** What a reader sees: the lines on how to use it, whether «선택 없음» stands, the lines of the legend, «+N», and the height the engine draws in. */
 const shown = () => {
@@ -312,7 +312,7 @@ describe('a chart that fills a low panel (#4557)', () => {
     const manySlices = Array.from({ length: 10 }, (_, i) => ({ id: `s${i}`, label: `항목 ${i + 1}`, value: 10 }));
     await mount(170, <AnalysisChart chartId="c" title="차트" unit="건" size="fill" chrome="standard" legendPlacement="side" spec={{ kind: 'donut', slices: manySlices }} />);
     // Room under toolbar = 170 - 32 = 138; quiet = 20 -> plot would be 118 (85.5% >= 60%), but 6 side entries = 128px > 118px (cut!).
-    expect(screen.getByText('선택 없음')).not.toBeVisible();
+    expect(screen.getByText('선택 없음')).toHaveClass('sr-only');
   });
 
   it('C1: holds the present cut while focus is in legend keys, +N, its popover, hints tip, or idle summary, and refits when focus leaves', async () => {

@@ -165,10 +165,10 @@ export type AnnotationEditor = ReturnType<typeof useEditorState>;
 /**
  * Focus handoff after a delete (06 §26). The Frame supplies its own return targets.
  */
-export function useAnnotationDeleteFocus(editor: AnnotationEditor, anchors: { annotateButton: RefObject<HTMLButtonElement | null>; brushToggle: RefObject<HTMLButtonElement | null>; returnToAnnotate?: () => void }) {
+export function useAnnotationDeleteFocus(editor: AnnotationEditor, anchors: { annotateButton: RefObject<HTMLButtonElement | null>; brushToggle: RefObject<HTMLButtonElement | null>; notesButton?: RefObject<HTMLButtonElement | null>; returnToAnnotate?: () => void }) {
   const { annotations, settled, endSettled, restoreFocus, setRestoreFocus, deleteButtons, focusOnConfirm } = editor;
-  const { annotateButton, brushToggle, returnToAnnotate } = anchors;
-  // 06 §26: the confirm row unmounts, so focus moves only if it is still on that row — the next note's delete button, else Annotate.
+  const { annotateButton, brushToggle, notesButton, returnToAnnotate } = anchors;
+  // 06 §26: the confirm row unmounts, so focus moves only if it is still on that row — the next note's delete button, else notes button / Annotate / Brush.
   useEffect(() => {
     if (!settled || annotations.some(a => a.id === settled.id)) return;
     const onConfirm = focusOnConfirm.current;
@@ -177,9 +177,11 @@ export function useAnnotationDeleteFocus(editor: AnnotationEditor, anchors: { an
     if (!onConfirm) return;
     const next = settled.nextId ? deleteButtons.current.get(settled.nextId) : undefined;
     if (!next && returnToAnnotate) { returnToAnnotate(); return; }
-    const fallback = annotateButton.current && !annotateButton.current.disabled ? annotateButton.current : brushToggle.current;
+    const notes = notesButton?.current;
+    const fallback = (notes?.isConnected && !notes.disabled ? notes : null)
+      ?? (annotateButton.current && !annotateButton.current.disabled ? annotateButton.current : brushToggle.current);
     (next ?? fallback)?.focus({ preventScroll: true });
-  }, [annotations, settled, endSettled, focusOnConfirm, deleteButtons, annotateButton, brushToggle, returnToAnnotate]);
+  }, [annotations, settled, endSettled, focusOnConfirm, deleteButtons, annotateButton, brushToggle, notesButton, returnToAnnotate]);
   // Cancel and failure keep the note: focus goes back to the button that opened the confirm.
   useEffect(() => {
     if (restoreFocus === null) return;

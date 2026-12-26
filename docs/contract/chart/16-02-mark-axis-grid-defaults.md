@@ -43,7 +43,7 @@
 - 히트맵의 시간 열: `HeatmapSpec.xType?: 'category' | 'time'`(기본 `category`). `time`이면 `xLabels`를 오름차순 벽시계 시각(`YYYY-MM-DD`, 또는 ` HH:mm`·` HH:mm:ss`를 붙인 꼴, 공백 대신 `T`도 가능)으로 읽어 축에만 위 규칙을 적용한다. 그릴 때마다 그 폭에 맞춰 열을 솎으며, 고정된 열 축도 같은 글자를 쓴다. 툴팁·표·선택 요약·콜백은 받은 이름을 그대로 쓴다. 시각이 아니거나 순서가 어긋난 이름이 하나라도 있으면 진단을 남기고 모두 받은 대로 적는다. `category`에서는 글자를 보고 날짜로 추측하지 않는다.
 - 모든 범례는 `ChartLegendSample` 하나를 쓴다. 사각형·원·점선 칸·상태 기호·꺾쇠는 12px, 선은 24×12px(한계 대시 2개 이상), 글자는 12px. 반경 2px(`legendSwatchRadius`), Frame 막대는 계열 선색 2px 테두리(`chart-remainder`는 `border-control`), 히트맵은 칸 인코딩. 미측정·데이터 없음 견본은 그려진 자리가 있을 때만 둔다.
 - 도움말은 카드 제목과 같은 왼쪽 여백. 축 이름이 있는 세로 막대·파레토는 플롯 위 32px(`barAxisNameTop`), 막대 없으면 27px(`axisNameTop`).
-- 선: 2px, 점선·파선(비교·이전 기간) 1.5px. 점은 12개까지 그리고 넘으면 hover 때만(markPoint·선택 지점 시리즈 유지). 실선 하나뿐이고 막대 없으면 아래 불투명도 0.09 채움.
+- 선: 2px, 점선·파선(비교·이전 기간) 1.5px. 점은 12개까지 그리고 넘으면 hover 때만(markPoint·선택 지점 시리즈 유지). 보이는 계열이 실선 하나뿐이면 아래 불투명도 0.09 채움.
 - 막대 안 값 라벨 색은 채움 위 4.5:1 이상(`segmentLabelStyle`).
 - 축 끊김: `AnalysisChartFrame.vertical.yFit` 선 차트의 값 축이 0에 닿지 않으면, 범주 기준선 시작점에 빗금 두 줄(`border-control`, 바탕은 카드 면)을 그린다. 모든 값이 0보다 크면 아래쪽, 모두 0보다 작으면 위쪽이다. 0이 축 범위 안이면 그리지 않는다. 범위는 ECharts가 그린 축에서 읽는다. 막대 수량 축은 늘 0에서 시작한다.
 - 높이 단계(`CHART_HEIGHTS`): compact 200px, regular 280px(`AnalysisChart`, `sankey`는 한 열의 노드 8개에 라벨 한 줄씩 들어가도록 hero 높이)·260px(`AnalysisChartFrame`), hero 360px, fill은 [채움 높이](16-03-fill-height.md#채움-높이-fillmin)를 따른다. 행 기반 차트(`topNBar`, `rowPitch` 가로 막대)는 행 수만큼 자라며 `topNBar` 기본 행은 28px이다.

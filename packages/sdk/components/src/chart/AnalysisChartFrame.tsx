@@ -552,6 +552,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const { brushToggle, zoomInButton, rangeStart, focusRangeForm, applyRangeButton,
     annotateButton, tableToggle } = useFrameFocusAnchors();
   const frameRef = useRef<HTMLElement>(null);
+  const notesButton = useRef<HTMLButtonElement>(null);
   const watchNoteForm = useDetachFocusFallback(() => {
     const annotate = annotateButton.current;
     if (annotate?.isConnected && !annotate.disabled) { annotate.focus({ preventScroll: true }); return; }
@@ -930,7 +931,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     p.markSelection?.onChange({ pointKeys: [], range: null }, { replace: outputWritten });
     closeEditor(); resetPointSelection([]);
   }, [closeEditor, onVisibleSeriesChange, allSeries, setSelectedPointKey, closePointMenu, rangeActions, setRangeEditorOpen, clearOutput, p.markSelection, resetPointSelection]);
-  useAnnotationDeleteFocus(editor, { annotateButton, brushToggle });
+  useAnnotationDeleteFocus(editor, { annotateButton, brushToggle, notesButton });
 
   const showKeyboard = !zoomOnly && !outputSuspended && xType === 'time' && global.to !== null && timeBounds.length >= 2;
   // A category axis has no query end to wait for: the start/end selects are the non-pointer path to a range (06 §16, #2024). StartAlign turns Brush off, and the selects with it.
@@ -1674,12 +1675,6 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       }
     }
     if (omittedAnnotations > 0) extraSummaryHints.push(m('chartAnnotationsOmitted', { count: omittedAnnotations }));
-    if (annotations.length > 0 && editor.pendingDelete === null) {
-      for (const a of annotations) {
-        const span = xType === 'time' && wallClockEpochMs(a.from) !== null && wallClockEpochMs(a.to) !== null ? `${a.from.replace('T', ' ').slice(0, 16)}–${a.to.replace('T', ' ').slice(0, 16)}` : `${a.from}–${a.to}`;
-        extraSummaryHints.push(`${span}: ${a.text}`);
-      }
-    }
   }
   const hints: (ReactNode | false | undefined)[] = [gestureHint, fit?.hints === 0 && annotateNote, ...extraSummaryHints];
   const inlineHeading = zoomOnly ? <div className="min-w-0">
@@ -1739,13 +1734,13 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     </>} secondaryOpen={panelToolsOpen} onSecondaryOpenChange={setPanelToolsOpen} />;
   const basisChoices = basisActivation && basisDrill?.choices(basisActivation.value);
   const rememberedBasis = basisActivation && basisDrill?.current(basisActivation.value);
-  return <section ref={frameRef} role="region" aria-labelledby={titleId} data-analysis-chart={analysisSection ? '' : undefined} className={cn(compactChrome && 'group/chart', 'relative flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface-card elevation-panel', size === 'fill' && (chrome === 'standard' ? cn('h-full', fit ? 'min-h-0' : 'min-h-min') : FILL_CARD_CLASS), (docked || (compactEmbedded && !zoomOnly)) && 'rounded-none border-0 shadow-none')}>
+  return <section ref={frameRef} role="region" aria-labelledby={titleId} data-fill-tip-id={gestureDescriptionId} data-analysis-chart={analysisSection ? '' : undefined} className={cn(compactChrome && 'group/chart', 'relative flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface-card elevation-panel', size === 'fill' && (chrome === 'standard' ? cn('h-full', fit ? 'min-h-0' : 'min-h-min') : FILL_CARD_CLASS), (docked || (compactEmbedded && !zoomOnly)) && 'rounded-none border-0 shadow-none')}>
     <AnalysisChartPart enabled={analysisSection !== null}>
       {previewMode ? <h3 id={titleId} className="sr-only">{p.title}</h3> : dockHead?.toolbar ? <>
         <h2 id={titleId} className="sr-only">{p.title}</h2>
         {zoomOnly && p.legendCaption != null && <p className="t-caption px-2">{p.legendCaption}</p>}
         {(p.description || hints.some(Boolean)) && dockHead.description && createPortal(
-          <InfoTip label={m('chartDescription')} descriptionId={gestureDescriptionId}>{chartDescriptionContent(p.description, hints)}</InfoTip>, dockHead.description,
+          <InfoTip label={m('chartDescription')} descriptionId={gestureDescriptionId} data-fill-tip={gestureDescriptionId}>{chartDescriptionContent(p.description, hints)}</InfoTip>, dockHead.description,
         )}
         {createPortal(<DockChartToolbarWidth.Provider value={stripWidth ?? null}>{toolbar}</DockChartToolbarWidth.Provider>, dockHead.toolbar)}
       </> : toolbar}
@@ -1832,7 +1827,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       xType={xType} fmt={fmt} selectionCounts={selectionCounts} nextAnalysis={nextAnalysis} rangeEditorOpen={rangeEditorOpen}
       quickRanges={quickRanges} annotateRange={annotateRange} applyRange={applyRange} extraSelectionActions={extraSelectionActions}
       clearSelection={clearSelection} clipNotice={clipNotice} confirmPeriod={confirmPeriod} canAnnotate={canAnnotate}
-      editor={editor} noteFormRef={watchNoteForm} annotationAlert={annotationAlert} omittedAnnotations={omittedAnnotations}
+      editor={editor} noteFormRef={watchNoteForm} notesButtonRef={notesButton} annotationAlert={annotationAlert} omittedAnnotations={omittedAnnotations}
       priorResult={priorResult} t={t} m={m} />}
 
     <ChartTrustFooter trust={p.trust} assessments={p.assessments} metricVersion={docked ? p.metricVersion : undefined} singleLine={docked} />

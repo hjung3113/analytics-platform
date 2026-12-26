@@ -396,6 +396,8 @@ export type PanelParts = {
   extra?: number;
   /** Natural height of a legend at the side: if it would be cut beside the plot, «선택 없음» gives way too (#4560 B2-2). */
   side?: number;
+  /** Least height a side legend needs for protected entries (unit, colour ramp) and one line for «+N» (#4560 FIX7 F3). */
+  sideMin?: number;
   /** An open table. */
   table?: number;
 };
@@ -408,7 +410,7 @@ export type PanelFit = { hints: number; quiet: boolean; lines: number; extra: bo
  * plot cannot have its part beside it, the table takes the place of the legend and the plot, and the plot keeps the height it has without the table.
  */
 export function panelFit({ table, axes = 0, ...parts }: PanelParts): PanelFit {
-  const least = PLOT_SHARE * parts.room + axes;
+  const least = Math.max(PLOT_SHARE * parts.room + axes, parts.sideMin ?? 0);
   const { plot, ...texts } = textsFit(parts, least);
   const alone = { ...texts, plot: Math.max(0, plot) };
   if (table === undefined) return alone;

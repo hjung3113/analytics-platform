@@ -45,9 +45,10 @@ function lineCount(el: Element): number {
     const statsLines = stats && getComputedStyle(stats).display !== 'none' ? 1 : 0;
     return 1 + statsLines;
   }
+  const hasDirectText = [...el.childNodes].some(node => node.nodeType === Node.TEXT_NODE && Boolean(node.textContent?.trim()));
   const children = inFlow(el);
-  if (!children.length) return el.textContent?.trim() ? 1 : 0;
-  return children.reduce((n, child) => n + lineCount(child), 0);
+  if (!children.length) return hasDirectText ? 1 : 0;
+  return (hasDirectText ? 1 : 0) + children.reduce((n, child) => n + lineCount(child), 0);
 }
 
 function rectOf(element: Element): DOMRect {
@@ -63,7 +64,8 @@ function rectOf(element: Element): DOMRect {
   if (part === 'legend') return new DOMRect(0, 0, width, own || Math.ceil(inFlow(element).length / perLine()) * LINE + 8);
   if (part === 'side') {
     const items = inFlow(element);
-    const naturalH = items.length ? items.length * LINE + (items.length - 1) * SIDE_GAP + 8 : 0;
+    const heightOf = (item: Element) => item.querySelector('[data-heatmap-step]') ? 24 : LINE;
+    const naturalH = items.length ? items.reduce((sum, item) => sum + heightOf(item), 0) + (items.length - 1) * SIDE_GAP + 8 : 0;
     return new DOMRect(0, 0, 128, own || naturalH);
   }
   if (part === 'table') return new DOMRect(0, 0, width, 600);
@@ -74,8 +76,14 @@ function rectOf(element: Element): DOMRect {
   }
   const sideList = element.closest('[data-fill-part="side"]');
   if (sideList && sideList !== element) {
-    const at = inFlow(sideList).indexOf(element);
-    if (at >= 0) return new DOMRect(8, 4 + at * (LINE + SIDE_GAP), 112, LINE);
+    const items = inFlow(sideList);
+    const at = items.indexOf(element);
+    if (at >= 0) {
+      const heightOf = (item: Element) => item.querySelector('[data-heatmap-step]') ? 24 : LINE;
+      let top = 4;
+      for (let i = 0; i < at; i += 1) top += heightOf(items[i]!) + SIDE_GAP;
+      return new DOMRect(8, top, 112, heightOf(element));
+    }
   }
   if (element.hasAttribute('data-reveal-x')) return new DOMRect(0, 0, width, lineCount(element) * LINE);
   if (element.matches('[aria-label="선택 요약"]')) return new DOMRect(0, 0, width, lineCount(element) * LINE);
@@ -286,11 +294,33 @@ describe('FIX6-1: 550x170 plot share across all kinds that can have a summary', 
     },
   ];
 
-  it.each(cases)('$name', async ({ axes, element, choose, minShare }) => {
-    await mount(element(), 550, 170);
+  /** Real vertical room the rendered wrapper leaves for the plot at `panel.height`. */
+  function wrapperRoom(section: HTMLElement): number {
+    let taken = 0;
+    const walk = (parent: Element) => {
+      for (const el of parent.children) {
+        const style = getComputedStyle(el);
+        if (style.display !== 'contents' && (style.display === 'none' || style.position === 'absolute')) continue;
+        const part = (el as HTMLElement).dataset.fillPart;
+        if (part === 'plot' || part === 'side' || part === 'more') continue;
+        if (style.display === 'contents' || el.querySelector('[data-fill-part="plot"]')) { walk(el); continue; }
+        taken += el.getBoundingClientRect().height;
+      }
+    };
+    walk(section);
+    return Math.max(0, panel.height - taken);
+  }
+
+  it.each(cases)('$name', async ({ axes, element, choose, minShare, name }) => {
+    const { container } = await mount(element(), 550, 170);
     choose?.();
+    const section = container.querySelector<HTMLElement>('section[role="region"]')!;
     const plotHeight = plot?.height ?? 0;
-    const drawnHeight = plotHeight - (axes ? AXIS_LINES : 0);
+    const room = wrapperRoom(section);
+    // Sankey sizes its canvas to its node layout inside an overflow-auto plot box; all other fitted kinds size their canvas to `room`.
+    if (name.startsWith('Sankey')) expect(room / ROOM).toBeGreaterThanOrEqual(minShare);
+    else expect(plotHeight).toBe(room);
+    const drawnHeight = (name.startsWith('Sankey') ? room : plotHeight) - (axes ? AXIS_LINES : 0);
     const share = drawnHeight / ROOM;
     expect(share).toBeGreaterThanOrEqual(minShare);
   });
@@ -398,5 +428,113 @@ describe('FIX6-4: focusChartPlot and C18 note-form fallback when table replaces 
     await waitFor(() => {
       expect(document.activeElement).toBe(tableBtn);
     });
+  });
+});
+
+describe('FIX7: F1 notes popover, F3 side legend ramp protection', () => {
+  it('F1: moves saved notes behind a single «주석 N» button (never into the info tip), sharing the list and delete confirmation', async () => {
+    const session = testSession(['platform:view', 'analytics:view']);
+    let items = [
+      { id: 'n1', chartId: 'f-notes', scopeId: 'MEM', from: '갑', to: '을', text: '첫 번째 메모', author: '나', at: '2026-01-01T00:00:00Z', mine: true },
+      { id: 'n2', chartId: 'f-notes', scopeId: 'MEM', from: '갑', to: '을', text: '두 번째 메모', author: '나', at: '2026-01-02T00:00:00Z', mine: true },
+    ];
+    const okRes = <T,>(data: T) => ({ outcome: 'ok' as const, data, assessments: [], trust: { updatedAt: '2026-01-01T00:00:00Z', dataThrough: '2026-01-01T00:00:00Z', coverage: 1, provisional: false, source: 'test' }, correlationId: 'c1' });
+    const adapter = testAdapter({
+      session: () => session,
+      listAnnotations: async () => okRes({ items }),
+      deleteAnnotation: async ({ id }) => {
+        items = items.filter(a => a.id !== id);
+        return okRes({ id });
+      },
+    });
+    const registry = createRegistry({
+      spaces: [testSpace()],
+      groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
+      menus: [{ id: 'home', group: groupId('overview'), primary: true, label: { ko: '홈', en: 'Home' }, description: { ko: '', en: '' }, path: '/', icon: House, permission: 'platform:view', requiresScope: false, context: noContext, pageType: 'analysis', query: { mode: 'live' as const }, features: { export: false, savedView: false, annotate: true, compare: true }, pageKeys: [] }],
+    });
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    panel.width = 550;
+    panel.height = 170;
+    render(
+      <I18nProvider>
+        <PlatformProvider adapter={adapter} registry={registry}>
+          <AnalysisChartFrame chartId="f-notes" title="차트" unit="건" size="fill" chrome="standard" xType="category" series={series2} valueFormat={String} />
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+    await screen.findByRole('img');
+    act(() => {
+      (plot!.onEvents!.brushEnd as (e: object, i: object) => void)({ areas: [{ coordRange: [0, 1] }] }, { dispatchAction: () => {} });
+    });
+    const notesBtn = await screen.findByRole('button', { name: '주석 2' });
+    // Notes never go into the info tip description.
+    const tip = screen.getByRole('button', { name: '차트 설명' });
+    act(() => { tip.focus(); });
+    const tooltip = await screen.findByRole('tooltip');
+    expect(tooltip).not.toHaveTextContent('첫 번째 메모');
+    act(() => { tip.blur(); });
+    // Open the popover and delete the first note with confirmation.
+    fireEvent.click(notesBtn);
+    const dialog = await screen.findByRole('dialog', { name: '주석 2' });
+    expect(within(dialog).getByText(/첫 번째 메모/)).toBeInTheDocument();
+    const deleteFirst = within(dialog).getByRole('button', { name: '삭제: 첫 번째 메모' });
+    fireEvent.click(deleteFirst);
+    const confirmBtn = within(dialog).getByRole('button', { name: '삭제 확정' });
+    act(() => { confirmBtn.focus(); });
+    fireEvent.click(confirmBtn);
+    await waitFor(() => {
+      expect(within(dialog).queryByText(/첫 번째 메모/)).not.toBeInTheDocument();
+    });
+    const deleteSecond = within(dialog).getByRole('button', { name: '삭제: 두 번째 메모' });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(deleteSecond);
+    });
+    // Closing the popover and growing the panel brings the inline list back.
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    act(() => { (document.activeElement as HTMLElement | null)?.blur(); });
+    resize(420);
+    expect(screen.queryByRole('button', { name: /^주석 \d+$/ })).not.toBeInTheDocument();
+    expect(screen.getByText(/두 번째 메모/)).toBeVisible();
+  });
+
+  it('16-03 step 2: category chart keeps «선택 없음» in sr-only (not hidden) when dropped in a low panel', async () => {
+    await mount(chart({ kind: 'donut', slices }), 550, 170);
+    const summary = screen.getByRole('region', { name: '선택 요약' });
+    expect(summary).toHaveAttribute('class', expect.stringContaining('sr-only'));
+    expect(summary).not.toHaveAttribute('hidden');
+    expect(summary).toHaveTextContent('선택 없음');
+  });
+
+  it('F3: side legend never hides or counts the colour ramp and unit behind +N in a low numeric heatmap', async () => {
+    await mount(
+      chart({
+        kind: 'heatmap',
+        xLabels: ['갑', '을'],
+        yLabels: ['가', '나'],
+        cells: [
+          { x: '갑', y: '가', value: 10, reading: { label: '긴 인라인 읽기' }, status: { tone: 'warning', label: '주의' } },
+          { x: '을', y: '가', value: 50, status: { tone: 'danger', label: '위험' } },
+          { x: '갑', y: '나', value: null },
+          { x: '을', y: '나', value: 90, status: { tone: 'neutral', label: '참고' } },
+        ],
+      }, { legendPlacement: 'side' }),
+      550,
+      124,
+    );
+    // Select the reading-bearing cell so the inline summary stays kept (20px).
+    act(() => {
+      (plot!.onEvents!.click as (e: object) => void)({ componentType: 'series', seriesIndex: 0, dataIndex: 0, event: { event: new MouseEvent('click') } });
+    });
+    // Shrink so plot has 48px left (100 - 32 toolbar - 20 summary = 48px < 60px ramp+gap+more+pad).
+    resize(100);
+    const side = document.querySelector<HTMLElement>('[data-fill-part="side"]')!;
+    const rampEntry = side.querySelector('[data-heatmap-step]')!.closest('[data-fill-part="side"] > *') as HTMLElement;
+    expect(rampEntry.hasAttribute('data-legend-hidden')).toBe(false);
+    const moreBtn = screen.getByRole('button', { name: /범례 모두 보기/ });
+    // 4 non-ramp keys: 미측정, 주의, 위험, 참고 -> all 4 hidden, ramp NOT counted (so +4, not +5).
+    expect(moreBtn).toHaveTextContent('+4');
+    fireEvent.click(moreBtn);
+    const dialog = await screen.findByRole('dialog', { name: '범례' });
+    expect(within(dialog).getByText('주의')).toBeInTheDocument();
   });
 });

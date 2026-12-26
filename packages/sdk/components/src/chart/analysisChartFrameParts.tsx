@@ -93,6 +93,22 @@ export function ChartLegendLabel({ name, children = name }: { name: string; chil
   return <span className="min-w-0 max-w-full truncate" title={name}>{children}</span>;
 }
 
+/** Shared overflow popover used by a fitted legend («+N») and a fitted note list («주석 N»). */
+export function ChartOverflowPopover({ label, trigger, open, onOpenChange, children }: {
+  label: string;
+  trigger: ReactNode;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  children: ReactNode;
+}) {
+  return <Popover open={open} onOpenChange={onOpenChange}>
+    <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+    <PopoverContent align="start" aria-label={label} className="max-h-96 w-auto max-w-80 overflow-y-auto">
+      {children}
+    </PopoverContent>
+  </Popover>;
+}
+
 /** Internal standard-chrome layout. Full/minimal retain their original plot tree. */
 export function ChartLegendLayout({ enabled, row = true, keys: named = true, placement = 'top', legend, caption, fill, floor, fitted, round = false, fit, full, children }: { enabled: boolean; /** false = the legend has nothing to say, so it takes no place. The plot keeps its element, because keys come and go with the data. */ row?: boolean; /** false = no series keys (`legend={false}`): what is left (a hint, the caption) is plain text, not a focusable 범례 group. */ keys?: boolean; fill?: boolean; /** Frame only (#2869): the row is at least as tall as its contents, so a plot with its own floor is never clipped; the plot is size-contained and the side keys have no height of their own, so neither feeds that height. */ floor?: boolean; /** Fitted donut (#2933): the side keys take the row's height without adding to it, also where the row's height is not set. Keys above or below the ring give way down to one line, and the row keeps the ring (112px) and that line (24px, padding included), so no line under it is drawn over them (#4557). */ fitted?: boolean; /** Round chart (#4560 M3): with a side legend, ring and legend together are centred in the card. */ round?: boolean; placement?: ChartChromeOptions['legendPlacement']; /** What a low panel shows. */ fit?: PanelShown | null; /** The legend that «+N» opens: every key, with ids of its own and without the unit and the colour ramp, which stay in the row. */ full?: () => ReactNode; legend: ReactNode; caption?: ReactNode; children: ReactNode }) {
   const m = useMessages(COMPONENTS_MESSAGES);
@@ -106,18 +122,17 @@ export function ChartLegendLayout({ enabled, row = true, keys: named = true, pla
     style={cut && (side ? { maxHeight: 'none' } : { height: cut.height, maxHeight: 'none' })}>
     {legend}
     {caption && <span className="min-w-0 max-w-56 truncate text-text-muted" title={typeof caption === 'string' ? caption : undefined}>{caption}</span>}
-    {cut && <Popover>
-      <PopoverTrigger asChild><button type="button" {...fillPart('more')} aria-label={m('chartLegendMore', { count: cut.hidden })}
+    {cut && <ChartOverflowPopover label={m('chartLegend')} trigger={
+      <button type="button" {...fillPart('more')} aria-label={m('chartLegendMore', { count: cut.hidden })}
         className="absolute flex items-center rounded border border-border-control px-1 text-xs leading-none text-text-secondary hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring"
         // eslint-disable-next-line shadcn/no-inline-styles -- behind the last entry of the line
-        style={{ left: cut.left, top: cut.top, height: cut.line }}>+{cut.hidden}</button></PopoverTrigger>
-      <PopoverContent align="start" aria-label={m('chartLegend')} className="max-h-96 w-auto max-w-80 overflow-y-auto">
-        <div className="flex flex-col items-start gap-2 t-caption">
-          {full?.()}
-          {caption && <span className="text-text-muted">{caption}</span>}
-        </div>
-      </PopoverContent>
-    </Popover>}
+        style={{ left: cut.left, top: cut.top, height: cut.line }}>+{cut.hidden}</button>
+    }>
+      <div className="flex flex-col items-start gap-2 t-caption">
+        {full?.()}
+        {caption && <span className="text-text-muted">{caption}</span>}
+      </div>
+    </ChartOverflowPopover>}
   </div>;
   // A fitted donut's row (#2933) may have no set height (the card grows with the page), where `flex-1`'s 0% basis falls back to the
   // list's content height and the keys made the row taller; a 0px basis contributes nothing, and the stretched column still gives the

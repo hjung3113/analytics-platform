@@ -22,8 +22,13 @@ type El = {
   getBoundingRect?: () => { x: number; y: number; width: number; height: number };
 };
 
-function renderBoxPlot(groups: { id: string; label: string; stats: { min: number; q1: number; median: number; q3: number; max: number } | null }[], width: number, height: number) {
-  const data = boxPlotData({ kind: 'boxPlot', whisker: 'minMax', groups }, 'ko', 's');
+function renderBoxPlot(
+  groups: { id: string; label: string; stats: { min: number; q1: number; median: number; q3: number; max: number } | null }[],
+  width: number,
+  height: number,
+  lang: 'ko' | 'en' = 'ko',
+) {
+  const data = boxPlotData({ kind: 'boxPlot', whisker: 'minMax', groups }, lang, 's');
   const option = data.option([], undefined, ['s']);
   const chart = echarts.init(null, CHART_ECHARTS_THEME, { renderer: 'svg', ssr: true, width, height });
   chart.setOption({ ...option, animation: false });
@@ -76,6 +81,38 @@ describe('FIX6-3: box plot null slot draws dashed cell matching ChartLegendSampl
       expect(cells[0]!.shape?.width).toBeGreaterThan(0);
       const word = list.find(el => (el.style?.text?.includes('미측정') || el.style?.text?.includes('…')) && !el.ignore && !el.invisible && el.type === 'tspan');
       expect(word).toBeUndefined();
+    } finally {
+      chart.dispose();
+    }
+  });
+
+  it.each(['ko', 'en'] as const)('F4: at a ~48px slot (%s), any painted caption lies inside its dashed cell', lang => {
+    const groups = Array.from({ length: 6 }, (_, i) => ({
+      id: `g${i}`, label: `G${i}`, stats: i === 2 ? null : sampleStats,
+    }));
+    const { chart, list, band } = renderBoxPlot(groups, 360, 240, lang);
+    try {
+      expect(band).toBeGreaterThanOrEqual(40);
+      expect(band).toBeLessThanOrEqual(56);
+      const cells = list.filter(el => el.extra?.boxNullCell && !el.ignore && !el.invisible);
+      expect(cells).toHaveLength(1);
+      const cellRect = cells[0]!.getBoundingRect!();
+      const expectedWord = lang === 'ko' ? '미측정' : 'Not measured';
+      const word = list.find(el => {
+        const text = el.style?.text ?? '';
+        return !el.ignore && !el.invisible && (text === expectedWord || (text.endsWith('…') && expectedWord.startsWith(text.slice(0, -1))));
+      });
+      if (word) {
+        const wordRect = word.getBoundingRect!();
+        // Transform into global coordinates if the element has a transform.
+        const m = (word as unknown as { transform?: number[] }).transform;
+        const wx = m ? wordRect.x * m[0]! + m[4]! : wordRect.x;
+        const wy = m ? wordRect.y * m[3]! + m[5]! : wordRect.y;
+        expect(wx).toBeGreaterThanOrEqual(cellRect.x - 0.1);
+        expect(wx + wordRect.width).toBeLessThanOrEqual(cellRect.x + cellRect.width + 0.1);
+        expect(wy).toBeGreaterThanOrEqual(cellRect.y - 0.1);
+        expect(wy + wordRect.height).toBeLessThanOrEqual(cellRect.y + cellRect.height + 0.1);
+      }
     } finally {
       chart.dispose();
     }
