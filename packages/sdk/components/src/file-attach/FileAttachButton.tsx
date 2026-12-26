@@ -857,6 +857,7 @@ function FileUploadSession({
   const noticeAfterRows = atomic && dropZone?.noticePlacement === 'after-rows';
   const visibleNotice = notice && <p className="t-caption break-keep text-text-secondary">{notice}</p>;
   const warning = storageWarning && <p role={dropZone ? undefined : 'status'} className="t-caption break-keep text-text-secondary">{storageWarning}</p>;
+  const hasButtonSiblings = !!(dropZone?.onBatchHandoff || waitStatus);
   function renderSlots(announcement: ReactNode, waitSummary: ReactNode) {
     const rows = (atomic && (visibleNotice || uploadRows || (noticeAfterRows && waitSummary))) || warning ? <div className="grid gap-1.5">
       {!noticeAfterRows && visibleNotice}
@@ -865,7 +866,7 @@ function FileUploadSession({
       {warning}
     </div> : uploadRows;
     return children({
-      button: <>{button}{handoffNotice}{announcement}{announcement && !noticeAfterRows && waitSummary}</>,
+      button: hasButtonSiblings ? <>{button}{handoffNotice}{announcement}{announcement && !noticeAfterRows && waitSummary}</> : button,
       rows: reasonInRows && (reason || rows) ? <>{reason}{rows}</> : rows,
     });
   }

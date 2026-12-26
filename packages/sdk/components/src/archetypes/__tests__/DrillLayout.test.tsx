@@ -1085,4 +1085,32 @@ describe('DrillLayout focus recovery on browser Back (#4819)', () => {
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
     expect(stay).toHaveFocus();
   });
+
+  it('moves focus to the current step chip when browser Back removes a step with an open sibling portal', async () => {
+    mount('/mars/source?v=1&drillRoom=PHOTO&drillStgroup=A', <PlatformPage><DrillLayout siblings={siblings}><p>본문</p></DrillLayout></PlatformPage>);
+    openMenu('StGroup 바꾸기');
+    const option = await screen.findByRole('menuitemradio', { name: /A/ });
+    option.focus();
+    expect(option).toHaveFocus();
+    act(() => {
+      window.history.replaceState(null, '', '/mars/source?v=1&drillRoom=PHOTO');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(screen.getByRole('button', { name: '공정: PHOTO' })).toHaveFocus();
+  });
+
+  it('moves focus to the current step chip when browser Back removes the compressed middle-step menu while open', async () => {
+    mount('/mars/source?v=1&drillRoom=PHOTO&drillStgroup=A&drillLine=L1&drillEquipment=E1', <PlatformPage><DrillLayout><p>본문</p></DrillLayout></PlatformPage>);
+    openMenu('가운데 단계');
+    const item = await screen.findByRole('menuitem', { name: '공정: PHOTO' });
+    item.focus();
+    expect(item).toHaveFocus();
+    act(() => {
+      window.history.replaceState(null, '', '/mars/source?v=1&drillRoom=PHOTO&drillStgroup=A');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(screen.getByRole('button', { name: 'StGroup: A' })).toHaveFocus();
+  });
 });

@@ -11,7 +11,7 @@ import { noContext, testAdapter, testSpace } from '@ap/kernel/testing';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { cloneElement, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { FileAttachButton, type FileAttachButtonProps, type FileAttachBatchDropZoneOptions, type FileAttachBatchReceipt } from '../FileAttachButton';
 import { FileLink } from '../FileLink';
@@ -1306,5 +1306,26 @@ describe('batch handoff decisions', () => {
     await screen.findByText('검사 거절');
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
     expect(outside).toHaveFocus();
+  });
+
+  it('returns a cloneable host element for the drop-zone slot when neither onBatchHandoff nor waitStatus is configured (#4819)', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      renderWithPorts(
+        <FileAttachButton profile="data-file" accept={['.csv']} dropZone={{ onBatchUploaded: vi.fn() }}>
+          {({ button, rows }) => (
+            <div>
+              {isValidElement(button) ? cloneElement(button as ReactElement<Record<string, unknown>>, { 'data-slot-probe': 'yes' }) : button}
+              {rows}
+            </div>
+          )}
+        </FileAttachButton>,
+        { uploadFile: vi.fn().mockResolvedValue(success) },
+      );
+      expect(document.querySelector('[data-slot-probe="yes"]')).toBeInTheDocument();
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });

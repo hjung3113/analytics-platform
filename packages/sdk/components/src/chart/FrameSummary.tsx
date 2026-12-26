@@ -4,7 +4,6 @@ import type { useI18n, useMessages } from '@ap/kernel';
 import { Button, cn } from '@ap/ui';
 import type { COMPONENTS_MESSAGES } from '../messages';
 import { releaseFocusLater } from '../state/releaseFocusLater';
-import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
 import type { AnalysisChartFrameProps, ChartPoint, ChartSeries } from './AnalysisChartFrame';
 import { boundText, type BoundProjection } from './chartBounds';
 import type { SeriesExtremes } from './chartLanes';
@@ -41,7 +40,7 @@ export function FrameSummary({
   statusEnabled, selectedPoint, allSeries, resolvedStatus, bounds, previousIds, readBound, selectedSeries,
   equalIds, allEqualText, selectedExtremes, fmtOf, averageOf, unitOf, selection, xType, fmt, selectionCounts, nextAnalysis,
   rangeEditorOpen, quickRanges, annotateRange, applyRange, extraSelectionActions, clearSelection, clipNotice,
-  confirmPeriod, canAnnotate, editor, onNoteFormDetach, annotationAlert, omittedAnnotations, priorResult, t, m,
+  confirmPeriod, canAnnotate, editor, noteFormRef, annotationAlert, omittedAnnotations, priorResult, t, m,
 }: {
   /** The row that holds the selection actions; empty while the next-analysis row holds them. */
   actionsRef: Ref<HTMLDivElement>;
@@ -84,7 +83,7 @@ export function FrameSummary({
   confirmPeriod: ReactNode;
   canAnnotate: boolean;
   editor: AnnotationEditor;
-  onNoteFormDetach?: () => void;
+  noteFormRef?: Ref<HTMLFormElement>;
   annotationAlert: boolean;
   omittedAnnotations: number;
   priorResult: boolean;
@@ -92,7 +91,6 @@ export function FrameSummary({
   m: ReturnType<typeof useMessages<keyof typeof COMPONENTS_MESSAGES>>;
 }) {
   const { note, closeEditor, annotations } = editor;
-  const watchNoteForm = useDetachFocusFallback(() => onNoteFormDetach?.());
   const pointStatus = selectedPoint && resolvedStatus(selectedPoint);
   return <section tabIndex={summaryFocusable ? 0 : undefined} aria-label={m('chartSelectionSummaryRegion')} aria-live="polite" className={cn(
     !quietSummary && (compactChrome ? 'shrink-0 overflow-y-auto px-2 text-xs' : 'mx-4 mb-3 shrink-0 rounded-md bg-surface-sunken px-3 text-xs'),
@@ -125,9 +123,9 @@ export function FrameSummary({
     </div>}
     {clipNotice && <p className="mt-1 text-text-secondary">{m(clipNotice === 'partial' ? 'chartCutPreviousPeriod' : 'chartOnlyPreviousPeriod')}</p>}
     {!nextAnalysis && confirmPeriod}
-    {canAnnotate && note !== null && selection && <form ref={watchNoteForm} className="mt-2 flex flex-wrap items-center gap-2" onSubmit={e => { e.preventDefault(); void editor.saveNote(selection); }}>
+    {canAnnotate && note !== null && selection && <form ref={noteFormRef} className="mt-2 flex flex-wrap items-center gap-2" onSubmit={e => { e.preventDefault(); if (editor.saving) return; void editor.saveNote(selection); }}>
       <input autoFocus aria-label={m('chartAnnotationLabel')} value={note} onChange={e => editor.setNote(e.target.value)} placeholder={m('chartAnnotationPlaceholder')} className="h-8 min-w-64 flex-1 rounded-md border border-border-control bg-surface-card px-2" />
-      <Button size="toolbar" type="submit" disabled={editor.saving}>{m('chartSave')}</Button>
+      <Button size="toolbar" type="submit" aria-disabled={editor.saving || undefined} className="aria-disabled:opacity-50">{m('chartSave')}</Button>
       <Button size="toolbar" type="button" variant="ghost" onClick={closeEditor}>{t('cancel')}</Button>
     </form>}
     {annotationAlert && <p role="alert" className="mt-2 flex items-center gap-2 border-t border-border-subtle pt-1.5 text-tiny text-text-secondary">
