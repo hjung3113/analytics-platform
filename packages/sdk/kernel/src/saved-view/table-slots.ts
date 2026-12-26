@@ -1,11 +1,12 @@
 import type { Text } from '../i18n';
+import type { PanelAnswer } from './panel-receipt';
 import type { UnsavedPanels } from './useSavedViewPanels';
 
 // Inline NODE_ENV comparison so production builds drop the warning (#3028); typed locally as in context/drillValueLabel.ts.
 declare const process: { env: { NODE_ENV?: string } };
 type SaveBlock = string | Text;
 const NO_SAVE_BLOCKS: readonly SaveBlock[] = [];
-type Slot = { value: unknown; heldBy?: string | null; staysInTab?: boolean; resumed?: boolean; ready?: boolean | undefined; edit?: object | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: never, viewId: string) => void; onViewIdChange?: (viewId: string | null, stored?: unknown, created?: boolean) => boolean | void; accepts?: (value: never) => boolean; project?: (value: never) => unknown };
+type Slot = { value: unknown; heldBy?: string | null; staysInTab?: boolean; resumed?: boolean; ready?: boolean | undefined; edit?: object | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: never, viewId: string) => void; onViewIdChange?: (viewId: string | null, stored?: unknown, created?: boolean) => boolean | void; takeSave?: (answer: PanelAnswer) => boolean; accepts?: (value: never) => boolean; project?: (value: never) => unknown };
 export type ViewSlots = ReturnType<typeof createScreenSlots>;
 export const saveBlockKey = (reason: SaveBlock): string =>
   JSON.stringify(typeof reason === 'string' ? [reason, reason] : [reason.ko, reason.en]);
@@ -85,7 +86,7 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
     snapshot: () => revision,
     changed: emit,
     retry(field: string, key: string) { applyKey(field, key); emit(); },
-    register<T>(field: string, key: string, slot: { value: T; heldBy?: string | null; staysInTab?: boolean; resumed?: boolean; ready?: boolean | undefined; edit?: object | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: T, viewId: string) => void; onViewIdChange?: Slot['onViewIdChange']; accepts?: (value: T) => boolean; project?: (value: T) => T; single?: boolean }) {
+    register<T>(field: string, key: string, slot: { value: T; heldBy?: string | null; staysInTab?: boolean; resumed?: boolean; ready?: boolean | undefined; edit?: object | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: T, viewId: string) => void; onViewIdChange?: Slot['onViewIdChange']; takeSave?: Slot['takeSave']; accepts?: (value: T) => boolean; project?: (value: T) => T; single?: boolean }) {
       let keys = fields.get(field);
       if (!keys) { keys = new Map(); fields.set(field, keys); }
       const entry = slot as Slot;
@@ -174,8 +175,22 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
     },
     /** The view that holds what the last registration shows, selected or not. */
     heldBy: (field: string, key: string): string | null => fields.get(field)?.get(key)?.at(-1)?.heldBy ?? null,
-    changeViewId(field: string, key: string, viewId: string | null, stored?: unknown, created?: boolean) {
-      for (const entry of fields.get(field)?.get(key) ?? []) entry.onViewIdChange?.(viewId, stored, created);
+    takeSave(field: string, key: string, answer: PanelAnswer): boolean | null {
+      const entries = fields.get(field)?.get(key) ?? [];
+      let entry: Slot | undefined;
+      if (answer.lifetime !== undefined) {
+        for (let i = entries.length - 1; i >= 0; i -= 1) {
+          const candidate = entries[i];
+          if (candidate?.lifetime === answer.lifetime) { entry = candidate; break; }
+        }
+      } else {
+        entry = entries.at(-1);
+      }
+      if (!entry?.takeSave) return null;
+      return entry.takeSave(answer);
+    },
+    changeViewId(field: string, key: string, viewId: string | null, stored?: unknown) {
+      for (const entry of fields.get(field)?.get(key) ?? []) entry.onViewIdChange?.(viewId, stored);
     },
     select(viewId: string | null) { if (applied?.viewId !== viewId) applied = null; },
   };

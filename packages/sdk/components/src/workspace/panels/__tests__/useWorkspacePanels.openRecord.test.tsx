@@ -410,3 +410,205 @@ describe('views whose panels a workspace cannot give back verbatim still save on
     expect(storedQ(store)).toBe('4');
   });
 });
+
+describe('IMPL4 red tests (#4523)', () => {
+  it('T1 (Finding 1): condition-set overwrite landing while hidden keeps beforeunload guard and costly state', async () => {
+    const cond = testSavedView({ id: 'cond', name: 'cond', kind: 'condition-set', context: RANGE });
+    const store = await mount([viewOf(HELD), cond]);
+    await open('cond');
+    await make(chart('made'));
+    const release = await slowSave(store);
+    await hide();
+    await release();
+    const row = store.rows.get('cond')!;
+    expect(row.kind).toBe('condition-set');
+    expect('panels' in row).toBe(false);
+    const unload = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(unload);
+    expect(unload.defaultPrevented).toBe(true);
+    await show();
+    expect(views.unsavedPanels).toBe('costly');
+  });
+
+  it('T5 (Finding 3): depth alone with costly chart asks on Back to another page filter', async () => {
+    const store = await mount([viewOf(HELD)]);
+    await edit('2');
+    await make(chart('made'));
+    await hide();
+    // Move directly to older entry of tab a (q=1)
+    await step(() => { tabs.activate('a', HOME); });
+    expect(leave).not.toBeNull();
+    // Stay keeps the chart on tab a's latest address
+    await step(() => { leave!.cancel(); });
+    expect(tabs.tab).toBe('b');
+    await show();
+    expect(shownIds()).toEqual(['held', 'made']);
+    // Agree lands at HOME with what the step keeps (depth is still 2)
+    await hide();
+    await step(() => { tabs.activate('a', HOME); });
+    expect(leave).not.toBeNull();
+    await step(() => { leave!.confirm(); });
+    expect(tabs.tab).toBe('a');
+    expect(new URLSearchParams(window.location.search).get('q')).toBe('1');
+    expect(shownIds()).toEqual(['held', 'made']);
+  });
+
+  it('T6 (Finding 3): depthOf returning the same step asks no question on Back to another page filter', async () => {
+    const store = createFakeSavedViewStore([viewOf(HELD)]);
+    const session = testSession(['analytics:view']);
+    const adapter = testAdapter({ session: () => session });
+    function PanelsWithDepthOf() {
+      panels = useWorkspacePanels(RULES, { depth: 2, depthOf: () => 2 });
+      return null;
+    }
+    function FrameWithDepthOf() {
+      platform = useHostPlatform();
+      views = useSavedViews();
+      tabs = useMainTab();
+      leave = useLeaveRequest();
+      return platform.route?.menu.id === 'demo' ? <PanelsWithDepthOf key={tabs.screenKey} /> : null;
+    }
+    window.history.replaceState(null, '', HOME);
+    await step(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} savedViews={store} mainTabs><FrameWithDepthOf /></PlatformProvider></I18nProvider>));
+    await step(() => { tabs.setSeveral(true); });
+    await open('view');
+    await edit('2');
+    await make(chart('made'));
+    await hide();
+    await step(() => { tabs.activate('a', HOME); });
+    expect(leave).toBeNull();
+    expect(tabs.tab).toBe('a');
+    expect(shownIds()).toEqual(['held', 'made']);
+  });
+
+  it('T9 (H2): late Save As landing after tab return while restore is pending does not drop kept charts', async () => {
+    const store = await mount([viewOf(HELD)]);
+    await make(chart('first'));
+    const releaseSaveAs = await slowSaveAs(store);
+    await make(chart('added'));
+    await hide();
+    // Hold store.list so the returning tab's view restore waits until after Save As answers
+    const origList = store.list.bind(store);
+    let releaseList = () => {};
+    const listWaits = new Promise<void>(done => { releaseList = done; });
+    store.list = async (...args) => { await listWaits; store.list = origList; return origList(...args); };
+    await show();
+    // Save As lands while the view restore has not run yet
+    await releaseSaveAs();
+    // Now release the view restore
+    await step(() => { releaseList(); });
+    expect(shownIds()).toEqual(['held', 'first', 'added']);
+  });
+
+  it('T11 (H4): edited following list panel reopened bare by its address asks before dropping the edit', async () => {
+    const RULES_H4 = panelSlots({
+      source: { panel: 'bars', reserved: 'held-source' },
+      keep: { query: 'pinned', depth: 'held' }, pins: 'pins', layoutPerView: true,
+      panels: {
+        bars: {},
+        detail: {
+          address: { item: 'item' },
+          inputs: { eq: { dimension: 'equipment', shape: 'set' } },
+        },
+      },
+    });
+    const store = createFakeSavedViewStore([viewOf(HELD)]);
+    const session = testSession(['analytics:view']);
+    const adapter = testAdapter({ session: () => session });
+    function PanelsH4() {
+      panels = useWorkspacePanels(RULES_H4, { depth: 2 });
+      return null;
+    }
+    function FrameH4() {
+      platform = useHostPlatform();
+      views = useSavedViews();
+      tabs = useMainTab();
+      leave = useLeaveRequest();
+      return platform.route?.menu.id === 'demo' ? <PanelsH4 key={tabs.screenKey} /> : null;
+    }
+    const withItem = `${HOME}&item=x`;
+    const olderPeriodWithItem = `/mars/demo?v=1&scopeId=MEM&from=2026-11-01T00%3A00%3A00&to=2026-11-03T00%3A00%3A00&q=1&item=x`;
+    window.history.replaceState(null, '', withItem);
+    await step(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} savedViews={store} mainTabs><FrameH4 /></PlatformProvider></I18nProvider>));
+    await step(() => { tabs.setSeveral(true); });
+    // detail is opened by address (item=x). Edit its input to highlight (costly edit).
+    const detail = panels!.open.find(p => p.panel === 'detail')!;
+    expect(detail).toBeDefined();
+    await step(() => {
+      panels!.edit({
+        ...detail.instance,
+        inputs: [{ key: 'eq', from: 'held-source.eq', mode: 'follow', use: 'highlight' }],
+      });
+    });
+    expect(views.unsavedPanels).toBe('costly');
+    await hide();
+    // Move to older period entry that still has item=x (keepEntries drops user edit and reopens bare detail with same id)
+    await step(() => { tabs.activate('a', olderPeriodWithItem); });
+    expect(leave).not.toBeNull();
+    // Stay keeps the edit
+    await step(() => { leave!.cancel(); });
+    await show();
+    const keptDetail = panels!.open.find(p => p.panel === 'detail')!;
+    expect(keptDetail.instance.inputs[0]?.use).toBe('highlight');
+  });
+
+  it('T13 (Change 9 guard): layoutPerView overwrite on shown screen after period change restores viewId', async () => {
+    const store = await mount([viewOf(HELD)]);
+    expect(panels!.workspace.scope).toBe(JSON.stringify(['MEM', 'view']));
+    // Period change clears panels.viewId to null
+    await go(() => { platform.setGlobal({ to: '2026-11-03T00:00:00' }); });
+    expect(panels!.workspace.scope).toBe(JSON.stringify(['MEM', null]));
+    expect(await overwrite()).toBe('saved');
+    expect(panels!.workspace.scope).toBe(JSON.stringify(['MEM', 'view']));
+  });
+
+  it('T14 (Change 8): role at depth + 1 for an edited panel and unread short address both ask', async () => {
+    const RULES_ROLE = panelSlots({
+      source: { panel: 'bars', reserved: 'held-source' },
+      keep: { query: 'pinned', depth: 'held' }, pins: 'pins', layoutPerView: true,
+      panels: {
+        bars: {},
+        detail: {
+          address: { item: 'item' },
+          role: { depth: 3, slot: 'detail' },
+          inputs: { eq: { dimension: 'equipment', shape: 'set' } },
+        },
+      },
+    });
+    const store = createFakeSavedViewStore([viewOf(HELD)]);
+    const session = testSession(['analytics:view']);
+    const adapter = testAdapter({ session: () => session });
+    function PanelsRole() {
+      panels = useWorkspacePanels(RULES_ROLE, { depth: 2 });
+      return null;
+    }
+    function FrameRole() {
+      platform = useHostPlatform();
+      views = useSavedViews();
+      tabs = useMainTab();
+      leave = useLeaveRequest();
+      return platform.route?.menu.id === 'demo' ? <PanelsRole key={tabs.screenKey} /> : null;
+    }
+    const withItem = `${HOME}&item=x`;
+    const otherFilter = `/mars/demo?v=1&scopeId=MEM&from=2026-11-01T00%3A00%3A00&to=2026-11-02T00%3A00%3A00&q=2&item=x`;
+    window.history.replaceState(null, '', withItem);
+    await step(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} savedViews={store} mainTabs><FrameRole /></PlatformProvider></I18nProvider>));
+    await step(() => { tabs.setSeveral(true); });
+    const detail = panels!.open.find(p => p.panel === 'detail')!;
+    await step(() => {
+      panels!.edit({
+        ...detail.instance,
+        inputs: [{ key: 'eq', from: 'held-source.eq', mode: 'follow', use: 'highlight' }],
+      });
+    });
+    await hide();
+    // Another page filter with depth alone (unknown step) asks even when depth + 1 is detail's role depth
+    await step(() => { tabs.activate('a', otherFilter); });
+    expect(leave).not.toBeNull();
+    await step(() => { leave!.cancel(); });
+    // Unread short address also asks
+    await step(() => { tabs.activate('a', '/mars/demo?s=unread123'); });
+    expect(leave).not.toBeNull();
+    await step(() => { leave!.cancel(); });
+  });
+});

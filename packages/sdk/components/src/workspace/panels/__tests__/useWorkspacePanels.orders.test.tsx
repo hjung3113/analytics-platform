@@ -116,8 +116,11 @@ async function play(order: readonly Act[]): Promise<string[]> {
   let cameWith = stored(store).t;
   /** Charts the person made or edited in tab A that they never agreed to lose, keyed by id -> serialized instance. */
   const madeCharts = new Map<string, string>();
+  /** Chart IDs certified as saved by a taken answer whose `wrote` was `'these'`. */
+  const takenSavedIds = new Set<string>();
 
-  type Sent = { stored: boolean; went: boolean; record: number; visit: number; known: number; accepted: boolean; confirmedVersion: number | null; store: () => Promise<void>; done: () => void };
+  type Wrote = 'these' | 'other' | 'none';
+  type Sent = { stored: boolean; went: boolean; wrote: Wrote; panels: string; record: number; visit: number; known: number; accepted: boolean; confirmedVersion: number | null; store: () => Promise<void>; done: () => void };
   const waiting: Sent[] = [];
   let makingConfirmed: number | null = null;
   let record = 0, visit = 0, behind = false, closed = false, hidden = false, count = 0;
@@ -130,9 +133,11 @@ async function play(order: readonly Act[]): Promise<string[]> {
     const [, patch] = args;
     const isOverwrite = 'context' in patch;
     if (isOverwrite && waiting.some(w => w.record === record)) wrong.push('sent two overwrites for one record');
+    const capturedGraph = shownGraph();
+    const wrote: Wrote = !isOverwrite || !('panels' in patch) ? 'none' : 'these';
     let result: Awaited<ReturnType<Store['update']>>;
     const sent: Sent = {
-      stored: false, went: false, record, visit, known, accepted: behind || waiting.some(w => w.record !== record), confirmedVersion: makingConfirmed,
+      stored: false, went: false, wrote, panels: capturedGraph, record, visit, known, accepted: behind || waiting.some(w => w.record !== record), confirmedVersion: makingConfirmed,
       store: async () => {
         sent.stored = true;
         const before = stored(store);
@@ -174,6 +179,9 @@ async function play(order: readonly Act[]): Promise<string[]> {
     waiting.splice(waiting.indexOf(sent), 1);
     await act(async () => { if (!sent.stored) await sent.store(); sent.done(); });
     await quiet();
+    if (sent.went && sent.wrote === 'these') {
+      for (const inst of JSON.parse(sent.panels) as MenuViewPanels['instances']) takenSavedIds.add(inst.id);
+    }
   };
 
   const checkKeptCharts = () => {
@@ -184,6 +192,7 @@ async function play(order: readonly Act[]): Promise<string[]> {
       const found = currentInstances.find(instance => instance.id === id);
       if (!found) wrong.push(`made chart ${id} disappeared without agreement`);
       else if (JSON.stringify(found) !== expected) wrong.push(`made chart ${id} lost its edited setting`);
+      else if (views.unsavedPanels === null && !takenSavedIds.has(id)) wrong.push(`made chart ${id} marked saved without a taken 'these' answer`);
     }
     const serialized = shownGraph();
     unseen = unseen.filter(({ part, value }) => {
@@ -205,6 +214,7 @@ async function play(order: readonly Act[]): Promise<string[]> {
       if (!target) return;
       const updated = chart(target.id, `m${count}`);
       madeCharts.set(target.id, JSON.stringify(updated));
+      takenSavedIds.delete(target.id);
       await move(() => { panels!.edit(updated); });
     },
     edit: () => move(() => { platform.setPage({ q: `e${count}` }); }),
@@ -267,15 +277,15 @@ async function play(order: readonly Act[]): Promise<string[]> {
       if (closed) return;
       const currentDepth = depthOf(k => new URLSearchParams(address.split('?')[1] ?? '').get(k));
       if (currentDepth !== 2) return;
+      // Only newly made unpinned charts (`made*`) are dropped by a depth change; `held` is inView and survives (`model.ts:427`).
+      const hasUnsavedMade = [...madeCharts.keys()].some(id => id.startsWith('made') && !takenSavedIds.has(id));
       await move(() => { tabs.activate('a', OTHER_DEPTH_OLDER); });
       if (leave !== null) {
         // Stay leaves hidden charts intact.
         await move(() => { leave!.cancel(); });
       } else {
-        // Only allowed when no unpinned costly chart would be dropped.
-        if (madeCharts.size > 0 && !panels?.open.every(p => !madeCharts.has(p.slot))) {
-          // Check whether any unsaved chart in madeCharts survived (if dropped without asking, checkKeptCharts will catch it).
-        }
+        // Only allowed when no unpinned unsaved costly chart would be dropped.
+        if (hasUnsavedMade) wrong.push('other-depth older entry did not ask for unpinned unsaved chart');
         visit += 1;
         handedPanels = stored(store).p;
         takenPanels = false;
@@ -344,5 +354,47 @@ describe('kept charts in generated orders (#4523 part B)', () => {
       if (wrong.length > 0) failed.push(`${order.join(', ')}: ${wrong.join('; ')}`);
     }
     expect(failed.join('\n')).toBe('');
+  });
+
+  it('real history Back over another tab asks on other-depth entry and honors Stay vs Discard', async () => {
+    act(() => root.unmount());
+    root = createRoot(document.createElement('div'));
+    localStorage.clear();
+    sessionStorage.clear();
+    const session = testSession(['analytics:view']);
+    sessionStorage.setItem(`platform:tab:${session.user.id}`, 'a');
+    const store = createFakeSavedViewStore([viewOf()]);
+    window.history.replaceState(null, '', OTHER_DEPTH_OLDER);
+    const adapter = testAdapter({ session: () => session });
+    await move(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} savedViews={store} mainTabs><Frame /></PlatformProvider></I18nProvider>));
+    await move(() => { tabs.setSeveral(true); });
+    const traverse = (go: () => void, pops = 1) => act(async () => {
+      let left = pops;
+      await new Promise<void>(resolve => {
+        const onPop = () => { if (--left === 0) { window.removeEventListener('popstate', onPop); resolve(); } };
+        window.addEventListener('popstate', onPop);
+        go();
+      });
+      await new Promise(done => setTimeout(done, 0));
+    });
+    // Push depth-2 entry on tab a, make a chart, then push tab b
+    await move(() => { platform.navigate(HOME); });
+    await move(() => { panels!.addChart(chart('made-hist')); });
+    await move(() => { tabs.activate('b', OTHER); });
+    expect(tabs.tab).toBe('b');
+    // Real browser Back two steps to OTHER_DEPTH_OLDER (depth 1) -> asks (1 pop + 1 compensation pop)
+    await traverse(() => window.history.go(-2), 2);
+    expect(leave).not.toBeNull();
+    // Stay keeps tab b active and keeps the chart on tab a
+    await move(() => { leave!.cancel(); });
+    expect(tabs.tab).toBe('b');
+    // Second Back and Discard lands on OTHER_DEPTH_OLDER with the unpinned chart dropped
+    await traverse(() => window.history.go(-2), 2);
+    expect(leave).not.toBeNull();
+    await traverse(() => { leave!.confirm(); }, 1);
+    await quiet();
+    expect(tabs.tab).toBe('a');
+    expect(new URLSearchParams(window.location.search).get('step')).toBe('1');
+    expect(panels!.open.map(p => p.instance.id)).toEqual([]);
   });
 });

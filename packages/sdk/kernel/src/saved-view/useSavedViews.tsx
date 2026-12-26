@@ -18,6 +18,7 @@ import { collectSaveBlocks, slotScreenKey } from './table-slots';
 import { LEGACY_ENTRY_POLICY, OWNER_ENTRY_POLICY, sameSelectionKey, type EntryKey, type EntryPolicy, type SelectionKey } from './entry-decision';
 import { differs, judgeSelection, type SelectionState } from './selection-judgement';
 import { isOpenable, keepsContent, sameContent, samePanels, sameTables, useOpenRecords, type OpenView } from './open-view';
+import { deliverPanels, receiptOf, type OutgoingPanels } from './panel-receipt';
 import { memory, openVersionKey, readOpenVersion, writeSelected } from './selection-storage';
 import { jsonEqual } from '../json-equal';
 import { createEntryRunner, type EntryIO, type EntryRunner } from './entry-runner';
@@ -186,15 +187,6 @@ export type SavedViews = {
 };
 
 const NO_ITEMS: readonly SavedViewListItem[] = [];
-/** Monotonic send order for save answers that bind a panel `lifetime`, across view IDs and mounts (#4523). */
-let saveSendSeq = 0;
-const appliedSaveSeq = new WeakMap<object, number>();
-function admitForLifetime(lifetime: object | undefined, seq: number): boolean {
-  if (!lifetime) return true;
-  if (seq < (appliedSaveSeq.get(lifetime) ?? 0)) return false;
-  appliedSaveSeq.set(lifetime, seq);
-  return true;
-}
 type RestorableEntry = SavedViewEntry & { view: Exclude<SavedViewEntry['view'], { kind: 'custom-group' }> };
 type SelectionDelivery =
   | { kind: 'select'; id: string }
@@ -928,6 +920,11 @@ function useSavedViewController(
     const { scopeId } = applied.global;
     const workPlace = paneId === null && saveRoute ? { tab: tab.key, place: 'main' as const, screen: screenName(saveRoute.menu.id, saveRoute.params), scopeId } : null;
     const panelCapture = panelSlots?.captureSlot<MenuViewPanels | null>(PANELS_SLOT, PANELS_SLOT);
+    const readHandover = handover.current;
+    const readDuring = {
+      token: readHandover?.token ?? null,
+      pending: readHandover?.entry === entryGen && readHandover.pending === true,
+    };
     const read = { selected: shown, captured: captureApplied(applied, support), tables: slots?.capture<TableViewState>('tables'), panels: panelCapture?.value };
     // The screen and the list keep the values just read, and the host gets its own copy of what it shows: the writes and a retry use only this one.
     const { selected, captured, tables, panels } = structuredClone(read);
@@ -945,15 +942,13 @@ function useSavedViewController(
     const openedAt = opens.current;
     const changed = watchPanels();
     const holder = () => panelSlots?.heldBy(PANELS_SLOT, PANELS_SLOT) ?? null;
-    /** Whether the menu view this start saved still holds the panels. Null until one is saved. */
-    let holds: (() => boolean) | null = null;
-    const landed = ({ kind }: SavedViewEntry['view']) => { if (kind === 'menu-view' && panels !== undefined) holds = () => false; };
-    const bind = (viewId: string | null, created = false) => {
-      // The value as the screen gave it, not the copy that is written: by it the screen knows which panels it was (#4733).
-      panelSlots?.changeViewId(PANELS_SLOT, PANELS_SLOT, viewId, panelCapture?.value, created);
-      const by = holder();
-      holds = () => holder() === by;
+    /** The selected menu view ID on a shown screen, or `null` for none or a condition set (never give a condition set's ID to panels). */
+    const selectedMenuViewId = (): string | null => {
+      const current = live.current.selected;
+      return current?.view.kind === 'menu-view' ? current.view.id : null;
     };
+    /** Whether the menu view this start saved still holds the panels. Null until one is saved with a receipt. */
+    let holds: (() => boolean) | null = null;
     let action = intent.current;
     // A write drops the pick that was looking up at the start, not a newer one. The saved view may take the selection only while the screen has not moved since the start.
     const begin = () => {
@@ -961,28 +956,26 @@ function useSavedViewController(
       const mine = action;
       return { at: live.current.gen, unmoved: () => intent.current === mine && opens.current === openedAt && live.current.host.appliedUrl === appliedUrl && (panelCapture?.isCurrent() ?? true) };
     };
-    // The panels this save took, not the ones on screen now, are in the view.
-    const bindPanels = ({ kind, id }: RestorableEntry['view'] | SavedViewEntry['view'], created?: boolean) => {
-      if (kind === 'menu-view') bind(id, created);
-      else panelSlots?.changeViewId(PANELS_SLOT, PANELS_SLOT, null);
-    };
     // The stored copy the overwrite goes over: the one this screen took, or a newer openable copy once confirmed (#4725, #4745).
     const open = live.current.readOpenView(shown?.view.id ?? null);
     const base = open ? { version: open.version, view: structuredClone(open.view), onlyVersion: open.onlyVersion } : null;
     const notReopened = awaitsReopening();
     const unreadable = (view: RestorableEntry['view']) => view.kind === 'menu-view' && view.panelsUnreadable === true;
-    const buildPatch = (view: RestorableEntry['view']) => {
+    const buildOverwrite = (view: RestorableEntry['view']): { patch: ReturnType<typeof overwritePatch>; outgoing: OutgoingPanels } => {
       const patch = overwritePatch(view, captured, support, anchor, scopeId, tables);
-      // Unreadable panels open as `null`: unchanged ones are left out, so the store keeps what it holds (#4493).
-      const kept = unreadable(view) && panels === null ? undefined : panels;
+      if (view.kind !== 'menu-view') return { patch, outgoing: { source: 'none' } };
+      if (panels !== undefined && panelCapture) {
+        // Unreadable panels open as `null`: unchanged ones are left out, so the store keeps what it holds (#4493).
+        if (unreadable(view) && panels === null) return { patch, outgoing: { source: 'none' } };
+        return { patch, outgoing: { source: 'screen', graph: panels, read: panelCapture } };
+      }
       // With no screen panels to capture the stored panels stay, except held sets saved in another Scope: they are saved as following here (#2862 R2862C C2).
-      const inScope = view.kind === 'menu-view' && !view.panelsUnreadable ? panelsInScope(view, scopeId) : null;
-      const panelsPatch = view.kind !== 'menu-view' ? {} : kept !== undefined ? { panels: kept } : inScope?.keys.length ? { panels: inScope.panels } : {};
-      return { patch, panelsPatch };
+      const inScope = !view.panelsUnreadable ? panelsInScope(view, scopeId) : null;
+      if (inScope?.keys.length) return { patch, outgoing: { source: 'stored', graph: inScope.panels } };
+      return { patch, outgoing: { source: 'none' } };
     };
     const currentHandover = () => (handover.current?.entry === entryGen ? handover.current : null);
-    const diffAgainst = (view: RestorableEntry['view']): OverwriteNewerCopy => {
-      const { patch, panelsPatch } = buildPatch(view);
+    const diffAgainst = (view: RestorableEntry['view'], patch: ReturnType<typeof overwritePatch>, outgoing: OutgoingPanels): OverwriteNewerCopy => {
       const conditions = !jsonEqual(patch.context, view.context);
       const page = view.kind === 'menu-view' && !jsonEqual(pagePairs(view.page), pagePairs(patch.page ?? []));
       // Only what the stored copy has can be replaced: a table that this screen alone shows is added.
@@ -990,9 +983,9 @@ function useSavedViewController(
       const changedPanels: PanelInstance[] = [];
       const removedPanels: PanelInstance[] = [];
       let panelOrder = false;
-      if (view.kind === 'menu-view' && !view.panelsUnreadable && 'panels' in panelsPatch) {
+      if (view.kind === 'menu-view' && !view.panelsUnreadable && outgoing.source !== 'none') {
         const stored = view.panels?.instances ?? [];
-        const written = panelsPatch.panels?.instances ?? [];
+        const written = outgoing.graph?.instances ?? [];
         for (const inst of stored) {
           const next = written.find(candidate => candidate.id === inst.id);
           if (!next) removedPanels.push(inst);
@@ -1037,13 +1030,12 @@ function useSavedViewController(
       const held = isNewer && newestView
         ? { view: structuredClone(newestView), version: newestView.version }
         : { view: structuredClone(open.view), version: open.version };
-      const writesPanels = held.view.kind === 'menu-view' && !(unreadable(held.view) && panels === null) && panels !== undefined;
-      const handoverAtEval = writesPanels ? currentHandover() : null;
-      const handoverTokenAtEval = handoverAtEval?.token ?? null;
-      const needsConfirm = isNewer || handoverAtEval?.pending === true;
+      const { patch, outgoing } = buildOverwrite(held.view);
+      const asks = isNewer || (outgoing.source === 'screen' && (readDuring.pending || currentHandover()?.pending === true));
+      const consent = Object.freeze({ viewId: held.view.id, version: held.version, handover: handover.current?.token ?? null });
       const crossScope = crossScopeOf(held.view, scopeId);
       const unreadablePanels = unreadable(held.view) && (panels ?? null) !== null;
-      const newerCopy = needsConfirm ? diffAgainst(held.view) : null;
+      const newerCopy = asks ? diffAgainst(held.view, patch, outgoing) : null;
       const loss: OverwriteLoss | null = crossScope || unreadablePanels || newerCopy ? { crossScope, unreadablePanels, newerCopy } : null;
 
       let used = false;
@@ -1051,53 +1043,61 @@ function useSavedViewController(
         if (used) return OFF;
         if (refused || left()) return refused ?? OFF;
         if (open.running) return SAVING;
-        if (needsConfirm && options?.confirmedVersion !== held.version) return { ok: false, reason: 'conflict' };
+        if (asks && options?.confirmedVersion !== consent.version) return { ok: false, reason: 'conflict' };
 
         const now = knownView(id);
         if (now.refusal) return now.refusal;
-        if (Math.max(open.version, open.refusedVersion !== null ? open.refusedVersion + 1 : 0, now.highest) > held.version) {
+        if (Math.max(open.version, open.refusedVersion !== null ? open.refusedVersion + 1 : 0, now.highest) > consent.version) {
           return live.current.listReading ? NEWER_COPY : LIST_UNREAD;
         }
-        const handoverNow = writesPanels ? currentHandover() : null;
-        if (handoverNow !== null && handoverNow.token !== handoverTokenAtEval && (handoverAtEval?.pending === true || handoverNow.pending)) return NEWER_COPY;
+        if (outgoing.source === 'screen' && (asks || currentHandover()?.pending === true) && (handover.current?.token ?? null) !== consent.handover) return NEWER_COPY;
 
         used = true;
-        const sendSeq = ++saveSendSeq;
+        const receipt = receiptOf(outgoing);
         const { view } = held;
-        const { patch, panelsPatch } = buildPatch(view);
         const { at, unmoved } = begin();
         // What the store then holds; unreadable panels that stay are not known here.
-        const running = records.run(open, 'panels' in panelsPatch ? panelsPatch.panels : view.kind !== 'menu-view' ? null : unreadable(view) ? undefined : view.panels ?? null, panelCapture?.lifetime);
+        const panelsForRecord = outgoing.source === 'none'
+          ? (view.kind !== 'menu-view' ? null : unreadable(view) ? undefined : view.panels ?? null)
+          : outgoing.graph;
+        const running = records.run(open, panelsForRecord, panelCapture?.lifetime);
+        const updatePatch = outgoing.source === 'none' ? patch : { ...patch, panels: outgoing.graph };
         let result: Result<SavedViewEntry>;
-        try { result = await store.update(view.id, { ...patch, ...panelsPatch }, { expectedVersion: held.version }); } catch { result = OFF; }
+        try { result = await store.update(view.id, updatePatch, { expectedVersion: consent.version }); } catch { result = OFF; }
         // First of all, since what follows calls the host, which can throw.
         records.finish(open, running, result.ok && result.value.view.kind !== 'custom-group' ? result.value.view : null);
         if (result.ok) {
-          if (handoverAtEval?.pending) settleHandover(entryGen, handoverAtEval.token);
+          if (receipt && consent.handover !== null) settleHandover(entryGen, consent.handover);
           publishChange();
-          landed(result.value.view);
         }
         if (!result.ok && result.reason === 'conflict') {
           // Keep the version the store refused (never raises open.version); cleared when open.version changes (#4745).
-          if (open.version <= held.version) open.refusedVersion = Math.max(open.refusedVersion ?? 0, held.version);
+          if (open.version <= consent.version) open.refusedVersion = Math.max(open.refusedVersion ?? 0, consent.version);
         }
-        if (result.ok && !records.ended) {
-          const sameArrangement = panelCapture?.lifetime !== undefined && panelSlots?.lifetimeOf(PANELS_SLOT, PANELS_SLOT) === panelCapture.lifetime;
-          // The panels of this lifetime follow the newest applied save answer, wherever they are now, across view IDs (#4523).
-          const newestVersion = !left()
+        if (result.ok && receipt && !records.ended) {
+          const shownNow = !left();
+          const newestVersion = shownNow
             ? isNewest(result.value.view)
             : result.value.view.version >= (versions.get(result.value.view.id) ?? result.value.view.version);
-          if (newestVersion && admitForLifetime(panelCapture?.lifetime, sendSeq)) {
-            if (!left()) {
-              if ((panelCapture?.isCurrent() || sameArrangement) && holder() === view.id) {
-                bind(live.current.selectedId === view.id ? view.id : null);
-              } else if (sameArrangement && opens.current === openedAt) {
-                bind(view.id);
-                if (live.current.selectedId !== view.id) panelSlots?.changeViewId(PANELS_SLOT, PANELS_SLOT, live.current.selectedId);
-              } else if (!stale(at) && unmoved()) bindPanels(view);
-            } else if (panelCapture?.lifetime !== undefined && workPlace) {
-              app?.internal.tabWork?.send(workPlace, { lifetime: panelCapture.lifetime, viewId: view.id, stored: panelCapture.value ?? null, created: false });
+          if (newestVersion && (!shownNow || opens.current === openedAt || holder() === view.id)) {
+            const tabWork = app?.internal.tabWork;
+            const delivered = deliverPanels(receipt, {
+              viewId: view.id,
+              opens: false,
+              ...(shownNow && { selected: selectedMenuViewId() }),
+            }, {
+              slots: panelSlots,
+              work: workPlace && tabWork ? answer => tabWork.send(workPlace, answer) : null,
+              unmovedHost: () => shownNow && ((!stale(at) && unmoved()) || holder() === view.id),
+            });
+            if (delivered) {
+              const by = holder();
+              holds = () => holder() === by;
+            } else {
+              holds = () => false;
             }
+          } else {
+            holds = () => false;
           }
         }
         if (stale(at)) return result;
@@ -1116,38 +1116,75 @@ function useSavedViewController(
       overtaken: () => changed() || (holds?.() === false && (panelSlots?.unsaved(PANELS_SLOT) ?? null) !== null),
       saveAs: async input => {
         if (refused === SAVE_BLOCKED) return refused;
+        const outgoing: OutgoingPanels = input.kind !== 'menu-view'
+          ? { source: 'none' }
+          : panels !== undefined && panelCapture
+            ? { source: 'screen', graph: panels, read: panelCapture }
+            : { source: 'stored', graph: input.panels ?? null };
         // The Scope the content is saved in (#2175); with no current Scope nothing is recorded and the view reads as an old one.
         const scopeStamp = scopeId !== null ? { savedScopeId: scopeId } : {};
         const draft = input.kind === 'condition-set'
           ? { schemaVersion: 1, kind: 'condition-set', name: input.name, context: captured.context, ...scopeStamp }
-          : { schemaVersion: 1, kind: 'menu-view', name: input.name, menuId: support.menuId, menuSchemaVersion: support.menuSchemaVersion, context: captured.context, ...scopeStamp, page: captured.page, chartOptions: input.chartOptions ?? {}, layout: input.layout ?? null, panels: panels === undefined ? input.panels ?? null : panels, tables: { ...(selected?.view.kind === 'menu-view' ? selected.view.tables : undefined), ...tables }, ...(input.myMenu === true && store.listMyMenus ? { myMenu: true } : {}) };
+          : { schemaVersion: 1, kind: 'menu-view', name: input.name, menuId: support.menuId, menuSchemaVersion: support.menuSchemaVersion, context: captured.context, ...scopeStamp, page: captured.page, chartOptions: input.chartOptions ?? {}, layout: input.layout ?? null, panels: outgoing.source === 'none' ? null : outgoing.graph, tables: { ...(selected?.view.kind === 'menu-view' ? selected.view.tables : undefined), ...tables }, ...(input.myMenu === true && store.listMyMenus ? { myMenu: true } : {}) };
         const checked = validateSavedView(draft);
         if (!checked.ok) return checked;
         if (refused || left()) return OFF;
-        const sendSeq = ++saveSendSeq;
+        const receipt = receiptOf(outgoing);
         const { at, unmoved } = begin();
         let result: Result<SavedViewEntry>;
         try { result = await store.save(checked.value as SavedViewDraft); } catch { return OFF; }
-        if (result.ok) { publishChange(); landed(result.value.view); }
         if (result.ok) {
+          publishChange();
           const { view } = result.value;
-          const newest = isNewest(view);
-          const canBind = view.kind === 'menu-view' && newest && admitForLifetime(panelCapture?.lifetime, sendSeq);
-          if (!stale(at)) {
-            if (unmoved() && (input.isCurrent?.() ?? true)) {
+          const shownNow = !stale(at);
+          const newest = shownNow
+            ? isNewest(view)
+            : view.version >= (versions.get(view.id) ?? view.version);
+          if (shownNow) {
+            const current = input.isCurrent?.() ?? true;
+            if (unmoved() && current) {
               settleHandover(entryGen);
-              if (view.kind !== 'menu-view' || canBind) bindPanels(view, true);
+              if (view.kind === 'condition-set') {
+                panelSlots?.changeViewId(PANELS_SLOT, PANELS_SLOT, null);
+              } else if (receipt && newest && !records.ended) {
+                const delivered = deliverPanels(receipt, { viewId: view.id, opens: true, selected: selectedMenuViewId() }, {
+                  slots: panelSlots,
+                  work: null,
+                  unmovedHost: () => true,
+                });
+                if (delivered) {
+                  const by = holder();
+                  holds = () => holder() === by;
+                } else {
+                  holds = () => false;
+                }
+              } else if (receipt) {
+                holds = () => false;
+              }
               if (view.kind !== 'custom-group') takeContent(view, scopeId);
               recordFresh(at, result.value);
               deliverSelection({ kind: 'select', id: view.id });
-            } else if (canBind && (input.isCurrent?.() ?? true) && panelCapture?.lifetime !== undefined && panelSlots?.lifetimeOf(PANELS_SLOT, PANELS_SLOT) === panelCapture.lifetime) {
-              const prev = live.current.selectedId;
-              panelSlots.changeViewId(PANELS_SLOT, PANELS_SLOT, view.id, panelCapture.value, false);
-              if (prev !== view.id) panelSlots.changeViewId(PANELS_SLOT, PANELS_SLOT, prev);
+            } else if (current && receipt && newest && !records.ended) {
+              deliverPanels(receipt, { viewId: view.id, opens: false, selected: selectedMenuViewId() }, {
+                slots: panelSlots,
+                work: null,
+                unmovedHost: () => false,
+              });
+              holds = () => false;
+            } else if (receipt) {
+              holds = () => false;
             }
             refresh();
-          } else if (!records.ended && canBind && panelCapture?.lifetime !== undefined && workPlace) {
-            app?.internal.tabWork?.send(workPlace, { lifetime: panelCapture.lifetime, viewId: view.id, stored: panelCapture.value ?? null, created: false });
+          } else if (receipt && newest && !records.ended) {
+            const tabWork = app?.internal.tabWork;
+            deliverPanels(receipt, { viewId: view.id, opens: false }, {
+              slots: panelSlots,
+              work: workPlace && tabWork ? answer => tabWork.send(workPlace, answer) : null,
+              unmovedHost: () => false,
+            });
+            holds = () => false;
+          } else if (receipt) {
+            holds = () => false;
           }
         }
         return result;

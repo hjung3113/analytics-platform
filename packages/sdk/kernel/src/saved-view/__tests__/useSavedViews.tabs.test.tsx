@@ -2054,6 +2054,405 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
         await runScenario(pair, 'newer-first', 'both-hidden', true);
         await runScenario(pair, 'newer-first', 'newer-hidden-older-returned', true);
       });
+
+      describe('IMPL4 red tests (#4523)', () => {
+        it('T2 (H1): shown condition-set overwrite leaves unsavedPanels costly even when the next list read fails', async () => {
+          supports = TIMED;
+          const cond = testSavedView({ id: 'cond', name: 'cond', kind: 'condition-set', context: {} });
+          const store = createFakeSavedViewStore([view(menuId), cond]);
+          const lifetime = {};
+          let heldBy: string | null = null;
+          let stored: MenuViewPanels | null = null;
+          function Rated() {
+            const [val, setVal] = useState<MenuViewPanels | null>(charts('c1'));
+            const unsaved: UnsavedPanels | null = val !== null && JSON.stringify(val) !== JSON.stringify(stored) ? 'costly' : null;
+            useSavedViewPanels({
+              value: val,
+              lifetime,
+              unsaved,
+              current: () => ({ viewId: heldBy, heldBy, unsaved }),
+              onOpen: (outcome, id) => { if (outcome !== 'unreadable') { setVal(outcome); heldBy = id ?? null; stored = outcome; } },
+              onViewIdChange: (id, s) => { if (s !== undefined) { heldBy = id ?? heldBy; stored = s; } },
+            });
+            return null;
+          }
+          function RatedFrame() {
+            platform = useHostPlatform();
+            views = useSavedViews();
+            const tab = useTabKey();
+            const m = platform.route!.menu.id;
+            useSavedViewSupport(supports[m]!);
+            return <Rated key={JSON.stringify([tab, m])} />;
+          }
+          window.history.replaceState(null, '', at('1'));
+          render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => signedIn })} registry={registry} savedViews={store} mainTabs><Tabs /><RatedFrame /></PlatformProvider></I18nProvider>);
+          await waitFor(() => expect(views.status).toBe('ready'));
+          await quiet();
+          await pick('cond');
+          expect(views.unsavedPanels).toBe('costly');
+          const release = holdUpdate(store);
+          let saving!: Promise<unknown>;
+          act(() => { saving = views.saveToSelected(); });
+          // Make the next list read fail
+          store.list = async () => { throw new Error('down'); };
+          await release();
+          await act(async () => { await saving; });
+          expect(views.unsavedPanels).toBe('costly');
+          await quiet();
+          expect(views.unsavedPanels).toBe('costly');
+        });
+
+        it('T3 (Finding 2): declined Save As (isCurrent false) does not block an earlier overwrite from binding', async () => {
+          const store = createFakeSavedViewStore([view(menuId)]);
+          let val: MenuViewPanels | null = null;
+          let setVal!: (next: MenuViewPanels | null) => void;
+          let heldBy: string | null = null;
+          let stored: MenuViewPanels | null = null;
+          const lifetime = {};
+          function Host() {
+            const [v, sv] = useState<MenuViewPanels | null>(null);
+            val = v; setVal = sv;
+            useSavedViewPanels({
+              value: v,
+              lifetime,
+              current: () => ({ viewId: heldBy, heldBy, unsaved: null }),
+              onOpen: (o, id) => { if (o !== 'unreadable') { sv(o); heldBy = id ?? null; stored = o; } },
+              onViewIdChange: (id, s) => { if (s !== undefined) { heldBy = id ?? heldBy; stored = s; } },
+            });
+            return null;
+          }
+          function HostFrame() {
+            platform = useHostPlatform();
+            views = useSavedViews();
+            const tab = useTabKey();
+            const m = platform.route!.menu.id;
+            useSavedViewSupport(supports[m]!);
+            return <Host key={JSON.stringify([tab, m])} />;
+          }
+          window.history.replaceState(null, '', at('1'));
+          render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => signedIn })} registry={registry} savedViews={store} mainTabs><Tabs /><HostFrame /></PlatformProvider></I18nProvider>);
+          await waitFor(() => expect(views.status).toBe('ready'));
+          await quiet();
+          await pick('chart');
+          const two = charts('c1', 'c2');
+          const three = charts('c1', 'c2', 'c3');
+          await move(() => { setVal(two); });
+          const releaseOver = holdUpdate(store);
+          let pOver!: Promise<unknown>;
+          act(() => { pOver = views.saveToSelected(); });
+          await move(() => { setVal(three); });
+          await act(async () => { expect(await views.saveAs({ name: 'declined', kind: 'menu-view', isCurrent: () => false })).toMatchObject({ ok: true }); });
+          await quiet();
+          await releaseOver();
+          await act(async () => { expect(await pOver).toMatchObject({ ok: true }); });
+          expect(val).toEqual(three);
+          expect(stored).toEqual(two);
+          expect(heldBy).toBe('chart');
+        });
+
+        it.each(['conflict', 'failure', 'throw', 'closed-and-back', 'declined-callback'] as const)('T4 (Finding 2): earlier overwrite binds after later save (%s)', async mode => {
+          const store = createFakeSavedViewStore([view(menuId)]);
+          type S = { value: MenuViewPanels | null; lifetime: object; viewId: string | null; heldBy: string | null; stored: MenuViewPanels | null };
+          let ctrl!: { edit: (v: MenuViewPanels | null) => void; state: () => S };
+          let declineNext = false;
+          function Host() {
+            const work = useTabWork<S>();
+            const [st, setSt] = useState<S>(() => work?.left ?? { value: null, lifetime: {}, viewId: null, heldBy: null, stored: null });
+            const ref = useRef(st);
+            const keep = (next: S) => { ref.current = next; work?.keep(next, next.value !== null && JSON.stringify(next.value) !== JSON.stringify(next.stored)); };
+            useLayoutEffect(() => { keep(st); });
+            ctrl = { edit: v => { const n = { ...ref.current, value: v }; setSt(n); keep(n); }, state: () => ref.current };
+            useSavedViewPanels({
+              value: st.value,
+              lifetime: st.lifetime,
+              staysInTab: true,
+              resumed: () => work?.left !== undefined,
+              current: () => ({ viewId: ref.current.viewId, heldBy: ref.current.heldBy, unsaved: ref.current.value !== null && JSON.stringify(ref.current.value) !== JSON.stringify(ref.current.stored) ? 'costly' : null }),
+              onOpen: (o, id) => { if (o !== 'unreadable') { const n: S = { value: o, lifetime: {}, viewId: id ?? null, heldBy: id ?? null, stored: o }; setSt(n); keep(n); } },
+              onViewIdChange: (id, s) => {
+                if (declineNext) { declineNext = false; return false; }
+                const c = ref.current;
+                const n: S = s === undefined ? { ...c, viewId: id } : { ...c, viewId: id, heldBy: id ?? c.heldBy, stored: s };
+                setSt(n); keep(n);
+              },
+            });
+            return null;
+          }
+          function HostFrame() {
+            platform = useHostPlatform();
+            views = useSavedViews();
+            const tab = useTabKey();
+            const m = platform.route!.menu.id;
+            useSavedViewSupport(supports[m]!);
+            return <Host key={JSON.stringify([tab, m])} />;
+          }
+          window.history.replaceState(null, '', at('1'));
+          render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => signedIn })} registry={registry} savedViews={store} mainTabs><Tabs /><HostFrame /></PlatformProvider></I18nProvider>);
+          await waitFor(() => expect(views.status).toBe('ready'));
+          await quiet();
+          await pick('chart');
+          const two = charts('c1', 'c2');
+          const three = charts('c1', 'c2', 'c3');
+          await move(() => { ctrl.edit(two); });
+          const releaseOver = holdUpdate(store);
+          let pOver!: Promise<unknown>;
+          act(() => { pOver = views.saveToSelected(); });
+          await move(() => { ctrl.edit(three); });
+          if (mode === 'conflict') {
+            vi.spyOn(store, 'save').mockResolvedValueOnce({ ok: false, reason: 'conflict' });
+            await act(async () => { await views.saveAs({ name: 'x', kind: 'menu-view' }); });
+          } else if (mode === 'failure') {
+            vi.spyOn(store, 'save').mockResolvedValueOnce({ ok: false, reason: 'unavailable' });
+            await act(async () => { await views.saveAs({ name: 'x', kind: 'menu-view' }); });
+          } else if (mode === 'throw') {
+            vi.spyOn(store, 'save').mockRejectedValueOnce(new Error('boom'));
+            await act(async () => { await views.saveAs({ name: 'x', kind: 'menu-view' }); });
+          } else if (mode === 'declined-callback') {
+            // Later Save As lands while hidden and the host's onViewIdChange returns false -> tabWork.send returns false, takenSeq is not advanced
+            const origSave = store.save.bind(store);
+            let releaseSave = () => {};
+            const waits = new Promise<void>(done => { releaseSave = done; });
+            store.save = async draft => { await waits; store.save = origSave; return origSave(draft); };
+            let pSave!: Promise<unknown>;
+            act(() => { pSave = views.saveAs({ name: 'declined-cb', kind: 'menu-view' }); });
+            await open('b', at('2'));
+            declineNext = true;
+            await act(async () => { releaseSave(); await pSave; });
+            await quiet();
+          } else {
+            // closed-and-back: Save As with isCurrent false while tab is closed, then reopen tab, then overwrite lands
+            await open('b', at('2'));
+            await move(() => { tabs.holdTabs(['b'], ['a']); });
+            await move(() => { tabs.holdTabs(['a', 'b'], []); });
+            await show('a', at('1'));
+            await act(async () => { await views.saveAs({ name: 'declined', kind: 'menu-view', isCurrent: () => false }); });
+          }
+          await releaseOver();
+          await act(async () => { await pOver; });
+          if (mode === 'declined-callback') await show('a', at('1'));
+          expect(ctrl.state().stored).toEqual(two);
+          expect(ctrl.state().heldBy).toBe('chart');
+        });
+
+        it('T7 (Finding 4): consent is voided when first handover settles, repick creates H2 and H2 settles before confirm', async () => {
+          const store = createFakeSavedViewStore([view(menuId)]);
+          panelsWait = true;
+          draw(store, at('1'));
+          await waitFor(() => expect(views.status).toBe('ready'));
+          await quiet();
+          await pick('chart');
+          await edit('8');
+          const over = views.startSave().overwrite();
+          expect(over.loss?.newerCopy?.version).toBe(1);
+          // First handover settles
+          await move(() => { arrivePanels(); });
+          // Repick creates replacement handover H2, and H2 settles too
+          panelsWait = true;
+          await pick('chart');
+          await move(() => { arrivePanels(); });
+          const beforeCalls = store.calls.length;
+          let result!: Awaited<ReturnType<typeof over.save>>;
+          await act(async () => { result = await over.save({ confirmedVersion: 1 }); });
+          await quiet();
+          expect([result, store.calls.length, storedPanels(store)]).toEqual([{ ok: false, reason: 'conflict', code: 'newer-copy' }, beforeCalls, 1]);
+        });
+
+        it('T8 (Finding 4): consent for a newer copy (v2) is voided when repicking v2 settles before confirm', async () => {
+          const store = await mount();
+          await move(() => { shown.make(charts('c1', 'c2')); });
+          // Another writer stores v2 with 3 charts
+          await store.update('chart', { panels: charts('a', 'b', 'c') }, { expectedVersion: 1 });
+          await move(() => { views.refresh(); });
+          const over = views.startSave().overwrite();
+          expect(over.loss?.newerCopy?.version).toBe(2);
+          // Repick v2 and let its handover settle
+          await pick('chart');
+          const beforeCalls = store.calls.length;
+          let result!: Awaited<ReturnType<typeof over.save>>;
+          await act(async () => { result = await over.save({ confirmedVersion: 2 }); });
+          await quiet();
+          expect([result, store.calls.length, storedPanels(store)]).toEqual([{ ok: false, reason: 'conflict', code: 'newer-copy' }, beforeCalls, 3]);
+        });
+
+        it('T10 (H3): startSave during a pending handover still asks if the handover settles before overwrite()', async () => {
+          const store = createFakeSavedViewStore([view(menuId)]);
+          panelsWait = true;
+          draw(store, at('1'));
+          await waitFor(() => expect(views.status).toBe('ready'));
+          await quiet();
+          await pick('chart');
+          // startSave() reads empty panels while handover is pending
+          const started = views.startSave();
+          // Handover settles before overwrite() is evaluated
+          await move(() => { arrivePanels(); });
+          const over = started.overwrite();
+          expect(over.loss?.newerCopy?.version).toBe(1);
+          const beforeCalls = store.calls.length;
+          let result!: Awaited<ReturnType<typeof over.save>>;
+          await act(async () => { result = await over.save(); });
+          expect([result, store.calls.length, storedPanels(store)]).toEqual([{ ok: false, reason: 'conflict' }, beforeCalls, 1]);
+        });
+
+        it('T15 (Q6): custom host whose current() omits viewId still gets restored to its previous viewId on late Save As while hidden', async () => {
+          const store = createFakeSavedViewStore([view(menuId)]);
+          const calls: { viewId: string | null; stored: unknown; created: unknown }[] = [];
+          const lifetime = {};
+          let heldBy: string | null = null;
+          function CustomHost() {
+            const work = useTabWork<number>();
+            const [val, setVal] = useState<MenuViewPanels | null>(null);
+            useLayoutEffect(() => { work?.keep(1, true); });
+            useSavedViewPanels({
+              value: val,
+              lifetime,
+              staysInTab: true,
+              current: () => ({ heldBy, unsaved: 'costly' }), // omits viewId!
+              onOpen: (o, id) => { if (o !== 'unreadable') { setVal(o); heldBy = id ?? null; } },
+              onViewIdChange: (viewId, stored, created) => {
+                calls.push({ viewId, stored, created });
+                if (stored !== undefined) heldBy = viewId ?? heldBy;
+              },
+            });
+            return null;
+          }
+          function CustomFrame() {
+            platform = useHostPlatform();
+            views = useSavedViews();
+            const tab = useTabKey();
+            const m = platform.route!.menu.id;
+            useSavedViewSupport(supports[m]!);
+            return <CustomHost key={JSON.stringify([tab, m])} />;
+          }
+          window.history.replaceState(null, '', at('1'));
+          render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => signedIn })} registry={registry} savedViews={store} mainTabs><Tabs /><CustomFrame /></PlatformProvider></I18nProvider>);
+          await waitFor(() => expect(views.status).toBe('ready'));
+          await quiet();
+          await pick('chart');
+          calls.length = 0;
+          const origSave = store.save.bind(store);
+          let releaseSave = () => {};
+          const waits = new Promise<void>(done => { releaseSave = done; });
+          store.save = async draft => { await waits; return origSave(draft); };
+          let p!: Promise<unknown>;
+          act(() => { p = views.saveAs({ name: 'late-copy', kind: 'menu-view' }); });
+          await open('b', at('2'));
+          await act(async () => { releaseSave(); await p; });
+          await quiet();
+          expect(calls.length).toBe(2);
+          expect(calls[0]!.created).toBe(false);
+          expect(calls[1]).toEqual({ viewId: 'chart', stored: undefined, created: false });
+        });
+
+        it('T16 (Table B): overwrite/overwrite on two records, closed tab, and answer-wrote-none', async () => {
+          type KeptPanels = { value: MenuViewPanels | null; lifetime: object; viewId: string | null; heldBy: string | null; stored: MenuViewPanels | null };
+          let keptCtrl!: { edit: (next: MenuViewPanels | null) => void; state: () => KeptPanels };
+          function KeptPage() {
+            const work = useTabWork<KeptPanels>();
+            const [st, setSt] = useState<KeptPanels>(() => work?.left ?? { value: null, lifetime: {}, viewId: null, heldBy: null, stored: null });
+            const stRef = useRef(st);
+            const unsaved: UnsavedPanels | null = st.value !== null && JSON.stringify(st.value) !== JSON.stringify(st.stored) ? 'costly' : null;
+            const keep = (next: KeptPanels) => {
+              stRef.current = next;
+              work?.keep(next, next.value !== null && JSON.stringify(next.value) !== JSON.stringify(next.stored));
+            };
+            useLayoutEffect(() => { keep(st); });
+            keptCtrl = {
+              edit: next => { const u = { ...stRef.current, value: next }; setSt(u); keep(u); },
+              state: () => stRef.current,
+            };
+            useSavedViewPanels({
+              value: st.value,
+              lifetime: st.lifetime,
+              unsaved,
+              staysInTab: true,
+              resumed: () => work?.left !== undefined && (unsaved !== null || (stRef.current.viewId !== null && stRef.current.heldBy !== null && stRef.current.viewId !== stRef.current.heldBy)),
+              current: () => ({ viewId: stRef.current.viewId, heldBy: stRef.current.heldBy, unsaved: stRef.current.value !== null && JSON.stringify(stRef.current.value) !== JSON.stringify(stRef.current.stored) ? 'costly' : null }),
+              onOpen: (outcome, viewId) => {
+                if (outcome === 'unreadable') return;
+                const next: KeptPanels = { value: outcome, lifetime: {}, viewId: viewId ?? null, heldBy: viewId ?? null, stored: outcome };
+                setSt(next); keep(next);
+              },
+              onViewIdChange: (viewId, stored) => {
+                const cur = stRef.current;
+                const next: KeptPanels = stored === undefined
+                  ? { ...cur, viewId }
+                  : { ...cur, viewId, heldBy: viewId ?? cur.heldBy, stored };
+                setSt(next); keep(next);
+              },
+            });
+            return null;
+          }
+          function KeptFrame() {
+            platform = useHostPlatform();
+            views = useSavedViews();
+            const tab = useTabKey();
+            const m = platform.route!.menu.id;
+            useSavedViewSupport(supports[m]!);
+            return <KeptPage key={JSON.stringify([tab, m])} />;
+          }
+          // 1) Overwrite/overwrite on two records (close tab while #1 is in flight -> reopen -> #2 on new record, then #2 answers before #1)
+          const store = createFakeSavedViewStore([view(menuId)]);
+          window.history.replaceState(null, '', at('1'));
+          render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => signedIn })} registry={registry} savedViews={store} mainTabs><Tabs /><KeptFrame /></PlatformProvider></I18nProvider>);
+          await waitFor(() => expect(views.status).toBe('ready'));
+          await quiet();
+          await pick('chart');
+          const pending: { run: () => Promise<unknown> }[] = [];
+          const origUpdate = store.update.bind(store);
+          vi.spyOn(store, 'update').mockImplementation((id, patch, opts) => new Promise(resolve => {
+            pending.push({ run: async () => resolve(await origUpdate(id, patch, opts)) });
+          }));
+          const two = charts('c1', 'c2');
+          const three = charts('c1', 'c2', 'c3');
+          await move(() => { keptCtrl.edit(two); });
+          let p1!: Promise<unknown>;
+          act(() => { p1 = views.saveToSelected(); });
+          // Close tab a while overwrite #1 is running, then reopen tab a -> starts a new record for 'chart' with the same kept lifetime
+          await open('b', at('2'));
+          await move(() => { tabs.forget('a'); tabs.holdTabs(['b'], ['a']); });
+          await move(() => { tabs.holdTabs(['a', 'b'], []); });
+          await show('a', at('1'));
+          await move(() => { keptCtrl.edit(three); });
+          let p2!: Promise<unknown>;
+          act(() => { p2 = views.saveToSelected(); });
+          // Close tab a again so both answers arrive while closed
+          await open('b', at('2'));
+          await move(() => { tabs.holdTabs(['b'], ['a']); });
+          await act(async () => { await pending[1]!.run(); await p2; });
+          await act(async () => { await pending[0]!.run(); await p1; });
+          await quiet();
+          await move(() => { tabs.holdTabs(['a', 'b'], []); });
+          await show('a', at('1'));
+          expect(views.selected?.view.id).toBe('chart');
+          expect(keptCtrl.state().heldBy).toBe('chart');
+          expect(keptCtrl.state().stored).toEqual(three);
+          expect(views.unsavedPanels).toBeNull();
+
+          // 2) Answer wrote none (condition-set overwrite while hidden): selected ID, holder, and stored graph stay unchanged
+          cleanup();
+          supports = TIMED;
+          const cond = testSavedView({ id: 'cond', name: 'cond', kind: 'condition-set', context: {} });
+          const storeNone = createFakeSavedViewStore([view(menuId), cond]);
+          window.history.replaceState(null, '', at('1'));
+          render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => signedIn })} registry={registry} savedViews={storeNone} mainTabs><Tabs /><KeptFrame /></PlatformProvider></I18nProvider>);
+          await waitFor(() => expect(views.status).toBe('ready'));
+          await quiet();
+          await pick('chart');
+          await pick('cond');
+          await move(() => { keptCtrl.edit(two); });
+          const releaseCond = holdUpdate(storeNone);
+          let pCond!: Promise<unknown>;
+          act(() => { pCond = views.saveToSelected(); });
+          await open('b', at('2'));
+          await releaseCond();
+          await act(async () => { await pCond; });
+          await show('a', at('1'));
+          expect(views.selected?.view.id).toBe('cond');
+          expect(keptCtrl.state().heldBy).toBe('chart');
+          expect(keptCtrl.state().stored).toEqual(chart);
+          expect(views.unsavedPanels).toBe('costly');
+        });
+      });
     });
   });
 });

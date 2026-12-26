@@ -9,11 +9,21 @@ import { apply, settle, unsavedOf, type Entries, type PanelEvent, type PanelNow,
 import { project, settingsOf, type OpenPanel, type PanelOffer, type PanelSelection, type PanelSettings } from './projection';
 
 export type PanelStatus = 'ready' | 'pending' | 'denied';
-export interface WorkspacePanelsOptions<F> {
-  /** The step of the screen, for panels whose role or lifetime depends on it. */
-  depth?: number;
-  /** The step of another page address of this screen, so tab memory knows whether moving there changes depth. */
-  depthOf?: (pageParam: (key: string) => string | null) => number | undefined;
+/** The step of another page address of this screen, so tab memory knows whether moving there changes depth. */
+export type DepthOf = (pageParam: (key: string) => string | null) => number | undefined;
+type WorkspacePanelsStepOptions =
+  | {
+    /** The step of the screen, for panels whose role or lifetime depends on it. */
+    depth?: number;
+    depthOf?: undefined;
+  }
+  | {
+    /** The step of the screen, for panels whose role or lifetime depends on it. */
+    depth: number | undefined;
+    /** The step of another page address of this screen, so tab memory knows whether moving there changes depth. */
+    depthOf: DepthOf;
+  };
+export type WorkspacePanelsOptions<F> = WorkspacePanelsStepOptions & {
   /** What a hold takes now, by input key. `null`: nothing to hold, so no hold is offered. */
   hold?: Readonly<Record<string, AnalysisSelection | null>>;
   /** Names the panels «새 패널» offers in the toolbar, by declared key. A panel without a title is not offered there. */
@@ -96,6 +106,8 @@ export interface WorkspacePanels<F, P extends PanelRules = PanelRules> {
   };
 }
 
+/** Unknown destination step: matches no declared role (`===` is false) and differs from every settled depth. */
+const OTHER_STEP = Number.NaN;
 const limitReason = (message: Text, max: number): Text => ({ ko: formatText(message, 'ko', { max }), en: formatText(message, 'en', { max }) });
 const LIMIT_REASON = limitReason(COMPONENTS_MESSAGES.workspacePanelsFull, PANEL_INSTANCES_MAX);
 const INPUTS_REASON = limitReason(COMPONENTS_MESSAGES.workspacePanelInputsFull, PANEL_INSTANCE_INPUTS_MAX);
@@ -221,17 +233,20 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
     const herePageKey = pageKeyRef.current;
     const losesOn = (next: PanelNow) => {
       const after = settle(rules, settledState, next);
-      const surviving = new Set(after.entries.map(({ instance: { id } }) => id));
-      const dropped = settledState.entries.filter(({ instance: { id } }) => !surviving.has(id));
+      const afterById = new Map(after.entries.map(entry => [entry.instance.id, entry] as const));
+      const dropped = settledState.entries.filter(before => {
+        const matched = afterById.get(before.instance.id);
+        return !matched || (matched.by !== 'user' && before.by !== 'address');
+      });
       return dropped.length > 0 && unsavedOf(rules, { ...settledState, entries: dropped, closed: [] }, at, false) === 'costly';
     };
     return work.keep(kept, true, destination => {
       if (destination === null) {
-        return losesOn({ ...at, query: `${at.query}\0other` }) || (at.depth !== undefined && losesOn({ ...at, depth: at.depth + 1 }));
+        return losesOn({ ...at, query: `${at.query}\0other` }) || (at.depth !== undefined && losesOn({ ...at, depth: OTHER_STEP }));
       }
       const nextDepth = at.depth === undefined ? undefined
         : depthOf ? depthOf(key => destination.page.find(([k]) => k === key)?.[1] ?? null)
-          : canonicalPage(destination.page) === herePageKey ? at.depth : at.depth + 1;
+          : canonicalPage(destination.page) === herePageKey ? at.depth : OTHER_STEP;
       return losesOn({ ...at, query: JSON.stringify(destination.global), depth: nextDepth });
     });
   };
@@ -281,8 +296,8 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
       startOpening(() => {});
     },
     onViewIdChange: (viewId, stored, created) => {
-      // An overwrite that lands as the tab comes back is no view reaching the panels: the selected one still follows.
-      if (stored === undefined || created) resumed.current = false;
+      // An overwrite or the second half of a late Save As (`created === false`) is no view reaching the panels: the selected one still follows.
+      if (created === true || (stored === undefined && created === undefined)) resumed.current = false;
       const before = (live.current?.state.panels ?? panels).viewId;
       const handover = created && rules.declaration.layoutPerView ? captureLayout(readLayout.current, layoutScope(before)) : undefined;
       return receive({ kind: 'bound', viewId, ...(stored !== undefined && { stored, taken: stored ? readFrom.get(stored) : undefined }), ...(handover && { handover }) });

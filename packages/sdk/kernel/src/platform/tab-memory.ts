@@ -30,7 +30,7 @@ type Work = WorkPlace & {
   readonly drawn: boolean;
   readonly givenUp: boolean;
   readonly mount: object;
-  readonly onMessage?: (message: unknown) => void;
+  readonly onMessage?: (message: unknown) => boolean | void;
 };
 
 /** A screen by its menu and route params. Its page keys are its own: a drill is the same screen. */
@@ -142,7 +142,7 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register'>) {
             sync();
           },
           /** Attaches a receiver for a late save answer that lands while the tab is hidden or closed. Ends with the work itself. */
-          attach(at: WorkPlace, onMessage: (message: unknown) => void) {
+          attach(at: WorkPlace, onMessage: (message: unknown) => boolean | void) {
             if (!isCurrent()) return;
             works = works.map(work => (samePlace(work, at) ? { ...work, onMessage } : work));
           },
@@ -151,8 +151,7 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register'>) {
             if (!isCurrent()) return false;
             const kept = works.find(work => samePlace(work, at));
             if (!kept?.onMessage) return false;
-            kept.onMessage(message);
-            return true;
+            return kept.onMessage(message) !== false;
           },
         },
         /** The address shows `entry` now. Only a menu arrival ends work whose screen or Scope is gone; unread addresses, the board, and address-only changes keep work in memory. */

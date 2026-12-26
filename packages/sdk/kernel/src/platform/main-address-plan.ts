@@ -374,7 +374,7 @@ export function settlePop(entry: Position, position: Position, traversal: Traver
   if (traversal.kind === 'guarded') {
     // Coalesced corrections still complete when they reach the origin (R2-1).
     if (position.idx !== null && position.seg === entry.seg && position.idx === traversal.compensating) return 'compensated';
-    if (position.idx === traversal.replaying) return 'replayed';
+    if (position.idx !== null && position.seg === entry.seg && position.idx === traversal.replaying) return 'replayed';
   }
   return 'fresh';
 }

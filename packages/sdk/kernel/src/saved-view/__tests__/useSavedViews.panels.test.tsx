@@ -1472,3 +1472,33 @@ it('a screen that ignores handed panels asks on the first save, sends nothing wi
   expect(views.startSave().overwrite().loss).toBeNull();
   await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true, value: { view: { version: 3, panels: edited } } }); });
 });
+
+it('T12 (H5): late Save As after page key change while a condition set is open never passes the condition set ID as viewId', async () => {
+  const cond = testSavedView({ id: 'cond', name: 'cond', kind: 'condition-set', context: {} });
+  const store = createFakeSavedViewStore([row(), cond]);
+  const calls: (string | null)[] = [];
+  const lifetime = {};
+  function TrackedPanels() {
+    useSavedViewPanels({
+      value: edited,
+      lifetime,
+      onOpen: () => {},
+      onViewIdChange: viewId => { calls.push(viewId); },
+    });
+    return null;
+  }
+  await mount({ store, registrations: 0, children: <><Platform /><TrackedPanels /></> });
+  await act(async () => { expect(await views.select('cond')).toMatchObject({ ok: true }); });
+  calls.length = 0;
+  const { waits, answer } = gate();
+  const origSave = store.save.bind(store);
+  store.save = async draft => { await waits; return origSave(draft); };
+  let pending!: Promise<unknown>;
+  act(() => { pending = views.saveAs({ name: 'new-mv', kind: 'menu-view' }); });
+  // Change a page key so unmoved() is false while Save As is in flight
+  act(() => { platform.setPage({ q: 'changed' }); });
+  await act(async () => { answer(); await pending; });
+  expect(calls.length).toBeGreaterThan(0);
+  expect(calls.at(-1)).toBeNull();
+  expect(calls).not.toContain('cond');
+});

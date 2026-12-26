@@ -135,13 +135,14 @@ async function play(order: readonly Act[]): Promise<string[]> {
   let side: ReturnType<typeof sideOf> = sides[0];
   side.entered = true;
   /** What a store was sent and has not answered: `press` for an overwrite, none for a new name. */
-  type Press = { panels: string; known: number; record: number; visit: number; accepted: boolean; lost: boolean; confirmedVersion: number | null };
-  type Sent = { of: typeof side; press: Press | null; record: number; visit: number; store: () => Promise<void>; stored: boolean; went: boolean; done: () => void; fail: () => void };
+  type Wrote = 'these' | 'other' | 'none';
+  type Press = { panels: string; wrote: Wrote; known: number; record: number; visit: number; accepted: boolean; lost: boolean; confirmedVersion: number | null };
+  type Sent = { of: typeof side; press: Press | null; wrote: Wrote; panels: string; record: number; visit: number; store: () => Promise<void>; stored: boolean; went: boolean; done: () => void; fail: () => void };
   const waiting: Sent[] = [];
   const pressed: Press[] = [];
   /** The press that is being made, for the write it sends. */
   let making: Press | null = null;
-  let heldStart: ReturnType<SavedViews['startSave']> | null = null;
+  let heldStart: { start: ReturnType<SavedViews['startSave']>; graph: string; wrote: Wrote } | null = null;
   let last = '' as string;
   /** The own overwrites without an answer, from the record the screen has or from another one. */
   const running = (from: 'this record' | 'another') => waiting.filter(({ press }) => press !== null && (press.record === record) === (from === 'this record'));
@@ -153,7 +154,7 @@ async function play(order: readonly Act[]): Promise<string[]> {
       if (press && waiting.some(other => other.press !== null && other.of === of && other.press.record === record)) wrong.push('two overwrites in flight for one record');
       const judged = !swapped || swapped.from === of.store || (expectedVersion > swapped.at && !swapped.taken);
       let result: Awaited<ReturnType<Store['update']>>;
-      const sent: Sent = { of, press, record, visit, stored: false, went: false, done: () => { done(result); }, fail: () => { reject(new Error('offline')); }, store: async () => {
+      const sent: Sent = { of, press, wrote: press ? ('panels' in patch ? press.wrote : 'none') : 'none', panels: press?.panels ?? '', record, visit, stored: false, went: false, done: () => { done(result); }, fail: () => { reject(new Error('offline')); }, store: async () => {
         sent.stored = true;
         const before = stored(of.store);
         const beforeVersion = of.store.rows.get('chart')!.version;
@@ -244,7 +245,7 @@ async function play(order: readonly Act[]): Promise<string[]> {
     regroup: () => move(() => { shown.regroup(groups(`g${count}`)); }),
     save: () => {
       const of = side, handoverPending = outlet && handedPanels !== null && !pageTookHanded();
-      const mine: Press = { panels: outlet ? serializePanels(shown.panels) : '', known: of.known, record, visit, accepted: behind || handoverPending || of.renamed || of.swapped !== null || running('another').length > 0, lost: false, confirmedVersion: null };
+      const mine: Press = { panels: outlet ? serializePanels(shown.panels) : '', wrote: outlet ? 'these' : 'none', known: of.known, record, visit, accepted: behind || handoverPending || of.renamed || of.swapped !== null || running('another').length > 0, lost: false, confirmedVersion: null };
       const runs = running('this record').length > 0;
       pressed.push(mine);
       making = mine;
@@ -268,6 +269,8 @@ async function play(order: readonly Act[]): Promise<string[]> {
     confirm: async () => {
       const of = side;
       const runs = running('this record').length > 0;
+      const startGraph = outlet ? serializePanels(shown.panels) : '';
+      const startWrote: Wrote = outlet ? 'these' : 'none';
       let over = views.startSave().overwrite();
       if (over.waiting) {
         const next = await over.waiting;
@@ -276,7 +279,7 @@ async function play(order: readonly Act[]): Promise<string[]> {
       }
       const ver = over.loss?.newerCopy?.version ?? null;
       if (ver === null) return;
-      const mine: Press = { panels: outlet ? serializePanels(shown.panels) : '', known: of.known, record, visit, accepted: true, lost: false, confirmedVersion: ver };
+      const mine: Press = { panels: startGraph, wrote: startWrote, known: of.known, record, visit, accepted: true, lost: false, confirmedVersion: ver };
       pressed.push(mine);
       making = mine;
       return move(() => {
@@ -297,6 +300,7 @@ async function play(order: readonly Act[]): Promise<string[]> {
       void over.loss;
     },
     openPrompt: async () => {
+      const startGraph = outlet ? serializePanels(shown.panels) : '';
       let over = views.startSave().overwrite();
       if (over.waiting) {
         const next = await over.waiting;
@@ -305,14 +309,14 @@ async function play(order: readonly Act[]): Promise<string[]> {
       }
       const ver = over.loss?.newerCopy?.version ?? null;
       if (ver === null) return;
-      heldPrompt = { over, version: ver, handoverSeq, graph: outlet ? serializePanels(shown.panels) : '', record, visit };
+      heldPrompt = { over, version: ver, handoverSeq, graph: startGraph, record, visit };
     },
     answerPrompt: async () => {
       if (!heldPrompt) return;
       const prompt = heldPrompt;
       heldPrompt = null;
       const of = side;
-      const mine: Press = { panels: prompt.graph, known: of.known, record: prompt.record, visit: prompt.visit, accepted: true, lost: false, confirmedVersion: prompt.version };
+      const mine: Press = { panels: prompt.graph, wrote: prompt.graph ? 'these' : 'none', known: of.known, record: prompt.record, visit: prompt.visit, accepted: true, lost: false, confirmedVersion: prompt.version };
       pressed.push(mine);
       making = mine;
       const handoverReplaced = prompt.handoverSeq !== handoverSeq;
@@ -327,12 +331,12 @@ async function play(order: readonly Act[]): Promise<string[]> {
       }).finally(() => { making = null; });
     },
     unmountPage: () => { if (!outlet) return undefined; outlet = false; return move(() => { redraw(); }); },
-    holdStart: () => { heldStart = views.startSave(); },
+    holdStart: () => { heldStart = { start: views.startSave(), graph: outlet ? serializePanels(shown.panels) : '', wrote: outlet ? 'these' : 'none' }; },
     saveHeld: () => {
       if (!heldStart) return undefined;
-      const start = heldStart;
+      const { start, graph, wrote } = heldStart;
       heldStart = null;
-      const of = side, mine: Press = { panels: outlet ? serializePanels(shown.panels) : '', known: of.known, record, visit, accepted: true, lost: false, confirmedVersion: null };
+      const of = side, mine: Press = { panels: graph, wrote, known: of.known, record, visit, accepted: true, lost: false, confirmedVersion: null };
       pressed.push(mine);
       making = mine;
       return move(() => {

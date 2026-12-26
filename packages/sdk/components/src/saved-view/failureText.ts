@@ -1,7 +1,7 @@
 import type { Result } from '@ap/contracts';
 import type { Text } from '@ap/kernel';
 
-const FAILURE_MESSAGES = {
+export const FAILURE_MESSAGES = {
   conflict: {
     ko: '다른 곳에서 먼저 바뀌었습니다. 바뀐 저장본을 불러왔습니다. 내용을 확인하고 다시 저장하세요.',
     en: 'Changed elsewhere first. The latest saved version was loaded. Review it and save again.',

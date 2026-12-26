@@ -1,8 +1,9 @@
 import { formatPeriod, periodSpan, type SavedView, type SavedViewContext, type ViewApproval, type ViewVisibility } from '@ap/contracts';
 import { formatText, type DiagnoseReason, type Text } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
+import { FAILURE_MESSAGES } from './failureText';
 export { failureText } from './failureText';
-import { visibilityText } from './reviewText';
+import { REVIEW_MESSAGES, visibilityText } from './reviewText';
 export { visibilityText };
 
 /** Saved-view copy loaded with the lazy saved-view chunk rather than the start bundle (#4523, #4761). */
@@ -53,8 +54,8 @@ export const SAVED_VIEW_MESSAGES = {
   svDetailContent: { ko: '저장 내용', en: 'Saved content' },
   svKindConditionSet: { ko: '조건 세트', en: 'Condition set' },
   svKindMenuView: { ko: '메뉴 뷰', en: 'Menu view' },
-  svPrivate: { ko: '나만', en: 'Only me' },
-  svOfficial: { ko: '공식', en: 'Official' },
+  svPrivate: REVIEW_MESSAGES.svPrivate,
+  svOfficial: REVIEW_MESSAGES.svOfficial,
   svApprovalPending: { ko: '승인 대기', en: 'Approval pending' },
   svApprovalApproved: { ko: '승인됨', en: 'Approved' },
   svApprovalRejected: { ko: '반려됨', en: 'Rejected' },
@@ -82,8 +83,8 @@ export const SAVED_VIEW_MESSAGES = {
   svSubmit: { ko: '저장', en: 'Save' },
   svSaving: { ko: '저장 중', en: 'Saving' },
   svPanelBadge: { ko: '패널 조건 {count}', en: 'Panel conditions {count}' },
-  svPeopleCount: { ko: '사람 {count}명', en: '{count} people' },
-  svGroupsPlural: { ko: '그룹', en: 'Groups' },
+  svPeopleCount: REVIEW_MESSAGES.svPeopleCount,
+  svGroupsPlural: REVIEW_MESSAGES.svGroupsPlural,
   svGroupSingular: { ko: '그룹', en: 'Group' },
   svGroupsShortMore: { ko: '{name} 외 {rest}', en: '{name} +{rest}' },
   svRelativePeriod: { ko: '최근 {span} (상대 기간)', en: 'Last {span} (relative)' },
@@ -105,20 +106,11 @@ export const SAVED_VIEW_MESSAGES = {
   svReasonMigrationUnavailable: { ko: '자동으로 옮길 방법이 없습니다.', en: 'There is no automatic way to move it.' },
   svContentQueryCondition: { ko: '조회 조건', en: 'Query condition' },
   svContentPageSettingsCount: { ko: '화면 설정 {count}개', en: '{count} page settings' },
-  svFailureConflict: {
-    ko: '다른 곳에서 먼저 바뀌었습니다. 바뀐 저장본을 불러왔습니다. 내용을 확인하고 다시 저장하세요.',
-    en: 'Changed elsewhere first. The latest saved version was loaded. Review it and save again.',
-  },
-  svFailureOverwriteConflict: {
-    ko: '이 화면을 연 뒤 저장본이 바뀌어 저장하지 않았습니다. 다시 저장하면 바뀐 저장본을 먼저 확인합니다.',
-    en: 'The stored view changed after this screen opened, so it was not saved. Saving again checks the changed copy first.',
-  },
-  svFailureForbidden: { ko: '저장할 권한이 없습니다. 입력은 그대로입니다.', en: 'You cannot save this. Your input is kept.' },
-  svFailureUnavailable: {
-    ko: '지금은 저장할 수 없습니다. 입력은 그대로이니 다시 시도하세요.',
-    en: 'Saving is unavailable now. Your input is kept; try again.',
-  },
-  svFailureInvalid: { ko: '저장할 수 없는 내용입니다. 입력은 그대로입니다.', en: 'This content cannot be saved. Your input is kept.' },
+  svFailureConflict: FAILURE_MESSAGES.conflict,
+  svFailureOverwriteConflict: FAILURE_MESSAGES.overwriteConflict,
+  svFailureForbidden: FAILURE_MESSAGES.forbidden,
+  svFailureUnavailable: FAILURE_MESSAGES.unavailable,
+  svFailureInvalid: FAILURE_MESSAGES.invalid,
   svPartUpdated: { ko: '갱신 시각', en: 'Updated' },
   svPartApprovalState: { ko: '승인 상태', en: 'Approval' },
   svPartContents: { ko: '저장 내용', en: 'Saved contents' },
@@ -128,7 +120,7 @@ export const SAVED_VIEW_MESSAGES = {
   svPartRequestedAt: { ko: '신청 시각', en: 'Requested' },
   svPartChanges: { ko: '변경 내용', en: 'Changes' },
   svPartRejectReason: { ko: '반려 이유', en: 'Rejection reason' },
-  svPartNoChanges: { ko: '변경 내용이 전달되지 않았습니다.', en: 'No change summary was provided.' },
+  svPartNoChanges: REVIEW_MESSAGES.svPartNoChanges,
   svPartShowReason: { ko: '이유 보기', en: 'Show reason' },
   svPartHideReason: { ko: '이유 닫기', en: 'Hide reason' },
   svPartDenied: { ko: '열 수 없음', en: 'Cannot open' },
@@ -139,14 +131,6 @@ export const SAVED_VIEW_MESSAGES = {
   svPartPreview: { ko: '이행하면 바뀌는 값', en: 'Values that change on update' },
   svPartMigrate: { ko: '미리 본 내용으로 갱신', en: 'Update with this preview' },
   svReviewOpen: { ko: '검토 열기', en: 'Open review' },
-  svReviewChanges: { ko: '이전 승인본과 차이', en: 'Changes from the approved copy' },
-  svReviewRequestDetails: { ko: '신청 내용', en: 'Request details' },
-  svReviewAudience: { ko: '승인 후 공개 대상', en: 'Audience after approval' },
-  svReviewMetric: { ko: '쓰인 지표 버전', en: 'Saved metric version' },
-  svReviewStage: { ko: '승인 단계', en: 'Approval stage' },
-  svReviewSpaceApprover: { ko: '{space} 시스템 승인자', en: '{space} system approver' },
-  svReviewApprover: { ko: '시스템 승인자', en: 'System approver' },
-  svReviewApproved: { ko: '승인본 화면 보기', en: 'Show approved copy' },
   svPartRejectNote: { ko: '반려 이유(반려할 때 필요)', en: 'Reason (required to reject)' },
   svPartApprove: { ko: '승인', en: 'Approve' },
   svPartReject: { ko: '반려', en: 'Reject' },
