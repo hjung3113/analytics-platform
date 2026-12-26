@@ -19,7 +19,7 @@ import { LEGACY_ENTRY_POLICY, OWNER_ENTRY_POLICY, sameSelectionKey, type EntryKe
 import { differs, judgeSelection, type SelectionState } from './selection-judgement';
 import { isOpenable, sameContent, samePanels, sameTables, useOpenRecords, type OpenView } from './open-view';
 import { deliverPanels, receiptOf, type OutgoingPanels } from './panel-receipt';
-import { memory, openVersionKey, readOpenVersion, writeSelected } from './selection-storage';
+import { memory, openVersionKey, readKept, readOpenVersion, writeSelected } from './selection-storage';
 import { jsonEqual } from '../json-equal';
 import { createEntryRunner, type EntryIO, type EntryRunner } from './entry-runner';
 
@@ -233,6 +233,8 @@ const claimKey = (userId: string, menuId: string) => `platform:saved-view:main-s
 
 // Each live tab's main screen and each pane keep separate selections in the window's sessionStorage (06 §21.3).
 type StoredSelection = { id: string | null; /** Kept by an earlier version under a key of no tab, and not yet this tab's own. */ earlier?: true };
+/** What the tab has as its own by now, which can be newer than the `id` a render read, or that `id` where it has nothing yet. */
+const latestSelection = (key: string, id: string | null) => { try { const own = readKept(key); return own === null ? id : own || null; } catch { return id; } };
 /** `takesEarlier`: this tab may take what a version before live tabs kept, which only the first tab of the window does (#4725). */
 function readSelected(
   key: string, paneId: string | null, userId: string, menuId: string, registry: ReturnType<typeof useHostPlatform>['registry'], takesEarlier: boolean,
@@ -240,10 +242,9 @@ function readSelected(
   if (paneId === null) {
     try {
       const storage = window.sessionStorage;
-      const read = (from: string) => memory.get(from) ?? storage.getItem(from);
-      const current = read(key);
+      const current = readKept(key);
       if (current !== null) return { id: current || null };
-      if (!takesEarlier || read(claimKey(userId, menuId)) !== null) return { id: null };
+      if (!takesEarlier || readKept(claimKey(userId, menuId)) !== null) return { id: null };
       let earlier = storage.getItem(selectionKey(userId, menuId, null, ''));
       if (earlier === null) {
         const legacy = legacySelectionKey(userId, menuId, registry);
@@ -883,7 +884,8 @@ function useSavedViewController(
     judgementState.current = judgement.state;
     if (judgement.kind === 'clear') clearSelection();
     if (judgement.kind === 'keep') {
-      if (selection.earlier) keepSelection(selectedId);
+      // A clear or a pick can come before this effect of the render it was made on, and what it wrote stands. Every keep writes, since the storage can have refused before.
+      if (selection.earlier && key !== null) keepSelection(latestSelection(key, selectedId));
       // Without its record the screen has not taken the selected view: one that was updated to this menu's schema since, or a condition set, which has nothing to hand to the screen.
       const open = records.at(place);
       const untaken = selected && comparisonSupport && sidebar === 'none' && !(open?.takenBy.has(entryGen) && open.revision === revision && open !== scopeLeft.current) && isOpenable(selected.view, comparisonSupport)
@@ -895,7 +897,7 @@ function useSavedViewController(
     if (judgement.kind !== 'wait' && judgement.delivery === 'consider-default' && defaultOnEntry !== null) {
       selectionRunner.send({ type: 'listed-default', id: defaultOnEntry }, { readView: (_key, id) => { void apply(id, 'default'); } });
     }
-  }, [comparisonSupport, list, entryGen, retry, selectionRunner, selection, selected, selectedId, applied, anchor, apply, clearSelection, deliverSelection, keepSelection, resume, records, place, reopens, currentScope, revision, sidebar, drillPath, traversal, resumed, defaultOnEntry]);
+  }, [comparisonSupport, list, entryGen, retry, selectionRunner, selection, selected, selectedId, applied, anchor, apply, clearSelection, deliverSelection, keepSelection, resume, records, place, reopens, currentScope, revision, sidebar, drillPath, traversal, resumed, defaultOnEntry, key]);
 
   const select = useCallback<SavedViews['select']>((id, options) => {
     if (options?.via !== 'my-menus') return apply(id, 'selected');
