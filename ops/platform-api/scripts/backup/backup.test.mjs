@@ -586,8 +586,91 @@ case "$*" in
   [ -z "\${STUB_DATA_SIGNAL:-}" ] || kill -s "\$STUB_DATA_SIGNAL" "\$PPID"; exit "\${STUB_DATA_RC:-0}" ;;
 "start cid-postgres" | "start cid-minio") [ -z "\${STUB_DATA_START_RC:-}" ] || { echo 'Error response from daemon: cannot start' >&2; exit "\$STUB_DATA_START_RC"; }
   data_runs "\${2#cid-}"; echo "\$2"; exit 0 ;;
+"inspect --format {{.State.Status}} {{.State.StartedAt}} cid-postgres" | "inspect --format {{.State.Status}} {{.State.StartedAt}} cid-minio")
+  svc="\${4#cid-}"; var="STUB_\$(printf '%s' "\$svc" | tr 'a-z' 'A-Z')_NEVER_STARTED"
+  if [ -n "\${!var:-}" ]; then echo 'created 0001-01-01T00:00:00Z'; else echo "\$(data_state "\$svc") 2026-01-01T00:00:00Z"; fi; exit 0 ;;
 "inspect --format {{.State.Status}}"*" cid-postgres" | "inspect --format {{.State.Status}}"*" cid-minio")
   case "\$(data_state "\${4#cid-}")" in running) echo 'running healthy' ;; unhealthy) echo 'running unhealthy' ;; *) echo 'exited unhealthy' ;; esac; exit 0 ;;
+*" --entrypoint true postgres" | *" --entrypoint true minio")
+  svc="\${@: -1}"; SVC="\$(printf '%s' "\$svc" | tr 'a-z' 'A-Z')"
+  prev=''; last=''; probe=''
+  for arg in "$@"; do
+    [ "\$prev" != -f ] || last="\$arg"
+    [ "\$prev" != --name ] || probe="\$arg"
+    prev="\$arg"
+  done
+  [ -z "\$last" ] || cat "\$last" >"${logFile}.volcheck.\$svc.yml"
+  [ -z "\${STUB_VOLCHECK_WARN:-}" ] || printf '%s\\n' "\$STUB_VOLCHECK_WARN" >&2
+  if [ "\${STUB_VOLCHECK_SIGNAL:-}" = "\$svc" ]; then
+    printf '%s\\n' "\$probe" >>"${logFile}.probes"
+    kill -s TERM "\$PPID"; exit 143
+  fi
+  rc_var="STUB_\${SVC}_PROBE_RC"; err_var="STUB_\${SVC}_PROBE_ERR"; miss_var="STUB_\${SVC}_NEW_IMAGE_MISSING"
+  if [ -n "\${!miss_var:-}" ] && ! grep -q '^    image: sha256:' "\$last" 2>/dev/null; then
+    echo "Error response from daemon: No such image for \$svc" >&2; exit 1
+  fi
+  if [ -n "\${!rc_var:-}" ]; then
+    [ -z "\${!err_var:-}" ] || printf '%s\\n' "\${!err_var}" >&2
+    exit "\${!rc_var}"
+  fi
+  printf '%s\\n' "\$probe" >>"${logFile}.probes"
+  pimg="\$(sed -n 's/^    image: //p' "\$last" 2>/dev/null | head -n 1)"
+  printf '%s\\n' "\${pimg:-sha256:compose\$svc}" >"${logFile}.probe_img.\$probe"
+  exit 0 ;;
+"rm -f -v "*)
+  [ -z "\${STUB_VOLCHECK_RM_RC:-}" ] || { echo 'Error response from daemon: cannot remove container' >&2; exit "\$STUB_VOLCHECK_RM_RC"; }
+  probe="\$4"
+  if [ -f "${logFile}.probes" ]; then grep -Fxv -- "\$probe" "${logFile}.probes" >"${logFile}.probes.tmp" || true; mv "${logFile}.probes.tmp" "${logFile}.probes"; fi
+  for svc in postgres minio; do
+    case "\$probe" in *-volcheck-"\$svc"-*)
+      SVC="\$(printf '%s' "\$svc" | tr 'a-z' 'A-Z')"; uvar="STUB_\${SVC}_UNNAMED"
+      if [ -n "\${!uvar:-}" ]; then printf 'anon64hex%s\\n' "\$svc" >>"${logFile}.removed_vols"; fi ;;
+    esac
+  done
+  exit 0 ;;
+"volume ls --format {{.Name}}")
+  if [ -n "\${STUB_VOLUME_LS_RC:-}" ]; then echo 'Error response from daemon: volume list failed' >&2; exit "\$STUB_VOLUME_LS_RC"; fi
+  for v in platform-api_postgres platform-api_minio new_empty_postgres new_empty_minio anon64hexpostgres anon64hexminio; do
+    if ! grep -Fxq -- "\$v" "${logFile}.removed_vols" 2>/dev/null; then printf '%s\\n' "\$v"; fi
+  done
+  exit 0 ;;
+"inspect --format {{.Image}} "*-volcheck-*)
+  cat "${logFile}.probe_img.\$4" 2>/dev/null || echo sha256:oldimage; exit 0 ;;
+"inspect --format {{.Config.User}} "*)
+  ctr="\$4"
+  case "\$ctr" in *postgres*) echo "\${STUB_POSTGRES_USER-999:999}" ;; *minio*) echo "\${STUB_MINIO_USER-}" ;; *) echo '' ;; esac
+  exit 0 ;;
+"inspect --format {{range .Mounts}}"*)
+  ctr="\$4"
+  case "\$ctr" in
+    *-volcheck-postgres-*)
+      if [ -n "\${STUB_POSTGRES_UNNAMED:-}" ]; then echo 'volume|anon64hexpostgres|/var/lib/docker/volumes/anon64hexpostgres/_data'
+      else echo "\${STUB_POSTGRES_PROBE_MOUNT-volume|platform-api_postgres|/var/lib/docker/volumes/platform-api_postgres/_data}"; fi ;;
+    *-volcheck-minio-*)
+      if [ -n "\${STUB_MINIO_UNNAMED:-}" ]; then echo 'volume|anon64hexminio|/var/lib/docker/volumes/anon64hexminio/_data'
+      else echo "\${STUB_MINIO_PROBE_MOUNT-volume|platform-api_minio|/var/lib/docker/volumes/platform-api_minio/_data}"; fi ;;
+    cid-postgres) echo "\${STUB_POSTGRES_INST_MOUNT-volume|platform-api_postgres|/var/lib/docker/volumes/platform-api_postgres/_data}" ;;
+    cid-minio) echo "\${STUB_MINIO_INST_MOUNT-volume|platform-api_minio|/var/lib/docker/volumes/platform-api_minio/_data}" ;;
+  esac
+  exit 0 ;;
+*"--volumes-from "*)
+  vf=''; prev=''
+  for arg in "$@"; do [ "\$prev" != --volumes-from ] || vf="\$arg"; prev="\$arg"; done
+  ctr="\${vf%:ro}"
+  svc=postgres; case "\$ctr" in *minio*) svc=minio ;; esac
+  SVC="\$(printf '%s' "\$svc" | tr 'a-z' 'A-Z')"
+  if [ "\${STUB_VOLCHECK_READ_SIGNAL:-}" = "\$svc" ]; then kill -s TERM "\$PPID"; exit 143; fi
+  case "\$ctr" in
+    *-volcheck-*)
+      rc_var="STUB_\${SVC}_PROBE_READ_RC"; err_var="STUB_\${SVC}_PROBE_READ_ERR"; st_var="STUB_\${SVC}_PROBE_STATE"
+      if [ -n "\${!rc_var:-}" ]; then [ -z "\${!err_var:-}" ] || printf '%s\\n' "\${!err_var}" >&2; exit "\${!rc_var}"; fi
+      printf '%s\\n' "\${!st_var-nonempty}" ;;
+    *)
+      rc_var="STUB_\${SVC}_INST_READ_RC"; err_var="STUB_\${SVC}_INST_READ_ERR"; st_var="STUB_\${SVC}_INST_STATE"
+      if [ -n "\${!rc_var:-}" ]; then [ -z "\${!err_var:-}" ] || printf '%s\\n' "\${!err_var}" >&2; exit "\${!rc_var}"; fi
+      printf '%s\\n' "\${!st_var-nonempty}" ;;
+  esac
+  exit 0 ;;
 *pg_control_system*) id=7001
   if data_applied; then [ -z "\${STUB_ID_AFTER_RC:-}" ] || exit "\$STUB_ID_AFTER_RC"; [ -z "\${STUB_OTHER_DATA:-}" ] || id=7002; fi
   echo "\$id"; exit 0 ;;
@@ -879,6 +962,13 @@ describe('upgrade.sh ordering (stub docker)', () => {
       envFile,
       volumes: () =>
         ['postgres', 'minio'].map((svc) => readFileSync(`${log}.${svc}.volume`, 'utf8').trim()),
+      probes: existsSync(`${log}.probes`)
+        ? readFileSync(`${log}.probes`, 'utf8').split('\n').filter(Boolean)
+        : [],
+      probeCompose: (svc) =>
+        existsSync(`${log}.volcheck.${svc}.yml`)
+          ? readFileSync(`${log}.volcheck.${svc}.yml`, 'utf8')
+          : null,
       log: calls.join('\n'),
     };
   }
@@ -1582,7 +1672,12 @@ describe('upgrade.sh ordering (stub docker)', () => {
         const r = go({ ...CHANGED, ...env });
         assert.equal(r.code, 1, r.err);
         assert.match(r.err, says);
-        assert.match(r.err, /REFUSING: .*Nothing was stopped or recreated/);
+        assert.match(
+          r.err,
+          env.STUB_DATA_PS_RC
+            ? /REFUSING: .*nothing was stopped/
+            : /REFUSING: .*Nothing was stopped or recreated/,
+        );
         assert.equal(r.err.includes(applied(r)), fix, r.err);
         if (fix)
           assert.match(
@@ -1592,6 +1687,222 @@ describe('upgrade.sh ordering (stub docker)', () => {
         assert.equal(recreated(r), 0, r.log);
         assert.equal(idx(r.calls, / stop |^tag |pg_dump/), -1, r.log);
       });
+  });
+
+  describe('empty data volume refusal before stop (#4787)', () => {
+    const ENV_SECRET = 'env-secret-sentinel-4787';
+    const assertRefusedUntouched = (r) => {
+      assert.notEqual(r.code, 0, r.err);
+      assert.deepEqual(r.probes, [], `probe left behind:\n${r.log}`);
+      assert.equal(idx(r.calls, / stop | up -d|(^| )start |^tag |pg_dump/), -1, r.log);
+      assert.equal(idx(r.calls, MIGRATE_RUN), -1, r.log);
+      assert.equal(r.calls.findIndex(startsBackend), -1, r.log);
+      assert.deepEqual(readdirSync(r.root), []);
+      assert.doesNotMatch(r.out + r.err, new RegExp(ENV_SECRET));
+      assert.doesNotMatch(r.log, new RegExp(ENV_SECRET));
+    };
+
+    for (const [svc, path] of [
+      ['postgres', '/var/lib/postgresql/data'],
+      ['minio', '/data'],
+    ]) {
+      const SVC = svc.toUpperCase();
+
+      test(`${svc}: empty target refused before any stop, with comparison and no delete command`, () => {
+        const r = go(
+          {
+            [`STUB_${SVC}_PROBE_STATE`]: 'empty',
+            [`STUB_${SVC}_PROBE_MOUNT`]: `volume|new_empty_${svc}|/var/lib/docker/volumes/new_empty_${svc}/_data`,
+            [`STUB_${SVC}_INST_STATE`]: 'nonempty',
+          },
+          { secretEnv: `EXTRA_ENV_SECRET=${ENV_SECRET}\n` },
+        );
+        assertRefusedUntouched(r);
+        assert.match(r.err, /nothing was stopped/i);
+        assert.match(r.err, new RegExp(svc));
+        assert.ok(r.err.includes(path), r.err);
+        assert.ok(r.err.includes(`new_empty_${svc}`), r.err);
+        assert.ok(r.err.includes(`platform-api_${svc}`), r.err);
+        assert.match(r.err, /RELEASE_POSTGRES_VOLUME and RELEASE_MINIO_VOLUME/);
+        assert.match(r.err, /may have created the empty volume or folder/i);
+        assert.doesNotMatch(r.err, /docker volume rm|rm -rf/);
+      });
+
+      test(`${svc}: empty bind folder refused with host folder paths`, () => {
+        const r = go({
+          [`STUB_${SVC}_PROBE_STATE`]: 'empty',
+          [`STUB_${SVC}_PROBE_MOUNT`]: `bind||/srv/new-${svc}`,
+          [`STUB_${SVC}_INST_MOUNT`]: `bind||/srv/old-${svc}`,
+          [`STUB_${SVC}_INST_STATE`]: 'nonempty',
+        });
+        assertRefusedUntouched(r);
+        assert.ok(r.err.includes(`/srv/new-${svc}`), r.err);
+        assert.ok(r.err.includes(`/srv/old-${svc}`), r.err);
+        assert.doesNotMatch(r.err, /docker volume rm|rm -rf/);
+      });
+
+      test(`${svc}: unchanged (nonempty target) passes, hides harmless compose run warnings, and removes probe`, () => {
+        const r = go(
+          {
+            [`STUB_${SVC}`]: 'exited',
+            STUB_VOLCHECK_WARN: 'time="2026-01-01T00:00:00Z" level=warning msg="volume warning"',
+          },
+          { secretEnv: `EXTRA_ENV_SECRET=${ENV_SECRET}\n` },
+        );
+        assert.equal(r.code, 0, r.err);
+        assert.deepEqual(r.probes, [], r.log);
+        assert.doesNotMatch(r.err, /volume warning/);
+        assert.doesNotMatch(r.out + r.err, new RegExp(ENV_SECRET));
+        const probeIdx = idx(r.calls, new RegExp(`--entrypoint true ${svc}$`));
+        const startIdx = idx(r.calls, new RegExp(`^start cid-${svc}$`));
+        assert.ok(probeIdx >= 0 && startIdx > probeIdx, r.log);
+      });
+
+      test(`${svc}: unnamed volume (removed by docker rm -v) passes; docker error on volume check refuses`, () => {
+        const ok = go({
+          [`STUB_${SVC}_PROBE_STATE`]: 'empty',
+          [`STUB_${SVC}_UNNAMED`]: '1',
+          [`STUB_${SVC}_INST_STATE`]: 'nonempty',
+        });
+        assert.equal(ok.code, 0, ok.err);
+        assert.deepEqual(ok.probes, [], ok.log);
+
+        const err = go(
+          {
+            [`STUB_${SVC}_PROBE_STATE`]: 'empty',
+            [`STUB_${SVC}_UNNAMED`]: '1',
+            STUB_VOLUME_LS_RC: '1',
+          },
+          { secretEnv: `EXTRA_ENV_SECRET=${ENV_SECRET}\n` },
+        );
+        assertRefusedUntouched(err);
+        assert.match(err.err, /nothing was stopped/i);
+        assert.match(err.err, /volume list failed/);
+      });
+
+      test(`${svc}: a probe that cannot be removed refuses as could not check and is named, never taken for an empty target`, () => {
+        const r = go({
+          [`STUB_${SVC}_PROBE_STATE`]: 'empty',
+          [`STUB_${SVC}_UNNAMED`]: '1',
+          STUB_VOLCHECK_RM_RC: '1',
+        });
+        assert.notEqual(r.code, 0, r.err);
+        assert.equal(idx(r.calls, / stop | up -d|(^| )start |^tag |pg_dump/), -1, r.log);
+        assert.match(r.err, /could not check .*platform-api-volcheck-\w+-\d+.*nothing was stopped/);
+        assert.match(r.err, /cannot remove container/);
+        assert.doesNotMatch(r.err, /target is empty/);
+      });
+
+      test(`${svc}: missing external volume refuses as could not check with docker message`, () => {
+        const r = go(
+          {
+            [`STUB_${SVC}_PROBE_RC`]: '1',
+            [`STUB_${SVC}_PROBE_ERR`]: `external volume "ext_${svc}" not found`,
+          },
+          { secretEnv: `EXTRA_ENV_SECRET=${ENV_SECRET}\n` },
+        );
+        assertRefusedUntouched(r);
+        assert.match(r.err, /nothing was stopped/i);
+        assert.match(r.err, new RegExp(`external volume "ext_${svc}" not found`));
+        assert.match(r.err, /missing external volume/i);
+        assert.match(r.err, /missing image/i);
+      });
+
+      test(`${svc}: unreadable listing or unexpected reader output refuses as could not check`, () => {
+        for (const extra of [
+          {
+            [`STUB_${SVC}_PROBE_READ_RC`]: '1',
+            [`STUB_${SVC}_PROBE_READ_ERR`]: `ls: cannot open directory '${path}': Permission denied`,
+          },
+          {
+            [`STUB_${SVC}_PROBE_STATE`]: 'unexpected-banner-text',
+          },
+        ]) {
+          const r = go(extra, { secretEnv: `EXTRA_ENV_SECRET=${ENV_SECRET}\n` });
+          assertRefusedUntouched(r);
+          assert.match(r.err, /nothing was stopped/i);
+          assert.match(r.err, /could not check/i);
+          assert.doesNotMatch(r.err, /target is empty/i);
+        }
+      });
+
+      test(`${svc}: no installed container with data passes; with empty target refuses`, () => {
+        const ok = go({
+          [`STUB_${SVC}`]: 'missing',
+          [`STUB_${SVC}_PROBE_STATE`]: 'nonempty',
+        });
+        assert.equal(ok.code, 0, ok.err);
+        assert.deepEqual(ok.probes, [], ok.log);
+        assert.doesNotMatch(ok.probeCompose(svc) ?? '', /^    image:/m);
+
+        const empty = go(
+          {
+            [`STUB_${SVC}`]: 'missing',
+            [`STUB_${SVC}_PROBE_STATE`]: 'empty',
+          },
+          { secretEnv: `EXTRA_ENV_SECRET=${ENV_SECRET}\n` },
+        );
+        assertRefusedUntouched(empty);
+        assert.match(empty.err, /nothing was stopped/i);
+        assert.match(empty.err, new RegExp(`no installed ${svc} container`));
+      });
+
+      test(`${svc}: several containers are left to bk_data_services_up which refuses and names them`, () => {
+        const r = go({ STUB_EXTRA: `${svc}:exited` });
+        assertRefusedUntouched(r);
+        assert.match(r.err, new RegExp(`several ${svc} containers \\(platform-api-${svc}-2, platform-api-${svc}-1\\)`));
+      });
+
+      test(`${svc}: moved data directory (both empty, installed container was started) passes`, () => {
+        const r = go({
+          [`STUB_${SVC}_PROBE_STATE`]: 'empty',
+          [`STUB_${SVC}_INST_STATE`]: 'empty',
+        });
+        assert.equal(r.code, 0, r.err);
+        assert.deepEqual(r.probes, [], r.log);
+      });
+
+      test(`${svc}: installed container never started and target empty refuses`, () => {
+        const r = go(
+          {
+            [`STUB_${SVC}_PROBE_STATE`]: 'empty',
+            [`STUB_${SVC}_INST_STATE`]: 'empty',
+            [`STUB_${SVC}_NEVER_STARTED`]: '1',
+          },
+          { secretEnv: `EXTRA_ENV_SECRET=${ENV_SECRET}\n` },
+        );
+        assertRefusedUntouched(r);
+        assert.match(r.err, /nothing was stopped/i);
+        assert.match(r.err, /never started/i);
+      });
+
+      test(`${svc}: new image not on host passes when installed container exists (uses its id), refuses when none`, () => {
+        const ok = go({ [`STUB_${SVC}_NEW_IMAGE_MISSING`]: '1' });
+        assert.equal(ok.code, 0, ok.err);
+        assert.match(ok.probeCompose(svc) ?? '', new RegExp(`^    image: sha256:c${svc}$`, 'm'));
+        assert.match(ok.probeCompose(svc) ?? '', /^    pull_policy: never$/m);
+        assert.match(ok.probeCompose(svc) ?? '', /^    networks: !reset \{\}$/m);
+
+        const missing = go({
+          [`STUB_${SVC}`]: 'missing',
+          [`STUB_${SVC}_NEW_IMAGE_MISSING`]: '1',
+        });
+        assertRefusedUntouched(missing);
+        assert.match(missing.err, /nothing was stopped/i);
+        assert.match(missing.err, /No such image/);
+      });
+
+      test(`${svc}: signal during probe run or read leaves no probe and stops nothing`, () => {
+        for (const sigEnv of [
+          { STUB_VOLCHECK_SIGNAL: svc },
+          { STUB_VOLCHECK_READ_SIGNAL: svc },
+        ]) {
+          const r = go(sigEnv, { secretEnv: `EXTRA_ENV_SECRET=${ENV_SECRET}\n` });
+          assertRefusedUntouched(r);
+          assert.equal(r.code, 143, r.err);
+        }
+      });
+    }
   });
   // The menu check is a one-off run of the backend service; `docker` only records it here.
   const isMenuCheck = (c) => / run .*--entrypoint sh backend -c /.test(c);
@@ -1763,8 +2074,10 @@ describe('upgrade.sh ordering (stub docker)', () => {
     const r = go({ COMPOSE_REMOVE_ORPHANS: '1', STUB_MINIO: 'missing' });
     assert.equal(r.code, 0, r.err);
     assert.equal(r.orphans.length, r.argv.length);
+    const isVolumeProbe = (c) => / run .*--entrypoint true (postgres|minio)$/.test(c);
     r.argv.forEach((c, i) => {
-      const off = isMenuCheck(c.join(' ')) || c.includes('--no-recreate');
+      const off =
+        isMenuCheck(c.join(' ')) || isVolumeProbe(c.join(' ')) || c.includes('--no-recreate');
       const expected = off ? 'false' : '1';
       assert.equal(r.orphans[i], expected, c.join(' '));
     });

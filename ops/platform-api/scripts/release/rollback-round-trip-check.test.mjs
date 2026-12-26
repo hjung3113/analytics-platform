@@ -63,6 +63,7 @@ case "$1 $2" in
     ;;
   run\\ *)
     case "$*" in
+      *"--volumes-from "*) echo nonempty ;;
       *"--entrypoint cat"*) echo '{"entries":[{"tag":"0000_fixture"}]}' ;;
       *"--entrypoint sh"*) echo 'fixture-hash  0000_fixture.sql' ;;
     esac

@@ -18,7 +18,10 @@
 #   0. the immutable ids of the three target images are read once; the check, the :local tags and the pins below all use them.
 #      A one-off container of the backend service on the target image judges the menu bundle and snapshot (lib.sh bk_menu_check;
 #      it ends at once when MENU_DECLARATIONS_FILE is unset). What the new server would refuse, a check that cannot run, or a
-#      compose file that starts another backend image than :local (without a restore pin file) stops here
+#      compose file that starts another backend image than :local (without a restore pin file) stops here.
+#      Then a read-only probe checks that the volume or folder postgres (/var/lib/postgresql/data) and minio (/data) would get
+#      is not empty while the installation has data (lib.sh bk_check_data_volumes); an empty target or a check that cannot run
+#      stops here before anything is stopped or started
 #   1. data services started when they are down (an existing container as it is), supported identity (platform, v0.24.0 or later), current journal vs the target migrate image's
 #      journal (read-only compare of applied migration hashes with the hashes of the image's migrations; refuses on divergence);
 #      the job queue schema version of the database must be the one the installed backend image needs (refuses, naming the way out);
@@ -373,6 +376,7 @@ on_exit() {
   local rc=$? failed_late=0
   trap '' INT TERM HUP
   trap - EXIT
+  bk_volume_probe_cleanup || true
   # Decided before the cleanup below removes .new-<ts>: already gone here means the mv happened (a signal can skip its assignment).
   [ -z "$PINS_PRE" ] || [ -e "$PINS_NEW" ] || PINS_SWAPPED=1
   if [ "$rc" -ne 0 ] && { [ "$BACKUP_DONE" -eq 1 ] || { [ "$QUIESCED" -eq 1 ] && [ "$BACKEND_WAS_RUNNING" -eq 0 ]; }; }; then failed_late=1; print_rollback; fi
@@ -498,6 +502,7 @@ if [ "$HAS_PINS" -eq 0 ]; then
   [ "$images" = "$expected_images" ] \
     || bk_die "the compose configuration does not start $BACKEND_REPO:local, the image this upgrade checks and tags; nothing was stopped. Name $BACKEND_REPO:local for the backend in $COMPOSE_FILE${BK_COMPOSE_OVERRIDE:+ and $BK_COMPOSE_OVERRIDE}, then run this again."
 fi
+bk_check_data_volumes "$tmp"
 
 # 1. Compare journals without changing anything.
 bk_log "project $PROJECT: starting postgres and minio if needed"
