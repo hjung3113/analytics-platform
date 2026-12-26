@@ -28,6 +28,7 @@ vi.mock('@ap/ui', async (importActual) => {
 });
 
 import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
+import { vocDetailKey } from '../../../../lib/cross-system/vocReadState';
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
 import { tanstackHost } from '../../../../test/host-adapters/lib/host/tanstack-host';
 import { VocDetailPanel } from '../../../../test/host-adapters/features/voc/components/detail/VocDetailPanel';
@@ -108,7 +109,8 @@ const SESSION_401: [string, Answer] = ['401', failWith(401, 'auth.session_invali
 const KEPT = [...TRANSIENT, SESSION_401];
 
 type Read = 'detail' | 'me' | 'public';
-const KEYS: Record<Read, readonly string[]> = { detail: ['voc', VOC_ID], me: ['me'], public: ['voc-public', VOC_ID] };
+const keyOf = (read: Read): readonly unknown[] =>
+  read === 'detail' ? vocDetailKey(client, VOC_ID) : read === 'me' ? ['me'] : ['voc-public', VOC_ID];
 let answers: Record<Read, Answer>;
 let client: QueryClient;
 
@@ -201,7 +203,7 @@ async function openWithDraft(surface: string) {
 async function reread(read: Read, answer: Answer) {
   answers[read] = answer;
   await act(async () => {
-    await client.refetchQueries({ queryKey: KEYS[read], exact: true });
+    await client.refetchQueries({ queryKey: keyOf(read), exact: true });
     // The query client tells its observers in a later task: without this the assertions would read the screen before the answer.
     await new Promise((resolve) => setTimeout(resolve, 5));
   });
@@ -256,7 +258,7 @@ describe('a re-read that fails while the detail is on screen', () => {
   it.each(KEPT)('reading pane: %s on the public projection keeps the reporter detail', async (_name, answer) => {
     const { expectKept } = await openWithDraft('reading pane');
     await reread('public', answer);
-    expect(client.getQueryState(KEYS.public)?.status).toBe('error');
+    expect(client.getQueryState(keyOf('public'))?.status).toBe('error');
     expectKept();
   });
 

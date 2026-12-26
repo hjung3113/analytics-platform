@@ -1,6 +1,7 @@
 import { ME_QUERY_KEY } from '../../../../lib/auth/useMe';
 import { TriageRoute } from '../../../../test/screen-host/features/voc/routes/TriageRoute';
 import type { VocDetailEnvelope, VocListItem } from '@ap/feature-shared';
+import { vocListKey } from '../../../../lib/cross-system/vocReadState';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   RouterProvider,
@@ -585,19 +586,9 @@ it.each(['row click', 'action advance'])(
     const { router } = mount();
     await screen.findByRole('heading', { name: second.title });
     const client = clients[clients.length - 1] as QueryClient;
-    const initialKey = [
-      'vocs',
-      'triage',
-      undefined,
-      'untriaged',
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      second.id,
-    ];
+    const initialKey = vocListKey(client, { view: 'triage', tab: 'untriaged', pinVocId: second.id });
     await waitFor(() => expect(client.getQueryState(initialKey)?.fetchStatus).toBe('idle'));
-    const destinationKey = [...initialKey.slice(0, -1), third.id];
+    const destinationKey = vocListKey(client, { view: 'triage', tab: 'untriaged', pinVocId: third.id });
     expect(client.getQueryState(destinationKey)).toBeUndefined();
     const successfulFetch = fetch;
     vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
@@ -624,7 +615,7 @@ it.each(['row click', 'action advance'])(
     if (action === 'action advance')
       expect(screen.queryByRole('button', { name: /VOC-2/ })).toBeNull();
     fireEvent.mouseDown(screen.getByRole('tab', { name: /높음/ }));
-    const tabKey = [...initialKey.slice(0, 3), 'high', ...initialKey.slice(4, -1), undefined];
+    const tabKey = vocListKey(client, { view: 'triage', tab: 'high' });
     await waitFor(
       () => {
         expect(client.getQueryState(tabKey)?.status).toBe('error');
@@ -646,7 +637,12 @@ it.each(['row click', 'action advance'])(
         }),
       });
     });
-    const scopeKey = [...initialKey.slice(0, 2), 'bbbbbbbb-0000-4000-8000-00000000000b', ...destinationKey.slice(3)];
+    const scopeKey = vocListKey(client, {
+      view: 'triage',
+      managedSystemId: 'bbbbbbbb-0000-4000-8000-00000000000b',
+      tab: 'untriaged',
+      pinVocId: third.id,
+    });
     await waitFor(
       () => {
         expect(client.getQueryState(scopeKey)?.status).toBe('error');
@@ -675,17 +671,7 @@ it('clears populated retained rows on a failed 시스템 change in the same tab'
   });
   // First prove this mount has a retained page over a failed pin-only read.
   fireEvent.click(screen.getByRole('button', { name: /VOC-3/ }));
-  const pinKey = [
-    'vocs',
-    'triage',
-    undefined,
-    'untriaged',
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    third.id,
-  ];
+  const pinKey = vocListKey(client, { view: 'triage', tab: 'untriaged', pinVocId: third.id });
   await waitFor(
     () => {
       expect(client.getQueryState(pinKey)?.status).toBe('error');
@@ -701,7 +687,12 @@ it('clears populated retained rows on a failed 시스템 change in the same tab'
       search: (prev: Record<string, unknown>) => ({ ...prev, managedSystem: 'bbbbbbbb-0000-4000-8000-00000000000b' }),
     });
   });
-  const scopeKey = [...pinKey.slice(0, 2), 'bbbbbbbb-0000-4000-8000-00000000000b', ...pinKey.slice(3)];
+  const scopeKey = vocListKey(client, {
+    view: 'triage',
+    managedSystemId: 'bbbbbbbb-0000-4000-8000-00000000000b',
+    tab: 'untriaged',
+    pinVocId: third.id,
+  });
   await waitFor(
     () => {
       expect(client.getQueryState(scopeKey)?.status).toBe('error');

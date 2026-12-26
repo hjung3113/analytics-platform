@@ -7,6 +7,7 @@
 // internal comment, triage or Finding is drawn here.
 
 import type { VocDetailEnvelope } from '@ap/feature-shared';
+import type { TipTapDoc } from '@ap/ui';
 import { type MeResponse, useMeBridge } from '../../../../lib/api/me';
 import { classifyActorDirectory } from '../../../../lib/cross-system/actorDirectoryState';
 import { type SignedInActor, useSignedInActor } from '../../../../lib/cross-system/useSignedInActor';
@@ -15,6 +16,7 @@ import { useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceAct
 import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import { PanelSectionTitle } from '@ap/ui';
 import * as React from 'react';
+import { useComposerDraft } from '../../hooks/useComposerDraft';
 import { LinkedEntityTrailSection } from '../detail/LinkedEntityTrailSection';
 import { LinkedExecutionSection } from '../detail/LinkedExecutionSection';
 import { PublicTimeline } from '../detail/PublicTimeline';
@@ -51,8 +53,10 @@ export function ReporterVocDetail({
   unavailableActions = actions,
 }: ReporterVocDetailProps): React.ReactElement {
   const detail = useVocDetail(vocId);
-  const { data, isLoading, isError, error } = detail;
+  const { data, isLoading, isPending, fetchStatus, isError, error } = detail;
   const me = useSignedInActor();
+  const detailWaiting = isLoading || (isPending && fetchStatus === 'paused');
+  const meWaiting = me.isLoading || (me.isPending && me.fetchStatus === 'paused');
   const detailLost = isError && data === undefined;
   // A 403 or 404 on the session read keeps the identity in the cache for other screens, but not this VOC on screen.
   const actorLost = me.isError && (me.data === undefined || withdrawsRecord(me.error));
@@ -63,8 +67,24 @@ export function ReporterVocDetail({
 
   const readAgain = useReadAgain(vocId, detail, me);
 
+  const ownVocShown =
+    !readAgain.retrying &&
+    !detailWaiting &&
+    !(meWaiting && !detailLost) &&
+    !detailLost &&
+    !actorLost &&
+    data !== undefined &&
+    'title' in data &&
+    me.data !== undefined &&
+    data.reporter_id === me.data.id;
+  // Keep typed reply text while the detail is re-read for the same VOC and actor; drop it on refusal, summary, final failure or retry.
+  const keepDraft = ownVocShown || (!readAgain.retrying && (detailWaiting || (meWaiting && !detailLost)));
+  const replyDraft = useComposerDraft(
+    keepDraft ? `${vocId.toLowerCase()}:${me.data?.id ?? ''}` : `${vocId.toLowerCase()}:cleared`,
+  );
+
   if (readAgain.retrying) return <ReaderVocFailed actions={unavailableActions} failure={readAgain} />;
-  if (isLoading || (me.isLoading && !detailLost)) return <ReaderVocLoading actions={actions} />;
+  if (detailWaiting || (meWaiting && !detailLost)) return <ReaderVocLoading actions={actions} />;
   if (detailLost || actorLost) {
     return detailLost && (error as { code?: string } | null)?.code === 'not_found.record' ? (
       <ReaderVocNotFound actions={unavailableActions} />
@@ -89,6 +109,8 @@ export function ReporterVocDetail({
       variant={variant}
       actions={actions}
       failure={rereadFailure(detail, me, ...(publicRead ? [publicRead] : []))}
+      replyDraftDoc={replyDraft.state.reply}
+      onReplyDraftChange={(doc) => replyDraft.setDraft('reply', doc)}
     />
   );
 }
@@ -102,9 +124,22 @@ interface OwnVocProps {
   variant: ReaderVocVariant;
   actions: React.ReactNode;
   failure: RereadFailure | null;
+  replyDraftDoc: TipTapDoc | null;
+  onReplyDraftChange: (doc: TipTapDoc | null) => void;
 }
 
-function OwnVoc({ voc, systemName, me, session, workspaceActors, variant, actions, failure }: OwnVocProps): React.ReactElement {
+function OwnVoc({
+  voc,
+  systemName,
+  me,
+  session,
+  workspaceActors,
+  variant,
+  actions,
+  failure,
+  replyDraftDoc,
+  onReplyDraftChange,
+}: OwnVocProps): React.ReactElement {
   const actors = workspaceActors.actors;
   const actorNamesById = React.useMemo(
     () => new Map((actors ?? []).map((actor) => [actor.id, actor.display_name])),
@@ -140,7 +175,12 @@ function OwnVoc({ voc, systemName, me, session, workspaceActors, variant, action
           />
           {session !== undefined && session.actor.id === voc.reporter_id ? (
             <div className="mt-4" data-testid="reporter-voc-reply">
-              <ReporterReplyComposer voc={voc} me={session} />
+              <ReporterReplyComposer
+                voc={voc}
+                me={session}
+                draftDoc={replyDraftDoc}
+                onDraftChange={onReplyDraftChange}
+              />
             </div>
           ) : null}
         </>

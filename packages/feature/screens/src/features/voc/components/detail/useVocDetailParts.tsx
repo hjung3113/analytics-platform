@@ -7,6 +7,7 @@ import type { VocDetailEnvelope, VocSummaryEnvelope } from '@ap/feature-shared';
 import { SkeletonBlocks } from '@ap/ui';
 import * as React from 'react';
 
+import { useComposerDraft } from '../../hooks/useComposerDraft';
 import { VocHeaderActions } from './DetailHeader';
 import { DetailPanelNotFound } from './DetailPanelNotFound';
 import { RereadFailedNotice, rereadFailure } from './RereadFailedNotice';
@@ -75,7 +76,8 @@ export function useVocDetailParts({
   titleInHeader,
 }: UseVocDetailPartsArgs): VocDetailParts {
   const detail = useVocDetail(vocId);
-  const { data, isLoading, isError, isSuccess, isFetching, error } = detail;
+  const { data, isLoading, isPending, fetchStatus, isError, isSuccess, isFetching, error } = detail;
+  const detailLoading = isLoading || (isPending && fetchStatus === 'paused');
   const lost = isError && data === undefined;
   const summaryRef = React.useRef<HTMLDivElement>(null);
   // An error with data is a failure that may pass, or a 401: the content stays, and its name with it.
@@ -88,7 +90,7 @@ export function useVocDetailParts({
   const { data: me } = useMeBridge();
   const selectedScopeExcludesVoc =
     managedSystemId !== undefined &&
-    !isLoading &&
+    !detailLoading &&
     !lost &&
     data !== undefined &&
     data.primary_managed_system_id !== managedSystemId;
@@ -96,12 +98,17 @@ export function useVocDetailParts({
   // The guard follows the full body's lifetime: any state that discards the body (lost, summary, hidden, loading)
   // gives the next full body a clean guard, as the keyed full view did.
   const fullBodyShown =
-    !isLoading &&
+    !detailLoading &&
     !lost &&
     data !== undefined &&
     !selectedScopeExcludesVoc &&
     !isSummaryEnvelope(data);
   const closeGuard = useDetailCloseGuard(onClose, fullBodyShown ? vocId : `${vocId}:no-body`);
+  // Keep typed text in memory while the detail is re-read for the same VOC and actor; drop it on refusal, summary, final failure or scope exit.
+  const keepDraft = detailLoading || fullBodyShown;
+  const composerDraft = useComposerDraft(
+    keepDraft ? `${vocId.toLowerCase()}:${me?.actor.id ?? ''}` : `${vocId.toLowerCase()}:cleared`,
+  );
 
   React.useEffect(() => {
     if (selectedScopeExcludesVoc) onClose();
@@ -110,7 +117,7 @@ export function useVocDetailParts({
   const { requestClose } = closeGuard;
   const base = { requestClose };
 
-  if (isLoading) {
+  if (detailLoading) {
     return {
       ...base,
       view: { kind: 'loading' },
@@ -194,6 +201,7 @@ export function useVocDetailParts({
         voc={voc}
         vocId={vocId}
         closeGuard={closeGuard}
+        composerDraft={composerDraft}
         failure={failure}
         {...(managedSystemId !== undefined ? { managedSystemId } : {})}
         isReporterOnOwnVoc={isReporterOnOwnVoc}
@@ -208,6 +216,7 @@ export function useVocDetailParts({
         voc={voc}
         vocId={vocId}
         closeGuard={closeGuard}
+        composerDraft={composerDraft}
         failure={failure}
         {...(managedSystemId !== undefined ? { managedSystemId } : {})}
         isReporterOnOwnVoc={isReporterOnOwnVoc}

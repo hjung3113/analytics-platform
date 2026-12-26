@@ -1,6 +1,7 @@
 import { fetchVocOwnerCandidates } from '../../../../lib/api/voc-owner-candidates';
 import { analyticsAreasCatalogQuery } from '../../../../lib/cross-system/analyticsAreasCatalog';
 import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
+import { vocOwnerCandidatesKey } from '../../../../lib/cross-system/vocReadState';
 import { useHostNotice } from '../../../../lib/host/host-seam';
 import type { FindingSeverity, VocListItem } from '@ap/feature-shared';
 import type { PickerOption } from '../../../../ui/index';
@@ -52,7 +53,7 @@ export function useTriagePanelController({
   const { notify, dismiss } = useHostNotice();
   const { panelState, baseline, dispatch, dirty } = useTriagePanelState(voc);
   const ownerCandidatesQuery = useQuery({
-    queryKey: ['voc', voc.id, 'owner-candidates'] as const,
+    queryKey: vocOwnerCandidatesKey(voc.id),
     queryFn: ({ signal }) => fetchVocOwnerCandidates(voc.id, signal),
   });
   const actors = ownerCandidatesQuery.data?.actors;

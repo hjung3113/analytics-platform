@@ -1,8 +1,11 @@
 import { withdrawAnswers } from '../../../lib/query/refused-read';
 import {
   clearVocConversationRefusal,
-  conversationRefusedWith,
-} from '../../../lib/cross-system/vocConversationRefusal';
+  nextVocReadSeq,
+  recordVocConversationRefusal,
+  useVocReadState,
+  vocConversationKeyForGeneration,
+} from '../../../lib/cross-system/vocReadState';
 import { apiPath } from '../../../lib/api/path';
 import { apiRequest } from '../../../lib/api/client';
 import { type ConversationPage, conversationPageSchema } from '@ap/feature-shared';
@@ -21,21 +24,28 @@ export function useVocConversation(
   const { vocId, kind } = params;
   const normalizedVocId = vocId.toLowerCase();
   const client = useQueryClient();
-  const queryKey = ['voc-conversation', normalizedVocId, kind] as const;
+  const { generation } = useVocReadState(normalizedVocId);
+  const queryKey = vocConversationKeyForGeneration(normalizedVocId, generation, kind);
 
   return useInfiniteQuery({
     queryKey,
-    queryFn: ({ pageParam, signal }) =>
-      withdrawAnswers(async () => {
+    queryFn: async ({ pageParam, signal }) => {
+      const readSeq = nextVocReadSeq();
+      const data = await withdrawAnswers(async () => {
         const cursor = pageParam as string;
         const query = new URLSearchParams();
         if (cursor) query.set('cursor', cursor);
         if (kind) query.set('kind', kind);
         const url = apiPath`/vocs/${normalizedVocId}/conversation` + (query.size ? '?' + query : '');
         const res = await apiRequest('GET', url, conversationPageSchema, { signal });
-        if (!signal.aborted) clearVocConversationRefusal(client, normalizedVocId);
         return res.data;
-      }, (error) => (signal.aborted ? [] : conversationRefusedWith(client, normalizedVocId, queryKey, error))),
+      }, (error) => (signal.aborted ? [] : recordVocConversationRefusal(client, normalizedVocId, generation, error)));
+      if (!signal.aborted) {
+        const standing = clearVocConversationRefusal(client, normalizedVocId, generation, readSeq);
+        if (standing) throw standing.error;
+      }
+      return data;
+    },
     initialPageParam: '',
     getNextPageParam: (lastPage: ConversationPage) =>
       lastPage.page.has_more ? lastPage.page.cursor : undefined,

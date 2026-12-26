@@ -31,6 +31,7 @@ import { MentionPickerButton } from '../../../cross-system/mentions/MentionPicke
 import { extractMentions } from '../../../cross-system/mentions/extractMentions';
 import { insertMention } from '../../../cross-system/mentions/insertMention';
 import { useVocInternalCommentMutation } from '../../hooks/useVocInternalCommentMutation';
+import { vocPrefix } from '../../../../lib/cross-system/vocReadState';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import type { MeResponse } from '../../../../lib/api/me';
 import { useMentionLabelResolver } from '../../../../lib/cross-system/useMentionLabelResolver';
@@ -112,7 +113,7 @@ export function InternalCommentComposer({
 
   const mutation = useVocInternalCommentMutation({
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['voc', voc.id] });
+      queryClient.invalidateQueries({ queryKey: vocPrefix(voc.id) });
       setDraftDoc(null); // calls onDraftChange?.(null) when controlled
       // #354: linked to the added comment now — re-sending would be already_linked.
       // attachmentIds clears through the dropzone's onChange, not from here.

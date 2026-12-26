@@ -1,4 +1,5 @@
 import { VOC_TRIAGE_TAB_EMPTY_LABEL } from '../../../../lib/copy/voc-views';
+import { vocListKey } from '../../../../lib/cross-system/vocReadState';
 import { registerTriageTestHost } from '../../../../test/triage-host';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -86,17 +87,8 @@ function json(body: unknown, status = 200) {
   });
 }
 
-const triageKey = (tab: string, pin?: string) => [
-  'vocs',
-  'triage',
-  undefined,
-  tab,
-  undefined,
-  undefined,
-  undefined,
-  undefined,
-  pin,
-];
+const triageKey = (qc: QueryClient, tab: string, pin?: string) =>
+  vocListKey(qc, { view: 'triage', tab, pinVocId: pin });
 
 function mountRoute(qc: QueryClient) {
   const node = () => (
@@ -240,7 +232,7 @@ describe('TriageRoute — FIX1 session and cache regressions', () => {
   it('refetches a cached waiting tab after a successful postpone', async () => {
     const server = serveQueue();
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    qc.setQueryData(triageKey('waiting'), { items: [] });
+    qc.setQueryData(triageKey(qc, 'waiting'), { items: [] });
     const navigate = mountRoute(qc);
     await screen.findByRole('button', { name: /VOC-101/ });
     fireEvent.click(screen.getByRole('button', { name: '보류' }));
@@ -385,7 +377,7 @@ describe('TriageRoute — failed queue read (#935)', () => {
         await screen.findByText(VOC_TRIAGE_TAB_EMPTY_LABEL);
         failReads = true;
         await act(async () => {
-          await qc.invalidateQueries({ queryKey: triageKey('untriaged') });
+          await qc.invalidateQueries({ queryKey: triageKey(qc, 'untriaged') });
         });
       }
       const panel = screen.getByRole('tabpanel');
@@ -426,7 +418,7 @@ describe('TriageRoute — failed queue read (#935)', () => {
     await screen.findByRole('button', { name: /VOC-101/ });
     failReads = true;
     await act(async () => {
-      await qc.invalidateQueries({ queryKey: triageKey('untriaged') });
+      await qc.invalidateQueries({ queryKey: triageKey(qc, 'untriaged') });
     });
     expect(screen.getByRole('button', { name: /VOC-101/ })).toBeInTheDocument();
     expect(screen.queryByText('불러오기 실패')).not.toBeInTheDocument();

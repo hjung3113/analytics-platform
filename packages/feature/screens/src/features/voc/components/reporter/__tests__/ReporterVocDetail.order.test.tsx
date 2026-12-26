@@ -30,6 +30,7 @@ vi.mock('@ap/ui', async (importActual) => {
 });
 
 import { ReporterVocDetail } from '../ReporterVocDetail';
+import { vocPrefix } from '../../../../../lib/cross-system/vocReadState';
 
 const VOC_ID = '11111111-1111-4111-8111-111111111111';
 const ME = '44444444-4444-4444-8444-444444444444';
@@ -146,7 +147,7 @@ function sections(detail: HTMLElement): string[] {
   return [...nodes].map((node) => (node instanceof HTMLTextAreaElement ? 'reply' : (node.textContent ?? '')));
 }
 const shown = () => screen.queryAllByText(/^글 \d+$/).map((node) => Number(node.textContent?.slice(2)));
-const refetch = () => act(() => client.invalidateQueries({ queryKey: ['voc', VOC_ID] }));
+const refetch = () => act(() => client.invalidateQueries({ queryKey: vocPrefix(VOC_ID) }));
 
 const ANSWER_FIRST = ['로그인이 안 됩니다', '대화', 'reply', '본문', '연결된 실행'];
 const BODY_FIRST = ['로그인이 안 됩니다', '본문', '대화', 'reply', '연결된 실행'];

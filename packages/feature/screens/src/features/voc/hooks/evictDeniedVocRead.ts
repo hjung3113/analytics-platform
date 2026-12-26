@@ -1,10 +1,11 @@
 import type { QueryClient } from '@tanstack/react-query';
+import { vocConversationPrefix, vocQueryPrefix } from '../../../lib/cross-system/vocReadState';
 import { resetNavCounts } from '../../../lib/query/navCounts';
 import { dropAnswer } from '../../../lib/query/refused-read';
 
 const DETAIL_PREFIXES = [
-  ['voc'],
-  ['voc-conversation'],
+  vocQueryPrefix(),
+  vocConversationPrefix(),
   ['voc-public'],
   ['voc-public-update-candidates'],
   ['voc-recommendations'],

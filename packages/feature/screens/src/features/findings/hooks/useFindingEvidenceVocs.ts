@@ -1,6 +1,7 @@
 import { apiRequest } from '../../../lib/api/client';
 import { fetchEntityLinksByTarget } from '../../../lib/api/entity-links';
 import { apiPath, withRequestedId } from '../../../lib/api/path';
+import { vocEvidenceRefKey } from '../../../lib/cross-system/vocReadState';
 import { ApiError, ApiParseError } from '../../../lib/api/types';
 import {
   type EntityLinkDto,
@@ -95,8 +96,8 @@ export function useFindingEvidenceVocs(findingId: string): FindingEvidenceVocsRe
   // has no 'voc' variant, so resolve readable VOC display_id + title via GET /vocs/:id.
   const vocQueries = useQueries({
     queries: allowedVocIds.map((vocId) => ({
-      // Own key: useVocDetail caches the raw response under ['voc', id].
-      queryKey: ['voc', vocId, 'evidence-ref'] as const,
+      // Own subkey under the VOC prefix so it never collides with the generation-keyed detail.
+      queryKey: vocEvidenceRefKey(vocId),
       queryFn: async ({ signal }: { signal: AbortSignal }) => {
         const res = await apiRequest(
           'GET',

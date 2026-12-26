@@ -103,7 +103,7 @@ it.each(cases)('$name keeps its text through a 401 on $read, until the host conf
 
   refused = read;
   await act(async () => {
-    await featureQueryClient.refetchQueries({ queryKey, exact: true });
+    await featureQueryClient.refetchQueries({ queryKey, exact: queryKey[0] === 'me' });
     // The query client tells its observers in a later task.
     await new Promise(resolve => { setTimeout(resolve, 5); });
   });

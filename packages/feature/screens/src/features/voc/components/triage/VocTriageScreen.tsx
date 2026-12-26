@@ -12,6 +12,7 @@ import { CreateFindingModal } from '../../../cross-system/create-finding/CreateF
 import { PublicUpdateComposer } from '../detail/PublicUpdateComposer';
 import { VOC_TRIAGE_PUBLIC_UPDATE_COPY } from '../../../../lib/copy/voc';
 import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
+import { vocDetailKey } from '../../../../lib/cross-system/vocReadState';
 import type { MeResponse } from '../../../../lib/api/me';
 import { TRIAGE_STATE_LABELS } from '../../../../lib/copy/enum-labels';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
@@ -149,7 +150,7 @@ export function VocTriageScreen({
     (voc: VocListItem, dismissUndo: () => void): void => {
       if (!mayPublishPublicUpdate || publicUpdateSessionRef.current !== null) return;
       void queryClient.invalidateQueries({
-        queryKey: ['voc', voc.id],
+        queryKey: vocDetailKey(queryClient, voc.id),
         exact: true,
         refetchType: 'none',
       });

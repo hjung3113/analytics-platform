@@ -192,8 +192,18 @@ function DetailStub({
 
 // VocList imports useQuery for managed-systems — stub @tanstack/react-query
 vi.mock('@tanstack/react-query', () => ({
-  // The real useVocListPages imports these two. Its placeholder data is not exercised here.
+  // The real useVocListPages imports these. Its placeholder data is not exercised here.
   hashKey: (key: unknown) => JSON.stringify(key),
+  skipToken: Symbol('skipToken'),
+  useQueryClient: () => ({
+    getQueryData: () => undefined,
+    setQueryData: () => undefined,
+    getQueryCache: () => ({
+      find: () => undefined,
+      findAll: () => [],
+      subscribe: () => () => {},
+    }),
+  }),
   useInfiniteQuery: (options: {
     queryKey?: readonly unknown[];
     queryFn?: (context: {

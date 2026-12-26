@@ -1,6 +1,7 @@
 import { apiPath } from '../../../lib/api/path';
 import { apiClient } from '../../../lib/api/client';
 import type { ApiError } from '../../../lib/api/types';
+import { vocPrefix } from '../../../lib/cross-system/vocReadState';
 import type {
   ListPublicUpdateReviewCandidatesResponse,
   ResolvePublicUpdateReviewCandidateRequest,
@@ -44,7 +45,7 @@ export function useResolvePublicUpdateReviewCandidate(vocId: string) {
     onSuccess: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['voc-public-update-candidates', vocId] }),
-        queryClient.invalidateQueries({ queryKey: ['voc', vocId] }),
+        queryClient.invalidateQueries({ queryKey: vocPrefix(vocId) }),
       ]);
     },
   });

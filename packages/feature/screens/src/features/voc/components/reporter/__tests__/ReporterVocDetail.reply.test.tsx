@@ -23,6 +23,7 @@ vi.mock('@ap/ui', async (importActual) => {
 });
 
 import { ReporterVocDetail } from '../ReporterVocDetail';
+import { vocDetailKey } from '../../../../../lib/cross-system/vocReadState';
 
 const VOC_ID = '11111111-1111-4111-8111-111111111111';
 const ME = '44444444-4444-4444-8444-444444444444';
@@ -149,7 +150,7 @@ describe('<ReporterVocDetail> reporter reply', () => {
   it('mounts no reply composer while the shared session read is pending', async () => {
     stubFetch(ME, 'pending');
     const client = mount();
-    await waitFor(() => expect(client.getQueryState(['voc', VOC_ID])?.status).toBe('success'));
+    await waitFor(() => expect(client.getQueryState(vocDetailKey(client, VOC_ID))?.status).toBe('success'));
     expect(screen.getByLabelText('VOC 상세 불러오는 중')).toBeInTheDocument();
     expect(screen.queryByTestId('reporter-voc-reply')).toBeNull();
     expect(screen.queryByTestId('reporter-reply-composer')).toBeNull();

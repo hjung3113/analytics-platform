@@ -7,6 +7,7 @@ import { TaskRequestDraftCard } from '../../../cross-system/request-task/TaskReq
 import { vocEvidenceSummaryDefault } from '../../../cross-system/request-task/evidence-summary';
 import type { MeResponse } from '../../../../lib/api/me';
 import { SAME_MANAGED_SYSTEM_VOC_LABEL, VOC_FOLLOW_UP_COPY } from '../../../../lib/copy/voc';
+import type { ComposerDraftHandle } from '../../hooks/useComposerDraft';
 import { ComposerSection } from './ComposerSection';
 import { type ConversationPostSignal, ConversationTimeline } from './ConversationTimeline';
 import { DescriptionSection } from './DescriptionSection';
@@ -39,6 +40,8 @@ export interface VocDetailBodyProps {
   vocId: string;
   managedSystemId?: string;
   closeGuard: DetailCloseGuard;
+  /** Optional lifted composer draft kept across detail re-reads. */
+  composerDraft?: ComposerDraftHandle;
   /** A re-read of `voc` that failed: said above the content, which stays. */
   failure?: RereadFailure | null;
   isReporterOnOwnVoc: boolean;
@@ -56,6 +59,7 @@ export function VocDetailBody({
   vocId,
   managedSystemId,
   closeGuard,
+  composerDraft,
   failure = null,
   isReporterOnOwnVoc,
   canRenderAllowedTask,
@@ -227,6 +231,7 @@ export function VocDetailBody({
           voc={voc}
           me={me}
           canTriage={canTriage}
+          {...(composerDraft ? { draft: composerDraft } : {})}
           onDirtyChange={setComposerDirty}
           onRegisterDiscard={setDiscardHandler}
           onConversationPosted={(tab) =>

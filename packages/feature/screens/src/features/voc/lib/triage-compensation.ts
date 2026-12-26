@@ -18,6 +18,7 @@
 // baseline.
 
 import type { QueryClient } from '@tanstack/react-query';
+import { vocDetailKey } from '../../../lib/cross-system/vocReadState';
 import { executeCompensatingPatch, getVocUpdatedAt } from './triage-transport';
 import { type TriageOutput, type TriageSnapshot, isTriageFullOutput } from './triage-types';
 
@@ -45,13 +46,16 @@ export async function runTriageCompensation(args: {
       // triage queue panel runs the undo). If the query has never been
       // populated, fall back to fetchQuery.
       await queryClient.refetchQueries({
-        queryKey: ['voc', snapshot.vocId],
+        queryKey: vocDetailKey(queryClient, snapshot.vocId),
+        exact: true,
         type: 'all',
       });
-      let fresh = queryClient.getQueryData<{ updated_at?: unknown }>(['voc', snapshot.vocId]);
+      let fresh = queryClient.getQueryData<{ updated_at?: unknown }>(
+        vocDetailKey(queryClient, snapshot.vocId),
+      );
       if (!fresh) {
         fresh = await queryClient.fetchQuery<{ updated_at?: unknown }>({
-          queryKey: ['voc', snapshot.vocId],
+          queryKey: vocDetailKey(queryClient, snapshot.vocId),
           queryFn: ({ signal }) => getVocUpdatedAt(snapshot.vocId, signal),
         });
       }

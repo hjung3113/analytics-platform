@@ -347,7 +347,9 @@ describe('hosted Inbox list denial', () => {
     });
     mountInbox(`/flow/inbox?focus=${ID}`);
     expect(await screen.findByRole('dialog', { name: detail.title })).toBeTruthy();
-    expect(featureQueryClient.getQueryData(DETAIL_KEY)).toEqual(detail);
+    const detailQuery = () =>
+      featureQueryClient.getQueryCache().find({ queryKey: DETAIL_KEY, exact: false, predicate: (q) => typeof q.queryKey[2] === 'number' });
+    expect(detailQuery()?.state.data).toEqual(detail);
     act(() => { featureQueryClient.setQueryData(CONVERSATION_KEY, { items: ['Cached conversation'] }); });
 
     denied = true;
@@ -355,7 +357,7 @@ describe('hosted Inbox list denial', () => {
     await blocked();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(new URLSearchParams(window.location.search).has('focus')).toBe(false);
-    expect(featureQueryClient.getQueryState(DETAIL_KEY)).toBeUndefined();
+    expect(detailQuery()).toBeUndefined();
     expect(featureQueryClient.getQueryState(CONVERSATION_KEY)).toBeUndefined();
     expect(calls.filter(isList).length).toBeLessThanOrEqual(2);
     expect(calls.filter(path => path === `/api/features/vocs/${ID}`)).toHaveLength(1);

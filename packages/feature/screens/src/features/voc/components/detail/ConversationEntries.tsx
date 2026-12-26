@@ -14,7 +14,7 @@ import { Button, EmptyState } from '@ap/ui';
 import * as React from 'react';
 import type { ActorDirectoryState } from '../../../../lib/cross-system/actorDirectoryState';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
-import type { VocConversationRefusal } from '../../../../lib/cross-system/vocConversationRefusal';
+import type { VocConversationRefusal } from '../../../../lib/cross-system/vocReadState';
 import type { useVocConversation } from '../../hooks/useVocConversation';
 import { type TimelineActor, TimelineEntry } from './TimelineEntry';
 

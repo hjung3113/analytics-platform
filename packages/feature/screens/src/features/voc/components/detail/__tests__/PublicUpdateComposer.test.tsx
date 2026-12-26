@@ -60,6 +60,7 @@ vi.mock('@ap/ui', async (importActual) => {
 import type { MeResponse } from '../../../../../lib/auth/useMe';
 import { type VocDetailEnvelope, vocSummaryEnvelopeSchema } from '@ap/feature-shared';
 import { PublicUpdateComposer } from '../PublicUpdateComposer';
+import { vocDetailKey, vocPrefix } from '../../../../../lib/cross-system/vocReadState';
 import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
 async function chooseReporterStatus(label: string): Promise<void> {
@@ -266,7 +267,7 @@ describe('<PublicUpdateComposer>', () => {
 
     function CachedComposer() {
       const { data: voc } = useQuery({
-        queryKey: ['voc', BASE_VOC.id],
+        queryKey: vocDetailKey(queryClient, BASE_VOC.id),
         queryFn: delayedDetailRefetch,
         initialData: BASE_VOC,
         staleTime: Number.POSITIVE_INFINITY,
@@ -288,7 +289,7 @@ describe('<PublicUpdateComposer>', () => {
     await React.act(async () => {
       // The mocked hook stands in for useVocPublicUpdateMutation, which invalidates
       // ['voc', id] before it calls the composer's onSuccess.
-      void queryClient.invalidateQueries({ queryKey: ['voc', BASE_VOC.id] });
+      void queryClient.invalidateQueries({ queryKey: vocPrefix(BASE_VOC.id) });
       mutationMock.onSuccess?.(PUBLIC_UPDATE_ENVELOPE);
     });
 
@@ -299,7 +300,7 @@ describe('<PublicUpdateComposer>', () => {
       );
     });
     // Until the re-read resolves, the current status is still the detail's, not the POST's.
-    expect(queryClient.getQueryData(['voc', BASE_VOC.id])).toEqual(BASE_VOC);
+    expect(queryClient.getQueryData(vocDetailKey(queryClient, BASE_VOC.id))).toEqual(BASE_VOC);
     expect(screen.queryByText('공개 상태는 그대로 유지됩니다.')).not.toBeInTheDocument();
 
     await React.act(async () => {
@@ -318,7 +319,7 @@ describe('<PublicUpdateComposer>', () => {
       });
       expect(currentOption).toHaveAttribute('aria-selected', 'true');
     });
-    expect(queryClient.getQueryData(['voc', BASE_VOC.id])).toEqual(UPDATED_VOC);
+    expect(queryClient.getQueryData(vocDetailKey(queryClient, BASE_VOC.id))).toEqual(UPDATED_VOC);
   });
 
   it('handles a summary success response without crashing or writing it to the detail cache', async () => {
@@ -341,7 +342,7 @@ describe('<PublicUpdateComposer>', () => {
       mutationMock.onSuccess?.({ ...PUBLIC_UPDATE_ENVELOPE, voc: SUMMARY_VOC });
     });
 
-    expect(queryClient.getQueryData(['voc', BASE_VOC.id])).toBeUndefined();
+    expect(queryClient.getQueryData(vocDetailKey(queryClient, BASE_VOC.id))).toBeUndefined();
     expect(screen.getByTestId('public-update-composer')).toBeInTheDocument();
   });
 

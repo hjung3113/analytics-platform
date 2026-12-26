@@ -39,6 +39,7 @@
 
 import { useComposerEditorFocus } from '../../../cross-system/composer-editor/useComposerEditorFocus';
 import { useVocReporterReplyMutation } from '../../hooks/useVocReporterReplyMutation';
+import { vocPrefix } from '../../../../lib/cross-system/vocReadState';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import type { MeResponse } from '../../../../lib/api/me';
 import type { ApiError } from '../../../../lib/api/types';
@@ -130,7 +131,7 @@ export function ReporterReplyComposer({
 
   const mutation = useVocReporterReplyMutation({
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['voc', voc.id] });
+      queryClient.invalidateQueries({ queryKey: vocPrefix(voc.id) });
       setDraftDoc(null); // calls onDraftChange?.(null) when controlled
       // #354: linked to the sent reply now — re-sending would be already_linked.
       // attachmentIds clears through the dropzone's onChange, not from here.

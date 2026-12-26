@@ -13,6 +13,7 @@ import { type UseMutationResult, useMutation, useQueryClient } from '@tanstack/r
 
 import { apiClient } from '../../../lib/api/client';
 import type { ApiError } from '../../../lib/api/types';
+import { vocPrefix } from '../../../lib/cross-system/vocReadState';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
 
 import { vocRecommendationsQueryKey } from './useVocRecommendations';
@@ -46,7 +47,7 @@ export function useConfirmVocRecommendation(
       await qc.invalidateQueries({ queryKey: vocRecommendationsQueryKey(vocId) });
       await qc.invalidateQueries({ queryKey: ['voc-clusters'] });
       await qc.invalidateQueries({ queryKey: ['voc-cluster', data.voc_cluster_id] });
-      await qc.invalidateQueries({ queryKey: ['voc', vocId] });
+      await qc.invalidateQueries({ queryKey: vocPrefix(vocId) });
     },
     onError: async (err) => {
       if (err.status === 404) {

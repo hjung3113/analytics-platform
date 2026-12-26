@@ -64,7 +64,12 @@ export function withdrawOnRefusal<TData>(alsoRefused?: (error: unknown) => Itera
   return {
     onFetch: (context, query) => {
       const read = context.fetchFn;
-      context.fetchFn = () => withdrawAnswers(read, (error) => [query, ...(alsoRefused?.(error) ?? [])]);
+      context.fetchFn = () => {
+        // Read context.signal right before read() so Query's fetchFn synchronously resets
+        // #abortSignalConsumed = false before invoking queryFn, preserving cancel-on-unmount for every caller.
+        const { signal } = context;
+        return withdrawAnswers(read, (error) => (signal.aborted ? [] : [query, ...(alsoRefused?.(error) ?? [])]));
+      };
     },
   };
 }
