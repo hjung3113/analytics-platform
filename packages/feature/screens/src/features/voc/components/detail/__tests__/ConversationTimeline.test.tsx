@@ -134,9 +134,13 @@ beforeEach(() => {
   vi.mocked(useMeBridge).mockReturnValue({ data: ME_RESPONSE } as ReturnType<typeof useMeBridge>);
 });
 
+function renderTabs(ui: React.ReactElement) {
+  return render(ui, { wrapper: makeWrapper() });
+}
+
 describe('<ConversationTimeline>', () => {
   it('shows the 내부 tab when the internal-comment signal changes, without remounting', () => {
-    const { rerender } = render(
+    const { rerender } = renderTabs(
       <ConversationTimeline
         voc={DETAIL_ENVELOPE}
         canTriage={true}
@@ -172,7 +176,7 @@ describe('<ConversationTimeline>', () => {
   it.each(['signal', 'reader'] as const)(
     'shows 공개 after a public post when 내부 was selected by %s',
     (selection) => {
-      const { rerender } = render(<ConversationTimeline voc={DETAIL_ENVELOPE} canTriage={true} />);
+      const { rerender } = renderTabs(<ConversationTimeline voc={DETAIL_ENVELOPE} canTriage={true} />);
       if (selection === 'signal') {
         rerender(
           <ConversationTimeline
@@ -198,7 +202,7 @@ describe('<ConversationTimeline>', () => {
   );
 
   it('keeps 공개 for an internal post signal without triage permission', () => {
-    const { rerender } = render(<ConversationTimeline voc={DETAIL_ENVELOPE} canTriage={false} />);
+    const { rerender } = renderTabs(<ConversationTimeline voc={DETAIL_ENVELOPE} canTriage={false} />);
     rerender(
       <ConversationTimeline
         voc={DETAIL_ENVELOPE}
@@ -211,7 +215,7 @@ describe('<ConversationTimeline>', () => {
   });
 
   it('renders both tabs for a viewer with operator capability', () => {
-    render(<ConversationTimeline voc={DETAIL_ENVELOPE} canTriage={true} />);
+    renderTabs(<ConversationTimeline voc={DETAIL_ENVELOPE} canTriage={true} />);
     expect(screen.getByRole('tab', { name: '신고자 대화' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: '내부' })).toBeInTheDocument();
   });
@@ -221,7 +225,7 @@ describe('<ConversationTimeline>', () => {
       ...DETAIL_ENVELOPE,
       conversation_timeline: [PUBLIC_ENTRY, INTERNAL_ENTRY],
     };
-    render(<ConversationTimeline voc={vocWithInternalEntry} canTriage={false} />);
+    renderTabs(<ConversationTimeline voc={vocWithInternalEntry} canTriage={false} />);
     expect(screen.getByRole('tab', { name: '신고자 대화' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: '신고자 대화' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByRole('tab', { name: '내부' })).not.toBeInTheDocument();
@@ -233,7 +237,7 @@ describe('<ConversationTimeline>', () => {
       ...DETAIL_ENVELOPE,
       conversation_timeline: [PUBLIC_ENTRY, INTERNAL_ENTRY],
     };
-    const { rerender } = render(<ConversationTimeline voc={vocWithEntries} canTriage={true} />);
+    const { rerender } = renderTabs(<ConversationTimeline voc={vocWithEntries} canTriage={true} />);
     const internalTab = screen.getByRole('tab', { name: '내부' });
 
     fireEvent.mouseDown(internalTab);
@@ -254,14 +258,14 @@ describe('<ConversationTimeline>', () => {
       ...DETAIL_ENVELOPE,
       conversation_timeline: [PUBLIC_ENTRY, REPORTER_REPLY_ENTRY, INTERNAL_ENTRY],
     };
-    render(<ConversationTimeline voc={vocWithEntries} canTriage={true} />);
+    renderTabs(<ConversationTimeline voc={vocWithEntries} canTriage={true} />);
     // public tab is default; public + reporter_reply should appear
     expect(screen.getByText('담당자 답변')).toBeInTheDocument();
     expect(screen.getByText('신고자 답글')).toBeInTheDocument();
   });
 
   it('shows empty state when no entries in public tab', () => {
-    render(<ConversationTimeline voc={DETAIL_ENVELOPE} canTriage={true} />);
+    renderTabs(<ConversationTimeline voc={DETAIL_ENVELOPE} canTriage={true} />);
     expect(screen.getByText('아직 대화가 없습니다.')).toBeInTheDocument();
   });
 });

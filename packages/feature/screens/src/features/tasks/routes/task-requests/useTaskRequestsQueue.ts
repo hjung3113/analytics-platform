@@ -226,7 +226,7 @@ export function useTaskRequestsQueue({
     ...(detailOnly ? { gcTime: 0 } : {}),
     staleTime: detachedReadDenied ? 0 : 30_000,
     retry: false,
-    behavior: withdrawOnRefusal(),
+    behavior: withdrawOnRefusal<Awaited<ReturnType<typeof getTaskRequest>>>(),
   });
   const recoveredItem = readState?.denied === false ? readState.latest.item : undefined;
   const keepDetailOnTemporaryError =

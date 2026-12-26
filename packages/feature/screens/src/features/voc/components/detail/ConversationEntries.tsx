@@ -14,7 +14,7 @@ import { Button, EmptyState } from '@ap/ui';
 import * as React from 'react';
 import type { ActorDirectoryState } from '../../../../lib/cross-system/actorDirectoryState';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
-import { isConversationRefused } from '../../hooks/evictDeniedVocRead';
+import type { VocConversationRefusal } from '../../../../lib/cross-system/vocConversationRefusal';
 import type { useVocConversation } from '../../hooks/useVocConversation';
 import { type TimelineActor, TimelineEntry } from './TimelineEntry';
 
@@ -51,6 +51,8 @@ interface EntryListProps<E extends Entry> {
   pageEntries?: E[];
   /** Absent when `inline` is all there is. */
   query?: ReturnType<typeof useVocConversation>;
+  /** Shared record of a 403/404 conversation refusal for this VOC. */
+  refusal?: VocConversationRefusal | undefined;
   hasMore?: boolean;
   order?: ReadingOrder;
   /** Draws one element per entry, focusable by script. */
@@ -357,22 +359,23 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
   }
 
   override render(): React.ReactElement {
-    const { query } = this.props;
+    const { query, refusal } = this.props;
     const { answerFirst } = this;
-    const { merged, visible } = visibleNewestFirst(this.props, this.state.startId);
-    const entries = answerFirst ? [...visible].reverse() : visible;
-    const control = this.renderControl(visible.length < merged.length);
 
-    // Asking again gets the same answer, so there is no retry, and nothing is said about how many entries there are.
-    if (query?.isError && isConversationRefused(query.error)) {
+    // A recorded 403 or 404 refuses this conversation: show its mapped message without entries, retry, loading or empty copy.
+    if (refusal !== undefined) {
       return (
         <div ref={this.root} tabIndex={-1} className="flex flex-col outline-hidden">
           <div role="alert" className="py-2 text-center text-sm text-text-muted">
-            {mapUnknownError(query.error).message}
+            {mapUnknownError(refusal.error).message}
           </div>
         </div>
       );
     }
+
+    const { merged, visible } = visibleNewestFirst(this.props, this.state.startId);
+    const entries = answerFirst ? [...visible].reverse() : visible;
+    const control = this.renderControl(visible.length < merged.length);
 
     return (
       <div ref={this.root} tabIndex={-1} className="flex flex-col outline-hidden">
@@ -403,7 +406,8 @@ export function ConversationEntries({
   meActor,
   ...list
 }: Omit<TimelineProps, 'vocId'> &
-  Required<Pick<EntryListProps<ConversationEntry>, 'query' | 'pageEntries'>>): React.ReactElement {
+  Required<Pick<EntryListProps<ConversationEntry>, 'query' | 'pageEntries'>> &
+  Pick<EntryListProps<ConversationEntry>, 'refusal'>): React.ReactElement {
   return (
     <EntryList
       {...list}
