@@ -461,13 +461,15 @@ function intentRows(intent, mark) {
   const na = (name, why) => `| ${name} | ok | not applicable: ${why} |`;
   const rows = [s.notChecked ? unchecked('sections') : s.exempt ? na('sections', s.exempt) : `| sections | ${mark(s.ok)} | ${s.ok ? `${INTENT_SECTIONS.length} fixed sections filled` : [...s.missing.map((h) => `missing \`## ${h}\``), ...s.empty.map((h) => `empty \`## ${h}\``)].join(', ')} |`];
   if (r.files.length) rows.push(`| release notes | ${mark(r.ok)} | ${r.ok ? `${r.files.join(', ')}: fixed parts filled` : cell(r.problems.join('; '))} |`);
+  const missing = v.offBranch?.length ? `; unknown commit: ${v.offBranch.map((sha) => `@${sha}`).join(' ')} (unavailable on GitHub). Review a pushed commit or record a passing review at the head` : '';
+  const stale = v.stale?.length ? `; stale review: ${v.stale.map((sha) => `@${sha}`).join(' ')}` : '';
   if (v.notChecked) rows.push(unchecked('review'));
   else if (v.exempt) rows.push(na('review', v.exempt));
-  else if (v.blocker) rows.push(`| review | FAIL | unresolved newer \`Review: ${cell(v.blocker)}\`; record a later passing review that covers the head and the blocker |`);
+  else if (v.blocker) rows.push(`| review | FAIL | unresolved newer \`Review: ${cell(v.blocker)}\`; record a later passing review that covers the head and the blocker${missing}${stale} |`);
   else if (v.full.length === 0) rows.push(`| review | ok | light: no change under tier_full_regex |`);
   else {
     const where = `full (${v.full[0]}${v.full.length > 1 ? ` +${v.full.length - 1}` : ''})`;
-    const detail = v.answer ? `Review: ${cell(v.answer)}` : `no passing \`Review: <role> <PASS\\|PASS-WITH-NITS> @<sha>\` line covering the head${v.offBranch.length ? `; unknown commit: ${v.offBranch.map((sha) => `@${sha}`).join(' ')} (unavailable on GitHub). Review a pushed commit or record a passing review at the head` : ''}${v.stale.length ? `; stale review: ${v.stale.map((sha) => `@${sha}`).join(' ')}` : ''}`;
+    const detail = v.answer ? `Review: ${cell(v.answer)}` : `no passing \`Review: <role> <PASS\\|PASS-WITH-NITS> @<sha>\` line covering the head${missing}${stale}`;
     rows.push(`| review | ${mark(v.ok)} | ${where}: ${detail} |`);
   }
   if (t.notChecked) rows.push(unchecked('tests'));
@@ -900,6 +902,7 @@ function selfTest() {
  *  but still fails a deleted CI budget, and --head judges the given commit, not the checkout's HEAD. */
 function localSelfTest() {
   const dir = mkdtempSync(join(tmpdir(), 'pr-guard-local-'));
+  const cleanup = [dir];
   const cwd = process.cwd();
   const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
   const run = (...args) => {
@@ -955,7 +958,7 @@ function localSelfTest() {
     put('body.md', goodBody);
     run('update-ref', 'refs/remotes/origin/main', 'main');
     const unknownReview = 'abcdef0';
-    const mockedCi = (head, body, statuses = {}) => {
+    const mockedCi = (head, body, statuses = {}, { cwd: runCwd = dir, routes: extraRoutes = {} } = {}) => {
       const base = run('rev-parse', 'main');
       const routes = {
         '/pulls/1': { head: { sha: head, ref: 'topic', repo: { full_name: 'fake/repo' } }, base: { sha: base, ref: 'main' },
@@ -965,18 +968,24 @@ function localSelfTest() {
         '/pulls/1/files': [{ filename: 'apps/platform-web/src/a.ts', status: 'added', additions: 1, deletions: 0 }],
         '/actions/workflows/ci.yml/runs': { workflow_runs: Array.from({ length: 4 }, () => ({ head_repository: { full_name: 'fake/repo' }, created_at: '2026-01-02' })) },
         '/contents/.planning/releases': [], '/git/matching-refs/tags/v': [], '/issues/1/events': [],
+        ...extraRoutes,
       };
       const preload = `const routes = ${JSON.stringify(routes)};
         const statuses = ${JSON.stringify(statuses)};
         routes['/commits/${unknownReview}'] = null;
         globalThis.fetch = async (url) => {
           const key = new URL(url).pathname.replace('/repos/fake/repo', '');
-          if (key in statuses) return new Response(statuses[key] === 422 ? 'No commit found for SHA: ${unknownReview}' : 'error', { status: statuses[key] });
+          if (key in statuses) {
+            const spec = typeof statuses[key] === 'number'
+              ? { status: statuses[key], body: statuses[key] === 422 ? 'No commit found for SHA: ${unknownReview}' : 'error' }
+              : statuses[key];
+            return new Response(spec.body, { status: spec.status });
+          }
           if (!(key in routes)) throw new Error('Unexpected API call: ' + key);
           return routes[key] === null ? new Response(null, { status: 404 }) : Response.json(routes[key]);
         };`;
       return spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(preload)}`, fileURLToPath(import.meta.url)],
-        { cwd: dir, env: { ...env, REPO: 'fake/repo', GITHUB_TOKEN: 'fake', PR_NUMBER: '1', PR_HEAD_SHA: head, GITHUB_STEP_SUMMARY: '' }, encoding: 'utf8' });
+        { cwd: runCwd, env: { ...env, REPO: 'fake/repo', GITHUB_TOKEN: 'fake', PR_NUMBER: '1', PR_HEAD_SHA: head, GITHUB_STEP_SUMMARY: '' }, encoding: 'utf8' });
     };
     const reviewedCi = mockedCi(first, goodBody);
     assert.equal(reviewedCi.status, 0, reviewedCi.stderr);
@@ -1007,6 +1016,63 @@ function localSelfTest() {
     assert.equal(other422Ci.status, 1, '422 on another request stops the guard');
     assert.match(other422Ci.stderr, /HTTP 422/);
     assert.doesNotMatch(other422Ci.stdout, /## PR guard/);
+    const runAt = (at, ...args) => {
+      const r = spawnSync('git', ['-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: at, env, encoding: 'utf8' });
+      assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
+      return r.stdout.trim();
+    };
+    const remote = mkdtempSync(join(tmpdir(), 'pr-guard-remote-'));
+    const alt = mkdtempSync(join(tmpdir(), 'pr-guard-alt-'));
+    cleanup.push(remote, alt);
+    runAt(remote, 'init', '--bare', '-q');
+    runAt(remote, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
+    const mainSha = run('rev-parse', 'main');
+    runAt(alt, 'clone', '-q', dir, '.');
+    runAt(alt, 'checkout', '-qb', 'alt-head', mainSha);
+    spawnSync('mkdir', ['-p', join(alt, 'apps/platform-web/src')]);
+    writeFileSync(join(alt, 'apps/platform-web/src/a.ts'), 'export const a = 1;\n');
+    runAt(alt, 'add', 'apps/platform-web/src/a.ts');
+    runAt(alt, 'commit', '-qm', 'equiv head');
+    const equiv = runAt(alt, 'rev-parse', 'HEAD');
+    const equivShort = equiv.slice(0, 7);
+    writeFileSync(join(alt, 'apps/platform-web/src/a.ts'), 'export const a = 99;\n');
+    runAt(alt, 'add', 'apps/platform-web/src/a.ts');
+    runAt(alt, 'commit', '-qm', 'stale descendant');
+    const staleDesc = runAt(alt, 'rev-parse', 'HEAD');
+    runAt(alt, 'push', '-q', remote, 'HEAD:refs/heads/stale-desc');
+    const freshClone = () => {
+      const clone = mkdtempSync(join(tmpdir(), 'pr-guard-clone-'));
+      cleanup.push(clone);
+      runAt(clone, 'clone', '-q', dir, '.');
+      runAt(clone, 'remote', 'set-url', 'origin', remote);
+      runAt(clone, 'update-ref', 'refs/remotes/origin/main', mainSha);
+      return clone;
+    };
+    for (const status of [422, 404]) {
+      const refusedSpec = status === 422 ? { status: 422, body: `No commit found for SHA: ${equivShort}` } : 404;
+      for (const [label, lines] of [
+        ['refused then descendant', [`Review: review-final PASS @${equivShort}`, `Review: review-final PASS @${staleDesc}`]],
+        ['descendant then refused', [`Review: review-final PASS @${staleDesc}`, `Review: review-final PASS @${equivShort}`]],
+      ]) {
+        const clone = freshClone();
+        const refusedBody = [
+          ...INTENT_SECTIONS.map((heading) => `## ${heading}\n\n설명`),
+          `Review: review-final CHANGES-REQUIRED @${first}`,
+          ...lines,
+          '고친 문서: 없음 — 시험',
+        ].join('\n\n');
+        const ci = mockedCi(first, refusedBody,
+          { [`/commits/${equivShort}`]: refusedSpec },
+          { cwd: clone, routes: { [`/commits/${staleDesc}`]: { sha: staleDesc } } });
+        assert.equal(ci.status, 1, `${status} (${label}): a refused PASS must not resolve after a descendant fetch`);
+        assert.match(ci.stdout, new RegExp(`\\| review \\| FAIL \\|.*@${equivShort}`), `${status} (${label}): review row must name @${equivShort}`);
+      }
+    }
+    const nonMissing422Ci = mockedCi(first, goodBody.replace(first, unknownReview),
+      { [`/commits/${unknownReview}`]: { status: 422, body: 'Validation Failed' } });
+    assert.equal(nonMissing422Ci.status, 1, 'a 422 commit lookup with another message stops the guard');
+    assert.match(nonMissing422Ci.stderr, /HTTP 422/);
+    assert.doesNotMatch(nonMissing422Ci.stdout, /## PR guard/);
     run('checkout', '-qb', 'upstream', 'main');
     put('upstream.ts', 'export const upstream = 1;\n');
     run('add', '--', 'upstream.ts'); run('commit', '-qm', 'main advances');
@@ -1100,15 +1166,18 @@ function localSelfTest() {
   } finally {
     console.log = log; console.error = error;
     process.chdir(cwd);
-    rmSync(dir, { recursive: true, force: true });
+    for (const tmp of cleanup) rmSync(tmp, { recursive: true, force: true });
   }
 }
 
-async function api(path, { raw = false, missing = raw, missingStatuses = missing ? [404] : [], signal } = {}) {
+async function api(path, { raw = false, missing = raw, isMissing = (status) => missing && status === 404, signal } = {}) {
   const url = path.startsWith('https://') ? path : `https://api.github.com${path}`;
   const res = await fetch(url, { signal, headers: { Authorization: `Bearer ${process.env.GITHUB_TOKEN}`, Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' } });
-  if (missingStatuses.includes(res.status)) return null;
-  if (!res.ok) throw new Error(`${path}: HTTP ${res.status} ${await res.text()}`);
+  if (!res.ok) {
+    const body = await res.text();
+    if (isMissing(res.status, body)) return null;
+    throw new Error(`${path}: HTTP ${res.status} ${body}`);
+  }
   return raw ? res.text() : res.json();
 }
 
@@ -1175,19 +1244,27 @@ async function main() {
   const closes = closingIssues(pr.title, pr.body);
   const exempt = intentExemption({ title: pr.title, author: pr.user?.login });
   const fullRegex = loadFullRegex();
+  const isMissingCommit = (status, body) => status === 404 || (status === 422 && body.includes('No commit found for SHA'));
   const resolved = new Map();
   if (intentState === 'on' && !exempt.review && (nonLightPaths(files, fullRegex).length || reviewRecords(pr.body).some((m) => m[2] === 'CHANGES-REQUIRED'))) {
-    const refs = reviewRecords(pr.body).filter((m) => m[2] !== 'CHANGES-REQUIRED').map((m) => m[3].toLowerCase());
-    for (const ref of new Set(refs)) {
-      if (resolveCommit(ref)) continue;
+    const refs = [...new Set(reviewRecords(pr.body).filter((m) => m[2] !== 'CHANGES-REQUIRED').map((m) => m[3].toLowerCase()))];
+    const remote = [];
+    for (const ref of refs) {
+      const sha = resolveCommit(ref);
+      if (sha) resolved.set(ref, sha);
+      else remote.push(ref);
+    }
+    for (const ref of remote) {
       // A force-pushed pre-rebase SHA may not be reachable from any fetched ref; GitHub answers 422 for an unknown short SHA.
-      const commit = await api(`/repos/${repo}/commits/${ref}`, { missingStatuses: [404, 422] });
+      const commit = await api(`/repos/${repo}/commits/${ref}`, { isMissing: isMissingCommit });
       if (commit && /^[a-f0-9]{40}$/.test(commit.sha)) {
         if (!resolveCommit(commit.sha)) {
           const fetch = spawnSync('git', ['fetch', '--no-tags', '--no-write-fetch-head', 'origin', commit.sha]);
-          if (fetch.status !== 0) continue;
+          if (fetch.status !== 0) { resolved.set(ref, ''); continue; }
         }
         resolved.set(ref, commit.sha);
+      } else {
+        resolved.set(ref, '');
       }
     }
   }
@@ -1220,7 +1297,7 @@ function resolveCommit(ref) {
   return git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { allowMissing: true }).trim();
 }
 
-function reviewHistory(base, head, resolved = new Map()) {
+function reviewHistory(base, head, resolved = null) {
   const changes = (tip) => {
     const forks = git(['merge-base', '--all', base, tip], { allowMissing: true }).trim().split('\n');
     if (forks.length !== 1 || !forks[0]) return '';
@@ -1229,7 +1306,7 @@ function reviewHistory(base, head, resolved = new Map()) {
   };
   let headChanges;
   return {
-    resolve: (ref) => resolved.get(ref) ?? resolveCommit(ref),
+    resolve: (ref) => (resolved ? (resolved.get(ref) ?? '') : resolveCommit(ref)),
     coversHead(sha) {
       if (sha === head) return true;
       const reviewedChanges = changes(sha);
