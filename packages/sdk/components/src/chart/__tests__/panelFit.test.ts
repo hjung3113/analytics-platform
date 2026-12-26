@@ -1,0 +1,73 @@
+import { describe, expect, it } from 'vitest';
+import { panelFit, type PanelParts } from '../chartTextFit';
+
+/** Two hint lines of 20px, a quiet line of 20px, a selection of 24px in `kept`, and a legend of four lines of 24px. */
+const parts = (room: number, over: Partial<PanelParts> = {}): PanelParts => ({ room, kept: 0, hints: [20, 20], quiet: 20, legend: { lines: [24, 46, 68, 90], most: 80 }, ...over });
+const shown = (fit: ReturnType<typeof panelFit>) => [fit.hints, fit.quiet, fit.lines, fit.plot];
+
+describe('panelFit (#4557): the plot has 60% of the height under the toolbar', () => {
+  // 40% of the room is for the texts: 140 → 56, and so on.
+  it.each<[string, PanelParts, [number, boolean, number, number]]>([
+    ['shows everything where it all fits', parts(350), [2, true, 4, 210]],
+    ['takes the last hint first', parts(349), [1, true, 4, 229]],
+    ['takes the first hint next', parts(299), [0, true, 4, 199]],
+    ['takes the quiet line after the hints', parts(249), [0, false, 4, 169]],
+    ['cuts the legend line by line', parts(199), [0, false, 3, 131]],
+    ['cuts it to two lines', parts(169), [0, false, 2, 123]],
+    ['cuts it to one line', parts(114), [0, false, 1, 90]],
+    ['keeps one line, also where the plot is left with less than 60%', parts(50), [0, false, 1, 26]],
+    ['keeps what must stay, and gives the plot the rest', parts(140, { kept: 60 }), [0, false, 1, 56]],
+    ['leaves the plot no negative height', parts(40, { kept: 60 }), [0, false, 1, 0]],
+    ['counts the lines of the axes as text', parts(350, { axes: 48 }), [0, false, 4, 270]],
+    ['needs no legend', parts(100, { legend: { lines: [], most: 80 } }), [1, true, 0, 60]],
+  ])('%s', (_name, input, expected) => {
+    expect(shown(panelFit(input))).toEqual(expected);
+  });
+
+  it('shows no more hints than fit in order, whatever the height of a later one', () => {
+    expect(panelFit(parts(125, { hints: [10, 40, 4], quiet: 0, legend: { lines: [], most: 80 } })).hints).toBe(2);
+    expect(panelFit(parts(124, { hints: [10, 40, 4], quiet: 0, legend: { lines: [], most: 80 } })).hints).toBe(1);
+  });
+
+  describe('an open table', () => {
+    it('stands under the plot where the plot keeps its part', () => {
+      expect(panelFit(parts(700, { table: 100 }))).toMatchObject({ table: 'under', tableHeight: 100, hints: 2, quiet: true, lines: 4, plot: 460 });
+    });
+    it('is as high as what the plot leaves it, down to 224px', () => {
+      expect(panelFit(parts(760, { table: 900 }))).toMatchObject({ table: 'under', tableHeight: 224, hints: 0, quiet: false, lines: 4 });
+      expect(panelFit(parts(759, { table: 900 }))).toMatchObject({ table: 'under', lines: 3 });
+    });
+    it('takes the place of the legend and the plot in a low panel, and the plot keeps the height it had', () => {
+      const { table, tableHeight, ...rest } = panelFit(parts(140, { table: 900, kept: 24 }));
+      expect([table, tableHeight]).toEqual(['instead', 116]);
+      expect(rest).toMatchObject(panelFitWithoutTable(parts(140, { kept: 24 })));
+    });
+  });
+
+  const everyPart = [parts(0), parts(0, { kept: 24 }), parts(0, { hints: [], quiet: 0 }), parts(0, { legend: { lines: [24], most: 80 } }), parts(0, { table: 150 }), parts(0, { table: 900, kept: 24 })];
+  it('never shows less in a higher panel, and says the same on the way up and down', () => {
+    for (const part of everyPart) {
+      const up = Array.from({ length: 1000 }, (_, room) => panelFit({ ...part, room }));
+      const down = Array.from({ length: 1000 }, (_, i) => panelFit({ ...part, room: 999 - i })).reverse();
+      expect(down).toEqual(up);
+      up.slice(1).forEach((fit, i) => {
+        const lower = up[i]!;
+        if (lower.table === 'under') expect(fit.table, `${i + 1}px`).toBe('under');
+        // A table that comes to stand under the plot takes a part of the height for itself.
+        if (fit.table !== lower.table) return;
+        expect([fit.hints >= lower.hints, Number(fit.quiet) >= Number(lower.quiet), fit.lines >= lower.lines], `${i + 1}px`).toEqual([true, true, true]);
+      });
+    }
+  });
+  it('gives the plot 60% wherever something is left to give way', () => {
+    for (const part of everyPart.filter(({ table }) => table === undefined)) for (let room = 0; room < 1000; room += 1) {
+      const fit = panelFit({ ...part, room });
+      if (fit.hints || fit.quiet || fit.lines > 1) expect(fit.plot, `${room}px`).toBeGreaterThanOrEqual(room * 0.6 - 1e-6);
+    }
+  });
+});
+
+const panelFitWithoutTable = (input: PanelParts) => {
+  const { hints, quiet, lines, plot } = panelFit(input);
+  return { hints, quiet, lines, plot };
+};

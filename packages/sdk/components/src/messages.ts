@@ -342,6 +342,7 @@ export const COMPONENTS_MESSAGES = {
   chartShowAsTable: { ko: '표로 보기', en: 'Show as table' },
   chartTarget: { ko: '{pivot} 목표', en: '{pivot} target' },
   chartLegend: { ko: '범례', en: 'Legend' },
+  chartLegendMore: { ko: '+{count} 범례 모두 보기', en: '+{count} Show the whole legend' },
   chartNoData: { ko: '데이터 없음', en: 'No data' },
   chartTotal: { ko: '합계', en: 'Total' },
   chartSelectionSummaryRegion: { ko: '선택 요약', en: 'Selection summary' },

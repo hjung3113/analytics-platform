@@ -9,6 +9,7 @@ import { useElementSize } from '../state/useElementSize';
 import { revealHorizontally } from '../visibleArea';
 import { useInQueryPanel, WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { chartToolVariant } from './chartChrome';
+import { fillPart } from './usePanelFit';
 
 type Props = {
   heading: ReactNode;
@@ -57,7 +58,7 @@ export function ChartInteractionToolbar(p: Props) {
     moreTrigger.current?.focus();
   }, [layoutActions]);
   const exportMenu = p.exportCsv && <ChartExportMenu compact={p.compact} exportCsv={p.exportCsv} tools={p.exportTools} disabled={p.exportDisabled} />;
-  return <header data-tools-reveal={p.toolsReveal} className={cn(
+  return <header {...fillPart('toolbar')} data-tools-reveal={p.toolsReveal} className={cn(
     'flex shrink-0 items-center gap-1 break-keep',
     p.compact ? 'min-w-0 px-2 pt-1' : 'flex-wrap px-4 pt-3',
     docked && 'grid h-full min-w-0 grid-cols-[minmax(min-content,1fr)] grid-rows-1 gap-3 py-0 ps-2 pe-1',
@@ -203,7 +204,7 @@ export function useChartGestureHint({ point, additive = true, drill, range = fal
   return gestures.join(' · ');
 }
 
-export function ChartGestureHint({ compact, ...options }: GestureOptions & { compact: boolean }) {
-  const hint = useChartGestureHint(options);
-  return !!hint && <p className={cn('shrink-0 py-0.5 text-xs text-text-secondary break-keep', compact ? 'px-2' : 'px-4')}>{hint}</p>;
+/** `hidden`: a low panel keeps the hint in the info tip of the heading. */
+export function ChartGestureHint({ compact, hint, hidden }: { compact: boolean; hint: string; hidden: boolean }) {
+  return !!hint && <p {...fillPart('hint')} hidden={hidden} className={cn('shrink-0 py-0.5 text-xs text-text-secondary break-keep', compact ? 'px-2' : 'px-4')}>{hint}</p>;
 }

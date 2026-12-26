@@ -21,6 +21,7 @@ import { bareUnit, bareValue, placeUnits, unitLineText, unitTexts } from './char
 import { IntervalTable, type IntervalTableColumn } from './canvasChartTable';
 import { useChartContextKey } from './chartContextKey';
 import { chartToolVariant } from './chartChrome';
+import { fillPart, fittedTable, usePanelFit } from './usePanelFit';
 import { useHeldDrawing, useSameValue } from './chartDrawing';
 import { ChartImageCopyButton, ChartImagePrintButton, ImageActionStatus, useImageActionGate } from './ChartImageCopyButton';
 import { echartImageBlob } from './chartImageCopy';
@@ -40,6 +41,8 @@ const MORE_STEPS = 2;
 /** Before the plot has a measured width. */
 const UNMEASURED_WIDTH = 960;
 const REVEAL_MARGIN = 24;
+/** Px of the region under a compact plot (`h-9`), so that a selection of one line or two moves nothing. */
+const COMPACT_REGION = 36;
 /** The side padding (`px-2`) of what stands around the plot in a panel. */
 const COMPACT_INSET = 8;
 const NO_LABELS: SankeyLabels = { marks: new Map(), steps: [] };
@@ -171,7 +174,11 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
   const visible = useContext(WorkspacePanelVisibleContext);
   const [plotSize, setPlotSize] = useState<{ width: number; height: number | null } | null>(null);
   if (visible && box.width !== null && box.width > 0 && (plotSize?.width !== box.width || plotSize.height !== box.height)) setPlotSize({ width: box.width, height: box.height });
-  const boxHeight = plotSize ? plotSize.height === null ? null : Math.round(plotSize.height) : box.height === null ? null : Math.round(box.height);
+  const card = useRef<HTMLElement>(null);
+  const fit = usePanelFit(card, size === 'fill' && chrome === 'standard' && p.height === undefined, false);
+  /** The bar under a plot that scrolls sideways. */
+  const [scrollBar, setScrollBar] = useState(0);
+  const boxHeight = fit ? Math.max(0, fit.plot - scrollBar) : plotSize ? plotSize.height === null ? null : Math.round(plotSize.height) : box.height === null ? null : Math.round(box.height);
   const askedHeight = p.height ?? (size === 'fill' && boxHeight !== null
     ? chrome === 'standard' ? Math.max(0, boxHeight) : fillChartHeight(boxHeight)
     : analysisChartHeight(size, CHART_HEIGHTS.hero));
@@ -190,6 +197,11 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
     () => unseen ? { columns: sankeyColumns(graph, width, inset), labels: NO_LABELS } : fitSankey({ graph, layout, text, available: width, inset, names }),
     [graph, layout, text, width, inset, unseen, names],
   );
+  const scrolls = fit !== null && columns.shown < columns.count;
+  useLayoutEffect(() => {
+    const node = plotBox.current;
+    if (node && node.clientHeight > 0) setScrollBar(scrolls ? node.offsetHeight - node.clientHeight : 0);
+  }, [scrolls]);
   const areas = useMemo(() => sankeyAreas(graph, layout, columns), [graph, layout, columns]);
 
   const colorOf = useMemo(() => sankeyColors(spec), [spec]);
@@ -389,9 +401,17 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
   const capture = () => echartImageBlob(chart.current, unitLineText(unitParts));
   useDockChartHead(titleId, { mounted: !preview, acceptsHead: false });
   const toolSize = compactChrome ? 'icon-xs' : 'toolbar';
+  const canSplit = pinnedNode?.parts === 'splittable' && spec.parts !== undefined;
+  const isSplit = canSplit && graph.nodes.some(node => node.part && node.ref === pinnedNode.ref);
+  const offersSplit = spec.parts !== undefined && graph.nodes.some(node => node.parts === 'splittable');
+  const hint = m(graph.form === 'paths' ? 'hintPaths' : 'hintTotals');
+  const splitHint = offersSplit && m('hintSplit', { part: partLabel });
+  const compactHints = [splitHint, `${facts} · ${hint}`];
+  /** What a low panel says in the info tip instead of under the plot. */
+  const yielded = fit?.hints === 0 && pinned === null && !preview && !empty;
   const toolbar = <ChartInteractionToolbar chartTitleId={titleId} compact={compactChrome} reserveCorner={section !== null}
     toolsReveal={chrome === 'standard' ? p.toolsReveal : undefined} secondaryOpen={toolsOpen} onSecondaryOpenChange={setToolsOpen}
-    heading={<ChartHeading titleId={titleId} title={p.title} description={p.description} metricVersion={p.metricVersion} compact={compact || compactChrome} hideTitle={compactChrome} />}
+    heading={<ChartHeading titleId={titleId} title={p.title} description={p.description} hints={yielded ? compactHints : []} metricVersion={p.metricVersion} compact={compact || compactChrome} hideTitle={compactChrome} />}
     start={stepControl}
     reset={<Button type="button" size={toolSize} variant={chartToolVariant(compactChrome)} aria-label={c('chartReset')} title={c('chartReset')} onClick={reset}>
       <RotateCcw className="size-3.5" aria-hidden />{!compactChrome && <span className="t-chart-tool">{c('chartReset')}</span>}
@@ -406,20 +426,21 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
       <p className="border-t border-border-subtle pt-2 text-text-secondary">{summary}</p>
     </>} />;
 
-  const canSplit = pinnedNode?.parts === 'splittable' && spec.parts !== undefined;
-  const isSplit = canSplit && graph.nodes.some(node => node.part && node.ref === pinnedNode.ref);
-  const offersSplit = spec.parts !== undefined && graph.nodes.some(node => node.parts === 'splittable');
-  const hint = m(graph.form === 'paths' ? 'hintPaths' : 'hintTotals');
-  const splitHint = offersSplit && m('hintSplit', { part: partLabel });
   // The compact card shows two lines before it scrolls, so what the pointer alone does not reveal comes first.
   const reading = () => pinned === null
-    ? (compactChrome ? [splitHint, `${facts} · ${hint}`] : [hint, splitHint]).filter(Boolean).join(' ')
+    ? (compactChrome ? compactHints : [hint, splitHint]).filter(Boolean).join(' ')
     : [
       ...text.describe(pinned),
       ...(pinnedNode?.parts === 'uneven' && spec.parts ? [m('uneven', { part: partLabel })] : []),
       ...(graph.form === 'totals' && pinnedNode ? [m('touching')] : []),
     ].join(' · ');
-  const region = () => <section tabIndex={compactChrome && pinned === null ? 0 : undefined} aria-label={c('chartSelectionSummaryRegion')} className={cn(
+
+  const compactRegion = pinned === null ? fillPart('hint') : fillPart('slack');
+  // A low panel gives a selection the height of its text.
+  const lent = fit?.hints === 0 && pinned !== null;
+  const region = () => <section {...(compactChrome && compactRegion)} hidden={yielded} tabIndex={compactChrome && pinned === null ? 0 : undefined} aria-label={c('chartSelectionSummaryRegion')}
+    // eslint-disable-next-line shadcn/no-inline-styles -- the reading of the natural height puts the class height back, so only a style may lend it
+    style={lent ? { height: 'auto', maxHeight: COMPACT_REGION } : undefined} className={cn(
     'flex shrink-0 items-start overflow-y-auto scrollbar-panel text-xs text-text-secondary', compactChrome ? 'h-9 gap-x-2 px-2 py-0.5' : 'h-12 gap-x-3 px-4 py-1.5',
     !compactChrome && (embedded ? 'border-t border-border-subtle' : 'bg-surface-sunken'))}>
     <span className={cn('min-w-0', compactChrome ? 'grow' : 'my-auto')}>{reading()}</span>
@@ -434,7 +455,7 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
   const focusedWhole = focusedNode?.part ? graph.wholes.get(focusedNode.ref ?? '') : undefined;
   const focusedReading = focused === null ? '' : [...text.describe(focused), focusedWhole && `${text.name(focusedWhole)} ${text.amount(focusedWhole.value)}`, focused === pinned ? c('chartSelect') : text.offer(focused)].filter(Boolean).join(' · ');
   const title = typeof p.title === 'string' ? p.title : p.chartId;
-  return <section role="region" aria-labelledby={titleId} aria-describedby={summaryId} data-analysis-chart={section ? '' : undefined}
+  return <section ref={card} role="region" aria-labelledby={titleId} aria-describedby={summaryId} data-analysis-chart={section ? '' : undefined}
     onKeyDown={event => {
       // An overlay opened from here closes first; React also bubbles its keys to this section.
       if (event.key !== 'Escape' || event.defaultPrevented || pinned === null || !event.currentTarget.contains(event.target as Node)) return;
@@ -454,9 +475,9 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
     </AnalysisChartPart>
     <AnalysisChartPart enabled={section !== null} body bounded={chrome === 'standard' && size === 'fill'}>
       {chrome !== 'standard' && <ChartUnitLine parts={unitParts} compact={compact} place="row" />}
-      <ChartLegendLayout enabled={chrome === 'standard'} row={unitParts.length > 0 || caption != null} keys={false} fill={size === 'fill'} placement={p.legendPlacement} legend={<ChartUnitLine parts={unitParts} place={p.legendPlacement === 'side' ? 'stack' : 'wrap'} />} caption={caption}>
+      <ChartLegendLayout enabled={chrome === 'standard'} row={unitParts.length > 0 || caption != null} keys={false} fill={size === 'fill'} fit={fit} placement={p.legendPlacement} legend={<ChartUnitLine parts={unitParts} place={p.legendPlacement === 'side' ? 'stack' : 'wrap'} />} caption={caption}>
         {empty ? p.emptyContent ?? <p className="px-4 py-3 text-text-secondary">{p.emptyText ?? c('chartNoData')}</p>
-          : <div ref={attachPlot} role="group" aria-label={m('keys', { title })} tabIndex={0}
+          : <div ref={attachPlot} {...fillPart('plot')} role="group" aria-label={m('keys', { title })} tabIndex={0}
             onPointerDownCapture={() => { pointer.current = true; pressed.current = null; setRinged(false); }} onPointerUp={() => { pointer.current = false; }}
             onFocus={() => { if (!pointer.current) focusNode(startNode()); }} onBlur={() => { pointer.current = false; setTarget(null); setRinged(false); }} onKeyDown={move} onClick={finishPress}
             className={cn('relative overflow-auto scrollbar-panel', columns.shown < columns.count && 'snap-x snap-mandatory', 'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring', size === 'fill' && (chrome === 'standard' ? 'min-h-0 grow basis-0' : FILL_PLOT_CLASS))}>
@@ -487,9 +508,10 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
       {rounds && <p className="shrink-0 px-2 py-0.5 text-xs text-text-secondary">{c('chartRoundingNote')}</p>}
       <span data-testid="sankey-reading" aria-live="polite" className="sr-only">{focusedReading}</span>
       {!preview && !empty && region()}
-      {table && tables.map(([kind, name, labels]) => <IntervalTable key={kind} title={name} page={pages[kind]} onPage={page => { setPages({ ...pages, [kind]: page }); }}
+      {/* eslint-disable-next-line shadcn/no-inline-styles -- the height a filled panel has left at runtime */}
+      {table && <div {...fillPart('table')} style={fittedTable(fit)} className={fit ? 'relative overflow-auto scrollbar-panel' : 'contents'}>{tables.map(([kind, name, labels]) => <IntervalTable key={kind} scrolled={fit !== null} title={name} page={pages[kind]} onPage={page => { setPages({ ...pages, [kind]: page }); }}
         columns={[...labels, { label: text.valueHeader, numeric: true, nowrap: true }, { label: text.shareHeader, numeric: true, nowrap: true }, { label: c('chartSelect') }]}
-        count={rows[kind].length} rows={(from, to) => rows[kind].slice(from, to).map(tableRow)} />)}
+        count={rows[kind].length} rows={(from, to) => rows[kind].slice(from, to).map(tableRow)} />)}</div>}
       <ChartTrustFooter trust={p.trust} assessments={p.assessments} />
     </AnalysisChartPart>
   </section>;

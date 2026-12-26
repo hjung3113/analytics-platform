@@ -1,0 +1,233 @@
+import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { observeDockPanelGeometry } from '../dock/panelGeometry';
+import { AXIS_LINES, panelFit, type PanelParts } from './chartTextFit';
+import { elementTextFont, measureChartText, useChartFontGeneration } from './chartTextMeasure';
+
+/**
+ * What an element of a filled chart is to `panelFit`. `slack`: a region that holds the height of a taller one, which is lent like a hint.
+ * An element without a part always stays, and one that holds a part is read by its children. `more`: the «+N» button, which adds no height.
+ */
+type FillPart = 'toolbar' | 'hint' | 'quiet' | 'slack' | 'legend' | 'side' | 'plot' | 'table' | 'more';
+export const fillPart = (part: FillPart) => ({ 'data-fill-part': part });
+const PART = '[data-fill-part]';
+const partOf = (element: Element) => (element as HTMLElement).dataset.fillPart as FillPart | undefined;
+
+/** What the panel shows. `plot`: the height of the engine's box. `cut`: the legend shows some lines, and «+N» stands behind the last entry. */
+export type PanelShown = {
+  /** Of the lines that say how to use the chart, how many are shown, from the first. */
+  hints: number;
+  quiet: boolean;
+  plot: number;
+  cut?: { height: number; hidden: number; left: number; top: number; line: number };
+  table?: { place: 'under' | 'instead'; height: number };
+};
+
+/** The box of an open table in a filled panel: under the plot at the height left for it, or in place of the plot and the legend. */
+export function fittedTable(fit: PanelShown | null): CSSProperties | undefined {
+  if (!fit?.table) return undefined;
+  return fit.table.place === 'under' ? { flex: 'none', maxHeight: fit.table.height } : { flex: '1 1 0', minHeight: 0, maxHeight: 'none' };
+}
+
+type Entry = { element: HTMLElement; left: number; right: number; top: number; bottom: number; title: boolean };
+type Natural = Omit<PanelParts, 'room'> & {
+  /** The panel, without the least height that an undecided chart gives itself. */
+  height: number;
+  toolbar: number;
+  list?: { element: HTMLElement; right: number; lines: Entry[][] };
+  tableMargin: number;
+  plotPadding: number;
+};
+
+const px = (value: string) => Number.parseFloat(value) || 0;
+const outerHeight = (element: Element, style: CSSStyleDeclaration) => element.getBoundingClientRect().height + px(style.marginTop) + px(style.marginBottom);
+const inFlow = (style: CSSStyleDeclaration) => style.display !== 'none' && style.position !== 'absolute' && style.position !== 'fixed';
+
+/** Free px between the last entry and «+N», and what the button adds to its number: padding and border. */
+const MORE_GAP = 8;
+const MORE_FRAME = 10;
+const HIDDEN = 'data-legend-hidden';
+
+/** The entries of the legend, through wrappers that have no box of their own. */
+const entriesIn = (element: Element): HTMLElement[] => [...element.children].flatMap(child => {
+  const style = getComputedStyle(child);
+  if (style.display === 'contents') return entriesIn(child);
+  return partOf(child) !== 'more' && inFlow(style) ? [child as HTMLElement] : [];
+});
+
+function readLines(list: HTMLElement): Entry[][] {
+  const box = list.getBoundingClientRect();
+  const lines: Entry[][] = [];
+  let end = Infinity;
+  for (const element of entriesIn(list)) {
+    const { left, right, top, bottom } = element.getBoundingClientRect();
+    if (left < end - 1) lines.push([]);
+    end = right;
+    lines.at(-1)?.push({ element, left: left - box.left, right: right - box.left, top: top - box.top, bottom: bottom - box.top, title: element.tagName === 'STRONG' });
+  }
+  return lines;
+}
+
+/**
+ * Every part as high as it is by itself at the present width: what gave way is put back for the reading, in one pass that ends before the browser
+ * paints. Null where the chart has no plot, or where the panel is as high as its content, so that no height is there to divide.
+ */
+function readNatural(section: HTMLElement): Natural | null {
+  const plot = section.querySelector<HTMLElement>('[data-fill-part="plot"]');
+  if (!plot) return null;
+  const held: { element: HTMLElement; css: string; hidden: HTMLElement['hidden']; scroll: number }[] = [];
+  const free = (element: HTMLElement, styles: Partial<CSSStyleDeclaration>) => {
+    held.push({ element, css: element.style.cssText, hidden: element.hidden, scroll: element.scrollTop });
+    element.hidden = false;
+    Object.assign(element.style, styles);
+  };
+  try {
+    free(section, { minHeight: '0' });
+    const height = section.clientHeight;
+    const child = [...section.children].find(each => each.contains(plot)) as HTMLElement;
+    free(child, { marginBottom: `${height + 1000}px` });
+    if (section.clientHeight !== height) return null;
+    child.style.marginBottom = '';
+    section.style.height = 'auto';
+    for (let element = plot.parentElement; element && element !== section; element = element.parentElement) free(element, {});
+    for (const element of section.querySelectorAll<HTMLElement>(PART)) {
+      const part = partOf(element);
+      if (part === 'hint' || part === 'quiet' || part === 'legend') free(element, { height: '', maxHeight: '' });
+      if (part === 'slack') free(element, { height: 'auto' });
+      if (part === 'table') free(element, { display: 'block', flex: 'none', maxHeight: '' });
+    }
+    const hints: number[] = [];
+    let slack = 0;
+    const read: Natural = { height, toolbar: 0, kept: 0, hints, quiet: 0, legend: { lines: [], most: 0 }, tableMargin: 0, plotPadding: 0 };
+    const walk = (parent: Element) => {
+      for (const element of parent.children) {
+        const style = getComputedStyle(element);
+        const part = partOf(element);
+        if (style.display !== 'contents' && !inFlow(style)) continue;
+        if (part === undefined && (style.display === 'contents' || element.querySelector(PART))) { walk(element); continue; }
+        if (part === 'side' || part === 'more') continue;
+        if (part === 'plot') { read.plotPadding = px(style.paddingTop) + px(style.paddingBottom); continue; }
+        if (part === 'legend') {
+          const list = element as HTMLElement;
+          const most = px(style.maxHeight) || Infinity;
+          list.style.flex = list.style.maxHeight = 'none';
+          for (const entry of list.querySelectorAll<HTMLElement>(`[${HIDDEN}]`)) entry.removeAttribute(HIDDEN);
+          for (const entry of entriesIn(list)) entry.style.maxWidth = '';
+          const whole = outerHeight(list, style);
+          const lines = readLines(list);
+          const heights = lines.map(line => Math.max(...line.map(entry => entry.bottom)) + px(style.paddingBottom));
+          read.legend = { lines: [...heights.slice(0, -1), whole], most };
+          read.list = { element: list, right: list.clientWidth - px(style.paddingRight), lines };
+          continue;
+        }
+        const size = outerHeight(element, style);
+        if (part === 'toolbar') read.toolbar += size;
+        else if (part === 'hint') hints.push(size);
+        else if (part === 'quiet') read.quiet += size;
+        else if (part === 'table') { read.table = size; read.tableMargin = px(style.marginTop) + px(style.marginBottom); }
+        else if (part === 'slack') {
+          // The region at the height its class gives it, and at the height of its text: the difference is lent.
+          (element as HTMLElement).style.height = '';
+          const full = outerHeight(element, style);
+          read.kept += Math.min(size, full);
+          slack += Math.max(0, full - size);
+        } else read.kept += size;
+      }
+    };
+    walk(section);
+    if (slack > 0) hints.push(slack);
+    return read;
+  } finally {
+    for (const { element, css, hidden, scroll } of held.reverse()) {
+      element.style.cssText = css;
+      element.hidden = hidden;
+      if (element.scrollTop !== scroll) element.scrollTop = scroll;
+    }
+  }
+}
+
+/** Shows the first `count` lines. Entries that would stand under «+N» go behind it too; the first of a line is shortened instead, so no line is empty. */
+function cutLegend({ list, legend }: Natural, count: number): PanelShown['cut'] {
+  if (!list) return undefined;
+  const all = list.lines.flat();
+  for (const { element } of all) { element.removeAttribute(HIDDEN); element.style.maxWidth = ''; }
+  if (count >= list.lines.length) return undefined;
+  const line = [...(list.lines[count - 1] ?? [])];
+  const shown = new Set(list.lines.slice(0, count).flat());
+  const font = elementTextFont(list.element);
+  const drop = () => { const last = line.pop(); if (last) shown.delete(last); };
+  for (;;) {
+    // The title of a group with no entry left names nothing.
+    while (line.length > 1 && line.at(-1)?.title) drop();
+    const hidden = all.filter(entry => !entry.title && !shown.has(entry)).length;
+    const width = Math.ceil(measureChartText(`+${hidden}`, font)) + MORE_FRAME;
+    const last = line.at(-1);
+    if (!last) return undefined;
+    const most = list.right - width;
+    if (last.right + MORE_GAP > most && line.length > 1) { drop(); continue; }
+    if (last.right + MORE_GAP > most) last.element.style.maxWidth = `${Math.max(0, most - MORE_GAP - last.left)}px`;
+    for (const entry of all) if (!shown.has(entry)) entry.element.setAttribute(HIDDEN, '');
+    const top = Math.min(...line.map(entry => entry.top)); const bottom = Math.max(...line.map(entry => entry.bottom));
+    return { height: legend.lines[count - 1] ?? 0, hidden, left: Math.min(last.right + MORE_GAP, most), top, line: bottom - top };
+  }
+}
+
+const same = (a: PanelShown | null, b: PanelShown | null) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Reads the parts when the width or a text changes, and divides the height when that changes. A hidden panel keeps what it had. */
+function watchPanel(section: HTMLElement, axes: boolean, show: (next: PanelShown | null) => void) {
+  let natural: Natural | null = null;
+  let [width, height] = [0, 0];
+  let changed = false;
+  const read = (now: boolean) => {
+    changed ||= now;
+    const [nextWidth, nextHeight] = [section.clientWidth, section.clientHeight];
+    if (nextWidth === 0 || nextHeight === 0 || (!changed && nextWidth === width && nextHeight === height)) return;
+    const reread = changed || nextWidth !== width || !natural;
+    if (reread) natural = readNatural(section);
+    changed = false;
+    [width, height] = [nextWidth, nextHeight];
+    if (!natural) { show(null); return; }
+    if (reread) height = natural.height;
+    const { hints, quiet, lines, plot, table, tableHeight = 0 } = panelFit({ ...natural, axes: axes ? AXIS_LINES : 0, room: Math.max(0, height - natural.toolbar) });
+    const cut = cutLegend(natural, lines);
+    show({
+      hints, quiet, plot: Math.max(0, Math.round(plot - natural.plotPadding)), ...(cut && { cut }),
+      ...(table && { table: { place: table, height: Math.max(0, Math.floor(tableHeight - natural.tableMargin)) } }),
+    });
+  };
+  // The plot draws by itself and never changes what stands around it.
+  const outside = ({ target }: MutationRecord) => !(target instanceof Element ? target : target.parentElement)?.closest('[data-fill-part="plot"],[data-fill-part="more"]');
+  const changes = new MutationObserver(records => { if (records.some(outside)) read(true); });
+  changes.observe(section, { childList: true, characterData: true, subtree: true });
+  const sizes = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => { read(false); });
+  sizes?.observe(section);
+  const leaveDock = observeDockPanelGeometry(section, { fill() { read(false); } });
+  read(true);
+  return {
+    section,
+    commit() { if (changes.takeRecords().some(outside)) read(true); },
+    stop() { changes.disconnect(); sizes?.disconnect(); leaveDock?.(); },
+  };
+}
+
+/**
+ * What a chart that fills its panel shows at this height (06 §16.15). Null while nothing is decided: for a chart that does not fill a panel, one
+ * whose menu declares its least height, and a panel as high as its content. The first answer comes in the commit the chart mounts in, before
+ * its engine starts, and every later one before the engine resizes, so the plot is drawn once.
+ */
+export function usePanelFit(section: RefObject<HTMLElement | null>, enabled: boolean, axes: boolean): PanelShown | null {
+  const fonts = useChartFontGeneration({ enabled });
+  const [shown, setShown] = useState<PanelShown | null>(null);
+  const watch = useRef<(ReturnType<typeof watchPanel> & { fonts: number; axes: boolean }) | null>(null);
+  useLayoutEffect(() => {
+    const node = enabled ? section.current : null;
+    const now = watch.current;
+    if (now && now.section === node && now.fonts === fonts && now.axes === axes) { now.commit(); return; }
+    now?.stop();
+    const show = (next: PanelShown | null) => { setShown(previous => same(previous, next) ? previous : next); };
+    watch.current = node && { ...watchPanel(node, axes, show), fonts, axes };
+    if (!node) show(null);
+  });
+  useLayoutEffect(() => () => { watch.current?.stop(); watch.current = null; }, []);
+  return enabled ? shown : null;
+}

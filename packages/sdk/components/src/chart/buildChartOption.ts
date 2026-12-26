@@ -30,7 +30,7 @@ import { ACTIVE_ROW_FONT_WEIGHT, rowAxisFont, axisBreakGraphic, barMaxWidthFor, 
 import { createTextWidths, type TextWidths } from './chartTextMeasure';
 import type { ProjectedRowLabels } from './projectCategoryVisibility';
 import { partialTotalText } from './chartNumbers';
-import { labelFitsSegment } from './chartTextFit';
+import { labelFitsSegment, type PlotFoot } from './chartTextFit';
 import type { FitNames, FitText, FitValue } from './chartTextLayout';
 // The names and values an option declares are written there, so whoever draws an option has the writer too.
 import './chartTextLayout';
@@ -113,6 +113,8 @@ export type ChartOptionInput = {
   yFit?: boolean;
   /** Where the fitted value axis stops short of 0, measured from the drawn chart; draws the break mark (#2725). */
   axisBreak?: 'bottom' | 'top';
+  /** In a panel the chart fills: the room under the plot shrinks where the plot is low. */
+  lowFoot?: boolean;
   bounds?: ChartBounds;
   boundLabels?: ChartBoundLabels;
   rowGroups?: ChartRowGroups;
@@ -271,6 +273,8 @@ const YIELDED = { fontSize: 0, width: 0, height: 0 };
 const CATEGORY_MARK_SIZE = 8;
 /** From the axis line to its names: the distance ECharts leaves. */
 const AXIS_LABEL_MARGIN = 8;
+/** The least room under a low plot: one line of an axis outside the grid, or a margin where the grid holds its labels. */
+const [LABEL_LINE, PLOT_EDGE] = [24, 4];
 
 // Several observations at the same X can share a selection while painting different values.
 export const selectedPointLabelKey = (seriesId: string, index: number) => JSON.stringify([seriesId, index]);
@@ -757,11 +761,12 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     ...(i.rowPitch === undefined ? {} : { all: true }),
     ...(i.activeCategory === undefined ? {} : { bold: { row: active } }),
   };
+  const foot = (least: number) => i.lowFoot && { foot: [least, GRID_BOTTOM] satisfies PlotFoot };
   const option = {
     // Row-pitch mode: no containLabel, so the category band is exactly height - top - bottom = rows × pitch and row i starts at top + i × pitch (the reveal maths relies on it).
-    grid: groupLayout ? { left: groupLayout.gutter, right: gridRight, top: GRID_TOP, bottom: GRID_BOTTOM, containLabel: false, outerBoundsContain: 'axisLabel' } : horizontal && i.rowPitch !== undefined ? { left: pitchGutter, right: gridRight, top: GRID_TOP, bottom: GRID_BOTTOM, containLabel: false, outerBoundsContain: 'axisLabel' }
-      : { left: GRID_LEFT, right: gridRight, top: gridTop, bottom: GRID_BOTTOM, ...(horizontal ? { containLabel: true } : { outerBoundsContain: 'axisLabel' }) },
-    ...(fitY && i.axisBreak ? { graphic: [axisBreakGraphic(i.axisBreak, { left: 52, top: gridTop, bottom: GRID_BOTTOM }, { line: theme.axisLine.lineStyle.color, surface: palette.labelSurface })] } : {}),
+    grid: groupLayout ? { left: groupLayout.gutter, right: gridRight, top: GRID_TOP, bottom: GRID_BOTTOM, ...(i.rowPitch === undefined && foot(LABEL_LINE)), containLabel: false, outerBoundsContain: 'axisLabel' } : horizontal && i.rowPitch !== undefined ? { left: pitchGutter, right: gridRight, top: GRID_TOP, bottom: GRID_BOTTOM, containLabel: false, outerBoundsContain: 'axisLabel' }
+      : { left: GRID_LEFT, right: gridRight, top: gridTop, bottom: GRID_BOTTOM, ...foot(horizontal ? PLOT_EDGE : LABEL_LINE), ...(horizontal ? { containLabel: true } : { outerBoundsContain: 'axisLabel' }) },
+    ...(fitY && i.axisBreak ? { graphic: [axisBreakGraphic(i.axisBreak, { left: 52, top: gridTop, bottom: GRID_BOTTOM }, { line: theme.axisLine.lineStyle.color, surface: palette.labelSurface }, i.lowFoot)] } : {}),
     tooltip: i.itemTooltipText ? {
       trigger: 'item', ...CHART_TOOLTIP_FIT, renderMode: 'html', textStyle: { fontSize: chartAxisFontSize() }, formatter: itemTooltip,
     } : {

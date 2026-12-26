@@ -4,7 +4,7 @@ import { readColorToken } from '@ap/ui/theme';
 import { ACTIVE_ROW_FONT_WEIGHT, BAR_STATUS_OUTLINE, CHART_MARKS, columnSlotWidth, pieceGapTrim } from './chartMarks';
 import { chartTextLineHeight, getChartFontGeneration, measureChartText, type ChartTextFont } from './chartTextMeasure';
 import type { StackValue } from './barSelectionPaint';
-import { CANVAS_INSET, clears, firstGap, fitAxisNames, fitTitle, labelFitsSegment, nameGutter, nameStrip, placeValues, TICK_CLEARANCE, VALUE_DISTANCE, type FitTitle, type ValueBar, type ValueObstacle, type WidthScan } from './chartTextFit';
+import { CANVAS_INSET, clears, donutRing, firstGap, fitAxisNames, fitTitle, labelFitsSegment, LOW_PANEL, nameGutter, nameStrip, placeValues, plotFoot, TICK_CLEARANCE, VALUE_DISTANCE, type FitTitle, type PlotFoot, type ValueBar, type ValueObstacle, type WidthScan } from './chartTextFit';
 import { referenceLabelMatchesTick } from './referenceMarks';
 
 /**
@@ -82,8 +82,6 @@ type ChartMemo = { names: Map<string, NameMemo>; widthKey: string; widths: Map<s
 const memos = new WeakMap<object, ChartMemo>();
 /** One pass fits an axis twice, before and after the names take their room; two sizes stay known. */
 const KEPT_FITS = 4;
-/** Px of a panel whose columns have one line for their names. Half of what a panel is higher goes to the second, so the plot grows with it. */
-const LOW_PANEL = 160;
 /** About the height of digits and of status glyphs, as a part of the font size: what of a single line of text must lie on its bar to be read there. */
 const VALUE_INK = 0.7;
 
@@ -109,6 +107,28 @@ function fontOf(label: Model, ecModel: Model): ChartTextFont {
 const fontKey = (font: ChartTextFont) => JSON.stringify([font, getChartFontGeneration()]);
 
 /** Hands an axis the functions that answer for each place whether it is written, and what. Both read the size the engine has at that moment. */
+/** The room under a grid that `lowerFeet` has set in this pass. */
+const footOf = (grid: GridModel | undefined) => grid?.option.foot ? Number(grid.option.bottom) : undefined;
+
+/** The room around the drawing of a filled panel, set in each pass from the height the engine has then: a resize needs no new option. */
+function lowerFeet(ecModel: GlobalModel, api: Api) {
+  ecModel.eachComponent('grid', ({ option }) => {
+    const { foot } = option as GridModel['option'];
+    if (!foot) return;
+    const bottom = plotFoot(foot as PlotFoot, api.getHeight());
+    const lower = bottom - (foot as PlotFoot)[1];
+    Object.assign(option, { bottom });
+    ecModel.eachComponent('graphic', graphic => {
+      for (const element of (graphic.option as { elements?: { bottom?: number; onFoot?: number }[] }).elements ?? []) {
+        if (element.onFoot !== undefined) element.bottom = element.onFoot + lower;
+      }
+    });
+  });
+  ecModel.eachSeries(series => {
+    if (series.get('lowRing')) Object.assign(series.option, { radius: donutRing(Math.min(api.getWidth(), api.getHeight()), true).map(part => `${part}%`) });
+  });
+}
+
 function fitAxis(axisModel: AxisModel, column: boolean, ecModel: GlobalModel, api: Api) {
   const label = axisModel.option.axisLabel;
   const settings = label?.fitNames as FitNames | undefined;
@@ -123,6 +143,8 @@ function fitAxis(axisModel: AxisModel, column: boolean, ecModel: GlobalModel, ap
     const names = settings.names ?? keys;
     const font = fontOf(axisModel.getModel('axisLabel'), ecModel);
     const boldFont: ChartTextFont | undefined = settings.bold && { ...font, fontWeight: ACTIVE_ROW_FONT_WEIGHT };
+    const foot = column && footOf(axisModel.getCoordSysModel?.());
+    if (foot && settings.reserved) label.height = foot - (Number(label.margin) || 0);
     const reserved = settings.reserved ? Number(label[column ? 'height' : 'width']) || 0 : undefined;
     const key = JSON.stringify([fontKey(font), settings.room, reserved, settings.all, !!boldFont]);
     const known = memoOf(api.getZr()).names;
@@ -1142,6 +1164,7 @@ if ('registerProcessor' in echarts && typeof echarts.registerProcessor === 'func
     const ecModel = model as unknown as GlobalModel;
     const api = engine as unknown as Api;
     if (typeof ecModel.eachComponent !== 'function') return;
+    lowerFeet(ecModel, api);
     ecModel.eachComponent('xAxis', axis => fitAxis(axis, true, ecModel, api));
     ecModel.eachComponent('yAxis', axis => {
       fitAxis(axis, false, ecModel, api);

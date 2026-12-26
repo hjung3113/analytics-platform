@@ -354,6 +354,8 @@ describe('the unit line costs the plot no room', () => {
     const flat = [...list.children].flatMap(child => child.classList.contains('contents') ? [...child.children] : [child]);
     let [rows, x] = [0, Infinity];
     for (const child of flat) {
+      // «+N» lies over the end of the row and takes no place in it (#4560).
+      if (child.matches('[data-fill-part="more"]')) continue;
       if (skipUnit && (child.matches('[data-chart-unit]') || (child.querySelector('[data-chart-unit]') && !child.querySelector('[data-heatmap-step]')))) continue;
       const width = Math.min(wide(child, room), room);
       if (x + 12 + width > room) { rows += 1; x = width; } else x += 12 + width;
