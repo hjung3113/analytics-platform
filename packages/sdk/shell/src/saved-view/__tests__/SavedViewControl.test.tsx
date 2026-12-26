@@ -3560,7 +3560,8 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
           await screen.findByRole('dialog', { name: '공유 대상' });
         };
         const renameGroup = async (user: User, from: string, to: string) => {
-          await user.click(sharePicker().getByRole('button', { name: `${from} 편집` }));
+          // The groups are read when the picker opens.
+          await user.click(await sharePicker().findByRole('button', { name: `${from} 편집` }));
           const editor = within(await screen.findByRole('dialog', { name: '그룹 편집' }));
           await user.clear(editor.getByLabelText('그룹 이름'));
           await user.type(editor.getByLabelText('그룹 이름'), to);
@@ -3579,7 +3580,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
 
         it('names a group as the picker does after it was renamed there', async () => {
           const { user } = await lost(undefined, async user => {
-            await user.click(sharePicker().getByRole('button', { name: '야간조 편집' }));
+            await user.click(await sharePicker().findByRole('button', { name: '야간조 편집' }));
             const editor = within(await screen.findByRole('dialog', { name: '그룹 편집' }));
             await user.clear(editor.getByLabelText('그룹 이름'));
             await user.type(editor.getByLabelText('그룹 이름'), '심야조');

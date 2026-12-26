@@ -19,6 +19,9 @@ export function writeSelected(key: string, paneId: string | null, id: string | n
   try { if (id === null) window.sessionStorage.removeItem(key); else window.sessionStorage.setItem(key, id); } catch { if (id === null) memory.delete(key); else memory.set(key, id); }
 }
 
+/** What was written under the key, '' for a clear, or null where nothing was. Throws where the storage refuses and this runtime keeps nothing. */
+export const readKept = (key: string) => memory.get(key) ?? window.sessionStorage.getItem(key);
+
 /** The version `OpenView` sends, kept beside the selection of a main screen for when it comes back. An earlier version of the platform does not read it. */
 export const openVersionKey = (selection: string) => `platform:saved-view:open-version:v1:${selection}`;
 export function readOpenVersion(key: string, id: string): number | null {
