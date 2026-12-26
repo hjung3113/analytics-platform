@@ -74,7 +74,6 @@ const UPLOAD_ANSWERS: [label: string, data: unknown, accepting: UploadFileProfil
     ['null', null, NONE],
     ['an object', { 0: ENTRY }, NONE],
     ['a null entry', [null], NONE],
-    ['an extra entry key', [{ ...ENTRY, extra: 1 }], NONE],
     ...Object.keys(ENTRY).map((key) => [`an entry without ${key}`, [without(ENTRY, key)], NONE] as const),
     ['an unsafe name', [{ ...ENTRY, name: '../log.txt' }], NONE],
     ['a name at the limit', [{ ...ENTRY, name: 'a'.repeat(LOG_ARCHIVE_ENTRY_NAME_MAX) }], LOG_ARCHIVE],
@@ -94,11 +93,18 @@ const UPLOAD_ANSWERS: [label: string, data: unknown, accepting: UploadFileProfil
       [`shape ${shape} with empty ${key}`, { ...answer, [key]: '' }, NONE],
       [`shape ${shape} with numeric ${key}`, { ...answer, [key]: 1 }, NONE],
     ]),
-    [`shape ${shape} with an extra key`, { ...answer, extra: 1 }, NONE] as [string, unknown, UploadFileProfile[]],
     [`shape ${shape} in an array`, [answer], NONE] as [string, unknown, UploadFileProfile[]],
   ]),
   ['null', null, NONE],
   ['a string', 'f-1', NONE],
+];
+
+/** The one difference between the two sides (#3246): the published schema refuses an unknown key, the adapter drops it and judges the rest. */
+const UNKNOWN_KEY_ANSWERS: [label: string, data: unknown, known: unknown, accepting: UploadFileProfile[]][] = [
+  ['no hash', { ...UPLOADED, extra: 1 }, UPLOADED, HASH_OPTIONAL],
+  ['valid hash', { ...HASHED, extra: 1 }, HASHED, NO_ENTRIES],
+  ['hash and entries', { ...ARCHIVE, extra: 1 }, ARCHIVE, LOG_ARCHIVE],
+  ['inside an entry', { ...HASHED, archiveEntries: [{ ...ENTRY, extra: 1 }] }, ARCHIVE, LOG_ARCHIVE],
 ];
 
 afterEach(() => vi.unstubAllGlobals());
@@ -468,6 +474,17 @@ describe('method table', () => {
       // The schema judges what the wire carried: JSON drops an undefined key and turns Infinity into null.
       const wire: unknown = JSON.parse(JSON.stringify(data));
       expect({ adapter: result?.outcome === 'ok', schema: uploadedFileSchemaByProfile[profile].safeParse(wire).success }).toEqual({ adapter: accepted, schema: accepted });
+    },
+  );
+
+  it.each(UNKNOWN_KEY_ANSWERS.flatMap(([label, data, known, accepting]) => UPLOAD_PROFILES.map((profile) => [label, profile, data, accepting.includes(profile) ? known : null] as const)))(
+    'upload answer with an unknown key «%s» for %s: the schema refuses it, the adapter drops the key',
+    async (_label, profile, data, handedOn) => {
+      const { adapter } = await readyUpload(() => json({ ...ACTION_OK, data }));
+      const result = await adapter.uploadFile?.({ file: new Blob(['x']), name: UPLOAD_NAMES[profile], idempotencyKey: 'k-5', profile });
+      expect(uploadedFileSchemaByProfile[profile].safeParse(data).success).toBe(false);
+      expect(result).toMatchObject(handedOn === null ? { outcome: 'unknown', data: null, message: 'invalid_response' } : { outcome: 'ok' });
+      expect(result?.data).toEqual(handedOn);
     },
   );
 

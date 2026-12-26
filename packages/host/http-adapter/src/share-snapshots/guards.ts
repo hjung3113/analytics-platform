@@ -1,38 +1,20 @@
 import {
-  isRecord, isShareSnapshotInput, RESULT_FAILURE_REASONS, SHARE_SNAPSHOT_ID_PATTERN,
+  isShareSnapshotInput, SHARE_SNAPSHOT_ID_PATTERN,
   type Result, type ShareSnapshotIssued, type ShareSnapshotOpened, type ShareSnapshotOpenResult,
 } from '@ap/contracts';
+import { result, shape, type Guard } from '../answers.js';
 
-const epochMs = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+const str: Guard = (v) => typeof v === 'string';
+const epochMs: Guard = (v) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 
-function isIssued(value: unknown): value is ShareSnapshotIssued {
-  return isRecord(value) && Object.keys(value).length === 2
-    && typeof value.id === 'string' && SHARE_SNAPSHOT_ID_PATTERN.test(value.id) && epochMs(value.expiresAt);
-}
-
-function isOpened(value: unknown): value is ShareSnapshotOpened {
-  return isRecord(value) && Object.keys(value).length === 4
-    && epochMs(value.issuedAt) && epochMs(value.expiresAt) && value.expiresAt > value.issuedAt
-    && isShareSnapshotInput(value);
-}
-
-function isSuccess<T>(value: unknown, isValue: (value: unknown) => value is T): value is { ok: true; value: T } {
-  return isRecord(value) && Object.keys(value).length === 2 && value.ok === true && isValue(value.value);
-}
-
-type Failure = Extract<Result<never>, { ok: false }>;
-const resultReasons: ReadonlySet<unknown> = new Set(RESULT_FAILURE_REASONS);
-function isFailure(value: unknown): value is Failure {
-  return isRecord(value) && value.ok === false && resultReasons.has(value.reason)
-    && (Object.keys(value).length === 2 || (Object.keys(value).length === 3 && typeof value.detail === 'string'));
-}
+const issued = shape<ShareSnapshotIssued>({ id: (v) => typeof v === 'string' && SHARE_SNAPSHOT_ID_PATTERN.test(v), expiresAt: epochMs });
+const opened = shape<ShareSnapshotOpened>({ menuId: str, href: str, issuedAt: epochMs, expiresAt: epochMs }, {}, (v) => {
+  const { issuedAt, expiresAt } = v as ShareSnapshotOpened;
+  return expiresAt > issuedAt && isShareSnapshotInput(v);
+});
 
 export const responseGuards = {
-  issue: (value: unknown): value is Result<ShareSnapshotIssued> => isSuccess(value, isIssued) || isFailure(value),
-  open: (value: unknown): value is ShareSnapshotOpenResult =>
-    isSuccess(value, isOpened)
-    || (isRecord(value) && Object.keys(value).length === 2 && value.ok === false && value.reason === 'unavailable'),
-  revoke: (value: unknown): value is Result<null> =>
-    isSuccess(value, (entry): entry is null => entry === null) || isFailure(value),
+  issue: result<Result<ShareSnapshotIssued>>(issued),
+  open: result<ShareSnapshotOpenResult>(opened, ['unavailable'], {}),
+  revoke: result<Result<null>>((v) => v === null),
 };

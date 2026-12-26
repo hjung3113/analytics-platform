@@ -781,3 +781,53 @@ it('passes normalized assignee export values to the Improvement Items table with
     table.mockRestore();
   }
 });
+
+describe('stale menu declarations (#4459)', () => {
+  const STALE = `declarations_stale: web sha256:${'a'.repeat(64)}, server sha256:${'b'.repeat(64)}`;
+  const GUIDE = '화면과 서버의 버전이 다릅니다. 새로고침하세요. 문제가 계속되면 관리자에게 추적 번호를 전달하세요. 추적 번호: srv-9';
+  const FAILED = '저장하지 못했습니다. 입력을 확인하거나 잠시 뒤 다시 시도하세요.';
+  const refusal = (message?: string) => vi.fn(async (_request: { idempotencyKey: string }) => ({ outcome: 'error' as const, data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'srv-9', ...(message === undefined ? {} : { message }) }));
+  const save = async (menuAction: ReturnType<typeof refusal>, screenName: 'create' | 'move') => {
+    if (screenName === 'create') {
+      mount({ overrides: { menuAction }, children: <CreateDrawer origin={{ menuId: 'improvement-items', context: { selection: ['EQ1'] } }} onClose={() => {}} /> });
+      fireEvent.change(await screen.findByLabelText('문제 · 필수'), { target: { value: 'problem' } });
+      fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    } else {
+      mount({ detail: true, overrides: { menuAction } });
+      fireEvent.click(await screen.findByRole('button', { name: '조치 중' }));
+      fireEvent.change(screen.getByLabelText('조치 · 필수'), { target: { value: 'repair' } });
+      fireEvent.click(screen.getByRole('button', { name: '상태 변경 확인' }));
+    }
+    return screen.findByRole('alert');
+  };
+
+  it.each(['create', 'move'] as const)('%s: a refused save names the version difference, the next step and the trace number, and keeps its retry', async screenName => {
+    const menuAction = refusal(STALE);
+    expect((await save(menuAction, screenName)).textContent).toBe(GUIDE);
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(menuAction).toHaveBeenCalledTimes(2));
+    expect(menuAction.mock.calls[1]![0].idempotencyKey).toBe(menuAction.mock.calls[0]![0].idempotencyKey);
+    expect((await screen.findByRole('alert')).textContent).toBe(GUIDE);
+  });
+
+  it.each(['create', 'move'] as const)('%s: the trace number has its own line at the size of the cause, inside the alert', async screenName => {
+    const alert = await save(refusal(STALE), screenName);
+    const trace = within(alert).getByText('추적 번호: srv-9');
+    expect(trace.tagName).toBe('SPAN'); // phrasing content: the alert is a <p>
+    expect([...trace.classList]).toEqual(expect.arrayContaining(['block', 'text-xs']));
+  });
+
+  it.each([['create', undefined], ['create', 'handler_failed'], ['move', undefined], ['move', 'handler_failed']] as const)('%s: an error without a known cause (%s) keeps its text', async (screenName, message) => {
+    expect((await save(refusal(message), screenName)).textContent).toBe(FAILED);
+  });
+
+  it('reports a stale answer to the metric name of an analysis source, whose label stays neutral', async () => {
+    const reportClientError = vi.fn(async () => ({ accepted: true }));
+    mount({
+      overrides: { reportClientError, menuQuery: async request => request.endpoint === 'metrics.definition' ? { ...response(null, 'error'), message: STALE } : response({ supported: false, items: [], page: 0, hasMore: false }) },
+      children: <CreateDrawer origin={{ menuId: 'improvement-items', context: { metricId: 'cycle' } }} onClose={() => {}} />,
+    });
+    await waitFor(() => expect(reportClientError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: 'declarations_stale', menuId: 'improvement-items' })));
+    expect(screen.getByText('알 수 없는 지표')).toBeTruthy();
+  });
+});
