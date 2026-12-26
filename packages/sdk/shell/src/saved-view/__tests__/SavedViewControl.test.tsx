@@ -1753,6 +1753,40 @@ it('KER-18 held view selection raises no failure warning and selects only after 
   await waitFor(() => expect(selector()).toHaveAccessibleName('저장된 뷰: ETCH 뷰'));
 });
 
+it.each(['현재 뷰에 저장', '새 뷰로 저장'].flatMap(item => (['menu-view', 'condition-set'] as const).map(kind => [item, kind] as const)))('says that a save is on its way, and saves the later change once it was answered (%s over a %s, #4523)', async (item, kind) => {
+  const { from, to } = Object.fromEntries(new URLSearchParams(period)) as Record<string, string>;
+  const context = { from: from!, to: to!, roomNames: ['PHOTO'] };
+  const store = createFakeViewStore([kind === 'menu-view' ? { ...L1, context } : viewOf({ id: 'l1', name: '포토 뷰', kind, context } as never)] as never);
+  mount(store, `/?scopeId=MEM&${period}`, <GlobalContextBar />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: /^저장된 뷰:/ }));
+  await pick(user, '포토 뷰');
+  const press = async (name: string) => {
+    await user.click(screen.getByRole('button', { name: '저장' }));
+    await user.click(await screen.findByRole('menuitem', { name }));
+  };
+  const { update } = store;
+  let answer = () => {}, sent = 0;
+  const waits = new Promise<void>(resolve => { answer = resolve; });
+  store.update = async (...args) => { sent += 1; await waits; return update.apply(store, args); };
+  act(() => platform.setGlobal({ roomNames: ['ETCH'] }));
+  await press('현재 뷰에 저장');
+  act(() => platform.setGlobal({ roomNames: ['CMP'] }));
+  await press(item);
+  const reason = '저장하는 중입니다. 끝난 뒤 다시 저장하세요.';
+  const dialog = item === '새 뷰로 저장' ? within(await screen.findByRole('dialog')) : null;
+  if (dialog) {
+    await user.click(dialog.getByRole('radio', { name: /현재 뷰 갱신/ }));
+    await user.click(dialog.getByRole('button', { name: '저장' }));
+    expect(await dialog.findByText(new RegExp(reason))).toBeTruthy();
+  } else await waitFor(() => expect(toasts()).toContain(reason));
+  expect([sent, platform.global.roomNames]).toEqual([1, ['CMP']]);
+  await act(async () => { answer(); });
+  await waitFor(() => expect(store.rows.get('l1')).toMatchObject({ version: 2, context: { roomNames: ['ETCH'] } }));
+  if (dialog) await user.click(dialog.getByRole('button', { name: '저장' })); else await press(item);
+  await waitFor(() => expect(store.rows.get('l1')).toMatchObject({ version: 3, context: { roomNames: ['CMP'] } }));
+});
+
 it.each(['현재 뷰에 저장', '새 뷰로 저장'])('says why a view of another menu version is not saved over (%s, #4725)', async item => {
   window.sessionStorage.setItem('platform:saved-view:selected:u1:home', 'l1');
   const store = createFakeViewStore([{ ...L1, menuSchemaVersion: 2 } as never]);

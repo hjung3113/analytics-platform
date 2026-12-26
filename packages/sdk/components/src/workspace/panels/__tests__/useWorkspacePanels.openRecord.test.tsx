@@ -227,14 +227,15 @@ describe('panels that come back with their tab while a save is on its way', () =
 });
 
 describe('two overwrites of one view', () => {
-  it('a second save pressed while the first is on its way keeps the chart made in between', async () => {
+  it('a save pressed while the first is on its way is refused, and pressed again after it stores the chart made in between', async () => {
     const store = await mount([viewOf(HELD)]);
     const land = await slowSave(store);
     await make(chart('new'));
-    let second!: Promise<Awaited<ReturnType<SavedViews['saveToSelected']>>>;
-    await step(() => { second = views.saveToSelected(); });
+    await step(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: false, code: 'saving' }); });
+    expect([shownIds(), views.unsavedPanels]).toEqual([['held', 'new'], 'costly']);
     await land();
-    await step(async () => { expect(await second).toMatchObject({ ok: true }); });
+    expect([storedIds(store), shownIds(), views.unsavedPanels]).toEqual([['held'], ['held', 'new'], 'costly']);
+    expect(await overwrite()).toBe('saved');
     expect([storedIds(store), store.rows.get('view')!.version, views.unsavedPanels]).toEqual([['held', 'new'], 3, null]);
   });
 });
@@ -291,7 +292,8 @@ describe('a newer copy whose panels are not those the tab was left with (#4523)'
 });
 
 describe('another store takes the place of the first (#4523)', () => {
-  it.each(['store', 'adapter'].flatMap(what => ([['no panels', null], ['a list of none', { version: 1, instances: [] }]] satisfies [string, MenuViewPanels | null][]).map(([name, graph]) => [what, name, graph] as const)))('S3: another %s, whose view has %s: the charts stay, and neither a late answer nor a save that waits reaches it', async (what, _name, graph) => {
+  const GRAPHS = [['no panels', null], ['a list of none', { version: 1, instances: [] }]] satisfies [string, MenuViewPanels | null][];
+  it.each(['store', 'adapter'].flatMap(what => ['on its way', 'finished'].flatMap(when => GRAPHS.map(([name, graph]) => [what, name, when, graph] as const))))('S3: another %s, whose view has %s, with a save %s: the charts stay, and nothing of the first store is written there', async (what, _name, when, graph) => {
     const [first, other] = [createFakeSavedViewStore([viewOf(HELD)]), createFakeSavedViewStore([viewOf(graph)])], session = testSession(['analytics:view']);
     const adapters = [testAdapter({ session: () => session }), testAdapter({ session: () => session })] as const;
     const draw = (store: Store, adapter: (typeof adapters)[number]) => step(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} savedViews={store} mainTabs><Frame depth={2} drawsPanels /></PlatformProvider></I18nProvider>));
@@ -300,13 +302,18 @@ describe('another store takes the place of the first (#4523)', () => {
     await open('view');
     await make(NEW);
     const land = await slowSave(first);
-    let second!: ReturnType<SavedViews['saveToSelected']>;
-    await step(() => { second = views.saveToSelected(); });
+    if (when === 'finished') {
+      await land();
+      expect([storedIds(first), views.unsavedPanels]).toEqual([['held', 'new'], null]);
+    }
     await draw(other, what === 'store' ? adapters[0] : adapters[1]);
-    await land();
-    expect([selectedId(), shownIds(), views.unsavedPanels]).toEqual(['view', ['held', 'new'], 'costly']);
-    expect([await second, storedIds(first), other.calls]).toMatchObject([{ ok: false, reason: 'unavailable' }, ['held', 'new'], []]);
+    if (when !== 'finished') await land();
+    // The new store holds neither chart, whatever the first one was told.
+    expect([selectedId(), shownIds(), storedIds(first), other.calls]).toEqual(['view', ['held', 'new'], ['held', 'new'], []]);
+    expect([views.state.modified, views.unsavedPanels]).toEqual([true, when === 'finished' ? null : 'costly']);
     await theirs(other, []);
-    expect([await overwrite(), storedIds(other), other.rows.get('view')!.version]).toEqual(['conflict', [], 2]);
+    if (when === 'finished') await theirs(other, []);
+    const { version } = other.rows.get('view')!;
+    expect([await overwrite(), storedIds(other), other.rows.get('view')!.version]).toEqual(['conflict', [], version]);
   });
 });

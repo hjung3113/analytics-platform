@@ -8,8 +8,22 @@ import { useHostPlatform, useMainTab, useSavedViews, useSavedViewTableState, use
 import { createFakeSavedViewStore, memoryStorage, noContext, testAdapter, testSavedView, testSession, testSpace } from '../../testing';
 
 // What a live tab saves over (#4523), in generated orders of what the person, a colleague, the server and the host do. Three things hold in each:
-// (i) nobody else's value is replaced unless this screen showed it or the person was told; (ii) nobody conflicts with oneself, but for a press on a record that is `behind`;
-// (iii) a chart this person saved is not dropped by their own later save. And every press is answered. A save is two events: the store has it, then it is answered.
+// (i) nobody else's value is replaced unless this screen showed it or the person was told; (ii) nobody conflicts with oneself, but for the cases below;
+// (iii) a chart this person saved is not dropped by their own later save. And every press ends as saved, as a conflict, or as «still saving», the last one exactly
+// while an overwrite of the same record has no answer. A conflict at the end is left by one more press. A write is two events: the store has it, then it is answered.
+//
+// Accepted for (ii). Nothing is lost in any of them, and the person sees the conflict. The press was made
+// (a) while an own overwrite sent from another record of this place had no answer;
+// (b) on a record that began while one had none, unless a renewed session was handed the panels that one took: that record is raised by the answer;
+// (c) where the store has a new name the person gave, and its answer did not move the record: none came yet, or it came while an overwrite of the record ran, or for
+//     another record than the one it was given from, or for one of (b). It counts from when the store has it until the overwrite is stored;
+// (d) on a record that came from another store.
+// (b) to (d) end with a pick, a save that goes through, or a conflict that finds the screen it was pressed on, after which the list is read again. For (d) that read
+// ends nothing where the other store's number is the higher one: then only a pick does.
+//
+// Not judged by (i) and (iii): in a store that took the place of another, an overwrite at a number no higher than the one the record brought. The numbers of two
+// stores say nothing of each other, and before #4523 it went through the same way. So does the copy that is handed to the screen again at such a number, by a return,
+// a renewed session or another Scope. That no record is raised to a higher number of the new store in any other way is judged.
 type Store = ReturnType<typeof createFakeSavedViewStore>;
 const MENU = 'plain';
 const registry = createRegistry({
@@ -74,7 +88,7 @@ const madeIn = (panels: string) => (JSON.parse(panels) as string[]).filter(id =>
 const ACTS = {
   shown: ['edit', 'editToStored', 'editBack', 'regroup', 'make', 'save', 'leave', 'pick', 'renew', 'read', 'rename', 'scope'],
   hidden: ['return', 'returnFirst', 'close'],
-  always: ['stored', 'answer', 'page', 'theirCondition', 'theirSameCondition', 'theirPanels', 'theirGroups', 'theirNoGroups', 'theirOldGroups', 'theirElsewhere', 'store'],
+  always: ['stored', 'answer', 'page', 'theirCondition', 'theirSameCondition', 'theirOldCondition', 'theirPanels', 'theirGroups', 'theirNoGroups', 'theirOldGroups', 'theirElsewhere', 'store', 'storedLast', 'answerLast'],
 } as const;
 type Act = (typeof ACTS)[keyof typeof ACTS][number];
 const EVERY: readonly Act[] = Object.values(ACTS).flat();
@@ -92,47 +106,55 @@ async function play(order: readonly Act[]): Promise<string[]> {
   /**
    * What each of the two stores holds that somebody else saved and this screen has not shown: single values, and a copy as a whole. `theirs` counts their saves:
    * `own` as of the last own one that went through, `known` as of the last pick or conflict the person saw. `cameWith`: the column groups the screen came with or
-   * saved last. To have those back is no news to it. `asOpen`: the store took the
-   * place of the other, and its view counts as the open one, as before #4523. Until a pick there only what crosses from one store to the other is judged.
+   * saved last, and `cameFrom` the whole copy. To have those back is no news to it. `renamed`: case (c). `swapped`: the store took the place of the other, and the record still has the number `at` of the store `from`.
    */
-  const sideOf = (store: Store) => ({ store, write: store.update.bind(store), theirs: 0, own: 0, known: 0, cameWith: stored(store).t, unseen: [] as { part: Part; value: string }[], unshown: null as { groups: boolean } | null, told: false, asOpen: false });
+  const sideOf = (store: Store) => ({ store, write: store.update.bind(store), theirs: 0, own: 0, known: 0, cameWith: stored(store).t, cameFrom: '', unseen: [] as { part: Part; value: string }[], unshown: null as { groups: boolean } | null, told: false, entered: false, renamed: false, swapped: null as { at: number; from: Store; taken: boolean } | null });
   const sides = [sideOf(createFakeSavedViewStore([viewOf('one', '1')])), sideOf(createFakeSavedViewStore([viewOf('two', '5')]))] as const;
   let side: ReturnType<typeof sideOf> = sides[0];
-  /** What a store was sent and has not answered, and each save that was pressed and has no answer yet, one that waits for another included. */
-  type Sent = { of: typeof side; store: () => Promise<void>; stored: boolean; done: () => void };
+  side.entered = true;
+  /** What a store was sent and has not answered: `press` for an overwrite, none for a new name. */
+  type Press = { panels: string; known: number; record: number; visit: number; accepted: boolean };
+  type Sent = { of: typeof side; press: Press | null; record: number; store: () => Promise<void>; stored: boolean; went: boolean; done: () => void };
   const waiting: Sent[] = [];
-  type Press = { panels: string; known: number; record: number; visit: number; allowed: boolean };
   const pressed: Press[] = [];
+  /** The press that is being made, for the write it sends. */
+  let making: Press | null = null;
+  let last = '' as string;
+  /** The own overwrites without an answer, from the record the screen has or from another one. */
+  const running = (from: 'this record' | 'another') => waiting.filter(({ press }) => press !== null && (press.record === record) === (from === 'this record'));
   for (const of of sides) {
     of.store.update = (...args) => new Promise(done => {
       if (of !== side) wrong.push('sent to a store that was replaced');
-      const [, patch] = args;
+      const [, patch, { expectedVersion }] = args, press = 'context' in patch ? making : null, { swapped } = of;
+      if (press && running('this record').length > 0) wrong.push('sent while an overwrite of the record ran');
+      const judged = !swapped || swapped.from === of.store || (expectedVersion > swapped.at && !swapped.taken);
       let result: Awaited<ReturnType<Store['update']>>;
-      const sent: Sent = { of, stored: false, done: () => { done(result); }, store: async () => {
+      const sent: Sent = { of, press, record, stored: false, went: false, done: () => { done(result); }, store: async () => {
         sent.stored = true;
         const before = stored(of.store);
         result = await of.write(...args);
-        // A new name leaves the content alone.
-        if (!result.ok || !('context' in patch)) return;
+        sent.went = result.ok;
+        if (!press) { if (result.ok) of.renamed = true; return; }
+        if (of.renamed) press.accepted = true;
+        if (!result.ok) return;
         const after = stored(of.store);
-        if (!of.asOpen) {
+        if (judged) {
           for (const { part, value } of of.unseen) if (before[part] === value && after[part] !== value) wrong.push(`(i) replaced unseen: ${part}`);
           if (of.unshown && 'panels' in patch && JSON.stringify(before) !== JSON.stringify(after)) wrong.push('(i) replaced a copy that was never shown as a whole');
           if (!of.told && madeIn(before.p).some(id => !madeIn(after.p).includes(id))) wrong.push('(iii) dropped an own saved chart');
         }
-        Object.assign(of, { unseen: of.unseen.filter(({ part }) => before[part] === after[part]), unshown: null, told: false, own: of.theirs, cameWith: after.t });
+        Object.assign(of, { unseen: of.unseen.filter(({ part }) => before[part] === after[part]), unshown: null, told: false, own: of.theirs, cameWith: after.t, cameFrom: JSON.stringify(after), renamed: false, swapped: null });
       } };
       waiting.push(sent);
     });
   }
 
   let address = `/mars/${MENU}?v=1&q=1`, hidden = false, closed = false, count = 0, scope = false;
-  /**
-   * A save was on its way when the view was handed out anew and its record could not go on. That record knows only its version, so its first conflict with
-   * oneself is allowed. It ends with a press on that record that goes through or that the person sees refused, once nothing from before it is on its way, or with a pick.
-   */
+  /** Case (b), for the record the screen has. */
   let behind = false, record = 0, visit = 0;
-  const begins = () => { record += 1; if (waiting.length > 0) behind = true; };
+  const begins = (raised = false) => { if (running('this record').length + running('another').length > 0 && !raised) behind = true; record += 1; };
+  /** The view is handed to the screen again. In a store that took the place of another, at a number the record had reached, its copy counts as the open one. */
+  const handedAgain = () => { const { swapped, store } = side; if (swapped && swapped.from !== store && store.rows.get('chart')!.version <= swapped.at) swapped.taken = true; };
   const conditions = ['1'];
   const q = () => new URLSearchParams((hidden ? address : window.location.search).split('?')[1]).get('q') ?? '';
   const edit = (value: string) => { conditions.push(value); return move(() => { platform.setPage({ q: value }); }); };
@@ -145,11 +167,22 @@ async function play(order: readonly Act[]): Promise<string[]> {
     side.unshown = { groups: side.unshown?.groups === true || part === 't' };
     side.unseen = [...side.unseen.filter(other => other.part !== part), { part, value }];
   };
-  const tell = (of: typeof side) => { Object.assign(of, { unseen: [], unshown: null, told: true, known: of.theirs, cameWith: stored(of.store).t }); };
-  const land = async () => { const sent = waiting.shift()!; await act(async () => { if (!sent.stored) await sent.store(); sent.done(); }); await quiet(); };
+  const tell = (of: typeof side) => { Object.assign(of, { unseen: [], unshown: null, told: true, known: of.theirs, cameWith: stored(of.store).t, cameFrom: JSON.stringify(stored(of.store)) }); };
+  /** The record's number is of another store, and this one has not reached it. */
+  const numberIsHigher = (of: typeof side) => of.swapped !== null && of.swapped.at >= of.store.rows.get('chart')!.version;
+  const land = async (sent: Sent) => {
+    waiting.splice(waiting.indexOf(sent), 1);
+    await act(async () => {
+      if (!sent.stored) await sent.store();
+      if (!sent.press && sent.went && sent.record === record && !behind && running('this record').length === 0) sent.of.renamed = false;
+      sent.done();
+    });
+    await quiet();
+  };
   const comesBack = async (withPage: boolean) => {
+    handedAgain();
     // The view hands out what is stored, which is not what a save on its way took, or the tab was closed and has no record.
-    if (waiting.length > 0 && (closed || pressed.some(({ panels }) => panels !== stored(side.store).p))) begins();
+    if (closed || running('this record').some(({ press }) => press!.panels !== stored(side.store).p)) begins();
     outlet = withPage;
     visit += 1;
     await move(() => { tabs.activate('a', address); });
@@ -163,54 +196,69 @@ async function play(order: readonly Act[]): Promise<string[]> {
     make: () => move(() => { shown.make(charts(...(shown.panels?.instances.map(({ id }) => id) ?? []), `made${count}`)); }),
     regroup: () => move(() => { shown.regroup(groups(`g${count}`)); }),
     save: () => {
-      const of = side, mine: Press = { panels: JSON.stringify(shown.panels?.instances.map(({ id }) => id) ?? []), known: of.known, record, visit, allowed: behind || of.asOpen };
+      const of = side, mine: Press = { panels: JSON.stringify(shown.panels?.instances.map(({ id }) => id) ?? []), known: of.known, record, visit, accepted: behind || of.swapped !== null || running('another').length > 0 };
+      const runs = running('this record').length > 0;
       pressed.push(mine);
+      making = mine;
       return move(() => {
         const over = views.startSave().overwrite();
         // The shell asks about the values of another Scope first, and the person agrees.
         of.unseen = of.unseen.filter(({ value }) => value !== over.loss?.crossScope?.savedScopeId);
         void over.save().then(result => {
           pressed.splice(pressed.indexOf(mine), 1);
-          const refused = !result.ok && result.reason === 'conflict';
-          if (refused && !mine.allowed && of.theirs === Math.max(mine.known, of.own)) wrong.push('(ii) conflicted with oneself');
-          if (mine.record === record && (result.ok || (refused && !hidden))) behind = pressed.some(other => other.record !== record);
+          last = result.ok ? 'saved' : 'code' in result ? result.code : result.reason;
+          if ((last === 'saving') !== runs || !['saved', 'conflict', 'saving'].includes(last)) wrong.push(`a press ended as ${last}`);
+          const refused = last === 'conflict';
+          if (refused && !mine.accepted && of.theirs === Math.max(mine.known, of.own)) wrong.push('(ii) conflicted with oneself');
+          if (mine.record === record && (result.ok || (refused && !hidden && mine.visit === visit))) behind = running('another').length > 0;
           if (refused && !hidden && of === side) {
             const { known } = of;
             tell(of);
-            // The list is read again only where the answer finds the screen of the press; elsewhere the same copy of theirs is a conflict once more.
+            // The list is read again only where the answer finds the screen of the press; elsewhere the same copy is a conflict once more.
             if (mine.record !== record || mine.visit !== visit) of.known = known;
+            else { of.renamed = false; if (!numberIsHigher(of)) of.swapped = null; }
           }
         });
-      });
+      }).finally(() => { making = null; });
     },
     stored: async () => { const next = waiting.find(sent => !sent.stored); if (next) await next.store(); },
-    answer: () => (waiting.length > 0 ? land() : undefined),
+    storedLast: async () => { const next = waiting.filter(sent => !sent.stored).at(-1); if (next) await next.store(); },
+    answer: () => (waiting.length > 0 ? land(waiting[0]!) : undefined),
+    answerLast: () => (waiting.length > 0 ? land(waiting.at(-1)!) : undefined),
     leave: async () => { address = window.location.pathname + window.location.search; await move(() => { tabs.open('b', `/mars/${MENU}?v=1&q=zz`); }); hidden = true; },
     close: () => { act(() => { tabs.forget('a'); }); closed = true; },
     return: () => comesBack(true),
     returnFirst: () => comesBack(false),
     page: () => { if (outlet) return undefined; outlet = true; return move(() => { redraw(); }); },
-    pick: async () => { if (waiting.length > 0) return; await move(() => { void views.select('chart'); }); tell(side); begins(); side.asOpen = false; behind = false; },
-    renew: () => { begins(); return move(() => { listeners.forEach(listener => listener()); }); },
-    scope: () => { begins(); scope = !scope; return move(() => { platform.setGlobal({ scopeId: scope ? 'MEM2' : 'MEM' }); }); },
+    pick: async () => { await move(() => { void views.select('chart'); }); tell(side); Object.assign(side, { renamed: false, swapped: null }); behind = false; begins(); },
+    renew: () => { handedAgain(); begins(running('this record').some(({ press }) => press!.panels === stored(side.store).p)); return move(() => { listeners.forEach(listener => listener()); }); },
+    scope: () => { handedAgain(); begins(); scope = !scope; return move(() => { platform.setGlobal({ scopeId: scope ? 'MEM2' : 'MEM' }); }); },
     read: () => move(() => { views.refresh(); }),
-    rename: async () => {
-      act(() => { void views.update('chart', { name: `n${count}` }, { expectedVersion: side.store.rows.get('chart')!.version }); });
-      await quiet();
-      while (waiting.length > 0) await land();
-    },
+    rename: async () => { act(() => { void views.update('chart', { name: `n${count}` }, { expectedVersion: side.store.rows.get('chart')!.version }); }); await quiet(); },
     theirCondition: () => theirs({ page: [['q', `c${count}`]] }, 'q'),
     theirSameCondition: () => theirs({ page: [['q', q()]] }, 'q'),
+    theirOldCondition: () => theirs({ page: [['q', '1']] }, 'q'),
     theirPanels: () => theirs({ panels: charts(`c${count}`) }, 'p'),
     theirGroups: () => theirs({ tables: { rows: groups(`c${count}`) } }, 't'),
     theirNoGroups: () => theirs({ tables: {} }, 't'),
     theirOldGroups: () => theirs({ tables: { rows: groups('one') } }, 't'),
     theirElsewhere: () => theirs({ savedScopeId: `ELSEWHERE${count}`, context: { lineNames: ['L1'] } }, 'c'),
-    store: async () => { side = side === sides[0] ? sides[1] : sides[0]; side.asOpen = true; await move(() => { drawn.rerender(tree(side.store)); }); },
+    store: async () => {
+      const from = side, kept = Array.from({ length: sessionStorage.length }, (_, at) => sessionStorage.key(at)!).find(key => key.includes('open-version') && key.includes('"a"'));
+      side = side === sides[0] ? sides[1] : sides[0];
+      side.swapped = (from.swapped && { ...from.swapped, taken: false }) ?? { at: Number.parseInt(sessionStorage.getItem(kept!)!, 10), from: from.store, taken: false };
+      Object.assign(side, { cameWith: from.cameWith, cameFrom: from.cameFrom });
+      if (!side.entered) {
+        const { q, p, t } = stored(side.store);
+        Object.assign(side, { entered: true, theirs: side.theirs + 1, unseen: [{ part: 'q', value: q }, { part: 'p', value: p }, { part: 't', value: t }], unshown: { groups: true } });
+      }
+      record += 1;
+      await move(() => { drawn.rerender(tree(side.store)); }); },
   };
   /** Takes what the screen shows now off what it has not shown. */
   const look = () => {
     side.unseen = side.unseen.filter(({ part, value }) => part !== 't' || value !== side.cameWith);
+    if (JSON.stringify(stored(side.store)) === side.cameFrom) side.unshown = null;
     if (hidden) return;
     const now: Record<Part, string | null> = { q: q(), p: outlet ? JSON.stringify(shown.panels?.instances.map(({ id }) => id) ?? []) : null, t: JSON.stringify({ rows: tableKept }), c: null }, held = stored(side.store);
     side.unseen = side.unseen.filter(({ part, value }) => now[part] !== value);
@@ -239,6 +287,11 @@ async function play(order: readonly Act[]): Promise<string[]> {
   await run('edit');
   await run('save');
   while (waiting.length > 0) await run('answer');
+  if ((last as string) === 'conflict') {
+    await run('save');
+    while (waiting.length > 0) await run('answer');
+    if (last !== 'saved' && !numberIsHigher(side)) wrong.push(`a conflict was followed by ${last}`);
+  }
   if (pressed.length > 0) wrong.push('a press was never answered');
   return [...new Set(wrong)];
 }
@@ -316,20 +369,52 @@ function splitOrders(steps: number): readonly (readonly Act[])[] {
   return found;
 }
 
+/**
+ * Every order of one save, stored and answered apart, one new name the person gives, stored and answered in any order with it, one other window that puts the
+ * first condition or column groups back after the save is stored, and one leave.
+ * Left out: an order that `play` ends like a shorter one, since it lets the tab return, answers what is left in turn and saves once more.
+ */
+function renameOrders(): readonly (readonly Act[])[] {
+  const found: (readonly Act[])[] = [];
+  for (const [change, back] of [['edit', 'theirOldCondition'], ['regroup', 'theirOldGroups']] as const) {
+    const grow = (order: readonly Act[]) => {
+      const has = (act: Act) => order.includes(act), waiting = (has('rename') ? 2 : 1) - order.filter(act => act === 'answer' || act === 'answerLast').length;
+      if (has(back) && has('rename') && !(order.at(-1) === 'answer' && !has('leave'))) found.push(order);
+      if (!has('stored') && !has('answer')) grow([...order, 'stored']);
+      if (!has(back) && (has('stored') || has('answer'))) grow([...order, back]);
+      if (!has('rename') && !has('leave')) grow([...order, 'rename']);
+      if (waiting > 0 && !has('answer')) grow([...order, 'answer']);
+      if (waiting === 2 && !has('answerLast')) grow([...order, 'answerLast']);
+      if (!has('leave') && has('rename')) grow([...order, 'leave']);
+    };
+    grow([change, 'save']);
+  }
+  return found;
+}
+
+/** A row takes a few seconds, and many times that beside every other suite. One that is cut off goes on playing into the next row. */
+const LOADED = 180_000;
+
 describe('an overwrite in generated orders (#4523)', () => {
-  it('goes against none of the three in every order of make, save, answer, leave and return up to six steps', { timeout: 60_000 }, async () => {
+  it('goes against none of the three in every order of make, save, answer, leave and return up to six steps', { timeout: LOADED }, async () => {
     const { played, failed } = await playAll(smallOrders(6));
     expect(failed).toBe('');
     expect(played).toBe(507);
   });
 
-  it('goes against none of the three in every order of a save that is stored before it is answered, up to seven steps', { timeout: 60_000 }, async () => {
-    const { played, failed } = await playAll(splitOrders(7));
+  it.each([0, 1, 2])('goes against none of the three in every order of a save that is stored before it is answered, up to seven steps (part %d of three)', { timeout: LOADED }, async part => {
+    const { played, failed } = await playAll(splitOrders(7).filter((_, at) => at % 3 === part));
     expect(failed).toBe('');
-    expect(played).toBe(1230);
+    expect(played).toBe(410);
   });
 
-  it.each([1000, 2000, 3000])('goes against none of the three in the orders drawn from %d', { timeout: 60_000 }, async seed => {
+  it('goes against none of the three in every order of a save, a new name and what another window puts back', { timeout: LOADED }, async () => {
+    const { played, failed } = await playAll(renameOrders());
+    expect(failed).toBe('');
+    expect(played).toBe(234);
+  });
+
+  it.each([1000, 2000, 3000])('goes against none of the three in the orders drawn from %d', { timeout: LOADED }, async seed => {
     expect(await playAll(drawnOrders(seed, 200))).toEqual({ played: 200, failed: '' });
   });
 });

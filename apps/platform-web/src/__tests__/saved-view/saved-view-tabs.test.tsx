@@ -235,3 +235,32 @@ it('a chart saved slowly while its tab is left, shown and left again: the next s
   expect(stored()).toEqual({ version: 3, module: 'PM2', charts: ['chart-1', 'chart-2'] });
   expect([await seen(), shownStep()]).toEqual([{ open: true, changed: false, charts: 2, stored: 2 }, ['Module: PM2']]);
 });
+
+it('while a save has no answer, «현재 뷰에 저장» from the menu and from the save dialog says so and sends nothing, and pressed after the answer it stores what was made meanwhile', async () => {
+  const SAVING = '저장하는 중입니다. 끝난 뒤 다시 저장하세요.';
+  const { update } = store;
+  let answer = () => {}, sent = 0;
+  const waits = new Promise<void>(resolve => { answer = resolve; });
+  store.update = async (...args) => { sent += 1; await waits; return update(...args); };
+  await click(control('button', 'PM2 단계로 이동'));
+  await saveOver(true);
+  await makeChart();
+  await saveOver(true);
+  expect(screen.getByText(SAVING)).toBeVisible();
+  const kept = { open: true, changed: true, charts: 2, stored: 1 };
+  expect([sent, await seen()]).toEqual([1, kept]);
+
+  await inBar('저장', button => { fireEvent.keyDown(button, { key: 'ArrowDown' }); });
+  await click(await waitFor(() => control('[role=menuitem]', /새 뷰로 저장/)));
+  const dialog = within(await screen.findByRole('dialog', { name: '뷰 저장' }));
+  fireEvent.click(dialog.getByRole('radio', { name: /현재 뷰 갱신/ }));
+  await click(dialog.getByRole('button', { name: '저장' }));
+  expect(dialog.getByText(new RegExp(SAVING))).toBeVisible();
+  answer();
+  await settle();
+  expect([sent, store.rows.get('Chart')!.version]).toEqual([1, 2]);
+  // The same dialog saves what it was opened with.
+  await click(dialog.getByRole('button', { name: '저장' }));
+  await waitFor(() => { expect(screen.queryByRole('dialog', { name: '뷰 저장' })).toBeNull(); });
+  expect([sent, store.rows.get('Chart')!.version, await seen()]).toEqual([2, 3, { ...kept, changed: false, stored: 2 }]);
+});

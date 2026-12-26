@@ -1,4 +1,5 @@
-import type { SavedView, SavedViewSupport } from '@ap/contracts';
+import { useInsertionEffect, useState } from 'react';
+import type { SavedView, SavedViewStore, SavedViewSupport } from '@ap/contracts';
 import { jsonEqual } from '../json-equal';
 import { keepOpenVersion } from './selection-storage';
 
@@ -33,53 +34,85 @@ export type OpenView = {
    * this one can undo what that overwrite stored. It never goes on to one that was only handed out.
    */
   onlyVersion: boolean;
-  /** The record a renewed session began in its place while an overwrite had no answer, with what that one sends on its screen: the answer raises it too. */
-  renewed: OpenView | null;
-  /** Its tab was closed: nothing opens from it, and it still takes the answers of what it sent. */
+  /** Its tab was closed while an overwrite had no answer: nothing opens from it, and it goes with that answer. */
   closed: boolean;
-  /** The overwrites that are not answered yet, in their order. */
-  sent: readonly SentOverwrite[];
+  /** The one overwrite that has no answer yet. Until it has, only that answer moves the record, and no other overwrite is sent. */
+  running: RunningOverwrite | null;
 };
-/** `goesOn`: whether the next may go after it. `left`: the copy it went over, or the one it stored. */
-export type OverwriteEnd = { readonly goesOn: boolean; readonly left: Pick<OpenView, 'view' | 'version'> };
-/** `panels`: what it took, left out where it leaves the stored ones. */
-export type SentOverwrite = { readonly panels: unknown; readonly ended: Promise<OverwriteEnd> };
+export type RunningOverwrite = {
+  /** The panels the store has once it is stored; undefined where the screen cannot know them. */
+  readonly panels: unknown;
+  /** The record a renewed session began with those panels on its screen: the answer raises that one too. */
+  renewed: OpenView | null;
+  /** What it stored, once that is answered. */
+  stored: Pick<OpenView, 'view' | 'version'> | null;
+};
 
 export type OpenRecords = ReturnType<typeof createOpenRecords>;
-/**
- * The open records of one store and person (#4523). A main screen's outlives the mounted screen, so a late answer and a tab that comes back find it.
- * Another store or person gets other records. `before`: those of the store that was replaced. What is open stays open in the new one, as records of its own,
- * so no answer of the old store reaches them.
- */
-export function createOpenRecords(before?: { all: () => readonly OpenView[] }) {
-  const byPlace = new Map((before?.all() ?? []).map(open => [open.place, { ...open, sent: [] }] as [string, OpenView]));
-  return {
+/** `before`: the records of a store that was replaced. What is open stays open in the new one, as records of its own, so no answer of the old store reaches them. */
+function createOpenRecords(before: readonly OpenView[] = []) {
+  const byPlace = new Map(before.filter(open => !open.closed)
+    .map(open => [open.place, { ...open, onlyVersion: open.onlyVersion || open.running !== null, running: null }] as [string, OpenView]));
+  /** The only place where the version of a record changes. The kept one follows while the record is still its place's, so a record that began there since keeps its own. */
+  const raise = (open: OpenView, view: OpenableView) => {
+    Object.assign(open, { view, version: view.version, conflict: 'none', onlyVersion: false });
+    if (byPlace.get(open.place) === open && !records.ended) keepOpenVersion(open.keptAt, view.id, view.version);
+  };
+  const records = {
     all: (): readonly OpenView[] => [...byPlace.values()],
-    /** Their store or person is no longer the one on screen: nothing more is sent or kept for them. */
+    /** Another store or person took their place: no version is kept for them. */
     ended: false,
     at: (place: string): OpenView | null => byPlace.get(place) ?? null,
     /** The screen takes a copy. `version` is older than the copy's where something on the screen is from an older one. */
     begin(open: Pick<OpenView, 'place' | 'tab' | 'keptAt' | 'scopeId' | 'revision' | 'view' | 'version' | 'onlyVersion'>, screen: object): OpenView {
-      const record: OpenView = { ...open, takenBy: new WeakSet([screen]), conflict: 'none', renewed: null, closed: false, sent: [] };
+      const record: OpenView = { ...open, takenBy: new WeakSet([screen]), conflict: 'none', closed: false, running: null };
       byPlace.set(open.place, record);
       keepOpenVersion(open.keptAt, open.view.id, open.version);
       return record;
     },
-    /**
-     * The record goes on to `view` as the store has it: the only place where the version of a record changes. The kept version follows while the record is
-     * still its place's, also with its tab closed, so a record that began there since keeps its own.
-     */
-    move(open: OpenView, view: OpenableView) {
-      const { renewed, version } = open;
-      Object.assign(open, { view, version: view.version, conflict: 'none', onlyVersion: false });
-      if (byPlace.get(open.place) === open && !this.ended) keepOpenVersion(open.keptAt, view.id, view.version);
-      // One that sent an overwrite of its own since is told by that one's answer what the store holds.
-      if (renewed?.version === version && renewed.conflict === 'none' && renewed.sent.length === 0) this.move(renewed, structuredClone(view));
+    /** The record goes on to `view` as the store has it, for any reason but the answer of its own overwrite: while one runs it stays. */
+    move(open: OpenView, view: OpenableView) { if (!open.running) raise(open, view); },
+    run(open: OpenView, panels: unknown): RunningOverwrite {
+      open.running = { panels, renewed: null, stored: null };
+      return open.running;
+    },
+    /** The running overwrite of the record has ended; `view` is what it stored, null where it stored nothing. */
+    finish(open: OpenView, running: RunningOverwrite, view: OpenableView | null) {
+      open.running = null;
+      if (view) {
+        running.stored = structuredClone({ view, version: view.version });
+        raise(open, view);
+        const { renewed } = running;
+        if (renewed && byPlace.get(renewed.place) === renewed && renewed.conflict === 'none' && view.version > renewed.version) records.move(renewed, structuredClone(view));
+      }
+      if (open.closed && byPlace.get(open.place) === open) byPlace.delete(open.place);
     },
     drop(place: string) { byPlace.delete(place); },
     /** A live tab was closed: opened again, it starts as after a reload. */
-    close(tab: string) { for (const open of byPlace.values()) if (open.tab === tab) open.closed = true; },
+    close(tab: string) {
+      for (const open of [...byPlace.values()]) if (open.tab === tab) { if (open.running) open.closed = true; else byPlace.delete(open.place); }
+    },
   };
+  return records;
+}
+/**
+ * The open records of one store and person (#4523). The provider holds those of the main screens, which outlive the mounted screen, so a late answer and
+ * a tab that comes back find them; a pane holds its own. A store that is taken away and given back is the same one.
+ */
+export function useOpenRecords(store: SavedViewStore | undefined, userId: string): OpenRecords {
+  const [held, setHeld] = useState(() => ({ store, userId, records: createOpenRecords() }));
+  let { records } = held;
+  const current = store ?? held.store;
+  // Render-phase state adjustment, so no screen reaches the records an answer of the store before still finds.
+  if (held.store !== current || held.userId !== userId) {
+    records = createOpenRecords(held.userId === userId ? records.all() : []);
+    setHeld({ store: current, userId, records });
+  }
+  useInsertionEffect(() => {
+    records.ended = false;
+    return () => { records.ended = true; };
+  }, [records]);
+  return records;
 }
 
 /** Whether the screen can take the view's content: a menu view of another schema version is never handed to it. */
@@ -94,9 +127,9 @@ function contentOf(view: OpenableView) {
   return rest;
 }
 
-/** Whether the store's answer to a write of this screen, such as a new name, leaves the content the record's own, so the record may take its version. */
+/** Whether the store's answer to a write of this screen, such as a new name, leaves the content the record's own, so the record may take its version. Never where only the version is known. */
 export const keepsContent = (open: OpenView, view: OpenableView): boolean =>
-  view.id === open.view.id && open.version === open.view.version && view.version > open.version && jsonEqual(contentOf(open.view), contentOf(view));
+  !open.onlyVersion && view.id === open.view.id && open.version === open.view.version && view.version > open.version && jsonEqual(contentOf(open.view), contentOf(view));
 
 /** Whether the store's copy has the panels, or the column groups, of the copy the screen came from. False where only the version of that one is known. */
 const sameParts = (part: 'panels' | 'tables') => (open: OpenView, view: OpenableView): boolean => {
@@ -107,11 +140,11 @@ export const samePanels = sameParts('panels');
 export const sameTables = sameParts('tables');
 
 /**
- * The copy a list read brings after a conflict the person was told of, for the record to go on to. Null where it stays: without such a conflict, with
- * nothing newer, or with a copy of another menu version.
+ * The copy a list read brings after a conflict the person was told of, for the record to go on to. Null where it stays: without such a conflict, while
+ * an overwrite runs, with nothing newer, or with a copy of another menu version.
  */
 export function readAfterConflict(open: OpenView, view: OpenableView | undefined, support: Pick<SavedViewSupport, 'menuSchemaVersion'>): OpenableView | null {
-  if (open.conflict === 'none' || !view || view.version <= open.version) return null;
+  if (open.running || open.conflict === 'none' || !view || view.version <= open.version) return null;
   if (isOpenable(view, support)) return view;
   open.conflict = 'stale-schema';
   return null;

@@ -30,7 +30,7 @@ import { createSessionDraftStore } from './sessionDraft';
 import { createNavigationGuard } from './navigationGuard';
 import { createSupportRegistry } from '../saved-view/useSavedViewSupport';
 import { createViewSlotStore } from '../saved-view/table-slots';
-import { createOpenRecords } from '../saved-view/open-view';
+import { useOpenRecords } from '../saved-view/open-view';
 
 const NO_EQUIPMENT_AXES: readonly EquipmentAxisDescriptor[] = [];
 const NO_SLOTS: PlatformSlots = {};
@@ -317,20 +317,7 @@ export function PlatformProvider({ adapter, registry, location: firstLocation = 
   const [savedViewChanges] = useState(createSavedViewChanges);
   const [savedViewSupports] = useState(createSupportRegistry);
   const savedViewSlots = useMemo(() => createViewSlotStore(gen), [gen]);
-  // One set of open records per store and person (#4523). Render-phase state adjustment, so no screen reaches the records an answer of the store before still finds.
-  const [heldRecords, setHeldRecords] = useState(() => ({ store: savedViews, userId, openRecords: createOpenRecords() }));
-  let { openRecords } = heldRecords;
-  // A store that is taken away and given back is the same one.
-  const recordStore = savedViews ?? heldRecords.store;
-  if (heldRecords.store !== recordStore || heldRecords.userId !== userId) {
-    openRecords = createOpenRecords(heldRecords.userId === userId ? heldRecords.openRecords : undefined);
-    setHeldRecords({ store: recordStore, userId, openRecords });
-  }
-  const hasStore = savedViews !== undefined;
-  useInsertionEffect(() => {
-    openRecords.ended = !hasStore;
-    return () => { openRecords.ended = true; };
-  }, [openRecords, hasStore]);
+  const openRecords = useOpenRecords(savedViews, userId);
   const [guard] = useState(createNavigationGuard);
   // A new session generation never asks: a request still open for the old one is dropped (never confirmed).
   useEffect(() => { guard.dropRequest(); }, [guard, gen]);
