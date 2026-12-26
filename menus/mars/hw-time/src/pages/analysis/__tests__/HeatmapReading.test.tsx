@@ -97,9 +97,9 @@ it.each(cases)('projects the HW Time reason without repeating the verdict in $pa
 
 const verdicts = { over: { value: 9, lower: 1, upper: 4, status: 'over' }, under: { value: 0.5, lower: 1, upper: 4, status: 'under' } } as const satisfies Record<string, HtmJudgement>;
 it.each([
-  { panel: 'heatmap', lang: 'ko', legend: ['정상', '상한 초과', '하한 미달', '판정 불가', '미측정'], over: 'HTM 상한 초과' },
-  { panel: 'equipmentDays', lang: 'ko', legend: ['정상', '상한 초과', '하한 미달', '판정 불가', '미측정'], over: 'HTM 상한 초과' },
-  { panel: 'heatmap', lang: 'en', legend: ['Normal', 'Over upper limit', 'Under lower limit', 'Unjudgeable', 'Not measured'], over: 'Above HTM upper' },
+  { panel: 'heatmap', lang: 'ko', legend: ['정상', '상한 초과', '하한 미달', '판정 불가'], over: 'HTM 상한 초과' },
+  { panel: 'equipmentDays', lang: 'ko', legend: ['정상', '상한 초과', '하한 미달', '판정 불가'], over: 'HTM 상한 초과' },
+  { panel: 'heatmap', lang: 'en', legend: ['Normal', 'Over upper limit', 'Under lower limit', 'Unjudgeable'], over: 'Above HTM upper' },
 ] as const)('lists over and under once in the $panel legend and keeps the judgement in the checkbox name ($lang)', async ({ panel, lang, legend, over }) => {
   const storage = memoryStorage();
   storage.setItem('platform:lang', lang);

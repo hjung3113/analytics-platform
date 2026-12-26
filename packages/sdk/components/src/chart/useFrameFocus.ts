@@ -11,9 +11,10 @@ export function useFrameFocusAnchors() {
   const focusRangeForm = useRef(false);
   const applyRangeButton = useRef<HTMLButtonElement | null>(null);
   const annotateButton = useRef<HTMLButtonElement | null>(null);
+  const tableToggle = useRef<HTMLButtonElement | null>(null);
   return {
     brushToggle, zoomInButton, rangeStart,
-    focusRangeForm, applyRangeButton, annotateButton,
+    focusRangeForm, applyRangeButton, annotateButton, tableToggle,
   };
 }
 
@@ -62,11 +63,12 @@ export function useFrameFocusReveal(
 /** Shows a whole row of controls with the least scroll. `revealFocused` writes scroll offsets directly, so there is no motion to reduce. */
 export const revealRow = (row: HTMLElement | null) => { if (row) revealFocused(row, { roundingRoom: 1 }); };
 
-/** Moves the focus to the plot of the chart frame inside `within`, drawn or empty. False when there is none (06 §16). */
+/** Moves the focus to the plot of the chart frame inside `within`, drawn or empty. False when there is none or it cannot take focus (06 §16). */
 export function focusChartPlot(within: HTMLElement): boolean {
   const plot = within.querySelector<HTMLElement>('[data-chart-plot]');
-  plot?.focus({ preventScroll: true });
-  return plot !== null;
+  if (!plot || plot.closest('[hidden]')) return false;
+  plot.focus({ preventScroll: true });
+  return plot.ownerDocument.activeElement === plot;
 }
 
 export function useFramePlotFocus() {

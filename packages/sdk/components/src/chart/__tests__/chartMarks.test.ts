@@ -37,10 +37,10 @@ describe('chart theme defaults (#2725)', () => {
       expect([x.get(['axisLabel', 'fontSize']), y.get(['nameTextStyle', 'fontSize'])]).toEqual([12, 12]);
     });
   });
-  it('lays bars out at most 40px wide with 35% category and 12% bar gaps', () => {
+  it('lays upright Frame columns out at most 64px wide (theme default 40px) with 35% category and 12% bar gaps', () => {
     resolved(frame([series('a', 'bar')]), model => {
       const bar = model.getSeriesByIndex(0);
-      expect([bar.get('barMaxWidth'), bar.get('barCategoryGap'), bar.get('barGap')]).toEqual([40, '35%', '12%']);
+      expect([bar.get('barMaxWidth'), bar.get('barCategoryGap'), bar.get('barGap')]).toEqual([64, '35%', '12%']);
     });
   });
 });

@@ -5,12 +5,15 @@ exports[`Pareto 1`] = `
   grid: { bottom: 24, containLabel: true, left: 24, right: 48, top: 32 },
   series: [
     {
+      barMaxWidth: 64,
+      barMinWidth: 0.0001,
       data: [
         { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(46,107,217)' }, value: 337.4667 },
         { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(46,107,217)' }, value: 60.1 },
         { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(46,107,217)' }, value: 8 },
         { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(46,107,217)' }, value: 0 }
       ],
+      sdkMark: 'bar',
       type: 'bar'
     },
     {
@@ -64,6 +67,8 @@ exports[`Pareto 1`] = `
       axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true },
       axisLine: { show: false },
       fitTitle: { name: '', unit: 'min' },
+      interval: 80,
+      max: 400,
       min: 0,
       name: 'min',
       splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
@@ -72,6 +77,7 @@ exports[`Pareto 1`] = `
     {
       axisLabel: { color: 'rgb(55,65,81)', formatter: '{value}%', hideOverlap: true },
       axisLine: { show: false },
+      interval: 20,
       max: 100,
       min: 0,
       position: 'right',
@@ -87,11 +93,14 @@ exports[`Pareto: selection, other, target and marks 1`] = `
   grid: { bottom: 24, containLabel: true, left: 24, right: 48, top: 32 },
   series: [
     {
+      barMaxWidth: 64,
+      barMinWidth: 0.0001,
       data: [
         { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 1.5, color: 'rgb(46,107,217)' }, value: 337.4667 },
         { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(46,107,217)' }, value: 60.1 },
         { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(148,163,184)' }, value: 8 }
       ],
+      sdkMark: 'bar',
       type: 'bar'
     },
     {
@@ -143,6 +152,8 @@ exports[`Pareto: selection, other, target and marks 1`] = `
       axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true },
       axisLine: { show: false },
       fitTitle: { name: '', unit: 'min' },
+      interval: 80,
+      max: 400,
       min: 0,
       name: 'min',
       splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
@@ -151,6 +162,7 @@ exports[`Pareto: selection, other, target and marks 1`] = `
     {
       axisLabel: { color: 'rgb(55,65,81)', formatter: '{value}%', hideOverlap: true },
       axisLine: { show: false },
+      interval: 20,
       max: 100,
       min: 0,
       position: 'right',
@@ -166,7 +178,7 @@ exports[`box plot 1`] = `
   grid: { bottom: 24, containLabel: true, left: 24, right: 24, top: 24 },
   series: [
     {
-      boxWidth: [ 24, 24 ],
+      boxWidth: [ '65%', 64 ],
       data: [
         { itemStyle: { borderColor: 'rgb(46,107,217)', borderWidth: 1.5, color: 'rgb(46,107,217)' }, value: [ -2, 0, 1.5, 4, 9 ] },
         { itemStyle: { borderColor: 'rgb(11,127,117)', borderWidth: 1.5, color: 'rgb(11,127,117)' }, value: [ '-', '-', '-', '-', '-' ] },
@@ -182,6 +194,7 @@ exports[`box plot 1`] = `
         silent: true,
         symbol: 'none'
       },
+      sdkMark: 'boxplot',
       type: 'boxplot'
     },
     {
@@ -189,10 +202,47 @@ exports[`box plot 1`] = `
       symbolSize: 5,
       type: 'scatter'
     },
-    { data: [ { value: [ 0, 1.5 ] }, { value: [ 2, 3.123 ] } ], itemStyle: { color: 'rgb(255,255,255)' }, symbol: 'rect', symbolSize: [ 24, 2 ], type: 'scatter', z: 3 },
+    {
+      data: [ { value: [ 0, 1.5 ] }, { value: [ 2, 3.123 ] } ],
+      encode: { x: 0, y: 1 },
+      itemStyle: { color: 'rgb(255,255,255)' },
+      renderItem: {
+        calls: [
+          { args: 0, result: { shape: { height: 2, width: 64, x: -32, y: 196 }, style: { fill: 'visual:color' }, type: 'rect' } },
+          { args: 1, result: { shape: { height: 2, width: 64, x: -12, y: 192.754 }, style: { fill: 'visual:color' }, type: 'rect' } }
+        ]
+      },
+      type: 'custom',
+      z: 3
+    },
+    {
+      animation: false,
+      clip: true,
+      data: [ [ 1, 0.5 ] ],
+      renderItem: {
+        calls: [
+          {
+            args: 0,
+            result: {
+              extra: { boxNullCell: true },
+              shape: { height: 21, r: 2, width: 63, x: -21.5, y: 188.5 },
+              silent: true,
+              style: { fill: 'rgb(229,234,240)', lineDash: [ 3, 2 ], lineWidth: 1, stroke: 'rgb(102,112,131)' },
+              type: 'rect'
+            }
+          }
+        ]
+      },
+      silent: true,
+      tooltip: { show: false },
+      type: 'custom',
+      yAxisIndex: 1,
+      z: 2
+    },
     {
       data: [ [ 1, 0.5 ] ],
-      label: { color: 'rgb(55,65,81)', formatter: '미확인', position: 'inside', show: true },
+      fitText: 'caption',
+      label: { color: 'rgb(55,65,81)', formatter: '미측정', position: 'inside', show: true },
       silent: true,
       symbolSize: 0,
       tooltip: { show: false },
@@ -211,10 +261,10 @@ exports[`box plot 1`] = `
           args: [ { dataIndex: 0, seriesIndex: 0 } ],
           result: '그룹: A · Min: -2.0 min · Q1: 0.0 min · 중앙값: 1.5 min · Q3: 4.0 min · Max: 9.0 min · n: 40 · 이상치: -7.3 min; 14.0 min'
         },
-        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: '그룹: None · Min: 미확인 · Q1: 미확인 · 중앙값: 미확인 · Q3: 미확인 · Max: 미확인 · n: 미확인 · 이상치: 미확인' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: '그룹: None · Min: 미측정 · Q1: 미측정 · 중앙값: 미측정 · Q3: 미측정 · Max: 미측정 · n: 미측정 · 이상치: 미측정' },
         {
           args: [ { dataIndex: 2, seriesIndex: 0 } ],
-          result: '그룹: Synthetic unit with a very long name that no narrow panel can print whole · Min: 1.0 min · Q1: 2.0 min · 중앙값: 3.1 min · Q3: 4.0 min · Max: 5.0 min · n: 미확인 · 이상치: 없음'
+          result: '그룹: Synthetic unit with a very long name that no narrow panel can print whole · Min: 1.0 min · Q1: 2.0 min · 중앙값: 3.1 min · Q3: 4.0 min · Max: 5.0 min · n: 미측정 · 이상치: 없음'
         },
         { args: [ { dataIndex: 3, seriesIndex: 0 } ], result: '' },
         {
@@ -232,14 +282,19 @@ exports[`box plot 1`] = `
         },
         {
           args: [ { dataIndex: 1, seriesIndex: 2 } ],
-          result: '그룹: Synthetic unit with a very long name that no narrow panel can print whole · Min: 1.0 min · Q1: 2.0 min · 중앙값: 3.1 min · Q3: 4.0 min · Max: 5.0 min · n: 미확인 · 이상치: 없음'
+          result: '그룹: Synthetic unit with a very long name that no narrow panel can print whole · Min: 1.0 min · Q1: 2.0 min · 중앙값: 3.1 min · Q3: 4.0 min · Max: 5.0 min · n: 미측정 · 이상치: 없음'
         },
         { args: [ { dataIndex: 2, seriesIndex: 2 } ], result: '' },
         {
           args: [ { dataIndex: 0, seriesIndex: 3 } ],
           result: '그룹: A · Min: -2.0 min · Q1: 0.0 min · 중앙값: 1.5 min · Q3: 4.0 min · Max: 9.0 min · n: 40 · 이상치: -7.3 min; 14.0 min'
         },
-        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: '그룹: None · Min: 미확인 · Q1: 미확인 · 중앙값: 미확인 · Q3: 미확인 · Max: 미확인 · n: 미확인 · 이상치: 미확인' }
+        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: '그룹: None · Min: 미측정 · Q1: 미측정 · 중앙값: 미측정 · Q3: 미측정 · Max: 미측정 · n: 미측정 · 이상치: 미측정' },
+        {
+          args: [ { dataIndex: 0, seriesIndex: 4 } ],
+          result: '그룹: A · Min: -2.0 min · Q1: 0.0 min · 중앙값: 1.5 min · Q3: 4.0 min · Max: 9.0 min · n: 40 · 이상치: -7.3 min; 14.0 min'
+        },
+        { args: [ { dataIndex: 1, seriesIndex: 4 } ], result: '그룹: None · Min: 미측정 · Q1: 미측정 · 중앙값: 미측정 · Q3: 미측정 · Max: 미측정 · n: 미측정 · 이상치: 미측정' }
       ]
     },
     renderMode: 'html',
@@ -270,7 +325,7 @@ exports[`box plot: selection and marks 1`] = `
   grid: { bottom: 24, containLabel: true, left: 24, right: 24, top: 24 },
   series: [
     {
-      boxWidth: [ 24, 24 ],
+      boxWidth: [ '65%', 64 ],
       data: [
         { itemStyle: { borderColor: 'rgb(46,107,217)', borderWidth: 3, color: 'rgb(46,107,217)' }, value: [ -2, 0, 1.5, 4, 9 ] },
         { itemStyle: { borderColor: 'rgb(11,127,117)', borderWidth: 1.5, color: 'rgb(11,127,117)' }, value: [ '-', '-', '-', '-', '-' ] },
@@ -301,6 +356,7 @@ exports[`box plot: selection and marks 1`] = `
         silent: true,
         symbol: 'none'
       },
+      sdkMark: 'boxplot',
       type: 'boxplot'
     },
     {
@@ -308,10 +364,47 @@ exports[`box plot: selection and marks 1`] = `
       symbolSize: 5,
       type: 'scatter'
     },
-    { data: [ { value: [ 0, 1.5 ] }, { value: [ 2, 3.123 ] } ], itemStyle: { color: 'rgb(255,255,255)' }, symbol: 'rect', symbolSize: [ 24, 2 ], type: 'scatter', z: 3 },
+    {
+      data: [ { value: [ 0, 1.5 ] }, { value: [ 2, 3.123 ] } ],
+      encode: { x: 0, y: 1 },
+      itemStyle: { color: 'rgb(255,255,255)' },
+      renderItem: {
+        calls: [
+          { args: 0, result: { shape: { height: 2, width: 64, x: -32, y: 196 }, style: { fill: 'visual:color' }, type: 'rect' } },
+          { args: 1, result: { shape: { height: 2, width: 64, x: -12, y: 192.754 }, style: { fill: 'visual:color' }, type: 'rect' } }
+        ]
+      },
+      type: 'custom',
+      z: 3
+    },
+    {
+      animation: false,
+      clip: true,
+      data: [ [ 1, 0.5 ] ],
+      renderItem: {
+        calls: [
+          {
+            args: 0,
+            result: {
+              extra: { boxNullCell: true },
+              shape: { height: 21, r: 2, width: 63, x: -21.5, y: 188.5 },
+              silent: true,
+              style: { fill: 'rgb(229,234,240)', lineDash: [ 3, 2 ], lineWidth: 1, stroke: 'rgb(102,112,131)' },
+              type: 'rect'
+            }
+          }
+        ]
+      },
+      silent: true,
+      tooltip: { show: false },
+      type: 'custom',
+      yAxisIndex: 1,
+      z: 2
+    },
     {
       data: [ [ 1, 0.5 ] ],
-      label: { color: 'rgb(55,65,81)', formatter: '미확인', position: 'inside', show: true },
+      fitText: 'caption',
+      label: { color: 'rgb(55,65,81)', formatter: '미측정', position: 'inside', show: true },
       silent: true,
       symbolSize: 0,
       tooltip: { show: false },
@@ -330,10 +423,10 @@ exports[`box plot: selection and marks 1`] = `
           args: [ { dataIndex: 0, seriesIndex: 0 } ],
           result: '그룹: A · Min: -2.0 min · Q1: 0.0 min · 중앙값: 1.5 min · Q3: 4.0 min · Max: 9.0 min · n: 40 · 이상치: -7.3 min; 14.0 min'
         },
-        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: '그룹: None · Min: 미확인 · Q1: 미확인 · 중앙값: 미확인 · Q3: 미확인 · Max: 미확인 · n: 미확인 · 이상치: 미확인' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: '그룹: None · Min: 미측정 · Q1: 미측정 · 중앙값: 미측정 · Q3: 미측정 · Max: 미측정 · n: 미측정 · 이상치: 미측정' },
         {
           args: [ { dataIndex: 2, seriesIndex: 0 } ],
-          result: '그룹: Synthetic unit with a very long name that no narrow panel can print whole · Min: 1.0 min · Q1: 2.0 min · 중앙값: 3.1 min · Q3: 4.0 min · Max: 5.0 min · n: 미확인 · 이상치: 없음'
+          result: '그룹: Synthetic unit with a very long name that no narrow panel can print whole · Min: 1.0 min · Q1: 2.0 min · 중앙값: 3.1 min · Q3: 4.0 min · Max: 5.0 min · n: 미측정 · 이상치: 없음'
         },
         { args: [ { dataIndex: 3, seriesIndex: 0 } ], result: '' },
         {
@@ -351,14 +444,19 @@ exports[`box plot: selection and marks 1`] = `
         },
         {
           args: [ { dataIndex: 1, seriesIndex: 2 } ],
-          result: '그룹: Synthetic unit with a very long name that no narrow panel can print whole · Min: 1.0 min · Q1: 2.0 min · 중앙값: 3.1 min · Q3: 4.0 min · Max: 5.0 min · n: 미확인 · 이상치: 없음'
+          result: '그룹: Synthetic unit with a very long name that no narrow panel can print whole · Min: 1.0 min · Q1: 2.0 min · 중앙값: 3.1 min · Q3: 4.0 min · Max: 5.0 min · n: 미측정 · 이상치: 없음'
         },
         { args: [ { dataIndex: 2, seriesIndex: 2 } ], result: '' },
         {
           args: [ { dataIndex: 0, seriesIndex: 3 } ],
           result: '그룹: A · Min: -2.0 min · Q1: 0.0 min · 중앙값: 1.5 min · Q3: 4.0 min · Max: 9.0 min · n: 40 · 이상치: -7.3 min; 14.0 min'
         },
-        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: '그룹: None · Min: 미확인 · Q1: 미확인 · 중앙값: 미확인 · Q3: 미확인 · Max: 미확인 · n: 미확인 · 이상치: 미확인' }
+        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: '그룹: None · Min: 미측정 · Q1: 미측정 · 중앙값: 미측정 · Q3: 미측정 · Max: 미측정 · n: 미측정 · 이상치: 미측정' },
+        {
+          args: [ { dataIndex: 0, seriesIndex: 4 } ],
+          result: '그룹: A · Min: -2.0 min · Q1: 0.0 min · 중앙값: 1.5 min · Q3: 4.0 min · Max: 9.0 min · n: 40 · 이상치: -7.3 min; 14.0 min'
+        },
+        { args: [ { dataIndex: 1, seriesIndex: 4 } ], result: '그룹: None · Min: 미측정 · Q1: 미측정 · 중앙값: 미측정 · Q3: 미측정 · Max: 미측정 · n: 미측정 · 이상치: 미측정' }
       ]
     },
     renderMode: 'html',
@@ -376,10 +474,10 @@ exports[`box plot: selection and marks 1`] = `
       axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
       fitTitle: { name: '', unit: 'min' },
       max: {
-        calls: [ { args: [ { max: 9.37, min: 2 } ], result: 21.4 }, { args: [ { max: 0, min: -4.25 } ], result: 21.4 }, { args: [ { max: 0, min: 0 } ], result: 21.4 } ]
+        calls: [ { args: [ { max: 9.37, min: 2 } ], result: 30 }, { args: [ { max: 0, min: -4.25 } ], result: 30 }, { args: [ { max: 0, min: 0 } ], result: 30 } ]
       },
       min: {
-        calls: [ { args: [ { max: 9.37, min: 2 } ], result: -9 }, { args: [ { max: 0, min: -4.25 } ], result: -9 }, { args: [ { max: 0, min: 0 } ], result: -9 } ]
+        calls: [ { args: [ { max: 9.37, min: 2 } ], result: -10 }, { args: [ { max: 0, min: -4.25 } ], result: -10 }, { args: [ { max: 0, min: 0 } ], result: -10 } ]
       },
       name: 'min',
       splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
@@ -404,9 +502,10 @@ exports[`donut 1`] = `
         { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(11,127,117)' }, name: 'Own colour', value: 12 }
       ],
       emphasis: { focus: 'none', scale: false },
-      itemStyle: { borderRadius: 2 },
+      itemStyle: { borderRadius: 0 },
       label: { show: false },
       radius: [ '55%', '80%' ],
+      sdkMark: 'donut',
       selectedMode: false,
       type: 'pie'
     }
@@ -445,9 +544,10 @@ exports[`donut: selection, valueFormat, unclassified rest 1`] = `
         { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(229,234,240)' }, name: '미분류', value: 14.667000000000002 }
       ],
       emphasis: { focus: 'none', scale: false },
-      itemStyle: { borderRadius: 2 },
+      itemStyle: { borderRadius: 0 },
       label: { show: false },
       radius: [ '55%', '80%' ],
+      sdkMark: 'donut',
       selectedMode: false,
       type: 'pie'
     }
@@ -567,15 +667,7 @@ exports[`heatmap 1`] = `
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(165,99,0)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(165,99,0)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(165,99,0)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -594,22 +686,14 @@ exports[`heatmap 1`] = `
                 { args: null, result: '미측정\\n{statusGap| }\\n{status|○}' },
                 { args: [ 120, 60 ], result: '미측정\\n{statusGap| }\\n{status|○}' },
                 { args: [ 40, 24 ], result: '{status|○}' },
-                { args: [ 22, 22 ], result: '' },
+                { args: [ 22, 22 ], result: '{status|○}' },
                 { args: [ 6, 6 ], result: '' }
               ]
             },
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(102,112,131)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(102,112,131)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(102,112,131)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -635,15 +719,7 @@ exports[`heatmap 1`] = `
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(217,45,58)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(217,45,58)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(217,45,58)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -908,22 +984,14 @@ exports[`heatmap: categories 1`] = `
                 { args: null, result: '48.5\\n{statusGap| }\\n{status|◆}' },
                 { args: [ 120, 60 ], result: '48.5\\n{statusGap| }\\n{status|◆}' },
                 { args: [ 40, 24 ], result: '{status|◆}' },
-                { args: [ 22, 22 ], result: '' },
+                { args: [ 22, 22 ], result: '{status|◆}' },
                 { args: [ 6, 6 ], result: '' }
               ]
             },
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(165,99,0)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(165,99,0)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(165,99,0)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -942,22 +1010,14 @@ exports[`heatmap: categories 1`] = `
                 { args: null, result: '미측정\\n{statusGap| }\\n{status|○}' },
                 { args: [ 120, 60 ], result: '미측정\\n{statusGap| }\\n{status|○}' },
                 { args: [ 40, 24 ], result: '{status|○}' },
-                { args: [ 22, 22 ], result: '' },
+                { args: [ 22, 22 ], result: '{status|○}' },
                 { args: [ 6, 6 ], result: '' }
               ]
             },
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(102,112,131)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(102,112,131)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(102,112,131)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -976,22 +1036,14 @@ exports[`heatmap: categories 1`] = `
                 { args: null, result: '17.3\\n{statusGap| }\\n{status|■}' },
                 { args: [ 120, 60 ], result: '17.3\\n{statusGap| }\\n{status|■}' },
                 { args: [ 40, 24 ], result: '{status|■}' },
-                { args: [ 22, 22 ], result: '' },
+                { args: [ 22, 22 ], result: '{status|■}' },
                 { args: [ 6, 6 ], result: '' }
               ]
             },
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(217,45,58)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(217,45,58)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(217,45,58)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -1225,15 +1277,7 @@ exports[`heatmap: diverging 1`] = `
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(165,99,0)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(165,99,0)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(165,99,0)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -1252,22 +1296,14 @@ exports[`heatmap: diverging 1`] = `
                 { args: null, result: '미측정\\n{statusGap| }\\n{status|○}' },
                 { args: [ 120, 60 ], result: '미측정\\n{statusGap| }\\n{status|○}' },
                 { args: [ 40, 24 ], result: '{status|○}' },
-                { args: [ 22, 22 ], result: '' },
+                { args: [ 22, 22 ], result: '{status|○}' },
                 { args: [ 6, 6 ], result: '' }
               ]
             },
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(102,112,131)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(102,112,131)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(102,112,131)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -1293,15 +1329,7 @@ exports[`heatmap: diverging 1`] = `
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(217,45,58)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(217,45,58)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(217,45,58)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -1573,15 +1601,7 @@ exports[`heatmap: diverging, higher is better 1`] = `
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(165,99,0)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(165,99,0)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(165,99,0)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -1600,22 +1620,14 @@ exports[`heatmap: diverging, higher is better 1`] = `
                 { args: null, result: '미측정\\n{statusGap| }\\n{status|○}' },
                 { args: [ 120, 60 ], result: '미측정\\n{statusGap| }\\n{status|○}' },
                 { args: [ 40, 24 ], result: '{status|○}' },
-                { args: [ 22, 22 ], result: '' },
+                { args: [ 22, 22 ], result: '{status|○}' },
                 { args: [ 6, 6 ], result: '' }
               ]
             },
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(102,112,131)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(102,112,131)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(102,112,131)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -1641,15 +1653,7 @@ exports[`heatmap: diverging, higher is better 1`] = `
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(217,45,58)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(217,45,58)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(217,45,58)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -2270,15 +2274,7 @@ exports[`heatmap: selected null cell and its own null label 1`] = `
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(165,99,0)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(165,99,0)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(165,99,0)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -2297,22 +2293,14 @@ exports[`heatmap: selected null cell and its own null label 1`] = `
                 { args: null, result: 'No reading\\n{statusGap| }\\n{status|○}' },
                 { args: [ 120, 60 ], result: 'No reading\\n{statusGap| }\\n{status|○}' },
                 { args: [ 40, 24 ], result: '{status|○}' },
-                { args: [ 22, 22 ], result: '' },
+                { args: [ 22, 22 ], result: '{status|○}' },
                 { args: [ 6, 6 ], result: '' }
               ]
             },
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(102,112,131)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(102,112,131)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(102,112,131)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -2338,15 +2326,7 @@ exports[`heatmap: selected null cell and its own null label 1`] = `
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(217,45,58)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(217,45,58)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(217,45,58)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -2642,15 +2622,7 @@ exports[`heatmap: threshold 1`] = `
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(165,99,0)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(165,99,0)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(165,99,0)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -2669,22 +2641,14 @@ exports[`heatmap: threshold 1`] = `
                 { args: null, result: '미측정\\n{statusGap| }\\n{status|○}' },
                 { args: [ 120, 60 ], result: '미측정\\n{statusGap| }\\n{status|○}' },
                 { args: [ 40, 24 ], result: '{status|○}' },
-                { args: [ 22, 22 ], result: '' },
+                { args: [ 22, 22 ], result: '{status|○}' },
                 { args: [ 6, 6 ], result: '' }
               ]
             },
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(102,112,131)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(102,112,131)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(102,112,131)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -2710,15 +2674,7 @@ exports[`heatmap: threshold 1`] = `
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(217,45,58)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(217,45,58)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(217,45,58)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -2990,15 +2946,7 @@ exports[`heatmap: threshold out of order 1`] = `
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(165,99,0)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(165,99,0)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(165,99,0)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -3017,22 +2965,14 @@ exports[`heatmap: threshold out of order 1`] = `
                 { args: null, result: '미측정\\n{statusGap| }\\n{status|○}' },
                 { args: [ 120, 60 ], result: '미측정\\n{statusGap| }\\n{status|○}' },
                 { args: [ 40, 24 ], result: '{status|○}' },
-                { args: [ 22, 22 ], result: '' },
+                { args: [ 22, 22 ], result: '{status|○}' },
                 { args: [ 6, 6 ], result: '' }
               ]
             },
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(102,112,131)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(102,112,131)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(102,112,131)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -3058,15 +2998,7 @@ exports[`heatmap: threshold out of order 1`] = `
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(217,45,58)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(217,45,58)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(217,45,58)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -3259,6 +3191,7 @@ exports[`histogram 1`] = `
       encode: { x: [ 0, 1 ], y: 2 },
       markLine: {
         data: [],
+        fitText: 'reference',
         label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
         lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
         precision: -1,
@@ -3273,6 +3206,7 @@ exports[`histogram 1`] = `
           { args: 3, result: { shape: { height: 18, width: 25, x: 50, y: 182 }, style: { fill: 'visual:color' }, type: 'rect' } }
         ]
       },
+      sdkMark: 'histogram',
       type: 'custom'
     },
     {
@@ -3282,17 +3216,7 @@ exports[`histogram 1`] = `
             fontSize: 12,
             formatter: '{status|■}',
             position: 'top',
-            rich: {
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(217,45,58)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(217,45,58)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              }
-            },
+            rich: { status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(217,45,58)', fontSize: 12, padding: [ 0, 2 ] } },
             show: true
           },
           value: [ 3.75, 21 ]
@@ -3411,6 +3335,7 @@ exports[`histogram: selection, continuity, shared maximum and marks 1`] = `
             xAxis: 6
           }
         ],
+        fitText: 'reference',
         label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
         lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
         precision: -1,
@@ -3433,6 +3358,7 @@ exports[`histogram: selection, continuity, shared maximum and marks 1`] = `
           { args: 3, result: { shape: { height: 18, width: 25, x: 50, y: 182 }, style: { fill: 'visual:color' }, transition: [ 'shape' ], type: 'rect' } }
         ]
       },
+      sdkMark: 'histogram',
       type: 'custom'
     },
     {
@@ -3442,17 +3368,7 @@ exports[`histogram: selection, continuity, shared maximum and marks 1`] = `
             fontSize: 12,
             formatter: '{status|■}',
             position: 'top',
-            rich: {
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(217,45,58)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(217,45,58)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              }
-            },
+            rich: { status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(217,45,58)', fontSize: 12, padding: [ 0, 2 ] } },
             show: true
           },
           value: [ 3.75, 21 ]
@@ -3536,6 +3452,7 @@ exports[`scatter 1`] = `
       emphasis: { focus: 'none' },
       markLine: {
         data: undefined,
+        fitText: 'reference',
         label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
         lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
         precision: -1,
@@ -3667,6 +3584,7 @@ exports[`scatter: selection, valueFormat, quiet and marks 1`] = `
           { label: { offset: [ 0, 8 ], position: 'end', rotate: 0, verticalAlign: 'top' }, name: 'X limit', xAxis: 5 },
           { label: { color: 'rgb(217,45,58)' }, lineStyle: { color: 'rgb(217,45,58)' }, name: 'Y limit', yAxis: 9 }
         ],
+        fitText: 'reference',
         label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
         lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
         precision: -1,
@@ -3794,6 +3712,7 @@ exports[`top N 1`] = `
         position: 'insideRight',
         show: true
       },
+      sdkMark: 'bar',
       type: 'bar'
     }
   ],
@@ -3861,6 +3780,7 @@ exports[`top N: selection, other and marks 1`] = `
         silent: true,
         symbol: 'none'
       },
+      sdkMark: 'bar',
       type: 'bar'
     }
   ],

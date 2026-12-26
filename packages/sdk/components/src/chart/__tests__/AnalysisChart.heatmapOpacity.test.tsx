@@ -1073,7 +1073,7 @@ describe('owner-picked heatmap marks (#4131, #4132)', () => {
           expect(scatter.data).toHaveLength(2);
           fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
           expect(screen.getAllByRole('checkbox')).toHaveLength(2);
-          expect(screen.getByText(/4칸 비어 있음/)).toBeInTheDocument();
+          expect(screen.getByText(/4칸 데이터 없음/)).toBeInTheDocument();
           break;
         }
         case 'controlled-vs-local': {
