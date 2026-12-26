@@ -158,6 +158,8 @@ v3 표면·선·그림자 역할과 값은 [tokens.css](packages/sdk/ui/src/styl
 
 작은 badge text는 공유 `text-text-*-label`, neutral은 secondary이며 soft fill/dot은 별도 vivid accent를 쓴다. text+icon/shape로 의미를 함께 전달한다. 평범한 label에 새 상태 색을 만들지 않는다. 범주/제품 milestone label은 성공 판정과 다르다. 새로운 Tone은 플랫폼 디자인 결정으로 다룬다.<a name="rule-badge-category-tone"></a><!-- cite: 범주/제품 milestone label은 성공 판정과 다르다 --><a name="rule-badge-no-new-color"></a><!-- cite: 평범한 label에 새 상태 색을 만들지 않는다 --><a name="rule-status-text-and-shape"></a><!-- cite: text+icon/shape로 의미를 함께 전달한다 -->
 
+목록에서 평범한 상태는 점과 글자로 보인다. 바탕을 칠한 배지는 «다시 처리 중», «담당자 없음»처럼 살펴야 할 것에만 쓴다. 번호, 시스템, 시각 같은 평범한 사실은 글자로 적는다.
+
 `Badge`의 `secondary`는 `bg-surface-sunken` 바탕과 `border-border-subtle` 테두리를 쓴다. Hover는 `hover:bg-surface-sunken/80`으로 표시한다.
 
 `SeverityIndicator` 미지정 표시는 막대 폭에 맞춘 `min-w-4` 안에 가운데 정렬한 줄표(—)다. `text-sm`, `leading-tight`, `text-text-secondary`를 쓴다.

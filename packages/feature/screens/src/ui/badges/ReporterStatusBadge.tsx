@@ -1,4 +1,4 @@
-import { StatusBadgeFrame } from '@ap/ui';
+import { StatusBadgeFrame, cn } from '@ap/ui';
 import type * as React from 'react';
 
 /**
@@ -17,6 +17,11 @@ export type ReporterFacingStatusEnum =
 
 export interface ReporterStatusBadgeProps {
   status: ReporterFacingStatusEnum;
+  /**
+   * `list`: a dot and a word; only a status that needs attention keeps the filled pill (DESIGN.md §Status & Badges).
+   * That pill hangs its padding outside its place, so its dot stands under the other dots and the row keeps its height.
+   */
+  appearance?: 'pill' | 'list';
   className?: string;
 }
 
@@ -46,6 +51,14 @@ const STATUS_CLASS: Record<ReporterFacingStatusEnum, { text: string; dot: string
   closed: { text: 'text-status-reporter-closed-label', dot: 'bg-status-reporter-closed' },
 };
 
+/** The padding of the frame's `reporter` pill, taken back; a narrow place must not squeeze the pill's word. */
+const LIST_PILL = '-my-1 -ml-2.5 shrink-0';
+
+/** Work that came back is the one status a list keeps filled. */
+function reporterStatusNeedsAttention(status: ReporterFacingStatusEnum): boolean {
+  return status === 'reopened';
+}
+
 /**
  * Pill badge (`rounded-full`) for reporter-facing VOC status.
  *
@@ -56,25 +69,33 @@ const STATUS_CLASS: Record<ReporterFacingStatusEnum, { text: string; dot: string
  *     before reading the label;
  *   - the label text uses the same token directly.
  */
-export function ReporterStatusBadge({ status, className }: ReporterStatusBadgeProps) {
+export function ReporterStatusBadge({ status, appearance = 'pill', className }: ReporterStatusBadgeProps) {
   const token = `--status-reporter-${status}`;
   const statusClass = STATUS_CLASS[status];
 
+  const indicator = (
+    <span aria-hidden="true" className={`inline-block h-1.5 w-1.5 rounded-full ${statusClass.dot}`} />
+  );
+
+  if (appearance === 'list' && !reporterStatusNeedsAttention(status)) {
+    return (
+      <StatusBadgeFrame appearance="plain" indicator={indicator} {...(className !== undefined ? { className } : {})}>
+        {LABELS[status]}
+      </StatusBadgeFrame>
+    );
+  }
+
+  const pillClass = cn(appearance === 'list' && LIST_PILL, className);
   return (
     <StatusBadgeFrame
       appearance="reporter"
       textClassName={statusClass.text}
       tintClassName="bg-(--status-badge-tint)"
-      {...(className !== undefined ? { className } : {})}
+      className={pillClass}
       // eslint-disable-next-line shadcn/no-inline-styles -- tint is picked from the closed status map and keeps the exact rgb alpha measured for #525 contrast
       style={{ '--status-badge-tint': `rgb(var(${token}) / 0.14)` } as React.CSSProperties}
       token={token}
-      indicator={
-        <span
-          aria-hidden="true"
-          className={`inline-block h-1.5 w-1.5 rounded-full ${statusClass.dot}`}
-        />
-      }
+      indicator={indicator}
     >
       {LABELS[status]}
     </StatusBadgeFrame>

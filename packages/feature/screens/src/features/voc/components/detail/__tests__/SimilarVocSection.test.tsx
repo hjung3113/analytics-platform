@@ -2,6 +2,7 @@ import type { VocDetailEnvelope } from '@ap/feature-shared';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { ReporterStatusBadge } from '../../../../../ui/index';
 import { SimilarVocSection } from '../SimilarVocSection';
 
 const similar = {
@@ -69,5 +70,21 @@ describe('<SimilarVocSection>', () => {
     );
 
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it('follows the inbox list: only a VOC that came back keeps a filled badge', () => {
+    const items = similar.items.map((item, index) => (index === 1 ? { ...item, reporter_facing_status: 'reopened' as const } : item));
+    render(<SimilarVocSection similar={{ items }} similarCount={2} />);
+    expect(screen.getByText('검토 중').className).not.toMatch(/(^| )bg-/);
+    expect(screen.getByText('높음').className).not.toMatch(/(^| )bg-/);
+    expect(screen.getByRole('img', { name: '심각도 높음' })).toBeInTheDocument();
+    expect(screen.getByText('다시 처리 중')).toHaveClass('bg-(--status-badge-tint)');
+  });
+
+  it('leaves the spacing of the filled badge to the badge', () => {
+    const items = similar.items.map((item) => ({ ...item, reporter_facing_status: 'reopened' as const }));
+    render(<SimilarVocSection similar={{ items: items.slice(0, 1) }} similarCount={1} />);
+    const { container } = render(<ReporterStatusBadge status="reopened" appearance="list" />);
+    expect(screen.getAllByText('다시 처리 중')[0]?.className).toBe(container.firstElementChild?.className);
   });
 });

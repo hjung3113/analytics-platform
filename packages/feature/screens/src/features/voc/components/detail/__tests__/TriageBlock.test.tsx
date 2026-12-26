@@ -164,3 +164,9 @@ it.each(['name', 'login', 'blank', 'uuid', 'lookingUp', 'failed'] as const)(
     }
   },
 );
+
+it('writes severity as mark and word, and fills only the missing owner (#4765)', () => {
+  render(<TriageBlock voc={{ ...DETAIL_ENVELOPE, severity: 'critical', owner_user_id: null, owner_team_id: null }} canTriage={false} />);
+  expect(screen.getByRole('img', { name: '심각도 심각' }).className).not.toMatch(/(^| )bg-/);
+  expect(screen.getByText('담당자 없음')).toHaveClass('bg-accent-danger/10');
+});

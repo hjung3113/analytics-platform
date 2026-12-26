@@ -211,10 +211,8 @@ describe('<VocList>', () => {
       <VocList items={items} loading={false} error={null} onSelect={onSelect} view="inbox" />,
       { wrapper: makeWrapper() },
     );
-    // Rows have role="row" (not aria-busy which skeletons have)
-    const rows = screen.getAllByRole('row');
-    // Filter to non-skeleton rows (no aria-busy)
-    const dataRows = rows.filter((r) => r.getAttribute('aria-busy') !== 'true');
+    // Neither the column names nor a loading row is a data row.
+    const dataRows = screen.getAllByRole('row').filter((row) => row.hasAttribute('data-list-row'));
     expect(dataRows).toHaveLength(3);
   });
 

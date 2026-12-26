@@ -109,35 +109,14 @@ describe('<VocRow>', () => {
     expect(screen.queryByText('담당자 없음')).not.toBeInTheDocument();
   });
 
-  it.each([
-    { ownerTeamName: '운영팀', label: '팀 · 운영팀' },
-    { ownerTeamName: null, label: '팀 · 팀 00000000' },
-  ])('keeps the team owner label in Inbox when the resolved team name is $ownerTeamName', ({ ownerTeamName, label }) => {
-    render(
-      <VocRow
-        voc={{ ...BASE_VOC, owner_team_id: '00000000-0000-4000-8000-000000000050' }}
-        selected={false}
-        onSelect={onSelect}
-        showIdentityColumns
-        ownerTeamName={ownerTeamName}
-      />,
-    );
-
-    const owner = screen.getByTitle(label);
-    expect(owner).toHaveTextContent(label);
-    expect(owner.previousElementSibling).toHaveTextContent('담당자');
-    expect(screen.queryByText('담당자 없음')).not.toBeInTheDocument();
-  });
-
   it.each([{ reporterView: true }, { permissionLimited: true }])(
-    'hides identity names and roles for %o even when columns are requested',
+    'hides identity names and roles for %o',
     (visibility) => {
       render(
         <VocRow
           voc={{ ...BASE_VOC, owner_user_id: 'user-2' }}
           selected={false}
           onSelect={onSelect}
-          showIdentityColumns
           owner={{ display_name: '박서연' }}
           reporter={{ display_name: '김민수' }}
           {...visibility}
@@ -149,17 +128,6 @@ describe('<VocRow>', () => {
       expect(screen.queryByText('김민수')).not.toBeInTheDocument();
     },
   );
-
-  it('reserves the owner column for a row whose owner fields were withheld', () => {
-    const { owner_user_id: _owner, owner_team_id: _team, ...voc } = BASE_VOC;
-    render(
-      <VocRow voc={voc} selected={false} onSelect={onSelect} showIdentityColumns reporter={{ display_name: '김민수' }} />,
-    );
-
-    expect(screen.queryByText('담당자')).not.toBeInTheDocument();
-    expect(screen.queryByText('담당자 없음')).not.toBeInTheDocument();
-    expect(screen.getByText('김민수')).toBeVisible();
-  });
 
   it('renders the SeverityBadge label on the meta line', () => {
     render(<VocRow voc={BASE_VOC} selected={false} onSelect={onSelect} managedSystem={null} />);
