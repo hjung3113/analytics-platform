@@ -261,3 +261,44 @@ it('F2: a hidden tab whose label shrinks returns to the row', () => {
   expect(moreButton()).toBeNull();
   expect(screen.getAllByRole('tab')).toHaveLength(5);
 });
+
+it('an arrow key from the 더보기 button chooses the visible tab it lands on (#4801)', () => {
+  render(tree());
+  resizeTo(400);
+  act(() => moreButton()!.focus());
+  fireEvent.keyDown(moreButton()!, { key: 'ArrowLeft' });
+  expect(document.activeElement).toBe(tabByLabel('분포'));
+  expect(tabByLabel('분포').getAttribute('aria-selected')).toBe('true');
+});
+
+it.each([
+  ['right button', { button: 2 }, false],
+  ['middle button', { button: 1 }, false],
+  ['Ctrl+click', { button: 0, ctrlKey: true }, false],
+  ['press the caller prevented', { button: 0 }, true],
+])('a press that does not choose the tab (%s) leaves the next arrow key to it working (#4801)', (_name, press, prevented) => {
+  render(
+    <Tabs defaultValue="a">
+      <TabsList aria-label="종류" overflow="menu" moreLabel="더보기">
+        {VALUES.map(v => <TabsTrigger key={v} value={v} onMouseDown={event => { if (prevented) event.preventDefault(); }}>{LABELS[v]}</TabsTrigger>)}
+      </TabsList>
+    </Tabs>,
+  );
+  resizeTo(400);
+  const selected = () => screen.getAllByRole('tab', { selected: true }).map(t => t.textContent);
+
+  // From another tab of the list.
+  act(() => tabByLabel('개요').focus());
+  fireEvent.mouseDown(tabByLabel('추이'), press);
+  expect(selected()).toEqual([tabByLabel('개요').textContent]);
+  fireEvent.keyDown(tabByLabel('개요'), { key: 'ArrowRight' });
+  expect(document.activeElement).toBe(tabByLabel('추이'));
+  expect.soft(selected()).toEqual([tabByLabel('추이').textContent]);
+
+  // From the 더보기 button, whose keys never pass through a TabsTrigger.
+  act(() => moreButton()!.focus());
+  fireEvent.mouseDown(tabByLabel('분포'), press);
+  fireEvent.keyDown(moreButton()!, { key: 'ArrowLeft' });
+  expect(document.activeElement).toBe(tabByLabel('분포'));
+  expect.soft(selected()).toEqual([tabByLabel('분포').textContent]);
+});

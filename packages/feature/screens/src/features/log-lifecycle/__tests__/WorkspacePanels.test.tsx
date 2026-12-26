@@ -672,6 +672,7 @@ it.each([
 
   // Closing and opening again picks up the newer values and version 2.
   fireEvent.click(within(dialog()).getByRole('button', { name: '닫기' }));
+  fireEvent.click(screen.getByRole('button', { name: '버리기' }));
   expect(screen.queryByRole('dialog', { name: control })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '개발 건 관리' }));
   fireEvent.click(screen.getByRole('button', { name: control }));

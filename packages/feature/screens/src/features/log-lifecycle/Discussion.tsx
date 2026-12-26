@@ -7,6 +7,7 @@ import { ReadView, Section, writeFailure, WriteError } from './presentation';
 import { formText, projectText, sharedText } from './messages';
 import { discussionText } from './Discussion.messages';
 import { roundText } from './Round.messages';
+import { useHostUnsavedGuard } from '../../lib/host/host-seam';
 import { useHostText } from '../../lib/host/host-text';
 import { evaluateSubject, proveRead, requireRight } from './readAdmission';
 import { useWriteAdmission } from './useWriteAdmission';
@@ -86,6 +87,9 @@ export function useDiscussionController(api: LifecycleApi, round: RoundDetail, i
   const commentSlots = useDiscussionSlots(comment);
   const registerSlots = useDiscussionSlots(register);
   const linkSlots = useDiscussionSlots(linking);
+  // The text outlives its drawer and tab, so only leaving the Round drops it. A link is picked, not typed.
+  useHostUnsavedGuard([commentSlots, registerSlots].some(store =>
+    Object.values(store.slots).some(entry => Object.values(entry.draft).some(value => value.trim() !== ''))));
   const commentAction = useWriteAction(comment.generation, comment.active);
   const registerAction = useWriteAction(register.generation, register.active);
   const occurrenceAction = useWriteAction(linking.generation, linking.active);

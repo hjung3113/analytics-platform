@@ -4,12 +4,17 @@ import { pageTitleOf } from './pageFocus';
 /** Row keys per list on the page, in display order (the table row ids); null while the lists read. */
 export type InPlaceDetailRows = Readonly<Record<string, readonly string[]>>;
 
-export type InPlaceDetailOptions = {
+export type InPlaceDetailOptions<S = unknown> = {
   rows: InPlaceDetailRows | null;
   /** False: `control` adds nothing, so the links keep their own navigation. */
   enabled: boolean;
   /** Re-reads the lists, for example after the detail saved a change. */
   refresh?: () => void;
+  /**
+   * Set by the open detail while another row would drop what the user typed: a plain click then waits, and the row opens when
+   * the detail calls `proceed`, also after a re-read replaced the row. While it is null, a click opens the row at once.
+   */
+  leave?: RefObject<((next: S, proceed: () => void) => void) | null>;
 };
 
 /** Props for the row's opening link or button: a plain click opens the detail in place; a modifier or middle click is left alone. */
@@ -63,7 +68,7 @@ function focusIsParked(target: HTMLElement): boolean {
  * answer take the target when they mount, and a close during a re-read moves focus once the rows are back. Focus moves only
  * while nobody holds it, and never out of another screen.
  */
-export function useInPlaceDetail<S>({ rows, enabled, refresh }: InPlaceDetailOptions): InPlaceDetail<S> {
+export function useInPlaceDetail<S>({ rows, enabled, refresh, leave }: InPlaceDetailOptions<S>): InPlaceDetail<S> {
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const controls = useRef(new Map<string, HTMLElement>());
   const rowsRef = useRef(rows);
@@ -128,14 +133,19 @@ export function useInPlaceDetail<S>({ rows, enabled, refresh }: InPlaceDetailOpt
           value, list, key, order: rowsRef.current?.[list] ?? [],
           page: event.currentTarget.closest<HTMLElement>('[data-platform-page]'),
         };
-        returnFocusRef.current = event.currentTarget;
-        closing.current = null;
-        awaited.current = null;
-        openedRef.current = next;
-        setOpened(next);
+        const opener = event.currentTarget;
+        const open = () => {
+          returnFocusRef.current = opener;
+          closing.current = null;
+          awaited.current = null;
+          openedRef.current = next;
+          setOpened(next);
+        };
+        if (leave?.current) leave.current(value, open);
+        else open();
       },
     };
-  }, [enabled, land]);
+  }, [enabled, land, leave]);
 
   function activeRowId(list: string): string | null {
     if (!opened || opened.list !== list || !rows?.[list]?.includes(opened.key)) return null;
