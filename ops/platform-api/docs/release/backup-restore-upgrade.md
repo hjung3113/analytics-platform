@@ -231,8 +231,24 @@ override when using the env file to select the release. The script checks the
 selected file's numeric `schemaVersion` against the target backend image before stopping the running backend.
 The backend checks the full snapshot, digest and bundle when it starts.
 
+**Prepare the endpoint decisions before the stop.** Decide about the endpoints the new backend does not serve in the
+declaration-backed rehearsal of the target release (the "For rollback" paragraph below), before the service is stopped. Do not start the new
+image against the production database to get the list: the check runs only after that start has already synced systems and
+started jobs there. The rehearsal uses its own credentials and targets, never copies of production secret files; the paths
+the bundle names must exist there with rehearsal values. The backend reaches this check only after the database, the OIDC
+discovery and the bundle files are in order, so another error comes first and is fixed first. For each attempt recreate the
+backend, so that the log of the old container is gone, and once it has tried to start read the line that ends in a JSON
+array of the missing ids:
+
+    docker compose -p <project> --env-file <env> -f <compose> up -d --force-recreate backend
+    docker compose -p <project> --env-file <env> -f <compose> logs --no-log-prefix backend 2>&1 | grep -m1 'this server does not serve'
+
+Give each id an `endpoints` row and an `endpointOwners` row, or list it in `unimplementedEndpoints` only when it is absent on
+purpose (requests for it are answered with `endpoint_not_implemented`). Carry these decisions over to the production bundle.
+
 For rollback, select the previous snapshot and the previous bundle in the env file together with the previous backend, migrate and web images
-(or the previous restore pins). The previous image may refuse the new snapshot or bundle. Recreate the backend with
+(or the previous restore pins). The previous image may refuse the new snapshot or bundle: a server
+from before `unimplementedEndpoints` refuses a bundle that has this field. Recreate the backend with
 those inputs so it reads the restored pointers. The standard image rollback rehearsal above disables the declaration
 bundle. A declaration-backed rehearsal needs a disposable project with both release snapshots and a compatible
 bundle for each enabled: verify v1 startup, upgrade with v2, then restore the v1 snapshot and bundle pointers and previous images and verify
