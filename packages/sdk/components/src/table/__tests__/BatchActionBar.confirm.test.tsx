@@ -1143,6 +1143,80 @@ describe('confirm', () => {
     expect(send).not.toHaveBeenCalled();
     expect(screen.getByRole('status')).toHaveTextContent(CHANGED);
   });
+
+  it.each([
+    { to: 'forbidden' as const, input: '  approved reason  ', shown: 'approved reason' },
+    { to: 'required' as const, input: '', shown: undefined },
+  ])('C1: voids a new run when reason rule changes from optional to $to while opening the question', async ({ to, input, shown }) => {
+    const q = deferred<boolean>();
+    let rule: BatchAction<Row, { row: Row; reason: string | undefined }>['reason'] = 'optional';
+    let flipped = false;
+    const confirm = vi.fn(() => q.promise);
+    const prepare = vi.fn((row: Row, reason: string | undefined) => ({ row, reason }));
+    const send = vi.fn(async () => done);
+    const action: BatchAction<Row, { row: Row; reason: string | undefined }> = {
+      id: 'apply',
+      label: 'Apply',
+      get reason() {
+        return rule;
+      },
+      confirmKey: 'mode:open',
+      rowConfirmKey: row => `${row.id}:v1`,
+      canSend: () => {
+        if (!flipped) {
+          flipped = true;
+          rule = to;
+        }
+        return null;
+      },
+      prepare,
+      send,
+      confirm,
+    };
+    render(
+      <BatchActionBar rows={rows} selectedIds={['a']} getRowId={r => r.id} getRowLabel={r => r.name}
+        actions={[action]} onRowsSucceeded={() => {}} />,
+      { wrapper: I18nProvider },
+    );
+    if (input) fireEvent.change(screen.getByRole('textbox'), { target: { value: input } });
+    press();
+    expect(confirm).toHaveBeenCalledWith([rows[0]], shown);
+
+    await act(async () => q.resolve(true));
+    expect(prepare).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toHaveTextContent(CHANGED);
+  });
+
+  it('C1: reads the action reason rule once when opening a question', async () => {
+    const q = deferred<boolean>();
+    let reasonReads = 0;
+    const confirm = vi.fn(() => q.promise);
+    const action: BatchAction<Row, Row> = {
+      id: 'apply',
+      label: 'Apply',
+      get reason() {
+        reasonReads++;
+        return 'optional' as const;
+      },
+      confirmKey: 'mode:open',
+      rowConfirmKey: row => `${row.id}:v1`,
+      canSend: () => null,
+      prepare: row => row,
+      send: async () => done,
+      confirm,
+    };
+    render(
+      <BatchActionBar rows={rows} selectedIds={['a', 'b', 'c']} getRowId={r => r.id} getRowLabel={r => r.name}
+        actions={[action]} onRowsSucceeded={() => {}} />,
+      { wrapper: I18nProvider },
+    );
+    reasonReads = 0;
+    press();
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(reasonReads).toBe(1);
+    await act(async () => q.resolve(false));
+  });
 });
 
 describe('undo', () => {

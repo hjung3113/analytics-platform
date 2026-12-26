@@ -271,15 +271,11 @@ type EventId = (typeof EVENTS)[number];
 type CellKey = `${StateId}::${EventId}`;
 
 /**
- * Genuinely unreachable cell with the exact code lines preventing it:
- * Once an unknown result settles as refused, it becomes `settled-failed` and `rememberConfirmations`
- * removes it from the confirmation ledger (batchAttempts.ts:46), so `confirmUnknownButton` is not
- * rendered for that row (BatchActionBar.tsx:668).
+ * All 12 x 7 cells are executed. (Previously `unknown-then-refused::confirm-unknown` was listed
+ * here; it is now executed to prove another unknown row's confirm button can be pressed while
+ * excluding the refused row.)
  */
-const UNREACHABLE_CELLS: Readonly<Partial<Record<CellKey, string>>> = {
-  'unknown-then-refused::confirm-unknown':
-    'batchAttempts.ts:46 removes non-unknown rows from confirmations; BatchActionBar.tsx:668 renders confirmUnknownButton only when unknowns is non-empty.',
-};
+const UNREACHABLE_CELLS: Readonly<Partial<Record<CellKey, string>>> = {};
 
 type MatrixCase = {
   name: string;
@@ -491,11 +487,75 @@ const MATRIX_CASES: MatrixCase[] = [
 
   // ---- 3. waiting-never-sent & 4. waiting-after-unapplied ----
   {
-    name: 'waiting-never-sent & waiting-after-unapplied: new-run, retry-failed, and confirm-unknown are locked',
+    name: 'waiting-never-sent: in-flight request (no timer wait) locks action, retry, and confirm-unknown buttons',
     cells: [
       'waiting-never-sent::new-run',
       'waiting-never-sent::retry-failed',
       'waiting-never-sent::confirm-unknown',
+    ],
+    run: async () => {
+      vi.useFakeTimers();
+      const holdInitial = deferred<BatchRowOutcome>();
+      const h = createHarness({ inSelectionBar: true, initialSelected: ['a', 'b', 'c'] });
+      h.setSend(async req => req.rowId === 'c' ? { kind: 'unknown', message: 'Lost' } : { kind: 'refused', message: 'Busy' });
+      await h.openAndRun('Open');
+
+      // 1) Initial in-flight request (no timer wait): both action buttons are disabled; retry and confirm-unknown are not pressable
+      h.setSend(async req => req.rowId === 'a' ? holdInitial.promise : { kind: 'refused', message: 'Busy' });
+      h.clickRetry();
+      await h.flush();
+      expect(screen.getByRole('button', { name: 'Open' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Restricted' })).toBeDisabled();
+      expect(screen.queryByRole('button', { name: '실패한 행만 다시 시도' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Open 결과 확인' })).toBeNull();
+      expect(h.onRunChange.mock.calls.at(-1)?.[0]).toBeInstanceOf(AbortSignal);
+      holdInitial.resolve({ kind: 'refused', message: 'Busy' });
+      await h.flush();
+
+      // 2) Resumed in-flight request (after wait ends, answer held back, no active timer wait): all four buttons are rendered and disabled
+      const holdInFlight = deferred<BatchRowOutcome>();
+      let aStep = 0;
+      h.setSend(async req => {
+        if (req.rowId === 'a') {
+          if (++aStep === 1) return { kind: 'retry-after', seconds: 3, message: 'Slow' };
+          return holdInFlight.promise;
+        }
+        return { kind: 'done' };
+      });
+      h.clickRetry();
+      await h.flush();
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      // Timer has ended; request is now in flight (phase.kind === 'running', batch present)
+      expect(screen.getByRole('button', { name: 'Open' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Restricted' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: '실패한 행만 다시 시도' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Open 결과 확인' })).toBeDisabled();
+      expect(h.onRunChange.mock.calls.at(-1)?.[0]).toBeInstanceOf(AbortSignal);
+
+      holdInFlight.resolve({ kind: 'done' });
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(1);
+      expect(h.sendCalls.slice(-3).map(c => `${c.rowId}:${c.attempt}`)).toEqual(['a:first', 'a:after-unapplied', 'b:first']);
+      expect(h.onRunChange.mock.calls.at(-1)?.[0]).toBeNull();
+      expect(h.listItems()).toEqual(['Gamma · Lost']);
+
+      // 3) Earlier-unknown confirm button is hidden while a new run is in flight
+      const holdNewRun = deferred<BatchRowOutcome>();
+      h.select(['a', 'b']);
+      h.setSend(async req => req.rowId === 'a' ? holdNewRun.promise : { kind: 'done' });
+      h.clickAction('Open');
+      await h.flush();
+      expect(screen.getByRole('button', { name: 'Open' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Restricted' })).toBeDisabled();
+      expect(screen.queryByRole('button', { name: 'Open 결과 확인' })).toBeNull();
+      holdNewRun.resolve({ kind: 'done' });
+      await h.flush();
+      expect(h.listItems()).toContain('Gamma · Lost');
+    },
+  },
+  {
+    name: 'waiting-after-unapplied: timer wait locks action, retry, and confirm-unknown buttons',
+    cells: [
       'waiting-after-unapplied::new-run',
       'waiting-after-unapplied::retry-failed',
       'waiting-after-unapplied::confirm-unknown',
@@ -515,7 +575,7 @@ const MATRIX_CASES: MatrixCase[] = [
       h.clickRetry();
       await h.flush();
 
-      // During wait: Open, Restricted, Retry, and Confirm-Unknown are all locked/disabled
+      // During timer wait: Open, Restricted, Retry, and Confirm-Unknown are all locked/disabled
       expect(screen.getByRole('button', { name: 'Open' })).toBeDisabled();
       expect(screen.getByRole('button', { name: 'Restricted' })).toBeDisabled();
       expect(screen.getByRole('button', { name: '실패한 행만 다시 시도' })).toBeDisabled();
@@ -662,14 +722,13 @@ const MATRIX_CASES: MatrixCase[] = [
 
   // ---- 5. waiting-prev-unknown ----
   {
-    name: 'waiting-prev-unknown: locked for new-run/retry/confirm; unaffected by key-change, row-leaves, row-comes-back',
+    name: 'waiting-prev-unknown: locked for new-run/retry/confirm; unaffected by key-change and row-leaves without returning',
     cells: [
       'waiting-prev-unknown::new-run',
       'waiting-prev-unknown::retry-failed',
       'waiting-prev-unknown::confirm-unknown',
       'waiting-prev-unknown::key-change',
       'waiting-prev-unknown::row-leaves',
-      'waiting-prev-unknown::row-comes-back',
     ],
     run: async () => {
       vi.useFakeTimers();
@@ -689,14 +748,14 @@ const MATRIX_CASES: MatrixCase[] = [
       await h.flush();
       // All action buttons locked while waiting
       expect(screen.getByRole('button', { name: 'Open' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Restricted' })).toBeDisabled();
       expect(screen.getByRole('button', { name: '실패한 행만 다시 시도' })).toBeDisabled();
       expect(screen.getByRole('button', { name: 'Open 결과 확인' })).toBeDisabled();
 
-      // Key change, deselect, row leaves and comes back have no effect on after-unknown
+      // Key change, deselect, and row leaves WITHOUT coming back before timer ends
       h.setRows([{ id: 'a', name: 'Alpha', version: 2 }, BASE_ROWS[1]!, BASE_ROWS[2]!]);
       h.select([]);
       h.setRows([BASE_ROWS[1]!]);
-      h.setRows([{ id: 'a', name: 'Alpha', version: 2 }, BASE_ROWS[1]!, BASE_ROWS[2]!]);
       await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
 
       expect(h.confirmCalls).toHaveLength(1);
@@ -704,6 +763,35 @@ const MATRIX_CASES: MatrixCase[] = [
       expect(h.sendCalls.filter(c => c.rowId === 'a').map(c => c.attempt)).toEqual(['first', 'after-unknown', 'after-unknown']);
       expect(h.sendCalls.at(-1)?.req).toBe(origReqA);
       expect(h.statusText()).toContain('1개 완료 · 1개 실패');
+    },
+  },
+  {
+    name: 'waiting-prev-unknown: row-comes-back before timer ends still replays original request',
+    cells: ['waiting-prev-unknown::row-comes-back'],
+    run: async () => {
+      vi.useFakeTimers();
+      const h = createHarness({ inSelectionBar: true, initialSelected: ['a'] });
+      let step = 0;
+      h.setSend(async () => {
+        step++;
+        if (step === 1) return { kind: 'unknown', message: 'Lost' };
+        if (step === 2) return { kind: 'retry-after', seconds: 3, message: 'Slow' };
+        return { kind: 'done' };
+      });
+      await h.openAndRun('Open');
+      const origReqA = h.sendCalls[0]!.req;
+
+      h.clickConfirmUnknown('Open 결과 확인');
+      await h.flush();
+      h.setRows([BASE_ROWS[1]!]);
+      h.setRows(BASE_ROWS);
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+
+      expect(h.confirmCalls).toHaveLength(1);
+      expect(h.prepareCalls.map(r => r.rowId)).toEqual(['a']);
+      expect(h.sendCalls.map(c => c.attempt)).toEqual(['first', 'after-unknown', 'after-unknown']);
+      expect(h.sendCalls.at(-1)?.req).toBe(origReqA);
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
     },
   },
   {
@@ -895,7 +983,8 @@ const MATRIX_CASES: MatrixCase[] = [
       h.clickConfirmUnknown('Open 결과 확인');
       await h.flush();
       expect(h.prepareCalls).toHaveLength(3);
-      expect(h.sendCalls.at(-1)).toMatchObject({ rowId: 'c', attempt: 'after-unknown', req: origReqC });
+      expect(h.sendCalls.at(-1)).toMatchObject({ rowId: 'c', attempt: 'after-unknown' });
+      expect(h.sendCalls.at(-1)?.req).toBe(origReqC);
 
       // Stale A leaves selection -> retry sends holding B without asking
       h.select(['b']);
@@ -971,13 +1060,12 @@ const MATRIX_CASES: MatrixCase[] = [
     },
   },
   {
-    name: 'unknown-any-action: retry-failed, confirm-unknown, key-change, row-leaves, row-comes-back, and leave-screen',
+    name: 'unknown-any-action: retry-failed, confirm-unknown, key-change, row-leaves (without returning), and leave-screen',
     cells: [
       'unknown-any-action::retry-failed',
       'unknown-any-action::confirm-unknown',
       'unknown-any-action::key-change',
       'unknown-any-action::row-leaves',
-      'unknown-any-action::row-comes-back',
       'unknown-any-action::leave-screen',
     ],
     run: async () => {
@@ -994,27 +1082,91 @@ const MATRIX_CASES: MatrixCase[] = [
       expect(h.prepareCalls.map(r => r.rowId)).toEqual(['a', 'b', 'b']);
       expect(h.listItems()).toEqual(['Alpha · Lost']);
 
-      // Deselected -> confirm-unknown disabled; selected & gone from rows -> enabled; key change -> still replays original req
+      // Deselected -> confirm-unknown disabled; selected & gone from rows (does NOT return) -> enabled and replays original req
       h.select([]);
       expect(screen.getByRole('button', { name: 'Open 결과 확인' })).toBeDisabled();
       h.select(['a']);
       h.setRows([BASE_ROWS[1]!]);
       expect(screen.getByRole('button', { name: 'Open 결과 확인' })).toBeEnabled();
-      h.setRows([{ id: 'a', name: 'Alpha', version: 2 }, BASE_ROWS[1]!, BASE_ROWS[2]!]);
       h.setSend(async () => ({ kind: 'unknown', message: 'Still lost' }));
       h.clickConfirmUnknown('Open 결과 확인');
       await h.flush();
       expect(h.confirmCalls).toHaveLength(1);
       expect(h.prepareCalls).toHaveLength(3);
-      expect(h.sendCalls.at(-1)).toMatchObject({ rowId: 'a', attempt: 'after-unknown', req: origReqA });
+      expect(h.sendCalls.at(-1)).toMatchObject({ rowId: 'a', attempt: 'after-unknown' });
+      expect(h.sendCalls.at(-1)?.req).toBe(origReqA);
+
+      // Key change -> still replays exact original req without asking
+      h.setRows([{ id: 'a', name: 'Alpha', version: 2 }, BASE_ROWS[1]!, BASE_ROWS[2]!]);
+      h.clickConfirmUnknown('Open 결과 확인');
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(1);
+      expect(h.prepareCalls).toHaveLength(3);
+      expect(h.sendCalls.at(-1)).toMatchObject({ rowId: 'a', attempt: 'after-unknown' });
+      expect(h.sendCalls.at(-1)?.req).toBe(origReqA);
 
       // Idle unmount with unknown -> not reported
       h.view.unmount();
       expect(onLeave).not.toHaveBeenCalled();
     },
   },
+  {
+    name: 'unknown-any-action: row-comes-back replays original request',
+    cells: ['unknown-any-action::row-comes-back'],
+    run: async () => {
+      const h = createHarness({ inSelectionBar: true, initialSelected: ['a'] });
+      h.setSend(async () => ({ kind: 'unknown', message: 'Lost' }));
+      await h.openAndRun('Open');
+      const origReqA = h.sendCalls[0]!.req;
+
+      h.select([]);
+      h.setRows([BASE_ROWS[1]!]);
+      h.setRows(BASE_ROWS);
+      h.select(['a']);
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickConfirmUnknown('Open 결과 확인');
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(1);
+      expect(h.prepareCalls).toHaveLength(1);
+      expect(h.sendCalls.at(-1)).toMatchObject({ rowId: 'a', attempt: 'after-unknown' });
+      expect(h.sendCalls.at(-1)?.req).toBe(origReqA);
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+    },
+  },
 
   // ---- 9. unknown-then-refused ----
+  {
+    name: 'unknown-then-refused: confirm-unknown can be pressed for another unknown row, excluding the refused row',
+    cells: ['unknown-then-refused::confirm-unknown'],
+    run: async () => {
+      const h = createHarness({ inSelectionBar: true, initialSelected: ['a', 'b'] });
+      h.setSend(async () => ({ kind: 'unknown', message: 'Lost' }));
+      await h.openAndRun('Open');
+      const origA = h.sendCalls[0]!.req;
+      const origB = h.sendCalls[1]!.req;
+
+      // Confirm only A -> settles as refused; B remains unknown
+      h.select(['a']);
+      h.setSend(async () => ({ kind: 'refused', message: 'Denied' }));
+      h.clickConfirmUnknown('Open 결과 확인');
+      await h.flush();
+      expect(h.sendCalls.at(-1)?.req).toBe(origA);
+
+      // With both A (refused) and B (unknown) selected, confirm-unknown is pressable for B and excludes A
+      h.select(['a', 'b']);
+      expect(screen.getByRole('button', { name: 'Open 결과 확인' })).toBeEnabled();
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickConfirmUnknown('Open 결과 확인');
+      await h.flush();
+      expect(h.prepareCalls).toHaveLength(2);
+      expect(h.sendCalls.filter(c => c.rowId === 'a')).toHaveLength(2);
+      expect(h.sendCalls.at(-1)).toMatchObject({ rowId: 'b', attempt: 'after-unknown' });
+      expect(h.sendCalls.at(-1)?.req).toBe(origB);
+      expect(screen.queryByRole('button', { name: 'Open 결과 확인' })).toBeNull();
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+      expect(h.listItems()).toEqual([]);
+    },
+  },
   {
     name: 'unknown-then-refused: behaves as failed with A1 (new-run, retry, key-change, row-leaves/returns, leave-screen)',
     cells: [
@@ -1091,7 +1243,8 @@ const MATRIX_CASES: MatrixCase[] = [
       h.setSend(async () => ({ kind: 'gone' }));
       h.clickConfirmUnknown('Open 결과 확인');
       await h.flush();
-      expect(h.sendCalls.at(-1)).toMatchObject({ rowId: 'a', attempt: 'after-unknown', req: origA });
+      expect(h.sendCalls.at(-1)).toMatchObject({ rowId: 'a', attempt: 'after-unknown' });
+      expect(h.sendCalls.at(-1)?.req).toBe(origA);
       expect(h.onRowsUnavailable).toHaveBeenCalledWith(['a']);
       expect(screen.queryByRole('button', { name: 'Open 결과 확인' })).toBeNull();
 
@@ -1272,6 +1425,11 @@ describe('DESIGN-4785-APPROVAL Table 2: extra events', () => {
     await h.openAndRun('Restricted');
     expect(h.statusText()).toContain('1개 완료 · 0개 실패');
     expect(h.listItems()).toEqual(['Alpha · Lost A']);
+    // Replacement itself dropped earlier failure B (retry button gone even when B is selected) and earlier success C (Open's undo button gone)
+    expect(screen.queryByRole('button', { name: '실패한 행만 다시 시도' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '일괄 변경 되돌리기' })).toBeNull();
+    h.select(['b']);
+    expect(screen.queryByRole('button', { name: '실패한 행만 다시 시도' })).toBeNull();
 
     // Previous failed B and succeeded C now count as not-asked under Open (new run asks again)
     h.select(['b', 'c']);
@@ -1286,7 +1444,8 @@ describe('DESIGN-4785-APPROVAL Table 2: extra events', () => {
     h.clickConfirmUnknown('Open 결과 확인');
     await h.flush();
     expect(h.prepareCalls).toHaveLength(preparesBefore);
-    expect(h.sendCalls.at(-1)).toMatchObject({ rowId: 'a', attempt: 'after-unknown', reason: 'Reason one', req: origReqA });
+    expect(h.sendCalls.at(-1)).toMatchObject({ rowId: 'a', attempt: 'after-unknown', reason: 'Reason one' });
+    expect(h.sendCalls.at(-1)?.req).toBe(origReqA);
 
     // Retry A without key change -> A1 held, no question, fresh prepare with 'Reason one'
     const confirmsBefore = h.confirmCalls.length;
@@ -1385,7 +1544,8 @@ describe('DESIGN-4785-APPROVAL Table 2: extra events', () => {
     h2.setSend(async () => ({ kind: 'done' }));
     h2.clickConfirmUnknown('Open 결과 확인');
     await h2.flush();
-    expect(h2.sendCalls.at(-1)).toMatchObject({ rowId: 'b', attempt: 'after-unknown', req: origReqB });
+    expect(h2.sendCalls.at(-1)).toMatchObject({ rowId: 'b', attempt: 'after-unknown' });
+    expect(h2.sendCalls.at(-1)?.req).toBe(origReqB);
   });
 
   it('clear: standalone forgets open question, keeps settled/previous during wait, moves unknown when idle; table bar only empties selection', async () => {
@@ -1402,7 +1562,7 @@ describe('DESIGN-4785-APPROVAL Table 2: extra events', () => {
     expect(h.sendCalls).toEqual([]);
     expect(h.statusText()).not.toContain(CHANGED);
 
-    // 2) Standalone bar: during wait, keeps settled A and previous failure B, drops waiting-without-previous C
+    // 2a) Standalone bar: during retry wait, keeps settled A and previous failure B
     h.select(['a', 'b']);
     h.setConfirm(async () => true);
     h.setSend(async () => ({ kind: 'refused', message: 'Busy' }));
@@ -1415,9 +1575,21 @@ describe('DESIGN-4785-APPROVAL Table 2: extra events', () => {
     expect(h.onSuccess).toHaveBeenCalledWith(1);
     expect(h.statusText()).toContain('1개 완료 · 1개 실패');
     expect(h.listItems()).toEqual(['Beta · Busy']);
-    const sendsAfterClear = h.sendCalls.length;
+    const sendsAfterRetryClear = h.sendCalls.length;
     await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
-    expect(h.sendCalls).toHaveLength(sendsAfterClear);
+    expect(h.sendCalls).toHaveLength(sendsAfterRetryClear);
+
+    // 2b) Standalone bar: during new-run wait, keeps settled A and drops waiting-without-previous B and C
+    h.select(['a', 'b', 'c']);
+    h.setSend(async req => req.rowId === 'a' ? { kind: 'done' } : { kind: 'retry-after', seconds: 3, message: 'Slow' });
+    await h.openAndRun('Open');
+    h.clickClear();
+    await h.flush();
+    expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+    expect(h.listItems()).toEqual([]);
+    const sendsAfterNewRunClear = h.sendCalls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(h.sendCalls).toHaveLength(sendsAfterNewRunClear);
 
     // 3) Standalone bar: idle clear removes shown result and moves unknown to earlier list
     h.select(['a']);
@@ -1467,7 +1639,8 @@ describe('DESIGN-4785-APPROVAL Table 2: extra events', () => {
     h.clickConfirmUnknown('Open 결과 확인');
     await h.flush();
     expect(h.prepareCalls).toHaveLength(4);
-    expect(h.sendCalls.at(-1)).toMatchObject({ rowId: 'c', attempt: 'after-unknown', req: origReqC });
+    expect(h.sendCalls.at(-1)).toMatchObject({ rowId: 'c', attempt: 'after-unknown' });
+    expect(h.sendCalls.at(-1)?.req).toBe(origReqC);
   });
 
   it('confirm appears on an action: rows without approval do not hold (retry asks, waiting row fails changed)', async () => {

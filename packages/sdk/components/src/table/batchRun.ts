@@ -15,11 +15,14 @@ export type ActionApproval = {
 export type Approval = ActionApproval & { rowKey: string | undefined };
 
 /** null when reading the action's confirmKey or reason rule throws. */
-export function readActionApproval<Row, Request>(action: BatchAction<Row, Request>): ActionApproval | null {
+export function readActionApproval<Row, Request>(
+  action: BatchAction<Row, Request>,
+  reasonRule?: BatchAction<Row, Request>['reason'],
+): ActionApproval | null {
   try {
     return {
       actionKey: action.confirmKey,
-      reasonRule: action.reason,
+      reasonRule: reasonRule ?? action.reason,
     };
   } catch {
     return null;

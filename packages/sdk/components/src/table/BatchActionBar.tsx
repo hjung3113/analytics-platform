@@ -11,7 +11,7 @@ import {
   hasRetryableRows, planRun, rememberConfirmations, settledAttempts, waitingRows,
   type AttemptRecords, type ConfirmationLedger, type RunMode,
 } from './batchAttempts';
-import { approvalHolds, readActionApproval, readRowApproval, runBatch, type Approval } from './batchRun';
+import { approvalHolds, readActionApproval, readRowApproval, runBatch, type ActionApproval, type Approval } from './batchRun';
 
 const messages = {
   selected: { ko: '{count}개 선택', en: '{count} selected' },
@@ -285,25 +285,28 @@ export function BatchActionBar<Row, Request>({
 
   function press(target: BatchAction<Row, Request>) {
     const current = target.id === action?.id;
-    if (target.reason === 'required' && (!current || !reason.trim())) {
+    let reasonRule: BatchAction<Row, Request>['reason'] | undefined;
+    try { reasonRule = target.reason; } catch { reasonRule = undefined; }
+    if (reasonRule === 'required' && (!current || !reason.trim())) {
       if (current && reasonError) reasonInput.current?.focus();
       else setDraft({ actionId: target.id, reason: current ? reason : '', showReasonError: true });
       return;
     }
-    if (target.reason === 'optional' && !current) {
+    if (reasonRule === 'optional' && !current) {
       // The newly mounted field takes over from the standalone action buttons.
       focusOnReveal.current = reasonInput.current === null;
       setDraft({ actionId: target.id, reason: '' });
-    } else if (target.confirm) void ask(target, reason);
-    else void execute(target, 'new', reason);
+    } else if (target.confirm) void ask(target, reason, reasonRule);
+    else if (reasonRule !== undefined) void execute(target, 'new', reason);
   }
 
-  function sharedReasonOf(target: BatchAction<Row, Request>, enteredReason: string | undefined) {
-    return target.reason === 'forbidden' ? undefined : enteredReason?.trim() || undefined;
+  function sharedReasonOf(reasonRule: BatchAction<Row, Request>['reason'] | undefined, enteredReason: string | undefined) {
+    return reasonRule === 'forbidden' || reasonRule === undefined ? undefined : enteredReason?.trim() || undefined;
   }
 
   async function askApproval(
     target: BatchAction<Row, Request>,
+    actionApproval: ActionApproval | null,
     askedSelection: ReadonlyMap<string, string | undefined>,
     liveSelectionFor: (live: typeof current) => ReadonlyMap<string, string | undefined>,
     confirmReason: string | undefined,
@@ -320,7 +323,6 @@ export function BatchActionBar<Row, Request>({
     held.current = question;
     setNote(initialNote);
     const asked = sendAnswers(target, askedSelection, byId);
-    const actionApproval = readActionApproval(target);
     const askedRows: Row[] = [];
     const askedApprovals = new Map<string, Approval | null>();
     for (const id of askedSelection.keys()) {
@@ -370,7 +372,7 @@ export function BatchActionBar<Row, Request>({
     else summaryRef.current?.focus();
   }
 
-  function ask(target: BatchAction<Row, Request>, enteredReason: string) {
+  function ask(target: BatchAction<Row, Request>, enteredReason: string, reasonRule: BatchAction<Row, Request>['reason'] | undefined) {
     if (activeRun.current || held.current || selection.size === 0) return;
     const filtered = new Map([...selection].filter(([id]) => !isUnknownUnderOfferedActions(id, actions, confirmations)));
     const leftOut = filtered.size < selection.size;
@@ -379,9 +381,11 @@ export function BatchActionBar<Row, Request>({
       if (leftOut) setNote(t('nothingSentUnknownFirst'));
       return;
     }
-    const confirmReason = sharedReasonOf(target, enteredReason);
+    const actionApproval = reasonRule === undefined ? null : readActionApproval(target, reasonRule);
+    const confirmReason = sharedReasonOf(actionApproval?.reasonRule ?? reasonRule, enteredReason);
     return askApproval(
       target,
+      actionApproval,
       filtered,
       live => new Map([...live.selection].filter(([id]) => !isUnknownUnderOfferedActions(id, live.actions, live.confirmations))),
       confirmReason,
@@ -426,8 +430,10 @@ export function BatchActionBar<Row, Request>({
     const askReason = firstInvalid.reason;
     const askedFailed = retriedFailed.filter(attempt => attempt.reason === askReason);
     const askedSelection = new Map(askedFailed.map(attempt => [attempt.rowId, selection.get(attempt.rowId)] as const));
+    const actionApproval = readActionApproval(target);
     return askApproval(
       target,
+      actionApproval,
       askedSelection,
       live => new Map([...askedSelection.keys()]
         .filter(id => live.selection.has(id) && !isUnknownUnderOfferedActions(id, live.actions, live.confirmations))
@@ -481,8 +487,8 @@ export function BatchActionBar<Row, Request>({
     approvals?: ReadonlyMap<string, Approval>,
   ) {
     if (activeRun.current || held.current || selection.size === 0) return;
-    const sharedReason = approvals !== undefined ? enteredReason : sharedReasonOf(target, enteredReason);
-    if (mode === 'new' && approvals === undefined && target.reason === 'required' && !sharedReason) return;
+    const sharedReason = approvals !== undefined ? enteredReason : sharedReasonOf(target.reason, enteredReason);
+    if (mode === 'new' && target.reason === 'required' && !sharedReason) return;
     const prior = retryRecords ?? confirmations.get(target.id) ?? new Map();
     const planned = planRun(selection, prior, sharedReason, mode, approvals);
     if (planned.size === 0) return;
