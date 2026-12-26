@@ -557,7 +557,8 @@ function withDists(run) {
 const OPEN = { id: 'open.x.first', area: 'opening', nav: true, fresh: true, start: '/x' };
 const CLICK = { id: 'shell.x', area: 'shell', kind: 'discrete', done: { role: 'dialog' } };
 const failedAttempt = async () => ({ ok: true, value: { contextId: null, entries: [], outcome: { ok: false, reason: 'stub' } } });
-const openEcho = async args => ({ ok: true, value: { sites: args.sites.map(site => ({ name: site.name, target: site.target, url: ORIGIN })) } });
+const BROWSER = '161.0.8000.1';
+const openEcho = async args => ({ ok: true, value: { browser: BROWSER, sites: args.sites.map(site => ({ name: site.name, target: site.target, url: ORIGIN })) } });
 const runSites = (siteArg, { actions = [OPEN], extraArgs = [] } = {}) =>
   runMainWithFakeWorker({ actions, siteArg, extraArgs, onOpen: openEcho, onAttempt: failedAttempt });
 
@@ -604,12 +605,13 @@ for (const [name, extraArgs, expected] of [
   });
 }
 
-test('run conditions: results.json and the results.md header state build, lines, server time, CPU rate and tool share', async () => {
+test('run conditions: results.json and the results.md header state browser, build, lines, server time, CPU rate and tool share', async () => {
   await withDists(async ({ production }) => {
     const { json, md, openCalls } = await runSites(`p=${production}`, { extraArgs: ['--net', 'lan', '--server-ms', '30', '--cpu', '1'] });
     assert.equal(openCalls[0].options.net, 'lan');
     assert.equal(openCalls[0].options.serverMs, 30);
     assert.deepEqual(json.conditions, {
+      browser: BROWSER,
       builds: { p: 'production' },
       firstVisitLine: { name: 'lan', latencyMs: 5, bitsPerSecond: 100_000_000 },
       repeatOpenLine: { name: 'none' },
@@ -619,6 +621,7 @@ test('run conditions: results.json and the results.md header state build, lines,
     });
     const header = md.slice(0, md.indexOf('## Ranked table'));
     assert.match(header, /p = .*\(production build\)/);
+    assert.match(header, /Chromium 161\.0\.8000\.1, 1440×900/);
     assert.match(header, /CPU 1×/);
     assert.match(header, /First visits: `lan` \(5 ms latency, 100 Mbit\/s\)/);
     assert.match(header, /Repeat opens: no limit/);

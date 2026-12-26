@@ -101,6 +101,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   }, [mainTabs, mainAddress, shownBy, screenKey, tabMemory, tabOwner]);
   /** The shown screen's own, as of the call: opening a tab leaves it as its links do. */
   const departBy = useRef<MainScreenState['state']['departBy']>(next => ({ next }));
+  const { openRecords } = app.internal;
   const tabs = useMemo<MainTabs | null>(() => {
     if (!mainTabs) return null;
     const keyOf = (tab: string) => mainAddress.screenKey(tabOwner, { stamp: { owner: tabOwner.id, tab, side: [] } });
@@ -116,15 +117,20 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       },
       side: () => mainAddress.side(tabOwner),
       sideOpenings: () => sideOpenings.current,
-      sideRecent: key => recents.of('side', key),
-      forget: tab => { tabMemory.close(keyOf(tab)); },
-      holdTabs: (open, closed) => { tabMemory.hold({ open: new Set(open.map(keyOf)), closed: new Set(closed.map(keyOf)) }); },
+      sideRecent: key => recents.of(sidePlace(key)),
+      forget: tab => {
+        const key = mainAddress.screenKey(tabOwner, { stamp: { owner: tabOwner.id, tab, side: [] } });
+        recents.forget(mainPlace(key));
+        recents.forget(sidePlace(key));
+        openRecords.close(tab);
+      },
       writeSide: (key, screen, { replace, authority, opens, onWritten, ...options }) => commit(mainAddress.get().arrival.url, replace ? 'replace' : 'push', {
         ...options, opens, side: screen ? [screen] : [], via: null, onWritten: () => { if (opens) sideOpenings.current += 1; onWritten?.(); }, authority: () => isCurrentGeneration() && screenKey() === key && (!authority || authority()),
       }),
     };
-  }, [mainTabs, mainAddress, screenKey, commit, tabOwner, isCurrentGeneration, recents, tabMemory]);
-  const recentStore = useCallback(() => recents.of('main', screenKey()), [recents, screenKey]);
+  }, [mainTabs, mainAddress, screenKey, commit, tabOwner, isCurrentGeneration, recents, openRecords]);
+  const recentStore = useCallback(() => recents.of(mainPlace(screenKey())), [recents, screenKey]);
+  const [drafts] = useState(createTabDrafts);
   const draftStore = useCallback(() => drafts.of(screenKey()), [drafts, screenKey]);
   const draftView = useMemo(() => drafts.view(() => screenKey()), [drafts, screenKey]);
   const runtime = useScreenRuntime(app, draftView);

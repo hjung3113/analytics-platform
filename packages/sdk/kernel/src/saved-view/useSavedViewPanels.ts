@@ -2,7 +2,7 @@ import { useCallback, useContext, useLayoutEffect, useMemo, useRef } from 'react
 import { followHeldSets, type MenuViewPanels } from '@ap/contracts';
 import type { Text } from '../i18n';
 import { AppContext, LentPanelPlatformContext, SideScreenContext } from '../platform/contexts';
-import { useHostPlatformOptional, useLeaveGuard } from '../platform/hooks';
+import { useHostPlatformOptional, useUnsavedGuard } from '../platform/hooks';
 import type { HostPlatform } from '../platform/types';
 import { useMainTabIdentity } from '../platform/useMainTab';
 import { saveBlockKey, slotScreenKey } from './table-slots';
@@ -45,17 +45,10 @@ export function useSavedViewPanels(options: {
    * when only the selection goes, and what `unsaved` says then. With it, a view that is gone or saved again while another one is selected is still told to them.
    */
   current?(): { heldBy: string | null; unsaved: UnsavedPanels | null };
-  /** The panels come back with their live tab (`useTabWork`): going to another tab does not ask about `unsaved`. */
-  staysInTab?: boolean;
-  /** At the call, whether the panels came back with their tab and no view has reached them since: the view that was open then is bound to them again, not opened over them. */
-  resumed?(): boolean;
   onOpen(outcome: SavedViewPanelsOutcome, viewId?: string): void;
   /** While set, saving the current conditions as a new view or over the selected view is blocked. */
   saveBlocked?: string | Text | undefined;
-  /**
-   * A committed save binds the mounted panels to the saved menu view. Clearing the selection or opening a condition set only detaches the selection: what holds the panels still does. The first argument is the selected menu view.
-   * A save can also land after the screen was taken down. Return `false` when nothing took it then, as `useTabWork`'s `keep` says: the view is not counted as saved from these panels. Returning nothing counts as taken.
-   */
+  /** A committed save binds the mounted panels to the saved menu view. Clearing the selection or opening a condition set only detaches the selection: what holds the panels still does. The first argument is the selected menu view. */
   onViewIdChange?(
     viewId: string | null,
     /**
@@ -66,7 +59,7 @@ export function useSavedViewPanels(options: {
     stored?: MenuViewPanels | null,
     /** `true` when this save made the view, `false` when it wrote over one (#4680). Left out: no save. */
     created?: boolean,
-  ): boolean | void;
+  ): void;
 }): void {
   const app = useContext(AppContext);
   const host = useHostPlatformOptional();
@@ -77,7 +70,7 @@ export function useSavedViewPanels(options: {
   const supports = app?.internal.savedViewSupports;
   // The main screen's controller asks for what the slot reports. A side screen has no slot, so its panels ask here (#4638).
   const beside = useContext(SideScreenContext) && menu?.features.savedView === true;
-  useLeaveGuard(beside && options.lifetime !== undefined && options.unsaved === 'costly', { staysInTab: options.staysInTab });
+  useUnsavedGuard(beside && options.lifetime !== undefined && options.unsaved === 'costly');
   const committed = useRef(options);
   useLayoutEffect(() => { committed.current = options; });
   // Held sets belong to the Scope they were held in (#2862): on a Scope switch the screen's panels follow at once, before any view list or
@@ -108,8 +101,6 @@ export function useSavedViewPanels(options: {
         get heldBy() { return committed.current.current?.().heldBy ?? null; },
         get unsaved() { return unsavedNow(); },
         get edit() { return unsavedNow() ? committed.current.lifetime : undefined; },
-        get staysInTab() { return committed.current.staysInTab === true; },
-        get resumed() { return committed.current.resumed?.() === true; },
         get blocked() { return committed.current.saveBlocked; },
         apply: (outcome, viewId) => committed.current.onOpen(outcome, viewId),
         onViewIdChange: (viewId, stored, created) => committed.current.onViewIdChange?.(viewId, stored as MenuViewPanels | null | undefined, created),

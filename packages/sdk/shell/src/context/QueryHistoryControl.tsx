@@ -4,7 +4,7 @@ import { useI18n, useMessages, useQueryDraft } from '@ap/kernel';
 import { drillHistorySummary, useHostPlatformSelector, useQueryHistory, type QueryHistoryRow } from '@ap/kernel/host';
 import { formatQuerySummary, useQueryBarExtension } from '@ap/components';
 import { Button, Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@ap/ui';
-import { SHELL_MESSAGES } from '../messages';
+import { CONDITION_MESSAGES } from './text';
 import { QueryBarTools } from './queryBarTools';
 
 type HistoryConfirmation = { kind: 'clear' } | { kind: 'restore'; row: QueryHistoryRow };
@@ -23,7 +23,7 @@ function HistorySession() {
   const history = useQueryHistory();
   const { dirty } = useQueryDraft();
   const { lang, t } = useI18n();
-  const m = useMessages(SHELL_MESSAGES);
+  const m = useMessages(CONDITION_MESSAGES);
   const { route, equipmentAxes, queryPolicy } = useHostPlatformSelector(({ route, equipmentAxes, queryPolicy }) => ({ route, equipmentAxes, queryPolicy }), 'shallow');
   const extension = useQueryBarExtension();
   // A history row names the page values that candidate restores: the declared drill steps when the menu opts in, then the menu's own items.

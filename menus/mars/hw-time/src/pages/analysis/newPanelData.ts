@@ -1,18 +1,19 @@
 import type { HeatmapCategory, HeatmapCell } from '@ap/components';
 import { HTM_STATUSES, rollUpHtm, type HtmJudgement, type HtmStatus, type HwTimeMatrix } from '../../endpoints';
-import { HW_TIME_NEW_PANEL_MESSAGES as N } from '../../messages';
+import { HW_TIME_MESSAGES, HW_TIME_NEW_PANEL_MESSAGES as N } from '../../messages';
 import { checkedHtmJudgement, htmEmphasisStatus, htmStatusText, htmStatusView } from '../../shared/htm';
 import { modulesForMotion } from '../../shared/hierarchy';
-import { excludedChecks, type FilterExclusion, type HwTimeFilter } from '../../shared/useHwTimeFilter';
+import { excludedChecks, recoveryPlan, type FilterExclusion, type HwTimeFilter } from '../../shared/useHwTimeFilter';
 import { matrixRows } from './matrixRows';
 import { chartRows, checkedSum } from './stepped';
 
 type Checks = ReturnType<HwTimeFilter['selectionFor']>;
 
+/** Over marks the top edge of a cell and under the bottom edge, so the two stay apart without colour (#4647). */
 export const VERDICT_CATEGORIES: readonly HeatmapCategory[] = [
   { id: 'normal', label: N.normal, tone: 'success' },
-  { id: 'over', label: N.over, tone: 'danger' },
-  { id: 'under', label: N.under, tone: 'warning' },
+  { id: 'over', label: N.over, tone: 'danger', statusEdge: 'top', coversStatus: HW_TIME_MESSAGES.htmStatusOver },
+  { id: 'under', label: N.under, tone: 'warning', statusEdge: 'bottom', coversStatus: HW_TIME_MESSAGES.htmStatusUnder },
   { id: 'unjudgeable', label: N.unjudgeable, tone: 'neutral' },
 ];
 
@@ -90,7 +91,7 @@ export function hiddenBars(rows: BarRows, filter: HwTimeFilter): FilterExclusion
   });
   // Asks what the notice's own button leaves: with those checks the projection must have a measured value. The legend's on/off state is
   // the person's own choice on the chart: it is not read here and the button keeps it.
-  return exclusions.length && drawsBar(chartRows({ ...rows, selection: filter.selectionAfterRestoring(exclusions) })) ? exclusions : [];
+  return exclusions.length && drawsBar(chartRows({ ...rows, selection: filter.selectionAfterRestoring(recoveryPlan(exclusions, filter).restores) })) ? exclusions : [];
 }
 
 export function verdictEmphasis(judgement: HtmJudgement | undefined, verdict: HtmStatus | null, lang: 'ko' | 'en') {

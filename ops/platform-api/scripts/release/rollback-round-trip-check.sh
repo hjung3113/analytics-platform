@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rehearse an image-only rollback on a disposable Docker host.
+# Rehearse an image-only rollback, and the upgrade after it, on a disposable Docker host.
 # Usage: rollback-round-trip-check.sh --prev-tag <N image tag> --tag <N+1 image tag>
 # Both linux/amd64 image sets must already exist. The host's :local tags must be free.
 set -Eeuo pipefail
@@ -87,6 +87,20 @@ journal() {
     -c 'select id, hash, created_at from drizzle.__drizzle_migrations order by id'
 }
 
+queue_version() {
+  "${compose[@]}" exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d platform -At \
+    -c 'select version from pgboss.version'
+}
+
+run_upgrade() { # run_upgrade <name of its backup directory>
+  BACKUP_ROOT="$scratch/backups-$1" BACKUP_MAINTENANCE_DIR="$scratch/maintenance" BACKUP_KEEP=1 \
+    BACKUP_BACKEND_IMAGE_REPO="${repos[0]}" BACKUP_MIGRATE_IMAGE_REPO="${repos[1]}" \
+    BACKUP_WEB_IMAGE_REPO="${repos[2]}" BACKUP_MIGRATE_IMAGE="${repos[1]}:local" \
+    BK_COMPOSE_OVERRIDE="$ops/docker-compose.offline-start.yml" \
+    bash "$here/upgrade.sh" "$tag" --project "$project" --env-file "$scratch/env" \
+      --compose-file "$ops/docker-compose.production.yml"
+}
+
 step='first install'
 disposable_stack_configure local
 disposable_stack_pull
@@ -99,21 +113,20 @@ step='first install readiness'
 disposable_stack_ready
 echo "rollback-round-trip-check: first install ($prev_tag) returned 200"
 
+prev_queue_version="$(queue_version)"
+[[ "$prev_queue_version" =~ ^[0-9]+$ ]] || die 'first install readiness: no job queue schema version'
+
 step=upgrade
 pre_before="$(pre_tags)"
 [ -z "$pre_before" ] || pre_before="$pre_before"$'\n'
 upgrade_started=1
 unset BK_COMPOSE_PINS BK_LOCK_TOKEN BACKUP_MC_IMAGE
-BACKUP_ROOT="$scratch/backups" BACKUP_MAINTENANCE_DIR="$scratch/maintenance" BACKUP_KEEP=1 \
-  BACKUP_BACKEND_IMAGE_REPO="${repos[0]}" BACKUP_MIGRATE_IMAGE_REPO="${repos[1]}" \
-  BACKUP_WEB_IMAGE_REPO="${repos[2]}" BACKUP_MIGRATE_IMAGE="${repos[1]}:local" \
-  BK_COMPOSE_OVERRIDE="$ops/docker-compose.offline-start.yml" \
-  bash "$here/upgrade.sh" "$tag" --project "$project" --env-file "$scratch/env" \
-    --compose-file "$ops/docker-compose.production.yml"
+run_upgrade first
 step='upgrade readiness'
 disposable_stack_ready
 journal >"$scratch/upgraded-journal"
 [ -s "$scratch/upgraded-journal" ] || die 'upgrade readiness: the migration journal is empty'
+upgraded_queue_version="$(queue_version)"
 echo "rollback-round-trip-check: upgrade ($tag) returned 200"
 
 step='image-only rollback'
@@ -125,6 +138,14 @@ done
 while IFS= read -r image; do
   docker tag "$image" "${image%:*}:local"
 done <<<"$rollback_set"
+# pg-boss 12.18 refuses to start on a schema newer than its own. This is the one statement the runbook names
+# (backup-restore-upgrade.md, Job queue schema version), run with the backend stopped.
+if [ "$upgraded_queue_version" != "$prev_queue_version" ]; then
+  "${compose[@]}" stop backend
+  "${compose[@]}" exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d platform \
+    -c "update pgboss.version set version = $prev_queue_version"
+  echo "rollback-round-trip-check: job queue schema version set back to $prev_queue_version"
+fi
 # Keep both data services and the completed N+1 migration job in place.
 "${compose[@]}" up -d --pull never --no-build --no-deps --force-recreate --wait --wait-timeout 240 backend edge
 step='rollback readiness'
@@ -133,3 +154,14 @@ journal >"$scratch/rolled-back-journal"
 cmp -s "$scratch/upgraded-journal" "$scratch/rolled-back-journal" \
   || die 'rollback readiness: the upgraded migration journal changed'
 echo "rollback-round-trip-check: rolled back to $prev_tag on the $tag schema (GET /health/ready returned 200)"
+
+# The journal already holds every migration now, so upgrade.sh has to have its migrate call raise the queue version
+# again (RAISE_JOB_QUEUE_VERSION); no other start of the migrate job does.
+step='second upgrade'
+run_upgrade second
+step='second upgrade readiness'
+disposable_stack_ready
+again_queue_version="$(queue_version)"
+[ "$again_queue_version" = "$upgraded_queue_version" ] \
+  || die "second upgrade readiness: job queue schema version $again_queue_version, expected $upgraded_queue_version"
+echo "rollback-round-trip-check: upgraded again ($tag) returned 200"

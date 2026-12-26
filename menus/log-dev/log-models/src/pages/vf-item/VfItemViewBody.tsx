@@ -43,11 +43,14 @@ export default function VfItemViewBody(props: VfItemViewProps) {
     const target = selection === null ? held.target : validTarget(selection);
     setHeld({ session, input: selection, target });
   }
-  if (held.session !== session || held.input !== selection || !held.target) return null;
+  const target = held.session === session && held.input === selection ? held.target : null;
 
-  return <MenuQueryHost lang={lang} time={time} ids={lifecycleIds}><PeopleNamesScope>
-    <VfItemGeneration key={JSON.stringify([session, held.target])} {...props} target={held.target} sessionGeneration={session} />
-  </PeopleNamesScope></MenuQueryHost>;
+  // The typed text and its writes outlive the selection and the Scope, which the generation below does not.
+  return <VfIssueDraftScope key={JSON.stringify([adapterEpoch(adapter), revision, user.id])} api={protectedLifecycleApi}>
+    {target ? <MenuQueryHost lang={lang} time={time} ids={lifecycleIds}><PeopleNamesScope>
+      <VfItemGeneration key={JSON.stringify([session, target])} {...props} target={target} sessionGeneration={session} />
+    </PeopleNamesScope></MenuQueryHost> : null}
+  </VfIssueDraftScope>;
 }
 
 function VfItemGeneration({ target, selection, sessionGeneration, onClose, returnFocusRef, onPreviewWithdraw }:
@@ -87,7 +90,7 @@ function VfItemGeneration({ target, selection, sessionGeneration, onClose, retur
   const itemPage = { vfItem: itemId };
   const itemAddress = roundLink(itemPage);
 
-  return <VfIssueDraftScope>{writes.slot}{open && !access.withdrawn ? <ProtectedVfItemDetail
+  return <>{writes.slot}{open && !access.withdrawn ? <ProtectedVfItemDetail
     api={protectedLifecycleApi} projectId={projectId} issueRights={{ create: can(ISSUE_CONTRIBUTE), link: can(ISSUE_LINK) }}
     target={{ roundId, requestId, attemptId }} itemId={itemId} writes={writes} onWithdraw={onWithdraw} onMissing={() => onWithdraw('hidden')}
     fromReviewPreview={fromReviewPreview}
@@ -95,5 +98,5 @@ function VfItemGeneration({ target, selection, sessionGeneration, onClose, retur
     copyHref={itemAddress} ruleLabels={NO_LABELS} issueLabels={NO_LABELS}
     onOpenRule={id => openInRound('rule', id)} onOpenIssue={id => openInRound('issue', id)}
     onClose={onClose} returnFocusRef={returnFocusRef}
-  /> : null}</VfIssueDraftScope>;
+  /> : null}</>;
 }

@@ -21,10 +21,10 @@ interface DialogContentProps
 }
 
 // #1050 command palette: accent-tinted, blurred scrim instead of the default black.
-const dialogOverlayVariants = cva('fixed inset-0 z-50 bg-black/80', {
+const dialogOverlayVariants = cva('fixed inset-0 z-50 bg-scrim-modal', {
   variants: {
     variant: {
-      palette: 'z-60 bg-accent-primary/16 backdrop-blur-xs',
+      palette: 'z-60 bg-scrim-palette backdrop-blur-xs',
     },
   },
 });

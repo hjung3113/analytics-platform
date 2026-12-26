@@ -539,6 +539,9 @@ test('migrate stage: no spawned process receives a URL password in argv; each ps
       migrateUrl,
       'drizzle-kit reads the full URL from its environment',
     );
+    // The migrations themselves write the job queue schema version. A lower number in a database that already holds them
+    // was put back by hand for an older backend, and a repeated cutover must leave it.
+    assert.doesNotMatch(readFileSync(SCRIPT, 'utf8'), /raise-pgboss-version/);
     const marker = psqlCalls.find((c) => c[3].includes('unnest(array'));
     assert.ok(marker, 'the marker query ran');
     assert.equal(marker[1], migratePw, 'the marker query authenticates through PGPASSWORD');

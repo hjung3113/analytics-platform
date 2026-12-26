@@ -160,6 +160,22 @@ bk_dc_hint() { # bk_dc_hint [pin file]: the compose command an operator runs for
   [ -z "${1:-}" ] || cmd="$cmd -f $(printf '%q' "$1")"
   printf '%s\n' "$cmd"
 }
+# Read under the lock, before the stop. One question for both answers, so the container that counts as running is the one to start
+# again; never a one-off `run`, which `compose ps --status running` counts too. The name is docker's (compatibility mode: <project>_backend_1).
+bk_read_running_backend() { # sets BACKEND_WAS_RUNNING and, when 1, BACKEND_NAME; refuses on a docker error (that is not "stopped") or two names
+  BACKEND_WAS_RUNNING=0
+  BACKEND_NAME="$(docker ps --filter "label=com.docker.compose.project=$PROJECT" --filter 'label=com.docker.compose.service=backend' \
+    --filter 'label=com.docker.compose.oneoff=False' --filter status=running --format '{{.Names}}')" \
+    || bk_die 'could not read the backend state (docker ps failed); nothing was stopped by this script'
+  [ -n "$BACKEND_NAME" ] || return 0
+  [[ "$BACKEND_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] \
+    || bk_die "expected one running backend container of project $PROJECT, found: ${BACKEND_NAME//$'\n'/, }; nothing was stopped by this script"
+  BACKEND_WAS_RUNNING=1
+}
+# The one command that starts the stopped backend container again, for a script to run and to print. By name, because
+# `compose start backend` also starts the existing one-shot containers (migrate, minio-bootstrap) with the environment they were
+# created with, and does not start the backend when one of them fails, for example on an old root password (#4737).
+bk_start_backend_cmd() { printf 'docker start %s\n' "$BACKEND_NAME"; }
 # Image pin file (restore.sh writes it, upgrade.sh keeps it current): immutable ids for every service that runs one of the three images.
 bk_write_pins() { # bk_write_pins <file> <backend-id> <migrate-id> <web-id> <origin comment>
   local file="$1" svc
@@ -174,6 +190,12 @@ bk_write_pins() { # bk_write_pins <file> <backend-id> <migrate-id> <web-id> <ori
     printf '  minio-bootstrap:\n    image: ${MINIO_IMAGE:?set MINIO_IMAGE in .env.production}\n'
     printf '  edge:\n    image: %s\n    pull_policy: never\n' "$4"
   } >"$file"
+}
+bk_pins_backend() { # bk_pins_backend <pin file>: the backend image id it names; fails unless that is one immutable id
+  local id
+  id="$(awk '/^[^ #]/ {svc = 0} /^  [^ #]/ {svc = ($0 == "  backend:")} svc && /^    image: / {print $2; exit}' "$1" 2>/dev/null)" || return 1
+  [[ "$id" =~ ^sha256:[A-Za-z0-9]+$ ]] || return 1
+  printf '%s\n' "$id"
 }
 # Image id (sha256:...) of the container of a compose service, running or not; fails when there is none.
 # With `ok` as second argument the container must also have exited 0 (the last successful migrate run).
@@ -317,3 +339,17 @@ bk_image_hashes() { # bk_image_hashes <image>
   done <<<"$tags"
 }
 bk_db_hashes() { bk_psql -d platform -c 'select hash from drizzle.__drizzle_migrations order by id'; }
+bk_queue_version() { # the job queue schema version; fails unless the answer is one whole number
+  local v
+  # An interrupted migration may still hold the table for a moment: wait for it, but not for ever.
+  v="$(bk_psql -q -d platform -c "set lock_timeout = '10s'" -c 'select version from pgboss.version')" || return 1
+  [[ "$v" =~ ^[0-9]+$ ]] || return 1
+  printf '%s\n' "$v"
+}
+bk_image_queue_version() { # bk_image_queue_version <backend image>: the job queue schema version its pg-boss needs; fails unless it names one whole number
+  local v
+  v="$(docker run --rm --pull never --network none --memory 128m --entrypoint node "$1" --input-type=module \
+    -e 'import { readFileSync } from "node:fs"; console.log(JSON.parse(readFileSync("node_modules/pg-boss/package.json", "utf8")).pgboss.schema);')" || return 1
+  [[ "$v" =~ ^[0-9]+$ ]] || return 1
+  printf '%s\n' "$v"
+}

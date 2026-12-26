@@ -31,6 +31,7 @@ import { createNavigationGuard } from './navigationGuard';
 import { createTabMemory } from './tab-memory';
 import { createSupportRegistry } from '../saved-view/useSavedViewSupport';
 import { createViewSlotStore } from '../saved-view/table-slots';
+import { useOpenRecords } from '../saved-view/open-view';
 
 const NO_EQUIPMENT_AXES: readonly EquipmentAxisDescriptor[] = [];
 const NO_SLOTS: PlatformSlots = {};
@@ -317,6 +318,7 @@ export function PlatformProvider({ adapter, registry, location: firstLocation = 
   const [savedViewChanges] = useState(createSavedViewChanges);
   const [savedViewSupports] = useState(createSupportRegistry);
   const savedViewSlots = useMemo(() => createViewSlotStore(gen), [gen]);
+  const openRecords = useOpenRecords(savedViews, userId);
   const [guard] = useState(createNavigationGuard);
   const [tabMemories] = useState(() => createTabMemory(guard));
   const tabGeneration = useMemo(() => ({ session: `${epoch}:${userId}:${sessionEpoch}`, renewal: screenSessionGeneration }), [epoch, userId, sessionEpoch, screenSessionGeneration]);
@@ -448,6 +450,14 @@ export function PlatformProvider({ adapter, registry, location: firstLocation = 
   useEffect(() => {
     if (partialImport && preferences) toast(textFor('preferencesPartialImport', preferences.get('lang') === 'en' ? 'en' : 'ko'), { tone: 'warning' });
   }, [partialImport, preferences, toast]);
+  // Each value given up is told, a second one too: the choice the person made is no longer on the screen.
+  const reverted = preferenceState.reverted ?? 0;
+  const toldReverted = useRef({ preferences, count: reverted });
+  useEffect(() => {
+    const told = toldReverted.current;
+    toldReverted.current = { preferences, count: reverted };
+    if (preferences && reverted > (told.preferences === preferences ? told.count : 0)) toast(textFor('preferenceReverted', preferences.get('lang') === 'en' ? 'en' : 'ko'), { tone: 'warning' });
+  }, [reverted, preferences, toast]);
   // A bounded recovery trigger: the browser coming back online retries the failed step once per event (no timer, no loop). A permanent too-large import is not retried.
   useEffect(() => {
     if (failure === null || failure === 'import_too_large' || !preferences) return;
@@ -550,9 +560,9 @@ export function PlatformProvider({ adapter, registry, location: firstLocation = 
       session, user, revision, isCurrentGeneration, refreshEpochs, writeAttempts, can, canOpen, globalMenus, menusInSpace, accessibleSpaces, lastScope, toggleFavorite, readRecent,
       toast, dismissToast, holdToast, defaultRangeTo, slots, homeTodo, setPaletteOpen, setSwitcherOpen, scopeSelector,
     },
-    internal: { downloadAhead, mainTabs, favorites, sessionDrafts, tabMemory, tabWork: tabMemory.work, currentRevision: revisions.get, selectionPortCache, queryEngine, registerIsolatedReadClient, hierarchyRefresh, screenSessionGeneration, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, mainNavigation: pageNavigation, guard, initialUrl, addressState, addressPolicy, recordVisit, rememberScope, spaceIdMigrations },
+    internal: { downloadAhead, mainTabs, favorites, sessionDrafts, currentRevision: revisions.get, selectionPortCache, queryEngine, registerIsolatedReadClient, hierarchyRefresh, screenSessionGeneration, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, openRecords, userIdRef, usageNav, mainNavigation: pageNavigation, guard, initialUrl, addressState, addressPolicy, recordVisit, rememberScope, spaceIdMigrations },
   }), [registry, adapter, location, absoluteUrl, equipmentAxes, queryHistory, savedViews, searchPeople, shareSnapshots, session, user, revision, isCurrentGeneration, refreshEpochs, writeAttempts, can, canOpen, globalMenus, menusInSpace, accessibleSpaces, lastScope, favorites, toggleFavorite, readRecent,
-    toast, dismissToast, holdToast, defaultRangeTo, slots, homeTodo, setPaletteOpen, setSwitcherOpen, scopeSelector, revisions, selectionPortCache, queryEngine, registerIsolatedReadClient, hierarchyRefresh, screenSessionGeneration, sessionDrafts, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, pageNavigation, guard, initialUrl, addressState, addressPolicy, recordVisit, rememberScope, spaceIdMigrations, downloadAhead, mainTabs, tabMemory]);
+    toast, dismissToast, holdToast, defaultRangeTo, slots, homeTodo, setPaletteOpen, setSwitcherOpen, scopeSelector, revisions, selectionPortCache, queryEngine, registerIsolatedReadClient, hierarchyRefresh, screenSessionGeneration, sessionDrafts, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, openRecords, userIdRef, usageNav, pageNavigation, guard, initialUrl, addressState, addressPolicy, recordVisit, rememberScope, spaceIdMigrations, downloadAhead, mainTabs]);
   const overlay = useMemo((): OverlayState => ({ paletteOpen, paletteSession, switcherOpen, switcherSession }), [paletteOpen, paletteSession, switcherOpen, switcherSession]);
   return (
     <AppContext.Provider value={value}>

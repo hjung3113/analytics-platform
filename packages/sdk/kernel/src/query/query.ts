@@ -24,13 +24,17 @@ import { useCursorPages, type CursorMore, type CursorMoreError, type CursorMoreL
 export type QueryStatus = 'idle' | 'loading' | 'refreshing' | 'done';
 
 export type QueryState<T> = {
-  /** See {@link QueryStatus}. */
+  /** See {@link QueryStatus}. `done` together with `cancel` is not settled: the shown answer is an earlier one and a newer read is queued offline. */
   status: QueryStatus;
   missing: readonly QueryMissing[];
   completedAt: number | null;
   response: ApiResponse<T> | null;
   refetch: () => void;
-  /** Pause this observer. The engine aborts transport when the last observer pauses. */
+  /**
+   * Pause this observer. The engine aborts transport when the last observer pauses.
+   * Given exactly while a read of this observer's open gate is under way or queued offline, so it is absent once the read settles, on a
+   * closed gate and after this observer cancelled.
+   */
   cancel?: () => void;
   cancelled?: true;
   /** Last successful read available on error, within this session and query identity. */

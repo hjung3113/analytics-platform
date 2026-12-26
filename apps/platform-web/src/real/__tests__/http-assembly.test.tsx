@@ -20,6 +20,7 @@ import { fetchNavCounts } from '@/lib/api/nav';
 import { registerSessionDraft } from '@/lib/session-draft/registry';
 import { createRealAssembly, loginHref } from '../http-assembly';
 import { LOGIN_RETURN_KEY } from '../login-return';
+import { savedLoginHref } from './login-attempt';
 
 // Passthrough spy: the assembly's real source must hand the store's signal and session identity on to the transport.
 vi.mock('@ap/feature-bridge', async (original) => {
@@ -243,7 +244,7 @@ describe('session-loss retirement', () => {
         expect(screen.getByRole('alertdialog')).toBeVisible();
         expect(replace).not.toHaveBeenCalled();
       } else {
-        expect(replace).toHaveBeenCalledExactlyOnceWith('/auth/login?return_to=' + encodeURIComponent(route));
+        expect(replace).toHaveBeenCalledExactlyOnceWith(savedLoginHref(route));
       }
       expect(container).toBeEmptyDOMElement();
       expect(beforeRetire).toHaveBeenCalledOnce();
@@ -331,7 +332,7 @@ describe('session-loss reporter ordering', () => {
       expect(atReturnWrite).toHaveReturnedWith('cached data');
       expect(readDraft).toHaveBeenCalledOnce();
       expect(readDraft).toHaveReturnedWith({ cached: 'cached data', returnSaved: true });
-      expect(atNavigation).toHaveBeenCalledExactlyOnceWith('/auth/login?return_to=%2Freport');
+      expect(atNavigation).toHaveBeenCalledExactlyOnceWith(savedLoginHref(route));
       expect(atNavigation).toHaveReturnedWith({ mounted: false, cache: undefined });
     } finally {
       if (teardown) act(teardown);
@@ -391,14 +392,13 @@ describe('session loss while the current short address is still pending', () => 
       const replace = vi.fn();
       vi.stubGlobal('location', { ...window.location, replace });
       await act(async () => { seen[0]!.onSessionLost!(); });
-      const redirect = '/auth/login?return_to=' + encodeURIComponent(route);
-      expect(replace).toHaveBeenCalledExactlyOnceWith(redirect);
+      expect(replace).toHaveBeenCalledExactlyOnceWith(savedLoginHref(route));
       app.unmount();
       vi.unstubAllGlobals();
 
       window.history.replaceState(null, '', route);
       const freshLogin = await assemblyFor({ kind: 'login' }, { where: () => window.location }).create();
-      expect(freshLogin).toEqual({ redirect });
+      expect(freshLogin).toEqual({ redirect: '/auth/login?return_to=' + encodeURIComponent(route) });
       await create();
       expect(window.location.pathname + window.location.search).toBe(route);
     } finally {
@@ -460,11 +460,12 @@ describe('session loss while the current short address is still pending', () => 
       }
 
       expect(put.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
-      await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith('/auth/login?return_to=' + encodeURIComponent(route)));
+      const login = blocked ? '/auth/login?return_to=' + encodeURIComponent(route) : savedLoginHref(route);
+      await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(login));
       app.unmount();
       vi.unstubAllGlobals();
 
-      window.history.replaceState(null, '', route);
+      window.history.replaceState(null, '', new URL(login, window.location.origin).searchParams.get('return_to'));
       if (scenario === 'different actor') session = testSession(['platform:view'], { user: { id: 'admin' } });
       const returned = await create();
       expect(sessionStorage.getItem(LOGIN_RETURN_KEY)).toBeNull();

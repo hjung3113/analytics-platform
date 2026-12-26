@@ -393,6 +393,20 @@ it.each(['현재 뷰에 저장', '저장하고 이동'] as const)('«%s»: a set
   expect(reloadAsks()).toBe(false);
 });
 
+/** Another window stores `highlighted` with its table filtering, over version 2, and this one reads the list again, as it does for a new default. */
+async function filteredElsewhere(store: Awaited<ReturnType<typeof mount>>) {
+  const instances = highlighted.map(panel => panel.id === 'table' ? { ...panel, inputs: panel.inputs.map(input => ({ ...input, use: 'filter' as const })) } : panel);
+  expect(await store.update('Highlighted', { panels: { version: 1, instances } }, { expectedVersion: 2 })).toMatchObject({ ok: true });
+  const reads = store.reads.length;
+  await inBar(/^저장된 뷰: /, button => { fireEvent.click(button); });
+  fireEvent.keyDown(await waitFor(() => { const more = document.querySelector<HTMLElement>('[data-more-for="Other"]'); expect(more).not.toBeNull(); return more!; }), { key: 'Enter' });
+  fireEvent.click(await waitFor(() => control('[role=menuitem]', '내 기본으로 지정')));
+  await settle();
+  expect(store.reads.length).toBeGreaterThan(reads);
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  await settle();
+}
+
 it.each(['the view selected', 'a condition set open'] as const)('the late reply of an older save does not hide an edit made after a newer one, with %s', async how => {
   const store = await mount(HW, table);
   const update = store.update.bind(store);
@@ -403,10 +417,8 @@ it.each(['the view selected', 'a condition set open'] as const)('the late reply 
   await pick('Highlighted');
   await editTable('무시');
   await save('현재 뷰에 저장');
-  // Refused for its version, and the list is read again.
-  await save('현재 뷰에 저장');
   await editTable('거르기');
-  await save('현재 뷰에 저장');
+  await filteredElsewhere(store);
   expect([store.rows.get('Highlighted')!.version, reloadAsks()]).toEqual([3, false]);
   if (how === 'a condition set open') await pick('Set');
   await editTable('무시');
@@ -426,10 +438,8 @@ it.each([['the selector', () => pick('Other')], ['«내 메뉴»', () => pickPin
   await editTable('무시');
   await choose();
   await answer('저장하고 이동');
-  // Refused for its version, and the list is read again.
-  await save('현재 뷰에 저장');
   await editTable('거르기');
-  await save('현재 뷰에 저장');
+  await filteredElsewhere(store);
   await editTable('무시');
   expect([store.rows.get('Highlighted')!.version, reloadAsks()]).toEqual([3, true]);
   await act(async () => { reply(); });

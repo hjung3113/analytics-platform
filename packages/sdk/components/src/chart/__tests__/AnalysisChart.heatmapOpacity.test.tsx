@@ -38,7 +38,7 @@ afterEach(() => {
   cleanup();
   delete document.documentElement.dataset.theme;
   document.documentElement.style.removeProperty('--chart-selection-outline');
-  document.documentElement.style.removeProperty('--accent-primary-soft');
+  document.documentElement.style.removeProperty('--accent-info-soft');
   vi.restoreAllMocks();
   vi.clearAllMocks();
 });
@@ -345,7 +345,7 @@ describe('value heatmap cells draw opaque matching the legend (#4131)', () => {
   it.each(stableLabelCases)('renders stable SVG value and glyph contrast for $theme/$id/$statusDisplay', async ({ theme, id, statusDisplay }) => {
     if (theme === 'violet') {
       document.documentElement.dataset.theme = 'violet';
-      document.documentElement.style.setProperty('--accent-primary-soft', '240 239 251');
+      document.documentElement.style.setProperty('--accent-info-soft', '240 239 251');
     }
     const sample = heatmapStates[id === 'default' ? 'rest' : id].sample;
     const sequentialValues = [-100, -60, -20, 30, 100];
@@ -391,7 +391,7 @@ describe('value heatmap cells draw opaque matching the legend (#4131)', () => {
   });
 
   it.each(['43 107 203', '119 119 119'])('uses readable value text on a resolved categorical fill of %s', async rgbChannels => {
-    document.documentElement.style.setProperty('--accent-primary-soft', rgbChannels);
+    document.documentElement.style.setProperty('--accent-info-soft', rgbChannels);
     mount({ kind: 'heatmap', xLabels: ['A'], yLabels: ['Row'],
       categories: [{ id: 'info', label: { ko: '참고', en: 'Info' }, tone: 'info' }],
       cells: [{ x: 'A', y: 'Row', value: 30, category: 'info' }] });
@@ -581,7 +581,7 @@ describe('value heatmap cells draw opaque matching the legend (#4131)', () => {
       { mode: 'click', categorical: true },
       { mode: 'table', categorical: true },
     ] as const)('$mode draws a distinct mark in value and categorical neighbours (categorical=$categorical)', async ({ mode, categorical }) => {
-      if (categorical) document.documentElement.style.setProperty('--accent-primary-soft', '18 58 122');
+      if (categorical) document.documentElement.style.setProperty('--accent-info-soft', '18 58 122');
       const cells = [
         { x: 'pale', y: 'row', value: 0, category: 'pale' },
         { x: 'dark', y: 'row', value: 100, category: 'dark' },

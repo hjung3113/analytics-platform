@@ -107,13 +107,13 @@ function PreviewScreen({ view, href, readOnly = false, children }: SavedViewPrev
     patchPreferences: refuseWrite, importPreferences: refuseWrite,
   } : adapter, [adapter, readOnly]);
   const readOnlyPreferences = useMemo(() => preferences && {
-    state: preferences.state, subscribe: preferences.subscribe, get: preferences.get, tableKey: preferences.tableKey,
+    state: preferences.state, subscribe: preferences.subscribe, get: preferences.get, confirmed: preferences.confirmed, tableKey: preferences.tableKey,
     set: ignore, remove: ignore, setTable: ignore, start: ignore, stop: ignore, retry: ignore,
   }, [preferences]);
   const preview = useMemo(() => ({
     pub: { ...app.pub, adapter: previewAdapter, savedViewStore: undefined, queryHistoryStore: undefined,
       ...(readOnly ? { toggleFavorite: ignore, setPaletteOpen: ignore, setSwitcherOpen: ignore } : {}) },
-    internal: { ...app.internal, guard, sessionDrafts: drafts, tabWork: null, savedViewSupports: supports, savedViewSlots: slots },
+    internal: { ...app.internal, guard, sessionDrafts: drafts, savedViewSupports: supports, savedViewSlots: slots },
   }), [app, previewAdapter, readOnly, guard, drafts, supports, slots]);
   const navigation = useMemo(() => createPageNavigation(href), [href]);
   const readAddress = useCallback(() => committedEntry.current?.instance === entry.instance ? committedEntry.current : null, [entry.instance]);

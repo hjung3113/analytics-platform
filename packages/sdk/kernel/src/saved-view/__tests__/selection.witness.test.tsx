@@ -107,7 +107,13 @@ function setup({ legacy = false, sidebar = false, bare = false, defaultId, disca
     open: () => act(() => open?.('home', 'b', '/?scopeId=MEM')),
     notify: () => act(() => listeners.forEach(listener => listener())),
     pick: (id: string) => act(async () => { await views.select(id); }),
-    ready: () => waitFor(() => expect(views.status).toBe('ready')),
+    /** Settled inside `act`: the list answer, the judgement in the effect after it and the render that shows it are all in (#4750). */
+    ready: async () => { await act(async () => {}); expect(views.status).toBe('ready'); },
+    traverse: (direction: 'back' | 'forward') => act(async () => {
+      const arrived = new Promise(resolve => { window.addEventListener('popstate', resolve, { once: true }); });
+      window.history[direction]();
+      await arrived;
+    }),
     selection: (id: string | null) => expect(views.selected?.view.id ?? null).toBe(id),
     quiet: ({ clearCount = 0, addressWrites = [] }: { clearCount?: number; addressWrites?: string[] } = {}) => {
       expect(writesToStorage.mock.calls.filter(([name, value]) => name === key && value === '')).toHaveLength(clearCount);
@@ -136,15 +142,13 @@ it.each([
   } else act(() => test.host.setPage({ level: 'child', ...(path === 'filter' ? { filter: 'other' } : {}) }));
   test.calls.length = 0;
   test.writes.length = 0;
-  act(() => window.history.back());
-  await waitFor(() => expect(test.host.pageParam('level')).toBe('parent'));
+  await test.traverse('back');
+  expect(test.host.pageParam('level')).toBe('parent');
   await test.ready();
   test.selection(path === 'scope' ? null : 'a');
-  act(() => window.history.forward());
-  await waitFor(() => {
-    if (path === 'scope') expect(test.host.global.scopeId).toBe('FDRY');
-    else expect(test.host.pageParam('level')).toBe('child');
-  });
+  await test.traverse('forward');
+  if (path === 'scope') expect(test.host.global.scopeId).toBe('FDRY');
+  else expect(test.host.pageParam('level')).toBe('child');
   await test.ready();
   test.selection(expected);
   expect(test.calls.filter(([, , method]) => method === 'restore')).toEqual([]);
@@ -161,11 +165,11 @@ it.each([
   await test.pick('a');
   act(() => test.host.setPage({ level: 'parent', ...(outcome === 'mismatch' ? { filter: 'other' } : {}) }));
   test.writes.length = 0;
-  act(() => window.history.back());
-  await waitFor(() => expect(test.host.pageParam('level')).toBeNull());
+  await test.traverse('back');
+  expect(test.host.pageParam('level')).toBeNull();
   test.selection('a');
-  act(() => window.history.forward());
-  await waitFor(() => expect(test.host.pageParam('level')).toBe('parent'));
+  await test.traverse('forward');
+  expect(test.host.pageParam('level')).toBe('parent');
   test.selection(expected);
   list.mockRestore();
   act(() => test.views.refresh());
@@ -183,8 +187,8 @@ it.each(['pick', 'clear'] as const)('unbinds an unresolved Back comparison on us
   act(() => test.views.refresh());
   await waitFor(() => expect(test.views.status).toBe('unavailable'));
   act(() => test.host.setPage({ level: 'parent' }));
-  act(() => window.history.back());
-  await waitFor(() => expect(test.host.pageParam('level')).toBeNull());
+  await test.traverse('back');
+  expect(test.host.pageParam('level')).toBeNull();
   if (action === 'pick') await test.pick('a');
   else act(() => test.views.clearSelection());
   act(() => test.host.setPage({ filter: 'edited' }, { replace: true }));

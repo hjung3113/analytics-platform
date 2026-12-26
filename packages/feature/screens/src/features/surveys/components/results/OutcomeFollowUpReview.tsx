@@ -712,7 +712,7 @@ export function OutcomeFollowUpReview({
                   className={[
                     'inline-flex h-8 shrink-0 items-center rounded-full px-3 text-xs font-medium',
                     selected
-                      ? 'bg-accent-primary/10 text-accent-primary'
+                      ? 'bg-accent-primary/10 text-accent-primary-label'
                       : [
                           'border border-border-subtle text-text-muted',
                           'hover:bg-surface-raised hover:text-text-primary',
