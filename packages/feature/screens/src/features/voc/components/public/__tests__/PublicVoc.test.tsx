@@ -101,29 +101,65 @@ describe('PublicVocListScreen', () => {
     expect(trigger.lastElementChild).toHaveClass('h-4', 'w-4');
   });
 
-  it('bounds a long public VOC number and allows the title to wrap to another line', async () => {
-    const displayId = 'VOC-1234567890123456789';
-    stubFetch([{ ...item(ID_1, '긴 제목'), display_id: displayId }]);
+  const renderRows = async (items: unknown[]) => {
+    stubFetch(items);
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <PublicVocListScreen query={{ q: '', mine: false, systemId: null }} onQueryChange={vi.fn()} selectedId={null} onSelect={vi.fn()} />
       </QueryClientProvider>,
     );
-    const id = await screen.findByText(displayId);
-    expect(id).toHaveClass('max-w-full', 'truncate', 'whitespace-nowrap', 'shrink-0');
-    expect(id).toHaveAttribute('title', displayId);
-    expect(id.parentElement).toHaveClass('w-full', 'min-w-0', 'flex-wrap');
+    return (await screen.findAllByRole('listitem')).map((row) => within(row).getByRole('button'));
+  };
+
+  it('reads title, status, number, system, own marker and time in that order, without the separators', async () => {
+    const [own, other] = await renderRows([item(ID_1, '로그인이 안 됩니다', true), item(ID_2, '차트가 안 열립니다')]);
+    expect(own).toHaveAccessibleName(/^로그인이 안 됩니다\s*처리 중\s*VOC-11\s*플랫폼\s*내가 등록\s*list:2026-07-21T00:00:00\.000Z$/);
+    expect(other).toHaveAccessibleName(/^차트가 안 열립니다\s*처리 중\s*VOC-22\s*플랫폼\s*list:2026-07-21T00:00:00\.000Z$/);
+    expect(own?.querySelector('time')).toHaveAttribute('datetime', '2026-07-21T00:00:00.000Z');
   });
 
-  it('keeps each public VOC number unbroken while its title can truncate', async () => {
-    stubFetch([item(ID_1, '긴 제목')]);
-    render(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <PublicVocListScreen query={{ q: '', mine: false, systemId: null }} onQueryChange={vi.fn()} selectedId={null} onSelect={vi.fn()} />
-      </QueryClientProvider>,
-    );
-    expect(await screen.findByText('VOC-11')).toHaveClass('whitespace-nowrap', 'shrink-0');
-    expect(screen.getByText('긴 제목')).toHaveClass('truncate');
+  it('clamps a long title at two lines, breaks a word without spaces and keeps the full text', async () => {
+    const title = `긴제목${'가'.repeat(300)}`;
+    await renderRows([item(ID_1, title)]);
+    const heading = screen.getByText(title);
+    expect(heading).toHaveClass('line-clamp-2', 'wrap-anywhere');
+    expect(heading).not.toHaveClass('truncate');
+    expect(heading).toHaveAttribute('title', title);
+  });
+
+  it('gives all eight statuses the same fixed place, with the quiet text wrapping beside it', async () => {
+    const labels = {
+      received: '접수됨', reviewing: '검토 중', assigned: '담당자 배정됨', progress: '처리 중',
+      prep: '해결 준비 중', resolved: '해결됨', reopened: '다시 처리 중', closed: '종료됨',
+    };
+    const rows = await renderRows(Object.keys(labels).map((status, index) => ({
+      ...item(`${index}${ID_1.slice(1)}`, `제목 ${index}`), display_id: `VOC-${index}`, reporter_facing_status: status,
+    })));
+    expect(rows).toHaveLength(8);
+    Object.values(labels).forEach((label, index) => {
+      const place = screen.getByText(label).parentElement;
+      expect(place).toHaveClass('w-24', 'shrink-0');
+      const quiet = place?.nextElementSibling;
+      expect(quiet).toHaveClass('min-w-0', 'flex-1', 'flex-wrap');
+      expect(quiet).toContainElement(screen.getByText(`VOC-${index}`));
+      expect(quiet).toContainElement(rows[index]?.querySelector('time') ?? null);
+      // The line itself must not wrap, or the quiet text would drop under the status.
+      expect(place?.parentElement).not.toHaveClass('flex-wrap');
+    });
+  });
+
+  it('bounds a long number and a long system name to the line, unbroken and with the full text, and keeps the time', async () => {
+    const displayId = 'VOC-1234567890123456789';
+    const system = '아주 긴 시스템 이름 '.repeat(20).trim();
+    const [row] = await renderRows([{ ...item(ID_1, '긴 제목'), display_id: displayId, managed_system: { id: MS, name: system } }]);
+    for (const text of [displayId, system]) {
+      const meta = screen.getByText(text);
+      expect(meta).toHaveClass('truncate');
+      expect(meta).toHaveAttribute('title', text);
+      expect(meta.parentElement).toHaveClass('min-w-0', 'max-w-full');
+      expect(meta.parentElement?.querySelector('time')).toBeNull();
+    }
+    expect(row?.querySelector('time')?.parentElement).toHaveClass('truncate');
   });
 
   it('puts the system-load alert on its own wrapping row after the controls', async () => {
@@ -145,7 +181,7 @@ describe('PublicVocListScreen', () => {
     expect(within(alert).getByRole('button', { name: '다시 시도' })).toBeEnabled();
   });
 
-  it('draws each public row with its system chip and marks only the own VOC; selecting reports the id', async () => {
+  it('names the system in each public row and marks only the own VOC; selecting reports the id', async () => {
     stubFetch([item(ID_1, '로그인이 안 됩니다', true), item(ID_2, '차트가 안 열립니다')]);
     const onSelect = vi.fn();
     render(
@@ -156,6 +192,7 @@ describe('PublicVocListScreen', () => {
     const [own, other, ...rest] = await screen.findAllByRole('listitem');
     if (own === undefined || other === undefined) throw new Error('two rows expected');
     expect(rest).toHaveLength(0);
+    for (const row of [own, other]) expect(within(row).getByText('플랫폼')).toBeTruthy();
     expect(within(own).getByText('내가 등록')).toBeTruthy();
     expect(within(other).queryByText('내가 등록')).toBeNull();
     expect(within(other).getByRole('button').getAttribute('aria-current')).toBe('true');

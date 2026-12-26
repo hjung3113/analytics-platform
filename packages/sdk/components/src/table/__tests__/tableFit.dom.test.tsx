@@ -133,3 +133,28 @@ describe('table fit flow invalidation and convergence', () => {
     expect(caps()[0]).toBeLessThan(flow);
   });
 });
+
+describe('keepRowsInPlace (#4694)', () => {
+  function KeptTable() {
+    const section = useRef<HTMLElement>(null);
+    const fit = useTableFit(section, true, true, true);
+    return <main id="frame" style={{ overflowY: 'auto' }}><div data-platform-page-content=""><div id="banner" />
+      <section ref={section}><div ref={fit.viewportRef} aria-label="rows" style={{ maxHeight: fit.cap ?? 420 }} /></section></div></main>;
+  }
+
+  it('holds the growth that would move the rows, and gives it once the rows are scrolled up', () => {
+    setup(); many = false;
+    let rowsTop = 0;
+    vi.spyOn(Element.prototype, 'scrollTop', 'get').mockImplementation(function (this: Element) { return this.id === 'frame' ? 150 : rowsTop; });
+    const { container } = render(<KeptTable />);
+    const before = itemAt(caps(), 0);
+    // Scrolled so that exactly the current height of rows is left below.
+    rowsTop = 1224 - before;
+    banner = 0;
+    deliver();
+    expect(caps()[0]).toBe(before);
+    rowsTop = 0;
+    act(() => { container.querySelector('[aria-label="rows"]')?.dispatchEvent(new Event('scroll')); });
+    expect(caps()[0]).toBe(before + 200);
+  });
+});

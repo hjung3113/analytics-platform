@@ -6,7 +6,7 @@
 // `canManage` is a display hint; the backend stays authoritative.
 
 import { SurveyBuilder } from '../components/builder/SurveyBuilder';
-import { ReadFailed, SurveyUnread } from '../components/SurveyUnread';
+import { ReadFailed, SurveyUnread, useSurveyUnread } from '../components/SurveyUnread';
 import { useBuilderDirtyGuard } from '../components/builder/hooks/useBuilderDirtyGuard';
 import { useSurveyHostTitle } from '../hooks/useSurveyHostTitle';
 import { useSurvey } from '../hooks/useSurveys';
@@ -47,12 +47,13 @@ export function SurveyBuilderView({
     ? managedSystemNames.namesById
     : undefined;
   useSurveyHostTitle(query, gate.canManage);
+  const unread = useSurveyUnread(query);
 
   // A survey that settled without data is told first: its refusal moves the gate to a check that has no answer yet.
-  if (!query.data && query.isError) return <SurveyUnread query={query} />;
+  if (unread) return <SurveyUnread query={query} />;
   if (!query.data || gate.gateState === 'loading') return <div className="p-6 text-sm text-text-muted">불러오는 중…</div>;
   if (!gate.canManage && gate.failure) {
-    return <ReadFailed title={SURVEY_BUILDER_COPY.permissionCheckFailed} onRetry={gate.failure.onRetry} />;
+    return <ReadFailed title={SURVEY_BUILDER_COPY.permissionCheckFailed} failure={gate.failure} />;
   }
   if (!gate.canManage)
     return (

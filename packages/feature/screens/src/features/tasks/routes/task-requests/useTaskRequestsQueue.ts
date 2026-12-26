@@ -17,6 +17,7 @@ import {
 import * as React from 'react';
 
 import { managedSystemsCatalogQuery } from '../../../../lib/cross-system/useManagedSystemNames';
+import { withdrawOnRefusal, withdrawsRecord } from '../../../../lib/query/refused-read';
 import { useTaskPanelSelection } from '../../hooks/useTaskPanelSelection';
 import type { NameMaps } from './TaskRequestRow';
 import { isPermissionDenied } from './predicates';
@@ -62,6 +63,7 @@ export interface UseTaskRequestsQueueResult {
   queueSettled: boolean;
   permissionDeniedError: { message: string } | null;
   hasError: boolean;
+  queueReadRefused: boolean;
   refetch: () => void;
   onDecisionComplete: (item: TaskRequestDto) => void;
   recentlyApprovedRequestId: string | null;
@@ -84,6 +86,7 @@ export function useTaskRequestsQueue({
   autoSelect = true,
   keepMissingSelection = false,
   detailOnly = false,
+  decisionDialogOpen = false,
 }: {
   reviewer?: string | undefined;
   reviewerTeam?: string | undefined;
@@ -96,6 +99,8 @@ export function useTaskRequestsQueue({
   keepMissingSelection?: boolean;
   /** Full-page entry gets its own record read even when the queue already has the item. */
   detailOnly?: boolean;
+  /** Keeps the detail record mounted across a temporary re-read failure while a decision dialog is open. */
+  decisionDialogOpen?: boolean;
 }): UseTaskRequestsQueueResult {
   const queryClient = useQueryClient();
   const entryId = React.useId();
@@ -221,9 +226,18 @@ export function useTaskRequestsQueue({
     ...(detailOnly ? { gcTime: 0 } : {}),
     staleTime: detachedReadDenied ? 0 : 30_000,
     retry: false,
+    behavior: withdrawOnRefusal(),
   });
   const recoveredItem = readState?.denied === false ? readState.latest.item : undefined;
-  const detailItem = detailOnly && !selectedDetail.isSuccess ? null : selectedDetail.data ?? null;
+  const keepDetailOnTemporaryError =
+    decisionDialogOpen &&
+    selectedDetail.isError &&
+    selectedDetail.data !== undefined &&
+    !withdrawsRecord(selectedDetail.error);
+  const detailItem =
+    detailOnly && !selectedDetail.isSuccess && !keepDetailOnTemporaryError
+      ? null
+      : selectedDetail.data ?? null;
   const availableItem = detailOnly ? detailItem : listedItem ?? detailItem;
   // Keep the freshest projection without opening a drawer from the session
   // cache alone when neither current query has a record.
@@ -591,6 +605,11 @@ export function useTaskRequestsQueue({
     hasError:
       (taskRequestsQuery.error !== null && !taskRequestsQuery.isFetchNextPageError) ||
       summaryQuery.isError,
+    queueReadRefused:
+      (taskRequestsQuery.error !== null &&
+        !taskRequestsQuery.isFetchNextPageError &&
+        withdrawsRecord(taskRequestsQuery.error)) ||
+      withdrawsRecord(summaryQuery.error),
     refetch: () => {
       void taskRequestsQuery.refetch();
       void summaryQuery.refetch();

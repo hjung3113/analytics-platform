@@ -1,13 +1,13 @@
 import { RequestAccessButton } from '../../../admin/public';
-import { FindingRequestTaskDraftHost } from '../../../findings/components/FindingDetail/FindingRequestTaskDraftHost';
-import { useFindingDetail } from '../../../findings/hooks/useFindingDetail';
+import { type LeaveDraft, leaveDraft } from '../../../cross-system/request-task/leave-draft';
+import { FindingRequestTaskDraftHost, useFindingDetail } from '../../../findings/public';
 import { RATING_BAND_LABELS, SURVEY_RESULT_KIND_LABELS } from '../../../../lib/copy/enum-labels';
 import { SURVEY_RESULTS_COPY } from '../../../../lib/copy/survey-results';
 import { HostLink, useHostHere, useHostNotice, useHostSeam } from '../../../../lib/host/host-seam';
 import type { OutcomeFollowUpReadDto, SurveyResultDto } from '@ap/feature-shared';
 import { Button, EmptyState } from '@ap/ui';
 import { FilePlus } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { StartSurveyWrite } from '../../hooks/useSurveyWritePending';
 import type { Survey } from '../../types';
 import {
@@ -150,11 +150,13 @@ function SelectedFindingRequest({
   onClose,
   onLoadError,
   onReady,
+  leave,
 }: {
   findingId: string;
   onClose: () => void;
   onLoadError: (findingId: string) => void;
   onReady: (findingId: string) => void;
+  leave: LeaveDraft;
 }) {
   const finding = useFindingDetail(findingId);
   const loaded = finding.data?.id === findingId ? finding.data : undefined;
@@ -168,7 +170,7 @@ function SelectedFindingRequest({
   }, [finding.isError, finding.isFetching, findingId, loaded, onLoadError]);
 
   return (
-    <FindingRequestTaskDraftHost findingId={findingId} finding={loaded} open onClose={onClose} />
+    <FindingRequestTaskDraftHost findingId={findingId} finding={loaded} open onClose={onClose} leave={leave} />
   );
 }
 
@@ -190,6 +192,7 @@ function NextActions({
   const actions = results?.next_actions ?? [];
   const { notify } = useHostNotice();
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
+  const leave = useRef<LeaveDraft['current']>(null);
   const [readyFindingId, setReadyFindingId] = useState<string | null>(null);
   const [loadErrorFindingId, setLoadErrorFindingId] = useState<string | null>(null);
   const groups = findingRead === 'confirmed' && results ? excerptsByResponse(results) : [];
@@ -257,6 +260,7 @@ function NextActions({
       onClose={handleClose}
       onLoadError={handleLoadError}
       onReady={handleReady}
+      leave={leave}
     />
   );
   if (actions.length === 0 && !editor && !writeError && !selectedRequest) return null;
@@ -351,11 +355,13 @@ function NextActions({
                     readyFindingId === action.source_finding_id)
                 }
                 loading={actionLoading}
-                onClick={() => {
-                  setLoadErrorFindingId(null);
-                  setReadyFindingId(null);
-                  setSelectedFindingId(action.source_finding_id);
-                }}
+                onClick={() =>
+                  leaveDraft(leave, () => {
+                    setLoadErrorFindingId(null);
+                    setReadyFindingId(null);
+                    setSelectedFindingId(action.source_finding_id);
+                  })
+                }
                 type="button"
                 variant="secondary"
               >

@@ -527,3 +527,30 @@ it('reports only the new run and keeps an earlier unselected request available f
   expect(send.mock.calls[2]?.[1].resend).toBe(true);
   await waitFor(() => expect(screen.queryByRole('list', { name: '이전 실행의 미확정 결과' })).toBeNull());
 });
+
+it.each(['inline', 'renderToolbar'] as const)('keeps plan order for combined failures and leave callback outside rowSelection (%s)', async mode => {
+  const onLeaveDuringWait = vi.fn();
+  const run = vi.fn<Run>()
+    .mockResolvedValueOnce({ kind: 'unknown', message: 'Lost A' })
+    .mockResolvedValueOnce({ kind: 'refused', message: 'Refused B' })
+    .mockResolvedValueOnce({ kind: 'retry-after', seconds: 60, message: 'Slow down' });
+  const view = render(
+    <BatchActionBar rows={rows} selectedIds={['0', '1', '2']} getRowId={row => row.id}
+      getRowLabel={row => row.name}
+      actions={[{ id: 'revoke', label: 'Revoke', reason: 'required', ...actionCallbacks(run) }]}
+      onRowsSucceeded={vi.fn()} onLeaveDuringWait={onLeaveDuringWait}
+      renderToolbar={mode === 'renderToolbar' ? controls => <div>{controls}</div> : undefined} />,
+    { wrapper: I18nProvider },
+  );
+  reason();
+  submit();
+  await screen.findByText('Jiho · 대기 중');
+  const lists = screen.getAllByRole('list');
+  const failureItems = within(lists[1]!).getAllByRole('listitem').map(item => item.textContent);
+  expect(failureItems).toEqual(['Hyun · Lost A', 'Mina · Refused B']);
+  view.unmount();
+  expect(onLeaveDuringWait).toHaveBeenCalledExactlyOnceWith(0, [
+    { rowId: '0', label: 'Hyun', reason: 'Lost A' },
+    { rowId: '1', label: 'Mina', reason: 'Refused B' },
+  ]);
+});

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -6,11 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId, spaceId, type GroupMember, type MenuViewPanels, type PlatformAdapter, type SavedViewStore, type SavedViewSupport, type UsageEvent } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, diagnoseSavedView, useSavedViewPanels, useSavedViewSupport, useUnsavedGuard, type UnsavedPanels } from '@ap/kernel';
 import { PaneQueryDraftProvider, PaneScreenProvider, useHostPlatform, useLeaveRequest } from '@ap/kernel/host';
-import { ToastProbe, createFakeSavedViewStore as createFakeViewStore, memoryStorage, noContext, testAdapter, testSavedView as viewOf, testSession, testSpace, testViewCapabilities as ALL, useTestSavedViewTableSlots, useToastsForTest, type FakeSavedViewStore as FakeViewStore } from '@ap/kernel/testing';
+import { ToastProbe, createFakeSavedViewStore as createFakeViewStore, testAdapter, testSavedView as viewOf, testSession, testSpace, testViewCapabilities as ALL, useTestSavedViewTableSlots, useToastsForTest, type FakeSavedViewStore as FakeViewStore } from '@ap/kernel/testing';
 import type { ViewSelectorProps } from '@ap/components';
 import { AppSidebar } from '../../frame/AppSidebar';
 import { GlobalContextBar } from '../../context/GlobalContextBar';
 import { AppShell } from '../../frame/AppShell';
+import { GROUPS, L1, baseSupport, gateOf, menu, mountScreen, period, pick, prepareScreen, registry, resetScreen, row, selector, session, startShare, toasts } from './test-support';
 
 // Passes through to the real diagnosis; one test swaps in a stale view whose migration throws when applied.
 vi.mock('@ap/kernel', async importOriginal => {
@@ -29,37 +30,14 @@ vi.mock('@ap/components', async importOriginal => {
   return { ...actual, ViewSelector: (props: ViewSelectorProps) => actual.ViewSelector(switchSave.heard && props.onAskSwitch ? { ...props, onAskSwitch: listened(props.onAskSwitch) } : props) };
 });
 
-// One declaration of menu keys: capture, restore and diagnose all read it the same way.
-const baseSupport: SavedViewSupport = { menuId: 'home', menuSchemaVersion: 1, contextKeys: ['time', 'roomNames'], pageKeys: [] };
 let support: SavedViewSupport = baseSupport;
-const period = 'from=2026-09-25T09:00:00&to=2026-09-26T09:00:00';
-const menu = (id: string, path: string, over: Record<string, unknown> = {}) => ({ id, group: groupId('overview'), primary: id === 'home', label: { ko: id, en: id }, description: { ko: '', en: '' }, path, icon: House, permission: 'platform:view' as const, requiresScope: true, context: { ...noContext, time: 'apply' as const, roomNames: 'apply' as const }, savedViews: 'screen' as const, query: { mode: 'apply' as const, required: { context: ['time' as const] } }, pageKeys: [], pageType: 'analysis' as const, features: { export: false, savedView: true, annotate: false, compare: false }, ...over });
-const registry = createRegistry({
-  spaces: [testSpace()], groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
-  menus: [menu('home', '/'), menu('live', '/live', { query: undefined, primary: false, savedViews: undefined, features: { export: false, savedView: false, annotate: false, compare: false } })],
-});
-const session = testSession(['platform:view']);
 let platform: ReturnType<typeof useHostPlatform>;
 function Conditions() { return <p>{useHostPlatform().global.roomNames?.join(',') ?? '기존 화면'}</p>; }
 function Probe() { useSavedViewSupport(support); platform = useHostPlatform(); return null; }
-const L1 = viewOf({ id: 'l1', name: '포토 뷰', kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1, page: [], chartOptions: {}, layout: null, panels: [{ id: 'p' }], context: { from: '2026-09-25T09:00:00', to: '2026-09-26T09:00:00', roomNames: ['PHOTO'] } } as never);
-
-function mount(store: FakeViewStore | undefined, url = '/', body = <GlobalContextBar />, screenRegistry = registry, adapter = testAdapter({ session: () => session })) {
-  window.history.replaceState(null, '', `/${url.replace(/^\//, '')}`);
-  return render(<I18nProvider><PlatformProvider registry={screenRegistry} adapter={adapter} savedViews={store}><Probe />{body}<ToastProbe /></PlatformProvider></I18nProvider>);
-}
-const row = (name: string) => ({ name: new RegExp(`^${name}(?! 동작)`) });
-// Switching away from unsaved conditions asks first; the tests drop them.
-async function pick(user: ReturnType<typeof userEvent.setup>, name: string) {
-  await user.click(await screen.findByRole('button', row(name)));
-  const drop = screen.queryByRole('button', { name: '버리고 이동' });
-  if (drop) await user.click(drop);
-}
-const selector = () => screen.getByRole('button', { name: /^저장된 뷰:/, hidden: true });
-const toasts = () => Array.from(screen.getByRole('list', { name: 'toasts', hidden: true }).querySelectorAll('li'), li => li.textContent);
-const gateOf = () => { let release: () => void = () => {}; const promise = new Promise<void>(resolve => { release = resolve; }); return { promise, release }; };
-beforeEach(() => { support = baseSupport; vi.stubGlobal('localStorage', memoryStorage()); localStorage.setItem('platform:query-bar-collapsed:v1:u1:home', 'false'); /* these tests drive the open editor; the arrival default is pinned in QueryBar.test.tsx (#1892) */ vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }); window.sessionStorage.clear(); });
-afterEach(() => { cleanup(); switchSave.heard = null; vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
+const mount = (store: FakeViewStore | undefined, url = '/', body: ReactNode = <GlobalContextBar />, screenRegistry = registry, adapter?: PlatformAdapter) =>
+  mountScreen(store, url, <><Probe />{body}</>, screenRegistry, adapter);
+beforeEach(() => { support = baseSupport; prepareScreen(); });
+afterEach(() => { resetScreen(); switchSave.heard = null; });
 
 describe('saved view delete Undo', () => {
   const deleted = { id: L1.id, version: 4 };
@@ -612,21 +590,6 @@ describe('SavedViewControl in the query tool row', () => {
     expect(store.calls).toEqual(['save', 'setVisibility']);
   });
 });
-
-const GROUPS = [
-  { group: { id: 'g1', kind: 'custom' as const, name: '야간조', memberCount: 2 }, members: [{ userId: 'u7', displayName: '정하늘', affiliation: '포토' }], capabilities: { canView: true, canEditMembers: true, canRename: true, canDelete: true } },
-  { group: { id: 'g2', kind: 'org-team' as const, name: '포토팀', memberCount: 5 }, members: [], capabilities: { canView: true, canEditMembers: false, canRename: false, canDelete: false } },
-];
-async function startShare(user: ReturnType<typeof userEvent.setup>, name = '공유 뷰') {
-  await user.click(await screen.findByRole('button', { name: '저장' }));
-  await user.click(await screen.findByRole('menuitem', { name: '새 뷰로 저장' }));
-  await user.type(await screen.findByLabelText('뷰 이름'), name);
-  await user.click(screen.getByRole('radio', { name: /공유 대상 지정/ }));
-  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '저장' }));
-  const picker = await screen.findByRole('dialog', { name: '공유 대상' });
-  await user.click(await within(picker).findByRole('checkbox', { name: '야간조 (2명)' }));
-  return picker;
-}
 
 describe('sharing keeps its input until the store answers ok (C1)', () => {
   it('holds the picker open and disabled while the save is pending, then closes on ok', async () => {
@@ -1753,6 +1716,74 @@ it('KER-18 held view selection raises no failure warning and selects only after 
   await waitFor(() => expect(selector()).toHaveAccessibleName('저장된 뷰: ETCH 뷰'));
 });
 
+it.each(['현재 뷰에 저장', '새 뷰로 저장'].flatMap(item => (['menu-view', 'condition-set'] as const).map(kind => [item, kind] as const)))('says that a save is on its way, and saves the later change once it was answered (%s over a %s, #4523)', async (item, kind) => {
+  const { from, to } = Object.fromEntries(new URLSearchParams(period)) as Record<string, string>;
+  const context = { from: from!, to: to!, roomNames: ['PHOTO'] };
+  const store = createFakeViewStore([kind === 'menu-view' ? { ...L1, context } : viewOf({ id: 'l1', name: '포토 뷰', kind, context } as never)] as never);
+  mount(store, `/?scopeId=MEM&${period}`, <GlobalContextBar />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: /^저장된 뷰:/ }));
+  await pick(user, '포토 뷰');
+  const press = async (name: string) => {
+    await user.click(screen.getByRole('button', { name: '저장' }));
+    await user.click(await screen.findByRole('menuitem', { name }));
+  };
+  const { update } = store;
+  let answer = () => {}, sent = 0;
+  const waits = new Promise<void>(resolve => { answer = resolve; });
+  store.update = async (...args) => { sent += 1; await waits; return update.apply(store, args); };
+  act(() => platform.setGlobal({ roomNames: ['ETCH'] }));
+  await press('현재 뷰에 저장');
+  act(() => platform.setGlobal({ roomNames: ['CMP'] }));
+  await press(item);
+  const reason = '저장하는 중입니다. 끝난 뒤 다시 저장하세요.';
+  const dialog = item === '새 뷰로 저장' ? within(await screen.findByRole('dialog')) : null;
+  if (dialog) {
+    await user.click(dialog.getByRole('radio', { name: /현재 뷰 갱신/ }));
+    await user.click(dialog.getByRole('button', { name: '저장' }));
+    expect(await dialog.findByText(new RegExp(reason))).toBeTruthy();
+  } else await waitFor(() => expect(toasts()).toContain(reason));
+  expect([sent, platform.global.roomNames]).toEqual([1, ['CMP']]);
+  await act(async () => { answer(); });
+  await waitFor(() => expect(store.rows.get('l1')).toMatchObject({ version: 2, context: { roomNames: ['ETCH'] } }));
+  if (dialog) {
+    await user.click(dialog.getByRole('button', { name: '저장' }));
+    // Under #4745 C1, a dialog opened at v1 before the in-flight save landed at v2 asks before overwriting v2.
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '덮어쓰기' }));
+  } else await press(item);
+  await waitFor(() => expect(store.rows.get('l1')).toMatchObject({ version: 3, context: { roomNames: ['CMP'] } }));
+});
+
+it('refuses at once with no draft question when pressing save with an unapplied draft while an overwrite runs (#4523)', async () => {
+  const { from, to } = Object.fromEntries(new URLSearchParams(period)) as Record<string, string>;
+  const context = { from: from!, to: to!, roomNames: ['PHOTO'] };
+  const store = createFakeViewStore([{ ...L1, context }] as never);
+  mount(store, `/?scopeId=MEM&${period}`, <GlobalContextBar />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: /^저장된 뷰:/ }));
+  await pick(user, '포토 뷰');
+  const press = async (name: string) => {
+    await user.click(screen.getByRole('button', { name: '저장' }));
+    await user.click(await screen.findByRole('menuitem', { name }));
+  };
+  const { update } = store;
+  let answer = () => {}, sent = 0;
+  const waits = new Promise<void>(resolve => { answer = resolve; });
+  store.update = async (...args) => { sent += 1; await waits; return update.apply(store, args); };
+  act(() => platform.setGlobal({ roomNames: ['ETCH'] }));
+  await press('현재 뷰에 저장');
+  act(() => platform.setGlobal({ roomNames: ['CMP'] }));
+  act(() => platform.queryDraft.setDraftGlobal({ roomNames: ['DIFF'] }));
+  await press('현재 뷰에 저장');
+  const reason = '저장하는 중입니다. 끝난 뒤 다시 저장하세요.';
+  await waitFor(() => expect(toasts()).toContain(reason));
+  expect(screen.queryByText('적용하지 않은 변경이 있습니다')).toBeNull();
+  expect([sent, platform.global.roomNames, platform.queryDraft.draft.global.roomNames]).toEqual([1, ['CMP'], ['DIFF']]);
+  await act(async () => { answer(); });
+  await waitFor(() => expect(store.rows.get('l1')).toMatchObject({ version: 2, context: { roomNames: ['ETCH'] } }));
+  expect([sent, platform.global.roomNames, platform.queryDraft.draft.global.roomNames]).toEqual([1, ['CMP'], ['DIFF']]);
+});
+
 it.each(['현재 뷰에 저장', '새 뷰로 저장'])('says why a view of another menu version is not saved over (%s, #4725)', async item => {
   window.sessionStorage.setItem('platform:saved-view:selected:u1:home', 'l1');
   const store = createFakeViewStore([{ ...L1, menuSchemaVersion: 2 } as never]);
@@ -1910,7 +1941,7 @@ describe('a view whose stored panels cannot be read (#4493)', () => {
     await pick(user, '포토 뷰');
     await waitFor(() => expect(selector()).toHaveAccessibleName('저장된 뷰: 포토 뷰'));
     if (change) await user.click(screen.getByRole('button', { name: '패널 바꾸기' }));
-    return { user, update: vi.spyOn(store, 'update') };
+    return { user, store, update: vi.spyOn(store, 'update') };
   }
   /** Both ways to save over the view. */
   const ROUTES = {
@@ -1929,7 +1960,7 @@ describe('a view whose stored panels cannot be read (#4493)', () => {
   };
 
   it.each(['menu', 'dialog'] as const)('asks before changed panels replace them, writes nothing on cancel and asks again after a refusal (%s)', async route => {
-    const { user, update } = await open();
+    const { user, store, update } = await open();
     await ROUTES[route](user);
     const first = await screen.findByRole('alertdialog', { name: TITLE });
     expect(first).toHaveTextContent(FACT);
@@ -1938,7 +1969,8 @@ describe('a view whose stored panels cannot be read (#4493)', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(update).not.toHaveBeenCalled();
 
-    update.mockResolvedValueOnce({ ok: false, reason: 'conflict' });
+    const [current] = [...store.rows.values()];
+    store.rows.set(current!.id, { ...current!, version: current!.version + 1 });
     await ROUTES[route](user);
     await user.click(await screen.findByRole('button', { name: '패널 바꿔 저장' }));
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
@@ -2105,7 +2137,7 @@ describe('My Menus sidebar', () => {
   function mountMyMenus(store: FakeViewStore, url: string, options: { autoApply?: boolean } = {}) {
     const recordUsage = vi.fn(async (events: UsageEvent[]) => ({ accepted: events.length }));
     const chosenRegistry = options.autoApply ? createRegistry({
-      spaces: [testSpace()], groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
+      spaces: [testSpace()], groups: [{ id: groupId('testGroup'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
       menus: [menu('home', '/', { requiresScope: false, query: { mode: 'apply', autoApplyDefault: true, applyPeriodOnLegacyEntry: true } }),
         menu('live', '/live', { requiresScope: false, savedViews: undefined, features: { export: false, savedView: false, annotate: false, compare: false } })],
     }) : registry;
@@ -2697,7 +2729,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     expect([...store.rows.values()][0]?.kind === 'menu-view' && [...store.rows.values()][0]).not.toHaveProperty('context.from');
   }, 15_000);
 
-  it.each(['menu', 'dialog'] as const)('a newer version saved by someone else while the question is open is a conflict, and only the retry replaces it (%s)', async route => {
+  it.each(['menu', 'dialog'] as const)('a newer version saved by someone else while the question is open sends nothing and asks again for the newer version (%s, #4745)', async route => {
     const { user, store } = await open(unreadable, registry, [viewOf({ ...L1, id: 'l2', name: '둘째 뷰' } as never)]);
     // The mark on another view is still being written: its answer rereads the list without opening anything.
     const marking = gateOf();
@@ -2723,11 +2755,12 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     await act(async () => { marking.release(); });
     await waitFor(() => expect(store.reads.filter(read => read === 'list').length).toBeGreaterThan(lists));
     await act(async () => {});
+    // Confirming v1 after v2 became known sends nothing and immediately asks again with v2's facts.
     await user.click(within(question).getByRole('button', { name: '패널 바꿔 저장' }));
-    if (route === 'menu') await waitFor(() => expect(toasts().join()).toMatch(CONFLICT));
-    else expect(await within(await screen.findByRole('dialog')).findByText(CONFLICT)).toBeVisible();
+    const reasked = await screen.findByRole('alertdialog', { name: '저장된 패널 구성을 읽을 수 없습니다' });
+    expect(reasked).toHaveTextContent(L1.name);
     expect(store.rows.get(L1.id)).toEqual(theirs);
-    await user.click(within(await ask()).getByRole('button', { name: '패널 바꿔 저장' }));
+    await user.click(within(reasked).getByRole('button', { name: '패널 바꿔 저장' }));
     await waitFor(() => expect(store.rows.get(L1.id)).toMatchObject({ version: theirs.version + 1, panels: edited, context: { roomNames: ['PHOTO'] } }));
   }, 15_000);
 
@@ -3676,7 +3709,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     }, 15_000);
   });
 
-  it.each(['menu', 'dialog'] as const)('an overwrite question covers only the version whose losses it names, also when a newer one is read while it is open (%s, #4725)', async route => {
+  it.each(['menu', 'dialog'] as const)('an overwrite after a conflict waits while the list is read and then asks with the newer version losses (%s, #4725, #4745)', async route => {
     const user = userEvent.setup();
     const mine = viewOf({ ...L1, panels: null, savedScopeId: 'MEM' } as never) as typeof L1;
     const store = createFakeViewStore([mine]);
@@ -3698,56 +3731,44 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     await press();
     await user.click(within(await question()).getByRole('button', { name: '현재 Scope로 덮어쓰기' }));
     await answered(1);
+    // Second press while list is being read waits for the read, sends nothing, and then asks once with v2's losses.
     await press();
-    const retry = await question();
-    expect(retry).toHaveTextContent('저장해 둔 공정 값이 지워지고');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(update).toHaveBeenCalledTimes(1);
     await read();
-    expect(retry).toHaveTextContent('저장해 둔 공정 값이 지워지고');
-    await user.click(within(retry).getByRole('button', { name: '현재 Scope로 덮어쓰기' }));
-    await answered(2);
-    expect(store.rows.get(L1.id)).toEqual(theirs);
-    if (route === 'dialog') expect(await within(screen.getByRole('dialog')).findByText(CONFLICT)).toBeVisible();
-
-    await press();
     const named = await question();
     expect(named).toHaveTextContent('저장해 둔 공정, Line 값이 지워지고');
     await user.click(within(named).getByRole('button', { name: '현재 Scope로 덮어쓰기' }));
     await waitFor(() => expect(store.rows.get(L1.id)).toMatchObject({ version: theirs.version + 1, savedScopeId: 'FDRY', context: { roomNames: ['ETCH'] } }));
     expect(store.rows.get(L1.id)).not.toHaveProperty('context.lineNames');
-    expect(update.mock.calls.map(([, , { expectedVersion }]) => expectedVersion)).toEqual([mine.version, mine.version, theirs.version]);
+    expect(update.mock.calls.map(([, , { expectedVersion }]) => expectedVersion)).toEqual([mine.version, theirs.version]);
   }, 15_000);
 
-  it.each(['menu', 'dialog'] as const)('with nothing to ask, a save sent before the newer version is read is refused, and the next one goes over it (%s, #4725)', async route => {
+  it.each(['menu', 'dialog'] as const)('with nothing to ask, a save pressed while the list is read after a conflict waits and then asks before overwriting (%s, #4725, #4745)', async route => {
+    const OVERWRITE_CONFLICT = /이 화면을 연 뒤 저장본이 바뀌어 저장하지 않았습니다/;
     const { user, store } = await open(L1);
     await user.click(screen.getByRole('button', { name: '패널 바꾸기' }));
     const theirs = { ...L1, version: L1.version + 1, context: { ...L1.context, roomNames: ['ETCH'] } } as typeof L1;
     store.rows.set(L1.id, theirs);
     const { update } = store;
     const sent: number[] = [];
-    let answer = gateOf();
-    answer.release();
-    vi.spyOn(store, 'update').mockImplementation(async (...args) => { sent.push(args[2].expectedVersion); const held = answer; await held.promise; return update(...args); });
+    vi.spyOn(store, 'update').mockImplementation(async (...args) => { sent.push(args[2].expectedVersion); return update(...args); });
     const read = holdLists(store);
     const press = overwriteBy(user, route);
-    const refused = async (times: number) => {
-      if (route === 'menu') await waitFor(() => expect(toasts().filter(text => CONFLICT.test(text ?? ''))).toHaveLength(times));
-      else expect(await within(screen.getByRole('dialog')).findByText(CONFLICT)).toBeVisible();
-    };
     await press();
-    await refused(1);
-    answer = gateOf();
+    if (route === 'menu') await waitFor(() => expect(toasts().filter(text => OVERWRITE_CONFLICT.test(text ?? ''))).toHaveLength(1));
+    else expect(await within(screen.getByRole('dialog')).findByText(OVERWRITE_CONFLICT)).toBeVisible();
     await press();
-    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent).toEqual([L1.version]);
     await read();
-    await act(async () => { answer.release(); });
-    await refused(2);
+    const ask = await screen.findByRole('alertdialog', { name: '저장본이 바뀌었습니다' });
     expect(store.rows.get(L1.id)).toEqual(theirs);
-    await press();
+    await user.click(within(ask).getByRole('button', { name: '덮어쓰기' }));
     await waitFor(() => expect(store.rows.get(L1.id)).toMatchObject({ version: theirs.version + 1, panels: edited }));
-    expect(sent).toEqual([L1.version, L1.version, theirs.version]);
+    expect(sent).toEqual([L1.version, theirs.version]);
   }, 15_000);
 
-  it('a conflict that answers after its dialog was closed is told at the next save, which writes nothing over the newer version (#4725)', async () => {
+  it('a conflict that answers after its dialog was closed asks on the next save before writing over the newer version (#4725, #4745)', async () => {
     const { user, store } = await open(L1);
     await user.click(screen.getByRole('button', { name: '패널 바꾸기' }));
     const dialog = await openDialog(user);
@@ -3762,14 +3783,11 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     await user.click(await screen.findByRole('button', { name: '버리기' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await act(async () => { answer.release(); });
-    const again = async () => {
-      await user.click(screen.getByRole('button', { name: '저장' }));
-      await user.click(await screen.findByRole('menuitem', { name: '현재 뷰에 저장' }));
-    };
-    await again();
-    await waitFor(() => expect(toasts().join()).toMatch(CONFLICT));
+    await user.click(screen.getByRole('button', { name: '저장' }));
+    await user.click(await screen.findByRole('menuitem', { name: '현재 뷰에 저장' }));
+    const ask = await screen.findByRole('alertdialog', { name: '저장본이 바뀌었습니다' });
     expect(store.rows.get(L1.id)).toEqual(theirs);
-    await again();
+    await user.click(within(ask).getByRole('button', { name: '덮어쓰기' }));
     await waitFor(() => expect(store.rows.get(L1.id)).toMatchObject({ version: theirs.version + 1, panels: edited }));
   }, 15_000);
 

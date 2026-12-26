@@ -10,6 +10,7 @@ import {
 import { COMPONENTS_MESSAGES } from '../messages';
 import { approvalText, failureText, kindText, panelBadgeText, summarizeContext, visibilityShort, visibilityText } from './text';
 import { SaveBlockNotice, type SaveBlock } from './SaveBlockNotice';
+import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
 import { itemAt } from '../itemAt';
 
 /** A blocked save stays focusable (`aria-disabled`, not `disabled`), so the label takes the menu's `data-disabled` look (`opacity-50`) itself. */
@@ -121,6 +122,9 @@ export function ViewSelector(props: ViewSelectorProps) {
   const trigger = props.picker?.anchorRef ?? localTrigger;
   const interactedOutside = useRef(false);
   const search = useRef<HTMLInputElement>(null);
+  const watchRetry = useDetachFocusFallback(() => {
+    if (search.current?.isConnected) search.current.focus({ preventScroll: true });
+  });
   const list = useRef<HTMLUListElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   const focusAfter = useRef<{ kind: 'more'; id: string } | { kind: 'back' } | null>(null);
@@ -285,7 +289,7 @@ export function ViewSelector(props: ViewSelectorProps) {
               {!loading && error && (
                 <div role="alert" className="flex items-center gap-2 text-xs text-text-secondary">
                   <span>{m('svError')}</span>
-                  {props.onRetry && <Button type="button" size="toolbar" variant="ghost" onClick={props.onRetry}>{t('retry')}</Button>}
+                  {props.onRetry && <Button ref={watchRetry} type="button" size="toolbar" variant="ghost" onClick={props.onRetry}>{t('retry')}</Button>}
                 </div>
               )}
               {!loading && !error && shown.length === 0 && <p role="status" className="text-xs text-text-secondary">{views.length === 0 ? m('svEmpty') : m('svNoResult')}</p>}

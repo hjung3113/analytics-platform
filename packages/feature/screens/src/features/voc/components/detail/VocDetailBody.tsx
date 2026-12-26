@@ -63,7 +63,7 @@ export function VocDetailBody({
   titleInHeader,
   renderRegions,
 }: VocDetailBodyProps): React.ReactElement {
-  const { setComposerDirty, dirtyConfirmOpen, confirmClose, cancelClose } = closeGuard;
+  const { setComposerDirty, setDiscardHandler, dirtyConfirmOpen, confirmClose, cancelClose } = closeGuard;
   const {
     createFindingOpen,
     setCreateFindingOpen,
@@ -191,6 +191,7 @@ export function VocDetailBody({
             evidenceSummaryDefault={vocEvidenceSummaryDefault(voc)}
             isSubmitting={requestTaskIsPending}
             source={{ type: 'voc', id: vocId }}
+            discard={closeGuard.nestedDiscardRef}
             onClose={closeRequestTaskDraft}
             onSubmit={handleRequestTaskSubmit}
           />
@@ -227,6 +228,7 @@ export function VocDetailBody({
           me={me}
           canTriage={canTriage}
           onDirtyChange={setComposerDirty}
+          onRegisterDiscard={setDiscardHandler}
           onConversationPosted={(tab) =>
             setPostSignal((previous) => ({ tab, seq: previous.seq + 1 }))
           }
@@ -281,6 +283,7 @@ export function VocDetailBody({
   const overlays = (
     <>
       <DirtyConfirmation open={dirtyConfirmOpen} onConfirm={confirmClose} onCancel={cancelClose} />
+      {closeGuard.guard}
       <CreateFindingModal
         vocId={vocId}
         managedSystemId={voc.primary_managed_system_id}
