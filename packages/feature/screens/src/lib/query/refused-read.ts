@@ -37,12 +37,22 @@ export function dropAnswer(query: CachedAnswer): void {
 /**
  * Runs one read and, when it is refused, drops the answers `refused` names. Queries take it as `withdrawOnRefusal`; only a page read of an
  * infinite query calls it in its `queryFn`, because TanStack Query puts its own `behavior` on those.
+ * When `signal` is aborted, the read was already cancelled and its late refusal has no effect.
  */
-export async function withdrawAnswers<T>(read: () => T | Promise<T>, refused: (error: unknown) => Iterable<CachedAnswer>): Promise<T> {
+export async function withdrawAnswers<T>(
+  read: () => T | Promise<T>,
+  refused: (error: unknown) => Iterable<CachedAnswer>,
+  signal?: AbortSignal | (() => AbortSignal | undefined),
+): Promise<T> {
   try {
     return await read();
   } catch (error) {
-    if (withdrawsRecord(error)) for (const query of refused(error)) dropAnswer(query);
+    if (withdrawsRecord(error)) {
+      const readSignal = typeof signal === 'function' ? signal() : signal;
+      if (!readSignal?.aborted) {
+        for (const query of refused(error)) dropAnswer(query);
+      }
+    }
     throw error;
   }
 }
@@ -66,7 +76,10 @@ export function withdrawOnRefusal<TData = never>(alsoRefused?: (error: unknown) 
   return {
     onFetch: (context, query) => {
       const read = context.fetchFn;
-      context.fetchFn = () => withdrawAnswers(read, (error) => [query, ...(alsoRefused?.(error) ?? [])]);
+      // Read `context.signal` lazily inside the refusal branch only: reading it eagerly in `onFetch`
+      // marks TanStack Query's `#abortSignalConsumed` before `queryFn` runs (including while paused offline)
+      // and changes unmount cancellation in `Query.removeObserver`.
+      context.fetchFn = () => withdrawAnswers(read, (error) => [query, ...(alsoRefused?.(error) ?? [])], () => context.signal);
     },
   };
 }

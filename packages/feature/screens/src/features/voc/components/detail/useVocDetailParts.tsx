@@ -3,13 +3,14 @@ import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
 import type { DetailParts, DetailPartsOptions } from '../../../../lib/host/detail-parts';
 import { formatRecordDocumentTitle } from '../../../../lib/host/document-title-format';
 import { useHostTitle } from '../../../../lib/host/host-seam';
+import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import type { VocDetailEnvelope, VocSummaryEnvelope } from '@ap/feature-shared';
 import { SkeletonBlocks } from '@ap/ui';
 import * as React from 'react';
 
 import { VocHeaderActions } from './DetailHeader';
 import { DetailPanelNotFound } from './DetailPanelNotFound';
-import { RereadFailedNotice, rereadFailure } from './RereadFailedNotice';
+import { ReadAgainButton, type RereadFailure, RereadFailedNotice, rereadFailure, useReadAgain } from './RereadFailedNotice';
 import { SummaryPermissionBody } from './SummaryPermissionView';
 import { VocDetailBody, type RenderVocDetailRegions } from './VocDetailBody';
 import { useDetailCloseGuard } from './useDetailCloseGuard';
@@ -64,6 +65,28 @@ function DetailPanelSkeleton(): React.ReactElement {
   );
 }
 
+function DetailPanelLoadError({
+  failure,
+}: {
+  failure?: RereadFailure;
+}): React.ReactElement {
+  const retryButton = React.useRef<HTMLButtonElement>(null);
+  React.useLayoutEffect(() => {
+    const button = retryButton.current;
+    return () => {
+      if (button !== null && button === document.activeElement) {
+        button.closest<HTMLElement>('[tabindex="-1"]')?.focus({ preventScroll: true });
+      }
+    };
+  }, []);
+  return (
+    <div role="alert" className="flex flex-col items-center justify-center gap-3 px-6 py-16 text-center">
+      <p key={failure?.count} className="text-sm text-text-danger">데이터를 불러오지 못했습니다.</p>
+      {failure ? <ReadAgainButton ref={retryButton} failure={failure} /> : null}
+    </div>
+  );
+}
+
 /**
  * The VOC detail as the parts a host places in its own frame (`DetailParts`): the standalone panel and the platform
  * bridge both render these. Needs a `HostSeamProvider` (navigation, notices, title) and the feature providers.
@@ -75,8 +98,10 @@ export function useVocDetailParts({
   titleInHeader,
 }: UseVocDetailPartsArgs): VocDetailParts {
   const detail = useVocDetail(vocId);
-  const { data, isLoading, isError, isSuccess, isFetching, error } = detail;
+  const { data, isLoading, isPending, isError, isSuccess, isFetching, error } = detail;
+  const loading = Boolean(vocId) && (isPending || isLoading);
   const lost = isError && data === undefined;
+  const readAgain = useReadAgain(vocId, detail);
   const summaryRef = React.useRef<HTMLDivElement>(null);
   // An error with data is a failure that may pass, or a 401: the content stays, and its name with it.
   const documentTitleRecord =
@@ -88,7 +113,7 @@ export function useVocDetailParts({
   const { data: me } = useMeBridge();
   const selectedScopeExcludesVoc =
     managedSystemId !== undefined &&
-    !isLoading &&
+    !loading &&
     !lost &&
     data !== undefined &&
     data.primary_managed_system_id !== managedSystemId;
@@ -96,7 +121,7 @@ export function useVocDetailParts({
   // The guard follows the full body's lifetime: any state that discards the body (lost, summary, hidden, loading)
   // gives the next full body a clean guard, as the keyed full view did.
   const fullBodyShown =
-    !isLoading &&
+    !loading &&
     !lost &&
     data !== undefined &&
     !selectedScopeExcludesVoc &&
@@ -110,7 +135,16 @@ export function useVocDetailParts({
   const { requestClose } = closeGuard;
   const base = { requestClose };
 
-  if (isLoading) {
+  if (data === undefined && readAgain.retrying) {
+    return {
+      ...base,
+      view: { kind: 'error' },
+      title: 'VOC',
+      body: <DetailPanelLoadError failure={readAgain} />,
+    };
+  }
+
+  if (loading) {
     return {
       ...base,
       view: { kind: 'loading' },
@@ -129,15 +163,12 @@ export function useVocDetailParts({
         body: <DetailPanelNotFound onClearSelection={onClose} />,
       };
     }
+    const canRetry = !withdrawsRecord(error);
     return {
       ...base,
       view: { kind: 'error' },
       title: 'VOC',
-      body: (
-        <div className="flex flex-col items-center justify-center py-16 px-6 text-center">
-          <p className="text-sm text-text-danger">데이터를 불러오지 못했습니다.</p>
-        </div>
-      ),
+      body: <DetailPanelLoadError {...(canRetry ? { failure: readAgain } : {})} />,
     };
   }
 
