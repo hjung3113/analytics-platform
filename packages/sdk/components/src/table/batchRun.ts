@@ -7,6 +7,63 @@ type LiveBatch<Row, Request> = {
   actions: readonly BatchAction<Row, Request>[];
 };
 
+export type ActionApproval = {
+  actionKey: string | undefined;
+  reasonRule: BatchAction<unknown, unknown>['reason'];
+};
+
+export type Approval = ActionApproval & { rowKey: string | undefined };
+
+/** null when reading the action's confirmKey or reason rule throws. */
+export function readActionApproval<Row, Request>(
+  action: BatchAction<Row, Request>,
+  reasonRule?: BatchAction<Row, Request>['reason'],
+): ActionApproval | null {
+  try {
+    return {
+      actionKey: action.confirmKey,
+      reasonRule: reasonRule ?? action.reason,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** null when the action key is unreadable or reading rowConfirmKey throws. */
+export function readRowApproval<Row, Request>(
+  actionApproval: ActionApproval | null,
+  action: BatchAction<Row, Request>,
+  row: Row,
+): Approval | null {
+  if (actionApproval === null) return null;
+  try {
+    return {
+      ...actionApproval,
+      rowKey: action.rowConfirmKey?.(row),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** null when either key throws. Such a row is never approved and never matches. */
+export function readApproval<Row, Request>(action: BatchAction<Row, Request>, row: Row): Approval | null {
+  return readRowApproval(readActionApproval(action), action, row);
+}
+
+export function approvalHolds<Row, Request>(
+  approval: Approval | undefined,
+  action: BatchAction<Row, Request>,
+  row: Row,
+): boolean {
+  if (!approval) return !action.confirm;
+  const live = readApproval(action, row);
+  return live !== null
+    && live.actionKey === approval.actionKey
+    && live.reasonRule === approval.reasonRule
+    && live.rowKey === approval.rowKey;
+}
+
 type BatchRunOptions<Row, Request> = {
   actionId: string;
   records: Map<string, BatchAttempt<Request>>;
@@ -16,6 +73,7 @@ type BatchRunOptions<Row, Request> = {
   onResume(): void;
   onRowsSucceeded(ids: readonly string[]): void;
   unexpected: string;
+  changed?: string;
 };
 
 const MAX_TIMER_SECONDS = 2_147_483;
@@ -33,7 +91,7 @@ function waitForRetry(seconds: number, signal: AbortSignal): Promise<void> {
 }
 
 export async function runBatch<Row, Request>({
-  actionId, records, signal, getLive, onWait, onResume, onRowsSucceeded, unexpected,
+  actionId, records, signal, getLive, onWait, onResume, onRowsSucceeded, unexpected, changed,
 }: BatchRunOptions<Row, Request>): Promise<AttemptRecords<Request> | undefined> {
   for (const [id, planned] of records) {
     if (signal.aborted) return;
@@ -63,6 +121,10 @@ export async function runBatch<Row, Request>({
           }
           if (refusal !== null) {
             records.set(id, settleRefusal(attempt, { kind: 'refused', message: refusal }));
+            break;
+          }
+          if (!approvalHolds(attempt.approval, action, row)) {
+            records.set(id, settleRefusal(attempt, { kind: 'refused', message: changed ?? unexpected }));
             break;
           }
           request = queued.attempt === 'first' ? action.prepare(row, attempt.reason) : queued.request;
