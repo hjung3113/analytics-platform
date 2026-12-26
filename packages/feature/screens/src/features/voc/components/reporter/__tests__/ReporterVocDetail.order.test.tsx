@@ -51,6 +51,14 @@ const entry = (n: number, kind: ConversationEntry['kind']): ConversationEntry =>
   attachments: [],
 });
 const answer = (n: number) => entry(n, 'public_update');
+const statusChange = (n: number): ConversationEntry => ({
+  ...entry(n, 'public_update'),
+  body_rich_content: null,
+  skip_public_update: true,
+  skip_reason: '상태만 변경했습니다',
+  reporter_facing_status_before: 'received',
+  reporter_facing_status_after: 'reviewing',
+});
 const reply = (n: number) => entry(n, 'reporter_reply');
 
 let timeline: ConversationEntry[];
@@ -206,6 +214,24 @@ describe('<ReporterVocDetail> reading order', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'reply' }), { target: { value: '답글' } });
     fireEvent.click(screen.getByRole('button', { name: '답변 보내기' }));
     await waitFor(() => expect(shown()).toEqual([4, 50]));
+  });
+
+  // C3: status-only changes (skip_public_update: true) are history, not staff answers.
+  it('keeps body first when only a status change without text exists, while keeping it in the conversation', async () => {
+    timeline = [statusChange(4), reply(3)];
+    const detail = await open();
+    expect(sections(detail)).toEqual(BODY_FIRST);
+    expect(shown()).toEqual([3]);
+    const conversation = within(detail).getByRole('heading', { name: '대화' }).parentElement as HTMLElement;
+    expect(within(conversation).getByText('검토 중')).toBeInTheDocument();
+  });
+
+  it('starts at the real staff answer when a newer status change without text follows it', async () => {
+    timeline = [statusChange(5), answer(4), reply(3)];
+    const detail = await open();
+    expect(sections(detail)).toEqual(ANSWER_FIRST);
+    expect(shown()).toEqual([4]);
+    expect(screen.getByRole('button', { name: '이전 항목 더보기' })).toBeInTheDocument();
   });
 });
 

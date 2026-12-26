@@ -51,7 +51,8 @@ const shown = () => screen.queryAllByText(/^답변 \d+$/).map((node) => Number(n
 
 describe('someone else’s VOC', () => {
   it('puts the newest answer above the body; earlier answers come from the same object by the button', async () => {
-    view.entries = [answer(3), answer(2), answer(1)];
+    // GET /vocs/public/:id returns entries oldest first.
+    view.entries = [answer(1), answer(2), answer(3)];
     mount();
     await screen.findByTestId('public-voc-detail');
     expect(headings()).toEqual(['차트가 안 열립니다', '담당자 답변', '본문']);
@@ -80,11 +81,39 @@ describe('someone else’s VOC', () => {
     const bodyFirst = ['차트가 안 열립니다', '본문', '담당자 답변'];
     expect(headings()).toEqual(bodyFirst);
     const body = screen.getByText('공개 본문');
-    view = { ...view, entries: [answer(3), answer(2)] };
+    view = { ...view, entries: [answer(2), answer(3)] };
     await act(() => client.invalidateQueries({ queryKey: ['voc-public', ID] }));
     await waitFor(() => expect(shown()).toEqual([3, 2]));
     expect(headings()).toEqual(bodyFirst);
     expect(screen.getByText('공개 본문')).toBe(body);
+  });
+
+  it('preserves oldest-first order from the public API when entries share one millisecond', async () => {
+    const at = '2026-07-22T00:05:00.123Z';
+    view.entries = [
+      { ...answer(1), created_at: at },
+      { ...answer(3), created_at: at },
+      { ...answer(2), created_at: at },
+    ];
+    mount();
+    await screen.findByTestId('public-voc-detail');
+    expect(shown()).toEqual([2]);
+    fireEvent.click(screen.getByRole('button', { name: LOAD_MORE }));
+    expect(shown()).toEqual([1, 3, 2]);
+    expect(document.activeElement).toHaveTextContent('답변 3');
+  });
+
+  it('wraps a long unbroken title and system name inside the header without losing the actions', async () => {
+    const longTitle = 'A'.repeat(120);
+    const longSystem = 'SuperLongSystemNameWithoutAnySpacesAtAll';
+    view.title = longTitle;
+    view.managed_system = { id: MS, name: longSystem };
+    mount();
+    const heading = await screen.findByRole('heading', { name: longTitle });
+    expect(heading.parentElement).toHaveClass('min-w-0', 'wrap-anywhere');
+    const pill = screen.getByText(longSystem);
+    expect(pill).toHaveClass('max-w-full', 'min-w-0', 'wrap-anywhere');
+    expect(screen.getByRole('button', { name: '동작' })).toBeInTheDocument();
   });
 
   it('names ID, system and stages on the line of the actions, and the status once', async () => {

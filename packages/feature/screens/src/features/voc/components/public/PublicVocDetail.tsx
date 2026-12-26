@@ -40,7 +40,8 @@ export function PublicVocDetail({ voc, variant = 'page', actions, failure = null
             <p className="text-sm text-text-muted">아직 답변이 없습니다.</p>
           ) : (
             <EntryList
-              inline={voc.entries}
+              // GET /vocs/public/:id answers oldest first; EntryList expects newest first.
+              inline={[...voc.entries].reverse()}
               order={order}
               listClassName="flex flex-col gap-3"
               renderEntry={(entry) => <PublicAnswer entry={entry} />}

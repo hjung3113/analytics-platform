@@ -82,7 +82,8 @@ const OPERATOR_ENVELOPE = {
   next_actions: [{ kind: 'request_finding', label: 'Finding 요청' }],
   next_reporter_states: { allowed: ['closed'], forbidden: {} },
   linked_execution: { findingRef: null, taskRef: null },
-  conversation_timeline: [PUBLIC, REPLY, INTERNAL],
+  // Server answers newest first: the reporter's reply came after the staff's public update.
+  conversation_timeline: [REPLY, PUBLIC, INTERNAL],
   conversation_page: { has_more: true },
   permission_decisions: {},
   attachments: [
@@ -134,7 +135,7 @@ function stubFetch(detail: () => Response, meId = ME) {
         });
       if (path === `/vocs/${VOC_ID}`) return detail();
       if (path.startsWith(`/vocs/${VOC_ID}/conversation`))
-        return json({ items: [PUBLIC, REPLY, INTERNAL], has_more: false });
+        return json({ items: [REPLY, PUBLIC, INTERNAL], has_more: false });
       if (path === '/actors?workspace=current') {
         return json({
           actors: [

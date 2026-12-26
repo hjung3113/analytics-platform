@@ -11,10 +11,10 @@ export interface RereadFailure {
   onRetry: () => void;
 }
 
+export type RereadQuery = Pick<UseQueryResult<unknown>, 'isError' | 'isFetching' | 'errorUpdateCount' | 'refetch'>;
+
 /** The failure of the reads behind a detail that is on screen, or null when none of them failed. */
-export function rereadFailure(
-  ...reads: Pick<UseQueryResult<unknown>, 'isError' | 'isFetching' | 'errorUpdateCount' | 'refetch'>[]
-): RereadFailure | null {
+export function rereadFailure(...reads: RereadQuery[]): RereadFailure | null {
   const failed = reads.filter((read) => read.isError);
   if (failed.length === 0) return null;
   return {

@@ -409,7 +409,7 @@ describe('conversation from the newest staff answer', () => {
     press();
     expect(shown()).toEqual([3, 4, 5, 6]);
     expect(apiRequest).toHaveBeenCalledTimes(reads);
-    expect(control).toHaveFocus();
+    expectFocusOnEntry(4);
 
     press();
     await screen.findByRole('button', { name: LOADING });
@@ -467,5 +467,76 @@ describe('conversation from the newest staff answer', () => {
     } finally {
       rect.mockRestore();
     }
+  });
+
+  // C0: hidden-part slicing in answer-first must follow merged order, not timestamp/id comparison.
+  it('hides entries after the newest answer by position when they share one millisecond', async () => {
+    const at = '2026-05-01T00:05:00.123Z';
+    const inline = [entry(1, 'reporter_reply', at), entry(2, 'public_update', at), entry(4, 'reporter_reply', at), entry(3, 'reporter_reply', at)];
+    answers = { '': page(inline) };
+    mount(inline, false);
+    await settled();
+    expect(shown()).toEqual([2, 1]);
+    press();
+    expect(shown()).toEqual([3, 4, 2, 1]);
+    expectFocusOnEntry(4);
+  });
+
+  // C2: when earlier entries appear above in answer-first, focus moves to the nearest added entry (even while the
+  // control remains) and scrolls the least amount to show it if no part of it is in view.
+  it.each([
+    ['a page taller than the view above a remaining control', 'p3'],
+    ['the last page taller than the view', undefined],
+  ])('moves focus to the nearest added entry and reveals it when %s', async (_label, nextCursor) => {
+    const inline = [reply(6), answer(5)];
+    answers = { '': page(inline, 'p2'), p2: page([reply(4), reply(3), reply(2)], nextCursor) };
+    mount(inline, true);
+    await settled();
+    const scroller = screen.getByTestId('scroller');
+    Object.defineProperties(scroller, { scrollHeight: { value: 1200 }, clientHeight: { value: 200 } });
+    scroller.scrollTop = 0;
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this === scroller) return { top: 0, bottom: 200, height: 200 } as DOMRect;
+      const index = [...(this.parentElement?.children ?? [])].indexOf(this);
+      const top = index * 120 - scroller.scrollTop;
+      return { top, bottom: top + 120, height: 120 } as DOMRect;
+    });
+    try {
+      press();
+      await waitFor(() => expect(shown()).toEqual([2, 3, 4, 5, 6]));
+      if (nextCursor) expect(screen.getByRole('button', { name: LOAD_MORE })).toBeInTheDocument();
+      else expect(screen.queryByRole('button', { name: LOAD_MORE })).toBeNull();
+      expectFocusOnEntry(4);
+      // Holding entry 5 at top=0 placed entry 4 at [-120, 0] (completely above [0, 200]); revealing it scrolls up 120px.
+      expect(scroller.scrollTop).toBe(240);
+    } finally {
+      rect.mockRestore();
+    }
+  });
+
+  it('does not move focus when focus is elsewhere or when a page adds nothing in answer-first', async () => {
+    const next = held();
+    const inline = [reply(6), answer(5)];
+    answers = { '': page(inline, 'p2'), p2: next.promise };
+    mount(inline, true);
+    await settled();
+    const control = screen.getByRole('button', { name: LOAD_MORE });
+    control.focus();
+    fireEvent.click(control);
+    await screen.findByRole('button', { name: LOADING });
+    // Nothing added while control remains: control keeps focus.
+    await next.release(page([entry(4, 'internal_comment')], 'p3'));
+    await waitFor(() => expect(screen.getByRole('button', { name: LOAD_MORE })).toHaveFocus());
+
+    // Focus moved elsewhere before entries arrive: focus stays there.
+    const next2 = held();
+    answers['p3'] = next2.promise;
+    fireEvent.click(control);
+    await screen.findByRole('button', { name: LOADING });
+    const composer = screen.getByRole('textbox', { name: 'composer' });
+    composer.focus();
+    await next2.release(page([reply(3)], 'p4'));
+    await waitFor(() => expect(shown()).toEqual([3, 5, 6]));
+    expect(composer).toHaveFocus();
   });
 });

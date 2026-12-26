@@ -98,12 +98,12 @@ export function ReaderVocLayout({
       data-testid={testId}
     >
       {failure ? <RereadFailedNotice failure={failure} detailRef={root} surface={embedded ? 'card' : 'canvas'} /> : null}
-      <PanelTitleBlock title={voc.title} inset="none" className="mb-1" />
+      <PanelTitleBlock title={voc.title} inset="none" className="mb-1 min-w-0 wrap-anywhere" />
       <div className="flex items-start gap-4 text-xs text-text-muted">
         {/* Half of the line at least: in a narrow pane the actions wrap at their end of it, not onto a line of their own. */}
         <div className="flex min-w-1/2 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
           <span className="font-mono">{voc.display_id}</span>
-          {systemName !== undefined && <ManagedSystemPill name={systemName} />}
+          {systemName !== undefined && <ManagedSystemPill name={systemName} className="max-w-full min-w-0 wrap-anywhere" />}
           <VocStageLine status={voc.reporter_facing_status} />
         </div>
         {actions}

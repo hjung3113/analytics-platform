@@ -27,12 +27,14 @@ import {
   useReadingOrder,
 } from '../detail/ReaderVocLayout';
 import { ReporterReplyComposer } from '../detail/ReporterReplyComposer';
-import { type RereadFailure, rereadFailure, useReadAgain } from '../detail/RereadFailedNotice';
+import { type RereadFailure, type RereadQuery, rereadFailure, useReadAgain } from '../detail/RereadFailedNotice';
 
 export interface ReporterVocDetailProps {
   vocId: string;
   /** Name of its Managed System, from the caller's answer: this detail's own answer carries only the ID. */
   systemName?: string;
+  /** The caller's public-projection read supplying `systemName`, joined into the re-read notice when present. */
+  publicRead?: RereadQuery;
   variant?: ReaderVocVariant;
   /** Actions of the page, drawn in the header line and while it loads. */
   actions?: React.ReactNode;
@@ -43,6 +45,7 @@ export interface ReporterVocDetailProps {
 export function ReporterVocDetail({
   vocId,
   systemName,
+  publicRead,
   variant = 'page',
   actions,
   unavailableActions = actions,
@@ -85,7 +88,7 @@ export function ReporterVocDetail({
       workspaceActors={workspaceActors}
       variant={variant}
       actions={actions}
-      failure={rereadFailure(detail, me)}
+      failure={rereadFailure(detail, me, ...(publicRead ? [publicRead] : []))}
     />
   );
 }
@@ -108,7 +111,9 @@ function OwnVoc({ voc, systemName, me, session, workspaceActors, variant, action
     [actors],
   );
   const actorsById = React.useMemo(() => new Map((actors ?? []).map((actor) => [actor.id, actor])), [actors]);
-  const entries = voc.conversation_timeline.filter((entry) => entry.kind !== 'internal_comment');
+  const entries = voc.conversation_timeline.filter(
+    (entry) => entry.kind === 'public_update' || entry.kind === 'reporter_reply',
+  );
   const order = useReadingOrder(entries);
 
   return (

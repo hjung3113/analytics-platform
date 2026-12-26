@@ -260,6 +260,41 @@ describe('a re-read that fails while the detail is on screen', () => {
     expectKept();
   });
 
+  it('reading pane: 503 on the public projection alone shows one notice, keeps draft/focus, and retries only public', async () => {
+    const { expectKept } = await openWithDraft('reading pane');
+    await reread('public', failWith(503));
+    expectKept();
+    await waitFor(() => expect(notice()).toBeTruthy());
+    expect(screen.getAllByRole('alert').filter((a) => a.textContent?.includes(REREAD_ERROR))).toHaveLength(1);
+
+    const asked: Read[] = [];
+    answers.public = () => { asked.push('public'); return json(PUBLIC_VIEW); };
+    answers.detail = () => { asked.push('detail'); return json(ENVELOPE); };
+    answers.me = () => { asked.push('me'); return json(SESSION); };
+    readAgain();
+    await waitFor(() => expect(notice()).toBeUndefined());
+    expect(asked).toEqual(['public']);
+    expectKept();
+  });
+
+  it('reading pane: 503 on both public projection and detail shows one notice and retries only those two', async () => {
+    const { expectKept } = await openWithDraft('reading pane');
+    await reread('public', failWith(503));
+    await reread('detail', failWith(503));
+    expectKept();
+    await waitFor(() => expect(notice()).toBeTruthy());
+    expect(screen.getAllByRole('alert').filter((a) => a.textContent?.includes(REREAD_ERROR))).toHaveLength(1);
+
+    const asked: Read[] = [];
+    answers.public = () => { asked.push('public'); return json(PUBLIC_VIEW); };
+    answers.detail = () => { asked.push('detail'); return json(ENVELOPE); };
+    answers.me = () => { asked.push('me'); return json(SESSION); };
+    readAgain();
+    await waitFor(() => expect(notice()).toBeUndefined());
+    expect(asked.sort()).toEqual(['detail', 'public']);
+    expectKept();
+  });
+
   it.each(KEPT)("reading pane: another reporter's VOC stays readable after %s and the failure is announced", async (_name, answer) => {
     answers.public = () => json({ ...PUBLIC_VIEW, mine: false });
     mount(<VocReadingPane vocId={VOC_ID} />);

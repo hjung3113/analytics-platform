@@ -18,9 +18,13 @@ import { type TimelineActor, TimelineEntry } from './TimelineEntry';
 
 export type ReadingOrder = 'newest-first' | 'answer-first';
 
-type Entry = Pick<ConversationEntry, 'id' | 'kind' | 'created_at'>;
+type Entry = Pick<ConversationEntry, 'id' | 'kind' | 'created_at'> & {
+  skip_public_update?: boolean | undefined;
+};
 
-const isStaffAnswer = (entry: Entry): boolean => entry.kind === 'public_update';
+// A status change that skipped the public update carries no answer text: it stays in the conversation as history,
+// but does not count as a staff answer for reading order or start position.
+const isStaffAnswer = (entry: Entry): boolean => entry.kind === 'public_update' && entry.skip_public_update !== true;
 
 /** The order for a reader's detail that opens with these entries. */
 export function readingOrderOf(entries: Entry[]): ReadingOrder {
@@ -53,30 +57,54 @@ interface EntryListProps<E extends Entry> {
   listClassName?: string;
 }
 
-// The server's order: created_at, then id, both descending. Ids compare by code unit, as the database compares uuids.
+// The server's order is created_at, then id, both descending. It sorts by microseconds and answers in milliseconds, so
+// this comparison knows it only for entries of different milliseconds. Ids compare by code unit, as uuids do there.
 function compareNewestFirst(a: Entry, b: Entry): number {
   const byTime = Date.parse(b.created_at) - Date.parse(a.created_at);
   if (byTime !== 0) return byTime;
   return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
 }
 
-// Either source can be the fresher one (the detail after a post, the pages after a re-read), so position in the
-// sources says nothing about order. An id in both keeps the page's copy.
-function mergeEntries<E extends Entry>({ pageEntries = [], inline }: EntryListProps<E>): E[] {
-  const seenIds = new Set<string>();
-  return [...pageEntries, ...inline]
-    .filter((entry) => {
-      if (seenIds.has(entry.id)) return false;
-      seenIds.add(entry.id);
-      return true;
-    })
-    .sort(compareNewestFirst);
+// Both sources arrive in the server's order (newest first), each from its own moment, and either can be the fresher
+// one. So each keeps its order, and the entries both hold tell where the others belong. Timestamps decide only between
+// two entries that each source holds alone; if those share a millisecond with no common entry between them, nothing
+// here can tell which is newer and the larger id goes first. An id in both keeps the page's copy.
+function mergeEntries<E extends Entry>({
+  pageEntries = [],
+  inline,
+}: Pick<EntryListProps<E>, 'pageEntries' | 'inline'>): E[] {
+  const pageIds = new Set(pageEntries.map((entry) => entry.id));
+  const inlineIds = new Set(inline.map((entry) => entry.id));
+  const merged = new Map<string, E>();
+  let next = 0;
+  for (const entry of pageEntries) {
+    for (let own = inline[next]; own && !pageIds.has(own.id); own = inline[++next]) {
+      if (!inlineIds.has(entry.id) && compareNewestFirst(entry, own) < 0) break;
+      merged.set(own.id, own);
+    }
+    if (inline[next]?.id === entry.id) next += 1;
+    merged.set(entry.id, entry);
+  }
+  for (const own of inline.slice(next)) if (!pageIds.has(own.id)) merged.set(own.id, own);
+  return [...merged.values()];
+}
+
+// Hide by position after `startId` in the merged order, not by timestamp, so same-millisecond entries keep their order.
+function visibleNewestFirst<E extends Entry>(
+  props: Pick<EntryListProps<E>, 'pageEntries' | 'inline'>,
+  startId: string | null,
+): { merged: E[]; visible: E[] } {
+  const merged = mergeEntries(props);
+  if (startId === null) return { merged, visible: merged };
+  const startIndex = merged.findIndex((entry) => entry.id === startId);
+  const visible = startIndex === -1 ? merged : merged.slice(0, startIndex + 1);
+  return { merged, visible };
 }
 
 interface EntryListState {
   order: ReadingOrder;
   /** `answer-first`: earlier entries wait behind the control until it is pressed. Null once it was. */
-  start: Entry | null;
+  startId: string | null;
 }
 
 interface Snapshot {
@@ -93,6 +121,27 @@ function scrollerOf(element: Element): Element | null {
   return element.ownerDocument.scrollingElement;
 }
 
+// If no part of `target` is inside `scroller`'s visible box, scroll the least amount that shows it.
+function revealIfHidden(target: HTMLElement, scroller: Element): void {
+  const isDocScroller = scroller === target.ownerDocument.scrollingElement;
+  const viewHeight = isDocScroller
+    ? target.ownerDocument.defaultView?.innerHeight || scroller.clientHeight
+    : scroller.clientHeight;
+  if (viewHeight <= 0) return;
+  const viewTop = isDocScroller ? 0 : scroller.getBoundingClientRect().top;
+  const viewBottom = viewTop + viewHeight;
+  const rect = target.getBoundingClientRect();
+  const top = rect.top;
+  const bottom = rect.bottom ?? top + (rect.height ?? 0);
+  if (bottom > viewTop && top < viewBottom) return;
+  if (bottom <= viewTop) {
+    scroller.scrollTop += top - viewTop;
+  } else {
+    const height = bottom - top;
+    scroller.scrollTop += height <= viewHeight ? bottom - viewBottom : top - viewTop;
+  }
+}
+
 const BUSY_BUTTON_CLASS = 'aria-disabled:cursor-not-allowed aria-disabled:opacity-50';
 
 // A class for getSnapshotBeforeUpdate: only there is it known, just before the control leaves the DOM, whether it
@@ -106,7 +155,7 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
   // The start stays where it was when the list opened: a newer answer joins at the end and hides nothing.
   override state: EntryListState = {
     order: this.props.order ?? 'newest-first',
-    start: this.props.order === 'answer-first' ? (mergeEntries(this.props).find(isStaffAnswer) ?? null) : null,
+    startId: this.props.order === 'answer-first' ? (mergeEntries(this.props).find(isStaffAnswer)?.id ?? null) : null,
   };
 
   private get answerFirst(): boolean {
@@ -131,34 +180,64 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
   }
 
   override componentDidUpdate(
-    _props: EntryListProps<E>,
-    _state: EntryListState,
+    previousProps: EntryListProps<E>,
+    previousState: EntryListState,
     { control, oldestShown, oldestTop }: Snapshot,
   ): void {
     const { answerFirst } = this;
-    // Of the entries this update added at the old end, the one nearest to those already shown.
-    const nearestAdded = oldestShown
-      ? answerFirst
-        ? oldestShown.previousElementSibling
-        : oldestShown.nextElementSibling
-      : this.list.current?.firstElementChild;
+    const list = this.list.current;
+    const addedAbove = answerFirst && oldestShown ? oldestShown.previousElementSibling : null;
     const controlLeft = control !== undefined && !control.isConnected;
 
     // Entries added above must not push down what the reader looks at. Browsers do not hold it at offset 0.
-    if (answerFirst && oldestShown?.isConnected && (nearestAdded || controlLeft)) {
-      const scroller = scrollerOf(oldestShown);
-      if (scroller) scroller.scrollTop += oldestShown.getBoundingClientRect().top - oldestTop;
+    const scroller = answerFirst && oldestShown?.isConnected ? scrollerOf(oldestShown) : null;
+    if (scroller && oldestShown && (addedAbove || controlLeft)) {
+      scroller.scrollTop += oldestShown.getBoundingClientRect().top - oldestTop;
+    }
+
+    if (control === undefined) return;
+
+    // The added entries need not follow the ones already shown: the detail can hold an older entry than the pages did.
+    const shownBefore = new Set(
+      visibleNewestFirst(previousProps, previousState.startId).visible.map((entry) => entry.id),
+    );
+    const currentVisible = visibleNewestFirst(this.props, this.state.startId).visible;
+    const firstAddedIndex = currentVisible.findIndex((entry) => !shownBefore.has(entry.id));
+    const firstAddedElement =
+      firstAddedIndex === -1
+        ? null
+        : (list?.children[answerFirst ? currentVisible.length - 1 - firstAddedIndex : firstAddedIndex] ?? null);
+
+    if (!answerFirst) {
+      if (!controlLeft) return;
+      const target = this.loadMore.current ?? firstAddedElement ?? list?.lastElementChild ?? this.root.current;
+      if (target instanceof HTMLElement) target.focus();
+      return;
+    }
+
+    // In `answer-first`, earlier entries appearing above push the control out of view, so move focus to the nearest
+    // added entry even while the control remains.
+    if (addedAbove instanceof HTMLElement) {
+      addedAbove.focus({ preventScroll: true });
+      const targetScroller = scroller ?? scrollerOf(addedAbove);
+      if (targetScroller) revealIfHidden(addedAbove, targetScroller);
+      return;
     }
 
     if (!controlLeft) return;
-    const target = this.loadMore.current ?? nearestAdded ?? this.oldestShown() ?? this.root.current;
-    if (target instanceof HTMLElement) target.focus({ preventScroll: answerFirst });
+    const target = this.loadMore.current ?? firstAddedElement ?? this.oldestShown() ?? this.root.current;
+    if (target instanceof HTMLElement) {
+      target.focus({ preventScroll: true });
+      const targetScroller = scroller ?? scrollerOf(target);
+      if (targetScroller && target !== this.root.current) revealIfHidden(target, targetScroller);
+    }
   }
 
   private readonly showEarlier = (event: React.MouseEvent<HTMLButtonElement>): void => {
-    if (!mergeEntries(this.props).some((entry) => this.isHidden(entry))) return this.fetchNextPage(event);
+    const { merged, visible } = visibleNewestFirst(this.props, this.state.startId);
+    if (visible.length === merged.length) return this.fetchNextPage(event);
     event.currentTarget.focus({ preventScroll: true });
-    this.setState({ start: null });
+    this.setState({ startId: null });
   };
 
   private readonly fetchNextPage = (event: React.MouseEvent<HTMLButtonElement>): void => {
@@ -166,14 +245,9 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
     if (!query || query.isFetchingNextPage) return;
     // Some browsers do not focus a clicked button; without focus the entries it loads could not take it over.
     event.currentTarget.focus({ preventScroll: true });
-    this.setState({ start: null });
+    this.setState({ startId: null });
     void query.fetchNextPage();
   };
-
-  private isHidden(entry: E): boolean {
-    const { start } = this.state;
-    return start !== null && compareNewestFirst(entry, start) > 0;
-  }
 
   private renderControl(hasHidden: boolean): React.ReactElement {
     const { query, hasMore = false } = this.props;
@@ -235,10 +309,9 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
   override render(): React.ReactElement {
     const { query } = this.props;
     const { answerFirst } = this;
-    const merged = mergeEntries(this.props);
-    const entries = merged.filter((entry) => !this.isHidden(entry));
-    if (answerFirst) entries.reverse();
-    const control = this.renderControl(entries.length < merged.length);
+    const { merged, visible } = visibleNewestFirst(this.props, this.state.startId);
+    const entries = answerFirst ? [...visible].reverse() : visible;
+    const control = this.renderControl(visible.length < merged.length);
 
     return (
       <div ref={this.root} tabIndex={-1} className="flex flex-col outline-hidden">

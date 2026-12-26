@@ -40,9 +40,18 @@ export function VocReadingPane({ vocId, variant = 'page', actions, unavailableAc
       ? <ReaderVocNotFound actions={unavailableActions} />
       : <ReaderVocFailed actions={unavailableActions} failure={readAgain} />;
   }
-  // The reporter detail reads the VOC itself and announces its own failures. Only the system name comes from this answer: the
-  // operator envelope carries the system as an ID.
+  // The reporter detail reads the VOC itself, while the system name comes from this public read; pass the query so a
+  // transient failure here joins the detail's single re-read notice.
   return data.mine
-    ? <ReporterVocDetail vocId={vocId} systemName={data.managed_system.name} variant={variant} actions={actions} unavailableActions={unavailableActions} />
+    ? (
+        <ReporterVocDetail
+          vocId={vocId}
+          systemName={data.managed_system.name}
+          publicRead={query}
+          variant={variant}
+          actions={actions}
+          unavailableActions={unavailableActions}
+        />
+      )
     : <PublicVocDetail key={data.id} voc={data} variant={variant} actions={actions} failure={rereadFailure(query)} />;
 }
