@@ -111,7 +111,7 @@
 
 - **구현 안 함 — 보이는 영역 계산 두 벌 (v0.61 rq3 Q15):** `ActivityStream`과 `visibleArea.ts` `revealFocused`. 이유: 지금 같은 값을 내고 시험이 각각 고정한다. 다시 여는 조건: 둘 중 하나의 스크롤·sticky 계산을 고칠 때 `isPartlyVisible` 하나로 합친다.
 
-- **구현 안 함 — 공개 `uploadedFileSchema` 프로필 구분 (v0.61 rq4 Q21):** 프로필 구분 없이 64 MiB·해시 선택. 이유: 저장소 어댑터가 프로필별 상한·해시를 검사하고, 이 스키마로 검사하는 사내 서버가 아직 없다. 다시 여는 조건: 사내 서버가 `uploadFile`을 구현할 때.
+- **해결됨 (#3821) — 공개 `uploadedFileSchema` 프로필 구분 (v0.61 rq4 Q21):** `uploadedFileSchemaByProfile`과 산출물 `uploadedFileDefault`·`uploadedFileDataFile`·`uploadedFileLogArchive`가 프로필별 상한·해시·엔트리 조건을 싣는다. `uploadedFileSchema`와 `uploadedFile.json`은 세 프로필의 공통 형태로 그대로 둔다.
 
 - **구현 안 함 — 지식 Item 보관 파일 이름 숨기기 (v0.61 rq13 Q54):** 근거 읽기·활동이 보관된 파일 이름을 보인다(사람 등록 항목은 숨김). 이유: 연결된 Item 파일을 보관할 길이 없어 사용자가 닿지 않는다. 다시 여는 조건: 보관 경로가 생길 때 같은 규칙으로 숨긴다.
 

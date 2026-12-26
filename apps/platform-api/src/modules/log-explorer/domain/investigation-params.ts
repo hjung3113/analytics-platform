@@ -3,9 +3,9 @@
 
 import { INVESTIGATION_STATUSES, type InvestigationStatus } from '@ap/feature-shared/enums';
 
+import { isUuid } from '../../../lib/input/fields.js';
 import { PAGE_SIZE_MAX } from '../../../lib/list-params/list-params.js';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type Fail = { ok: false; message: string };
 const fail = (message: string): Fail => ({ ok: false, message });
 
@@ -35,5 +35,5 @@ export function parseListParams(params: Record<string, unknown>): { ok: true; va
 
 export function parseDetailParams(params: Record<string, unknown>): { ok: true; value: string } | Fail {
   const v = params.investigationId;
-  return typeof v === 'string' && UUID.test(v) ? { ok: true, value: v.toLowerCase() } : fail('investigationId must be a uuid string');
+  return isUuid(v) ? { ok: true, value: v.toLowerCase() } : fail('investigationId must be a uuid string');
 }

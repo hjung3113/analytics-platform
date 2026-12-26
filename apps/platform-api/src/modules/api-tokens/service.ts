@@ -9,6 +9,7 @@ import { actors, apiTokens } from '../../db/schema/core.js';
 import { sqlTextArray } from '../../db/sql-arrays.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
+import { isUuid } from '../../lib/input/fields.js';
 import { type ActorRecord, summarizeIp } from '../auth/session-service.js';
 import type { AuditService } from '../core/audit/index.js';
 import { type CapabilityRegistry, PLATFORM_CAPABILITY_REGISTRY } from '../permissions/check-service.js';
@@ -69,7 +70,6 @@ export type ApiTokenService = ReturnType<typeof createApiTokenService>;
 const DAY_MS = 86_400_000;
 export const DEFAULT_PAGE_SIZE = 100;
 export const MAX_PAGE_SIZE = 200;
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface PageOptions {
   limit?: number | undefined;
@@ -200,7 +200,7 @@ export function createApiTokenService(deps: ApiTokenServiceDeps) {
   function decodeCursor(cursor: string | undefined): { createdAt: string; id: string } | null {
     if (cursor === undefined) return null;
     const [createdAt, id, ...rest] = Buffer.from(cursor, 'base64url').toString('utf8').split(',');
-    if (rest.length > 0 || !createdAt || !id || !TS_PATTERN.test(createdAt) || !isRealInstant(createdAt) || !UUID_PATTERN.test(id)) {
+    if (rest.length > 0 || !createdAt || !id || !TS_PATTERN.test(createdAt) || !isRealInstant(createdAt) || !isUuid(id)) {
       throw new HttpError('validation.failed', 'invalid cursor', { fields: [{ path: ['cursor'], code: 'invalid' }] });
     }
     return { createdAt, id };
