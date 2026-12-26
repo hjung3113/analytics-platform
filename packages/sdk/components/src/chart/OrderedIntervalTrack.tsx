@@ -15,7 +15,7 @@ import {
 import { BodyTooltipPortal } from './bodyTooltipPortal';
 import { Ban, BrushIcon, Inbox, Info, RotateCcw, ServerCrash, ZoomIn, ZoomOut } from 'lucide-react';
 import { Button, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, cn } from '@ap/ui';
-import { isThemeColorToken, useThemeRevision } from '@ap/ui/theme';
+import { isThemeColorToken, useThemeRevision, type ThemeColorToken } from '@ap/ui/theme';
 import { formatNumber } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
@@ -28,7 +28,8 @@ import { ChartExportMenu, ChartTableToggle } from './ChartInteractionToolbar';
 import { ImageActionStatus } from './ChartImageCopyButton';
 import { IntervalTable } from './canvasChartTable';
 import { useCanvasChartCsv } from './useCanvasChartCsv';
-import { OrderedIntervalPlot } from './OrderedIntervalPlot';
+import { OrderedIntervalPlot, type OrderedDenseModel } from './OrderedIntervalPlot';
+import { prepareDenseRowPieces, type DenseRowPieces } from './denseIntervalBins';
 import { densityBins } from './laneTimelineGeometry';
 import {
   clampOrderView,
@@ -108,7 +109,9 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
   const [textView, setTextView] = useState(false);
   const [page, setPage] = useState(0);
   const [timeLabels, setTimeLabels] = useState(false);
-  const [hover, setHover] = useState<{ item: OrderedTrackItem; x: number; y: number } | null>(null);
+  const [hover, setHover] = useState<{ item: OrderedTrackItem | null; text?: string; x: number; y: number } | null>(null);
+  /** Null until a dense row was on screen; from then on its key keeps its room, so that zooming does not move the plot. */
+  const [denseShown, setDenseShown] = useState<boolean | null>(null);
   const helpId = useId();
   const summaryId = useId();
   useDockChartHead(summaryId, { acceptsHead: false });
@@ -126,6 +129,42 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
     () => [...data].sort((a, b) => a.orderStart - b.orderStart),
     [data],
   );
+  // Pre-flatten overlapping intervals per lane once per model, never per redraw (#4560).
+  const denseModel = useMemo<OrderedDenseModel>(() => {
+    const stateIndex = new Map<string, number>();
+    const stateTokens: ThemeColorToken[] = [];
+    const stateLabels: string[] = [];
+    for (const [key, state] of Object.entries(props.states)) {
+      stateIndex.set(key, stateTokens.length);
+      stateTokens.push(isThemeColorToken(state.colorToken) ? state.colorToken : 'chart-no-data');
+      stateLabels.push(state.label);
+    }
+    const byLaneItems = new Map<string, OrderedTrackItem[]>();
+    for (const item of sortedData) {
+      if (item.kind === 'point') continue;
+      if (!stateIndex.has(item.state)) {
+        stateIndex.set(item.state, stateTokens.length);
+        stateTokens.push('chart-no-data');
+        stateLabels.push(item.state);
+      }
+      const list = byLaneItems.get(item.laneKey);
+      if (list) list.push(item);
+      else byLaneItems.set(item.laneKey, [item]);
+    }
+    const byLane = new Map<string, DenseRowPieces>();
+    for (const [laneKey, list] of byLaneItems) {
+      byLane.set(
+        laneKey,
+        prepareDenseRowPieces(
+          list.length,
+          (i) => itemAt(list, i).orderStart,
+          (i) => itemAt(list, i).orderEnd ?? domain[1],
+          (i) => stateIndex.get(itemAt(list, i).state) ?? 0,
+        ),
+      );
+    }
+    return { byLane, stateTokens, stateLabels };
+  }, [sortedData, props.states, domain]);
   const laneKeys = useMemo(() => props.lanes.map((lane) => lane.laneKey), [props.lanes]);
   const pointOrders = useMemo(() => {
     const keys = new Set(laneKeys);
@@ -536,6 +575,10 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
             <ChartLegendSample kind="carryover" />
             {m('intervalBoundaryCarryoverIncomplete')}
           </span>}
+          {!textView && !(loading && data.length === 0) && denseShown !== null && <span className={cn(CHART_LEGEND_ITEM, !denseShown && 'invisible')} aria-hidden={!denseShown || undefined}>
+            <ChartLegendSample kind="dense-bin" fill={token(denseModel.stateTokens[0] ?? 'chart-series-1')} />
+            {m('chartDenseBinKey')}
+          </span>}
         </div>
       )}
       {notice && (
@@ -604,12 +647,17 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
                   formatTick={displayOrder}
                   items={visible}
                   pointOrders={pointOrders}
+                  domain={domain}
+                  rangeLoaded={hasRangeLoader}
+                  denseModel={denseModel}
+                  lang={lang}
                   view={view}
                   selected={selectedId}
                   focused={focused?.id ?? null}
                   showFocus={hasKeyboardFocus}
                   onPointerInteract={clearKeyboardFocus}
                   onDensityStripChange={setStripVisible}
+                  onDenseChange={(drawn) => setDenseShown((prev) => drawn || (prev === null ? null : false))}
                   focusedLane={props.lanes.findIndex((lane) => lane.laneKey === focused?.laneKey)}
                   laneReveal={laneReveal}
                   gestureClears={gestureClears}
@@ -620,7 +668,7 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
                   onView={moveView}
                   onZoom={zoom}
                   onSelect={select}
-                  onHover={(item, x, y) => setHover(item ? { item, x, y } : null)}
+                  onHover={(item, x, y, text) => setHover(item || text ? { item, text, x, y } : null)}
                 />
               )}
             </div>
@@ -657,9 +705,9 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
       {!restricted && hover && (
         <BodyTooltipPortal
           domRef={tooltip}
-          className="pointer-events-none fixed z-50 max-w-xs break-keep rounded border border-border-subtle bg-surface-card px-3 py-2 text-xs text-text-primary shadow-lg"
+          className="pointer-events-none fixed z-50 max-w-xs whitespace-pre-line break-keep rounded border border-border-subtle bg-surface-card px-3 py-2 text-xs text-text-primary shadow-lg"
         >
-          {itemText(hover.item)}
+          {hover.text ?? (hover.item ? itemText(hover.item) : null)}
         </BodyTooltipPortal>
       )}
     </section>

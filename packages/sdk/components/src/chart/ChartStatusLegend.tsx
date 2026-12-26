@@ -19,6 +19,7 @@ export type ChartLegendSampleProps =
   | { kind: 'band'; fill: string; opacity?: number; fixed?: boolean }
   | { kind: 'absent'; fixed?: boolean }
   | { kind: 'event-count'; fill?: string; fixed?: boolean }
+  | { kind: 'dense-bin'; fill: string; fixed?: boolean }
   | { kind: 'open-end'; fixed?: boolean }
   | { kind: 'carryover'; fixed?: boolean }
   | { kind: 'circle'; fill?: string; stroke?: string; opacity?: number; fixed?: boolean; className?: string }
@@ -53,6 +54,12 @@ export function ChartLegendSample(props: ChartLegendSampleProps) {
       <rect x="0" y="6" width="3" height="5" fill={fill} />
       <rect x="4" y="1" width="3" height="10" fill={fill} />
       <rect x="8" y="4" width="3" height="7" fill={fill} />
+    </svg>;
+  }
+  if (props.kind === 'dense-bin') {
+    return <svg aria-hidden data-legend-sample="dense-bin" width="12" height="12" viewBox="0 0 12 12" className={shrink}>
+      <rect width="12" height="12" rx={CHART_MARKS.legendSwatchRadius} className="fill-border-subtle" />
+      <rect y="4" width="12" height="8" rx="1" fill={props.fill} />
     </svg>;
   }
   if (props.kind === 'band') {

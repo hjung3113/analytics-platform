@@ -2,17 +2,29 @@ import { isThemeColorToken, readColorToken, type ThemeColorToken } from '@ap/ui/
 import { itemAt } from '../itemAt';
 import type { LaneTimelineProps } from './LaneTimeline';
 import { drawOverlays, resolveOverlays, type ResolvedOverlays, type ValidOverlay } from './laneTimelineOverlays';
-import { clampView, densityBins, GUTTER, HEADER_HEIGHT, hitTest, laneDiagnostic, laneTickLabel, niceTicks, RectBuffer, ROW_HEIGHT, segmentRect, segmentText, type LaneModel } from './laneTimelineGeometry';
+import { clampView, densityBins, GUTTER, HEADER_HEIGHT, hitTest, laneDiagnostic, laneTickLabel, niceTicks, RectBuffer, ROW_HEIGHT, segmentRect, segmentText, utcTick, type LaneModel } from './laneTimelineGeometry';
 import { createLaneStyle, paintFrame, type LaneStyle } from './laneTimelineLod';
 import { RANGE_BRUSH_DRAG_THRESHOLD, type AxisRange } from './useRangeBrush';
-import { laneMarkCorners, laneRowInset } from './laneTimelineModel';
+import { FLAG_NEUTRAL, laneMarkCorners, laneRowInset, laneWindow } from './laneTimelineModel';
 import { CHART_MARKS, DENSITY_STRIP_TOKEN, paintDensityStrip, paintRangeBand, strokeTimelineRect, timelineRowInset } from './chartMarks';
+import {
+  computeDenseRow,
+  denseBinAt,
+  DENSE_TRACK_TOKEN,
+  formatDenseBinTooltip,
+  formatUndeclaredStateNames,
+  paintDenseRow,
+  prepareDenseRowPieces,
+  type DenseRow,
+  type DenseRowPieces,
+} from './denseIntervalBins';
 
 /** Everything the renderer reads from React. `update()` takes the same fields (without the elements) on every render. */
 export type RendererState = {
   model: LaneModel; props: LaneTimelineProps; selectedId: string | null; lang: 'ko' | 'en'; overlays: readonly ValidOverlay[];
   onSelect: (id: string | null) => void; onHover: (text: string | null) => void;
   onDensityStripChange?: (drawn: boolean) => void;
+  onDenseChange?: (dense: boolean) => void;
   /** The opt-in range brush (#1860): null without `rangeBrush`. While `mode` is on, a drag picks a time range instead of panning. */
   brush?: { mode: boolean; range: AxisRange | null; onSelect: (from: number, to: number) => void } | null;
 };
@@ -24,6 +36,7 @@ const defaultPalette: ThemeColorToken[] = ['chart-series-1', 'chart-series-2', '
 /** The props that change how the data layer looks, compared by contents (menus pass inline arrays and objects). */
 const styleKeyOf = (props: LaneTimelineProps) => JSON.stringify([
   props.paletteTokens, props.neutralColorToken, props.outlineWidthsByRank && Object.entries(props.outlineWidthsByRank).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)), props.outlineMode,
+  props.legend?.map(entry => [entry.colorToken, entry.label]),
 ]);
 /**
  * Owns all mutable view geometry, event subscriptions and frame scheduling. No React state. Created once per mount; later prop changes arrive
@@ -34,8 +47,9 @@ export function createLaneRenderer(input: RendererInput) {
   // Latest React values. Callbacks and `formatTick`/`formatTooltip` are read at use, so a new identity never triggers a draw.
   let sourceModel = input.model; let model = sourceModel;
   let props = input.props; let selectedId = input.selectedId; let lang = input.lang; let overlays = input.overlays;
-  let onSelect = input.onSelect; let onHover = input.onHover; let onDensityStripChange = input.onDensityStripChange; let brush = input.brush ?? null;
+  let onSelect = input.onSelect; let onHover = input.onHover; let onDensityStripChange = input.onDensityStripChange; let onDenseChange = input.onDenseChange; let brush = input.brush ?? null;
   let lastStripDrawn: boolean | null = null;
+  let lastDenseDrawn: boolean | null = null;
   // The range under an unfinished brush drag (time, in drag order); drawn instead of the committed range until the pointer lifts.
   let brushDraft: [number, number] | null = null;
   let view: [number, number] = [...model.domain];
@@ -44,6 +58,125 @@ export function createLaneRenderer(input: RendererInput) {
   let drawn: { view: [number, number]; width: number; height: number; scroll: number } = { view: [...view], width, height, scroll: 0 };
   let hasDrawn = false;
   const lodLanes = new Set<number>();
+  type DenseModelCache = {
+    tokens: ThemeColorToken[];
+    tokenToState: Map<ThemeColorToken, number>;
+    declaredLabels: Map<number, string>;
+    pieces: (DenseRowPieces | undefined)[];
+  };
+  let denseCache: DenseModelCache | null = null;
+  let denseRows = new Map<number, DenseRow>();
+  function segmentColorToken(laneIndex: number, offset: number): ThemeColorToken {
+    const cols = itemAt(model.cols, laneIndex);
+    const code = itemAt(cols.color, offset);
+    if (code) return itemAt(model.tokens, code - 1);
+    if (itemAt(cols.flags, offset) & FLAG_NEUTRAL) return neutral;
+    return itemAt(colors, laneIndex % colors.length);
+  }
+  function getDenseCache(): DenseModelCache {
+    if (denseCache) return denseCache;
+    const tokens: ThemeColorToken[] = [];
+    const tokenToState = new Map<ThemeColorToken, number>();
+    const declaredLabels = new Map<number, string>();
+    for (const entry of props.legend ?? []) {
+      if (!isThemeColorToken(entry.colorToken) || tokenToState.has(entry.colorToken)) continue;
+      const idx = tokens.length;
+      tokens.push(entry.colorToken);
+      tokenToState.set(entry.colorToken, idx);
+      declaredLabels.set(idx, entry.label);
+    }
+    // Register every colour token that appears in the model in first-seen input order.
+    for (let l = 0; l < model.cols.length; l++) {
+      const cols = itemAt(model.cols, l);
+      for (let o = 0; o < cols.count; o++) {
+        const t = segmentColorToken(l, o);
+        if (!tokenToState.has(t)) {
+          tokenToState.set(t, tokens.length);
+          tokens.push(t);
+        }
+      }
+    }
+    denseCache = { tokens, tokenToState, declaredLabels, pieces: new Array(model.cols.length) };
+    return denseCache;
+  }
+  function lanePieces(cache: DenseModelCache, laneIndex: number): DenseRowPieces {
+    let existing = cache.pieces[laneIndex];
+    if (existing) return existing;
+    const cols = itemAt(model.cols, laneIndex);
+    existing = prepareDenseRowPieces(
+      cols.count,
+      (o) => itemAt(cols.start, o),
+      (o) => itemAt(cols.end, o),
+      (o) => cache.tokenToState.get(segmentColorToken(laneIndex, o)) ?? 0,
+      (a, b) => itemAt(cols.depth, a) - itemAt(cols.depth, b) || a - b,
+    );
+    cache.pieces[laneIndex] = existing;
+    return existing;
+  }
+  function readDenseRows(plotWidth: number) {
+    denseRows = new Map();
+    const first = Math.max(0, Math.floor(scroll.scrollTop / ROW_HEIGHT));
+    const last = Math.min(model.lanes.length, Math.ceil((scroll.scrollTop + height) / ROW_HEIGHT));
+    const minSpan = Math.min(1, model.domain[1] - model.domain[0]);
+    const cache = getDenseCache();
+    for (let l = first; l < last; l++) {
+      const row = computeDenseRow(
+        lanePieces(cache, l),
+        cache.tokens.length,
+        view,
+        plotWidth,
+        model.domain[0],
+        model.domain,
+        minSpan,
+      );
+      if (row) denseRows.set(l, row);
+    }
+  }
+  function denseBinUnder(clientX: number, clientY: number): { denseLane: boolean; bin: { range: [number, number]; text: string } | null } {
+    if (!hasDrawn || !denseRows.size) return { denseLane: false, bin: null };
+    const bounds = canvas.getBoundingClientRect();
+    if (clientX - bounds.left < GUTTER) return { denseLane: false, bin: null };
+    const l = Math.floor((clientY - bounds.top + scroll.scrollTop) / ROW_HEIGHT);
+    const row = denseRows.get(l);
+    if (!row) return { denseLane: false, bin: null };
+    const hitBin = denseBinAt(row, timeAt(clientX));
+    if (!hitBin) return { denseLane: true, bin: null };
+    const cache = getDenseCache();
+    const lane = itemAt(model.lanes, l);
+    const cols = itemAt(model.cols, l);
+    let binOffsets: number[] | null = null;
+    const stateLabel = (s: number) => {
+      const declared = cache.declaredLabels.get(s);
+      if (declared !== undefined) return declared;
+      if (binOffsets === null) {
+        binOffsets = [];
+        laneWindow(cols, hitBin.range[0], hitBin.range[1], binOffsets);
+      }
+      const names: string[] = [];
+      const seen = new Set<string>();
+      for (let i = 0; i < binOffsets.length; i++) {
+        const o = itemAt(binOffsets, i);
+        if (cache.tokenToState.get(segmentColorToken(l, o)) !== s) continue;
+        const a = itemAt(cols.start, o);
+        const b = itemAt(cols.end, o);
+        const touches = b > a ? Math.min(b, hitBin.range[1]) - Math.max(a, hitBin.range[0]) > 0 : a >= hitBin.range[0] && a <= hitBin.range[1];
+        if (!touches) continue;
+        const seg = itemAt(cols.segments, o);
+        const raw = props.formatState ? props.formatState(seg, lane) : seg.rank;
+        const trimmed = raw?.trim() ?? '';
+        if (trimmed && !seen.has(trimmed)) { seen.add(trimmed); names.push(trimmed); }
+      }
+      return formatUndeclaredStateNames(names, lang);
+    };
+    const text = formatDenseBinTooltip(row, hitBin, {
+      laneName: lane.label,
+      // To the second, as an interval's own tooltip: ticks can be coarser than a bin.
+      formatAxis: utcTick,
+      stateLabel,
+      lang,
+    });
+    return { denseLane: true, bin: { range: hitBin.range, text } };
+  }
   const hit = (x: number, y: number) => !hasDrawn ? undefined : hitTest(model, drawn.view, drawn.width, drawn.height, drawn.scroll, x, y, undefined, lodLanes);
   let drag: { pointer: number; x: number; time: number; view: [number, number]; moved: boolean } | null = null;
   let tooltipFrame: number | null = null;
@@ -138,7 +271,27 @@ export function createLaneRenderer(input: RendererInput) {
     hasDrawn = true; drawn = { view: [...view], width, height, scroll: scroll.scrollTop };
     if (ctx) {
       ctx.save(); ctx.beginPath(); ctx.rect(GUTTER, 0, plotWidth, height); ctx.clip();
-      paintFrame(ctx, laneStyle(), { view, width, height, scroll: scroll.scrollTop }, buf, Math.max(1, plotWidth), undefined, lodLanes);
+      readDenseRows(plotWidth);
+      paintFrame(ctx, laneStyle(), { view, width, height, scroll: scroll.scrollTop }, buf, Math.max(1, plotWidth), undefined, lodLanes, denseRows);
+      if (denseRows.size) {
+        const cache = getDenseCache();
+        const stateColors = cache.tokens.map(color);
+        const neutralTrack = color(DENSE_TRACK_TOKEN);
+        const inset = model.rowInset ?? 0;
+        for (const [l, row] of denseRows) {
+          paintDenseRow(ctx, row, {
+            colors: stateColors,
+            neutral: neutralTrack,
+            y: l * ROW_HEIGHT - scroll.scrollTop + inset,
+            height: ROW_HEIGHT - inset * 2,
+            left: GUTTER,
+            right: width,
+            x,
+          });
+        }
+      }
+      const denseDrawn = denseRows.size > 0;
+      if (denseDrawn !== lastDenseDrawn) { lastDenseDrawn = denseDrawn; onDenseChange?.(denseDrawn); }
       ctx.restore();
     }
   }
@@ -164,7 +317,7 @@ export function createLaneRenderer(input: RendererInput) {
     const rect = segmentRect(model, item.index, view, width, height, scroll.scrollTop);
     if (!rect) return;
     top.save(); top.beginPath(); top.rect(GUTTER, 0, plotWidth, height); top.clip();
-    top.strokeStyle = color('chart-selection-outline'); top.lineWidth = CHART_MARKS.rangeOutlineWidth; const corners = lodLanes.has(rect.laneIndex) || typeof top.roundRect !== 'function' ? undefined
+    top.strokeStyle = color('chart-selection-outline'); top.lineWidth = CHART_MARKS.rangeOutlineWidth; const corners = lodLanes.has(rect.laneIndex) || denseRows.has(rect.laneIndex) || typeof top.roundRect !== 'function' ? undefined
       : laneMarkCorners(itemAt(model.cols, rect.laneIndex), rect.offset, view, rect.width, rect.height);
     strokeTimelineRect(top, rect.x, rect.y, rect.width, rect.height, CHART_MARKS.rangeOutlineWidth / 2, corners);
     top.restore();
@@ -201,9 +354,15 @@ export function createLaneRenderer(input: RendererInput) {
       if (drag.moved) { const offset = delta / (width - GUTTER) * (drag.view[1] - drag.view[0]); setView([drag.view[0] - offset, drag.view[1] - offset]); }
       return;
     }
-    const bounds = canvas.getBoundingClientRect();
-    const rect = hit(event.clientX - bounds.left, event.clientY - bounds.top);
-    const text = rect ? segmentText(model, rect, props.formatTooltip, lang) : null;
+    const denseHit = denseBinUnder(event.clientX, event.clientY);
+    let text: string | null = null;
+    if (denseHit.denseLane) {
+      text = denseHit.bin?.text ?? null;
+    } else {
+      const bounds = canvas.getBoundingClientRect();
+      const rect = hit(event.clientX - bounds.left, event.clientY - bounds.top);
+      text = rect ? segmentText(model, rect, props.formatTooltip, lang) : null;
+    }
     if (lastHover !== text) { lastHover = text; onHover(text); }
     tooltip.hidden = !text;
     // Fix the width before measuring: shrink-to-fit would collapse it against the right-edge clamp (UX #576 U1).
@@ -225,8 +384,13 @@ export function createLaneRenderer(input: RendererInput) {
       // Brush mode: a drag picks a range and a click does nothing (as on OrderedIntervalTrack); a cancelled drag leaves no range.
       if (drag.moved && event.type === 'pointerup') brush.onSelect(drag.time, timeAt(event.clientX));
     } else if (!drag.moved && event.type === 'pointerup') {
-      const bounds = canvas.getBoundingClientRect(); const rect = hit(event.clientX - bounds.left, event.clientY - bounds.top);
-      onSelect(rect?.segment.id ?? null);
+      const denseHit = denseBinUnder(event.clientX, event.clientY);
+      if (denseHit.denseLane) {
+        if (denseHit.bin) setView(denseHit.bin.range);
+      } else {
+        const bounds = canvas.getBoundingClientRect(); const rect = hit(event.clientX - bounds.left, event.clientY - bounds.top);
+        onSelect(rect?.segment.id ?? null);
+      }
     }
     // Whatever the mode is now (Escape mid-drag turns it off), an unfinished band never outlives its drag.
     if (brushDraft) { brushDraft = null; schedule(false); }
@@ -262,7 +426,7 @@ export function createLaneRenderer(input: RendererInput) {
   resize();
   /** Applies new React values. Each field is compared by value or identity as its role needs; see the file comment. */
   function update(next: RendererState) {
-    onSelect = next.onSelect; onHover = next.onHover; onDensityStripChange = next.onDensityStripChange; lang = next.lang;
+    onSelect = next.onSelect; onHover = next.onHover; onDensityStripChange = next.onDensityStripChange; onDenseChange = next.onDenseChange; lang = next.lang;
     const prevBrush = brush; brush = next.brush ?? null;
     if (!brush?.mode) brushDraft = null;
     if (prevBrush?.mode !== brush?.mode || prevBrush?.range?.[0] !== brush?.range?.[0] || prevBrush?.range?.[1] !== brush?.range?.[1]) schedule(false);
@@ -270,10 +434,10 @@ export function createLaneRenderer(input: RendererInput) {
     if (modelChanged) {
       sourceModel = next.model; model = sourceModel; view = [...model.domain]; drag = null; brushDraft = null; lastHover = null; invalidateHover(); onHover(null);
       // The new model has not been painted: close the hit gate until drawData() runs, so hits never mix it with the old view.
-      hasDrawn = false; overlayCache = null;
+      hasDrawn = false; overlayCache = null; denseCache = null; denseRows = new Map(); lastDenseDrawn = null;
       sizeKey = ''; resize(); styleCache = null; schedule();
     }
-    if (styleKeyOf(props) !== styleKey) { readStyleProps(); styleCache = null; schedule(); }
+    if (styleKeyOf(props) !== styleKey) { readStyleProps(); styleCache = null; denseCache = null; schedule(); }
     if (!modelChanged && props.height !== prevProps.height) resize();
     if (!Object.is(props.tickSpacing, prevProps.tickSpacing)) schedule();
     if (props.separateRows !== prevProps.separateRows) schedule();

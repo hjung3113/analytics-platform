@@ -80,7 +80,7 @@ const overlays = useMemo<TimelineOverlay[]>(() => [
 
 유한하지 않거나 Date 범위(±8.64e15)를 넘는 시각·`start > end`·중복 `id`는 제외되고 개발 진단이 남는다. `label`이 있는 `instant`·`range`는 화면 읽기용 요약에 나온다.
 
-`TimelineSegment.start/end`는 시간대 없는 설비 wall-clock을 UTC getter 기반 epoch ms로 인코딩한 값이며 `start <= end`다. 화면에는 `YYYY-MM-DD HH:mm:ss` 형식으로 시간대 없이 표시한다. `depth`는 0 기반 레이아웃 입력이다. `rank`는 소비자 문자열이며 SDK가 뜻을 추론하지 않는다. `paletteTokens`는 기본 네 series 색을 대체하고 `neutralColorToken`은 neutral 구간의 대체색이다. `colorToken`이 구간에 있으면 우선한다. `outlineMode`는 strong/weak/off이고 선택 테두리는 독립이다.
+`TimelineSegment.start/end`는 시간대 없는 설비 wall-clock을 UTC getter 기반 epoch ms로 인코딩한 값이며 `start <= end`다. 화면에는 `YYYY-MM-DD HH:mm:ss` 형식으로 시간대 없이 표시한다. `depth`는 0 기반 레이아웃 입력이다. `rank`는 소비자 문자열이며 SDK가 뜻을 추론하지 않는다. `paletteTokens`는 기본 네 series 색을 대체하고 `neutralColorToken`은 neutral 구간의 대체색이다. `colorToken`이 구간에 있으면 우선한다. `legend?: { label: string; colorToken: ThemeColorToken }[]`를 주면 선언 순서대로 범례 줄과 밀집 묶음 호버 이름·동률 우선순위에 쓴다(무효·중복 토큰 제외, 생략 시 범례 줄 없음). 보이는 양수 길이 구간의 폭 중앙값이 4px 미만인 행은 축 기준 8px 묶음(가장 긴 상태 색, 클릭 시 해당 묶음으로 확대)으로 표시한다. `outlineMode`는 strong/weak/off이고 선택 테두리는 독립이다.
 
 `description`으로 설명을 제공하고 응답의 `trust`와 `assessments`를 넘겨 신뢰 버튼을 표시한다. 기존 `{ source, updated, coverage }` 문자열은 버튼의 상세에서 읽는다. 응답 Trust도 있는 소비자는 문자열 객체의 `trust`에 응답 Trust를 전달할 수 있다.
 

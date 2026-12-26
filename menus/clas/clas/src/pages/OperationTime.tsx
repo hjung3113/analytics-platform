@@ -71,6 +71,7 @@ function OperationTimeBody({ data, response, resultPeriod, previousEquipment }: 
   const lanes = useMemo<TimelineLane[]>(() => data.lanes.map(lane => ({
     ...lane, segments: lane.segments.map(segment => ({ id: segment.id, start: segment.start, end: segment.end, colorToken: KIND_COLOR[segment.kind], rank: segment.kind })),
   })), [data.lanes]);
+  const flowLegend = useMemo(() => (Object.keys(KIND_LABEL) as OperationKind[]).map(kind => ({ label: tx(KIND_LABEL[kind]), colorToken: KIND_COLOR[kind] })), [tx]);
   const total = data.ranking.reduce((sum, row) => sum + row.minutes, 0);
   const topMinutes = data.ranking.length ? Math.max(...data.ranking.map(row => row.minutes)) : null;
   const leaders = topMinutes === null ? [] : data.ranking.filter(row => row.minutes === topMinutes).map(row => row.equipmentId).sort((a, b) => a.localeCompare(b));
@@ -102,15 +103,8 @@ function OperationTimeBody({ data, response, resultPeriod, previousEquipment }: 
           action={<RecoverButton onRecover={() => setPage({ eqp: null })} label={tx({ ko: '설비 선택 지우기', en: 'Clear equipment selection' })} />} />
       : <div className="space-y-2">
         <PreviousEquipmentLine equipment={previousEquipment} />
-        <LaneTimeline key={data.equipmentId} lanes={lanes} ariaLabel={flowTitle} description={<>{period}<br />{tx(CLAS_MESSAGES.operationTimeModuleNameTerms)}</>} trust={trust} assessments={response.assessments} height={320}
+        <LaneTimeline key={data.equipmentId} lanes={lanes} legend={flowLegend} ariaLabel={flowTitle} description={<>{period}<br />{tx(CLAS_MESSAGES.operationTimeModuleNameTerms)}</>} trust={trust} assessments={response.assessments} height={320}
           formatTooltip={(segment, lane) => `${lane.label} · ${tx(KIND_LABEL[segment.rank as OperationKind])}`} formatState={segment => tx(KIND_LABEL[segment.rank as OperationKind])} />
-        <ul aria-label={tx({ ko: '동작 종류', en: 'Operation kinds' })} className="flex flex-wrap gap-3 px-1 text-xs text-text-secondary">
-          {(Object.keys(KIND_LABEL) as OperationKind[]).map(kind => <li key={kind} className="flex items-center gap-1">
-            <span aria-hidden className={`size-2.5 rounded-sm ${SWATCH[kind]}`} />{tx(KIND_LABEL[kind])}
-          </li>)}
-        </ul>
       </div> }}
   />;
 }
-
-const SWATCH: Record<OperationKind, string> = { process: 'bg-chart-series-1', transfer: 'bg-chart-series-2', wait: 'bg-chart-series-3' };
