@@ -2,10 +2,12 @@
 color.accent-danger
 color.accent-danger-soft
 color.accent-info
+color.accent-info-soft
 color.accent-neutral
 color.accent-neutral-soft
 color.accent-primary
 color.accent-primary-hover
+color.accent-primary-label
 color.accent-primary-soft
 color.accent-success
 color.accent-success-soft
@@ -14,6 +16,7 @@ color.accent-warn-soft
 color.border-card
 color.border-chrome
 color.border-control
+color.border-default-fallback
 color.border-row
 color.border-selected
 color.border-strong
@@ -90,6 +93,7 @@ color.text-info-label
 color.text-link
 color.text-muted
 color.text-on-accent
+color.text-placeholder
 color.text-primary
 color.text-secondary
 color.text-success
