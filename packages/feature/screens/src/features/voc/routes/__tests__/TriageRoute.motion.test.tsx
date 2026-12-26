@@ -19,11 +19,11 @@ const rows: VocListItem[] = [1, 2, 3, 4].map((n) => ({
   title: `Queue item ${n}`,
   primary_managed_system_id: 'bbbbbbbb-0000-4000-8000-00000000000a',
   analytics_area_id: null,
-  reporter_id: 'reporter',
+  reporter_id: 'cccccccc-0000-4000-8000-00000000000c',
   owner_user_id: null,
   owner_team_id: null,
   severity: 'high',
-  reporter_facing_status: 'received',
+  reporter_facing_status: 'reviewing',
   triage_state: 'untriaged',
   source_context: 'direct_use',
   created_at: '2026-01-01T00:00:00.000Z',
@@ -70,6 +70,20 @@ function mount() {
         return json({ items: rows.filter((row) => !processed.has(row.id)) });
       }
       if (url.pathname === '/nav/counts') return json({ counts: { 'voc.triage': rows.length } });
+      const detailRow = rows.find((row) => url.pathname === `/vocs/${row.id}`);
+      if (detailRow) {
+        return json({
+          ...detailRow,
+          description_rich_content: { type: 'doc', content: [] },
+          next_actions: [],
+          next_reporter_states: { allowed: ['reviewing'], forbidden: {} },
+          linked_execution: { findingRef: null, taskRef: null },
+          conversation_timeline: [],
+          conversation_page: { has_more: false },
+          permission_decisions: {},
+          attachments: [],
+        });
+      }
       return json({ items: [], actors: [], available: false, reason: 'provider_disabled' });
     }),
   );
