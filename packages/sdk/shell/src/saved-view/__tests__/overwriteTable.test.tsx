@@ -927,5 +927,35 @@ describe('Review findings C1, C3, C5, C6, C8 (#4745)', () => {
     await act(async () => { answered = await savedViews.saveToSelected(); });
     expect(answered).toMatchObject({ ok: false, reason: 'forbidden' });
     expect(net.updates).toEqual([]);
+    // What a finished list has said holds while the next one is read.
+    net.hold('list');
+    act(() => { savedViews.refresh(); });
+    await settle();
+    await act(async () => { answered = await savedViews.saveToSelected(); });
+    expect(answered).toMatchObject({ ok: false, reason: 'forbidden' });
+    expect(net.updates).toEqual([]);
+    await net.release('list');
+  }, TIMEOUT);
+
+  it('C13: an older copy in a list that ends after the pick does not take the place of the picked one', async () => {
+    const mine = viewWith();
+    const other = viewWith({ id: 'l2', name: '둘째 뷰' });
+    const { user, store, net } = await openScreen(mine, { extraViews: [other] });
+    const { get } = store;
+    let release = () => {};
+    const gate = new Promise<void>(done => { release = done; });
+    store.get = async id => { if (id === other.id) await gate; return get(id); };
+    await user.click(selector());
+    await pick(user, other.name);
+    net.hold('listAnswer');
+    act(() => { savedViews.refresh(); });
+    await settle();
+    store.rows.set(other.id, viewWith({ id: 'l2', name: '둘째 뷰', version: 2, panels: panelsOf('first', 'pareto') }));
+    release();
+    await waitFor(() => expect(savedViews.selected?.view.version).toBe(2));
+    await net.release('listAnswer');
+    await settle();
+    expect(savedViews.selected?.view.version).toBe(2);
+    expect(savedViews.state.modified).toBe(false);
   }, TIMEOUT);
 });

@@ -619,7 +619,8 @@ function useSavedViewController(
         wakeListWaiters();
       }
       setData({ gen, tick, status: 'ready', menuViews: mv, conditionSets: cs, defaultId: resolvedDefaultId });
-      setFresh(prev => (prev && (freshRef.current?.seq ?? 0) > seq ? prev : null));
+      // The accepted snapshot stays while it was asked for later, or while this list still holds an older copy of it.
+      setFresh(prev => (prev && ((freshRef.current?.seq ?? 0) > seq || [...mv, ...cs].some(item => !item.denied && item.view.id === prev.entry.view.id && item.view.version < prev.entry.view.version)) ? prev : null));
     }).catch(() => {
       if (cancelled) return;
       if (listSync.current.screen === screen) {
@@ -869,7 +870,8 @@ function useSavedViewController(
   const knownView = useCallback((id: string) => {
     const sync = listSync.current;
     const sameScreen = sync.screen === live.current.screen;
-    const ready = sameScreen && sync.status === 'ready';
+    // What the last finished list said holds until the next one has ended.
+    const ready = sameScreen && (sync.status === 'ready' || (sync.status === 'loading' && sync.items !== NO_ITEMS));
     const listItem = ready ? sync.items.find(row => (row.denied ? row.id : row.view.id) === id) ?? null : null;
     const listEntry = entryOf(listItem);
     const freshNow = freshRef.current?.screen === live.current.screen && freshRef.current.entry.view.id === id ? freshRef.current : null;
