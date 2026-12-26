@@ -1,8 +1,19 @@
 import { useFormSurface } from '@ap/ui';
 import * as React from 'react';
 
+export interface DetailCloseGuardOptions {
+  /** Dirty state held by lifted draft text while the detail body is temporarily unmounted for a re-read. */
+  liftedDirty?: boolean;
+  /** Clears lifted draft text when a route discard confirms while the body is unmounted. */
+  onLiftedDiscard?: () => void;
+}
+
 /** REV-1 #6: the composer reports its dirty state; closing the panel or leaving the row asks once. */
-export function useDetailCloseGuard(onClose: () => void, recordKey: string) {
+export function useDetailCloseGuard(
+  onClose: () => void,
+  recordKey: string,
+  options?: DetailCloseGuardOptions,
+) {
   const [composerDirty, setComposerDirty] = React.useState(false);
   const [dirtyConfirmOpen, setDirtyConfirmOpen] = React.useState(false);
   const discardRef = React.useRef<(() => void) | null>(null);
@@ -10,6 +21,10 @@ export function useDetailCloseGuard(onClose: () => void, recordKey: string) {
     discardRef.current = handler;
   }, []);
   const nestedDiscardRef = React.useRef<(() => void) | null>(null);
+  const liftedDiscardRef = React.useRef(options?.onLiftedDiscard);
+  React.useLayoutEffect(() => {
+    liftedDiscardRef.current = options?.onLiftedDiscard;
+  });
   // A different record starts clean (the guard outlives the keyed body that reports into it).
   const [guardedKey, setGuardedKey] = React.useState(recordKey);
   if (guardedKey !== recordKey) {
@@ -18,15 +33,18 @@ export function useDetailCloseGuard(onClose: () => void, recordKey: string) {
     setDirtyConfirmOpen(false);
   }
 
+  const effectiveDirty = composerDirty || options?.liftedDirty === true;
+
   const surface = useFormSurface({
-    values: { composerDirty, recordKey },
-    dirty: composerDirty,
+    values: { effectiveDirty, recordKey },
+    dirty: effectiveDirty,
     active: true,
     modal: true,
     leaves: 'address',
     onSubmit: () => {},
     onRouteDiscard: () => {
       discardRef.current?.();
+      liftedDiscardRef.current?.();
       nestedDiscardRef.current?.();
       setComposerDirty(false);
       setDirtyConfirmOpen(false);
@@ -34,7 +52,7 @@ export function useDetailCloseGuard(onClose: () => void, recordKey: string) {
   });
 
   function requestClose() {
-    if (composerDirty) {
+    if (effectiveDirty) {
       setDirtyConfirmOpen(true);
     } else {
       onClose();

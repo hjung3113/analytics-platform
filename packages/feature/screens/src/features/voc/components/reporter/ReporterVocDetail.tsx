@@ -6,15 +6,14 @@
 // Reporter Reply on the signed-in actor's own VOC (09-permission-access: every role); no public update,
 // internal comment, triage or Finding is drawn here.
 
-import type { VocDetailEnvelope } from '@ap/feature-shared';
-import type { TipTapDoc } from '@ap/ui';
+import { type VocDetailEnvelope, isTipTapDocBlank } from '@ap/feature-shared';
+import { PanelSectionTitle, type TipTapDoc, useFormSurface } from '@ap/ui';
 import { type MeResponse, useMeBridge } from '../../../../lib/api/me';
 import { classifyActorDirectory } from '../../../../lib/cross-system/actorDirectoryState';
 import { type SignedInActor, useSignedInActor } from '../../../../lib/cross-system/useSignedInActor';
 import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
 import { useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceActors';
 import { withdrawsRecord } from '../../../../lib/query/refused-read';
-import { PanelSectionTitle } from '@ap/ui';
 import * as React from 'react';
 import { useComposerDraft } from '../../hooks/useComposerDraft';
 import { LinkedEntityTrailSection } from '../detail/LinkedEntityTrailSection';
@@ -82,9 +81,27 @@ export function ReporterVocDetail({
   const replyDraft = useComposerDraft(
     keepDraft ? `${vocId.toLowerCase()}:${me.data?.id ?? ''}` : `${vocId.toLowerCase()}:cleared`,
   );
+  const liftedReplyGuard = useFormSurface({
+    values: { reply: replyDraft.state.reply },
+    dirty: !isTipTapDocBlank(replyDraft.state.reply),
+    active: !ownVocShown && keepDraft,
+    modal: true,
+    leaves: 'address',
+    onSubmit: () => {},
+    onRouteDiscard: () => {
+      replyDraft.clearAll();
+    },
+  });
 
   if (readAgain.retrying) return <ReaderVocFailed actions={unavailableActions} failure={readAgain} />;
-  if (detailWaiting || (meWaiting && !detailLost)) return <ReaderVocLoading actions={actions} />;
+  if (detailWaiting || (meWaiting && !detailLost)) {
+    return (
+      <>
+        <ReaderVocLoading actions={actions} />
+        {liftedReplyGuard.confirmation}
+      </>
+    );
+  }
   if (detailLost || actorLost) {
     return detailLost && (error as { code?: string } | null)?.code === 'not_found.record' ? (
       <ReaderVocNotFound actions={unavailableActions} />
@@ -111,6 +128,7 @@ export function ReporterVocDetail({
       failure={rereadFailure(detail, me, ...(publicRead ? [publicRead] : []))}
       replyDraftDoc={replyDraft.state.reply}
       onReplyDraftChange={(doc) => replyDraft.setDraft('reply', doc)}
+      onClearSentReplyDraft={(sentDoc) => replyDraft.clearDraft('reply', sentDoc)}
     />
   );
 }
@@ -126,6 +144,7 @@ interface OwnVocProps {
   failure: RereadFailure | null;
   replyDraftDoc: TipTapDoc | null;
   onReplyDraftChange: (doc: TipTapDoc | null) => void;
+  onClearSentReplyDraft: (sentDoc: TipTapDoc) => void;
 }
 
 function OwnVoc({
@@ -139,6 +158,7 @@ function OwnVoc({
   failure,
   replyDraftDoc,
   onReplyDraftChange,
+  onClearSentReplyDraft,
 }: OwnVocProps): React.ReactElement {
   const actors = workspaceActors.actors;
   const actorNamesById = React.useMemo(
@@ -180,6 +200,7 @@ function OwnVoc({
                 me={session}
                 draftDoc={replyDraftDoc}
                 onDraftChange={onReplyDraftChange}
+                onClearSentDraft={onClearSentReplyDraft}
               />
             </div>
           ) : null}

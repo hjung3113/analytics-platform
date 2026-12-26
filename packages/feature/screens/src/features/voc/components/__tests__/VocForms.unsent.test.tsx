@@ -50,6 +50,7 @@ vi.mock('@ap/ui', async (importOriginal) => {
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
 import { VOC_TRIAGE_PUBLIC_UPDATE_COPY } from '../../../../lib/copy/voc';
 import { permissionCheckQueryOptions } from '../../../../lib/cross-system/usePermissionCheckBridge';
+import { vocPrefix } from '../../../../lib/cross-system/vocReadState';
 import { VocComposeScreen } from '../compose/VocComposeScreen';
 import { EditDescriptionModal } from '../detail/EditDescriptionModal';
 import { InternalCommentComposer } from '../detail/InternalCommentComposer';
@@ -882,7 +883,7 @@ describe('8. ReporterReplyComposer unsent text (#4801)', () => {
 
     refused = true;
     await act(async () => {
-      await client.invalidateQueries({ queryKey: ['voc', DETAIL_ENVELOPE.id] });
+      await client.invalidateQueries({ queryKey: vocPrefix(DETAIL_ENVELOPE.id) });
     });
 
     await waitFor(() => expect(screen.queryByTestId('reporter-reply-composer')).toBeNull());

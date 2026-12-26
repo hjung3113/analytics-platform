@@ -108,6 +108,8 @@ export interface PublicUpdateComposerProps {
   draftDoc?: TipTapDoc | null;
   /** REV-1 #7: called when the editor content changes. */
   onDraftChange?: (doc: TipTapDoc | null) => void;
+  /** Clears a lifted draft only when the owner still holds the sent document. */
+  onClearSentDraft?: (sentDoc: TipTapDoc) => void;
   /** Select the public conversation timeline after a successful post. */
   onPosted?: (tab: 'public') => void;
   /** Reports whether a successful post cleared the draft or preserved newer edits (#4801, C5). */
@@ -159,6 +161,7 @@ export function PublicUpdateComposer({
   me,
   draftDoc: controlledDraftDoc,
   onDraftChange,
+  onClearSentDraft,
   onPosted,
   onPublishSettled,
   onSendingChange,
@@ -220,6 +223,7 @@ export function PublicUpdateComposer({
     serverIds: [],
   });
   const sentAttachmentIdsRef = useRef<readonly string[]>([]);
+  const sentBodyRef = useRef<TipTapDoc | null>(null);
   // #4801: bumped on confirmed discard so the dropzone aborts running uploads
   // and drops all rows (kept separate from send-success resetToken).
   const [attachmentDiscardToken, setAttachmentDiscardToken] = useState(0);
@@ -371,7 +375,11 @@ export function PublicUpdateComposer({
         if (draftCleared) {
           surface.markSaved();
           // clear draft (calls onDraftChange?.(null) when controlled)
-          setDraftDoc(null);
+          if (isControlled && onClearSentDraft && sentBodyRef.current) {
+            onClearSentDraft(sentBodyRef.current);
+          } else {
+            setDraftDoc(null);
+          }
           focusEditor();
         }
       }
@@ -412,6 +420,7 @@ export function PublicUpdateComposer({
       status: nextStatus,
       attachmentIds,
     });
+    sentBodyRef.current = draftDoc;
     sentAttachmentIdsRef.current = attachmentIds;
     mutation.mutate({
       vocId: voc.id,

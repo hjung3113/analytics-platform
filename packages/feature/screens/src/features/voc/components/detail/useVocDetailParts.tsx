@@ -3,8 +3,12 @@ import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
 import type { DetailParts, DetailPartsOptions } from '../../../../lib/host/detail-parts';
 import { formatRecordDocumentTitle } from '../../../../lib/host/document-title-format';
 import { useHostTitle } from '../../../../lib/host/host-seam';
-import type { VocDetailEnvelope, VocSummaryEnvelope } from '@ap/feature-shared';
-import { SkeletonBlocks } from '@ap/ui';
+import {
+  type VocDetailEnvelope,
+  type VocSummaryEnvelope,
+  isTipTapDocStructurallyEmpty,
+} from '@ap/feature-shared';
+import { DirtyConfirmation, SkeletonBlocks } from '@ap/ui';
 import * as React from 'react';
 
 import { useComposerDraft } from '../../hooks/useComposerDraft';
@@ -95,20 +99,27 @@ export function useVocDetailParts({
     data !== undefined &&
     data.primary_managed_system_id !== managedSystemId;
 
-  // The guard follows the full body's lifetime: any state that discards the body (lost, summary, hidden, loading)
-  // gives the next full body a clean guard, as the keyed full view did.
+  // Keep typed text in memory while the detail is re-read for the same VOC and actor; drop it on refusal, summary, final failure or scope exit.
   const fullBodyShown =
     !detailLoading &&
     !lost &&
     data !== undefined &&
     !selectedScopeExcludesVoc &&
     !isSummaryEnvelope(data);
-  const closeGuard = useDetailCloseGuard(onClose, fullBodyShown ? vocId : `${vocId}:no-body`);
-  // Keep typed text in memory while the detail is re-read for the same VOC and actor; drop it on refusal, summary, final failure or scope exit.
   const keepDraft = detailLoading || fullBodyShown;
   const composerDraft = useComposerDraft(
     keepDraft ? `${vocId.toLowerCase()}:${me?.actor.id ?? ''}` : `${vocId.toLowerCase()}:cleared`,
   );
+  const hasLiftedDraft =
+    !isTipTapDocStructurallyEmpty(composerDraft.state.public) ||
+    !isTipTapDocStructurallyEmpty(composerDraft.state.reply) ||
+    !isTipTapDocStructurallyEmpty(composerDraft.state.internal);
+  // The guard follows the draft's lifetime: keep asking while lifted text can still return on a re-read,
+  // and reset cleanly when the body and draft are discarded (lost, summary, hidden).
+  const closeGuard = useDetailCloseGuard(onClose, keepDraft ? vocId : `${vocId}:no-body`, {
+    liftedDirty: detailLoading && hasLiftedDraft,
+    onLiftedDiscard: composerDraft.clearAll,
+  });
 
   React.useEffect(() => {
     if (selectedScopeExcludesVoc) onClose();
@@ -122,7 +133,17 @@ export function useVocDetailParts({
       ...base,
       view: { kind: 'loading' },
       title: <SkeletonBlocks blocks={[{ kind: 'line', width: 'w24' }]} />,
-      body: <DetailPanelSkeleton />,
+      body: (
+        <>
+          <DetailPanelSkeleton />
+          <DirtyConfirmation
+            open={closeGuard.dirtyConfirmOpen}
+            onConfirm={closeGuard.confirmClose}
+            onCancel={closeGuard.cancelClose}
+          />
+          {closeGuard.guard}
+        </>
+      ),
     };
   }
 

@@ -71,6 +71,8 @@ export interface ReporterReplyComposerProps {
   draftDoc?: TipTapDoc | null;
   /** REV-1 #7: called when the editor content changes. */
   onDraftChange?: (doc: TipTapDoc | null) => void;
+  /** Clears a lifted draft only when the owner still holds the sent document. */
+  onClearSentDraft?: (sentDoc: TipTapDoc) => void;
   /** Select the public conversation timeline after a successful post. */
   onPosted?: (tab: 'public') => void;
   /** True when ComposerSection / useDetailCloseGuard owns the single detail guard. */
@@ -99,6 +101,7 @@ export function ReporterReplyComposer({
   me,
   draftDoc: controlledDraftDoc,
   onDraftChange,
+  onClearSentDraft,
   onPosted,
   guardedByParent = false,
   onExtraDirtyChange,
@@ -133,6 +136,7 @@ export function ReporterReplyComposer({
     serverIds: [],
   });
   const sentAttachmentIdsRef = useRef<readonly string[]>([]);
+  const sentBodyRef = useRef<TipTapDoc | null>(null);
   // #4801: bumped on confirmed discard so the dropzone aborts running uploads
   // and drops all rows (kept separate from send-success resetToken).
   const [attachmentDiscardToken, setAttachmentDiscardToken] = useState(0);
@@ -219,7 +223,11 @@ export function ReporterReplyComposer({
       }
       if (draftRevision.isSentCurrent()) {
         surface.markSaved();
-        setDraftDoc(null); // calls onDraftChange?.(null) when controlled
+        if (isControlled && onClearSentDraft && sentBodyRef.current) {
+          onClearSentDraft(sentBodyRef.current);
+        } else {
+          setDraftDoc(null); // calls onDraftChange?.(null) when controlled
+        }
         focusEditor();
       }
       notifySuccess('답글이 등록되었습니다.');
@@ -235,6 +243,7 @@ export function ReporterReplyComposer({
   function handleSubmit() {
     if (!draftDoc) return;
     draftRevision.markSending({ body: draftDoc, attachmentIds });
+    sentBodyRef.current = draftDoc;
     sentAttachmentIdsRef.current = attachmentIds;
     // The reply allowlist takes `{ id }` on attachmentRef; the editor's ids join the dropzone's.
     const { doc, ids: editorIds } = normalizeAttachmentRefs(draftDoc);

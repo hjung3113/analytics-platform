@@ -258,6 +258,7 @@ export function ComposerSection({
               me={me}
               draftDoc={draft.state.public}
               onDraftChange={(doc) => draft.setDraft('public', doc)}
+              onClearSentDraft={(sentDoc) => draft.clearDraft('public', sentDoc)}
               guardedByParent
               onExtraDirtyChange={setPublicExtraDirty}
               {...(onConversationPosted ? { onPosted: onConversationPosted } : {})}
@@ -272,6 +273,7 @@ export function ComposerSection({
               me={me}
               draftDoc={draft.state.reply}
               onDraftChange={(doc) => draft.setDraft('reply', doc)}
+              onClearSentDraft={(sentDoc) => draft.clearDraft('reply', sentDoc)}
               guardedByParent
               onExtraDirtyChange={setReplyExtraDirty}
               {...(onConversationPosted ? { onPosted: onConversationPosted } : {})}
@@ -286,6 +288,7 @@ export function ComposerSection({
               me={me}
               draftDoc={draft.state.internal}
               onDraftChange={(doc) => draft.setDraft('internal', doc)}
+              onClearSentDraft={(sentDoc) => draft.clearDraft('internal', sentDoc)}
               guardedByParent
               onExtraDirtyChange={setInternalExtraDirty}
               {...(onConversationPosted
