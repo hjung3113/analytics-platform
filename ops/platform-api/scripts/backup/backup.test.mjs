@@ -304,6 +304,45 @@ describe('journal comparison', () => {
   });
 });
 
+// The minimum Compose version (#4792): [what `docker compose version --short` prints, what the refusal says of it].
+const COMPOSE_REFUSED = [
+  ['2.24.0', 'found 2.24.0'],
+  ['2.24.3', 'found 2.24.3'],
+  ['2.24', "found '2.24'"],
+  ['', "found ''"],
+];
+const COMPOSE_TAKEN = ['2.24.4', 'v2.24.4-desktop.1'];
+// Refused before any other docker call, so nothing was created, started, stopped or tagged.
+const assertComposeRefused = (r, says) => {
+  assert.equal(r.code, 1, r.err);
+  assert.deepEqual(r.calls, ['compose version --short']);
+  assert.match(r.err, /REFUSING: Docker Compose 2\.24\.4 or later is required/);
+  assert.ok(r.err.includes(says), r.err);
+  assert.match(r.err, /Nothing was changed/);
+};
+test('#4792: the Compose version is compared by major, minor and patch, in every form Compose prints', () => {
+  const check = (version) => {
+    const bin = tmp();
+    writeStub(bin, join(bin, 'calls.log'));
+    return run('bash', ['-c', `set -Eeuo pipefail; . "${LIB}"; bk_require_compose`], {
+      PATH: `${bin}:${process.env.PATH}`,
+      STUB_COMPOSE_VERSION: version,
+    }).code;
+  };
+  const taken = [
+    '2.24.4',
+    'v2.24.4',
+    '2.24.4-desktop.1',
+    '2.24.4+ds1',
+    '2.24.10',
+    '2.25.0',
+    '5.8.0',
+  ];
+  for (const v of taken) assert.equal(check(v), 0, v);
+  for (const v of ['2.24.3-desktop.1', '2.9.10', '1.29.9', '2.24.x', '2.24.4.1', 'dev'])
+    assert.equal(check(v), 1, v);
+});
+
 // `docker compose config` for the restore stubs. It never reads the shell or the env file for the volume names: a test names
 // what compose would report (STUB_LIVE_PG, STUB_LIVE_MINIO, as YAML scalars). It records the shell values it was given.
 const DEFAULT_PG = 'feedbackops-release-1060_release-postgres-data';
@@ -552,7 +591,7 @@ case "$*" in
 *pg_control_system*) id=7001
   if data_applied; then [ -z "\${STUB_ID_AFTER_RC:-}" ] || exit "\$STUB_ID_AFTER_RC"; [ -z "\${STUB_OTHER_DATA:-}" ] || id=7002; fi
   echo "\$id"; exit 0 ;;
-"compose version --short") echo 2.29.1; exit 0 ;;
+"compose version --short") echo "\${STUB_COMPOSE_VERSION-2.29.1}"; exit 0 ;;
 "image inspect --format {{.Id}}"*)
   if [ -n "\${STUB_TAG_MOVES:-}" ] && [ -e "${logFile}.check" ]; then echo sha256:moved; exit 0; fi
   [ -n "\${STUB_DISTINCT_IDS:-}" ] || { echo sha256:imageid; exit 0; }; echo "sha256:id\$(printf %s "\${5%%:*}" | tr -d -)"; exit 0 ;;
@@ -865,6 +904,24 @@ describe('upgrade.sh ordering (stub docker)', () => {
     assert.match(r.calls[firstStart], / up -d --no-build$/);
     assert.doesNotMatch(r.log, new RegExp(SECRET));
     assert.doesNotMatch(r.out + r.err, new RegExp(SECRET));
+  });
+  test('#4792: a Compose version below 2.24.4, or one that cannot be read, is refused before any other docker call and leaves no backup directory', () => {
+    const missing = join(tmp(), 'new', 'backups');
+    for (const [version, says] of COMPOSE_REFUSED)
+      assertComposeRefused(go({ STUB_COMPOSE_VERSION: version, BACKUP_ROOT: missing }), says);
+    assert.equal(existsSync(dirname(missing)), false);
+    for (const version of COMPOSE_TAKEN) {
+      const r = go({ STUB_COMPOSE_VERSION: version });
+      assert.equal(r.code, 0, r.err);
+    }
+  });
+  test('#4792: a wrong BACKUP_ROOT is refused before docker is asked for its version', () => {
+    for (const root of ['', 'relative/backups', '/srv/../backups', '/']) {
+      const r = go({ BACKUP_ROOT: root });
+      assert.equal(r.code, 2, r.err);
+      assert.match(r.err, /BACKUP_ROOT/);
+      assert.deepEqual(r.calls, []);
+    }
   });
   test('only the explicit migrate call of the upgrade asks to raise the job queue schema version', () => {
     for (const env of [{}, { STUB_MIGRATE_RC: '1' }, { STUB_READY_RC: '1' }]) {
@@ -1938,6 +1995,10 @@ describe('backup.sh standalone (stub docker)', () => {
       [],
     );
   });
+  test('#4792: a backup has no minimum Compose version', () => {
+    const r = runBackup({ STUB_COMPOSE_VERSION: '2.24.0' });
+    assert.equal(r.code, 0, r.err);
+  });
   test('F4: a backend that cannot be started again makes the run fail and names the valid backup', () => {
     const r = runBackup({ STUB_START_RC: '1' });
     assert.notEqual(r.code, 0);
@@ -2017,7 +2078,7 @@ case "$*" in *" -p "*" stop") if [ -n "\${STUB_HANG_CLEANUP_STOP:-}" ] && grep -
 case "$*" in
   *" stop") [ -z "\${STUB_STOP_SIGNAL:-}" ] || kill -s "\$STUB_STOP_SIGNAL" "\$PPID"; exit "\${STUB_STOP_RC:-0}" ;;
   "volume inspect "*) exit 1 ;;
-  "compose version --short") echo 2.29.1; exit 0 ;;
+  "compose version --short") echo "\${STUB_COMPOSE_VERSION-2.29.1}"; exit 0 ;;
   "image inspect --format"*platform-release-backend*) echo "\${STUB_BACKEND_ID:-sha256:b}"; exit 0 ;;
   "image inspect --format"*platform-release-migrate*) echo "\${STUB_MIGRATE_ID:-sha256:m}"; exit 0 ;;
   "image inspect --format"*platform-release-web*) [ "\${STUB_WEB_ID:-sha256:w}" = missing ] && exit 1; echo "\${STUB_WEB_ID:-sha256:w}"; exit 0 ;;
@@ -2118,6 +2179,14 @@ describe('restore.sh image pair and cleanup (stub docker)', () => {
       /run --rm --no-deps (-e \S+ )?migrate|run --rm --no-deps bootstrap\b|db-bootstrap/,
     );
     assert.match(r.log, /run --rm --no-deps minio-bootstrap/);
+  });
+  test('#4792: a Compose version below 2.24.4, or one that cannot be read, is refused before any other docker call', () => {
+    for (const [version, says] of COMPOSE_REFUSED)
+      assertComposeRefused(go({ STUB_COMPOSE_VERSION: version }), says);
+    for (const version of COMPOSE_TAKEN) {
+      const r = go({ STUB_COMPOSE_VERSION: version });
+      assert.equal(r.code, 0, r.err);
+    }
   });
   test('F1: images differing from the manifest are refused before anything starts', () => {
     const r = go({ STUB_BACKEND_ID: 'sha256:other' });
@@ -2562,9 +2631,9 @@ describe('N2 upgrade handles the web image with the others (stub docker)', () =>
     assert.match(r.err, /platform-release-web:v2 not found/);
     assert.match(r.err, /docker tag platform-release-web:local platform-release-web:v2/);
     assert.equal(
-      r.calls.findIndex((c) => /^compose |^tag |^run /.test(c)),
+      r.calls.findIndex((c) => /^compose (?!version )|^tag |^run /.test(c)),
       -1,
-      `no compose, tag or run call:\n${r.log}`,
+      `no compose (but its version), tag or run call:\n${r.log}`,
     );
   });
 

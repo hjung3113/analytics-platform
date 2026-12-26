@@ -1028,7 +1028,7 @@ it('refreshes the queue after a refused same-request recheck while keeping the a
   expect(review.queryByText(/Total:/)).toBeNull();
   expect(review.queryByRole('link', { name: /VF-001/ })).toBeNull();
   expect(await dialog.findByText(new RegExp(DRAFT_REASON))).toBeVisible();
-  expect(dialog.getByRole('button', { name: 'Re-check same request' })).toBeDisabled();
+  expect(dialog.getByRole('button', { name: 'Re-check same request' })).toHaveAttribute('aria-disabled', 'true');
   expect(action.mock.calls).toHaveLength(2);
   expect(action.mock.calls[1]![0]).toEqual(action.mock.calls[0]![0]);
 });

@@ -491,14 +491,15 @@ describe('VF follow-up area (#3426 part c)', () => {
     rightLost = true;
     fireEvent.click(followups().getByRole('button', { name: '같은 요청 다시 확인' }));
     await waitFor(() => expect(followups().getByText('이 동작의 권한이 없습니다. 관리자에게 요청해 주세요.')).toBeVisible());
-    expect(followups().getByRole('button', { name: '같은 요청 다시 확인' })).toBeDisabled();
+    expect(followups().getByRole('button', { name: '같은 요청 다시 확인' })).toHaveAttribute('aria-disabled', 'true');
+    expect(followups().getByRole('button', { name: '같은 요청 다시 확인' })).not.toBeDisabled();
     expect(vfFollowupCreate).toHaveBeenCalledTimes(1);
 
     // Right returns via tab switch -> recheck enabled -> replays same request.
     rightLost = false;
     fireEvent.mouseDown(screen.getByRole('tab', { name: '결과·결함' }), { button: 0 });
     fireEvent.mouseDown(screen.getByRole('tab', { name: /로그 검증 항목/ }), { button: 0 });
-    await waitFor(() => expect(followups().getByRole('button', { name: '같은 요청 다시 확인' })).toBeEnabled());
+    await waitFor(() => expect(followups().getByRole('button', { name: '같은 요청 다시 확인' })).not.toHaveAttribute('aria-disabled', 'true'));
     fireEvent.click(followups().getByRole('button', { name: '같은 요청 다시 확인' }));
     await waitFor(() => expect(followups().queryByRole('button', { name: '같은 요청 다시 확인' })).toBeNull());
     expect(retry).toHaveBeenCalledTimes(2);
@@ -627,14 +628,15 @@ describe('VF part c — review-final fixes (#3426 part c FIX1)', () => {
     rightLost = true;
     refreshReads();
     await waitFor(() => expect(followups().queryByRole('button', { name: '재병합 요청' })).toBeNull());
-    expect(followups().getByRole('button', { name: '같은 요청 다시 확인' })).toBeDisabled();
+    expect(followups().getByRole('button', { name: '같은 요청 다시 확인' })).toHaveAttribute('aria-disabled', 'true');
+    expect(followups().getByRole('button', { name: '같은 요청 다시 확인' })).not.toBeDisabled();
     expect(followups().getByText('후속 처리 권한이 다시 확인되면 같은 요청으로 결과를 확인할 수 있습니다.')).toBeVisible();
     fireEvent.click(followups().getByRole('button', { name: '같은 요청 다시 확인' }));
     expect(retry).not.toHaveBeenCalled();
 
     rightLost = false;
     refreshReads();
-    await waitFor(() => expect(followups().getByRole('button', { name: '같은 요청 다시 확인' })).toBeEnabled());
+    await waitFor(() => expect(followups().getByRole('button', { name: '같은 요청 다시 확인' })).not.toHaveAttribute('aria-disabled', 'true'));
     fireEvent.click(followups().getByRole('button', { name: '같은 요청 다시 확인' }));
     await waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
     expect(vfFollowupCreate).toHaveBeenCalledTimes(1);

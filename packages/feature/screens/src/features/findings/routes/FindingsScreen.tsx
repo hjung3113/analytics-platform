@@ -189,6 +189,7 @@ function FindingsListShell({
     write: writeSearch,
   });
   const filterId = React.useId();
+  const ownerFilterRef = React.useRef<HTMLButtonElement>(null);
   const safeReturnTo = getSafeVocReturnTo(returnTo);
   const areaLabel = useAnalyticsAreaFilterLabel(analyticsAreaId, managedSystemId);
   const removeFilter = (key: 'filter.analytics_area' | 'status' | 'execution' | 'q') => {
@@ -397,7 +398,7 @@ function FindingsListShell({
                 }));
               }}
             >
-              <SelectTrigger density="compact" className="w-fit" aria-label={OWNER_COPY.filter}>
+              <SelectTrigger ref={ownerFilterRef} density="compact" className="w-fit" aria-label={OWNER_COPY.filter}>
                 <span className="mr-1 text-text-muted">{GLOSSARY.owner}:</span>
                 <SelectValue />
               </SelectTrigger>
@@ -475,6 +476,7 @@ function FindingsListShell({
             onSelect={onSelect}
             onRetry={scopedPermission.state === 'error' ? scopedPermission.retry : retryList}
             onResetFilters={onResetFilters}
+            resetFocusTarget={ownerFilterRef}
           />
           {!isReadDenied ? (
             <ListLoadMore
@@ -514,6 +516,7 @@ function FindingsListBody({
   onSelect,
   onRetry,
   onResetFilters,
+  resetFocusTarget,
 }: {
   findings: FindingDto[];
   total: number | undefined;
@@ -536,6 +539,7 @@ function FindingsListBody({
   onSelect: (id: string) => void;
   onRetry: () => void;
   onResetFilters: () => void;
+  resetFocusTarget?: React.RefObject<HTMLElement | null>;
 }): React.ReactElement {
   return (
     <section className="flex min-h-full flex-col">
@@ -580,7 +584,7 @@ function FindingsListBody({
         <ListStateMessage
           variant="filtered"
           title={LIST_SEARCH_EMPTY_LABEL}
-          action={{ label: '필터 초기화', onClick: onResetFilters }}
+          action={{ label: '필터 초기화', onClick: onResetFilters, ...(resetFocusTarget !== undefined ? { focusTarget: resetFocusTarget } : {}) }}
         />
       ) : isFilteredEmpty ? (
         <div className="p-4" data-testid="finding-filtered-empty-state">
@@ -594,7 +598,7 @@ function FindingsListBody({
                   ? OWNER_COPY.filteredEmpty
                   : '실행과 연결되지 않은 Finding만 표시 중입니다.'
             }
-            {...(hasFilterBar ? {} : { action: { label: '필터 초기화', onClick: onResetFilters } })}
+            {...(hasFilterBar ? {} : { action: { label: '필터 초기화', onClick: onResetFilters, ...(resetFocusTarget !== undefined ? { focusTarget: resetFocusTarget } : {}) } })}
           />
         </div>
       ) : findings.length === 0 ? (

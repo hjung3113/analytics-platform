@@ -246,6 +246,26 @@ describe('integration links route', () => {
     expect(screen.getByText(`${LINK_B.slice(0, 8)}`)).toBeInTheDocument();
   });
 
+  test('moves focus to the search input when pressing 필터 초기화 (#4819)', async () => {
+    const urls: string[] = [];
+    stubFetch(urls);
+    const { router, qc } = buildHarness(`/integration/links?status=revoked&managedSystem=${MS_A}`);
+
+    render(
+      <QueryClientProvider client={qc}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+
+    const reset = await screen.findByRole('button', { name: '필터 초기화' });
+    const search = screen.getByRole('searchbox');
+    reset.focus();
+    await userEvent.keyboard('{Enter}');
+
+    expect(document.activeElement).toBe(search);
+    await waitFor(() => expect(router.state.location.search).toEqual({ managedSystem: MS_A }));
+  });
+
   test('shows a true-empty Entity Link message without a filter-reset action', async () => {
     const urls: string[] = [];
     stubFetch(urls, []);

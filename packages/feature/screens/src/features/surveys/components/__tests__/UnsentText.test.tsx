@@ -150,7 +150,7 @@ describe('answering a survey', () => {
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(message));
     expect(screen.getByRole('textbox')).toHaveValue(TEXT);
     expect(screen.getByRole('textbox')).not.toBeDisabled();
-    expect(screen.getByRole('button', { name: '제출' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '제출' })).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByRole('link', { name: '설문 참여로 돌아가기' })).toHaveAttribute('href', '/surveys/participate');
     expect(reloadAsks()).toBe(true);
 

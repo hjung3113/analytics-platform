@@ -344,8 +344,11 @@ export function TriageScreen(): React.ReactElement {
             variant="secondary"
             size="sm"
             aria-disabled={morePending || isFetching}
-            className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
-            onClick={loadMore}
+            // eslint-disable-next-line shadcn/no-restyle -- keeps the variant's own resting fill while busy: the button must stay a pointer target so a second press keeps focus (#4819)
+            className="aria-disabled:opacity-50 aria-disabled:hover:bg-surface-raised aria-disabled:on-canvas-band:hover:bg-transparent"
+            onClick={() => {
+              if (!(morePending || isFetching)) loadMore();
+            }}
           >
             {morePending ? VOC_TRIAGE_PAGING_COPY.loading : moreError ? VOC_TRIAGE_PAGING_COPY.retry : VOC_TRIAGE_PAGING_COPY.more}
           </Button>

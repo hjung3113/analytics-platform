@@ -12,6 +12,8 @@
 #   <tag>        platform-release-{backend,migrate,web}:<tag> exist (all three, or nothing is stopped); they are retagged
 #                to :local together
 #
+# Docker Compose 2.24.4 or later is required; an older one is refused before the first step.
+#
 # Steps (stops at the first failure; the backend is NOT started again until the migration succeeded):
 #   0. the immutable ids of the three target images are read once; the check, the :local tags and the pins below all use them.
 #      A one-off container of the backend service on the target image judges the menu bundle and snapshot (lib.sh bk_menu_check;
@@ -79,10 +81,12 @@ done
 [ -n "$TARGET" ] || bk_die 'usage: upgrade.sh <local | new-image-tag> (see --help)' 2
 [[ "$TARGET" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || bk_die "invalid image tag '$TARGET'" 2
 [[ "$PROJECT" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || bk_die "invalid compose project name '$PROJECT'" 2
-bk_check_root
+bk_check_root_value
 [ -f "$ENV_FILE" ] || bk_die "env file not found: $ENV_FILE (--env-file)" 2
 [ -f "$COMPOSE_FILE" ] || bk_die "compose file not found: $COMPOSE_FILE" 2
 command -v docker >/dev/null 2>&1 || bk_die 'docker is required' 2
+bk_require_compose # the menu check uses `!reset`, and the operator's own compose files may use `!override`
+bk_check_root # after the version check: it creates a missing BACKUP_ROOT
 
 BACKEND_REPO="${BACKUP_BACKEND_IMAGE_REPO:-platform-release-backend}"
 MIGRATE_REPO="${BACKUP_MIGRATE_IMAGE_REPO:-platform-release-migrate}"

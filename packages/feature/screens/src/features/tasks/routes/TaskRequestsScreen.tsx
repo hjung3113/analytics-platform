@@ -233,6 +233,7 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
   // just-approved request stays selected for conversion after leaving its tab,
   // and an open decision dialog holds the drawer until the user closes it.
   const canJudgeMembership = selectedInQueue || !queue.hasMore || excludedByFilter;
+  const reviewerFilterRef = useRef<HTMLButtonElement>(null);
   const isInList =
     !retainedPanel &&
     !recentlyApproved &&
@@ -393,6 +394,16 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
     return detail ?? <p className="p-4 text-sm text-text-muted">Task 요청을 불러오는 중…</p>;
   }
 
+  const resetFocusTarget = () => {
+    if (reviewerFilterRef.current) return reviewerFilterRef.current;
+    const container = listRef.current?.parentElement;
+    return (
+      container?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ??
+      container?.querySelector<HTMLElement>('[role="tab"]') ??
+      null
+    );
+  };
+
   return (
     <>
       <ListShell
@@ -408,7 +419,7 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
               action={
                 showReviewerFilter ? (
                   <Select value={filterValue} onValueChange={applyFilterValue}>
-                    <SelectTrigger density="compact" aria-label="검토자 필터" className="w-44">
+                    <SelectTrigger ref={reviewerFilterRef} density="compact" aria-label="검토자 필터" className="w-44">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -514,6 +525,7 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
                         body={`검토자 필터가 설정되어 있습니다. 선택한 상태: ${activeTabLabel}`}
                         action={{
                           label: '필터 초기화',
+                          focusTarget: resetFocusTarget,
                           onClick: () => changeReviewer(undefined, undefined),
                         }}
                       />
@@ -530,6 +542,7 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
                         body={`선택한 상태: ${activeTabLabel}`}
                         action={{
                           label: '필터 초기화',
+                          focusTarget: resetFocusTarget,
                           onClick: () => queue.setActiveTab('pending_review'),
                         }}
                       />

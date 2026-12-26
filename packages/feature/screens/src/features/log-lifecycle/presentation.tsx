@@ -125,7 +125,7 @@ export function WriteError({ result, onRetry, retryDisabled = false, labels }: {
       const reason = labels?.reasons[f.code] ?? defaultReason;
       return <p key={f.path.join('.')}>{tx(labels?.fields[field] ?? writeErrorText.fields[field] ?? writeErrorText.defaultField)}: {tx(reason)}</p>;
     })}
-    {result.retry && onRetry ? <Button type="button" variant="secondary" size="toolbar" disabled={retryDisabled} onClick={onRetry}>{tx(writeErrorText.recheck)}</Button> : null}
+    {result.retry && onRetry ? <Button type="button" variant="secondary" size="toolbar" aria-disabled={retryDisabled || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50" onClick={event => { if (!retryDisabled) onRetry(event); }}>{tx(writeErrorText.recheck)}</Button> : null}
   </div>;
 }
 export function Section({ title, children }: { title: string; children: ReactNode }) { return <section className="grid min-w-0 grid-cols-1 gap-3"><h2 className="text-sm font-semibold">{title}</h2>{children}</section>; }

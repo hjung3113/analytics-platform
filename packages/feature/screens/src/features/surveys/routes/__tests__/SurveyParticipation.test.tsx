@@ -777,11 +777,49 @@ describe('respondent form', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent(message);
     expect(screen.getByRole('radio', { name: '아니오' })).toBeChecked();
-    expect(screen.getByRole('button', { name: '제출' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '제출' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: '제출' })).not.toBeDisabled();
     expect(screen.getByRole('link', { name: '설문 참여로 돌아가기' })).toHaveAttribute(
       'href',
       '/surveys/participate',
     );
+  });
+
+  it('keeps focus on submit after a 409, and a second press sends nothing (#4819)', async () => {
+    let postCount = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input), 'http://localhost');
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.pathname === `/surveys/${surveyId}/form` && method === 'GET') {
+          return jsonResponse(formDto);
+        }
+        if (url.pathname === `/surveys/${surveyId}/responses` && method === 'POST') {
+          postCount += 1;
+          return jsonResponse({ code: 'conflict.survey_not_open', message: 'survey is not open' }, 409);
+        }
+        return jsonResponse({ items: [], page: { has_more: false } });
+      }),
+    );
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    renderWithQuery(<RespondSurveyPage surveyId={surveyId} />, client);
+    await screen.findByText('사용하기 쉬웠나요?');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('radio', { name: '아니오' }));
+    const submitButton = screen.getByRole('button', { name: '제출' });
+    submitButton.focus();
+    await user.keyboard('{Enter}');
+
+    await screen.findByRole('alert');
+    expect(submitButton).toHaveAttribute('aria-disabled', 'true');
+    expect(submitButton).not.toBeDisabled();
+    expect(document.activeElement).toBe(submitButton);
+    await user.click(submitButton);
+    expect(postCount).toBe(1);
   });
 
   it('reuses the idempotency key when retrying an unchanged payload', async () => {

@@ -92,13 +92,93 @@ export const claudeOnlyDocs = (files) => files.filter((file) => file.startsWith(
 
 const INVARIANTS_MAX_BYTES = 4096;
 const GUIDE_MAX_BYTES = 8192;
+const COMMON_RULES_FILE = '.agents/rules/common.md';
+const COMMON_MAX_RULES = 10;
+const FOLDER_MAX_RULES = 15;
 const ALLOWLIST_FILE = '.github/scripts/guide-size-allowlist.json';
 const GUIDE_BUDGETS = { fileBytes: GUIDE_MAX_BYTES, invariantsBytes: INVARIANTS_MAX_BYTES };
 export const RULE_ID = /[A-Z][A-Z0-9]*-\d{2,}/;
-// A rule-shaped start: a bold token with a dash and a digit, closed by `**` or followed by the rule separator ` ·` (a half-written
-// rule still fails). Bold prose such as `**phase-2 rollout**` is free text.
-const RULE_CANDIDATE = /^- \*\*[^*\s]*-\d[^*\s]*(?:\*\*| ·)/;
-const RULE = new RegExp(`^- \\*\\*(${RULE_ID.source})\\*\\* · \`([^\`]+)\` · (.+?) · check: \`([^\`]+)\`\\s*$`);
+// A rule-shaped start: a list item (any marker, any indentation) starting with a bold token (closed by `**`, or unclosed before ` · `).
+// In common.md, rules.md and `## Invariants` of a folder AGENTS.md: bold token with a dash+digit, or ` · ` / ` · check: `.
+// In other sections of a folder AGENTS.md: ` · ` after a dash-containing bold token, or ` · check: `.
+const BOLD_CLOSED = /^\s*(?:[-*+]|\d+[.)])\s+\*\*([^*\n]+)\*\*(.*)$/;
+const BOLD_UNCLOSED = /^\s*(?:[-*+]|\d+[.)])\s+\*\*([^*\s\n]+)( · .*)$/;
+const RULE_HEAD = new RegExp(`^- \\*\\*(${RULE_ID.source})\\*\\* · (.+?)\\s*$`);
+
+const isGuide = (file) => path.posix.basename(file) === 'AGENTS.md';
+const isFolderRules = (file) => path.posix.basename(file) === 'rules.md';
+const isCommonRules = (file) => file === COMMON_RULES_FILE;
+
+function isMeantAsRule(content, inRuleSection) {
+  const match = BOLD_CLOSED.exec(content) ?? BOLD_UNCLOSED.exec(content);
+  if (!match) return false;
+  const [, token, after] = match;
+  const hasStructuredField = after.startsWith(' · ');
+  const hasCheckField = content.includes(' · check: ');
+  const singleToken = !/\s/.test(token);
+  if (inRuleSection) {
+    return (singleToken && /-\d/.test(token)) || hasStructuredField || hasCheckField;
+  }
+  return (singleToken && token.includes('-') && hasStructuredField) || hasCheckField;
+}
+
+function ruleCandidates(file, text, invariantBody = null) {
+  if (file === 'AGENTS.md') return [];
+  const guide = isGuide(file);
+  if (!guide && !isCommonRules(file) && !isFolderRules(file)) return [];
+  if (!guide) {
+    return scanLines(text).filter((current) => !current.inFence && isMeantAsRule(current.text, true));
+  }
+  const invariantLines = new Set((invariantBody ?? invariants(text).body).map((current) => current.line));
+  return scanLines(text).filter((current) => !current.inFence && isMeantAsRule(current.text, invariantLines.has(current.line)));
+}
+
+export function matchesGlob(pattern, file) {
+  let out = '';
+  for (let i = 0; i < pattern.length; i++) {
+    if (pattern[i] === '*') {
+      if (pattern[i + 1] === '*') {
+        if (pattern[i + 2] === '/') { out += '(?:.*/)?'; i += 2; }
+        else { out += '.*'; i += 1; }
+      } else {
+        out += '[^/]*';
+      }
+    } else {
+      out += pattern[i].replace(/[.+?^${}()|[\]\\]/g, '\\$&');
+    }
+  }
+  return new RegExp(`^${out}$`).test(file);
+}
+
+function parseRuleLine(content, { isCommon }) {
+  const head = RULE_HEAD.exec(content);
+  if (!head) return null;
+  const [, id, afterId] = head;
+  let rest = afterId;
+  const tags = { always: false, candidate: false, general: [] };
+  while (true) {
+    if (rest.startsWith('always · ')) { tags.always = true; rest = rest.slice('always · '.length); continue; }
+    if (rest.startsWith('candidate · ')) { tags.candidate = true; rest = rest.slice('candidate · '.length); continue; }
+    const generalMatch = /^general:\s*([^·]+?)\s* · /.exec(rest);
+    if (generalMatch) { tags.general.push(generalMatch[1].trim()); rest = rest.slice(generalMatch[0].length); continue; }
+    break;
+  }
+  if (isCommon) {
+    const text = rest.trim();
+    if (!text || /(?:^| · )check:\s*/.test(text) || /^`[^`]+`(?:,\s*`[^`]+`)*(?:\s*·|$)/.test(text)) return null;
+    return { id, tags, targets: [], text, checks: [] };
+  }
+  const pathMatch = /^(`[^`]+`(?:,\s*`[^`]+`)*) · (.+)$/.exec(rest);
+  if (!pathMatch) return null;
+  const targets = [...pathMatch[1].matchAll(/`([^`]+)`/g)].map((m) => m[1].trim());
+  if (!targets.length || targets.some((t) => !t)) return null;
+  const checkMatch = /^(.+?) · check: (`[^`]+`(?:,\s*`[^`]+`)*)\s*$/.exec(pathMatch[2]);
+  if (!checkMatch) return null;
+  const text = checkMatch[1].trim();
+  const checks = [...checkMatch[2].matchAll(/`([^`]+)`/g)].map((m) => m[1].trim());
+  if (!text || !checks.length || checks.some((c) => !c)) return null;
+  return { id, tags, targets, text, checks };
+}
 
 function invariants(text) {
   const rawLines = text.split(/(?<=\n)/);
@@ -163,33 +243,52 @@ function allowlistProblems(sizes, baseSizes, guides, readBaseGuide) {
   return problems;
 }
 
-/** Broken `## Invariants` rules in folder guides (`AGENTS.md`): format, duplicate IDs, missing paths and byte budgets. */
+/** Broken rules in folder guides (`AGENTS.md`), folder `rules.md` and `.agents/rules/common.md`: format, duplicate IDs, missing paths/checks, `general:` IDs and caps. */
 export function findRuleProblems(documents, exists, legacySizes = {}) {
   const problems = [];
   const seen = new Map(); // ID -> "file:line"
+  const commonIds = new Set();
+  const parsedRules = [];
+  const folderFormat = '- **<ID>** · `<path>` · <what must hold> · check: `<test or command>`';
+  const commonFormat = '- **<ID>** · <what must hold>';
   for (const { file, text } of documents) {
-    if (path.posix.basename(file) !== 'AGENTS.md') continue;
-    const { body, bytes: invariantsBytes, sectionLine, invalidHeadings } = invariants(text);
-    for (const line of invalidHeadings) {
-      problems.push({ file, line, problem: 'write the heading as `## Invariants` at column 0' });
+    const guide = isGuide(file);
+    const common = isCommonRules(file);
+    const folder = isFolderRules(file);
+    if (!guide && !common && !folder) continue;
+    let invariantBody = null;
+    let invariantsBytes = 0;
+    let sectionLine = 0;
+    if (guide) {
+      const section = invariants(text);
+      invariantBody = section.body;
+      invariantsBytes = section.bytes;
+      sectionLine = section.sectionLine;
+      for (const line of section.invalidHeadings) {
+        problems.push({ file, line, problem: 'write the heading as `## Invariants` at column 0' });
+      }
     }
-    for (const { line, text: content } of body) {
-      if (!RULE_CANDIDATE.test(content)) continue;
-      const match = RULE.exec(content);
-      if (!match) {
-        const format = '- **<ID>** · `<path>` · <what must hold> · check: `<test or command>`';
+    let count = 0;
+    for (const { line, text: content } of ruleCandidates(file, text, invariantBody)) {
+      const parsed = parseRuleLine(content, { isCommon: common });
+      if (!parsed) {
+        const format = common ? commonFormat : folderFormat;
         problems.push({ file, line, problem: `broken rule line: ${format} (ID must match ${RULE_ID.source})` });
         continue;
       }
-      const [, id, target, , check] = match;
-      if (seen.has(id)) problems.push({ file, line, problem: `rule ID ${id} is also used at ${seen.get(id)}` });
-      else seen.set(id, `${file}:${line}`);
-      if (!exists(target.replace(/:\d+(?:[-:]\d+)*$/, ''))) problems.push({ file, line, problem: `${id}: rule path \`${target}\` does not exist` });
-      if (!/\s/.test(check) && !exists(check.replace(/:\d+(?:[-:]\d+)*$/, ''))) {
-        problems.push({ file, line, problem: `${id}: check \`${check}\` does not exist` });
-      }
+      count++;
+      if (common) commonIds.add(parsed.id);
+      if (seen.has(parsed.id)) problems.push({ file, line, problem: `rule ID ${parsed.id} is also used at ${seen.get(parsed.id)}` });
+      else seen.set(parsed.id, `${file}:${line}`);
+      parsedRules.push({ file, line, parsed });
     }
-    if (file === 'AGENTS.md') continue;
+    if (common && count > COMMON_MAX_RULES) {
+      problems.push({ file, line: 1, problem: `common.md has ${count} rules; its ceiling is ${COMMON_MAX_RULES}` });
+    }
+    if (folder && count > FOLDER_MAX_RULES) {
+      problems.push({ file, line: 1, problem: `rules.md has ${count} rules; its ceiling is ${FOLDER_MAX_RULES}` });
+    }
+    if (!guide || file === 'AGENTS.md') continue;
     const { fileBytes: fileLimit = GUIDE_MAX_BYTES, invariantsBytes: sectionLimit = INVARIANTS_MAX_BYTES } = legacySizes[file] ?? {};
     const fileBytes = Buffer.byteLength(text);
     if (fileBytes > fileLimit) {
@@ -199,18 +298,47 @@ export function findRuleProblems(documents, exists, legacySizes = {}) {
       problems.push({ file, line: sectionLine, problem: `## Invariants has ${invariantsBytes} bytes; its ceiling is ${sectionLimit}` });
     }
   }
+  const checkExists = typeof exists.isTrackedFile === 'function' ? exists.isTrackedFile : exists;
+  for (const { file, line, parsed } of parsedRules) {
+    for (const generalId of parsed.tags.general) {
+      if (!commonIds.has(generalId)) {
+        problems.push({ file, line, problem: `${parsed.id}: general rule \`${generalId}\` does not exist` });
+      }
+    }
+    for (const target of parsed.targets) {
+      const clean = target.replace(/:\d+(?:[-:]\d+)*$/, '');
+      if (!exists(clean)) problems.push({ file, line, problem: `${parsed.id}: rule path \`${target}\` does not exist` });
+    }
+    for (const check of parsed.checks) {
+      if (/\s/.test(check)) continue;
+      const clean = check.replace(/:\d+(?:[-:]\d+)*$/, '');
+      if (clean.includes('*') || !checkExists(clean)) {
+        problems.push({ file, line, problem: `${parsed.id}: check \`${check}\` does not exist` });
+      }
+    }
+  }
   return problems;
 }
 
-/** Well-formed rules of folder guides as { file, line, id, target, check }; the target drops a `:line` suffix. Broken lines are
- * findRuleProblems' to report. */
+/** Well-formed rules of folder guides, folder `rules.md` and `.agents/rules/common.md` as `{ file, line, id, target, targets, check, checks, tags }`; targets drop a `:line` suffix. Broken lines are findRuleProblems' to report. */
 export function guideRules(documents) {
   const rules = [];
   for (const { file, text } of documents) {
-    if (path.posix.basename(file) !== 'AGENTS.md') continue;
-    for (const { line, text: content } of invariants(text).body) {
-      const match = RULE.exec(content);
-      if (match) rules.push({ file, line, id: match[1], target: match[2].replace(/:\d+(?:[-:]\d+)*$/, ''), check: match[4] });
+    const common = isCommonRules(file);
+    for (const { line, text: content } of ruleCandidates(file, text)) {
+      const parsed = parseRuleLine(content, { isCommon: common });
+      if (!parsed) continue;
+      const targets = parsed.targets.map((t) => t.replace(/:\d+(?:[-:]\d+)*$/, ''));
+      rules.push({
+        file,
+        line,
+        id: parsed.id,
+        target: targets[0] ?? '',
+        targets,
+        check: parsed.checks[0] ?? '',
+        checks: parsed.checks,
+        tags: parsed.tags,
+      });
     }
   }
   return rules;
@@ -275,7 +403,13 @@ export function repoExists(root) {
     }
     return ignored.get(target);
   };
-  return (target) => tracked.has(target) || directories.has(target) || isIgnored(target);
+  const trackedList = [...tracked];
+  const exists = (target) => {
+    if (target.includes('*')) return trackedList.some((file) => matchesGlob(target, file));
+    return tracked.has(target) || directories.has(target) || isIgnored(target);
+  };
+  exists.isTrackedFile = (target) => tracked.has(target);
+  return exists;
 }
 
 function selfTest() {
@@ -313,7 +447,7 @@ function selfTest() {
     '- **KRN-03** · `packages/sdk/moved.ts` · path gone · check: `pnpm --filter @ap/kernel test a`',
     '- **KRN-04** · free text without the format',
     '- Free-text invariant, not yet a rule: ignored.',
-    '', '## Other', '', '- **KRN-05** · not a rule section, ignored',
+    '', '## Other', '', '- **KRN-05** · malformed rule outside Invariants still fails',
   ].join('\n');
   const other = ['## Invariants', '', '- **KRN-01** · `packages/sdk/a.ts` · duplicate · check: `pnpm test`'].join('\n');
   const rulesPresent = new Set(['packages/sdk/a.ts', 'packages/sdk/a.test.ts']);
@@ -323,10 +457,11 @@ function selfTest() {
     { file: 'docs/README.md', text: other },
   ], (target) => rulesPresent.has(target));
   const said = problems.map((item) => `${item.file}:${item.line} ${item.problem}`);
-  assert(problems.length === 4, `four rule problems, got ${JSON.stringify(said)}`);
+  assert(problems.length === 5, `five rule problems, got ${JSON.stringify(said)}`);
   assert(said.some((item) => item.startsWith('packages/sdk/AGENTS.md:6 KRN-02: check')), 'a missing check path fails');
   assert(said.some((item) => item.startsWith('packages/sdk/AGENTS.md:7 KRN-03: rule path')), 'a missing rule path fails, a command check passes');
   assert(said.some((item) => item.startsWith('packages/sdk/AGENTS.md:8 broken rule line')), 'a malformed rule fails, free text passes');
+  assert(said.some((item) => item.startsWith('packages/sdk/AGENTS.md:13 broken rule line')), 'a malformed rule outside Invariants also fails');
   assert(said.some((item) => item.startsWith('menus/x/AGENTS.md:3 rule ID KRN-01 is also used at packages/sdk/AGENTS.md:5')), 'duplicate IDs across guides fail');
   const malformedIds = ['MENU-SPEC-01', 'msp-01', 'MSP-1'];
   const ruleIdGuide = {
@@ -442,6 +577,126 @@ function selfTest() {
   assert(koreanMissing[0] === '패키지/AGENTS.md missing link: no tracked 패키지/CLAUDE.md',
     `a UTF-8 path prints its own characters, got ${JSON.stringify(koreanMissing)}`);
   assert(linkProblems([entry('100644', 'g2', 'a b/AGENTS.md')])[0] === 'a b/AGENTS.md missing link: no tracked a b/CLAUDE.md', 'a decodable path keeps its characters');
+  // Guide format v1: .agents/rules/common.md, folder rules.md, tags (always, candidate, general: <ID>), globs, multiple paths/checks, rule caps.
+  const commonOk = [
+    '# Common rules',
+    '',
+    '- **COM-01** · Retire a late result by its owner and generation.',
+    '- **COM-05** · always · Missing, partial and failed never look like empty data.',
+  ].join('\n');
+  const folderRulesOk = [
+    '# Chart rules',
+    '',
+    '- **CHT-04** · general: COM-01 · `packages/sdk/a.ts`, `packages/sdk/*.ts` · Measure after fonts load · extra note · check: `packages/sdk/a.test.ts`, `pnpm test`',
+    '- **CHT-17** · candidate · always · general: COM-05 · `packages/sdk/a.ts` · Keep it · check: `packages/sdk/a.test.ts`',
+  ].join('\n');
+  const globFiles = ['packages/sdk/a.ts', 'packages/sdk/a.test.ts'];
+  const globExists = (target) => (target.includes('*') ? globFiles.some((f) => matchesGlob(target, f)) : globFiles.includes(target));
+  assert(exists('.github/scripts/*.mjs') && !exists('.github/scripts/*.nonexistent-ext'), 'repoExists matches globs against tracked files');
+  const v1Ok = findRuleProblems([
+    { file: '.agents/rules/common.md', text: commonOk },
+    { file: 'packages/sdk/rules.md', text: folderRulesOk },
+  ], globExists);
+  assert(v1Ok.length === 0, `valid common.md and rules.md pass, got ${JSON.stringify(v1Ok)}`);
+  const v1Rules = guideRules([
+    { file: '.agents/rules/common.md', text: commonOk },
+    { file: 'packages/sdk/rules.md', text: folderRulesOk },
+  ]);
+  assert(v1Rules.some((r) => r.id === 'CHT-04') && v1Rules.some((r) => r.id === 'CHT-17') && v1Rules.some((r) => r.id === 'COM-01'),
+    `guideRules returns rules from rules.md and common.md, got ${JSON.stringify(v1Rules.map((r) => r.id))}`);
+  // 1. missing check test in rules.md
+  const missingCheck = findRuleProblems([
+    { file: 'packages/sdk/rules.md', text: '- **CHT-20** · `packages/sdk/a.ts` · x · check: `packages/sdk/missing.test.ts`' },
+  ], globExists);
+  assert(missingCheck.length === 1 && missingCheck[0].problem.includes('missing.test.ts'), `missing check test fails, got ${JSON.stringify(missingCheck)}`);
+  // 2. double number across AGENTS.md and rules.md
+  const doubleId = findRuleProblems([
+    { file: 'packages/sdk/AGENTS.md', text: '## Invariants\n- **CHT-01** · `packages/sdk/a.ts` · x · check: `pnpm test`' },
+    { file: 'packages/sdk/rules.md', text: '- **CHT-01** · `packages/sdk/a.ts` · y · check: `pnpm test`' },
+  ], globExists);
+  assert(doubleId.length === 1 && doubleId[0].problem.includes('CHT-01') && doubleId[0].problem.includes('AGENTS.md:2'), `double ID across AGENTS.md and rules.md fails, got ${JSON.stringify(doubleId)}`);
+  // 3. 11 common rules
+  const elevenCommon = Array.from({ length: 11 }, (_, i) => `- **COM-${String(i + 1).padStart(2, '0')}** · rule ${i + 1}`).join('\n');
+  const commonCap = findRuleProblems([{ file: '.agents/rules/common.md', text: elevenCommon }], globExists);
+  assert(commonCap.some((p) => p.problem.includes('11') && p.problem.includes('10')), `11 common rules fails, got ${JSON.stringify(commonCap)}`);
+  // 4. 16 folder rules
+  const sixteenRules = Array.from({ length: 16 }, (_, i) => `- **CHT-${String(i + 1).padStart(2, '0')}** · \`packages/sdk/a.ts\` · rule ${i + 1} · check: \`pnpm test\``).join('\n');
+  const folderCap = findRuleProblems([{ file: 'packages/sdk/rules.md', text: sixteenRules }], globExists);
+  assert(folderCap.some((p) => p.problem.includes('16') && p.problem.includes('15')), `16 folder rules fails, got ${JSON.stringify(folderCap)}`);
+  // 5. unknown general ID
+  const unknownGen = findRuleProblems([
+    { file: '.agents/rules/common.md', text: commonOk },
+    { file: 'packages/sdk/rules.md', text: '- **CHT-21** · general: COM-99 · `packages/sdk/a.ts` · x · check: `pnpm test`' },
+  ], globExists);
+  assert(unknownGen.length === 1 && unknownGen[0].problem.includes('COM-99'), `unknown general ID fails, got ${JSON.stringify(unknownGen)}`);
+  // 6. glob without a file
+  const emptyGlob = findRuleProblems([
+    { file: 'packages/sdk/rules.md', text: '- **CHT-22** · `packages/sdk/*.nope` · x · check: `pnpm test`' },
+  ], globExists);
+  assert(emptyGlob.length === 1 && emptyGlob[0].problem.includes('packages/sdk/*.nope'), `glob without a file fails, got ${JSON.stringify(emptyGlob)}`);
+  // C1 & GUIDE-FORMAT shared cases:
+  // 1. `- **TST-XX** · `packages/a.ts` · x · check: `pnpm test`` in rules.md = problem
+  // 2. same line with good ID, indented by two spaces = problem
+  // 3. good rule under `## Rules` of a folder AGENTS.md = collected, and its ID counts as used
+  // 4. `- **LLC-17** Link …` under `## Records` = free text, under `## Invariants` = problem
+  // 5. `- **phase-2 rollout** starts` = free text outside `## Invariants`
+  // 6. rule inside a fence = ignored
+  // 7. `check: `packages/*.test.ts`` = problem
+  // 8. `check: `packages/a.test.ts:12-20`` with the file tracked = fine
+  const c1Malformed = findRuleProblems([
+    { file: 'packages/sdk/rules.md', text: [
+      '- **TST-XX** · `packages/sdk/a.ts` · x · check: `pnpm test`',
+      '- **TST-XX** · `packages/sdk/a.ts` · missing check',
+      '  - **TST-01** · `packages/sdk/a.ts` · x · check: `pnpm test`',
+      '-  **TST-03** · `packages/sdk/a.ts` · x · check: `pnpm test`',
+      '* **TST-04** · `packages/sdk/a.ts` · x · check: `pnpm test`',
+      '1. **TST-05** · `packages/sdk/a.ts` · x · check: `pnpm test`',
+      '```md',
+      '- **TST-98** · `packages/sdk/a.ts` · fenced · check: `pnpm test`',
+      '```',
+    ].join('\n') },
+  ], globExists);
+  assert(c1Malformed.length === 6 && c1Malformed.every((p) => p.problem.startsWith('broken rule line')),
+    `C1: bad ID with structured fields, indented rule and other list markers must fail while fenced rule is ignored, got ${JSON.stringify(c1Malformed)}`);
+  const c1AnySection = [
+    { file: 'packages/sdk/AGENTS.md', text: '## Rules\n- **TST-02** · `packages/sdk/a.ts` · in Rules · check: `pnpm test`\n\n## Records\n- **LLC-17** Link the uploads to their owner.\n- **phase-2 rollout** starts next month.\n' },
+    { file: 'packages/sdk/rules.md', text: '- **TST-02** · `packages/sdk/a.ts` · dup · check: `pnpm test`\n' },
+  ];
+  const c1Dup = findRuleProblems(c1AnySection, globExists);
+  assert(c1Dup.length === 1 && c1Dup[0].problem.includes('TST-02'),
+    `C1: rule in folder AGENTS.md outside ## Invariants is checked and deduplicated, numbered/bold prose under ## Records is free text, got ${JSON.stringify(c1Dup)}`);
+  assert(guideRules([c1AnySection[0]]).some((r) => r.id === 'TST-02'),
+    'C1: guideRules collects rules from any section of a folder AGENTS.md');
+  const c1InvariantsLlc = findRuleProblems([
+    { file: 'packages/sdk/AGENTS.md', text: '## Invariants\n- **LLC-17** Link the uploads to their owner.\n' },
+  ], globExists);
+  assert(c1InvariantsLlc.length === 1 && c1InvariantsLlc[0].problem.startsWith('broken rule line'),
+    `C1: numbered prose like LLC-17 under ## Invariants fails, got ${JSON.stringify(c1InvariantsLlc)}`);
+  assert(findRuleProblems([{ file: 'AGENTS.md', text: '## Invariants\n- **TST-99** · not parsed in root AGENTS.md\n' }], globExists).length === 0,
+    'C1: root AGENTS.md is not parsed for rules');
+  assert(guideRules([{ file: 'AGENTS.md', text: '## Invariants\n- **TST-99** · `packages/sdk/a.ts` · root · check: `pnpm test`\n' }]).length === 0,
+    'C1: guideRules skips root AGENTS.md');
+  // C9: check: must be one tracked file (not glob, folder, or ignored path); line suffix on tracked file passes; common rule rejects path or check field.
+  const c9Check = findRuleProblems([
+    { file: 'packages/sdk/rules.md', text: [
+      '- **CHK-01** · `.github/scripts/check-doc-code-paths.mjs` · glob check · check: `.github/scripts/*.mjs`',
+      '- **CHK-02** · `.github/scripts/check-doc-code-paths.mjs` · folder check · check: `docs`',
+      '- **CHK-03** · `.github/scripts/check-doc-code-paths.mjs` · ignored check · check: `apps/platform-e2e/contract-report`',
+      '- **CHK-04** · `.github/scripts/check-doc-code-paths.mjs` · tracked file check · check: `.github/scripts/check-doc-code-paths.mjs:12-20`',
+    ].join('\n') },
+  ], exists);
+  assert(c9Check.length === 3 && ['CHK-01', 'CHK-02', 'CHK-03'].every((id) => c9Check.some((p) => p.problem.startsWith(`${id}: check`))),
+    `C9: glob, folder and ignored check paths must fail while tracked file with line suffix passes, got ${JSON.stringify(c9Check)}`);
+  const c9Common = findRuleProblems([
+    { file: '.agents/rules/common.md', text: [
+      '- **COM-01** · `packages/sdk/a.ts` · path after id',
+      '- **COM-02** · always · `packages/sdk/a.ts` · path after tag',
+      '- **COM-03** · check: `pnpm test`',
+      '- **COM-04** · always · check: `pnpm test`',
+    ].join('\n') },
+  ], globExists);
+  assert(c9Common.length === 4 && c9Common.every((p) => p.problem.startsWith('broken rule line')),
+    `C9: common rule with path or check field must fail, got ${JSON.stringify(c9Common)}`);
   console.log('check-doc-code-paths self-test passed');
 }
 
@@ -457,15 +712,18 @@ function main() {
   const claudeOnly = claudeOnlyDocs(files);
   const documents = [];
   const guides = [];
+  const ruleDocs = [];
   for (const file of files) {
     const checkPaths = !excluded(file, (f) => isVendored(f, root));
-    const isGuide = path.posix.basename(file) === 'AGENTS.md';
-    if (!checkPaths && !isGuide) continue;
+    const guideFile = isGuide(file);
+    const ruleFile = guideFile || isCommonRules(file) || (checkPaths && isFolderRules(file));
+    if (!checkPaths && !ruleFile) continue;
     const absolute = path.join(root, file);
     try { if (lstatSync(absolute).isSymbolicLink()) continue; } catch { continue; }
     const document = { file, text: readFileSync(absolute, 'utf8') };
     if (checkPaths) documents.push(document);
-    if (isGuide) guides.push(document);
+    if (guideFile) guides.push(document);
+    if (ruleFile) ruleDocs.push(document);
   }
   const exists = repoExists(root);
   const missing = findMissing(documents, exists);
@@ -476,7 +734,7 @@ function main() {
   const readBase = (file) => basePaths.has(file) ? git(root, ['show', `${base}:${file}`]) : null;
   const baseAllowlist = readBase(ALLOWLIST_FILE);
   const ceilings = allowlistProblems(legacySizes, baseAllowlist === null ? null : JSON.parse(baseAllowlist), guides, readBase);
-  const rules = ceilings.length ? ceilings : findRuleProblems(guides, exists, legacySizes);
+  const rules = ceilings.length ? ceilings : findRuleProblems(ruleDocs, exists, legacySizes);
   if (json) console.log(JSON.stringify({ documents: documents.length, missing, rules, guideLinks, claudeOnly }, null, 2));
   else {
     for (const item of missing) console.error(`${item.file}:${item.line}: \`${item.path}\` does not exist`);

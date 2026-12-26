@@ -450,12 +450,12 @@ describe('VF follow-ups, C3 and #3477 on the real Kernel host (#3426 part c)', (
     await waitFor(() => expect(button('같은 요청 다시 확인')).toBeTruthy());
     rightLost = true;
     act(() => button('같은 요청 다시 확인').click());
-    await waitFor(() => expect(button('같은 요청 다시 확인').disabled).toBe(true));
+    await waitFor(() => expect(button('같은 요청 다시 확인').getAttribute('aria-disabled')).toBe('true'));
 
     rightLost = false;
     activateTab('결과·결함');
     activateTab('로그 검증 항목');
-    await waitFor(() => expect(button('같은 요청 다시 확인').disabled).toBe(false));
+    await waitFor(() => expect(button('같은 요청 다시 확인').getAttribute('aria-disabled')).toBeNull());
     act(() => button('같은 요청 다시 확인').click());
     await waitFor(() => expect(host.actions).toHaveLength(4));
     expect(host.actions[2]?.idempotencyKey).toBe(host.actions[1]?.idempotencyKey);

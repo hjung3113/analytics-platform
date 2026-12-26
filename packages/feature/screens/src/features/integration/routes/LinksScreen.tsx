@@ -294,6 +294,9 @@ export function LinksScreen() {
     commit: commitSearch,
   } = useCommittedSearchDraft({ committed: search.q ?? '', write: writeSearch });
 
+  const searchInputRef = React.useRef<HTMLInputElement>(null);
+  const resetFocusTarget = () => searchInputRef.current;
+
   const list = (
     <>
       <ListToolbar
@@ -303,6 +306,7 @@ export function LinksScreen() {
         action={
           <div className="flex items-center gap-2">
             <SearchInput
+              inputRef={searchInputRef}
               placeholder={`${GLOSSARY.entityLinks} 검색…`}
               value={searchDraft}
               onValueChange={(value) => setSearchDraft(value.slice(0, INTEGRATION_LINKS_SEARCH_MAX))}
@@ -345,6 +349,7 @@ export function LinksScreen() {
         }
         filterDescription={activeFilterDescription}
         onResetFilters={handleResetFilters}
+        resetFocusTarget={resetFocusTarget}
         hasMore={inventory.hasNextPage === true}
         loadingMore={inventory.isFetchingNextPage}
         loadMoreError={inventory.isFetchNextPageError ? inventory.error : null}

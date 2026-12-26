@@ -14,7 +14,9 @@ import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
 import { useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceActors';
 import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import { PanelSectionTitle } from '@ap/ui';
+import { useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
+import { removePublicVocFromPages } from '../../hooks/publicVocRefusal';
 import { LinkedEntityTrailSection } from '../detail/LinkedEntityTrailSection';
 import { LinkedExecutionSection } from '../detail/LinkedExecutionSection';
 import { PublicTimeline } from '../detail/PublicTimeline';
@@ -50,7 +52,12 @@ export function ReporterVocDetail({
   actions,
   unavailableActions = actions,
 }: ReporterVocDetailProps): React.ReactElement {
-  const detail = useVocDetail(vocId);
+  const client = useQueryClient();
+  const detail = useVocDetail(vocId, {
+    onRefusal: () => {
+      removePublicVocFromPages(client, vocId);
+    },
+  });
   const { data, isLoading, isError, error } = detail;
   const me = useSignedInActor();
   const detailLost = isError && data === undefined;

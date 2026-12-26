@@ -6,7 +6,14 @@ import { isFinalAnswer, withdrawOnRefusal } from '../query/refused-read';
 
 export type VocDetailResult = VocDetailEnvelope | VocSummaryEnvelope;
 
-export function useVocDetail(id: string | null | undefined): UseQueryResult<VocDetailResult> {
+export interface UseVocDetailOptions {
+  onRefusal?: (error: unknown) => void;
+}
+
+export function useVocDetail(
+  id: string | null | undefined,
+  options?: UseVocDetailOptions,
+): UseQueryResult<VocDetailResult> {
   return useQuery<VocDetailResult>({
     queryKey: ['voc', id] as const,
     queryFn: async ({ signal }) => {
@@ -20,6 +27,9 @@ export function useVocDetail(id: string | null | undefined): UseQueryResult<VocD
     staleTime: 30_000,
     // A refusal or a 401 is the answer; anything else, 408 and 429 included, is asked once more.
     retry: (failureCount, error) => !isFinalAnswer(error) && failureCount < 1,
-    behavior: withdrawOnRefusal<VocDetailResult>(),
+    behavior: withdrawOnRefusal<VocDetailResult>((error) => {
+      options?.onRefusal?.(error);
+      return [];
+    }),
   });
 }
