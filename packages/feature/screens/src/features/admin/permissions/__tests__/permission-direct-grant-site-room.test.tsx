@@ -1,0 +1,103 @@
+// #4873 — a declared capability granted per Site or process in the direct grant form. Synthetic names only (ADR-0151).
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, expect, it, vi } from 'vitest';
+import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
+import { PermissionDirectGrantForm } from '../permission-direct-grant-form';
+
+const mutations = vi.hoisted(() => ({ single: vi.fn(), batch: vi.fn() }));
+vi.mock('../useDirectPermissionGrant.js', () => ({
+  useDirectPermissionGrant: () => ({ mutateAsync: mutations.single.mockResolvedValue(undefined), reset: vi.fn(), isPending: false }),
+  useDirectPermissionGrantBatch: () => ({ mutateAsync: mutations.batch.mockResolvedValue({ items: [] }), reset: vi.fn(), isPending: false }),
+}));
+vi.mock('../../../../lib/api/me', () => ({ useMeBridge: () => ({ data: { actor: { id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' } } }) }));
+
+const ACTOR = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const EDIT = 'ext.sample.edit';
+const SITE_KIND = 'Site 전체 (이후 추가되는 공정 포함)';
+const CANDIDATES = '/permission-requests/scope-candidates';
+const DECLARED = '/me/permissions/declared-capabilities';
+const candidate = (capability: string, over: object = {}) => ({ capability, managed_system_id: null, governance_required: false, preflight: { state: 'available' }, ...over });
+const seam: HostSeam = { canLink: () => false, Link: () => null, notifyError: vi.fn(), notifySuccess: vi.fn() };
+const kinds = { scope_kinds: ['site', 'site_room'] };
+const read = candidate('scope.read', kinds);
+const workspace = candidate('workspace.read');
+
+afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
+
+async function openForm(candidates: object[], groups: object[] = []) {
+  const urls: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    urls.push(url);
+    if (url.startsWith('/actors')) return Response.json({ actors: [{ id: ACTOR, display_name: '요청자', actor_type: 'human', role_level: 'user', email: '' }] });
+    if (url.startsWith('/permission-groups')) return Response.json({ items: groups });
+    if (url === DECLARED) return Response.json({ items: [{ id: EDIT, display_name: '샘플 편집', sensitive: false, requestable: true, grant_scope: 'site_room' }] });
+    if (url.includes('grant-options')) return Response.json({ recipient: { id: ACTOR, display_name: '요청자', role_level: 'user' }, self_policy: 'allowed', self_approval_required: false, candidates });
+    if (url.startsWith(CANDIDATES)) return Response.json({ sites: [{ site: 'S1', label: 'S1', siteGranted: false, rooms: [{ room: 'R1', granted: false }] }] });
+    throw new Error(url);
+  }));
+  render(<QueryClientProvider client={new QueryClient()}><HostSeamProvider value={seam}><PermissionDirectGrantForm open selectionContext="test" managedSystemNames={{}} activeGrants={[]} cacheReturnedGrant={vi.fn()} onOpenChange={vi.fn()} onCreated={vi.fn()} /></HostSeamProvider></QueryClientProvider>);
+  const user = userEvent.setup();
+  const pick = async (name: string, option: string | RegExp) => {
+    fireEvent.keyDown(await screen.findByRole('combobox', { name }), { key: 'ArrowDown' });
+    await user.click(await screen.findByRole('option', { name: option }));
+  };
+  await pick('대상자', /요청자/);
+  await screen.findByRole('combobox', { name: '범위 종류' });
+  return { user, pick, urls };
+}
+
+it('keeps the Site modes as they were when no declared right is granted per Site', async () => {
+  const { pick, urls } = await openForm([workspace, read]);
+  await pick('범위 종류', SITE_KIND);
+  await pick('Site', 'S1');
+  expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+  expect(urls.filter(url => url.startsWith(CANDIDATES))).toEqual([CANDIDATES]);
+  expect(urls).not.toContain(DECLARED);
+});
+
+it.each([
+  ['Site', SITE_KIND, { scope_kind: 'site', scope_site: 'S1' }],
+  ['process', 'Site·공정', { scope_kind: 'site_room', scope_site: 'S1', scope_room: 'R1' }],
+])('grants the chosen declared right on a %s', async (_name, kind, target) => {
+  const { user, pick, urls } = await openForm([workspace, read, candidate(EDIT, kinds)]);
+  await pick('범위 종류', kind);
+  const list = await screen.findByRole('radiogroup', { name: '부여 권한 및 범위' });
+  expect(within(list).getAllByRole('radio').filter(radio => radio.getAttribute('aria-checked') === 'true')).toHaveLength(1);
+  await pick('Site', 'S1');
+  await user.click(await within(list).findByRole('radio', { name: /샘플 편집/ }));
+  // Another right starts from no Site.
+  await waitFor(() => expect(screen.getByRole('combobox', { name: 'Site' })).not.toHaveTextContent('S1'));
+  await pick('Site', 'S1');
+  if ('scope_room' in target) await pick('공정', 'R1');
+  fireEvent.change(screen.getByLabelText('사유 · 필수'), { target: { value: '업무에 필요합니다' } });
+  expect(screen.getByText(/선택: 샘플 편집.* · Site S1/)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '권한 부여' }));
+  await waitFor(() => expect(mutations.single).toHaveBeenCalled());
+  expect(mutations.single.mock.calls[0]?.[0].body).toEqual({ actor_id: ACTOR, capability: EDIT, ...target, reason: '업무에 필요합니다' });
+  expect(urls).toContain(`${CANDIDATES}?capability=${EDIT}`);
+});
+
+it('blocks the grant on a deny of the chosen right', async () => {
+  const { user, pick } = await openForm([read, candidate(EDIT, { ...kinds, preflight: { state: 'deny_lift', deny_ids: [ACTOR], lift_route: '/admin/permissions/grants?tab=denies' } })]);
+  await pick('범위 종류', SITE_KIND);
+  await user.click(await screen.findByRole('radio', { name: /샘플 편집/ }));
+  await pick('Site', 'S1');
+  fireEvent.change(screen.getByLabelText('사유 · 필수'), { target: { value: '업무에 필요합니다' } });
+  expect(screen.getByRole('button', { name: '권한 부여' })).toBeDisabled();
+  expect(screen.getByText('현재 차단을 먼저 해제한 뒤 권한 부여를 다시 진행해야 합니다.')).toBeInTheDocument();
+});
+
+it('leaves the Site·process right of a group out of the batch', async () => {
+  const group = { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: '샘플 업무', description: null, kind: 'operator', owner: { actor_id: ACTOR, display_name: '작성자' }, capabilities: ['workspace.read', EDIT], shared_with: [], grant_count: 0, can_edit: true, updated_at: '2026-11-17T00:00:00.000Z' };
+  const { user, pick } = await openForm([workspace, read, candidate(EDIT, kinds)], [group]);
+  await user.click(await screen.findByRole('button', { name: '샘플 업무' }));
+  await pick('권한 그룹에 적용할 시스템', '전체');
+  expect(await screen.findByText(/부여할 수 없음 · 빠짐: 샘플 편집/, { selector: 'p.text-xs' })).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('사유 · 필수'), { target: { value: '업무에 필요합니다' } });
+  await user.click(screen.getByRole('button', { name: '권한 부여' }));
+  await waitFor(() => expect(mutations.batch).toHaveBeenCalled());
+  expect(mutations.batch.mock.calls[0]?.[0].body.items).toEqual([{ capability: 'workspace.read' }]);
+});

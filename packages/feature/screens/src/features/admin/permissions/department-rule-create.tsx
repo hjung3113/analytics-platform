@@ -29,7 +29,9 @@ function groupRestriction(
   if (capabilities.some(capability => isCapability(capability)
     ? isSensitiveCapability(capability)
     : declared.some(item => item.id === capability && item.sensitive))) return copy.sensitive;
-  if (capabilities.some(capability => !isCapability(capability) && !declared.some(item => item.id === capability))) return copy.unavailable;
+  // A rule grants a declared capability workspace-wide only, so one granted per Site or process cannot be linked.
+  if (capabilities.some(capability => !isCapability(capability)
+    && !declared.some(item => item.id === capability && item.grant_scope !== 'site_room'))) return copy.unavailable;
   return undefined;
 }
 
@@ -58,6 +60,7 @@ function createError(error: unknown, lang: RuleLang) {
       switch (field.code) {
         case 'forbidden_workspace_admin': return copy.admin;
         case 'sensitive_capability': return copy.sensitive;
+        case 'unsupported_site_room_capability':
         case 'unknown_capability': return copy.unavailable;
       }
     }
@@ -188,7 +191,7 @@ export function DepartmentRuleCreate({ onClose, renderDetail }: DrawerProps) {
               disabled={isPending} onChange={kind => { setScope({ ...INITIAL_SCOPE, kind }); setScopeError(null); writes.reset(); }} /> : null}
           </div>
           {hasSystemScope && systems.isError ? <div role="alert">{COPY.systemError} <Button type="button" variant="secondary" size="sm" onClick={() => void systems.refetch()}>{COPY.retry}</Button></div> : null}
-          {hasSiteScope ? <PermissionScopeTargetFields idPrefix={id} mode="grant" draft={scope}
+          {hasSiteScope ? <PermissionScopeTargetFields capability="scope.read" idPrefix={id} mode="grant" draft={scope}
             onChange={next => { setScope(next); setScopeError(null); writes.reset(); }} disabled={isPending}
             siteError={scopeError === 'site' ? scopeCopy.siteMissing : null}
             roomError={scopeError === 'room' ? scopeCopy.roomMissing : null} /> : null}

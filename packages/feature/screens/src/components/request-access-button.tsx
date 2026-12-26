@@ -459,7 +459,7 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
     if (tracksEligibility && submitted) receiptConfirm.current?.focus();
   }, [tracksEligibility, submitted]);
   const needsScopeCandidates = Boolean(open && scopeTarget);
-  const scopeCandidates = usePermissionScopeCandidates(needsScopeCandidates);
+  const scopeCandidates = usePermissionScopeCandidates(SCOPE_CAPABILITY, needsScopeCandidates);
   const scopeReadState = needsScopeCandidates ? evaluateScopeCandidates(scopeCandidates) : null;
   let scopeTargetState: ScopeTargetState | null = null;
   if (scopeReadState !== null) {
@@ -509,7 +509,7 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
     );
   } else if (scopeTarget && !exactTarget && scopeKind === 'site_room') {
     scopeFields = (
-      <PermissionScopeTargetFields
+      <PermissionScopeTargetFields capability={SCOPE_CAPABILITY}
         idPrefix="permission-request-scope"
         mode="request"
         showSite={false}

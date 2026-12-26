@@ -189,6 +189,8 @@ function candidateLabel(
   lang: GrantLang,
 ): string {
   const copy = PERMISSION_GRANTS_COPY[lang];
+  // A Site·process candidate has no scope of its own yet; the chosen target names it.
+  if (candidate.scope_kinds !== undefined) return getCapabilityDisplayLabel(candidate.capability, declared, lang);
   const scope = candidate.managed_system_id
     ? (managedSystemNames[candidate.managed_system_id] ??
       `${copy.directGrant.system} · ${shortId(candidate.managed_system_id)}`)
@@ -641,12 +643,14 @@ function DirectGrantFields({
   const [presetOrigin, setPresetOrigin] = React.useState<string | null>(null);
   const [scopeSite, setScopeSite] = React.useState(initialScope?.site ?? '');
   const [scopeRoom, setScopeRoom] = React.useState(initialScope?.room ?? '');
-  // The advisory `scope.read` candidate names the Site·공정 kinds; its catalog values come from the candidate read.
-  const scopeCandidate = options.candidates.find((candidate) => candidate.scope_kinds !== undefined);
+  // Advisory candidates that name the Site·공정 kinds: `scope.read` and the declared capabilities granted that way
+  // (ADR-0192). Their catalog values come from the candidate read.
+  const scopeCandidates = options.candidates.filter((candidate) => candidate.scope_kinds !== undefined);
+  const scopeReadCandidate = scopeCandidates.find((candidate) => candidate.capability === 'scope.read');
   const systemCandidates = options.candidates.filter((candidate) => candidate.scope_kinds === undefined);
   // ADR-0157: declared capabilities come from the server's grant options (already filtered by the recipient's Role Level).
   const declaredCandidateIds = [...new Set(systemCandidates.map((candidate) => candidate.capability).filter(isDeclaredCapabilityId))];
-  const declared = useDeclaredCapabilities(declaredCandidateIds.length > 0);
+  const declared = useDeclaredCapabilities(options.candidates.some((candidate) => isDeclaredCapabilityId(candidate.capability)));
   const scopeGrant = grantScopeKind !== 'managed_system' ? grantScopeKind : null;
   const scopeDraft =
     scopeGrant !== null ? { kind: scopeGrant, site: scopeSite, room: scopeRoom } : null;
@@ -703,10 +707,13 @@ function DirectGrantFields({
     return candidate ? [candidate] : [];
   });
   const selectedCandidate = selectedCandidates[0];
+  // With `scope.read` alone there is nothing to choose. A choice the server no longer offers must stay correctable.
+  const showScopeCapabilities = scopeCandidates.some(candidate => candidate !== scopeReadCandidate) ||
+    (scopeCandidates.length > 0 && selectedCandidate === undefined);
   const labelOf = (candidate: DirectGrantCandidate) => candidateLabel(candidate, managedSystemNames, declared, lang);
   let selectedSummary: string | null = null;
-  if (scopeDraft && scopeReady) {
-    selectedSummary = `${getCapabilityDisplayLabel('scope.read', [], lang)} · ${formatPermissionScopeTarget(scopeDraft.kind, scopeDraft.site, scopeDraft.room, lang)}`;
+  if (scopeDraft && scopeReady && selectedCandidate) {
+    selectedSummary = `${labelOf(selectedCandidate)} · ${formatPermissionScopeTarget(scopeDraft.kind, scopeDraft.site, scopeDraft.room, lang)}`;
   } else if (!scopeDraft && selectedCandidate) {
     selectedSummary = selectedCandidates.map(labelOf).join(', ');
   }
@@ -877,7 +884,7 @@ function DirectGrantFields({
             {directGrant.adminRoleNote}
           </p>
         ) : null}
-        {scopeCandidate ? (
+        {scopeCandidates.length > 0 ? (
           <PermissionGrantScopeSelect<GrantScopeKind>
             label={scopeCopy.kind}
             value={grantScopeKind}
@@ -890,7 +897,12 @@ function DirectGrantFields({
               setGrantScopeKind(kind);
               setScopeSite('');
               setScopeRoom('');
-              setSelectedCandidateKeys(kind === 'managed_system' ? [] : [candidateKey(scopeCandidate)]);
+              // The chosen capability survives a change between Site and Site·공정.
+              setSelectedCandidateKeys(keys => {
+                if (kind === 'managed_system') return [];
+                if (scopeGrant !== null && selectedCandidate) return keys;
+                return scopeReadCandidate ? [candidateKey(scopeReadCandidate)] : [];
+              });
               setGovernanceConfirmed(false);
               setPolicyCitation('');
               setPeerReviewerAbsence('');
@@ -898,9 +910,32 @@ function DirectGrantFields({
             disabled={pending}
           />
         ) : null}
-        {scopeDraft !== null ? (
+        {scopeDraft !== null && showScopeCapabilities ? (
+          <GroupedSelectionList mode="single" density="compact" hideDisabled required
+            messages={{ ...GROUPED_SELECTION_MESSAGES[lang], hiddenItems: directGrant.hiddenItems }}
+            aria-label={directGrant.optionLabel} searchPlaceholder={directGrant.searchCapabilities}
+            groups={groupPermissionItems(scopeCandidates.map(candidate => {
+              const { capability } = candidate;
+              const item = isDeclaredCapabilityId(capability) ? declaredSelectionItem(capability, declared, lang) : permissionSelectionItem(capability, lang);
+              return { ...item, capability, id: candidateKey(candidate) };
+            }), lang)}
+            value={selectedCandidate ? candidateKey(selectedCandidate) : null}
+            onChange={key => {
+              if (pending || key === selectedCandidateKeys[0]) return;
+              clearErrorAndUpdate(() => {
+                setSelectedCandidateKeys([key]);
+                setScopeSite('');
+                setScopeRoom('');
+                setGovernanceConfirmed(false);
+                setPolicyCitation('');
+                setPeerReviewerAbsence('');
+              });
+            }} />
+        ) : null}
+        {scopeDraft !== null ? (showScopeCapabilities && !selectedCandidate ? null : (
           <PermissionScopeTargetFields
             idPrefix="direct-grant-scope"
+            capability={selectedCandidate?.capability ?? 'scope.read'}
             mode="grant"
             draft={scopeDraft}
             onChange={(next) =>
@@ -911,7 +946,7 @@ function DirectGrantFields({
             }
             disabled={pending}
           />
-        ) : (
+        )) : (
         <div className="flex flex-col gap-3">
         {groups.isError ? <p role="status">{directGrant.groupReadError}</p> : null}
         {presetOrigin ? <PermissionGrantScopeSelect

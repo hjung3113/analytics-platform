@@ -254,11 +254,16 @@ permission-blocked and initial-error screens do not render the control.
 ### PermissionScopeTargetFields (Site·공정 permission target)
 
 `packages/feature/screens/src/components/PermissionScopeTargetFields.tsx` renders the
-Site and 공정 `Select`s of a `scope.read` target (ADR-0154 decision 6). The request
+Site and 공정 `Select`s of the target of one capability (ADR-0154 decision 6):
+`scope.read`, or a declared capability granted per Site (ADR-0192). The request
 dialog, the requester's 권한 요청 page and the 권한 부여 form consume it; each
 host owns its own scope-kind control. Choices come only from
 `GET /permission-requests/scope-candidates` (decision 5): `request` mode offers
-what the caller does not hold yet, `grant` mode the whole catalog. Copy and
+what the caller does not hold yet, `grant` mode the whole catalog. The required
+`capability` prop picks whose coverage is read (`?capability=`, absent for
+`scope.read`); a host that changes it clears the chosen Site and 공정. The 권한
+요청 page and the 권한 부여 form put the shared `GroupedSelectionList` in single
+mode above these fields only when such a declared capability is offered. Copy and
 target labels live in `lib/copy/permission-scope.ts`.
 
 

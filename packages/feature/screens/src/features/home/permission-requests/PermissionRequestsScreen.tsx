@@ -211,7 +211,8 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   const [scopeRoom, setScopeRoom] = React.useState('');
   const scopeKind: PermissionScopeTargetKind | null = targetKind === 'capability' ? null : targetKind;
   const isScope = scopeKind !== null;
-  const scopeCandidates = usePermissionScopeCandidates(isScope);
+  const [scopeCapability, setScopeCapability] = React.useState('scope.read');
+  const scopeCandidates = usePermissionScopeCandidates(scopeCapability, isScope);
   const [selection, setSelection] = React.useState<CapabilitySelection | null>(null);
   const requiresScreenRole = (capability: string) =>
     isRoleLevel(roleLevel) && !grantOpensScreensFor(capability, roleLevel);
@@ -225,10 +226,14 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   const capabilityRef = React.useRef<HTMLDivElement>(null);
   const reasonRef = React.useRef<HTMLTextAreaElement>(null);
 
-  // ADR-0157: the bundle's declared capabilities the reader's Role Level may request, after the platform ones. A declared
-  // capability is granted workspace-wide only, so it never asks for a Managed System.
+  // ADR-0157: the bundle's declared capabilities the reader's Role Level may request, after the platform ones. One
+  // granted per Site or process (ADR-0192) is asked for in the Site modes only; the others are workspace-wide and take no Managed System.
   const declared = useDeclaredCapabilities();
-  const requestableDeclared = declared.filter((item) => item.requestable);
+  const requestableDeclared = declared.filter((item) => item.requestable && item.grant_scope !== 'site_room');
+  const scopeDeclared = declared.filter((item) => item.requestable && item.grant_scope === 'site_room');
+  // With no such capability the Site modes ask for `scope.read` alone and show no list.
+  const showScopeCapabilities = scopeDeclared.length > 0 || scopeCapability !== 'scope.read';
+  const scopeCapabilityOffered = scopeCapability === 'scope.read' || scopeDeclared.some((item) => item.id === scopeCapability);
   // Until the reader's Role Level is known every requestable capability is listed; the server still decides.
   const requestablePlatform = REQUESTABLE_CAPABILITIES.filter(capability => !isRoleLevel(roleLevel) || roleLevelMayHold(capability, roleLevel));
   const requestable: string[] = [...requestablePlatform, ...requestableDeclared.map(item => item.id)];
@@ -261,7 +266,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   const requestDetails = { reason: trimmedReason, ...(requestReturnTo ? { return_route_intent: requestReturnTo } : {}) };
   // A changed request body gets a new key; a retry of the same body reuses it.
   const { key, markConsumed } = useIdempotencyKey(JSON.stringify(isScope
-    ? [targetKind, scopeSite, scopeRoom, requestDetails]
+    ? [targetKind, scopeCapability, scopeSite, scopeRoom, requestDetails]
     : [capabilities, sentManagedSystemId, origin?.id, requestDetails]));
 
   function resetRequest() {
@@ -270,6 +275,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
     setSubmitError(null);
     setManagedSystemId('');
     setRequestReturnTo(undefined);
+    setScopeCapability('scope.read');
     setScopeSite('');
     setScopeRoom('');
     setReason('');
@@ -283,7 +289,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
       return createPermissionRequest(
         scopeKind !== null
           ? {
-              requested_capability: 'scope.read',
+              requested_capability: scopeCapability,
               requested_scope_kind: scopeKind,
               requested_scope_site: scopeSite,
               ...(scopeKind === 'site_room' ? { requested_scope_room: scopeRoom } : {}),
@@ -340,7 +346,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   const scopeState = scopeKind ? evaluateScopeTarget(scopeCandidates, { kind: scopeKind, site: scopeSite, room: scopeRoom }, 'request', { copy: scopeCopy }) : null;
   const scopeUnavailable = scopeState !== null && ['loading', 'error', 'no-sites', 'no-rooms'].includes(scopeState.kind);
   const validation = {
-    capability: !isScope && capabilities.length === 0 ? COPY.capabilityMissing : '',
+    capability: (isScope ? !scopeCapabilityOffered : capabilities.length === 0) ? COPY.capabilityMissing : '',
     system: !isScope && (systemMissing || noSystemsAvailable) ? COPY.managedSystemMissing : '',
     site: scopeState?.kind === 'missing-site' ? scopeState.notice : '',
     room: scopeState?.kind === 'missing-room' ? scopeState.notice : '',
@@ -356,12 +362,13 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   else if (scopeUnavailable) disabledReason = { describedBy: 'permission-request-scope-status' };
   else disabledReason = Object.values(validation).find(Boolean);
   const surface = useFormSurface({
-    values: { targetKind, capability: JSON.stringify(capabilities), system: managedSystemId, origin: origin?.id, site: scopeSite, room: scopeRoom, reason },
+    values: { targetKind, capability: JSON.stringify(capabilities), system: managedSystemId, origin: origin?.id, scopeCapability, site: scopeSite, room: scopeRoom, reason },
     defaults: {
       targetKind: submittedKind ?? 'capability',
       capability: JSON.stringify(openerActive ? initialCapabilities : []),
       system: openerActive ? openerSystem : '',
       origin: openerActive ? linkedGroup?.origin?.id : undefined,
+      scopeCapability: 'scope.read',
       site: '',
       room: '',
       reason: '',
@@ -414,8 +421,21 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
     onCapabilityChange(next, null);
   };
 
+  // Held Sites differ per capability, so a chosen target never carries over to another one.
+  const onScopeCapabilityChange = (next: string) => {
+    if (mutation.isPending || next === scopeCapability) return;
+    setScopeCapability(next);
+    setScopeSite('');
+    setScopeRoom('');
+    setSubmitError(null);
+    surface.clearError('capability');
+    surface.clearError('site');
+    surface.clearError('room');
+  };
+
   function pickGroup(group: PermissionGroupItem, next: string[]) {
     setTargetKind('capability');
+    setScopeCapability('scope.read');
     onCapabilityChange(next, { id: group.id, capabilities: group.capabilities });
   }
 
@@ -436,11 +456,13 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
           value={targetKind}
           onValueChange={(next) => {
             setTargetKind(next as TargetKind);
+            if (next === 'capability') setScopeCapability('scope.read');
             setSelectionVersion(version => version + 1);
             setSelection({ selected: capabilities, origin: null });
             setBatchError(null);
             setScopeSite('');
             setScopeRoom('');
+            surface.clearError('capability');
             surface.clearError('site');
             surface.clearError('room');
           }}
@@ -464,6 +486,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   const scopeFields = scopeKind !== null ? (
     <PermissionScopeTargetFields
       idPrefix="permission-request-scope"
+      capability={scopeCapability}
       mode="request"
       draft={{ kind: scopeKind, site: scopeSite, room: scopeRoom }}
       onChange={(next) => {
@@ -478,7 +501,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
     />
   ) : null;
 
-  const capabilityField = (
+  const capabilityFrame = (list: React.ReactNode) => (
     <div className="flex flex-col gap-2">
       <div
         ref={capabilityRef}
@@ -503,6 +526,12 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
         )}
       </div>
       <div className="rounded-md border border-border-subtle p-4 [--grouped-selection-sticky-top:var(--page-sticky-offset,0px)]">
+        {list}
+      </div>
+    </div>
+  );
+
+  const capabilityField = capabilityFrame(
         <GroupedSelectionList mode="multiple" density="comfortable" selectionSummary="count"
           messages={SELECTION_COPY}
           aria-label={COPY.listLabel} searchPlaceholder={COPY.search}
@@ -517,10 +546,21 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
             ...requestableDeclared.map(item => ({ ...declaredSelectionItem(item.id, declared, lang), capability: item.id as `ext.${string}` })),
           ].map(item => ({ ...item,
             ...(batchError?.capability === item.id ? { badge: { label: COPY.rejected, tone: 'danger' as const } } : {}),
-          })), lang)} />
-      </div>
-    </div>
+          })), lang)} />,
   );
+
+  const scopeCapabilityField = showScopeCapabilities ? capabilityFrame(
+    <GroupedSelectionList mode="single" density="comfortable" required
+      messages={SELECTION_COPY}
+      aria-label={COPY.listLabel} searchPlaceholder={COPY.search}
+      aria-invalid={Boolean(capabilityError)}
+      aria-describedby={capabilityError ? 'permission-request-capability-error' : undefined}
+      value={scopeCapability} onChange={onScopeCapabilityChange}
+      groups={groupPermissionItems([
+        { ...permissionSelectionItem('scope.read', lang), capability: 'scope.read' as const },
+        ...scopeDeclared.map(item => ({ ...declaredSelectionItem(item.id, declared, lang), capability: item.id as `ext.${string}` })),
+      ], lang)} />,
+  ) : null;
 
   const managedSystemField = showManagedSystem ? (
     <div className="flex flex-col gap-2">
@@ -681,7 +721,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
     <>
       <form {...surface.formProps} ref={attachForm} aria-labelledby={labelledBy}>
         <FormLayout header={header} actions={actions} summary={summary}>
-          {isScope ? <>{scopeFields}{reasonField}</> : capabilityField}
+          {isScope ? <>{scopeCapabilityField}{scopeFields}{reasonField}</> : capabilityField}
         </FormLayout>
       </form>
       {surface.confirmation}
@@ -800,7 +840,8 @@ function MyRequests({ id, labelledBy, hidden }: { id: string; labelledBy: string
                   const capability = getCapabilityDisplayLabel(row.requested_capability, declared, lang);
                   const scopeTarget = requestedScopeTargetLabel(row, lang);
                   const system = scopeTarget ?? systemName(row.requested_managed_system_id);
-                  const rowLabel = scopeTarget ?? `${capability} · ${system}`;
+                  // A Site can carry requests for several capabilities; Site read keeps the short name.
+                  const rowLabel = scopeTarget !== null && row.requested_capability === 'scope.read' ? scopeTarget : `${capability} · ${system}`;
                   return <TableRow
                     key={row.id}
                     ref={(el) => {

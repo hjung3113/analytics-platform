@@ -139,6 +139,7 @@ export function PermissionScopeCandidatesStatus({
 
 export function PermissionScopeTargetFields({
   idPrefix,
+  capability,
   draft,
   onChange,
   mode,
@@ -150,6 +151,8 @@ export function PermissionScopeTargetFields({
   roomRef,
 }: {
   idPrefix: string;
+  /** The capability being targeted: Sites and processes are offered by what is held of this one. */
+  capability: string;
   draft: PermissionScopeTargetDraft;
   onChange: (next: PermissionScopeTargetDraft) => void;
   mode: 'request' | 'grant';
@@ -163,7 +166,7 @@ export function PermissionScopeTargetFields({
 }): React.ReactElement {
   const lang = useHostLang();
   const copy = GRANT_SCOPE_TEXT[lang];
-  const candidates = usePermissionScopeCandidates(true);
+  const candidates = usePermissionScopeCandidates(capability);
 
   const statusId = `${idPrefix}-status`;
   const readState = evaluateScopeCandidates(candidates, copy);

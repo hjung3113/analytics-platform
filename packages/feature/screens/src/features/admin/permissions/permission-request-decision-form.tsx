@@ -241,7 +241,7 @@ export function PermissionRequestDecisionForm({
   const availableActions = actions.filter(({ value }) =>
     request.allowed_actions.includes(value === 'need-more-info' ? 'need_more_info' : value) &&
     // Site·공정 grants have no explicit deny (ADR-0154 decision 2); revocation does that job.
-    !(value === 'deny' && (batch || request.requested_capability === 'scope.read')),
+    !(value === 'deny' && (batch || request.requested_scope_kind === 'site' || request.requested_scope_kind === 'site_room')),
   );
   const showRefusalHelp = availableActions.some(({ value }) => value === 'reject') &&
     availableActions.some(({ value }) => value === 'deny');
@@ -619,6 +619,7 @@ export function PermissionRequestDecisionForm({
       ) : null}
       {action === 'approve' && siteRequest !== null && siteCandidateOffered ? (
         <SiteApprovalScopeSelect
+          capability={request.requested_capability}
           site={siteRequest}
           value={scopeNarrow}
           onChange={setScopeNarrow}
@@ -845,11 +846,13 @@ export function PermissionRequestDecisionForm({
 // Room names for narrowing come only from the candidate read (ADR-0154 decision 5); the selected detail carries
 // the requested target alone. Mounted only while a Site request is being approved.
 function SiteApprovalScopeSelect({
+  capability,
   site,
   value,
   onChange,
   disabled,
 }: {
+  capability: string;
   site: string;
   value: string;
   onChange: (value: string) => void;
@@ -858,7 +861,7 @@ function SiteApprovalScopeSelect({
   const lang = useHostLang();
   const decisionCopy = PERMISSION_DECISION_TEXT[lang];
   const scopeCopy = GRANT_SCOPE_TEXT[lang];
-  const candidates = usePermissionScopeCandidates(true);
+  const candidates = usePermissionScopeCandidates(capability);
   const rooms = candidates.data ? scopeRoomsFor(candidates.data, site, 'grant') : [];
   return (
     <label
