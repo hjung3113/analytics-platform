@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useRef, useState, type ChangeEvent, type ReactN
 import { createPortal } from 'react-dom';
 import type { Result } from '@ap/contracts';
 import { useMessages } from '@ap/kernel';
-import { Button, FieldLabel, FormField, Input } from '@ap/ui';
+import { Button, FieldLabel, FormField, Input, useFormSurface } from '@ap/ui';
 import { X } from 'lucide-react';
 import { COMPONENTS_MESSAGES } from '../messages';
 import type { StatusChangeTarget } from '../status-change/StatusChangeControl';
@@ -129,6 +129,8 @@ export type BatchActionBarProps<Row, Request> = {
   onSuccess?(count: number): void;
   /** Report settled outcomes when an unmount interrupts a wait. */
   onLeaveDuringWait?: LeaveNotice;
+  /** Outside `PlatformDataTable.rowSelection`, pass unconfirmed rows as the 3rd `onLeaveDuringWait` argument instead of merging them into `failures`. Default `false`. */
+  separateUnknownOnLeave?: boolean;
   onClear?(): void;
   /** Places compact selection controls in a caller-owned toolbar. Results stay where the bar is mounted. */
   renderToolbar?(controls: ReactNode): ReactNode;
@@ -195,7 +197,7 @@ function isUnknownUnderOfferedActions<Request>(
 }
 
 export function BatchActionBar<Row, Request>({
-  rows, selectedIds, getRowId, getRowLabel, actions, onRowsSucceeded, onRowsUnavailable, onRunChange, onSuccess, onLeaveDuringWait, onClear, renderToolbar,
+  rows, selectedIds, getRowId, getRowLabel, actions, onRowsSucceeded, onRowsUnavailable, onRunChange, onSuccess, onLeaveDuringWait, separateUnknownOnLeave = false, onClear, renderToolbar,
 }: BatchActionBarProps<Row, Request>) {
   const t = useMessages(messages);
   const common = useMessages(COMPONENTS_MESSAGES);
@@ -224,9 +226,21 @@ export function BatchActionBar<Row, Request>({
   const [draft, setDraft] = useState<{ actionId: string; reason: string; showReasonError?: boolean } | null>(null);
   const [phase, setPhase] = useState<RunPhase<Request>>({ kind: 'idle' });
   const pending = phase.kind !== 'idle';
-  if (!pending && selectedIds.length === 0 && draft !== null) setDraft(null);
+  if (!pending && selectedIds.length === 0 && draft !== null && !draft.reason.trim()) setDraft(null);
   const action = actions.length === 1 ? actions[0] : actions.find(item => item.id === draft?.actionId);
   const reason = draft?.actionId === action?.id ? draft?.reason ?? '' : '';
+  const hasTypedReason = Boolean(
+    draft && draft.reason.trim().length > 0 && actions.some(item => item.id === draft.actionId && item.reason !== 'forbidden'),
+  );
+  const surface = useFormSurface({
+    values: { draft },
+    dirty: !pending && hasTypedReason,
+    active: !pending && hasTypedReason,
+    modal: true,
+    leaves: 'path',
+    onSubmit: () => {},
+    onRouteDiscard: () => setDraft(null),
+  });
   const reasonError = action?.reason === 'required' && draft?.actionId === action.id && draft.showReasonError && !reason.trim();
   const byId = new Map(rows.map(row => [getRowId(row), row]));
   const selection = new Map(selectedIds.map(id => {
@@ -515,7 +529,7 @@ export function BatchActionBar<Row, Request>({
     const controller = new AbortController();
     const unlock = () => onRunChange?.(null);
     const succeededBefore = mode === 'new' ? 0 : summarize(prior).succeeded;
-    const run: ActiveRun<Request> = { controller, unlock, onLeaveDuringWait, separateUnknown: inSelectionBar, succeededBefore };
+    const run: ActiveRun<Request> = { controller, unlock, onLeaveDuringWait, separateUnknown: inSelectionBar || separateUnknownOnLeave, succeededBefore };
     if (managesFocus) runFocusOrigin.current = summaryRef.current?.ownerDocument.activeElement ?? null;
     activeRun.current = run;
     onRunChange?.(controller.signal);
@@ -545,7 +559,10 @@ export function BatchActionBar<Row, Request>({
     const completed = summarize(records);
     const newlySucceeded = completed.succeeded - succeededBefore;
     if (newlySucceeded > 0) onSuccess?.(newlySucceeded);
-    if (mode === 'new' && completed.failures.length === 0 && completed.unknowns.length === 0) setDraft(null);
+    if (mode === 'new' && completed.failures.length === 0 && completed.unknowns.length === 0) {
+      surface.markSaved();
+      setDraft(null);
+    }
   }
 
   function clear() {
@@ -606,7 +623,8 @@ export function BatchActionBar<Row, Request>({
         {renderToolbar ? <span className="@max-xl/batch:leading-none">{label}</span> : label}
       </Button>;
     })}
-    {onClear && !inSelectionBar && <Button type="button" variant="ghost" size="toolbar" disabled={phase.kind === 'running' || undoing} onClick={clear}
+    {onClear && !inSelectionBar && <Button type="button" variant="ghost" size="toolbar" disabled={phase.kind === 'running' || undoing}
+      onClick={() => { if (!pending && hasTypedReason) surface.requestExit(clear); else clear(); }}
       className={renderToolbar ? '@max-xl/batch:w-8' : undefined}
       aria-label={renderToolbar ? t('clear') : undefined} title={renderToolbar ? t('clear') : undefined}>
       {renderToolbar ? <>
@@ -723,6 +741,7 @@ export function BatchActionBar<Row, Request>({
         {confirmUnknownButton}
         {undoButton}
       </div>}
+      {surface.confirmation}
     </div>;
   }
   return <div className={frameClass}>
@@ -772,5 +791,6 @@ export function BatchActionBar<Row, Request>({
     {failureList}
     {retryButton}
     {earlierList}
+    {surface.confirmation}
   </div>;
 }

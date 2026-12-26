@@ -62,7 +62,7 @@ function GrantBatch({ copy, rows, canSend, prepare, send, onSuccess, onLeaveDuri
       focusAfterClear.current = selection.selectedIds;
       anchor.current = null;
       selection.clear();
-    }} onSuccess={onSuccess} onLeaveDuringWait={onLeaveDuringWait}
+    }} onSuccess={onSuccess} onLeaveDuringWait={onLeaveDuringWait} separateUnknownOnLeave
     onRunChange={signal => {
       runSignal.current = signal;
       setSelectionLocked(signal !== null);

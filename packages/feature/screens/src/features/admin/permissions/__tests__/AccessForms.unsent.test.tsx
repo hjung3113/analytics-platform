@@ -14,6 +14,7 @@ import { FormSurfaceHost, type FormSurfaceGuardProps } from '@ap/ui';
 import { RequestAccessButton } from '../../../../components/request-access-button';
 import { OwnerPermissionRequestDialog } from '../../../home/OwnerPermissionRequestDialog';
 import { PermissionGrantDetail } from '../permission-grant-detail';
+import { PermissionDirectGrantForm } from '../permission-direct-grant-form';
 import { GroupEditorDialog, SharePermissionGroupDialog, isGroupDraftDirty } from '../permission-group-parts';
 import { PermissionRequestDetail } from '../permission-request-detail';
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
@@ -307,6 +308,267 @@ describe('3. PermissionGrantActionForm + PermissionGrantDetail unsent text (#480
     fireEvent.click(screen.getByRole('button', { name: /닫기/ }));
     expect(asking()).toBeNull();
     expect(onClose).toHaveBeenCalledOnce();
+  });
+});
+
+describe('6. PermissionDirectGrantForm unsent text (#4801)', () => {
+  const cancelButton = () => {
+    const button = screen.getAllByRole('button', { name: '취소' }).at(-1);
+    if (!button) throw new Error('missing cancel button');
+    return button;
+  };
+  const SYS_ACTOR = '10000000-0000-4000-8000-000000000055';
+  const grantOptionsFor = (actorId: string) => ({
+    recipient: { id: actorId, display_name: actorId === SYS_ACTOR ? '시스템 봇' : '대상 사용자', role_level: 'developer' },
+    self_policy: 'allowed',
+    self_approval_required: true,
+    candidates: [
+      {
+        capability: 'voc.triage',
+        managed_system_id: SYSTEM,
+        governance_required: false,
+        preflight: { state: 'available' },
+      },
+      {
+        capability: 'scope.read',
+        managed_system_id: null,
+        scope_kinds: ['site', 'site_room'],
+        governance_required: false,
+        preflight: { state: 'available' },
+      },
+    ],
+  });
+
+  it('asks on Cancel, X, Escape, reload and leave when recipient or reason is changed, and stays clean when nothing changed', async () => {
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/actors')) {
+        return json({
+          actors: [
+            { id: UUID2, display_name: '대상 사용자', email: 'u2@example.test', actor_type: 'internal_member' },
+            { id: SYS_ACTOR, display_name: '시스템 봇', email: '', actor_type: 'system' },
+          ],
+        });
+      }
+      if (url.includes('/permissions/grant-options')) return json(grantOptionsFor(UUID2));
+      if (url.includes('/permission-groups')) return json({ items: [] });
+      return prevFetch(input, init);
+    }) as typeof globalThis.fetch;
+
+    const onOpenChange = vi.fn();
+    wrap(
+      <PermissionDirectGrantForm
+        open
+        selectionContext="grants:"
+        managedSystemNames={{ [SYSTEM]: 'MARS' }}
+        activeGrants={[]}
+        cacheReturnedGrant={vi.fn()}
+        onOpenChange={onOpenChange}
+        onCreated={vi.fn()}
+      />,
+    );
+
+    // Clean: Cancel closes without asking.
+    expect(reloadAsks()).toBe(false);
+    fireEvent.click(cancelButton());
+    expect(asking()).toBeNull();
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    onOpenChange.mockClear();
+
+    // Pick recipient kind -> dirty, asks on Cancel & Escape & reload.
+    fireEvent.click(screen.getByRole('combobox', { name: '대상자 유형' }));
+    fireEvent.click(await screen.findByRole('option', { name: '시스템 Actor' }));
+    await waitFor(() => expect(reloadAsks()).toBe(true));
+
+    fireEvent.click(cancelButton());
+    expect(asking()).toBeVisible();
+    answer('계속 작성');
+    await waitFor(() => expect(asking()).toBeNull());
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(screen.getByTestId('permission-direct-grant-dialog'), { key: 'Escape' });
+    expect(asking()).toBeVisible();
+    answer('버리기');
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it('keeps a prefilled draft clean even when a system actor kind is restored late from the actor list, and asks once changed', async () => {
+    let releaseActors!: () => void;
+    const actorsGate = new Promise<void>((resolve) => { releaseActors = resolve; });
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/actors')) {
+        await actorsGate;
+        return json({
+          actors: [{ id: SYS_ACTOR, display_name: '시스템 봇', email: '', actor_type: 'system' }],
+        });
+      }
+      if (url.includes('/permissions/grant-options')) return json(grantOptionsFor(SYS_ACTOR));
+      if (url.includes('/permission-groups')) return json({ items: [] });
+      return prevFetch(input, init);
+    }) as typeof globalThis.fetch;
+
+    const onOpenChange = vi.fn();
+    const draft = {
+      actorId: SYS_ACTOR,
+      capability: 'voc.triage',
+      managedSystemId: SYSTEM,
+      reason: '사전 입력 사유',
+      expirationDate: '',
+    };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    client.setQueryData(permissionCheckQueryOptions({ capability: 'workspace.admin' }).queryKey, { state: 'approved' });
+    const formProps = {
+      draft,
+      selectionContext: 'grants:',
+      managedSystemNames: { [SYSTEM]: 'MARS' },
+      activeGrants: [],
+      cacheReturnedGrant: vi.fn(),
+      onOpenChange,
+      onCreated: vi.fn(),
+    };
+    const view = render(
+      <HostSeamProvider value={seam}>
+        <QueryClientProvider client={client}>
+          <PermissionDirectGrantForm {...formProps} open={false} />
+        </QueryClientProvider>
+      </HostSeamProvider>,
+    );
+    view.rerender(
+      <HostSeamProvider value={seam}>
+        <QueryClientProvider client={client}>
+          <PermissionDirectGrantForm {...formProps} open />
+        </QueryClientProvider>
+      </HostSeamProvider>,
+    );
+
+    const reason = await screen.findByRole('textbox', { name: /사유/ });
+    expect(reason).toHaveValue('사전 입력 사유');
+    expect(reloadAsks()).toBe(false);
+
+    // Actor list arrives late and restores recipientKind to 'system': still clean.
+    releaseActors();
+    await screen.findByTestId('direct-grant-system-actor-note');
+    expect(reloadAsks()).toBe(false);
+
+    // Cancel without editing does not ask.
+    fireEvent.click(cancelButton());
+    expect(asking()).toBeNull();
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    onOpenChange.mockClear();
+
+    // Edit reason -> dirty -> asks on Cancel.
+    fireEvent.change(reason, { target: { value: '변경된 사유' } });
+    await waitFor(() => expect(reloadAsks()).toBe(true));
+    fireEvent.click(cancelButton());
+    expect(asking()).toBeVisible();
+    answer('계속 작성');
+    await waitFor(() => expect(asking()).toBeNull());
+    expect(reason).toHaveValue('변경된 사유');
+  });
+
+  it('asks through the same guard when clicking an error callout link that leaves the dialog', async () => {
+    const navigate = vi.fn();
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'POST' && url.includes('/permissions/grants')) {
+        return json({
+          code: 'conflict.capability_already_denied',
+          message: 'denied',
+          detail: { lift_route: '/admin/permissions/grants?tab=denies' },
+        }, 409);
+      }
+      if (url.includes('/me')) {
+        return json({
+          actor: { id: UUID3, external_id: 'admin-1', email: 'admin@example.test', display_name: '관리자', role_level: 'admin' },
+          workspace_id: 'ws-1',
+        });
+      }
+      if (url.includes('/actors')) {
+        return json({
+          actors: [{ id: UUID2, display_name: '대상 사용자', email: 'u2@example.test', actor_type: 'internal_member' }],
+        });
+      }
+      if (url.includes('/permissions/grant-options')) return json(grantOptionsFor(UUID2));
+      if (url.includes('/permission-groups')) return json({ items: [] });
+      return prevFetch(input, init);
+    }) as typeof globalThis.fetch;
+
+    const onOpenChange = vi.fn();
+    const linkSeam: HostSeam = {
+      ...seam,
+      canLink: () => true,
+      Link: ({ to, children, onClick }) => (
+        <a
+          href={to}
+          onClick={(e) => {
+            (onClick as ((ev: React.MouseEvent) => void) | undefined)?.(e);
+            if (!e.defaultPrevented) {
+              e.preventDefault();
+              navigate(to);
+            }
+          }}
+        >
+          {children}
+        </a>
+      ),
+      useNavigate: () => navigate,
+    };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    client.setQueryData(permissionCheckQueryOptions({ capability: 'workspace.admin' }).queryKey, { state: 'approved' });
+    const formProps = {
+      draft: {
+        actorId: UUID2,
+        capability: 'voc.triage',
+        managedSystemId: SYSTEM,
+        reason: '',
+        expirationDate: '',
+      },
+      selectionContext: 'grants:',
+      managedSystemNames: { [SYSTEM]: 'MARS' },
+      activeGrants: [],
+      cacheReturnedGrant: vi.fn(),
+      onOpenChange,
+      onCreated: vi.fn(),
+    };
+    const view = render(
+      <HostSeamProvider value={linkSeam}>
+        <QueryClientProvider client={client}>
+          <PermissionDirectGrantForm {...formProps} open={false} />
+        </QueryClientProvider>
+      </HostSeamProvider>,
+    );
+    view.rerender(
+      <HostSeamProvider value={linkSeam}>
+        <QueryClientProvider client={client}>
+          <PermissionDirectGrantForm {...formProps} open />
+        </QueryClientProvider>
+      </HostSeamProvider>,
+    );
+
+    const reason = await screen.findByRole('textbox', { name: /사유/ });
+    fireEvent.change(reason, { target: { value: '권한 부여 사유' } });
+    fireEvent.click(screen.getByTestId('direct-grant-submit'));
+
+    const denyLink = await screen.findByRole('link', { name: '차단 해제 화면 보기' });
+    fireEvent.click(denyLink);
+    expect(asking()).toBeVisible();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+
+    answer('계속 작성');
+    await waitFor(() => expect(asking()).toBeNull());
+    expect(navigate).not.toHaveBeenCalled();
+
+    fireEvent.click(denyLink);
+    expect(asking()).toBeVisible();
+    answer('버리기');
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(navigate).toHaveBeenCalledWith('/admin/permissions/grants?tab=denies');
   });
 });
 

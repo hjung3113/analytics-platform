@@ -2840,7 +2840,8 @@ const MATRIX_CASES: MatrixCase[] = [
       h.clickRetry();
       await h.flush();
       expect(h.confirmCalls).toHaveLength(2);
-      await h.openAndRun('Open');
+      h.clickAction('Open');
+      await h.flush();
       expect(h.confirmCalls).toHaveLength(3);
 
       h.view.unmount();

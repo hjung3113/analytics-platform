@@ -22,14 +22,11 @@ type Entry =
   | { state: 'asks'; by?: string }
   /** Keeps the text, so leaving loses nothing. */
   | { state: 'keeps'; how: string }
-  | { state: 'exception'; reason: string }
-  /** Still loses text. The issue that fixes it removes the entry. */
-  | { state: 'temporary'; issue: string };
+  | { state: 'exception'; reason: string };
 
 const asks = (by?: string): Entry => ({ state: 'asks', ...(by === undefined ? {} : { by }) });
 const keeps = (how: string): Entry => ({ state: 'keeps', how });
 const exception = (reason: string): Entry => ({ state: 'exception', reason });
-const TO_FIX: Entry = { state: 'temporary', issue: '#4801' };
 
 const WRITING_FILES: Readonly<Record<string, Entry>> = {
   'menus/log-dev/log-analysis/src/pages/ExplorerPanels.tsx': asks(),
@@ -57,7 +54,7 @@ const WRITING_FILES: Readonly<Record<string, Entry>> = {
   'packages/feature/screens/src/components/request-access-button.tsx': asks(),
   'packages/feature/screens/src/features/admin/analytics-areas/AnalyticsAreaDialogs.tsx': exception('a one-word slug and a short name'),
   'packages/feature/screens/src/features/admin/managed-systems/ManagedSystemsDialogs.tsx': asks(),
-  'packages/feature/screens/src/features/admin/permissions/permission-direct-grant-form.tsx': TO_FIX,
+  'packages/feature/screens/src/features/admin/permissions/permission-direct-grant-form.tsx': asks(),
   'packages/feature/screens/src/features/admin/permissions/permission-grant-action-form.tsx': asks(),
   'packages/feature/screens/src/features/admin/permissions/permission-group-parts.tsx': asks(),
   'packages/feature/screens/src/features/admin/permissions/permission-request-decision-form.tsx': asks(),
@@ -90,7 +87,7 @@ const WRITING_FILES: Readonly<Record<string, Entry>> = {
   'packages/feature/screens/src/features/voc/components/detail/NoFollowUpSection.tsx': asks(),
   'packages/feature/screens/src/features/voc/components/detail/PublicUpdateComposer.tsx': asks(),
   'packages/feature/screens/src/features/voc/components/detail/PublicUpdateReviewModal.tsx': asks(),
-  'packages/feature/screens/src/features/voc/components/detail/ReporterReplyComposer.tsx': TO_FIX,
+  'packages/feature/screens/src/features/voc/components/detail/ReporterReplyComposer.tsx': asks(),
   'packages/sdk/components/src/activity/RichCommentComposer.tsx': exception('the composer piece itself; its owner holds the text'),
   'packages/sdk/components/src/file-attach/FileAttachmentRegion.tsx': asks(),
   'packages/sdk/components/src/filters/FacetedSetDialog.tsx': exception('a search and a short filter set name'),
@@ -98,7 +95,7 @@ const WRITING_FILES: Readonly<Record<string, Entry>> = {
   'packages/sdk/components/src/saved-view/ShareTargetPicker.tsx': exception('two searches'),
   'packages/sdk/components/src/saved-view/ViewParts.tsx': asks(),
   'packages/sdk/components/src/status-change/StatusChangeControl.tsx': asks(),
-  'packages/sdk/components/src/table/BatchActionBar.tsx': TO_FIX,
+  'packages/sdk/components/src/table/BatchActionBar.tsx': asks(),
   'packages/sdk/components/src/table/ColumnGroupEditor.tsx': exception('a short column group name'),
   'packages/sdk/components/src/table/filterEditor.tsx': exception('table filter values'),
   'packages/sdk/shell/src/saved-view/ApprovalReviewFrame.tsx': asks(),

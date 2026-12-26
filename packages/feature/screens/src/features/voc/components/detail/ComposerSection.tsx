@@ -101,6 +101,7 @@ export function ComposerSection({
   const effectiveActiveTab = isSurfaceVisible(activeTab) ? activeTab : getDefaultTab();
   const [dirtyConfirmOpen, setDirtyConfirmOpen] = React.useState(false);
   const [publicExtraDirty, setPublicExtraDirty] = React.useState(false);
+  const [replyExtraDirty, setReplyExtraDirty] = React.useState(false);
   const [internalExtraDirty, setInternalExtraDirty] = React.useState(false);
   const [discardGeneration, setDiscardGeneration] = React.useState(0);
   const sectionRef = React.useRef<HTMLDivElement>(null);
@@ -137,6 +138,7 @@ export function ComposerSection({
     !isTipTapDocStructurallyEmpty(draft.state.reply) ||
     !isTipTapDocStructurallyEmpty(draft.state.internal) ||
     publicExtraDirty ||
+    replyExtraDirty ||
     internalExtraDirty;
 
   // Reset tab when VOC changes (drafts auto-clear via useComposerDraft).
@@ -145,6 +147,7 @@ export function ComposerSection({
     prevVocIdRef.current = voc.id;
     setActiveTab(getDefaultTab());
     setPublicExtraDirty(false);
+    setReplyExtraDirty(false);
     setInternalExtraDirty(false);
   }
 
@@ -162,6 +165,7 @@ export function ComposerSection({
     onRegisterDiscard(() => {
       clearAll();
       setPublicExtraDirty(false);
+      setReplyExtraDirty(false);
       setInternalExtraDirty(false);
       setDiscardGeneration((n) => n + 1);
     });
@@ -252,10 +256,13 @@ export function ComposerSection({
         {visibility.showReply && (
           <div data-composer-surface="reply" hidden={effectiveActiveTab !== 'reply'}>
             <ReporterReplyComposer
+              discardGeneration={discardGeneration}
               voc={voc}
               me={me}
               draftDoc={draft.state.reply}
               onDraftChange={(doc) => draft.setDraft('reply', doc)}
+              guardedByParent
+              onExtraDirtyChange={setReplyExtraDirty}
               {...(onConversationPosted ? { onPosted: onConversationPosted } : {})}
             />
           </div>

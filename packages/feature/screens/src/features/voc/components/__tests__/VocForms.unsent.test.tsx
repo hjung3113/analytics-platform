@@ -56,7 +56,9 @@ import { InternalCommentComposer } from '../detail/InternalCommentComposer';
 import { NoFollowUpSection } from '../detail/NoFollowUpSection';
 import { PublicUpdateComposer } from '../detail/PublicUpdateComposer';
 import { PublicUpdateReviewModal } from '../detail/PublicUpdateReviewModal';
+import { ReporterReplyComposer } from '../detail/ReporterReplyComposer';
 import { VocDetailBody } from '../detail/VocDetailBody';
+import { ReporterVocDetail } from '../reporter/ReporterVocDetail';
 import { useDetailCloseGuard } from '../detail/useDetailCloseGuard';
 import { DETAIL_ENVELOPE } from '../detail/__tests__/_fixtures';
 import { VocTriageScreen } from '../triage/VocTriageScreen';
@@ -142,6 +144,9 @@ beforeEach(() => {
       }
       if (url.includes('/internal-comments')) {
         return json({ id: 'c-1', created_at: '2026-10-02T00:00:00Z' }, 201);
+      }
+      if (url.includes('/reporter-replies')) {
+        return json({ id: 'r-1', created_at: '2026-10-02T00:00:00Z' }, 201);
       }
       if (url.includes('/description')) {
         return json({ ...DETAIL_ENVELOPE, title: '수정한 제목', updated_at: '2026-10-02T00:00:00Z' }, 200);
@@ -710,5 +715,171 @@ describe('7. VocTriageScreen with PublicUpdateComposer (#4801)', () => {
     await waitFor(() => expect(screen.queryByTestId('triage-public-update-dialog')).toBeNull());
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(dirtyGuards()).toHaveLength(0);
+  });
+});
+
+describe('8. ReporterReplyComposer unsent text (#4801)', () => {
+  const REPORTER_ME: MeResponse = {
+    actor: {
+      id: DETAIL_ENVELOPE.reporter_id,
+      external_id: 'reporter-1',
+      email: 'reporter@example.test',
+      display_name: '신고자',
+      role_level: 'user',
+    },
+    workspace_id: 'ws-1',
+  };
+
+  it('guards standalone body and attachments (including while uploading), clears on route discard, and never asks when empty or after send', async () => {
+    const liveGuards = new Map<symbol, FormSurfaceGuardProps>();
+    function CaptureGuard(props: FormSurfaceGuardProps) {
+      const idRef = React.useRef(Symbol());
+      liveGuards.set(idRef.current, props);
+      React.useEffect(() => {
+        const id = idRef.current;
+        return () => { liveGuards.delete(id); };
+      }, []);
+      return null;
+    }
+    const dirtyGuards = () => [...liveGuards.values()].filter((g) => g.dirty);
+
+    wrap(
+      <FormSurfaceHost lang="ko" Guard={CaptureGuard}>
+        <ReporterReplyComposer voc={DETAIL_ENVELOPE as VocDetailEnvelope} me={REPORTER_ME} />
+      </FormSurfaceHost>,
+    );
+
+    expect(dirtyGuards()).toHaveLength(0);
+    const box = screen.getByRole('textbox', { name: '신고자 답글 내용' });
+
+    // Typing body marks dirty with leaves: 'address'.
+    fireEvent.change(box, { target: { value: '추가 확인 사항입니다.' } });
+    await waitFor(() => expect(dirtyGuards()).toHaveLength(1));
+    expect(dirtyGuards()[0]?.leaves).toBe('address');
+
+    // Route discard clears body and makes the guard clean.
+    act(() => {
+      dirtyGuards()[0]?.onDiscard();
+    });
+    await waitFor(() => expect(dirtyGuards()).toHaveLength(0));
+    expect(box).toHaveValue('');
+
+    // Adding a file (including while uploading) marks dirty.
+    const dropzone = screen.getByTestId('reporter-reply-attachment-dropzone');
+    const fileInput = dropzone.querySelector('input[type="file"]') as HTMLInputElement;
+    const file = new File(['hello'], 'reply-note.txt', { type: 'text/plain' });
+    fireEvent.change(fileInput, { target: { files: [file] } });
+    await waitFor(() => expect(dirtyGuards()).toHaveLength(1));
+
+    act(() => {
+      dirtyGuards()[0]?.onDiscard();
+    });
+    await waitFor(() => expect(dirtyGuards()).toHaveLength(0));
+
+    // Typing and sending clears dirty and does not ask after send.
+    fireEvent.change(box, { target: { value: '전송할 답글' } });
+    await waitFor(() => expect(dirtyGuards()).toHaveLength(1));
+    fireEvent.click(screen.getByRole('button', { name: '답글 보내기' }));
+    await waitFor(() => expect(dirtyGuards()).toHaveLength(0));
+  });
+
+  it('is guarded by the parent ComposerSection inside VocDetailBody (single guard, including attachments)', async () => {
+    const liveGuards = new Map<symbol, FormSurfaceGuardProps>();
+    function CaptureGuard(props: FormSurfaceGuardProps) {
+      const idRef = React.useRef(Symbol());
+      liveGuards.set(idRef.current, props);
+      React.useEffect(() => {
+        const id = idRef.current;
+        return () => { liveGuards.delete(id); };
+      }, []);
+      return null;
+    }
+    const dirtyGuards = () => [...liveGuards.values()].filter((g) => g.dirty);
+    const onClose = vi.fn();
+
+    function Host() {
+      const closeGuard = useDetailCloseGuard(onClose, DETAIL_ENVELOPE.id);
+      return (
+        <>
+          <button type="button" onClick={closeGuard.requestClose}>패널 닫기</button>
+          <VocDetailBody
+            voc={DETAIL_ENVELOPE as VocDetailEnvelope}
+            vocId={DETAIL_ENVELOPE.id}
+            closeGuard={closeGuard}
+            isReporterOnOwnVoc
+            canRenderAllowedTask={false}
+            me={REPORTER_ME}
+          />
+        </>
+      );
+    }
+
+    wrap(
+      <FormSurfaceHost lang="ko" Guard={CaptureGuard}>
+        <Host />
+      </FormSurfaceHost>,
+    );
+
+    const box = await screen.findByRole('textbox', { name: '신고자 답글 내용' });
+    fireEvent.change(box, { target: { value: '상세 안 신고자 답글' } });
+    await waitFor(() => expect(dirtyGuards()).toHaveLength(1));
+
+    // Closing asks ONCE.
+    fireEvent.click(screen.getByRole('button', { name: '패널 닫기' }));
+    expect(screen.getAllByRole('alertdialog')).toHaveLength(1);
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '계속 작성' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(box).toHaveValue('상세 안 신고자 답글');
+
+    // Discard clears body.
+    act(() => {
+      dirtyGuards()[0]?.onDiscard();
+    });
+    await waitFor(() => expect(dirtyGuards()).toHaveLength(0));
+    expect(box).toHaveValue('');
+
+    // Attachment alone inside ComposerSection also triggers the single parent guard.
+    const dropzone = screen.getByTestId('reporter-reply-attachment-dropzone');
+    const fileInput = dropzone.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(fileInput, { target: { files: [new File(['a'], 'a.txt', { type: 'text/plain' })] } });
+    await waitFor(() => expect(dirtyGuards()).toHaveLength(1));
+  });
+
+  it('does not ask when a refused read takes ReporterVocDetail away', async () => {
+    let refused = false;
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/me')) return json(REPORTER_ME);
+      if (url.includes(`/vocs/${DETAIL_ENVELOPE.id}`) && !url.includes('/reporter-replies')) {
+        if (refused) return json({ code: 'not_found.record', message: 'not found' }, 404);
+        return json(DETAIL_ENVELOPE);
+      }
+      return prevFetch(input, init);
+    }) as typeof globalThis.fetch;
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 0 }, mutations: { retry: false } },
+    });
+    render(
+      <HostSeamProvider value={seam}>
+        <QueryClientProvider client={client}>
+          <ReporterVocDetail vocId={DETAIL_ENVELOPE.id} />
+        </QueryClientProvider>
+      </HostSeamProvider>,
+    );
+
+    const box = await screen.findByRole('textbox', { name: '신고자 답글 내용' });
+    fireEvent.change(box, { target: { value: '거절 전 작성 중' } });
+    await waitFor(() => expect(reloadAsks()).toBe(true));
+
+    refused = true;
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['voc', DETAIL_ENVELOPE.id] });
+    });
+
+    await waitFor(() => expect(screen.queryByTestId('reporter-reply-composer')).toBeNull());
+    expect(askingForm()).toBeNull();
+    expect(reloadAsks()).toBe(false);
   });
 });

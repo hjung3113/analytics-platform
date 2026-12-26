@@ -46,11 +46,11 @@ import { uploadRichEditorAttachment } from '../../../../lib/attachments/rich-edi
 import { VOC_REPLY_COPY } from '../../../../lib/copy/voc';
 import { useHostSeam } from '../../../../lib/host/host-seam';
 import { type VocDetailEnvelope, isTipTapDocBlank } from '@ap/feature-shared';
-import { Callout, PreviewModal, RichEditor, personFallbackLabel } from '@ap/ui';
+import { Callout, PreviewModal, RichEditor, personFallbackLabel, useFormSurface } from '@ap/ui';
 import type { TipTapDoc } from '@ap/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle } from 'lucide-react';
-import { type ReactElement, useRef, useState } from 'react';
+import { type ReactElement, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { mergeAttachmentIds, normalizeAttachmentRefs } from '../compose/attachment-refs';
 import { ComposerAttachmentDropzone } from './ComposerAttachmentDropzone';
 import { ComposerFooter } from './ComposerFooter';
@@ -68,6 +68,12 @@ export interface ReporterReplyComposerProps {
   onDraftChange?: (doc: TipTapDoc | null) => void;
   /** Select the public conversation timeline after a successful post. */
   onPosted?: (tab: 'public') => void;
+  /** True when ComposerSection / useDetailCloseGuard owns the single detail guard. */
+  guardedByParent?: boolean;
+  /** Reports non-body edits (attachments) to a parent composer guard. */
+  onExtraDirtyChange?: (dirty: boolean) => void;
+  /** Incremented by a parent guard on confirmed discard to reset non-body state in place. */
+  discardGeneration?: number;
 }
 
 // Maps ApiError code to Callout tone for the inline error surface.
@@ -89,6 +95,9 @@ export function ReporterReplyComposer({
   draftDoc: controlledDraftDoc,
   onDraftChange,
   onPosted,
+  guardedByParent = false,
+  onExtraDirtyChange,
+  discardGeneration = 0,
 }: ReporterReplyComposerProps): ReactElement {
   const queryClient = useQueryClient();
   const { notifyError, notifySuccess } = useHostSeam();
@@ -115,11 +124,17 @@ export function ReporterReplyComposer({
   // #354: bumped on send success so the dropzone drops the rows the server
   // has now linked to the sent reply.
   const [attachmentResetToken, setAttachmentResetToken] = useState(0);
+  const [seenDiscardGeneration, setSeenDiscardGeneration] = useState(discardGeneration);
+  if (seenDiscardGeneration !== discardGeneration) {
+    setSeenDiscardGeneration(discardGeneration);
+    setAttachmentResetToken((n) => n + 1);
+    setPreviewOpen(false);
+  }
 
   // Reset state when VOC changes (preview; draft reset handled by parent for controlled).
-  const prevVocIdRef = useRef(voc.id);
-  if (prevVocIdRef.current !== voc.id) {
-    prevVocIdRef.current = voc.id;
+  const [seenVocId, setSeenVocId] = useState(voc.id);
+  if (seenVocId !== voc.id) {
+    setSeenVocId(voc.id);
     if (!isControlled) {
       setLocalDraftDoc(null);
     }
@@ -127,9 +142,32 @@ export function ReporterReplyComposer({
   }
 
   const isEmpty = isTipTapDocBlank(draftDoc);
+  const extraDirty = attachmentIds.length > 0 || attachmentsUploading;
+  const onExtraDirtyChangeRef = useRef(onExtraDirtyChange);
+  useLayoutEffect(() => {
+    onExtraDirtyChangeRef.current = onExtraDirtyChange;
+  });
+  useEffect(() => {
+    onExtraDirtyChangeRef.current?.(extraDirty);
+  }, [extraDirty]);
+
+  const surface = useFormSurface({
+    values: { draftDoc, attachmentIds },
+    dirty: !isEmpty || extraDirty,
+    active: !guardedByParent,
+    modal: true,
+    leaves: 'address',
+    onSubmit: () => {},
+    onRouteDiscard: () => {
+      setDraftDoc(null);
+      setAttachmentResetToken((n) => n + 1);
+      setPreviewOpen(false);
+    },
+  });
 
   const mutation = useVocReporterReplyMutation({
     onSuccess: () => {
+      surface.markSaved();
       queryClient.invalidateQueries({ queryKey: ['voc', voc.id] });
       setDraftDoc(null); // calls onDraftChange?.(null) when controlled
       // #354: linked to the sent reply now — re-sending would be already_linked.
@@ -262,6 +300,7 @@ export function ReporterReplyComposer({
       >
         <ComposerReplyPreview voc={voc} owner={owner} reporter={reporter} draftDoc={draftDoc} />
       </PreviewModal>
+      {surface.confirmation}
     </div>
   );
 }

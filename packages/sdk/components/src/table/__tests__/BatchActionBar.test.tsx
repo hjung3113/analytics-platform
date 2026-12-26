@@ -475,6 +475,7 @@ it.each(['clearing selection', 'running a different action'] as const)('confirms
 
   if (interruption === 'clearing selection') {
     fireEvent.click(screen.getByRole('button', { name: '선택 해제' }));
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '버리기' }));
     expect(screen.queryByRole('button', { name: 'Revoke' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Select Hyun' }));
   } else {
@@ -511,6 +512,7 @@ it('reports only the new run and keeps an earlier unselected request available f
   expect(await screen.findByRole('listitem')).toHaveTextContent('Lost response');
 
   fireEvent.click(screen.getByRole('button', { name: '선택 해제' }));
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '버리기' }));
   fireEvent.click(screen.getByRole('button', { name: 'Select Mina' }));
   reason('Mina reason');
   submit();
@@ -552,5 +554,99 @@ it.each(['inline', 'renderToolbar'] as const)('keeps plan order for combined fai
   expect(onLeaveDuringWait).toHaveBeenCalledExactlyOnceWith(0, [
     { rowId: '0', label: 'Hyun', reason: 'Lost A' },
     { rowId: '1', label: 'Mina', reason: 'Refused B' },
+  ]);
+});
+
+it('#4801 3a: asks on clear selection and reload while a reason is typed, keeps text on 계속 작성, clears on 버리기, and does not ask when empty or after clean run', async () => {
+  const onClear = vi.fn();
+  const run = vi.fn<Run>().mockResolvedValue(ok);
+  const reloadAsks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  render(
+    <BatchActionBar rows={rows} selectedIds={['0']} getRowId={row => row.id} getRowLabel={row => row.name}
+      actions={[{ id: 'revoke', label: 'Revoke', reason: 'required', ...actionCallbacks(run) }]}
+      onRowsSucceeded={vi.fn()} onClear={onClear} />,
+    { wrapper: I18nProvider },
+  );
+
+  // Clean: clear selection does not ask, reload does not ask.
+  expect(reloadAsks()).toBe(false);
+  fireEvent.click(screen.getByRole('button', { name: '선택 해제' }));
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  expect(onClear).toHaveBeenCalledOnce();
+  onClear.mockClear();
+
+  // Typed reason: reload asks and clear selection asks.
+  reason('분기 점검 회수');
+  expect(reloadAsks()).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: '선택 해제' }));
+  const dialog = screen.getByRole('alertdialog', { name: '작성 중인 내용을 버릴까요?' });
+  fireEvent.click(within(dialog).getByRole('button', { name: '계속 작성' }));
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  expect(onClear).not.toHaveBeenCalled();
+  expect(screen.getByRole('textbox')).toHaveValue('분기 점검 회수');
+
+  // Confirm discard clears reason and calls onClear.
+  fireEvent.click(screen.getByRole('button', { name: '선택 해제' }));
+  const dialog2 = screen.getByRole('alertdialog', { name: '작성 중인 내용을 버릴까요?' });
+  fireEvent.click(within(dialog2).getByRole('button', { name: '버리기' }));
+  expect(onClear).toHaveBeenCalledOnce();
+  expect(screen.getByRole('textbox')).toHaveValue('');
+  expect(reloadAsks()).toBe(false);
+
+  // Successful run without failures clears reason and does not ask.
+  reason('정상 처리 사유');
+  expect(reloadAsks()).toBe(true);
+  submit();
+  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('1개 완료 · 0개 실패'));
+  expect(reloadAsks()).toBe(false);
+  expect(screen.getByRole('textbox')).toHaveValue('');
+});
+
+it('#4801 3b: keeps typed reason and reload guard when selection becomes empty from outside, and restores it when a row is selected again', () => {
+  const reloadAsks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  let setSelected!: (ids: string[]) => void;
+  function Harness() {
+    const [ids, setIds] = useState(['0']);
+    setSelected = setIds;
+    return (
+      <BatchActionBar rows={rows} selectedIds={ids} getRowId={row => row.id} getRowLabel={row => row.name}
+        actions={[{ id: 'revoke', label: 'Revoke', reason: 'required', ...actionCallbacks(vi.fn<Run>().mockResolvedValue(ok)) }]}
+        onRowsSucceeded={vi.fn()} onClear={() => setIds([])} />
+    );
+  }
+  render(<Harness />, { wrapper: I18nProvider });
+
+  reason('외부 해제 후 유지될 사유');
+  expect(reloadAsks()).toBe(true);
+
+  // Selection becomes empty from outside (e.g., last checkbox unticked or filter).
+  act(() => setSelected([]));
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(reloadAsks()).toBe(true);
+
+  // Re-selecting a row restores the typed reason.
+  act(() => setSelected(['1']));
+  expect(screen.getByRole('textbox')).toHaveValue('외부 해제 후 유지될 사유');
+  expect(reloadAsks()).toBe(true);
+});
+
+it('#4801 4: separates unknown rows in onLeaveDuringWait when separateUnknownOnLeave is true outside rowSelection', async () => {
+  const onLeaveDuringWait = vi.fn();
+  const run = vi.fn<Run>()
+    .mockResolvedValueOnce({ kind: 'unknown', message: 'Lost A' })
+    .mockResolvedValueOnce({ kind: 'retry-after', seconds: 60, message: 'Slow down' });
+  const view = render(
+    <BatchActionBar rows={rows} selectedIds={['0', '1']} getRowId={row => row.id}
+      getRowLabel={row => row.name}
+      actions={[{ id: 'revoke', label: 'Revoke', reason: 'required', ...actionCallbacks(run) }]}
+      onRowsSucceeded={vi.fn()} onLeaveDuringWait={onLeaveDuringWait} separateUnknownOnLeave />,
+    { wrapper: I18nProvider },
+  );
+  reason();
+  submit();
+  await screen.findByText('Mina · 대기 중');
+  view.unmount();
+  expect(onLeaveDuringWait).toHaveBeenCalledExactlyOnceWith(0, [], [
+    { rowId: '0', label: 'Hyun', reason: 'Lost A' },
   ]);
 });

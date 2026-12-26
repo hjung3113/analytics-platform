@@ -2,6 +2,7 @@ import {
   type ButtonHTMLAttributes,
   type ComponentType,
   type HTMLAttributes,
+  type MouseEvent,
   type ReactElement,
   type ReactNode,
   type RefObject,
@@ -16,7 +17,7 @@ import type { HostSearch } from './search';
 export type HostLinkProps = {
   to: string;
   className?: string;
-  onClick?: () => void;
+  onClick?: (event: MouseEvent<HTMLElement>) => void;
   children: ReactNode;
 } & Record<string, unknown>;
 
