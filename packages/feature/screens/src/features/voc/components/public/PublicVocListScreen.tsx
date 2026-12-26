@@ -67,7 +67,7 @@ export function PublicVocListScreen({
     queryFn: ({ signal, pageParam }) =>
       withdrawAnswers(
         () => fetchPublicVocPage({ q, mine, systemId }, { signal, cursor: pageParam }),
-        (error) => publicVocListsRefusedWith(client, queryKey, error),
+        (error) => publicVocListsRefusedWith(client, queryKey, error, signal),
       ),
     getNextPageParam: (last) => (last.page.has_more ? last.page.cursor : undefined),
     staleTime: 30_000,
@@ -79,6 +79,7 @@ export function PublicVocListScreen({
   });
   const items = React.useMemo(() => list.data?.pages.flatMap((page) => page.items) ?? [], [list.data]);
   const error = list.isFetchNextPageError && items.length > 0 ? null : list.error;
+  const retryNextPageOnly = items.length === 0 && list.hasNextPage && list.isFetchNextPageError;
 
   const writeSearch = React.useCallback((draft: string): boolean | undefined => {
     if (draft.length > PUBLIC_VOC_QUERY_MAX) return false;
@@ -88,6 +89,8 @@ export function PublicVocListScreen({
   const { draft, setDraft, commit } = useCommittedSearchDraft({ committed: q, write: writeSearch });
 
   const sectionRef = React.useRef<HTMLElement>(null);
+  const listBodyRef = React.useRef<HTMLDivElement>(null);
+  const focusInListBody = React.useRef(false);
   const claimedFocus = React.useRef(initialFocus);
   React.useEffect(() => {
     const section = sectionRef.current;
@@ -99,6 +102,14 @@ export function PublicVocListScreen({
     target?.focus();
     onInitialFocusClaimed?.();
   }, [onInitialFocusClaimed]);
+  React.useLayoutEffect(() => {
+    if (!focusInListBody.current) return;
+    if (listBodyRef.current?.contains(document.activeElement)) return;
+    focusInListBody.current = false;
+    if (document.activeElement === document.body || document.activeElement === null) {
+      sectionRef.current?.focus();
+    }
+  });
 
   const systemItems = systems.data?.items ?? [];
   const knownSystem = systemId === null || systemItems.some((system) => system.id === systemId);
@@ -106,19 +117,28 @@ export function PublicVocListScreen({
   // A query that is still pending (including paused offline) is never an empty result.
   const loading = list.isPending && list.fetchStatus !== 'paused';
   const offline = list.isPending && list.fetchStatus === 'paused';
+  const showEmptyError = (error !== null || offline) && items.length === 0;
+  const showLoadMore = list.hasNextPage && !showEmptyError;
 
   let body: React.ReactNode;
   if (loading && items.length === 0) {
     body = <div aria-busy="true">{SKELETON_KEYS.map((key) => <div key={key} className="h-18 border-b border-border-subtle" />)}</div>;
-  } else if ((error !== null || offline) && items.length === 0) {
+  } else if (showEmptyError) {
     body = (
       <div role="alert">
         <EmptyState title={VOC_LIST_LOAD_ERROR_LABELS.title} body={offline ? '연결을 확인한 뒤 다시 시도해 주세요.' : VOC_LIST_LOAD_ERROR_LABELS.body}
-          action={<Button type="button" onClick={() => { void list.refetch(); }}>{VOC_LIST_LOAD_ERROR_LABELS.retry}</Button>} />
+          action={
+            <Button type="button" onClick={() => {
+              sectionRef.current?.focus();
+              void (retryNextPageOnly ? list.fetchNextPage() : list.refetch());
+            }}>{VOC_LIST_LOAD_ERROR_LABELS.retry}</Button>
+          } />
       </div>
     );
   } else if (items.length === 0) {
-    body = q !== '' ? <ListStateMessage variant="empty" title={VOC_SEARCH_EMPTY_LABEL} />
+    // Pages and cursor are kept: do not claim the list is empty while offering «더 불러오기».
+    body = list.hasNextPage ? null
+      : q !== '' ? <ListStateMessage variant="empty" title={VOC_SEARCH_EMPTY_LABEL} />
       : filtered ? <ListStateMessage variant="filtered" title="조건에 맞는 VOC가 없습니다" />
       : <ListStateMessage variant="empty" title="볼 수 있는 VOC가 없습니다" />;
   } else {
@@ -187,9 +207,17 @@ export function PublicVocListScreen({
           </div>
         }
       />
-      <div data-testid="public-voc-list-scroll" className="min-h-0 flex-1 overflow-y-auto">
+      <div
+        ref={listBodyRef}
+        data-testid="public-voc-list-scroll"
+        className="min-h-0 flex-1 overflow-y-auto"
+        onFocus={() => { focusInListBody.current = true; }}
+        onBlur={(event) => {
+          if (!listBodyRef.current?.contains(event.relatedTarget)) focusInListBody.current = false;
+        }}
+      >
         {body}
-        <ListLoadMore hasMore={list.hasNextPage} loadingMore={list.isFetchingNextPage} failed={list.isFetchNextPageError}
+        <ListLoadMore hasMore={showLoadMore} loadingMore={list.isFetchingNextPage} failed={list.isFetchNextPageError}
           onLoadMore={() => { void list.fetchNextPage(); }} />
       </div>
     </section>

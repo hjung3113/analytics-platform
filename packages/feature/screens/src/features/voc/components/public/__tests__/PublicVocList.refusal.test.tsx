@@ -1,5 +1,5 @@
 import type { PublicVocListResponse, PublicVocView, VocDetailEnvelope } from '@ap/feature-shared';
-import { type InfiniteData, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { type InfiniteData, QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -26,6 +26,7 @@ vi.mock('@ap/ui', async (importActual) => {
 });
 
 import { PublicVocListScreen } from '../PublicVocListScreen';
+import type { PublicVocQuery } from '../public-voc-query';
 import { VocReadingPane } from '../VocReadingPane';
 
 const ID_1 = '11111111-1111-4111-8111-111111111111';
@@ -107,6 +108,7 @@ let paths: string[];
 let listPage1: Responder;
 let listNextPage: Responder;
 let publicDetailAnswer: Responder;
+let publicDetail2Answer: Responder;
 let reporterDetailAnswer: Responder;
 
 function seedOtherListQuery(mine = false) {
@@ -146,6 +148,7 @@ beforeEach(() => {
   listPage1 = () => json({ items: [listItem(ID_1, '첫 번째 VOC'), listItem(ID_2, '두 번째 VOC')], page: { has_more: true, cursor: 'c2' } });
   listNextPage = () => json({ items: [listItem(ID_4, '네 번째 VOC')], page: { has_more: false } });
   publicDetailAnswer = () => json(publicView(ID_1, '첫 번째 VOC'));
+  publicDetail2Answer = () => json(publicView(ID_2, '두 번째 VOC'));
   reporterDetailAnswer = () => json(detailEnvelope(ID_1, '첫 번째 VOC'));
 
   vi.stubGlobal(
@@ -160,6 +163,7 @@ beforeEach(() => {
         return path.includes('cursor=') ? listNextPage(path) : listPage1(path);
       }
       if (path === `/vocs/public/${ID_1}`) return publicDetailAnswer(path);
+      if (path === `/vocs/public/${ID_2}`) return publicDetail2Answer(path);
       if (path === `/vocs/${ID_1}`) return reporterDetailAnswer(path);
       if (path.startsWith(`/vocs/${ID_1}/conversation`)) return json({ items: [], page: { has_more: false } });
       return json({ code: 'internal.unexpected', message: 'unhandled' }, 500);
@@ -168,6 +172,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  onlineManager.setOnline(true);
   client.clear();
   vi.unstubAllGlobals();
 });
@@ -620,5 +625,464 @@ describe('removing a row preserves list freshness and holds against an in-flight
     });
 
     expect(await screen.findByRole('button', { name: /첫 번째 VOC/ })).toBeInTheDocument();
+  });
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+function SearchableList({ initialQ }: { initialQ: string }) {
+  const [query, setQuery] = React.useState<PublicVocQuery>({ q: initialQ, mine: false, systemId: null });
+  return (
+    <PublicVocListScreen
+      query={query}
+      onQueryChange={(patch) => setQuery((prev) => ({ ...prev, ...patch }))}
+      selectedId={null}
+      onSelect={vi.fn()}
+    />
+  );
+}
+
+describe('overlapping searches paused offline and resumed around a 403', () => {
+  it('403 first: drops the inactive search so its older 200 cannot repopulate it without a new read, and visible retry works', async () => {
+    const first = deferred<Response>();
+    const second = deferred<Response>();
+    let firstStarted = false;
+    let secondStarted = false;
+    listPage1 = (path) => {
+      if (path.includes('q=first') && !firstStarted) {
+        firstStarted = true;
+        return first.promise;
+      }
+      if (path.includes('q=second') && !secondStarted) {
+        secondStarted = true;
+        return second.promise;
+      }
+      if (path.includes('q=first')) {
+        return json({ items: [listItem(ID_3, '세 번째 VOC')], page: { has_more: false } });
+      }
+      return json({ items: [listItem(ID_4, '네 번째 VOC')], page: { has_more: false } });
+    };
+
+    onlineManager.setOnline(false);
+    render(
+      <QueryClientProvider client={client}>
+        <SearchableList initialQ="first" />
+      </QueryClientProvider>,
+    );
+
+    const searchInput = screen.getByRole('searchbox');
+    fireEvent.change(searchInput, { target: { value: 'second' } });
+    fireEvent.keyDown(searchInput, { key: 'Enter' });
+
+    act(() => {
+      onlineManager.setOnline(true);
+    });
+
+    await waitFor(() => {
+      expect(listRequests().some((p) => p.includes('q=first'))).toBe(true);
+      expect(listRequests().some((p) => p.includes('q=second'))).toBe(true);
+    });
+
+    // 403 settles first on the visible second search.
+    await act(async () => {
+      second.resolve(failWith(403, 'permission.denied')());
+      await second.promise;
+    });
+    expect(await screen.findByText('불러오기 실패')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
+
+    // The older first search finishes with 200 afterwards: it must not repopulate the cache.
+    await act(async () => {
+      first.resolve(json({ items: [listItem(ID_1, '첫 번째 VOC')], page: { has_more: false } }));
+      await first.promise;
+    });
+
+    // Visible retry starts a new read after the 403 and renders the server's newest answer.
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    expect(await screen.findByRole('button', { name: /네 번째 VOC/ })).toBeInTheDocument();
+
+    // Switching back to the first search must send a new request, never replay the older 200.
+    const firstCallsBefore = listRequests().filter((p) => p.includes('q=first')).length;
+    fireEvent.change(searchInput, { target: { value: 'first' } });
+    fireEvent.keyDown(searchInput, { key: 'Enter' });
+
+    expect(await screen.findByRole('button', { name: /세 번째 VOC/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /첫 번째 VOC/ })).toBeNull();
+    expect(listRequests().filter((p) => p.includes('q=first'))).toHaveLength(firstCallsBefore + 1);
+  });
+
+  it('403 last: clears the already-answered visible search into load-error with working retry (never stuck pending/idle)', async () => {
+    const first = deferred<Response>();
+    const second = deferred<Response>();
+    let firstStarted = false;
+    let secondStarted = false;
+    listPage1 = (path) => {
+      if (path.includes('q=first') && !firstStarted) {
+        firstStarted = true;
+        return first.promise;
+      }
+      if (path.includes('q=second') && !secondStarted) {
+        secondStarted = true;
+        return second.promise;
+      }
+      return json({ items: [listItem(ID_4, '네 번째 VOC')], page: { has_more: false } });
+    };
+
+    onlineManager.setOnline(false);
+    render(
+      <QueryClientProvider client={client}>
+        <SearchableList initialQ="first" />
+      </QueryClientProvider>,
+    );
+
+    const searchInput = screen.getByRole('searchbox');
+    fireEvent.change(searchInput, { target: { value: 'second' } });
+    fireEvent.keyDown(searchInput, { key: 'Enter' });
+
+    act(() => {
+      onlineManager.setOnline(true);
+    });
+
+    await waitFor(() => {
+      expect(listRequests().some((p) => p.includes('q=first'))).toBe(true);
+      expect(listRequests().some((p) => p.includes('q=second'))).toBe(true);
+    });
+
+    // Visible second search succeeds first.
+    await act(async () => {
+      second.resolve(json({ items: [listItem(ID_2, '두 번째 VOC')], page: { has_more: false } }));
+      await second.promise;
+    });
+    expect(await screen.findByRole('button', { name: /두 번째 VOC/ })).toBeInTheDocument();
+
+    // Older inactive first search settles with 403 afterwards.
+    await act(async () => {
+      first.resolve(failWith(403, 'permission.denied')());
+      await first.promise;
+    });
+
+    expect(await screen.findByText('불러오기 실패')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /두 번째 VOC/ })).toBeNull();
+    expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+
+    const retry = screen.getByRole('button', { name: '다시 시도' });
+    fireEvent.click(retry);
+    expect(await screen.findByRole('button', { name: /네 번째 VOC/ })).toBeInTheDocument();
+  });
+
+  it('403 on inactive search while visible search is still in-flight: older visible 200 cannot overwrite the refusal, and retry works', async () => {
+    const first = deferred<Response>();
+    const second = deferred<Response>();
+    let firstStarted = false;
+    let secondStarted = false;
+    listPage1 = (path) => {
+      if (path.includes('q=first') && !firstStarted) {
+        firstStarted = true;
+        return first.promise;
+      }
+      if (path.includes('q=second') && !secondStarted) {
+        secondStarted = true;
+        return second.promise;
+      }
+      return json({ items: [listItem(ID_4, '네 번째 VOC')], page: { has_more: false } });
+    };
+
+    onlineManager.setOnline(false);
+    render(
+      <QueryClientProvider client={client}>
+        <SearchableList initialQ="first" />
+      </QueryClientProvider>,
+    );
+
+    const searchInput = screen.getByRole('searchbox');
+    fireEvent.change(searchInput, { target: { value: 'second' } });
+    fireEvent.keyDown(searchInput, { key: 'Enter' });
+
+    act(() => {
+      onlineManager.setOnline(true);
+    });
+
+    await waitFor(() => {
+      expect(listRequests().some((p) => p.includes('q=first'))).toBe(true);
+      expect(listRequests().some((p) => p.includes('q=second'))).toBe(true);
+    });
+
+    // Inactive first search returns 403 while visible second search is still in-flight.
+    await act(async () => {
+      first.resolve(failWith(403, 'permission.denied')());
+      await first.promise;
+    });
+    expect(await screen.findByText('불러오기 실패')).toBeInTheDocument();
+
+    // Now the older in-flight second search resolves with 200: it must not overwrite the error state.
+    await act(async () => {
+      second.resolve(json({ items: [listItem(ID_2, '두 번째 VOC')], page: { has_more: false } }));
+      await second.promise;
+    });
+    expect(screen.queryByRole('button', { name: /두 번째 VOC/ })).toBeNull();
+    expect(screen.getByText('불러오기 실패')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    expect(await screen.findByRole('button', { name: /네 번째 VOC/ })).toBeInTheDocument();
+  });
+});
+
+describe('keyboard focus stays on the list section when a focused control disappears, and elsewhere stays untouched', () => {
+  it('moves focus to the list section when the focused row is withdrawn while keeping the reading pane notice', async () => {
+    render(
+      <QueryClientProvider client={client}>
+        <ListAndPane />
+      </QueryClientProvider>,
+    );
+
+    const row1 = await screen.findByRole('button', { name: /첫 번째 VOC/ });
+    row1.focus();
+    expect(document.activeElement).toBe(row1);
+
+    fireEvent.click(row1);
+    await screen.findByTestId('public-voc-detail');
+    expect(document.activeElement).toBe(row1);
+
+    publicDetailAnswer = failWith(404, 'not_found.record');
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['voc-public', ID_1] });
+    });
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: /첫 번째 VOC/ })).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'VOC 목록' }));
+    expect(screen.getByText('VOC를 찾을 수 없습니다')).toBeInTheDocument();
+  });
+
+  it('moves focus to the list section when focused load-more fails finally with 422', async () => {
+    render(
+      <QueryClientProvider client={client}>
+        <PublicVocListScreen
+          query={{ q: '', mine: false, systemId: null }}
+          onQueryChange={vi.fn()}
+          selectedId={null}
+          onSelect={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    const loadMore = await screen.findByRole('button', { name: '더 불러오기' });
+    loadMore.focus();
+    expect(document.activeElement).toBe(loadMore);
+
+    listNextPage = failWith(422, 'validation.invalid_cursor');
+    fireEvent.click(loadMore);
+
+    expect(await screen.findByText('불러오기 실패')).toBeInTheDocument();
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'VOC 목록' }));
+  });
+
+  it('moves focus to the list section when focused list retry unmounts into loading', async () => {
+    listPage1 = failWith(403, 'permission.denied');
+    render(
+      <QueryClientProvider client={client}>
+        <PublicVocListScreen
+          query={{ q: '', mine: false, systemId: null }}
+          onQueryChange={vi.fn()}
+          selectedId={null}
+          onSelect={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    const retry = await screen.findByRole('button', { name: '다시 시도' });
+    retry.focus();
+    expect(document.activeElement).toBe(retry);
+
+    const pending = deferred<Response>();
+    listPage1 = () => pending.promise;
+    fireEvent.click(retry);
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'VOC 목록' }));
+  });
+
+  it('does not move focus when focus is already on the search box or in the reading pane', async () => {
+    function ListAndFocusablePane() {
+      const [selectedId, setSelectedId] = React.useState<string | null>(null);
+      return (
+        <div>
+          <PublicVocListScreen
+            query={{ q: '', mine: false, systemId: null }}
+            onQueryChange={vi.fn()}
+            selectedId={selectedId}
+            onSelect={setSelectedId}
+          />
+          <section aria-label="VOC 상세" tabIndex={-1}>
+            {selectedId !== null ? <VocReadingPane vocId={selectedId} variant="embedded" /> : null}
+          </section>
+        </div>
+      );
+    }
+
+    render(
+      <QueryClientProvider client={client}>
+        <ListAndFocusablePane />
+      </QueryClientProvider>,
+    );
+
+    const row1 = await screen.findByRole('button', { name: /첫 번째 VOC/ });
+    fireEvent.click(row1);
+    await screen.findByTestId('public-voc-detail');
+
+    const searchInput = screen.getByRole('searchbox');
+    searchInput.focus();
+    expect(document.activeElement).toBe(searchInput);
+
+    publicDetailAnswer = failWith(404, 'not_found.record');
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['voc-public', ID_1] });
+    });
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: /첫 번째 VOC/ })).toBeNull());
+    expect(document.activeElement).toBe(searchInput);
+
+    // Now move focus into the reading pane and withdraw the second row.
+    const row2 = screen.getByRole('button', { name: /두 번째 VOC/ });
+    fireEvent.click(row2);
+    await screen.findByText('두 번째 VOC 본문');
+
+    const paneRegion = screen.getByRole('region', { name: 'VOC 상세' });
+    paneRegion.focus();
+    expect(document.activeElement).toBe(paneRegion);
+
+    publicDetail2Answer = failWith(404, 'not_found.record');
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['voc-public', ID_2] });
+    });
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: /두 번째 VOC/ })).toBeNull());
+    expect(document.activeElement).toBe(paneRegion);
+  });
+});
+
+describe('empty preserved pages and single retry button', () => {
+  it('shows a single retry button that re-reads the failed next page when all rows are withdrawn but pages and cursor are kept', async () => {
+    const nextDeferred = deferred<Response>();
+    let firstAttempt = true;
+    listNextPage = () => {
+      if (firstAttempt) {
+        firstAttempt = false;
+        return nextDeferred.promise;
+      }
+      return failWith(503)();
+    };
+
+    render(
+      <QueryClientProvider client={client}>
+        <ListAndPane />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: /첫 번째 VOC/ }));
+    await screen.findByTestId('public-voc-detail');
+    publicDetailAnswer = failWith(404, 'not_found.record');
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['voc-public', ID_1] });
+    });
+    await waitFor(() => expect(screen.queryByRole('button', { name: /첫 번째 VOC/ })).toBeNull());
+
+    // Start next-page load before the last row is withdrawn.
+    fireEvent.click(screen.getByRole('button', { name: '더 불러오기' }));
+    await waitFor(() => expect(listRequests().some((p) => p.includes('cursor=c2'))).toBe(true));
+
+    fireEvent.click(screen.getByRole('button', { name: /두 번째 VOC/ }));
+    await screen.findByText('두 번째 VOC 본문');
+    publicDetail2Answer = failWith(404, 'not_found.record');
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['voc-public', ID_2] });
+    });
+    await waitFor(() => expect(screen.queryByRole('button', { name: /두 번째 VOC/ })).toBeNull());
+
+    await act(async () => {
+      nextDeferred.resolve(failWith(503)());
+      await nextDeferred.promise;
+    });
+
+    const retries = await screen.findAllByRole('button', { name: '다시 시도' });
+    expect(retries).toHaveLength(1);
+    const [retryButton] = retries;
+    if (!retryButton) throw new Error('expected retry button');
+
+    listNextPage = () => json({ items: [listItem(ID_4, '네 번째 VOC')], page: { has_more: false } });
+    const beforeRetry = listRequests().length;
+    fireEvent.click(retryButton);
+
+    expect(await screen.findByRole('button', { name: /네 번째 VOC/ })).toBeInTheDocument();
+    const afterRetry = listRequests().slice(beforeRetry);
+    expect(afterRetry).toHaveLength(1);
+    expect(afterRetry[0]).toContain('cursor=c2');
+  });
+
+  it('shows a single retry button that reads page one when no answer is kept (withdrawn)', async () => {
+    render(
+      <QueryClientProvider client={client}>
+        <PublicVocListScreen
+          query={{ q: '', mine: false, systemId: null }}
+          onQueryChange={vi.fn()}
+          selectedId={null}
+          onSelect={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByRole('button', { name: /첫 번째 VOC/ });
+    listNextPage = failWith(400, 'validation.invalid_cursor');
+    fireEvent.click(screen.getByRole('button', { name: '더 불러오기' }));
+
+    const retries = await screen.findAllByRole('button', { name: '다시 시도' });
+    expect(retries).toHaveLength(1);
+    const [retryButton] = retries;
+    if (!retryButton) throw new Error('expected retry button');
+
+    listPage1 = () => json({ items: [listItem(ID_3, '세 번째 VOC')], page: { has_more: false } });
+    const beforeRetry = listRequests().length;
+    fireEvent.click(retryButton);
+
+    expect(await screen.findByRole('button', { name: /세 번째 VOC/ })).toBeInTheDocument();
+    const afterRetry = listRequests().slice(beforeRetry);
+    expect(afterRetry).toHaveLength(1);
+    expect(afterRetry[0]).not.toContain('cursor=');
+  });
+
+  it('does not claim the list is empty while offering load-more when all rows are withdrawn and more pages remain', async () => {
+    render(
+      <QueryClientProvider client={client}>
+        <ListAndPane />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: /첫 번째 VOC/ }));
+    await screen.findByTestId('public-voc-detail');
+    publicDetailAnswer = failWith(404, 'not_found.record');
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['voc-public', ID_1] });
+    });
+    await waitFor(() => expect(screen.queryByRole('button', { name: /첫 번째 VOC/ })).toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: /두 번째 VOC/ }));
+    await screen.findByText('두 번째 VOC 본문');
+    publicDetail2Answer = failWith(404, 'not_found.record');
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['voc-public', ID_2] });
+    });
+    await waitFor(() => expect(screen.queryByRole('button', { name: /두 번째 VOC/ })).toBeNull());
+
+    expect(screen.queryByText('볼 수 있는 VOC가 없습니다')).toBeNull();
+    expect(screen.queryByText('조건에 맞는 VOC가 없습니다')).toBeNull();
+    expect(screen.getByRole('button', { name: '더 불러오기' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '더 불러오기' }));
+    expect(await screen.findByRole('button', { name: /네 번째 VOC/ })).toBeInTheDocument();
   });
 });
