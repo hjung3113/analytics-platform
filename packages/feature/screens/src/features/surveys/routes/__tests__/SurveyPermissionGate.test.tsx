@@ -48,6 +48,8 @@ describe('useSurveyManageGate', () => {
         canManage: false,
         permissionState,
         gateState: state,
+        // Nobody answered: the screen says that it could not be checked and offers the retry (#4791).
+        failure: state === 'error' ? expect.objectContaining({ retrying: false }) : undefined,
       });
     },
   );

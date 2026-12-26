@@ -3,9 +3,11 @@
  * They share this file because this run is the only E2E one that serves a production build (the others use the Vite dev server).
  *
  * Cold-open rule: a fresh context opening a path requests no script outside the allowed set, read from the build's Vite manifest
- * (no chunk count, hash or file name is written here). Allowed:
+ * and `index.html` (no chunk count or hash is written here, and no file name but part 3's). Allowed:
  *  1. the entry chunk and its static imports: the app cannot start without them, so vendor and runtime chunks shared by all screens are here;
- *  2. the opened page's chunk with everything it imports, statically or dynamically: its own lazy sub-chunks may run on open.
+ *  2. the opened page's chunk with everything it imports, statically or dynamically: its own lazy sub-chunks may run on open;
+ *  3. the first-paint theme script (#4639), which is no chunk of the app and so not in the manifest: the one script tag of the built
+ *     `index.html` named `last-theme`. Any other script in the page still fails.
  * The walk stops at part 1 and never follows the entry's dynamic imports: they hold every screen and every shell part, so a screen
  * the user did not open, or a shell part this screen does not draw, contributes nothing. Neither path draws the module page frame or
  * the condition bar (#4436 downloaded both on every route). A path added here that draws one, or that loads a shell part on open,
@@ -22,6 +24,14 @@ const BASE = '/analytics-platform/demo';
 const DETAIL = `${BASE}/bravo/metric-detail/cycle_time?v=1&version=3`;
 
 type Manifest = Record<string, { file: string; isEntry?: boolean; imports?: string[]; dynamicImports?: string[] }>;
+
+/** Part 3 of the rule above: the file of the page's one first-paint theme script. */
+function themeScript(html: string): string {
+  const sources = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)].map(match => match[1]!.replace(`${BASE}/`, ''));
+  const found = sources.filter(file => /^assets\/last-theme-[\w-]+\.js$/.test(file));
+  if (found.length !== 1) throw new Error(`index.html must have one last-theme script, found ${found.length}`);
+  return found[0]!;
+}
 
 /** The files of the allowed set: parts 1 and 2 of the rule above. `page` is the page module's source path. */
 function coldOpenScripts(manifest: Manifest, page: string): { allowed: Set<string>; pageFile: string } {
@@ -47,8 +57,9 @@ for (const { path, heading, page: source } of [
   { path: '/survey', heading: '설문', page: 'platform/my-activity/src/pages/Surveys.tsx' },
 ]) {
   test(`a cold open of ${path} requests only the scripts it imports (#4443)`, async ({ page }) => {
-    const manifest = JSON.parse(readFileSync(new URL('../../platform-web/dist/base-path/.vite/manifest.json', import.meta.url), 'utf8')) as Manifest;
-    const { allowed, pageFile } = coldOpenScripts(manifest, source);
+    const built = (file: string) => readFileSync(new URL(`../../platform-web/dist/base-path/${file}`, import.meta.url), 'utf8');
+    const { allowed, pageFile } = coldOpenScripts(JSON.parse(built('.vite/manifest.json')) as Manifest, source);
+    allowed.add(themeScript(built('index.html')));
     const requested: string[] = [];
     page.on('request', request => {
       const { pathname } = new URL(request.url());

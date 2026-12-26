@@ -6,14 +6,16 @@
 // `canManage` is a display hint; the backend stays authoritative.
 
 import { SurveyBuilder } from '../components/builder/SurveyBuilder';
+import { ReadFailed, SurveyUnread } from '../components/SurveyUnread';
 import { useBuilderDirtyGuard } from '../components/builder/hooks/useBuilderDirtyGuard';
+import { useSurveyHostTitle } from '../hooks/useSurveyHostTitle';
 import { useSurvey } from '../hooks/useSurveys';
 import { useSurveyManageGate } from './SurveyPermissionGate';
 import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons';
+import { SURVEY_BUILDER_COPY } from '../../../lib/copy/survey-builder';
 import { useManagedSystemNamesResult } from '../../../lib/cross-system/useManagedSystemNames';
-import { formatRecordDocumentTitle } from '../../../lib/host/document-title-format';
-import { useHostTitle, useHostUnsavedGuard } from '../../../lib/host/host-seam';
-import { DirtyConfirmation, EmptyState, PermissionBlockedPanel } from '@ap/ui';
+import { useHostUnsavedGuard } from '../../../lib/host/host-seam';
+import { DirtyConfirmation, PermissionBlockedPanel } from '@ap/ui';
 import * as React from 'react';
 
 export type SurveyBuilderLeaveGuard = ReturnType<typeof useBuilderDirtyGuard>;
@@ -39,25 +41,19 @@ export function SurveyBuilderView({
 }: SurveyBuilderViewProps): React.ReactElement {
   const ownGuard = useBuilderDirtyGuard();
   const guard = leaveGuard ?? ownGuard;
-  const gate = useSurveyManageGate(query.data?.primary_managed_system_id);
+  const gate = useSurveyManageGate(query.data?.primary_managed_system_id, query);
   const managedSystemNames = useManagedSystemNamesResult();
   const managedSystemNamesById = managedSystemNames.isSuccess
     ? managedSystemNames.namesById
     : undefined;
-  useHostTitle(
-    query.isSuccess && !query.isFetching && gate.canManage
-      ? formatRecordDocumentTitle({
-          displayId: query.data.display_id,
-          title: query.data.title,
-        })
-      : null,
-  );
+  useSurveyHostTitle(query, gate.canManage);
 
-  if (query.isLoading) return <div className="p-6 text-sm text-text-muted">불러오는 중…</div>;
-  if (query.isError || !query.data)
-    return (
-      <EmptyState title="설문을 찾을 수 없습니다." body="삭제되었거나 접근 권한이 없습니다." />
-    );
+  // A survey that settled without data is told first: its refusal moves the gate to a check that has no answer yet.
+  if (!query.data && query.isError) return <SurveyUnread query={query} />;
+  if (!query.data || gate.gateState === 'loading') return <div className="p-6 text-sm text-text-muted">불러오는 중…</div>;
+  if (!gate.canManage && gate.failure) {
+    return <ReadFailed title={SURVEY_BUILDER_COPY.permissionCheckFailed} onRetry={gate.failure.onRetry} />;
+  }
   if (!gate.canManage)
     return (
       <div className="p-6">
@@ -71,12 +67,13 @@ export function SurveyBuilderView({
     );
 
   return (
-    <BuilderEditor guard={guard} hostOwnsGuard={leaveGuard !== undefined} onBack={onBack}>
+    <BuilderEditor key={query.data.id} guard={guard} hostOwnsGuard={leaveGuard !== undefined} onBack={onBack}>
       {(handlers) => (
         <SurveyBuilder
           survey={query.data}
           canManage
           {...(gate.gateState ? { gateState: gate.gateState } : {})}
+          {...(gate.failure ? { failure: gate.failure } : {})}
           managedSystemNamesById={managedSystemNamesById}
           {...handlers}
         />
@@ -86,8 +83,9 @@ export function SurveyBuilderView({
 }
 
 /**
- * The dirty state, the host guard and the Back confirmation live exactly as long as the mounted editor: a refetch error or a lost manage
- * gate unmounts it, and with it the draft, so nothing keeps asking about a draft the person can no longer reach (#2533).
+ * The dirty state, the host guard and the Back confirmation live exactly as long as the mounted editor. Only a refusal of the Survey or
+ * of its manage gate, another Survey or another Managed System of it unmounts it, and with it the draft, so nothing keeps asking about
+ * a draft the person can no longer reach (#2533). A read that fails in passing leaves the editor, the draft and the leave question in place (#4791).
  */
 function BuilderEditor({
   guard,

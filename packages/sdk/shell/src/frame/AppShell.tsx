@@ -15,6 +15,7 @@ import { STACKED_PANE_MIN_HEIGHT } from '../board/layout';
 import { PaneSplitter } from '../board/PaneSplitter';
 import { AppRail } from './AppRail';
 import { MotionPreferenceHost } from './MotionPreference';
+import { ThemePreferenceHost } from './ThemePreference';
 import { UndeclaredProvider } from './undeclared';
 import { MenuTabsProvider } from '../tabs/menuPick';
 import { useMenuTabs } from '../tabs/menuTabs';
@@ -52,7 +53,7 @@ function bindMainScrollReset(main: HTMLElement | null) {
 export function AppShell({ children, productName }: { children: ReactNode; /** Product name the host appends to the tab title (`<menu> — <system> · <product>`); none by default. */ productName?: string }) {
   const { detailExpanded, setDetailExpanded, platformScreen } = useHostPlatformSelector(({ detailExpanded, setDetailExpanded, platformScreen }) => ({ detailExpanded, setDetailExpanded, platformScreen }), 'shallow');
   const inBoard = platformScreen === 'board';
-  return <DetailPanelSlotProvider expanded={inBoard ? undefined : detailExpanded} onExpandedChange={inBoard ? undefined : setDetailExpanded}><KernelFormSurfaceHost><MotionPreferenceHost /><DocumentTitle productName={productName} /><ShellLayout>{children}</ShellLayout></KernelFormSurfaceHost></DetailPanelSlotProvider>;
+  return <DetailPanelSlotProvider expanded={inBoard ? undefined : detailExpanded} onExpandedChange={inBoard ? undefined : setDetailExpanded}><KernelFormSurfaceHost><MotionPreferenceHost /><ThemePreferenceHost /><DocumentTitle productName={productName} /><ShellLayout>{children}</ShellLayout></KernelFormSurfaceHost></DetailPanelSlotProvider>;
 }
 
 function DocumentTitle({ productName }: { productName: string | undefined }) {
